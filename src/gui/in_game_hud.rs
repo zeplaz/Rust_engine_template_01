@@ -28,8 +28,9 @@ use crate::gui::hud::{
     MinimapChromeRoot, MinimapChromeOverlayHint, MinimapChromeResizeGrip, MinimapChromeTitleBar,
     MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
     OpsStripAlerts, OpsStripIntel, OpsStripPower, OpsStripTime, OpsStripTrayAffordance,
-    OpsStripWeather, OpsStripZone, SimulationShellPhase2Plugin, BUILD_RAIL_W_PX,
-    COMMAND_LEFT_STACK_COLUMN_GAP_PX, CONTEXT_RAIL_W_PX, LEFT_CONTEXT_STACK_BODY_W_PX,
+    OpsStripWeather, OpsStripZone, OpsStripTimeAction, OpsStripFireControlButton,
+    ObjectivesTrayButton, SimulationShellPhase2Plugin, BUILD_RAIL_W_PX,
+    COMMAND_LEFT_STACK_COLUMN_GAP_PX, LEFT_CONTEXT_STACK_BODY_W_PX,
     CONTEXT_TRAY_BODY_H_PX, CONTEXT_TRAY_TAB_H_PX, OPS_STRIP_TOP_OFFSET_PX, MAP_FRAME_INSET_PX,
 };
 use crate::gui::ui_gates::in_simulation_or_editor;
@@ -85,12 +86,11 @@ struct ObjectivesHudLine;
 #[derive(Component)]
 struct SimulationNarrativeFeedLine;
 
-pub(crate) const LEFT_CONTEXT_RAIL_W_PX: f32 = CONTEXT_RAIL_W_PX;
 /// Bottom context tray must not cover the fixed build rail column.
 /// Includes the overlay's window inset (`CENTER_ROW_EDGE_PAD_PX`) — without it the tray overlapped
-/// the build rail's right edge by that many px.
+/// the build rail's right edge by that many px. Narrative rail is retired from collapsed chrome.
 pub(crate) const CONTEXT_TRAY_LEFT_INSET_PX: f32 =
-    CENTER_ROW_EDGE_PAD_PX + LEFT_CONTEXT_RAIL_W_PX + COMMAND_LEFT_STACK_COLUMN_GAP_PX + BUILD_RAIL_W_PX;
+    CENTER_ROW_EDGE_PAD_PX + BUILD_RAIL_W_PX;
 /// Fixed width for the expanded left command stack (prevents flex from squeezing `sim_map_fill`).
 pub(crate) const LEFT_CONTEXT_STACK_W_PX: f32 = LEFT_CONTEXT_STACK_BODY_W_PX;
 
@@ -351,10 +351,11 @@ fn spawn_simulation_command_shell(
         .unwrap_or_default();
 
     let tools = format!(
-        "Tools — Options/keys {} · Logistics list {} · Cycle focus {} · World gen {} · Collapse left stack {}.",
+        "Tools — Fire {}/{} · Options {} · Logistics {} · World gen {} · Objectives {}.",
+        InputBindings::format_key(bindings.toggle_fire_control_panel),
+        InputBindings::format_key(bindings.toggle_fire_targeting),
         InputBindings::format_key(bindings.toggle_keybindings_options),
         InputBindings::format_key(bindings.toggle_logistics_targets_panel),
-        InputBindings::format_key(bindings.cycle_logistics_focus),
         InputBindings::format_key(bindings.toggle_world_generator),
         InputBindings::format_key(bindings.toggle_command_left_stack),
     );
@@ -424,21 +425,80 @@ fn spawn_simulation_command_shell(
                 .with_children(|parent| {
                     parent
                         .spawn((
+                            Node {
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(4.0),
+                                padding: UiRect::axes(Val::Px(2.0), Val::Px(0.0)),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(Color::NONE),
+                        ))
+                        .with_children(|time_row| {
+                            for (label, action) in [
+                                ("«", OpsStripTimeAction::Slower),
+                                ("❚❚", OpsStripTimeAction::TogglePause),
+                                ("»", OpsStripTimeAction::Faster),
+                            ] {
+                                time_row
+                                    .spawn((
+                                        Button,
+                                        Node {
+                                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(palette.bevy_paper_fill()),
+                                        BorderColor::all(palette.bevy_border_subtle()),
+                                        action,
+                                    ))
+                                    .with_children(|b| {
+                                        b.spawn((
+                                            Text::new(label),
+                                            TextFont::from_font_size(fs).with_font(font.clone()),
+                                            TextColor(palette.bevy_fg_data()),
+                                        ));
+                                    });
+                            }
+                            time_row
+                                .spawn((
+                                    Button,
+                                    Node {
+                                        padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(palette.bevy_paper_fill()),
+                                    BorderColor::all(palette.bevy_border_subtle()),
+                                    OpsStripZone::Time,
+                                ))
+                                .with_children(|z| {
+                                    z.spawn((
+                                        Text::new("T+00000  RUN    v=1.0x"),
+                                        TextFont::from_font_size(fs).with_font(font.clone()),
+                                        TextColor(palette.bevy_fg_data()),
+                                        OpsStripTime,
+                                    ));
+                                });
+                        });
+                    parent
+                        .spawn((
                             Button,
                             Node {
-                                padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                flex_shrink: 0.0,
                                 ..default()
                             },
                             BackgroundColor(palette.bevy_paper_fill()),
-                            BorderColor::all(palette.bevy_border_subtle()),
-                            OpsStripZone::Time,
+                            BorderColor::all(palette.bevy_wire_magenta()),
+                            OpsStripFireControlButton,
                         ))
-                        .with_children(|z| {
-                            z.spawn((
-                                Text::new("T+00000  RUN    v=1.0x"),
+                        .with_children(|b| {
+                            b.spawn((
+                                Text::new("FIRE"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
-                                TextColor(palette.bevy_fg_data()),
-                                OpsStripTime,
+                                TextColor(palette.bevy_accent_terminal()),
                             ));
                         });
                     parent
@@ -678,35 +738,18 @@ fn spawn_simulation_command_shell(
                     Name::new("left_stack_overlay"),
                 ))
                 .with_children(|left_pack| {
-                    left_pack
-                        .spawn((
-                            Button,
-                            Node {
-                                width: Val::Px(LEFT_CONTEXT_RAIL_W_PX),
-                                min_height: Val::Px(120.0),
-                                padding: UiRect::all(Val::Px(4.0)),
-                                flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(4.0),
-                                justify_content: JustifyContent::FlexStart,
-                                align_items: AlignItems::Center,
-                                border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::ZERO,
-                                ..default()
-                            },
-                            BackgroundColor(palette.bevy_hud_panel_fill()),
-                            BorderColor::all(palette.bevy_wire_magenta()),
-                            Visibility::Visible,
-                            LeftContextRail,
-                        ))
-                        .with_children(|rail| {
-                            for icon in ["⏱", "⛭", "◎", "☰"] {
-                                rail.spawn((
-                                    Text::new(icon),
-                                    TextFont::from_font_size(14.0).with_font(font.clone()),
-                                    TextColor(palette.bevy_text_muted()),
-                                ));
-                            }
-                        });
+                    // Legacy tall narrative rail removed — objectives open from the bottom tray
+                    // (`ObjectivesTrayButton`). Keep a hidden marker so visibility sync stays typed.
+                    left_pack.spawn((
+                        Node {
+                            width: Val::Px(0.0),
+                            height: Val::Px(0.0),
+                            display: Display::None,
+                            ..default()
+                        },
+                        Visibility::Hidden,
+                        LeftContextRail,
+                    ));
 
                     left_pack
                         .spawn((
@@ -841,7 +884,7 @@ fn spawn_simulation_command_shell(
                                 TextColor(palette.bevy_text_muted()),
                             ));
                             parent.spawn((
-                                Text::new("World gen / Editor: F8 opens generator; map editor palettes are in-editor egui."),
+                                Text::new("Fire Control: F8 panel · F7 targeting · FIRE on ops strip. World gen: F2."),
                                 tf_hud(HUD_MONO_PT),
                                 TextColor(palette.bevy_text_muted()),
                             ));
@@ -988,7 +1031,7 @@ fn spawn_simulation_command_shell(
                         flex_direction: FlexDirection::Column,
                         ..default()
                     },
-                    Visibility::Hidden,
+                    Visibility::Visible,
                     ZIndex(1100),
                     FocusPolicy::Block,
                     DeprecatedInteraction::default(),
@@ -1014,6 +1057,24 @@ fn spawn_simulation_command_shell(
                         },
                     ))
                     .with_children(|tabs| {
+                        tabs.spawn((
+                            Button,
+                            Node {
+                                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                ..default()
+                            },
+                            BackgroundColor(palette.bevy_hud_panel_fill()),
+                            BorderColor::all(palette.bevy_accent_terminal()),
+                            ObjectivesTrayButton,
+                        ))
+                        .with_children(|b| {
+                            b.spawn((
+                                Text::new("OBJ"),
+                                TextFont::from_font_size(11.0).with_font(font.clone()),
+                                TextColor(palette.bevy_accent_terminal()),
+                            ));
+                        });
                         for tab in [
                             ContextTrayTab::Alerts,
                             ContextTrayTab::Events,
@@ -1341,18 +1402,11 @@ fn sync_command_left_stack_visibility(
             Display::Flex
         };
     }
+    // Narrative rail retired — always out of layout. Objectives use the tray OBJ button.
     for (mut v, mut node) in q.p1().iter_mut() {
-        *v = if collapsed {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        // `Visibility::Hidden` keeps the rail in flex layout: expanded, it pushed the build rail
-        // 54 px right of where `command_left_stack_footprint_px` / `build_rail_slot_anchor_xy`
-        // (picker sheet, pointer gate) place it, so the picker covered the rail buttons.
-        let display = if collapsed { Display::Flex } else { Display::None };
-        if node.display != display {
-            node.display = display;
+        *v = Visibility::Hidden;
+        if node.display != Display::None {
+            node.display = Display::None;
         }
     }
     for (mut v, mut node) in q.p2().iter_mut() {

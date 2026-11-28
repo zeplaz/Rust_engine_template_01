@@ -60,6 +60,6 @@ impl Plugin for WorldGenToolsPlugin {
                 world_gen_key_input.run_if(not(in_state(AppStartState::Splash))),
             );
         
-        info!("World Generation Tools initialized. Default key for UI is F8; change under Options → key bindings when KeybindingsOptionsPlugin is loaded.");
+        info!("World Generation Tools initialized. Default key for UI is F2 (F8 is Fire Control); change under Options → key bindings when KeybindingsOptionsPlugin is loaded.");
     }
 }

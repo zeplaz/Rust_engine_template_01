@@ -157,6 +157,7 @@ pub struct InputBindings {
     /// Cycle operational **build / planning** tool context (`construction::BuildStripState`; Bevy HUD shows active mode).
     pub cycle_build_planning_tool: KeyCode,
     /// Toggle construction site / ghost **info labels** on the tactical map (tile outlines stay on).
+    /// Default **F3** (F7 is fire targeting).
     pub toggle_construction_tile_labels: KeyCode,
     /// Confirm ghost site placement (commits [`CommitConstructionSiteEvent`](crate::strategic::CommitConstructionSiteEvent) when valid).
     pub confirm_build_placement: KeyCode,
@@ -168,9 +169,18 @@ pub struct InputBindings {
     pub mirror_build_ghost: KeyCode,
     /// Clear pending blueprint queue while planning.
     pub clear_pending_blueprints: KeyCode,
+    /// World generator drawer (editor / tools). Default **F2** — play fire-control owns **F8**.
     pub toggle_world_generator: KeyCode,
+    /// Open / close the Fire Control strike-package panel (default **F8**).
+    pub toggle_fire_control_panel: KeyCode,
+    /// Arm / disarm Fire Control map targeting mode (default **F7**); also opens the panel.
+    pub toggle_fire_targeting: KeyCode,
     /// Toggle `SimControlState.paused` (`systems::sim_control::keyboard_toggle_pause`).
     pub toggle_simulation_pause: KeyCode,
+    /// Nudge sim speed down through the operator ladder (ops strip / `[`).
+    pub sim_speed_slower: KeyCode,
+    /// Nudge sim speed up through the operator ladder (ops strip / `]`).
+    pub sim_speed_faster: KeyCode,
     /// While capturing a binding in the options UI, this key aborts capture (not written into RON as a game action).
     pub cancel_keybinding_capture: KeyCode,
     /// Start full-window gameplay capture (PNG stream; stop builds `clip.gif`).
@@ -240,14 +250,18 @@ impl Default for InputBindings {
             toggle_scenario_script_panel: KeyCode::F10,
             toggle_command_left_stack: KeyCode::Backquote,
             cycle_build_planning_tool: KeyCode::Semicolon,
-            toggle_construction_tile_labels: KeyCode::F7,
+            toggle_construction_tile_labels: KeyCode::F3,
             confirm_build_placement: KeyCode::Enter,
             toggle_sim_minimap: KeyCode::KeyN,
             rotate_build_ghost: KeyCode::KeyR,
             mirror_build_ghost: KeyCode::KeyX,
             clear_pending_blueprints: KeyCode::Backspace,
-            toggle_world_generator: KeyCode::F8,
+            toggle_world_generator: KeyCode::F2,
+            toggle_fire_control_panel: KeyCode::F8,
+            toggle_fire_targeting: KeyCode::F7,
             toggle_simulation_pause: KeyCode::KeyP,
+            sim_speed_slower: KeyCode::BracketLeft,
+            sim_speed_faster: KeyCode::BracketRight,
             cancel_keybinding_capture: KeyCode::Escape,
             start_gameplay_recording: KeyCode::F11,
             stop_gameplay_recording: KeyCode::F12,
@@ -307,7 +321,9 @@ impl InputBindings {
     /// Read bindings from `path`. Returns `None` if missing or invalid.
     pub fn try_load_from_ron_path(path: &Path) -> Option<Self> {
         let s = fs::read_to_string(path).ok()?;
-        ron::from_str(&s).ok()
+        let mut bindings: Self = ron::from_str(&s).ok()?;
+        bindings.resolve_fire_mission_key_priority();
+        Some(bindings)
     }
 
     /// Pretty RON write; creates parent directories.
@@ -318,6 +334,18 @@ impl InputBindings {
         let cfg = ron::ser::PrettyConfig::new().depth_limit(4);
         let s = ron::ser::to_string_pretty(self, cfg).map_err(|e| e.to_string())?;
         fs::write(path, s).map_err(|e| e.to_string())
+    }
+
+    /// Play fire-control owns F7/F8. Old per-user RON that still maps world-gen / tile-labels
+    /// onto those keys is remounted onto the current defaults so both actions stay reachable.
+    pub fn resolve_fire_mission_key_priority(&mut self) {
+        let defaults = Self::default();
+        if self.toggle_world_generator == self.toggle_fire_control_panel {
+            self.toggle_world_generator = defaults.toggle_world_generator;
+        }
+        if self.toggle_construction_tile_labels == self.toggle_fire_targeting {
+            self.toggle_construction_tile_labels = defaults.toggle_construction_tile_labels;
+        }
     }
 }
 
@@ -411,6 +439,22 @@ mod tests {
         let decoded: InputBindings = ron::from_str("(toggle_world_generator: F9)").unwrap();
         assert_eq!(decoded.toggle_world_generator, KeyCode::F9);
         assert_eq!(decoded.front_fortify, InputBindings::default().front_fortify);
+        assert_eq!(
+            decoded.toggle_fire_control_panel,
+            InputBindings::default().toggle_fire_control_panel
+        );
+    }
+
+    #[test]
+    fn fire_mission_keys_win_over_legacy_f7_f8() {
+        let mut bindings = InputBindings::default();
+        bindings.toggle_world_generator = KeyCode::F8;
+        bindings.toggle_construction_tile_labels = KeyCode::F7;
+        bindings.resolve_fire_mission_key_priority();
+        assert_eq!(bindings.toggle_fire_control_panel, KeyCode::F8);
+        assert_eq!(bindings.toggle_fire_targeting, KeyCode::F7);
+        assert_eq!(bindings.toggle_world_generator, KeyCode::F2);
+        assert_eq!(bindings.toggle_construction_tile_labels, KeyCode::F3);
     }
 
     /// The front-control defaults must not shadow any other default binding.

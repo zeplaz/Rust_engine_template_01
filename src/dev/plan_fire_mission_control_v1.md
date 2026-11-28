@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-FIRE-MISSION-CONTROL-v1** |
-| **Status** | **PHASE 0–7 lanes A–F SHIPPED** (unit/acceptance green) · residual: operator F7/F8 playcheck, D-7 bridge labour gate, interchange look |
+| **Status** | **PHASE 0–7 lanes A–F SHIPPED** (unit/acceptance green) · F7/F8 rebound + FIRE ops button (play UI P0) · residual: operator playcheck, D-7 bridge labour gate, interchange look |
 | **Cursor plan** | `.cursor/plans/fire_mission_control_4e440ee5.plan.md` (v1 charter; do not edit) |
 | **Owners** | `@coder` (sim/adapters/save), `@designer` (panel/map/override UX), `@planner` (lane sequencing) |
 

@@ -60,6 +60,9 @@ impl Default for SimControlState {
     }
 }
 
+/// Operator speed ladder for the ops strip / `[` `]` bindings.
+pub const SIM_SPEED_LADDER: &[f32] = &[0.25, 0.5, 1.0, 2.0, 4.0];
+
 impl SimControlState {
     /// Whether the gameplay timeline should advance this frame.
     ///
@@ -81,6 +84,50 @@ impl SimControlState {
     pub fn queue_steps(&mut self, ticks: u32) {
         self.steps_remaining = self.steps_remaining.saturating_add(ticks);
     }
+
+    /// Step one rung down the operator speed ladder (floors at the slowest rung).
+    pub fn nudge_speed_slower(&mut self) {
+        self.speed = next_sim_speed(self.speed, -1);
+        if self.speed > 0.0 {
+            self.paused = false;
+        }
+    }
+
+    /// Step one rung up the operator speed ladder (caps at the fastest rung).
+    pub fn nudge_speed_faster(&mut self) {
+        self.speed = next_sim_speed(self.speed, 1);
+        self.paused = false;
+    }
+
+    /// Snap to 1× real-time and resume.
+    pub fn reset_speed_1x(&mut self) {
+        self.speed = 1.0;
+        self.paused = false;
+    }
+}
+
+#[must_use]
+pub fn next_sim_speed(current: f32, dir: i8) -> f32 {
+    let cur = if current.is_finite() && current > 0.0 {
+        current
+    } else {
+        1.0
+    };
+    let mut best_i = 0usize;
+    let mut best_d = f32::MAX;
+    for (i, &step) in SIM_SPEED_LADDER.iter().enumerate() {
+        let d = (step - cur).abs();
+        if d < best_d {
+            best_d = d;
+            best_i = i;
+        }
+    }
+    let next = match dir.cmp(&0) {
+        std::cmp::Ordering::Less => best_i.saturating_sub(1),
+        std::cmp::Ordering::Greater => (best_i + 1).min(SIM_SPEED_LADDER.len() - 1),
+        std::cmp::Ordering::Equal => best_i,
+    };
+    SIM_SPEED_LADDER[next]
 }
 
 /// Monotonic simulation tick counter; incremented when `SimControlState::should_tick()`.
@@ -288,6 +335,12 @@ fn keyboard_toggle_pause(
 ) {
     if keys.just_pressed(bindings.toggle_simulation_pause) {
         ctrl.paused = !ctrl.paused;
+    }
+    if keys.just_pressed(bindings.sim_speed_slower) {
+        ctrl.nudge_speed_slower();
+    }
+    if keys.just_pressed(bindings.sim_speed_faster) {
+        ctrl.nudge_speed_faster();
     }
 }
 

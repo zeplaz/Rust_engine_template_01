@@ -21,7 +21,7 @@ We already have shippable vehicle tilemaps and a logistics truck presentation pa
 | Legacy trucks.dat | `assets/data/trucks.dat` | old texture paths (`data/textures/truck*.png`) — stale vs civ_truck_01 |
 | Config templates | `assets/configs/vehicles/*.json` | `civ_truck_template.json` typed as Bus (needs cleanup) |
 | Bus bay GLB (building) | `assets/staging/bus_bay_simplified_production_v1` / `…run001/model.glb` | shelter, not the bus body |
-| Blender originals | **not found** under repo for truck/bus bodies | escalate: recover from artist machine or rebuild keyframe rig from spine docs |
+| Blender source | `utils/Light_keysshotsetup.blend` (~97 MB) | legacy civ-truck lighting/scene — extract-only, not a clean ship GLB ([inventory](b52c2ce1-fead-4734-9f95-fcadce27b7b6)) |
 
 ## Runtime gap
 
@@ -35,7 +35,7 @@ We already have shippable vehicle tilemaps and a logistics truck presentation pa
 ## Locked decisions
 
 - **Reuse first** — promote `civ_truck_01` / `ural_01` / `bus_01` before new AI art.
-- Studio remains DCC; Blender only if keyframe re-export needed (no originals in-tree).
+- Studio remains DCC; Blender only if keyframe re-export needed (`Light_keysshotsetup.blend` is extract-only recovery, not ship mesh).
 - No AI-generated final vehicle art; deterministic seed + keyframe_pack spine.
 - Engine presentation reads promoted registry only (no write-back from UI).
 

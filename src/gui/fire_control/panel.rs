@@ -8,9 +8,12 @@ use crate::combat::fire_mission::{
     DistributionMode, DomainParams, FireControlSnapshot, FireControlSnapshotRes, FireControlUiState,
     FireDomain, PackageStatus, RowStatus, StrikePackageIntent, StrikePackageIntentQueue,
 };
+use crate::gui::hud::panel_drag::HudPanelDrag;
+use crate::gui::input_bindings::InputBindings;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::gui::DeprecatedInteraction;
+use bevy::ui::FocusPolicy;
 
 #[derive(Component)]
 struct FireControlRoot;
@@ -20,6 +23,7 @@ struct FireControlBody;
 
 #[derive(Component, Clone, Debug)]
 enum FireAction {
+    ClosePanel,
     NewPackage(FireDomain),
     Select(String),
     FilterDomain(Option<FireDomain>),
@@ -63,8 +67,12 @@ impl Plugin for FireControlPanelPlugin {
     }
 }
 
-fn toggle_panel_hotkey(keys: Res<ButtonInput<KeyCode>>, mut ui: ResMut<FireControlUiState>) {
-    if keys.just_pressed(KeyCode::F8) {
+fn toggle_panel_hotkey(
+    keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<InputBindings>,
+    mut ui: ResMut<FireControlUiState>,
+) {
+    if keys.just_pressed(bindings.toggle_fire_control_panel) {
         ui.panel_open = !ui.panel_open;
     }
 }
@@ -79,6 +87,10 @@ fn apply_fire_actions(
             continue;
         }
         match action {
+            FireAction::ClosePanel => {
+                ui.panel_open = false;
+                ui.targeting_mode = false;
+            }
             FireAction::NewPackage(d) => {
                 intents.push(StrikePackageIntent::Create {
                     name: format!("{} Package", d.label()),
@@ -232,7 +244,7 @@ fn rebuild_fire_control_panel(
             Node {
                 position_type: PositionType::Absolute,
                 right: Val::Px(12.0),
-                bottom: Val::Px(12.0),
+                bottom: Val::Px(88.0),
                 width: Val::Percent(72.0),
                 height: Val::Percent(48.0),
                 flex_direction: FlexDirection::Column,
@@ -241,7 +253,9 @@ fn rebuild_fire_control_panel(
             },
             BackgroundColor(look.bevy_hud_panel_fill()),
             BorderColor::all(look.bevy_border_subtle()),
-            ZIndex(40),
+            FocusPolicy::Block,
+            HudPanelDrag::default(),
+            ZIndex(960),
         ))
         .with_children(|root| {
             build_top_bar(root, &look, font.as_ref(), &ui, &snap.0);
@@ -278,6 +292,7 @@ fn build_top_bar(
         ..default()
     })
     .with_children(|bar| {
+        label(bar, font, "FIRE CONTROL", look.bevy_accent_terminal());
         chip(bar, look, font, "+ New ARTY", FireAction::NewPackage(FireDomain::Artillery));
         chip(bar, look, font, "+ MSLE", FireAction::NewPackage(FireDomain::Missile));
         chip(bar, look, font, "+ DRONE", FireAction::NewPackage(FireDomain::Drone));
@@ -298,6 +313,7 @@ fn build_top_bar(
             ),
             look.bevy_text_muted(),
         );
+        chip(bar, look, font, "Close", FireAction::ClosePanel);
     });
 }
 

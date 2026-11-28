@@ -426,11 +426,9 @@ fn rect_contains(rect: bevy::prelude::Rect, cursor: Vec2) -> bool {
 }
 
 /// Bottom context tray height when visible (logical px).
+/// Tab strip is always shown in play; Collapsed only drops the body.
 #[must_use]
 pub fn context_tray_chrome_height(tray: &ContextTrayState) -> f32 {
-    if !tray.panel_state.shows_content() {
-        return 0.0;
-    }
     let body = match tray.panel_state {
         HudPanelState::Peek => CONTEXT_TRAY_PEEK_BODY_H_PX,
         HudPanelState::Expanded | HudPanelState::Pinned => CONTEXT_TRAY_BODY_H_PX,

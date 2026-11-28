@@ -9,6 +9,7 @@ use crate::combat::fire_mission::{
 use crate::construction::cursor_world_on_map;
 use crate::gui::hud::simulation_pointer_gate::SimulationMapPointerGate;
 use crate::gui::in_game_hud::SimulationMapViewport;
+use crate::gui::input_bindings::InputBindings;
 use crate::gui::tactical::map_camera::MapCameraDesiredRes;
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::render::view_runtime::ViewProjectionAuthority;
@@ -64,9 +65,10 @@ impl Plugin for FireControlTargetingPlugin {
 
 fn toggle_targeting_mode_system(
     keys: Res<ButtonInput<KeyCode>>,
+    bindings: Res<InputBindings>,
     mut ui: ResMut<FireControlUiState>,
 ) {
-    if keys.just_pressed(KeyCode::F7) {
+    if keys.just_pressed(bindings.toggle_fire_targeting) {
         ui.targeting_mode = !ui.targeting_mode;
         ui.panel_open = true;
     }

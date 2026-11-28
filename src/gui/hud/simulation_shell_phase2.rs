@@ -73,13 +73,8 @@ pub fn build_rail_slot_anchor_xy(slot: ToolContext, left_stack_collapsed: bool) 
         ToolContext::Civil => 6,
         ToolContext::None => 0,
     };
-    let x = CENTER_ROW_EDGE_PAD_PX
-        + if left_stack_collapsed {
-            CONTEXT_RAIL_W_PX + COMMAND_LEFT_STACK_COLUMN_GAP_PX + BUILD_RAIL_W_PX
-        } else {
-            BUILD_RAIL_W_PX
-        }
-        + BUILD_PICKER_SHEET_GAP_PX;
+    let _ = left_stack_collapsed;
+    let x = CENTER_ROW_EDGE_PAD_PX + BUILD_RAIL_W_PX + BUILD_PICKER_SHEET_GAP_PX;
     let y = SIMULATION_MAP_VIEWPORT_TOP_CHROME_PX
         + BUILD_RAIL_CONTAINER_PAD_PX
         + idx as f32 * build_rail_slot_step_px();
@@ -98,8 +93,9 @@ pub const PHASE_2C_LAYOUT_OPTION: &str = "2C-B";
 /// Horizontal overlay footprint on map (excludes `CENTER_ROW_EDGE_PAD_PX` window inset).
 #[must_use]
 pub fn command_left_stack_footprint_px(collapsed: bool) -> f32 {
+    // Narrative rail retired from the collapsed chrome — objectives open from the bottom tray.
     if collapsed {
-        CONTEXT_RAIL_W_PX + COMMAND_LEFT_STACK_COLUMN_GAP_PX + BUILD_RAIL_W_PX
+        BUILD_RAIL_W_PX
     } else {
         BUILD_RAIL_W_PX + COMMAND_LEFT_STACK_COLUMN_GAP_PX + LEFT_CONTEXT_STACK_BODY_W_PX
     }
@@ -207,6 +203,23 @@ pub enum OpsStripZone {
     Power,
     TrayAffordance,
 }
+
+/// Ops-strip time transport controls (slow / pause / fast / reset 1×).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpsStripTimeAction {
+    Slower,
+    TogglePause,
+    Faster,
+    Reset1x,
+}
+
+/// Opens the Fire Control strike-package panel from play chrome.
+#[derive(Component)]
+pub struct OpsStripFireControlButton;
+
+/// Bottom-tray button that expands the objectives / narrative stack.
+#[derive(Component)]
+pub struct ObjectivesTrayButton;
 
 #[derive(Component)]
 pub struct OpsStripTime;
@@ -390,6 +403,9 @@ impl Plugin for SimulationShellPhase2Plugin {
                         .after(crate::gui::tactical::map_camera::MapCameraSystemSet::ApplyInput),
                     super::minimap_bevy_interaction::pin_minimap_centered_fit_system,
                     ops_strip_zone_click_system,
+                    ops_strip_time_action_click_system,
+                    ops_strip_fire_control_click_system,
+                    objectives_tray_button_click_system,
                     context_tray_tab_click_system,
                     build_rail_tool_click_system,
                     apply_ops_strip_intel_focus_system
@@ -667,6 +683,7 @@ fn ops_strip_zone_click_system(
     q: Query<(&DeprecatedInteraction, &OpsStripZone), Changed<DeprecatedInteraction>>,
     mut tray: ResMut<ContextTrayState>,
     mut intel_req: ResMut<OpsStripIntelFocusRequest>,
+    mut ctrl: ResMut<SimControlState>,
     world: Option<Res<WorldRepresentationFrame>>,
 ) {
     for (interaction, zone) in &q {
@@ -685,7 +702,50 @@ fn ops_strip_zone_click_system(
             OpsStripZone::TrayAffordance => {
                 tray.cycle_tray_affordance();
             }
-            OpsStripZone::Time | OpsStripZone::Weather | OpsStripZone::Power => {}
+            OpsStripZone::Time => {
+                // Clicking the readout resets to 1× run (transport buttons handle ladder/pause).
+                ctrl.reset_speed_1x();
+            }
+            OpsStripZone::Weather | OpsStripZone::Power => {}
+        }
+    }
+}
+
+fn ops_strip_time_action_click_system(
+    q: Query<(&DeprecatedInteraction, &OpsStripTimeAction), Changed<DeprecatedInteraction>>,
+    mut ctrl: ResMut<SimControlState>,
+) {
+    for (interaction, action) in &q {
+        if *interaction != DeprecatedInteraction::Pressed {
+            continue;
+        }
+        match action {
+            OpsStripTimeAction::Slower => ctrl.nudge_speed_slower(),
+            OpsStripTimeAction::TogglePause => ctrl.paused = !ctrl.paused,
+            OpsStripTimeAction::Faster => ctrl.nudge_speed_faster(),
+            OpsStripTimeAction::Reset1x => ctrl.reset_speed_1x(),
+        }
+    }
+}
+
+fn ops_strip_fire_control_click_system(
+    q: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<OpsStripFireControlButton>)>,
+    mut ui: ResMut<crate::combat::fire_mission::FireControlUiState>,
+) {
+    for interaction in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            ui.panel_open = !ui.panel_open;
+        }
+    }
+}
+
+fn objectives_tray_button_click_system(
+    q: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<ObjectivesTrayButton>)>,
+    mut left_stack: ResMut<crate::gui::CommandLeftStackState>,
+) {
+    for interaction in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            left_stack.collapsed = !left_stack.collapsed;
         }
     }
 }
@@ -813,7 +873,7 @@ fn sync_context_tray_visibility_system(
     )>,
     mut body_q: Query<&mut Text, With<ContextTrayBodyLine>>,
 ) {
-    let show = tray.panel_state.shows_content();
+    // Tab strip always stays up in play — Collapsed only hides the body, not the whole bar.
     let show_body = matches!(
         tray.panel_state,
         HudPanelState::Peek | HudPanelState::Expanded | HudPanelState::Pinned
@@ -823,18 +883,10 @@ fn sync_context_tray_visibility_system(
     } else {
         CONTEXT_TRAY_BODY_H_PX
     };
-    let h = if show {
-        CONTEXT_TRAY_TAB_H_PX + if show_body { body_h } else { 0.0 }
-    } else {
-        CONTEXT_TRAY_TAB_H_PX
-    };
+    let h = CONTEXT_TRAY_TAB_H_PX + if show_body { body_h } else { 0.0 };
 
     if let Ok((mut node, mut vis)) = q.p0().single_mut() {
-        *vis = if show {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
+        *vis = Visibility::Visible;
         node.height = Val::Px(h);
         node.min_height = Val::Px(h);
         node.max_height = Val::Px(h);
