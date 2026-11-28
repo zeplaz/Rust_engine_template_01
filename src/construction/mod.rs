@@ -404,6 +404,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<ConstructionWorldRevision>()
             .init_resource::<CorridorNetwork>()
             .init_resource::<bridges::BridgeBook>()
+            .init_resource::<bridges::BridgeRepairQueue>()
             .init_resource::<corridor_works::CorridorWorksBook>()
             .init_resource::<corridor_works::CorridorWorksCaps>()
             .add_systems(
@@ -411,6 +412,11 @@ impl Plugin for BuildPlanningPlugin {
                 (
                     // After execute so a new line's picked bridge type is on its segment.
                     bridges::register_bridges_system.after(execute_construction_plans_system),
+                    bridges::register_overpasses_system.after(bridges::register_bridges_system),
+                    bridges::enqueue_bridge_repair_on_corridor_revision_system
+                        .after(bridges::register_overpasses_system),
+                    bridges::apply_bridge_repairs_system
+                        .after(bridges::enqueue_bridge_repair_on_corridor_revision_system),
                     bridges::bridge_flood_damage_system.after(bridges::register_bridges_system),
                     bridges::bridge_blast_damage_system.after(bridges::register_bridges_system),
                     bridges::bridge_fire_damage_system.after(bridges::register_bridges_system),

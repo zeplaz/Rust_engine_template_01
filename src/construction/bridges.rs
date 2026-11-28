@@ -97,7 +97,12 @@ impl BridgeDamageCause {
     }
 }
 
-/// One bridge: the wet part of a line, bank to bank (tile units).
+/// Clearance (m) of a grade-separation overpass above ground at the crossing.
+pub const OVERPASS_CLEARANCE_M: f32 = 5.5;
+/// Half-length (tiles) of the drawn overpass deck around the crossing point.
+pub const OVERPASS_HALF_SPAN_TILES: f32 = 1.6;
+
+/// One bridge: the wet part of a line, bank to bank (tile units) — or a dry overpass.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BridgeRecord {
     pub segment_id: u32,
@@ -112,6 +117,8 @@ pub struct BridgeRecord {
     /// Highest flood load seen (dump).
     pub peak_load: f32,
     pub rail: bool,
+    /// Dry grade-separation deck (motorway crossing); not flood-registered.
+    pub is_overpass: bool,
 }
 
 impl BridgeRecord {
@@ -295,6 +302,136 @@ pub fn bridge_for_run(segment_id: u32, kind: &CorridorKind, run: WetRun, bank_gr
         overtopped: false,
         peak_load: 0.0,
         rail: kind.is_rail(),
+        is_overpass: false,
+    }
+}
+
+/// Proper crossing of `a→b` and `c→d` (inner parameters only).
+#[must_use]
+pub fn line_crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<(f32, f32)> {
+    let r = b - a;
+    let s = d - c;
+    let den = r.perp_dot(s);
+    if den.abs() < 1e-6 {
+        return None;
+    }
+    let t = (c - a).perp_dot(s) / den;
+    let u = (c - a).perp_dot(r) / den;
+    let inner = |x: f32| (0.02..=0.98).contains(&x);
+    (inner(t) && inner(u)).then_some((t, u))
+}
+
+/// Dry overpass where a non-limited road/rail crosses a limited-access (motorway) line.
+#[must_use]
+pub fn overpass_for_crossing(
+    segment_id: u32,
+    kind: &CorridorKind,
+    a: Vec2,
+    b: Vec2,
+    t_along: f32,
+    ground_m: f32,
+) -> BridgeRecord {
+    let along = (b - a).normalize_or_zero();
+    let mid = a + (b - a) * t_along;
+    let half = along * OVERPASS_HALF_SPAN_TILES;
+    let (pa, pb) = (mid - half, mid + half);
+    let length_m = pa.distance(pb) * TILE_METRES_GAMEPLAY;
+    let bridge_type = BridgeType::PrestressedConcrete;
+    BridgeRecord {
+        segment_id,
+        a: pa,
+        b: pb,
+        bridge_type,
+        deck_m: ground_m + OVERPASS_CLEARANCE_M,
+        sections: bridge_sections(bridge_type, length_m.max(8.0)),
+        overtopped: false,
+        peak_load: 0.0,
+        rail: kind.is_rail(),
+        is_overpass: true,
+    }
+}
+
+/// B-3: restore fallen / worn sections (roads-scoped repair; full rubble D-7 still deferred).
+pub fn repair_bridge_record(b: &mut BridgeRecord) -> u32 {
+    let mut n = 0u32;
+    for s in &mut b.sections {
+        if s.fallen || s.integrity < 0.999 {
+            s.fallen = false;
+            s.integrity = 1.0;
+            s.dropped_by = None;
+            s.fire_heat = 0.0;
+            s.blast_loss = 0.0;
+            s.flood_loss = 0.0;
+            s.fire_loss = 0.0;
+            s.hits.clear();
+            n = n.saturating_add(1);
+        }
+    }
+    b.overtopped = false;
+    n
+}
+
+/// Segment ids waiting for a bridge rebuild (UI / AI / upgrade).
+#[derive(Resource, Debug, Default, Clone)]
+pub struct BridgeRepairQueue {
+    pub segment_ids: Vec<u32>,
+}
+
+impl BridgeRepairQueue {
+    pub fn enqueue(&mut self, segment_id: u32) {
+        if !self.segment_ids.contains(&segment_id) {
+            self.segment_ids.push(segment_id);
+        }
+    }
+}
+
+/// When the corridor network revises (upgrade / rebuild), queue repair for closed water bridges.
+pub fn enqueue_bridge_repair_on_corridor_revision_system(
+    network: Res<CorridorNetwork>,
+    book: Res<BridgeBook>,
+    mut queue: ResMut<BridgeRepairQueue>,
+    mut last_rev: Local<u64>,
+) {
+    if network.revision == *last_rev {
+        return;
+    }
+    let prev = *last_rev;
+    *last_rev = network.revision;
+    if prev == 0 {
+        return; // skip first observe
+    }
+    for b in &book.bridges {
+        if !b.is_overpass && b.fallen_sections() > 0 {
+            queue.enqueue(b.segment_id);
+        }
+    }
+}
+
+/// Drain [`BridgeRepairQueue`] into restored sections (sole writer of repair).
+pub fn apply_bridge_repairs_system(
+    mut queue: ResMut<BridgeRepairQueue>,
+    mut book: ResMut<BridgeBook>,
+) {
+    if queue.segment_ids.is_empty() {
+        return;
+    }
+    let ids = std::mem::take(&mut queue.segment_ids);
+    let mut changed = false;
+    for id in ids {
+        for b in book.bridges.iter_mut().filter(|b| b.segment_id == id) {
+            if repair_bridge_record(b) > 0 {
+                changed = true;
+                bevy::log::info!(
+                    target: "construction::bridges",
+                    segment = id,
+                    overpass = b.is_overpass,
+                    "bridge sections repaired"
+                );
+            }
+        }
+    }
+    if changed {
+        book.revision = book.revision.wrapping_add(1);
     }
 }
 
@@ -328,6 +465,75 @@ pub fn register_bridges_system(
                 let banks = ground(run.a).max(ground(run.b));
                 book.bridges.push(bridge_for_run(seg.id, &seg.kind, run, banks, seg.bridge_pref));
                 changed = true;
+            }
+        }
+    }
+    if changed {
+        book.revision = book.revision.wrapping_add(1);
+    }
+}
+
+/// Grade-separation decks where a road/rail crosses a motorway without sharing a node (RD-9).
+pub fn register_overpasses_system(
+    network: Res<CorridorNetwork>,
+    params: Option<Res<WorldGenParams>>,
+    heights: Option<Res<WorldGenDenseTerrainCache>>,
+    mut book: ResMut<BridgeBook>,
+    mut fingerprint: Local<u64>,
+) {
+    let fp = network.revision ^ (network.segments.len() as u64) << 32;
+    if fp == *fingerprint {
+        return;
+    }
+    *fingerprint = fp;
+
+    let before = book.bridges.len();
+    book.bridges.retain(|b| !b.is_overpass || network.segments.iter().any(|s| s.id == b.segment_id));
+    let mut changed = book.bridges.len() != before;
+
+    let ground = |p: Vec2| match params.as_deref() {
+        Some(pr) => {
+            super::terrain_conform::sample_height_norm(p.x, p.y, pr, heights.as_deref()) * pr.elevation_range_m
+        }
+        None => 0.0,
+    };
+
+    let segs: Vec<&super::corridor_network::CorridorSegment> = network.segments.iter().collect();
+    for lower in &segs {
+        // Limited-access (motorway) stays at grade; the crossing line gets the elevated deck.
+        if !lower.kind.limited_access() {
+            continue;
+        }
+        let low_pts: Vec<Vec2> = lower.nodes.iter().copied().map(centre).collect();
+        for upper in &segs {
+            if upper.id == lower.id || upper.kind.limited_access() {
+                continue;
+            }
+            let up_pts: Vec<Vec2> = upper.nodes.iter().copied().map(centre).collect();
+            for w_u in up_pts.windows(2) {
+                for w_l in low_pts.windows(2) {
+                    let Some((t, _)) = line_crossing(w_u[0], w_u[1], w_l[0], w_l[1]) else {
+                        continue;
+                    };
+                    let mid = w_u[0] + (w_u[1] - w_u[0]) * t;
+                    let exists = book.bridges.iter().any(|b| {
+                        b.is_overpass
+                            && b.segment_id == upper.id
+                            && ((b.a + b.b) * 0.5).distance(mid) < OVERPASS_HALF_SPAN_TILES
+                    });
+                    if exists {
+                        continue;
+                    }
+                    book.bridges.push(overpass_for_crossing(
+                        upper.id,
+                        &upper.kind,
+                        w_u[0],
+                        w_u[1],
+                        t,
+                        ground(mid),
+                    ));
+                    changed = true;
+                }
             }
         }
     }
@@ -418,6 +624,9 @@ pub fn bridge_flood_damage_system(
     let flow = |t: IVec2| water.flow(t);
     let mut changed = false;
     for i in 0..book.bridges.len() {
+        if book.bridges[i].is_overpass {
+            continue;
+        }
         let rec = book.bridges[i].clone();
         let mut over_any = false;
         let mut peak = rec.peak_load;
@@ -778,5 +987,36 @@ mod tests {
         assert_eq!(book.edge_state(Vec2::new(8.5, 30.5), Vec2::new(22.5, 30.5)), None);
         book.bridges[0].sections[0].fallen = true;
         assert_eq!(book.edge_state(p, q), Some(BridgeEdgeState::Closed));
+    }
+
+    #[test]
+    fn overpass_deck_sits_above_ground_at_a_motorway_crossing() {
+        let op = overpass_for_crossing(
+            3,
+            &CorridorKind::Road {
+                tier: RoadTier::Gravel,
+                lanes: 2,
+            },
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 40.0),
+            0.5,
+            100.0,
+        );
+        assert!(op.is_overpass);
+        assert!((op.deck_m - (100.0 + OVERPASS_CLEARANCE_M)).abs() < 1e-3);
+        assert!(op.a.distance(op.b) > 2.0);
+    }
+
+    #[test]
+    fn b3_repair_restores_fallen_sections() {
+        let mut b = bridge(BridgeType::Bailey, 10.0);
+        b.sections[0].fallen = true;
+        b.sections[0].integrity = 0.0;
+        b.sections[0].dropped_by = Some(BridgeDamageCause::Blast);
+        assert_eq!(repair_bridge_record(&mut b), 1);
+        assert!(!b.sections[0].fallen);
+        assert_eq!(b.sections[0].integrity, 1.0);
+        assert!(b.sections[0].dropped_by.is_none());
+        assert!(!b.closed());
     }
 }

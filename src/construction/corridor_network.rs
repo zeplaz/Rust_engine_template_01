@@ -48,7 +48,8 @@ impl CorridorKind {
         }
     }
 
-    fn limited_access(&self) -> bool {
+    #[must_use]
+    pub fn limited_access(&self) -> bool {
         self.road_tier().is_some_and(RoadTier::limited_access)
     }
 
