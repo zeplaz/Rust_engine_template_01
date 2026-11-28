@@ -155,6 +155,7 @@ impl Plugin for EnginePlugin {
             .add_plugins(crate::render::WorldMapVegetationMeshPlugin)
             .add_plugins(crate::render::PixelWorldViewPlugin)
             .add_plugins(crate::gui::FrontControlsPlugin)
+            .add_plugins(crate::gui::FireControlUiPlugin)
             .add_plugins(crate::render::WorldMapFrontMeshPlugin)
             .add_plugins(TransportSimulationPlugin)
             .add_plugins(crate::engine::PlayScenarioPlugin)

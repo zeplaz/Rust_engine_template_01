@@ -12,6 +12,15 @@ either closed below or retired with the witness system.
 
 ## Open
 
+### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (IMPLEMENTED)
+
+Strike Package planner: authoring book ≠ ECS runtime; ARTILLERY/MISSILE/DRONE/AIR; F7 targeting / F8 panel; `strike_packages_v1.ron` save. Lib acceptance tests green (`fire_mission` ×6).
+
+| Item | Who | Note |
+|:---|:---|:---|
+| Operator playcheck (F7/F8, mobile scoot) | operator | optional hands-on |
+| DamFlood still on shared StrikeOrder + CEP path | coder | `apply_cep_offset` on strike drain |
+
 ### 1. Roads and rail — [`plan_roads_v1.md`](plan_roads_v1.md) (OPEN)
 
 In code: road tiers, congestion (BPR), bridges (type pick, flood scour/collapse, fire, blast), works bills hauled by trucks, grading, line tool, ghosts, merged line panel, panel drag.

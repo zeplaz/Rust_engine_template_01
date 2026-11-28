@@ -118,7 +118,21 @@ impl StrikeOrderQueue {
     }
 }
 
-/// Drain strike orders into ballistic flights (metres throughout).
+/// Deterministic CEP offset (metres) from seed — used by strike orders + fire missions.
+#[must_use]
+pub fn apply_cep_offset(target: Vec2, cep_m: f32, seed: u64) -> Vec2 {
+    if cep_m <= 0.0 {
+        return target;
+    }
+    // Box-Muller-ish cheap hash → unit disk scaled by CEP.
+    let a = ((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)) >> 33) as f32 / u32::MAX as f32;
+    let b = ((seed.wrapping_mul(0xC2B2_AE3D_27D4_EB4F)) >> 33) as f32 / u32::MAX as f32;
+    let angle = a * std::f32::consts::TAU;
+    let radius = cep_m * b.sqrt();
+    target + Vec2::new(angle.cos() * radius, angle.sin() * radius)
+}
+
+/// Drain strike orders into ballistic flights (metres throughout). Applies CEP from warhead def.
 pub fn apply_strike_orders_system(
     mut queue: ResMut<StrikeOrderQueue>,
     catalog: Res<WarheadCatalog>,
@@ -143,10 +157,21 @@ pub fn apply_strike_orders_system(
                 order.origin_xz_m,
             );
         }
+        let seed = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            order.origin_xz_m.x.to_bits().hash(&mut h);
+            order.origin_xz_m.y.to_bits().hash(&mut h);
+            order.target_xz_m.x.to_bits().hash(&mut h);
+            order.target_xz_m.y.to_bits().hash(&mut h);
+            order.warhead_id.hash(&mut h);
+            h.finish()
+        };
+        let aim = apply_cep_offset(order.target_xz_m, wh.cep_m, seed);
         // Speed ≈ 180 m/s → metres per 1 s sim step (clock may differ; field is m/step).
         book.launch_with_warhead(
             order.origin_xz_m,
-            order.target_xz_m,
+            aim,
             180.0,
             wh,
             super::ballistics::BallisticKind::Missile,
@@ -158,6 +183,14 @@ pub fn apply_strike_orders_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cep_offset_is_deterministic() {
+        let a = apply_cep_offset(Vec2::new(100.0, 200.0), 18.0, 42);
+        let b = apply_cep_offset(Vec2::new(100.0, 200.0), 18.0, 42);
+        assert_eq!(a, b);
+        assert!(a.distance(Vec2::new(100.0, 200.0)) <= 18.0 + 1e-3);
+    }
 
     #[test]
     fn warhead_yield_scales_radius() {

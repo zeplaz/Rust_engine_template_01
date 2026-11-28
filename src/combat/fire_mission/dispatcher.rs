@@ -1,0 +1,427 @@
+//! Fire-control dispatcher: queues rows onto FireCapable, mobility, preemption, completion.
+
+use bevy::prelude::*;
+
+use super::book::StrikePackageBook;
+use super::capable::{
+    ActiveMissionTask, DeployState, FireCapable, LocalMissionRef, MissionTaskState,
+};
+use super::types::{DistributionMode, PackageStatus, PlatformMobility, RowStatus};
+use crate::combat::formation::CombatClock;
+
+/// Push ACTIVE package rows onto assigned asset local queues (Focus / Distribute / priority).
+pub fn dispatch_strike_packages_system(
+    mut book: ResMut<StrikePackageBook>,
+    mut platforms: Query<(Entity, &Transform, &mut FireCapable, Option<&ActiveMissionTask>)>,
+) {
+    // Collect platform snapshots for range checks.
+    let mut platform_meta: Vec<(Entity, Vec2, FireDomainMobility)> = platforms
+        .iter()
+        .map(|(e, xf, fc, _)| {
+            (
+                e,
+                Vec2::new(xf.translation.x, xf.translation.z),
+                FireDomainMobility {
+                    mobility: fc.mobility,
+                    min_range_m: fc.min_range_m,
+                    max_range_m: fc.max_range_m,
+                },
+            )
+        })
+        .collect();
+    platform_meta.sort_by_key(|(e, _, _)| e.to_bits());
+
+    // Sort packages by queue_priority descending (preemption: higher runs first).
+    let mut order: Vec<usize> = (0..book.packages.len()).collect();
+    order.sort_by(|&a, &b| {
+        book.packages[b]
+            .queue_priority
+            .cmp(&book.packages[a].queue_priority)
+            .then_with(|| book.packages[a].package_id.cmp(&book.packages[b].package_id))
+    });
+
+    for pi in order {
+        let pkg = &mut book.packages[pi];
+        if !matches!(
+            pkg.status,
+            PackageStatus::Active | PackageStatus::Pending | PackageStatus::Queued
+        ) {
+            continue;
+        }
+
+        // Pending → need ≥1 assigned asset Deployed (or Fixed).
+        if matches!(pkg.status, PackageStatus::Pending) {
+            let any_ready = pkg.assigned_assets.iter().any(|key| {
+                platforms.iter().any(|(e, _, fc, _)| {
+                    e.to_bits() == *key
+                        && (matches!(fc.deploy_state, DeployState::Deployed)
+                            || matches!(fc.mobility, PlatformMobility::Fixed))
+                })
+            });
+            if any_ready && !pkg.assigned_assets.is_empty() {
+                pkg.status = PackageStatus::Active;
+            } else {
+                // Kick mobile assets toward range of first waiting target.
+                if let Some(t) = pkg.targets.iter().find(|t| {
+                    matches!(t.row_status, RowStatus::Waiting | RowStatus::OutOfRange)
+                }) {
+                    let target = t.pos_vec2();
+                    for key in &pkg.assigned_assets {
+                        for (e, xf, mut fc, task) in platforms.iter_mut() {
+                            if e.to_bits() != *key || task.is_some() {
+                                continue;
+                            }
+                            if matches!(
+                                fc.mobility,
+                                PlatformMobility::MobileEmplaced
+                                    | PlatformMobility::MobileShootAndScoot
+                            ) && matches!(
+                                fc.deploy_state,
+                                DeployState::Undeployed | DeployState::Deployed
+                            ) {
+                                let origin = Vec2::new(xf.translation.x, xf.translation.z);
+                                if !fc.in_range(origin, target) {
+                                    fc.deploy_state = DeployState::MovingToRange;
+                                    fc.deploy_timer_sec = (origin.distance(target)
+                                        / fc.max_range_m.max(1.0)
+                                        * 30.0)
+                                        .clamp(5.0, 120.0);
+                                } else if !matches!(fc.deploy_state, DeployState::Deployed) {
+                                    fc.deploy_state = DeployState::Deploying;
+                                    fc.deploy_timer_sec = fc.setup_duration_sec;
+                                }
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+
+        if !matches!(pkg.status, PackageStatus::Active) {
+            continue;
+        }
+
+        // Mark OOR for fixed platforms; skip without blocking package.
+        for t in pkg.targets.iter_mut() {
+            if !matches!(t.row_status, RowStatus::Waiting | RowStatus::OutOfRange) {
+                continue;
+            }
+            let target = t.pos_vec2();
+            let mut any_in = false;
+            let mut any_fixed_oor = false;
+            for key in &pkg.assigned_assets {
+                if let Some((_, origin, meta)) = platform_meta
+                    .iter()
+                    .find(|(e, _, _)| e.to_bits() == *key)
+                {
+                    let d = origin.distance(target);
+                    let in_r = d >= meta.min_range_m && d <= meta.max_range_m;
+                    if in_r {
+                        any_in = true;
+                    } else if matches!(meta.mobility, PlatformMobility::Fixed) {
+                        any_fixed_oor = true;
+                    }
+                }
+            }
+            if !any_in && any_fixed_oor {
+                t.row_status = RowStatus::OutOfRange;
+            } else if any_in && matches!(t.row_status, RowStatus::OutOfRange) {
+                t.row_status = RowStatus::Waiting;
+            }
+        }
+
+        let waiting: Vec<usize> = pkg
+            .targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| matches!(t.row_status, RowStatus::Waiting))
+            .map(|(i, _)| i)
+            .collect();
+        if waiting.is_empty() {
+            let all_terminal = pkg.targets.iter().all(|t| {
+                matches!(
+                    t.row_status,
+                    RowStatus::Done | RowStatus::OutOfRange
+                )
+            });
+            if all_terminal && !pkg.targets.is_empty() {
+                let any_done = pkg.targets.iter().any(|t| matches!(t.row_status, RowStatus::Done));
+                pkg.status = if any_done {
+                    PackageStatus::Completed
+                } else {
+                    PackageStatus::Queued // all OOR — hold
+                };
+            }
+            continue;
+        }
+
+        match pkg.distribution_mode {
+            DistributionMode::Focus => {
+                if let Some(&ti) = waiting.first() {
+                    let target_id = pkg.targets[ti].target_id.clone();
+                    let pos = pkg.targets[ti].pos_vec2();
+                    let volley = pkg.targets[ti].volley_size.max(1);
+                    let priority = pkg.queue_priority;
+                    let package_id = pkg.package_id.clone();
+                    for key in pkg.assigned_assets.clone() {
+                        try_assign_task(
+                            &mut platforms,
+                            key,
+                            &package_id,
+                            &target_id,
+                            pos,
+                            volley,
+                            priority,
+                            &mut pkg.targets[ti].row_status,
+                        );
+                    }
+                }
+            }
+            DistributionMode::Distribute => {
+                let assets = pkg.assigned_assets.clone();
+                let package_id = pkg.package_id.clone();
+                let priority = pkg.queue_priority;
+                for (slot, &ti) in waiting.iter().enumerate() {
+                    let Some(&key) = assets.get(slot % assets.len().max(1)) else {
+                        break;
+                    };
+                    let target_id = pkg.targets[ti].target_id.clone();
+                    let pos = pkg.targets[ti].pos_vec2();
+                    let volley = pkg.targets[ti].volley_size.max(1);
+                    try_assign_task(
+                        &mut platforms,
+                        key,
+                        &package_id,
+                        &target_id,
+                        pos,
+                        volley,
+                        priority,
+                        &mut pkg.targets[ti].row_status,
+                    );
+                }
+            }
+        }
+    }
+}
+
+struct FireDomainMobility {
+    mobility: PlatformMobility,
+    min_range_m: f32,
+    max_range_m: f32,
+}
+
+fn try_assign_task(
+    platforms: &mut Query<(Entity, &Transform, &mut FireCapable, Option<&ActiveMissionTask>)>,
+    asset_key: u64,
+    package_id: &str,
+    target_id: &str,
+    pos: Vec2,
+    _volley: u32,
+    priority: i32,
+    row_status: &mut RowStatus,
+) {
+    for (e, xf, mut fc, task) in platforms.iter_mut() {
+        if e.to_bits() != asset_key {
+            continue;
+        }
+        // Preemption: if busy on lower-priority continuous work, finish chamber then queue.
+        if let Some(active) = task {
+            if active.package_id != package_id {
+                // Leave active; enqueue for after volley.
+                if !fc
+                    .local_mission_queue
+                    .iter()
+                    .any(|r| r.package_id == package_id && r.target_id == target_id)
+                {
+                    fc.enqueue(LocalMissionRef {
+                        package_id: package_id.to_string(),
+                        target_id: target_id.to_string(),
+                        queue_priority: priority,
+                    });
+                }
+                return;
+            }
+            return;
+        }
+        let origin = Vec2::new(xf.translation.x, xf.translation.z);
+        if !fc.in_range(origin, pos) {
+            if matches!(fc.mobility, PlatformMobility::Fixed) {
+                *row_status = RowStatus::OutOfRange;
+                return;
+            }
+            fc.deploy_state = DeployState::MovingToRange;
+            fc.deploy_timer_sec = 20.0;
+            fc.enqueue(LocalMissionRef {
+                package_id: package_id.to_string(),
+                target_id: target_id.to_string(),
+                queue_priority: priority,
+            });
+            return;
+        }
+        if !matches!(fc.deploy_state, DeployState::Deployed)
+            && !matches!(fc.mobility, PlatformMobility::Fixed)
+        {
+            fc.deploy_state = DeployState::Deploying;
+            fc.deploy_timer_sec = fc.setup_duration_sec;
+            fc.enqueue(LocalMissionRef {
+                package_id: package_id.to_string(),
+                target_id: target_id.to_string(),
+                queue_priority: priority,
+            });
+            return;
+        }
+        *row_status = RowStatus::Engaging;
+        // Commands deferred: spawn ActiveMissionTask via companion system.
+        fc.enqueue(LocalMissionRef {
+            package_id: package_id.to_string(),
+            target_id: target_id.to_string(),
+            queue_priority: priority,
+        });
+        fc.deploy_state = DeployState::Busy;
+    }
+}
+
+/// Attach ActiveMissionTask from local queue head when idle + deployed.
+pub fn activate_queued_missions_system(
+    mut commands: Commands,
+    book: Res<StrikePackageBook>,
+    mut platforms: Query<(Entity, &mut FireCapable), Without<ActiveMissionTask>>,
+) {
+    for (entity, mut fc) in platforms.iter_mut() {
+        if fc.local_mission_queue.is_empty() {
+            continue;
+        }
+        if !matches!(fc.deploy_state, DeployState::Deployed | DeployState::Busy)
+            && !matches!(fc.mobility, PlatformMobility::Fixed)
+        {
+            continue;
+        }
+        let head = fc.local_mission_queue.remove(0);
+        let Some(pkg) = book.get(&head.package_id) else {
+            continue;
+        };
+        if !matches!(pkg.status, PackageStatus::Active) {
+            // Re-queue if package paused.
+            if matches!(pkg.status, PackageStatus::Paused | PackageStatus::Queued) {
+                fc.local_mission_queue.insert(0, head);
+            }
+            continue;
+        }
+        let Some(row) = pkg.targets.iter().find(|t| t.target_id == head.target_id) else {
+            continue;
+        };
+        if matches!(row.row_status, RowStatus::Done | RowStatus::OutOfRange) {
+            continue;
+        }
+        commands.entity(entity).insert(ActiveMissionTask {
+            package_id: head.package_id,
+            target_id: head.target_id,
+            remaining_rounds_in_volley: row.volley_size.max(1),
+            locked_target_pos: row.pos_vec2(),
+            state: MissionTaskState::Aiming,
+            timer_sec: 0.5,
+        });
+        fc.deploy_state = DeployState::Busy;
+    }
+}
+
+/// Tick mobility timers + task aim/reload/scoot.
+pub fn tick_fire_platform_timers_system(
+    mut commands: Commands,
+    clock: Option<Res<CombatClock>>,
+    mut book: ResMut<StrikePackageBook>,
+    mut platforms: Query<(Entity, &mut Transform, &mut FireCapable, Option<&mut ActiveMissionTask>)>,
+) {
+    let dt = clock.map(|c| c.dt_s.max(0.0)).unwrap_or(1.0 / 30.0);
+
+    for (entity, mut xf, mut fc, task) in platforms.iter_mut() {
+        // Mobility timers
+        if fc.deploy_timer_sec > 0.0 {
+            fc.deploy_timer_sec = (fc.deploy_timer_sec - dt).max(0.0);
+            if fc.deploy_timer_sec <= 0.0 {
+                match fc.deploy_state {
+                    DeployState::MovingToRange => {
+                        fc.deploy_state = DeployState::Deploying;
+                        fc.deploy_timer_sec = fc.setup_duration_sec;
+                    }
+                    DeployState::Deploying => {
+                        fc.deploy_state = DeployState::Deployed;
+                    }
+                    DeployState::Packing => {
+                        fc.deploy_state = DeployState::Displacing;
+                        fc.deploy_timer_sec = 8.0;
+                        // Scoot offset along +X (deterministic).
+                        let d = fc.scoot_distance_m.clamp(150.0, 300.0);
+                        xf.translation.x += d;
+                    }
+                    DeployState::Displacing => {
+                        fc.deploy_state = DeployState::Deploying;
+                        fc.deploy_timer_sec = fc.setup_duration_sec;
+                    }
+                    DeployState::Reloading => {
+                        fc.deploy_state = DeployState::Deployed;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let Some(mut task) = task else {
+            continue;
+        };
+
+        if task.timer_sec > 0.0 {
+            task.timer_sec = (task.timer_sec - dt).max(0.0);
+        }
+
+        match task.state {
+            MissionTaskState::Aiming if task.timer_sec <= 0.0 => {
+                task.state = MissionTaskState::Firing;
+            }
+            MissionTaskState::Reloading if task.timer_sec <= 0.0 => {
+                task.state = MissionTaskState::Firing;
+            }
+            MissionTaskState::Holding => {
+                // Shoot-and-scoot after volley done.
+                let scoot = book.get(&task.package_id).and_then(|p| {
+                    p.targets
+                        .iter()
+                        .find(|t| t.target_id == task.target_id)
+                        .and_then(|t| match &t.domain_params {
+                            super::types::DomainParams::Artillery {
+                                shoot_and_scoot, ..
+                            } => Some(*shoot_and_scoot),
+                            _ => None,
+                        })
+                });
+                if scoot.unwrap_or(false)
+                    || matches!(fc.mobility, PlatformMobility::MobileShootAndScoot)
+                {
+                    fc.deploy_state = DeployState::Packing;
+                    fc.deploy_timer_sec = fc.packup_duration_sec;
+                } else {
+                    fc.deploy_state = DeployState::Deployed;
+                }
+                commands.entity(entity).remove::<ActiveMissionTask>();
+            }
+            _ => {}
+        }
+    }
+
+    // Resume QUEUED packages when higher priority clears.
+    let busy_priorities: Vec<i32> = book
+        .packages
+        .iter()
+        .filter(|p| matches!(p.status, PackageStatus::Active))
+        .map(|p| p.queue_priority)
+        .collect();
+    let max_busy = busy_priorities.iter().copied().max();
+    for p in book.packages.iter_mut() {
+        if matches!(p.status, PackageStatus::Queued) {
+            if max_busy.is_none_or(|m| p.queue_priority >= m) {
+                p.status = PackageStatus::Active;
+            }
+        }
+    }
+}

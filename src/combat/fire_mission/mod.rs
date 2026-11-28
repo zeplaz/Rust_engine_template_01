@@ -1,0 +1,70 @@
+//! PLAN-FIRE-MISSION-CONTROL-v1 — Strike Package planner (authoring book + ECS runtime).
+
+pub mod acceptance;
+pub mod adapters;
+pub mod book;
+pub mod bootstrap;
+pub mod capable;
+pub mod dispatcher;
+pub mod persistence;
+pub mod snapshot;
+pub mod types;
+
+pub use adapters::emit_fire_mission_launches_system;
+pub use book::{
+    apply_strike_package_intents, apply_strike_package_intents_system, StrikePackageBook,
+    StrikePackageIntent, StrikePackageIntentQueue,
+};
+pub use bootstrap::ensure_fire_capable_platforms_system;
+pub use capable::{
+    ActiveMissionTask, AirSortie, AirbaseSite, ArtilleryMagazine, DeployState, DroneLoiter,
+    FireCapable, LocalMissionRef, MissionTaskState,
+};
+pub use dispatcher::{
+    activate_queued_missions_system, dispatch_strike_packages_system, tick_fire_platform_timers_system,
+};
+pub use persistence::{
+    hydrate_strike_package_overlay_system, write_strike_package_overlay,
+    write_strike_package_overlay_on_save_flush,
+};
+pub use snapshot::{
+    publish_fire_control_snapshot_system, FireControlSnapshot, FireControlSnapshotRes,
+    FireControlUiState,
+};
+pub use types::*;
+
+use bevy::prelude::*;
+
+/// Registers fire-mission resources and systems (added from [`super::CombatPlugin`]).
+#[derive(Default)]
+pub struct FireMissionPlugin;
+
+impl Plugin for FireMissionPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<StrikePackageBook>()
+            .init_resource::<StrikePackageIntentQueue>()
+            .init_resource::<FireControlSnapshotRes>()
+            .init_resource::<FireControlUiState>()
+            .add_systems(
+                Update,
+                (
+                    ensure_fire_capable_platforms_system,
+                    apply_strike_package_intents_system.after(ensure_fire_capable_platforms_system),
+                    dispatch_strike_packages_system.after(apply_strike_package_intents_system),
+                    activate_queued_missions_system.after(dispatch_strike_packages_system),
+                    tick_fire_platform_timers_system.after(activate_queued_missions_system),
+                    emit_fire_mission_launches_system.after(tick_fire_platform_timers_system),
+                    publish_fire_control_snapshot_system.after(emit_fire_mission_launches_system),
+                )
+                    .after(crate::systems::sim_control::SimControlSystemSet::AdvanceSimTick)
+                    .in_set(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel),
+            )
+            .add_systems(
+                Update,
+                (
+                    write_strike_package_overlay_on_save_flush,
+                    hydrate_strike_package_overlay_system,
+                ),
+            );
+    }
+}

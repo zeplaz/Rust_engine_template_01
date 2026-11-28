@@ -37,6 +37,7 @@ mod main_menu;
 mod splash;
 mod ui_gates;
 pub mod drone_mission_chrome;
+pub mod fire_control;
 pub mod front_controls;
 pub mod selection_filter;
 mod input_bindings;
@@ -79,6 +80,7 @@ pub use crate::construction::BuildPlanningPlugin;
 pub use vfx_fire_test_focus::{
     publish_vfx_fire_test_region, VfxFireTestFocusPlugin, VfxFireTestRegion,
 };
+pub use fire_control::FireControlUiPlugin;
 pub use front_controls::{
     FrontControlsPlugin, FrontControlsSet, FrontDragBox, FrontMapCursor, FrontOrderFeedback, FrontOverlaySettings,
     SelectedFormation,

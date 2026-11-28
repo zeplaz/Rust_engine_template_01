@@ -29,6 +29,7 @@ pub mod toe_demand;
 pub mod toe_refill;
 pub mod front;
 pub mod missile_supply;
+pub mod fire_mission;
 pub mod warheads;
 pub mod orders;
 pub mod personnel_supply;
@@ -101,8 +102,12 @@ pub use missile_supply::{
     MissilePackage, MissileSortieDump,
 };
 pub use warheads::{
-    apply_strike_orders_system, load_warheads, StrikeOrder, StrikeOrderQueue, WarheadCatalog,
-    WarheadDef, WARHEADS_RON,
+    apply_cep_offset, apply_strike_orders_system, load_warheads, StrikeOrder, StrikeOrderQueue,
+    WarheadCatalog, WarheadDef, WARHEADS_RON,
+};
+pub use fire_mission::{
+    FireCapable, FireMissionPlugin, StrikePackageBook, StrikePackageIntent,
+    StrikePackageIntentQueue,
 };
 pub use personnel_supply::PersonnelRestockBook;
 pub use front_stock_pool::{rebuild_front_stock_pool_system, FrontStockPoolFrame};
@@ -127,6 +132,7 @@ impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         crate::systems::sim_control::ensure_sim_step_clock(app);
         app.add_plugins(ballistics::BallisticsPlugin);
+        app.add_plugins(fire_mission::FireMissionPlugin);
         // What the combat systems read / write but other domains own: declared here so the plugin
         // stands on its own (registering an existing resource or message is a no-op).
         app.init_resource::<crate::construction::BlastCraterBook>()
