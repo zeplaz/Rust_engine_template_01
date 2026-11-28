@@ -23,8 +23,9 @@ use crate::render::core::gpu_bind_group_registry::{
     WORLD_FIRE_PARTICLE_EXPANDED_BIND_GROUP, WORLD_FIRE_PARTICLE_SPARK_BIND_GROUP,
 };
 use crate::render::core::gpu_buffer_registry::{
-    FIRE_PARTICLE_EXPANDED_VERTICES_BUFFER, FIRE_PARTICLE_INSTANCES_BUFFER,
-    FIRE_SPARK_STATE_BUFFER, GPUBufferRegistry, RegisteredBufferDescriptor, BufferVisibility,
+    FIRE_PARTICLE_EXPANDED_VERTICES_BUFFER, FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER,
+    FIRE_PARTICLE_INSTANCES_BUFFER, FIRE_SPARK_STATE_BUFFER, GPUBufferRegistry,
+    RegisteredBufferDescriptor, BufferVisibility,
 };
 use crate::render::fire_vfx::{fire_spark_compute_enabled, GpuParticleQuadVertex, WorldFireParticleGpuStorage};
 use crate::render::core::gpu_packed_formats::{fire_particle_expanded_vertex_format, packed_byte_size};
@@ -711,7 +712,13 @@ fn world_fire_particle_draw_pass(
     pass.set_bind_group(2, &expanded_entry.bind_group, &[]);
     pass.set_bind_group(3, &spark_entry.bind_group, &[]);
     pass.set_bind_group(4, dense_entry, &[]);
-    pass.dispatch_workgroups(draw.dispatch_count, 1, 1);
+    // RND-12: prefer GPU-written DispatchIndirectArgs (frustum cull finalize).
+    let registry = world.resource::<GPUBufferRegistry>();
+    if let Some(indirect) = registry.get(FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER) {
+        pass.dispatch_workgroups_indirect(&indirect.buffer, 0);
+    } else {
+        pass.dispatch_workgroups(draw.dispatch_count, 1, 1);
+    }
 }
 
 pub fn sync_particle_draw_dispatch_from_policy(
@@ -842,5 +849,6 @@ mod tests {
         assert_eq!(WORLD_FIRE_PARTICLE_EXPANDED_BIND_GROUP, BindGroupId(3));
         assert_eq!(FIRE_PARTICLE_INSTANCES_BUFFER, BufferId(3));
         assert_eq!(FIRE_PARTICLE_EXPANDED_VERTICES_BUFFER, BufferId(6));
+        assert_eq!(FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER, BufferId(17));
     }
 }

@@ -1,8 +1,11 @@
 //! RND-02 + RND-12 / GPU-CULL.1 — compute frustum cull → compacted instances + indirect args.
 //!
-//! Production caller of [`crate::render::culling::FrustumPlanes`]. Fire expand still reads the
-//! source instance buffer; this pass owns the `DrawIndirectArgs` buffer consumed by
-//! [`super::gpu_fire_particle_raster`].
+//! Production caller of [`crate::render::culling::FrustumPlanes`]. Owns:
+//! - `DrawIndirectArgs` → [`super::gpu_fire_particle_raster`] (`draw_indirect`)
+//! - `DispatchIndirectArgs` → [`super::gpu_particle_draw`] (`dispatch_workgroups_indirect`)
+//!
+//! Expand still reads the CPU-compacted source instance buffer (`prepare_fire_particle_gpu_storage`);
+//! dispatch size follows GPU visible count from finalize.
 
 use std::borrow::Cow;
 
@@ -21,7 +24,8 @@ use crate::render::core::gpu_bind_group_registry::{
 use crate::render::core::gpu_buffer_registry::{
     BufferVisibility, GPUBufferRegistry, RegisteredBufferDescriptor,
     FIRE_PARTICLE_CULLED_INSTANCES_BUFFER, FIRE_PARTICLE_CULL_COUNTER_BUFFER,
-    FIRE_PARTICLE_INDIRECT_DRAW_BUFFER, FIRE_PARTICLE_INSTANCES_BUFFER,
+    FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER, FIRE_PARTICLE_INDIRECT_DRAW_BUFFER,
+    FIRE_PARTICLE_INSTANCES_BUFFER,
 };
 use crate::render::core::gpu_packed_formats::{fire_particle_instance_format, packed_byte_size};
 use crate::render::extraction::extracted_camera_metrics::ExtractedCameraMetrics;
@@ -226,6 +230,7 @@ fn init_fire_frustum_cull_pipeline(
             storage_entry(2, false),
             storage_entry(3, false),
             storage_entry(4, false),
+            storage_entry(5, false),
         ],
     };
     let shader = asset_server.load(FRUSTUM_INSTANCE_CULL_WGSL);
@@ -305,6 +310,22 @@ fn prepare_fire_frustum_cull_bind_groups(
         0,
     );
 
+    let zero_dispatch = DispatchIndirectArgs { x: 0, y: 1, z: 1 };
+    let _ = registry.upload_pod_slice(
+        &render_device,
+        &queue,
+        RegisteredBufferDescriptor {
+            id: FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER,
+            size_bytes: 256,
+            usage: BufferUsages::COPY_DST | BufferUsages::STORAGE | BufferUsages::INDIRECT,
+            visibility: BufferVisibility::ComputeOnly,
+            stride: std::mem::size_of::<DispatchIndirectArgs>() as u32,
+        },
+        1,
+        &[zero_dispatch],
+        0,
+    );
+
     let zero_counter = 0u32;
     let _ = registry.upload_pod_slice(
         &render_device,
@@ -328,6 +349,9 @@ fn prepare_fire_frustum_cull_bind_groups(
         return;
     };
     let Some(indirect) = registry.get(FIRE_PARTICLE_INDIRECT_DRAW_BUFFER) else {
+        return;
+    };
+    let Some(dispatch) = registry.get(FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER) else {
         return;
     };
     let Some(counter) = registry.get(FIRE_PARTICLE_CULL_COUNTER_BUFFER) else {
@@ -382,6 +406,14 @@ fn prepare_fire_frustum_cull_bind_groups(
                     size: None,
                 }),
             },
+            BindGroupEntry {
+                binding: 5,
+                resource: BindingResource::Buffer(BufferBinding {
+                    buffer: &dispatch.buffer,
+                    offset: 0,
+                    size: None,
+                }),
+            },
         ],
     );
     bind_registry.insert(
@@ -403,6 +435,10 @@ fn prepare_fire_frustum_cull_bind_groups(
             BindGroupBufferBinding {
                 buffer_id: FIRE_PARTICLE_CULL_COUNTER_BUFFER,
                 buffer_version: counter.version,
+            },
+            BindGroupBufferBinding {
+                buffer_id: FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER,
+                buffer_version: dispatch.version,
             },
         ],
     );
@@ -502,6 +538,9 @@ mod tests {
         assert!(src.contains("fn finalize_indirect"));
         assert!(src.contains("atomicAdd"));
         assert!(src.contains("DrawIndirectArgs"));
+        assert!(src.contains("DispatchIndirectArgs"));
+        assert!(src.contains("binding(5)"));
+        assert_eq!(PARTICLE_WORKGROUP, 64, "WGSL finalize expand_wg must match PARTICLE_WORKGROUP");
     }
 
     #[test]

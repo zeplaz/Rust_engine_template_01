@@ -1,6 +1,6 @@
 # Open work board
 
-**Updated:** 2026-11-27 · **Branch:** `master` · **Bevy 0.20**.
+**Updated:** 2026-11-28 · **Branch:** `master` · **Bevy 0.20**.
 
 This is the one list of open work. Each item links the plan that owns it; the plan has the detail.
 How to check a run: [`AGENTS.md`](../../AGENTS.md) "Review path" (`sim_run_dump.json` → `tools/sim_review/score_dump.py`).
@@ -18,7 +18,8 @@ either closed below or retired with the witness system.
 
 | Item | Who | Note |
 |:---|:---|:---|
-| Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless acceptance green; need live UI pass |
+| Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless green; P0 chrome shipped (F7/F8 + FIRE + drag) — live storm/override pass still open |
+| Play UI P1 (strip overflow, fold OBJ into tray, other window drag) | designer / coder | Packet: [`plan_play_ui_legacy_review_v1.md`](plan_play_ui_legacy_review_v1.md) |
 | D-7 bridge labour/materials gate (shared with roads B-3) | coder | Repair queue exists; economy gate deferred |
 | Interchange look polish | designer / coder | Overpass deck shipped; visual refine open |
 
@@ -51,7 +52,7 @@ Ledger [`ref_books_index/adoption.tsv`](ref_books_index/adoption.tsv): **125 ADO
 | Row | State | Gap |
 |:---|:---|:---|
 | RND-02 | PARTIAL | veg GPU instance buffer unwired; PVS / portals deferred |
-| RND-12 | PARTIAL | fire particle expand still counts on CPU (not `dispatch_indirect`) |
+| RND-12 | PARTIAL | expand `dispatch_workgroups_indirect` shipped; CPU compact + `instance_count` remain |
 | EXEC-05 | PARTIAL (locked) | attention scaffold is enough; more consumers are their own slices |
 | DEFER ×9 | waiting on triggers | LEARN-02, TAC-10, RND-06, RND-07, TAC-14, ANIM-03, PHYS-11, DEC-09, DES-03 |
 

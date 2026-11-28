@@ -1,6 +1,6 @@
 // RND-02 / RND-12 — GPU frustum sphere cull for fire particle instances (GPU-CULL.1).
 // Book: GEA 4e Vol II §11.5.1.2 — sphere vs six planes (`h_i >= -radius`).
-// Writes compacted instances + DrawIndirectArgs for the fire raster (`draw_indirect`).
+// Writes compacted instances + DrawIndirectArgs (raster) + DispatchIndirectArgs (expand).
 
 struct CullParams {
     /// Inward planes as (n.xyz, d) — matches CPU `Plane4`.
@@ -27,11 +27,20 @@ struct DrawIndirectArgs {
     first_instance: u32,
 }
 
+/// wgpu / Bevy `DispatchIndirectArgs` — workgroup counts for `dispatch_workgroups_indirect`.
+/// `x` ceil uses 64 to match `fire_particle.wgsl` expand `@workgroup_size(64)`.
+struct DispatchIndirectArgs {
+    x: u32,
+    y: u32,
+    z: u32,
+}
+
 @group(0) @binding(0) var<uniform> params: CullParams;
 @group(0) @binding(1) var<storage, read> instances: array<GpuParticleInstance>;
 @group(0) @binding(2) var<storage, read_write> compacted: array<GpuParticleInstance>;
 @group(0) @binding(3) var<storage, read_write> indirect: DrawIndirectArgs;
 @group(0) @binding(4) var<storage, read_write> visible_counter: atomic<u32>;
+@group(0) @binding(5) var<storage, read_write> dispatch: DispatchIndirectArgs;
 
 fn plane_h(plane: vec4<f32>, p: vec3<f32>) -> f32 {
     return dot(plane.xyz, p) + plane.w;
@@ -72,4 +81,9 @@ fn finalize_indirect() {
     indirect.instance_count = 1u;
     indirect.first_vertex = 0u;
     indirect.first_instance = 0u;
+    // Expand workgroup size must stay locked to PARTICLE_WORKGROUP / fire_particle.wgsl.
+    let expand_wg = 64u;
+    dispatch.x = (visible + expand_wg - 1u) / expand_wg;
+    dispatch.y = 1u;
+    dispatch.z = 1u;
 }

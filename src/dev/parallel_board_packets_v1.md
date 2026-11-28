@@ -74,10 +74,10 @@ DF-10: [ ] BLOCKED [ ] lock baseline_dam_v1.json
 - Touch: `world_map_vegetation_mesh.rs`, `vegetation_species.rs`, veg shaders.
 - **DEFER:** PVS / portals.
 
-### RND-12 — next slice: fire expand `dispatch_indirect`
-- Cull finalize writes `DispatchIndirectArgs`; `gpu_particle_draw` uses `dispatch_indirect` instead of CPU `dispatch_workgroups`.
-- Touch: `frustum_instance_cull.wgsl`, `gpu_buffer_registry.rs`, `gpu_frustum_cull.rs`, `gpu_particle_draw.rs`.
-- **DEFER:** meshlets; full GPU emit without CPU pre-compact.
+### RND-12 — expand indirect (**slice landed 2026-11-28**)
+- Cull finalize writes `DispatchIndirectArgs`; expand uses `dispatch_workgroups_indirect` via `FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER`.
+- **Still open:** CPU-compacted particle source + CPU `instance_count` uniform; full GPU emit without pre-compact.
+- **DEFER:** meshlets.
 
 ---
 

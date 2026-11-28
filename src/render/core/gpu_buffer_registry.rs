@@ -69,6 +69,8 @@ pub const FIRE_PARTICLE_CULLED_INSTANCES_BUFFER: BufferId = BufferId(14);
 pub const FIRE_PARTICLE_INDIRECT_DRAW_BUFFER: BufferId = BufferId(15);
 /// Atomic visible counter for frustum cull compute (u32).
 pub const FIRE_PARTICLE_CULL_COUNTER_BUFFER: BufferId = BufferId(16);
+/// `DispatchIndirectArgs` for fire particle expand (`dispatch_workgroups_indirect`).
+pub const FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER: BufferId = BufferId(17);
 
 /// Prevents accidental cross-graph buffer sharing until explicitly allowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -384,6 +386,7 @@ mod tests {
         assert_eq!(FIRE_PARTICLE_CULLED_INSTANCES_BUFFER, BufferId(14));
         assert_eq!(FIRE_PARTICLE_INDIRECT_DRAW_BUFFER, BufferId(15));
         assert_eq!(FIRE_PARTICLE_CULL_COUNTER_BUFFER, BufferId(16));
+        assert_eq!(FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER, BufferId(17));
     }
 
     #[test]
