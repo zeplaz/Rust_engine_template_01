@@ -3,7 +3,8 @@
 //! Click to start, click to add a bend; double-click, Enter, or click an existing line to finish;
 //! Backspace / RMB removes the last point; Esc cancels; Shift locks the stretch to 15° steps;
 //! drag a placed point to move it. The preview follows the cursor from the first click (no
-//! modifier) and every stretch is judged live by [`check_corridor_path`].
+//! modifier) and every stretch is judged live by [`check_corridor_path`]. Over a HUD panel the
+//! rubber band drops so the ghost stays at the last clicked point (not the panel edge).
 
 use bevy::prelude::*;
 
@@ -134,28 +135,33 @@ pub fn update_road_path_preview_system(
         return;
     };
     let rail = kind == CorridorToolKind::Rail;
-    // Over a panel (the sheet, the picker) the rubber band stays where the map cursor left it.
-    if crate::gui::hud::simulation_pointer_gate::simulation_tool_pointer(pick.gate.as_deref())
-        != SimulationToolPointer::Free
-        && !placement.assist_requested
-    {
-        return;
-    }
-    let cursor = pick.cursor_world().map(|raw| {
-        let placed = snap_placement(raw, snap.as_ref(), roads.as_ref(), rail);
-        feedback.snap_hint = placed.target.as_ref().map(SnapTarget::hint_label);
-        let joins = placed.target.as_ref().is_some_and(SnapTarget::joins_line);
-        let mut w = placed.world;
-        let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-        if shift && !joins {
-            if let Some(&last) = placement.control_points.last() {
-                w = angle_locked(last, w);
-            }
+    let pointer = crate::gui::hud::simulation_pointer_gate::simulation_tool_pointer(pick.gate.as_deref());
+    let over_panel = pointer != SimulationToolPointer::Free && !placement.assist_requested;
+    // Esc-pin or over a panel: no rubber-band snake — locked click points only (Build / Enter).
+    let hold_snake = placement.snake_suppressed || over_panel;
+    if hold_snake {
+        if placement.cursor.is_none() && !placement.cursor_joins_line && placement.preview_key != 0 {
+            return;
         }
-        (conform_vec3(w, pick.params.as_ref(), pick.height_grid()), joins)
-    });
-    placement.cursor = cursor.map(|c| c.0);
-    placement.cursor_joins_line = cursor.is_some_and(|c| c.1);
+        placement.cursor = None;
+        placement.cursor_joins_line = false;
+    } else {
+        let cursor = pick.cursor_world().map(|raw| {
+            let placed = snap_placement(raw, snap.as_ref(), roads.as_ref(), rail);
+            feedback.snap_hint = placed.target.as_ref().map(SnapTarget::hint_label);
+            let joins = placed.target.as_ref().is_some_and(SnapTarget::joins_line);
+            let mut w = placed.world;
+            let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+            if shift && !joins {
+                if let Some(&last) = placement.control_points.last() {
+                    w = angle_locked(last, w);
+                }
+            }
+            (conform_vec3(w, pick.params.as_ref(), pick.height_grid()), joins)
+        });
+        placement.cursor = cursor.map(|c| c.0);
+        placement.cursor_joins_line = cursor.is_some_and(|c| c.1);
+    }
 
     // Nothing moved: the checks from last frame still hold.
     let key = {
@@ -408,6 +414,8 @@ pub fn road_path_input_system(
     if !buttons.just_pressed(MouseButton::Left) {
         return;
     }
+    // A map click after Esc-pin resumes the rubber band for the next stretch.
+    placement.snake_suppressed = false;
     let now = time.elapsed_secs_f64();
     let double = clicks.last_click.is_some_and(|(t, p)| now - t < DOUBLE_CLICK_S && p.distance(c2) < DOUBLE_CLICK_TILES);
     clicks.last_click = Some((now, c2));

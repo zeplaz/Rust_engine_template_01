@@ -22,11 +22,20 @@
           blocked: false,
         ),
         (
+          // Light forest / scrub: trucks can push through, but roads / clearings win on time.
+          when_all: ["sparse_vegetation"],
+          when_any: [],
+          cost_multiplier: 3.0,
+          stuck_risk: 0.15,
+          blocked: false,
+        ),
+        (
+          // Dense forest / closed canopy: wheeled freight needs a road or a cleared path.
           when_all: ["dense_vegetation"],
           when_any: [],
-          cost_multiplier: 1.5,
-          stuck_risk: 0.1,
-          blocked: false,
+          cost_multiplier: 1.0,
+          stuck_risk: 0.0,
+          blocked: true,
         ),
       ],
     ),

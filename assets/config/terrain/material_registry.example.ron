@@ -102,6 +102,7 @@
             family: "Forest",
             tags: [
                 "vegetation",
+                "sparse_vegetation",
             ],
             properties: {
                 "warfare.concealment": 0.35,
@@ -113,6 +114,7 @@
             family: "DenseForest",
             tags: [
                 "vegetation",
+                "dense_vegetation",
             ],
             properties: {
                 "warfare.concealment": 0.75,

@@ -46,6 +46,9 @@ pub struct ActiveRoadPlacement {
     pub assist_note: Option<String>,
     /// Hash of what the preview checks were computed from (skip when unchanged).
     pub preview_key: u64,
+    /// Esc (or explicit pin): hide the rubber-band snake; keep clicked control points so Build /
+    /// Enter can commit without the ghost chasing the cursor over the panel.
+    pub snake_suppressed: bool,
 }
 
 impl Default for ActiveRoadPlacement {
@@ -66,6 +69,7 @@ impl Default for ActiveRoadPlacement {
             assist_requested: false,
             assist_note: None,
             preview_key: 0,
+            snake_suppressed: false,
         }
     }
 }
@@ -81,6 +85,18 @@ impl ActiveRoadPlacement {
         self.dragging = None;
         self.bridge_choice = None;
         self.assist_note = None;
+        self.preview_key = 0;
+        self.snake_suppressed = false;
+        self.cursor = None;
+        self.cursor_joins_line = false;
+    }
+
+    /// Pin the rubber band off; keep locked click points for Build / Enter.
+    pub fn suppress_snake(&mut self) {
+        self.snake_suppressed = true;
+        self.cursor = None;
+        self.cursor_joins_line = false;
+        self.dragging = None;
         self.preview_key = 0;
     }
 }

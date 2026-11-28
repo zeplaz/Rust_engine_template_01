@@ -291,6 +291,32 @@ mod tests {
     }
 
     #[test]
+    fn wheeled_blocked_by_dense_vegetation_sparse_only_slows() {
+        let tag_reg = example_tag_registry();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mob = MobilityProfileRegistry::load_from_ron(
+            root
+                .join("assets/config/terrain/mobility_profiles.example.ron")
+                .to_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let p = mob.profiles.iter().find(|x| x.id == "wheeled_logistics").unwrap();
+        let mut dense = TagSet::default();
+        if let Some(id) = tag_reg.tag_id("dense_vegetation") {
+            dense.insert(id);
+        }
+        assert!(evaluate_tile(p, &dense, 0.05, 1.0, &tag_reg, 1.0).blocked);
+        let mut sparse = TagSet::default();
+        if let Some(id) = tag_reg.tag_id("sparse_vegetation") {
+            sparse.insert(id);
+        }
+        let h = evaluate_tile(p, &sparse, 0.05, 1.0, &tag_reg, 1.0);
+        assert!(!h.blocked);
+        assert!((h.cost_mul - 3.0).abs() < 0.01, "sparse cost {}", h.cost_mul);
+    }
+
+    #[test]
     fn traction_mod_multiplies_rule_cost_without_blocking() {
         let tag_reg = example_tag_registry();
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

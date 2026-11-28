@@ -71,7 +71,7 @@
     {
       "name": "turf_forest",
       "family": "Forest",
-      "tags": ["vegetation"],
+      "tags": ["vegetation", "sparse_vegetation"],
       "properties": {
         "warfare.concealment": 0.35
       },
@@ -80,7 +80,7 @@
     {
       "name": "turf_dense_forest",
       "family": "DenseForest",
-      "tags": ["vegetation"],
+      "tags": ["vegetation", "dense_vegetation"],
       "properties": {
         "warfare.concealment": 0.75
       },

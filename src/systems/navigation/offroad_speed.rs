@@ -5,6 +5,7 @@
 //! Inputs, each from its owner (read only):
 //! - land: the cell's tags through the `wheeled_logistics` mobility profile
 //!   ([`crate::terrain::mobility::evaluate_tile`]; cost multiplier → speed, `blocked` → wall);
+//! - stands: young/old/dead/burning woody [`ChunkCellStand`] cells are walls; shrubs slow;
 //! - slope: the dense terrain height (ground deformation included) against the profile's `max_grade`;
 //! - water: [`WaterTileProbe`] depth — a shallow ford is slow, deeper than `ford_max_m` is a wall;
 //! - rubble / craters: [`DebrisRouteBlockBook`] tiles;
@@ -31,8 +32,21 @@ use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix, WorldGenDenseTerrainCache};
 use crate::terrain::material::{TagRegistry, TagSet};
+use crate::systems::ecology::{
+    ChunkCellStand, CELL_BURNING, CELL_DEAD, CELL_OLD, CELL_SHRUB, CELL_YOUNG,
+};
 use crate::terrain::mobility::{evaluate_tile, MobilityProfile, MobilityProfileRegistry};
 use crate::terrain::world_scale_contract::{CHUNK_TILES_SIM, TILE_METRES_GAMEPLAY};
+
+/// Woody stand codes that block wheeled off-road travel (need a road or a clearing).
+#[inline]
+#[must_use]
+fn stand_blocks_wheeled(code: u8) -> bool {
+    matches!(code, CELL_YOUNG | CELL_OLD | CELL_DEAD | CELL_BURNING)
+}
+
+/// Understory that slows trucks but does not wall them.
+const SHRUB_COST_MUL: f32 = 2.0;
 
 /// Water and weather move; the field is rebuilt this often (sim steps = sim seconds) even when
 /// terrain did not. Sim time only, so the field (and the routes it feeds) is the same on every
@@ -150,7 +164,16 @@ pub fn tile_grade(elev: &[f32], w: i32, h: i32, x: i32, y: i32, range_m: f32) ->
 pub struct OffroadTerrainReads<'w, 's> {
     dense: Option<Res<'w, WorldGenDenseTerrainCache>>,
     params: Option<Res<'w, WorldGenParams>>,
-    chunks: Query<'w, 's, (Ref<'static, ChunkCellMatrix>, &'static Chunk, Option<&'static ChunkWeather>)>,
+    chunks: Query<
+        'w,
+        's,
+        (
+            Ref<'static, ChunkCellMatrix>,
+            &'static Chunk,
+            Option<&'static ChunkWeather>,
+            Option<&'static ChunkCellStand>,
+        ),
+    >,
     handles: Option<Res<'w, TerrainRegistriesHandles>>,
     tag_assets: Option<Res<'w, Assets<TagRegistry>>>,
     mobility_assets: Option<Res<'w, Assets<MobilityProfileRegistry>>>,
@@ -219,11 +242,12 @@ pub fn publish_offroad_speed_field_system(
         })
         .unwrap_or_default();
 
-    // Per tile: land rule result (tags) and wetness, from the chunk cells.
+    // Per tile: land rule result (tags), stand cover, and wetness, from the chunk cells.
     let n = (w * h) as usize;
     let mut tags: Vec<Option<TagSet>> = vec![None; n];
+    let mut stand: Vec<u8> = vec![0; n];
     let mut wet: Vec<(f32, f32)> = vec![(0.45, 0.0); n];
-    for (matrix, chunk, weather) in &terrain.chunks {
+    for (matrix, chunk, weather, cell_stand) in &terrain.chunks {
         let origin = chunk.coord * CHUNK_TILES_SIM as i32;
         let (soil, snow) = weather.map_or((0.45, 0.0), |c| (c.soil_moisture, c.snow_depth));
         for ly in 0..matrix.size.y as i32 {
@@ -232,9 +256,13 @@ pub fn publish_offroad_speed_field_system(
                 if t.x < 0 || t.y < 0 || t.x >= w || t.y >= h {
                     continue;
                 }
+                let li = (ly * matrix.size.x as i32 + lx) as usize;
                 let i = (t.y * w + t.x) as usize;
-                tags[i] = matrix.tags.get((ly * matrix.size.x as i32 + lx) as usize).copied();
+                tags[i] = matrix.tags.get(li).copied();
                 wet[i] = (soil, snow);
+                if let Some(s) = cell_stand {
+                    stand[i] = s.render.get(li).copied().unwrap_or(0);
+                }
             }
         }
     }
@@ -245,13 +273,19 @@ pub fn publish_offroad_speed_field_system(
         for x in 0..w {
             let i = (y * w + x) as usize;
             let grade = tile_grade(&dense.elevation, w, h, x, y, params.elevation_range_m);
-            let (cost, blocked) = match (tag_reg, tags[i].as_ref()) {
+            let (mut cost, mut blocked) = match (tag_reg, tags[i].as_ref()) {
                 (Some(reg), Some(ts)) => {
                     let hint = evaluate_tile(&profile, ts, grade, 1.0, reg, 1.0);
                     (hint.cost_mul, hint.blocked)
                 }
                 _ => (1.0, grade > profile.max_grade),
             };
+            let code = stand[i];
+            if stand_blocks_wheeled(code) {
+                blocked = true;
+            } else if code == CELL_SHRUB {
+                cost = cost.max(SHRUB_COST_MUL);
+            }
             let t = IVec2::new(x, y);
             let m = offroad_cell_mul(cost, blocked, water.depth_m(t), rubble.contains(&t), wet[i].0, wet[i].1, tuning);
             walls += u32::from(m <= 0.0);
@@ -286,16 +320,19 @@ mod tests {
     }
 
     #[test]
-    fn forest_mud_snow_and_rubble_slow_a_tile() {
+    fn sparse_forest_mud_snow_and_rubble_slow_a_tile_dense_forest_is_a_wall() {
         let t = tuning();
         let open = offroad_cell_mul(1.0, false, 0.0, false, 0.45, 0.0, &t);
-        let forest = offroad_cell_mul(1.5, false, 0.0, false, 0.45, 0.0, &t);
+        let sparse = offroad_cell_mul(3.0, false, 0.0, false, 0.45, 0.0, &t);
         let mud = offroad_cell_mul(1.0, false, 0.0, false, 1.0, 0.0, &t);
         let snow = offroad_cell_mul(1.0, false, 0.0, false, 0.45, 1.0, &t);
         let rubble = offroad_cell_mul(1.0, false, 0.0, true, 0.45, 0.0, &t);
-        for (name, m) in [("forest", forest), ("mud", mud), ("snow", snow), ("rubble", rubble)] {
+        for (name, m) in [("sparse", sparse), ("mud", mud), ("snow", snow), ("rubble", rubble)] {
             assert!(m < open && m >= MIN_PASSABLE_MUL, "{name} {m}");
         }
+        assert_eq!(offroad_cell_mul(1.0, true, 0.0, false, 0.45, 0.0, &t), 0.0);
+        assert!(stand_blocks_wheeled(CELL_OLD) && stand_blocks_wheeled(CELL_YOUNG));
+        assert!(!stand_blocks_wheeled(CELL_SHRUB));
     }
 
     #[test]
@@ -349,6 +386,18 @@ mod tests {
         let route = crate::systems::navigation::offroad_route(pts, 5.0, Some(&field));
         let straight = crate::economy::logistics::routes::TruckRoute::uniform(vec![a, b], 5.0);
         assert!(route.time_s(12.0) > straight.time_s(12.0) * 1.5, "the detour and ford cost time");
+    }
+
+    #[test]
+    fn sealed_river_does_not_get_a_straight_line_through_water() {
+        use crate::systems::navigation::{plan_truck_tile_waypoints, LogisticsNodeArray, LogisticsPathConcern};
+        // Same river map but the ford is sealed — no land path should invent a water crossing.
+        let mut field = river_map();
+        field.mul[(10 * field.width + 10) as usize] = 0.0;
+        let mut scratch = LogisticsNodeArray::default();
+        let (a, b) = (Vec2::new(3.5, 2.5), Vec2::new(16.5, 2.5));
+        let pts = plan_truck_tile_waypoints(&mut scratch, a, b, LogisticsPathConcern::DEFAULT, None, 0, Some(&field));
+        assert!(pts.len() < 2, "unreachable stays put, got {pts:?}");
     }
 
     #[test]

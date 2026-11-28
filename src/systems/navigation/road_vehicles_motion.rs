@@ -189,8 +189,9 @@ fn concern_for_sink(
 }
 
 /// Tiles the cross-country search may stray outside the leg's bounding box (to get round a lake
-/// or a ridge).
-const CROSS_COUNTRY_MARGIN_TILES: i32 = 24;
+/// or a ridge). A tight box used to fail beside long rivers and then punch a straight line through
+/// water — expand first, then fall back to the whole map before giving up.
+const CROSS_COUNTRY_MARGIN_TILES: i32 = 48;
 
 /// Cross-country waypoint polyline for a truck leg; positions in **tile units**, cell centres out.
 /// With an off-road speed field (RD-2) the search minimises time over it (walls avoided, slow
@@ -208,40 +209,68 @@ pub fn plan_truck_tile_waypoints(
     let (sx, sy) = xz_to_grid(from_xz);
     let (gx, gy) = xz_to_grid(to_xz);
     let field = field.filter(|f| !f.is_empty());
-    let margin = if field.is_some() { CROSS_COUNTRY_MARGIN_TILES } else { 0 };
     let (map_w, map_h) = field.map_or((i32::MAX, i32::MAX), |f| (f.width as i32, f.height as i32));
-    let min_x = (sx.min(gx) - margin).max(0).min(sx.min(gx));
-    let max_x = (sx.max(gx) + margin).min(map_w - 1).max(sx.max(gx));
-    let min_y = (sy.min(gy) - margin).max(0).min(sy.min(gy));
-    let max_y = (sy.max(gy) + margin).min(map_h - 1).max(sy.max(gy));
-    let width = max_x - min_x + 1;
-    let height = max_y - min_y + 1;
-    if width <= 0 || height <= 0 {
-        return vec![from_xz, to_xz];
-    }
-    let start = (sx - min_x, sy - min_y);
-    let goal = (gx - min_x, gy - min_y);
-    let mut tile = |lx: i32, ly: i32| {
-        field.map_or_else(LogisticsTile::default, |f| f.logistics_tile(IVec2::new(lx + min_x, ly + min_y)))
+    // Prefer a local box, then the full map — never invent a straight line through walls.
+    let margins: &[i32] = if field.is_some() {
+        &[CROSS_COUNTRY_MARGIN_TILES, i32::MAX]
+    } else {
+        &[0]
     };
-    let raw_path = logistics_grid_path(
-        width,
-        height,
-        start,
-        goal,
-        &mut tile,
-        concern,
-        forecast,
-        depart_tick,
-        scratch,
-    )
-    .map(|r| r.path)
-    .unwrap_or_else(|| vec![start, goal]);
-    let smooth = smooth_vehicle_tile_path(&raw_path, width, height, &mut tile);
-    smooth
-        .into_iter()
-        .map(|(lx, ly)| Vec2::new((lx + min_x) as f32 + 0.5, (ly + min_y) as f32 + 0.5))
-        .collect()
+    for &margin in margins {
+        let min_x = if margin == i32::MAX {
+            0
+        } else {
+            (sx.min(gx) - margin).max(0).min(sx.min(gx))
+        };
+        let max_x = if margin == i32::MAX {
+            map_w.saturating_sub(1).max(sx.max(gx))
+        } else {
+            (sx.max(gx) + margin).min(map_w - 1).max(sx.max(gx))
+        };
+        let min_y = if margin == i32::MAX {
+            0
+        } else {
+            (sy.min(gy) - margin).max(0).min(sy.min(gy))
+        };
+        let max_y = if margin == i32::MAX {
+            map_h.saturating_sub(1).max(sy.max(gy))
+        } else {
+            (sy.max(gy) + margin).min(map_h - 1).max(sy.max(gy))
+        };
+        let width = max_x - min_x + 1;
+        let height = max_y - min_y + 1;
+        if width <= 0 || height <= 0 {
+            continue;
+        }
+        let start = (sx - min_x, sy - min_y);
+        let goal = (gx - min_x, gy - min_y);
+        let mut tile = |lx: i32, ly: i32| {
+            field.map_or_else(LogisticsTile::default, |f| {
+                f.logistics_tile(IVec2::new(lx + min_x, ly + min_y))
+            })
+        };
+        let Some(raw) = logistics_grid_path(
+            width,
+            height,
+            start,
+            goal,
+            &mut tile,
+            concern,
+            forecast,
+            depart_tick,
+            scratch,
+        ) else {
+            continue;
+        };
+        let smooth = smooth_vehicle_tile_path(&raw.path, width, height, &mut tile);
+        return smooth
+            .into_iter()
+            .map(|(lx, ly)| Vec2::new((lx + min_x) as f32 + 0.5, (ly + min_y) as f32 + 0.5))
+            .collect();
+    }
+    // Unreachable without crossing a wall (deep water / dense stand): stay put rather than drive
+    // through it. The road route wins when one exists; otherwise the order waits on a path.
+    vec![from_xz]
 }
 
 /// Position and heading `fraction` (0..1) of the way along `points` by arc length.
@@ -298,15 +327,24 @@ fn plan_leg_route(
     let offroad = crate::infrastructure::road_tier_table().offroad_speed_mps();
     let mut pts =
         plan_truck_tile_waypoints(&mut planner.scratch.nodes, from_t, to_t, concern, forecast, depart_tick, field);
-    if pts.len() < 2 {
-        pts = vec![from_t, to_t];
-    }
-    let last = pts.len() - 1;
-    pts[0] = from_t;
-    pts[last] = to_t;
-    let cross_country = offroad_route(pts, offroad, field);
+    let offroad_reachable = pts.len() >= 2;
+    let cross_country = if offroad_reachable {
+        let last = pts.len() - 1;
+        pts[0] = from_t;
+        pts[last] = to_t;
+        offroad_route(pts, offroad, field)
+    } else {
+        // No land path without fording a wall: hold near the origin (huge trip time) so any road
+        // wins, and trucks do not animate straight through rivers / closed canopy.
+        TruckRoute {
+            points: vec![from_t, from_t + Vec2::new(0.05, 0.0)],
+            caps_mps: vec![1e-4],
+        }
+    };
     match planner.roads.route(forecast, depart_tick, from_t, to_t, PLAN_REF_TRUCK_MPS, field) {
-        Some(road) if road.time_s(PLAN_REF_TRUCK_MPS) < cross_country.time_s(PLAN_REF_TRUCK_MPS) => road,
+        Some(road) if !offroad_reachable || road.time_s(PLAN_REF_TRUCK_MPS) < cross_country.time_s(PLAN_REF_TRUCK_MPS) => {
+            road
+        }
         _ => cross_country,
     }
 }

@@ -92,8 +92,7 @@ fn clear_placement_ephemera(
     ghost.drag_active = false;
     ghost.placement_mode = super::build_state::BuildPlacementMode::Place;
     ghost.locked_this_frame = false;
-    path.control_points.clear();
-    path.generated_segments.clear();
+    path.clear_path();
     power.clear_path();
     rail.control_points.clear();
     rail.generated_segments.clear();
@@ -138,6 +137,13 @@ pub fn apply_build_escape_cancel(
     if building_armed && ghost.placement_mode == super::build_state::BuildPlacementMode::Adjust {
         ghost.unlock_to_preview();
         latch.awaiting_second_esc_to_drop_tool = true;
+        return;
+    }
+    // Corridor tools (road / rail / firebreak): Esc1 pins the rubber-band snake off and keeps
+    // locked click points so Build / Enter can commit; Esc2 clears the path; Esc3 drops the tool.
+    if !path.control_points.is_empty() && !path.snake_suppressed {
+        path.suppress_snake();
+        latch.awaiting_second_esc_to_drop_tool = false;
         return;
     }
     let tool_armed = tool.tool != BuildTool::None || strip.active != ToolContext::None;
@@ -232,7 +238,7 @@ mod gui_esc_001_tests {
     use crate::construction::staged_ghost_panel::{StagedPlacementBook, StagedPlacementMode};
 
     #[test]
-    fn second_esc_drops_keep_tool_road_session() {
+    fn road_esc_pins_snake_then_clears_then_drops_tool() {
         let session = ActiveToolSession {
             keep_tool_after_commit: true,
             ..Default::default()
@@ -248,7 +254,8 @@ mod gui_esc_001_tests {
         };
         let mut ghost = BuildGhostState::default();
         let mut path = ActiveRoadPlacement {
-            control_points: vec![bevy::math::Vec3::ZERO],
+            control_points: vec![bevy::math::Vec3::ZERO, bevy::math::Vec3::X],
+            cursor: Some(bevy::math::Vec3::Y),
             ..Default::default()
         };
         let mut power = ActivePowerLinePlacement::default();
@@ -272,9 +279,11 @@ mod gui_esc_001_tests {
             &mut staged,
             &mut staging_mode,
         );
-        assert_ne!(tool.tool, BuildTool::None, "first Esc keeps road tool");
-        assert!(latch.awaiting_second_esc_to_drop_tool);
-        assert!(path.control_points.is_empty());
+        assert_ne!(tool.tool, BuildTool::None, "Esc1 keeps road tool");
+        assert!(path.snake_suppressed, "Esc1 pins the rubber band");
+        assert_eq!(path.control_points.len(), 2, "Esc1 keeps locked clicks");
+        assert!(path.cursor.is_none(), "Esc1 drops the snake tip");
+        assert!(!latch.awaiting_second_esc_to_drop_tool);
 
         let _ = apply_build_escape_cancel(
             &session,
@@ -290,7 +299,25 @@ mod gui_esc_001_tests {
             &mut staged,
             &mut staging_mode,
         );
-        assert_eq!(tool.tool, BuildTool::None, "second Esc must drop tool");
+        assert_ne!(tool.tool, BuildTool::None, "Esc2 keeps tool after clearing path");
+        assert!(path.control_points.is_empty(), "Esc2 clears locked points");
+        assert!(latch.awaiting_second_esc_to_drop_tool);
+
+        let _ = apply_build_escape_cancel(
+            &session,
+            &mut latch,
+            &mut tool,
+            &mut strip,
+            &mut ghost,
+            &mut path,
+            &mut power,
+            &mut rail,
+            &mut zone,
+            &mut pending,
+            &mut staged,
+            &mut staging_mode,
+        );
+        assert_eq!(tool.tool, BuildTool::None, "Esc3 drops tool");
         assert!(!latch.awaiting_second_esc_to_drop_tool);
     }
 
