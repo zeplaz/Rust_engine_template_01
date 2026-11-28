@@ -24,7 +24,7 @@ CI is green on `master` (`d11695fe`). Bevy 0.20, Bevy UI only.
 | VFX · spectator · scale · [`plan_vfx_spectator_scale_program_v1.md`](plan_vfx_spectator_scale_program_v1.md) | **CLOSED** 11-24 | T5 agent-process tooling retired |
 | Artist Studio expansion · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) | **CLOSED** 11-24 | — |
 | Town growth · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) | **CLOSED** 11-24 | open question: who writes `FactionStanceBook` in play |
-| Fire mission control · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | **IMPLEMENTED** | StrikePackageBook + FireCapable; F7/F8 UI; RON overlay; 6 lib tests green |
+| Fire mission control · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | **OPEN Phase 7+** | 0–6 done; parallel A weather-override · B runtime · C platforms · D UX · F playcheck |
 
 Other "ACTIVE" tags in the history below were not re-checked; trust a plan's own status line over this index.
 

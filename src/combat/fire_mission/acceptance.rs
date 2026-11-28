@@ -113,4 +113,59 @@ mod tests {
         // DamFlood / scenario StrikeOrder still uses the same queue + CEP helper.
         assert_eq!(wh.id, "medium");
     }
+
+    #[test]
+    fn storm_hold_override_and_ron_resume() {
+        use crate::combat::fire_mission::weather::{
+            launch_consequence, package_may_launch, WeatherConsequence,
+        };
+        use crate::combat::fire_mission::types::StrikePackage;
+
+        for domain in [
+            FireDomain::Artillery,
+            FireDomain::Missile,
+            FireDomain::Drone,
+            FireDomain::Air,
+        ] {
+            let mut p = StrikePackage::new_draft("SP", "storm", domain);
+            p.status = PackageStatus::Active;
+            p.weather_hold = matches!(
+                domain,
+                FireDomain::Missile | FireDomain::Drone | FireDomain::Air
+            );
+            p.weather_severity = 0.9;
+            if p.weather_hold {
+                assert!(!package_may_launch(&p));
+                p.weather_override = true;
+                assert!(package_may_launch(&p));
+                let c = launch_consequence(&p, p.weather_severity);
+                assert!(c.cep_mul > 1.0);
+            } else {
+                // Artillery degrades without hard hold.
+                let c = WeatherConsequence::from_severity(domain, 0.9);
+                assert!(c.cep_mul > 1.0);
+                assert!(package_may_launch(&p));
+            }
+        }
+
+        let mut book = StrikePackageBook::default();
+        let mut q = StrikePackageIntentQueue::default();
+        q.push(StrikePackageIntent::Create {
+            name: "StormSave".into(),
+            domain: FireDomain::Drone,
+        });
+        apply_strike_package_intents(&mut book, &mut q);
+        book.packages[0].status = PackageStatus::Active;
+        book.packages[0].weather_hold = true;
+        book.packages[0].weather_override = true;
+        book.packages[0].weather_severity = 0.77;
+        let dir = std::env::temp_dir().join("strike_pkg_storm_acc");
+        let _ = std::fs::remove_dir_all(&dir);
+        write_strike_package_overlay(&dir, &book, &[]).expect("write");
+        let loaded = read_strike_package_overlay(&dir).expect("read");
+        assert!(loaded.book.packages[0].weather_hold);
+        assert!(loaded.book.packages[0].weather_override);
+        assert!((loaded.book.packages[0].weather_severity - 0.77).abs() < 1e-4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

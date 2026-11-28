@@ -12,14 +12,17 @@ either closed below or retired with the witness system.
 
 ## Open
 
-### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (IMPLEMENTED)
+### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (Phase 7+ OPEN)
 
-Strike Package planner: authoring book ≠ ECS runtime; ARTILLERY/MISSILE/DRONE/AIR; F7 targeting / F8 panel; `strike_packages_v1.ron` save. Lib acceptance tests green (`fire_mission` ×6).
+Phases 0–6 shipped. Residual runs in **parallel lanes** (plan § Phase 7+).
 
-| Item | Who | Note |
+| Lane | Who | Note |
 |:---|:---|:---|
-| Operator playcheck (F7/F8, mobile scoot) | operator | optional hands-on |
-| DamFlood still on shared StrikeOrder + CEP path | coder | `apply_cep_offset` on strike drain |
+| **A** Weather hold + player override + consequences | coder + designer | Default pause in bad wx; override → CEP↑, drone attention↑, abort risk |
+| **B** Runtime fidelity (DroneLoiter, AirSortie, live stations, TOE reload) | coder | ∥ A |
+| **C** Airbase archetype, MobileEmplaced, save polish, panel editors | coder | ∥ A |
+| **D** Override UX / map badges | designer → coder | after A |
+| **F** Playcheck all domains + storm + override + save | coder + operator | after A–D |
 
 ### 1. Roads and rail — [`plan_roads_v1.md`](plan_roads_v1.md) (OPEN)
 
@@ -30,7 +33,7 @@ In code: road tiers, congestion (BPR), bridges (type pick, flood scour/collapse,
 | Hands-on check of the line tool | operator | RMB click vs pan, curves, G assist, T bridge type, ghosts along the line, cursor alignment, merged type list, panel drag, 2D bridge marks, materials row |
 | Capture congestion and grading | coder | `road_flow.peak_vc` and grading volume in a dam-scene dump; a narrow road with many trucks |
 | Roads: see RD-8 / RD-9 / RD-10 in a real run (AI faction, storm, blasts); overpass deck model; repair with D-7 | coder | RD-2, RD-5, RD-7, RD-9, RD-8, RD-10 done in code (11-25) |
-| B-3 bridge repair (with D-7), overpass deck model | coder | after the phase order above |
+| B-3 bridge repair (with D-7), overpass deck model | coder | Overpass + BridgeRepairQueue PARTIAL; full D-7 rubble economy still deferred |
 
 ### 2. Ref-books residual — [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md)
 
