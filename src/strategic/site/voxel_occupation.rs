@@ -26,13 +26,12 @@ use serde::{Deserialize, Serialize};
 use super::resources::SiteId;
 use super::tile_occupation::{TileOccupationBook, TILE_OCCUPATION_OVERLAP_EPSILON};
 
-#[allow(dead_code)] // CQ-07 cutover flags: dormant until voxel occupation goes default-on
 pub const VOXEL_OCCUPATION_MIRROR_ENV: &str = "RUST_ENGINE_VOXEL_OCCUPATION_MIRROR";
-#[allow(dead_code)] // CQ-07 cutover flags: dormant until voxel occupation goes default-on
 pub const VOXEL_OCCUPATION_COMMIT_ENV: &str = "RUST_ENGINE_VOXEL_OCCUPATION_COMMIT";
 pub const VOXEL_OCCUPATION_SNAPSHOT_SCHEMA_V1: u32 = 1;
 
 /// Cutover flags — default **off** until save hydrate is proven (CQ-07); OCC-P4/P5 re-open default-on.
+/// Boot applies [`VoxelOccupationConfig::from_env`] (opt-in via env; `"0"|"false"|"off"` forces off).
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct VoxelOccupationConfig {
     pub derived_mirror_enabled: bool,
@@ -50,9 +49,27 @@ impl Default for VoxelOccupationConfig {
     }
 }
 
+impl VoxelOccupationConfig {
+    /// Product Default stays **off**; env may opt in for lab play (OCC-P5 prep).
+    #[must_use]
+    pub fn from_env() -> Self {
+        let mut cfg = Self::default();
+        if env_flag_force_off(VOXEL_OCCUPATION_MIRROR_ENV) {
+            cfg.derived_mirror_enabled = false;
+        } else if env_mirror_enabled() {
+            cfg.derived_mirror_enabled = true;
+        }
+        if env_flag_force_off(VOXEL_OCCUPATION_COMMIT_ENV) {
+            cfg.commit_authority_enabled = false;
+        } else if env_commit_enabled() {
+            cfg.commit_authority_enabled = true;
+        }
+        cfg
+    }
+}
+
 /// Default **off**; only `"1"|"true"|"on"|"yes"` enables (CQ-07).
 #[must_use]
-#[allow(dead_code)] // CQ-07 cutover flags: dormant until voxel occupation goes default-on
 pub fn env_flag_default_off(key: &str) -> bool {
     match std::env::var(key) {
         Ok(v) if matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes") => true,
@@ -60,14 +77,21 @@ pub fn env_flag_default_off(key: &str) -> bool {
     }
 }
 
+/// Explicit kill-switch after a future Default-on flip.
 #[must_use]
-#[allow(dead_code)] // CQ-07 cutover flags: dormant until voxel occupation goes default-on
+pub fn env_flag_force_off(key: &str) -> bool {
+    match std::env::var(key) {
+        Ok(v) if matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no") => true,
+        _ => false,
+    }
+}
+
+#[must_use]
 pub fn env_mirror_enabled() -> bool {
     env_flag_default_off(VOXEL_OCCUPATION_MIRROR_ENV)
 }
 
 #[must_use]
-#[allow(dead_code)] // CQ-07 cutover flags: dormant until voxel occupation goes default-on
 pub fn env_commit_enabled() -> bool {
     env_flag_default_off(VOXEL_OCCUPATION_COMMIT_ENV)
 }
@@ -457,6 +481,16 @@ pub fn write_voxel_occupation_snapshot_ron(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voxel_occupation_from_env_defaults_off_without_env() {
+        // Ensure clean env for this process slice (tests may inherit operator vars).
+        std::env::remove_var(VOXEL_OCCUPATION_MIRROR_ENV);
+        std::env::remove_var(VOXEL_OCCUPATION_COMMIT_ENV);
+        let cfg = VoxelOccupationConfig::from_env();
+        assert!(!cfg.derived_mirror_enabled);
+        assert!(!cfg.commit_authority_enabled);
+    }
 
     #[test]
     fn voxel_occupation_mirror_disabled_leaves_book_empty() {

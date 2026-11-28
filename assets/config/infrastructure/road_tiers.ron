@@ -65,20 +65,20 @@
         damage_slow: 2.0,
         rebuild_damage: 0.4,
     ),
-    // Railway bill per metre: ballast, rails, sleepers.
-    rail_materials_per_m: [("Gravel", 1.0), ("Steel", 0.25), ("Timber", 0.3)],
+    // Railway bill per metre: ballast, rails, sleepers + local Labour (not trucked).
+    rail_materials_per_m: [("Gravel", 1.0), ("Steel", 0.25), ("Timber", 0.3), ("Labour", 0.15)],
     tiers: [
         (tier: Track,    speed_kmh: 25.0,  lanes_default: 1, capacity_veh_h_lane: 40.0,  wet_speed_mul: 0.4,  flood_close_m: 0.3,
-         materials_per_m: []),
+         materials_per_m: [("Labour", 0.05)]),
         (tier: Dirt,     speed_kmh: 35.0,  lanes_default: 1, capacity_veh_h_lane: 60.0,  wet_speed_mul: 0.5,  flood_close_m: 0.3,
-         materials_per_m: [("Fuel", 0.02)]),
+         materials_per_m: [("Fuel", 0.02), ("Labour", 0.08)]),
         (tier: Gravel,   speed_kmh: 55.0,  lanes_default: 2, capacity_veh_h_lane: 120.0, wet_speed_mul: 0.85, flood_close_m: 0.5,
-         materials_per_m: [("Gravel", 0.6), ("Fuel", 0.03)]),
+         materials_per_m: [("Gravel", 0.6), ("Fuel", 0.03), ("Labour", 0.12)]),
         (tier: Paved,    speed_kmh: 80.0,  lanes_default: 2, capacity_veh_h_lane: 300.0, wet_speed_mul: 1.0,  flood_close_m: 0.5,
-         materials_per_m: [("Gravel", 0.8), ("Cement", 0.1), ("Fuel", 0.05)]),
+         materials_per_m: [("Gravel", 0.8), ("Cement", 0.1), ("Fuel", 0.05), ("Labour", 0.2)]),
         (tier: Concrete, speed_kmh: 90.0,  lanes_default: 2, capacity_veh_h_lane: 400.0, wet_speed_mul: 1.0,  flood_close_m: 0.6,
-         materials_per_m: [("Gravel", 0.6), ("Concrete", 1.2), ("Steel", 0.05)]),
+         materials_per_m: [("Gravel", 0.6), ("Concrete", 1.2), ("Steel", 0.05), ("Labour", 0.25)]),
         (tier: Motorway, speed_kmh: 110.0, lanes_default: 4, capacity_veh_h_lane: 900.0, wet_speed_mul: 1.0,  flood_close_m: 0.8,
-         materials_per_m: [("Gravel", 1.5), ("Concrete", 2.5), ("Steel", 0.15), ("Fuel", 0.1)]),
+         materials_per_m: [("Gravel", 1.5), ("Concrete", 2.5), ("Steel", 0.15), ("Fuel", 0.1), ("Labour", 0.4)]),
     ],
 )

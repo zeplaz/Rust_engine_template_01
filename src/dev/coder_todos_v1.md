@@ -1,6 +1,6 @@
 # Open work board
 
-**Updated:** 2026-11-24 · **Branch:** `master` · **Bevy 0.20** · **CI:** green on `d11695fe` (all Rust and Python steps).
+**Updated:** 2026-11-27 · **Branch:** `master` · **Bevy 0.20**.
 
 This is the one list of open work. Each item links the plan that owns it; the plan has the detail.
 How to check a run: [`AGENTS.md`](../../AGENTS.md) "Review path" (`sim_run_dump.json` → `tools/sim_review/score_dump.py`).
@@ -10,19 +10,28 @@ either closed below or retired with the witness system.
 
 ---
 
+**Parallel packets (2026-11-27):** [`parallel_board_packets_v1.md`](parallel_board_packets_v1.md) — F7/F8 · roads · dam DF-3/10 · RND-02/12 · small open · OCC Phased.
+
 ## Open
 
-### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (Phase 7+ OPEN)
+### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (Phase 0–7 A–F SHIPPED · residual)
 
-Phases 0–6 shipped. Residual runs in **parallel lanes** (plan § Phase 7+).
-
-| Lane | Who | Note |
+| Item | Who | Note |
 |:---|:---|:---|
-| **A** Weather hold + player override + consequences | coder + designer | Default pause in bad wx; override → CEP↑, drone attention↑, abort risk |
-| **B** Runtime fidelity (DroneLoiter, AirSortie, live stations, TOE reload) | coder | ∥ A |
-| **C** Airbase archetype, MobileEmplaced, save polish, panel editors | coder | ∥ A |
-| **D** Override UX / map badges | designer → coder | after A |
-| **F** Playcheck all domains + storm + override + save | coder + operator | after A–D |
+| Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless acceptance green; need live UI pass |
+| D-7 bridge labour/materials gate (shared with roads B-3) | coder | Repair queue exists; economy gate deferred |
+| Interchange look polish | designer / coder | Overpass deck shipped; visual refine open |
+
+### 0b. Artist Studio · vehicles + refine — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) (**OPEN · PICK**)
+
+Reuse on-disk fleet art (`civ_truck_01`, `ural_01`, `bus_01`) through Studio → promote → bind logistics trucks; full Studio UX refine.
+
+| Phase | Who | Note |
+|:---|:---|:---|
+| **V1** Studio vehicle family from existing tilemaps | designer-mcp / coder-mcp | **IN PROGRESS** — `atlas_meta.json` + `vehicle_atlas_catalog.ron` on disk |
+| **V2** Bind `truck_view` + vehicle runtime to promoted atlases | coder | **IN PROGRESS** — `VehicleAtlasCatalog` + sprite facing/load bind |
+| **V3** Optional voxel massing proxies for trucks | designer + coder | Presentation only |
+| **S1–S2** Artist Studio full refine (vehicle tab, promote gates, dashboards) | designer / designer-mcp | Expansion plan stays CLOSED; this child owns reopen |
 
 ### 1. Roads and rail — [`plan_roads_v1.md`](plan_roads_v1.md) (OPEN)
 
@@ -60,7 +69,7 @@ DF-1…9 in code. **DF-10** (lock baseline v1) blocked on a baseline capture; DF
 | Item | Plan | Note |
 |:---|:---|:---|
 | Snapshots record `placement_rule_id` per module (APS-GRAM-P3-002) | [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) | grammar set already at tier G4 |
-| Split `tile_world_fallback.rs` (RPC-3-001); rename `RttDiagCameraMode::Production` → `Standard` (RPC-3-003) | [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) | rest of that plan done or overtaken |
+| Split `tile_world_fallback.rs` (RPC-3-001) | [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) | RPC-3-003 Standard rename **DONE** 11-27 |
 | Warehouse v2 burn frames 5–8; PT-6 playtest | [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) | engine side done |
 
 ### 6. Parked (needs a decision or an outside trigger)
@@ -85,7 +94,8 @@ DF-1…9 in code. **DF-10** (lock baseline v1) blocked on a baseline capture; DF
 | Cursor-wave cleanup 70/70 (CQ-78/79/84 on 11-24) | [`plan_cleanup_cursor_wave_v1.md`](plan_cleanup_cursor_wave_v1.md) |
 | Bevy 0.20 migration incl. the M0 lib-test defer log | [`plan_bevy_020_migration_v1.md`](plan_bevy_020_migration_v1.md) · [`mig_bevy_020_m0_test_defer.md`](mig_bevy_020_m0_test_defer.md) |
 | GPU stubs kill A–D, mips, array, cull | [`plan_gpu_stubs_kill_v1.md`](plan_gpu_stubs_kill_v1.md) |
-| VSS-001, Artist Studio expansion, town growth — checked against code, closed | the three plans' status lines |
+| VSS-001, Artist Studio expansion (P0–P4), town growth — checked against code, closed | the three plans' status lines |
+| Fire mission Phase 7 lanes A–F (weather, runtime, airbase, UX, roads enqueue, acceptance) | [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) · `b2dab8dc`…`20b1339e` |
 | Nov 16 review re-grades: TAC-03 dense heat GPU, MOVE-05 formation members, MOVE-10 wildlife, TAC-05 fort, PCG-07 settlement roads, NAV-13 route cost | cleanup CQ-50/51/52/53/54/57g/58 · `adoption.tsv` |
 
 ## Retired with the witness system

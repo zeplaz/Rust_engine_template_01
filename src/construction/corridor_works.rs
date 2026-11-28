@@ -5,7 +5,7 @@
 //! the middle of the line); one-off runs bring each cargo from the owner's nearest stocked site,
 //! and what has unloaded at the works site is what is delivered. The line's construction progress
 //! never runs ahead of the share delivered (a starved line stops, like a starved building site).
-//! No money: materials only.
+//! No money: materials + local Labour (Labour is billed but auto-delivered — not trucked).
 //!
 //! - [`register_corridor_works_system`]: sole writer of [`CorridorWorksBook`] rows (new charged
 //!   lines → bill; removed lines → dropped).
@@ -38,6 +38,12 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 /// Largest single run sent to a works site (several trucks share it; keeps a source from being
 /// emptied by one order while other lines wait).
 const MAX_RUN_UNITS: u32 = 400;
+
+/// Crew time billed on the line but never hauled (same rule as facility `Labour` inputs).
+#[must_use]
+pub fn is_local_works_cargo(cargo: &str) -> bool {
+    cargo.eq_ignore_ascii_case("Labour") || cargo.eq_ignore_ascii_case("Labor")
+}
 
 /// One cargo of a bill.
 #[derive(Clone, Debug, PartialEq)]
@@ -261,6 +267,10 @@ pub fn plan_works_runs(
     let mid_m = w.mid * TILE_METRES_GAMEPLAY;
     let mut runs = Vec::new();
     for m in w.bill.iter().filter(|m| m.delivered + 1e-3 < m.needed) {
+        // Labour is local crew time — never trucked (facility_inputs: not a stock buffer).
+        if is_local_works_cargo(&m.cargo) {
+            continue;
+        }
         let covered = m.delivered.ceil() as u32
             + on_the_way(snap, site, &m.cargo)
             + asked.get(&(site, m.cargo.clone())).copied().unwrap_or(0);
@@ -320,7 +330,15 @@ pub fn supply_corridor_works_system(
             changed = true;
         }
         // Delivered = unloaded at the works site (nothing is drawn from it until the line closes).
+        // Labour is local crew — mark delivered immediately so caps are not stuck on Labour.
         for m in &mut w.bill {
+            if is_local_works_cargo(&m.cargo) {
+                if m.delivered + 1e-3 < m.needed {
+                    m.delivered = m.needed;
+                    changed = true;
+                }
+                continue;
+            }
             let here = (on_hand(snap, site, &m.cargo) as f32).min(m.needed);
             if here > m.delivered {
                 m.delivered = here;
@@ -400,7 +418,11 @@ mod tests {
         add_to_bill(&mut bill, &bailey, 60.0);
         assert!(bill.iter().any(|(c, q)| c == "Steel" && *q > 0.0));
         let track = line_materials_per_m(&CorridorKind::Road { tier: RoadTier::Track, lanes: 1 });
-        assert!(track.is_empty(), "a track is just driven in");
+        assert!(
+            track.iter().all(|(c, _)| is_local_works_cargo(c)),
+            "track bills only local Labour, not hauled materials: {track:?}"
+        );
+        assert!(gravel.iter().any(|(c, _)| c == "Labour"), "{gravel:?}");
     }
 
     #[test]
@@ -528,13 +550,23 @@ mod tests {
         }
         frame(&mut app);
         frame(&mut app);
-        let (needed, early) = {
+        let (needed_haul, early_haul, labour_early) = {
             let book = app.world().resource::<CorridorWorksBook>();
             let w = book.works.values().next().expect("bill registered");
-            (w.bill.iter().map(|m| m.needed).sum::<f32>(), w.bill.iter().map(|m| m.delivered).sum::<f32>())
+            let haul: Vec<_> = w.bill.iter().filter(|m| !is_local_works_cargo(&m.cargo)).collect();
+            let labour: Vec<_> = w.bill.iter().filter(|m| is_local_works_cargo(&m.cargo)).collect();
+            (
+                haul.iter().map(|m| m.needed).sum::<f32>(),
+                haul.iter().map(|m| m.delivered).sum::<f32>(),
+                labour.iter().map(|m| m.delivered).sum::<f32>(),
+            )
         };
-        assert!(needed > 0.0 && needed < 700.0, "a short gravel road fits the HQ stock: {needed}");
-        assert_eq!(early, 0.0, "nothing is delivered before a truck arrives");
+        assert!(
+            needed_haul > 0.0 && needed_haul < 700.0,
+            "a short gravel road fits the HQ stock: {needed_haul}"
+        );
+        assert_eq!(early_haul, 0.0, "hauled cargo is not delivered before a truck arrives");
+        assert!(labour_early > 0.0, "local Labour auto-delivers");
         let mut closed = false;
         for _ in 0..600 {
             frame(&mut app);
@@ -546,10 +578,13 @@ mod tests {
         let book = app.world().resource::<CorridorWorksBook>();
         let w = book.works.values().next().expect("works");
         assert!(closed && w.supplied(), "the bill arrives by truck: {:?}", w.bill);
-        assert!(book.ordered_total >= needed, "runs were sent for the bill");
+        assert!(book.ordered_total >= needed_haul, "runs were sent for the hauled bill");
         let site = w.site.expect("works site registered");
         let snap = &app.world().resource::<LogisticsOrdersSnapshotRes>().0;
         let hauled: u32 = snap.orders.iter().filter(|o| o.sink == site).map(|o| o.delivered).sum();
-        assert!(hauled as f32 >= needed - 1.0, "it came by truck runs to the works site: {hauled} of {needed}");
+        assert!(
+            hauled as f32 >= needed_haul - 1.0,
+            "it came by truck runs to the works site: {hauled} of {needed_haul}"
+        );
     }
 }

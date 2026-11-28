@@ -82,6 +82,11 @@
       "type": "string",
       "enum": ["lod0", "production", "hero"]
     },
-    "mesh_tier_fallback": { "type": "string" }
+    "mesh_tier_fallback": { "type": "string" },
+    "placement_rule_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "APS-GRAM-P3-002 — grammar/placement rule that seated this module (archetype/slot)"
+    }
   }
 }

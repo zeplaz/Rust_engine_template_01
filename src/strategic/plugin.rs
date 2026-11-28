@@ -188,7 +188,7 @@ impl Plugin for StrategicFieldsPlugin {
             .init_resource::<SiteIdIssuer>()
             .init_resource::<super::site::TileOccupationBook>()
             .init_resource::<super::site::VoxelOccupationBook>()
-            .init_resource::<super::site::VoxelOccupationConfig>()
+            .insert_resource(super::site::VoxelOccupationConfig::from_env())
             .init_resource::<super::settlement::BlockBook>()
             .init_resource::<super::settlement::DistrictBook>()
             .init_resource::<super::settlement::TownBook>()

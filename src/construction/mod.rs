@@ -407,6 +407,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<bridges::BridgeRepairQueue>()
             .init_resource::<corridor_works::CorridorWorksBook>()
             .init_resource::<corridor_works::CorridorWorksCaps>()
+            .init_resource::<corridor_grading::CorridorGradingStats>()
             .add_systems(
                 Update,
                 (

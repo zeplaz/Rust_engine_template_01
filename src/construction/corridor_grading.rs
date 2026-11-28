@@ -20,6 +20,17 @@ use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::terrain::generation::WorldGenDenseTerrainCache;
 use crate::terrain::ground_deform::{GroundDeformOp, GroundDeformQueue};
 
+/// Counts-only grading totals for `sim_run_dump` (R-6 measure residual).
+#[derive(Resource, Debug, Clone, Default)]
+pub struct CorridorGradingStats {
+    pub segments_graded: u32,
+    pub tiles_cut: u32,
+    pub tiles_fill: u32,
+    /// Absolute cut volume (m³ proxy: |Δh| × tile footprint ≈ |Δh| × 1 m² in tile space).
+    pub cut_m3: f32,
+    pub fill_m3: f32,
+}
+
 /// Height changes smaller than this (m) are left to the road surface.
 const MIN_GRADE_M: f32 = 0.25;
 /// Water deeper than this (m) is not graded (a bridge or ford carries the line).
@@ -77,6 +88,7 @@ pub fn grade_new_corridors_system(
     params: Option<Res<WorldGenParams>>,
     dense: Option<Res<WorldGenDenseTerrainCache>>,
     mut queue: ResMut<GroundDeformQueue>,
+    mut stats: ResMut<CorridorGradingStats>,
     mut graded: Local<HashSet<u32>>,
 ) {
     if !network.is_changed() && !bridges.is_changed() {
@@ -113,6 +125,16 @@ pub fn grade_new_corridors_system(
         let cells = grade_cells(&nodes, mode_spec(tool_kind(&seg.kind)).max_cut_m, &ground, &skip);
         if !cells.is_empty() {
             bevy::log::debug!(target: "construction::grading", segment = seg.id, tiles = cells.len(), "line graded");
+            stats.segments_graded = stats.segments_graded.saturating_add(1);
+            for (_, d) in &cells {
+                if *d < 0.0 {
+                    stats.tiles_cut = stats.tiles_cut.saturating_add(1);
+                    stats.cut_m3 += -*d;
+                } else {
+                    stats.tiles_fill = stats.tiles_fill.saturating_add(1);
+                    stats.fill_m3 += *d;
+                }
+            }
             queue.push(GroundDeformOp::Grade { cells });
         }
     }

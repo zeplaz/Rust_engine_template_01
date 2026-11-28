@@ -2,14 +2,16 @@
 
 Single map of **planning → proof → implementation** for this repo.
 
-## Current status (2026-11-24) — start here
+## Current status (2026-11-27) — start here
 
 **Open work board:** [`coder_todos_v1.md`](coder_todos_v1.md) — the one list of what is open, closed recently, and parked.
-CI is green on `master` (`d11695fe`). Bevy 0.20, Bevy UI only.
+Bevy 0.20, Bevy UI only.
 
 | Program | State | What is left |
 |:---|:---|:---|
-| Roads + rail · [`plan_roads_v1.md`](plan_roads_v1.md) | **OPEN** | operator hands-on of the line tool; RD-9 look; RD-8 AI roads / rail; RD-10; B-3 repair |
+| **Artist Studio · vehicles + refine** · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN · PICK** | V1 Studio specs from `civ_truck_01`/`ural_01`/`bus_01` → V2 bind trucks in-game → S1–S2 Studio refine |
+| Roads + rail · [`plan_roads_v1.md`](plan_roads_v1.md) | **OPEN** | operator line-tool; congestion dump; B-3/D-7 labour; interchange look; B-4/B-5/R-6 |
+| Fire mission control · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | **SHIPPED 0–7 A–F** | residual: F7/F8 playcheck; D-7 labour; interchange look |
 | Cursor-wave cleanup · [`plan_cleanup_cursor_wave_v1.md`](plan_cleanup_cursor_wave_v1.md) | **CLOSED** 11-24 (70/70) | — |
 | Ref-books residual · [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md) | **OPEN** (residual) | RND-02, RND-12 PARTIAL; 9 DEFER on triggers |
 | Voxel occupation · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) | **OPEN** | default-on decision (OCC-P4/P5) |
@@ -19,12 +21,11 @@ CI is green on `master` (`d11695fe`). Bevy 0.20, Bevy UI only.
 | Ref-books v3 · [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md) | **CLOSED** (review resolved 11-24) | ledger `adoption.tsv`: 125 / 3 / 9 |
 | Bevy 0.20 migration · [`plan_bevy_020_migration_v1.md`](plan_bevy_020_migration_v1.md) | **CLOSED** | — |
 | Production iso tiles · [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) | **OPEN** (engine done) | shopfront/bunker production art or drop; warehouse burn frames 5–8; PT-6 playtest |
-| Render production cleanup · [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) | **OPEN** (2 items) | split `tile_world_fallback.rs`; rename `RttDiagCameraMode::Production` |
+| Render production cleanup · [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) | **OPEN** (1 item) | split `tile_world_fallback.rs` (RPC-3-003 Standard rename DONE) |
 | APS grammar evolution · [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) | **NEARLY DONE** (tier G4) | `placement_rule_id` per module (APS-GRAM-P3-002) |
 | VFX · spectator · scale · [`plan_vfx_spectator_scale_program_v1.md`](plan_vfx_spectator_scale_program_v1.md) | **CLOSED** 11-24 | T5 agent-process tooling retired |
-| Artist Studio expansion · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) | **CLOSED** 11-24 | — |
+| Artist Studio expansion · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) | **CLOSED** 11-24 | vehicle reopen → vehicle_refine child |
 | Town growth · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) | **CLOSED** 11-24 | open question: who writes `FactionStanceBook` in play |
-| Fire mission control · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | **OPEN Phase 7+** | 0–6 done; parallel A weather-override · B runtime · C platforms · D UX · F playcheck |
 
 Other "ACTIVE" tags in the history below were not re-checked; trust a plan's own status line over this index.
 

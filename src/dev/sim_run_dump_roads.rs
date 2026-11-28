@@ -22,6 +22,7 @@ pub fn dump_roads_section(
     legs: Option<Res<crate::economy::logistics::orders::SiteLegRouteBook>>,
     placements: Option<Res<crate::scenario::place_corridor::CorridorPlacementLog>>,
     bridges: Option<Res<crate::construction::bridges::BridgeBook>>,
+    grading: Option<Res<crate::construction::corridor_grading::CorridorGradingStats>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -136,6 +137,13 @@ pub fn dump_roads_section(
                 "check_us": r.check_us as u64, "stretches": r.stretches,
             })).collect::<Vec<_>>()).unwrap_or_default(),
             "truck_rows": rows.into_iter().take(12).collect::<Vec<_>>(),
+            "grading": grading.as_ref().map(|g| json!({
+                "segments_graded": g.segments_graded,
+                "tiles_cut": g.tiles_cut,
+                "tiles_fill": g.tiles_fill,
+                "cut_m3": g.cut_m3,
+                "fill_m3": g.fill_m3,
+            })),
         }),
     );
 }

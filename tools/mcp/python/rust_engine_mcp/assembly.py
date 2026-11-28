@@ -885,6 +885,15 @@ def _placement_for_cell(
         if prof:
             enriched["material_profile"] = prof
         enriched["weathering"] = str(grammar.get("weathering") or "medium")
+        arch = str(
+            grammar.get("archetype_id")
+            or grammar.get("archetype")
+            or (grammar.get("grammar_rule_chain") or {}).get("archetype")
+            or "unknown"
+        )
+        enriched["placement_rule_id"] = f"{arch}/{slot_key}"
+    else:
+        enriched.setdefault("placement_rule_id", f"slot/{slot_key}")
     if default_placement_tags and not enriched.get("placement_tags"):
         enriched["placement_tags"] = list(default_placement_tags)
     if default_variant_tags:
@@ -1088,6 +1097,15 @@ def generate_assembly_snapshot(
             if prof:
                 enriched["material_profile"] = prof
             enriched["weathering"] = str(grammar.get("weathering") or "medium")
+            arch = str(
+                grammar.get("archetype_id")
+                or grammar.get("archetype")
+                or (grammar.get("grammar_rule_chain") or {}).get("archetype")
+                or "unknown"
+            )
+            enriched["placement_rule_id"] = f"{arch}/{slot_key}"
+        else:
+            enriched.setdefault("placement_rule_id", f"slot/{slot_key}")
         if default_placement_tags and not enriched.get("placement_tags"):
             enriched["placement_tags"] = list(default_placement_tags)
         if default_variant_tags:

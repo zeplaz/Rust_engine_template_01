@@ -109,7 +109,7 @@ pub struct RttDiagCameraConfig {
 impl Default for RttDiagCameraConfig {
     fn default() -> Self {
         Self {
-            mode: RttDiagCameraMode::Production,
+            mode: RttDiagCameraMode::Standard,
         }
     }
 }
@@ -117,8 +117,9 @@ impl Default for RttDiagCameraConfig {
 /// How [`MainWorldCamera`] is spawned for RTT draw isolation tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RttDiagCameraMode {
-    /// Production: Camera2d + [`TileDebugRenderHost`] + [`TerrainInstancedRenderHost`].
-    Production,
+    /// Standard play camera: Camera2d + [`TileDebugRenderHost`] + [`TerrainInstancedRenderHost`].
+    /// (RPC-3-003: renamed from `Production` — that name collided with “production art” language.)
+    Standard,
     /// P0 — Bevy `pixel_grid_snap`: Camera2d → Image, no custom render-graph hosts.
     UnhookCamera2d,
     /// P1 — Camera3d ortho → Image (terrain must be [`Mesh2d`], not [`Sprite`]).
@@ -133,7 +134,7 @@ impl RttDiagCameraMode {
 
     #[must_use]
     pub fn unhooked(self) -> bool {
-        !matches!(self, Self::Production)
+        !matches!(self, Self::Standard)
     }
 }
 
@@ -169,7 +170,7 @@ pub fn sync_rtt_core2d_overlay_host_state(
     state.host_present = !hosts.is_empty();
 }
 
-/// Repair Production RTT cameras that lost Core2d overlay hosts (fire/water raster gate).
+/// Repair Standard RTT cameras that lost Core2d overlay hosts (fire/water raster gate).
 ///
 /// Spawn policy can miss hosts if env flipped mid-session or an older entity lacked them;
 /// without [`TileDebugRenderHost`], sparks emit (`spark_rows>0`) but never draw.
@@ -187,8 +188,8 @@ pub fn ensure_rtt_core2d_overlay_hosts(
     if !rtt_core2d_overlay_hosts_enabled() {
         return;
     }
-    let mode = diag.map(|d| d.mode).unwrap_or(RttDiagCameraMode::Production);
-    if mode != RttDiagCameraMode::Production {
+    let mode = diag.map(|d| d.mode).unwrap_or(RttDiagCameraMode::Standard);
+    if mode != RttDiagCameraMode::Standard {
         return;
     }
     for entity in &missing {
@@ -198,15 +199,19 @@ pub fn ensure_rtt_core2d_overlay_hosts(
     }
 }
 
-/// Default: **production** camera. Opt-in diagnostics only via env (see table on [`rtt_diag_camera_mode`]).
+/// Default: **standard** play camera. Opt-in diagnostics only via env (see table on [`rtt_diag_camera_mode`]).
 #[must_use]
 pub fn rtt_diag_camera_mode(launch: Option<&EngineLaunchArgs>) -> RttDiagCameraMode {
     let _ = launch;
+    // RTT_DIAG_PRODUCTION kept as alias → Standard (RPC-3-003 rename).
     if std::env::var("RTT_DIAG_PRODUCTION")
         .ok()
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        || std::env::var("RTT_DIAG_STANDARD")
+            .ok()
+            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
     {
-        return RttDiagCameraMode::Production;
+        return RttDiagCameraMode::Standard;
     }
     if std::env::var("RTT_DIAG_CAMERA3D")
         .ok()
@@ -220,7 +225,7 @@ pub fn rtt_diag_camera_mode(launch: Option<&EngineLaunchArgs>) -> RttDiagCameraM
     {
         return RttDiagCameraMode::UnhookCamera2d;
     }
-    RttDiagCameraMode::Production
+    RttDiagCameraMode::Standard
 }
 
 /// Spawn [`MainWorldCamera`] for tactical RTT (Bevy `pixel_grid_snap` baseline + optional 2.5D spike).
@@ -239,8 +244,8 @@ pub fn spawn_main_world_rtt_camera(
     apply_simulation_map_camera_clear(&mut camera, palette);
 
     match mode {
-        RttDiagCameraMode::Production => {
-            // Production RTT: Camera2d → Image + Core2d overlay hosts so fire/water particle
+        RttDiagCameraMode::Standard => {
+            // Standard RTT: Camera2d → Image + Core2d overlay hosts so fire/water particle
             // raster and terrain-instanced draws composite into the simulation map.
             // Isolation: RTT_CORE2D_OVERLAY=0 strips hosts (terrain sprite-only baseline).
             if rtt_core2d_overlay_hosts_enabled() {
