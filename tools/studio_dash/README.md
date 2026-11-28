@@ -2,6 +2,20 @@
 
 Static HTML from JSON for APS, mission tools, and world-builder — same loop as `tools/sim_review/` (JSON artifact → `debug_runs/studio_dash/*.html`).
 
+## Vehicle family (PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1)
+
+Reuse on-disk fleet sheets — do **not** bake new AI art.
+
+| Asset | Path |
+|:---|:---|
+| Catalog (engine) | `assets/configs/vehicles/vehicle_atlas_catalog.ron` |
+| Config | `assets/configs/vehicles/vehicle_configs.json` |
+| Sheets | `assets/textures/vehicles/civ_truck_01/`, `ural_01/`, `bus_01/` |
+| Atlas meta | `…/atlas_meta.json` per family |
+| Runtime bind | `src/presentation/vehicle_atlas.rs` + `truck_view.rs` |
+
+Studio next (S1): Variants picker over catalog families; promote gates already use keyframe_pack spine.
+
 ## Frame QC + massing QC
 
 | Kind | Helper | Example input |

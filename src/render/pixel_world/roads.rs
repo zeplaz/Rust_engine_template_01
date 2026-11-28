@@ -217,8 +217,9 @@ pub(crate) fn sync_pixel_world_trucks(
     state.key = Some(key);
 
     let mut buf = MeshBuf::default();
+    // Palette nudged toward civ_truck_01 cab/bed read until textured voxel proxies land (AS V3).
     let colours = [
-        (shade([0.85, 0.65, 0.15], 1.0, 1.0), shade([0.60, 0.45, 0.10], 1.0, 1.0)), // truck
+        (shade([0.78, 0.58, 0.22], 1.0, 1.0), shade([0.42, 0.32, 0.14], 1.0, 1.0)), // truck
         (shade([0.62, 0.16, 0.12], 1.0, 1.0), shade([0.42, 0.10, 0.08], 1.0, 1.0)), // engine
         (shade([0.45, 0.40, 0.34], 1.0, 1.0), shade([0.30, 0.27, 0.23], 1.0, 1.0)), // wagon
     ];
@@ -228,8 +229,13 @@ pub(crate) fn sync_pixel_world_trucks(
         let base = road
             .deck_height_at(*p)
             .unwrap_or_else(|| field.surface_max_around(*p) + PATH_LIFT);
-        let (f, s) = (*dir * *half_len, Vec2::new(-dir.y, dir.x) * if *c == 0 { 0.17 } else { 0.22 });
-        let (lo, hi) = (base + 0.02, base + 0.34);
+        // Road trucks: longer cab+bed box (closer to iso sheet footprint).
+        let half_w = if *c == 0 { 0.22 } else { 0.22 };
+        let (f, s) = (*dir * *half_len, Vec2::new(-dir.y, dir.x) * half_w);
+        let (lo, hi) = (
+            base + 0.02,
+            base + if *c == 0 { 0.42 } else { 0.34 },
+        );
         let c = [p - f - s, p + f - s, p + f + s, p - f + s];
         buf.quad([p3(c[0].x, c[0].y, hi), p3(c[1].x, c[1].y, hi), p3(c[2].x, c[2].y, hi), p3(c[3].x, c[3].y, hi)], Vec3::Y, [Vec2::ZERO; 4], top);
         for k in 0..4 {

@@ -1,11 +1,13 @@
 //! Presentation contracts (sprite ASM, visual phases) — never write sim truth.
 
 pub mod truck_view;
+pub mod vehicle_atlas;
 pub mod visual_asm;
 
 use bevy::prelude::*;
 
 use truck_view::{sync_truck_presentation, TruckPresentationIndex};
+use vehicle_atlas::load_vehicle_atlas_catalog_system;
 use visual_asm::tick_visual_action_age;
 
 use crate::combat::{Formation, Posture};
@@ -13,6 +15,7 @@ use crate::entities::production::core::ManufacturingNode;
 use crate::systems::fire::{SiteFireStage, SiteFireState};
 
 pub use truck_view::TruckPresentation;
+pub use vehicle_atlas::{VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey};
 pub use visual_asm::{VisualActionPhase, VisualActionState};
 
 /// Stamp [`VisualActionState`] on formations / plants; sync truck proxies; tick age.
@@ -20,19 +23,22 @@ pub struct PresentationAsmPlugin;
 
 impl Plugin for PresentationAsmPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<TruckPresentationIndex>().add_systems(
-            Update,
-            (
-                stamp_visual_action_on_formations,
-                stamp_visual_action_on_plants,
-                stamp_visual_action_on_sites,
-                sync_formation_visual_phase,
-                sync_plant_visual_from_mfg,
-                sync_site_visual_from_fire,
-                sync_truck_presentation,
-                tick_visual_action_age,
-            ),
-        );
+        app.init_resource::<TruckPresentationIndex>()
+            .init_resource::<VehicleAtlasCatalog>()
+            .add_systems(Startup, load_vehicle_atlas_catalog_system)
+            .add_systems(
+                Update,
+                (
+                    stamp_visual_action_on_formations,
+                    stamp_visual_action_on_plants,
+                    stamp_visual_action_on_sites,
+                    sync_formation_visual_phase,
+                    sync_plant_visual_from_mfg,
+                    sync_site_visual_from_fire,
+                    sync_truck_presentation,
+                    tick_visual_action_age,
+                ),
+            );
     }
 }
 

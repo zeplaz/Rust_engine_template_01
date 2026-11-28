@@ -8,11 +8,19 @@ use crate::economy::logistics::orders::{
     LogisticsOrderSimRes, LogisticsSiteRegistry, SiteId, VehicleId, VehiclePhase,
 };
 use crate::entities::components::Waypoints;
+use crate::presentation::vehicle_atlas::{
+    VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
+};
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
-use crate::systems::navigation::{point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg};
+use crate::systems::navigation::{
+    point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
+};
 
 /// Sideways distance (metres) of a moving truck from its route centre line: right-hand lane.
 const TRUCK_LANE_OFFSET_M: f32 = 2.8;
+
+/// World-space sprite size for a road truck cell (metres).
+const TRUCK_SPRITE_M: Vec2 = Vec2::new(10.0, 10.0);
 
 /// Marks a presentation proxy for one order-sim vehicle.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -69,13 +77,56 @@ fn truck_world_xz(
     }
 }
 
+fn load_key(phase: &VehiclePhase) -> VehicleLoadKey {
+    if phase.is_loaded() {
+        VehicleLoadKey::Full
+    } else {
+        VehicleLoadKey::Empty
+    }
+}
+
+fn apply_vehicle_sprite(
+    sprite: &mut Sprite,
+    catalog: &VehicleAtlasCatalog,
+    family: &str,
+    load: VehicleLoadKey,
+    lighting: VehicleLightingKey,
+    facing: u8,
+) {
+    let Some(sheet) = catalog.sheet(family, load, lighting) else {
+        return;
+    };
+    let facings = catalog
+        .by_id
+        .get(family)
+        .or_else(|| catalog.by_id.get(&catalog.default_family))
+        .map(|f| f.facings.max(1))
+        .unwrap_or(8);
+    let index = (facing as usize) % (facings as usize);
+    sprite.image = sheet.image.clone();
+    sprite.texture_atlas = Some(TextureAtlas {
+        layout: sheet.layout.clone(),
+        index,
+    });
+    sprite.custom_size = Some(TRUCK_SPRITE_M);
+    sprite.color = Color::WHITE;
+}
+
 /// Sync presentation proxies from order-sim (sole writer of truck entities).
 pub fn sync_truck_presentation(
     mut commands: Commands,
     sim: Option<Res<LogisticsOrderSimRes>>,
     registry: Option<Res<LogisticsSiteRegistry>>,
+    atlas: Res<VehicleAtlasCatalog>,
     mut index: ResMut<TruckPresentationIndex>,
-    mut q: Query<(&TruckPresentation, &mut Transform, &mut VisualActionState, &Waypoints, &TruckMotionLeg)>,
+    mut q: Query<(
+        &TruckPresentation,
+        &mut Transform,
+        &mut VisualActionState,
+        &mut Sprite,
+        &Waypoints,
+        &TruckMotionLeg,
+    )>,
 ) {
     let Some(sim) = sim else {
         return;
@@ -85,6 +136,7 @@ pub fn sync_truck_presentation(
     };
 
     let live: std::collections::HashSet<VehicleId> = sim.sim.vehicles.keys().copied().collect();
+    let lighting = VehicleLightingKey::Midday;
 
     // Despawn stale
     let stale: Vec<VehicleId> = index
@@ -108,12 +160,12 @@ pub fn sync_truck_presentation(
             v.phase,
             VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_)
         );
+        let is_rail = v.mode.is_rail();
+        let family = atlas.family_for_mode(is_rail, false).to_string();
+        let load = load_key(&v.phase);
+
         if let Some(&e) = index.by_vehicle.get(id) {
-            if let Ok((_, mut tf, mut vis, wp, leg)) = q.get_mut(e) {
-                // Sole writer of the proxy transform. A driving truck sits `fraction` of the way
-                // along the planned route (built road, bridge deck included, else cross-country),
-                // so it arrives exactly when the order sim says it does; until the route is
-                // planned it falls back to the straight line.
+            if let Ok((_, mut tf, mut vis, mut sprite, wp, leg)) = q.get_mut(e) {
                 let driven = nav_driven
                     .then(|| match &v.phase {
                         VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => Some(l.fraction()),
@@ -123,48 +175,64 @@ pub fn sync_truck_presentation(
                     .filter(|_| leg.leg_key == truck_leg_key(v) && wp.points.len() >= 2)
                     .and_then(|f| point_along_polyline(&wp.points, f));
                 let (pos, heading) = driven.unwrap_or((xz, Vec2::ZERO));
-                // RD-9: a moving truck keeps to the right-hand lane of its road (trains stay on
-                // the track centre); 2D and 3D both read this transform.
-                let lane = if v.mode.is_rail() { Vec2::ZERO } else { Vec2::new(heading.y, -heading.x) * TRUCK_LANE_OFFSET_M };
+                let lane = if is_rail {
+                    Vec2::ZERO
+                } else {
+                    Vec2::new(heading.y, -heading.x) * TRUCK_LANE_OFFSET_M
+                };
                 let pos = pos + lane;
                 tf.translation.x = pos.x;
                 tf.translation.y = pos.y;
                 if heading != Vec2::ZERO {
-                    tf.rotation = Quat::from_rotation_z(heading.y.atan2(heading.x));
+                    // Facing comes from the atlas cell; keep world rotation upright for iso sheets.
+                    tf.rotation = Quat::IDENTITY;
                 }
                 vis.facing = facing_from_motion(v, &registry);
                 vis.set_phase(phase);
+                if atlas.ready && !is_rail {
+                    apply_vehicle_sprite(&mut sprite, &atlas, &family, load, lighting, vis.facing);
+                }
             }
         } else {
             let facing = facing_from_motion(v, &registry);
             let color = match (v.mode, phase) {
-                // RD-7 trains: dark red engine-and-wagons bar.
-                (crate::economy::logistics::orders::model::VehicleMode::Rail { .. }, _) => Color::srgb(0.6, 0.18, 0.15),
+                (crate::economy::logistics::orders::model::VehicleMode::Rail { .. }, _) => {
+                    Color::srgb(0.6, 0.18, 0.15)
+                }
                 (_, VisualActionPhase::Move) => Color::srgb(0.85, 0.65, 0.15),
                 (_, VisualActionPhase::Work) => Color::srgb(0.55, 0.75, 0.25),
                 _ => Color::srgb(0.45, 0.5, 0.55),
             };
             let (size, label) = match v.mode {
-                crate::economy::logistics::orders::model::VehicleMode::Rail { wagons } => {
-                    (Vec2::new(6.0 + 3.0 * f32::from(wagons), 3.5), format!("train:{}", id.0))
+                crate::economy::logistics::orders::model::VehicleMode::Rail { wagons } => (
+                    Vec2::new(6.0 + 3.0 * f32::from(wagons), 3.5),
+                    format!("train:{}", id.0),
+                ),
+                crate::economy::logistics::orders::model::VehicleMode::Road => {
+                    (TRUCK_SPRITE_M, format!("truck:{}", id.0))
                 }
-                crate::economy::logistics::orders::model::VehicleMode::Road => (Vec2::new(6.0, 3.0), format!("truck:{}", id.0)),
             };
+            let mut sprite = Sprite {
+                color,
+                custom_size: Some(size),
+                ..default()
+            };
+            if atlas.ready && !is_rail {
+                apply_vehicle_sprite(&mut sprite, &atlas, &family, load, lighting, facing);
+            }
             let e = commands
                 .spawn((
                     TruckPresentation {
                         vehicle_id: *id,
                         wagons: match v.mode {
-                            crate::economy::logistics::orders::model::VehicleMode::Rail { wagons } => wagons,
+                            crate::economy::logistics::orders::model::VehicleMode::Rail {
+                                wagons,
+                            } => wagons,
                             crate::economy::logistics::orders::model::VehicleMode::Road => 0,
                         },
                     },
                     Transform::from_xyz(xz.x, xz.y, 2.0),
-                    Sprite {
-                        color,
-                        custom_size: Some(size),
-                        ..default()
-                    },
+                    sprite,
                     VisualActionState {
                         phase,
                         phase_age_secs: 0.0,
@@ -193,8 +261,14 @@ fn facing_from_motion(
         return 0;
     };
     let dest = match &v.phase {
-        VehiclePhase::ToPickup(_) => v.assignment.as_ref().and_then(|a| site_xz(registry, a.source)),
-        VehiclePhase::Hauling(_) => v.assignment.as_ref().and_then(|a| site_xz(registry, a.sink)),
+        VehiclePhase::ToPickup(_) => v
+            .assignment
+            .as_ref()
+            .and_then(|a| site_xz(registry, a.source)),
+        VehiclePhase::Hauling(_) => v
+            .assignment
+            .as_ref()
+            .and_then(|a| site_xz(registry, a.sink)),
         _ => None,
     };
     let Some(dest) = dest else {
@@ -204,7 +278,7 @@ fn facing_from_motion(
     if d.length_squared() < 1e-4 {
         return 0;
     }
-    // 8-way facing from atan2 (iso bake grid).
+    // 8-way facing from atan2 (iso bake grid / 3×3 sheet indices 0..7).
     let ang = d.y.atan2(d.x);
     let sector = ((ang + std::f32::consts::PI) / (std::f32::consts::TAU / 8.0)).floor() as i32;
     sector.rem_euclid(8) as u8

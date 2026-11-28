@@ -1,0 +1,137 @@
+{
+  "schema_version": 2,
+  "atlas_id": "bus_01",
+  "batch_id": "vehicle_bus_01",
+  "tile_id": "bus",
+  "atlas_png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png",
+  "columns": 4,
+  "rows": 2,
+  "tile_px": 512,
+  "render_contract": {
+    "facings": 8,
+    "tile_px": 512,
+    "quarter_turn_fallback": true
+  },
+  "lookups": [
+    {
+      "variant": "default",
+      "facing": 0,
+      "frame": 0,
+      "grid": [
+        0,
+        0
+      ],
+      "uv": [
+        0.0,
+        0.0,
+        0.25,
+        0.5
+      ]
+    },
+    {
+      "variant": "default",
+      "facing": 1,
+      "frame": 0,
+      "grid": [
+        1,
+        0
+      ],
+      "uv": [
+        0.25,
+        0.0,
+        0.25,
+        0.5
+      ]
+    },
+    {
+      "variant": "default",
+      "facing": 2,
+      "frame": 0,
+      "grid": [
+        2,
+        0
+      ],
+      "uv": [
+        0.5,
+        0.0,
+        0.25,
+        0.5
+      ]
+    },
+    {
+      "variant": "default",
+      "facing": 3,
+      "frame": 0,
+      "grid": [
+        3,
+        0
+      ],
+      "uv": [
+        0.75,
+        0.0,
+        0.25,
+        0.5
+      ]
+    },
+    {
+      "variant": "default",
+      "facing": 4,
+      "frame": 0,
+      "grid": [
+        0,
+        1
+      ],
+      "uv": [
+        0.0,
+        0.5,
+        0.25,
+        0.5
+      ]
+    },
+    {
+      "variant": "default",
+      "facing": 5,
+      "frame": 0,
+      "grid": [
+        1,
+        1
+      ],
+      "uv": [
+        0.25,
+        0.5,
+        0.25,
+        0.5
+      ]
+    },
+    {
+      "variant": "default",
+      "facing": 6,
+      "frame": 0,
+      "grid": [
+        2,
+        1
+      ],
+      "uv": [
+        0.5,
+        0.5,
+        0.25,
+        0.5
+      ]
+    },
+    {
+      "variant": "default",
+      "facing": 7,
+      "frame": 0,
+      "grid": [
+        3,
+        1
+      ],
+      "uv": [
+        0.75,
+        0.5,
+        0.25,
+        0.5
+      ]
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+// PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1 — sheet catalog for logistics truck presentation.
+// Paths are AssetServer-relative under assets/ (no assets/ prefix).
+(
+  schema_version: 1,
+  default_family: "civ_truck_01",
+  families: [
+    (
+      id: "civ_truck_01",
+      kind: "truck",
+      columns: 3,
+      rows: 3,
+      tile_px: 512,
+      facings: 8,
+      // 3×3 grid uses indices 0..7; cell 8 unused.
+      sheets: [
+        (load: "empty", lighting: "midday", path: "textures/vehicles/civ_truck_01/tile_map_8_empty_miday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/civ_truck_01/tile_map_8_empty_night_e4.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/civ_truck_01/tile_map_8_full_miday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/civ_truck_01/tile_map_8_full_night_e4.png"),
+      ],
+    ),
+    (
+      id: "ural_01",
+      kind: "truck",
+      columns: 3,
+      rows: 3,
+      tile_px: 512,
+      facings: 8,
+      sheets: [
+        (load: "empty", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
+        // full sheets not on disk yet — empty reused until authored
+        (load: "full", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
+      ],
+    ),
+    (
+      id: "bus_01",
+      kind: "bus",
+      columns: 4,
+      rows: 2,
+      tile_px: 512,
+      facings: 8,
+      sheets: [
+        (load: "empty", lighting: "midday", path: "textures/vehicles/bus_01/tilemap_bus_01_alpha.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/bus_01/tilemap_bus_01_alpha.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/bus_01/tilemap_bus_01_alpha.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/bus_01/tilemap_bus_01_alpha.png"),
+      ],
+    ),
+  ],
+)

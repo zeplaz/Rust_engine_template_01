@@ -1,8 +1,9 @@
-# Truck types
-# Syntax: capacity, mass, max_speed, military_civilian, texture_path. name
-1000, 2000.0, 80, Civilian, {"full_midday":"data/textures/truck1.png",} "Chevrolet C/K"
-1500, 2500.0, 90, Military, "data/textures/truck2.png", "ZIL-130"
-2000, 3000.0, 100, Civilian, "data/textures/truck3.png", "Toyota Dyna"
+# Truck types (legacy list — authoritative textures live in vehicle_configs.json +
+# configs/vehicles/vehicle_atlas_catalog.ron under textures/vehicles/).
+# Syntax: capacity, mass, max_speed, military_civilian, texture_hint, name
+1000, 2000.0, 80, Civilian, textures/vehicles/civ_truck_01/, civ_truck_01
+1500, 2500.0, 90, Military, textures/vehicles/ural_01/, ural_01
+40, 12000.0, 70, Civilian, textures/vehicles/bus_01/, bus_01
 2500, 3500.0, 110, Civilian, "data/textures/truck4.png", "Ford F-Series"
 3000, 4000.0, 120, Military, "data/textures/truck5.png", "URAL-4320"
 3500, 4500.0, 130, Civilian, "data/textures/truck6.png", "Isuzu Elf"

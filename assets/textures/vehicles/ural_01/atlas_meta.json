@@ -1,0 +1,137 @@
+{
+  "schema_version": 2,
+  "atlas_id": "ural_01",
+  "batch_id": "vehicle_ural_01",
+  "tile_id": "ural_truck",
+  "atlas_png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png",
+  "columns": 3,
+  "rows": 3,
+  "tile_px": 512,
+  "render_contract": {
+    "facings": 8,
+    "tile_px": 512,
+    "quarter_turn_fallback": true
+  },
+  "lookups": [
+    {
+      "variant": "empty_midday",
+      "facing": 0,
+      "frame": 0,
+      "grid": [
+        0,
+        0
+      ],
+      "uv": [
+        0.0,
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    },
+    {
+      "variant": "empty_midday",
+      "facing": 1,
+      "frame": 0,
+      "grid": [
+        1,
+        0
+      ],
+      "uv": [
+        0.3333333333333333,
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    },
+    {
+      "variant": "empty_midday",
+      "facing": 2,
+      "frame": 0,
+      "grid": [
+        2,
+        0
+      ],
+      "uv": [
+        0.6666666666666666,
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    },
+    {
+      "variant": "empty_midday",
+      "facing": 3,
+      "frame": 0,
+      "grid": [
+        0,
+        1
+      ],
+      "uv": [
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    },
+    {
+      "variant": "empty_midday",
+      "facing": 4,
+      "frame": 0,
+      "grid": [
+        1,
+        1
+      ],
+      "uv": [
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    },
+    {
+      "variant": "empty_midday",
+      "facing": 5,
+      "frame": 0,
+      "grid": [
+        2,
+        1
+      ],
+      "uv": [
+        0.6666666666666666,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    },
+    {
+      "variant": "empty_midday",
+      "facing": 6,
+      "frame": 0,
+      "grid": [
+        0,
+        2
+      ],
+      "uv": [
+        0.0,
+        0.6666666666666666,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    },
+    {
+      "variant": "empty_midday",
+      "facing": 7,
+      "frame": 0,
+      "grid": [
+        1,
+        2
+      ],
+      "uv": [
+        0.3333333333333333,
+        0.6666666666666666,
+        0.3333333333333333,
+        0.3333333333333333
+      ]
+    }
+  ]
+}
