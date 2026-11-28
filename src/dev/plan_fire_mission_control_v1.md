@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-FIRE-MISSION-CONTROL-v1** |
-| **Status** | **PHASE 0–6 DONE** · **OPEN Phase 7+ residual** (parallel lanes below) |
+| **Status** | **PHASE 0–7 lanes A–F SHIPPED** (unit/acceptance green) · residual: operator F7/F8 playcheck, D-7 bridge labour gate, interchange look |
 | **Cursor plan** | `.cursor/plans/fire_mission_control_4e440ee5.plan.md` (v1 charter; do not edit) |
 | **Owners** | `@coder` (sim/adapters/save), `@designer` (panel/map/override UX), `@planner` (lane sequencing) |
 
@@ -106,40 +106,33 @@ Parallel to A (different files: `adapters`, `capable`, drone/air ECS).
 
 **Exit:** domain adapter tests without requiring full UI.
 
-### Lane C — Platforms + persistence polish (P7-PLAT) · `@coder`
+### Lane C — Platforms + persistence polish (P7-PLAT) · `@coder` · **SHIPPED**
 
 | Item | Work |
 |:---|:---|
-| C1 | Real `SiteArchetype::Airbase` (or keep marker + catalog building) — stop RadarSite proxy |
-| C2 | MobileEmplaced distinct from ShootAndScoot (setup times, no auto-scoot) |
-| C3 | Persist ActiveMissionTask / override flags / weather-hold in RON overlay |
-| C4 | Panel: domain column editors write `UpdateTarget` (shell/arc/filter/role), not display-only |
+| C1 | `SiteArchetype::Airbase` + `AirbaseSite`; Radar/Sensor no longer proxy-seed |
+| C2 | `MobileEmplaced` (`artillery_emplaced`) — no auto scoot |
+| C3 | RON overlay v2: weather flags + `ActiveMissionTask` |
+| C4 | Panel volley / CONT editors via intents |
 
-**Exit:** RON roundtrip with Active + WeatherHold + Override.
+**Exit:** RON roundtrip with Active + WeatherHold + Override. **met**
 
-### Lane D — Override UX + map chrome (P7-UI) · `@designer` then `@coder`
+### Lane D — Override UX + map chrome (P7-UI) · `@designer` then `@coder` · **SHIPPED**
 
-Depends on A’s flags/snapshot fields.
+- Panel cost strip (CEP / abort / attn) beside Override chip.
+- Map pin colours: amber hold / orange override.
 
-- Status colour for `WeatherHold` (distinct from PAUSED).
-- Override confirm modal / inline cost strip.
-- Map: weather rings or badge on package pins when held; override icon when forcing.
-
-### Lane E — Roads residual (parallel program) · `@coder`
-
-Not fire-control, but same board push:
+### Lane E — Roads residual (parallel program) · `@coder` · **SHIPPED** (B-3 enqueue)
 
 - Overpass deck **shipped** (`is_overpass`); residual: interchange look.
-- B-3 **PARTIAL** (`BridgeRepairQueue`); residual: materials/labour gate when D-7 opens; AI/UI enqueue on rebuild.
+- `BridgeRepairQueue` + `enqueue_bridge_repair_on_corridor_revision_system`; residual: D-7 materials/labour gate.
 
-### Lane F — Acceptance (P7-ACC) · `@coder` + operator
+### Lane F — Acceptance (P7-ACC) · `@coder` + operator · **SHIPPED** (headless)
 
-After A–D:
-
-- All domains under clear / storm / override.
-- Mid-mission save with weather hold + override.
-- DamFlood still on shared StrikeOrder path; no quality loss vs prior drone/Lanchester.
-- Operator F7/F8 playcheck.
+- All domains under clear / storm / override — unit test.
+- Mid-mission save with weather hold + override — unit test.
+- Shared StrikeOrder + CEP path — unit test.
+- Operator F7/F8 playcheck — **still open** (manual).
 
 ---
 
