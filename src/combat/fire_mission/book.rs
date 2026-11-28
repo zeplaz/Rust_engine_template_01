@@ -108,6 +108,11 @@ pub enum StrikePackageIntent {
     Delete {
         package_id: String,
     },
+    /// Player force-fire despite weather hold (consequences apply while enabled).
+    OverrideWeatherHold {
+        package_id: String,
+        enabled: bool,
+    },
 }
 
 #[derive(Resource, Debug, Default)]
@@ -339,6 +344,22 @@ fn apply_one(book: &mut StrikePackageBook, intent: StrikePackageIntent) {
             });
             if book.selected_package_id.as_deref() == Some(package_id.as_str()) {
                 book.selected_package_id = book.packages.first().map(|p| p.package_id.clone());
+            }
+        }
+        StrikePackageIntent::OverrideWeatherHold {
+            package_id,
+            enabled,
+        } => {
+            if let Some(p) = book.get_mut(&package_id) {
+                if matches!(
+                    p.status,
+                    PackageStatus::Active
+                        | PackageStatus::Pending
+                        | PackageStatus::Queued
+                        | PackageStatus::Paused
+                ) {
+                    p.weather_override = enabled;
+                }
             }
         }
     }

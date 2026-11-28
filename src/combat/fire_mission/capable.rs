@@ -41,6 +41,8 @@ pub struct FireCapable {
     pub scoot_distance_m: f32,
     pub callsign: String,
     pub local_mission_queue: Vec<LocalMissionRef>,
+    /// World XZ goal while `MovingToRange` / displace (metres).
+    pub move_goal_xz: Option<Vec2>,
 }
 
 impl Default for FireCapable {
@@ -58,6 +60,7 @@ impl Default for FireCapable {
             scoot_distance_m: 200.0,
             callsign: "FIRE-01".into(),
             local_mission_queue: Vec::new(),
+            move_goal_xz: None,
         }
     }
 }

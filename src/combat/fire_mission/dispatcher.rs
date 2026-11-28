@@ -7,6 +7,7 @@ use super::capable::{
     ActiveMissionTask, DeployState, FireCapable, LocalMissionRef, MissionTaskState,
 };
 use super::types::{DistributionMode, PackageStatus, PlatformMobility, RowStatus};
+use super::weather::package_may_launch;
 use crate::combat::formation::CombatClock;
 
 /// Push ACTIVE package rows onto assigned asset local queues (Focus / Distribute / priority).
@@ -81,10 +82,13 @@ pub fn dispatch_strike_packages_system(
                             ) {
                                 let origin = Vec2::new(xf.translation.x, xf.translation.z);
                                 if !fc.in_range(origin, target) {
+                                    // Move to a point just inside max range toward the target.
+                                    let dir = (target - origin).normalize_or_zero();
+                                    let goal = target
+                                        - dir * (fc.max_range_m * 0.85).min(origin.distance(target));
+                                    fc.move_goal_xz = Some(goal);
                                     fc.deploy_state = DeployState::MovingToRange;
-                                    fc.deploy_timer_sec = (origin.distance(target)
-                                        / fc.max_range_m.max(1.0)
-                                        * 30.0)
+                                    fc.deploy_timer_sec = (origin.distance(goal) / 12.0)
                                         .clamp(5.0, 120.0);
                                 } else if !matches!(fc.deploy_state, DeployState::Deployed) {
                                     fc.deploy_state = DeployState::Deploying;
@@ -99,6 +103,10 @@ pub fn dispatch_strike_packages_system(
         }
 
         if !matches!(pkg.status, PackageStatus::Active) {
+            continue;
+        }
+        // Weather hold blocks new assignments unless player override.
+        if !package_may_launch(pkg) {
             continue;
         }
 
@@ -301,9 +309,11 @@ pub fn activate_queued_missions_system(
         let Some(pkg) = book.get(&head.package_id) else {
             continue;
         };
-        if !matches!(pkg.status, PackageStatus::Active) {
-            // Re-queue if package paused.
-            if matches!(pkg.status, PackageStatus::Paused | PackageStatus::Queued) {
+        if !package_may_launch(pkg) {
+            // Weather hold or paused — keep head for later.
+            if matches!(pkg.status, PackageStatus::Paused | PackageStatus::Queued)
+                || (pkg.weather_hold && !pkg.weather_override)
+            {
                 fc.local_mission_queue.insert(0, head);
             }
             continue;
@@ -336,12 +346,33 @@ pub fn tick_fire_platform_timers_system(
     let dt = clock.map(|c| c.dt_s.max(0.0)).unwrap_or(1.0 / 30.0);
 
     for (entity, mut xf, mut fc, task) in platforms.iter_mut() {
+        // Mobility: crawl toward move_goal while relocating.
+        if matches!(fc.deploy_state, DeployState::MovingToRange | DeployState::Displacing) {
+            if let Some(goal) = fc.move_goal_xz {
+                let pos = Vec2::new(xf.translation.x, xf.translation.z);
+                let step = (12.0 * dt).max(0.0);
+                let delta = goal - pos;
+                if delta.length() <= step {
+                    xf.translation.x = goal.x;
+                    xf.translation.z = goal.y;
+                } else {
+                    let n = delta.normalize_or_zero() * step;
+                    xf.translation.x += n.x;
+                    xf.translation.z += n.y;
+                }
+            }
+        }
+
         // Mobility timers
         if fc.deploy_timer_sec > 0.0 {
             fc.deploy_timer_sec = (fc.deploy_timer_sec - dt).max(0.0);
             if fc.deploy_timer_sec <= 0.0 {
                 match fc.deploy_state {
                     DeployState::MovingToRange => {
+                        if let Some(goal) = fc.move_goal_xz.take() {
+                            xf.translation.x = goal.x;
+                            xf.translation.z = goal.y;
+                        }
                         fc.deploy_state = DeployState::Deploying;
                         fc.deploy_timer_sec = fc.setup_duration_sec;
                     }

@@ -3,7 +3,6 @@
 use bevy::prelude::*;
 
 use super::capable::{AirbaseSite, ArtilleryMagazine, FireCapable};
-use super::types::FireDomain;
 use crate::combat::drone_missions::DronePackage;
 use crate::combat::formation::Formation;
 use crate::combat::missile_supply::MissilePackage;
@@ -40,6 +39,17 @@ pub fn ensure_fire_capable_platforms_system(
                 .insert(FireCapable::airbase(format!("AB-{}", site.site_id)));
             continue;
         }
+        // Radar / sensor posts seed as airbases until a dedicated SiteArchetype::Airbase lands.
+        if matches!(
+            site.archetype,
+            SiteArchetype::RadarSite | SiteArchetype::SensorPost
+        ) {
+            commands.entity(entity).insert((
+                AirbaseSite,
+                FireCapable::airbase(format!("AB-{}", site.site_id)),
+            ));
+            continue;
+        }
         if site.archetype == SiteArchetype::MilitaryBase {
             // Retire MilitaryBase-as-launcher cheat: default to fixed tube battery,
             // not an implicit strategic missile pad.
@@ -67,20 +77,11 @@ pub fn ensure_fire_capable_platforms_system(
     }
 
     for (entity, form) in arty_forms.iter() {
-        // Artillery / armor formations get SPG-class mobility when no missile/drone package.
-        if matches!(
-            form.kind,
-            crate::combat::balance::UnitKind::Artillery | crate::combat::balance::UnitKind::Armor
-        ) {
+        // Only true artillery formations get SPG mobility — not Armor.
+        if matches!(form.kind, crate::combat::balance::UnitKind::Artillery) {
             let callsign = format!("SPG-{}", entity.to_bits() % 10_000);
-            let mut fc = if matches!(form.kind, crate::combat::balance::UnitKind::Artillery) {
-                FireCapable::artillery_spg(callsign)
-            } else {
-                FireCapable::artillery_fixed(callsign)
-            };
-            fc.domain = FireDomain::Artillery;
             commands.entity(entity).insert((
-                fc,
+                FireCapable::artillery_spg(callsign),
                 ArtilleryMagazine {
                     he: 24,
                     smoke: 6,

@@ -9,6 +9,7 @@ pub mod dispatcher;
 pub mod persistence;
 pub mod snapshot;
 pub mod types;
+pub mod weather;
 
 pub use adapters::emit_fire_mission_launches_system;
 pub use book::{
@@ -32,6 +33,10 @@ pub use snapshot::{
     FireControlUiState,
 };
 pub use types::*;
+pub use weather::{
+    package_may_launch, step_fire_mission_weather_system, FireMissionOverrideAttention,
+    FireMissionWeatherDump, WeatherConsequence,
+};
 
 use bevy::prelude::*;
 
@@ -45,12 +50,15 @@ impl Plugin for FireMissionPlugin {
             .init_resource::<StrikePackageIntentQueue>()
             .init_resource::<FireControlSnapshotRes>()
             .init_resource::<FireControlUiState>()
+            .init_resource::<FireMissionWeatherDump>()
+            .init_resource::<FireMissionOverrideAttention>()
             .add_systems(
                 Update,
                 (
                     ensure_fire_capable_platforms_system,
                     apply_strike_package_intents_system.after(ensure_fire_capable_platforms_system),
-                    dispatch_strike_packages_system.after(apply_strike_package_intents_system),
+                    step_fire_mission_weather_system.after(apply_strike_package_intents_system),
+                    dispatch_strike_packages_system.after(step_fire_mission_weather_system),
                     activate_queued_missions_system.after(dispatch_strike_packages_system),
                     tick_fire_platform_timers_system.after(activate_queued_missions_system),
                     emit_fire_mission_launches_system.after(tick_fire_platform_timers_system),

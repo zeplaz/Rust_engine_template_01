@@ -237,6 +237,15 @@ pub struct StrikePackage {
     pub assigned_assets: Vec<u64>,
     pub targets: Vec<TargetEntry>,
     pub salvo_cursor: u32,
+    /// Bad weather is holding launches (drone/air/missile). Cleared when calm.
+    #[serde(default)]
+    pub weather_hold: bool,
+    /// Player forced launches despite weather_hold (consequences apply).
+    #[serde(default)]
+    pub weather_override: bool,
+    /// Last evaluated severity 0..1 (not sole truth; weather system writes).
+    #[serde(default)]
+    pub weather_severity: f32,
 }
 
 impl StrikePackage {
@@ -253,6 +262,9 @@ impl StrikePackage {
             assigned_assets: Vec::new(),
             targets: Vec::new(),
             salvo_cursor: 0,
+            weather_hold: false,
+            weather_override: false,
+            weather_severity: 0.0,
         }
     }
 
@@ -263,6 +275,9 @@ impl StrikePackage {
         p.name = format!("{} (copy)", self.name);
         p.status = PackageStatus::Draft;
         p.salvo_cursor = 0;
+        p.weather_hold = false;
+        p.weather_override = false;
+        p.weather_severity = 0.0;
         for t in &mut p.targets {
             t.row_status = RowStatus::Waiting;
             t.salvos_fired = 0;

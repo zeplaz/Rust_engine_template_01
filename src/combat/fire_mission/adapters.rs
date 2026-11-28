@@ -4,7 +4,8 @@ use bevy::prelude::*;
 
 use super::book::StrikePackageBook;
 use super::capable::{ActiveMissionTask, ArtilleryMagazine, FireCapable, MissionTaskState};
-use super::types::{DomainParams, FireDomain, PackageStatus, RowStatus};
+use super::types::{DomainParams, FireDomain, RowStatus};
+use super::weather::{launch_consequence, package_may_launch};
 use crate::combat::ballistics::{BallisticFlightBook, BallisticKind};
 use crate::combat::capability_toe::MissileClass;
 use crate::combat::drone_missions::{
@@ -47,8 +48,20 @@ pub fn emit_fire_mission_launches_system(
         let Some(pkg) = book.get_mut(&task.package_id) else {
             continue;
         };
-        if !matches!(pkg.status, PackageStatus::Active) {
+        if !package_may_launch(pkg) {
             continue;
+        }
+        let wx = launch_consequence(pkg, pkg.weather_severity);
+        // Abort risk under override: skip this round probabilistically via hash.
+        if wx.abort_risk > 0.0 {
+            let roll = (hash_launch(&task.package_id, &task.target_id, task.remaining_rounds_in_volley)
+                % 1000) as f32
+                / 1000.0;
+            if roll < wx.abort_risk {
+                task.state = MissionTaskState::Reloading;
+                task.timer_sec = 3.0;
+                continue;
+            }
         }
         let Some(row) = pkg
             .targets
@@ -85,7 +98,7 @@ pub fn emit_fire_mission_launches_system(
                     let wh = warheads.get(&warhead_id).unwrap_or_else(|| warheads.default_def());
                     let seed =
                         hash_launch(&task.package_id, &task.target_id, task.remaining_rounds_in_volley);
-                    aim = apply_cep_offset(aim, wh.cep_m, seed);
+                    aim = apply_cep_offset(aim, wh.cep_m * wx.cep_mul, seed);
                     strike_q.enqueue(StrikeOrder {
                         origin_xz_m: origin,
                         target_xz_m: aim,
@@ -120,7 +133,23 @@ pub fn emit_fire_mission_launches_system(
                     } else {
                         0.0
                     };
-                    aim = apply_cep_offset(aim + Vec2::new(mrsi_bias, 0.0), wh.cep_m, seed);
+                    let facing = (aim - origin).normalize_or_zero();
+                    let sample = crate::systems::weather::WeatherSample::default();
+                    let (off, _mul) = crate::combat::weather::artillery_weather_stamp(
+                        &sample,
+                        facing,
+                        0.35,
+                        40.0,
+                        TILE_METRES_GAMEPLAY,
+                        12.0,
+                    );
+                    let weather_aim = aim
+                        + Vec2::new(
+                            off.x as f32 * TILE_METRES_GAMEPLAY,
+                            off.y as f32 * TILE_METRES_GAMEPLAY,
+                        )
+                        + Vec2::new(mrsi_bias, 0.0);
+                    aim = apply_cep_offset(weather_aim, wh.cep_m * wx.cep_mul, seed);
                     flights.launch_with_warhead(
                         origin,
                         aim,

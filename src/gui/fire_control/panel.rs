@@ -37,6 +37,7 @@ enum FireAction {
         assigned: bool,
     },
     DeleteTarget(String, String),
+    OverrideWeather { package_id: String, enabled: bool },
 }
 
 #[derive(Resource, Debug, Default)]
@@ -143,6 +144,15 @@ fn apply_fire_actions(
                     target_id: tid.clone(),
                 });
             }
+            FireAction::OverrideWeather {
+                package_id,
+                enabled,
+            } => {
+                intents.push(StrikePackageIntent::OverrideWeatherHold {
+                    package_id: package_id.clone(),
+                    enabled: *enabled,
+                });
+            }
         }
     }
 }
@@ -167,6 +177,8 @@ fn rebuild_fire_control_panel(
             p.status.hash(&mut h);
             p.targets.len().hash(&mut h);
             p.assigned_assets.len().hash(&mut h);
+            p.weather_hold.hash(&mut h);
+            p.weather_override.hash(&mut h);
         }
         snap.0.assets.len().hash(&mut h);
         h.finish()
@@ -416,6 +428,28 @@ fn build_editor(
                 PackageStatus::Completed | PackageStatus::Aborted => {
                     chip(hdr, look, font, "Clone", FireAction::ClonePkg(pid.clone()));
                 }
+            }
+            if pkg.weather_hold {
+                let wx_txt = if pkg.weather_override {
+                    format!("WX OVERRIDE ({:.0}%)", pkg.weather_severity * 100.0)
+                } else {
+                    format!("WEATHER HOLD ({:.0}%)", pkg.weather_severity * 100.0)
+                };
+                label(hdr, font, &wx_txt, look.bevy_accent_action());
+                chip(
+                    hdr,
+                    look,
+                    font,
+                    if pkg.weather_override {
+                        "Clear override"
+                    } else {
+                        "Override wx"
+                    },
+                    FireAction::OverrideWeather {
+                        package_id: pid.clone(),
+                        enabled: !pkg.weather_override,
+                    },
+                );
             }
         });
 

@@ -38,6 +38,8 @@ pub struct StatusCounts {
     pub paused: u32,
     pub completed: u32,
     pub aborted: u32,
+    pub weather_held: u32,
+    pub weather_override: u32,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -74,6 +76,12 @@ pub fn publish_fire_control_snapshot_system(
             PackageStatus::Paused => counts.paused += 1,
             PackageStatus::Completed => counts.completed += 1,
             PackageStatus::Aborted => counts.aborted += 1,
+        }
+        if p.weather_hold && !p.weather_override {
+            counts.weather_held += 1;
+        }
+        if p.weather_override {
+            counts.weather_override += 1;
         }
     }
 
