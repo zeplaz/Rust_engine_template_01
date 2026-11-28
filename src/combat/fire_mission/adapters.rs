@@ -3,7 +3,9 @@
 use bevy::prelude::*;
 
 use super::book::StrikePackageBook;
-use super::capable::{ActiveMissionTask, ArtilleryMagazine, FireCapable, MissionTaskState};
+use super::capable::{
+    ActiveMissionTask, AirSortie, ArtilleryMagazine, DroneLoiter, FireCapable, MissionTaskState,
+};
 use super::types::{DomainParams, FireDomain, RowStatus};
 use super::weather::{launch_consequence, package_may_launch};
 use crate::combat::ballistics::{BallisticFlightBook, BallisticKind};
@@ -14,14 +16,17 @@ use crate::combat::drone_missions::{
 use crate::combat::formation::Formation;
 use crate::combat::missile_supply::MissilePackage;
 use crate::combat::warheads::{apply_cep_offset, StrikeOrder, StrikeOrderQueue, WarheadCatalog};
+use crate::systems::weather::WeatherPollingStations;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 const SHELL_SPEED_M_PER_STEP: f32 = 180.0;
 
 /// Drain ActiveMissionTask Firing states into StrikeOrder / MissionIntent / shell ballistics.
 pub fn emit_fire_mission_launches_system(
+    mut commands: Commands,
     mut book: ResMut<StrikePackageBook>,
     warheads: Res<WarheadCatalog>,
+    stations: Option<Res<WeatherPollingStations>>,
     mut strike_q: ResMut<StrikeOrderQueue>,
     mut flights: ResMut<BallisticFlightBook>,
     mut mission_intents: ResMut<MissionIntentQueue>,
@@ -35,7 +40,13 @@ pub fn emit_fire_mission_launches_system(
         Option<&Formation>,
     )>,
 ) {
-    for (_entity, xf, capable, mut task, mut missiles, mut arty_mag, formation) in tasks.iter_mut()
+    let weather_sample = stations
+        .as_ref()
+        .filter(|s| s.ready)
+        .map(|s| s.centre)
+        .unwrap_or_default();
+
+    for (entity, xf, capable, mut task, mut missiles, mut arty_mag, formation) in tasks.iter_mut()
     {
         if !matches!(task.state, MissionTaskState::Firing) {
             continue;
@@ -134,11 +145,10 @@ pub fn emit_fire_mission_launches_system(
                         0.0
                     };
                     let facing = (aim - origin).normalize_or_zero();
-                    let sample = crate::systems::weather::WeatherSample::default();
                     let (off, _mul) = crate::combat::weather::artillery_weather_stamp(
-                        &sample,
+                        &weather_sample,
                         facing,
-                        0.35,
+                        0.35 * wx.drift_mul,
                         40.0,
                         TILE_METRES_GAMEPLAY,
                         12.0,
@@ -195,7 +205,19 @@ pub fn emit_fire_mission_launches_system(
                     weight: 1.0,
                     paused: false,
                 }));
-                // One AO upsert completes the row (MissionBook pulse owns sorties).
+                let battery = if one_way {
+                    1.0
+                } else {
+                    (1.0 - wx.abort_risk * 0.2).clamp(0.2, 1.0)
+                };
+                commands.entity(entity).insert(DroneLoiter {
+                    package_id: task.package_id.clone(),
+                    zone_center: row.pos_vec2(),
+                    zone_radius_m: row.area_radius.max(50.0),
+                    battery_remaining: battery,
+                    target_filter: filter,
+                    one_way,
+                });
                 task.remaining_rounds_in_volley = 1;
                 true
             }
@@ -226,6 +248,21 @@ pub fn emit_fire_mission_launches_system(
                     priority,
                     paused: false,
                 }));
+                let taxi = if role.eq_ignore_ascii_case("SEAD") {
+                    45.0
+                } else {
+                    70.0
+                };
+                commands.entity(entity).insert(AirSortie {
+                    package_id: task.package_id.clone(),
+                    home_airbase: entity,
+                    role,
+                    waypoints: vec![origin, aim],
+                    tot_timestamp_sec: tot,
+                    bingo_fuel: 0.2,
+                    armed: false,
+                    taxi_timer_sec: taxi,
+                });
                 task.remaining_rounds_in_volley = 1;
                 true
             }

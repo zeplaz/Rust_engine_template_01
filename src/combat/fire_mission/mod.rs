@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod capable;
 pub mod dispatcher;
 pub mod persistence;
+pub mod runtime;
 pub mod snapshot;
 pub mod types;
 pub mod weather;
@@ -23,6 +24,9 @@ pub use capable::{
 };
 pub use dispatcher::{
     activate_queued_missions_system, dispatch_strike_packages_system, tick_fire_platform_timers_system,
+};
+pub use runtime::{
+    tick_air_sortie_system, tick_drone_loiter_system, tick_magazine_reload_gate_system,
 };
 pub use persistence::{
     hydrate_strike_package_overlay_system, write_strike_package_overlay,
@@ -62,7 +66,10 @@ impl Plugin for FireMissionPlugin {
                     activate_queued_missions_system.after(dispatch_strike_packages_system),
                     tick_fire_platform_timers_system.after(activate_queued_missions_system),
                     emit_fire_mission_launches_system.after(tick_fire_platform_timers_system),
-                    publish_fire_control_snapshot_system.after(emit_fire_mission_launches_system),
+                    tick_magazine_reload_gate_system.after(emit_fire_mission_launches_system),
+                    tick_drone_loiter_system.after(emit_fire_mission_launches_system),
+                    tick_air_sortie_system.after(emit_fire_mission_launches_system),
+                    publish_fire_control_snapshot_system.after(tick_air_sortie_system),
                 )
                     .after(crate::systems::sim_control::SimControlSystemSet::AdvanceSimTick)
                     .in_set(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel),
