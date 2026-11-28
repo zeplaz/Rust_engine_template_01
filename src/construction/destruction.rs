@@ -77,6 +77,7 @@ impl SiteMaterial {
         match a {
             SiteArchetype::Dam => Self::Earth,
             SiteArchetype::MilitaryBase
+            | SiteArchetype::Airbase
             | SiteArchetype::BunkerComplex
             | SiteArchetype::DefensiveWall
             | SiteArchetype::DragonTeeth

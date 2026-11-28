@@ -131,9 +131,10 @@ pub fn steel_structure_profile() -> StructureFireProfile {
 pub fn profile_for_site_archetype(arch: SiteArchetype) -> StructureFireProfile {
     match arch {
         SiteArchetype::FuelDepot => fuel_depot_profile(),
-        SiteArchetype::MilitaryBase | SiteArchetype::BunkerComplex | SiteArchetype::DefensiveWall => {
-            concrete_structure_profile()
-        }
+        SiteArchetype::MilitaryBase
+        | SiteArchetype::Airbase
+        | SiteArchetype::BunkerComplex
+        | SiteArchetype::DefensiveWall => concrete_structure_profile(),
         SiteArchetype::Factory
         | SiteArchetype::PowerPlant
         | SiteArchetype::RailDepot

@@ -102,6 +102,7 @@ pub fn site_archetype_from_preset_tag(tag: &str) -> SiteArchetype {
         "WaterPlant" => SiteArchetype::WaterPlant,
         "PowerPlant" => SiteArchetype::PowerPlant,
         "MilitaryBase" => SiteArchetype::MilitaryBase,
+        "Airbase" => SiteArchetype::Airbase,
         "RadarSite" => SiteArchetype::RadarSite,
         "SensorPost" => SiteArchetype::SensorPost,
         "BunkerComplex" => SiteArchetype::BunkerComplex,

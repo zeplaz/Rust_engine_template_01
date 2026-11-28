@@ -95,6 +95,23 @@ impl FireCapable {
         }
     }
 
+    /// Towed / emplaced: mobile into position, no auto shoot-and-scoot.
+    #[must_use]
+    pub fn artillery_emplaced(callsign: impl Into<String>) -> Self {
+        Self {
+            domain: FireDomain::Artillery,
+            mobility: PlatformMobility::MobileEmplaced,
+            min_range_m: 2_500.0,
+            max_range_m: 30_000.0,
+            setup_duration_sec: 90.0,
+            packup_duration_sec: 75.0,
+            scoot_distance_m: 0.0,
+            callsign: callsign.into(),
+            deploy_state: DeployState::Undeployed,
+            ..Default::default()
+        }
+    }
+
     #[must_use]
     pub fn missile_tel(callsign: impl Into<String>) -> Self {
         Self {

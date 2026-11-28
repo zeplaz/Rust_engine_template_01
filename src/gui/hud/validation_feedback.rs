@@ -71,6 +71,7 @@ pub fn site_archetype_operational_name(a: SiteArchetype) -> &'static str {
         SiteArchetype::PowerPlant => "Power complex",
         SiteArchetype::RailDepot => "Rail / logistics hub",
         SiteArchetype::MilitaryBase => "Military base",
+        SiteArchetype::Airbase => "Airbase",
         SiteArchetype::RadarSite => "Radar site",
         SiteArchetype::SensorPost => "Sensor post",
         SiteArchetype::TrenchLine => "Trench line",

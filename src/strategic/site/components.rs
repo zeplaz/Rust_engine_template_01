@@ -19,6 +19,8 @@ pub enum SiteArchetype {
     PowerPlant,
     RailDepot,
     MilitaryBase,
+    /// Fixed-wing / sortie airbase (fire-control Air domain).
+    Airbase,
     RadarSite,
     SensorPost,
     TrenchLine,

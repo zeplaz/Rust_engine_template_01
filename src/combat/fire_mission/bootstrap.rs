@@ -8,7 +8,7 @@ use crate::combat::formation::Formation;
 use crate::combat::missile_supply::MissilePackage;
 use crate::strategic::{ConstructionSite, SiteArchetype};
 
-/// Ensure MilitaryBase / AirbaseSite / missile / drone formations carry FireCapable.
+/// Ensure MilitaryBase / Airbase / missile / drone formations carry FireCapable.
 pub fn ensure_fire_capable_platforms_system(
     mut commands: Commands,
     sites: Query<
@@ -29,21 +29,15 @@ pub fn ensure_fire_capable_platforms_system(
     >,
     arty_forms: Query<
         (Entity, &Formation),
-        (Without<FireCapable>, Without<MissilePackage>, Without<DronePackage>),
+        (
+            Without<FireCapable>,
+            Without<MissilePackage>,
+            Without<DronePackage>,
+        ),
     >,
 ) {
     for (entity, site, airbase) in sites.iter() {
-        if airbase.is_some() {
-            commands
-                .entity(entity)
-                .insert(FireCapable::airbase(format!("AB-{}", site.site_id)));
-            continue;
-        }
-        // Radar / sensor posts seed as airbases until a dedicated SiteArchetype::Airbase lands.
-        if matches!(
-            site.archetype,
-            SiteArchetype::RadarSite | SiteArchetype::SensorPost
-        ) {
+        if airbase.is_some() || site.archetype == SiteArchetype::Airbase {
             commands.entity(entity).insert((
                 AirbaseSite,
                 FireCapable::airbase(format!("AB-{}", site.site_id)),
@@ -67,13 +61,19 @@ pub fn ensure_fire_capable_platforms_system(
     for entity in missile_forms.iter() {
         commands
             .entity(entity)
-            .insert(FireCapable::missile_tel(format!("TEL-{}", entity.to_bits() % 10_000)));
+            .insert(FireCapable::missile_tel(format!(
+                "TEL-{}",
+                entity.to_bits() % 10_000
+            )));
     }
 
     for entity in drone_forms.iter() {
         commands
             .entity(entity)
-            .insert(FireCapable::drone_hub(format!("UAV-{}", entity.to_bits() % 10_000)));
+            .insert(FireCapable::drone_hub(format!(
+                "UAV-{}",
+                entity.to_bits() % 10_000
+            )));
     }
 
     for (entity, form) in arty_forms.iter() {

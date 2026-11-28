@@ -38,6 +38,8 @@ enum FireAction {
     },
     DeleteTarget(String, String),
     OverrideWeather { package_id: String, enabled: bool },
+    SetVolley { package_id: String, target_id: String, volley: u32 },
+    SetContinuous { package_id: String, target_id: String, continuous: bool },
 }
 
 #[derive(Resource, Debug, Default)]
@@ -151,6 +153,32 @@ fn apply_fire_actions(
                 intents.push(StrikePackageIntent::OverrideWeatherHold {
                     package_id: package_id.clone(),
                     enabled: *enabled,
+                });
+            }
+            FireAction::SetVolley {
+                package_id,
+                target_id,
+                volley,
+            } => {
+                intents.push(StrikePackageIntent::UpdateTarget {
+                    package_id: package_id.clone(),
+                    target_id: target_id.clone(),
+                    volley_size: Some(*volley),
+                    continuous: None,
+                    area_radius: None,
+                });
+            }
+            FireAction::SetContinuous {
+                package_id,
+                target_id,
+                continuous,
+            } => {
+                intents.push(StrikePackageIntent::UpdateTarget {
+                    package_id: package_id.clone(),
+                    target_id: target_id.clone(),
+                    volley_size: None,
+                    continuous: Some(*continuous),
+                    area_radius: None,
                 });
             }
         }
@@ -436,6 +464,21 @@ fn build_editor(
                     format!("WEATHER HOLD ({:.0}%)", pkg.weather_severity * 100.0)
                 };
                 label(hdr, font, &wx_txt, look.bevy_accent_action());
+                let cost = crate::combat::fire_mission::WeatherConsequence::from_severity(
+                    pkg.domain_type,
+                    pkg.weather_severity,
+                );
+                label(
+                    hdr,
+                    font,
+                    &format!(
+                        "cost CEP×{:.2} abort {:.0}% attn {:.0}%",
+                        cost.cep_mul,
+                        cost.abort_risk * 100.0,
+                        cost.drone_attention * 100.0
+                    ),
+                    look.bevy_text_muted(),
+                );
                 chip(
                     hdr,
                     look,
@@ -532,6 +575,39 @@ fn build_editor(
                 .with_children(|row| {
                     label(row, font, &line, look.bevy_primary_text());
                     if !t.row_status.is_locked() {
+                        chip(
+                            row,
+                            look,
+                            font,
+                            "x-",
+                            FireAction::SetVolley {
+                                package_id: pid.clone(),
+                                target_id: t.target_id.clone(),
+                                volley: t.volley_size.saturating_sub(1).max(1),
+                            },
+                        );
+                        chip(
+                            row,
+                            look,
+                            font,
+                            "x+",
+                            FireAction::SetVolley {
+                                package_id: pid.clone(),
+                                target_id: t.target_id.clone(),
+                                volley: t.volley_size.saturating_add(1).min(32),
+                            },
+                        );
+                        chip(
+                            row,
+                            look,
+                            font,
+                            if t.continuous { "ONCE" } else { "CONT" },
+                            FireAction::SetContinuous {
+                                package_id: pid.clone(),
+                                target_id: t.target_id.clone(),
+                                continuous: !t.continuous,
+                            },
+                        );
                         chip(
                             row,
                             look,

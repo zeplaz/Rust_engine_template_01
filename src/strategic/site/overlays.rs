@@ -26,6 +26,7 @@ pub fn zone_emitter_for_archetype(archetype: SiteArchetype) -> ZoneEmitter {
             ..Default::default()
         },
         SiteArchetype::MilitaryBase
+        | SiteArchetype::Airbase
         | SiteArchetype::BunkerComplex
         | SiteArchetype::TrenchLine
         | SiteArchetype::DefensiveWall

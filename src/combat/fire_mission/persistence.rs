@@ -1,10 +1,13 @@
-//! RON save/load overlay for StrikePackageBook (+ FireCapable queue snapshots).
+//! RON save/load overlay for StrikePackageBook (+ FireCapable / ActiveMissionTask snapshots).
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::book::StrikePackageBook;
-use super::capable::{ArtilleryMagazine, DeployState, FireCapable, LocalMissionRef};
+use super::capable::{
+    ActiveMissionTask, ArtilleryMagazine, DeployState, FireCapable, LocalMissionRef,
+    MissionTaskState,
+};
 const OVERLAY_NAME: &str = "strike_packages_v1.ron";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -12,6 +15,8 @@ pub struct StrikePackageOverlay {
     pub schema_version: u32,
     pub book: StrikePackageBook,
     pub platforms: Vec<PlatformPersist>,
+    #[serde(default)]
+    pub active_tasks: Vec<ActiveTaskPersist>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -25,6 +30,17 @@ pub struct PlatformPersist {
     pub artillery_magazine: Option<ArtilleryMagazine>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActiveTaskPersist {
+    pub entity_bits: u64,
+    pub package_id: String,
+    pub target_id: String,
+    pub remaining_rounds_in_volley: u32,
+    pub locked_target_pos: [f32; 2],
+    pub state: MissionTaskState,
+    pub timer_sec: f32,
+}
+
 fn overlay_path(bundle_dir: &std::path::Path) -> std::path::PathBuf {
     bundle_dir.join(OVERLAY_NAME)
 }
@@ -34,8 +50,17 @@ pub fn write_strike_package_overlay(
     book: &StrikePackageBook,
     platforms: &[(u64, &FireCapable, Option<&ArtilleryMagazine>)],
 ) -> Result<(), String> {
+    write_strike_package_overlay_full(bundle_dir, book, platforms, &[])
+}
+
+pub fn write_strike_package_overlay_full(
+    bundle_dir: &std::path::Path,
+    book: &StrikePackageBook,
+    platforms: &[(u64, &FireCapable, Option<&ArtilleryMagazine>)],
+    tasks: &[(u64, &ActiveMissionTask)],
+) -> Result<(), String> {
     let overlay = StrikePackageOverlay {
-        schema_version: 1,
+        schema_version: 2,
         book: book.clone(),
         platforms: platforms
             .iter()
@@ -47,6 +72,18 @@ pub fn write_strike_package_overlay(
                 reload_timer_sec: fc.reload_timer_sec,
                 local_mission_queue: fc.local_mission_queue.clone(),
                 artillery_magazine: mag.cloned(),
+            })
+            .collect(),
+        active_tasks: tasks
+            .iter()
+            .map(|(bits, t)| ActiveTaskPersist {
+                entity_bits: *bits,
+                package_id: t.package_id.clone(),
+                target_id: t.target_id.clone(),
+                remaining_rounds_in_volley: t.remaining_rounds_in_volley,
+                locked_target_pos: [t.locked_target_pos.x, t.locked_target_pos.y],
+                state: t.state,
+                timer_sec: t.timer_sec,
             })
             .collect(),
     };
@@ -68,6 +105,7 @@ pub fn write_strike_package_overlay_on_save_flush(
     settings: Res<crate::io::save::WorldSaveBundleSettings>,
     book: Res<StrikePackageBook>,
     platforms: Query<(Entity, &FireCapable, Option<&ArtilleryMagazine>)>,
+    tasks: Query<(Entity, &ActiveMissionTask)>,
 ) {
     if !flush.0 {
         return;
@@ -77,12 +115,15 @@ pub fn write_strike_package_overlay_on_save_flush(
         .iter()
         .map(|(e, fc, mag)| (e.to_bits(), fc, mag))
         .collect();
-    if let Err(e) = write_strike_package_overlay(&dir, &book, &snap) {
+    let task_snap: Vec<(u64, &ActiveMissionTask)> =
+        tasks.iter().map(|(e, t)| (e.to_bits(), t)).collect();
+    if let Err(e) = write_strike_package_overlay_full(&dir, &book, &snap, &task_snap) {
         warn!("strike_packages overlay write failed: {e}");
     }
 }
 
 pub fn hydrate_strike_package_overlay_system(
+    mut commands: Commands,
     mut book: ResMut<StrikePackageBook>,
     settings: Option<Res<crate::io::save::WorldSaveBundleSettings>>,
     mut platforms: Query<(Entity, &mut FireCapable, Option<&mut ArtilleryMagazine>)>,
@@ -116,6 +157,20 @@ pub fn hydrate_strike_package_overlay_system(
                     }
                 }
             }
+            for t in overlay.active_tasks {
+                let entity = Entity::from_bits(t.entity_bits);
+                if commands.get_entity(entity).is_err() {
+                    continue;
+                }
+                commands.entity(entity).insert(ActiveMissionTask {
+                    package_id: t.package_id,
+                    target_id: t.target_id,
+                    remaining_rounds_in_volley: t.remaining_rounds_in_volley,
+                    locked_target_pos: Vec2::new(t.locked_target_pos[0], t.locked_target_pos[1]),
+                    state: t.state,
+                    timer_sec: t.timer_sec,
+                });
+            }
             *hydrated = true;
         }
         Err(e) => {
@@ -140,6 +195,39 @@ mod tests {
         let loaded = read_strike_package_overlay(&dir).expect("read");
         assert_eq!(loaded.book.packages.len(), 1);
         assert_eq!(loaded.book.packages[0].name, "Alpha");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ron_roundtrip_weather_hold_override_and_active_task() {
+        use crate::combat::fire_mission::types::PackageStatus;
+
+        let mut book = StrikePackageBook::default();
+        let mut pkg = StrikePackage::new_draft("SP-WX", "Storm", FireDomain::Drone);
+        pkg.status = PackageStatus::Active;
+        pkg.weather_hold = true;
+        pkg.weather_override = true;
+        pkg.weather_severity = 0.82;
+        book.insert(pkg);
+
+        let task = ActiveMissionTask {
+            package_id: "SP-WX".into(),
+            target_id: "T1".into(),
+            remaining_rounds_in_volley: 2,
+            locked_target_pos: Vec2::new(10.0, 20.0),
+            state: MissionTaskState::Holding,
+            timer_sec: 3.5,
+        };
+        let dir = std::env::temp_dir().join("strike_pkg_wx_overlay");
+        let _ = std::fs::remove_dir_all(&dir);
+        write_strike_package_overlay_full(&dir, &book, &[], &[(42, &task)]).expect("write");
+        let loaded = read_strike_package_overlay(&dir).expect("read");
+        assert!(loaded.book.packages[0].weather_hold);
+        assert!(loaded.book.packages[0].weather_override);
+        assert!((loaded.book.packages[0].weather_severity - 0.82).abs() < 1e-4);
+        assert_eq!(loaded.active_tasks.len(), 1);
+        assert_eq!(loaded.active_tasks[0].entity_bits, 42);
+        assert_eq!(loaded.active_tasks[0].state, MissionTaskState::Holding);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

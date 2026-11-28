@@ -104,6 +104,7 @@ pub fn style_pack_for_site_archetype(archetype: SiteArchetype) -> StylePackId {
             | SiteArchetype::Dam => "style_industrial_west",
             SiteArchetype::RailDepot => "style_industrial_soviet",
             SiteArchetype::MilitaryBase
+            | SiteArchetype::Airbase
             | SiteArchetype::BunkerComplex
             | SiteArchetype::RadarSite
             | SiteArchetype::SensorPost

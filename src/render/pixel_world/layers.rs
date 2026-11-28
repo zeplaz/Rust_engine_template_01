@@ -434,6 +434,7 @@ fn archetype_look(a: SiteArchetype) -> ([f32; 3], [f32; 3], f32) {
         SiteArchetype::PowerPlant => ([0.64, 0.62, 0.56], [0.30, 0.30, 0.32], 3.4),
         SiteArchetype::RailDepot => ([0.52, 0.44, 0.36], [0.34, 0.30, 0.28], 1.6),
         SiteArchetype::MilitaryBase => ([0.44, 0.49, 0.34], [0.32, 0.36, 0.25], 1.6),
+        SiteArchetype::Airbase => ([0.50, 0.52, 0.48], [0.38, 0.40, 0.36], 2.0),
         SiteArchetype::RadarSite | SiteArchetype::SensorPost => ([0.72, 0.74, 0.76], [0.55, 0.57, 0.60], 1.0),
         SiteArchetype::TrenchLine => ([0.34, 0.27, 0.19], [0.30, 0.24, 0.17], 0.3),
         SiteArchetype::BunkerComplex => ([0.58, 0.58, 0.54], [0.46, 0.46, 0.43], 1.0),
@@ -678,6 +679,7 @@ fn build_site(
             SiteArchetype::PowerPlant => mast(buf, 0.18, 3.0, [0.45, 0.42, 0.40]),
             SiteArchetype::RadarSite => mast(buf, 0.08, 3.5, [0.80, 0.82, 0.85]),
             SiteArchetype::SensorPost => mast(buf, 0.06, 2.4, [0.80, 0.82, 0.85]),
+            SiteArchetype::Airbase => mast(buf, 0.12, 2.8, [0.70, 0.72, 0.68]),
             SiteArchetype::Factory => mast(buf, 0.14, 1.6, [0.50, 0.40, 0.34]),
             // Missile pad placeholder: low bunker + angled launcher rail.
             SiteArchetype::MilitaryBase => {
@@ -1359,21 +1361,19 @@ pub(crate) fn committed_deck_heights(
     a: Vec2,
     b: Vec2,
 ) -> Option<(f32, f32)> {
-    let (ha, hb) = bridge_deck_heights(field, a, b)?;
-    match bridges.and_then(|bk| bk.on_stretch(a, b)) {
-        Some(br) => {
-            let deck = br.deck_m * field.units_per_metre;
-            let bank = |p: Vec2| field.surface_max_around(p) + PATH_LIFT;
-            // Banks only (not the flood): the deck stays where it was built.
-            let ground_bank = |p: Vec2| {
-                field
-                    .index(p.x.floor() as i32, p.y.floor() as i32)
-                    .map_or(bank(p), |i| field.ground[i] + PATH_LIFT)
-            };
-            Some((ground_bank(a).max(deck), ground_bank(b).max(deck)))
-        }
-        None => Some((ha, hb)),
+    let bank = |p: Vec2| field.surface_max_around(p) + PATH_LIFT;
+    let ground_bank = |p: Vec2| {
+        field
+            .index(p.x.floor() as i32, p.y.floor() as i32)
+            .map_or(bank(p), |i| field.ground[i] + PATH_LIFT)
+    };
+    // Registered water bridges and dry overpasses (RD-9 grade separation).
+    if let Some(br) = bridges.and_then(|bk| bk.on_stretch(a, b)) {
+        let deck = br.deck_m * field.units_per_metre;
+        return Some((ground_bank(a).max(deck), ground_bank(b).max(deck)));
     }
+    // Unregistered wet stretch: provisional deck above water.
+    bridge_deck_heights(field, a, b)
 }
 
 #[allow(clippy::too_many_arguments)]

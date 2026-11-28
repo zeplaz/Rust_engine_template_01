@@ -426,9 +426,10 @@ pub fn tick_fire_platform_timers_system(
                             _ => None,
                         })
                 });
-                if scoot.unwrap_or(false)
-                    || matches!(fc.mobility, PlatformMobility::MobileShootAndScoot)
-                {
+                // Shoot-and-scoot platforms pack up; emplaced/fixed stay deployed.
+                let do_scoot = matches!(fc.mobility, PlatformMobility::MobileShootAndScoot)
+                    && scoot.unwrap_or(true);
+                if do_scoot {
                     fc.deploy_state = DeployState::Packing;
                     fc.deploy_timer_sec = fc.packup_duration_sec;
                 } else {
