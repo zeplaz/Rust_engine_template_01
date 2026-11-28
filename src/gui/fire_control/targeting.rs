@@ -168,15 +168,22 @@ fn publish_fire_control_map_chrome_system(
     {
         for t in &pkg.targets {
             let pos = t.pos_vec2();
-            pins.push(FirePin {
-                label: t.target_id.clone(),
-                pos_xz_m: pos,
-                status_hex: match t.row_status {
+            let status_hex = if pkg.weather_hold && !pkg.weather_override {
+                "#F59E0B".into() // weather hold amber
+            } else if pkg.weather_override {
+                "#F97316".into() // override orange
+            } else {
+                match t.row_status {
                     RowStatus::Waiting => "#94A3B8".into(),
                     RowStatus::Engaging => "#22C55E".into(),
                     RowStatus::Done => "#64748B".into(),
                     RowStatus::OutOfRange => "#EF4444".into(),
-                },
+                }
+            };
+            pins.push(FirePin {
+                label: t.target_id.clone(),
+                pos_xz_m: pos,
+                status_hex,
             });
             spline.push(pos);
         }
