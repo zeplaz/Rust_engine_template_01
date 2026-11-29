@@ -408,16 +408,31 @@ pub fn enqueue_bridge_repair_on_corridor_revision_system(
 }
 
 /// Drain [`BridgeRepairQueue`] into restored sections (sole writer of repair).
+///
+/// **D-7 / B-3 labour+materials gate:** if the segment still has an open
+/// [`super::corridor_works::CorridorWorks`] bill, wait until `delivered_ratio() >= 1.0`
+/// (Labour auto-delivers; hauled materials must arrive). Segments with no works row
+/// (uncharged world bridges) repair immediately.
 pub fn apply_bridge_repairs_system(
     mut queue: ResMut<BridgeRepairQueue>,
     mut book: ResMut<BridgeBook>,
+    works: Option<Res<super::corridor_works::CorridorWorksBook>>,
 ) {
     if queue.segment_ids.is_empty() {
         return;
     }
     let ids = std::mem::take(&mut queue.segment_ids);
+    let mut deferred = Vec::new();
     let mut changed = false;
     for id in ids {
+        if let Some(works) = works.as_ref() {
+            if let Some(w) = works.works.get(&id) {
+                if !w.closed && w.delivered_ratio() + 1e-3 < 1.0 {
+                    deferred.push(id);
+                    continue;
+                }
+            }
+        }
         for b in book.bridges.iter_mut().filter(|b| b.segment_id == id) {
             if repair_bridge_record(b) > 0 {
                 changed = true;
@@ -429,6 +444,9 @@ pub fn apply_bridge_repairs_system(
                 );
             }
         }
+    }
+    for id in deferred {
+        queue.enqueue(id);
     }
     if changed {
         book.revision = book.revision.wrapping_add(1);
