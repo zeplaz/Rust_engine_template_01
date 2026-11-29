@@ -244,7 +244,7 @@ pub(crate) fn spawn_world_gen_bevy_shell(
                 ),
                 ZIndex(20),
             ))
-            .insert(BorderColor::all(palette.bevy_accent_gold()))
+            .insert(BorderColor::all(palette.bevy_wire_magenta()))
             .with_children(|confirm| {
                 spawn_note(
                     confirm,

@@ -44,6 +44,7 @@ use crate::entities::production::core::{
 use super::input_bindings::InputBindings;
 use super::logistics_focus::{HudAggregateSettings, HudLogisticsFocus};
 use super::{CmdUiMonoFont, UiPalette};
+use crate::gui::style::{JewelKind, JewelLabel, JewelLamp};
 use crate::gui::minimap_shell::MINIMAP_TITLE_BAR_H_PX;
 
 #[derive(Component)]
@@ -485,13 +486,17 @@ fn spawn_simulation_command_shell(
                     parent
                         .spawn((
                             Button,
+                            JewelLamp::new(JewelKind::Wire, false),
                             Node {
-                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                                 border: UiRect::all(Val::Px(1.0)),
                                 flex_shrink: 0.0,
+                                border_radius: BorderRadius::ZERO,
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
                                 ..default()
                             },
-                            BackgroundColor(palette.bevy_paper_fill()),
+                            BackgroundColor(palette.bevy_jewel_unlit()),
                             BorderColor::all(palette.bevy_wire_magenta()),
                             OpsStripFireControlButton,
                         ))
@@ -499,7 +504,8 @@ fn spawn_simulation_command_shell(
                             b.spawn((
                                 Text::new("FIRE"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
-                                TextColor(palette.bevy_accent_terminal()),
+                                TextColor(palette.bevy_text_muted()),
+                                JewelLabel,
                             ));
                         });
                     parent
@@ -604,48 +610,8 @@ fn spawn_simulation_command_shell(
                                 OpsStripPower,
                             ));
                         });
-                    parent
-                        .spawn((
-                            Button,
-                            Node {
-                                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
-                                flex_shrink: 1.0,
-                                min_width: Val::Px(48.0),
-                                ..default()
-                            },
-                            BackgroundColor(Color::NONE),
-                            BorderColor::all(palette.bevy_border_subtle()),
-                            crate::gui::hud::simulation_shell_phase2::ZoneShadeToggleButton,
-                        ))
-                        .with_children(|z| {
-                            z.spawn((
-                                Text::new("SHADE"),
-                                TextFont::from_font_size(fs).with_font(font.clone()),
-                                TextColor(palette.bevy_secondary_text()),
-                                crate::gui::hud::simulation_shell_phase2::ZoneShadeToggleLabel,
-                            ));
-                        });
-                    parent
-                        .spawn((
-                            Button,
-                            Node {
-                                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
-                                flex_shrink: 1.0,
-                                min_width: Val::Px(52.0),
-                                ..default()
-                            },
-                            BackgroundColor(Color::NONE),
-                            BorderColor::all(palette.bevy_border_subtle()),
-                            PlayMapHeightSlopeButton,
-                        ))
-                        .with_children(|z| {
-                            z.spawn((
-                                Text::new("HEIGHT"),
-                                TextFont::from_font_size(fs).with_font(font.clone()),
-                                TextColor(palette.bevy_secondary_text()),
-                                PlayMapHeightSlopeLabel,
-                            ));
-                        });
+                    // SHADE / HEIGHT retired from the ops strip (narrow-width overlap). Keep
+                    // ZoneShadeToggle / PlayMapHeightSlope systems for any residual callers.
                     parent
                         .spawn((
                             Button,
@@ -723,7 +689,7 @@ fn spawn_simulation_command_shell(
                     });
                 });
 
-            // Left stack overlays the map — does not participate in viewport measure.
+            // Left stack overlays the map — build rail + OBJ floating card (upper-left).
             shell
                 .spawn((
                     Node {
@@ -732,7 +698,7 @@ fn spawn_simulation_command_shell(
                         top: Val::Px(SIMULATION_MAP_VIEWPORT_TOP_CHROME_PX),
                         bottom: Val::Px(CENTER_ROW_EDGE_PAD_PX),
                         flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Stretch,
+                        align_items: AlignItems::FlexStart,
                         column_gap: Val::Px(COMMAND_LEFT_STACK_COLUMN_GAP_PX),
                         overflow: Overflow::clip(),
                         ..default()
@@ -762,9 +728,11 @@ fn spawn_simulation_command_shell(
                             Node {
                                 width: Val::Px(BUILD_RAIL_W_PX),
                                 height: Val::Percent(100.0),
+                                min_height: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(4.0),
                                 padding: UiRect::all(Val::Px(4.0)),
+                                align_self: AlignSelf::Stretch,
                                 ..default()
                             },
                             ZIndex(920),
@@ -810,20 +778,23 @@ fn spawn_simulation_command_shell(
                             }
                         });
 
+                    // OBJ floating card (~280px) — upper-left, not a full-height column.
                     left_pack
                         .spawn((
                             Node {
                                 width: Val::Px(LEFT_CONTEXT_STACK_W_PX),
-                                height: Val::Percent(100.0),
-                                max_height: Val::Percent(100.0),
+                                max_width: Val::Px(LEFT_CONTEXT_STACK_W_PX),
+                                height: Val::Auto,
+                                max_height: Val::Px(320.0),
                                 flex_shrink: 0.0,
+                                align_self: AlignSelf::FlexStart,
                                 padding: UiRect::all(Val::Px(10.0)),
                                 flex_direction: FlexDirection::Column,
-                                row_gap: Val::Px(8.0),
+                                row_gap: Val::Px(6.0),
                                 border: UiRect::all(Val::Px(1.0)),
                                 border_radius: BorderRadius::ZERO,
-                                overflow: Overflow::clip(),
-                                // Folded by default — OBJ / ` opens; narrative lives in tray Alerts/Events.
+                                overflow: Overflow::scroll_y(),
+                                // Folded by default — OBJ / ` opens.
                                 display: Display::None,
                                 ..default()
                             },
@@ -832,26 +803,43 @@ fn spawn_simulation_command_shell(
                             Visibility::Hidden,
                             ZIndex(910),
                             LeftContextStackBody,
+                            Name::new("obj_floating_card"),
                         ))
                         .with_children(|parent| {
                             parent
                                 .spawn((
-                                    Button,
                                     Node {
-                                        align_self: AlignSelf::FlexEnd,
-                                        padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                                        width: Val::Percent(100.0),
+                                        flex_direction: FlexDirection::Row,
+                                        justify_content: JustifyContent::SpaceBetween,
+                                        align_items: AlignItems::Center,
                                         ..default()
                                     },
-                                    BackgroundColor(palette.bevy_hud_panel_fill()),
-                                    BorderColor::all(palette.bevy_border_subtle()),
-                                    LeftContextStackCollapse,
                                 ))
-                                .with_children(|b| {
-                                    b.spawn((
-                                        Text::new("◀"),
-                                        TextFont::from_font_size(12.0).with_font(font.clone()),
-                                        TextColor(palette.bevy_text_muted()),
+                                .with_children(|hdr| {
+                                    hdr.spawn((
+                                        Text::new("OBJECTIVES"),
+                                        TextFont::from_font_size(11.0).with_font(font.clone()),
+                                        TextColor(palette.bevy_wire_magenta()),
                                     ));
+                                    hdr.spawn((
+                                        Button,
+                                        Node {
+                                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(palette.bevy_hud_panel_fill()),
+                                        BorderColor::all(palette.bevy_border_subtle()),
+                                        LeftContextStackCollapse,
+                                    ))
+                                    .with_children(|b| {
+                                        b.spawn((
+                                            Text::new("✕"),
+                                            TextFont::from_font_size(11.0).with_font(font.clone()),
+                                            TextColor(palette.bevy_text_muted()),
+                                        ));
+                                    });
                                 });
                             parent.spawn((
                                 Text::new("> Alerts & objectives — …"),
@@ -883,16 +871,6 @@ fn spawn_simulation_command_shell(
                             ));
                             parent.spawn((
                                 Text::new(construction),
-                                tf_hud(HUD_MONO_PT),
-                                TextColor(palette.bevy_text_muted()),
-                            ));
-                            parent.spawn((
-                                Text::new("Threat & drone-adjacent readouts: see Diagnostics theater block and the strategic summary line below (not a separate F-key panel yet)."),
-                                tf_hud(HUD_MONO_PT),
-                                TextColor(palette.bevy_text_muted()),
-                            ));
-                            parent.spawn((
-                                Text::new("Fire Control: F8 panel · F7 targeting · FIRE on ops strip. World gen: F2."),
                                 tf_hud(HUD_MONO_PT),
                                 TextColor(palette.bevy_text_muted()),
                             ));
@@ -1051,11 +1029,17 @@ fn spawn_simulation_command_shell(
                         Node {
                             width: Val::Percent(100.0),
                             height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
+                            min_height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
+                            max_height: Val::Px(CONTEXT_TRAY_TAB_H_PX),
                             flex_direction: FlexDirection::Row,
+                            flex_shrink: 0.0,
+                            flex_grow: 0.0,
                             align_items: AlignItems::Center,
-                            column_gap: Val::Px(4.0),
-                            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                            column_gap: Val::Px(3.0),
+                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                             border: UiRect::top(Val::Px(1.0)),
+                            // Scroll — never clip mid-label off the bottom edge of the strip.
+                            overflow: Overflow::scroll_x(),
                             ..default()
                         },
                         BackgroundColor(palette.bevy_hud_panel_fill()),
@@ -1063,26 +1047,66 @@ fn spawn_simulation_command_shell(
                             top: palette.bevy_wire_magenta(),
                             ..BorderColor::all(Color::NONE)
                         },
+                        Name::new("context_tray_tabs"),
                     ))
                     .with_children(|tabs| {
                         tabs.spawn((
                             Button,
+                            JewelLamp::new(JewelKind::Terminal, false),
                             Node {
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                                 border: UiRect::all(Val::Px(1.0)),
+                                border_radius: BorderRadius::ZERO,
+                                flex_shrink: 0.0,
                                 ..default()
                             },
-                            BackgroundColor(palette.bevy_hud_panel_fill()),
-                            BorderColor::all(palette.bevy_accent_terminal()),
+                            BackgroundColor(palette.bevy_jewel_unlit()),
+                            BorderColor::all(palette.bevy_jewel_unlit_rim()),
                             ObjectivesTrayButton,
                         ))
                         .with_children(|b| {
                             b.spawn((
                                 Text::new("OBJ"),
                                 TextFont::from_font_size(11.0).with_font(font.clone()),
-                                TextColor(palette.bevy_accent_terminal()),
+                                TextColor(palette.bevy_text_muted()),
+                                JewelLabel,
                             ));
                         });
+                        tabs.spawn((
+                            Button,
+                            JewelLamp::new(JewelKind::SubPhosphor, false),
+                            Node {
+                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
+                                border: UiRect::all(Val::Px(1.0)),
+                                border_radius: BorderRadius::ZERO,
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(palette.bevy_jewel_unlit()),
+                            BorderColor::all(palette.bevy_jewel_unlit_rim()),
+                            crate::gui::world_presentation_mode::WorldPresentationToggleButton,
+                        ))
+                        .with_children(|b| {
+                            b.spawn((
+                                Text::new("VIEW"),
+                                TextFont::from_font_size(11.0).with_font(font.clone()),
+                                TextColor(palette.bevy_text_muted()),
+                                JewelLabel,
+                                crate::gui::world_presentation_mode::WorldPresentationToggleLabel,
+                            ));
+                        });
+                        // Primary purple wire — action cluster | body tabs.
+                        tabs.spawn((
+                            Node {
+                                width: Val::Px(2.0),
+                                height: Val::Px(16.0),
+                                margin: UiRect::axes(Val::Px(3.0), Val::Px(0.0)),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(palette.bevy_wire_magenta()),
+                            Name::new("tray_action_wire"),
+                        ));
                         for tab in [
                             ContextTrayTab::Alerts,
                             ContextTrayTab::Events,
@@ -1094,8 +1118,9 @@ fn spawn_simulation_command_shell(
                             tabs.spawn((
                                 Button,
                                 Node {
-                                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                                    padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                                     border: UiRect::all(Val::Px(1.0)),
+                                    flex_shrink: 0.0,
                                     ..default()
                                 },
                                 BackgroundColor(palette.bevy_hud_panel_fill()),
@@ -1116,10 +1141,19 @@ fn spawn_simulation_command_shell(
                         Node {
                             width: Val::Percent(100.0),
                             height: Val::Px(CONTEXT_TRAY_BODY_H_PX),
-                            padding: UiRect::all(Val::Px(10.0)),
+                            min_height: Val::Px(CONTEXT_TRAY_BODY_H_PX),
+                            max_height: Val::Px(CONTEXT_TRAY_BODY_H_PX),
+                            padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Stretch,
+                            row_gap: Val::Px(4.0),
+                            overflow: Overflow::clip(),
+                            display: Display::None,
+                            flex_shrink: 0.0,
                             ..default()
                         },
                         BackgroundColor(palette.bevy_bg_vellum()),
+                        Visibility::Hidden,
                         ContextTrayBodyRoot,
                     ))
                     .with_children(|body| {
@@ -1131,12 +1165,13 @@ fn spawn_simulation_command_shell(
                                 align_items: AlignItems::Center,
                                 column_gap: Val::Px(6.0),
                                 padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
-                                margin: UiRect::bottom(Val::Px(6.0)),
                                 border: UiRect::all(Val::Px(1.0)),
+                                flex_shrink: 0.0,
+                                display: Display::None,
                                 ..default()
                             },
                             BackgroundColor(palette.bevy_hud_panel_fill()),
-                            BorderColor::all(palette.bevy_border_subtle()),
+                            BorderColor::all(palette.bevy_sub_magenta().with_alpha(0.7)),
                             Visibility::Hidden,
                             PetroleumPanelTabRoot,
                             Name::new("petroleum_panel_tab"),
@@ -1166,7 +1201,8 @@ fn spawn_simulation_command_shell(
                                 align_items: AlignItems::FlexStart,
                                 justify_content: JustifyContent::FlexStart,
                                 column_gap: Val::Px(6.0),
-                                margin: UiRect::bottom(Val::Px(6.0)),
+                                flex_shrink: 0.0,
+                                display: Display::None,
                                 ..default()
                             },
                             Visibility::Hidden,
@@ -1190,7 +1226,7 @@ fn spawn_simulation_command_shell(
                                         ..default()
                                     },
                                     BackgroundColor(palette.bevy_hud_panel_fill()),
-                                    BorderColor::all(palette.bevy_border_subtle()),
+                                    BorderColor::all(palette.bevy_sub_phosphor().with_alpha(0.65)),
                                     LogisticsVehicleChip(id),
                                 ))
                                 .with_children(|chip| {
@@ -1213,18 +1249,35 @@ fn spawn_simulation_command_shell(
                                 });
                             }
                         });
+                        // Primary readable body — wraps inside the tray; not pushed below the clip.
                         body.spawn((
-                            Text::new("CONTEXT — select a tab or click ALERTS on ops strip"),
-                            TextFont::from_font_size(TRAY_BODY_MONO_PT).with_font(font.clone()),
-                            TextColor(palette.bevy_secondary_text()),
-                            ContextTrayBodyLine,
-                        ));
+                            Node {
+                                width: Val::Percent(100.0),
+                                flex_grow: 1.0,
+                                flex_shrink: 1.0,
+                                min_height: Val::Px(18.0),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            Name::new("context_tray_body_copy"),
+                        ))
+                        .with_children(|copy| {
+                            copy.spawn((
+                                Text::new("CONTEXT — select a tab or click ALERTS on ops strip"),
+                                TextFont::from_font_size(TRAY_BODY_MONO_PT).with_font(font.clone()),
+                                TextColor(palette.bevy_primary_text()),
+                                TextLayout::new(Justify::Left, LineBreak::WordOrCharacter),
+                                ContextTrayBodyLine,
+                            ));
+                        });
                         body.spawn((
                             Node {
                                 width: Val::Percent(100.0),
                                 flex_direction: FlexDirection::Column,
                                 row_gap: Val::Px(2.0),
                                 overflow: Overflow::clip(),
+                                flex_shrink: 0.0,
+                                display: Display::None,
                                 ..default()
                             },
                             Visibility::Hidden,

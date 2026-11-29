@@ -103,7 +103,13 @@ fn default_woodland_test_zone() -> DamValleyAabb {
 }
 
 fn default_supply_roads() -> Vec<((i32, i32), (i32, i32))> {
-    vec![((140, 168), (146, 157)), ((146, 157), (153, 156)), ((146, 157), (152, 110))]
+    // HQ → dam approach (last hop used to stop short of the narrows) + spur toward the yards.
+    vec![
+        ((140, 168), (146, 157)),
+        ((146, 157), (153, 156)),
+        ((153, 156), (160, 160)),
+        ((146, 157), (152, 110)),
+    ]
 }
 
 fn default_fixture() -> DamValleyFixture {

@@ -10,27 +10,44 @@
         WaitUntilTick(tick: 30),
         // PLAN-ROADS-v1 RD-6: scripted corridor placements through the same tool a player uses
         // (per-stretch checks + commit). A paved road across the river downstream with a bend
-        // (bridge), a gravel road from the HQ east across the valley to the town terrace, and a
-        // rail line down the west bank (grade + curve rules). The gravel road and the railway use
-        // the route assist (the player's G): their straight lines need more cut / fill than the
-        // modes allow. The railway joins the two freight yards (RD-7, faction start).
+        // (bridge), gravel HQ→dam (visible truck hauls), gravel east along the terrace (not the
+        // steep climb that blocked the old (212,196) end), and a rail line down the west bank.
+        // Gravel + rail use route assist (player G). Railway joins the two freight yards (RD-7).
         PlaceCorridor(kind: "paved", points: [(tile_x: 120, tile_z: 126), (tile_x: 150, tile_z: 118), (tile_x: 196, tile_z: 118)]),
-        PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 168), (tile_x: 176, tile_z: 182), (tile_x: 212, tile_z: 196)], assist: true),
+        // HQ→dam via the west-bank terrace (same waypoints as fixture supply_roads) — direct
+        // (140,168)→(160,160) climbs the valley wall and gets blocked.
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 168), (tile_x: 146, tile_z: 157), (tile_x: 153, tile_z: 156), (tile_x: 160, tile_z: 160)], assist: true),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 168), (tile_x: 160, tile_z: 176), (tile_x: 188, tile_z: 172)], assist: true),
         PlaceCorridor(kind: "rail", points: [(tile_x: 112, tile_z: 96), (tile_x: 114, tile_z: 140)], assist: true),
         Log(message: "DF-1: S0 river settling — keep outlets open so G1≈G3 balance latches"),
         // Open river settle before the crest so s0_gauge_balance can read live gauges.
         SetDamControl(gate_open01: 0.0, outlet_open01: 1.0, turbine_flow_setpoint_m3s: 0.0),
-        SimAdvance(ticks: 40),
+        // Moderate speed so corridor works + trucks are visible (120x made hauls a blur).
+        SetSimSpeed(speed: 10.0),
+        // Let gravel/rail works supply and SiteRailLegBook publish before the yard shuttle.
+        WaitUntilTick(tick: 220),
+        // RD-7: west-bank rail yard→yard gravel so the consist moves (dam hauls alone never trip
+        // intermodal — HQ→dam is under the 60-tile min). South yard holds the train.
+        StandingHaul(
+            from: (tile_x: 118, tile_z: 140),
+            to: (tile_x: 116, tile_z: 98),
+            cargo: "Gravel",
+            quantity: Some(1200),
+            require_rail: true,
+            stock_source: 2000,
+        ),
+        Log(message: "DF-1: RD-7 yard shuttle queued (train should leave South yard)"),
         // S1 Build: commit the dam through the construction funnel (player play path). Logistics
         // hauls the bill from the HQ depot; once Operational, DamBody installs its crest on water.
-        WaitUntilTick(tick: 80),
         Log(message: "DF-4: S1 commit dam_embankment_v1 across the narrows"),
         CommitSite(origin_x: 160, origin_z: 160, width: 12, depth: 2, catalog_id: Some("dam_embankment_v1")),
-        // Fast-forward through the build like a player would (~2.5 h game time to haul the bill).
-        SetSimSpeed(speed: 120.0),
+        // Watch trucks leave HQ on the gravel spur (old 120x made the whole bill a blur).
+        SetSimSpeed(speed: 8.0),
+        SimAdvance(ticks: 240),
+        // Finish the bill at a still-readable pace (wall-time safe for playcheck ≤420 s).
+        SetSimSpeed(speed: 48.0),
         WaitUntilSiteOperational(catalog_id: "dam_embankment_v1"),
-        // Keep fast-forwarding through impound / operate / strike / flood / burn (the timeline is
-        // minutes of sim time; at 1x a capture never reaches S5-S9).
+        // Fast-forward through impound / operate / strike / flood / burn (minutes of sim time).
         SetSimSpeed(speed: 30.0),
         Log(message: "DF-4: dam operational (built by logistics) — crest installed by DamBody"),
         // Woodland test zone (fixture `woodland_test_zone`, dry SW plateau far from the dam and

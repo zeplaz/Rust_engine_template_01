@@ -175,62 +175,20 @@ pub fn sync_pixel_world_landscape_intent(mut intent: ResMut<PixelWorldLandscapeI
     // Grammar readiness stays sticky from default / ops refresh — not cleared on toggle.
 }
 
+/// Play chrome no longer parks a floating "View: Top-down / Voxel" box on the ops strip.
+/// Hotkey **V** remains; a bottom-tray **VIEW** chip is spawned from `in_game_hud`.
 pub fn spawn_world_presentation_toggle(
     mut commands: Commands,
     base: Res<State<BaseState>>,
-    palette: Res<UiPalette>,
     existing: Query<Entity, With<WorldPresentationToggleRoot>>,
 ) {
-    if !matches!(base.get(), BaseState::Simulation | BaseState::Editor) {
+    // Despawn any legacy top-right floating toggle (and keep it gone in Simulation/Editor).
+    if !existing.is_empty() {
         for e in &existing {
             commands.entity(e).despawn();
         }
-        return;
     }
-    if !existing.is_empty() {
-        return;
-    }
-    commands
-        .spawn((
-            WorldPresentationToggleRoot,
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(12.0),
-                right: Val::Px(12.0),
-                width: Val::Px(196.0),
-                height: Val::Px(36.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.92)),
-            BorderColor::all(Color::srgba(0.45, 0.55, 0.65, 0.9)),
-            GlobalZIndex(1000),
-        ))
-        .with_children(|parent| {
-            parent
-                .spawn((
-                    WorldPresentationToggleButton,
-                    Button,
-                    Node {
-                        width: Val::Percent(100.0),
-                        height: Val::Percent(100.0),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.12, 0.16, 0.22, 0.95)),
-                ))
-                .with_children(|btn| {
-                    btn.spawn((
-                        WorldPresentationToggleLabel,
-                        Text::new("View: Top-down (V)"),
-                        TextFont::from_font_size(14.0),
-                        TextColor(palette.bevy_primary_text()),
-                    ));
-                });
-        });
+    let _ = base;
 }
 
 /// Sole interactive writer of `WorldPresentationMode` (plus OnEnter reset).
@@ -251,8 +209,8 @@ pub fn world_presentation_toggle_system(
         mode.toggle();
     }
     let label = match mode.kind {
-        WorldPresentationKind::TacticalFlat2D => "View: Top-down (V)",
-        WorldPresentationKind::PixelWorld3D => "View: Voxel world (V)",
+        WorldPresentationKind::TacticalFlat2D => "VIEW · Top",
+        WorldPresentationKind::PixelWorld3D => "VIEW · Voxel",
     };
     for mut text in &mut labels {
         crate::gui::style::widgets::set_text_if_changed(&mut text, label);

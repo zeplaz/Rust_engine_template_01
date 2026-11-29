@@ -110,7 +110,8 @@ pub enum ScenarioStep {
         #[serde(default = "default_breach_flow")]
         breach_flow_m3s: f32,
     },
-    /// DF-1 / DF-7 — strike order intent (launch wiring lands in DF-7).
+    /// DF-1 / DF-7 — Fire Control strike: Create/AddTarget/Assign/Stage/Execute on a missile TEL
+    /// (`fire_strike::run_scenario_fire_strike_system` → StrikePackageIntentQueue → launch adapter).
     StrikeOrder {
         target_x: i32,
         target_z: i32,
@@ -127,6 +128,25 @@ pub enum ScenarioStep {
         /// holds the mode's grade and cut limits instead of straight lines.
         #[serde(default)]
         assist: bool,
+    },
+    /// RD-7 — scripted freight between nearest sites (yards preferred when `require_rail`).
+    /// Writes ordinary [`LogisticsOrderRequest`]s so the train/trucks move on the real order sim.
+    StandingHaul {
+        from: ScenarioWorldTile,
+        to: ScenarioWorldTile,
+        cargo: String,
+        /// `Some(n)` = one-off run of n units; `None` = standing line (needs `demand_target`).
+        #[serde(default)]
+        quantity: Option<u32>,
+        /// Wait until a rail leg joins the resolved sites (yard shuttle / intermodal proof).
+        #[serde(default)]
+        require_rail: bool,
+        /// Optional `SetStock` on the source before the order (0 = leave stock alone).
+        #[serde(default)]
+        stock_source: u32,
+        /// Optional sink demand for a standing line (`None` / 0 = skip PublishDemand).
+        #[serde(default)]
+        demand_target: Option<u32>,
     },
     /// DF-1 / D4 — coarse-step time skip for slow domains.
     SetTimeSkip {

@@ -170,7 +170,6 @@ pub fn drain_script_steps(
     mut barrier_install: Option<ResMut<BarrierInstallRequest>>,
     mut barrier_breach: Option<ResMut<BarrierBreachRequest>>,
     mut commit: MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
-    mut strike_orders: Option<ResMut<crate::combat::StrikeOrderQueue>>,
 ) {
     if !host.running {
         return;
@@ -218,6 +217,14 @@ pub fn drain_script_steps(
     if matches!(host.pending_steps.front(), Some(ScenarioStep::PlaceCorridor { .. })) {
         return;
     }
+    // Missile strikes run through Fire Control (`fire_strike` → StrikePackageIntentQueue).
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::StrikeOrder { .. })) {
+        return;
+    }
+    // Yard/depot freight hauls run in `standing_haul` (LogisticsOrderRequest).
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::StandingHaul { .. })) {
+        return;
+    }
 
     let Some(step) = host.pending_steps.pop_front() else {
         host.execution_log.push("Scenario complete".into());
@@ -229,7 +236,10 @@ pub fn drain_script_steps(
     host.current_step_index = host.current_step_index.saturating_add(1);
 
     match step {
-        ScenarioStep::WaitUntilSiteOperational { .. } | ScenarioStep::PlaceCorridor { .. } => {}
+        ScenarioStep::WaitUntilSiteOperational { .. }
+        | ScenarioStep::PlaceCorridor { .. }
+        | ScenarioStep::StrikeOrder { .. }
+        | ScenarioStep::StandingHaul { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);
             host.execution_log.push(format!("SetSimSpeed: {:.1}x", sim_control.speed));
@@ -364,30 +374,7 @@ pub fn drain_script_steps(
                 "ApplyBreach: clear_crest={clear_crest} breach_flow_m3s={breach_flow_m3s:.1}"
             ));
         }
-        ScenarioStep::StrikeOrder {
-            target_x,
-            target_z,
-            warhead,
-        } => {
-            if let Some(book) = dam_book.as_mut() {
-                book.enter_stage(DamFloodStage::S5Strike, tick);
-            }
-            // One warhead flight via StrikeOrderQueue (DF-7). Breach waits for impact.
-            let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
-            let launch = crate::scenario::dam_flood::load_dam_valley_fixture().launch_site_origin;
-            let origin = bevy::math::Vec2::new((launch.0 - 18) as f32 * tm, launch.1 as f32 * tm);
-            let target = bevy::math::Vec2::new(target_x as f32 * tm, target_z as f32 * tm);
-            if let Some(q) = strike_orders.as_mut() {
-                q.enqueue(crate::combat::StrikeOrder {
-                    origin_xz_m: origin,
-                    target_xz_m: target,
-                    warhead_id: warhead.clone(),
-                });
-            }
-            host.execution_log.push(format!(
-                "StrikeOrder: target=({target_x},{target_z}) warhead={warhead} (missile launch; breach on impact)"
-            ));
-        }
+        // Handled by `fire_strike::run_scenario_fire_strike_system` (Fire Control path).
         ScenarioStep::SetTimeSkip {
             enabled,
             dt_slow_secs,

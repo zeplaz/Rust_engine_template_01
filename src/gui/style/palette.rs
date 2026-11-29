@@ -1,11 +1,11 @@
 //! Token colors for Bevy UI (post egui drop).
-//! Spec: `prompts/guides/ui_design_language_plan_v1.md`.
+//! Style card: `src/dev/plan_fire_tray_style_card_v1.md` (CRAFT RECOVERY — hybrid).
 
 use bevy::prelude::*;
 
 use crate::gui::ui_types::UiRgba;
 
-/// Authoritative dark-theme palette ([SAPIP CMD](https://orgburo.org/sapip/) wireframe language).
+/// Authoritative dark-theme palette — original primary chrome + magenta/phosphor sub-accents.
 #[derive(Resource, Debug, Clone)]
 pub struct UiPalette {
     pub bg_app: UiRgba,
@@ -21,36 +21,52 @@ pub struct UiPalette {
     pub selection_bg: UiRgba,
     pub warn: UiRgba,
     pub danger: UiRgba,
+    /// Primary purple wire `#D946EF`.
     pub wire_magenta: UiRgba,
     pub wire_red: UiRgba,
     pub accent_gold: UiRgba,
     pub fg_data: UiRgba,
     pub bg_vellum: UiRgba,
     pub bg_paper: UiRgba,
+    /// Grab / column headers (deep chassis, not gray slate).
+    pub bg_header: UiRgba,
+    /// Sub-panel magenta `#E11D74`.
+    pub sub_magenta: UiRgba,
+    /// Sub-panel phosphor `#10B981`.
+    pub sub_phosphor: UiRgba,
 }
 
 impl Default for UiPalette {
     fn default() -> Self {
         Self {
+            // Original deep chassis — no gray slate / no brown
             bg_app: UiRgba::BLACK,
-            bg_elevated: UiRgba::from_rgb(0x06, 0x08, 0x08),
             bg_deep: UiRgba::BLACK,
+            bg_elevated: UiRgba::from_rgb(0x06, 0x08, 0x08),
+            bg_paper: UiRgba::from_rgb(0x0a, 0x0c, 0x0a),
             bg_interactive: UiRgba::from_rgb(0x0c, 0x12, 0x12),
+            bg_vellum: UiRgba::from_rgb(0x08, 0x10, 0x10),
+            bg_header: UiRgba::from_rgb(0x0a, 0x10, 0x10),
+            // Cyan ink (primary readouts)
             fg_primary: UiRgba::from_rgb(0x5e, 0xe0, 0xdc),
             fg_muted: UiRgba::from_rgb(0x4a, 0x78, 0x78),
+            // Terminal green (ACT / Targeting / READY)
             accent_terminal: UiRgba::from_rgb(0x5d, 0xca, 0x31),
-            accent_action: UiRgba::from_rgb(0xf0, 0xa8, 0x28),
-            accent_hot: UiRgba::from_rgb(0xdc, 0x38, 0xb8),
-            fg_on_accent: UiRgba::BLACK,
-            selection_bg: UiRgba::from_rgba_unmultiplied(0x5d, 0xca, 0x31, 0x40),
-            warn: UiRgba::from_rgb(0xe9, 0xc4, 0x6a),
-            danger: UiRgba::from_rgb(0xff, 0x44, 0x44),
-            wire_magenta: UiRgba::from_rgb(0xd9, 0x46, 0xef),
-            wire_red: UiRgba::from_rgb(0xff, 0x3d, 0x3d),
-            accent_gold: UiRgba::from_rgb(0xe8, 0xc0, 0x3a),
             fg_data: UiRgba::from_rgb(0x5d, 0xca, 0x31),
-            bg_vellum: UiRgba::from_rgb(0x18, 0x16, 0x12),
-            bg_paper: UiRgba::from_rgb(0x0a, 0x0c, 0x0a),
+            // Primary purple wire
+            wire_magenta: UiRgba::from_rgb(0xd9, 0x46, 0xef),
+            // Hot / action
+            accent_hot: UiRgba::from_rgb(0xdc, 0x38, 0xb8),
+            accent_action: UiRgba::from_rgb(0xf0, 0xa8, 0x28),
+            danger: UiRgba::from_rgb(0xff, 0x44, 0x44),
+            wire_red: UiRgba::from_rgb(0xff, 0x3d, 0x3d),
+            warn: UiRgba::from_rgb(0xe9, 0xc4, 0x6a),
+            accent_gold: UiRgba::from_rgb(0xe8, 0xc0, 0x3a),
+            fg_on_accent: UiRgba::from_rgb(0x06, 0x08, 0x08),
+            selection_bg: UiRgba::from_rgba_unmultiplied(0xd9, 0x46, 0xef, 0x40),
+            // Sub-panel accents (combine new)
+            sub_magenta: UiRgba::from_rgb(0xe1, 0x1d, 0x74),
+            sub_phosphor: UiRgba::from_rgb(0x10, 0xb9, 0x81),
         }
     }
 }
@@ -72,6 +88,11 @@ impl UiPalette {
     }
 
     #[must_use]
+    pub fn bevy_fg_on_accent(&self) -> Color {
+        self.ui_to_bevy(self.fg_on_accent)
+    }
+
+    #[must_use]
     pub fn bevy_accent_action(&self) -> Color {
         self.ui_to_bevy(self.accent_action)
     }
@@ -81,6 +102,18 @@ impl UiPalette {
         self.ui_to_bevy(self.wire_magenta)
     }
 
+    /// Sub-panel magenta wire (inner Fire cues).
+    #[must_use]
+    pub fn bevy_sub_magenta(&self) -> Color {
+        self.ui_to_bevy(self.sub_magenta)
+    }
+
+    /// Sub-panel phosphor green.
+    #[must_use]
+    pub fn bevy_sub_phosphor(&self) -> Color {
+        self.ui_to_bevy(self.sub_phosphor)
+    }
+
     #[must_use]
     pub fn bevy_accent_hot(&self) -> Color {
         self.ui_to_bevy(self.accent_hot)
@@ -88,13 +121,8 @@ impl UiPalette {
 
     #[must_use]
     pub fn bevy_border_subtle(&self) -> Color {
-        let m = self.wire_magenta;
-        Color::srgba(
-            m.r as f32 / 255.0,
-            m.g as f32 / 255.0,
-            m.b as f32 / 255.0,
-            0.55,
-        )
+        // Recessed chassis rim — deep teal-black, not gray slate.
+        Color::srgba(0.06, 0.12, 0.12, 1.0)
     }
 
     #[must_use]
@@ -104,8 +132,23 @@ impl UiPalette {
             c.r as f32 / 255.0,
             c.g as f32 / 255.0,
             c.b as f32 / 255.0,
-            0.92,
+            0.96,
         )
+    }
+
+    #[must_use]
+    pub fn bevy_header_bar(&self) -> Color {
+        self.ui_to_bevy(self.bg_header)
+    }
+
+    #[must_use]
+    pub fn bevy_wx_hold(&self) -> Color {
+        self.ui_to_bevy(self.warn)
+    }
+
+    #[must_use]
+    pub fn bevy_friendly_queued(&self) -> Color {
+        self.ui_to_bevy(self.accent_action)
     }
 
     #[must_use]
@@ -121,6 +164,32 @@ impl UiPalette {
     #[must_use]
     pub fn bevy_button_idle(&self) -> Color {
         self.ui_to_bevy(self.bg_interactive)
+    }
+
+    /// Jewel unlit — smoked recessed glass.
+    #[must_use]
+    pub fn bevy_jewel_unlit(&self) -> Color {
+        Color::srgba(0.04, 0.06, 0.06, 1.0)
+    }
+
+    /// Jewel unlit rim (shadowed-off).
+    #[must_use]
+    pub fn bevy_jewel_unlit_rim(&self) -> Color {
+        Color::srgba(0.08, 0.14, 0.14, 1.0)
+    }
+
+    /// Filament blend: `t=0` unlit → `t=1` full lit color.
+    #[must_use]
+    pub fn bevy_filament_mix(&self, lit: Color, t: f32) -> Color {
+        let t = t.clamp(0.0, 1.0);
+        let a = self.bevy_jewel_unlit().to_srgba();
+        let b = lit.to_srgba();
+        Color::srgba(
+            a.red + (b.red - a.red) * t,
+            a.green + (b.green - a.green) * t,
+            a.blue + (b.blue - a.blue) * t,
+            a.alpha + (b.alpha - a.alpha) * t,
+        )
     }
 
     #[must_use]

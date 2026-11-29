@@ -11,6 +11,8 @@
 //! KeybindingCapture → BuildPicker → RoadSheet → FireControl → TrayCollapse → PauseMenu
 //! ```
 //!
+//! Inside **FireControl**, one Esc step each: Targeting OFF → cancel WX confirm → close drawer.
+//!
 //! **Single writer:** [`hud_panel_escape_collapse_system`](crate::gui::hud::panel_state::hud_panel_escape_collapse_system)
 //! (in [`HudEscCascadeSet::Resolve`]) resolves the handler from **pre-mutation** state and writes
 //! [`HudEscCascadeFrame`] every frame. Downstream Esc readers

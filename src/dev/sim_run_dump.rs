@@ -377,6 +377,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_dam_flood::dump_dam_flood_section,
                         super::sim_run_dump_dam_flood::dump_dam_site_section,
                         super::sim_run_dump_dam_flood::dump_dam_flood_history_section,
+                        super::sim_run_dump_fire_strike::dump_fire_strike_section,
                         super::sim_run_dump_quadrants::dump_quadrants_section,
                         super::sim_run_dump_roads::dump_roads_section,
                     )

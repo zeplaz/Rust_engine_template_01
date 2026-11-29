@@ -61,7 +61,7 @@ impl Default for SimControlState {
 }
 
 /// Operator speed ladder for the ops strip / `[` `]` bindings.
-pub const SIM_SPEED_LADDER: &[f32] = &[0.25, 0.5, 1.0, 2.0, 4.0];
+pub const SIM_SPEED_LADDER: &[f32] = &[0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 10.0];
 
 impl SimControlState {
     /// Whether the gameplay timeline should advance this frame.
@@ -371,6 +371,14 @@ pub(crate) fn advance_sim_tick(
 mod tests {
     use super::*;
     use bevy::prelude::{App, MinimalPlugins};
+
+    #[test]
+    fn speed_ladder_reaches_ten_x() {
+        assert_eq!(next_sim_speed(4.0, 1), 8.0);
+        assert_eq!(next_sim_speed(8.0, 1), 10.0);
+        assert_eq!(next_sim_speed(10.0, 1), 10.0);
+        assert_eq!(next_sim_speed(10.0, -1), 8.0);
+    }
 
     #[test]
     fn paused_freezes_gameplay_dt_without_steps() {

@@ -4,7 +4,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::types::{
-    DistributionMode, ExecutionMode, FireDomain, PackageStatus, StrikePackage, TargetEntry,
+    DistributionMode, DomainParams, ExecutionMode, FireDomain, PackageStatus, StrikePackage,
+    TargetEntry,
 };
 
 #[derive(Resource, Debug, Clone, Default, Serialize, Deserialize)]
@@ -112,6 +113,12 @@ pub enum StrikePackageIntent {
     OverrideWeatherHold {
         package_id: String,
         enabled: bool,
+    },
+    /// Set warhead id on a missile target row (scenario / panel munition pick).
+    SetTargetWarhead {
+        package_id: String,
+        target_id: String,
+        warhead_id: String,
     },
 }
 
@@ -359,6 +366,25 @@ fn apply_one(book: &mut StrikePackageBook, intent: StrikePackageIntent) {
                         | PackageStatus::Paused
                 ) {
                     p.weather_override = enabled;
+                }
+            }
+        }
+        StrikePackageIntent::SetTargetWarhead {
+            package_id,
+            target_id,
+            warhead_id,
+        } => {
+            if let Some(p) = book.get_mut(&package_id) {
+                if let Some(t) = p.targets.iter_mut().find(|t| t.target_id == target_id) {
+                    if t.row_status.is_locked() {
+                        return;
+                    }
+                    if let DomainParams::Missile {
+                        warhead_id: slot, ..
+                    } = &mut t.domain_params
+                    {
+                        *slot = warhead_id;
+                    }
                 }
             }
         }

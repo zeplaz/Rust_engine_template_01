@@ -275,12 +275,20 @@ pub(crate) fn sync_context_tray_power_repair_list(
         .cloned()
         .unwrap_or_else(|| TextFont::from_font_size(11.0));
     for (entity, mut vis, mut node) in &mut root {
-        let want = if show { Visibility::Visible } else { Visibility::Hidden };
-        if *vis != want {
-            *vis = want;
-        }
-        if node.max_height != Val::Px(body_h) {
-            node.max_height = Val::Px(body_h);
+        // Display::None when hidden — Hidden still eats flex height and pushes tray copy off-screen.
+        if show {
+            *vis = Visibility::Visible;
+            node.display = Display::Flex;
+            if node.max_height != Val::Px(body_h) {
+                node.max_height = Val::Px(body_h);
+            }
+            node.flex_grow = 1.0;
+            node.min_height = Val::Px(0.0);
+        } else {
+            *vis = Visibility::Hidden;
+            node.display = Display::None;
+            node.max_height = Val::Px(0.0);
+            node.flex_grow = 0.0;
         }
         if !show || key == stamp.key {
             continue;

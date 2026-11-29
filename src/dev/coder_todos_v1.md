@@ -1,6 +1,6 @@
 # Open work board
 
-**Updated:** 2026-11-28 · **Branch:** `master` · **Bevy 0.20**.
+**Updated:** 2026-11-29 · **Branch:** `master` · **Bevy 0.20**.
 
 This is the one list of open work. Each item links the plan that owns it; the plan has the detail.
 How to check a run: [`AGENTS.md`](../../AGENTS.md) "Review path" (`sim_run_dump.json` → `tools/sim_review/score_dump.py`).
@@ -21,6 +21,8 @@ either closed below or retired with the witness system.
 | Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless green; P0 chrome shipped (F7/F8 + FIRE + drag) — live storm/override pass still open |
 | Play UI P1 (strip overflow, fold OBJ into tray, other window drag) | designer / coder | **DONE** 11-28 — drag on logistics/AI/front; Esc closes Fire Control; strip scroll_x; left stack folded; OpsStripOrdersPendingText retired |
 | D-7 bridge labour/materials gate (shared with roads B-3) | coder | **DONE** 11-28 — `apply_bridge_repairs_system` waits on open works `delivered_ratio` |
+| Fire tray craft + sheet grid ([`plan_fire_tray_style_card_v1.md`](plan_fire_tray_style_card_v1.md)) | designer / coder | **LANDED** 11-29 — hybrid palette, jewels, drag/resize FC, target sheet columns+rules; live F7/F8 craft pass + tray Peek polish still open |
+| DamFlood Fire path + logistics visibility | coder | **LANDED** 11-29 — StrikeOrder→FC queue; StandingHaul yard rail; slower build pace; HQ→dam gravel; finish: full `--scene dam` to DF-10 / mid-build dump proof |
 | Interchange look polish | designer / coder | Overpass deck shipped; visual refine open |
 
 ### 0b. Artist Studio · vehicles + refine — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) (**OPEN · PICK**)
@@ -63,7 +65,12 @@ until OCC-P4/P5 are re-scored for turning it on in play.
 
 ### 4. Dam-flood benchmark — [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md)
 
-DF-1…9 in code. **DF-10** (lock baseline v1) blocked on a baseline capture; DF-3 capture Accept open.
+DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visible build speed, HQ→dam corridor. **DF-10** (lock baseline v1) blocked on a baseline capture; DF-3 capture Accept open.
+
+| Item | Who | Note |
+|:---|:---|:---|
+| Full dam playcheck to S4+ (ticks≥1200, min-secs≥180) | coder | Prove train busy mid-run + `leg_road_share`>0 during build; score DF gates |
+| DF-3 Accept + DF-10 baseline lock | operator / coder | Capture Accept then freeze baseline v1 |
 
 ### 5. Smaller open items
 

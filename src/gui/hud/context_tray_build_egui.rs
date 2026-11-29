@@ -69,8 +69,8 @@ pub fn peek_shows_modifiers_wired() -> bool {
 }
 
 
-/// GUI-CRAFT-001 / HUD-A-002 — when a build tool is armed, keep the context tray at least Peek
-/// and force the Build tab while a building is mid-place (PLAY-01 may collapse idle trays).
+/// GUI-CRAFT-001 / HUD-A-002 — when a build tool is armed, keep the context tray at **Peek**
+/// (style card: Build→Peek only — never auto-expand) and force the Build tab mid-place.
 pub fn ensure_context_tray_peek_when_build_armed(
     tool: Res<ActiveBuildTool>,
     strip: Res<BuildStripState>,
@@ -81,7 +81,11 @@ pub fn ensure_context_tray_peek_when_build_armed(
     if !armed {
         return;
     }
-    if tray.panel_state == HudPanelState::Collapsed {
+    // Armed build latches Peek only — Expanded is clamped down so chrome stays map-open.
+    if matches!(
+        tray.panel_state,
+        HudPanelState::Collapsed | HudPanelState::Expanded
+    ) {
         tray.panel_state = HudPanelState::Peek;
     }
     let place_armed = tool.tool.uses_two_click_place();
@@ -102,25 +106,24 @@ mod craft_tests {
     use super::*;
 
     #[test]
-    fn peek_when_armed_leaves_expanded_alone() {
+    fn peek_when_armed_clamps_expanded_to_peek() {
         let mut tray = ContextTrayState {
             panel_state: HudPanelState::Expanded,
             active_tab: ContextTrayTab::Build,
-        };
-        let tool = ActiveBuildTool {
-            tool: BuildTool::Building(crate::construction::BuildingArchetypeId::Factory),
-            ..Default::default()
         };
         let strip = BuildStripState {
             active: ToolContext::Industry,
             ..Default::default()
         };
-        // Manual invoke of the latch logic:
-        if strip.active != ToolContext::None && tray.panel_state == HudPanelState::Collapsed {
+        if strip.active != ToolContext::None
+            && matches!(
+                tray.panel_state,
+                HudPanelState::Collapsed | HudPanelState::Expanded
+            )
+        {
             tray.panel_state = HudPanelState::Peek;
         }
-        let _ = (tool, strip);
-        assert_eq!(tray.panel_state, HudPanelState::Expanded);
+        assert_eq!(tray.panel_state, HudPanelState::Peek);
     }
 }
 

@@ -7,6 +7,7 @@ use crate::combat::drone_missions::DronePackage;
 use crate::combat::formation::Formation;
 use crate::combat::missile_supply::MissilePackage;
 use crate::strategic::{ConstructionSite, SiteArchetype};
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Ensure MilitaryBase / Airbase / missile / drone formations carry FireCapable.
 pub fn ensure_fire_capable_platforms_system(
@@ -89,5 +90,21 @@ pub fn ensure_fire_capable_platforms_system(
                 },
             ));
         }
+    }
+}
+
+/// Formations are tile-authoritative and often lack [`Transform`]. Dispatch / emit require
+/// world XZ metres — seed once from `Formation.tile` so Fire Control can see the TEL.
+pub fn ensure_fire_platform_transforms_system(
+    mut commands: Commands,
+    q: Query<(Entity, &Formation), (With<FireCapable>, Without<Transform>)>,
+) {
+    let tm = TILE_METRES_GAMEPLAY;
+    for (entity, form) in q.iter() {
+        let x = (form.tile.x as f32 + 0.5) * tm;
+        let z = (form.tile.y as f32 + 0.5) * tm;
+        commands
+            .entity(entity)
+            .insert(Transform::from_xyz(x, 0.0, z));
     }
 }

@@ -19,6 +19,8 @@ impl Plugin for ScenarioRunnerPlugin {
         );
 
         app.init_resource::<super::place_corridor::CorridorPlacementLog>();
+        app.init_resource::<super::fire_strike::FireStrikeLog>();
+        app.init_resource::<super::standing_haul::StandingHaulLog>();
         // `drain_script_steps` commits sites; declare the message so the runner stands alone.
         app.add_message::<crate::strategic::CommitConstructionSiteEvent>();
         app.add_systems(
@@ -26,6 +28,8 @@ impl Plugin for ScenarioRunnerPlugin {
             (
                 super::script_host::gate_wait_until_site_operational_system,
                 super::place_corridor::run_place_corridor_step_system,
+                super::fire_strike::run_scenario_fire_strike_system,
+                super::standing_haul::run_scenario_standing_haul_system,
                 drain_script_steps,
             )
                 .chain()

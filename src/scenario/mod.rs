@@ -5,6 +5,7 @@
 //! for the DamFlood benchmark — see PLAN-SCENARIO-VS-SYSTEMS.
 
 pub mod dam_flood;
+pub mod fire_strike;
 pub mod ignite;
 pub mod objectives;
 pub mod place_corridor;
@@ -13,6 +14,7 @@ pub mod scenario_runner;
 pub mod scenario_steps;
 pub mod scenario_types;
 pub mod script_host;
+pub mod standing_haul;
 pub mod trigger_registry;
 pub mod trigger_spec;
 pub mod validation;

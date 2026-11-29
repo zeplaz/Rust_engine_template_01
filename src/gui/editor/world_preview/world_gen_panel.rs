@@ -645,7 +645,7 @@ fn group_label(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, text: &str) {
     parent.spawn((
         Text::new(text),
         kit.text_font(FONT_SMALL),
-        TextColor(kit.palette.bevy_text_muted()),
+        TextColor(kit.palette.bevy_sub_magenta()),
         Node { margin: UiRect::right(Val::Px(GAP)), ..default() },
     ));
 }
@@ -741,19 +741,19 @@ fn build_sheet(
             r.spawn((
                 Text::new("World Generator"),
                 kit.text_font(FONT_TITLE),
-                TextColor(kit.palette.bevy_primary_text()),
+                TextColor(kit.palette.bevy_wire_magenta()),
             ));
             r.spawn(Node { column_gap: Val::Px(GAP), ..default() }).with_children(|b| {
                 act_button(b, kit, "Main menu", UiButtonVariant::Normal, WgAct::MainMenu, "Leave the world generator and return to the main menu (asks to confirm while generating)");
                 act_button(b, kit, "Hide", UiButtonVariant::Normal, WgAct::Close, "Hide the parameter sheet (Esc). The Parameters button in the toolbar brings it back.");
             });
         });
-    // Stage + progress.
+    // Stage + progress — cyan status, green fill (hybrid primary).
     sheet.spawn((
         WgText::Stage,
         Text::new(""),
         kit.text_font(FONT_SMALL),
-        TextColor(kit.palette.bevy_accent_gold()),
+        TextColor(kit.palette.bevy_primary_text()),
         Node { width: Val::Percent(100.0), ..default() },
     ));
     sheet
@@ -765,7 +765,7 @@ fn build_sheet(
                 ..default()
             },
             BackgroundColor(kit.palette.bevy_bg_deep()),
-            BorderColor::all(kit.palette.bevy_border_subtle()),
+            BorderColor::all(kit.palette.bevy_wire_magenta()),
         ))
         .with_children(|track| {
             track.spawn((
@@ -778,7 +778,7 @@ fn build_sheet(
         WgText::Progress,
         Text::new(""),
         kit.text_font(FONT_SMALL),
-        TextColor(kit.palette.bevy_text_muted()),
+        TextColor(kit.palette.bevy_sub_phosphor()),
         Node { width: Val::Percent(100.0), ..default() },
     ));
     // Flow buttons.
@@ -1028,7 +1028,7 @@ fn fill_world_gen_panel(
                 ..default()
             },
             BackgroundColor(palette.bevy_hud_panel_fill()),
-            BorderColor::all(palette.bevy_border_subtle()),
+            BorderColor::all(palette.bevy_wire_magenta()),
             FocusPolicy::Block,
         ));
         commands

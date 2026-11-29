@@ -43,7 +43,9 @@ pub fn toggle_pause_menu_on_escape(
     if !super::hud::sim_hud_esc_cascade::sim_hud_esc_cascade_ready_for_pause(
         &picker,
         &road_sheet,
-        fire_ui.is_some_and(|u| u.panel_open),
+        fire_ui.is_some_and(|u| {
+            u.panel_open || u.targeting_mode || u.wx_override_pending.is_some()
+        }),
         &context_tray,
         &tray,
         &layout,

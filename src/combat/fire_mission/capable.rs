@@ -117,7 +117,8 @@ impl FireCapable {
         Self {
             domain: FireDomain::Missile,
             mobility: PlatformMobility::MobileShootAndScoot,
-            min_range_m: 5_000.0,
+            // Map play scales (~256 tiles × 16 m) need sub-km minimums; 5 km locked every on-map TEL.
+            min_range_m: 500.0,
             max_range_m: 120_000.0,
             setup_duration_sec: 90.0,
             packup_duration_sec: 60.0,

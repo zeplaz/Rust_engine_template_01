@@ -93,12 +93,13 @@ pub fn dump_track_wear_section(
 }
 
 /// Writes the `rail` section (RD-7): trains and what they are doing, yard pairs with a rail route,
-/// hauls sent by rail and the ones put back on the road.
+/// hauls sent by rail and the ones put back on the road. Includes scripted [`StandingHaulLog`].
 pub fn dump_rail_section(
     arm: Res<SimDumpArm>,
     sim: Option<Res<crate::economy::logistics::orders::LogisticsOrderSimRes>>,
     rail: Option<Res<crate::economy::logistics::orders::SiteRailLegBook>>,
     intermodal: Option<Res<crate::economy::logistics::intermodal::IntermodalBook>>,
+    standing: Option<Res<crate::scenario::standing_haul::StandingHaulLog>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -126,6 +127,10 @@ pub fn dump_rail_section(
             })).collect::<Vec<_>>()),
             "hauls_by_rail": intermodal.as_ref().map_or(0, |i| i.chains.len()),
             "reverted_to_road": intermodal.as_ref().map_or(0, |i| i.reverted),
+            "standing_hauls": standing.as_ref().map(|s| s.0.iter().map(|h| json!({
+                "source": h.source, "sink": h.sink, "cargo": h.cargo,
+                "quantity": h.quantity, "used_rail": h.used_rail,
+            })).collect::<Vec<_>>()).unwrap_or_default(),
         }),
     );
 }

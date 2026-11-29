@@ -33,7 +33,7 @@ pub enum UiButtonVariant {
     Primary,
     /// Destructive (discard, demolish).
     Danger,
-    /// Category tab — selected shows a gold frame instead of an accent fill.
+    /// Category tab — selected uses purple wire + selection wash (hybrid chrome).
     Tab,
 }
 
@@ -175,38 +175,49 @@ pub fn button_colors(
             mix(muted, Color::BLACK, 0.35),
         );
     }
-    let (accent, accent_text) = match button.variant {
-        UiButtonVariant::Primary => (UiKit::rgba(palette.accent_terminal), UiKit::rgba(palette.accent_terminal)),
-        UiButtonVariant::Danger => (UiKit::rgba(palette.danger), UiKit::rgba(palette.danger)),
-        _ => (fg, fg),
+    // Hybrid craft: purple wire for selection, terminal green Primary jewel, danger red.
+    let wire = palette.bevy_wire_magenta();
+    let (mut bg, mut bd, mut tx) = match button.variant {
+        UiButtonVariant::Primary => (
+            UiKit::rgba(palette.accent_terminal),
+            UiKit::rgba(palette.accent_terminal),
+            UiKit::rgba(palette.fg_on_accent),
+        ),
+        UiButtonVariant::Danger => (
+            mix(base, UiKit::rgba(palette.danger), 0.35),
+            UiKit::rgba(palette.danger),
+            fg,
+        ),
+        UiButtonVariant::Tab => (base, border, muted),
+        UiButtonVariant::Normal => (base, border, fg),
     };
-    let (mut bg, mut bd, mut tx) = (base, border, accent_text);
-    if button.variant == UiButtonVariant::Normal || button.variant == UiButtonVariant::Tab {
-        tx = if button.variant == UiButtonVariant::Tab { muted } else { fg };
-    }
-    if button.variant == UiButtonVariant::Primary || button.variant == UiButtonVariant::Danger {
-        bd = mix(border, accent, 0.7);
-    }
     if button.selected {
         if button.variant == UiButtonVariant::Tab {
-            bg = UiKit::rgba(palette.selection_bg);
-            bg = mix(base, bg, 0.9);
-            bd = palette.bevy_accent_gold();
+            bg = mix(base, UiKit::rgba(palette.selection_bg), 0.9);
+            bd = wire;
             tx = fg;
-        } else {
-            bg = palette.bevy_accent_action();
-            bd = palette.bevy_accent_gold();
+        } else if button.variant != UiButtonVariant::Primary {
+            bg = mix(base, wire, 0.28);
+            bd = wire;
             tx = UiKit::rgba(palette.fg_on_accent);
+        } else {
+            bd = wire;
         }
     }
     match interaction {
         DeprecatedInteraction::Hovered => {
-            bg = mix(bg, fg, 0.14);
-            bd = if button.selected { bd } else { fg };
+            bg = mix(bg, fg, 0.12);
+            bd = if button.selected {
+                bd
+            } else if button.variant == UiButtonVariant::Primary {
+                wire
+            } else {
+                fg
+            };
         }
         DeprecatedInteraction::Pressed => {
-            bg = mix(bg, UiKit::rgba(palette.accent_terminal), 0.35);
-            bd = palette.bevy_accent_gold();
+            bg = mix(bg, UiKit::rgba(palette.accent_terminal), 0.28);
+            bd = wire;
         }
         DeprecatedInteraction::None => {}
     }
@@ -272,12 +283,12 @@ pub fn spawn_header(
         });
 }
 
-/// Small-caps section divider.
+/// Small-caps section divider — phosphor label, magenta rule (hybrid sub-accents).
 pub fn spawn_section_header(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, label: &str) {
     parent.spawn((
         Text::new(label.to_uppercase()),
         kit.text_font(FONT_SMALL),
-        TextColor(kit.palette.bevy_accent_terminal()),
+        TextColor(kit.palette.bevy_sub_phosphor()),
         Node {
             width: Val::Percent(100.0),
             margin: UiRect::top(Val::Px(SECTION_GAP)),
@@ -285,7 +296,7 @@ pub fn spawn_section_header(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, 
             border: UiRect::bottom(Val::Px(1.0)),
             ..default()
         },
-        BorderColor::all(kit.palette.bevy_border_subtle()),
+        BorderColor::all(kit.palette.bevy_sub_magenta()),
     ));
 }
 
@@ -676,7 +687,7 @@ fn spawn_tooltip_root(mut commands: Commands, palette: Res<UiPalette>, assets: R
                 ..default()
             },
             BackgroundColor(mix(palette.bevy_hud_panel_fill(), Color::BLACK, 0.4)),
-            BorderColor::all(palette.bevy_accent_gold()),
+            BorderColor::all(palette.bevy_wire_magenta()),
             FocusPolicy::Pass,
             Visibility::Hidden,
             GlobalZIndex(2000),

@@ -1,20 +1,25 @@
 //! Map targeting mode: pins, area drag, range rings for overlay.
 
 use bevy::prelude::*;
+use bevy::ui::FocusPolicy;
 
 use crate::combat::fire_mission::{
-    DeployState, FireCapable, FireControlUiState, RowStatus, StrikePackageBook, StrikePackageIntent,
-    StrikePackageIntentQueue,
+    DeployState, FireCapable, FireControlSnapshotRes, FireControlUiState, RowStatus,
+    StrikePackageBook, StrikePackageIntent, StrikePackageIntentQueue,
 };
 use crate::construction::cursor_world_on_map;
 use crate::gui::hud::simulation_pointer_gate::SimulationMapPointerGate;
 use crate::gui::in_game_hud::SimulationMapViewport;
 use crate::gui::input_bindings::InputBindings;
+use crate::gui::style::{CmdUiMonoFont, JewelKind, JewelLamp, JewelLabel, UiPalette};
 use crate::gui::tactical::map_camera::MapCameraDesiredRes;
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::render::view_runtime::ViewProjectionAuthority;
 use crate::terrain::generation::WorldGenParams;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+#[derive(Component)]
+struct TargetingMapPill;
 
 #[derive(Resource, Debug, Default, Clone)]
 pub struct FireControlMapChrome {
@@ -54,6 +59,7 @@ impl Plugin for FireControlTargetingPlugin {
                 Update,
                 (
                     toggle_targeting_mode_system,
+                    sync_targeting_map_pill,
                     fire_control_map_click_system,
                     publish_fire_control_map_chrome_system,
                 )
@@ -61,6 +67,70 @@ impl Plugin for FireControlTargetingPlugin {
                     .run_if(in_simulation_or_editor),
             );
     }
+}
+
+fn sync_targeting_map_pill(
+    mut commands: Commands,
+    ui: Res<FireControlUiState>,
+    snap: Res<FireControlSnapshotRes>,
+    palette: Res<UiPalette>,
+    mono: Option<Res<CmdUiMonoFont>>,
+    pills: Query<Entity, With<TargetingMapPill>>,
+) {
+    for e in pills.iter() {
+        commands.entity(e).despawn();
+    }
+    if !ui.targeting_mode {
+        return;
+    }
+    let pkg = snap
+        .0
+        .selected_id
+        .as_deref()
+        .or_else(|| snap.0.packages.first().map(|p| p.package_id.as_str()))
+        .unwrap_or("—");
+    let short = if pkg.len() > 10 {
+        format!("{}…", &pkg[..8])
+    } else {
+        pkg.to_string()
+    };
+    let look = palette.clone();
+    let font = mono.map(|m| m.0.clone());
+    commands
+        .spawn((
+            TargetingMapPill,
+            JewelLamp::new(JewelKind::Terminal, true),
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(56.0),
+                left: Val::Percent(50.0),
+                margin: UiRect::left(Val::Px(-140.0)),
+                width: Val::Px(280.0),
+                padding: UiRect::axes(Val::Px(12.0), Val::Px(6.0)),
+                border: UiRect::all(Val::Px(2.0)),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                border_radius: BorderRadius::ZERO,
+                ..default()
+            },
+            BackgroundColor(look.bevy_accent_terminal()),
+            BorderColor::all(look.bevy_accent_terminal()),
+            FocusPolicy::Pass,
+            ZIndex(980),
+            Name::new("targeting_map_pill"),
+        ))
+        .with_children(|b| {
+            let mut tf = TextFont::from_font_size(12.0);
+            if let Some(f) = font.as_ref() {
+                tf = tf.with_font(f.clone());
+            }
+            b.spawn((
+                Text::new(format!("● TARGETING: {short}  · ESC")),
+                tf,
+                TextColor(look.bevy_fg_on_accent()),
+                JewelLabel,
+            ));
+        });
 }
 
 fn toggle_targeting_mode_system(

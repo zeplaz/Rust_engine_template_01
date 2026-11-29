@@ -118,12 +118,15 @@ pub fn hud_panel_escape_collapse_system(
         esc_frame.set_if_neq(HudEscCascadeFrame::default());
         return;
     }
-    let fire_open = fire_ui.as_ref().is_some_and(|u| u.panel_open);
+    // Fire claims Esc while drawer open, targeting armed, or WX confirm pending.
+    let fire_claims = fire_ui.as_ref().is_some_and(|u| {
+        u.panel_open || u.targeting_mode || u.wx_override_pending.is_some()
+    });
     let handler = resolve_esc_handler(
         keybindings.is_some_and(|k| k.capture_slot.is_some()),
         shell.picker.open,
         shell.road_sheet.open,
-        fire_open,
+        fire_claims,
         sim_hud_trays_expanded(&shell.context_tray, &shell.tray, &shell.layout),
     );
     esc_frame.set_if_neq(HudEscCascadeFrame {
@@ -142,10 +145,16 @@ pub fn hud_panel_escape_collapse_system(
             let _ = &mut shell.road_sheet;
             return;
         }
+        // Targeting → WX confirm → close drawer (one step per Esc).
         EscCascadeHandler::FireControl => {
             if let Some(ui) = fire_ui.as_mut() {
-                ui.panel_open = false;
-                ui.targeting_mode = false;
+                if ui.targeting_mode {
+                    ui.targeting_mode = false;
+                } else if ui.wx_override_pending.is_some() {
+                    ui.wx_override_pending = None;
+                } else {
+                    ui.panel_open = false;
+                }
             }
             return;
         }

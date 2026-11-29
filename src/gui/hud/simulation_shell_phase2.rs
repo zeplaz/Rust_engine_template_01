@@ -51,7 +51,8 @@ pub const BUILD_RAIL_ROW_GAP_PX: f32 = 4.0;
 /// Gap between build rail and egui picker sheets.
 pub const BUILD_PICKER_SHEET_GAP_PX: f32 = 8.0;
 /// Expanded narrative stack body width (`LeftContextStackBody`).
-pub const LEFT_CONTEXT_STACK_BODY_W_PX: f32 = 400.0;
+/// OBJ floating card width (style card: ~280px upper-left).
+pub const LEFT_CONTEXT_STACK_BODY_W_PX: f32 = 280.0;
 
 #[must_use]
 pub fn build_rail_slot_step_px() -> f32 {
@@ -105,12 +106,17 @@ pub fn command_left_stack_footprint_px(collapsed: bool) -> f32 {
 pub const MAP_FRAME_INSET_PX: f32 = 4.0;
 
 pub const OPS_STRIP_TOP_OFFSET_PX: f32 = 2.0;
-pub const CONTEXT_TRAY_TAB_H_PX: f32 = 32.0;
-pub const CONTEXT_TRAY_BODY_H_PX: f32 = 96.0;
-/// Peek preview body — half height for first-click glance (F-06).
-pub const CONTEXT_TRAY_PEEK_BODY_H_PX: f32 = 48.0;
-/// Selected tab gold accent (mock § P2 / F-07).
-pub const CONTEXT_TRAY_TAB_GOLD_BAR_PX: f32 = 2.0;
+/// Style card: collapsed tab strip.
+pub const CONTEXT_TRAY_TAB_H_PX: f32 = 30.0;
+/// Style card: expanded body.
+pub const CONTEXT_TRAY_BODY_H_PX: f32 = 136.0;
+/// Style card: peek body (Build armed / first click).
+pub const CONTEXT_TRAY_PEEK_BODY_H_PX: f32 = 64.0;
+/// Selected tab purple-wire accent (hybrid craft — left bar).
+pub const CONTEXT_TRAY_TAB_WIRE_BAR_PX: f32 = 2.0;
+/// Deprecated alias — prefer [`CONTEXT_TRAY_TAB_WIRE_BAR_PX`].
+#[deprecated(note = "use CONTEXT_TRAY_TAB_WIRE_BAR_PX")]
+pub const CONTEXT_TRAY_TAB_GOLD_BAR_PX: f32 = CONTEXT_TRAY_TAB_WIRE_BAR_PX;
 /// Bevy stroke padding around egui minimap texture (F-09 ≤2px target).
 pub const MINIMAP_CHROME_STROKE_PAD_PX: f32 = 1.0;
 
@@ -404,7 +410,9 @@ impl Plugin for SimulationShellPhase2Plugin {
                     ops_strip_zone_click_system,
                     ops_strip_time_action_click_system,
                     ops_strip_fire_control_click_system,
+                    sync_ops_fire_jewel_lit,
                     objectives_tray_button_click_system,
+                    sync_obj_jewel_lit,
                     context_tray_tab_click_system,
                     build_rail_tool_click_system,
                     apply_ops_strip_intel_focus_system
@@ -738,6 +746,29 @@ fn ops_strip_fire_control_click_system(
     }
 }
 
+fn sync_ops_fire_jewel_lit(
+    ui: Res<crate::combat::fire_mission::FireControlUiState>,
+    mut lamps: Query<&mut crate::gui::style::JewelLamp, With<OpsStripFireControlButton>>,
+) {
+    for mut lamp in &mut lamps {
+        if lamp.lit != ui.panel_open {
+            lamp.lit = ui.panel_open;
+        }
+    }
+}
+
+fn sync_obj_jewel_lit(
+    left: Res<crate::gui::CommandLeftStackState>,
+    mut lamps: Query<&mut crate::gui::style::JewelLamp, With<ObjectivesTrayButton>>,
+) {
+    let open = !left.collapsed;
+    for mut lamp in &mut lamps {
+        if lamp.lit != open {
+            lamp.lit = open;
+        }
+    }
+}
+
 fn objectives_tray_button_click_system(
     q: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<ObjectivesTrayButton>)>,
     mut left_stack: ResMut<crate::gui::CommandLeftStackState>,
@@ -869,7 +900,7 @@ fn sync_context_tray_visibility_system(
     path_feedback: Option<Res<crate::construction::ConstructionPathFeedback>>,
     mut q: ParamSet<(
         Query<(&mut Node, &mut Visibility), With<ContextTrayRoot>>,
-        Query<&mut Visibility, With<ContextTrayBodyRoot>>,
+        Query<(&mut Node, &mut Visibility), With<ContextTrayBodyRoot>>,
     )>,
     mut body_q: Query<&mut Text, With<ContextTrayBodyLine>>,
 ) {
@@ -890,14 +921,34 @@ fn sync_context_tray_visibility_system(
         node.height = Val::Px(h);
         node.min_height = Val::Px(h);
         node.max_height = Val::Px(h);
+        // Keep the tray pinned to the bottom edge while height changes (open/close).
+        node.bottom = Val::Px(0.0);
+        node.left = Val::Px(crate::gui::in_game_hud::CONTEXT_TRAY_LEFT_INSET_PX);
+        node.right = Val::Px(0.0);
+        node.position_type = PositionType::Absolute;
+        node.flex_direction = FlexDirection::Column;
+        node.align_items = AlignItems::Stretch;
+        node.overflow = Overflow::clip();
     }
 
-    for mut v in q.p1().iter_mut() {
-        *v = if show_body {
-            Visibility::Visible
+    for (mut node, mut v) in q.p1().iter_mut() {
+        // Display::None when collapsed so the body does not reserve flex space under the tabs.
+        if show_body {
+            *v = Visibility::Visible;
+            node.display = Display::Flex;
+            node.width = Val::Percent(100.0);
+            node.height = Val::Px(body_h);
+            node.min_height = Val::Px(body_h);
+            node.max_height = Val::Px(body_h);
+            node.flex_grow = 0.0;
+            node.overflow = Overflow::clip();
         } else {
-            Visibility::Hidden
-        };
+            *v = Visibility::Hidden;
+            node.display = Display::None;
+            node.height = Val::Px(0.0);
+            node.min_height = Val::Px(0.0);
+            node.max_height = Val::Px(0.0);
+        }
     }
 
     if let Some(d) = live.as_deref() {
@@ -908,8 +959,9 @@ fn sync_context_tray_visibility_system(
                     .map(|h| h.orders_pending_label.as_str())
                     .filter(|s| !s.is_empty())
                     .unwrap_or("orders —");
+                // Peek/Expanded: stacked lines stay inside the tray height (not one clipped row).
                 format!(
-                    "ALERTS · msn {} · T0 {:.2} · {} · {}",
+                    "ALERTS  ·  missions {}\nthreat T0 {:.2}  ·  {}\n{}",
                     d.mission_count, d.mean_threat_slot0, d.mission_hint, orders
                 )
             }
@@ -917,13 +969,13 @@ fn sync_context_tray_visibility_system(
                 player_log.as_deref().unwrap_or(&crate::sim::effects::PlayerEventLog::default()),
             ),
             ContextTrayTab::Intel => format!(
-                "INTEL · routes {} · fract μ {:.2} · factions {}",
+                "INTEL  ·  routes {}\nfracture μ {:.2}\nfactions {}",
                 if d.routes_layer_on { "on" } else { "off" },
                 d.fracture_mean,
                 d.theater_faction_slots
             ),
             ContextTrayTab::Logistics => format!(
-                "LOGISTICS · congest {:.2} · stock {:.2} · edges {}",
+                "LOGISTICS  ·  congest {:.2}\nstock {:.2}\ntransport edges {}",
                 d.logistics_congestion, d.logistics_stockpile, d.transport_edges
             ),
             ContextTrayTab::Build => {
@@ -1010,26 +1062,26 @@ fn sync_context_tray_tab_chrome_system(
         if selected {
             *bg = BackgroundColor(palette.bevy_bg_vellum());
             *border = BorderColor {
-                left: palette.bevy_accent_gold(),
-                top: palette.bevy_border_subtle(),
-                right: palette.bevy_border_subtle(),
-                bottom: palette.bevy_border_subtle(),
+                left: palette.bevy_wire_magenta(),
+                top: palette.bevy_wire_magenta().with_alpha(0.55),
+                right: palette.bevy_wire_magenta().with_alpha(0.55),
+                bottom: palette.bevy_accent_terminal(),
             };
             node.border = UiRect {
-                left: Val::Px(CONTEXT_TRAY_TAB_GOLD_BAR_PX),
+                left: Val::Px(CONTEXT_TRAY_TAB_WIRE_BAR_PX),
                 top: Val::Px(1.0),
                 right: Val::Px(1.0),
-                bottom: Val::Px(1.0),
+                bottom: Val::Px(2.0),
             };
         } else {
             *bg = BackgroundColor(palette.bevy_hud_panel_fill());
-            *border = BorderColor::all(palette.bevy_border_subtle());
+            *border = BorderColor::all(palette.bevy_wire_magenta().with_alpha(0.35));
             node.border = UiRect::all(Val::Px(1.0));
         }
         for child in children.iter() {
             if let Ok(mut color) = labels.get_mut(child) {
                 *color = if selected {
-                    TextColor(palette.bevy_accent_gold())
+                    TextColor(palette.bevy_primary_text())
                 } else {
                     TextColor(palette.bevy_text_muted())
                 };
@@ -1126,7 +1178,7 @@ fn sync_logistics_vehicle_chips_system(
     palette: Res<UiPalette>,
     atlas_ui: Option<Res<IconAtlasUi>>,
     manifests: Res<Assets<IconAtlasManifest>>,
-    mut rows: Query<&mut Visibility, With<LogisticsVehicleChipRow>>,
+    mut rows: Query<(&mut Visibility, &mut Node), With<LogisticsVehicleChipRow>>,
     chips: Query<(&LogisticsVehicleChip, &DeprecatedInteraction, &Children)>,
     mut icons: Query<
         &mut bevy::ui::widget::ImageNode,
@@ -1138,12 +1190,15 @@ fn sync_logistics_vehicle_chips_system(
             tray.panel_state,
             HudPanelState::Peek | HudPanelState::Expanded | HudPanelState::Pinned
         );
-    for mut vis in &mut rows {
-        *vis = if show {
-            Visibility::Visible
+    // Display::None — Visibility::Hidden still reserves flex space and shoves body text off-screen.
+    for (mut vis, mut node) in &mut rows {
+        if show {
+            *vis = Visibility::Visible;
+            node.display = Display::Flex;
         } else {
-            Visibility::Hidden
-        };
+            *vis = Visibility::Hidden;
+            node.display = Display::None;
+        }
     }
     let Some(atlas) = atlas_ui.as_ref() else {
         return;
@@ -1177,7 +1232,10 @@ fn sync_petroleum_panel_tab_system(
     palette: Res<UiPalette>,
     atlas_ui: Option<Res<IconAtlasUi>>,
     manifests: Res<Assets<IconAtlasManifest>>,
-    mut roots: Query<(&DeprecatedInteraction, &mut Visibility), With<PetroleumPanelTabRoot>>,
+    mut roots: Query<
+        (&DeprecatedInteraction, &mut Visibility, &mut Node),
+        With<PetroleumPanelTabRoot>,
+    >,
     mut icons: Query<
         &mut bevy::ui::widget::ImageNode,
         (With<PetroleumPanelTabIcon>, Without<PetroleumPanelTabRoot>),
@@ -1185,12 +1243,14 @@ fn sync_petroleum_panel_tab_system(
 ) {
     let show = petroleum_panel_tab_visible(&strip, &tray);
     let mut icon_tint = palette.bevy_text_muted().with_alpha(0.72);
-    for (interaction, mut vis) in &mut roots {
-        *vis = if show {
-            Visibility::Visible
+    for (interaction, mut vis, mut node) in &mut roots {
+        if show {
+            *vis = Visibility::Visible;
+            node.display = Display::Flex;
         } else {
-            Visibility::Hidden
-        };
+            *vis = Visibility::Hidden;
+            node.display = Display::None;
+        }
         if show {
             icon_tint = build_rail_icon_tint(&palette, interaction, false);
         }

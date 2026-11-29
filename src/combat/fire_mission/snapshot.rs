@@ -52,6 +52,8 @@ pub struct FireControlUiState {
     pub panel_open: bool,
     /// Pending area-radius drag (metres).
     pub area_drag_radius: f32,
+    /// Package id waiting for inline WX override confirm (must not fire Override intent yet).
+    pub wx_override_pending: Option<String>,
 }
 
 pub fn publish_fire_control_snapshot_system(

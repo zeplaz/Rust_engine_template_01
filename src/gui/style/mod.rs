@@ -5,6 +5,7 @@ mod density;
 mod color_guard;
 pub mod heatmap_ramp;
 mod fonts;
+pub mod jewel;
 mod palette;
 mod scroll;
 mod theme;
@@ -26,6 +27,10 @@ pub use heatmap_ramp::{
     sample_heatmap_ramp_linear, HEATMAP_RAMP_STOPS,
 };
 pub use fonts::CmdUiMonoFont;
+pub use jewel::{
+    spawn_jewel_button, spawn_status_jewel, JewelKind, JewelLabel, JewelLamp, JewelPlugin,
+    JEWEL_FILAMENT_SEC,
+};
 pub use palette::UiPalette;
 pub use scroll::{
     apply_scroll_style, widget_scroll_both, widget_scroll_vertical, widget_scroll_vertical_capped,
