@@ -3,6 +3,7 @@
 //! @orchestrator-do-not-cleanup
 //! HUD panel width state machine (Visual Aid v2 VA1).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -14,6 +15,16 @@ use crate::gui::hud::sim_hud_esc_cascade::{
     HudEscCascadeSet,
 };
 use crate::gui::SimulationMapViewport;
+
+/// HUD shell surfaces touched by the Esc cascade (single domain — not a cross-domain dodge).
+#[derive(SystemParam)]
+pub struct EscCascadeShell<'w> {
+    picker: ResMut<'w, crate::gui::hud::SimBuildPickerState>,
+    road_sheet: ResMut<'w, crate::gui::hud::sim_road_tool_sheet::SimRoadToolSheetState>,
+    tray: ResMut<'w, crate::gui::hud::HudOverlayTrayState>,
+    layout: ResMut<'w, crate::gui::hud::HudCommandShellLayout>,
+    context_tray: ResMut<'w, super::simulation_shell_phase2::ContextTrayState>,
+}
 
 /// Panel chrome state — replaces bool `expanded` on shell resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -96,12 +107,9 @@ impl Default for HudPanel {
 pub fn hud_panel_escape_collapse_system(
     keys: Res<ButtonInput<KeyCode>>,
     bindings: Res<crate::gui::InputBindings>,
-    mut picker: ResMut<crate::gui::hud::SimBuildPickerState>,
-    mut road_sheet: ResMut<crate::gui::hud::sim_road_tool_sheet::SimRoadToolSheetState>,
-    mut tray: ResMut<crate::gui::hud::HudOverlayTrayState>,
-    mut layout: ResMut<crate::gui::hud::HudCommandShellLayout>,
-    mut context_tray: ResMut<super::simulation_shell_phase2::ContextTrayState>,
+    mut shell: EscCascadeShell,
     keybindings: Option<Res<crate::gui::options_keybindings_ui::KeybindingsUiState>>,
+    mut fire_ui: Option<ResMut<crate::combat::fire_mission::FireControlUiState>>,
     mut esc_frame: ResMut<HudEscCascadeFrame>,
 ) {
     // ECS-10: sole writer of the per-frame Esc witness; resolve from pre-mutation state.
@@ -110,11 +118,13 @@ pub fn hud_panel_escape_collapse_system(
         esc_frame.set_if_neq(HudEscCascadeFrame::default());
         return;
     }
+    let fire_open = fire_ui.as_ref().is_some_and(|u| u.panel_open);
     let handler = resolve_esc_handler(
         keybindings.is_some_and(|k| k.capture_slot.is_some()),
-        picker.open,
-        road_sheet.open,
-        sim_hud_trays_expanded(&context_tray, &tray, &layout),
+        shell.picker.open,
+        shell.road_sheet.open,
+        fire_open,
+        sim_hud_trays_expanded(&shell.context_tray, &shell.tray, &shell.layout),
     );
     esc_frame.set_if_neq(HudEscCascadeFrame {
         handled_by: Some(handler),
@@ -123,23 +133,30 @@ pub fn hud_panel_escape_collapse_system(
         // Key-binding capture owns Esc (cancel); HUD stays as-is.
         EscCascadeHandler::KeybindingCapture | EscCascadeHandler::PauseMenu => return,
         EscCascadeHandler::BuildPicker => {
-            picker.close();
+            shell.picker.close();
             return;
         }
         // The road sheet belongs to the armed line tool: the build cancel takes this Esc (clear
         // the path, then drop the tool, which hides the sheet). It only stops the pause menu.
         EscCascadeHandler::RoadSheet => {
-            let _ = &mut road_sheet;
+            let _ = &mut shell.road_sheet;
+            return;
+        }
+        EscCascadeHandler::FireControl => {
+            if let Some(ui) = fire_ui.as_mut() {
+                ui.panel_open = false;
+                ui.targeting_mode = false;
+            }
             return;
         }
         EscCascadeHandler::TrayCollapse => {}
     }
-    super::simulation_shell_phase2::collapse_context_tray_on_escape(&mut context_tray);
-    tray.tray_panel_state.collapse_unpinned();
-    layout.overlay_tray_state.collapse_unpinned();
-    layout.command_tray_state.collapse_unpinned();
-    layout.intel_timeline_state.collapse_unpinned();
-    layout.command_table_state.collapse_unpinned();
+    super::simulation_shell_phase2::collapse_context_tray_on_escape(&mut shell.context_tray);
+    shell.tray.tray_panel_state.collapse_unpinned();
+    shell.layout.overlay_tray_state.collapse_unpinned();
+    shell.layout.command_tray_state.collapse_unpinned();
+    shell.layout.intel_timeline_state.collapse_unpinned();
+    shell.layout.command_table_state.collapse_unpinned();
 }
 
 fn click_is_inside_map_hole(

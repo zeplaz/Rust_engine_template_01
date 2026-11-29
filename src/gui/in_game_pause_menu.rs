@@ -16,6 +16,7 @@ pub fn toggle_pause_menu_on_escape(
     menu: Res<State<InGameMenuState>>,
     picker: Res<crate::gui::hud::SimBuildPickerState>,
     road_sheet: Res<crate::gui::hud::sim_road_tool_sheet::SimRoadToolSheetState>,
+    fire_ui: Option<Res<crate::combat::fire_mission::FireControlUiState>>,
     context_tray: Res<ContextTrayState>,
     tray: Res<crate::gui::hud::HudOverlayTrayState>,
     layout: Res<crate::gui::hud::HudCommandShellLayout>,
@@ -42,6 +43,7 @@ pub fn toggle_pause_menu_on_escape(
     if !super::hud::sim_hud_esc_cascade::sim_hud_esc_cascade_ready_for_pause(
         &picker,
         &road_sheet,
+        fire_ui.is_some_and(|u| u.panel_open),
         &context_tray,
         &tray,
         &layout,

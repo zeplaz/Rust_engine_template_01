@@ -723,7 +723,14 @@ pub fn sync_front_selection_panel(
             ..default()
         };
         node.align_self = AlignSelf::FlexEnd;
-        commands.spawn((FrontSelectionPanelRoot, panel_bundle(&palette, node), ZIndex(940))).with_children(|root| {
+        commands
+            .spawn((
+                FrontSelectionPanelRoot,
+                panel_bundle(&palette, node),
+                crate::gui::hud::panel_drag::HudPanelDrag::default(),
+                ZIndex(940),
+            ))
+            .with_children(|root| {
             spawn_header(root, &kit, "Formation", ReadoutValue(Field::Title), None::<ReadoutButton>);
             for (label, field) in [
                 ("Kind", Field::Kind),

@@ -8,7 +8,7 @@
 //! press. Pointer twin: [`crate::render::view_runtime::InputCaptureOwner`] (UI → surface → world).
 //!
 //! ```text
-//! KeybindingCapture → BuildPicker → RoadSheet → TrayCollapse → PauseMenu
+//! KeybindingCapture → BuildPicker → RoadSheet → FireControl → TrayCollapse → PauseMenu
 //! ```
 //!
 //! **Single writer:** [`hud_panel_escape_collapse_system`](crate::gui::hud::panel_state::hud_panel_escape_collapse_system)
@@ -35,6 +35,8 @@ pub enum EscCascadeHandler {
     KeybindingCapture,
     BuildPicker,
     RoadSheet,
+    /// Fire Control drawer open — close before trays / pause (P0 residual).
+    FireControl,
     /// Any expanded tray: unpinned ones collapse; pinned ones keep blocking pause.
     TrayCollapse,
     /// Nothing upstream claimed Esc — pause menu may open.
@@ -71,6 +73,7 @@ pub fn resolve_esc_handler(
     keybinding_capture_active: bool,
     picker_open: bool,
     road_sheet_open: bool,
+    fire_control_open: bool,
     trays_expanded: bool,
 ) -> EscCascadeHandler {
     if keybinding_capture_active {
@@ -79,6 +82,8 @@ pub fn resolve_esc_handler(
         EscCascadeHandler::BuildPicker
     } else if road_sheet_open {
         EscCascadeHandler::RoadSheet
+    } else if fire_control_open {
+        EscCascadeHandler::FireControl
     } else if trays_expanded {
         EscCascadeHandler::TrayCollapse
     } else {
@@ -104,12 +109,14 @@ pub fn sim_hud_trays_expanded(
 pub fn sim_hud_esc_cascade_ready_for_pause(
     picker: &SimBuildPickerState,
     road_sheet: &SimRoadToolSheetState,
+    fire_control_open: bool,
     context_tray: &ContextTrayState,
     tray: &HudOverlayTrayState,
     layout: &HudCommandShellLayout,
 ) -> bool {
     !picker.open
         && !road_sheet.open
+        && !fire_control_open
         && !sim_hud_trays_expanded(context_tray, tray, layout)
 }
 
@@ -132,11 +139,12 @@ mod tests {
     #[test]
     fn ecs10_esc_chain_first_claim_wins() {
         use EscCascadeHandler::*;
-        assert_eq!(resolve_esc_handler(true, true, true, true), KeybindingCapture);
-        assert_eq!(resolve_esc_handler(false, true, true, true), BuildPicker);
-        assert_eq!(resolve_esc_handler(false, false, true, true), RoadSheet);
-        assert_eq!(resolve_esc_handler(false, false, false, true), TrayCollapse);
-        assert_eq!(resolve_esc_handler(false, false, false, false), PauseMenu);
+        assert_eq!(resolve_esc_handler(true, true, true, true, true), KeybindingCapture);
+        assert_eq!(resolve_esc_handler(false, true, true, true, true), BuildPicker);
+        assert_eq!(resolve_esc_handler(false, false, true, true, true), RoadSheet);
+        assert_eq!(resolve_esc_handler(false, false, false, true, true), FireControl);
+        assert_eq!(resolve_esc_handler(false, false, false, false, true), TrayCollapse);
+        assert_eq!(resolve_esc_handler(false, false, false, false, false), PauseMenu);
     }
 
     #[test]
@@ -149,6 +157,7 @@ mod tests {
             EscCascadeHandler::KeybindingCapture,
             EscCascadeHandler::BuildPicker,
             EscCascadeHandler::RoadSheet,
+            EscCascadeHandler::FireControl,
             EscCascadeHandler::TrayCollapse,
         ] {
             assert!(HudEscCascadeFrame { handled_by: Some(h) }.consumed_before_pause());

@@ -1401,6 +1401,7 @@ fn spawn_orders_panel(
             BackgroundColor(palette.bevy_hud_panel_fill()),
             BorderColor::all(palette.bevy_wire_magenta()),
             FocusPolicy::Block,
+            crate::gui::hud::panel_drag::HudPanelDrag::default(),
             ZIndex(955),
         ))
         .with_children(|root| {

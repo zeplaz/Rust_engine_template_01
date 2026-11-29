@@ -149,6 +149,7 @@ fn sync_ai_explainability_bevy(
                 BackgroundColor(palette.bevy_hud_panel_fill()),
                 BorderColor::all(palette.bevy_wire_magenta()),
                 FocusPolicy::Block,
+                crate::gui::hud::panel_drag::HudPanelDrag::default(),
                 ZIndex(956),
             ))
             .with_children(|p| {
