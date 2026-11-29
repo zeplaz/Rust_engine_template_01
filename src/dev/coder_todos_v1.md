@@ -14,6 +14,18 @@ either closed below or retired with the witness system.
 
 ## Open
 
+### 0a. Corridor link intent — [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) (**OPEN · PICK · P0**)
+
+Stop silent partial roads. Grade **Blocked** stays hard; own **link intent → gap report → retry assist → rebuild on loss** so players/AI/scenarios get continuous links after build, blast, and flood — not hand-nudged RON waypoints.
+
+| Phase | Who | Note |
+|:---|:---|:---|
+| **L0** Gap dump + unit (partial commit → gaps[]) | coder | **NEXT** |
+| **L1** `CorridorLinkBook` + retry loop; AI `PaveLeg`/`RailLink` via intent | coder | |
+| **L2** Player sheet/tray: gap reason + retry | designer + coder | |
+| **L3** Re-arm intent on segment/bridge/rubble loss | coder | |
+| **L4** Scenario `LinkCorridor` for DamFlood HQ→dam | coder | replaces brittle PlaceCorridor bends |
+
 ### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (Phase 0–7 A–F SHIPPED · residual)
 
 | Item | Who | Note |
@@ -25,7 +37,7 @@ either closed below or retired with the witness system.
 | DamFlood Fire path + logistics visibility | coder | **LANDED** 11-29 — StrikeOrder→FC queue; StandingHaul yard rail; slower build pace; HQ→dam gravel; finish: full `--scene dam` to DF-10 / mid-build dump proof |
 | Interchange look polish | designer / coder | Overpass deck shipped; visual refine open |
 
-### 0b. Artist Studio · vehicles + refine — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) (**OPEN · PICK**)
+### 0b. Artist Studio · vehicles + refine — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) (**OPEN** — after §0a L0–L1)
 
 Reuse on-disk fleet art (`civ_truck_01`, `ural_01`, `bus_01`) through Studio → promote → bind logistics trucks; full Studio UX refine.
 
@@ -39,6 +51,8 @@ Reuse on-disk fleet art (`civ_truck_01`, `ural_01`, `bus_01`) through Studio →
 ### 1. Roads and rail — [`plan_roads_v1.md`](plan_roads_v1.md) (OPEN)
 
 In code: road tiers, congestion (BPR), bridges (type pick, flood scour/collapse, fire, blast), works bills hauled by trucks, grading, line tool, ghosts, merged line panel, panel drag.
+
+**P0 pick:** link intent / gap reconnect → §0a [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) (not more scenario bend nudges).
 
 | Item | Who | Note |
 |:---|:---|:---|

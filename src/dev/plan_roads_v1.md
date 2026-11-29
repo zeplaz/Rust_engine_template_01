@@ -328,12 +328,15 @@ trucks on roads; debug perf avg 35 ms / p95 68 ms (debug rows fail their thresho
 
 ## Next (when work resumes)
 
+0. **P0 — Corridor link intent** ([`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md)): gap dump →
+   `CorridorLinkBook` retry → player gap UI → rebuild on loss → scenario `LinkCorridor`. Do **not**
+   fix play connectivity by nudging DamFlood RON waypoints.
 1. Operator hands-on: line tool feel (RMB, Esc, curves, G, T), 2D bridge marks, materials row,
    orders panel.
 2. Capture with congestion peak (`road_flow.peak_vc`) and grading volume; a scene with a narrow
    road and many trucks to see traffic spread.
 3. ~~Works hauled by trucks (order-sim runs to a works site) instead of drawn from stock.~~ Done 2026-11-24 (B-4 row).
 4. ~~R-7 remainder (economy activation chain first — 12 tests).~~ Done 2026-11-24 in PLAN-CI-TEST-TRIAGE-v1 (T-1).
-5. ~~RD-2 off-road speed field~~, ~~RD-5 worn tracks~~ and ~~RD-7 rail freight~~ done (Status rows). ~~RD-9 look~~, ~~RD-8 AI builds roads / rail~~ and ~~RD-10 weather and destruction~~ done (code; to be seen in a dam run with an AI faction and a storm). Next: 
-   B-3 repair with D-7; overpass deck model.
+5. ~~RD-2 off-road speed field~~, ~~RD-5 worn tracks~~ and ~~RD-7 rail freight~~ done (Status rows). ~~RD-9 look~~, ~~RD-8 AI builds roads / rail~~ and ~~RD-10 weather and destruction~~ done (code; to be seen in a dam run with an AI faction and a storm). Next after P0:
+   interchange look residual; overpass polish.
 

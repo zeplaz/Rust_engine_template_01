@@ -2,15 +2,16 @@
 
 Single map of **planning → proof → implementation** for this repo.
 
-## Current status (2026-11-27) — start here
+## Current status (2026-11-29) — start here
 
 **Open work board:** [`coder_todos_v1.md`](coder_todos_v1.md) — the one list of what is open, closed recently, and parked.
 Bevy 0.20, Bevy UI only.
 
 | Program | State | What is left |
 |:---|:---|:---|
-| **Artist Studio · vehicles + refine** · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN · PICK** | V1 Studio specs from `civ_truck_01`/`ural_01`/`bus_01` → V2 bind trucks in-game → S1–S2 Studio refine |
-| Roads + rail · [`plan_roads_v1.md`](plan_roads_v1.md) | **OPEN** | operator line-tool; congestion dump; B-3/D-7 labour; interchange look; B-4/B-5/R-6 |
+| **Corridor link intent** · [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) | **OPEN · PICK · P0** | L0 gap dump → L1 link book/retry → L2 player gaps → L3 rebuild on loss → L4 scenario `LinkCorridor` |
+| Artist Studio · vehicles + refine · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN** (after link L0–L1) | V1 Studio specs → V2 bind → S1–S2 Studio refine |
+| Roads + rail · [`plan_roads_v1.md`](plan_roads_v1.md) | **OPEN** | **P0 = link intent**; then operator line-tool; congestion dump; interchange look |
 | Fire mission control · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | **SHIPPED 0–7 A–F** | residual: F7/F8 playcheck; D-7 labour; interchange look |
 | Cursor-wave cleanup · [`plan_cleanup_cursor_wave_v1.md`](plan_cleanup_cursor_wave_v1.md) | **CLOSED** 11-24 (70/70) | — |
 | Ref-books residual · [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md) | **OPEN** (residual) | RND-02, RND-12 PARTIAL; 9 DEFER on triggers |
