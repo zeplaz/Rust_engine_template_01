@@ -20,7 +20,7 @@ either closed below or retired with the witness system.
 |:---|:---|:---|
 | Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless green; P0 chrome shipped (F7/F8 + FIRE + drag) — live storm/override pass still open |
 | Play UI P1 (strip overflow, fold OBJ into tray, other window drag) | designer / coder | **DONE** 11-28 — drag on logistics/AI/front; Esc closes Fire Control; strip scroll_x; left stack folded; OpsStripOrdersPendingText retired |
-| D-7 bridge labour/materials gate (shared with roads B-3) | coder | Repair queue exists; economy gate deferred |
+| D-7 bridge labour/materials gate (shared with roads B-3) | coder | **DONE** 11-28 — `apply_bridge_repairs_system` waits on open works `delivered_ratio` |
 | Interchange look polish | designer / coder | Overpass deck shipped; visual refine open |
 
 ### 0b. Artist Studio · vehicles + refine — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) (**OPEN · PICK**)
@@ -51,8 +51,8 @@ Ledger [`ref_books_index/adoption.tsv`](ref_books_index/adoption.tsv): **125 ADO
 
 | Row | State | Gap |
 |:---|:---|:---|
-| RND-02 | PARTIAL | veg GPU instance buffer unwired; PVS / portals deferred |
-| RND-12 | PARTIAL | expand `dispatch_workgroups_indirect` shipped; CPU compact + `instance_count` remain |
+| RND-02 | PARTIAL | frustum mesh filter live; **BLOCKED** veg GPU buffer+instanced draw (no veg WGSL); PVS/portals DEFER |
+| RND-12 | ADOPTED | full LOD upload → GPU cull compact → expand on culled + `dispatch_workgroups_indirect` (2026-11-28) |
 | EXEC-05 | PARTIAL (locked) | attention scaffold is enough; more consumers are their own slices |
 | DEFER ×9 | waiting on triggers | LEARN-02, TAC-10, RND-06, RND-07, TAC-14, ANIM-03, PHYS-11, DEC-09, DES-03 |
 

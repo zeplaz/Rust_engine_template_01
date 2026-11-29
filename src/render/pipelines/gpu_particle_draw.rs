@@ -23,9 +23,9 @@ use crate::render::core::gpu_bind_group_registry::{
     WORLD_FIRE_PARTICLE_EXPANDED_BIND_GROUP, WORLD_FIRE_PARTICLE_SPARK_BIND_GROUP,
 };
 use crate::render::core::gpu_buffer_registry::{
-    FIRE_PARTICLE_EXPANDED_VERTICES_BUFFER, FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER,
-    FIRE_PARTICLE_INSTANCES_BUFFER, FIRE_SPARK_STATE_BUFFER, GPUBufferRegistry,
-    RegisteredBufferDescriptor, BufferVisibility,
+    FIRE_PARTICLE_CULLED_INSTANCES_BUFFER, FIRE_PARTICLE_EXPANDED_VERTICES_BUFFER,
+    FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER, FIRE_PARTICLE_INSTANCES_BUFFER,
+    FIRE_SPARK_STATE_BUFFER, GPUBufferRegistry, RegisteredBufferDescriptor, BufferVisibility,
 };
 use crate::render::fire_vfx::{fire_spark_compute_enabled, GpuParticleQuadVertex, WorldFireParticleGpuStorage};
 use crate::render::core::gpu_packed_formats::{fire_particle_expanded_vertex_format, packed_byte_size};
@@ -196,8 +196,10 @@ pub fn register_world_fire_particle_draw(app: &mut App) {
             Render,
             (
                 prepare_world_fire_particle_draw_uniforms.after(FireSparkComputePrepareSet),
+                // After frustum cull prepare so CULLED buffer exists for expand bind.
                 prepare_world_fire_particle_draw_bind_group
-                    .after(prepare_world_fire_particle_draw_uniforms),
+                    .after(prepare_world_fire_particle_draw_uniforms)
+                    .after(crate::render::pipelines::gpu_frustum_cull::FireFrustumCullPrepareSet),
                 record_world_fire_particle_draw_dispatch
                     .after(prepare_world_fire_particle_draw_bind_group),
             )
@@ -375,7 +377,12 @@ fn prepare_world_fire_particle_draw_bind_group(
         return;
     }
 
-    let buffer_id = FIRE_PARTICLE_INSTANCES_BUFFER;
+    // Prefer GPU-culled rows when the cull pass has allocated them; else source upload.
+    let buffer_id = if registry.get(FIRE_PARTICLE_CULLED_INSTANCES_BUFFER).is_some() {
+        FIRE_PARTICLE_CULLED_INSTANCES_BUFFER
+    } else {
+        FIRE_PARTICLE_INSTANCES_BUFFER
+    };
     let Some(instance_buf) = registry.get(buffer_id) else {
         return;
     };

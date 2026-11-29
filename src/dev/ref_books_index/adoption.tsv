@@ -1,4 +1,4 @@
-id	status	evidence	date
+﻿id	status	evidence	date
 ANIM-02	ADOPTED	construction/site_stage_transitions.rs pure transition table (CON-P2-002)	2026-11-14
 TAC-04	ADOPTED	systems/fire/cell_spread.rs 8-neighbour CA in snapshot order	2026-11-14
 MATH-02	ADOPTED	derive_keyed_seed/chunk_seed + worldgen noise offsets + golden_stream_seed; HashMap lint remains MEM-08 report-only	2026-11-15
@@ -43,8 +43,8 @@ LGT-08	ADOPTED	playcheck --seeds + score_dump --multi (T6)	2026-11-14
 LEARN-01	ADOPTED	tools/sim_review/tune.py --dry-run whitelist (T7)	2026-11-14
 RND-08	ADOPTED	APS atlas QC + engine world bake mips/trilinear/aniso8 (terrain_gpu_bake_spike::make_rgba8_bake_image_with_mips; terrain_gpu_bake_rtt dirty-rect mipgen) · PixelWorld samples same Image	2026-11-17
 MATH-05	ADOPTED	render/culling/frustum.rs Plane4/FrustumPlanes; production caller gpu_frustum_cull::sync_fire_frustum_cull_frame + prepare_fire_particle_gpu_storage compact	2026-11-17
-RND-02	PARTIAL	Fire GPU-CULL.1 + veg frustum mesh filter (world_map_vegetation_mesh::frustum_filter_veg_instances); PVS/portals DEFER; veg GPU instance buffer still UNWIRED	2026-11-17
-RND-12	PARTIAL	draw_indirect + expand dispatch_workgroups_indirect from cull DispatchIndirectArgs (FIRE_PARTICLE_INDIRECT_DISPATCH_BUFFER); still CPU-compacted source + CPU instance_count — full GPU emit DEFER	2026-11-28
+RND-02	PARTIAL	Fire GPU-CULL.1 + veg frustum mesh filter (world_map_vegetation_mesh::frustum_filter_veg_instances); PVS/portals DEFER; veg GPU instance buffer + instanced draw BLOCKED — no veg WGSL / BufferId upload path (mesh rebuild remains)	2026-11-28
+RND-12	ADOPTED	gpu_weather_fire_field::prepare_fire_particle_gpu_storage uploads full LOD; expand binds FIRE_PARTICLE_CULLED_INSTANCES_BUFFER + dispatch_workgroups_indirect (gpu_particle_draw.rs); cull finalize writes DispatchIndirectArgs — meshlets DEFER	2026-11-28
 RND-16	ADOPTED	pixel_world/water_gpu.rs water_grid_step_for_zoom → build_static_water_grid; DF-3 field + bed unchanged; foam projected DEFER	2026-11-17
 PCG-08	ADOPTED	test_pcg08_generate_and_test.py golden CLI determinism + APS histogram strip	2026-11-15
 PCG-06	ADOPTED	grammar coverage + voxel_massing presentation contract (tool/runtime split ECS-15); sim voxels DR-VOXEL-OCCUPATION	2026-11-15

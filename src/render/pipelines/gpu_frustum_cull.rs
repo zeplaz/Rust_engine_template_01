@@ -4,8 +4,8 @@
 //! - `DrawIndirectArgs` → [`super::gpu_fire_particle_raster`] (`draw_indirect`)
 //! - `DispatchIndirectArgs` → [`super::gpu_particle_draw`] (`dispatch_workgroups_indirect`)
 //!
-//! Expand still reads the CPU-compacted source instance buffer (`prepare_fire_particle_gpu_storage`);
-//! dispatch size follows GPU visible count from finalize.
+//! Expand reads [`FIRE_PARTICLE_CULLED_INSTANCES_BUFFER`] (RND-12); dispatch size follows GPU
+//! visible count from finalize. Source upload is the full LOD window (no CPU compact).
 
 use std::borrow::Cow;
 
@@ -94,8 +94,11 @@ pub struct FireFrustumCullFrame {
     pub view_ready: u32,
 }
 
+#[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
+pub(crate) struct FireFrustumCullPrepareSet;
+
 #[derive(Resource)]
-struct FireFrustumCullPipeline {
+pub(crate) struct FireFrustumCullPipeline {
     layout: BindGroupLayoutDescriptor,
     cull_pipeline: CachedComputePipelineId,
     finalize_pipeline: CachedComputePipelineId,
@@ -141,6 +144,7 @@ pub fn register_fire_frustum_cull(app: &mut App) {
             Render,
             prepare_fire_frustum_cull_bind_groups
                 .in_set(RenderSystems::PrepareBindGroups)
+                .in_set(FireFrustumCullPrepareSet)
                 .after(crate::render::pipelines::gpu_weather_fire_field::prepare_fire_particle_gpu_storage),
         )
         .add_systems(
@@ -259,7 +263,7 @@ fn init_fire_frustum_cull_pipeline(
     });
 }
 
-fn prepare_fire_frustum_cull_bind_groups(
+pub(crate) fn prepare_fire_frustum_cull_bind_groups(
     pipeline: Option<Res<FireFrustumCullPipeline>>,
     frame: Res<FireFrustumCullFrame>,
     storage: Option<Res<WorldFireParticleGpuStorage>>,

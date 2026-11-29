@@ -213,33 +213,10 @@ pub(crate) fn prepare_fire_particle_gpu_storage(
         return;
     }
 
-    // GPU-CULL.1: compact to frustum-visible so expand + draw_indirect share index 0..visible.
-    let frustum = cam.as_ref().and_then(|c| {
-        if c.view_proj == Mat4::IDENTITY {
-            None
-        } else {
-            Some(crate::render::culling::FrustumPlanes::from_view_proj(c.view_proj))
-        }
-    });
-    let compacted: Vec<_> = if let Some(fr) = frustum {
-        rows[..active_rows]
-            .iter()
-            .copied()
-            .filter(|row| {
-                let c = Vec3::new(row.world_xyz_heat.x, row.world_xyz_heat.y, row.world_xyz_heat.z);
-                let r = row.ember_class_radius_smoke.z.max(0.5);
-                fr.contains_sphere(c, r)
-            })
-            .collect()
-    } else {
-        rows[..active_rows].to_vec()
-    };
-    if compacted.is_empty() {
-        storage.instance_count = 0;
-        storage.expanded_vertex_count = 0;
-        return;
-    }
-    let upload_rows = compacted.as_slice();
+    // RND-12: upload the full LOD window — GPU frustum cull (FireFrustumCullPassSet) writes the
+    // compacted buffer + indirect dispatch/draw. No CPU compact / CPU visible count here.
+    let _ = cam; // view_proj drives cull extract, not this upload
+    let upload_rows = &rows[..active_rows];
     let alloc_rows = lod_cap.max(upload_rows.len()).min(HARD).max(1);
     let needed = packed_byte_size(format, alloc_rows);
     #[cfg(debug_assertions)]
