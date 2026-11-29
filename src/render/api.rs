@@ -171,7 +171,9 @@ pub use super::extraction::visual_domain_snapshots::{
     MinimapOperationalSnapshot, MINIMAP_UNIT_MARKER_SNAPSHOT_CAP,
 };
 
-pub use super::core::gpu_surface_teardown::{GpuSurfaceTeardownPlugin, VisualTestGracefulExit};
+pub use super::core::gpu_surface_teardown::{
+    invalidate_render_gpu_caches_after_device_lost, GpuSurfaceTeardownPlugin, VisualTestGracefulExit,
+};
 pub use super::core::per_view_residency::{
     per_view_residency_contains, residency_coords_for_view_instance, PerViewResidencyConsumerWindow,
     RESIDENCY_VIEW_CHUNK_SPACING_WORLD,
@@ -256,7 +258,9 @@ pub use super::extraction::domain_projection_frame::{
     publish_domain_projection_frame, DomainProjectionFrame, DomainProjectionFramePlugin,
     DomainProjectionId, DomainProjectionSlice,
 };
-pub use super::probes::frame_hitch::{FrameHitchLog, HitchRecord, HITCH_TOP_SCOPES};
+pub use super::probes::frame_hitch::{
+    FrameHitchLog, HitchRecord, HITCH_TOP_SCOPES, STALL_MS,
+};
 pub use super::probes::frame_perf::{
     attrib_fire_build_view_after, attrib_fire_build_view_before, attrib_fire_particles_after,
     attrib_fire_particles_before, attrib_fire_pipeline_after, attrib_fire_pipeline_before,

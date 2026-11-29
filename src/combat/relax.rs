@@ -34,6 +34,10 @@ const FORCE_BASE: f32 = 0.25;
 const SNAP_ZERO: f32 = 1e-3;
 /// Most sub-steps one relaxation pass may run (bounds cost after a big sim-time jump).
 const MAX_SUBSTEPS: usize = 16;
+/// After a hitchy wall frame, only one sub-step — T-16 `upd_control_relax` catch-up was 100–240 ms.
+const MAX_SUBSTEPS_AFTER_HITCH: usize = 1;
+/// Cap catch-up sim time so a stall does not dump a huge `dt_s` into one pass.
+const MAX_RELAX_CATCHUP_S: f32 = 2.0;
 
 /// Tunables of one relaxation run (from the balance table).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -341,6 +345,7 @@ pub fn control_relaxation_system(
     mut state: ResMut<ControlRelaxation>,
     zones: Query<&Zone>,
     mut overlays: Query<&mut ChunkStrategicOverlay>,
+    hitch: Option<Res<crate::render::FrameHitchLog>>,
 ) {
     let _perf = crate::render::PerfScope::new("upd_control_relax");
     let Some(time) = time else { return };
@@ -354,7 +359,10 @@ pub fn control_relaxation_system(
     if state.accumulated_s < balance.control.relax_step_s {
         return;
     }
-    let dt_s = std::mem::take(&mut state.accumulated_s);
+    // Bound catch-up: keep remainder so we do not discard sim time, but never process more than
+    // MAX_RELAX_CATCHUP_S in one pass (stall recovery must not re-hitch on control).
+    let dt_s = state.accumulated_s.min(MAX_RELAX_CATCHUP_S);
+    state.accumulated_s -= dt_s;
 
     let mut presence: BTreeMap<(i32, i32), SlotControl> = BTreeMap::new();
     for z in zones.iter().filter(|z| z.kind == ZoneKind::Control) {
@@ -386,7 +394,8 @@ pub fn control_relaxation_system(
     };
     let hostility = hostility_from_stances(stances.as_deref());
     let params = RelaxParams::from_balance(&balance);
-    let n = ((dt_s / params.max_substep_s).ceil() as usize).clamp(1, MAX_SUBSTEPS);
+    let sub_cap = hitch_relax_substep_cap(hitch.as_deref());
+    let n = ((dt_s / params.max_substep_s).ceil() as usize).clamp(1, sub_cap);
     let sub = dt_s / n as f32;
     for _ in 0..n {
         dense.step::<true>(&hostility, &params, sub);
@@ -407,6 +416,18 @@ pub fn control_relaxation_system(
     }
     state.steps += 1;
     state.last_dt_s = dt_s;
+}
+
+#[inline]
+fn hitch_relax_substep_cap(hitch: Option<&crate::render::FrameHitchLog>) -> usize {
+    let Some(h) = hitch else {
+        return MAX_SUBSTEPS;
+    };
+    if h.this_frame.is_some() || h.last_frame_ms >= crate::render::STALL_MS * 0.5 {
+        MAX_SUBSTEPS_AFTER_HITCH
+    } else {
+        MAX_SUBSTEPS
+    }
 }
 
 #[cfg(test)]

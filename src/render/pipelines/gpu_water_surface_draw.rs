@@ -23,7 +23,7 @@ use bevy::render::{
     },
     renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
     view::{ExtractedView, Msaa, ViewDepthStencilTexture, ViewTarget},
-    Render, RenderApp, RenderStartup, RenderSystems,
+    GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
 };
 
 use crate::gui::{MainWorldCamera, TileDebugRenderHost};
@@ -63,13 +63,26 @@ struct WaterSurfaceDrawPipeline {
     pipelines: [[CachedRenderPipelineId; 4]; 2],
 }
 
+/// GPU caches for the water overlay pass. Rebuilt on every [`RenderStartup`] (including DeviceLost
+/// recovery) via [`GpuResourceAppExt::init_gpu_resource`] so we never `write_buffer` a dead handle.
 #[derive(Resource, Default)]
-struct WaterSurfaceDrawBindGpu {
+pub struct WaterSurfaceDrawBindGpu {
     uniform: UniformBuffer<WaterOverlayDrawGlobals>,
     instance_buffer: Option<Buffer>,
     instance_bytes: usize,
     bind_group_0: Option<BindGroup>,
     bind_group_1: Option<BindGroup>,
+}
+
+impl WaterSurfaceDrawBindGpu {
+    /// Drop cached buffers/bind groups (DeviceLost / explicit recovery).
+    pub fn invalidate(&mut self) {
+        self.instance_buffer = None;
+        self.instance_bytes = 0;
+        self.bind_group_0 = None;
+        self.bind_group_1 = None;
+        self.uniform = UniformBuffer::default();
+    }
 }
 
 pub fn register_water_surface_draw(app: &mut App) {
@@ -85,8 +98,9 @@ pub fn register_water_surface_draw(app: &mut App) {
         return;
     };
 
+    // init_gpu_resource: re-create after DeviceLost so stale `water_overlay_instances` is never written.
     render_app
-        .init_resource::<WaterSurfaceDrawBindGpu>()
+        .init_gpu_resource::<WaterSurfaceDrawBindGpu>()
         .add_systems(RenderStartup, init_water_surface_draw_pipeline)
         .add_systems(
             Render,
@@ -223,31 +237,40 @@ fn prepare_water_surface_draw_bind_groups(
     pipeline_cache: Res<PipelineCache>,
     mut bind_gpu: ResMut<WaterSurfaceDrawBindGpu>,
 ) {
-    bind_gpu.uniform.set(*globals);
-    bind_gpu.uniform.write_buffer(&render_device, &render_queue);
     bind_gpu.bind_group_0 = None;
     bind_gpu.bind_group_1 = None;
 
     if globals.instance_count == 0 || frame.instances.is_empty() {
+        // Keep capacity, but do not touch GPU queues when there is nothing to draw.
         return;
     }
 
+    // Uniform write only when we will draw — avoids Queue::write_buffer on a dead UniformBuffer
+    // after DeviceLost if prepare somehow races recovery.
+    bind_gpu.uniform.set(*globals);
+    bind_gpu.uniform.write_buffer(&render_device, &render_queue);
+
     let bytes = frame.instances.len() * std::mem::size_of::<WaterOverlayGpuInstance>();
-    let buf = match bind_gpu.instance_buffer.as_ref() {
-        Some(b) if bind_gpu.instance_bytes >= bytes => b.clone(),
-        _ => {
-            let alloc = render_device.create_buffer(&BufferDescriptor {
-                label: Some("water_overlay_instances"),
-                size: (bytes.max(std::mem::size_of::<WaterOverlayGpuInstance>() * 64)) as u64,
-                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            bind_gpu.instance_bytes = bytes.max(bind_gpu.instance_bytes);
-            bind_gpu.instance_buffer = Some(alloc.clone());
-            alloc
-        }
+    let need_realloc = bind_gpu
+        .instance_buffer
+        .as_ref()
+        .is_none_or(|_| bind_gpu.instance_bytes < bytes);
+    if need_realloc {
+        // Drop the old handle before allocating so a DeviceLost-stale Buffer is never reused.
+        bind_gpu.instance_buffer = None;
+        let alloc = render_device.create_buffer(&BufferDescriptor {
+            label: Some("water_overlay_instances"),
+            size: (bytes.max(std::mem::size_of::<WaterOverlayGpuInstance>() * 64)) as u64,
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        bind_gpu.instance_bytes = bytes.max(std::mem::size_of::<WaterOverlayGpuInstance>() * 64);
+        bind_gpu.instance_buffer = Some(alloc);
+    }
+    let Some(buf) = bind_gpu.instance_buffer.as_ref() else {
+        return;
     };
-    render_queue.write_buffer(&buf, 0, bytemuck::cast_slice(&frame.instances));
+    render_queue.write_buffer(buf, 0, bytemuck::cast_slice(&frame.instances));
 
     let globals_layout = pipeline_cache.get_bind_group_layout(&pipeline.globals_layout);
     let Some(globals_binding) = bind_gpu.uniform.binding() else {
@@ -267,7 +290,7 @@ fn prepare_water_surface_draw_bind_groups(
         &[BindGroupEntry {
             binding: 0,
             resource: BindingResource::Buffer(BufferBinding {
-                buffer: &buf,
+                buffer: buf,
                 offset: 0,
                 size: None,
             }),

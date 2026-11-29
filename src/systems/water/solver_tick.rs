@@ -22,6 +22,9 @@ use super::{BarrierControlBook, BarrierControlIntent, SlowDomainTimeSkip, WorldS
 /// Most solver steps one frame runs; a bigger backlog (high sim speed) is folded into longer
 /// steps so the cost stays bounded.
 pub const MAX_WATER_STEPS_PER_FRAME: u32 = 8;
+/// After a hitchy/stally wall frame, only one advance call — avoids stacking `upd_water_solver`
+/// cost on the recovery frame (T-16 / outside_main stalls).
+pub const MAX_WATER_STEPS_AFTER_HITCH: u32 = 1;
 /// Real-time water tick (sim microseconds). The sim clock steps whole seconds, so water stepped on
 /// it moved once a second at 1x (clunky); 0.2 s is about the solver's own sub-step at reservoir
 /// depth, so the cost stays the same while water visibly moves 5x as often.
@@ -227,6 +230,7 @@ pub fn step_surface_water_system(
     skip: Res<SlowDomainTimeSkip>,
     clock: Res<SimStepClock>,
     sim_time: Res<crate::systems::sim_control::SimTimeMicros>,
+    hitch: Option<Res<crate::render::FrameHitchLog>>,
     mut water_clock: Local<WaterClock>,
 ) {
     // Real-time water runs on its own 0.2 s tick of sim time (paused = sim time stands = no
@@ -262,6 +266,7 @@ pub fn step_surface_water_system(
     let far_field =
         clock.due > 0 && skip.enabled && skip_dt >= FAR_FIELD_MIN_DT_S && field.far_field_eligible();
     field.mode = if far_field { SurfaceWaterMode::LevelPool } else { SurfaceWaterMode::VirtualPipes };
+    let step_cap = hitch_water_step_cap(hitch.as_deref());
     if far_field {
         water_clock.acc_micros = 0;
         field.advance(skip_dt);
@@ -273,7 +278,7 @@ pub fn step_surface_water_system(
         // `WATER_MAX_ADVANCE_S` so a single call never spans minutes.
         water_clock.acc_micros -= ticks * WATER_TICK_MICROS;
         let sim_secs = (ticks * WATER_TICK_MICROS) as f32 / 1_000_000.0;
-        let n = ((sim_secs / WATER_MAX_ADVANCE_S).ceil() as u32).clamp(1, MAX_WATER_STEPS_PER_FRAME);
+        let n = ((sim_secs / WATER_MAX_ADVANCE_S).ceil() as u32).clamp(1, step_cap);
         let dt = sim_secs / n as f32;
         for _ in 0..n {
             field.advance(dt);
@@ -282,6 +287,19 @@ pub fn step_surface_water_system(
         return;
     }
     field.solver_ms = t0.elapsed().as_secs_f32() * 1000.0;
+}
+
+#[inline]
+fn hitch_water_step_cap(hitch: Option<&crate::render::FrameHitchLog>) -> u32 {
+    let Some(h) = hitch else {
+        return MAX_WATER_STEPS_PER_FRAME;
+    };
+    // Prior wall frame was a hitch/stall → bound catch-up cost on this frame.
+    if h.this_frame.is_some() || h.last_frame_ms >= crate::render::STALL_MS * 0.5 {
+        MAX_WATER_STEPS_AFTER_HITCH
+    } else {
+        MAX_WATER_STEPS_PER_FRAME
+    }
 }
 
 pub fn publish_gauges_from_solver_system(
