@@ -186,6 +186,12 @@ pub fn row_capacity_bytes(stride: u32, rows: usize) -> u64 {
 }
 
 impl GPUBufferRegistry {
+    /// Drop every registered buffer (DeviceLost / render recovery). Bind groups keyed on these
+    /// versions become invalid and must be rebuilt after the next upload.
+    pub fn clear(&mut self) {
+        self.buffers.clear();
+    }
+
     fn next_allocation_token(&mut self) -> u64 {
         self.allocation_serial = self.allocation_serial.wrapping_add(1);
         self.allocation_serial

@@ -723,6 +723,7 @@ pub struct FireExtractOverlayInputs<'w> {
     overlay: Option<Res<'w, crate::render::SharedOverlayFieldBuffers>>,
     dirty_queue: Res<'w, crate::render::FireExtractDirtyQueue>,
     test_scene: Option<Res<'w, crate::engine::ActiveTestScene>>,
+    hitch: Option<Res<'w, crate::render::FrameHitchLog>>,
 }
 
 pub fn extract_fire_simulation_snapshot(
@@ -771,7 +772,12 @@ pub fn extract_fire_simulation_snapshot(
     let now = time.elapsed_secs();
     let tick_changed = clock.last_tick != tick.0;
     report.tick_changed = tick_changed;
-    let spike_active = spike_guard.as_deref().is_some_and(|g| g.spike_active);
+    // Treat prior hitch/stall like a UX spike so extract backs off instead of stacking cost.
+    let hitch_backoff = overlay_inputs.hitch.as_ref().is_some_and(|h| {
+        h.this_frame.is_some() || h.last_frame_ms >= crate::render::STALL_MS * 0.5
+    });
+    let spike_active =
+        spike_guard.as_deref().is_some_and(|g| g.spike_active) || hitch_backoff;
     report.spike_active = spike_active;
     let min_interval = cadence.effective_min_interval_secs(spike_active);
     report.min_interval_secs = min_interval;

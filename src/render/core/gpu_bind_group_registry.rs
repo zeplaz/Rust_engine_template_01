@@ -243,6 +243,11 @@ impl GPUBindGroupRegistry {
         self.cache.entries.remove(&id);
     }
 
+    /// Drop every cached bind group (DeviceLost / render recovery).
+    pub fn clear(&mut self) {
+        self.cache.entries.clear();
+    }
+
     /// Unconditional (re)insert. Prefer [`Self::get_or_build`], which skips the build on a hit.
     pub fn insert(
         &mut self,

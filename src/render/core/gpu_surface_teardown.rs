@@ -146,6 +146,24 @@ impl Plugin for GpuSurfaceTeardownPlugin {
     }
 }
 
+/// Drop render-world GPU buffer / bind-group caches after DeviceLost so prepare cannot write a
+/// dead handle while `RenderStartup` rebuilds via `init_gpu_resource`.
+pub fn invalidate_render_gpu_caches_after_device_lost(render_world: &mut World) {
+    use crate::render::core::gpu_bind_group_registry::GPUBindGroupRegistry;
+    use crate::render::core::gpu_buffer_registry::GPUBufferRegistry;
+    use crate::render::pipelines::gpu_water_surface_draw::WaterSurfaceDrawBindGpu;
+
+    if let Some(mut reg) = render_world.get_resource_mut::<GPUBufferRegistry>() {
+        reg.clear();
+    }
+    if let Some(mut binds) = render_world.get_resource_mut::<GPUBindGroupRegistry>() {
+        binds.clear();
+    }
+    if let Some(mut water) = render_world.get_resource_mut::<WaterSurfaceDrawBindGpu>() {
+        water.invalidate();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

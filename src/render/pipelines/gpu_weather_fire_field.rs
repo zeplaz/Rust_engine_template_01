@@ -489,9 +489,12 @@ impl Plugin for GpuWeatherFireFieldPlugin {
         crate::render::register_world_fire_particle_draw(app);
         crate::render::pipelines::gpu_frustum_cull::register_fire_frustum_cull(app);
         let render_app = app.sub_app_mut(RenderApp);
+        // DeviceLost recovery re-runs RenderStartup — rebuild buffer/bind registries so dead
+        // wgpu handles (e.g. water_overlay / fire particle storage) are never written again.
+        use bevy::render::GpuResourceAppExt;
         render_app
-            .init_resource::<GPUBufferRegistry>()
-            .init_resource::<GPUBindGroupRegistry>()
+            .init_gpu_resource::<GPUBufferRegistry>()
+            .init_gpu_resource::<GPUBindGroupRegistry>()
             .init_resource::<FireVisualGpuInstanceStorage>()
             .init_resource::<WorldFireParticleGpuStorage>()
             .init_resource::<GpuRepresentationMetrics>()

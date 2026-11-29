@@ -95,6 +95,8 @@ pub struct TestWorldHarness {
     pub post_enter_sim_frame: u32,
     /// Last `FrameCount` when harness re-armed fire (0 = never). Prevents per-frame reseed thrash.
     pub last_fire_rearm_frame: u32,
+    /// Consecutive re-arms that still left burning=0 — stop spam when fire cannot stick.
+    pub fire_rearm_fail_streak: u32,
     /// VSS-T2-001: harness-injected fire is **debug fallback** — never sole product proof.
     /// Witness: `debug_runs/spectator_parity_live.json` · trip: `TRIP_VSS_TEST_HARNESS.md`.
     pub harness_fire_debug_fallback: bool,
@@ -124,6 +126,8 @@ impl TestWorldHarness {
 
 /// Min frames between [`preserve_test_scene_fire_after_sim_tick`] full rearms.
 const FIRE_REARM_COOLDOWN_FRAMES: u32 = 2400;
+/// Stop re-arm spam when fire cannot stick (stands/fuel/weather wipe heat immediately).
+const FIRE_REARM_MAX_FAIL_STREAK: u32 = 3;
 
 /// PlayQuad dry opening: frames after sim enter before the wet (StormFront) preset is requested, so the NW
 /// fire can burn briefly first. Weather stays one world-wide preset; `WeatherField` stays the only writer.
@@ -153,6 +157,7 @@ impl Default for TestWorldHarness {
             minimap_m2_overlay_seeded: false,
             post_enter_sim_frame: 0,
             last_fire_rearm_frame: 0,
+            fire_rearm_fail_streak: 0,
             harness_fire_debug_fallback: true,
             playquad_ne_seeded: false,
             playquad_rain_requested: false,
@@ -202,6 +207,7 @@ pub fn arm_debug_quick_world_gen(
     if test_scene.menu_vfx_bootstrap() {
         harness.defaults_applied = false;
         harness.last_fire_rearm_frame = 0;
+        harness.fire_rearm_fail_streak = 0;
     }
 }
 
@@ -399,6 +405,7 @@ fn debug_quick_world_bootstrap(
             if pending.test_scene != TestScene::None {
                 harness.defaults_applied = false;
         harness.last_fire_rearm_frame = 0;
+        harness.fire_rearm_fail_streak = 0;
             }
             gen_ev.write(GenerateWorldEvent {
                 params: params.clone(),
@@ -451,6 +458,7 @@ fn debug_quick_world_bootstrap(
                 commands.insert_resource(ActiveTestScene(scene));
                 harness.defaults_applied = false;
         harness.last_fire_rearm_frame = 0;
+        harness.fire_rearm_fail_streak = 0;
                 harness.reset_playquad_latches();
                 harness.reset_dam_flood_latches();
                 commands.insert_resource(
@@ -611,6 +619,7 @@ fn test_world_bootstrap(
                 crate::scenario::dam_flood::DamFloodValleyAuthorLatch::default(),
             );
         harness.last_fire_rearm_frame = 0;
+        harness.fire_rearm_fail_streak = 0;
             harness.logistics_visual_seeded = false;
             harness.s7p_logistics_throughput_seeded = false;
             harness.s7p_logistics_finalize_pending = false;
@@ -2152,6 +2161,10 @@ fn preserve_test_scene_fire_after_sim_tick(
         .count();
     // Re-ignite only once the fire is entirely out (the stands then have the regrowth clock to show).
     if burning > 0 {
+        harness.fire_rearm_fail_streak = 0;
+        return;
+    }
+    if harness.fire_rearm_fail_streak >= FIRE_REARM_MAX_FAIL_STREAK {
         return;
     }
     let last = harness.last_fire_rearm_frame;
@@ -2166,11 +2179,20 @@ fn preserve_test_scene_fire_after_sim_tick(
         &mut commands,
         vfx_region.as_deref_mut(),
     );
-    info!(
-        target: "test_harness::fire",
-        "re-armed test fire burning={burning} want={want} frame={}",
-        frame.0
-    );
+    harness.fire_rearm_fail_streak = harness.fire_rearm_fail_streak.saturating_add(1);
+    if harness.fire_rearm_fail_streak >= FIRE_REARM_MAX_FAIL_STREAK {
+        warn!(
+            target: "test_harness::fire",
+            "stopping fire re-arm after {FIRE_REARM_MAX_FAIL_STREAK} fails (burning=0 want={want}) — fire cannot stick"
+        );
+    } else {
+        info!(
+            target: "test_harness::fire",
+            "re-armed test fire burning={burning} want={want} frame={} fail_streak={}",
+            frame.0,
+            harness.fire_rearm_fail_streak
+        );
+    }
 }
 
 /// Publish world-space fire test bounds once defaults + seeds have run.

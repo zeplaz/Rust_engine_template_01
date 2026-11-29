@@ -62,18 +62,23 @@ pub fn mig_a14_visibility_range_enabled() -> bool {
 
 
 /// Register Bevy 0.19 [`RenderErrorHandler`] with recover-on-device-lost (MIG-A4).
+///
+/// On DeviceLost (and any recovered error), drop render-world GPU buffer caches immediately so
+/// the next prepare cannot `Queue::write_buffer` a dead handle while [`RenderStartup`] rebuilds
+/// via `init_gpu_resource`.
 pub fn register_mig_a_render_error_handler(app: &mut App) {
     if !mig_a4_render_recovery_enabled() {
         return;
     }
     use bevy::render::error_handler::{RenderErrorHandler, RenderErrorPolicy};
-    app.insert_resource(RenderErrorHandler(|error, _main_world, error_type| {
+    app.insert_resource(RenderErrorHandler(|error, _main_world, render_world| {
         bevy::log::warn!(
             target: "mig_a_render_recovery",
-            "render error {:?} type {:?} — recovering",
-            error,
-            error_type
+            "render error ty={:?} desc={} — recovering (invalidate GPU caches)",
+            error.ty,
+            error.description
         );
+        crate::render::invalidate_render_gpu_caches_after_device_lost(render_world);
         RenderErrorPolicy::Recover(default())
     }));
 }
