@@ -2,7 +2,9 @@
 pub mod extraction;
 pub mod lighting;
 pub mod shaders;
-mod tile_world_fallback;
+pub(crate) mod tile_world_fallback;
+pub(crate) mod tile_world_fallback_atlas;
+pub(crate) mod tile_world_fallback_minimap;
 pub use tile_world_fallback::play_sprite_fire_heat_boost;
 mod visual_perf_budget;
 mod fire_vfx;

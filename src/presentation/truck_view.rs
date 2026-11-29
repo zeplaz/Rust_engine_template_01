@@ -118,6 +118,7 @@ pub fn sync_truck_presentation(
     sim: Option<Res<LogisticsOrderSimRes>>,
     registry: Option<Res<LogisticsSiteRegistry>>,
     atlas: Res<VehicleAtlasCatalog>,
+    sim_time: Option<Res<crate::systems::sim_control::SimTimeMicros>>,
     mut index: ResMut<TruckPresentationIndex>,
     mut q: Query<(
         &TruckPresentation,
@@ -136,7 +137,15 @@ pub fn sync_truck_presentation(
     };
 
     let live: std::collections::HashSet<VehicleId> = sim.sim.vehicles.keys().copied().collect();
-    let lighting = VehicleLightingKey::Midday;
+    // V2 night lighting driver — same sim-day sinusoid as map clear / voxel sun.
+    let lighting = match sim_time.as_ref() {
+        Some(t)
+            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t.0) < 0.35 =>
+        {
+            VehicleLightingKey::Night
+        }
+        _ => VehicleLightingKey::Midday,
+    };
 
     // Despawn stale
     let stale: Vec<VehicleId> = index
@@ -161,7 +170,16 @@ pub fn sync_truck_presentation(
             VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_)
         );
         let is_rail = v.mode.is_rail();
-        let family = atlas.family_for_mode(is_rail, false).to_string();
+        // Family pick: bus when capacity is large (passenger/freight bus sheet); else default truck
+        // (civ_truck_01 / ural_01 via catalog default + ural when present for military-ish slots).
+        let prefer_bus = !is_rail && v.capacity_units >= 40;
+        let prefer_ural =
+            !is_rail && !prefer_bus && atlas.by_id.contains_key("ural_01") && v.capacity_units >= 20;
+        let family = if prefer_ural {
+            "ural_01".to_string()
+        } else {
+            atlas.family_for_mode(is_rail, prefer_bus).to_string()
+        };
         let load = load_key(&v.phase);
 
         if let Some(&e) = index.by_vehicle.get(id) {
