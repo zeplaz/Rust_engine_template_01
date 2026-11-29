@@ -19,7 +19,7 @@ either closed below or retired with the witness system.
 | Item | Who | Note |
 |:---|:---|:---|
 | Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless green; P0 chrome shipped (F7/F8 + FIRE + drag) — live storm/override pass still open |
-| Play UI P1 (strip overflow, fold OBJ into tray, other window drag) | designer / coder | Packet: [`plan_play_ui_legacy_review_v1.md`](plan_play_ui_legacy_review_v1.md) |
+| Play UI P1 (strip overflow, fold OBJ into tray, other window drag) | designer / coder | **DONE** 11-28 — drag on logistics/AI/front; Esc closes Fire Control; strip scroll_x; left stack folded; OpsStripOrdersPendingText retired |
 | D-7 bridge labour/materials gate (shared with roads B-3) | coder | Repair queue exists; economy gate deferred |
 | Interchange look polish | designer / coder | Overpass deck shipped; visual refine open |
 

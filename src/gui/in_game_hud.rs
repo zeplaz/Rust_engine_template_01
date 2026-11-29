@@ -412,7 +412,8 @@ fn spawn_simulation_command_shell(
                         column_gap: Val::Px(14.0),
                         border: UiRect::bottom(Val::Px(1.0)),
                         border_radius: BorderRadius::ZERO,
-                        overflow: Overflow::clip(),
+                        // P1: horizontal scroll when SHADE/HEIGHT/FIRE fight alerts on narrow widths.
+                        overflow: Overflow::scroll_x(),
                         ..default()
                     },
                     BackgroundColor(palette.bevy_paper_fill()),
@@ -608,6 +609,8 @@ fn spawn_simulation_command_shell(
                             Button,
                             Node {
                                 padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                                flex_shrink: 1.0,
+                                min_width: Val::Px(48.0),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -627,6 +630,8 @@ fn spawn_simulation_command_shell(
                             Button,
                             Node {
                                 padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                                flex_shrink: 1.0,
+                                min_width: Val::Px(52.0),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -647,6 +652,7 @@ fn spawn_simulation_command_shell(
                             Node {
                                 padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
                                 margin: UiRect::left(Val::Px(4.0)),
+                                flex_shrink: 0.0,
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -817,11 +823,13 @@ fn spawn_simulation_command_shell(
                                 border: UiRect::all(Val::Px(1.0)),
                                 border_radius: BorderRadius::ZERO,
                                 overflow: Overflow::clip(),
+                                // Folded by default — OBJ / ` opens; narrative lives in tray Alerts/Events.
+                                display: Display::None,
                                 ..default()
                             },
                             BackgroundColor(palette.bevy_hud_panel_fill()),
                             BorderColor::all(palette.bevy_wire_magenta()),
-                            Visibility::Visible,
+                            Visibility::Hidden,
                             ZIndex(910),
                             LeftContextStackBody,
                         ))

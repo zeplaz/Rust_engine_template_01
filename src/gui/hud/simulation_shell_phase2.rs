@@ -263,9 +263,8 @@ pub struct OpsStripAlertBadge;
 #[derive(Component)]
 pub struct OpsStripAlertBadgeText;
 
-/// Orders-pending label for **S7B-M2-001** (optional entity; DTO still wires when absent).
-#[derive(Component)]
-pub struct OpsStripOrdersPendingText;
+// OpsStripOrdersPendingText retired (P1) — pending orders surface via Stage7BehavioralHud +
+// ContextTray Alerts body; marker was never spawned on the ops strip.
 
 #[derive(Component)]
 pub struct ContextTrayBodyLine;
@@ -860,6 +859,7 @@ fn sync_context_tray_visibility_system(
     tray: Res<ContextTrayState>,
     live: Option<Res<HudInfoLiveData>>,
     player_log: Option<Res<crate::sim::effects::PlayerEventLog>>,
+    stage7_hud: Option<Res<crate::strategic::Stage7BehavioralHud>>,
     tool: Option<Res<crate::construction::ActiveBuildTool>>,
     ghost: Option<Res<crate::construction::BuildGhostState>>,
     preview: Option<Res<crate::construction::BuildPlacementPreview>>,
@@ -902,10 +902,17 @@ fn sync_context_tray_visibility_system(
 
     if let Some(d) = live.as_deref() {
         let body = match tray.active_tab {
-            ContextTrayTab::Alerts => format!(
-                "ALERTS · msn {} · T0 {:.2} · {}",
-                d.mission_count, d.mean_threat_slot0, d.mission_hint
-            ),
+            ContextTrayTab::Alerts => {
+                let orders = stage7_hud
+                    .as_ref()
+                    .map(|h| h.orders_pending_label.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("orders —");
+                format!(
+                    "ALERTS · msn {} · T0 {:.2} · {} · {}",
+                    d.mission_count, d.mean_threat_slot0, d.mission_hint, orders
+                )
+            }
             ContextTrayTab::Events => crate::sim::effects::format_player_event_tray_body(
                 player_log.as_deref().unwrap_or(&crate::sim::effects::PlayerEventLog::default()),
             ),

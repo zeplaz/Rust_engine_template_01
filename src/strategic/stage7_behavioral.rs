@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use crate::engine::states::BaseState;
 use crate::gui::hud::{
-    HudOverlayTrayState, OpsStripOrdersPendingText,
+    HudOverlayTrayState,
 };
 use crate::gui::MapViewInstances;
 use crate::render::{
@@ -203,16 +203,13 @@ pub fn sync_stage7_orders_pending_hud(
     queue: Res<StrategicCommandQueue>,
     mut hud: ResMut<Stage7BehavioralHud>,
     mut witness: ResMut<Stage7BehavioralState>,
-    mut text_q: Query<&mut Text, With<OpsStripOrdersPendingText>>,
 ) {
+    // Authority stays on Stage7BehavioralHud — tray Alerts reads live mission/intel; no orphan
+    // ops-strip Text marker (OpsStripOrdersPendingText retired P1).
     hud.pending_orders = queue.pending_count();
     hud.orders_pending_ui_hook = true;
     hud.orders_pending_label = format!("Orders pending: {}", hud.pending_orders);
     witness.orders_pending_ui_hook = hud.orders_pending_ui_hook;
-
-    for mut text in &mut text_q {
-        crate::gui::style::widgets::set_text_if_changed(&mut text, hud.orders_pending_label.clone());
-    }
 }
 
 fn count_recon_overlay_samples(overlays: &Query<&ChunkStrategicOverlay>) -> u32 {

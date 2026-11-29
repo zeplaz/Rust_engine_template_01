@@ -73,7 +73,7 @@ pub use simulation_shell_phase2::{
     MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
     OpsStripAlerts, OpsStripIntel, OpsStripPower, OpsStripTime, OpsStripTrayAffordance,
     OpsStripWeather, OpsStripZone, OpsStripTimeAction, OpsStripFireControlButton,
-    ObjectivesTrayButton, OpsStripOrdersPendingText, LogisticsVehicleChip,
+    ObjectivesTrayButton, LogisticsVehicleChip,
     LogisticsVehicleChipIcon,
     LogisticsVehicleChipLabel, LogisticsVehicleChipRow, PetroleumPanelTabIcon,
     PetroleumPanelTabLabel, PetroleumPanelTabRoot, SimulationShellPhase2Plugin,

@@ -1,9 +1,7 @@
-use bevy::prelude::*;
+//! Legacy shell prefs still used by main menu / app shell (`UiState`).
+//! Dead egui helpers retired (P1 / PLAN-PLAY-UI-LEGACY-REVIEW-v1).
 
-// will go in gui:
-pub fn run_prompt_getter() {
-    //    let mut input_box = InputBoxState::new();
-}
+use bevy::prelude::*;
 
 #[derive(Default, Resource)]
 pub struct UiState {
@@ -30,11 +28,6 @@ pub enum UIRegion {
     MainWorld,
 }
 
-/// Deprecated: global egui theme is applied by [`crate::gui::UiThemePlugin`] from [`crate::gui::UiPalette`].
-pub fn configure_visuals_system() -> Result { Ok(()) }
-
 pub fn configure_ui_state_system(mut ui_state: ResMut<UiState>) {
     ui_state.is_window_open = true;
 }
-
-pub fn update_ui_scale_factor_system() {}
