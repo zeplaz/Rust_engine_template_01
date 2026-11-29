@@ -3,6 +3,7 @@
 //! hits the deck, not the riverbed behind it) and the truck layer (trucks sit on the road
 //! surface, on the deck height over water).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::camera::PixelWorldCameraFrame;
@@ -11,8 +12,18 @@ use super::layers::{layer, mix64, p3, pixel_world_on, shade, PATH_LIFT};
 use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
-use crate::presentation::TruckPresentation;
+use crate::presentation::{TruckPresentation, VehicleAtlasCatalog};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+/// Pixel-world truck draw domain (keeps the sync system ≤8 params).
+#[derive(SystemParam)]
+pub(crate) struct PixelWorldTruckCtx<'w> {
+    mode: Option<Res<'w, WorldPresentationMode>>,
+    cam: Res<'w, PixelWorldCameraFrame>,
+    field: Res<'w, PixelWorldTerrainField>,
+    road: Res<'w, PixelWorldRoadSurface>,
+    atlas: Option<Res<'w, VehicleAtlasCatalog>>,
+}
 
 /// One drawn committed road segment (tactical tile XY).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,24 +181,25 @@ pub fn trail_along(points: &[Vec2], pos: Vec2, dir: Vec2, back: &[f32]) -> Vec<(
 
 /// Order-sim trucks as boxes standing on the road surface (deck height on a bridge); trains as an
 /// engine with its wagons trailing along the track (RD-7).
+///
+/// V3: when [`VehicleAtlasCatalog`] is ready, road trucks are omitted here — atlas billboards in
+/// `presentation/truck_view` own the road-fleet read. Train boxes remain until rail sheets exist.
 pub(crate) fn sync_pixel_world_trucks(
     mut commands: Commands,
-    mode: Option<Res<WorldPresentationMode>>,
-    cam: Res<PixelWorldCameraFrame>,
-    field: Res<PixelWorldTerrainField>,
-    road: Res<PixelWorldRoadSurface>,
+    ctx: PixelWorldTruckCtx,
     trucks: Query<(&Transform, &TruckPresentation, Option<&crate::entities::components::Waypoints>)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<TruckLayerState>,
 ) {
-    if !pixel_world_on(&mode, &cam, &field) {
+    if !pixel_world_on(&ctx.mode, &ctx.cam, &ctx.field) {
         if let Some(e) = state.entity {
             commands.entity(e).try_insert(Visibility::Hidden);
         }
         state.key = None;
         return;
     }
+    let atlas_ready = ctx.atlas.as_ref().is_some_and(|a| a.ready);
     let tm = TILE_METRES_GAMEPLAY.max(1e-3);
     // (position, heading, half length, colour index): trucks 1 box; trains an engine + wagons.
     const CAR_GAP: f32 = 0.95;
@@ -196,7 +208,10 @@ pub(crate) fn sync_pixel_world_trucks(
         let (yaw, _, _) = t.rotation.to_euler(EulerRot::ZYX);
         let (pos, dir) = (t.translation.truncate() / tm, Vec2::new(yaw.cos(), yaw.sin()));
         if tp.wagons == 0 {
-            placed.push((pos, dir, 0.35, 0));
+            // Atlas billboards replace greybox road trucks when the catalog is ready.
+            if !atlas_ready {
+                placed.push((pos, dir, 0.35, 0));
+            }
             continue;
         }
         let route: Vec<Vec2> = wp.map(|w| w.points.iter().map(|p| *p / tm).collect()).unwrap_or_default();
@@ -207,7 +222,12 @@ pub(crate) fn sync_pixel_world_trucks(
         }
     }
     let q = |v: f32| (v * 16.0).round() as i64 as u64;
-    let mut key = mix64(field.revision ^ (road.0.len() as u64) << 24 ^ (placed.len() as u64) << 40);
+    let mut key = mix64(
+        ctx.field.revision
+            ^ (ctx.road.0.len() as u64) << 24
+            ^ (placed.len() as u64) << 40
+            ^ u64::from(atlas_ready),
+    );
     for (p, d, _, _) in &placed {
         key = mix64(key ^ q(p.x) ^ q(p.y) << 20 ^ q(d.x) << 40 ^ q(d.y) << 52);
     }
@@ -217,7 +237,7 @@ pub(crate) fn sync_pixel_world_trucks(
     state.key = Some(key);
 
     let mut buf = MeshBuf::default();
-    // Palette nudged toward civ_truck_01 cab/bed read until textured voxel proxies land (AS V3).
+    // Palette nudged toward civ_truck_01 cab/bed read; road trucks omitted when atlas ready (V3).
     let colours = [
         (shade([0.78, 0.58, 0.22], 1.0, 1.0), shade([0.42, 0.32, 0.14], 1.0, 1.0)), // truck
         (shade([0.62, 0.16, 0.12], 1.0, 1.0), shade([0.42, 0.10, 0.08], 1.0, 1.0)), // engine
@@ -226,9 +246,10 @@ pub(crate) fn sync_pixel_world_trucks(
     for (p, dir, half_len, c) in &placed {
         let (top, side) = colours[usize::from(*c)];
         // Sit on the road: the deck over water, else the same draped height the ribbon uses.
-        let base = road
+        let base = ctx
+            .road
             .deck_height_at(*p)
-            .unwrap_or_else(|| field.surface_max_around(*p) + PATH_LIFT);
+            .unwrap_or_else(|| ctx.field.surface_max_around(*p) + PATH_LIFT);
         // Road trucks: longer cab+bed box (closer to iso sheet footprint).
         let half_w = if *c == 0 { 0.22 } else { 0.22 };
         let (f, s) = (*dir * *half_len, Vec2::new(-dir.y, dir.x) * half_w);

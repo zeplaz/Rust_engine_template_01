@@ -30,9 +30,9 @@ Reuse on-disk fleet art (`civ_truck_01`, `ural_01`, `bus_01`) through Studio →
 | Phase | Who | Note |
 |:---|:---|:---|
 | **V1** Studio vehicle family from existing tilemaps | designer-mcp / coder-mcp | **IN PROGRESS** — `atlas_meta.json` + `vehicle_atlas_catalog.ron` on disk |
-| **V2** Bind `truck_view` + vehicle runtime to promoted atlases | coder | **IN PROGRESS** — `VehicleAtlasCatalog` + sprite facing/load bind |
-| **V3** Optional voxel massing proxies for trucks | designer + coder | Presentation only |
-| **S1–S2** Artist Studio full refine (vehicle tab, promote gates, dashboards) | designer / designer-mcp | Expansion plan stays CLOSED; this child owns reopen |
+| **V2** Bind `truck_view` + vehicle runtime to promoted atlases | coder | **DONE** 11-28 — night lighting from sim day cycle; ural/bus family pick; sheets reuse on-disk |
+| **V3** Optional voxel massing proxies for trucks | designer + coder | **DONE** 11-28 — pixel_world skips greybox road trucks when atlas ready (billboards own road fleet) |
+| **S1–S2** Artist Studio full refine (vehicle tab, promote gates, dashboards) | designer / designer-mcp | **ROUTE** — Studio vehicle tab / APS UI → @designer-mcp (engine registry polish only) |
 
 ### 1. Roads and rail — [`plan_roads_v1.md`](plan_roads_v1.md) (OPEN)
 
@@ -69,9 +69,9 @@ DF-1…9 in code. **DF-10** (lock baseline v1) blocked on a baseline capture; DF
 
 | Item | Plan | Note |
 |:---|:---|:---|
-| Snapshots record `placement_rule_id` per module (APS-GRAM-P3-002) | [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) | grammar set already at tier G4 |
-| Split `tile_world_fallback.rs` (RPC-3-001) | [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) | RPC-3-003 Standard rename **DONE** 11-27 |
-| Warehouse v2 burn frames 5–8; PT-6 playtest | [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) | engine side done |
+| Snapshots record `placement_rule_id` per module (APS-GRAM-P3-002) | [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) | **DONE** 11-28 — MCP + Rust `AssemblyModulePlacement.placement_rule_id` |
+| Split `tile_world_fallback.rs` (RPC-3-001) | [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) | **DONE** 11-28 — atlas + minimap modules split out; residual raster core stays |
+| Warehouse v2 burn frames 5–8; PT-6 playtest | [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) | **BLOCKED** — frames 5–8 need @designer-mcp art; engine burn keys already wired |
 
 ### 6. Parked (needs a decision or an outside trigger)
 
