@@ -14,11 +14,10 @@
         // steep climb that blocked the old (212,196) end), and a rail line down the west bank.
         // Gravel + rail use route assist (player G). Railway joins the two freight yards (RD-7).
         PlaceCorridor(kind: "paved", points: [(tile_x: 120, tile_z: 126), (tile_x: 150, tile_z: 118), (tile_x: 196, tile_z: 118)]),
-        // HQ→dam via the west-bank terrace (same waypoints as fixture supply_roads) — direct
-        // (140,168)→(160,160) climbs the valley wall and gets blocked.
-        PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 168), (tile_x: 146, tile_z: 157), (tile_x: 153, tile_z: 156), (tile_x: 160, tile_z: 160)], assist: true),
+        // HQ→dam via link intent (assist + CorridorLinkBook retry) — no hand-bent RON waypoints.
+        LinkCorridor(kind: "gravel", from: (tile_x: 140, tile_z: 168), to: (tile_x: 160, tile_z: 160)),
         PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 168), (tile_x: 160, tile_z: 176), (tile_x: 188, tile_z: 172)], assist: true),
-        PlaceCorridor(kind: "rail", points: [(tile_x: 112, tile_z: 96), (tile_x: 114, tile_z: 140)], assist: true),
+        LinkCorridor(kind: "rail", from: (tile_x: 112, tile_z: 96), to: (tile_x: 114, tile_z: 140)),
         Log(message: "DF-1: S0 river settling — keep outlets open so G1≈G3 balance latches"),
         // Open river settle before the crest so s0_gauge_balance can read live gauges.
         SetDamControl(gate_open01: 0.0, outlet_open01: 1.0, turbine_flow_setpoint_m3s: 0.0),

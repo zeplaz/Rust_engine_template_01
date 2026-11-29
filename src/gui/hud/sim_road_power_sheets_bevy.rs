@@ -10,8 +10,9 @@ use crate::gui::DeprecatedInteraction;
 use crate::construction::{
     commit_power_line_to_utility_graph, corridor_tool_kind, finish_corridor_path,
     enqueue_road_upgrade, ActiveBuildTool, ActivePowerLinePlacement, ActiveRoadPlacement,
-    ActiveToolSession, BuildStripState, BuildTool, ConstructionPlanQueue, CorridorNetwork,
-    PowerLineRoutingMode, RailType, RoadSnapSettings, RoadToolPopupState, ToolContext,
+    ActiveToolSession, BuildStripState, BuildTool, ConstructionPlanQueue, CorridorLinkBook,
+    CorridorLinkRequest, CorridorNetwork, LinkPhase, PowerLineRoutingMode, RailType,
+    RoadSnapSettings, RoadToolPopupState, ToolContext,
 };
 use crate::engine::states::BaseState;
 use crate::gui::hud::power_hud_icon_atlas::{PowerHudDrawnIcon, PowerHudIconId};
@@ -52,7 +53,13 @@ pub enum SimSheetStat {
     Bridge,
     /// Corridor tool: the whole works bill (taken from the nearest stocked site).
     Bill,
+    /// PLAN-CORRIDOR-LINK-INTENT: open link gaps / retry status.
+    LinkGaps,
 }
+
+/// Road sheet: re-queue assist for the player's open link intents.
+#[derive(Component)]
+pub struct SimRoadSheetRetryLink;
 
 #[derive(Component)]
 pub struct SimRoadSheetBuild;
@@ -281,6 +288,7 @@ pub fn spawn_sim_road_power_sheets_bevy(
             spawn_label_row(root, &kit, "Bridge", "-", SimSheetStat::Bridge);
             spawn_label_row(root, &kit, "Materials", "-", SimSheetStat::Bill);
             spawn_label_row(root, &kit, "Notes", "", SimSheetStat::Notes);
+            spawn_label_row(root, &kit, "Link gaps", "links ok", SimSheetStat::LinkGaps);
             root.spawn(row_node()).with_children(|row| {
                 spawn_toggle(row, &kit, "Grid snap", true, SimRoadSheetToggleGrid)
                     .insert(grow_node(ROW_H));
@@ -304,6 +312,11 @@ pub fn spawn_sim_road_power_sheets_bevy(
                 spawn_button(row, &kit, "Upgrade", UiButton::default(), SimRoadSheetUpgrade)
                     .insert(grow_node(ROW_H))
                     .insert(UiTooltip(ROAD_SHEET_UPGRADE.into()));
+                spawn_button(row, &kit, "Retry link", UiButton::default(), SimRoadSheetRetryLink)
+                    .insert(grow_node(ROW_H))
+                    .insert(UiTooltip(
+                        "Re-run route assist for open link gaps (Blocked stretches stay blocked until a path winds)".into(),
+                    ));
             });
         });
 
@@ -389,6 +402,7 @@ pub fn sync_sim_road_sheet_bevy(
     mut road_sheet: ResMut<SimRoadToolSheetState>,
     placement: Res<ActiveRoadPlacement>,
     snap: Res<RoadSnapSettings>,
+    links: Res<CorridorLinkBook>,
     left_stack: Res<crate::gui::CommandLeftStackState>,
     mut root_q: Query<(&mut Node, &mut Visibility, Option<&crate::gui::hud::panel_drag::HudPanelDrag>), With<SimRoadSheetRoot>>,
     mut title_q: Query<&mut Text, (With<SimRoadSheetTitle>, Without<SimSheetStat>)>,
@@ -465,8 +479,8 @@ pub fn sync_sim_road_sheet_bevy(
                 None => "-".to_string(),
             },
             SimSheetStat::Bill => placement.summary.bill_line(),
-            SimSheetStat::Notes => placement.summary.notes.join("
-"),
+            SimSheetStat::Notes => placement.summary.notes.join("\n"),
+            SimSheetStat::LinkGaps => links.primary_gap_line(),
         };
         set_text(&mut t, &next);
     }
@@ -542,7 +556,10 @@ pub fn sync_sim_power_sheet_bevy(
             SimSheetStat::Points => placement.control_points.len().to_string(),
             SimSheetStat::Valid => format!("{valid} of {total}"),
             SimSheetStat::Cost => valid.saturating_mul(12).to_string(),
-            SimSheetStat::Notes | SimSheetStat::Bridge | SimSheetStat::Bill => String::new(),
+            SimSheetStat::Notes
+            | SimSheetStat::Bridge
+            | SimSheetStat::Bill
+            | SimSheetStat::LinkGaps => String::new(),
         };
         set_text(&mut t, &next);
     }
@@ -569,6 +586,7 @@ pub fn sim_road_sheet_actions(
     build_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetBuild>)>,
     cancel_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetCancel>)>,
     upgrade_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetUpgrade>)>,
+    retry_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetRetryLink>)>,
     grid_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetToggleGrid>)>,
     node_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetToggleNode>)>,
     mut placement: ResMut<ActiveRoadPlacement>,
@@ -576,6 +594,8 @@ pub fn sim_road_sheet_actions(
     mut session: ResMut<ActiveToolSession>,
     mut popup: ResMut<RoadToolPopupState>,
     mut snap: ResMut<RoadSnapSettings>,
+    mut links: ResMut<CorridorLinkBook>,
+    mut link_reqs: MessageWriter<CorridorLinkRequest>,
     roads: Res<CorridorNetwork>,
     params: Res<WorldGenParams>,
     tool: Res<ActiveBuildTool>,
@@ -583,8 +603,33 @@ pub fn sim_road_sheet_actions(
     for (i, b) in &build_q {
         if ui_button_fired(i, b) {
             if let Some(kind) = corridor_tool_kind(tool.tool) {
-                finish_corridor_path(placement.as_mut(), kind, queue.as_mut(), session.as_mut());
+                finish_corridor_path(
+                    placement.as_mut(),
+                    kind,
+                    queue.as_mut(),
+                    session.as_mut(),
+                    Some(links.as_mut()),
+                );
             }
+        }
+    }
+    for (i, b) in &retry_q {
+        if ui_button_fired(i, b) {
+            for intent in links.intents.iter_mut().filter(|i| {
+                i.owner_slot == 0 && matches!(i.phase, LinkPhase::Open | LinkPhase::Failed | LinkPhase::Building)
+            }) {
+                intent.phase = LinkPhase::Open;
+                intent.attempts = 0;
+                link_reqs.write(CorridorLinkRequest {
+                    owner_slot: intent.owner_slot,
+                    kind: intent.kind,
+                    from: intent.from,
+                    to: intent.to,
+                });
+            }
+            links.revision = links.revision.wrapping_add(1);
+            // Force an immediate retry pass on the next tick.
+            links.last_retry_step = 0;
         }
     }
     for (i, b) in &cancel_q {

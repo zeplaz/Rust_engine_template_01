@@ -254,7 +254,13 @@ pub fn road_tool_popup_bevy_action_system(
         match *action {
             RoadPopupAction::Build => {
                 if let Some(kind) = super::input::corridor_tool_kind(tool.tool) {
-                    super::input::finish_corridor_path(placement.as_mut(), kind, queue.as_mut(), session.as_mut());
+                    super::input::finish_corridor_path(
+                        placement.as_mut(),
+                        kind,
+                        queue.as_mut(),
+                        session.as_mut(),
+                        None,
+                    );
                 }
             }
             RoadPopupAction::Cancel => {

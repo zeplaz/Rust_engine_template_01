@@ -20,7 +20,8 @@ use bevy::prelude::*;
 
 use super::FactionAiController;
 use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
-use crate::construction::corridor_tool::{assist_route, check_corridor_path, commit_corridor_path_for, CorridorToolKind};
+use crate::construction::corridor_link::{CorridorLinkRequest, LinkKind};
+use crate::construction::corridor_tool::CorridorToolKind;
 use crate::construction::{ConstructionPlanQueue, ConstructionIntent, ConstructionType};
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
 use crate::economy::logistics::orders::{LogisticsOrdersSnapshotRes, OwnerId, SiteLegRouteBook};
@@ -123,6 +124,7 @@ pub struct InfraSinks<'w> {
     queue: Option<ResMut<'w, ConstructionPlanQueue>>,
     commits: Option<ResMut<'w, Messages<CommitConstructionSiteEvent>>>,
     deform: Option<ResMut<'w, crate::terrain::ground_deform::GroundDeformQueue>>,
+    link_requests: MessageWriter<'w, CorridorLinkRequest>,
 }
 
 fn centre(t: BuildSiteTile) -> Vec2 {
@@ -273,10 +275,16 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
             }
         }
         InfraAction::PaveLeg { from, to } => {
-            build_line(slot, *from, *to, CorridorToolKind::Road(RoadTier::Gravel), inputs, terrain, sinks);
+            // L1: continuous link intent (assist/retry/gaps) — not a one-shot silent partial.
+            sinks.link_requests.write(CorridorLinkRequest {
+                owner_slot: slot,
+                kind: LinkKind::Road(RoadTier::Gravel),
+                from: *from,
+                to: *to,
+            });
         }
         InfraAction::RailLink { from, to } => {
-            // A yard beside each end, then the railway between the yards.
+            // A yard beside each end, then a railway link intent between the yards.
             let (Some(params), Some(commits)) = (terrain.params.as_deref(), sinks.commits.as_deref_mut()) else {
                 return;
             };
@@ -297,29 +305,15 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
                     placement: None,
                 });
             }
-            // Track along the yards' long side, so the yard reaches it.
             let track = |y: IVec2| y.as_vec2() + Vec2::new(4.0, 4.5);
-            build_line(slot, track(ya), track(yb), CorridorToolKind::Rail, inputs, terrain, sinks);
+            sinks.link_requests.write(CorridorLinkRequest {
+                owner_slot: slot,
+                kind: LinkKind::Rail,
+                from: track(ya),
+                to: track(yb),
+            });
         }
     }
-}
-
-/// Check and commit a line from `from` to `to` along the route assist, billed to `slot`.
-fn build_line(slot: u8, from: Vec2, to: Vec2, kind: CorridorToolKind, inputs: &InfraInputs, terrain: &InfraTerrain<'_>, sinks: &mut InfraSinks) {
-    let (Some(params), Some(net), Some(queue)) = (terrain.params.as_deref(), inputs.network.as_deref(), sinks.queue.as_deref_mut()) else {
-        return;
-    };
-    let grid = terrain.dense.as_deref();
-    let ground = |p: Vec2| crate::construction::terrain_conform::sample_height_norm(p.x, p.y, params, grid) * params.elevation_range_m;
-    let wet = |t: IVec2| terrain.water.depth_m(t);
-    let map = UVec2::new(params.width, params.height);
-    let mut path = vec![from];
-    match assist_route(from, to, kind, &ground, &wet, net, map) {
-        Some(rest) => path.extend(rest),
-        None => path.push(to),
-    }
-    let checks = check_corridor_path(&path, kind, &ground, &wet, net, map);
-    commit_corridor_path_for(&checks, kind, queue, slot);
 }
 
 #[cfg(test)]

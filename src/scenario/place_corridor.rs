@@ -11,6 +11,7 @@ use crate::construction::corridor_tool::{
 use crate::construction::terrain_conform::{live_height_grid_ready, sample_height_norm};
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::terrain::generation::WorldGenDenseTerrainCache;
+use crate::construction::corridor_link::{CorridorLinkRequest, LinkKind};
 use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
 use crate::infrastructure::RoadTier;
 use crate::systems::water::WaterTileProbe;
@@ -51,6 +52,7 @@ pub fn run_place_corridor_step_system(
     water: WaterTileProbe,
     roads: Option<Res<CorridorNetwork>>,
     queue: Option<ResMut<ConstructionPlanQueue>>,
+    mut links: Option<ResMut<crate::construction::CorridorLinkBook>>,
     mut log: ResMut<CorridorPlacementLog>,
 ) {
     let Some(ScenarioStep::PlaceCorridor { kind, points, assist }) = host.pending_steps.front() else {
@@ -90,6 +92,18 @@ pub fn run_place_corridor_step_system(
     let checks = check_corridor_path(&path, kind, &ground, &wet, roads.as_ref(), UVec2::new(params.width, params.height));
     let check_us = started.elapsed().as_micros();
     let queued = commit_corridor_path(&checks, kind, &mut queue);
+    if let (Some(links), Some(first), Some(last)) = (links.as_deref_mut(), path.first(), path.last()) {
+        let link_kind = match kind {
+            CorridorToolKind::Road(t) => Some(LinkKind::Road(t)),
+            CorridorToolKind::Rail => Some(LinkKind::Rail),
+            CorridorToolKind::Firebreak => None,
+        };
+        if let Some(lk) = link_kind {
+            crate::construction::corridor_link::note_placement_gaps(
+                links, 0, lk, *first, *last, &checks, queued as u32,
+            );
+        }
+    }
     let summary = summarize_path(&checks, kind);
     let stretches = checks
         .iter()
@@ -102,6 +116,45 @@ pub fn run_place_corridor_step_system(
     host.execution_log.push(format!("PlaceCorridor {name}: {queued} stretch(es) queued; {}", stretches.join(" | ")));
     let rec = CorridorPlacementRecord { kind: name, stretches, queued, length_m: summary.length_m, check_us };
     log.0.push(rec);
+}
+
+/// Front `LinkCorridor` → [`CorridorLinkRequest`] (assist/retry owned by CorridorLinkBook).
+pub fn run_link_corridor_step_system(
+    mut host: ResMut<EngineScriptHost>,
+    mut requests: MessageWriter<CorridorLinkRequest>,
+) {
+    let Some(ScenarioStep::LinkCorridor { kind, from, to }) = host.pending_steps.front() else {
+        return;
+    };
+    let name = kind.clone();
+    let (fx, fz, tx, tz) = (from.tile_x, from.tile_z, to.tile_x, to.tile_z);
+    host.pending_steps.pop_front();
+    host.current_step_index = host.current_step_index.saturating_add(1);
+    let Some(tool) = corridor_kind_from_name(&name) else {
+        host.execution_log
+            .push(format!("LinkCorridor: unknown kind {name:?}"));
+        return;
+    };
+    let link_kind = match tool {
+        CorridorToolKind::Road(t) => LinkKind::Road(t),
+        CorridorToolKind::Rail => LinkKind::Rail,
+        CorridorToolKind::Firebreak => {
+            host.execution_log
+                .push("LinkCorridor: firebreak not supported — use PlaceCorridor".into());
+            return;
+        }
+    };
+    let from = Vec2::new(fx as f32 + 0.5, fz as f32 + 0.5);
+    let to = Vec2::new(tx as f32 + 0.5, tz as f32 + 0.5);
+    requests.write(CorridorLinkRequest {
+        owner_slot: 0,
+        kind: link_kind,
+        from,
+        to,
+    });
+    host.execution_log.push(format!(
+        "LinkCorridor {name}: intent ({fx},{fz}) → ({tx},{tz})"
+    ));
 }
 
 #[cfg(test)]

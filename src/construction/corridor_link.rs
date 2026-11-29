@@ -1,0 +1,663 @@
+//! PLAN-CORRIDOR-LINK-INTENT-v1: link ends with assist/commit, surface gaps, retry, re-arm on loss.
+//!
+//! Blocked stretches stay blocked (grade/water). This book owns **intent continuity** — never
+//! silently treat a partial commit as a finished HQ↔site link. Sole writer of [`CorridorLinkBook`].
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use bevy::prelude::*;
+
+use super::bridges::BridgeBook;
+use super::corridor_network::CorridorNetwork;
+use super::corridor_tool::{
+    assist_route, check_corridor_path, commit_corridor_path_for, CorridorToolKind, StretchCheck,
+    StretchVerdict,
+};
+use super::terrain_conform::{live_height_grid_ready, sample_height_norm};
+use super::ConstructionPlanQueue;
+use crate::infrastructure::RoadTier;
+use crate::systems::sim_control::SimStepClock;
+use crate::systems::water::WaterTileProbe;
+use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
+
+/// How many assist→commit passes one intent may take before [`LinkPhase::Failed`].
+pub const LINK_MAX_ATTEMPTS: u32 = 6;
+/// Sim steps between automatic retries for open intents.
+pub const LINK_RETRY_EVERY_STEPS: u64 = 90;
+/// Tile reach when matching network nodes to intent ends.
+pub const LINK_END_REACH_TILES: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    Road(RoadTier),
+    Rail,
+}
+
+impl LinkKind {
+    #[must_use]
+    pub fn tool(self) -> CorridorToolKind {
+        match self {
+            Self::Road(t) => CorridorToolKind::Road(t),
+            Self::Rail => CorridorToolKind::Rail,
+        }
+    }
+
+    #[must_use]
+    pub fn is_rail(self) -> bool {
+        matches!(self, Self::Rail)
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Road(t) => t.label(),
+            Self::Rail => "Rail",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkPhase {
+    Open,
+    Building,
+    Connected,
+    Failed,
+    Abandoned,
+}
+
+impl LinkPhase {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Building => "building",
+            Self::Connected => "connected",
+            Self::Failed => "failed",
+            Self::Abandoned => "abandoned",
+        }
+    }
+
+    #[must_use]
+    pub fn needs_work(self) -> bool {
+        matches!(self, Self::Open | Self::Building)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkGap {
+    pub reason: String,
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CorridorLinkIntent {
+    pub id: u64,
+    pub owner_slot: u8,
+    pub kind: LinkKind,
+    /// Tile centres (game map xz).
+    pub from: Vec2,
+    pub to: Vec2,
+    pub phase: LinkPhase,
+    pub gaps: Vec<LinkGap>,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    pub last_queued: u32,
+    pub connected: bool,
+    /// Committed segment ids once the funnel has placed them (L3).
+    pub segment_ids: Vec<u32>,
+    /// Head/tail tiles of the last queued stretches (match into the network).
+    pub pending_spans: Vec<(u32, u32, u32, u32)>,
+}
+
+/// Player / AI / scenario ask for a continuous corridor between two points.
+#[derive(Message, Clone, Debug)]
+pub struct CorridorLinkRequest {
+    pub owner_slot: u8,
+    pub kind: LinkKind,
+    pub from: Vec2,
+    pub to: Vec2,
+}
+
+/// Sole writer: [`drain_corridor_link_requests_system`] + [`tick_corridor_link_intents_system`] +
+/// [`rearm_corridor_links_on_loss_system`].
+#[derive(Resource, Debug, Default, Clone)]
+pub struct CorridorLinkBook {
+    pub intents: Vec<CorridorLinkIntent>,
+    pub next_id: u64,
+    pub revision: u64,
+    /// Last sim step a retry ran.
+    pub last_retry_step: u64,
+}
+
+impl CorridorLinkBook {
+    fn bump(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    #[must_use]
+    pub fn open_gaps(&self) -> impl Iterator<Item = (&CorridorLinkIntent, &LinkGap)> {
+        self.intents
+            .iter()
+            .filter(|i| i.phase.needs_work())
+            .flat_map(|i| i.gaps.iter().map(move |g| (i, g)))
+    }
+
+    #[must_use]
+    pub fn primary_gap_line(&self) -> String {
+        let mut parts: Vec<String> = self
+            .intents
+            .iter()
+            .filter(|i| i.phase.needs_work() || i.phase == LinkPhase::Failed)
+            .take(3)
+            .map(|i| {
+                let g = i
+                    .gaps
+                    .first()
+                    .map(|g| g.reason.as_str())
+                    .unwrap_or(i.phase.label());
+                format!("{} {}→{}: {g}", i.kind.label(), fmt_tile(i.from), fmt_tile(i.to))
+            })
+            .collect();
+        if parts.is_empty() {
+            "links ok".into()
+        } else {
+            parts.join(" · ")
+        }
+    }
+}
+
+fn fmt_tile(p: Vec2) -> String {
+    format!("({:.0},{:.0})", p.x, p.y)
+}
+
+/// Blocked stretches from a path check (L0).
+#[must_use]
+pub fn gaps_from_checks(checks: &[StretchCheck]) -> Vec<LinkGap> {
+    checks
+        .iter()
+        .filter_map(|c| match &c.verdict {
+            StretchVerdict::Blocked(why) => Some(LinkGap {
+                reason: why.clone(),
+                a: [c.a.x, c.a.y],
+                b: [c.b.x, c.b.y],
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// True when the corridor graph of the right class joins points near `from` and `to`.
+#[must_use]
+pub fn corridor_ends_linked(
+    network: &CorridorNetwork,
+    from: Vec2,
+    to: Vec2,
+    rail: bool,
+    reach_tiles: f32,
+) -> bool {
+    let mut adj: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
+    let key = |p: Vec2| (p.x.floor() as i32, p.y.floor() as i32);
+    let centre = |t: crate::strategic::BuildSiteTile| {
+        Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5)
+    };
+    for seg in &network.segments {
+        if seg.kind.is_rail() != rail {
+            continue;
+        }
+        let nodes: Vec<(i32, i32)> = seg.nodes.iter().map(|t| key(centre(*t))).collect();
+        for w in nodes.windows(2) {
+            adj.entry(w[0]).or_default().push(w[1]);
+            adj.entry(w[1]).or_default().push(w[0]);
+        }
+    }
+    if adj.is_empty() {
+        return from.distance(to) <= reach_tiles;
+    }
+    let near = |p: Vec2| -> Vec<(i32, i32)> {
+        adj.keys()
+            .copied()
+            .filter(|&(x, z)| {
+                let c = Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
+                c.distance(p) <= reach_tiles
+            })
+            .collect()
+    };
+    let starts = near(from);
+    let goals: HashSet<(i32, i32)> = near(to).into_iter().collect();
+    if starts.is_empty() || goals.is_empty() {
+        return false;
+    }
+    if starts.iter().any(|s| goals.contains(s)) {
+        return true;
+    }
+    let mut seen: HashSet<(i32, i32)> = HashSet::new();
+    let mut q: VecDeque<(i32, i32)> = starts.into_iter().collect();
+    for s in &q {
+        seen.insert(*s);
+    }
+    while let Some(n) = q.pop_front() {
+        if goals.contains(&n) {
+            return true;
+        }
+        for &m in adj.get(&n).into_iter().flatten() {
+            if seen.insert(m) {
+                q.push_back(m);
+            }
+        }
+    }
+    false
+}
+
+/// One assist → check → commit for an intent. Returns queued stretch count.
+pub fn attempt_link_commit(
+    intent: &mut CorridorLinkIntent,
+    network: &CorridorNetwork,
+    queue: &mut ConstructionPlanQueue,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    map_tiles: UVec2,
+) -> u32 {
+    intent.attempts = intent.attempts.saturating_add(1);
+    let kind = intent.kind.tool();
+    let mut path = vec![intent.from];
+    match assist_route(intent.from, intent.to, kind, ground_m, water_m, network, map_tiles) {
+        Some(rest) => path.extend(rest),
+        None => path.push(intent.to),
+    }
+    // If a prior attempt left a stump, try from the farthest buildable progress toward `to`.
+    if intent.attempts > 1 {
+        if let Some(frontier) = farthest_linked_toward(network, intent.from, intent.to, intent.kind.is_rail()) {
+            path = vec![frontier];
+            match assist_route(frontier, intent.to, kind, ground_m, water_m, network, map_tiles) {
+                Some(rest) => path.extend(rest),
+                None => path.push(intent.to),
+            }
+        }
+    }
+    let checks = check_corridor_path(&path, kind, ground_m, water_m, network, map_tiles);
+    intent.gaps = gaps_from_checks(&checks);
+    let queued = commit_corridor_path_for(&checks, kind, queue, intent.owner_slot) as u32;
+    intent.last_queued = queued;
+    intent.pending_spans.clear();
+    for c in checks.iter().filter(|c| c.verdict.buildable()) {
+        let a = tile_xz(c.a);
+        let b = tile_xz(c.b);
+        intent.pending_spans.push((a.0, a.1, b.0, b.1));
+    }
+    queued
+}
+
+fn tile_xz(p: Vec2) -> (u32, u32) {
+    (p.x.floor().max(0.0) as u32, p.y.floor().max(0.0) as u32)
+}
+
+/// Farthest network node of the right class from `from` still heading toward `to`.
+fn farthest_linked_toward(network: &CorridorNetwork, from: Vec2, to: Vec2, rail: bool) -> Option<Vec2> {
+    let mut best: Option<(f32, Vec2)> = None;
+    let goal_dir = (to - from).normalize_or_zero();
+    for seg in &network.segments {
+        if seg.kind.is_rail() != rail {
+            continue;
+        }
+        for t in &seg.nodes {
+            let p = Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
+            if p.distance(from) > 80.0 {
+                continue;
+            }
+            // Prefer nodes near the existing link that are closer to `to`.
+            let along = (p - from).dot(goal_dir);
+            if along < 0.0 {
+                continue;
+            }
+            let score = along - p.distance(to) * 0.15;
+            if best.is_none_or(|(bs, _)| score > bs) {
+                best = Some((score, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+fn refresh_intent_connection(intent: &mut CorridorLinkIntent, network: &CorridorNetwork, bridges: Option<&BridgeBook>) {
+    let linked = corridor_ends_linked(
+        network,
+        intent.from,
+        intent.to,
+        intent.kind.is_rail(),
+        LINK_END_REACH_TILES,
+    );
+    let bridge_ok = intent.segment_ids.iter().all(|&id| {
+        bridges
+            .map(|b| {
+                b.bridges
+                    .iter()
+                    .filter(|br| br.segment_id == id)
+                    .all(|br| !br.closed())
+            })
+            .unwrap_or(true)
+    });
+    intent.connected = linked && bridge_ok;
+    if intent.connected {
+        intent.phase = LinkPhase::Connected;
+        intent.gaps.clear();
+    } else if intent.phase == LinkPhase::Connected {
+        intent.phase = LinkPhase::Open;
+        if intent.gaps.is_empty() {
+            intent.gaps.push(LinkGap {
+                reason: "link lost — rebuild".into(),
+                a: [intent.from.x, intent.from.y],
+                b: [intent.to.x, intent.to.y],
+            });
+        }
+    } else if intent.last_queued > 0 && intent.phase != LinkPhase::Failed {
+        intent.phase = LinkPhase::Building;
+    } else if intent.attempts >= intent.max_attempts && !intent.connected {
+        intent.phase = LinkPhase::Failed;
+    } else if intent.phase != LinkPhase::Failed && intent.phase != LinkPhase::Abandoned {
+        intent.phase = LinkPhase::Open;
+    }
+}
+
+fn bind_pending_segments(intent: &mut CorridorLinkIntent, network: &CorridorNetwork) {
+    for &(ax, az, bx, bz) in &intent.pending_spans {
+        for seg in &network.segments {
+            if seg.kind.is_rail() != intent.kind.is_rail() {
+                continue;
+            }
+            let h = seg.head();
+            let t = seg.tail();
+            let match_fwd = h.x == ax && h.z == az && t.x == bx && t.z == bz;
+            let match_back = h.x == bx && h.z == bz && t.x == ax && t.z == az;
+            if (match_fwd || match_back) && !intent.segment_ids.contains(&seg.id) {
+                intent.segment_ids.push(seg.id);
+            }
+        }
+    }
+}
+
+/// Enqueue a new intent (dedupe same owner/kind/ends).
+pub fn enqueue_link_request(book: &mut CorridorLinkBook, req: CorridorLinkRequest) -> u64 {
+    let hit = book.intents.iter().position(|i| {
+        i.owner_slot == req.owner_slot
+            && i.kind == req.kind
+            && i.from.distance(req.from) < 1.0
+            && i.to.distance(req.to) < 1.0
+            && i.phase != LinkPhase::Abandoned
+    });
+    if let Some(i) = hit {
+        {
+            let existing = &mut book.intents[i];
+            if existing.phase == LinkPhase::Failed || existing.phase == LinkPhase::Connected {
+                existing.phase = LinkPhase::Open;
+                existing.attempts = 0;
+                existing.gaps.clear();
+            }
+        }
+        book.bump();
+        return book.intents[i].id;
+    }
+    let id = book.next_id;
+    book.next_id = book.next_id.wrapping_add(1);
+    book.intents.push(CorridorLinkIntent {
+        id,
+        owner_slot: req.owner_slot,
+        kind: req.kind,
+        from: req.from,
+        to: req.to,
+        phase: LinkPhase::Open,
+        gaps: Vec::new(),
+        attempts: 0,
+        max_attempts: LINK_MAX_ATTEMPTS,
+        last_queued: 0,
+        connected: false,
+        segment_ids: Vec::new(),
+        pending_spans: Vec::new(),
+    });
+    book.bump();
+    id
+}
+
+/// Record gaps from a freehand finish (player line tool) as an intent when anything was blocked.
+pub fn note_placement_gaps(
+    book: &mut CorridorLinkBook,
+    owner_slot: u8,
+    kind: LinkKind,
+    from: Vec2,
+    to: Vec2,
+    checks: &[StretchCheck],
+    queued: u32,
+) {
+    let gaps = gaps_from_checks(checks);
+    if gaps.is_empty() && queued > 0 {
+        // Still register so L3 can watch the link.
+        let id = enqueue_link_request(
+            book,
+            CorridorLinkRequest {
+                owner_slot,
+                kind,
+                from,
+                to,
+            },
+        );
+        if let Some(i) = book.intents.iter_mut().find(|i| i.id == id) {
+            i.last_queued = queued;
+            i.phase = LinkPhase::Building;
+            for c in checks.iter().filter(|c| c.verdict.buildable()) {
+                let a = tile_xz(c.a);
+                let b = tile_xz(c.b);
+                i.pending_spans.push((a.0, a.1, b.0, b.1));
+            }
+        }
+        return;
+    }
+    if gaps.is_empty() {
+        return;
+    }
+    let id = enqueue_link_request(
+        book,
+        CorridorLinkRequest {
+            owner_slot,
+            kind,
+            from,
+            to,
+        },
+    );
+    if let Some(i) = book.intents.iter_mut().find(|i| i.id == id) {
+        i.gaps = gaps;
+        i.last_queued = queued;
+        i.phase = if queued > 0 {
+            LinkPhase::Building
+        } else {
+            LinkPhase::Open
+        };
+        for c in checks.iter().filter(|c| c.verdict.buildable()) {
+            let a = tile_xz(c.a);
+            let b = tile_xz(c.b);
+            i.pending_spans.push((a.0, a.1, b.0, b.1));
+        }
+    }
+}
+
+pub fn drain_corridor_link_requests_system(
+    mut book: ResMut<CorridorLinkBook>,
+    mut requests: MessageReader<CorridorLinkRequest>,
+) {
+    for req in requests.read() {
+        enqueue_link_request(&mut book, req.clone());
+    }
+}
+
+pub fn tick_corridor_link_intents_system(
+    mut book: ResMut<CorridorLinkBook>,
+    mut queue: ResMut<ConstructionPlanQueue>,
+    network: Res<CorridorNetwork>,
+    bridges: Option<Res<BridgeBook>>,
+    clock: Option<Res<SimStepClock>>,
+    params: Option<Res<WorldGenParams>>,
+    heights: Option<Res<WorldGenDenseTerrainCache>>,
+    water: WaterTileProbe,
+) {
+    let step = clock.as_ref().map_or(0, |c| c.steps);
+    let (Some(params),) = (params,) else {
+        return;
+    };
+    if !live_height_grid_ready(heights.as_deref()) || !water.ready() {
+        return;
+    }
+    let bridges = bridges.as_deref();
+    // Always refresh connection / bind segments (cheap).
+    for intent in &mut book.intents {
+        bind_pending_segments(intent, &network);
+        refresh_intent_connection(intent, &network, bridges);
+    }
+
+    if step < book.last_retry_step.saturating_add(LINK_RETRY_EVERY_STEPS) && book.last_retry_step > 0 {
+        return;
+    }
+    book.last_retry_step = step;
+
+    let grid = heights.as_deref();
+    let ground = |p: Vec2| sample_height_norm(p.x, p.y, params.as_ref(), grid) * params.elevation_range_m;
+    let wet = |t: IVec2| water.depth_m(t);
+    let map = UVec2::new(params.width, params.height);
+
+    let mut changed = false;
+    for intent in &mut book.intents {
+        if !matches!(intent.phase, LinkPhase::Open | LinkPhase::Building) {
+            continue;
+        }
+        if intent.connected {
+            continue;
+        }
+        if intent.attempts >= intent.max_attempts {
+            intent.phase = LinkPhase::Failed;
+            changed = true;
+            continue;
+        }
+        attempt_link_commit(intent, &network, &mut queue, &ground, &wet, map);
+        bind_pending_segments(intent, &network);
+        refresh_intent_connection(intent, &network, bridges);
+        changed = true;
+    }
+    if changed {
+        book.bump();
+    }
+}
+
+/// L3: connected intents whose path broke re-open for rebuild/detour.
+pub fn rearm_corridor_links_on_loss_system(
+    mut book: ResMut<CorridorLinkBook>,
+    network: Res<CorridorNetwork>,
+    bridges: Option<Res<BridgeBook>>,
+) {
+    if !network.is_changed() && bridges.as_ref().is_none_or(|b| !b.is_changed()) {
+        return;
+    }
+    let bridges = bridges.as_deref();
+    let mut changed = false;
+    for intent in &mut book.intents {
+        let was = intent.phase;
+        // Drop segment ids that no longer exist.
+        intent.segment_ids.retain(|id| network.segment(*id).is_some());
+        refresh_intent_connection(intent, &network, bridges);
+        if was == LinkPhase::Connected && intent.phase == LinkPhase::Open {
+            intent.attempts = intent.attempts.min(intent.max_attempts.saturating_sub(2));
+            changed = true;
+        }
+    }
+    if changed {
+        book.bump();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::construction::corridor_tool::StretchCheck;
+
+    fn blocked(a: Vec2, b: Vec2, why: &str) -> StretchCheck {
+        StretchCheck {
+            a,
+            b,
+            length_m: a.distance(b) * 16.0,
+            verdict: StretchVerdict::Blocked(why.into()),
+            bridge: None,
+        }
+    }
+
+    fn ok_stretch(a: Vec2, b: Vec2) -> StretchCheck {
+        StretchCheck {
+            a,
+            b,
+            length_m: a.distance(b) * 16.0,
+            verdict: StretchVerdict::Ok,
+            bridge: None,
+        }
+    }
+
+    #[test]
+    fn gaps_from_partial_path_lists_blocked_only() {
+        let checks = vec![
+            ok_stretch(Vec2::new(0.5, 0.5), Vec2::new(4.5, 0.5)),
+            blocked(Vec2::new(4.5, 0.5), Vec2::new(8.5, 8.5), "climb 40%: add a bend"),
+        ];
+        let g = gaps_from_checks(&checks);
+        assert_eq!(g.len(), 1);
+        assert!(g[0].reason.contains("climb"));
+    }
+
+    #[test]
+    fn empty_network_is_not_linked_across_distance() {
+        let net = CorridorNetwork::default();
+        assert!(!corridor_ends_linked(
+            &net,
+            Vec2::new(0.5, 0.5),
+            Vec2::new(40.5, 0.5),
+            false,
+            LINK_END_REACH_TILES
+        ));
+    }
+
+    #[test]
+    fn enqueue_dedupes_and_reopens_failed() {
+        let mut book = CorridorLinkBook::default();
+        let req = CorridorLinkRequest {
+            owner_slot: 0,
+            kind: LinkKind::Road(RoadTier::Gravel),
+            from: Vec2::new(1.0, 1.0),
+            to: Vec2::new(10.0, 10.0),
+        };
+        let a = enqueue_link_request(&mut book, req.clone());
+        let b = enqueue_link_request(&mut book, req.clone());
+        assert_eq!(a, b);
+        assert_eq!(book.intents.len(), 1);
+        book.intents[0].phase = LinkPhase::Failed;
+        enqueue_link_request(&mut book, req);
+        assert_eq!(book.intents[0].phase, LinkPhase::Open);
+        assert_eq!(book.intents[0].attempts, 0);
+    }
+
+    #[test]
+    fn note_placement_gaps_opens_intent_when_blocked() {
+        let mut book = CorridorLinkBook::default();
+        let checks = vec![blocked(
+            Vec2::new(140.5, 168.5),
+            Vec2::new(160.5, 160.5),
+            "climb 17%: add a bend",
+        )];
+        note_placement_gaps(
+            &mut book,
+            0,
+            LinkKind::Road(RoadTier::Gravel),
+            Vec2::new(140.5, 168.5),
+            Vec2::new(160.5, 160.5),
+            &checks,
+            0,
+        );
+        assert_eq!(book.intents.len(), 1);
+        assert_eq!(book.intents[0].phase, LinkPhase::Open);
+        assert_eq!(book.intents[0].gaps.len(), 1);
+    }
+}

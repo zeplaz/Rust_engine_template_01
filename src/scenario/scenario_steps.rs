@@ -129,6 +129,13 @@ pub enum ScenarioStep {
         #[serde(default)]
         assist: bool,
     },
+    /// PLAN-CORRIDOR-LINK-INTENT — continuous link between two tiles (assist + retry book).
+    /// Prefer this over multi-`PlaceCorridor` bends for HQ↔site / yard↔yard proof.
+    LinkCorridor {
+        kind: String,
+        from: ScenarioWorldTile,
+        to: ScenarioWorldTile,
+    },
     /// RD-7 — scripted freight between nearest sites (yards preferred when `require_rail`).
     /// Writes ordinary [`LogisticsOrderRequest`]s so the train/trucks move on the real order sim.
     StandingHaul {

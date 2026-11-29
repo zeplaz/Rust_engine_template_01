@@ -20,11 +20,12 @@ Stop silent partial roads. Grade **Blocked** stays hard; own **link intent → g
 
 | Phase | Who | Note |
 |:---|:---|:---|
-| **L0** Gap dump + unit (partial commit → gaps[]) | coder | **NEXT** |
-| **L1** `CorridorLinkBook` + retry loop; AI `PaveLeg`/`RailLink` via intent | coder | |
-| **L2** Player sheet/tray: gap reason + retry | designer + coder | |
-| **L3** Re-arm intent on segment/bridge/rubble loss | coder | |
-| **L4** Scenario `LinkCorridor` for DamFlood HQ→dam | coder | replaces brittle PlaceCorridor bends |
+| **L0** Gap dump + unit (partial commit → gaps[]) | coder | **DONE** — `corridor_link` + dump `corridor_links` |
+| **L1** `CorridorLinkBook` + retry loop; AI `PaveLeg`/`RailLink` via intent | coder | **DONE** — AI writes `CorridorLinkRequest` |
+| **L2** Player sheet/tray: gap reason + retry | designer + coder | **DONE** — Link gaps row + Retry link |
+| **L3** Re-arm intent on segment/bridge/rubble loss | coder | **DONE** — `rearm_corridor_links_on_loss_system` |
+| **L4** Scenario `LinkCorridor` for DamFlood HQ→dam | coder | **DONE** — DF uses LinkCorridor gravel/rail |
+| Live dam playcheck proof (`corridor_links.connected`) | coder / operator | **OPEN** — run `--scene dam` and confirm |
 
 ### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (Phase 0–7 A–F SHIPPED · residual)
 

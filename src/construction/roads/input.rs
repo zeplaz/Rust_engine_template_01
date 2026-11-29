@@ -20,6 +20,7 @@ use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
 use crate::construction::build_tool_authority::{ActiveBuildTool, BuildTool};
 use crate::construction::construction_pipeline::ConstructionPlanQueue;
+use crate::construction::corridor_link::{note_placement_gaps, CorridorLinkBook, LinkKind};
 use crate::construction::corridor_tool::{
     check_corridor_path, commit_corridor_path, mode_spec, summarize_path, CorridorToolKind, StretchCheck,
 };
@@ -283,16 +284,30 @@ pub fn sync_road_path_build_preview(
 }
 
 /// Commit the placed path's buildable stretches; keep the last point as the next start when the
-/// session draws continuous paths.
+/// session draws continuous paths. Partial / blocked finishes register a [`CorridorLinkBook`] intent.
 pub fn finish_corridor_path(
     placement: &mut ActiveRoadPlacement,
     kind: CorridorToolKind,
     queue: &mut ConstructionPlanQueue,
     session: &mut ActiveToolSession,
+    links: Option<&mut CorridorLinkBook>,
 ) -> usize {
+    let from3 = placement.control_points.first().copied();
+    let to3 = placement.control_points.last().copied();
     let checks: Vec<StretchCheck> = std::mem::take(&mut placement.checks);
     let n = commit_corridor_path(&checks, kind, queue);
-    let last = placement.control_points.last().copied();
+    if let (Some(links), Some(from3), Some(to3), Some(link_kind)) = (links, from3, to3, link_kind_of(kind)) {
+        note_placement_gaps(
+            links,
+            0,
+            link_kind,
+            Vec2::new(from3.x, from3.z),
+            Vec2::new(to3.x, to3.z),
+            &checks,
+            n as u32,
+        );
+    }
+    let last = to3;
     placement.clear_path();
     if n > 0 {
         session.record_commit();
@@ -303,6 +318,14 @@ pub fn finish_corridor_path(
         }
     }
     n
+}
+
+fn link_kind_of(kind: CorridorToolKind) -> Option<LinkKind> {
+    match kind {
+        CorridorToolKind::Road(t) => Some(LinkKind::Road(t)),
+        CorridorToolKind::Rail => Some(LinkKind::Rail),
+        CorridorToolKind::Firebreak => None,
+    }
 }
 
 /// A right press released this soon (s) and this close (logical px) is a click (take back a
@@ -333,6 +356,7 @@ pub fn road_path_input_system(
     mut placement: ResMut<ActiveRoadPlacement>,
     mut queue: ResMut<ConstructionPlanQueue>,
     mut session: ResMut<ActiveToolSession>,
+    mut links: ResMut<CorridorLinkBook>,
     pointer_gate: Option<Res<SimulationMapPointerGate>>,
     mut clicks: Local<CorridorClicks>,
 ) {
@@ -342,7 +366,7 @@ pub fn road_path_input_system(
     // Esc is handled by the build cancel (`build_mode::build_escape_cancel_system`): first Esc
     // clears the path, the next drops the tool.
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        finish_corridor_path(&mut placement, kind, &mut queue, &mut session);
+        finish_corridor_path(&mut placement, kind, &mut queue, &mut session, Some(&mut links));
         return;
     }
     if keys.just_pressed(KeyCode::Backspace) {
@@ -420,7 +444,7 @@ pub fn road_path_input_system(
     let double = clicks.last_click.is_some_and(|(t, p)| now - t < DOUBLE_CLICK_S && p.distance(c2) < DOUBLE_CLICK_TILES);
     clicks.last_click = Some((now, c2));
     if double && placement.control_points.len() >= 2 {
-        finish_corridor_path(&mut placement, kind, &mut queue, &mut session);
+        finish_corridor_path(&mut placement, kind, &mut queue, &mut session, Some(&mut links));
         clicks.last_click = None;
         return;
     }
@@ -449,13 +473,14 @@ pub fn finish_pending_corridor_path(
     mut placement: ResMut<ActiveRoadPlacement>,
     mut queue: ResMut<ConstructionPlanQueue>,
     mut session: ResMut<ActiveToolSession>,
+    mut links: ResMut<CorridorLinkBook>,
 ) {
     if !placement.finish_requested {
         return;
     }
     placement.finish_requested = false;
     if let Some(kind) = corridor_tool_kind(tool.tool) {
-        finish_corridor_path(&mut placement, kind, &mut queue, &mut session);
+        finish_corridor_path(&mut placement, kind, &mut queue, &mut session, Some(&mut links));
     }
 }
 

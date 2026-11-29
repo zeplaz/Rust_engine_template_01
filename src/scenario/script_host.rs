@@ -213,8 +213,11 @@ pub fn drain_script_steps(
     if matches!(host.pending_steps.front(), Some(ScenarioStep::WaitUntilSiteOperational { .. })) {
         return;
     }
-    // Corridor placements run in the corridor tool's own system (`place_corridor`).
-    if matches!(host.pending_steps.front(), Some(ScenarioStep::PlaceCorridor { .. })) {
+    // Corridor placements / link intents run in `place_corridor`.
+    if matches!(
+        host.pending_steps.front(),
+        Some(ScenarioStep::PlaceCorridor { .. } | ScenarioStep::LinkCorridor { .. })
+    ) {
         return;
     }
     // Missile strikes run through Fire Control (`fire_strike` → StrikePackageIntentQueue).
@@ -238,6 +241,7 @@ pub fn drain_script_steps(
     match step {
         ScenarioStep::WaitUntilSiteOperational { .. }
         | ScenarioStep::PlaceCorridor { .. }
+        | ScenarioStep::LinkCorridor { .. }
         | ScenarioStep::StrikeOrder { .. }
         | ScenarioStep::StandingHaul { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {

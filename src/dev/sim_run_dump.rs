@@ -380,6 +380,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_fire_strike::dump_fire_strike_section,
                         super::sim_run_dump_quadrants::dump_quadrants_section,
                         super::sim_run_dump_roads::dump_roads_section,
+                        super::sim_run_dump_roads::dump_corridor_links_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),

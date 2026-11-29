@@ -51,6 +51,7 @@ pub mod road_look;
 pub use corridor_transport::find_edge_id_for_segment;
 pub mod corridor_network;
 pub mod corridor_tool;
+pub mod corridor_link;
 pub mod bridges;
 pub mod corridor_works;
 pub mod corridor_grading;
@@ -208,6 +209,9 @@ pub use building_definitions::{
 };
 pub use commercial_menu::draw_commercial_submenu;
 pub use corridor_network::{CorridorKind, CorridorNetwork, CorridorSegment};
+pub use corridor_link::{
+    CorridorLinkBook, CorridorLinkIntent, CorridorLinkRequest, LinkGap, LinkKind, LinkPhase,
+};
 pub use construction_pipeline::{
     execute_construction_plans_system, validate_construction_plans_system, ConstructionIntent,
     ConstructionPlanQueue, ConstructionType, ConstructionWorldRevision,
@@ -403,6 +407,8 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<ConstructionPlanQueue>()
             .init_resource::<ConstructionWorldRevision>()
             .init_resource::<CorridorNetwork>()
+            .init_resource::<corridor_link::CorridorLinkBook>()
+            .add_message::<corridor_link::CorridorLinkRequest>()
             .init_resource::<bridges::BridgeBook>()
             .init_resource::<bridges::BridgeRepairQueue>()
             .init_resource::<corridor_works::CorridorWorksBook>()
@@ -430,6 +436,13 @@ impl Plugin for BuildPlanningPlugin {
                         .chain()
                         .after(bridges::register_bridges_system),
                     corridor_grading::grade_new_corridors_system.after(bridges::register_bridges_system),
+                    (
+                        corridor_link::drain_corridor_link_requests_system,
+                        corridor_link::rearm_corridor_links_on_loss_system,
+                        corridor_link::tick_corridor_link_intents_system,
+                    )
+                        .chain()
+                        .after(execute_construction_plans_system),
                 ),
             )
             .init_resource::<crate::gui::hud::power_node_hover::PowerNodeHoverState>()

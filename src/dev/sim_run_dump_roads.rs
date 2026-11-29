@@ -147,3 +147,41 @@ pub fn dump_roads_section(
         }),
     );
 }
+
+/// Writes the `corridor_links` section (PLAN-CORRIDOR-LINK-INTENT-v1 L0).
+pub fn dump_corridor_links_section(
+    arm: Res<SimDumpArm>,
+    book: Option<Res<crate::construction::CorridorLinkBook>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(book) = book else {
+        return;
+    };
+    dump.put_value(
+        "corridor_links",
+        json!({
+            "revision": book.revision,
+            "intents": book.intents.len(),
+            "open": book.intents.iter().filter(|i| i.phase.needs_work()).count(),
+            "connected": book.intents.iter().filter(|i| i.connected).count(),
+            "failed": book.intents.iter().filter(|i| i.phase == crate::construction::LinkPhase::Failed).count(),
+            "rows": book.intents.iter().take(12).map(|i| json!({
+                "id": i.id,
+                "owner": i.owner_slot,
+                "kind": i.kind.label(),
+                "from": [i.from.x, i.from.y],
+                "to": [i.to.x, i.to.y],
+                "phase": i.phase.label(),
+                "connected": i.connected,
+                "attempts": i.attempts,
+                "queued": i.last_queued,
+                "gaps": i.gaps.iter().map(|g| json!({
+                    "reason": g.reason, "a": g.a, "b": g.b,
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        }),
+    );
+}
