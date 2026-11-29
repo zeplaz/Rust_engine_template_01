@@ -52,6 +52,9 @@ pub struct AssemblyModulePlacement {
     /// Non-uniform mesh scale (full-footprint roofs beyond authored 8×16 m).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<[f64; 3]>,
+    /// APS-GRAM-P3-002 — grammar/slot id for inspector + regenerate copy (`arch/slot` or `slot/…`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub placement_rule_id: String,
 }
 
 /// Composition flags — parity with Python `building_look_v2` block.
@@ -533,6 +536,10 @@ fn build_assembly_snapshot_with_grammar(
         } else {
             None
         };
+        let placement_rule_id = match grammar {
+            Some(g) => format!("{}/{}", g.archetype_id, effective_slot),
+            None => format!("slot/{effective_slot}"),
+        };
         placements.push(AssemblyModulePlacement {
             module_id: entry.module_id.clone(),
             job_id: entry.job_id.clone(),
@@ -555,6 +562,7 @@ fn build_assembly_snapshot_with_grammar(
             face: face_str,
             roof_mode: roof_mode_str,
             scale,
+            placement_rule_id,
         });
     }
 
@@ -766,6 +774,16 @@ mod tests {
         assert_eq!(full_footprint_roof_scale(4, 2), [1.0, 1.0, 1.0]);
         assert!(scale_if_non_unit(full_footprint_roof_scale(4, 2)).is_none());
         let first = &snapshot.module_placements[0];
+        assert!(
+            !first.placement_rule_id.is_empty(),
+            "APS-GRAM-P3-002 placement_rule_id required"
+        );
+        assert!(
+            first.placement_rule_id.starts_with("slot/")
+                || first.placement_rule_id.contains('/'),
+            "placement_rule_id={}",
+            first.placement_rule_id
+        );
         // SW corner south face — wall/opening (not L-kit corner_outer)
         assert!(
             matches!(first.token.as_str(), "W" | "O" | "D"),
