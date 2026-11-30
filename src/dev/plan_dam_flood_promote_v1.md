@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-DAM-FLOOD-PROMOTE-v1** |
-| **Status** | **OPEN** 2026-11-30 — P1 code landed; **next = playcheck score lock**, then P2 |
+| **Status** | **OPEN** 2026-11-30 — P1 Accept · P2 stamp · **P3 slice1** (`ScenarioMapV1` + initial_sites/faction_start peeled from harness); next: play_props/formations + drop fixture roads |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) W1 |
 | **Parent law** | [`plan_scenario_vs_systems_and_research_v1.md`](plan_scenario_vs_systems_and_research_v1.md) smell test 1 |
 | **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §4a · index [`development_plan_index.md`](development_plan_index.md) |

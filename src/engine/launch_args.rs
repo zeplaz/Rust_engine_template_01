@@ -205,6 +205,8 @@ pub struct EngineLaunchArgs {
     pub min_capture_frames: u32,
     /// Optional override for [`super::debug_maneuver::UnittestWorldFixture`].
     pub unittest_fixture_path: Option<String>,
+    /// Optional scenario RON path (`--scenario`); `--test dam` aliases to the DF-1 timeline.
+    pub scenario_path: Option<String>,
 }
 
 impl Default for EngineLaunchArgs {
@@ -215,6 +217,7 @@ impl Default for EngineLaunchArgs {
             visual_auto_exit: true,
             min_capture_frames: FULL_CAPTURE_MIN_FRAMES_DEFAULT,
             unittest_fixture_path: None,
+            scenario_path: None,
         }
     }
 }
@@ -296,11 +299,13 @@ impl EngineLaunchArgs {
                 args.maneuver = DebugManeuver::DemoOpen;
                 args.visual_auto_exit = false;
             }
-            // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1 harness.
+            // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1 harness (`--scene dam` / `--scenario` alias).
             "dam" | "damflood" => {
                 args.test_scene = TestScene::DamFlood;
                 args.maneuver = DebugManeuver::DemoOpen;
                 args.visual_auto_exit = false;
+                args.scenario_path =
+                    Some("assets/scenarios/tests/dam_flood_df1.scenario.ron".into());
             }
             // Weather + atmosphere only. CLI name `subfx` (menu label: Weather + atmosphere).
             "subfx" => {

@@ -36,7 +36,7 @@ Parallel **side lanes** (operator / art / roads) may run beside W1–W2 when des
 |:---|:---|:---|:---|:---|
 | **23** | Lib tests + leftover warnings | S | **Tests DONE** 11-30 (`SaveFlushRequested` Option); warnings still open | `cargo test -p proc_A_dine01 --lib` 0 failed; CI `-D warnings` or known allowlist |
 | **24** | Push `master` (ahead of origin) | S | Operator call | `git push` when ready — not a code gate |
-| **36.0** | Voxel damage **VD-0** mask lifecycle bug: destruction mask never cleared (rebuilt sites invisible in PixelWorld, ground stays dropped) | S | OPEN | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) VD-0 tests + dam playcheck rebuilt site visible |
+| **36.0** | Voxel damage **VD-0** mask lifecycle bug: destruction mask never cleared (rebuilt sites invisible in PixelWorld, ground stays dropped) | S | **CODE DONE** 11-30 | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) VD-0 tests + dam playcheck rebuilt site visible |
 
 ---
 
@@ -46,8 +46,8 @@ Plan: [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · benchmar
 
 | # | Item | Size | State | Exit |
 |:---|:---|:---|:---|:---|
-| **1** | P1 playcheck score lock | S | Code in; matrix **not** re-run | `playcheck.py --scene dam` scores == last green run |
-| **2** | P2 terrain stamp (`TerrainStampRequest` + `TerrainEdited`) | M | OPEN | Valley tests unchanged; dam S0–S7 pass; editor brush can call the same API |
+| **1** | P1 playcheck score lock | S | **ACCEPT** 11-30 (S0/S2–S5/S7/S8; strike-serial fix) | `playcheck.py --scene dam` scores == last green run |
+| **2** | P2 terrain stamp (`TerrainStampRequest` + `TerrainEdited`) | M | **CODE DONE** (Accept run used stamp) | Valley tests unchanged; dam S0–S7 pass; editor brush can call the same API |
 | **3** | P3 `ScenarioMapV1` + `--scenario`; harness out of `test_harness`; drop fixture roads | M | OPEN | DamFlood runs from files; `is_dam_flood()` only as alias. Map section reserves a `relations` seed (filled by #33 R0) next to `faction_start` |
 | **4** | P4 cooling intakes / `StandCensus` / gauge surge / dump split | S–M | OPEN | Player nuclear draws cooling; book reads generic surfaces only |
 | **5** | DF-3 capture Accept → DF-10 baseline lock | S | After P1–P3 matrix stable | Eye + stills; then `baseline_dam_v1.json` |
@@ -60,7 +60,7 @@ Plan: [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · benchmar
 
 | # | Item | Size | Exit |
 |:---|:---|:---|:---|
-| **6** | Delete `seed_stage7_behavioral_sim_session` fake beliefs | S | No PLACEHOLDER beliefs on Simulation enter |
+| **6** | Delete `seed_stage7_behavioral_sim_session` fake beliefs | S | **DONE** — retired from OnEnter; no PLACEHOLDER play seed |
 | **7** | Delete or replace 8×8 FoW/jamming seed | S | Minimap FoW/EW empty until real writers exist (ties to #12) |
 
 Do these right after W1 (or between P1 playcheck and P2 if playcheck is blocked on wall-time).

@@ -1666,6 +1666,7 @@ fn seed_playquad_ne_build_order_once(
 /// PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1: load valley fixture, seed gauges, commit stub sites via funnel.
 fn seed_dam_flood_valley_once(
     scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     mut harness: ResMut<TestWorldHarness>,
     chunks: Query<&Chunk>,
     mut commands: Commands,
@@ -1673,6 +1674,7 @@ fn seed_dam_flood_valley_once(
     mut world_mode: ResMut<crate::gui::WorldPresentationMode>,
     mut book: ResMut<crate::scenario::dam_flood::DamFloodBenchmarkBook>,
     mut script: ResMut<crate::scenario::script_host::EngineScriptHost>,
+    mut loaded_map: ResMut<crate::scenario::LoadedScenarioMap>,
 ) {
     if harness.dam_flood_seeded || !harness.defaults_applied {
         return;
@@ -1690,77 +1692,22 @@ fn seed_dam_flood_valley_once(
     book.seeded = true;
     book.enter_stage(crate::scenario::dam_flood::DamFloodStage::S0River, 0);
 
-    // Player-owned for control / selection tests (same side as faction-0 formations).
-    let owner = commands.spawn(Name::new("DamFloodPlayer")).id();
-    commands.insert_resource(crate::ai::faction::LocalPlayerOwner(Some(owner)));
-    // S0 River has no dam (§1). The scenario commits it at S1 (`CommitSite`) and construction +
-    // logistics build it from the scene's start stockpile (CLOSE-S2).
-    // Stub hydro / nuclear / town — same player owner (selectable + controllable in experiments).
-    let stubs = [
-        (
-            fixture.hydro_plant_origin,
-            3,
-            3,
-            crate::strategic::SiteArchetype::PowerPlant,
-            Some("hydro_plant_v1"),
-        ),
-        (
-            fixture.nuclear_plant_origin,
-            4,
-            4,
-            crate::strategic::SiteArchetype::PowerPlant,
-            Some("nuclear_plant_v1"),
-        ),
-        (
-            fixture.town_origin,
-            3,
-            3,
-            crate::strategic::SiteArchetype::CivilHousing,
-            None,
-        ),
-    ];
-    for ((ox, oz), w, d, archetype, catalog) in stubs {
-        commit.write(crate::strategic::CommitConstructionSiteEvent {
-            site_id: crate::strategic::SiteId::UNASSIGNED,
-            owner,
-            archetype,
-            origin: crate::strategic::BuildSiteTile {
-                x: ox.max(0) as u32,
-                z: oz.max(0) as u32,
-            },
-            footprint: crate::strategic::FootprintTiles {
-                width: w,
-                depth: d,
-            },
-            layer: crate::strategic::LayerType::Surface,
-            catalog_id: catalog.map(str::to_string),
-            placement: None,
-        });
-    }
-    // Missile pad: military massing so PixelWorld shows a real launcher site (not a factory box).
-    let (lx, lz) = fixture.launch_site_origin;
-    commit.write(crate::strategic::CommitConstructionSiteEvent {
-        site_id: crate::strategic::SiteId::UNASSIGNED,
-        owner,
-        archetype: crate::strategic::SiteArchetype::MilitaryBase,
-        origin: crate::strategic::BuildSiteTile {
-            x: lx.max(0) as u32,
-            z: lz.max(0) as u32,
-        },
-        footprint: crate::strategic::FootprintTiles {
-            width: 4,
-            depth: 4,
-        },
-        layer: crate::strategic::LayerType::Surface,
-        catalog_id: Some("missile_battery_v1".into()),
-        placement: None,
-    });
-
-    // Load DF-1 timeline scenario if present (optional — harness still works without it).
-    let scenario_path = "assets/scenarios/tests/dam_flood_df1.scenario.ron";
+    // P3: load scenario file → map.initial_sites + timeline steps (no harness site literals).
+    let scenario_path = launch
+        .as_ref()
+        .and_then(|l| l.scenario_path.as_deref())
+        .unwrap_or("assets/scenarios/tests/dam_flood_df1.scenario.ron");
     if let Ok(text) = std::fs::read_to_string(scenario_path) {
         match ron::from_str::<crate::scenario::ScenarioFileV1>(&text) {
             Ok(file) => {
+                crate::scenario::remember_scenario_map(&file, &mut loaded_map);
+                if let Some(map) = loaded_map.0.clone() {
+                    crate::scenario::apply_scenario_map_initial_sites(
+                        &map,
+                        &mut commands,
+                        &mut commit,
+                    );
+                }
                 script.load_script(file);
                 info!(target: "test_harness::dam_flood", "loaded {scenario_path}");
             }
@@ -1778,16 +1725,16 @@ fn seed_dam_flood_valley_once(
     );
 }
 
-/// DamFlood playability: authored river on the map, road bridge, movable formations, camera on dam.
+/// DamFlood playability: formations + camera (roads come from scenario Place/LinkCorridor — P3).
 fn seed_dam_flood_play_props_once(
     scene: Option<Res<ActiveTestScene>>,
     mut harness: ResMut<TestWorldHarness>,
     mut commands: Commands,
     balance: Option<Res<crate::combat::balance::FrontBalance>>,
-    mut roads: Option<ResMut<crate::construction::ConstructionPlanQueue>>,
     mut region: Option<ResMut<crate::gui::VfxFireTestRegion>>,
     valley: Option<Res<crate::scenario::dam_flood::DamFloodValleyAuthorLatch>>,
     grid: Option<Res<crate::terrain::generation::water_class::WorldWaterGrid>>,
+    loaded_map: Option<Res<crate::scenario::LoadedScenarioMap>>,
 ) {
     if harness.dam_flood_play_props || !harness.dam_flood_seeded {
         return;
@@ -1802,49 +1749,19 @@ fn seed_dam_flood_play_props_once(
     harness.dam_flood_play_props = true;
 
     let fixture = crate::scenario::dam_flood::load_dam_valley_fixture();
-    let (cx, cz) = fixture.narrows_tile;
+    let (cx, cz, pad) = loaded_map
+        .as_ref()
+        .and_then(|m| m.0.as_ref())
+        .and_then(|m| m.camera.as_ref())
+        .map(|c| (c.center.0, c.center.1, c.pad_tiles))
+        .unwrap_or((fixture.narrows_tile.0, fixture.narrows_tile.1, 36.0));
 
     if let Some(region) = region.as_mut() {
-        let pad = 36.0_f32;
         region.set_bounds(
             Vec2::new((cx as f32 - pad).max(0.0), (cz as f32 - pad).max(0.0)),
             Vec2::new(cx as f32 + pad, cz as f32 + pad),
             1,
         );
-    }
-
-    if let Some(queue) = roads.as_mut() {
-        let (bx, bz) = fixture.road_bridge_tile;
-        let head = crate::strategic::BuildSiteTile {
-            x: (bx - 8).max(0) as u32,
-            z: bz.max(0) as u32,
-        };
-        let tail = crate::strategic::BuildSiteTile {
-            x: (bx + 8).max(0) as u32,
-            z: bz.max(0) as u32,
-        };
-        let center = Vec2::new(bx as f32 + 0.5, bz as f32 + 0.5);
-        let tile = |(x, z): (i32, i32)| crate::strategic::BuildSiteTile { x: x.max(0) as u32, z: z.max(0) as u32 };
-        for &(a, b) in &fixture.supply_roads {
-            queue.enqueue(crate::construction::ConstructionIntent {
-                entity_type: crate::construction::ConstructionType::RoadSegment {
-                    head: tile(a),
-                    tail: tile(b),
-                    tier: crate::infrastructure::RoadTier::Gravel,
-                },
-                world_position: Vec2::new((a.0 + b.0) as f32 * 0.5, (a.1 + b.1) as f32 * 0.5),
-                rotation: 0.0,
-            });
-        }
-        queue.enqueue(crate::construction::ConstructionIntent {
-            entity_type: crate::construction::ConstructionType::RoadSegment {
-                head,
-                tail,
-                tier: crate::infrastructure::RoadTier::Gravel,
-            },
-            world_position: center,
-            rotation: 0.0,
-        });
     }
 
     if let Some(balance) = balance.as_ref() {
@@ -1884,10 +1801,12 @@ fn seed_dam_flood_play_props_once(
             ),
             balance,
         );
+        // DamFlood RON fires woodland ×3 + bridge + dam crest (≥5). Keep headroom above the
+        // scripted count so DF-8 is not starved when a round is aborted/weather-held.
         commands.entity(battery).insert(
             crate::combat::missile_supply::MissilePackage::with_count(
                 crate::combat::capability_toe::MissileClass::GenericCruise,
-                4,
+                8,
             ),
         );
         // Crew / pad security — visible voxel guys at the launcher.
@@ -1903,7 +1822,7 @@ fn seed_dam_flood_play_props_once(
         );
     }
 
-    info!(target: "test_harness::dam_flood", "play props: road + dry formations + camera");
+    info!(target: "test_harness::dam_flood", "play props: dry formations + camera (roads from scenario RON)");
 }
 
 /// PlayQuad dry→wet: after [`PLAYQUAD_RAIN_DELAY_FRAMES`] request the StormFront preset once. The weather

@@ -19,7 +19,8 @@ pub const MASK_DAMAGED: u8 = 1;
 /// Destroyed — VS collapses geometry same frame.
 pub const MASK_DESTROYED: u8 = 2;
 
-/// CPU presentation book — sole writers: demolish / blast / dam collapse mark paths.
+/// CPU presentation book — writers: demolish / blast / dam collapse mark DESTROYED;
+/// site commit clears to INTACT (VD-0).
 #[derive(Resource, Debug, Clone)]
 pub struct DestructionMaskBook {
     pub width: u32,
@@ -96,6 +97,35 @@ impl DestructionMaskBook {
     pub fn mark_destroyed_tiles(&mut self, tiles: impl IntoIterator<Item = IVec2>) {
         for t in tiles {
             self.mark_tile(t.x, t.y, MASK_DESTROYED);
+        }
+    }
+
+    /// VD-0: site commit / rebuild restores columns — clear DESTROYED (and DAMAGED) to INTACT
+    /// and queue terrain remesh so the skirt drop lifts again.
+    pub fn clear_tiles(&mut self, tiles: impl IntoIterator<Item = IVec2>) {
+        for t in tiles {
+            let Some(i) = self.idx(t.x, t.y) else {
+                continue;
+            };
+            let prev = self.cells[i];
+            if prev == MASK_INTACT {
+                continue;
+            }
+            self.cells[i] = MASK_INTACT;
+            self.revision = self.revision.wrapping_add(1);
+            let p = UVec2::new(t.x as u32, t.y as u32);
+            self.dirty = Some(match self.dirty {
+                None => (p, p),
+                Some((lo, hi)) => (lo.min(p), hi.max(p)),
+            });
+            if prev >= MASK_DESTROYED {
+                const CHUNK: u32 = 64;
+                let cx = (t.x as u32) / CHUNK;
+                let cy = (t.y as u32) / CHUNK;
+                if !self.remesh_priority.contains(&(cx, cy)) {
+                    self.remesh_priority.push((cx, cy));
+                }
+            }
         }
     }
 
@@ -247,6 +277,17 @@ mod tests {
         assert_eq!(book.cell(3, 4), MASK_DESTROYED);
         assert_eq!(book.cell(0, 0), MASK_INTACT);
         assert!(book.dirty.is_some());
+    }
+
+    #[test]
+    fn vd0_clear_tiles_restores_intact_and_queues_remesh() {
+        let mut book = DestructionMaskBook::default();
+        book.ensure_size(128, 128);
+        book.mark_destroyed_tiles([IVec2::new(70, 10)]);
+        book.remesh_priority.clear();
+        book.clear_tiles([IVec2::new(70, 10)]);
+        assert_eq!(book.cell(70, 10), MASK_INTACT);
+        assert_eq!(book.remesh_priority, vec![(1, 0)]);
     }
 
     #[test]

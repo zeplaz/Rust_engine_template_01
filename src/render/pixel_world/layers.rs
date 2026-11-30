@@ -469,6 +469,8 @@ pub(crate) struct SiteLayerState {
     key: Option<u64>,
     material: Option<Handle<StandardMaterial>>,
     entity: Option<Entity>,
+    /// Kept so remesh replaces the asset in place (no despawn gap → no blink).
+    mesh: Option<Handle<Mesh>>,
 }
 
 /// Wall colour and full height (world units, one tile = one unit) per archetype.
@@ -787,7 +789,9 @@ pub(crate) fn sync_pixel_world_sites(
         }
         dmg.and_then(|d| damage_stage_column_fracs(d.stage, tiles))
     };
-    let mut key = mix64(field.revision ^ mask.as_ref().map_or(0, |m| m.revision));
+    // Sites sit on ground only — same CLOSE-V1 rule as trees: `revision` bumps every water
+    // rebuild and was despawn/respawn remeshing the whole site layer each tick (blink).
+    let mut key = mix64(field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision));
     for (e, planned, site, fp, dam, cols, damage) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
@@ -821,23 +825,47 @@ pub(crate) fn sync_pixel_world_sites(
             })
         })
         .clone();
-    if let Some(e) = state.entity.take() {
-        commands.entity(e).despawn();
+    // Replace mesh asset in place (tree-chunk pattern) so a remesh never blanks a frame.
+    if buf.is_empty() {
+        if let Some(e) = state.entity {
+            commands.entity(e).try_insert(Visibility::Hidden);
+        }
+        return;
     }
-    if !buf.is_empty() {
-        state.entity = Some(
-            commands
-                .spawn((
-                    PixelWorldSiteLayer,
-                    Mesh3d(meshes.add(buf.into_mesh())),
-                    MeshMaterial3d(material),
-                    Transform::IDENTITY,
-                    Visibility::Inherited,
-                    layer(),
-                    Pickable::IGNORE,
-                ))
-                .id(),
-        );
+    let mesh = buf.into_mesh();
+    match (state.entity, state.mesh.as_ref().filter(|h| meshes.contains(*h))) {
+        (Some(e), Some(h)) => {
+            let _ = meshes.insert(h, mesh);
+            commands.entity(e).try_insert(Visibility::Inherited);
+        }
+        (Some(e), None) => {
+            let h = meshes.add(mesh);
+            commands.entity(e).try_insert((
+                Mesh3d(h.clone()),
+                MeshMaterial3d(material),
+                Visibility::Inherited,
+                layer(),
+                Pickable::IGNORE,
+            ));
+            state.mesh = Some(h);
+        }
+        (None, _) => {
+            let h = meshes.add(mesh);
+            state.entity = Some(
+                commands
+                    .spawn((
+                        PixelWorldSiteLayer,
+                        Mesh3d(h.clone()),
+                        MeshMaterial3d(material),
+                        Transform::IDENTITY,
+                        Visibility::Inherited,
+                        layer(),
+                        Pickable::IGNORE,
+                    ))
+                    .id(),
+            );
+            state.mesh = Some(h);
+        }
     }
 }
 

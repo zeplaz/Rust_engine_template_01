@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 
 use crate::combat::fire_mission::{
-    DeployState, FireCapable, FireControlUiState, FireDomain, StrikePackageBook,
+    DeployState, FireCapable, FireControlUiState, FireDomain, PackageStatus, StrikePackageBook,
     StrikePackageIntent, StrikePackageIntentQueue,
 };
 use crate::combat::missile_supply::MissilePackage;
@@ -14,6 +14,34 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 use super::scenario_steps::ScenarioStep;
 use super::script_host::EngineScriptHost;
+
+/// True while a prior scripted package is still mid-pipeline.
+///
+/// Missing from the book after intents drain means Completed+GC (or never inserted) — ready.
+#[must_use]
+fn scripted_strike_in_flight(
+    book: &StrikePackageBook,
+    intents: &StrikePackageIntentQueue,
+    log: &FireStrikeLog,
+) -> bool {
+    let Some(last) = log.0.last() else {
+        return false;
+    };
+    if !intents.intents.is_empty() {
+        return true;
+    }
+    match book
+        .packages
+        .iter()
+        .find(|p| p.package_id == last.package_id)
+    {
+        Some(pkg) => !matches!(
+            pkg.status,
+            PackageStatus::Completed | PackageStatus::Aborted
+        ),
+        None => false,
+    }
+}
 
 /// One scripted fire-control strike this run. Sole writer: [`run_scenario_fire_strike_system`].
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +80,12 @@ pub fn run_scenario_fire_strike_system(
         // Fire Control not in this app — wait (do not pop) until a full sim mounts it.
         return;
     };
+
+    // One scripted package at a time on the harness TEL — stampeding five Creates onto a
+    // 4-round magazine left dam SP-0005 Waiting and DF-8 wave arrival at 0 (playcheck 11-30).
+    if scripted_strike_in_flight(book, intents, &log) {
+        return;
+    }
 
     // Prefer a missile-domain TEL that still has cruise ammo; else any FireCapable missile.
     let mut best: Option<(Entity, String, u32)> = None;
@@ -170,5 +204,28 @@ mod tests {
     fn missile_package_total_nonzero_for_cruise() {
         let p = MissilePackage::with_count(MissileClass::GenericCruise, 4);
         assert_eq!(p.counts.iter().sum::<u32>(), 4);
+    }
+
+    #[test]
+    fn scripted_strike_waits_while_prior_active_clears_when_missing() {
+        let book = StrikePackageBook::default();
+        let intents = StrikePackageIntentQueue::default();
+        let log = FireStrikeLog::default();
+        assert!(!scripted_strike_in_flight(&book, &intents, &log));
+
+        let log = FireStrikeLog(vec![FireStrikeRecord {
+            package_id: "SP-0001".into(),
+            target_tile: (0, 0),
+            warhead: "medium".into(),
+            asset_bits: 0,
+            callsign: "TEL".into(),
+        }]);
+        // Intents still draining → hold.
+        let mut intents = StrikePackageIntentQueue::default();
+        intents.push(StrikePackageIntent::Select { package_id: None });
+        assert!(scripted_strike_in_flight(&book, &intents, &log));
+        // No intents, package GC'd/absent → ready for next StrikeOrder.
+        let intents = StrikePackageIntentQueue::default();
+        assert!(!scripted_strike_in_flight(&book, &intents, &log));
     }
 }

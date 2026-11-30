@@ -18,6 +18,7 @@ pub mod mobility;
 pub mod fire;
 pub mod dynamic_overlay;
 pub mod editor;
+pub mod stamp;
 pub mod world_map_scale;
 pub mod world_scale_contract;
 
@@ -51,6 +52,10 @@ pub use world_scale_contract::{
 pub use dynamic_overlay::{
     apply_chunk_weather_to_dynamic_overlay, decay_dynamic_terrain_overlay,
     overlay_mud_at, stub_accumulate_overlay_from_chunk_fields, ChunkCellKey, DynamicTerrainOverlay,
+};
+pub use stamp::{
+    apply_terrain_stamp, apply_terrain_stamp_requests_system, react_terrain_edited_rearm_water_system,
+    TerrainEdited, TerrainStampBuffers, TerrainStampPlugin, TerrainStampRequest,
 };
 pub use fire::{
     ammo_dump_profile, fuel_depot_profile, fuel_material_def, lithium_battery_warehouse,

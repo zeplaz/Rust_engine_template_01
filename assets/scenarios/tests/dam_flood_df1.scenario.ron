@@ -6,6 +6,17 @@
         author: Some("PLAN-DAM-FLOOD-BENCHMARK-v1"),
         description: Some("Playable loop: river → dam → impound → drown → operate → missile strike → flood → dry burn. Water ROI + barrier on general systems."),
     ),
+    // P3 ScenarioMapV1 — stub sites + faction start (was harness literals).
+    map: Some((
+        faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
+        initial_sites: [
+            (origin: (160, 152), width: 3, depth: 3, archetype: "PowerPlant", catalog_id: Some("hydro_plant_v1")),
+            (origin: (180, 140), width: 4, depth: 4, archetype: "PowerPlant", catalog_id: Some("nuclear_plant_v1")),
+            (origin: (212, 196), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (100, 180), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: Some("missile_battery_v1")),
+        ],
+        camera: Some((center: (160, 160), pad_tiles: 36.0)),
+    )),
     steps: [
         WaitUntilTick(tick: 30),
         // PLAN-ROADS-v1 RD-6: scripted corridor placements through the same tool a player uses

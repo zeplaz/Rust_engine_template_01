@@ -66,11 +66,9 @@ impl Plugin for Stage7BehavioralPlugin {
             .init_resource::<Stage7BeliefState>()
             .add_systems(
                 OnEnter(BaseState::Simulation),
-                (
-                    seed_stage7_behavioral_sim_session,
-                    seed_stage7_behavioral_overlay_resources_on_simulation_enter,
-                )
-                    .chain(),
+                // No fake belief / corridor-command seed on enter (AGENTS: no test-shaped
+                // production data). Overlay sample publish still runs from live snapshots.
+                seed_stage7_behavioral_overlay_resources_on_simulation_enter,
             )
             .add_systems(
                 Update,
@@ -93,48 +91,16 @@ impl Plugin for Stage7BehavioralPlugin {
     }
 }
 
-/// One strategic command + belief seeds so M2/M3 witnesses are non-empty in sim.
+/// Retired production seed — fake PLACEHOLDER beliefs + scripted corridor commands.
+/// Lib / acceptance proofs use [`seed_stage7_behavioral_m2_lib_proof`] instead.
+#[deprecated(note = "removed from OnEnter(Simulation); do not reintroduce fake play seeds")]
 pub fn seed_stage7_behavioral_sim_session(
-    mut queue: ResMut<StrategicCommandQueue>,
-    mut beliefs: ResMut<Stage7BeliefState>,
+    queue: ResMut<StrategicCommandQueue>,
+    _beliefs: ResMut<Stage7BeliefState>,
     mut witness: ResMut<Stage7BehavioralState>,
-    tick: Option<Res<SimTick>>,
-    sim_time: Option<Res<SimTimeMicros>>,
 ) {
-    let (Some(tick), Some(sim_time)) = (tick, sim_time) else {
-        return;
-    };
-    if !queue.pending.is_empty() || !queue.delivered.is_empty() {
-        ensure_stage7_m4_play_witness_fields(&queue, &mut witness);
-        return;
-    }
-    let issued = SimStepStamp::from_tick(*tick, *sim_time);
-    enqueue_strategic_command(
-        &mut queue,
-        issued,
-        "S7B-M2-001 secure corridor (seed)",
-    );
-    beliefs.beliefs = vec![
-        BeliefRecord {
-            entity: Entity::PLACEHOLDER,
-            confidence: IntelConfidence {
-                scalar: 0.72,
-                half_life_ticks: 120,
-            },
-            last_refresh: issued,
-            summary: "Corridor pressure rising".into(),
-        },
-        BeliefRecord {
-            entity: Entity::PLACEHOLDER,
-            confidence: IntelConfidence {
-                scalar: 0.38,
-                half_life_ticks: 60,
-            },
-            last_refresh: issued,
-            summary: "Logistics hub contested".into(),
-        },
-    ];
-    seed_stage7_m4_playtest_enqueue(&mut queue, &mut witness);
+    // Keep witness rollup if real orders already exist; never invent beliefs or commands.
+    ensure_stage7_m4_play_witness_fields(&queue, &mut witness);
 }
 
 /// Witness-only M4 play rollup — sync wired flag when strategic queue has pending dispatches.

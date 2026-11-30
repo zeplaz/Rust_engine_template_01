@@ -185,7 +185,7 @@ impl Plugin for DamFloodPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DamFloodBenchmarkBook>()
             .add_message::<crate::scenario::ScenarioStageMarked>()
-            .add_systems(PreStartup, insert_dam_flood_faction_start_system)
+            // Faction start: generic `apply_scenario_map_faction_start_system` (P3).
             .init_resource::<scene_seed::DamFloodWaterConfigLatch>()
             .init_resource::<DamFloodValleyAuthorLatch>()
             .add_systems(
@@ -195,7 +195,8 @@ impl Plugin for DamFloodPlugin {
                     author_dam_flood_valley_catalog_look_system
                         .after(author_dam_flood_valley_system),
                     author_dam_flood_valley_rearm_water_system
-                        .after(author_dam_flood_valley_system),
+                        .after(author_dam_flood_valley_system)
+                        .after(crate::terrain::stamp::react_terrain_edited_rearm_water_system),
                     enqueue_dam_flood_water_config_system
                         .after(author_dam_flood_valley_rearm_water_system),
                     spawn_dam_flood_cooling_intakes_system
@@ -213,21 +214,3 @@ impl Plugin for DamFloodPlugin {
     }
 }
 
-/// DamFlood scene start: the fixture names its own faction start config (HQ near the narrows,
-/// dam-sized stockpile). Inserted in PreStartup so the faction plugin's default doesn't apply.
-fn insert_dam_flood_faction_start_system(
-    mut commands: Commands,
-    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
-) {
-    if !launch.is_some_and(|l| l.test_scene.is_dam_flood()) {
-        return;
-    }
-    let fixture = load_dam_valley_fixture();
-    if let Some(cfg) = fixture
-        .faction_start
-        .as_deref()
-        .and_then(crate::ai::faction::FactionStartConfig::load_path)
-    {
-        commands.insert_resource(cfg);
-    }
-}

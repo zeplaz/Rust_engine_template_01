@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::objectives::ScenarioObjectiveKindV1;
+use super::scenario_map::ScenarioMapV1;
 use super::scenario_steps::ScenarioStep;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
@@ -9,6 +10,9 @@ use super::scenario_steps::ScenarioStep;
 pub struct ScenarioFileV1 {
     pub schema_version: u32,
     pub metadata: ScenarioMetadata,
+    /// Optional world/map seed (P3) — sites, faction start, gauges, stamps.
+    #[serde(default)]
+    pub map: Option<ScenarioMapV1>,
     pub steps: Vec<ScenarioStep>,
 }
 
@@ -80,6 +84,7 @@ impl Default for ScenarioFileV1 {
                 author: None,
                 description: None,
             },
+            map: None,
             steps: vec![],
         }
     }

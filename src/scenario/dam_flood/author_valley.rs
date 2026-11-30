@@ -5,14 +5,14 @@ use bevy::prelude::*;
 
 use crate::engine::test_harness::ActiveTestScene;
 use crate::render::fx_spine::water_surface_visual::WaterSurfaceVisualCatalog;
-use crate::render::TileWorldFallbackRasterDirty;
-use crate::systems::water::{SurfaceWaterField, WorldStaticWaterDepth};
+use crate::systems::water::WorldStaticWaterDepth;
 use crate::terrain::family::default_terrain_families;
 use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
 use crate::terrain::generation::chunk::Chunk;
 use crate::terrain::generation::water_class::{WaterClass, WorldWaterGrid};
 use crate::terrain::generation::{DenseTerrainHydrationGate, WorldGenDenseTerrainCache};
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+use crate::terrain::stamp::{apply_terrain_stamp, TerrainEdited, TerrainStampBuffers};
 
 use super::fixture::load_dam_valley_fixture;
 use super::scene_seed::DamFloodWaterConfigLatch;
@@ -159,6 +159,7 @@ pub fn author_dam_flood_valley_system(
     mut static_depth: Option<ResMut<WorldStaticWaterDepth>>,
     mut chunks: Query<(&Chunk, &mut ChunkCellMatrix)>,
     mut gate: Option<ResMut<DenseTerrainHydrationGate>>,
+    mut edited: MessageWriter<TerrainEdited>,
 ) {
     if latch.done || !scene.is_some_and(|s| s.0.is_dam_flood()) {
         return;
@@ -224,44 +225,34 @@ pub fn author_dam_flood_valley_system(
         })
     };
 
-    // Ensure static depth grid matches world size.
-    if let Some(st) = static_depth.as_mut() {
-        if st.width != w || st.height != h || st.depth_m.len() < n {
-            st.width = w;
-            st.height = h;
-            st.depth_m = vec![0.0; n];
-        } else {
-            st.depth_m[..n].fill(0.0);
-        }
-    }
+    let mut elevation = dense.elevation[..n].to_vec();
+    let mut moisture = dense.moisture[..n].to_vec();
+    let mut family = dense.family[..n].to_vec();
+    let mut water_class = vec![WaterClass::Dry; n];
+    let mut static_depth_m = vec![0.0_f32; n];
+    let mut restore_beds = Vec::new();
 
-    for c in grid.classes.iter_mut().take(n) {
-        *c = WaterClass::Dry;
-    }
     for z in 0..h {
         for x in 0..w {
             let dx = (x as i32 - cx as i32).unsigned_abs();
             let i = (z as usize) * (w as usize) + (x as usize);
             if dx <= RIVER_HALF_WIDTH {
-                // Look hint = channel; truth = bed + depth.
-                grid.classes[i] = WaterClass::River;
+                water_class[i] = WaterClass::River;
                 let bed_m = ValleyProfile::channel_bed_m(bed0_m, z as i32);
-                dense.elevation[i] = (bed_m / range_m).clamp(0.02, 0.98);
-                dense.moisture[i] = 0.95;
-                if let Some(st) = static_depth.as_mut() {
-                    st.depth_m[i] = CORRIDOR_DEPTH_M;
-                }
+                elevation[i] = (bed_m / range_m).clamp(0.02, 0.98);
+                moisture[i] = 0.95;
+                static_depth_m[i] = CORRIDOR_DEPTH_M;
+                restore_beds.push((x, z, bed_m));
             } else {
-                // Dry terrace / walls: metres above the channel bed at this row; depth = 0.
                 let ground_m = ValleyProfile::channel_bed_m(bed0_m, z as i32)
                     + profile.above_channel_m(x as i32, z as i32);
-                dense.elevation[i] = (ground_m / range_m).clamp(0.02, 0.98);
-                dense.moisture[i] = dense.moisture[i].min(0.55);
+                elevation[i] = (ground_m / range_m).clamp(0.02, 0.98);
+                moisture[i] = moisture[i].min(0.55);
                 let (xi, zi) = (x as i32, z as i32);
                 let plot = plot_at(xi, zi);
                 let in_woodland = plot.is_some();
                 let in_firebreak = !in_woodland && in_any_firebreak(xi, zi);
-                dense.family[i] = if in_firebreak {
+                family[i] = if in_firebreak {
                     stone
                 } else if in_floodplain(x, z) || in_woodland {
                     forest
@@ -269,94 +260,68 @@ pub fn author_dam_flood_valley_system(
                     grassland
                 };
                 if let Some(p) = plot {
-                    // Per-plot moisture band (same Forest density). Dry plots run hot; moist
-                    // plots exercise natural slowdown without a hard "always runaway" front.
-                    dense.moisture[i] = dense.moisture[i].min(p.moisture.clamp(0.05, 0.95));
+                    moisture[i] = moisture[i].min(p.moisture.clamp(0.05, 0.95));
                 }
-                if let Some(st) = static_depth.as_mut() {
-                    st.depth_m[i] = 0.0;
-                }
-            }
-        }
-    }
-    grid.stamp = grid.stamp.wrapping_add(0xDA_F100D1);
-    if let Some(st) = static_depth.as_mut() {
-        st.stamp = grid.stamp;
-        st.width = w;
-        st.height = h;
-    }
-    dense.apply_water_grid(params.as_ref(), grid);
-    // `apply_water_grid` pulls River cells under the water line (it assumes a deep channel in
-    // dry-above-water terrain). Here the channel is a metres-deep cut in a terrace that sits just
-    // above the water line, so restore the authored bed (the solver reads it from the matrix).
-    for z in 0..h {
-        let bed_m = ValleyProfile::channel_bed_m(bed0_m, z as i32);
-        for x in cx.saturating_sub(RIVER_HALF_WIDTH)..=(cx + RIVER_HALF_WIDTH).min(w.saturating_sub(1)) {
-            let i = (z as usize) * (w as usize) + (x as usize);
-            dense.elevation[i] = (bed_m / range_m).clamp(0.02, 0.98);
-        }
-    }
-
-    for (chunk, mut matrix) in chunks.iter_mut() {
-        let sx = matrix.size.x;
-        let sy = matrix.size.y;
-        if sx == 0 || sy == 0 {
-            continue;
-        }
-        if matrix.water.len() != matrix.elevation.len() {
-            matrix.water = vec![WaterClass::Dry; matrix.elevation.len()];
-        }
-        for y in 0..sy {
-            for x in 0..sx {
-                let wx = chunk.coord.x * sx as i32 + x as i32;
-                let wy = chunk.coord.y * sy as i32 + y as i32;
-                if wx < 0 || wy < 0 || wx as u32 >= w || wy as u32 >= h {
-                    continue;
-                }
-                let src = (wy as usize) * (w as usize) + (wx as usize);
-                let dst = matrix.idx(x, y);
-                matrix.elevation[dst] = dense.elevation[src];
-                matrix.moisture[dst] = dense.moisture[src];
-                matrix.family[dst] = dense.family[src];
-                matrix.water[dst] = grid.classes[src];
+                static_depth_m[i] = 0.0;
             }
         }
     }
 
-    if let Some(g) = gate.as_mut() {
-        g.reset();
-    }
+    let buffers = TerrainStampBuffers {
+        width: w,
+        height: h,
+        elevation,
+        moisture,
+        family,
+        water_class,
+        static_depth_m: Some(static_depth_m),
+        restore_channel_beds: Some(restore_beds),
+    };
+    let Some(stamp) = apply_terrain_stamp(
+        &buffers,
+        true,
+        true,
+        true,
+        params.as_ref(),
+        dense,
+        grid,
+        static_depth.as_deref_mut(),
+        &mut chunks,
+        gate.as_deref_mut(),
+    ) else {
+        return;
+    };
+    edited.write(TerrainEdited {
+        stamp,
+        width: w,
+        height: h,
+    });
     latch.done = true;
     info!(
         target: "dam_flood::author_valley",
-        "authored bed+depth corridor at x={cx} z≈{cz} half_width={RIVER_HALF_WIDTH} depth_m={CORRIDOR_DEPTH_M}"
+        "stamped bed+depth corridor at x={cx} z≈{cz} half_width={RIVER_HALF_WIDTH} depth_m={CORRIDOR_DEPTH_M} stamp={stamp}"
     );
 }
 
-/// The valley rewrote the world's bed and static water: drop the map field so the water seed
-/// builds it again from the authored world, and re-run the scene's baseflow / gauge config.
+/// DamFlood-only: after a valley stamp, re-arm scene baseflow / gauge config.
+/// Generic water/raster rearm is [`crate::terrain::stamp::react_terrain_edited_rearm_water_system`].
 pub fn author_dam_flood_valley_rearm_water_system(
     scene: Option<Res<ActiveTestScene>>,
-    latch: Res<DamFloodValleyAuthorLatch>,
+    mut edited: MessageReader<TerrainEdited>,
     mut rear_latch: Local<bool>,
-    mut raster_dirty: Option<ResMut<TileWorldFallbackRasterDirty>>,
-    mut water_field: Option<ResMut<SurfaceWaterField>>,
     mut water_cfg: Option<ResMut<DamFloodWaterConfigLatch>>,
-    mut seed_latch: Option<ResMut<crate::systems::water::SurfaceWaterSeedLatch>>,
 ) {
-    if *rear_latch || !latch.done || !scene.is_some_and(|s| s.0.is_dam_flood()) {
+    if *rear_latch || !scene.is_some_and(|s| s.0.is_dam_flood()) {
+        return;
+    }
+    let mut any = false;
+    for _ in edited.read() {
+        any = true;
+    }
+    if !any {
         return;
     }
     *rear_latch = true;
-    if let Some(d) = raster_dirty.as_mut() {
-        d.bump();
-    }
-    if let Some(field) = water_field.as_mut() {
-        **field = SurfaceWaterField::default();
-    }
-    if let Some(sl) = seed_latch.as_mut() {
-        sl.seeded = false;
-    }
     if let Some(cfg) = water_cfg.as_mut() {
         cfg.enqueued = false;
     }

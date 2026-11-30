@@ -158,6 +158,7 @@ mod tests {
                 author: None,
                 description: None,
             },
+            map: None,
             steps: vec![ScenarioStep::RegisterObjectives {
                 clear_existing: false,
                 objectives: ids

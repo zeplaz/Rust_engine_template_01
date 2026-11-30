@@ -66,9 +66,9 @@ pub use destruction::{
     BLAST_COLLAPSE_MICROS,
 };
 pub use demolish::{
-    destructible_catastrophic_collapse, destructible_stage_from_integrity,
-    execute_demolish_at_tile, DestructibleDamage, DestructibleDamageStage, SiteColumnIntegrity,
-    DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+    clear_destruction_mask_on_site_commit_system, destructible_catastrophic_collapse,
+    destructible_stage_from_integrity, execute_demolish_at_tile, DestructibleDamage,
+    DestructibleDamageStage, SiteColumnIntegrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY,
 };
 pub(crate) mod ghost_visual;
 mod grammar_labels;
@@ -610,6 +610,7 @@ impl Plugin for BuildPlanningPlugin {
             .add_systems(
                 Update,
                 (
+                    demolish::clear_destruction_mask_on_site_commit_system,
                     attach_dam_body_on_commit_system,
                     install_barrier_from_operational_dam_system
                         .after(attach_dam_body_on_commit_system),

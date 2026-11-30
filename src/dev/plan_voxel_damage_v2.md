@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-VOXEL-DAMAGE-v2** |
-| **Status** | **PROPOSED** 2026-11-30 |
+| **Status** | **PROPOSED** 2026-11-30 — **VD-0 coded** (mask clear on commit; cancel skips DESTROYED) |
 | **Builds on** | [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md) (ADOPTED core) · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) · archived charters in `docs/archive/2026-11-repo-cleanup/src-dev/` (`plan_destroy_t2_mask_v1`, `plan_struct_cascade_v1`, `plan_struct_role_v1`, `plan_debris_fx_v1`, `plan_disaster_proxy_v1`, `plan_stage_ring_v1`) |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) **#36** (VD-0 in W0 as a bug; VD-1… in W6) |
 

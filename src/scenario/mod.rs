@@ -9,6 +9,7 @@ pub mod fire_strike;
 pub mod ignite;
 pub mod objectives;
 pub mod place_corridor;
+pub mod scenario_map;
 pub mod scenario_plugin;
 pub mod scenario_runner;
 pub mod scenario_steps;
@@ -23,6 +24,10 @@ pub use dam_flood::DamFloodPlugin;
 
 pub use objectives::{
     ObjectiveTargetRef, ScenarioObjectiveKindV1, ScenarioObjectiveMarker, ScenarioObjectiveV1,
+};
+pub use scenario_map::{
+    apply_scenario_map_faction_start_system, apply_scenario_map_initial_sites,
+    remember_scenario_map, LoadedScenarioMap, ScenarioMapV1,
 };
 pub use scenario_plugin::ScenarioScriptingPlugin;
 pub use scenario_types::ScenarioFileV1;

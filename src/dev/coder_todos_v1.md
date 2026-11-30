@@ -10,22 +10,22 @@ either closed below or retired with the witness system.
 
 ---
 
-**How to sequence everything:** [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) — waves W0–W5 + side lanes (operator list #1–#35; #33 faction relations, #34 smoke columns, #35 street furniture added 11-30; #36–#39 W6 look + build-feel lane added 11-30).
+**How to sequence everything:** [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) — waves W0–W6 + side lanes (operator #1–#39). **Primary:** DamFlood P# (#1–#5). **W6 look+feel** (parallel to W3–W5): #38 junctions → #37 power → #39 military → #36 voxel; VD-0 (#36.0) is a W0 bug. Archive remaps: transformer strikes → PG-6 · flood force → VD-4 · minimap force markers → MP-7.
 **Parallel packets (legacy):** [`parallel_board_packets_v1.md`](parallel_board_packets_v1.md).
 
 ## NOW (primary — do in order)
 
 | # | Item | Plan | Note |
 |:---|:---|:---|:---|
-| 1 | DamFlood P1 playcheck score lock | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | Code in (`36c64cd9`); short `--no-build` runs failed: old exe rejected `MarkStage` RON — rebuild playcheck in flight |
-| 2 | DamFlood P2 terrain stamp | same | `TerrainStampRequest` + `TerrainEdited`; valley = one stamp = editor brush |
-| 3 | DamFlood P3 scenario map + `--scenario` | same | after P2 |
+| 1 | DamFlood P1 playcheck score lock | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | **ACCEPT** 11-30 — rebuild playcheck: dam S0/S2–S5/S7/S8 **pass** (`s7_wave_arrival_g3=3.75`, stage `S7Collapse`); strike-serial + mag 8 unblocked DF-8. Residual: `dam.fire_zone_burnt_cells=0` |
+| 2 | DamFlood P2 terrain stamp | same | **CODE DONE** — `TerrainStampRequest` + `TerrainEdited`; valley stamp live on Accept run (uncommitted with Stage-7) |
+| 3 | DamFlood P3 scenario map + `--scenario` | same | **slice1–2** — map sites/faction/camera; harness roads peeled (RON corridors); formations still harness; residual: CLI `--scenario` flag + peel formations |
 | 4 | DamFlood P4 domain surfaces | same | cooling / StandCensus / surge / dump |
 | 5 | DF-3 Accept → DF-10 baseline | [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **after** P1–P3 scores stable |
-| 6 | Delete fake Stage-7 belief seed | sequence W2 | S rule-break; can run if #1 is wall-clock blocked |
+| 6 | Delete fake Stage-7 belief seed | sequence W2 | **DONE** — retired from `OnEnter(Simulation)`; lib proofs keep explicit seed |
 | 7 | Delete/replace fake 8×8 FoW/jamming seed | sequence W2 | same rule |
 
-**Just closed:** #23 lib tests — `SaveFlushRequested` Option (`04116736`); full lib **2448 / 0 failed**. Warnings + push (#24) still open.
+**Just closed:** #1 P1 Accept · #6 Stage-7 fake seed · #23 lib tests (`04116736`). Warnings + push (#24) still open.
 
 ## NEXT (after W1/W2)
 
@@ -33,7 +33,7 @@ either closed below or retired with the witness system.
 |:---|:---|:---|
 | 10 | Placement slope + road-access real checks | W3 |
 | 33 | Faction relations R0 — model + seed + save (deletes stance book + "slots 0/1 at war") | W3 · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) |
-| 36.0 | Voxel damage VD-0: destruction mask never cleared (bug) | W0 · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) |
+| 36.0 | Voxel damage VD-0: destruction mask never cleared (bug) | W0 · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · **DONE** 11-30 — clear on commit; cancel skips DESTROYED |
 | 38 | Auto junctions (roads/rail/power) + ghost markers + junction look | W6 · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) |
 | 37 | Power grid: one grid, easy placement, pylons/cables, building looks | W6 · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) |
 | 39 | Military presentation: tint, front look, fight feedback, units as vehicles | W6 · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) |
@@ -122,14 +122,14 @@ DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visib
 | Forest fire realism dial (3 moisture plots) | coder | **LANDED** 11-30 — production `moisture_spread_mul` + DamFlood SW plots (dry 0.14 / mod 0.38 / moist 0.55, same Forest, firebreaks). Scenario only lights them; **retune constants after live dam eye**, not RON. Target: dry can run, moderate crawls/starves, moist gutters |
 | World-gen shore cliffs / river holes | coder | **LANDED** 11-30 — `apply_water_grid` local incision + bank ramp (was global water-line shelf → cliffs); DamFlood terrace soft ramp. Eye-check generated + dam maps |
 
-### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P1 playcheck → P2)
+### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P1 Accept → P3)
 
 Peel gameplay + editor APIs out of `scenario/dam_flood/` (smell test 1). Sequence: [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) W1. Accept per phase: lib tests + `playcheck.py --scene dam` matrix unchanged.
 
 | Phase | Who | Note |
 |:---|:---|:---|
-| **P1** authority leaks | coder | **CODE DONE** 11-30 (`36c64cd9`) — grep clean. **Accept open:** re-run dam playcheck vs last green |
-| **P2** terrain stamp | coder | `TerrainStampRequest` + `TerrainEdited`; valley becomes a stamp |
+| **P1** authority leaks | coder | **ACCEPT** 11-30 — S0/S2–S5/S7/S8; strike-serial + mag 8 (`fire_strike` / harness). Residual `fire_zone_burnt=0` |
+| **P2** terrain stamp | coder | **CODE DONE** — `src/terrain/stamp.rs`; valley = stamp; Accept run green on hydro path |
 | **P3** scenario map file | coder | `ScenarioMapV1`; `--scenario`; harness seeding out of `test_harness` |
 | **P4** domain surfaces | coder | cooling intakes from defs; `StandCensus`; gauge surge flag |
 
@@ -187,7 +187,7 @@ Four reviewers read all 702 archived docs and checked each feature against `src/
 
 | Item | Where | Size |
 |:---|:---|:---|
-| ✔ `seed_stage7_behavioral_sim_session` injects fake beliefs (`Entity::PLACEHOLDER`, "Corridor pressure rising") on every Simulation enter | `src/strategic/stage7_behavioral.rs:97` | S |
+| ✔ `seed_stage7_behavioral_sim_session` injects fake beliefs (`Entity::PLACEHOLDER`, "Corridor pressure rising") on every Simulation enter | **DONE** 11-30 — retired from OnEnter | — |
 | `seed_minimap_m3_fow_ew_witness` fills FoW/EW with a fixed 8×8 lattice; it is the only writer of `chunk_samples` | `src/render/extraction/visual_domain_snapshots.rs:155`, called from `gui/hud/simulation_session.rs:171` | S (delete or replace with real data, below) |
 
 **Ranked by value to the playable game:**
@@ -234,7 +234,7 @@ Four reviewers read all 702 archived docs and checked each feature against `src/
 |:---|:---|
 | Parked review 11-30: shopfront/bunker tile art **dropped** (bunkers ship via fortification modules; reopen after warehouse v2 burn pipeline works) · RGR-V2-001 raster migration + Material2d VFX port **retired** (reopen only as a bug if fire/water misaligns on zoom/pan) · BQ-Q2 screenshot QC **closed** · DR-CITY-C6-BSN charter **dropped** (street furniture kept, §5d) | this board |
 | Lib tests green again: Fire Mission save flush optional (`SaveFlushRequested`); 2448 passed / 0 failed | `04116736` · formation + strategic_bundle harnesses |
-| DamFlood promote P1 code (authority leaks out of `scenario/dam_flood`) | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · `36c64cd9` — playcheck Accept still open |
+| DamFlood promote P1 Accept + P2 stamp + Stage-7 seed retire | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · P1 Accept; P2+Stage-7 uncommitted; next P3 |
 | CI green: `-D warnings` clean, lib tests 18 → 0 failed, Python steps fixed (jsonschema, `repo_root()` fallback) | [`plan_ci_test_triage_v1.md`](plan_ci_test_triage_v1.md) · `476ac36d`, `5d0263f2`, `cad07f75`, `d11695fe` |
 | Cursor-wave cleanup 70/70 (CQ-78/79/84 on 11-24) | [`plan_cleanup_cursor_wave_v1.md`](plan_cleanup_cursor_wave_v1.md) |
 | Bevy 0.20 migration incl. the M0 lib-test defer log | [`plan_bevy_020_migration_v1.md`](plan_bevy_020_migration_v1.md) · [`mig_bevy_020_m0_test_defer.md`](mig_bevy_020_m0_test_defer.md) |

@@ -71,6 +71,7 @@ fn scenario_wave2_scenario_file_ron_roundtrip() {
             author: None,
             description: None,
         },
+        map: None,
         steps: vec![
             ScenarioStep::NoOp,
             ScenarioStep::Log {
@@ -96,6 +97,7 @@ fn scenario_script_host_resume_after_stop() {
             author: None,
             description: None,
         },
+        map: None,
         steps: vec![ScenarioStep::NoOp, ScenarioStep::NoOp],
     };
     host.load_script(file);

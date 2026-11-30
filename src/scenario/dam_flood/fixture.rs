@@ -31,10 +31,11 @@ pub struct DamValleyFixture {
     /// Union AABB of all fire plots (camera framing / legacy single-zone consumers / dumps).
     #[serde(default = "default_woodland_test_zone")]
     pub woodland_test_zone: DamValleyAabb,
+    /// Legacy (P3): roads live in `dam_flood_df1.scenario.ron` Place/LinkCorridor — unused by harness.
+    #[serde(default = "default_bridge")]
     pub road_bridge_tile: (i32, i32),
-    /// Gravel supply roads the scene's trucks need (PLAN-ROADS-v1 RD-11): HQ -> dam abutment and
-    /// down the west bank to the bridge. Each is one committed straight line (head, tail).
-    #[serde(default = "default_supply_roads")]
+    /// Legacy (P3): unused; keep for old fixture RON parse.
+    #[serde(default)]
     pub supply_roads: Vec<((i32, i32), (i32, i32))>,
     /// Faction start config for this scene (same schema as the shipped one): HQ depot, stockpile
     /// and fleet a player would bring to build a dam here. Configures the real start path.
@@ -181,14 +182,8 @@ fn default_woodland_fire_plots() -> Vec<WoodlandFirePlot> {
     ]
 }
 
-fn default_supply_roads() -> Vec<((i32, i32), (i32, i32))> {
-    // HQ → dam approach (last hop used to stop short of the narrows) + spur toward the yards.
-    vec![
-        ((140, 168), (146, 157)),
-        ((146, 157), (153, 156)),
-        ((153, 156), (160, 160)),
-        ((146, 157), (152, 110)),
-    ]
+fn default_bridge() -> (i32, i32) {
+    (160, 110)
 }
 
 fn default_fixture() -> DamValleyFixture {
@@ -229,8 +224,8 @@ fn default_fixture() -> DamValleyFixture {
         },
         woodland_fire_plots: default_woodland_fire_plots(),
         woodland_test_zone: default_woodland_test_zone(),
-        road_bridge_tile: (160, 110),
-        supply_roads: default_supply_roads(),
+        road_bridge_tile: default_bridge(),
+        supply_roads: Vec::new(),
         faction_start: None,
     }
 }

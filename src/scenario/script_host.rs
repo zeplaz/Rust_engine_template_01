@@ -502,6 +502,7 @@ mod tests {
                 author: None,
                 description: None,
             },
+            map: None,
             steps: vec![
                 ScenarioStep::WaitUntilTick { tick: 5 },
                 ScenarioStep::Log {

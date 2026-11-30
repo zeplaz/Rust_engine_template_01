@@ -256,6 +256,23 @@ pub fn demolish_pick_queue_system(
     });
 }
 
+/// VD-0: when a site is committed (or rebuilt) on formerly destroyed ground, clear the mask so
+/// PixelWorld draws columns again and the ground skirt lifts.
+pub fn clear_destruction_mask_on_site_commit_system(
+    added: Query<&SiteFootprint, Added<ConstructionSite>>,
+    mut destruction_mask: Option<ResMut<crate::render::pixel_world::DestructionMaskBook>>,
+) {
+    let Some(mask) = destruction_mask.as_mut() else {
+        return;
+    };
+    for fp in &added {
+        if fp.tiles.is_empty() {
+            continue;
+        }
+        mask.clear_tiles(fp.tiles.iter().copied());
+    }
+}
+
 /// Despawn construction sites whose footprint covers `tile`. Returns commit events for undo restore.
 ///
 /// X2-P2: when `commit_authority_enabled`, voxel book is sole occupation writer; tile is
@@ -299,8 +316,11 @@ pub fn execute_demolish_at_tile(
             placement: planned.placement.clone(),
         });
         // DESTROY-T2: mark footprint destroyed before despawn (same-frame GPU collapse).
-        if let Some(mask) = destruction_mask.as_mut() {
-            mask.mark_destroyed_tiles(footprint.tiles.iter().copied());
+        // VD-0: cancel / undo of an unbuilt site must not stamp DESTROYED (no wreckage).
+        if cause.leaves_wreckage(site.phase) {
+            if let Some(mask) = destruction_mask.as_mut() {
+                mask.mark_destroyed_tiles(footprint.tiles.iter().copied());
+            }
         }
         if planned.placement.is_some() {
             let sid = SiteId(site.site_id);
@@ -476,6 +496,80 @@ mod tests {
             assert_eq!(mask.cell(0, 0), MASK_INTACT);
             state.apply(app.world_mut());
         }
+    }
+
+    #[test]
+    fn vd0_cancel_unbuilt_does_not_mark_destroyed() {
+        use bevy::ecs::system::SystemState;
+        use crate::render::pixel_world::{DestructionMaskBook, MASK_DESTROYED, MASK_INTACT};
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<DestructionMaskBook>();
+        {
+            let mut book = app.world_mut().resource_mut::<DestructionMaskBook>();
+            book.ensure_size(16, 16);
+        }
+        let tile = IVec2::new(3, 3);
+        let e = spawn_site_with_placement(app.world_mut(), tile, 44, false);
+        app.world_mut()
+            .entity_mut(e)
+            .get_mut::<ConstructionSite>()
+            .unwrap()
+            .phase = SiteConstructionPhase::UnderConstruction;
+        {
+            let mut state: SystemState<(
+                Commands,
+                Query<(
+                    Entity,
+                    &ConstructionSite,
+                    &PlannedSite,
+                    &SiteFootprint,
+                    Option<&BuildingDefinitionRef>,
+                )>,
+                ResMut<DestructionMaskBook>,
+            )> = SystemState::new(app.world_mut());
+            let (mut commands, sites, mut mask) = state
+                .get_mut(app.world_mut())
+                .expect("vd0 cancel SystemState");
+            let (n, _) = execute_demolish_at_tile(
+                &mut commands,
+                BuildSiteTile {
+                    x: tile.x as u32,
+                    z: tile.y as u32,
+                },
+                &sites,
+                None,
+                None,
+                false,
+                Some(&mut *mask),
+                DestroyCause::PlayerDemolish,
+            );
+            assert_eq!(n, 1);
+            assert_eq!(mask.cell(tile.x, tile.y), MASK_INTACT);
+            assert_ne!(mask.cell(tile.x, tile.y), MASK_DESTROYED);
+            state.apply(app.world_mut());
+        }
+    }
+
+    #[test]
+    fn vd0_rebuild_clears_destroyed_mask() {
+        use crate::render::pixel_world::{DestructionMaskBook, MASK_DESTROYED, MASK_INTACT};
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<DestructionMaskBook>()
+            .add_systems(Update, clear_destruction_mask_on_site_commit_system);
+        {
+            let mut book = app.world_mut().resource_mut::<DestructionMaskBook>();
+            book.ensure_size(16, 16);
+            book.mark_destroyed_tiles([IVec2::new(2, 2)]);
+            assert_eq!(book.cell(2, 2), MASK_DESTROYED);
+        }
+        spawn_site_with_placement(app.world_mut(), IVec2::new(2, 2), 55, false);
+        app.update();
+        let book = app.world().resource::<DestructionMaskBook>();
+        assert_eq!(book.cell(2, 2), MASK_INTACT);
     }
 
     #[test]
