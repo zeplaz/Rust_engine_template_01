@@ -124,7 +124,7 @@ pub struct InfraSinks<'w> {
     queue: Option<ResMut<'w, ConstructionPlanQueue>>,
     commits: Option<ResMut<'w, Messages<CommitConstructionSiteEvent>>>,
     deform: Option<ResMut<'w, crate::terrain::ground_deform::GroundDeformQueue>>,
-    link_requests: MessageWriter<'w, CorridorLinkRequest>,
+    link_requests: Option<MessageWriter<'w, CorridorLinkRequest>>,
 }
 
 fn centre(t: BuildSiteTile) -> Vec2 {
@@ -276,7 +276,8 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
         }
         InfraAction::PaveLeg { from, to } => {
             // L1: continuous link intent (assist/retry/gaps) — not a one-shot silent partial.
-            sinks.link_requests.write(CorridorLinkRequest {
+            let Some(links) = sinks.link_requests.as_mut() else { return };
+            links.write(CorridorLinkRequest {
                 owner_slot: slot,
                 kind: LinkKind::Road(RoadTier::Gravel),
                 from: *from,
@@ -285,7 +286,11 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
         }
         InfraAction::RailLink { from, to } => {
             // A yard beside each end, then a railway link intent between the yards.
-            let (Some(params), Some(commits)) = (terrain.params.as_deref(), sinks.commits.as_deref_mut()) else {
+            let (Some(params), Some(commits), Some(links)) = (
+                terrain.params.as_deref(),
+                sinks.commits.as_deref_mut(),
+                sinks.link_requests.as_mut(),
+            ) else {
                 return;
             };
             let yard_at = |p: Vec2, away: Vec2| {
@@ -306,7 +311,7 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
                 });
             }
             let track = |y: IVec2| y.as_vec2() + Vec2::new(4.0, 4.5);
-            sinks.link_requests.write(CorridorLinkRequest {
+            links.write(CorridorLinkRequest {
                 owner_slot: slot,
                 kind: LinkKind::Rail,
                 from: track(ya),

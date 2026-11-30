@@ -1692,7 +1692,7 @@ fn seed_dam_flood_valley_once(
 
     // Player-owned for control / selection tests (same side as faction-0 formations).
     let owner = commands.spawn(Name::new("DamFloodPlayer")).id();
-    commands.insert_resource(crate::scenario::dam_flood::DamFloodPlayerOwner(Some(owner)));
+    commands.insert_resource(crate::ai::faction::LocalPlayerOwner(Some(owner)));
     // S0 River has no dam (§1). The scenario commits it at S1 (`CommitSite`) and construction +
     // logistics build it from the scene's start stockpile (CLOSE-S2).
     // Stub hydro / nuclear / town — same player owner (selectable + controllable in experiments).
@@ -1851,7 +1851,7 @@ fn seed_dam_flood_play_props_once(
         let dry = |ox: i32, oz: i32| {
             let o = IVec2::new(ox, oz);
             grid.as_ref()
-                .map(|g| crate::scenario::dam_flood::nearest_dry_tile(g, o, 24))
+                .map(|g| crate::systems::water::nearest_dry_tile(g, o, 24))
                 .unwrap_or(o)
         };
         let town_dry = dry(fixture.town_origin.0 - 12, fixture.town_origin.1);

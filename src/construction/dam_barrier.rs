@@ -101,6 +101,153 @@ impl Default for DamControl {
     }
 }
 
+impl DamControl {
+    pub fn sync_turbine_aggregate(&mut self) {
+        self.turbine_setpoint_m3s = self
+            .turbines
+            .iter()
+            .map(|t| t.effective_m3s())
+            .sum();
+    }
+
+    /// Legacy single-Q setpoint: unit 0 carries the flow, others clear.
+    pub fn set_legacy_turbine_setpoint(&mut self, q_m3s: f32) {
+        self.turbines[0].setpoint_m3s = q_m3s.max(0.0);
+        if self.turbines[0].available01 <= 0.0 {
+            self.turbines[0].available01 = 1.0;
+        }
+        for t in self.turbines.iter_mut().skip(1) {
+            t.setpoint_m3s = 0.0;
+        }
+        self.sync_turbine_aggregate();
+    }
+
+    #[must_use]
+    pub fn lost_turbine_m3s(&self) -> f32 {
+        let commanded: f32 = self.turbines.iter().map(|t| t.setpoint_m3s.max(0.0)).sum();
+        let effective: f32 = self.turbines.iter().map(|t| t.effective_m3s()).sum();
+        (commanded - effective).max(0.0)
+    }
+}
+
+/// Scripts / AI / UI enqueue dam setpoints; construction drains and writes [`DamControl`].
+/// `target: None` applies to every dam site; with no sites yet, falls back to
+/// [`crate::systems::water::BarrierControlIntent`] (pre-commit river settle).
+#[derive(Message, Clone, Debug)]
+pub struct DamControlRequest {
+    pub target: Option<Entity>,
+    pub gate_open01: f32,
+    pub outlet_open01: f32,
+    pub mid_outlet_open01: f32,
+    pub turbine_flow_setpoint_m3s: f32,
+}
+
+impl DamControlRequest {
+    #[must_use]
+    pub fn legacy(gate_open01: f32, outlet_open01: f32, turbine_flow_setpoint_m3s: f32) -> Self {
+        Self {
+            target: None,
+            gate_open01,
+            outlet_open01,
+            mid_outlet_open01: 0.0,
+            turbine_flow_setpoint_m3s,
+        }
+    }
+}
+
+#[derive(Resource, Default, Debug, Clone)]
+pub struct LastDamControlRequest(Option<DamControlRequest>);
+
+fn apply_request_to_control(ctrl: &mut DamControl, req: &DamControlRequest) {
+    ctrl.gate_open01 = req.gate_open01.clamp(0.0, 1.0);
+    ctrl.outlet_open01 = req.outlet_open01.clamp(0.0, 1.0);
+    ctrl.mid_outlet_open01 = req.mid_outlet_open01.clamp(0.0, 1.0);
+    ctrl.set_legacy_turbine_setpoint(req.turbine_flow_setpoint_m3s.max(0.0));
+}
+
+fn apply_request_to_barrier(
+    barrier: &mut crate::systems::water::BarrierControlIntent,
+    req: &DamControlRequest,
+) {
+    barrier.gate_open01 = req.gate_open01.clamp(0.0, 1.0);
+    barrier.outlet_open01 = req.outlet_open01.clamp(0.0, 1.0);
+    barrier.mid_outlet_open01 = req.mid_outlet_open01.clamp(0.0, 1.0);
+    barrier.turbines[0].setpoint_m3s = req.turbine_flow_setpoint_m3s.max(0.0);
+    if barrier.turbines[0].available01 <= 0.0 {
+        barrier.turbines[0].available01 = 1.0;
+    }
+    for t in barrier.turbines.iter_mut().skip(1) {
+        t.setpoint_m3s = 0.0;
+    }
+    barrier.sync_turbine_aggregate();
+}
+
+/// Sole writer of scenario/UI dam setpoints onto site [`DamControl`] (and barrier fallback).
+pub fn apply_dam_control_requests_system(
+    mut requests: MessageReader<DamControlRequest>,
+    mut last: ResMut<LastDamControlRequest>,
+    mut sites: Query<(Entity, &mut DamControl)>,
+    mut barrier: ResMut<crate::systems::water::BarrierControlIntent>,
+    mut last_site_n: Local<usize>,
+) {
+    for req in requests.read() {
+        last.0 = Some(req.clone());
+        let mut applied = 0usize;
+        for (e, mut ctrl) in &mut sites {
+            if req.target.is_some_and(|t| t != e) {
+                continue;
+            }
+            apply_request_to_control(&mut ctrl, req);
+            applied += 1;
+        }
+        if applied == 0 {
+            apply_request_to_barrier(&mut barrier, req);
+        }
+    }
+    let n = sites.iter().len();
+    if n != *last_site_n {
+        *last_site_n = n;
+        if let Some(req) = last.0.clone() {
+            let mut applied = 0usize;
+            for (e, mut ctrl) in &mut sites {
+                if req.target.is_some_and(|t| t != e) {
+                    continue;
+                }
+                apply_request_to_control(&mut ctrl, &req);
+                applied += 1;
+            }
+            if applied == 0 {
+                apply_request_to_barrier(&mut barrier, &req);
+            }
+        }
+    }
+}
+
+/// Origin + footprint so a span-type building (dam, bridge) **centres** on the anchor.
+///
+/// Footprints expand +X/+Z from origin — placing at the channel centre only covers
+/// the east/south half of the river.
+#[must_use]
+pub fn centred_span_footprint(
+    anchor_xz: (i32, i32),
+    span_tiles: u32,
+    depth_tiles: u32,
+) -> (crate::strategic::BuildSiteTile, crate::strategic::FootprintTiles) {
+    let span = span_tiles.max(4);
+    let depth = depth_tiles.max(1);
+    let half_x = (span / 2) as i32;
+    let half_z = (depth / 2) as i32;
+    let ox = (anchor_xz.0 - half_x).max(0) as u32;
+    let oz = (anchor_xz.1 - half_z).max(0) as u32;
+    (
+        crate::strategic::BuildSiteTile { x: ox, z: oz },
+        crate::strategic::FootprintTiles {
+            width: span,
+            depth,
+        },
+    )
+}
+
 pub const DAM_BANKS_ERROR: &str = "dam_must_span_banks";
 pub const DAM_KIND_SITE_ERROR: &str = "dam_kind_site_unsuitable";
 
@@ -699,6 +846,16 @@ mod tests {
 
     /// Every dam site publishes its own control (turbines only with a linked plant); entries of
     /// dams that left the world are dropped.
+    #[test]
+    fn centred_span_centers_on_anchor() {
+        let (origin, fp) = centred_span_footprint((160, 160), 12, 2);
+        assert_eq!(origin.x, 154);
+        assert_eq!(origin.z, 159);
+        assert_eq!(fp.width, 12);
+        assert_eq!(fp.depth, 2);
+        assert!(origin.x <= 160 && origin.x + fp.width > 160);
+    }
+
     #[test]
     fn mirror_publishes_each_dams_own_control() {
         use crate::systems::water::{BarrierControlBook, DamTurbineUnit};

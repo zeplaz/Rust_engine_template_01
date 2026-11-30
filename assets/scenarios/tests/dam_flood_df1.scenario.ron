@@ -41,6 +41,7 @@
         // S1 Build: commit the dam through the construction funnel (player play path). Logistics
         // hauls the bill from the HQ depot; once Operational, DamBody installs its crest on water.
         Log(message: "DF-4: S1 commit dam_embankment_v1 across the narrows"),
+        MarkStage(name: "S1Build"),
         CommitSite(origin_x: 160, origin_z: 160, width: 12, depth: 2, catalog_id: Some("dam_embankment_v1")),
         // Watch trucks leave HQ on the gravel spur (old 120x made the whole bill a blur).
         SetSimSpeed(speed: 8.0),
@@ -55,7 +56,10 @@
         // between them — far from dam/river). Same Forest density; moisture bands dry/moderate/moist.
         // One medium missile each while the dam operates (before time-skip fill) so fire and water
         // tests never touch. Use the three fronts to tune natural moisture slowdown (not runaway).
+        // Mark S5 at the first StrikeOrder so stage_entry_tick[S5] matches the prior harness
+        // (fire_strike used to latch S5 on every StrikeOrder; operate SetDamControl later reset stage).
         Log(message: "FIRE-ZONE: dry plot missile (moisture ~0.14)"),
+        MarkStage(name: "S5Strike"),
         StrikeOrder(target_x: 42, target_z: 42, warhead: "medium"),
         Log(message: "FIRE-ZONE: moderate plot missile (moisture ~0.38)"),
         StrikeOrder(target_x: 110, target_z: 42, warhead: "medium"),
@@ -69,6 +73,7 @@
         SimAdvance(ticks: 60),
         // Close outlets → level-pool impound (S2). Coarse dt so ecology clocks can clear 14 d drown.
         // Force-close: hold the pool (no low/mid outlet, no turbine) so DF-2 ratio drops and crest rises.
+        MarkStage(name: "S2Impound"),
         SetDamControl(gate_open01: 0.0, outlet_open01: 0.0, turbine_flow_setpoint_m3s: 0.0),
         // Watch the impound at real speed first (S2: the closed dam cuts the river while it
         // fills). Under the time skip the reservoir fills and spills within one coarse tick. The
@@ -84,9 +89,11 @@
         SimAdvance(ticks: 64),
         SetTimeSkip(enabled: false, dt_slow_secs: 600),
         // Operate (S4): partial outlet + turbine (downstream release visible).
+        MarkStage(name: "S4Operate"),
         SetDamControl(gate_open01: 0.2, outlet_open01: 0.35, turbine_flow_setpoint_m3s: 40.0),
         SimAdvance(ticks: 48),
         Log(message: "DF-7: missile strike on dam crest"),
+        MarkStage(name: "S5Strike"),
         StrikeOrder(target_x: 160, target_z: 160, warhead: "medium"),
         SimAdvance(ticks: 200),
         Log(message: "DF-8/9: flood wave / stage drain"),

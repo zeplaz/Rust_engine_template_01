@@ -451,15 +451,13 @@ pub fn dam_keys_to_actions_system(
     }
 }
 
-/// Apply queued actions to the focused dam's [`DamControl`] (production authority) and mirror the
-/// scenario intent.
+/// Apply queued actions to the focused dam's [`DamControl`] (construction authority).
 pub fn apply_dam_actions_system(
     mut actions: MessageReader<DamAction>,
     mut state: ResMut<DamOpsCardState>,
     focus: Res<HudLogisticsFocus>,
     mut dams: Query<(Entity, &ConstructionSite, &DamBody, &mut DamControl)>,
     field: Option<Res<SurfaceWaterField>>,
-    mut scenario_intent: Option<ResMut<crate::scenario::dam_flood::DamControlIntent>>,
 ) {
     if actions.is_empty() {
         return;
@@ -485,14 +483,6 @@ pub fn apply_dam_actions_system(
     }
     if state.focus_turbine != focus_turbine {
         state.focus_turbine = focus_turbine;
-    }
-    if let Some(intent) = scenario_intent.as_mut() {
-        intent.gate_open01 = ctrl.gate_open01;
-        intent.outlet_open01 = ctrl.outlet_open01;
-        intent.mid_outlet_open01 = ctrl.mid_outlet_open01;
-        intent.turbines = ctrl.turbines;
-        intent.focus_turbine = focus_turbine;
-        intent.sync_turbine_aggregate();
     }
 }
 

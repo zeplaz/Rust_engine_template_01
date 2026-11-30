@@ -10,8 +10,6 @@ use crate::combat::fire_mission::{
     StrikePackageIntent, StrikePackageIntentQueue,
 };
 use crate::combat::missile_supply::MissilePackage;
-use crate::scenario::dam_flood::{DamFloodBenchmarkBook, DamFloodStage};
-use crate::systems::sim_control::SimStepClock;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 use super::scenario_steps::ScenarioStep;
@@ -34,12 +32,10 @@ pub struct FireStrikeLog(pub Vec<FireStrikeRecord>);
 /// Front `StrikeOrder` → StrikePackageIntentQueue on a ready missile TEL.
 pub fn run_scenario_fire_strike_system(
     mut host: ResMut<EngineScriptHost>,
-    mut intents: ResMut<StrikePackageIntentQueue>,
-    book: Res<StrikePackageBook>,
-    mut fire_ui: ResMut<FireControlUiState>,
+    mut intents: Option<ResMut<StrikePackageIntentQueue>>,
+    book: Option<Res<StrikePackageBook>>,
+    mut fire_ui: Option<ResMut<FireControlUiState>>,
     mut log: ResMut<FireStrikeLog>,
-    mut dam_book: Option<ResMut<DamFloodBenchmarkBook>>,
-    clock: Option<Res<SimStepClock>>,
     mut tels: Query<(Entity, &mut FireCapable, Option<&MissilePackage>)>,
 ) {
     let Some(ScenarioStep::StrikeOrder {
@@ -48,6 +44,12 @@ pub fn run_scenario_fire_strike_system(
         warhead,
     }) = host.pending_steps.front()
     else {
+        return;
+    };
+    let (Some(intents), Some(book), Some(fire_ui)) =
+        (intents.as_mut(), book.as_ref(), fire_ui.as_mut())
+    else {
+        // Fire Control not in this app — wait (do not pop) until a full sim mounts it.
         return;
     };
 
@@ -83,11 +85,6 @@ pub fn run_scenario_fire_strike_system(
     let (tx, tz, wh) = (*target_x, *target_z, warhead.clone());
     host.pending_steps.pop_front();
     host.current_step_index = host.current_step_index.saturating_add(1);
-
-    let tick = clock.map_or(0, |c| c.steps);
-    if let Some(book) = dam_book.as_mut() {
-        book.enter_stage(DamFloodStage::S5Strike, tick);
-    }
 
     // Scripted pad is already hot — skip 90s deploy so DF-7 impact timing stays on the timeline.
     if let Ok((_, mut fc, _)) = tels.get_mut(tel) {

@@ -84,7 +84,7 @@ pub enum ScenarioStep {
         #[serde(default)]
         catalog_id: Option<String>,
     },
-    /// DF-1 — dam gate / outlet / turbine setpoints (stored on `DamControlIntent`).
+    /// Dam gate / outlet / turbine setpoints → [`crate::construction::DamControlRequest`].
     SetDamControl {
         #[serde(default)]
         gate_open01: f32,
@@ -92,6 +92,10 @@ pub enum ScenarioStep {
         outlet_open01: f32,
         #[serde(default)]
         turbine_flow_setpoint_m3s: f32,
+    },
+    /// Mark a named benchmark / narrative stage (scenario-specific observers interpret `name`).
+    MarkStage {
+        name: String,
     },
     /// DF-2 — install barrier crest on the general water field (post-commit / player build).
     InstallBarrier {

@@ -6,7 +6,7 @@ use bevy::prelude::*;
 use crate::engine::test_harness::ActiveTestScene;
 use crate::render::fx_spine::water_surface_visual::WaterSurfaceVisualCatalog;
 use crate::render::TileWorldFallbackRasterDirty;
-use crate::systems::water::{SurfaceWaterField, WorldStaticWaterDepth, WET_DEPTH_M};
+use crate::systems::water::{SurfaceWaterField, WorldStaticWaterDepth};
 use crate::terrain::family::default_terrain_families;
 use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
 use crate::terrain::generation::chunk::Chunk;
@@ -389,56 +389,6 @@ pub fn author_dam_flood_valley_catalog_look_system(
     cat.stamp = grid.stamp;
     cat.inject_ns_river_corridor(cx, 4, h.saturating_sub(4), RIVER_HALF_WIDTH);
     *done = true;
-}
-
-/// Nearest dry tile: prefer static depth thresholds; fall back to look class.
-#[must_use]
-pub fn nearest_dry_tile(grid: &WorldWaterGrid, origin: IVec2, max_r: i32) -> IVec2 {
-    nearest_dry_tile_depth(grid, None, origin, max_r)
-}
-
-#[must_use]
-pub fn nearest_dry_tile_depth(
-    grid: &WorldWaterGrid,
-    static_depth: Option<&WorldStaticWaterDepth>,
-    origin: IVec2,
-    max_r: i32,
-) -> IVec2 {
-    let is_wet = |p: IVec2| -> bool {
-        if let Some(st) = static_depth {
-            if let Some(wet) = st.is_wet_world(p.x, p.y) {
-                return wet;
-            }
-        }
-        grid.class_at(p.x, p.y)
-            .is_some_and(WaterClass::is_open_water)
-    };
-    if !is_wet(origin) {
-        return origin;
-    }
-    for r in 1..=max_r {
-        for dy in -r..=r {
-            for dx in -r..=r {
-                if dx.abs() != r && dy.abs() != r {
-                    continue;
-                }
-                let p = IVec2::new(origin.x + dx, origin.y + dy);
-                if !is_wet(p) {
-                    return p;
-                }
-            }
-        }
-    }
-    for dy in -max_r..=max_r {
-        for dx in -max_r..=max_r {
-            let p = IVec2::new(origin.x + dx, origin.y + dy);
-            if !is_wet(p) {
-                return p;
-            }
-        }
-    }
-    let _ = WET_DEPTH_M;
-    origin
 }
 
 #[cfg(test)]

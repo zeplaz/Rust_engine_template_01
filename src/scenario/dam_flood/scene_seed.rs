@@ -13,8 +13,8 @@ use crate::systems::ecology::{
 };
 use crate::systems::sim_control::SimTimeMicros;
 use crate::systems::water::{
-    BarrierControlIntent, CoolingIntake, GaugeBook, GaugeId, GaugeSite, HydroGenerationState,
-    SlowDomainElapsedSecs, SurfaceWaterBaseflow, SurfaceWaterField,
+    CoolingIntake, GaugeBook, GaugeId, GaugeSite, HydroGenerationState, SlowDomainElapsedSecs,
+    SurfaceWaterBaseflow, SurfaceWaterField,
 };
 use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
 
@@ -115,48 +115,6 @@ pub fn spawn_dam_flood_cooling_intakes_system(
         target: "dam_flood::scene_seed",
         "spawned CoolingIntake entities (nuclear + industry) on general reservoir path"
     );
-}
-
-/// Scenario `SetDamControl` writes [`super::DamControlIntent`]; push that onto site
-/// [`DamControl`] so the production mirror owns [`BarrierControlIntent`].
-pub fn apply_dam_control_intent_to_sites_system(
-    intent: Res<super::DamControlIntent>,
-    mut sites: Query<&mut crate::construction::DamControl>,
-    mut last_site_n: Local<usize>,
-) {
-    let n = sites.iter().len();
-    // Re-apply when intent changes OR a dam site just appeared (InstallBarrier /
-    // construction spawn) — otherwise new DamControl keeps open defaults and
-    // DF-2 impound never holds.
-    if !intent.is_changed() && n == *last_site_n {
-        return;
-    }
-    *last_site_n = n;
-    for mut site in &mut sites {
-        site.gate_open01 = intent.gate_open01;
-        site.outlet_open01 = intent.outlet_open01;
-        site.mid_outlet_open01 = intent.mid_outlet_open01;
-        site.turbines = intent.turbines;
-        site.turbine_setpoint_m3s = intent.turbine_flow_setpoint_m3s;
-    }
-}
-
-/// Mirror scenario `DamControlIntent` into the general barrier intent (the control of dams that
-/// have no entry in the per-dam book) **only when no site [`DamControl`] exists**. Player/ops
-/// authority is the dam component → `mirror_dam_control_to_barrier_system` → `BarrierControlBook`.
-pub fn sync_dam_control_to_barrier_intent_system(
-    dam: Res<super::DamControlIntent>,
-    site_controls: Query<&crate::construction::DamControl>,
-    mut barrier: ResMut<BarrierControlIntent>,
-) {
-    if site_controls.iter().next().is_some() {
-        return;
-    }
-    barrier.gate_open01 = dam.gate_open01;
-    barrier.outlet_open01 = dam.outlet_open01;
-    barrier.mid_outlet_open01 = dam.mid_outlet_open01;
-    barrier.turbines = dam.turbines;
-    barrier.sync_turbine_aggregate();
 }
 
 /// Copy live water / hydro / cooling counters into the benchmark book (read-only mirror).

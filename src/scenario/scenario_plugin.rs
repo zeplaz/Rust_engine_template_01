@@ -29,6 +29,7 @@ impl Plugin for ScenarioScriptingPlugin {
             .register_type::<ScenarioObjectiveMarker>()
             .register_type::<ScenarioExecutionState>()
             .register_type::<ScenarioValidationReport>()
+            .add_message::<super::ScenarioStageMarked>()
             .add_plugins(ScenarioRunnerPlugin);
     }
 }

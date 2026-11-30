@@ -21,8 +21,12 @@ impl Plugin for ScenarioRunnerPlugin {
         app.init_resource::<super::place_corridor::CorridorPlacementLog>();
         app.init_resource::<super::fire_strike::FireStrikeLog>();
         app.init_resource::<super::standing_haul::StandingHaulLog>();
-        // `drain_script_steps` commits sites; declare the message so the runner stands alone.
+        // Declare messages so the runner stands alone in minimal test apps.
         app.add_message::<crate::strategic::CommitConstructionSiteEvent>();
+        app.add_message::<crate::construction::DamControlRequest>();
+        app.add_message::<crate::construction::corridor_link::CorridorLinkRequest>();
+        app.add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>();
+        app.add_message::<super::ScenarioStageMarked>();
         app.add_systems(
             Update,
             (

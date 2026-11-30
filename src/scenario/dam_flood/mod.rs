@@ -6,21 +6,17 @@
 
 mod author_valley;
 mod fixture;
-mod placement;
 mod scene_seed;
 
 pub use author_valley::{
     author_dam_flood_valley_catalog_look_system, author_dam_flood_valley_rearm_water_system,
-    author_dam_flood_valley_system, nearest_dry_tile, nearest_dry_tile_depth,
-    DamFloodValleyAuthorLatch,
+    author_dam_flood_valley_system, DamFloodValleyAuthorLatch,
 };
 pub use fixture::{load_dam_valley_fixture, DamValleyFixture, DAM_VALLEY_FIXTURE_REL};
-pub use placement::dam_channel_span_footprint;
 pub use scene_seed::{
-    apply_dam_control_intent_to_sites_system, enqueue_dam_flood_water_config_system,
-    mirror_dam_integrity_into_book_system, mirror_stands_into_dam_book_system, mirror_water_into_dam_book_system,
-    spawn_dam_flood_cooling_intakes_system, sync_dam_control_to_barrier_intent_system,
-    DamFloodCoolerTag,
+    enqueue_dam_flood_water_config_system, mirror_dam_integrity_into_book_system,
+    mirror_stands_into_dam_book_system, mirror_water_into_dam_book_system,
+    spawn_dam_flood_cooling_intakes_system, DamFloodCoolerTag,
 };
 
 use bevy::prelude::*;
@@ -57,6 +53,23 @@ impl DamFloodStage {
             Self::S7Collapse => "S7Collapse",
             Self::S8Recede => "S8Recede",
             Self::S9DryBurn => "S9DryBurn",
+        }
+    }
+
+    #[must_use]
+    pub fn from_mark_name(name: &str) -> Option<Self> {
+        match name {
+            "S0River" => Some(Self::S0River),
+            "S1Build" => Some(Self::S1Build),
+            "S2Impound" => Some(Self::S2Impound),
+            "S3Drown" => Some(Self::S3Drown),
+            "S4Operate" => Some(Self::S4Operate),
+            "S5Strike" => Some(Self::S5Strike),
+            "S6Leak" => Some(Self::S6Leak),
+            "S7Collapse" => Some(Self::S7Collapse),
+            "S8Recede" => Some(Self::S8Recede),
+            "S9DryBurn" => Some(Self::S9DryBurn),
+            _ => None,
         }
     }
 }
@@ -153,74 +166,15 @@ impl DamFloodBenchmarkBook {
     }
 }
 
-/// Scenario play-faction owner for DamFlood sites (formations use faction 0).
-/// Empty entity until harness seeds; CommitSite / dam commit reuse this for control tests.
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct DamFloodPlayerOwner(pub Option<Entity>);
-
-impl Default for DamFloodPlayerOwner {
-    fn default() -> Self {
-        Self(None)
-    }
-}
-
-/// Scenario / ops-card dam setpoints — synced into general [`crate::systems::water::BarrierControlIntent`].
-#[derive(Resource, Debug, Clone, Reflect)]
-#[reflect(Resource)]
-pub struct DamControlIntent {
-    /// Gated spillway bays.
-    pub gate_open01: f32,
-    /// Low-level / bottom outlet.
-    pub outlet_open01: f32,
-    /// Mid-level outlet (augment when turbines trip).
-    pub mid_outlet_open01: f32,
-    /// Aggregate effective turbine Q (mirrors bank).
-    pub turbine_flow_setpoint_m3s: f32,
-    pub turbines: [crate::systems::water::DamTurbineUnit;
-        crate::systems::water::DAM_TURBINE_UNIT_COUNT],
-    /// Which turbine slot the ops card adjusts (0..N-1).
-    pub focus_turbine: u8,
-}
-
-impl Default for DamControlIntent {
-    fn default() -> Self {
-        Self {
-            gate_open01: 0.0,
-            outlet_open01: 1.0,
-            mid_outlet_open01: 0.0,
-            turbine_flow_setpoint_m3s: 0.0,
-            turbines: [crate::systems::water::DamTurbineUnit::default();
-                crate::systems::water::DAM_TURBINE_UNIT_COUNT],
-            focus_turbine: 0,
+/// Latch [`DamFloodStage`] from generic [`crate::scenario::ScenarioStageMarked`] steps.
+fn observe_mark_stage_system(
+    mut marks: MessageReader<crate::scenario::ScenarioStageMarked>,
+    mut book: ResMut<DamFloodBenchmarkBook>,
+) {
+    for m in marks.read() {
+        if let Some(stage) = DamFloodStage::from_mark_name(&m.name) {
+            book.enter_stage(stage, m.tick);
         }
-    }
-}
-
-impl DamControlIntent {
-    pub fn sync_turbine_aggregate(&mut self) {
-        self.turbine_flow_setpoint_m3s = self
-            .turbines
-            .iter()
-            .map(|t| t.effective_m3s())
-            .sum();
-    }
-
-    pub fn set_legacy_turbine_setpoint(&mut self, q_m3s: f32) {
-        self.turbines[0].setpoint_m3s = q_m3s.max(0.0);
-        if self.turbines[0].available01 <= 0.0 {
-            self.turbines[0].available01 = 1.0;
-        }
-        for t in self.turbines.iter_mut().skip(1) {
-            t.setpoint_m3s = 0.0;
-        }
-        self.sync_turbine_aggregate();
-    }
-
-    #[must_use]
-    pub fn lost_turbine_m3s(&self) -> f32 {
-        let commanded: f32 = self.turbines.iter().map(|t| t.setpoint_m3s.max(0.0)).sum();
-        let effective: f32 = self.turbines.iter().map(|t| t.effective_m3s()).sum();
-        (commanded - effective).max(0.0)
     }
 }
 
@@ -230,9 +184,8 @@ pub struct DamFloodPlugin;
 impl Plugin for DamFloodPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DamFloodBenchmarkBook>()
-            .init_resource::<DamControlIntent>()
+            .add_message::<crate::scenario::ScenarioStageMarked>()
             .add_systems(PreStartup, insert_dam_flood_faction_start_system)
-            .init_resource::<DamFloodPlayerOwner>()
             .init_resource::<scene_seed::DamFloodWaterConfigLatch>()
             .init_resource::<DamFloodValleyAuthorLatch>()
             .add_systems(
@@ -247,11 +200,7 @@ impl Plugin for DamFloodPlugin {
                         .after(author_dam_flood_valley_rearm_water_system),
                     spawn_dam_flood_cooling_intakes_system
                         .after(enqueue_dam_flood_water_config_system),
-                    // CLOSE-S2: the dam is built by construction + logistics (no forced Operational).
-                    apply_dam_control_intent_to_sites_system
-                        .after(spawn_dam_flood_cooling_intakes_system),
-                    sync_dam_control_to_barrier_intent_system
-                        .after(apply_dam_control_intent_to_sites_system),
+                    observe_mark_stage_system,
                     mirror_water_into_dam_book_system,
                     mirror_stands_into_dam_book_system.after(mirror_water_into_dam_book_system),
                     // CLOSE-S1: strike failsafe + breach-on-impact removed — the script's
@@ -260,8 +209,7 @@ impl Plugin for DamFloodPlugin {
                 ),
             )
             .register_type::<DamFloodStage>()
-            .register_type::<DamFloodBenchmarkBook>()
-            .register_type::<DamControlIntent>();
+            .register_type::<DamFloodBenchmarkBook>();
     }
 }
 

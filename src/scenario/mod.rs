@@ -30,5 +30,12 @@ pub use validation::{
     validate_scenario, ScenarioValidationReport, ScenarioValidationSeverity,
 };
 
+/// Emitted by [`ScenarioStep::MarkStage`]; scenario observers latch named stages.
+#[derive(bevy::prelude::Message, Clone, Debug)]
+pub struct ScenarioStageMarked {
+    pub name: String,
+    pub tick: u64,
+}
+
 #[cfg(test)]
 mod tests;

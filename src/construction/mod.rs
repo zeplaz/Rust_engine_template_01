@@ -95,14 +95,15 @@ mod dam_barrier;
 pub mod water_obstacles;
 pub mod rubble;
 pub use dam_barrier::{
-    attach_dam_body_on_commit_system, dam_integrity_progress_system,
+    apply_dam_control_requests_system, attach_dam_body_on_commit_system,
+    centred_span_footprint, dam_integrity_progress_system,
     release_barrier_of_removed_dams_system, publish_dam_column_crests_system, dam_face_velocities_m_s,
     link_dam_hydro_site_system,
     dam_column_crest_fraction,
     derate_turbines_from_dam_damage_system, dam_kind_site_suitable, dam_spans_banks,
     erode_dam_columns_by_flow,
     install_barrier_from_operational_dam_system, leak_flow_from_integrity,
-    mirror_dam_control_to_barrier_system, DamBody, DamControl, DamKind,
+    mirror_dam_control_to_barrier_system, DamBody, DamControl, DamControlRequest, DamKind,
 };
 mod structural_role;
 pub use structural_role::{SiteStructuralRoles, StructuralRole};
@@ -618,6 +619,8 @@ impl Plugin for BuildPlanningPlugin {
                     derate_turbines_from_dam_damage_system
                         .after(dam_integrity_progress_system)
                         .after(link_dam_hydro_site_system),
+                    apply_dam_control_requests_system
+                        .before(mirror_dam_control_to_barrier_system),
                     mirror_dam_control_to_barrier_system
                         .after(derate_turbines_from_dam_damage_system),
                     structural_role::ensure_default_structural_roles_system
@@ -647,7 +650,9 @@ impl Plugin for BuildPlanningPlugin {
                     .run_if(in_simulation_or_editor),
             )
             .init_resource::<StructuralCollapseQueue>()
+            .init_resource::<dam_barrier::LastDamControlRequest>()
             .add_message::<SiteDestroyed>()
+            .add_message::<DamControlRequest>()
             .register_type::<DamBody>()
             .register_type::<DamControl>()
             .register_type::<DamKind>()

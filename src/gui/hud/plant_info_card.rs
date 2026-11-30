@@ -21,7 +21,7 @@ use crate::economy::resource_flow::{FacilityFlowState, ResourceFlowNode};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::construction::SiteStageProgress;
-use crate::scenario::dam_flood::DamFloodPlayerOwner;
+use crate::ai::faction::LocalPlayerOwner;
 use crate::strategic::{ConstructionSite, SiteMaterialStarved, SiteResourceManifest};
 
 #[derive(Component)]
@@ -47,7 +47,7 @@ pub fn sync_facility_info_card_system(
         Option<&FacilityFlowState>,
         Option<&FacilityInputs>,
     )>,
-    player_owner: Option<Res<DamFloodPlayerOwner>>,
+    player_owner: Option<Res<LocalPlayerOwner>>,
     other_sites: Query<&crate::economy::logistics::orders::LogisticsOrderSite, Without<ConstructionSite>>,
     roots: Query<Entity, With<FacilityInfoCardRoot>>,
     mut texts: Query<&mut Text, With<FacilityInfoCardText>>,

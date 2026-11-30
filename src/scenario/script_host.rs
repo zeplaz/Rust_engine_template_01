@@ -3,10 +3,9 @@ use std::collections::VecDeque;
 
 use crate::sim::effects::SimEffectQueue;
 use crate::strategic::StrategicRasterConfig;
-use crate::scenario::dam_flood::{
-    dam_channel_span_footprint, DamControlIntent, DamFloodBenchmarkBook, DamFloodPlayerOwner,
-    DamFloodStage,
-};
+use crate::ai::faction::LocalPlayerOwner;
+use crate::construction::{centred_span_footprint, DamControlRequest};
+use crate::construction::BuildingDefinitionRegistry;
 use crate::systems::water::{
     apply_slow_domain_time_skip, BarrierBreachRequest, BarrierBreachSpec, BarrierInstallRequest,
     BarrierInstallSpec, SlowDomainTimeSkip,
@@ -163,13 +162,14 @@ pub fn drain_script_steps(
     stations: Option<Res<WeatherPollingStations>>,
     raster: Option<Res<StrategicRasterConfig>>,
     objective_entities: Query<Entity, With<ScenarioObjectiveMarker>>,
-    mut dam_control: Option<ResMut<DamControlIntent>>,
     mut time_skip: Option<ResMut<SlowDomainTimeSkip>>,
-    mut dam_book: Option<ResMut<DamFloodBenchmarkBook>>,
-    player_owner: Option<Res<DamFloodPlayerOwner>>,
+    player_owner: Option<Res<LocalPlayerOwner>>,
+    catalog: Option<Res<BuildingDefinitionRegistry>>,
     mut barrier_install: Option<ResMut<BarrierInstallRequest>>,
     mut barrier_breach: Option<ResMut<BarrierBreachRequest>>,
     mut commit: MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
+    mut dam_control_req: MessageWriter<DamControlRequest>,
+    mut stage_marks: MessageWriter<super::ScenarioStageMarked>,
 ) {
     if !host.running {
         return;
@@ -278,16 +278,13 @@ pub fn drain_script_steps(
                 .as_ref()
                 .and_then(|p| p.0)
                 .unwrap_or_else(|| commands.spawn(Name::new("ScenarioSiteOwner")).id());
-            let is_dam = catalog_id
+            let archetype = catalog_id
                 .as_deref()
-                .is_some_and(|id| id.to_ascii_lowercase().contains("dam"));
-            let archetype = if is_dam {
-                crate::strategic::SiteArchetype::Dam
-            } else {
-                crate::strategic::SiteArchetype::Factory
-            };
-            let (origin, footprint) = if is_dam {
-                dam_channel_span_footprint((origin_x, origin_z), width.max(1), depth.max(1))
+                .and_then(|id| catalog.as_ref().and_then(|c| c.get(id)))
+                .map(|d| d.site_archetype)
+                .unwrap_or(crate::strategic::SiteArchetype::Factory);
+            let (origin, footprint) = if archetype == crate::strategic::SiteArchetype::Dam {
+                centred_span_footprint((origin_x, origin_z), width.max(1), depth.max(1))
             } else {
                 (
                     crate::strategic::BuildSiteTile {
@@ -310,9 +307,6 @@ pub fn drain_script_steps(
                 catalog_id,
                 placement: None,
             });
-            if let Some(book) = dam_book.as_mut() {
-                book.enter_stage(DamFloodStage::S1Build, tick);
-            }
             host.execution_log.push(format!(
                 "CommitSite: origin=({},{}) {}x{} archetype={archetype:?}",
                 origin.x, origin.z, footprint.width, footprint.depth
@@ -323,23 +317,21 @@ pub fn drain_script_steps(
             outlet_open01,
             turbine_flow_setpoint_m3s,
         } => {
-            if let Some(ctrl) = dam_control.as_mut() {
-                ctrl.gate_open01 = gate_open01.clamp(0.0, 1.0);
-                ctrl.outlet_open01 = outlet_open01.clamp(0.0, 1.0);
-                // Legacy scenario step: single turbine setpoint lands on unit 0.
-                ctrl.set_legacy_turbine_setpoint(turbine_flow_setpoint_m3s.max(0.0));
-            }
-            if let Some(book) = dam_book.as_mut() {
-                let closed = outlet_open01 <= 0.2 && gate_open01 <= 0.2;
-                if closed {
-                    book.enter_stage(DamFloodStage::S2Impound, tick);
-                } else {
-                    book.enter_stage(DamFloodStage::S4Operate, tick);
-                }
-            }
+            dam_control_req.write(DamControlRequest::legacy(
+                gate_open01,
+                outlet_open01,
+                turbine_flow_setpoint_m3s,
+            ));
             host.execution_log.push(format!(
                 "SetDamControl: gate={gate_open01:.2} outlet={outlet_open01:.2} turbine={turbine_flow_setpoint_m3s:.1}"
             ));
+        }
+        ScenarioStep::MarkStage { name } => {
+            stage_marks.write(super::ScenarioStageMarked {
+                name: name.clone(),
+                tick,
+            });
+            host.execution_log.push(format!("MarkStage: {name}"));
         }
         ScenarioStep::InstallBarrier {
             world_z,
@@ -452,9 +444,6 @@ pub fn drain_script_steps(
                 None,
                 mapped,
             );
-            if let Some(book) = dam_book.as_mut() {
-                book.enter_stage(DamFloodStage::S9DryBurn, tick);
-            }
             host.execution_log.push(format!(
                 "IgniteAt: tile=({}, {}) spark={spark} cause={cause_id} pushed={pushed}",
                 tile_x, tile_z

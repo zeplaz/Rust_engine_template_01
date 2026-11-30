@@ -70,6 +70,11 @@ pub use perception::{perceive_faction, FactionPerception, FrontCell};
 pub use rng::{AiSeed, DetRng};
 pub use start::{FactionHq, FactionStartConfig, FactionStartPlugin};
 
+/// Entity that owns the local player's construction sites / formations.
+/// Scenarios and start configs set this; play UI must not import scenario types for it.
+#[derive(Resource, Debug, Clone, Copy, Default)]
+pub struct LocalPlayerOwner(pub Option<Entity>);
+
 /// Default sim ticks ([`SimStepClock`] steps, one simulated second each) between two decisions of
 /// one faction.
 pub const DEFAULT_DECISION_INTERVAL_TICKS: u64 = 60;
@@ -676,6 +681,7 @@ impl Plugin for FactionAiPlugin {
             .init_resource::<FactionBehaviourChangeLog>()
             .init_resource::<AiSeed>()
             .init_resource::<FactionAiRoster>()
+            .init_resource::<LocalPlayerOwner>()
             .configure_sets(
                 Update,
                 // LOOP-06 AI tier: after ZoneAndReadModel (combat); cross-tier edges also in
