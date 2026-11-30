@@ -101,15 +101,22 @@ pub fn read_strike_package_overlay(
 }
 
 pub fn write_strike_package_overlay_on_save_flush(
-    flush: Res<crate::io::save::SaveFlushRequested>,
-    settings: Res<crate::io::save::WorldSaveBundleSettings>,
+    flush: Option<Res<crate::io::save::SaveFlushRequested>>,
+    settings: Option<Res<crate::io::save::WorldSaveBundleSettings>>,
     book: Res<StrikePackageBook>,
     platforms: Query<(Entity, &FireCapable, Option<&ArtilleryMagazine>)>,
     tasks: Query<(Entity, &ActiveMissionTask)>,
 ) {
+    // Save pipeline is optional — combat/formation harnesses mount FireMission without io::save.
+    let Some(flush) = flush else {
+        return;
+    };
     if !flush.0 {
         return;
     }
+    let Some(settings) = settings else {
+        return;
+    };
     let dir = settings.bundle_dir.clone();
     let snap: Vec<(u64, &FireCapable, Option<&ArtilleryMagazine>)> = platforms
         .iter()
