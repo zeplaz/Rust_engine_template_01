@@ -79,14 +79,25 @@ Review fixes done (save/load, deterministic site pick, witness code removed: CQ-
 
 ### 4. Dam-flood benchmark — [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md)
 
-DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visible build speed, HQ→dam corridor. **DF-10** (lock baseline v1) blocked on a baseline capture; DF-3 capture Accept open.
+DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visible build speed, HQ→dam corridor. **DF-10** (lock baseline v1) blocked on a baseline capture; DF-3 capture Accept open. **Promote before lock:** [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) — hold DF-10 until P1–P3 land with unchanged playcheck scores.
 
 | Item | Who | Note |
 |:---|:---|:---|
 | Full dam playcheck to S4+ (ticks≥1200, min-secs≥180) | coder | **LANDED** 11-30 long playcheck (~184s, tick≈5258): dam S0/S2–S5/S7/S8 **pass**; stage `S7Collapse`; gravel+rail `connected=2`; residual `trucks_on_road=0`, S9 skip, DF-3 Accept + DF-10 baseline lock |
-| DF-3 Accept + DF-10 baseline lock | operator / coder | Capture Accept then freeze baseline v1 |
+| DF-3 Accept + DF-10 baseline lock | operator / coder | Capture Accept then freeze baseline v1 — **after** promote P1–P3 |
 | Forest fire realism dial (3 moisture plots) | coder | **LANDED** 11-30 — production `moisture_spread_mul` + DamFlood SW plots (dry 0.14 / mod 0.38 / moist 0.55, same Forest, firebreaks). Scenario only lights them; **retune constants after live dam eye**, not RON. Target: dry can run, moderate crawls/starves, moist gutters |
 | World-gen shore cliffs / river holes | coder | **LANDED** 11-30 — `apply_water_grid` local incision + bank ramp (was global water-line shelf → cliffs); DamFlood terrace soft ramp. Eye-check generated + dam maps |
+
+### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P1 next)
+
+Peel gameplay + editor APIs out of `scenario/dam_flood/` (smell test 1). Accept per phase: lib tests + `playcheck.py --scene dam` matrix unchanged.
+
+| Phase | Who | Note |
+|:---|:---|:---|
+| **P1** authority leaks | coder | `LocalPlayerOwner`; delete `DamControlIntent` → `DamControlRequest`; span placement; catalog archetype; `nearest_dry_tile` → water; `MarkStage` + RON |
+| **P2** terrain stamp | coder | `TerrainStampRequest` + `TerrainEdited`; valley becomes a stamp |
+| **P3** scenario map file | coder | `ScenarioMapV1`; `--scenario`; harness seeding out of `test_harness` |
+| **P4** domain surfaces | coder | cooling intakes from defs; `StandCensus`; gauge surge flag |
 
 ### 5. Smaller open items
 
