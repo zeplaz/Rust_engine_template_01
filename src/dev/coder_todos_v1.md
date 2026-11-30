@@ -1,6 +1,6 @@
 # Open work board
 
-**Updated:** 2026-11-30 (repo cleanup + plan triage §5a/5b) · **Branch:** `master` · **Bevy 0.20**.
+**Updated:** 2026-11-30 (program sequence) · **Branch:** `master` · **Bevy 0.20**.
 
 This is the one list of open work. Each item links the plan that owns it; the plan has the detail.
 How to check a run: [`AGENTS.md`](../../AGENTS.md) "Review path" (`sim_run_dump.json` → `tools/sim_review/score_dump.py`).
@@ -10,9 +10,37 @@ either closed below or retired with the witness system.
 
 ---
 
-**Parallel packets (2026-11-27):** [`parallel_board_packets_v1.md`](parallel_board_packets_v1.md) — F7/F8 · roads · dam DF-3/10 · RND-02/12 · small open · OCC Phased.
+**How to sequence everything:** [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) — waves W0–W5 + side lanes (maps operator list #1–#32).
+**Parallel packets (legacy):** [`parallel_board_packets_v1.md`](parallel_board_packets_v1.md).
 
-## Open
+## NOW (primary — do in order)
+
+| # | Item | Plan | Note |
+|:---|:---|:---|:---|
+| 1 | DamFlood P1 playcheck score lock | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | Code in (`36c64cd9`); re-run `playcheck.py --scene dam` vs last green |
+| 2 | DamFlood P2 terrain stamp | same | `TerrainStampRequest` + `TerrainEdited`; valley = one stamp = editor brush |
+| 3 | DamFlood P3 scenario map + `--scenario` | same | after P2 |
+| 4 | DamFlood P4 domain surfaces | same | cooling / StandCensus / surge / dump |
+| 5 | DF-3 Accept → DF-10 baseline | [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **after** P1–P3 scores stable |
+| 6 | Delete fake Stage-7 belief seed | sequence W2 | S rule-break; can run if #1 is wall-clock blocked |
+| 7 | Delete/replace fake 8×8 FoW/jamming seed | sequence W2 | same rule |
+
+**Just closed:** #23 lib tests — `SaveFlushRequested` Option (`04116736`); full lib **2448 / 0 failed**. Warnings + push (#24) still open.
+
+## NEXT (after W1/W2)
+
+| # | Item | Wave |
+|:---|:---|:---|
+| 10 | Placement slope + road-access real checks | W3 |
+| 9 | Town growth reacts to player | W3 |
+| 8 | Save/Load from play | W3 |
+| 11 | Map editor brush + scenario Load/Run/Stop | W4 (needs P2) |
+
+## LATER / SIDE LANES
+
+See sequence plan W5 + side-lane table (#12–#22, #25–#31). Do not start L items while NOW #1–#5 are open unless the operator says so.
+
+## Open (detail by program)
 
 ### 0a. Corridor link intent — [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) (**ADOPTED** · residual on §4 DF-10)
 
@@ -88,13 +116,13 @@ DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visib
 | Forest fire realism dial (3 moisture plots) | coder | **LANDED** 11-30 — production `moisture_spread_mul` + DamFlood SW plots (dry 0.14 / mod 0.38 / moist 0.55, same Forest, firebreaks). Scenario only lights them; **retune constants after live dam eye**, not RON. Target: dry can run, moderate crawls/starves, moist gutters |
 | World-gen shore cliffs / river holes | coder | **LANDED** 11-30 — `apply_water_grid` local incision + bank ramp (was global water-line shelf → cliffs); DamFlood terrace soft ramp. Eye-check generated + dam maps |
 
-### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P2 next)
+### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P1 playcheck → P2)
 
-Peel gameplay + editor APIs out of `scenario/dam_flood/` (smell test 1). Accept per phase: lib tests + `playcheck.py --scene dam` matrix unchanged.
+Peel gameplay + editor APIs out of `scenario/dam_flood/` (smell test 1). Sequence: [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) W1. Accept per phase: lib tests + `playcheck.py --scene dam` matrix unchanged.
 
 | Phase | Who | Note |
 |:---|:---|:---|
-| **P1** authority leaks | coder | **LANDED** 11-30 — `LocalPlayerOwner`; `DamControlRequest`; `centred_span_footprint`; catalog archetype; `nearest_dry_tile` → water; `MarkStage` + RON; grep clean in gui/construction/systems. Playcheck matrix still due |
+| **P1** authority leaks | coder | **CODE DONE** 11-30 (`36c64cd9`) — grep clean. **Accept open:** re-run dam playcheck vs last green |
 | **P2** terrain stamp | coder | `TerrainStampRequest` + `TerrainEdited`; valley becomes a stamp |
 | **P3** scenario map file | coder | `ScenarioMapV1`; `--scenario`; harness seeding out of `test_harness` |
 | **P4** domain surfaces | coder | cooling intakes from defs; `StandCensus`; gauge surge flag |
@@ -196,6 +224,8 @@ Four reviewers read all 702 archived docs and checked each feature against `src/
 
 | What | Where |
 |:---|:---|
+| Lib tests green again: Fire Mission save flush optional (`SaveFlushRequested`); 2448 passed / 0 failed | `04116736` · formation + strategic_bundle harnesses |
+| DamFlood promote P1 code (authority leaks out of `scenario/dam_flood`) | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · `36c64cd9` — playcheck Accept still open |
 | CI green: `-D warnings` clean, lib tests 18 → 0 failed, Python steps fixed (jsonschema, `repo_root()` fallback) | [`plan_ci_test_triage_v1.md`](plan_ci_test_triage_v1.md) · `476ac36d`, `5d0263f2`, `cad07f75`, `d11695fe` |
 | Cursor-wave cleanup 70/70 (CQ-78/79/84 on 11-24) | [`plan_cleanup_cursor_wave_v1.md`](plan_cleanup_cursor_wave_v1.md) |
 | Bevy 0.20 migration incl. the M0 lib-test defer log | [`plan_bevy_020_migration_v1.md`](plan_bevy_020_migration_v1.md) · [`mig_bevy_020_m0_test_defer.md`](mig_bevy_020_m0_test_defer.md) |

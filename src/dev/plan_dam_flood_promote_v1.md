@@ -3,7 +3,8 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-DAM-FLOOD-PROMOTE-v1** |
-| **Status** | **OPEN** 2026-11-30 — P1 landed (lib/grep); playcheck matrix pending |
+| **Status** | **OPEN** 2026-11-30 — P1 code landed; **next = playcheck score lock**, then P2 |
+| **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) W1 |
 | **Parent law** | [`plan_scenario_vs_systems_and_research_v1.md`](plan_scenario_vs_systems_and_research_v1.md) smell test 1 |
 | **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §4a · index [`development_plan_index.md`](development_plan_index.md) |
 | **Goal** | `src/scenario/dam_flood/` holds only what is unique to *this* scenario (stage enum, benchmark latches, valley parameters). Everything a player, the AI or a **scenario editor** needs moves into gameplay domains or the generic scenario system. |
