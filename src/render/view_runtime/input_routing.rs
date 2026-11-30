@@ -233,7 +233,7 @@ mod tests {
     use crate::gui::hud::simulation_pointer_gate::{
         simulation_chrome_blocks_map_pointer, SimulationMapPointerGate,
     };
-    use crate::gui::hud::simulation_shell_phase2::ContextTrayState;
+    use crate::gui::hud::context_tray::ContextTrayState;
     use crate::gui::hud::panel_state::HudPanelState;
     use crate::gui::{CommandLeftStackState, MinimapShellState};
     use bevy::math::Vec2;

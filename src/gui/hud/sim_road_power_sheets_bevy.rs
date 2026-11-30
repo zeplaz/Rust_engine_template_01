@@ -21,7 +21,7 @@ use crate::gui::hud::sim_hud_copy::{
 };
 use crate::gui::hud::sim_power_tool_sheet::{SimPowerToolSheetState, POWER_TOOL_SHEET_W_PX};
 use crate::gui::hud::sim_road_tool_sheet::{SimRoadToolSheetState, ROAD_TOOL_SHEET_W_PX};
-use crate::gui::hud::simulation_shell_phase2::build_rail_slot_anchor_xy;
+use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
 use crate::gui::style::widgets::{
     panel_bundle, spawn_button, spawn_button_with, spawn_header, spawn_label_row, spawn_note,
     spawn_toggle, ui_button_fired, ToggleState, UiButton, UiButtonVariant, UiKit, UiTooltip, GAP,
@@ -735,5 +735,28 @@ mod tests {
     #[test]
     fn hud_nat_003_tray_build_bevy_flag() {
         assert!(crate::gui::hud::context_tray_build_egui::CONTEXT_TRAY_BUILD_USE_BEVY);
+    }
+}
+
+/// Road and power line-tool sheets (Bevy UI).
+pub struct LineToolSheetsPlugin;
+
+impl Plugin for LineToolSheetsPlugin {
+    fn build(&self, app: &mut App) {
+        use crate::gui::hud::panel_drag::drag_hud_panels_system;
+        app.init_resource::<crate::gui::hud::sim_road_tool_sheet::SimRoadToolSheetState>()
+            .init_resource::<crate::gui::hud::sim_power_tool_sheet::SimPowerToolSheetState>()
+            .add_systems(
+                Update,
+                (
+                    sync_sim_road_sheet_bevy.after(drag_hud_panels_system),
+                    sync_sim_power_sheet_bevy.after(drag_hud_panels_system),
+                    sim_road_sheet_actions,
+                    sim_road_sheet_type_actions,
+                    sync_sim_road_sheet_type_list.after(sim_road_sheet_type_actions),
+                    sim_power_sheet_actions,
+                )
+                    .run_if(crate::gui::ui_gates::in_simulation_or_editor),
+            );
     }
 }

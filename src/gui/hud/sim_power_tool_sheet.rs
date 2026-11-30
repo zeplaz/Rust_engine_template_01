@@ -52,7 +52,7 @@ pub struct SimPowerToolSheetDrawParams<'w> {
 #[must_use]
 pub fn power_tool_sheet_anchor(strip: &BuildStripState, left_stack_collapsed: bool) -> bevy::prelude::Vec2 {
     let _ = strip;
-    super::simulation_shell_phase2::build_rail_slot_anchor_xy(
+    super::build_rail::build_rail_slot_anchor_xy(
         ToolContext::Utilities,
         left_stack_collapsed,
     )

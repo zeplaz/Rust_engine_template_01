@@ -215,3 +215,15 @@ mod tests {
         assert_eq!(card.plant_name, "PWR-4 Loop");
     }
 }
+
+/// Plant focus card visibility.
+pub struct PlantFocusCardPlugin;
+
+impl Plugin for PlantFocusCardPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<PlantFocusCardSnapshot>().add_systems(
+            Update,
+            sync_plant_focus_card_visibility.run_if(crate::gui::ui_gates::in_simulation_or_editor),
+        );
+    }
+}

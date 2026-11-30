@@ -25,7 +25,7 @@ use crate::engine::states::BaseState;
 use crate::gui::hud::simulation_pointer_gate::{
     add_pointer_gate_systems, PointerGateSet, SimulationMapPointerGate,
 };
-use crate::gui::hud::simulation_shell_phase2::ContextTrayState;
+use crate::gui::hud::context_tray::ContextTrayState;
 use crate::gui::{
     CommandLeftStackState, InputBindings, MainWorldCameraOrthoTrace, MapCameraDesiredRes,
     MinimapShellState, SimulationMapViewport,

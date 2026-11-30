@@ -137,7 +137,7 @@ RN-SHD | src/render/shaders/ | 156 | WGSL shader registry | ←RN-*
 # ═════════════════════════════════════════════════════════════════════════════
 # GU — gui  (~35k LOC)
 # ═════════════════════════════════════════════════════════════════════════════
-GU-SHL | src/gui/hud/simulation_shell_phase2.rs | 3045 | GOD FILE: ops strip + context tray + build rail + minimap chrome (P2A) | →RN-MMC (S4a)
+GU-SHL | src/gui/hud/{ops_strip,context_tray,build_rail,layout,minimap_window}.rs | ~1.6k | play HUD widgets, one module + plugin each; `SimHudPlugin` in hud/mod.rs (split from `simulation_shell_phase2.rs` 2026-11-30) | —
 GU-HUD | src/gui/hud/ (~80 files: dock_shell 682, shell_framework 528, hud_root_tick, panels, trays, sheets, icon atlases, budgets, caches…) | ~14000 | HUD shell, docks, panels, tool sheets | →CB, →STR (T5)
 GU-HDD | src/gui/hud/ (hud_dev_overlay 584, frame_budget_diagnostics 492, stage5/6/7 consumers, sim_view_sync_debug, viewport_*_debug, layout_debug) | 2500 | HUD dev/diag panels [K05][K06][K07] | →DV (D3)
 GU-IGH | src/gui/in_game_hud.rs | 1830 | in-game HUD root orchestration | →GU-HUD

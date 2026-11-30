@@ -17,7 +17,7 @@ use crate::gui::hud::plant_focus_card::PlantFocusCardSnapshot;
 use crate::gui::hud::power_hud_icon_atlas::{spawn_power_hud_gauge_row, PowerHudIconId};
 use crate::gui::hud::power_node_hover::PowerNodeHoverState;
 use crate::gui::hud::simulation_pointer_gate::SimulationMapPointerGate;
-use crate::gui::hud::simulation_shell_phase2::{
+use crate::gui::hud::{
     ContextTrayState, ContextTrayTab, CONTEXT_TRAY_BODY_H_PX,
 };
 use crate::gui::panel_presence::PanelPresence;
@@ -246,7 +246,7 @@ pub(crate) fn sync_context_tray_power_repair_list(
     queue: Option<Res<PowerRepairQueue>>,
     palette: Res<UiPalette>,
     mut presence: ResMut<PanelPresence>,
-    fonts: Query<&TextFont, With<crate::gui::hud::simulation_shell_phase2::ContextTrayBodyLine>>,
+    fonts: Query<&TextFont, With<crate::gui::hud::context_tray::ContextTrayBodyLine>>,
     mut root: Query<(Entity, &mut Visibility, &mut Node), With<ContextTrayPowerRepairList>>,
     mut stamp: Local<RepairListStamp>,
 ) {
@@ -422,5 +422,26 @@ pub(crate) fn context_tray_power_repair_clicks(
                 job.priority = p.clamp(1, 100) as u8;
             }
         }
+    }
+}
+
+/// Play chrome bound to the pointer gate: plant card, power hover, crosshair, tray power-repair list.
+pub struct SimPlayChromePlugin;
+
+impl Plugin for SimPlayChromePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                sync_sim_play_plant_card,
+                sync_sim_play_power_hover,
+                sync_sim_play_crosshair,
+                sync_context_tray_power_repair_list,
+                context_tray_power_repair_clicks,
+            )
+                .chain()
+                .after(crate::gui::hud::simulation_pointer_gate::PointerGateSet::Publish)
+                .run_if(in_state(crate::engine::states::BaseState::Simulation)),
+        );
     }
 }

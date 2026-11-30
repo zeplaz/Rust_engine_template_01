@@ -1,0 +1,485 @@
+//! Ops strip (top bar): time + speed controls, alerts badge, intel focus, weather and power read-outs,
+//! Fire Control button and the zone-shade filter toggle.
+
+use bevy::prelude::*;
+use crate::gui::DeprecatedInteraction;
+use bevy::ui_widgets::Button;
+use crate::gui::ui_gates::in_simulation_or_editor;
+use crate::gui::view_authority::commit_world_main_map_focus;
+use crate::gui::{
+    UiPalette,
+    WorldRepresentationFrame,
+};
+use crate::render::view_runtime::{ViewProjectionAuthority, ViewRuntimeTrace};
+use crate::strategic::{
+    ActiveMissions, NarrativeObservationBus, StrategicOverlayDisplayPolicy, WorldFields,
+};
+use crate::systems::sim_control::{SimControlState, SimTick};
+use crate::entities::production::power::failure_modes::RenewableWeatherFactors;
+use crate::systems::weather::{
+    format_ops_power_derate_line, format_tactical_wx_line, WeatherPlayerReadFrame,
+    WeatherPrecipVisualSample,
+};
+use super::panel_state::HudPanelState;
+
+use super::context_tray::{ContextTrayState, ContextTrayTab, open_alerts_tray};
+
+pub struct OpsStripPlugin;
+
+impl Plugin for OpsStripPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ZoneShadeToggle>()
+            .init_resource::<OpsStripIntelFocusRequest>()
+            .configure_sets(Update, OpsStripZoneLinesSet)
+            .add_systems(
+                Update,
+                (
+                    ops_strip_zone_click_system,
+                    ops_strip_time_action_click_system,
+                    ops_strip_fire_control_click_system,
+                    sync_ops_fire_jewel_lit,
+                    apply_ops_strip_intel_focus_system
+                        .before(crate::gui::tactical::map_camera::MapCameraSystemSet::ApplyInput),
+                    update_ops_strip_zone_lines_system.in_set(OpsStripZoneLinesSet),
+                    sync_ops_strip_zone_hover_system,
+                    sync_ops_strip_alert_badge_system,
+                    zone_shade_toggle_click_system,
+                    sync_zone_shade_toggle_label,
+                )
+                    .run_if(in_simulation_or_editor),
+            );
+    }
+}
+
+const INTEL_FOCUS_CHUNK_TILE_PX: f32 = 32.0;
+
+pub const OPS_STRIP_TOP_OFFSET_PX: f32 = 2.0;
+
+/// P1 ops strip zones: time | alerts | intel | weather | power | tray affordance.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpsStripZone {
+    Time,
+    Alerts,
+    Intel,
+    Weather,
+    Power,
+    TrayAffordance,
+}
+
+/// Ops-strip time transport controls (slow / pause / fast / reset 1×).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpsStripTimeAction {
+    Slower,
+    TogglePause,
+    Faster,
+    Reset1x,
+}
+
+/// Opens the Fire Control strike-package panel from play chrome.
+#[derive(Component)]
+pub struct OpsStripFireControlButton;
+
+#[derive(Component)]
+pub struct OpsStripTime;
+
+#[derive(Component)]
+pub struct OpsStripAlerts;
+
+#[derive(Component)]
+pub struct OpsStripIntel;
+
+#[derive(Component)]
+pub struct OpsStripWeather;
+
+#[derive(Component)]
+pub struct OpsStripPower;
+
+/// Filter control on the ops strip. One flag, not a window.
+#[derive(Component)]
+pub struct ZoneShadeToggleButton;
+
+#[derive(Component)]
+pub struct ZoneShadeToggleLabel;
+
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct ZoneShadeToggle {
+    pub visible: bool,
+}
+
+impl Default for ZoneShadeToggle {
+    fn default() -> Self {
+        Self { visible: false }
+    }
+}
+
+#[derive(Component)]
+pub struct OpsStripTrayAffordance;
+
+#[derive(Component)]
+pub struct OpsStripAlertBadge;
+
+#[derive(Component)]
+pub struct OpsStripAlertBadgeText;
+
+#[derive(Resource, Default, Debug)]
+pub struct OpsStripIntelFocusRequest {
+    pub pending_world: Option<Vec2>,
+}
+
+fn request_intel_focus(
+    tray: &mut ContextTrayState,
+    world: &WorldRepresentationFrame,
+    intel_req: &mut OpsStripIntelFocusRequest,
+) {
+    tray.on_tab_pressed(ContextTrayTab::Intel);
+    let tile = INTEL_FOCUS_CHUNK_TILE_PX;
+    let fc = world.focus_chunk;
+    intel_req.pending_world = Some(Vec2::new(
+        fc.x as f32 * tile + tile * 0.5,
+        fc.y as f32 * tile + tile * 0.5,
+    ));
+}
+
+/// Ordering anchor for ops-strip zone line refresh (S7P grid toast runs after).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct OpsStripZoneLinesSet;
+
+#[must_use]
+pub fn format_sim_tick_line(tick: u64, paused: bool, speed: f32) -> String {
+    let run = if paused { "PAUSE" } else { "RUN" };
+    format!("T+{:05}  {:<5}  v={:.1}x", tick, run, speed)
+}
+
+#[derive(Default, Clone)]
+struct OpsStripZoneCache {
+    time_fp: Option<(u64, bool, i32)>,
+    time_line: String,
+    alerts_fp: Option<(usize, u32, u32, u64)>,
+    alerts_line: String,
+    intel_fp: Option<(bool, i32, i32)>,
+    intel_line: String,
+    weather_fp: Option<(i32, i32, i32)>,
+    weather_line: String,
+    power_fp: Option<i32>,
+    power_line: String,
+    tray_line: String,
+}
+
+fn update_ops_strip_zone_lines_system(
+    tick: Res<SimTick>,
+    ctrl: Res<SimControlState>,
+    policy: Res<StrategicOverlayDisplayPolicy>,
+    logistics: Option<Res<crate::strategic::LogisticsAiRuntime>>,
+    missions: Option<Res<ActiveMissions>>,
+    narrative: Option<Res<NarrativeObservationBus>>,
+    player_log: Option<Res<crate::sim::effects::PlayerEventLog>>,
+    weather: Option<Res<WeatherPrecipVisualSample>>,
+    wx_read: Option<Res<WeatherPlayerReadFrame>>,
+    renewables: Option<Res<RenewableWeatherFactors>>,
+    world_fields: Option<Res<WorldFields>>,
+    tray: Res<ContextTrayState>,
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut qs: ParamSet<(
+        Query<&mut Text, With<OpsStripTime>>,
+        Query<&mut Text, With<OpsStripAlerts>>,
+        Query<&mut Text, With<OpsStripIntel>>,
+        Query<&mut Text, With<OpsStripWeather>>,
+        Query<&mut Text, With<OpsStripPower>>,
+        Query<&mut Text, With<OpsStripTrayAffordance>>,
+    )>,
+    mut cache: Local<OpsStripZoneCache>,
+) {
+    // The tick readout only needs ~15 Hz: re-shaping the text every sim tick costs more than
+    // everything else on the strip (bevy_ui text layout).
+    let time_fp = (tick.0 / 4, ctrl.paused, (ctrl.speed * 100.0).round() as i32);
+    if cache.time_fp != Some(time_fp) {
+        cache.time_fp = Some(time_fp);
+        cache.time_line = format_sim_tick_line(tick.0, ctrl.paused, ctrl.speed);
+        for mut t in qs.p0().iter_mut() {
+            crate::gui::style::widgets::set_text_if_changed(&mut t, cache.time_line.clone());
+        }
+    }
+
+    let n_m = missions.as_deref().map(|m| m.missions.len()).unwrap_or(0);
+    let narrative_fp = narrative
+        .as_deref()
+        .and_then(|b| b.recent.back())
+        .map(|o| o.generated_text.len() as u32)
+        .unwrap_or(0);
+    let crit_unread = player_log.as_deref().map(|l| l.unread_crit).unwrap_or(0);
+    let last_event_id = player_log
+        .as_deref()
+        .and_then(|l| l.rows.back().map(|r| r.effect_id))
+        .unwrap_or(0);
+    let alerts_fp = (n_m, narrative_fp, crit_unread, last_event_id);
+    if cache.alerts_fp != Some(alerts_fp) {
+        cache.alerts_fp = Some(alerts_fp);
+        cache.alerts_line = crate::sim::effects::format_ops_strip_alerts_line(
+            n_m,
+            player_log.as_deref().unwrap_or(&crate::sim::effects::PlayerEventLog::default()),
+        );
+        for mut t in qs.p1().iter_mut() {
+            crate::gui::style::widgets::set_text_if_changed(&mut t, cache.alerts_line.clone());
+        }
+    }
+
+    let log = logistics.as_deref();
+    let intel_fp = (
+        policy.apply_routing_congestion,
+        // Fingerprint at the displayed precision (`{:.2}`), not finer: sub-display changes
+        // re-shaped identical text every frame. `mean_edge_damage` is not shown here.
+        (log.map(|l| l.congestion_proxy).unwrap_or(0.0) * 100.0).round() as i32,
+        0,
+    );
+    if cache.intel_fp != Some(intel_fp) {
+        cache.intel_fp = Some(intel_fp);
+        cache.intel_line = format!(
+            "INTEL  routes {}  c {:.2}",
+            if policy.apply_routing_congestion { "on" } else { "off" },
+            log.map(|l| l.congestion_proxy).unwrap_or(0.0),
+        );
+        for mut t in qs.p2().iter_mut() {
+            crate::gui::style::widgets::set_text_if_changed(&mut t, cache.intel_line.clone());
+        }
+    }
+
+    let w = weather.as_deref();
+    let read = wx_read.as_deref();
+    let weather_fp = if let Some(r) = read.filter(|r| r.ready) {
+        (
+            (r.display.wind_mps.length() * 10.0).round() as i32,
+            (r.display.rain_mm_h * 10.0).round() as i32,
+            (r.display.visibility_m / 100.0).round() as i32,
+        )
+    } else {
+        (
+            (w.map(|s| s.rain).unwrap_or(0.0) * 100.0).round() as i32,
+            (w.map(|s| s.snow).unwrap_or(0.0) * 100.0).round() as i32,
+            (w.map(|s| s.fog).unwrap_or(0.0) * 100.0).round() as i32,
+        )
+    };
+    if cache.weather_fp != Some(weather_fp) {
+        cache.weather_fp = Some(weather_fp);
+        let compact = window
+            .single()
+            .map(|w| w.width() < 1920.0)
+            .unwrap_or(false);
+        cache.weather_line = if compact {
+            format!(
+                "WX r{:.1} s{:.1}",
+                w.map(|s| s.rain).unwrap_or(0.0),
+                w.map(|s| s.snow).unwrap_or(0.0),
+            )
+        } else if let Some(r) = read.filter(|r| r.ready) {
+            format!("WX  {}", format_tactical_wx_line(&r.display))
+        } else {
+            format!(
+                "WX  r {:.2}  s {:.2}  f {:.2}",
+                w.map(|s| s.rain).unwrap_or(0.0),
+                w.map(|s| s.snow).unwrap_or(0.0),
+                w.map(|s| s.fog).unwrap_or(0.0),
+            )
+        };
+        for mut t in qs.p3().iter_mut() {
+            crate::gui::style::widgets::set_text_if_changed(&mut t, cache.weather_line.clone());
+        }
+    }
+
+    let scarcity = world_fields.as_deref().map(|f| f.resource_scarcity).unwrap_or(0.5);
+    let power_proxy = (1.0 - scarcity).clamp(0.0, 1.0);
+    let wind_f = renewables
+        .as_ref()
+        .filter(|r| r.wind_n > 0)
+        .map(|r| r.wind_mean)
+        .unwrap_or(1.0);
+    let solar_f = renewables
+        .as_ref()
+        .filter(|r| r.solar_n > 0)
+        .map(|r| r.solar_mean)
+        .unwrap_or(1.0);
+    let power_fp = (power_proxy * 100.0).round() as i32
+        + (wind_f * 100.0).round() as i32 * 1_000
+        + (solar_f * 100.0).round() as i32 * 1_000_000;
+    if cache.power_fp != Some(power_fp) {
+        cache.power_fp = Some(power_fp);
+        cache.power_line = format_ops_power_derate_line(power_proxy * 100.0, wind_f, solar_f);
+        for mut t in qs.p4().iter_mut() {
+            crate::gui::style::widgets::set_text_if_changed(&mut t, cache.power_line.clone());
+        }
+    }
+
+    let tray_label = match tray.panel_state {
+        HudPanelState::Collapsed => "▼ TRAY",
+        HudPanelState::Peek => "◧ TRAY",
+        HudPanelState::Expanded | HudPanelState::Pinned => "▲ TRAY",
+    };
+    if cache.tray_line != tray_label {
+        cache.tray_line = tray_label.to_string();
+        for mut t in qs.p5().iter_mut() {
+            crate::gui::style::widgets::set_text_if_changed(&mut t, cache.tray_line.clone());
+        }
+    }
+}
+
+fn zone_shade_toggle_click_system(
+    q: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<ZoneShadeToggleButton>)>,
+    mut shade: ResMut<ZoneShadeToggle>,
+) {
+    for interaction in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            shade.visible = !shade.visible;
+        }
+    }
+}
+
+fn sync_zone_shade_toggle_label(
+    shade: Res<ZoneShadeToggle>,
+    mut text: Query<&mut Text, With<ZoneShadeToggleLabel>>,
+) {
+    if !shade.is_changed() {
+        return;
+    }
+    let label = if shade.visible { "SHADE ON" } else { "SHADE" };
+    for mut line in &mut text {
+        crate::gui::style::widgets::set_text_if_changed(&mut line, label);
+    }
+}
+
+fn ops_strip_zone_click_system(
+    q: Query<(&DeprecatedInteraction, &OpsStripZone), Changed<DeprecatedInteraction>>,
+    mut tray: ResMut<ContextTrayState>,
+    mut intel_req: ResMut<OpsStripIntelFocusRequest>,
+    mut ctrl: ResMut<SimControlState>,
+    world: Option<Res<WorldRepresentationFrame>>,
+) {
+    for (interaction, zone) in &q {
+        if *interaction != DeprecatedInteraction::Pressed {
+            continue;
+        }
+        match zone {
+            OpsStripZone::Alerts => {
+                open_alerts_tray(tray.as_mut());
+            }
+            OpsStripZone::Intel => {
+                if let Some(w) = world.as_deref() {
+                    request_intel_focus(tray.as_mut(), w, intel_req.as_mut());
+                }
+            }
+            OpsStripZone::TrayAffordance => {
+                tray.cycle_tray_affordance();
+            }
+            OpsStripZone::Time => {
+                // Clicking the readout resets to 1× run (transport buttons handle ladder/pause).
+                ctrl.reset_speed_1x();
+            }
+            OpsStripZone::Weather | OpsStripZone::Power => {}
+        }
+    }
+}
+
+fn ops_strip_time_action_click_system(
+    q: Query<(&DeprecatedInteraction, &OpsStripTimeAction), Changed<DeprecatedInteraction>>,
+    mut ctrl: ResMut<SimControlState>,
+) {
+    for (interaction, action) in &q {
+        if *interaction != DeprecatedInteraction::Pressed {
+            continue;
+        }
+        match action {
+            OpsStripTimeAction::Slower => ctrl.nudge_speed_slower(),
+            OpsStripTimeAction::TogglePause => ctrl.paused = !ctrl.paused,
+            OpsStripTimeAction::Faster => ctrl.nudge_speed_faster(),
+            OpsStripTimeAction::Reset1x => ctrl.reset_speed_1x(),
+        }
+    }
+}
+
+fn ops_strip_fire_control_click_system(
+    q: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<OpsStripFireControlButton>)>,
+    mut ui: ResMut<crate::combat::fire_mission::FireControlUiState>,
+) {
+    for interaction in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            ui.panel_open = !ui.panel_open;
+        }
+    }
+}
+
+fn sync_ops_fire_jewel_lit(
+    ui: Res<crate::combat::fire_mission::FireControlUiState>,
+    mut lamps: Query<&mut crate::gui::style::JewelLamp, With<OpsStripFireControlButton>>,
+) {
+    for mut lamp in &mut lamps {
+        if lamp.lit != ui.panel_open {
+            lamp.lit = ui.panel_open;
+        }
+    }
+}
+
+fn apply_ops_strip_intel_focus_system(
+    mut req: ResMut<OpsStripIntelFocusRequest>,
+    mut authority: ResMut<ViewProjectionAuthority>,
+    mut trace: ResMut<ViewRuntimeTrace>,
+) {
+    let Some(world) = req.pending_world.take() else {
+        return;
+    };
+    commit_world_main_map_focus(authority.as_mut(), trace.as_mut(), world);
+}
+
+fn sync_ops_strip_zone_hover_system(
+    palette: Res<UiPalette>,
+    mut zones: Query<
+        (&DeprecatedInteraction, &mut BorderColor, &mut Node),
+        (With<Button>, With<OpsStripZone>),
+    >,
+) {
+    let hot = palette.bevy_accent_hot();
+    let idle = palette.bevy_border_subtle();
+    for (interaction, mut border, mut node) in &mut zones {
+        let emphasized = matches!(*interaction, DeprecatedInteraction::Hovered | DeprecatedInteraction::Pressed);
+        *border = if emphasized {
+            BorderColor::all(hot)
+        } else {
+            BorderColor::all(idle)
+        };
+        node.border = UiRect::all(Val::Px(1.0));
+    }
+}
+
+#[must_use]
+pub fn format_ops_strip_alert_badge(count: usize) -> String {
+    if count > 99 {
+        "◆99+".to_string()
+    } else {
+        format!("◆{count}")
+    }
+}
+
+fn sync_ops_strip_alert_badge_system(
+    missions: Option<Res<ActiveMissions>>,
+    mut count_q: Query<&mut Text, With<OpsStripAlertBadgeText>>,
+) {
+    let count = missions.as_deref().map(|m| m.missions.len()).unwrap_or(0);
+    let label = format_ops_strip_alert_badge(count);
+    for mut text in &mut count_q {
+        crate::gui::style::widgets::set_text_if_changed(&mut text, label.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sim_tick_line_format() {
+        assert_eq!(format_sim_tick_line(42, false, 1.0), "T+00042  RUN    v=1.0x");
+    }
+
+    #[test]
+    fn ops_strip_alert_badge_diamond_and_count() {
+        assert_eq!(format_ops_strip_alert_badge(0), "◆0");
+        assert_eq!(format_ops_strip_alert_badge(42), "◆42");
+        assert_eq!(format_ops_strip_alert_badge(100), "◆99+");
+    }
+
+}

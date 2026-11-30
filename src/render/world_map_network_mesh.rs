@@ -859,7 +859,7 @@ pub(crate) fn sync_world_map_orders_meshes(
 
 fn default_city_zone_shade(
     scene: Option<Res<crate::engine::ActiveTestScene>>,
-    shade: Option<ResMut<crate::gui::hud::simulation_shell_phase2::ZoneShadeToggle>>,
+    shade: Option<ResMut<crate::gui::hud::ops_strip::ZoneShadeToggle>>,
     mut applied: Local<bool>,
 ) {
     if *applied {
@@ -946,7 +946,7 @@ pub(crate) fn sync_world_map_town_names_and_zone_shade(
     base: Res<State<BaseState>>,
     towns: Option<Res<crate::strategic::TownBook>>,
     districts: Option<Res<crate::strategic::DistrictBook>>,
-    shade: Option<Res<crate::gui::hud::simulation_shell_phase2::ZoneShadeToggle>>,
+    shade: Option<Res<crate::gui::hud::ops_strip::ZoneShadeToggle>>,
     labels: Query<Entity, With<WorldMapTownLabel>>,
     tints: Query<Entity, With<WorldMapZoneTint>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1151,7 +1151,7 @@ mod tests {
 
     #[test]
     fn cityfix_zone_tint_off_hides_tint() {
-        use crate::gui::hud::simulation_shell_phase2::ZoneShadeToggle;
+        use crate::gui::hud::ops_strip::ZoneShadeToggle;
         use crate::strategic::settlement::DistrictStyleRules;
         use crate::strategic::{
             DistrictBook, DistrictId, DistrictRecord, TownBook, TownId, ZoningClass,
@@ -1221,7 +1221,7 @@ mod tests {
             add_admin_zone, append_admin_ring_vertex, arm_admin_zone_edit, commit_admin_zone_ring,
             delete_admin_zone, move_admin_ring_vertex, AdminZoneDrag, DistrictBook, InkSite, TownId,
         };
-        use crate::gui::hud::simulation_shell_phase2::ZoneShadeToggle;
+        use crate::gui::hud::ops_strip::ZoneShadeToggle;
 
         let town = TownId("ash".into());
         let mut districts = DistrictBook::default();

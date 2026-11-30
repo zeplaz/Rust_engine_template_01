@@ -165,7 +165,7 @@ Parallelizable after **Slice 2** (P2-A/B can split by file).
 | **3** | P2-A | **New** `src/render/tile_raster_budget.rs` or `src/gui/visual_perf_budget.rs`, `tile_world_fallback.rs`, `src/gui/mod.rs`, `src/render/mod.rs`, `engine_with_worldgen.rs` | `tile_world_fallback` unit tests | PERF: `raster_b` bounded; no env |
 | **4** | P2-B | `tile_world_fallback.rs`, `frame_budget_diagnostics.rs` (read p95 EMA), `ux_states.rs` | lib tests + 60 s manual | Zoom scroll no 100+ ms raster spikes |
 | **5** | P2-C/D | `fire_visual_extract.rs`, `fire_chunk_runtime.rs`, `world_representation.rs` | `cargo test -p proc_A_dine01 --lib fire` | `fire_ecology_live.json` stable; `view_fire` p95 ↓ |
-| **6** | P3 | `authoritative_viewport.rs`, `map_camera.rs`, `simulation_shell_phase2.rs` | visual + `stage5` tests | `viewport_drift.json` quiet in steady sim |
+| **6** | P3 | `authoritative_viewport.rs`, `map_camera.rs`, `hud/minimap_window.rs` | visual + `stage5` tests | `viewport_drift.json` quiet in steady sim |
 | **7** | P4 | `stage5_full_app_harness.rs`, `debug_run_envelope.rs`, `perf_attribution_60s.md`, CI script | `stage5` lib test for optional perf block | `stage5_full_app_live.json` optional `perf.p95_*` |
 
 **Deprecated after Slice 3:** direct `std::env::var("RASTER_CHUNKS_PER_FRAME")` in release builds (debug-only `DEV_RASTER_CHUNKS_PER_FRAME` optional).

@@ -47,7 +47,7 @@
 # ═════════════════════════════════════════════════════════════════════
 # DEFER REGISTRY (explicit — not in active queue)
 # ═════════════════════════════════════════════════════════════════════
-# S4a   simulation_shell_phase2.rs split (3045 LOC) — DEFER until GU-MMS/minimap owner sign-off
+# S4a   simulation_shell_phase2.rs split — DONE 2026-11-30 (ops_strip / context_tray / build_rail / layout / minimap_window + SimHudPlugin)
 # S11 + S1c building_grammar — ROUTED to plan_city_grammar_upgrade_v1 CITY-G0a/G0b (authoritative owner)
 # R7    particle spine unify — DEFER until D3 gating lands (perf comparisons must be honest)
 # T2    delivery-wave naming sweep — DEFER until product lane quiet; refresh all witnesses same PR
@@ -176,7 +176,7 @@ S3 | M | Witness-collector god files (>700 LOC boards)
   metrics. Do once, apply to all four. Effort: M.
 
 S4 | H/M | God-file cluster: UI & tools
-  a. GU-SHL simulation_shell_phase2.rs 3045 (H) — ops strip + context tray + build rail + minimap chrome + 200 types.
+  a. GU-SHL simulation_shell_phase2.rs — DONE 2026-11-30: split into ops_strip / context_tray / build_rail / layout / minimap_window.
      Split: ops_strip / context_tray / build_rail / minimap_chrome (coordinate with GU-MMS minimap_shell — chrome
      currently overlaps it). Root file keeps layout composition + plugin.
   b. GU-REP world_representation.rs 1343 (M) — split types (bands/zones/bubbles) from policy engine.

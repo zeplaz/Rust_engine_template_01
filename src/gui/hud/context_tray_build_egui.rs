@@ -9,7 +9,7 @@ use crate::construction::{
     SiteStubOverlayState, StagedPlacementBook, StagedPlacementMode, ToolContext,
 };
 use crate::gui::hud::panel_state::HudPanelState;
-use crate::gui::hud::simulation_shell_phase2::{
+use crate::gui::hud::{
     ContextTrayState, ContextTrayTab,
 };
 use crate::gui::UiPalette;

@@ -1,0 +1,484 @@
+//! Bottom context tray: Alerts / Events / Intel / Logistics / Build tabs, peek → expand states, the
+//! objectives button and the Logistics tab's vehicle chips.
+
+use bevy::prelude::*;
+use crate::gui::DeprecatedInteraction;
+use bevy::ui_widgets::Button;
+use crate::gui::ui_gates::in_simulation_or_editor;
+use crate::gui::UiPalette;
+use super::live_data::HudInfoLiveData;
+use super::panel_state::HudPanelState;
+use super::icon_atlas::{IconAtlasManifest, IconAtlasUi, IconId};
+
+use super::build_rail::{build_rail_icon_tint};
+
+pub struct ContextTrayPlugin;
+
+impl Plugin for ContextTrayPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ContextTrayState>().add_systems(
+            Update,
+            (
+                objectives_tray_button_click_system,
+                sync_obj_jewel_lit,
+                context_tray_tab_click_system,
+                sync_context_tray_visibility_system,
+                sync_context_tray_tab_chrome_system,
+                sync_logistics_vehicle_chips_system,
+            )
+                .run_if(in_simulation_or_editor),
+        );
+    }
+}
+
+/// Style card: collapsed tab strip.
+pub const CONTEXT_TRAY_TAB_H_PX: f32 = 30.0;
+
+/// Style card: expanded body.
+pub const CONTEXT_TRAY_BODY_H_PX: f32 = 136.0;
+
+/// Style card: peek body (Build armed / first click).
+pub const CONTEXT_TRAY_PEEK_BODY_H_PX: f32 = 64.0;
+
+/// Selected tab purple-wire accent (hybrid craft — left bar).
+pub const CONTEXT_TRAY_TAB_WIRE_BAR_PX: f32 = 2.0;
+
+/// Bottom context tray authority (mock § P2).
+#[derive(Resource, Clone, Debug)]
+pub struct ContextTrayState {
+    pub panel_state: HudPanelState,
+    pub active_tab: ContextTrayTab,
+}
+
+impl Default for ContextTrayState {
+    fn default() -> Self {
+        Self {
+            panel_state: HudPanelState::Collapsed,
+            active_tab: ContextTrayTab::Alerts,
+        }
+    }
+}
+
+impl ContextTrayState {
+    /// Collapsed → Peek → Expanded → Collapsed (pinned stays pinned).
+    pub fn cycle_tray_affordance(&mut self) {
+        if self.panel_state.is_pinned() {
+            return;
+        }
+        self.panel_state = match self.panel_state {
+            HudPanelState::Collapsed => HudPanelState::Peek,
+            HudPanelState::Peek => HudPanelState::Expanded,
+            HudPanelState::Expanded => HudPanelState::Collapsed,
+            HudPanelState::Pinned => HudPanelState::Pinned,
+        };
+    }
+
+    /// Tab press: first click peeks, second expands; switching tabs keeps engagement level.
+    pub fn on_tab_pressed(&mut self, tab: ContextTrayTab) {
+        if self.active_tab == tab {
+            self.panel_state = match self.panel_state {
+                HudPanelState::Collapsed => HudPanelState::Peek,
+                HudPanelState::Peek => HudPanelState::Expanded,
+                HudPanelState::Expanded | HudPanelState::Pinned => self.panel_state,
+            };
+        } else {
+            self.active_tab = tab;
+            if self.panel_state == HudPanelState::Collapsed {
+                self.panel_state = HudPanelState::Peek;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ContextTrayTab {
+    #[default]
+    Alerts,
+    Events,
+    Intel,
+    Logistics,
+    Build,
+    Diagnostics,
+}
+
+impl ContextTrayTab {
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Alerts => "Alerts",
+            Self::Events => "Events",
+            Self::Intel => "Intel",
+            Self::Logistics => "Logistics",
+            Self::Build => crate::gui::hud::sim_hud_copy::TRAY_BUILD_TAB,
+            Self::Diagnostics => "Diag",
+        }
+    }
+}
+
+/// **EVENT-LOG-UI-001** — Events tab + tray/ops format hooks wired in sim chrome.
+#[must_use]
+pub fn event_log_ui_chrome_wired() -> bool {
+    ContextTrayTab::Events.label() == "Events"
+        && crate::sim::effects::PLAYER_EVENT_TRAY_BODY_MAX_ROWS >= 4
+}
+
+/// Bottom-tray button that expands the objectives / narrative stack.
+#[derive(Component)]
+pub struct ObjectivesTrayButton;
+
+#[derive(Component)]
+pub struct ContextTrayBodyLine;
+
+#[derive(Component)]
+pub struct ContextTrayRoot;
+
+#[derive(Component)]
+pub struct ContextTrayTabButton(pub ContextTrayTab);
+
+#[derive(Component)]
+pub struct ContextTrayTabLabel;
+
+#[derive(Component)]
+pub struct ContextTrayBodyRoot;
+
+/// P4-VEH-01 — vehicle silhouette chips in context tray Logistics tab.
+#[derive(Component)]
+pub struct LogisticsVehicleChipRow;
+
+#[derive(Component, Clone, Copy)]
+pub struct LogisticsVehicleChip(pub IconId);
+
+#[derive(Component)]
+pub struct LogisticsVehicleChipIcon;
+
+#[derive(Component)]
+pub struct LogisticsVehicleChipLabel;
+
+pub(crate) fn open_alerts_tray(tray: &mut ContextTrayState) {
+    tray.panel_state = HudPanelState::Expanded;
+    tray.active_tab = ContextTrayTab::Alerts;
+}
+
+fn sync_obj_jewel_lit(
+    left: Res<crate::gui::CommandLeftStackState>,
+    mut lamps: Query<&mut crate::gui::style::JewelLamp, With<ObjectivesTrayButton>>,
+) {
+    let open = !left.collapsed;
+    for mut lamp in &mut lamps {
+        if lamp.lit != open {
+            lamp.lit = open;
+        }
+    }
+}
+
+fn objectives_tray_button_click_system(
+    q: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<ObjectivesTrayButton>)>,
+    mut left_stack: ResMut<crate::gui::CommandLeftStackState>,
+) {
+    for interaction in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            left_stack.collapsed = !left_stack.collapsed;
+        }
+    }
+}
+
+fn context_tray_tab_click_system(
+    q: Query<(&DeprecatedInteraction, &ContextTrayTabButton), Changed<DeprecatedInteraction>>,
+    mut tray: ResMut<ContextTrayState>,
+    mut player_log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+) {
+    for (interaction, tab) in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            tray.on_tab_pressed(tab.0);
+            if tab.0 == ContextTrayTab::Events {
+                if let Some(log) = player_log.as_mut() {
+                    crate::sim::effects::clear_player_event_crit_unread(log.as_mut());
+                }
+            }
+        }
+    }
+}
+
+fn sync_context_tray_visibility_system(
+    tray: Res<ContextTrayState>,
+    live: Option<Res<HudInfoLiveData>>,
+    player_log: Option<Res<crate::sim::effects::PlayerEventLog>>,
+    stage7_hud: Option<Res<crate::strategic::Stage7BehavioralHud>>,
+    tool: Option<Res<crate::construction::ActiveBuildTool>>,
+    ghost: Option<Res<crate::construction::BuildGhostState>>,
+    preview: Option<Res<crate::construction::BuildPlacementPreview>>,
+    registry: Option<Res<crate::construction::BuildingDefinitionRegistry>>,
+    staging_mode: Option<Res<crate::construction::StagedPlacementMode>>,
+    staging_book: Option<Res<crate::construction::StagedPlacementBook>>,
+    path_feedback: Option<Res<crate::construction::ConstructionPathFeedback>>,
+    mut q: ParamSet<(
+        Query<(&mut Node, &mut Visibility), With<ContextTrayRoot>>,
+        Query<(&mut Node, &mut Visibility), With<ContextTrayBodyRoot>>,
+    )>,
+    mut body_q: Query<&mut Text, With<ContextTrayBodyLine>>,
+) {
+    // Tab strip always stays up in play — Collapsed only hides the body, not the whole bar.
+    let show_body = matches!(
+        tray.panel_state,
+        HudPanelState::Peek | HudPanelState::Expanded | HudPanelState::Pinned
+    );
+    let body_h = if tray.panel_state == HudPanelState::Peek {
+        CONTEXT_TRAY_PEEK_BODY_H_PX
+    } else {
+        CONTEXT_TRAY_BODY_H_PX
+    };
+    let h = CONTEXT_TRAY_TAB_H_PX + if show_body { body_h } else { 0.0 };
+
+    if let Ok((mut node, mut vis)) = q.p0().single_mut() {
+        *vis = Visibility::Visible;
+        node.height = Val::Px(h);
+        node.min_height = Val::Px(h);
+        node.max_height = Val::Px(h);
+        // Keep the tray pinned to the bottom edge while height changes (open/close).
+        node.bottom = Val::Px(0.0);
+        node.left = Val::Px(crate::gui::in_game_hud::CONTEXT_TRAY_LEFT_INSET_PX);
+        node.right = Val::Px(0.0);
+        node.position_type = PositionType::Absolute;
+        node.flex_direction = FlexDirection::Column;
+        node.align_items = AlignItems::Stretch;
+        node.overflow = Overflow::clip();
+    }
+
+    for (mut node, mut v) in q.p1().iter_mut() {
+        // Display::None when collapsed so the body does not reserve flex space under the tabs.
+        if show_body {
+            *v = Visibility::Visible;
+            node.display = Display::Flex;
+            node.width = Val::Percent(100.0);
+            node.height = Val::Px(body_h);
+            node.min_height = Val::Px(body_h);
+            node.max_height = Val::Px(body_h);
+            node.flex_grow = 0.0;
+            node.overflow = Overflow::clip();
+        } else {
+            *v = Visibility::Hidden;
+            node.display = Display::None;
+            node.height = Val::Px(0.0);
+            node.min_height = Val::Px(0.0);
+            node.max_height = Val::Px(0.0);
+        }
+    }
+
+    if let Some(d) = live.as_deref() {
+        let body = match tray.active_tab {
+            ContextTrayTab::Alerts => {
+                let orders = stage7_hud
+                    .as_ref()
+                    .map(|h| h.orders_pending_label.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("orders —");
+                // Peek/Expanded: stacked lines stay inside the tray height (not one clipped row).
+                format!(
+                    "ALERTS  ·  missions {}\nthreat T0 {:.2}  ·  {}\n{}",
+                    d.mission_count, d.mean_threat_slot0, d.mission_hint, orders
+                )
+            }
+            ContextTrayTab::Events => crate::sim::effects::format_player_event_tray_body(
+                player_log.as_deref().unwrap_or(&crate::sim::effects::PlayerEventLog::default()),
+            ),
+            ContextTrayTab::Intel => format!(
+                "INTEL  ·  routes {}\nfracture μ {:.2}\nfactions {}",
+                if d.routes_layer_on { "on" } else { "off" },
+                d.fracture_mean,
+                d.theater_faction_slots
+            ),
+            ContextTrayTab::Logistics => format!(
+                "LOGISTICS  ·  congest {:.2}\nstock {:.2}\ntransport edges {}",
+                d.logistics_congestion, d.logistics_stockpile, d.transport_edges
+            ),
+            ContextTrayTab::Build => {
+                let pending = d.pending_total;
+                let unapproved = d.pending_unapproved;
+                let subject = tool
+                    .as_deref()
+                    .and_then(super::sim_hud_copy::active_place_subject);
+                let locked = ghost.as_deref().is_some_and(|g| {
+                    g.placement_mode == crate::construction::BuildPlacementMode::Adjust
+                        && g.origin.is_some()
+                });
+                let snap = path_feedback.as_deref().and_then(|p| p.snap_hint.as_deref());
+                let mut body = crate::gui::hud::sim_hud_copy::tray_build_status_line(
+                    pending,
+                    unapproved,
+                    subject.as_deref(),
+                    locked,
+                    snap,
+                );
+                if let (Some(t), Some(g), Some(p), Some(reg)) = (
+                    tool.as_deref(),
+                    ghost.as_deref(),
+                    preview.as_deref(),
+                    registry.as_deref(),
+                ) {
+                    if let Some(param) =
+                        crate::construction::parametric_active_ghost_hud_line(t, reg, g, p)
+                    {
+                        body.push('\n');
+                        body.push_str(&param);
+                    }
+                }
+                if let (Some(mode), Some(book)) =
+                    (staging_mode.as_deref(), staging_book.as_deref())
+                {
+                    if mode.enabled || book.staged_count() > 0 {
+                        body.push('\n');
+                        body.push_str(&crate::construction::staged_placements_tray_lines(
+                            mode, book,
+                        ));
+                    }
+                }
+                body
+            }
+            ContextTrayTab::Diagnostics => format!(
+                "DIAG · sim n={} · fire parts {} · pending {}/{}",
+                d.sim_tick,
+                d.fire_particle_rows,
+                d.pending_total.saturating_sub(d.pending_unapproved),
+                d.pending_total
+            ),
+        };
+        for mut text in &mut body_q {
+            crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
+        }
+    } else if tray.active_tab == ContextTrayTab::Events {
+        let body = crate::sim::effects::format_player_event_tray_body(
+            player_log.as_deref().unwrap_or(&crate::sim::effects::PlayerEventLog::default()),
+        );
+        for mut text in &mut body_q {
+            crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
+        }
+    }
+}
+
+fn sync_context_tray_tab_chrome_system(
+    tray: Res<ContextTrayState>,
+    palette: Res<UiPalette>,
+    mut tabs: Query<
+        (
+            &ContextTrayTabButton,
+            &mut BackgroundColor,
+            &mut BorderColor,
+            &mut Node,
+            &Children,
+        ),
+        (With<Button>, With<ContextTrayTabButton>),
+    >,
+    mut labels: Query<&mut TextColor, With<ContextTrayTabLabel>>,
+) {
+    for (btn, mut bg, mut border, mut node, children) in &mut tabs {
+        let selected = btn.0 == tray.active_tab;
+        if selected {
+            *bg = BackgroundColor(palette.bevy_bg_vellum());
+            *border = BorderColor {
+                left: palette.bevy_wire_magenta(),
+                top: palette.bevy_wire_magenta().with_alpha(0.55),
+                right: palette.bevy_wire_magenta().with_alpha(0.55),
+                bottom: palette.bevy_accent_terminal(),
+            };
+            node.border = UiRect {
+                left: Val::Px(CONTEXT_TRAY_TAB_WIRE_BAR_PX),
+                top: Val::Px(1.0),
+                right: Val::Px(1.0),
+                bottom: Val::Px(2.0),
+            };
+        } else {
+            *bg = BackgroundColor(palette.bevy_hud_panel_fill());
+            *border = BorderColor::all(palette.bevy_wire_magenta().with_alpha(0.35));
+            node.border = UiRect::all(Val::Px(1.0));
+        }
+        for child in children.iter() {
+            if let Ok(mut color) = labels.get_mut(child) {
+                *color = if selected {
+                    TextColor(palette.bevy_primary_text())
+                } else {
+                    TextColor(palette.bevy_text_muted())
+                };
+            }
+        }
+    }
+}
+
+/// P4-VEH-01: TRUCK / URAL / BUS chips when Logistics context tray tab is active.
+fn sync_logistics_vehicle_chips_system(
+    tray: Res<ContextTrayState>,
+    palette: Res<UiPalette>,
+    atlas_ui: Option<Res<IconAtlasUi>>,
+    manifests: Res<Assets<IconAtlasManifest>>,
+    mut rows: Query<(&mut Visibility, &mut Node), With<LogisticsVehicleChipRow>>,
+    chips: Query<(&LogisticsVehicleChip, &DeprecatedInteraction, &Children)>,
+    mut icons: Query<
+        &mut bevy::ui::widget::ImageNode,
+        (With<LogisticsVehicleChipIcon>, Without<LogisticsVehicleChipRow>),
+    >,
+) {
+    let show = tray.active_tab == ContextTrayTab::Logistics
+        && matches!(
+            tray.panel_state,
+            HudPanelState::Peek | HudPanelState::Expanded | HudPanelState::Pinned
+        );
+    // Display::None — Visibility::Hidden still reserves flex space and shoves body text off-screen.
+    for (mut vis, mut node) in &mut rows {
+        if show {
+            *vis = Visibility::Visible;
+            node.display = Display::Flex;
+        } else {
+            *vis = Visibility::Hidden;
+            node.display = Display::None;
+        }
+    }
+    let Some(atlas) = atlas_ui.as_ref() else {
+        return;
+    };
+    if !show {
+        return;
+    }
+    for (chip, interaction, children) in &chips {
+        let Some(node) = atlas.image_node_for_id(&manifests, chip.0) else {
+            continue;
+        };
+        let tint = build_rail_icon_tint(&palette, interaction, false);
+        for child in children.iter() {
+            if let Ok(mut icon) = icons.get_mut(child) {
+                *icon = node.clone().with_color(tint);
+            }
+        }
+    }
+}
+
+pub fn collapse_context_tray_on_escape(tray: &mut ContextTrayState) {
+    tray.panel_state.collapse_unpinned();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn context_tray_cycle_collapsed_peek_expanded() {
+        let mut tray = ContextTrayState::default();
+        assert_eq!(tray.panel_state, HudPanelState::Collapsed);
+        tray.cycle_tray_affordance();
+        assert_eq!(tray.panel_state, HudPanelState::Peek);
+        tray.cycle_tray_affordance();
+        assert_eq!(tray.panel_state, HudPanelState::Expanded);
+        tray.cycle_tray_affordance();
+        assert_eq!(tray.panel_state, HudPanelState::Collapsed);
+    }
+
+    #[test]
+    fn context_tray_tab_peek_then_expand() {
+        let mut tray = ContextTrayState::default();
+        tray.on_tab_pressed(ContextTrayTab::Alerts);
+        assert_eq!(tray.panel_state, HudPanelState::Peek);
+        tray.on_tab_pressed(ContextTrayTab::Alerts);
+        assert_eq!(tray.panel_state, HudPanelState::Expanded);
+        tray.on_tab_pressed(ContextTrayTab::Intel);
+        assert_eq!(tray.active_tab, ContextTrayTab::Intel);
+        assert_eq!(tray.panel_state, HudPanelState::Expanded);
+    }
+
+}

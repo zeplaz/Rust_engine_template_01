@@ -10,9 +10,9 @@ use super::sim_hud_copy::{
 };
 
 pub const BUILD_PICKER_SHEET_W_PX: f32 = 320.0;
-/// Gap between build rail and picker sheet — authority: [`super::simulation_shell_phase2::BUILD_PICKER_SHEET_GAP_PX`].
+/// Gap between build rail and picker sheet — authority: [`super::build_rail::BUILD_PICKER_SHEET_GAP_PX`].
 pub const BUILD_PICKER_RAIL_GAP_PX: f32 =
-    super::simulation_shell_phase2::BUILD_PICKER_SHEET_GAP_PX;
+    super::build_rail::BUILD_PICKER_SHEET_GAP_PX;
 pub const BUILD_PICKER_MAX_H_PX: f32 = 480.0;
 pub const AD_HOC_SUBMENU_WINDOWS: u32 = 0;
 
@@ -95,7 +95,7 @@ impl SimBuildPickerState {
 
 #[must_use]
 pub fn build_rail_slot_anchor_y(slot: ToolContext) -> f32 {
-    super::simulation_shell_phase2::build_rail_slot_anchor_y(slot)
+    super::build_rail::build_rail_slot_anchor_y(slot)
 }
 
 #[must_use]
@@ -103,7 +103,7 @@ pub fn sim_build_picker_sheet_rect(
     state: &SimBuildPickerState,
     left_stack_collapsed: bool,
 ) -> bevy::prelude::Rect {
-    let anchor = super::simulation_shell_phase2::build_rail_slot_anchor_xy(
+    let anchor = super::build_rail::build_rail_slot_anchor_xy(
         state.anchor_slot,
         left_stack_collapsed,
     );

@@ -29,7 +29,7 @@ use crate::gui::hud::{
     MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
     OpsStripAlerts, OpsStripIntel, OpsStripPower, OpsStripTime, OpsStripTrayAffordance,
     OpsStripWeather, OpsStripZone, OpsStripTimeAction, OpsStripFireControlButton,
-    ObjectivesTrayButton, SimulationShellPhase2Plugin, BUILD_RAIL_W_PX,
+    ObjectivesTrayButton, BUILD_RAIL_W_PX,
     COMMAND_LEFT_STACK_COLUMN_GAP_PX, LEFT_CONTEXT_STACK_BODY_W_PX,
     CONTEXT_TRAY_BODY_H_PX, CONTEXT_TRAY_TAB_H_PX, OPS_STRIP_TOP_OFFSET_PX, MAP_FRAME_INSET_PX,
 };
@@ -183,7 +183,7 @@ impl Plugin for InGameHudPlugin {
             .init_resource::<crate::gui::tactical::sim_map_rtt::SimulationMapRttBindBarrier>()
             .init_resource::<crate::gui::hud::ViewportRectSanity>()
             .add_plugins(crate::gui::hud::ViewportIntegrityAssertPlugin)
-            .add_plugins(SimulationShellPhase2Plugin)
+            .add_plugins(crate::gui::hud::SimHudPlugin)
             .add_plugins(crate::gui::tactical::sim_map_rtt::SimulationMapRttPlugin);
         register_sim_command_shell_lifecycle(app);
         app.add_systems(
@@ -1288,7 +1288,7 @@ fn spawn_simulation_command_shell(
             shell.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    left: Val::Px(8.0 + crate::gui::hud::simulation_shell_phase2::BUILD_RAIL_W_PX + 12.0),
+                    left: Val::Px(8.0 + crate::gui::hud::BUILD_RAIL_W_PX + 12.0),
                     top: Val::Px(40.0),
                     width: Val::Px(220.0),
                     max_height: Val::Px(200.0),

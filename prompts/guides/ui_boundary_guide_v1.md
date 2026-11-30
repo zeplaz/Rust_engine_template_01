@@ -82,7 +82,7 @@ fn button_system(q: Query<(&Interaction, &mut BackgroundColor), (Changed<Interac
 
 ## egui — retired
 
-`bevy_egui` is **not** a dependency. Do not reintroduce it. Editor / WorldGen / diagnostics panels use Bevy `Node` trees (see `simulation_shell_phase2`, `WorldGenShellRoot`, pause menu Bevy patterns).
+`bevy_egui` is **not** a dependency. Do not reintroduce it. Editor / WorldGen / diagnostics panels use Bevy `Node` trees (see `gui/hud/ops_strip.rs`, `WorldGenShellRoot`, pause menu Bevy patterns).
 
 Shared colors for construction/render helpers: `gui::ui_types::UiRgba` (not `egui::Color32`).
 
@@ -91,7 +91,7 @@ Shared colors for construction/render helpers: `gui::ui_types::UiRgba` (not `egu
 ## Implementation alignment (shell vs workspace)
 
 - **Application shell:** `app_shell.rs` — main menu + load stub (Bevy UI only).
-- **Gameplay HUD:** `in_game_hud.rs` + `simulation_shell_phase2` — Bevy; spawns on enter `BaseState::Simulation`.
+- **Gameplay HUD:** `in_game_hud.rs` (spawn) + `gui/hud/` widget modules (`ops_strip`, `context_tray`, `build_rail`, `minimap_window`; `SimHudPlugin`) — Bevy; spawns on enter `BaseState::Simulation`.
 - **Editor / WorldGen / diagnostics:** Bevy Node panels; hotkeys via `ui_gates.rs` / session chrome.
 - **Strategic / field overlays:** GPU/render layers / meshes — never stroke APIs from a second UI crate.
 - **Pointer:** sole authority `SimulationMapPointerGate` + `TacticalMapPickFrame`.

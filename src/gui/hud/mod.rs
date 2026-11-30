@@ -1,4 +1,5 @@
-//! Developmental HUD — L0/L1 context and validation copy (`developmental_ux_runbook_v1.md` § UX-1…UX-4 scaffolding).
+//! Play HUD (Bevy UI): ops strip, context tray, build rail, minimap window, picker and line-tool
+//! sheets, cards and the pointer gate. [`SimHudPlugin`] registers the sim-session widgets.
 
 pub mod dock_shell;
 pub mod panel_state;
@@ -31,7 +32,11 @@ pub mod power_hud_icon_atlas;
 pub mod plant_focus_card;
 pub mod dam_ops_card;
 pub mod debug_cursor_readout;
-pub mod simulation_shell_phase2;
+pub mod minimap_window;
+pub mod build_rail;
+pub mod context_tray;
+pub mod layout;
+pub mod ops_strip;
 pub mod sim_hud_copy;
 pub mod sim_build_picker_sheet;
 pub mod panel_drag;
@@ -64,23 +69,53 @@ pub use sim_build_picker_sheet::{
 };
 pub use sim_road_tool_sheet::SimRoadToolSheetState;
 pub use sim_power_tool_sheet::{sim_power_tool_sheet_icons_wired, SimPowerToolSheetState};
-pub use simulation_shell_phase2::{
-    collapse_context_tray_on_escape, format_sim_tick_line, BuildRailRoot,
-    BuildRailToolLabel, BuildRailToolSlot, ContextTrayBodyLine, ContextTrayBodyRoot,
-    ContextTrayRoot, ContextTrayState,
-    ContextTrayTab, ContextTrayTabButton, ContextTrayTabLabel, MapViewportFrameInset,
-    MinimapChromeRoot, MinimapChromeOverlayHint, MinimapChromeResizeGrip, MinimapChromeTitleBar,
-    MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
-    OpsStripAlerts, OpsStripIntel, OpsStripPower, OpsStripTime, OpsStripTrayAffordance,
-    OpsStripWeather, OpsStripZone, OpsStripTimeAction, OpsStripFireControlButton,
-    ObjectivesTrayButton, LogisticsVehicleChip,
-    LogisticsVehicleChipIcon,
-    LogisticsVehicleChipLabel, LogisticsVehicleChipRow, PetroleumPanelTabIcon,
-    PetroleumPanelTabLabel, PetroleumPanelTabRoot, SimulationShellPhase2Plugin,
-    OpsStripZoneLinesSet, BUILD_RAIL_W_PX, COMMAND_LEFT_STACK_COLUMN_GAP_PX,
-    LEFT_CONTEXT_STACK_BODY_W_PX, CONTEXT_RAIL_W_PX, CONTEXT_TRAY_BODY_H_PX,
-    CONTEXT_TRAY_TAB_H_PX, MAP_FRAME_INSET_PX, OPS_STRIP_TOP_OFFSET_PX,
+pub use minimap_window::{
+    MinimapChromeOverlayHint, MinimapChromeResizeGrip, MinimapChromeRoot, MinimapChromeTitleBar,
+    MinimapChromeTitleText, MinimapGpuImageNode, MinimapWindowPlugin, MINIMAP_CHROME_STROKE_PAD_PX,
 };
+pub use build_rail::{
+    BuildRailPlugin, BuildRailRoot, BuildRailToolLabel, BuildRailToolSlot, PetroleumPanelTabIcon,
+    PetroleumPanelTabLabel, PetroleumPanelTabRoot, BUILD_RAIL_W_PX,
+};
+pub use context_tray::{
+    collapse_context_tray_on_escape, ContextTrayBodyLine, ContextTrayBodyRoot, ContextTrayPlugin,
+    ContextTrayRoot, ContextTrayState, ContextTrayTab, ContextTrayTabButton, ContextTrayTabLabel,
+    LogisticsVehicleChip, LogisticsVehicleChipIcon, LogisticsVehicleChipLabel, LogisticsVehicleChipRow,
+    ObjectivesTrayButton, CONTEXT_TRAY_BODY_H_PX, CONTEXT_TRAY_PEEK_BODY_H_PX, CONTEXT_TRAY_TAB_H_PX,
+};
+pub use layout::{
+    command_left_stack_footprint_px, MapViewportFrameInset, COMMAND_LEFT_STACK_COLUMN_GAP_PX,
+    CONTEXT_RAIL_W_PX,
+    LEFT_CONTEXT_STACK_BODY_W_PX, MAP_FRAME_INSET_PX,
+};
+pub use ops_strip::{
+    format_sim_tick_line, OpsStripAlertBadge, OpsStripAlertBadgeText, OpsStripAlerts,
+    OpsStripFireControlButton, OpsStripIntel, OpsStripPlugin, OpsStripPower, OpsStripTime,
+    OpsStripTimeAction, OpsStripTrayAffordance, OpsStripWeather, OpsStripZone, OpsStripZoneLinesSet,
+    OPS_STRIP_TOP_OFFSET_PX,
+};
+
+/// Play HUD: every sim-session widget plugin in one place (replaces `SimulationShellPhase2Plugin`).
+pub struct SimHudPlugin;
+
+impl bevy::prelude::Plugin for SimHudPlugin {
+    fn build(&self, app: &mut bevy::prelude::App) {
+        app.add_plugins((
+            IconAtlasPlugin,
+            PowerHudIconAtlasPlugin,
+            simulation_pointer_gate::PointerGatePlugin,
+            panel_drag::PanelDragPlugin,
+            OpsStripPlugin,
+            ContextTrayPlugin,
+            BuildRailPlugin,
+            MinimapWindowPlugin,
+            sim_build_picker_panel::SimBuildPickerPanelPlugin,
+            sim_road_power_sheets_bevy::LineToolSheetsPlugin,
+            sim_play_bevy_chrome::SimPlayChromePlugin,
+            plant_focus_card::PlantFocusCardPlugin,
+        ));
+    }
+}
 pub use simulation_session::{
     apply_simulation_hud_defaults, suppress_simulation_visual_debug_chrome, SimulationSessionPlugin,
 };

@@ -11,7 +11,7 @@ use bevy::window::{CursorOptions, PrimaryWindow};
 use crate::engine::states::BaseState;
 
 use crate::gui::hud::panel_state::HudPanelState;
-use crate::gui::hud::simulation_shell_phase2::{
+use crate::gui::hud::{
     command_left_stack_footprint_px, ContextTrayState,
     CONTEXT_TRAY_BODY_H_PX, CONTEXT_TRAY_PEEK_BODY_H_PX, CONTEXT_TRAY_TAB_H_PX,
 };
@@ -595,5 +595,20 @@ mod tests {
             true,
             false
         ));
+    }
+}
+
+/// Pointer gate: decides each frame whether the map or a HUD panel owns the pointer.
+pub struct PointerGatePlugin;
+
+impl Plugin for PointerGatePlugin {
+    fn build(&self, app: &mut App) {
+        add_pointer_gate_systems(app);
+        app.configure_sets(
+            Update,
+            (PointerGateSet::Sync, PointerGateSet::Block, PointerGateSet::Publish)
+                .run_if(crate::gui::ui_gates::in_simulation_or_editor),
+        )
+        .init_resource::<SimulationMapPointerGate>();
     }
 }

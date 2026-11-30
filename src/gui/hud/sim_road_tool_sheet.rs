@@ -69,6 +69,6 @@ pub fn road_tool_sheet_anchor(strip: &BuildStripState, left_stack_collapsed: boo
         ToolContext::Rail => ToolContext::Rail,
         _ => ToolContext::Roads,
     };
-    super::simulation_shell_phase2::build_rail_slot_anchor_xy(slot, left_stack_collapsed)
+    super::build_rail::build_rail_slot_anchor_xy(slot, left_stack_collapsed)
 }
 

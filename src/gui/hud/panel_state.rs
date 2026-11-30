@@ -23,7 +23,7 @@ pub struct EscCascadeShell<'w> {
     road_sheet: ResMut<'w, crate::gui::hud::sim_road_tool_sheet::SimRoadToolSheetState>,
     tray: ResMut<'w, crate::gui::hud::HudOverlayTrayState>,
     layout: ResMut<'w, crate::gui::hud::HudCommandShellLayout>,
-    context_tray: ResMut<'w, super::simulation_shell_phase2::ContextTrayState>,
+    context_tray: ResMut<'w, super::context_tray::ContextTrayState>,
 }
 
 /// Panel chrome state — replaces bool `expanded` on shell resources.
@@ -160,7 +160,7 @@ pub fn hud_panel_escape_collapse_system(
         }
         EscCascadeHandler::TrayCollapse => {}
     }
-    super::simulation_shell_phase2::collapse_context_tray_on_escape(&mut shell.context_tray);
+    super::context_tray::collapse_context_tray_on_escape(&mut shell.context_tray);
     shell.tray.tray_panel_state.collapse_unpinned();
     shell.layout.overlay_tray_state.collapse_unpinned();
     shell.layout.command_tray_state.collapse_unpinned();

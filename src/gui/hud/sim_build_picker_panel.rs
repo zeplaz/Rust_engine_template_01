@@ -28,7 +28,7 @@ use crate::gui::hud::sim_hud_copy::{
     PICKER_SECTION_DEPLOYABLES, PICKER_SECTION_FORTIFICATION, PICKER_SECTION_TRENCHES,
     PICKER_SECTION_WALLS,
 };
-use crate::gui::hud::simulation_shell_phase2::build_rail_slot_anchor_xy;
+use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
 use crate::gui::style::widgets::{
     panel_bundle, scroll_column_bundle, spawn_header, spawn_list_button, spawn_note,
     spawn_section_header, ui_button_fired, UiButton, UiButtonLabel, UiKit, FONT_SMALL,
@@ -558,5 +558,27 @@ mod tests {
         assert!(!action.is_selected(&tool));
         action.apply(&mut tool, &mut pending);
         assert!(action.is_selected(&tool));
+    }
+}
+
+/// Build picker panel beside the build rail: layout → list → selection → actions.
+pub struct SimBuildPickerPanelPlugin;
+
+impl Plugin for SimBuildPickerPanelPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<crate::gui::hud::sim_build_picker_sheet::SimBuildPickerState>()
+            .init_resource::<SimBuildPickerCache>()
+            .add_systems(
+                Update,
+                (
+                    sync_sim_build_picker_panel_layout,
+                    rebuild_sim_build_picker_panel_list,
+                    sync_sim_build_picker_panel_selection,
+                    sim_build_picker_panel_actions,
+                )
+                    .chain()
+                    .after(crate::gui::hud::panel_drag::drag_hud_panels_system)
+                    .run_if(crate::gui::ui_gates::in_simulation_or_editor),
+            );
     }
 }

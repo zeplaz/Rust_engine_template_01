@@ -155,3 +155,16 @@ pub fn place_hud_cards_system(
         }
     }
 }
+
+/// Drag-by-title-bar for movable HUD panels (picker, road/power sheets, cards).
+pub struct PanelDragPlugin;
+
+impl bevy::prelude::Plugin for PanelDragPlugin {
+    fn build(&self, app: &mut bevy::prelude::App) {
+        use bevy::prelude::*;
+        app.add_systems(
+            Update,
+            drag_hud_panels_system.run_if(crate::gui::ui_gates::in_simulation_or_editor),
+        );
+    }
+}

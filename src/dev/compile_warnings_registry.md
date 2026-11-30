@@ -14,7 +14,6 @@
 | `full_render_diagnostic.rs` | unused `in_simulation_or_editor` | removed import |
 | `view_fire_projection.rs` | unused `bevy::prelude` in lib | prelude in `#[cfg(test)]` only |
 | `minimap_compositor/pass.rs` | unnecessary `mut registry` | `Res` instead of `ResMut` |
-| `simulation_shell_phase2.rs` | `private_interfaces` on proof writer | `pub(crate)` on writer fn |
 
 ---
 
