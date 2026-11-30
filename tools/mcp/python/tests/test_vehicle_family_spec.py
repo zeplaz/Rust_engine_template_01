@@ -102,11 +102,16 @@ def test_atlas_meta_covers_every_spec_sheet():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         g = fam["grid"]
         assert (meta["columns"], meta["rows"], meta["tile_px"]) == (g["columns"], g["rows"], g["tile_px"])
+        # Meta (gen_vehicle_atlas_meta.py) indexes the engine-catalog sheets; off-catalog sheets
+        # (e.g. civ night_e16) stay pinned in the spec only.
+        in_meta = [s for s in fam["sheets"] if s["engine_catalog"]]
         got = {(r["variant"], r["facing"]) for r in meta["lookups"]}
-        for sh in fam["sheets"]:
+        for sh in in_meta:
             for facing in range(g["facings"]):
                 assert (sh["variant"], facing) in got, f"{fam['family_id']} {sh['variant']} f{facing}"
+        sheet_by_variant = {s["variant"]: s["path"] for s in in_meta}
+        assert len(meta["lookups"]) == len(in_meta) * g["facings"]
         for r in meta["lookups"]:
             col, row = r["facing"] % g["columns"], r["facing"] // g["columns"]
             assert r["grid"] == [col, row]
-            assert r["png"] in {s["path"].rsplit("/", 1)[-1] for s in fam["sheets"]}
+            assert r["png"] == sheet_by_variant[r["variant"]], f"{fam['family_id']} {r['variant']} png"

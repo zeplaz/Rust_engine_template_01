@@ -1,0 +1,31 @@
+# PT-1-002 — variant matrix, warehouse archetype × style_industrial_west (atlas v2: variant × 8 facings).
+# Authority: designer-mcp. Consumed by: variant-matrix-expand (PT-3) → tile_batch + variant_set rows.
+# Replaces the missing debug_runs/art_pipeline/variant_matrix_warehouse_v1.yaml referenced by the frozen greybox batch.
+#
+# Keys mirror assets/configs/buildings/visual_config_warehouse_industrial_west_v2.json `states` (8)
+# + fire row burning_00..07 (frame_count 8). One engine atlas per assembly => ALL keys ship in ONE atlas.
+archetype: warehouse
+primary_style_pack: style_industrial_west
+pilot:
+  lod0_batch_id: tile_warehouse_industrial_west_pilot_v1
+  production_batch_id: tile_warehouse_industrial_west_v2_full_v1
+  tile_id: warehouse_industrial
+  assembly_id_lod0: industrial_west_4x2_s43_a879
+  footprint: { width: 4, depth: 2, floors: 2 }
+variant_keys:
+  clean_day: { required: true }
+  clean_night_off: { required: true }
+  clean_night_on: { required: true }
+  damaged_day: { required: true }
+  damaged_night_on: { required: true }
+  under_construction_01: { required: true }
+  under_construction_02: { required: true }
+  abandoned: { required: true }
+  burning_00: { required: true }
+  burning_01: { required: true }
+  burning_02: { required: true }
+  burning_03: { required: true }
+  burning_04: { required: true }
+  burning_05: { required: true }
+  burning_06: { required: true }
+  burning_07: { required: true }

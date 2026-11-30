@@ -1,0 +1,303 @@
+{
+  "schema_version": 1,
+  "batch_id": "tile_warehouse_industrial_west_v2_full_v1",
+  "tile_id": "warehouse_industrial",
+  "base": "metal_plate",
+  "status": "spec_authored",
+  "ship": false,
+  "frozen": false,
+  "atlas_schema_version": 2,
+  "bake_source": "keyframe_pack",
+  "source_tier": "production",
+  "development_tier": "production",
+  "keyframe_rename_pk": false,
+  "supersedes_batch_id": "tile_warehouse_industrial_v2_minimum_g4",
+  "supersedes_reason": "human_g4_rejected_headless_procedural; atlas has no burning_* lookups",
+  "matrix_ref": "tools/mcp/schemas/examples/variant_matrix_warehouse_industrial_west_v2_v1.yaml",
+  "building_definition": "tools/mcp/schemas/examples/building_definition_warehouse_industrial_west_production_v1.json",
+  "visual_config_ref": "assets/configs/buildings/visual_config_warehouse_industrial_west_v2.json",
+  "rules_applied": [
+    "no_ai_generated_images",
+    "deterministic_output",
+    "batch_processing",
+    "grid_alignment"
+  ],
+  "render": {
+    "method": "blender_keyframe_light_rig",
+    "isometric": true,
+    "seed": 43,
+    "tile_size_px": 128,
+    "light_blend": "utils/Tile_iso_rig_v1.blend"
+  },
+  "render_contract": {
+    "facings": 8,
+    "tile_px": 128,
+    "quarter_turn_fallback": true
+  },
+  "assembly_ref": {
+    "style_pack_id": "style_industrial_west",
+    "assembly_id": "industrial_west_4x2_s43_a879",
+    "assembly_snapshot": "assets/staging/assemblies/industrial_west_4x2_s43_a879.json",
+    "assembly_blend": "assets/staging/assemblies/industrial_west_4x2_s43_a879.blend",
+    "footprint": {
+      "width": 4,
+      "depth": 2,
+      "floors": 2
+    }
+  },
+  "variant_set_ref": "tools/mcp/schemas/examples/variant_set_warehouse_industrial_west_production_v1.json",
+  "variants": [
+    {
+      "variant_key": "clean_day",
+      "state": "clean",
+      "damage": 0.0,
+      "power": "off",
+      "fill": "empty",
+      "lighting": "day"
+    },
+    {
+      "variant_key": "clean_night_off",
+      "state": "clean",
+      "damage": 0.0,
+      "power": "off",
+      "fill": "empty",
+      "lighting": "night_off"
+    },
+    {
+      "variant_key": "clean_night_on",
+      "state": "clean",
+      "damage": 0.0,
+      "power": "on",
+      "fill": "empty",
+      "lighting": "night_on"
+    },
+    {
+      "variant_key": "damaged_day",
+      "state": "damaged",
+      "damage": 0.45,
+      "power": "off",
+      "fill": "half",
+      "lighting": "day"
+    },
+    {
+      "variant_key": "damaged_night_on",
+      "state": "damaged",
+      "damage": 0.45,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on"
+    },
+    {
+      "variant_key": "under_construction_01",
+      "state": "dirty",
+      "damage": 0.0,
+      "power": "off",
+      "fill": "empty",
+      "lighting": "day"
+    },
+    {
+      "variant_key": "under_construction_02",
+      "state": "dirty",
+      "damage": 0.1,
+      "power": "partial",
+      "fill": "quarter",
+      "lighting": "day"
+    },
+    {
+      "variant_key": "abandoned",
+      "state": "ruined",
+      "damage": 0.8,
+      "power": "off",
+      "fill": "empty",
+      "lighting": "day"
+    },
+    {
+      "variant_key": "burning_00",
+      "state": "damaged",
+      "damage": 0.55,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 0
+    },
+    {
+      "variant_key": "burning_01",
+      "state": "damaged",
+      "damage": 0.5700000000000001,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 1
+    },
+    {
+      "variant_key": "burning_02",
+      "state": "damaged",
+      "damage": 0.5900000000000001,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 2
+    },
+    {
+      "variant_key": "burning_03",
+      "state": "damaged",
+      "damage": 0.6100000000000001,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 3
+    },
+    {
+      "variant_key": "burning_04",
+      "state": "damaged",
+      "damage": 0.63,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 4
+    },
+    {
+      "variant_key": "burning_05",
+      "state": "damaged",
+      "damage": 0.65,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 5
+    },
+    {
+      "variant_key": "burning_06",
+      "state": "damaged",
+      "damage": 0.67,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 6
+    },
+    {
+      "variant_key": "burning_07",
+      "state": "damaged",
+      "damage": 0.6900000000000001,
+      "power": "on",
+      "fill": "half",
+      "lighting": "night_on",
+      "fire_frame": 7
+    }
+  ],
+  "bake_waves": [
+    {
+      "wave": "W0_g4_minimum_rerender",
+      "why": "existing 24 minimum stills are rejected_headless_procedural (no keyframe_manual.export) - must be re-rendered by keyframe_render",
+      "variant_keys": [
+        "clean_day",
+        "clean_night_on",
+        "damaged_night_on"
+      ],
+      "facings": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "stills": 24
+    },
+    {
+      "wave": "W1_fire_row",
+      "why": "burn frames 0..7 - only burning_00 exists on disk (4 of 8 facings, headless); engine burning_* keys already wired",
+      "variant_keys": [
+        "burning_00",
+        "burning_01",
+        "burning_02",
+        "burning_03",
+        "burning_04",
+        "burning_05",
+        "burning_06",
+        "burning_07"
+      ],
+      "facings": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "stills": 64,
+      "fire_frame_policy": "burning_NN renders fire_frame NN only (one still per variant x facing)"
+    },
+    {
+      "wave": "W2_remaining_states",
+      "why": "visual_config.states completeness for full atlas lookup_mode (atlas_meta_v2 requires all 8 states x 8 facings + fire)",
+      "variant_keys": [
+        "clean_night_off",
+        "damaged_day",
+        "under_construction_01",
+        "under_construction_02",
+        "abandoned"
+      ],
+      "facings": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "stills": 40
+    }
+  ],
+  "still_naming": "{variant_key}_f{facing}.png (facing 0..7, yaw = facing * 45 deg)",
+  "atlas": {
+    "atlas_id": "warehouse_industrial_west_v2",
+    "columns": 8,
+    "rows": 16,
+    "tile_px": 128,
+    "padding_px": 0,
+    "row_order": [
+      "clean_day",
+      "clean_night_off",
+      "clean_night_on",
+      "damaged_day",
+      "damaged_night_on",
+      "under_construction_01",
+      "under_construction_02",
+      "abandoned",
+      "burning_00",
+      "burning_01",
+      "burning_02",
+      "burning_03",
+      "burning_04",
+      "burning_05",
+      "burning_06",
+      "burning_07"
+    ],
+    "output_png": "assets/staging/tiles/tile_warehouse_industrial_west_v2_full_v1/warehouse_industrial_west_v2_atlas.png",
+    "meta_json": "assets/staging/tiles/tile_warehouse_industrial_west_v2_full_v1/atlas_meta.json"
+  },
+  "expected_outputs": [
+    "{variant_key}_f{facing}.png",
+    "keyframe_manual.export",
+    "atlas_meta.json",
+    "warehouse_industrial_west_v2_atlas.png"
+  ],
+  "pre_baked_folder": "assets/staging/tiles/keyframe_stills/warehouse_industrial_west_v2",
+  "gates": {
+    "G3": "validate-report atlas_meta_v2 (lookup_mode full: 8 states x 8 facings + burning_00..07 x 8 facings = 128)",
+    "G4": "designer sign-off on keyframe_manual stills; lights readable at 128px iso (TILE-PROD-004)",
+    "registry": "_tile_atlas_index.ron row warehouse_industrial_west_v2 -> repoint batch_id/atlas_png/meta_json ONLY after G4"
+  },
+  "known_defects_to_fix_before_run": [
+    "building_definition expand_bake_matrix emits 576 cells (burning_NN x 8 frames each); correct set is 128 - coder-mcp",
+    "pack_minimum_atlas_v2 is hard-wired to 24 cells; need pack for full 128-cell set - coder-mcp",
+    "assembly industrial_west_4x2_s43_a879 mesh_tier_fallback_count=16 - confirm production-tier shell before render"
+  ],
+  "note": "PLAN-PROC-TILE-PROD-001 PT-5-001 warehouse v2 fire row. Spec only - no stills rendered (Blender not installed on this machine). ship=false until G4."
+}
