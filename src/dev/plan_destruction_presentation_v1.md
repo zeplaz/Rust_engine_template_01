@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-DESTROY-PRESENTATION-v1** |
-| **Status** | **ACTIVE** — program charter (docs + slice queue) |
+| **Status** | **ACTIVE** — program charter (docs + slice queue) · **next work: [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md)** (VD-0 mask bug, eye pass, save, partial collapse, repair; sequence #36) |
 | **Date** | 2026-11-17 |
 | **First slice** | [`plan_destroy_t2_mask_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_destroy_t2_mask_v1.md) (**DESTROY-T2-MASK-v1**) |
 | **Parents** | [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) · [`plan_gpu_stubs_kill_v1.md`](plan_gpu_stubs_kill_v1.md) · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) · [`design_gpu_rtt_bake_water_displace_v1.md`](design_gpu_rtt_bake_water_displace_v1.md) |

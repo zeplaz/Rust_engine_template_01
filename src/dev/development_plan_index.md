@@ -9,6 +9,10 @@ Bevy 0.20, Bevy UI only.
 
 | Program | State | What is left |
 |:---|:---|:---|
+| **Network junctions** · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **PROPOSED** 11-30 | J-0..J-6: one join kernel for roads/rail/power; ghost markers; junction look (#38) |
+| **Power grid v2** · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **PROPOSED** 11-30 | PG-0..PG-7: one grid, easy placement, pylons/cables, building looks, roster, targeting (#37) |
+| **Military presentation** · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **PROPOSED** 11-30 | MP-0..MP-7: combat events, territory tint, front look, fight feedback, units as vehicles (#39) |
+| **Voxel damage v2** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **PROPOSED** 11-30 | VD-0 mask bug, VD-1..8 eye pass, save, partial collapse, flood force, repair (#36) |
 | **Faction relations** · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) | **PROPOSED** 11-30 | R0–R5: fuzzy political web replaces Ally/Enemy/Neutral stance book |
 | **Corridor link intent** · [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) | **ADOPTED L0–L4** | Live dam gravel+rail `connected` (11-30); residual rides DF-10 long playcheck |
 | Artist Studio · vehicles + refine · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN** (after link L0–L1) | V1 Studio specs → V2 bind → S1–S2 Studio refine |
@@ -19,7 +23,7 @@ Bevy 0.20, Bevy UI only.
 | Voxel occupation · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) | **OPEN** | default-on decision (OCC-P4/P5) |
 | Dam-flood benchmark · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **OPEN** | DF-10 baseline (blocked), DF-3 capture |
 | DamFlood promote · [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | **OPEN** (P1 playcheck → P2) | P1 code in; score lock then P2–P4; DF-10 after P1–P3 |
-| Program sequence · [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) | **OPEN** | Waves W0–W5 for operator list #1–#35 (parked items decided 11-30; #33 relations, #34 smoke, #35 street furniture); board §NOW |
+| Program sequence · [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) | **OPEN** | Waves W0–W6 for operator list #1–#39 (parked items decided 11-30; #33 relations, #34 smoke, #35 street furniture); board §NOW |
 | Final GPU presentation · [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) | **ACTIVE** | smoke columns from the fire field (ES-4, #34) |
 | City grammar · [`plan_city_grammar_upgrade_v1.md`](plan_city_grammar_upgrade_v1.md) | **OPEN** (C6) | street furniture via ECS (#35); BSN charter dropped 11-30 |
 | CI test triage · [`plan_ci_test_triage_v1.md`](plan_ci_test_triage_v1.md) | **CLOSED** 11-24 | — |

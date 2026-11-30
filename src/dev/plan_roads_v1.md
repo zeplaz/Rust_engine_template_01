@@ -1,5 +1,7 @@
 # PLAN-ROADS-v1 — roads and rail that freight uses: tiers, motorways, worn tracks, congestion, real travel time
 
+**Junctions (2026-11-30):** auto-junction preview, junction look and power tees moved to [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) (sequence #38).
+
 Status: **OPEN** (2026-11-20, RD-0/1/3/4/6 + bridges + B/R items in code; see Status, Open items, Round (c) and Next at the end). Owner lanes: `coder` (sim/logistics/construction), `designer` (build picker, road card, ribbons).
 Supersedes the road half of T-8 in [`plan_close_voxel_water_v1.md`](plan_close_voxel_water_v1.md) (clickable roads and
 bridge decks DONE there; this plan makes roads and rail matter).

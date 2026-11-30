@@ -7,7 +7,7 @@
 | **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §NOW |
 | **Rule** | One primary lane at a time on `master`. Parallel only when owners/files do not collide. Prefer S rule-breaks before L features. |
 
-Numbered rows match the operator list (1–32) plus #33–#35 added when the parked items were decided. **Do not** pick a Later row while a Now/Next gate is open unless the operator says so.
+Numbered rows match the operator list (1–32) plus #33–#35 added when the parked items were decided and #36–#39 (voxel damage, power grid, junctions, military presentation) added 11-30. **Do not** pick a Later row while a Now/Next gate is open unless the operator says so.
 
 ---
 
@@ -21,6 +21,9 @@ W0 hygiene ──▶ W1 DamFlood promote close ──▶ W2 no-fake-data
               W3 play integrity              W4 map editor     W5 domain depth
      (place, relations R0, growth, save)   (needs W1.P2)  (fog, rad, power, relations R1–R5,
                                                             smoke, street furniture…)
+
+W6 look + build-feel lane (parallel to W3–W5; mostly render/ + construction tools, different files):
+   #38 junctions · #37 power grid · #39 military presentation · #36 voxel damage
 ```
 
 Parallel **side lanes** (operator / art / roads) may run beside W1–W2 when desktop/Blender is free — they never block W1 accept.
@@ -33,6 +36,7 @@ Parallel **side lanes** (operator / art / roads) may run beside W1–W2 when des
 |:---|:---|:---|:---|:---|
 | **23** | Lib tests + leftover warnings | S | **Tests DONE** 11-30 (`SaveFlushRequested` Option); warnings still open | `cargo test -p proc_A_dine01 --lib` 0 failed; CI `-D warnings` or known allowlist |
 | **24** | Push `master` (ahead of origin) | S | Operator call | `git push` when ready — not a code gate |
+| **36.0** | Voxel damage **VD-0** mask lifecycle bug: destruction mask never cleared (rebuilt sites invisible in PixelWorld, ground stays dropped) | S | OPEN | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) VD-0 tests + dam playcheck rebuilt site visible |
 
 ---
 
@@ -108,6 +112,20 @@ Depends on honest surfaces; save benefits from P3 map file later but can start a
 | **35** | Street furniture along block edges | M | City look; [`plan_city_grammar_upgrade_v1.md`](plan_city_grammar_upgrade_v1.md) C6; pairs with #16 |
 
 ---
+
+## W6 — Look + build feel (parallel lane, added 11-30)
+
+Runs beside W3–W5 when owners/files do not collide (render/ + construction tool code vs sim domains). Order inside the lane is
+the recommended pick order.
+
+| # | Item | Size | Plan | First slice | Couples with |
+|:---|:---|:---|:---|:---|:---|
+| **38** | Auto junctions for roads, rail, power lines + ghost markers | M | [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | J-0 kernel → J-1 ghost markers → J-2 junction look | #37 PG-1 uses the kernel (J-3 power tees) |
+| **37** | Power grid: one grid, easy placement, pylons/cables, plant + substation looks, roster, targeting | M–L | [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | PG-0 one grid → PG-1 easy placement | PG-6 = #14 transformer strikes + SCRAM; PG-4 art via MCP lane |
+| **39** | Military presentation: territory/ZoC tint, front line look, fight feedback, units as vehicles | M–L | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | MP-0 combat events → MP-1 tint → MP-2 front → MP-3 fight feedback | #33 relations (hostility colours), #12 FoW (MP-7), #36 VD-8 wrecks, DamFlood P3 (drop harness formations) |
+| **36** | Voxel damage: eye pass, save, physical partial collapse, flood force, repair, ground read, upload budget | M–L | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | VD-1 eye pass (VD-0 is in W0) | VD-4 = #19 flood force; VD-2 rides #8 save; OCC-P5 (#29) before VD-3 |
+
+Board §5c rows now owned by these plans: #7 transformer strikes → PG-6 · #12 flood force → VD-4 · #5 force markers → MP-7.
 
 ## Side lanes (parallel, non-blocking)
 

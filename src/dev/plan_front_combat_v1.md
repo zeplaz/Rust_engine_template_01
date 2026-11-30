@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-FRONT-COMBAT-v1** |
-| **Status** | **OPEN** — slices **FC-1 → FC-10** |
+| **Status** | **OPEN** — slices **FC-1 → FC-10** (sim largely in code: `resolve.rs`, `front.rs`, `formation*.rs`) · **presentation moved to [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md)** (sequence #39) |
 | **Date** | 2026-10-08 |
 | **Owner** | fleet `front` (see `src/dev/fleet_charter_20261008_v1.md`) |
 | **Code home** | new `src/combat/` (pure, headless, deterministic) + thin systems in `src/strategic/frontline.rs`, `src/strategic/zones.rs` |
