@@ -7,7 +7,7 @@
 | **Date** | 2026-06-03 |
 | **Status** | **OPEN — engine done, art partial (2026-11-24).** Engine: `VariantCatalog` + resolver (`tile_variant_resolver.rs`), `stamp_request_for_site`, PG-2 mesh suppression, damage input (PT-4-005), burn-frame keys. Art: production atlases for rowhouse (8 burn frames) and warehouse v2 (**correction 11-30: no burn frames in the atlas** — staging has `burning_00` at 4 facings only, headless/G4-rejected; full spec `tile_batch_warehouse_industrial_west_v2_full_v1.json`) + rail-warehouse pilot; shopfront and bunker production exist only in `assets/archive/greybox_tile_production_v1_frozen_2026-06`. **Open:** shopfront/bunker production art (or drop from scope), warehouse burn frames 5–8, PT-6 playtest. PT-0 SIGNED 2026-06-03. |
 | **North star** | **Iso map tiles are the authoritative building read** at strategic/tactical zoom; **production-tier** assembled bakes; sim drives **variant_key** (lights, damage, construction, fire frames). |
-| **Parents** | [`design_assembly_to_tile_coupling_v1.md`](design_assembly_to_tile_coupling_v1.md) · [`design_art_pipeline_suite_v1.md`](design_art_pipeline_suite_v1.md) · [`plan_tile_pipeline_automation_exec_v1.md`](plan_tile_pipeline_automation_exec_v1.md) · [`construction_procedural_growth_index_v1.md`](construction_procedural_growth_index_v1.md) |
+| **Parents** | [`design_assembly_to_tile_coupling_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_assembly_to_tile_coupling_v1.md) · [`design_art_pipeline_suite_v1.md`](design_art_pipeline_suite_v1.md) · [`plan_tile_pipeline_automation_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_automation_exec_v1.md) · [`construction_procedural_growth_index_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_procedural_growth_index_v1.md) |
 | **Supersedes (scope)** | Treat **lod0 pilot tiles** as **spine proof only** — not ship art. PG-2 GLB extract is **witness/staging**, not product facade. |
 
 ---
@@ -34,7 +34,7 @@
 | **Iso primary** | If atlas exists for `assembly_id`, **map stamp wins** over PG-2 mesh at all bands where map raster is visible. |
 | **3D secondary** | `procedural_module_meshes` may remain for **tactical debug / assembly witness** until production tiles cover a style pack; default **off** when production atlas present (PT-4). |
 | **No smoke tiles** | `DevelopmentTier::Smoke` never indexes, never bakes, never stamps. |
-| **Bake from assembly** | Building iso PNGs from **assembled scene** only ([`design_assembly_to_tile_coupling_v1.md`](design_assembly_to_tile_coupling_v1.md)). |
+| **Bake from assembly** | Building iso PNGs from **assembled scene** only ([`design_assembly_to_tile_coupling_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_assembly_to_tile_coupling_v1.md)). |
 | **Ship tier** | `_tile_atlas_index.ron` rows for player-facing art use `development_tier: production` + designer G4. |
 | **Tri-mode** | Authoring: APS = MCP = CLI (`rust_engine_mcp`); engine reads **RON index + meta JSON** only. |
 
@@ -65,7 +65,7 @@ Optional overlay (same footprint):
 
 ## Production tier bar (Object-Plus)
 
-Aligned with [`design_assembly_to_tile_coupling_v1.md`](design_assembly_to_tile_coupling_v1.md) § Module tier.
+Aligned with [`design_assembly_to_tile_coupling_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_assembly_to_tile_coupling_v1.md) § Module tier.
 
 | Gate | Production module (`kit_production_*`) | Production tile bake |
 |:---|:---|:---|
@@ -166,7 +166,7 @@ Two allowed implementations — **pick one in PT-5 spike** (planner default: **A
 | Tactical / Operational | If `TileAtlasRegistry::atlas_for_assembly` hits **production** entry → set `procedural_module_meshes: false` in `RepresentationResult` |
 | Debug env | `RUST_ENGINE_FORCE_PG2_MESHES=1` overrides for assembly witness |
 
-Document in [`construction_procedural_growth_index_v1.md`](construction_procedural_growth_index_v1.md) § PG-2 mesh authority addendum.
+Document in [`construction_procedural_growth_index_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_procedural_growth_index_v1.md) § PG-2 mesh authority addendum.
 
 ---
 
@@ -178,9 +178,9 @@ Document in [`construction_procedural_growth_index_v1.md`](construction_procedur
 |:---|:---|:---|:---:|
 | PT-0-001 | This doc + index links | Linked from growth index + development_plan_index | **PASS** |
 | PT-0-002 | `variant_catalog_v1.schema.json` + `_variant_catalog.ron` | jsonschema pass on `variant_catalog_v1.example.json`; pytest `test_variant_catalog` | **PASS** |
-| PT-0-003 | Witness spec | [`procedural_tiles_production_witness_v1.md`](procedural_tiles_production_witness_v1.md) | **PASS** |
+| PT-0-003 | Witness spec | [`procedural_tiles_production_witness_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/procedural_tiles_production_witness_v1.md) | **PASS** |
 | PT-0-004 | PT-0 closure witness | [`debug_runs/art_pipeline/plan_pt0_procedural_tiles_live.json`](../../debug_runs/art_pipeline/plan_pt0_procedural_tiles_live.json) | **PASS** |
-| PT-0-005 | Sign-off record | [`plan_pt0_signoff_procedural_tiles_v1.md`](plan_pt0_signoff_procedural_tiles_v1.md) | **PASS** |
+| PT-0-005 | Sign-off record | [`plan_pt0_signoff_procedural_tiles_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_pt0_signoff_procedural_tiles_v1.md) | **PASS** |
 
 **Unblocks:** **PT-1** (`@designer-mcp`) — variant matrices must use `canonical_variant_keys` + `ship_minimum_keys` from [`_variant_catalog.ron`](../../assets/configs/buildings/_variant_catalog.ron).
 
@@ -207,7 +207,7 @@ Document in [`construction_procedural_growth_index_v1.md`](construction_procedur
 
 | ID | Deliverable | Acceptance |
 |:---|:---|:---|
-| PT-2-001 | `kit_production_001` wave plan (40 modules, 8×5) | [`plan_kit_lod0_roadmap_v1.md`](plan_kit_lod0_roadmap_v1.md) parallel structure, tier `production` |
+| PT-2-001 | `kit_production_001` wave plan (40 modules, 8×5) | [`plan_kit_lod0_roadmap_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_kit_lod0_roadmap_v1.md) parallel structure, tier `production` |
 | PT-2-002 | Promote **4 pilot assemblies** to production GLBs + **keyframe** re-bake all matrix keys | `development_tier: production`; not lod0 ortho stub atlases |
 | PT-2-003 | `tile_batch_validate` — fail ship batches with `source_tier: lod0` when `ship: true` | pytest |
 | PT-2-004 | Atlas register — all production rows in `_tile_atlas_index.ron` | ≥4 atlases, ≥6 variant keys each (incl. night + fire row) |
@@ -271,7 +271,7 @@ Document in [`construction_procedural_growth_index_v1.md`](construction_procedur
 
 ## Witness spec (PT-0-003)
 
-**Path:** [`procedural_tiles_production_witness_v1.md`](procedural_tiles_production_witness_v1.md) (companion doc).
+**Path:** [`procedural_tiles_production_witness_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/procedural_tiles_production_witness_v1.md) (companion doc).
 
 Minimum JSON fields:
 

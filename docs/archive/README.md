@@ -23,6 +23,7 @@ Superseded plans, fleet dispatches, planner audits, and prompt drafts live here 
 | [`2026-06-fleet-drain/`](2026-06-fleet-drain/) | Closed fleet waves, planner audits v5–v15 |
 | [`2026-06-prompts-guides/`](2026-06-prompts-guides/) | UI phase specs, runbooks, matrix |
 | [`2026-06-src-dev/`](2026-06-src-dev/) | Closed plans, signoffs, stage trees (~437 files) |
+| [`2026-11-repo-cleanup/`](2026-11-repo-cleanup/README.md) | 702 unlinked `src/dev` docs, old `src/dev/archive`, stray root files, dead utils, plan-index history (756 moves) |
 
 ## Reference (not archive — user/outside material)
 

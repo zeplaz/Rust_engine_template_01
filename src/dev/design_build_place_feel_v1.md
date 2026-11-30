@@ -5,7 +5,7 @@
 | **ID** | **DES-BUILD-PLACE-FEEL** |
 | **Owner** | `@designer` |
 | **Date** | 2026-09-25 |
-| **Parent** | [`design_build_ux_redesign_v1.md`](design_build_ux_redesign_v1.md) · [`design_place_feedback_anim_v1.md`](design_place_feedback_anim_v1.md) |
+| **Parent** | [`design_build_ux_redesign_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_build_ux_redesign_v1.md) · [`design_place_feedback_anim_v1.md`](design_place_feedback_anim_v1.md) |
 | **Invariants** | [`construction_invariants.md`](construction_invariants.md) — preview ≠ commit; two-click FSM unchanged |
 | **Feel target** | Stronghold / Crusader locked footprint + SimCity tray discipline |
 

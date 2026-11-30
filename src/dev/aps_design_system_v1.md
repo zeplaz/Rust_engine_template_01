@@ -7,7 +7,7 @@
 | **Date** | 2026-06-17 |
 | **Owner** | `@designer` |
 | **Verdict** | **PASS** — gates P1–P6 implementation |
-| **Inputs** | [`aps_sweep_text_20260616_v1.md`](aps_sweep_text_20260616_v1.md) · [`aps_sweep_layout_20260616_v1.md`](aps_sweep_layout_20260616_v1.md) · [`aps_sweep_tabdesign_20260616_v1.md`](aps_sweep_tabdesign_20260616_v1.md) · [`aps_sweep_style_20260616_v1.md`](aps_sweep_style_20260616_v1.md) · [`aps_sweep_workflow_tooltips_vibe_20260616_v1.md`](aps_sweep_workflow_tooltips_vibe_20260616_v1.md) |
+| **Inputs** | [`aps_sweep_text_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_text_20260616_v1.md) · [`aps_sweep_layout_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_layout_20260616_v1.md) · [`aps_sweep_tabdesign_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_tabdesign_20260616_v1.md) · [`aps_sweep_style_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_style_20260616_v1.md) · [`aps_sweep_workflow_tooltips_vibe_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_workflow_tooltips_vibe_20260616_v1.md) |
 | **Supersedes** | Partial token/IA docs — this file is **single authority** for overhaul phases |
 | **No Rust** | Spec only — `@coder-mcp` implements P1+ |
 

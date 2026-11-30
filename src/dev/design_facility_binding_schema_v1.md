@@ -6,7 +6,7 @@
 | **Program** | PLAN-INDUSTRIAL-FACILITY-GRAMMAR-001 · Track E2-A |
 | **Owner** | `@designer-mcp` (draft) · `@designer` sign-off |
 | **Date** | 2026-06-02 |
-| **Authority** | [`plan_industrial_facility_grammar_suite_v1.md`](plan_industrial_facility_grammar_suite_v1.md) · [`industrial_supply_chains.json`](../assets/configs/industrial_supply_chains.json) |
+| **Authority** | [`plan_industrial_facility_grammar_suite_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_industrial_facility_grammar_suite_v1.md) · [`industrial_supply_chains.json`](../assets/configs/industrial_supply_chains.json) |
 | **Verdict** | **PASS** — optional grammar block; catalog is Layer 3 authority |
 
 ```yaml

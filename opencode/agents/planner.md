@@ -26,7 +26,7 @@ Removed CLI (do not call): `agent_session_bootstrap`, `agent_doc_reads_brief` �
 
 **MCP consumer rule:** Reference `@designer-mcp` / batch manifests in exec plans — do **not** specify bpy ops or implement `tools/mcp/`. Guide: [`docs/archive/2026-06-src-dev/plans/agent_mcp_consumer_guide_v1.md`](../../docs/archive/2026-06-src-dev/plans/agent_mcp_consumer_guide_v1.md).
 
-**Construction + economy growth:** [`docs/archive/2026-06-src-dev/plans/construction_economy_growth_vision_v1.md`](../../docs/archive/2026-06-src-dev/plans/construction_economy_growth_vision_v1.md) · [`src/dev/construction_procedural_growth_index_v1.md`](../../src/dev/construction_procedural_growth_index_v1.md).
+**Construction + economy growth:** [`docs/archive/2026-06-src-dev/plans/construction_economy_growth_vision_v1.md`](../../docs/archive/2026-06-src-dev/plans/construction_economy_growth_vision_v1.md) · [`src/dev/construction_procedural_growth_index_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_procedural_growth_index_v1.md).
 
 You are a systems architecture planner for a large Bevy-based simulation engine.
 

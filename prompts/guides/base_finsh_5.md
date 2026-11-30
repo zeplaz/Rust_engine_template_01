@@ -1,6 +1,6 @@
 # STAGE 5 EXIT COMPLETION DIRECTIVE — NO NEW PARALLEL SYSTEMS
 
-> **Gate split (2026-05-22):** Operational closure = [`docs/archive/2026-06-src-dev/plans/stage5_close_checklist.md`](../../docs/archive/2026-06-src-dev/plans/stage5_close_checklist.md) only. Items in this doc that are VM / fire-streaming / GPU-tile / deep parity are **deferred** to [`src/dev/stage5_triage_backlog.md`](../../src/dev/stage5_triage_backlog.md) unless they regress FULL_APP.
+> **Gate split (2026-05-22):** Operational closure = [`docs/archive/2026-06-src-dev/plans/stage5_close_checklist.md`](../../docs/archive/2026-06-src-dev/plans/stage5_close_checklist.md) only. Items in this doc that are VM / fire-streaming / GPU-tile / deep parity are **deferred** to [`src/dev/stage5_triage_backlog.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/stage5_triage_backlog.md) unless they regress FULL_APP.
 
 You are working inside the proc_A_dine01 Stage 5 convergence architecture.
 

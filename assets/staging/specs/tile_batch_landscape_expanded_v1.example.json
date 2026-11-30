@@ -2,8 +2,8 @@
   "_meta": {
     "teaches": ["tile_batch_landscape", "veg_burn_state", "atlas_budget"],
     "not_a_ship_target": true,
-    "plan_ref": "src/dev/plan_landscape_atlas_budget_v1.md",
-    "charter": "src/dev/design_landscape_lg5_atlas_v1.md"
+    "plan_ref": "docs/archive/2026-11-repo-cleanup/src-dev/plan_landscape_atlas_budget_v1.md",
+    "charter": "docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_lg5_atlas_v1.md"
   },
   "schema_version": 1,
   "batch_id": "tile_landscape_expanded_v1",

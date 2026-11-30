@@ -8,7 +8,7 @@
 | **Status** | **MACHINE_GREEN_v6** — ship building atlases + massing zoom collapse + veg/cover PixelWorld |
 | **Witness** | [`debug_runs/dual_view_pixel_world_live.json`](../debug_runs/dual_view_pixel_world_live.json) |
 | **Art home** | [`design_dual_view_art_home_v1.md`](design_dual_view_art_home_v1.md) |
-| **Related** | [`design_ebbtide_build_style_rubric_v1.md`](design_ebbtide_build_style_rubric_v1.md) · **DR-VOXEL-OCCUPATION** |
+| **Related** | [`design_ebbtide_build_style_rubric_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_ebbtide_build_style_rubric_v1.md) · **DR-VOXEL-OCCUPATION** |
 
 ## Product lock
 

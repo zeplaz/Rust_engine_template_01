@@ -7,7 +7,7 @@
 | **Owner** | `@planner-mcp` + `@designer-mcp` · build **`@coder-mcp`** |
 | **Date** | 2026-06-02 |
 | **Status** | **SIGNED** |
-| **Parents** | [`design_assembly_to_tile_coupling_v1.md`](design_assembly_to_tile_coupling_v1.md) · [`plan_tile_pipeline_automation_exec_v1.md`](plan_tile_pipeline_automation_exec_v1.md) |
+| **Parents** | [`design_assembly_to_tile_coupling_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_assembly_to_tile_coupling_v1.md) · [`plan_tile_pipeline_automation_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_automation_exec_v1.md) |
 | **Spine program** | [`plan_building_tile_spine_001_v1.md`](plan_building_tile_spine_001_v1.md) |
 
 ---
@@ -18,7 +18,7 @@
 Asset Definition → Assembly Snapshot → Variant Graph → Build Graph → Atlas
 ```
 
-Suite + MCP edit layers 1–3; headless Blender compiles layers 4–5. See [`prompts/planner_fix_auto_build.md`](../../prompts/planner_fix_auto_build.md) (post–line 400). Manual Blender = debug only ([`warehouse_tile_ship_workflow_v1.md`](warehouse_tile_ship_workflow_v1.md)).
+Suite + MCP edit layers 1–3; headless Blender compiles layers 4–5. See [`prompts/planner_fix_auto_build.md`](../../prompts/planner_fix_auto_build.md) (post–line 400). Manual Blender = debug only ([`warehouse_tile_ship_workflow_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/warehouse_tile_ship_workflow_v1.md)).
 
 ---
 
@@ -169,7 +169,7 @@ Response: **`variant_set_patch`** proposal (agent applies via MCP after human op
 
 ## MCP / CLI tools (suite backend)
 
-Extends [`plan_tile_pipeline_automation_exec_v1.md`](plan_tile_pipeline_automation_exec_v1.md):
+Extends [`plan_tile_pipeline_automation_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_automation_exec_v1.md):
 
 | Tool | Stage |
 |:---|:---|

@@ -2,7 +2,7 @@
   "_meta": {
     "teaches": ["landscape_lg5", "topology_sprite_extract"],
     "not_a_ship_target": true,
-    "charter": "src/dev/design_landscape_lg5_atlas_v1.md"
+    "charter": "docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_lg5_atlas_v1.md"
   },
   "schema_version": 1,
   "batch_id": "tile_landscape_lg5_pilot_v1",

@@ -62,7 +62,7 @@ Power/`Electricity` is **`FacilityInputs`**, not a cargo loop.
 | Aluminum E2E | **NOTE** | Catalog+edges shipped; deepen seed when needed (Portland remains primary proof) |
 | MFG → order-sim plant stock | **SHIPPED (P2)** | Activate buffers + `bridge_mfg_output_stock` + MFG plant sites |
 | UAS plants + DronePackage refill | **SHIPPED (P3)** | Catalog JSON + aligned `drone_airframe` + refill system; industrial menu |
-| Logistics formations (haul amplify) | **SHIPPED** | [`plan_haul_amplify_v1.md`](plan_haul_amplify_v1.md) — Formation mul on order-sim only |
+| Logistics formations (haul amplify) | **SHIPPED** | [`plan_haul_amplify_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_haul_amplify_v1.md) — Formation mul on order-sim only |
 | Personnel restock | **SHIPPED (P5)** | toe_personnel deficit → PublishDemand + credits → resolve strength |
 | Missiles / air magazines | **SHIPPED (P6)** | MissilePackage + AirOpZone weather sorties; tags + demand/refill; MFG blueprint ready |
 | Missile catalog buildings | **SHIPPED** | `missile_*.json` + `missile_assembly` chain → picker (MISSILE-CATALOG-1) |
@@ -71,7 +71,7 @@ Power/`Electricity` is **`FacilityInputs`**, not a cargo loop.
 ## Later / residual
 
 ### Logistics formations (haul amplify) — SHIPPED (HAUL-AMPLIFY-1)
-Formation kind mul scales effective trip capacity inside `LogisticsOrderSim` only — see [`plan_haul_amplify_v1.md`](plan_haul_amplify_v1.md).
+Formation kind mul scales effective trip capacity inside `LogisticsOrderSim` only — see [`plan_haul_amplify_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_haul_amplify_v1.md).
 
 ### Missile plants — SHIPPED (MISSILE-CATALOG-1)
 `missile_seeker_plant` / `missile_warhead_plant` / `missile_body_plant` + `missile_assembly` chain; discrete MFG blueprints; industrial picker lists them. Haul: MFG buffers → order-sim plant bridge → front → `MissilePackage` refill (P6).

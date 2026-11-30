@@ -8,7 +8,7 @@
 | **Owner** | `@designer` |
 | **Authority** | `power_consumption` in catalog + chains JSON · MW mapping [`supply_chain.rs`](../economy/supply_chain.rs) |
 | **Design system** | [`aps_design_system_v1.md`](aps_design_system_v1.md) §3.4 — glyph + word |
-| **Research** | [`design_industrial_process_research_v1.md`](design_industrial_process_research_v1.md) |
+| **Research** | [`design_industrial_process_research_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_industrial_process_research_v1.md) |
 | **Verdict** | **PASS** |
 
 ```text

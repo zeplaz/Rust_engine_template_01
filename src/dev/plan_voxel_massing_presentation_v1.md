@@ -6,7 +6,7 @@
 | **Owner** | `@planner` (schema) → `@coder` (paint) → `@designer-mcp` (height bands) |
 | **Status** | **SIGNED** |
 | **Date** | 2026-10-17 |
-| **Parent** | [`design_ebbtide_build_style_rubric_v1.md`](design_ebbtide_build_style_rubric_v1.md) |
+| **Parent** | [`design_ebbtide_build_style_rubric_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_ebbtide_build_style_rubric_v1.md) |
 | **Code** | `src/construction/voxel_massing.rs` |
 | **Paint** | `ConstructionVisualRequests.massing_columns` → `world_map_frame` |
 | **Deferral** | **DR-VOXEL-OCCUPATION** — sim voxel authority out of scope |
@@ -97,7 +97,7 @@ Presentation massing is **not** a second sim authority. Books split tool-side vs
 | **B — Engine derive** | **PCG-06** (shape / massing heuristic) | `@coder` [`voxel_massing.rs`](../construction/voxel_massing.rs) | `derive_massing_floors`, `VoxelColumnRequest`, sole writer into `ConstructionVisualRequests.massing_columns` from ghost/footprint | GPU meshes, APS UI, occupation dig/place |
 | **C — View / render paint** | **RND-01** (application stage) · **RND-09** (instanced stacks later) · **RND-18** (viewport / dual-view) | `@coder` world_map_frame / pixel_world layers | Consume `massing_columns` RO; stacked quads / silhouette; zoom collapse | Height heuristics, grammar seeds, occupation |
 
-**Lane A status:** schema + APS export QC + dashboard enrichment shipped 2026-11-15 (`massing_preview_v1.schema.json`, `validate_massing_preview`). Grammar→preview bridge: [`plan_studio_massing_grammar_bridge_v1.md`](plan_studio_massing_grammar_bridge_v1.md).
+**Lane A status:** schema + APS export QC + dashboard enrichment shipped 2026-11-15 (`massing_preview_v1.schema.json`, `validate_massing_preview`). Grammar→preview bridge: [`plan_studio_massing_grammar_bridge_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_studio_massing_grammar_bridge_v1.md).
 
 **Lane B status:** `StudioMassingOverride` + one-shot `RUST_ENGINE_STUDIO_MASSING` ingest shipped 2026-11-15 — still sole content writer of `massing_columns`; no `FootprintMatrix` writes.
 
@@ -118,4 +118,4 @@ APS massing_preview.json  ≈  VoxelColumnRequest[]
 **Future (blocked until DR-VOXEL-OCCUPATION):** sim voxel occupation plan — serial after presentation lanes are green; do not grow Lane B/C into dig authority.
 
 **Studio charter:** [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) § Book lanes.  
-**Readable-env spine:** [`plan_studio_massing_grammar_bridge_v1.md`](plan_studio_massing_grammar_bridge_v1.md).
+**Readable-env spine:** [`plan_studio_massing_grammar_bridge_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_studio_massing_grammar_bridge_v1.md).

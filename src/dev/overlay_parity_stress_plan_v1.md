@@ -9,7 +9,7 @@
 | **Owner** | `@planner` |
 | **Status** | **CLOSED** — baseline VM-08 + stress S1–S3 lib-green (`phase_d_parity_stress.rs`) |
 | **Witness** | `debug_runs/infrastructure_view_isolation_live.json` |
-| **Triage** | [`stage5_triage_backlog.md`](stage5_triage_backlog.md) TRIAGE-PHASE-D-PARITY |
+| **Triage** | [`stage5_triage_backlog.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/stage5_triage_backlog.md) TRIAGE-PHASE-D-PARITY |
 
 **No Rust in this deliverable.**
 

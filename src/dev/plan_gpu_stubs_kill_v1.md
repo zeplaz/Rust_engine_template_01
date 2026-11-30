@@ -7,7 +7,7 @@
 | **Date** | 2026-11-17 |
 | **Trigger** | Operator: finish GPU stubs + priority GPU upgrades (eliminate host pixel & mesh debt) |
 | **Parent** | [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) · [`plan_rpc1_gpu_terrain_ab_v1.md`](plan_rpc1_gpu_terrain_ab_v1.md) · [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) |
-| **Pick board** | [`gpu_todos_v1.md`](gpu_todos_v1.md) § PLAN-GPU-STUBS-KILL |
+| **Pick board** | [`gpu_todos_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/gpu_todos_v1.md) § PLAN-GPU-STUBS-KILL |
 
 ## Locked architecture decision
 

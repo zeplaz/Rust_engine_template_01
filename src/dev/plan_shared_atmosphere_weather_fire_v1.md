@@ -6,7 +6,7 @@
 | **Date** | 2026-11-15 |
 | **Owner** | `@planner` (read-only; implementation → `@coder`, drift/cleanup → `@sim-steward`) |
 | **Status** | **SIGNED** |
-| **Builds on** | [`plan_weather_wind_v1.md`](plan_weather_wind_v1.md) (WeatherField) · [`wssr_plan_004_atmosphere_unification_v1.md`](wssr_plan_004_atmosphere_unification_v1.md) (clipmap L0, DEBT-011) · [`plan_drone_subsystem_fit_v1.md`](plan_drone_subsystem_fit_v1.md) (air_ops) |
+| **Builds on** | [`plan_weather_wind_v1.md`](plan_weather_wind_v1.md) (WeatherField) · [`wssr_plan_004_atmosphere_unification_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_plan_004_atmosphere_unification_v1.md) (clipmap L0, DEBT-011) · [`plan_drone_subsystem_fit_v1.md`](plan_drone_subsystem_fit_v1.md) (air_ops) |
 | **Does not replace** | WeatherField, `AtmosphereClipmapStack`, `gpu_weather_fire_field`, `WeatherPrecipFrame` — it adds one frame and one set of source-term inputs. |
 | **Review path** | `sim_run_dump.json` counters → `tools/sim_review/score_dump.py` (AGENTS.md). No `*_green` predicates, no witness resources in production. |
 

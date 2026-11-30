@@ -4,7 +4,7 @@
 |:---|:---|
 | **ID** | **DES-APS-E1-IA-OPTION-D-001** |
 | **Program** | APS-E1 · blocks **APS-EVO-E1-DOMAIN-ROUTER-001** |
-| **Parent** | [`design_aps_uiux_style_quality_20260616_v1.md`](design_aps_uiux_style_quality_20260616_v1.md) §2 |
+| **Parent** | [`design_aps_uiux_style_quality_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_style_quality_20260616_v1.md) §2 |
 | **Date** | 2026-06-16 |
 | **Owner** | `@designer` |
 | **Verdict** | **PASS** — Option **D** signed |

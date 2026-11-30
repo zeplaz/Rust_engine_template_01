@@ -39,7 +39,7 @@ ConstructionPlacementDebugProbe → engineer overlay only (not player HUD)
 
 **Rules:**
 
-- Fire presentation reads **extract + particle policy** — never infer sim correctness from draw counts alone ([`design_fire_overlay_debug_v1.md`](design_fire_overlay_debug_v1.md)).
+- Fire presentation reads **extract + particle policy** — never infer sim correctness from draw counts alone ([`design_fire_overlay_debug_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_fire_overlay_debug_v1.md)).
 - Placement pick uses **one** projection spine — camera authoritative when `SimMapProjectionFrame::camera_authoritative` ([`09-sim-map-projection-placement.md`](../.cursor/skills/bevy-simulation-grade/09-sim-map-projection-placement.md)).
 - Minimap **never** upgrades to tactical sparks regardless of main-map zoom (FIRE7 per-view exception).
 

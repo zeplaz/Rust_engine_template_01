@@ -35,7 +35,7 @@ Instance byte stride: **32** (`GpuInstancedQuadInstance` / `GpuParticleInstance`
 
 ### RTT operator lane — Track B (Item 5 + 2a) — **lib SHIPPED 2026-07-04**
 
-**Hub:** [`plan_tactical_map_rtt_lane_v1.md`](plan_tactical_map_rtt_lane_v1.md) · HANDOFF § PLAN-TACTICAL-MAP-RTT-v1 · witness `debug_runs/rtt_lane_witness_live.json`
+**Hub:** [`plan_tactical_map_rtt_lane_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tactical_map_rtt_lane_v1.md) · HANDOFF § PLAN-TACTICAL-MAP-RTT-v1 · witness `debug_runs/rtt_lane_witness_live.json`
 
 | ID | Maps to phase | Action |
 |----|---------------|--------|

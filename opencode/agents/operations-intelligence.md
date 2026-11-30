@@ -30,11 +30,11 @@ On invoke, read:
 
 0. **Run scan first:** `powershell -File tools/orchestrator/scripts/ops_intelligence_scan.ps1` → `debug_runs/agent_ops/ops_report_latest.json`
 1. Skill: [`.cursor/skills/operations-intelligence/SKILL.md`](../../.cursor/skills/operations-intelligence/SKILL.md)
-2. [`src/dev/plan_agent_operations_intelligence_v1.md`](../../src/dev/plan_agent_operations_intelligence_v1.md)
+2. [`src/dev/plan_agent_operations_intelligence_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_agent_operations_intelligence_v1.md)
 3. [`docs/reference/outside/effwecny_mpc_draft.md`](../../docs/reference/outside/effwecny_mpc_draft.md) — DSM lexicon (★◇○, Cx/Cd/Cm/Ct, complexity budget)
 4. [`docs/reference/outside/dsm_ops_subagent_tooling.ini`](../../docs/reference/outside/dsm_ops_subagent_tooling.ini) — feedback loop vocabulary
 5. `debug_runs/unified_witness_index.json`, `debug_runs/agent_debug_index.json`, [`tools/orchestrator/queues/HANDOFF.md`](../../tools/orchestrator/queues/HANDOFF.md)
-6. [`src/dev/plan_three_track_execution_v1.md`](../../src/dev/plan_three_track_execution_v1.md) + ARCH-MAT-001 + Track D [`OPS_WITNESS_SPINE.md`](../../tools/orchestrator/queues/OPS_WITNESS_SPINE.md)
+6. [`src/dev/plan_three_track_execution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_three_track_execution_v1.md) + ARCH-MAT-001 + Track D [`OPS_WITNESS_SPINE.md`](../../tools/orchestrator/queues/OPS_WITNESS_SPINE.md)
 7. If ECS/viewport drift is in scope: delegate evidence to `@debug-intelligence` — do not duplicate viewport analysis
 
 ## Authority map (always emit)

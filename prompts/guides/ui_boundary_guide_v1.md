@@ -1,6 +1,6 @@
 ## UI Boundary Guide v1
 
-> **STATUS:** ✅ **Bevy-only (2026-10-10)** · Program [`plan_egui_full_dep_drop_v1.md`](../../src/dev/plan_egui_full_dep_drop_v1.md) removes `bevy_egui` from Cargo. All UI = native Bevy `Node` trees.
+> **STATUS:** ✅ **Bevy-only (2026-10-10)** · Program [`plan_egui_full_dep_drop_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_egui_full_dep_drop_v1.md) removes `bevy_egui` from Cargo. All UI = native Bevy `Node` trees.
 
 Version: `v1.1.0`
 Audience: agents and contributors deciding which UI system to use for a given feature. Strategic layout and mockup epics: [`ui_operational_direction_runbook_v1.md`](ui_operational_direction_runbook_v1.md) · layer index: [`experience_layer_orchestrator_v1.md`](experience_layer_orchestrator_v1.md).

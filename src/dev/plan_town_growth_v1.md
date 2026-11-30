@@ -7,7 +7,7 @@
 | **Books unlock** | **TWN-PCG07** → **PCG-07** ([`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md) W2) |
 | **Date** | 2026-09-27 |
 | **Owner** | `@planner` → `@coder` |
-| **Not this program** | Play-image town stamp. **PLN-3** in [`plan_egui_game_retirement_v1.md`](plan_egui_game_retirement_v1.md) already owns `raster_tile_fallback_subregion` dropping `stamp_town_centers_subregion` on the play image. Do not redo PLN-1..3. |
+| **Not this program** | Play-image town stamp. **PLN-3** in [`plan_egui_game_retirement_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_egui_game_retirement_v1.md) already owns `raster_tile_fallback_subregion` dropping `stamp_town_centers_subregion` on the play image. Do not redo PLN-1..3. |
 
 Modern industrial multi-state war. Logistics, power, industrial output, conflict. No castle, keep, or wall kit. No `castle_city_template`. No medieval set.
 

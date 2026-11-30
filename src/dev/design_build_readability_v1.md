@@ -8,7 +8,7 @@
 | **Owner** | `@designer` (charter) · `@coder` (BUILD-READ-WORLD-002 · SITE-v0-002) |
 | **Verdict** | **PASS** |
 | **Guide** | [`prompts/guides/build_grammer2_exman.md`](../prompts/guides/build_grammer2_exman.md) §SITE-GRAMMAR · §ARCH-DNA EXAMPLE |
-| **Exec** | [`plan_operator_build_readability_exec_001_v1.md`](plan_operator_build_readability_exec_001_v1.md) |
+| **Exec** | [`plan_operator_build_readability_exec_001_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_operator_build_readability_exec_001_v1.md) |
 | **Grammar v0** | [`arch_build_grammar_v0_baseline_v1.md`](arch_build_grammar_v0_baseline_v1.md) |
 | **Witness** | [`debug_runs/design_build_readability_live.json`](../debug_runs/design_build_readability_live.json) |
 | **Unblocks** | **BUILD-READ-WORLD-002** · **BUILD-READ-SITE-v0-002** · **BUILD-READ-DESIGN-002** |
@@ -58,7 +58,7 @@ Assume **1280×720** window, map hole ≈ **800×500 logical px** (witness harne
 | **Valid** | Green fill α ≤ 0.35 + 2 px outline | `Valid placement` |
 | **Risky** | Amber hatch (`footprint_risky_color`) | `Risky — overlap or terrain` |
 | **Invalid** | Red hatch (`footprint_invalid_color`) | `Blocked — {reason}` |
-| **Adjust locked** | Gold ring (per [`design_build_ux_redesign_v1.md`](design_build_ux_redesign_v1.md)) | `Locked — Ctrl rotate · Shift scale` |
+| **Adjust locked** | Gold ring (per [`design_build_ux_redesign_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_build_ux_redesign_v1.md)) | `Locked — Ctrl rotate · Shift scale` |
 
 **Weighted raster:** partial-alpha cells use **same hue** as valid; α = `weight` (0.2–1.0). Shift+scale must **monotonically** change occupied cell count or max weight — never silent bbox-only scale.
 
@@ -147,7 +147,7 @@ Coder picks **one primary lever** in BUILD-READ-WORLD-002; designer recommends *
 | Primary % of **site stub** | ~95% (one rect = chunk) | **15–40%** occupied tiles |
 | Primary % of **chunk** | ~95% | **≤ 45%** with site visible |
 | Yard void visible at `zoom_alpha 0.42` | No | **Yes** — labeled |
-| Rotate QA (non-square) | All squares | **L pilot** in tray ([`BUILD-READ-SHAPE-001`](design_shape_rail_warehouse_pilot_v1.md)) |
+| Rotate QA (non-square) | All squares | **L pilot** in tray ([`BUILD-READ-SHAPE-001`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_shape_rail_warehouse_pilot_v1.md)) |
 
 ### 3b. WORLD-002 witness fields (for @coder)
 
@@ -165,7 +165,7 @@ Coder picks **one primary lever** in BUILD-READ-WORLD-002; designer recommends *
 
 ## 4. Adjust mode HUD (BUILD-READ-DESIGN-002 preview)
 
-Locked copy (extends [`design_build_ux_redesign_v1.md`](design_build_ux_redesign_v1.md)):
+Locked copy (extends [`design_build_ux_redesign_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_build_ux_redesign_v1.md)):
 
 | Surface | Text |
 |:---|:---|

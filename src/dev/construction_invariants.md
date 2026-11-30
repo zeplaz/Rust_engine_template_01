@@ -1,6 +1,6 @@
 # Construction invariants
 
-Hard rules for `src/construction/`. New work **must** preserve these — see [`construction_round3_plan.md`](construction_round3_plan.md).
+Hard rules for `src/construction/`. New work **must** preserve these — see [`construction_round3_plan.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_round3_plan.md).
 
 **North star:** every feature = **tool → intent → preview → validation → queue → execute**.
 

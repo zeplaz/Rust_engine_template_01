@@ -13,7 +13,7 @@ textures/
   _legacy_tiles/        # Optional symlink-era flat `tiles/` until reorganize script runs
 ```
 
-**Proven bake spine:** [`utils/LEGACY_ART_PIPELINE_README.md`](../../utils/LEGACY_ART_PIPELINE_README.md)  
+**Proven bake spine:** [`utils/LEGACY_ART_PIPELINE_README.md`](../../docs/archive/2026-11-repo-cleanup/utils/LEGACY_ART_PIPELINE_README.md)  
 Model in repo → `Light_keysshotsetup.blend` → `keyframe_render.py` → `tilemapgen` → atlas PNG.
 
 ---

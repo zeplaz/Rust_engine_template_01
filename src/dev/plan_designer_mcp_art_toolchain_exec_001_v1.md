@@ -4,7 +4,7 @@
 |:---|:---|
 | **Program ID** | **PLAN-DESIGNER-MCP-ART-001** |
 | **Design sources** | [`prompts/art_desgin_inbound.md`](../../prompts/art_desgin_inbound.md) · [`prompts/designer_questions/art_design.md`](../../prompts/designer_questions/art_design.md) · [`art_extend.md`](../../prompts/designer_questions/art_extend.md) |
-| **Alignment** | [`plan_art_design_inbound_alignment_v1.md`](plan_art_design_inbound_alignment_v1.md) |
+| **Alignment** | [`plan_art_design_inbound_alignment_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_art_design_inbound_alignment_v1.md) |
 | **Engine contract** | [`design_procedural_module_kit_v1.md`](design_procedural_module_kit_v1.md) · [`06_asset_content_studio_workflow_v1.md`](../../prompts/designer_questions/tools_ui/spec/06_asset_content_studio_workflow_v1.md) |
 | **Version** | `1.0.0` |
 | **Date** | 2026-06-02 |

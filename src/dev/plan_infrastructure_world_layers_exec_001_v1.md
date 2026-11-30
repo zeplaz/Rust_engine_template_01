@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Program ID** | **PLAN-INFRA-WORLD-LAYERS-001** |
-| **Design** | [`world_layer_infrastructure_model_v1.md`](world_layer_infrastructure_model_v1.md) |
+| **Design** | [`world_layer_infrastructure_model_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/world_layer_infrastructure_model_v1.md) |
 | **Matrix** | [`prompts/matrix/transport/road_rail_migration_matrix_v1.md`](../../prompts/matrix/transport/road_rail_migration_matrix_v1.md) (R1–R10) |
 | **Transport spine** | [`prompts/designer_questions/transport/transport_code_implementation_plan_v1.md`](../../prompts/designer_questions/transport/transport_code_implementation_plan_v1.md) |
 | **Version** | `1.0.0` |
@@ -15,7 +15,7 @@
 
 This is the **full realizable program** — not incremental hacks. Coders pick the next **ready** row from §6; do not invent parallel “small fixes” outside this board.
 
-**Cross-program alignment:** [`planner_program_alignment_v1.md`](planner_program_alignment_v1.md). **Construction product order 1→11** is **primary** for weeks 1–6 unless product sets `primary_program` to B. Do **not** add `ConstructionStage`; site lifecycle stays [`SiteConstructionPhase`](../../src/strategic/site/resources.rs). Phase 2 staged sites: [`plan_construction_stage_pipeline_exec_002_v1.md`](plan_construction_stage_pipeline_exec_002_v1.md).
+**Cross-program alignment:** [`planner_program_alignment_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/planner_program_alignment_v1.md). **Construction product order 1→11** is **primary** for weeks 1–6 unless product sets `primary_program` to B. Do **not** add `ConstructionStage`; site lifecycle stays [`SiteConstructionPhase`](../../src/strategic/site/resources.rs). Phase 2 staged sites: [`plan_construction_stage_pipeline_exec_002_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_stage_pipeline_exec_002_v1.md).
 
 | Construction phase | Infrastructure epic | Gate |
 |:---:|:---|:---|
@@ -228,7 +228,7 @@ Epics **2** and **3** overlap Epic **1** once `TransportGraphResource` exists.
 
 ### INFRA-E2-003 — Construction corridor confirm (Coder B)
 
-**Gate:** [`planner_program_alignment_v1.md`](planner_program_alignment_v1.md) **G-CON-INFRA** — after CON P1 placement validation green; **after** [`plan_construction_stage_pipeline_exec_002_v1.md`](plan_construction_stage_pipeline_exec_002_v1.md) CON-P2-001 (commit → `Planned`, not instant Operational). Does **not** own site phase ticks.
+**Gate:** [`planner_program_alignment_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/planner_program_alignment_v1.md) **G-CON-INFRA** — after CON P1 placement validation green; **after** [`plan_construction_stage_pipeline_exec_002_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_stage_pipeline_exec_002_v1.md) CON-P2-001 (commit → `Planned`, not instant Operational). Does **not** own site phase ticks.
 
 | Item | Detail |
 |:---|:---|

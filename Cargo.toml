@@ -18,7 +18,7 @@ path = "src/bin/bevy_preview_worker.rs"
 
 [features]
 # `bevy_tilemap_adapter` is NOT default: opt-in `bevy_ecs_tilemap` 0.20 (render off).
-# Keep OFF of `default` until adapter + runtime witness green; see src/dev/coder_remaining_post_019_v1.md.
+# Keep OFF of `default` until adapter + runtime witness green; see docs/archive/2026-11-repo-cleanup/src-dev/coder_remaining_post_019_v1.md.
 default = []
 # Extra Bevy entity/frame diagnostics plugins during `--test` runs (runtime latch still works without this).
 test_instrumentation = []

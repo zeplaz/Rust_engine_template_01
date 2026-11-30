@@ -6,7 +6,7 @@
 | **Program** | PLAN-MULTI-PARALLEL-TRACKS-001 · T1 |
 | **Date** | 2026-06-20 |
 | **Owner** | `@designer` |
-| **Depends** | [`design_aps_interaction_v1.md`](design_aps_interaction_v1.md) · [`design_aps_onboard_spec_v2.md`](design_aps_onboard_spec_v2.md) · [`design_aps_preview_v2_spec_v1.md`](design_aps_preview_v2_spec_v1.md) |
+| **Depends** | [`design_aps_interaction_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_interaction_v1.md) · [`design_aps_onboard_spec_v2.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_onboard_spec_v2.md) · [`design_aps_preview_v2_spec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_preview_v2_spec_v1.md) |
 | **Needs display** | true — operator session |
 | **Verdict** | **PASS** |
 | **BQ-Q3 successor** | [`design_aps_operator_rubric_v3.md`](design_aps_operator_rubric_v3.md) — golden-seed “reads as a real building” (v2 remains UI chrome walk) |

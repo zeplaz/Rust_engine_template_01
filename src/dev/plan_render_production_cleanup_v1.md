@@ -41,7 +41,7 @@ Doc refs claiming `gpu_atlas`: `gpu_todos_v1.md`, `visual_test_runbook_v1.md` �
 ### Phase 2 — pose authority completion (TODO-04)
 Finish pose truth: **`ViewProjectionAuthority` sole WorldMain commit**; `ViewManager` = read spine; `MapCameraDesired` = derive-only mirror (stage5 TODO-04).
 Kills the whole clobber class (startup-zoom bug family; frame-1 `ZOOM_REVERT 1.0→0.02` alpha-state default).
-**Freeze:** [`plan_rpc2_pose_authority_v1.md`](plan_rpc2_pose_authority_v1.md) · **RPC-2-001 ★ DONE 2026-08-12** (planner).
+**Freeze:** [`plan_rpc2_pose_authority_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_rpc2_pose_authority_v1.md) · **RPC-2-001 ★ DONE 2026-08-12** (planner).
 **Coder ladder:** `RPC-2-002` invert ApplyInput · `RPC-2-003` startup/focus authority-only · `RPC-2-004` grep gate + TODO-04 witness — **★ DONE 2026-08-12** (TODO-05 BridgeCompat residual remains Open).
 
 ### Phase 3 — structure (after Phase 1 decision)

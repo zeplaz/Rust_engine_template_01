@@ -1099,7 +1099,7 @@ Chart: ≈≈≈≈╬≈≈≈≈ / ███●███ / ▒▒▒▒▒ reg
 |:---|:---|
 | [`olant_grammer.md`](olant_grammer.md) | Operator source — topology charts + field warfare maps |
 | [`low_res_forest_veg.png`](low_res_forest_veg.png) | Pictorial preset library v2.3 (30 variants + legend) |
-| [`guide_landscape_grammar_v1.md`](../../src/dev/guide_landscape_grammar_v1.md) | Architectural charter |
+| [`guide_landscape_grammar_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/guide_landscape_grammar_v1.md) | Architectural charter |
 | [`plan_landscape_grammar_exec_001_v1.md`](../../src/dev/plan_landscape_grammar_exec_001_v1.md) | LG-0…LG-6 execution |
 | [`arch_build_grammar_v0_baseline_v1.md`](../../src/dev/arch_build_grammar_v0_baseline_v1.md) | Building grammar mirror |
 | [`SYMBOLIC_LANGUAGE.meta.md`](../SYMBOLIC_LANGUAGE.meta.md) §2.13 | SYMLANG registration |

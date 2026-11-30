@@ -6,7 +6,7 @@
 | **Date** | 2026-06-13 |
 | **Owner** | `@designer` (charter) · `@planner` thin plan · `@coder` **TRIAGE-MAP-ZOOM-SMOOTH-001** |
 | **Verdict** | **PASS** |
-| **Parent** | [`plan_product_polish_exec_001_v1.md`](plan_product_polish_exec_001_v1.md) |
+| **Parent** | [`plan_product_polish_exec_001_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_product_polish_exec_001_v1.md) |
 | **Witness** | [`debug_runs/design_map_zoom_read_live.json`](../debug_runs/design_map_zoom_read_live.json) |
 
 ---
@@ -31,7 +31,7 @@ Scroll zoom produces a **double-world ghost** — ortho scale commits immediatel
 
 ## 2. Designer recommendation — Option A primary
 
-Align with [`plan_product_polish_exec_001_v1.md`](plan_product_polish_exec_001_v1.md) P1:
+Align with [`plan_product_polish_exec_001_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_product_polish_exec_001_v1.md) P1:
 
 | Option | Player experience | Designer verdict |
 |:---|:---|:---|

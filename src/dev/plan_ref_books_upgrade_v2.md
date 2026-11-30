@@ -56,8 +56,8 @@ and paste their final lines. Update the `adoption.tsv` row. Do not start another
 - **World-changing slices** (marked ⚠) alter generated worlds or save data: need explicit user sign-off before merge.
 
 Owning plans — check the domain plan does not contradict the card before editing:
-fire [`plan_fire_entity_exposure_v1.md`](plan_fire_entity_exposure_v1.md) · weather [`plan_weather_wind_v1.md`](plan_weather_wind_v1.md) ·
-logistics [`plan_logistics_orders_v1.md`](plan_logistics_orders_v1.md), [`plan_haul_amplify_v1.md`](plan_haul_amplify_v1.md) ·
+fire [`plan_fire_entity_exposure_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_fire_entity_exposure_v1.md) · weather [`plan_weather_wind_v1.md`](plan_weather_wind_v1.md) ·
+logistics [`plan_logistics_orders_v1.md`](plan_logistics_orders_v1.md), [`plan_haul_amplify_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_haul_amplify_v1.md) ·
 combat [`plan_front_combat_v1.md`](plan_front_combat_v1.md) · growth [`plan_town_growth_v1.md`](plan_town_growth_v1.md) ·
 schedule [`plan_schedule_sync_v1.md`](plan_schedule_sync_v1.md) · studio [`plan_aps_refactor_v1.md`](plan_aps_refactor_v1.md).
 
@@ -341,8 +341,8 @@ Start it with `lookup.py --row <ID>` and one `--read`.
 
 | Row | Plan |
 |:---|:---|
-| SENSE-04 | [`plan_ref_books_sense_04_v1.md`](plan_ref_books_sense_04_v1.md) |
-| NAV-13 | [`plan_ref_books_nav_13_v1.md`](plan_ref_books_nav_13_v1.md) |
+| SENSE-04 | [`plan_ref_books_sense_04_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_ref_books_sense_04_v1.md) |
+| NAV-13 | [`plan_ref_books_nav_13_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_ref_books_nav_13_v1.md) |
 
 | Feature | Rows · ref | Why it is not a slice yet | Trigger to start |
 |:---|:---|:---|:---|
@@ -415,8 +415,8 @@ The table below is the v2 Wave 0–S seed (2026-11-14/15). Do not edit it for ne
 | MOVE-07 | §8 | DEFER | needs unit-member model |
 | PCG-03 | §8 | DEFER | ⚠ world-changing |
 | TAC-05 | §8 | DEFER | |
-| SENSE-04 | §8 | ADOPTED | S4-P0–P4 — [`plan_ref_books_sense_04_v1.md`](plan_ref_books_sense_04_v1.md) |
-| NAV-13 | §8 | ADOPTED | N13-P0–P4 — [`plan_ref_books_nav_13_v1.md`](plan_ref_books_nav_13_v1.md); P5 DEFER |
+| SENSE-04 | §8 | ADOPTED | S4-P0–P4 — [`plan_ref_books_sense_04_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_ref_books_sense_04_v1.md) |
+| NAV-13 | §8 | ADOPTED | N13-P0–P4 — [`plan_ref_books_nav_13_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_ref_books_nav_13_v1.md); P5 DEFER |
 | LEARN-02 | §8 | DEFER | |
 | TAC-10 | §8 | DEFER | |
 | PCG-07 | §8 | DEFER | |

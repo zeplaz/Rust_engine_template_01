@@ -8,7 +8,7 @@
 | **Owner** | `@designer` |
 | **Status** | **SIGNED** |
 | **Prereq** | **FIRE7-PLAN-001** — [`fire_sim_phase7_architecture_v1.md`](fire_sim_phase7_architecture_v1.md) |
-| **Plan** | [`stages/fire_sim_phase7_plan_v1.md`](stages/fire_sim_phase7_plan_v1.md) |
+| **Plan** | [`stages/fire_sim_phase7_plan_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev-stages/fire_sim_phase7_plan_v1.md) |
 | **Coder waves** | **F7-C** (`TRIAGE-FIRE-LOD-TIERS`) — blocked until **F7-A-001** closed |
 | **No Rust** | Design table only — caps are **policy targets** until F7-C wires `FireChunkLodState` |
 
@@ -18,7 +18,7 @@
 
 Tell players **what fire should look like** at each zoom / view band so F7-C extract clamps match product intent — not engineering defaults.
 
-**Authority (unchanged):** sim truth → `FireVisualFramesByView` → projection graph / compositor. **Forbidden:** second global extract; minimap reading fire ECS ([`steward_fire7_preflight_gate_v1.md`](steward_fire7_preflight_gate_v1.md)).
+**Authority (unchanged):** sim truth → `FireVisualFramesByView` → projection graph / compositor. **Forbidden:** second global extract; minimap reading fire ECS ([`steward_fire7_preflight_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_fire7_preflight_gate_v1.md)).
 
 ---
 

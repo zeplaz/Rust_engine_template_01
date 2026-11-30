@@ -34,7 +34,7 @@
     "expansion": "high"
   },
   "design_docs": [
-    "src/dev/design_shape_rail_warehouse_pilot_v1.md",
+    "docs/archive/2026-11-repo-cleanup/src-dev/design_shape_rail_warehouse_pilot_v1.md",
     "src/dev/design_build_readability_v1.md"
   ]
 }

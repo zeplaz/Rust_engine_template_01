@@ -3,13 +3,13 @@
 | Field | Value |
 |:---|:---|
 | **Queue ID** | **FIRE7-PLAN-001** |
-| **Track** | **FIRE-P7** — [`stages/fire_sim_phase7_plan_v1.md`](stages/fire_sim_phase7_plan_v1.md) |
+| **Track** | **FIRE-P7** — [`stages/fire_sim_phase7_plan_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev-stages/fire_sim_phase7_plan_v1.md) |
 | **Version** | `1.1.0` |
 | **Date** | 2026-05-25 |
 | **Owner** | `@planner` |
-| **Status** | **SIGNED** — **FIRE7-PREFLIGHT GO** [`steward_fire7_preflight_gate_v1.md`](steward_fire7_preflight_gate_v1.md) |
-| **F1 baseline** | [`fire_ecology_f1_todos.md`](fire_ecology_f1_todos.md) |
-| **VFX closure** | [`fire_spark_track_closure_plan_v1.md`](fire_spark_track_closure_plan_v1.md) |
+| **Status** | **SIGNED** — **FIRE7-PREFLIGHT GO** [`steward_fire7_preflight_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_fire7_preflight_gate_v1.md) |
+| **F1 baseline** | [`fire_ecology_f1_todos.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/fire_ecology_f1_todos.md) |
+| **VFX closure** | [`fire_spark_track_closure_plan_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/fire_spark_track_closure_plan_v1.md) |
 
 **No Rust in this deliverable.**
 

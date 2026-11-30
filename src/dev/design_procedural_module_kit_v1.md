@@ -3,8 +3,8 @@
 | Field | Value |
 |:---|:---|
 | **Queue ID** | **DESIGN-PROC-MODULE-KIT-001** |
-| **Parent** | [`construction_procedural_buildings_plan_v1.md`](construction_procedural_buildings_plan_v1.md) |
-| **Coder exec** | [`plan_procedural_build_gen_exec_001_v1.md`](plan_procedural_build_gen_exec_001_v1.md) |
+| **Parent** | [`construction_procedural_buildings_plan_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_procedural_buildings_plan_v1.md) |
+| **Coder exec** | [`plan_procedural_build_gen_exec_001_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_procedural_build_gen_exec_001_v1.md) |
 | **Version** | `1.0.0` |
 | **Date** | 2026-05-27 |
 | **Owner** | `@designer` |
@@ -12,7 +12,7 @@
 | **Unblocks** | **PROC-PG-2-001** (greybox); **PROC-PG-1-001** parallel (data-only) |
 | **Greybox rule** | Textures block **PG-2** only — not **PG-1** |
 
-**Brief:** Artists deliver **modules**, not 200 finished buildings. Engineering assembles variants at runtime from [`StylePack`](construction_procedural_buildings_plan_v1.md) + grammar.
+**Brief:** Artists deliver **modules**, not 200 finished buildings. Engineering assembles variants at runtime from [`StylePack`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_procedural_buildings_plan_v1.md) + grammar.
 
 ---
 
@@ -116,7 +116,7 @@ Ship reference art: `assets/configs/buildings/_footprint_grammar_reference.png` 
 
 ## Development tier (MCP + index — authoritative)
 
-**Policy:** [`plan_module_kit_production_tier_v1.md`](plan_module_kit_production_tier_v1.md)
+**Policy:** [`plan_module_kit_production_tier_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_module_kit_production_tier_v1.md)
 
 | Tier | Use | StylePack |
 |:---|:---|:---:|

@@ -1,0 +1,3782 @@
+[
+ {
+  "from": "REORGANIZATION.md",
+  "to": "docs/archive/2026-11-repo-cleanup/root/REORGANIZATION.md",
+  "reason": "stray root file (2022-2026-04, unreferenced)"
+ },
+ {
+  "from": "engine_model_plan.md",
+  "to": "docs/archive/2026-11-repo-cleanup/root/engine_model_plan.md",
+  "reason": "stray root file (2022-2026-04, unreferenced)"
+ },
+ {
+  "from": "evning and other notes for progress",
+  "to": "docs/archive/2026-11-repo-cleanup/root/evning and other notes for progress",
+  "reason": "stray root file (2022-2026-04, unreferenced)"
+ },
+ {
+  "from": "gptpromot_draft.txt",
+  "to": "docs/archive/2026-11-repo-cleanup/root/gptpromot_draft.txt",
+  "reason": "stray root file (2022-2026-04, unreferenced)"
+ },
+ {
+  "from": "migrate.sh",
+  "to": "docs/archive/2026-11-repo-cleanup/root/migrate.sh",
+  "reason": "stray root file (2022-2026-04, unreferenced)"
+ },
+ {
+  "from": "model.html",
+  "to": "docs/archive/2026-11-repo-cleanup/root/model.html",
+  "reason": "stray root file (2022-2026-04, unreferenced)"
+ },
+ {
+  "from": "src/dev/COMPILE_WARNINGS_TODOS.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/COMPILE_WARNINGS_TODOS.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/Errors and reports.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/Errors and reports.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/Logistics throughput architecture.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/Logistics throughput architecture.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/TRIP_VSS_FIRE_AUTHORITY.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/TRIP_VSS_FIRE_AUTHORITY.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/TRIP_VSS_SCALE_CONTRACT.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/TRIP_VSS_SCALE_CONTRACT.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/a2c_commit_flow_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/a2c_commit_flow_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/active_coder_queue_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/active_coder_queue_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/agent_hub_queue_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/agent_hub_queue_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/agent_lang_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/agent_lang_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_file_wipe_recovery_20260615_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_file_wipe_recovery_20260615_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_grammar_evolution_agent_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_grammar_evolution_agent_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_option_d_agent_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_option_d_agent_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_presence_correction_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_presence_correction_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_sweep_layout_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_layout_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_sweep_style_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_style_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_sweep_tabdesign_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_tabdesign_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_sweep_text_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_text_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_sweep_workflow_tooltips_vibe_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_sweep_workflow_tooltips_vibe_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_tags_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_tags_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/aps_uiux_overhaul_agent_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/aps_uiux_overhaul_agent_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/arch_assembly_graph_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/arch_assembly_graph_002_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/arch_blender_worker_contract_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/arch_blender_worker_contract_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/arch_build_grammar_001_schema_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/arch_build_grammar_001_schema_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/arch_material_authority_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/arch_material_authority_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/arch_pbg_massing_placement_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/arch_pbg_massing_placement_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/arch_variant_graph_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/arch_variant_graph_002_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/README.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/README.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/coder_todos_v1_2026-07.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_todos_v1_2026-07.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_bevy_019_migration_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_bevy_019_migration_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_bevy_panel_port_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_bevy_panel_port_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_coder_b_veg_fire_minimap_tail_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_coder_b_veg_fire_minimap_tail_001_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_egui_full_dep_drop_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_egui_full_dep_drop_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_egui_game_retirement_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_egui_game_retirement_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_finish_execution_backlog_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_finish_execution_backlog_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_fleet_phase_next_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_fleet_phase_next_001_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_fleet_stability_integrity_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_fleet_stability_integrity_001_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_fleet_stability_integrity_exec_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_fleet_stability_integrity_exec_002_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_prediction_fit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_prediction_fit_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_queue_sync_001_close_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_queue_sync_001_close_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_render_gui_refactor_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_render_gui_refactor_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_stage7_m4_play_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_stage7_m4_play_001_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/archive/closed_programs/plan_ui_p3_m3_operational_stage7_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/plan_ui_p3_m3_operational_stage7_plan_v1.md",
+  "reason": "unreferenced folder src/dev/archive/"
+ },
+ {
+  "from": "src/dev/assets_organization_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/assets_organization_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ballistics_blast_contract_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ballistics_blast_contract_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/bq128_apply_ghost_ux_review_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/bq128_apply_ghost_ux_review_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/bq128_editor_path_design_note_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/bq128_editor_path_design_note_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/bq128_editor_path_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/bq128_editor_path_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/build_read_unwired_spine_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/build_read_unwired_spine_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/city_remaining_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/city_remaining_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/clippy_policy.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/clippy_policy.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_a_backlog_wave6_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_a_backlog_wave6_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_a_infra_stress_active_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_a_infra_stress_active_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_b_backlog_wave6_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_b_backlog_wave6_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_b_veg_fire_minimap_prompt_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_b_veg_fire_minimap_prompt_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_crisis_filter_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_crisis_filter_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_drain_order_master_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_drain_order_master_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_drain_order_phase4_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_drain_order_phase4_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_dual_queue_multistage_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_dual_queue_multistage_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_dual_queue_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_dual_queue_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_dual_queue_todos_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_dual_queue_todos_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_dual_queue_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_dual_queue_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_dual_queue_v3.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_dual_queue_v3.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_execution_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_execution_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_fleet_active_assignments_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_fleet_active_assignments_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_fleet_multistage_matrix_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_fleet_multistage_matrix_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_fleet_return_recap_wave3_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_fleet_return_recap_wave3_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_longrun_plan_phase6_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_longrun_plan_phase6_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_non_migration_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_non_migration_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_queue_hardening_rules_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_queue_hardening_rules_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_remaining_post_019_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_remaining_post_019_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_triage_list_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_triage_list_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_unblock_dispatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_unblock_dispatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_unified_backlog_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_unified_backlog_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_vegetation_full_chain_prompt_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_vegetation_full_chain_prompt_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/coder_wave3_full_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/coder_wave3_full_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_active_progress.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_active_progress.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_economy_growth_vision_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_economy_growth_vision_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_multiview_ghost_readability_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_multiview_ghost_readability_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_multiview_sim_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_multiview_sim_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_operational_gate.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_operational_gate.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_ownership.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_ownership.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_parametric_design_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_design_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_parametric_ghost_visual_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_ghost_visual_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_parametric_placement_design_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_placement_design_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_parametric_staged_panel_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_staged_panel_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_parametric_staging_ux_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_staging_ux_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_parametric_tray_mock_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_tray_mock_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_procedural_buildings_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_procedural_buildings_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_procedural_growth_index_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_procedural_growth_index_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_product_roadmap_phases_2_10_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_product_roadmap_phases_2_10_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_r4_corridor_map_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_r4_corridor_map_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_r4_mv_pass_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_r4_mv_pass_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_r4_mv_post_param_001.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_r4_mv_post_param_001.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_r4_product_slice_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_r4_product_slice_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_recovery_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_recovery_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_round2_plan.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_round2_plan.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_round3_plan.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_round3_plan.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_round4_corridor_phase_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_round4_corridor_phase_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_round4_multiview_ghost_presets_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_round4_multiview_ghost_presets_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/construction_round4_prep_index_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/construction_round4_prep_index_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/cross_front_pick_queue_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/cross_front_pick_queue_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/delegated_lane_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/delegated_lane_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_artist_reverdict_defer_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_artist_reverdict_defer_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_artist_ship_review_20260615_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_artist_ship_review_20260615_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_artist_ship_review_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_artist_ship_review_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_artist_ship_review_uiux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_artist_ship_review_uiux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_artist_tool_e2e_review_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_artist_tool_e2e_review_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_assembly_density_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_assembly_density_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_assembly_empty_g2_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_assembly_empty_g2_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_assembly_workflow_realign_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_assembly_workflow_realign_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_atlas_qc_copy_buildings_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_atlas_qc_copy_buildings_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_atlas_qc_copy_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_atlas_qc_copy_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_chain_browser_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_chain_browser_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_chrome_mockup_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_chrome_mockup_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_color_a11y_audit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_color_a11y_audit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_default_presence_audit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_default_presence_audit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_design_system_v11_delta_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_design_system_v11_delta_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_domain_a11y_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_domain_a11y_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_facility_needs_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_facility_needs_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_grammar_tier_exposure_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_grammar_tier_exposure_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_grammar_tier_g1_empty_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_grammar_tier_g1_empty_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_grammar_tier_wireframes_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_grammar_tier_wireframes_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_grammar_why_copy_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_grammar_why_copy_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_interaction_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_interaction_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_manual_fallback_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_manual_fallback_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_mat_browse_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_mat_browse_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_mat_swatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_mat_swatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_onboard_spec_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_onboard_spec_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_preset_browse_layout_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_preset_browse_layout_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_preset_qc_criteria_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_preset_qc_criteria_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_preview_ladder_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_preview_ladder_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_preview_v2_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_preview_v2_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_site_preview_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_site_preview_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_smoothness_charter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_smoothness_charter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_style_tokens_handoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_style_tokens_handoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_suite_workflow_realign_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_suite_workflow_realign_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_tag_operator_rubric_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_tag_operator_rubric_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_tag_tier2_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_tag_tier2_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_copy_pack_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_copy_pack_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_g0_audit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_g0_audit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_ia_sign_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_ia_sign_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_layout_delta_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_layout_delta_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_onboard_outline_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_onboard_outline_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_onboard_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_onboard_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_overhaul_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_overhaul_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_p2_impl_audit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_p2_impl_audit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_p3_accept_rubric_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_p3_accept_rubric_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_preview_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_preview_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_spine_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_spine_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_uiux_style_quality_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_uiux_style_quality_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_ux_audit_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_ux_audit_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_ux_review_20260615_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_ux_review_20260615_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_veg_parity_panel_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_veg_parity_panel_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_veg_state_labels_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_veg_state_labels_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_aps_veg_wave0_signoff_rollup_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_aps_veg_wave0_signoff_rollup_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_assembly_to_tile_coupling_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_assembly_to_tile_coupling_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_bq_k1_kitfill_charter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_bq_k1_kitfill_charter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_bq_k3_grammar_enrichment_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_bq_k3_grammar_enrichment_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_build_grammar_read_hud_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_build_grammar_read_hud_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_build_read_d001_d004_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_build_read_d001_d004_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_build_read_hud_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_build_read_hud_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_build_toolbox_hud_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_build_toolbox_hud_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_build_ux_redesign_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_build_ux_redesign_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_city_block_debug_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_city_block_debug_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_city_block_recipe_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_city_block_recipe_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_city_palette_variation_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_city_palette_variation_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_civic_block_concept_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_civic_block_concept_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_concept_thumbnail_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_concept_thumbnail_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_concept_workflow_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_concept_workflow_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_construction_scaling_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_construction_scaling_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_construction_site_stage_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_construction_site_stage_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_ebbtide_art_grammar_notes_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_ebbtide_art_grammar_notes_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_ebbtide_build_style_rubric_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_ebbtide_build_style_rubric_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_ecology_preview_legend_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_ecology_preview_legend_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_ecology_preview_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_ecology_preview_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_event_log_ui_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_event_log_ui_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_facility_site_zone_taxonomy_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_facility_site_zone_taxonomy_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_factory_cluster_concept_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_factory_cluster_concept_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_fire_overlay_debug_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_fire_overlay_debug_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_fire_play_visibility_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_fire_play_visibility_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_g_play_operator_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_g_play_operator_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_g_play_veg_operator_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_g_play_veg_operator_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_grammar_archetype_family_g1_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_grammar_archetype_family_g1_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_grammar_iterate_tooling_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_grammar_iterate_tooling_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_industrial_process_research_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_industrial_process_research_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_industrial_research_aluminum_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_industrial_research_aluminum_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_industrial_research_utility_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_industrial_research_utility_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_infra_network_overlay_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_infra_network_overlay_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_kit_production_002_concept_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_kit_production_002_concept_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_kit_production_002_g1_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_kit_production_002_g1_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_landscape_g4_staging_sign_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_g4_staging_sign_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_landscape_lg5_atlas_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_lg5_atlas_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_landscape_lg5_expand_bake_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_lg5_expand_bake_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_landscape_lg5_keyframe_qc_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_lg5_keyframe_qc_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_landscape_lg5_pilot_teach_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_lg5_pilot_teach_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_logistics_site_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_logistics_site_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_mat_profile_pilot_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_mat_profile_pilot_002_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_mil_defense_place_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_mil_defense_place_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_mil_deployable_defense_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_mil_deployable_defense_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_minimap_veg_legend_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_minimap_veg_legend_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_minimap_veg_legend_wire_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_minimap_veg_legend_wire_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_minimap_widget_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_minimap_widget_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_native_game_ui_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_native_game_ui_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_nuclear_containment_failure_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_nuclear_containment_failure_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_nuclear_plant_massing_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_nuclear_plant_massing_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_organic_growth_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_organic_growth_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_phase_variance_response_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_phase_variance_response_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_place_feel_art_reflection_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_place_feel_art_reflection_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_plant_card_gauges_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_plant_card_gauges_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_pointer_hud_regions_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_pointer_hud_regions_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_power_island_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_power_island_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_power_line_construction_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_power_line_construction_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_power_line_tool_sheet_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_power_line_tool_sheet_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_power_node_hover_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_power_node_hover_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_power_repair_panel_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_power_repair_panel_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_power_routing_mode_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_power_routing_mode_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_power_targeting_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_power_targeting_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_procedural_art_acceptance_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_procedural_art_acceptance_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_procedural_assembly_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_procedural_assembly_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_procedural_tile_production_bar_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_procedural_tile_production_bar_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_reaction_territory_events_schema_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_reaction_territory_events_schema_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_rowhouse_v2_operator_qc_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_rowhouse_v2_operator_qc_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_s7b_intel_minimap_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_s7b_intel_minimap_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_settlement_hierarchy_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_settlement_hierarchy_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_shape_rail_warehouse_pilot_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_shape_rail_warehouse_pilot_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_a11y_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_a11y_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_build_picker_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_build_picker_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_cohesion_charter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_cohesion_charter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_esc_cascade_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_esc_cascade_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_minimap_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_minimap_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_ops_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_ops_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_overlay_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_overlay_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_pause_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_pause_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_popup_tiers_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_popup_tiers_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_reflection_audit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_reflection_audit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_sim_hud_tray_build_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_tray_build_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_style_industrial_west_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_style_industrial_west_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_style_iso_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_style_iso_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_style_landscape_riparian_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_style_landscape_riparian_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_style_pack_registry_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_style_pack_registry_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_style_victorian_row_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_style_victorian_row_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_tile_rail_warehouse_pilot_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_tile_rail_warehouse_pilot_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_utility_grammar_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_utility_grammar_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_utility_industrial_style_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_utility_industrial_style_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_veg_burn_visual_language_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_veg_burn_visual_language_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_veg_f01_art_ship_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_veg_f01_art_ship_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_veg_succession_state_content_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_veg_succession_state_content_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_vm11_preview_audit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_vm11_preview_audit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/design_weather_player_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/design_weather_player_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_gang_lane_status_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_gang_lane_status_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_mcp_onboarding_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_mcp_onboarding_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_mcp_power_grid_art_prompt_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_mcp_power_grid_art_prompt_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_oncall_absorption_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_oncall_absorption_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_parallel_workboard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_parallel_workboard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_power_grid_prompt_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_power_grid_prompt_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_sim_hud_prompt_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_sim_hud_prompt_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_wave4_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_wave4_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_wave5_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_wave5_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_wave6_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_wave6_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_wave_parallel_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_wave_parallel_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/designer_work_prompt_202606_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/designer_work_prompt_202606_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/dev_artifact_containment_policy_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/dev_artifact_containment_policy_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/dmcp_aps_variants_reaction_pullup_critique_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/dmcp_aps_variants_reaction_pullup_critique_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/dmcp_spec_nuclear_pwr_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/dmcp_spec_nuclear_pwr_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/dmcp_spec_substation_yard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/dmcp_spec_substation_yard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/dmcp_spec_transformer_pad_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/dmcp_spec_transformer_pad_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/dmcp_veg_atlas_ship_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/dmcp_veg_atlas_ship_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/doc_drift_review_2026_05_27.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/doc_drift_review_2026_05_27.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/engine_deep_debug_runbook_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/engine_deep_debug_runbook_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/feature_map_from_sim_dump_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/feature_map_from_sim_dump_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire7_f7_a_exit_acceptance_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire7_f7_a_exit_acceptance_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire7_f7_b_debug_pass_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire7_f7_b_debug_pass_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire7_f7_b_streaming_impl_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire7_f7_b_streaming_impl_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire7_f7_c_lod_impl_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire7_f7_c_lod_impl_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire7_streaming_depth_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire7_streaming_depth_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire_ecology_f1_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire_ecology_f1_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire_f2_extract_readability_pass_001.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire_f2_extract_readability_pass_001.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire_particle_spark_design_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire_particle_spark_design_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire_spark_track_closure_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire_spark_track_closure_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire_streaming_debug_overlay_names_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire_streaming_debug_overlay_names_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire_streaming_neighbor_wake_visual_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire_streaming_neighbor_wake_visual_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fire_vt_spread_visual_acceptance_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fire_vt_spread_visual_acceptance_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_board_20261008_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_board_20261008_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_charter_20261008_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_charter_20261008_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_coder_orders_econ_growth_20260602_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_coder_orders_econ_growth_20260602_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_coder_workboard_20260528_v3.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_coder_workboard_20260528_v3.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_coder_workload_queue_20260602_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_coder_workload_queue_20260602_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_handoff_summary_20261009_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_handoff_summary_20261009_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_logs/ai.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-fleet_logs/ai.md",
+  "reason": "unreferenced folder src/dev/fleet_logs/"
+ },
+ {
+  "from": "src/dev/fleet_logs/front.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-fleet_logs/front.md",
+  "reason": "unreferenced folder src/dev/fleet_logs/"
+ },
+ {
+  "from": "src/dev/fleet_logs/hygiene.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-fleet_logs/hygiene.md",
+  "reason": "unreferenced folder src/dev/fleet_logs/"
+ },
+ {
+  "from": "src/dev/fleet_logs/logistics.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-fleet_logs/logistics.md",
+  "reason": "unreferenced folder src/dev/fleet_logs/"
+ },
+ {
+  "from": "src/dev/fleet_longrun_prompts_20260602_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_longrun_prompts_20260602_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_maturity_signoff_routing_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_maturity_signoff_routing_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_planner_designer_prompts_20260602_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_planner_designer_prompts_20260602_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_signoff_wave3_closure_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_signoff_wave3_closure_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_signoff_wave4_coder_partial_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_signoff_wave4_coder_partial_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_signoff_wave_closure_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_signoff_wave_closure_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_snapshot_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_snapshot_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_snapshot_20260528_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_snapshot_20260528_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_snapshot_20260528_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_snapshot_20260528_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_snapshot_20260602_v3.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_snapshot_20260602_v3.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_stability_coder_dispatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_stability_coder_dispatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_stability_phase2_dispatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_stability_phase2_dispatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_wave3_assignments_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_wave3_assignments_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_wave4_assignments_20260527_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_wave4_assignments_20260527_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_wave4_coder_dispatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_wave4_coder_dispatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_wave5_coder_dispatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_wave5_coder_dispatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_wave6_coder_dispatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_wave6_coder_dispatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/fleet_wave7_coder_dispatch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/fleet_wave7_coder_dispatch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/g_play_001_blockers_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/g_play_001_blockers_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/gpu_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/gpu_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/grammar_lane_agent_prompts_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/grammar_lane_agent_prompts_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/guide_landscape_grammar_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/guide_landscape_grammar_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/guide_sim_effect_spine_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/guide_sim_effect_spine_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/hanabi_spike_review_h_a2_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/hanabi_spike_review_h_a2_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/hud_aesthetics_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/hud_aesthetics_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ind_board_reconcile_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ind_board_reconcile_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ind_e02_default_play_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ind_e02_default_play_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ind_e03_ops_strip_polish_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ind_e03_ops_strip_polish_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/industrial_activation_board_reconcile_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/industrial_activation_board_reconcile_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/industrial_activation_phase_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/industrial_activation_phase_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/industrial_activation_pipeline.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/industrial_activation_pipeline.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/industrial_facility_grammar_prompts_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/industrial_facility_grammar_prompts_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/infra_proj2_sole_writer_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/infra_proj2_sole_writer_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/infra_slice3_wc_d04_ops_f01_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/infra_slice3_wc_d04_ops_f01_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/io_notation_cold_decode_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/io_notation_cold_decode_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/landform_veg_drain_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/landform_veg_drain_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/log_e01_full_app_witness_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/log_e01_full_app_witness_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/log_e01_visual_acceptance_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/log_e01_visual_acceptance_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/logistics_projection_impl_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/logistics_projection_impl_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/logistics_throughput_phase_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/logistics_throughput_phase_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/logistics_visual_lane_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/logistics_visual_lane_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/logistics_visual_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/logistics_visual_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/m3_minimap_product_depth_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/m3_minimap_product_depth_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/map_blink_001_repro_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/map_blink_001_repro_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/master_chain_board_4d_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/master_chain_board_4d_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_art_program_green_gates_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_art_program_green_gates_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_active_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_active_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_aps_pilot_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_aps_pilot_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_procedural_tiles_production_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_procedural_tiles_production_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_production_pilot_rowhouse_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_production_pilot_rowhouse_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_production_sprint_rowhouse_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_production_sprint_rowhouse_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_tile_automation_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_tile_automation_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_tile_real_engine_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_tile_real_engine_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_wave2_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_wave2_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_fleet_wave3_engine_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_wave3_engine_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_grammar_build_set_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_grammar_build_set_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_orchestrator_tile_fix_warehouse_slice_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_orchestrator_tile_fix_warehouse_slice_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mcp_orchestrator_tile_fix_warehouse_slice_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mcp_orchestrator_tile_fix_warehouse_slice_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mig_bevy_020_m1_weak_order_note.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mig_bevy_020_m1_weak_order_note.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_d_m1_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_d_m1_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_d_m2_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_d_m2_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_d_m3_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_d_m3_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_m1_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_m1_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_m2_tray_overlay_bridge_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_m2_tray_overlay_bridge_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_m3_readability_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_m3_readability_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_m3_unit_aggregation_visual_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_m3_unit_aggregation_visual_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_m3_units_replay_impl_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_m3_units_replay_impl_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_replay_live_ring_visual_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_replay_live_ring_visual_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_replay_pass_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_replay_pass_002_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_replay_scrub_visual_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_replay_scrub_visual_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_unit_marker_visual_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_unit_marker_visual_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/minimap_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/minimap_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/mod_rs_spectrum_audit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/mod_rs_spectrum_audit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/multi_parallel_agent_prompts_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/multi_parallel_agent_prompts_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/next_action_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/next_action_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/operator_ops_witness_refresh_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/operator_ops_witness_refresh_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/operator_playtest_report_20260612_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/operator_playtest_report_20260612_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/operator_unlock_next_steps_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/operator_unlock_next_steps_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/operator_visual_signoff_bundle_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/operator_visual_signoff_bundle_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/operator_visual_signoff_design_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/operator_visual_signoff_design_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_agent_compression_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_agent_compression_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_mcp_function_layer_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_mcp_function_layer_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_metalogic_lexicon_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_metalogic_lexicon_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_metrics_goodhart_guard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_metrics_goodhart_guard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_metrics_tiers_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_metrics_tiers_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_sql_schema_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_sql_schema_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_sql_workstation_arch_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_sql_workstation_arch_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_truth_memory_split_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_truth_memory_split_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ops_utility_function_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ops_utility_function_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/pbr_pilot_rowhouse_material_maker_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/pbr_pilot_rowhouse_material_maker_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/perf_visual_full_fix_todo_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/perf_visual_full_fix_todo_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/pg3_w3_live_tactical_review_runbook_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/pg3_w3_live_tactical_review_runbook_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/pg_module_audit_warehouse_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/pg_module_audit_warehouse_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/pilot_grammar_001_execution_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/pilot_grammar_001_execution_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/pilot_grammar_001_g4_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/pilot_grammar_001_g4_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_actualize_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_actualize_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_agent_operations_intelligence_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_agent_operations_intelligence_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_agent_queue_mcp_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_agent_queue_mcp_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ai_fleet_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ai_fleet_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_artist_tool_exec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_artist_tool_exec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_evolution_veg_capability_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_evolution_veg_capability_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_grammar_evolution_witness_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_grammar_evolution_witness_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_integration_crossref_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_integration_crossref_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_uiux_overhaul_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_uiux_overhaul_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_uiux_overhaul_drain_finish_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_uiux_overhaul_drain_finish_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_uiux_overhaul_witness_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_uiux_overhaul_witness_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_uiux_p3_layout_guard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_uiux_p3_layout_guard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_uiux_p45_spine_witness_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_uiux_p45_spine_witness_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_aps_witness_green_vocabulary_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_witness_green_vocabulary_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_art_design_inbound_alignment_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_art_design_inbound_alignment_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_attrition_systems_counter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_attrition_systems_counter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_attrition_systems_fit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_attrition_systems_fit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_bevy_panel_port_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_bevy_panel_port_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_blast_profile_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_blast_profile_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_bq128_apply_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_bq128_apply_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_build_footprint_vm09_exec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_build_footprint_vm09_exec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_building_grammar_evolution_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_coder_b_veg_fire_minimap_tail_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_coder_b_veg_fire_minimap_tail_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_construction_hydro_coupling_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_hydro_coupling_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_construction_param_exec_phases_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_param_exec_phases_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_construction_r4_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_r4_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_construction_r4_mv_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_r4_mv_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_construction_r4_product_open_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_r4_product_open_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_construction_scaling_audit_exec_003_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_scaling_audit_exec_003_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_construction_stage_pipeline_exec_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_stage_pipeline_exec_002_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_debris_fx_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_debris_fx_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_dense_heat_wgsl_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_dense_heat_wgsl_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_designer_work_202606_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_designer_work_202606_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_destroy_t2_mask_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_destroy_t2_mask_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_dev_artifact_containment_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_dev_artifact_containment_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_disaster_proxy_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_disaster_proxy_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_dsm_wrk_atl_closure_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_dsm_wrk_atl_closure_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_econ_growth_actors_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_econ_growth_actors_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ecs_ai_schedule_counter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ecs_ai_schedule_counter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ecs_ai_schedule_fit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ecs_ai_schedule_fit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_effects_system_architecture_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_effects_system_architecture_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_egui_full_dep_drop_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_egui_full_dep_drop_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_egui_game_retirement_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_egui_game_retirement_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_elemental_wave2_index_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_elemental_wave2_index_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_f7_stream_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_f7_stream_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_finish_execution_backlog_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_finish_execution_backlog_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fire_entity_exposure_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fire_entity_exposure_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fire_extract_bounded_p2d_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fire_extract_bounded_p2d_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fire_f2_extract_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fire_f2_extract_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fleet_phase_next_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fleet_phase_next_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fleet_phase_next_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fleet_phase_next_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fleet_stability_integrity_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fleet_stability_integrity_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fleet_stability_integrity_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fleet_stability_integrity_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_fleet_stability_integrity_exec_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_fleet_stability_integrity_exec_002_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_g_play_close_001_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_g_play_close_001_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_g_play_split_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_g_play_split_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_hanabi_adoption_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_hanabi_adoption_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_hanabi_h_a2_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_hanabi_h_a2_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_haul_amplify_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_haul_amplify_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ind_e02_play_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ind_e02_play_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_industrial_facility_grammar_suite_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_industrial_facility_grammar_suite_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_kit_lod0_roadmap_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_kit_lod0_roadmap_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_landscape_atlas_budget_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_landscape_atlas_budget_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_landscape_grammar_mcp_sign_delegate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_landscape_grammar_mcp_sign_delegate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_003_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_003_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_004_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_004_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_005_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_005_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_006_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_006_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_007_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_007_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_008_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_008_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_009_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_009_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_010_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_010_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_015_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_015_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_016_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_016_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_017_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_017_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ledger_refresh_018_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ledger_refresh_018_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_m3_depth_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_m3_depth_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_macro_ai_counter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_macro_ai_counter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_macro_ai_fit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_macro_ai_fit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_map_zoom_smooth_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_map_zoom_smooth_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_material_studio_phase_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_material_studio_phase_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_material_vfx_port_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_material_vfx_port_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_mcp_grammar_build_set_guards_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_mcp_grammar_build_set_guards_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_mcp_pipeline_recovery_and_agent_fleet_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_mcp_pipeline_recovery_and_agent_fleet_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_mcp_signature_book_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_mcp_signature_book_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_mil_deployable_defense_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_mil_deployable_defense_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_module_kit_production_tier_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_module_kit_production_tier_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_move10_wildlife_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_move10_wildlife_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_multi_parallel_tracks_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_multi_parallel_tracks_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_nuclear_power_failure_meltdown_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_nuclear_power_failure_meltdown_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_operator_build_readability_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_operator_build_readability_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ops_metalogic_split_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ops_metalogic_split_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ops_witness_cadence_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ops_witness_cadence_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_organic_growth_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_organic_growth_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ovr_queue_registry_sign_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ovr_queue_registry_sign_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_phase2_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_phase2_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_phase3_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_phase3_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_play_ui_legacy_review_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_play_ui_legacy_review_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_playcheck_uas_missile_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_playcheck_uas_missile_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_power_grid_art_assets_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_power_grid_art_assets_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_power_grid_art_downstream_witness_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_power_grid_art_downstream_witness_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_power_grid_construction_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_power_grid_construction_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_prediction_counter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_prediction_counter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_prediction_fit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_prediction_fit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_procedural_build_gen_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_procedural_build_gen_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_product_polish_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_product_polish_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_production_sim_hud_native_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_production_sim_hud_native_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_pt0_signoff_procedural_tiles_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_pt0_signoff_procedural_tiles_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_queue_seeding_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_queue_seeding_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_queue_sync_001_close_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_queue_sync_001_close_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ref_books_nav_13_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ref_books_nav_13_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ref_books_sense_04_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ref_books_sense_04_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_render_gui_refactor_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_render_gui_refactor_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_replay_ring_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_replay_ring_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_rpc2_pose_authority_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_rpc2_pose_authority_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_rt_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_rt_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_settlement_hierarchy_exec_005_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_settlement_hierarchy_exec_005_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_sim_effect_spine_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_sim_effect_spine_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_sim_hud_professional_polish_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_sim_hud_professional_polish_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_stage7_m3_steward_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_stage7_m3_steward_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_stage7_m4_play_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_stage7_m4_play_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_stage_ring_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_stage_ring_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_struct_cascade_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_struct_cascade_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_struct_role_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_struct_role_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_studio_massing_grammar_bridge_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_studio_massing_grammar_bridge_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_style_pack_ron_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_style_pack_ron_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_tactical_map_rtt_lane_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_tactical_map_rtt_lane_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_terrain_analysis_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_terrain_analysis_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_territory_matrix_002_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_territory_matrix_002_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_three_track_execution_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_three_track_execution_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_tile_batch_v1_planner_mcp_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_batch_v1_planner_mcp_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_tile_pipeline_automation_exec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_automation_exec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_tile_pipeline_fix_auto_build_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_fix_auto_build_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ui_p3_m3_operational_stage7_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ui_p3_m3_operational_stage7_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_ui_p5_pause_menu_index_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_ui_p5_pause_menu_index_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_unit_member_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_unit_member_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_veg_runtime_proof_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_veg_runtime_proof_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_veg_variant_graph_decision_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_veg_variant_graph_decision_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_vehicular_threat_counter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_vehicular_threat_counter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_vehicular_threat_fit_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_vehicular_threat_fit_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_visual_test_dump_response_20260621_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_visual_test_dump_response_20260621_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_witness_reopen_matrix_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_witness_reopen_matrix_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_atmos_clipmap_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_atmos_clipmap_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_chunk_slab_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_chunk_slab_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_hybrid_retire_pr4_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_hybrid_retire_pr4_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_pr4_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_pr4_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_pr5_smoke_prod_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_pr5_smoke_prod_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_slab_pr2_dual_write_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_slab_pr2_dual_write_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_slab_pr3_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_slab_pr3_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/plan_wss_smoke_bridge_exec_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_smoke_bridge_exec_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_backlog_sweep_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_backlog_sweep_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_delivery_signoff_matrix_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_delivery_signoff_matrix_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_dispatch_prompts_20260608_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_dispatch_prompts_20260608_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_elemental_vfx_domain_charter_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_elemental_vfx_domain_charter_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_parallel_workboard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_parallel_workboard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_program_alignment_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_program_alignment_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_queue_cycle_20260525_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_queue_cycle_20260525_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_queue_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_queue_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_queue_ui_batch_v2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_queue_ui_batch_v2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_routing_aps_presence_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_routing_aps_presence_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v10.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v10.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v11.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v11.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v12.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v12.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v13.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v13.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v14.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v14.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v15.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v15.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v16.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v16.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v17.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v17.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v18.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v18.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v19.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v19.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v5.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v5.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v6.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v6.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v7.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v7.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v8.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v8.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_status_audit_v9.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_status_audit_v9.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_wave4_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_wave4_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_wave5_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_wave5_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_wave6_parametric_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_wave6_parametric_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_wave6_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_wave6_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/planner_wave7_parallel_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/planner_wave7_parallel_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/play_scenario_acceptance_runbook_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/play_scenario_acceptance_runbook_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_drain_dispatch_program_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_drain_dispatch_program_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_play_followup_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_play_followup_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_stage6_active_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_active_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_stage6_design_decisions.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_design_decisions.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_stage6_design_plan.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_design_plan.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_stage6_infra_slice2_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_infra_slice2_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_stage6_infra_wave_c_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_infra_wave_c_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_stage6_vm09_audit.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_vm09_audit.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/post_stage6_wave_p_audit.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_wave_p_audit.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/power_grid_art_downstream_agent_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/power_grid_art_downstream_agent_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/procedural_tiles_production_witness_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/procedural_tiles_production_witness_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/production_jank_sweep_20260602_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/production_jank_sweep_20260602_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/project_identity_guard_rail_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/project_identity_guard_rail_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/pull_all_code_go_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/pull_all_code_go_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/recovery_viewport.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/recovery_viewport.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/remaining_lane_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/remaining_lane_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/replay_editor_parity_impl_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/replay_editor_parity_impl_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/replay_live_ring_impl_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/replay_live_ring_impl_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/representation_parity_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/representation_parity_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/runtime_env_policy_registry_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/runtime_env_policy_registry_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/s7b_closure_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/s7b_closure_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/s7b_m4_live_sim_playtest_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/s7b_m4_live_sim_playtest_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/s7b_m4_sim_playtest_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/s7b_m4_sim_playtest_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/s7p_grid_overload_ux_pass_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/s7p_grid_overload_ux_pass_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/session_bootstrap_agent_prompts_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/session_bootstrap_agent_prompts_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/session_playback_issues_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/session_playback_issues_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage5_5_active_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage5_5_active_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage5_5_open.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage5_5_open.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage5_close_checklist.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage5_close_checklist.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage5_operational_signoff.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage5_operational_signoff.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage5_triage_backlog.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage5_triage_backlog.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage6_active_todos.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage6_active_todos.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage6_agent_handoff.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage6_agent_handoff.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage6_design_decisions.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage6_design_decisions.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage6_operational_signoff.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage6_operational_signoff.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage6_plan_open.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage6_plan_open.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage7_behavioral_d_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage7_behavioral_d_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage7_behavioral_full_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage7_behavioral_full_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage7_behavioral_implementation_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage7_behavioral_implementation_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage7_behavioral_live_witness_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage7_behavioral_live_witness_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage7_behavioral_track_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage7_behavioral_track_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage7_play_scenario_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage7_play_scenario_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_coder_workboard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_coder_workboard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_designer_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_designer_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_designer_workboard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_designer_workboard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_open_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_open_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_planner_workboard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_planner_workboard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_steward_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_steward_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_steward_workboard_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_steward_workboard_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_tracks_audit_signoff_20260525.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_tracks_audit_signoff_20260525.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_tracks_execution_index_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_tracks_execution_index_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_tracks_fleet_snapshot_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_tracks_fleet_snapshot_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_tracks_ledger_refresh_003_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_tracks_ledger_refresh_003_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_tracks_ledger_refresh_runbook_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_tracks_ledger_refresh_runbook_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stage_tracks_signoff_ledger_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stage_tracks_signoff_ledger_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stages/fire_sim_phase7_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/fire_sim_phase7_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/infra_55_execution_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/infra_55_execution_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/stage7_behavioral_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/stage7_behavioral_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/stage7_behavioral_planner_handoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/stage7_behavioral_planner_handoff_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/stage7_play_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/stage7_play_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/ui_phase4_execution_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/ui_phase4_execution_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/vfx_phase2_closure_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/vfx_phase2_closure_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/water_vfx_closure_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/water_vfx_closure_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/stages/wave_c_depth_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-stages/wave_c_depth_plan_v1.md",
+  "reason": "unreferenced folder src/dev/stages/"
+ },
+ {
+  "from": "src/dev/status snapshot.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/status snapshot.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/status_overview_20260613_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/status_overview_20260613_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/stauts_26_05.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/stauts_26_05.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_fire7_preflight_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_fire7_preflight_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_operator_queue_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_operator_queue_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_s7b_preflight_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_s7b_preflight_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_s7p_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_s7p_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_spark_vfx_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_spark_vfx_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_u3_onward_shift_abc_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_u3_onward_shift_abc_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_u3_onward_shift_abc_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_u3_onward_shift_abc_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_ui_oh_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_ui_oh_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_vm09_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_vm09_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_w3_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_w3_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_water_witness_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_water_witness_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/steward_witness_sync_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/steward_witness_sync_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/system_sweep_todos_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/system_sweep_todos_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/tile_fix_10_promotion_gates_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/tile_fix_10_promotion_gates_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/tile_greybox_production_frozen_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/tile_greybox_production_frozen_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/todo_and_review_20261022_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/todo_and_review_20261022_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/tracy_integration.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/tracy_integration.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/triage_vm09_v2_invert_bridge_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/triage_vm09_v2_invert_bridge_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_construction_playtest_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_construction_playtest_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_icon_atlas_sheet_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_icon_atlas_sheet_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_left_rail_mock_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_left_rail_mock_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_oh_d2_signoff_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_oh_d2_signoff_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_oh_m3_001_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_oh_m3_001_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_oh_p4_001_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_oh_p4_001_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_oh_p4_art_signoff_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_oh_p4_art_signoff_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_oh_p5_001_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_oh_p5_001_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_overhaul_phase23_closure_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_overhaul_phase23_closure_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_overhaul_plan.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_overhaul_plan.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_p2b_coder_b_numbered_tasks_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_p2b_coder_b_numbered_tasks_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_p3_m4_minimap_coder_queue_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_p3_m4_minimap_coder_queue_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_pause_menu_mock_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_pause_menu_mock_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_phase2_sprint_queue.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_phase2_sprint_queue.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_phase2c_left_command_rail_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_phase2c_left_command_rail_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_phase3_minimap_compositor_plan.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_phase3_minimap_compositor_plan.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_phase6_multiview_readability_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_phase6_multiview_readability_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_phase6_shell_perf_multiview_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_phase6_shell_perf_multiview_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_shell_witness_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_shell_witness_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_theme_collage_delta_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_theme_collage_delta_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ui_theme_merge_impl_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ui_theme_merge_impl_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ux_e03_transmission_shell_note_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ux_e03_transmission_shell_note_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ux_gpu_minimap_design_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ux_gpu_minimap_design_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/ux_gpu_minimap_m1_architecture_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/ux_gpu_minimap_m1_architecture_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/veg_queue_reconciliation_20260616_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/veg_queue_reconciliation_20260616_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/veg_queue_triage_20261022_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/veg_queue_triage_20261022_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/veg_shape_cascade_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/veg_shape_cascade_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vegetation_system_honest_status_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vegetation_system_honest_status_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vfx_coder_phase2_queue_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vfx_coder_phase2_queue_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vfx_design_review_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vfx_design_review_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vfx_triage_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vfx_triage_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vfx_visual_acceptance_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vfx_visual_acceptance_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/visual_aidv2.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/visual_aidv2.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/visual_perf_spike_degrade_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/visual_perf_spike_degrade_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/visual_perf_spike_degrade_validate_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/visual_perf_spike_degrade_validate_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/visual_run_acceptance_matrix_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/visual_run_acceptance_matrix_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/visual_run_blockers.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/visual_run_blockers.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/visual_test_runbook_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/visual_test_runbook_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vm09_gate_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vm09_gate_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vm09_slice2_closure_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vm09_slice2_closure_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/vss_wave1_drain_handoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/vss_wave1_drain_handoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/warehouse_tile_ship_workflow_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/warehouse_tile_ship_workflow_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/warning_triage_backlog_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/warning_triage_backlog_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/water_ocean_fixture_request_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/water_ocean_fixture_request_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/water_surface_vfx_design_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/water_surface_vfx_design_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/water_vfx_review_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/water_vfx_review_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/water_vfx_track_closure_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/water_vfx_track_closure_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wave_p_witness_spec_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wave_p_witness_spec_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wave_s_open.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wave_s_open.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/weather_simulation_runbook_v2_plan_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/weather_simulation_runbook_v2_plan_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/witness_status_live_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/witness_status_live_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/world_layer_infrastructure_model_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/world_layer_infrastructure_model_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/world_map_scale_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/world_map_scale_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/world_preview_d_wp_review_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/world_preview_d_wp_review_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/world_preview_visual_acceptance_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/world_preview_visual_acceptance_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/world_preview_visual_upgrade_checklist_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/world_preview_visual_upgrade_checklist_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_contamination_visual_language_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_contamination_visual_language_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_design_gate_001_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_design_gate_001_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_design_gate_parent_closure_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_design_gate_parent_closure_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_diagnostics_pass_002.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_diagnostics_pass_002.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_dual_write_transition_ux_001.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_dual_write_transition_ux_001.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_hybrid_assessments/wss_chunk_slab_001_v1.yaml",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev-wss_hybrid_assessments/wss_chunk_slab_001_v1.yaml",
+  "reason": "unreferenced folder src/dev/wss_hybrid_assessments/"
+ },
+ {
+  "from": "src/dev/wss_hydro_read_feature_pass_001.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_hydro_read_feature_pass_001.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_hydrology_player_read_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_hydrology_player_read_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_pr4_retire_cutover_ux_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_pr4_retire_cutover_ux_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_smoke_layer_a_b_visual_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_smoke_layer_a_b_visual_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_substrate_debug_overlay_names_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_substrate_debug_overlay_names_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wss_substrate_diagnostics_copy_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wss_substrate_diagnostics_copy_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_coder_hybrid_orders_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_coder_hybrid_orders_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_dependency_routing_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_dependency_routing_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_design_gate_brief_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_design_gate_brief_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_design_signoff_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_design_signoff_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_identity_alignment_record_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_identity_alignment_record_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_index_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_index_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_migration_visual_contract_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_migration_visual_contract_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_plan_002_chunk_authority_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_plan_002_chunk_authority_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_plan_003_hydrology_runtime_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_plan_003_hydrology_runtime_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_plan_004_atmosphere_unification_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_plan_004_atmosphere_unification_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "src/dev/wssr_readability_impact_v1.md",
+  "to": "docs/archive/2026-11-repo-cleanup/src-dev/wssr_readability_impact_v1.md",
+  "reason": "src/dev doc not linked from live docs or code"
+ },
+ {
+  "from": "the_remnete_temple_pligm_rite.md",
+  "to": "docs/archive/2026-11-repo-cleanup/root/the_remnete_temple_pligm_rite.md",
+  "reason": "stray root file (2022-2026-04, unreferenced)"
+ },
+ {
+  "from": "utils/LEGACY_ART_PIPELINE_README.md",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/LEGACY_ART_PIPELINE_README.md",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/dump_icon_scipt.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/dump_icon_scipt.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/flatbuffer_rust_loader/Cargo.toml",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/flatbuffer_rust_loader/Cargo.toml",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/flatbuffer_rust_loader/pars_rust_to_flatB.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/flatbuffer_rust_loader/pars_rust_to_flatB.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/flatbuffer_rust_loader/src/fb_loader.rs",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/flatbuffer_rust_loader/src/fb_loader.rs",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/flatbuffer_rust_loader/src/main.rs",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/flatbuffer_rust_loader/src/main.rs",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/gen_plant_definitions_json.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/gen_plant_definitions_json.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/icon_dump.txt",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/icon_dump.txt",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/loseutilz/pythonscsnipz.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/loseutilz/pythonscsnipz.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/other/compond.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/other/compond.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/road_config_updater.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/road_config_updater.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/road_scaler.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/road_scaler.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/road_vehicle_tester.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/road_vehicle_tester.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/tileMape_gen_basic/Cargo.toml",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/tileMape_gen_basic/Cargo.toml",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/tileMape_gen_basic/src/main.rs",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/tileMape_gen_basic/src/main.rs",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/vechicle_config_builder.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/vechicle_config_builder.py",
+  "reason": "unreferenced util script"
+ },
+ {
+  "from": "utils/world_generator_tool.py",
+  "to": "docs/archive/2026-11-repo-cleanup/utils/world_generator_tool.py",
+  "reason": "unreferenced util script"
+ }
+]

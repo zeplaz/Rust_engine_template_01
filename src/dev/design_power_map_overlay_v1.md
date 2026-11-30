@@ -6,7 +6,7 @@
 | **Program** | PLAN-POWER-GRID-CONSTRUCTION-UX-001 · Track B |
 | **Date** | 2026-06-18 |
 | **Owner** | `@designer` |
-| **Extends** | [`design_infra_network_overlay_v1.md`](design_infra_network_overlay_v1.md) |
+| **Extends** | [`design_infra_network_overlay_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_infra_network_overlay_v1.md) |
 | **Voltage** | [`design_power_voltage_picker_v1.md`](design_power_voltage_picker_v1.md) |
 | **Handoff** | COD-POWER-OVERLAY-RENDER-001 · COD-POWER-ISLAND-HIGHLIGHT-001 |
 | **Verdict** | **PASS** |
@@ -52,8 +52,8 @@ Red hatch overlay on tile strip + stroke `danger` @ 80% — paired with strip `b
 
 | Node | Map | Hover card (P1) |
 |:---|:---|:---|
-| Transformer | ▣ + coil | see [`design_power_node_hover_v1.md`](design_power_node_hover_v1.md) §3 |
-| Substation | ▣ yard ring | see [`design_power_node_hover_v1.md`](design_power_node_hover_v1.md) §4 |
+| Transformer | ▣ + coil | see [`design_power_node_hover_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_power_node_hover_v1.md) §3 |
+| Substation | ▣ yard ring | see [`design_power_node_hover_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_power_node_hover_v1.md) §4 |
 | Power plant | building + ⚡ | `{MW} out` |
 | Junction tee | ● | `{n} edges` |
 

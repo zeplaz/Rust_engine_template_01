@@ -4,7 +4,7 @@
   "development_tier": "production",
   "pilot_scope": "POWER-GRID-UTILITY-A1",
   "pilot_style_pack_id": "style_industrial_west",
-  "plan_ref": "src/dev/plan_power_grid_art_assets_v1.md",
+  "plan_ref": "docs/archive/2026-11-repo-cleanup/src-dev/plan_power_grid_art_assets_v1.md",
   "downstream_queue": "tools/orchestrator/queues/power_grid_art_downstream_queue.json",
   "wave": "001",
   "module_count": 8,

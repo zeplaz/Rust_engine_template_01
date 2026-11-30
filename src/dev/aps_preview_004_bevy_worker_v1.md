@@ -4,7 +4,7 @@
 |:---|:---|
 | **ID** | APS-PREVIEW-004 |
 | **Status** | **done** (implemented 2026-06-03) |
-| **Parent** | [`plan_building_grammar_evolution_v1.md`](plan_building_grammar_evolution_v1.md) |
+| **Parent** | [`plan_building_grammar_evolution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md) |
 | **Implements** | APS-PREVIEW-002 |
 | **Binary** | `cargo build --bin bevy_preview_worker` |
 | **Witness** | [`debug_runs/preview_worker_smoke_live.json`](../../debug_runs/preview_worker_smoke_live.json) |

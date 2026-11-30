@@ -198,7 +198,7 @@ Or: `powershell tools/mcp/scripts/designer_mcp_warehouse_phase_c.ps1`
 
 # BUILDING GRAMMAR LANE (G0–G4 — tools only, no prose grammars)
 
-**Program:** [`plan_aps_grammar_evolution_v1.md`](../../src/dev/plan_aps_grammar_evolution_v1.md) · content spec: [`design_grammar_archetype_family_g1_v1.md`](../../src/dev/design_grammar_archetype_family_g1_v1.md) · loop guide: [`design_grammar_iterate_tooling_v1.md`](../../src/dev/design_grammar_iterate_tooling_v1.md)
+**Program:** [`plan_aps_grammar_evolution_v1.md`](../../src/dev/plan_aps_grammar_evolution_v1.md) · content spec: [`design_grammar_archetype_family_g1_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_grammar_archetype_family_g1_v1.md) · loop guide: [`design_grammar_iterate_tooling_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_grammar_iterate_tooling_v1.md)
 
 **You author RON + JSON mirrors + pilot catalog rows.** Never draft grammar logic in chat — iterate with MCP/CLI until `next_actions` is empty or tier rises.
 

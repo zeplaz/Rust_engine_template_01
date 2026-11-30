@@ -1,7 +1,7 @@
 {
   "schema": "bq_k1_kitfill_batch_v1",
   "gate": "BQ-K1-KITFILL-001",
-  "charter": "src/dev/design_bq_k1_kitfill_charter_v1.md",
+  "charter": "docs/archive/2026-11-repo-cleanup/src-dev/design_bq_k1_kitfill_charter_v1.md",
   "job_count": 11,
   "jobs": [
     {

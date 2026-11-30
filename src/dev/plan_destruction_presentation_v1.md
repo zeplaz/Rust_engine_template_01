@@ -5,7 +5,7 @@
 | **Id** | **PLAN-DESTROY-PRESENTATION-v1** |
 | **Status** | **ACTIVE** — program charter (docs + slice queue) |
 | **Date** | 2026-11-17 |
-| **First slice** | [`plan_destroy_t2_mask_v1.md`](plan_destroy_t2_mask_v1.md) (**DESTROY-T2-MASK-v1**) |
+| **First slice** | [`plan_destroy_t2_mask_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_destroy_t2_mask_v1.md) (**DESTROY-T2-MASK-v1**) |
 | **Parents** | [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) · [`plan_gpu_stubs_kill_v1.md`](plan_gpu_stubs_kill_v1.md) · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) · [`design_gpu_rtt_bake_water_displace_v1.md`](design_gpu_rtt_bake_water_displace_v1.md) |
 | **Book rows** | **PHYS-08** (destructible / construction funnel) · **PCG-06** (grammar → voxels) · **RND-02** (cull; portals DEFER) · presentation only for mask |
 
@@ -51,14 +51,14 @@ flowchart LR
 
 | ID | Slice | Exit | Status |
 |:---|:---|:---|:---|
-| **DESTROY-T2** | Same-frame mask + PixelWorld ground collapse | Destroy tick → geometry gone same frame; remesh may lag | **ADOPTED** — [`plan_destroy_t2_mask_v1.md`](plan_destroy_t2_mask_v1.md) |
+| **DESTROY-T2** | Same-frame mask + PixelWorld ground collapse | Destroy tick → geometry gone same frame; remesh may lag | **ADOPTED** — [`plan_destroy_t2_mask_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_destroy_t2_mask_v1.md) |
 | **DESTROY-T2.1** | Massing / site columns sample same mask | Buildings vanish with ground | **ADOPTED** — `layers.rs` `build_site` filters `MASK_DESTROYED` |
 | **DESTROY-T2b** | Priority remesh for masked chunks | On-screen destroyed chunks drain first in `pending` | **ADOPTED** — `remesh_priority` → pending front |
-| **STAGE-RING** | Tiered control/field upload ring (mask always Tier 0) | Battle-tick dirty storm does not stall | **ADOPTED** Tier 0 — [`plan_stage_ring_v1.md`](plan_stage_ring_v1.md); Tier 2+ PLANNED |
-| **STRUCT-ROLE** | Grammar/occupation `StructuralRole` tags | Glass ≠ load column | **ADOPTED** — [`plan_struct_role_v1.md`](plan_struct_role_v1.md) · dam writer |
-| **STRUCT-CASCADE** | Per-building integrity / DSU (dam pattern generalized) | No floating island for tagged buildings | **ADOPTED** — [`plan_struct_cascade_v1.md`](plan_struct_cascade_v1.md) mask cascade |
-| **DISASTER-PROXY** | Hydro/fire → integrity proxy via construction funnel | Surge/fire can demolish tagged structure | **ADOPTED** — [`plan_disaster_proxy_v1.md`](plan_disaster_proxy_v1.md) |
-| **DEBRIS-FX** | Material-tinted GPU particle burst on collapse | Cover remesh lag | **ADOPTED** — [`plan_debris_fx_v1.md`](plan_debris_fx_v1.md) (audit 2026-11-19: row convention + persistence fix in progress) |
+| **STAGE-RING** | Tiered control/field upload ring (mask always Tier 0) | Battle-tick dirty storm does not stall | **ADOPTED** Tier 0 — [`plan_stage_ring_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_stage_ring_v1.md); Tier 2+ PLANNED |
+| **STRUCT-ROLE** | Grammar/occupation `StructuralRole` tags | Glass ≠ load column | **ADOPTED** — [`plan_struct_role_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_struct_role_v1.md) · dam writer |
+| **STRUCT-CASCADE** | Per-building integrity / DSU (dam pattern generalized) | No floating island for tagged buildings | **ADOPTED** — [`plan_struct_cascade_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_struct_cascade_v1.md) mask cascade |
+| **DISASTER-PROXY** | Hydro/fire → integrity proxy via construction funnel | Surge/fire can demolish tagged structure | **ADOPTED** — [`plan_disaster_proxy_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_disaster_proxy_v1.md) |
+| **DEBRIS-FX** | Material-tinted GPU particle burst on collapse | Cover remesh lag | **ADOPTED** — [`plan_debris_fx_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_debris_fx_v1.md) (audit 2026-11-19: row convention + persistence fix in progress) |
 | **DW-1..6** | Destruction changes the world: terrain ground delta (craters + rims, rubble), dam per-column crest, buildings as water walls, debris wash, woodland strike test | Craters/rubble are terrain truth; water/ground/trees follow | **IN TREE 2026-11-19** — [`plan_close_voxel_water_v1.md`](plan_close_voxel_water_v1.md) "Design: destruction changes the world" |
 | **D-1..8** | Audit gaps: visible damage stages, roles for all buildings, blast dust, rubble/crater gameplay, building fire, staged collapse | Player sees damage before collapse; damage has consequences | **IN PROGRESS** — same plan, "Audit" section |
 | **D-9** | Staged blast collapse (`CollapsePending`, 1.5 s sim, `Collapsed` shown before demolish) · destruction cause threaded through the funnel (`SiteDestroyed { cause }`; undo/teardown/cancel leave no rubble or dust) · material-tinted dust + rubble bulk (`SiteMaterial`) · burning building leaves burning rubble, blast on a burning site throws embers · blast casualties for formations (`BlastCasualtyQueue` drained by `combat_resolve_system`) and mid-leg haul trucks (`vehicle_blast.rs`) | Destruction has a cause, a visible beat and victims | **IN TREE 2026-11-20** — `src/construction/destruction.rs` · `rubble.rs` · `src/combat/blast_casualties.rs`. Not taken: rubble surface colour (ground delta is height-only), parked-truck losses, fortification cover / line-of-effect for casualties |

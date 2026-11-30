@@ -4,7 +4,7 @@
   "development_tier": "pilot",
   "profile_count": 24,
   "authority": "docs/archive/2026-06-src-dev/plans/design_aps_materials_tab_ia_v1.md",
-  "plan_ref": "src/dev/plan_designer_work_202606_v1.md",
+  "plan_ref": "docs/archive/2026-11-repo-cleanup/src-dev/plan_designer_work_202606_v1.md",
   "gate": "DMCP-MAT-PROFILE-PILOT-002",
   "generator": "procedural_tile_v1",
   "seed_base": 42000,

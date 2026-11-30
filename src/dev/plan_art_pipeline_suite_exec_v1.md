@@ -5,7 +5,7 @@
 | **Program ID** | **PLAN-APS-EXEC-001** |
 | **Design** | [`design_art_pipeline_suite_v1.md`](design_art_pipeline_suite_v1.md) |
 | **Owner** | `@coder-mcp` |
-| **Depends on** | [`plan_tile_pipeline_automation_exec_v1.md`](plan_tile_pipeline_automation_exec_v1.md) AUTO-007+ |
+| **Depends on** | [`plan_tile_pipeline_automation_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_automation_exec_v1.md) AUTO-007+ |
 | **Status** | **READY** |
 
 ---

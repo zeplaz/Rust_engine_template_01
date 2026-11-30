@@ -9,7 +9,7 @@
 | **Verdict** | **PASS** |
 | **Date** | 2026-09-24 |
 | **Prereq** | **TRIAGE-BUILD-CLICK-PLACE-001** · **COD-MIL-DEFENSE-PLACE-001** |
-| **Parent UX** | [`design_build_ux_redesign_v1.md`](design_build_ux_redesign_v1.md) · [`construction_parametric_ghost_visual_v1.md`](construction_parametric_ghost_visual_v1.md) |
+| **Parent UX** | [`design_build_ux_redesign_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_build_ux_redesign_v1.md) · [`construction_parametric_ghost_visual_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_ghost_visual_v1.md) |
 | **Invariants** | [`construction_invariants.md`](construction_invariants.md) |
 | **Witness** | [`debug_runs/des_place_feedback_anim_live.json`](../debug_runs/des_place_feedback_anim_live.json) |
 | **Unblocks** | **COD-P3-PLACE-ANIM-001** |

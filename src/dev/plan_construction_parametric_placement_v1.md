@@ -303,7 +303,7 @@ Rollup `green` when all booleans true in sim proof writer.
 | **Raster algorithm** | **Approved: 4×4 subcell grid (16 samples/tile)** | Deterministic, continuous in `scale_factor`, shared preview/commit path. Alternatives (analytic area) deferred — do not mix algorithms. |
 | **Enter vs Shift (buildings only)** | **Staging OFF:** **Enter** commits current valid ghost (no LMB instant build). **Remove** Shift+LMB blueprint queue + **Shift+Enter** batch-approve for `BuildTool::Building`. **Staging ON:** LMB adds staged snapshot; **Build approved / Build all valid** drain queue. **Shift+drag** = scale (buildings only, ghost origin `Some`). Roads / rail / zone / demolish: **unchanged** Shift semantics (`build_tool_authority` per tool). | Matches product spec + frees Shift for scale; [`build_confirm_site_system`](../construction/build_interaction.rs) today commits on Enter **and** uses Shift+Enter approve-all — building branch must drop the latter. |
 
-**Exec PR slices:** [`plan_construction_param_exec_phases_v1.md`](plan_construction_param_exec_phases_v1.md)
+**Exec PR slices:** [`plan_construction_param_exec_phases_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_construction_param_exec_phases_v1.md)
 
 ---
 
@@ -314,7 +314,7 @@ Rollup `green` when all booleans true in sim proof writer.
 - [x] Approve **4×4 subcell** raster (deterministic)
 - [x] Queue **CONSTRUCTION-PARAM-DESIGN-001** then **CODER-001…006** (coders blocked until design PASS)
 - [x] Update [`construction_invariants.md`](construction_invariants.md) §15
-- [x] Indexed in [`development_plan_index.md`](development_plan_index.md) · wave board [`planner_wave6_parametric_todos_v1.md`](planner_wave6_parametric_todos_v1.md)
+- [x] Indexed in [`development_plan_index.md`](development_plan_index.md) · wave board [`planner_wave6_parametric_todos_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/planner_wave6_parametric_todos_v1.md)
 
 ---
 

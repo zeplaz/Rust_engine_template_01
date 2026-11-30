@@ -77,7 +77,7 @@ MATERIAL◈(district_styles) ▷⊳ WEATHERING◈ ▷⊳ variant_key / damage / 
 
 ## Source
 
-Cursor original: [.cursor/skills/tile-generation/](../../../.cursor/skills/tile-generation/) (reference.md has the full enum axes + engine swap contract). Legacy pipeline: [`utils/LEGACY_ART_PIPELINE_README.md`](../../../utils/LEGACY_ART_PIPELINE_README.md).
+Cursor original: [.cursor/skills/tile-generation/](../../../.cursor/skills/tile-generation/) (reference.md has the full enum axes + engine swap contract). Legacy pipeline: [`utils/LEGACY_ART_PIPELINE_README.md`](../../../docs/archive/2026-11-repo-cleanup/utils/LEGACY_ART_PIPELINE_README.md).
 
 ```text
 ⟦/tile-generation⟧ NEXT ⚑ STATE spec → variant-set-validate → keyframe bake → atlas → validate-report tile_promotion → ⇧ENGINE

@@ -76,7 +76,7 @@ python -m rust_engine_mcp.cli validate-report asset_glb assets/models/modules/<p
 | State factory / civic | `BuildingUsage::Government/Industrial` | style pack `style_industrial_*` |
 | Private infill | growth proposals | commercial/residential modules |
 
-**Tier rule:** PG-2 may use **`lod0` / greybox** modules; player-visible polish requires **`production`** tier per [`plan_module_kit_production_tier_v1.md`](plan_module_kit_production_tier_v1.md).
+**Tier rule:** PG-2 may use **`lod0` / greybox** modules; player-visible polish requires **`production`** tier per [`plan_module_kit_production_tier_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_module_kit_production_tier_v1.md).
 
 ---
 

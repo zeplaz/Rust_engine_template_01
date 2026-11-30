@@ -1,6 +1,6 @@
 # SIM-HUD-PRODUCT-001 — Designer brief (player simulation chrome)
 
-**Program:** [`plan_bevy_hud_grammar_parallel_v1.md`](../../docs/archive/2026-06-src-dev/plans/plan_bevy_hud_grammar_parallel_v1.md) · Phase E [`post_stage6_active_todos.md`](../../src/dev/post_stage6_active_todos.md)  
+**Program:** [`plan_bevy_hud_grammar_parallel_v1.md`](../../docs/archive/2026-06-src-dev/plans/plan_bevy_hud_grammar_parallel_v1.md) · Phase E [`post_stage6_active_todos.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_active_todos.md)  
 **Owners:** `@designer` (lead UX) · `@coder` (Bevy native UI)  
 **Not:** MCP art pipeline · Tk APS · egui dev panels (except dock shells already on egui product path)
 

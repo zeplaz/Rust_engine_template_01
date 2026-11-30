@@ -288,7 +288,7 @@ Presentation attach for **VoxelMassing** + production bake into `RepresentationR
 | **Stable blocks** | No crawling edges under camera motion — mesh on tile centers | `world_map_frame` stamp |
 | **Bake target** | Production iso/mesh massing → `RepresentationResult` only | MCP bake spine · no parallel extractor |
 
-**Refs:** [`design_ebbtide_build_style_rubric_v1.md`](design_ebbtide_build_style_rubric_v1.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md)
+**Refs:** [`design_ebbtide_build_style_rubric_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_ebbtide_build_style_rubric_v1.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md)
 
 ---
 

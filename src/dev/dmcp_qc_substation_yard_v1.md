@@ -7,7 +7,7 @@
 | **Date** | 2026-06-18 |
 | **Owner** | `@designer-mcp` |
 | **Depends** | **MCP-PWR-PROMOTE-SUBSTATION-001** green |
-| **Authority** | [`dmcp_spec_substation_yard_v1.md`](dmcp_spec_substation_yard_v1.md) · [`design_utility_industrial_style_v1.md`](design_utility_industrial_style_v1.md) |
+| **Authority** | [`dmcp_spec_substation_yard_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/dmcp_spec_substation_yard_v1.md) · [`design_utility_industrial_style_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_utility_industrial_style_v1.md) |
 | **GLB** | `assets/models/modules/kit_substation_yard_production_run001/model.glb` |
 | **Witness** | `debug_runs/art_pipeline/dmcp_qc_substation_live.json` |
 | **Verdict** | **PASS WITH NOTES** — promoted teach composite · G4 manual stills open |

@@ -1,6 +1,6 @@
 # APS-UX-AUDIT-001 — Designer brief (Art Pipeline Suite)
 
-**Program:** [`plan_aps_artist_tool_exec_v1.md`](../../src/dev/plan_aps_artist_tool_exec_v1.md)  
+**Program:** [`plan_aps_artist_tool_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_artist_tool_exec_v1.md)  
 **Owners:** `@designer` (lead) · `@designer-mcp` (artist workflow acceptance)  
 **Launch:** `python -m art_pipeline_suite.run` from repo root (MCP Python env)
 

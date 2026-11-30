@@ -6,7 +6,7 @@
 | **Program** | PLAN-POWER-GRID-ART-ASSETS-001 · Lane C |
 | **Date** | 2026-06-18 |
 | **Owner** | `@designer` |
-| **Depends** | [`design_utility_industrial_style_v1.md`](../../../src/dev/design_utility_industrial_style_v1.md) |
+| **Depends** | [`design_utility_industrial_style_v1.md`](../../../docs/archive/2026-11-repo-cleanup/src-dev/design_utility_industrial_style_v1.md) |
 | **Overlay** | [`design_power_map_overlay_v1.md`](../../../src/dev/design_power_map_overlay_v1.md) |
 | **Verdict** | **PASS** |
 

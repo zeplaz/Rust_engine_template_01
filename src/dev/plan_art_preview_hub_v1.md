@@ -5,7 +5,7 @@
 | **ID** | **PLAN-ART-PREVIEW-HUB-001** |
 | **Owner** | `@planner-mcp` + `@coder-mcp` |
 | **Date** | 2026-06-02 |
-| **Status** | **SUPERSEDED for primary path** by [`plan_tile_pipeline_automation_exec_v1.md`](plan_tile_pipeline_automation_exec_v1.md) |
+| **Status** | **SUPERSEDED for primary path** by [`plan_tile_pipeline_automation_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_automation_exec_v1.md) |
 | **Policy** | Manual UI = **debug only** after AUTO-010 |
 
 ---
@@ -32,7 +32,7 @@
             Preview atlas in hub + register _tile_atlas_index.ron (T2)
 ```
 
-**Building tiles:** bake from **assembled** scene ([`design_assembly_to_tile_coupling_v1.md`](design_assembly_to_tile_coupling_v1.md)), not single modules.
+**Building tiles:** bake from **assembled** scene ([`design_assembly_to_tile_coupling_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_assembly_to_tile_coupling_v1.md)), not single modules.
 
 ---
 

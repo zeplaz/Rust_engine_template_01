@@ -1281,13 +1281,13 @@ subsystem boundaries
 
 ## Round 3 + operational gate (authoritative boards)
 
-**Created from § Critical Observation (line 962+).** Round 2 (`CONSTRUCTION-R2-*`) is **done** — see [`construction_round2_plan.md`](construction_round2_plan.md).
+**Created from § Critical Observation (line 962+).** Round 2 (`CONSTRUCTION-R2-*`) is **done** — see [`construction_round2_plan.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_round2_plan.md).
 
 ### Prerequisite
 
 1. Close **Phase 2** P6 → P7 → P8 → P9 ([`construction_phase2_todos.rs`](construction_phase2_todos.rs))  
-2. Hit **CONSTRUCTION_OPERATIONAL_GREEN** ([`construction_operational_gate.md`](construction_operational_gate.md))  
-3. Then execute **Round 3** ([`construction_round3_plan.md`](construction_round3_plan.md))
+2. Hit **CONSTRUCTION_OPERATIONAL_GREEN** ([`construction_operational_gate.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_operational_gate.md))  
+3. Then execute **Round 3** ([`construction_round3_plan.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_round3_plan.md))
 
 ### Hard rules
 
@@ -1316,15 +1316,15 @@ Registry: [`construction_operational_todos.rs`](construction_operational_todos.r
 
 ### Ownership
 
-[`construction_ownership.md`](construction_ownership.md) — frame order and mutation table for `BuildPlanningPlugin`.
+[`construction_ownership.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_ownership.md) — frame order and mutation table for `BuildPlanningPlugin`.
 
 ---
 
 ## Phase 4 — Industrial activation (next major phase)
 
-**Authoritative guide:** [`industrial_activation_pipeline.md`](industrial_activation_pipeline.md)  
+**Authoritative guide:** [`industrial_activation_pipeline.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/industrial_activation_pipeline.md)  
 **Todo board:** [`industrial_activation_todos.rs`](industrial_activation_todos.rs) (**31×** `INDUSTRIAL-*`, exit gate `INDUSTRIAL_ACTIVATION_GREEN`)  
-**Phase spec (§1811+):** [`industrial_activation_phase_todos.md`](industrial_activation_phase_todos.md)  
+**Phase spec (§1811+):** [`industrial_activation_phase_todos.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/industrial_activation_phase_todos.md)  
 **Code spine (started):** `src/economy/activation/bridge.rs` — `IndustrialActivationPlugin`, `BuildingDefinitionRef`, activate on `Operational`.
 
 Prerequisite: `CONSTRUCTION_OPERATIONAL_GREEN` (construction lane). Not Stage 5.
@@ -2255,4 +2255,4 @@ Avoid “Advanced Industrial Complex” JSON that bundles mine+refinery+smelter.
 cargo test -p proc_A_dine01 economy:: --lib
 ```
 
-Full spec tables: [`industrial_activation_phase_todos.md`](industrial_activation_phase_todos.md).
+Full spec tables: [`industrial_activation_phase_todos.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/industrial_activation_phase_todos.md).

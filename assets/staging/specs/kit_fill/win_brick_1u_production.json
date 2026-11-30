@@ -27,7 +27,7 @@
   },
   "references": [
     "ref:charter:BQ-K1-KITFILL-001",
-    "ref:contract:src/dev/design_bq_k1_kitfill_charter_v1.md",
+    "ref:contract:docs/archive/2026-11-repo-cleanup/src-dev/design_bq_k1_kitfill_charter_v1.md",
     "ref:contract:tools/mcp/schemas/module_contract_v1.json"
   ],
   "_meta": {

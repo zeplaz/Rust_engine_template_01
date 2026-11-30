@@ -1,7 +1,7 @@
 {
   "schema": "bq_k3_grammar_enrichment_v1",
   "gate": "BQ-K3-GRAMMAR-001",
-  "charter": "src/dev/design_bq_k3_grammar_enrichment_v1.md",
+  "charter": "docs/archive/2026-11-repo-cleanup/src-dev/design_bq_k3_grammar_enrichment_v1.md",
   "reference_pattern": "assets/configs/buildings/grammars/industrial_warehouse_v1.ron",
   "age_band_aps_map": {
     "clean": {

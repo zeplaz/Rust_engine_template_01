@@ -359,7 +359,7 @@ Owner default `@coder-mcp` / `@designer-mcp` unless Files are under `src/`.
 | V4-SENSE03 | V4 | ADOPTED | SENSE-03 · aig3 sense management; SenseMask + perceive_faction_masked; Accept --lib sense03 → **1 passed** |
 | V4-SENSE05 | V4 | ADOPTED | SENSE-05 · aig3 faking perception; PerceptionFidelity + perceive_with_fidelity; Accept --lib sense05 → **1 passed** |
 | V4-DES03 | V4 | ADOPTED | DES-03 · gea4v1 startup order; ENGINE_STARTUP_PHASES; Accept --lib des03 → **1 passed** |
-| V4-MOVE10 | V4 | ADOPTED | MOVE-10 · wildlife_flock seed herd + soft costs ([`plan_move10_wildlife_v1.md`](plan_move10_wildlife_v1.md)) |
+| V4-MOVE10 | V4 | ADOPTED | MOVE-10 · wildlife_flock seed herd + soft costs ([`plan_move10_wildlife_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_move10_wildlife_v1.md)) |
 | V4-DES06 | V4 | ADOPTED | DES-06 · aig3 ecosystem design; ecosystem_logistic_step; Accept --lib des06 → **1 passed** |
 | V4-LEARN03 | V4 | DEFER | LEARN-03 · over-learning warnings — read-gate; no learning stack |
 | CLOSE | — | **PROGRAM CLOSE** | 0 OPEN ★ · ledger `adoption.tsv` **101/18/10/4** (ADOPTED/UNWIRED/PARTIAL/DEFER) · `--check` 0 problems · planner `PROGRAM_CLOSE_OK` (no UNDER_DEFERRED) |

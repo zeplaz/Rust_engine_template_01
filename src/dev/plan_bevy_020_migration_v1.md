@@ -17,7 +17,7 @@
 | Phase | Stamp (fill on exit) |
 |:---|:---|
 | **M0** | **M0 SIGN-OFF 2026-11-13** — cargo 0 errors; lib 1558 pass / 25 defer ([`mig_bevy_020_m0_test_defer.md`](mig_bevy_020_m0_test_defer.md)) |
-| **M1** | **M1 SIGN-OFF 2026-11-13** — ECS extract/observers/pointer/`If`/`or_else`; [`mig_bevy_020_m1_weak_order_note.md`](mig_bevy_020_m1_weak_order_note.md); authority map **0.20** |
+| **M1** | **M1 SIGN-OFF 2026-11-13** — ECS extract/observers/pointer/`If`/`or_else`; [`mig_bevy_020_m1_weak_order_note.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/mig_bevy_020_m1_weak_order_note.md); authority map **0.20** |
 | **M2** | **M2 SIGN-OFF 2026-11-13** — `#[extract_app(RenderApp)]`, `ViewDepthStencilTexture`, Vertex/Fragment `constants`; cargo 0 errors (playcheck deferred to operator; no extract panic at compile) |
 | **M3** | **M3 SIGN-OFF 2026-11-13** — `PointerClick` flatten; `ui_widgets::Button`; `or_else` run_if |
 | **M4** | **M4 SIGN-OFF 2026-11-13** — **N/A** (no `bsn!` product call sites in `src/`) |

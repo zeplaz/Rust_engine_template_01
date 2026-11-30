@@ -6,7 +6,7 @@
 | **Status** | **ACTIVE** |
 | **Date** | 2026-11-17 |
 | **Purpose** | Lock the **ship** presentation pipeline for Simulation: one GPU-bound display path per domain; CPU paint/mesh water and Simulation `CpuRaster` are forbidden. |
-| **Related** | [`plan_rpc1_gpu_terrain_ab_v1.md`](plan_rpc1_gpu_terrain_ab_v1.md) · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) DF-3 · [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) · **stub kill P0** [`plan_gpu_stubs_kill_v1.md`](plan_gpu_stubs_kill_v1.md) · **destruction look** [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md) (**DESTROY-T2** [`plan_destroy_t2_mask_v1.md`](plan_destroy_t2_mask_v1.md)) |
+| **Related** | [`plan_rpc1_gpu_terrain_ab_v1.md`](plan_rpc1_gpu_terrain_ab_v1.md) · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) DF-3 · [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) · **stub kill P0** [`plan_gpu_stubs_kill_v1.md`](plan_gpu_stubs_kill_v1.md) · **destruction look** [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md) (**DESTROY-T2** [`plan_destroy_t2_mask_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_destroy_t2_mask_v1.md)) |
 
 ## Locked ship contract (Simulation)
 

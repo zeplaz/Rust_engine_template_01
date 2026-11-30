@@ -43,7 +43,7 @@ Building `FootprintCanvas` and `module_placements` UI **must not** appear in Lan
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Wireframe @ 960×600 (2-pane — [`design_aps_assembly_density_v1.md`](design_aps_assembly_density_v1.md))
+## Wireframe @ 960×600 (2-pane — [`design_aps_assembly_density_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_assembly_density_v1.md))
 
 ```text
 ┌─ Tree + preview (stacked 55%) ─┐┌─ Node inspector (45%) ─┐

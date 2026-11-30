@@ -17,7 +17,7 @@
 - **Fleet (current):** `fleet_snapshot_20260602_v3.md`, `fleet_longrun_prompts_20260602_v1.md`, active `mcp_fleet_*_orders_v1.md`
 - **Stage signoffs / triage:** `stage5_*`, `visual_run_blockers.md`, `stage5_triage_backlog.md`
 - **Rust proof modules:** `src/dev/*.rs` referenced from `mod.rs` — never archive without code cleanup
-- **mod.rs policy:** [`mod_rs_spectrum_audit_v1.md`](mod_rs_spectrum_audit_v1.md)
+- **mod.rs policy:** [`mod_rs_spectrum_audit_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/mod_rs_spectrum_audit_v1.md)
 
 ---
 

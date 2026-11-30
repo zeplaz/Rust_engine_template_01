@@ -6,7 +6,7 @@
 | **Program** | PLAN-ARTIST-VFX-TOOLCHAIN-001 · VSS-T4-005 |
 | **Date** | 2026-09-24 |
 | **Owner** | `@designer` |
-| **Authority** | [`plan_artist_vfx_toolchain_v1.md`](plan_artist_vfx_toolchain_v1.md) §P4 · [`design_aps_preview_ladder_v1.md`](design_aps_preview_ladder_v1.md) · [`design_aps_mat_browse_v1.md`](design_aps_mat_browse_v1.md) |
+| **Authority** | [`plan_artist_vfx_toolchain_v1.md`](plan_artist_vfx_toolchain_v1.md) §P4 · [`design_aps_preview_ladder_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_preview_ladder_v1.md) · [`design_aps_mat_browse_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_mat_browse_v1.md) |
 | **Schema** | `tools/mcp/schemas/effect_spec_v1.schema.json` (G0 green) |
 | **Pattern** | `MaterialBrowserPanel` / `mount_material_library` — **mirror, do not fork** |
 | **Handoff** | `tools/mcp/art_pipeline_suite/effect_browser_impl_packet_v1.md` → `@coder-mcp` |
@@ -128,7 +128,7 @@ Source of truth: registry `manifest.json` / `effect_spec.json` `preview_witness.
 
 ### 3.5 Preview ladder (honest_gate)
 
-Reuse [`design_aps_preview_ladder_v1.md`](design_aps_preview_ladder_v1.md) **levels**, remapped for effects:
+Reuse [`design_aps_preview_ladder_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_preview_ladder_v1.md) **levels**, remapped for effects:
 
 | Level | Artist sees | Unlock |
 |:---|:---|:---|

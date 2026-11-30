@@ -7,8 +7,8 @@
 | **Owner** | `@designer-mcp` |
 | **Verdict** | **PASS** (re-verdict 2026-06-02) |
 | **Blocks** | `APS-EVO-E4-ATLAS-EXPAND-001` |
-| **Parent** | [`plan_aps_evolution_veg_capability_20260616_v1.md`](plan_aps_evolution_veg_capability_20260616_v1.md) |
-| **Pilot** | [`design_landscape_lg5_atlas_v1.md`](design_landscape_lg5_atlas_v1.md) (3× clean) |
+| **Parent** | [`plan_aps_evolution_veg_capability_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_evolution_veg_capability_20260616_v1.md) |
+| **Pilot** | [`design_landscape_lg5_atlas_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_landscape_lg5_atlas_v1.md) (3× clean) |
 
 **No bpy in this doc.** Authoritative **topology × state** budget for expanded atlas v1.
 

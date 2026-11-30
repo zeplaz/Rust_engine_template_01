@@ -6,10 +6,10 @@
 | **Version** | `1.0.0` |
 | **Date** | 2026-05-27 |
 | **Owner** | `@designer` |
-| **Verdict** | **PASS (qualified)** — bounds signed; spike re-reviewed [`hanabi_spike_review_h_a2_gate_v1.md`](hanabi_spike_review_h_a2_gate_v1.md) (2026-05-27) |
-| **Parent** | [`wssr_migration_visual_contract_v1.md`](wssr_migration_visual_contract_v1.md) § Layer 3 / H-A |
-| **Identity** | [`wssr_identity_alignment_record_v1.md`](wssr_identity_alignment_record_v1.md) § hanabi |
-| **Coder matrix** | [`coder_fleet_multistage_matrix_v1.md`](coder_fleet_multistage_matrix_v1.md) — **DESIGN-HANABI-BOUNDS-001** |
+| **Verdict** | **PASS (qualified)** — bounds signed; spike re-reviewed [`hanabi_spike_review_h_a2_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/hanabi_spike_review_h_a2_gate_v1.md) (2026-05-27) |
+| **Parent** | [`wssr_migration_visual_contract_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_migration_visual_contract_v1.md) § Layer 3 / H-A |
+| **Identity** | [`wssr_identity_alignment_record_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_identity_alignment_record_v1.md) § hanabi |
+| **Coder matrix** | [`coder_fleet_multistage_matrix_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/coder_fleet_multistage_matrix_v1.md) — **DESIGN-HANABI-BOUNDS-001** |
 | **Unblocks** | `H-A` spike merge review; W4-C event embellishment proposals |
 | **Forbidden** | Main-app `bevy_hanabi` plugin until this row + spike report are green |
 

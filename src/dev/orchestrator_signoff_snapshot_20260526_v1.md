@@ -30,16 +30,16 @@
 
 | ID | Verdict | Record |
 |:---|:---|:---|
-| **STEWARD-W3-GATE-001** | **PASS** | [`steward_w3_gate_v1.md`](steward_w3_gate_v1.md) |
+| **STEWARD-W3-GATE-001** | **PASS** | [`steward_w3_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_w3_gate_v1.md) |
 | **UI-SHELL-REFRESH-001** | **PASS** | same session sub-check |
-| **S7B-PREFLIGHT-001** | **GO (qualified)** | [`steward_s7b_preflight_gate_v1.md`](steward_s7b_preflight_gate_v1.md) |
-| **FIRE7-PREFLIGHT-001** | **GO (qualified)** | [`steward_fire7_preflight_gate_v1.md`](steward_fire7_preflight_gate_v1.md) |
-| **STEWARD-WATER-WITNESS-001** | **PASS** | [`steward_water_witness_gate_v1.md`](steward_water_witness_gate_v1.md) |
-| **S7P-STEWARD-001** | **GO (qualified)** | [`steward_s7p_gate_v1.md`](steward_s7p_gate_v1.md) |
-| **STEWARD-VM-09-001** | **CLOSED** | [`steward_vm09_gate_v1.md`](steward_vm09_gate_v1.md) |
-| **STEWARD-WITNESS-SYNC-001** | **PASS (qualified)** | [`steward_witness_sync_gate_v1.md`](steward_witness_sync_gate_v1.md) |
-| **STEWARD-SPARK-VFX-001** | **GO (qualified)** | [`steward_spark_vfx_gate_v1.md`](steward_spark_vfx_gate_v1.md) |
-| **UI-OH-GATE-001** | **PASS (qualified)** | [`steward_ui_oh_gate_v1.md`](steward_ui_oh_gate_v1.md) |
+| **S7B-PREFLIGHT-001** | **GO (qualified)** | [`steward_s7b_preflight_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_s7b_preflight_gate_v1.md) |
+| **FIRE7-PREFLIGHT-001** | **GO (qualified)** | [`steward_fire7_preflight_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_fire7_preflight_gate_v1.md) |
+| **STEWARD-WATER-WITNESS-001** | **PASS** | [`steward_water_witness_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_water_witness_gate_v1.md) |
+| **S7P-STEWARD-001** | **GO (qualified)** | [`steward_s7p_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_s7p_gate_v1.md) |
+| **STEWARD-VM-09-001** | **CLOSED** | [`steward_vm09_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_vm09_gate_v1.md) |
+| **STEWARD-WITNESS-SYNC-001** | **PASS (qualified)** | [`steward_witness_sync_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_witness_sync_gate_v1.md) |
+| **STEWARD-SPARK-VFX-001** | **GO (qualified)** | [`steward_spark_vfx_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_spark_vfx_gate_v1.md) |
+| **UI-OH-GATE-001** | **PASS (qualified)** | [`steward_ui_oh_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_ui_oh_gate_v1.md) |
 
 ```powershell
 $env:CARGO_TARGET_DIR = "target\test-alt-steward"
@@ -54,9 +54,9 @@ cargo test -p proc_A_dine01 --lib fire_view_extract stage5 -- --test-threads=1
 | ID | Deliverable | Status |
 |:---|:---|:---:|
 | **FIRE7-PLAN-001** | [`fire_sim_phase7_architecture_v1.md`](fire_sim_phase7_architecture_v1.md) | **SIGNED** |
-| **S7B-PLAN-001** | [`stage7_behavioral_implementation_plan_v1.md`](stage7_behavioral_implementation_plan_v1.md) | **DONE** |
+| **S7B-PLAN-001** | [`stage7_behavioral_implementation_plan_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/stage7_behavioral_implementation_plan_v1.md) | **DONE** |
 | **PLAN-LEDGER-REFRESH-003/004** | fleet snapshots | **DONE** |
-| **Planner batch 12** | [`planner_queue_todos_v1.md`](planner_queue_todos_v1.md) | **CLOSED** |
+| **Planner batch 12** | [`planner_queue_todos_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/planner_queue_todos_v1.md) | **CLOSED** |
 
 ---
 

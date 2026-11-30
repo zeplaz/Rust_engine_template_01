@@ -7,7 +7,7 @@
 | **Date** | 2026-06-18 |
 | **Owner** | `@designer-mcp` |
 | **Depends** | **MCP-PWR-PROMOTE-TRANSFORMER-001** green |
-| **Authority** | [`dmcp_spec_transformer_pad_v1.md`](dmcp_spec_transformer_pad_v1.md) · [`design_utility_industrial_style_v1.md`](design_utility_industrial_style_v1.md) |
+| **Authority** | [`dmcp_spec_transformer_pad_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/dmcp_spec_transformer_pad_v1.md) · [`design_utility_industrial_style_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_utility_industrial_style_v1.md) |
 | **GLB** | `assets/models/modules/prop_transformer_production_run001/model.glb` |
 | **Witness** | `debug_runs/art_pipeline/dmcp_qc_transformer_live.json` |
 | **Verdict** | **PASS** — production mesh · 3-bushing read @ 32px |

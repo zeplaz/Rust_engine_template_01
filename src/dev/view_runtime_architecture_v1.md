@@ -2,7 +2,7 @@
 
 > **Lane:** Infrastructure hardening (VM-06…VM-11, `proj-viewport-authority`).  
 > **Not** Stage 5 operational readiness / FULL_APP closure.  
-> **Refs:** [`operational_readiness_vs_infrastructure_perf_v1.md`](../../prompts/guides/operational_readiness_vs_infrastructure_perf_v1.md), [`recovery_viewport.md`](recovery_viewport.md), [`construction_active_progress.md`](construction_active_progress.md), [`base_finsh_5.md`](../../prompts/guides/base_finsh_5.md).
+> **Refs:** [`operational_readiness_vs_infrastructure_perf_v1.md`](../../prompts/guides/operational_readiness_vs_infrastructure_perf_v1.md), [`recovery_viewport.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/recovery_viewport.md), [`construction_active_progress.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_active_progress.md), [`base_finsh_5.md`](../../prompts/guides/base_finsh_5.md).
 
 ---
 
@@ -710,7 +710,7 @@ fn commit_view_camera(
 2. Wire `ViewRuntimePlugin` after `ViewportPipelinePlugin`.
 3. Implement VM-A2 + VM-A3 (writer tags + minimap focus fix).
 4. Add `debug_runs/infrastructure_view_isolation_live.json` witness.
-5. Update [`construction_active_progress.md`](construction_active_progress.md) with VM-A exit criteria.
+5. Update [`construction_active_progress.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_active_progress.md) with VM-A exit criteria.
 
 ---
 

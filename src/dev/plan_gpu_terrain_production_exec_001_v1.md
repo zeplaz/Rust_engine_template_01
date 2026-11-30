@@ -325,7 +325,7 @@ Add lib tests (not only manual runs):
 | 9 | FULL_APP readiness | `stage5_full_app_live.json` green |
 | 10 | Runbook updated | `visual_test_runbook_v1.md` perf truth section |
 
-**Sign-off record:** append row to [`post_stage6_active_todos.md`](post_stage6_active_todos.md) Phase F or new `PERF-GPU-TERRAIN-001` with witness paths + date.
+**Sign-off record:** append row to [`post_stage6_active_todos.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/post_stage6_active_todos.md) Phase F or new `PERF-GPU-TERRAIN-001` with witness paths + date.
 
 ---
 
@@ -359,7 +359,7 @@ Invoke: `@coder` with link to this file + `tools/orchestrator/agents/stage5_read
 
 | Board ID | Phase | Status |
 |:---|:---|:---|
-| **PERF-GPU-TERRAIN-001** | P0 | **SCAFFOLDED** — P0-C′ files + opt-in env; **PRIME + §10 gate open** → [`gpu_todos_v1.md`](gpu_todos_v1.md) |
+| **PERF-GPU-TERRAIN-001** | P0 | **SCAFFOLDED** — P0-C′ files + opt-in env; **PRIME + §10 gate open** → [`gpu_todos_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/gpu_todos_v1.md) |
 | **PERF-GPU-TERRAIN-002** | P1 | **PARTIAL** — verify P1-A..E in gpu_todos |
 | **PERF-GPU-TERRAIN-003** | P2 | **PARTIAL** — verify P2-A..D in gpu_todos |
 | **PERF-GPU-TERRAIN-004** | P3 | **OPEN** — runbook + tracy optional |

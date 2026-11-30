@@ -12,7 +12,7 @@
 | **Path** | `<repo>` |
 | **Branch** | `master` |
 | **Proof** | `cargo test -p proc_A_dine01 --lib steward_w3_gate_001_lib_bundle` |
-| **Gate doc** | [`steward_w3_gate_v1.md`](steward_w3_gate_v1.md) |
+| **Gate doc** | [`steward_w3_gate_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/steward_w3_gate_v1.md) |
 
 All agents, stewards, coders, and visual runs use **this path** only.
 

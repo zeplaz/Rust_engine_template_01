@@ -6,7 +6,7 @@
 | **Status** | **SHIPPED** — `engine/playquad.rs` + `TestScene::PlayQuad` landed; plan retained as design record. |
 | **Signed by** | `@planner` · 2026-11-15 |
 | **Executors** | `@coder` (all Rust, `tools/sim_review/`) · `@designer` (read review only) · `@coder-mcp` (**no phase**, see §9) |
-| **Parents** | [`feature_map_from_sim_dump_v1.md`](feature_map_from_sim_dump_v1.md) · [`plan_studio_massing_grammar_bridge_v1.md`](plan_studio_massing_grammar_bridge_v1.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) · [`plan_operator_build_readability_exec_001_v1.md`](plan_operator_build_readability_exec_001_v1.md) · [`plan_dual_view_pixel_world_v1.md`](plan_dual_view_pixel_world_v1.md) |
+| **Parents** | [`feature_map_from_sim_dump_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/feature_map_from_sim_dump_v1.md) · [`plan_studio_massing_grammar_bridge_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_studio_massing_grammar_bridge_v1.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) · [`plan_operator_build_readability_exec_001_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_operator_build_readability_exec_001_v1.md) · [`plan_dual_view_pixel_world_v1.md`](plan_dual_view_pixel_world_v1.md) |
 | **Scale contract** | [`world_scale_contract.rs`](../terrain/world_scale_contract.rs) (`CHUNK_TILES_SIM = 32`) · [`TileExtentPreset`](../terrain/world_map_scale.rs) |
 | **Supersedes** | The earlier draft of this file. Its corrections are in §1. |
 

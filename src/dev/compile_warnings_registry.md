@@ -88,7 +88,7 @@ Run: `cargo clippy -p proc_A_dine01 --all-targets`
 
 ## Related docs
 
-- Viewport recovery: [`recovery_viewport.md`](recovery_viewport.md)
-- Construction status: [`construction_active_progress.md`](construction_active_progress.md)
-- Action queue: [`COMPILE_WARNINGS_TODOS.md`](COMPILE_WARNINGS_TODOS.md)
+- Viewport recovery: [`recovery_viewport.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/recovery_viewport.md)
+- Construction status: [`construction_active_progress.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_active_progress.md)
+- Action queue: [`COMPILE_WARNINGS_TODOS.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/COMPILE_WARNINGS_TODOS.md)
 - Orchestrator: [`../../tools/orchestrator/NEXT.md`](../../tools/orchestrator/NEXT.md)

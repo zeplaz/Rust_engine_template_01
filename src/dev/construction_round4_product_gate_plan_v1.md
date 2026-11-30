@@ -8,9 +8,9 @@
 | **Date** | 2026-05-26 |
 | **Owner** | `@planner` |
 | **Status** | **SIGNED** — **PREP CLOSED** · **R4-PLAN-001/002 SIGNED** · impl **blocked on product board** |
-| **Prep index** | [`construction_round4_prep_index_v1.md`](construction_round4_prep_index_v1.md) |
-| **Recovery** | [`construction_recovery_todos.md`](construction_recovery_todos.md) |
-| **MV sim** | [`construction_multiview_sim_spec_v1.md`](construction_multiview_sim_spec_v1.md) **CLOSED** |
+| **Prep index** | [`construction_round4_prep_index_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_round4_prep_index_v1.md) |
+| **Recovery** | [`construction_recovery_todos.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_recovery_todos.md) |
+| **MV sim** | [`construction_multiview_sim_spec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_multiview_sim_spec_v1.md) **CLOSED** |
 
 **No Rust.**
 
@@ -27,7 +27,7 @@ Round 4 implementation starts only when **product board** opens Round 4 — not 
 | Item | Status |
 |:---|:---:|
 | MV sim writer + witness | ☑ |
-| Catalog index reconcile | ☑ — [`construction_round4_prep_index_v1.md`](construction_round4_prep_index_v1.md) |
+| Catalog index reconcile | ☑ — [`construction_round4_prep_index_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_round4_prep_index_v1.md) |
 | `construction_r4_prep_001` witness | ☑ — `debug_runs/construction_stage_live.json` |
 | Round 3 operational green | ☑ |
 
@@ -37,8 +37,8 @@ Round 4 implementation starts only when **product board** opens Round 4 — not 
 
 | Phase | Deliverable | Status |
 |:---|:---|:---:|
-| **R4-PLAN-001** | [`construction_round4_corridor_phase_spec_v1.md`](construction_round4_corridor_phase_spec_v1.md) | ☑ **SIGNED** |
-| **R4-PLAN-002** | [`construction_round4_multiview_ghost_presets_v1.md`](construction_round4_multiview_ghost_presets_v1.md) | ☑ **SIGNED** |
+| **R4-PLAN-001** | [`construction_round4_corridor_phase_spec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_round4_corridor_phase_spec_v1.md) | ☑ **SIGNED** |
+| **R4-PLAN-002** | [`construction_round4_multiview_ghost_presets_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_round4_multiview_ghost_presets_v1.md) | ☑ **SIGNED** |
 
 **Until `product_board_open`:** prep only — **no new Round 4 Rust**.
 

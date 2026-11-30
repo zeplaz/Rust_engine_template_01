@@ -1,11 +1,11 @@
 # Open work board
 
-**Updated:** 2026-11-29 · **Branch:** `master` · **Bevy 0.20**.
+**Updated:** 2026-11-30 (repo cleanup + plan triage §5a/5b) · **Branch:** `master` · **Bevy 0.20**.
 
 This is the one list of open work. Each item links the plan that owns it; the plan has the detail.
 How to check a run: [`AGENTS.md`](../../AGENTS.md) "Review path" (`sim_run_dump.json` → `tools/sim_review/score_dump.py`).
 The old board (Bevy 0.19, witness JSONs, `cargo orchestrate`) is archived at
-[`archive/closed_programs/coder_todos_v1_2026-07.md`](archive/closed_programs/coder_todos_v1_2026-07.md); its open rows were
+[`archive/closed_programs/coder_todos_v1_2026-07.md`](../../docs/archive/2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_todos_v1_2026-07.md); its open rows were
 either closed below or retired with the witness system.
 
 ---
@@ -88,13 +88,13 @@ DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visib
 | Forest fire realism dial (3 moisture plots) | coder | **LANDED** 11-30 — production `moisture_spread_mul` + DamFlood SW plots (dry 0.14 / mod 0.38 / moist 0.55, same Forest, firebreaks). Scenario only lights them; **retune constants after live dam eye**, not RON. Target: dry can run, moderate crawls/starves, moist gutters |
 | World-gen shore cliffs / river holes | coder | **LANDED** 11-30 — `apply_water_grid` local incision + bank ramp (was global water-line shelf → cliffs); DamFlood terrace soft ramp. Eye-check generated + dam maps |
 
-### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P1 next)
+### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P2 next)
 
 Peel gameplay + editor APIs out of `scenario/dam_flood/` (smell test 1). Accept per phase: lib tests + `playcheck.py --scene dam` matrix unchanged.
 
 | Phase | Who | Note |
 |:---|:---|:---|
-| **P1** authority leaks | coder | `LocalPlayerOwner`; delete `DamControlIntent` → `DamControlRequest`; span placement; catalog archetype; `nearest_dry_tile` → water; `MarkStage` + RON |
+| **P1** authority leaks | coder | **LANDED** 11-30 — `LocalPlayerOwner`; `DamControlRequest`; `centred_span_footprint`; catalog archetype; `nearest_dry_tile` → water; `MarkStage` + RON; grep clean in gui/construction/systems. Playcheck matrix still due |
 | **P2** terrain stamp | coder | `TerrainStampRequest` + `TerrainEdited`; valley becomes a stamp |
 | **P3** scenario map file | coder | `ScenarioMapV1`; `--scenario`; harness seeding out of `test_harness` |
 | **P4** domain surfaces | coder | cooling intakes from defs; `StandCensus`; gauge surge flag |
@@ -106,6 +106,77 @@ Peel gameplay + editor APIs out of `scenario/dam_flood/` (smell test 1). Accept 
 | Snapshots record `placement_rule_id` per module (APS-GRAM-P3-002) | [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) | **DONE** 11-28 — MCP + Rust `AssemblyModulePlacement.placement_rule_id` |
 | Split `tile_world_fallback.rs` (RPC-3-001) | [`plan_render_production_cleanup_v1.md`](plan_render_production_cleanup_v1.md) | **DONE** 11-28 — atlas + minimap modules split out; residual raster core stays |
 | Warehouse v2 burn frames 5–8; PT-6 playtest | [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) | **BLOCKED (spec landed 11-30)** — disk truth: v2 atlas has **no** `burning_*` lookups (staging holds only `burning_00` at 4 facings) and its batch is `rejected_headless_procedural`, yet `_tile_atlas_index.ron` row `warehouse_industrial_west_v2` is `ship_allowed: true`. Compliant spec: [`tile_batch_warehouse_industrial_west_v2_full_v1.json`](../../tools/mcp/schemas/examples/tile_batch_warehouse_industrial_west_v2_full_v1.json) (128 stills, waves W0/W1/W2, `validate-report tile_batch` green). Needs: Blender + operator keyframe stills, coder-mcp fixes (bake matrix over-expands 576→128; packer is 24-cell only), operator call on the index row. **More blockers found 11-30 (route @coder / @coder-mcp):** (1) engine: `VisualState::from_resolved` sets `frame = animation_frame`, but atlases key burn frames as `burning_NN` @ frame 0 → `resolve_visual_state_uv` misses for frames ≥1 and the stamp is skipped (affects rowhouse + warehouse; fix = look up frame 0 for fire keys); (2) `expand_bake_matrix` overwrites `fire_frame` with the loop frame, so burn keys do not differ in the bake; (3) `_required_lookup_keys` stays in 24-cell mode while visual_config has `minimum_g4_*`, so the 128-cell gate is not enforced; (4) `utils/keyframe_render.py` is 0 bytes since `88fc0420` (5654 B at `a01c9dbf`) — the manual `keyframe_manual` G4 path has no exporter; (5) headless `blender_exe` unset (`config.defaults.json`), `node` absent so `driver.mjs` cannot run. Guard: `test_warehouse_v2_full_spec.py` (7/7). Board "frames 5–8" = `burning_04..07`, but all 8 keys are needed or the resolver clamps to `clean_day`. |
+
+### 5a. Off-board plans still in `src/dev` — triage (2026-11-30 review)
+
+These say OPEN/ACTIVE/READY but were not on this board. Verdict from the plan text + a code check; **re-grade** = update the plan's status line, then either board a real item or archive it.
+
+| Plan | Verdict | Real open work, if any |
+|:---|:---|:---|
+| [`plan_close_voxel_water_v1.md`](plan_close_voxel_water_v1.md) | **OPEN — board it** | W3 "one water system" (static river vs live solver look different); T1 live trees not drawn. D1 "dam missing" is stale (dam now built by `CommitSite`) |
+| [`plan_drone_subsystem_fit_v1.md`](plan_drone_subsystem_fit_v1.md) + [`plan_weather_wind_v1.md`](plan_weather_wind_v1.md) §4e | **OPEN — one item** | D0 drone Link/Sensor/Flight envelopes on air ops; also `ChunkCellStand` not saved (reload resurrects burnt stands) |
+| [`plan_slice_c_sensory_v1.md`](plan_slice_c_sensory_v1.md) | **re-grade** | `src/audio/playback.rs` exists; check what of "bind audio / `VisualActionState` / ballistic FX" is still missing |
+| [`plan_front_combat_v1.md`](plan_front_combat_v1.md) | **re-grade → likely CLOSED** | `src/combat/resolve.rs`, `front.rs`, `formation*.rs` exist; status line predates them |
+| [`plan_production_restock_spine_v1.md`](plan_production_restock_spine_v1.md), [`plan_water_depth_truth_v1.md`](plan_water_depth_truth_v1.md) | **CLOSED with DEFERs** | only DEFER rows left (nuclear depth, W5 salinity) — move to §6 Parked |
+| [`interaction_bug_ledger_v1.md`](interaction_bug_ledger_v1.md) | **CLOSED** | 0 rows `open` |
+| [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md), [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) | **ADOPTED core** | residual is a live eye check only; fold into a dam/sandbox playcheck |
+| [`plan_pt5_burning_atlas_followon_v1.md`](plan_pt5_burning_atlas_followon_v1.md) | **fold** | same work as §5 warehouse burn frames |
+| [`plan_io_notation_upgrade_v1.md`](plan_io_notation_upgrade_v1.md) | **operator call** | agent-notation tooling; "OPEN (need your call)" list near the end of the plan |
+| [`plan_wss_hydro_runtime_exec_001_v1.md`](plan_wss_hydro_runtime_exec_001_v1.md), [`plan_wss_active_chunk_001_v1.md`](plan_wss_active_chunk_001_v1.md) | **likely OBSOLETE** | blocked on the WSS chunk-slab path; the map-sized water field replaced it (HY-005/006 already superseded by DF-2) |
+| [`plan_gpu_terrain_production_exec_001_v1.md`](plan_gpu_terrain_production_exec_001_v1.md) | **parked** | blocked on `bevy_ecs_tilemap` upstream; P0-C′ fallback is the live path |
+| [`plan_visual_perf_production_exec_001_v1.md`](plan_visual_perf_production_exec_001_v1.md) | **re-grade** | P1-B GPU minimap default + 60 s p95 < 33 ms release run — still worth one measured run |
+| June/Sept art-pipeline execs: [`plan_art_pipeline_suite_exec_v1.md`](plan_art_pipeline_suite_exec_v1.md), [`plan_designer_mcp_art_toolchain_exec_001_v1.md`](plan_designer_mcp_art_toolchain_exec_001_v1.md), [`plan_artist_vfx_toolchain_v1.md`](plan_artist_vfx_toolchain_v1.md), [`plan_building_tile_spine_001_v1.md`](plan_building_tile_spine_001_v1.md), [`plan_infrastructure_world_layers_exec_001_v1.md`](plan_infrastructure_world_layers_exec_001_v1.md) | **re-grade** | status lines from June–Sept; kept only because code cites them. Route to @designer-mcp / @coder for one pass each |
+| [`design_gpu_rtt_bake_water_displace_v1.md`](design_gpu_rtt_bake_water_displace_v1.md) | **reference** | an authority doc, not a plan — no work item |
+
+### 5b. Archived with open tails
+
+Archived 2026-11-30 (no live links, no code refs) while their status still read open. Pull one back only if you mean to do it.
+
+| Plan (archived) | Open tail |
+|:---|:---|
+| [`plan_ai_fleet_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_ai_fleet_v1.md) | FAI-0 → FAI-9 (AI faction fleet) |
+| [`plan_macro_ai_fit_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_macro_ai_fit_v1.md) → [`plan_actualize_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_actualize_v1.md) | MAI-1 → MAI-3, then actualize |
+| [`plan_attrition_systems_fit_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_attrition_systems_fit_v1.md) | ATR-1 → ATR-3 |
+| [`plan_ecs_ai_schedule_fit_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_ecs_ai_schedule_fit_v1.md) | ECS-1, ECS-2 |
+| [`plan_effects_system_architecture_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_effects_system_architecture_v1.md) | effects architecture router (no code deliverable) |
+| [`plan_production_sim_hud_native_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_production_sim_hud_native_v1.md) | native sim HUD drain |
+| [`plan_fire_extract_bounded_p2d_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_fire_extract_bounded_p2d_v1.md) | P2d fire extract slices |
+| ~90 June 2026 "READY / ACTIVE" exec plans | fleet-era; list in [`MOVED_LOG.json`](../../docs/archive/2026-11-repo-cleanup/MOVED_LOG.json) |
+
+Archive review 11-30 found MAI-1..3, ATR-1..3 and ECS-1/2 **built and wired** despite those plans' status lines; FAI was not checked.
+
+### 5c. Features worth reviving from archived docs (2026-11-30 archive review)
+
+Four reviewers read all 702 archived docs and checked each feature against `src/`. Most are built. These are designed, still fit the game, and are **missing or unwired**. Confirmed by hand: rows marked ✔. Size S/M/L.
+
+**Rule breaks to fix first (test-shaped production code, AGENTS.md):**
+
+| Item | Where | Size |
+|:---|:---|:---|
+| ✔ `seed_stage7_behavioral_sim_session` injects fake beliefs (`Entity::PLACEHOLDER`, "Corridor pressure rising") on every Simulation enter | `src/strategic/stage7_behavioral.rs:97` | S |
+| `seed_minimap_m3_fow_ew_witness` fills FoW/EW with a fixed 8×8 lattice; it is the only writer of `chunk_samples` | `src/render/extraction/visual_domain_snapshots.rs:155`, called from `gui/hud/simulation_session.rs:171` | S (delete or replace with real data, below) |
+
+**Ranked by value to the playable game:**
+
+| # | Feature | In code now | Missing | Size | Archived source |
+|:---|:---|:---|:---|:---|:---|
+| 1 | ✔ **Save / Load from play** | save spine, autosave, overlays, `load.rs` | pause "Save game (stub)" only logs; Load screen "(stub)" reads nothing; `WorldGenFlowState::LoadingSave` has no handler; construction sites, plant buffers, factions not in the save | L | `ui_oh_p5_001_plan_v1.md`, `wave_s_open.md` |
+| 2 | ✔ **District growth reacts to the player** | full sim in `strategic/settlement/` | `rollup_district_metrics_system` hard-codes `transport_access 0.9` / `utility_service 1.0`, `default_town` only; `AutoBuildPolicyBook` never read (every proposal auto-approved); growth inspector removed in dev-panel cull → needs a play panel (approve/reject, policy per district, pressure overlay) | M | `plan_organic_growth_exec_001_v1.md`, `design_organic_growth_ux_v1.md` |
+| 3 | ✔ **Placement checks: slope + road access** | water/occupied rejection works | `validate_terrain_for_site` / `validate_network_access_for_site` always pass (`strategic/site/validation.rs`); player **and AI** build on any slope with no road | M | `construction_product_roadmap_phases_2_10_v1.md` |
+| 4 | **Map editor + scenario tooling** (ties to the scenario editor goal and DamFlood promote P2/P3) | ✔ brush fns, map save/load readers exist | `emit_editor_tile_commit_for_brush` has no callers; nothing sends map save/load requests; `scenario_script_panel.rs` body is empty egui-retired stubs (no Load/Save/Run/Stop) | M | `todo_and_review_20261022_v1.md` |
+| 5 | **Fog of war / recon / EW + real force markers on the minimap** | compositor FoW/EW buffers; `ChunkStrategicOverlay.ew_denial`; `recon_confidence` field; formations | no visible/explored field; units layer plots freight mass, not formations; recon + logistics-stress tray flags have no renderer | M–L | `plan_m3_depth_exec_001_v1.md`, `minimap_unit_marker_visual_spec_v1.md`, `stage7_behavioral_implementation_plan_v1.md` |
+| 6 | ✔ **Contamination / radiation has consequences** | 5-channel `ContaminationState`; breach writes `radiation` | nothing reads it: no health/growth/habitability effect, no spread/decay, no overlay, no meltdown VFX; soil/water/bio channels never written | M–L | `plan_nuclear_power_failure_meltdown_v1.md`, `wss_contamination_visual_language_v1.md` |
+| 7 | **Transformer / substation knockout** (+ nuclear manual SCRAM, direct-hit SCRAM, transformer-loss LOOP) | line cuts + island preview only | no damage path for transformer/substation; `NuclearScramReason` has only LOOP | M | `design_power_targeting_v1.md`, `design_nuclear_containment_failure_v1.md` |
+| 8 | **Blueprint presets in play UI** | `construction/blueprint_preset.rs`, `ApplyImportedPreset` intent, RON load | only a unit test sends the intent; no capture/browse/apply UI | S–M | `bq128_editor_path_design_note_v1.md`, `post_stage6_design_plan.md` |
+| 9 | **Streetscape palette variety** | `PaletteCatalogRegistry`, `resolve_tile_variant_with_palette`, 3 palette RONs | registry never loaded; stamp path never applies `__pal_` → every building one look | S–M | `design_city_palette_variation_v1.md` |
+| 10 | **Large worlds: chunk-authoritative terrain in play** | `ChunkCellMatrixAuthoritative` works (harness only) | play/world-gen defaults to `PerTileEntities` (breaks past ~100k tiles) | M–L | `world_map_scale_v1.md` |
+| 11 | **Show where a haul is blocked** | `RouteProof.blocked_at`, `bottleneck_capacity` | no UI reads them; `reroute_recommended` test-only | S–M | `plan_attrition_systems_fit_v1.md` |
+| 12 | **Flood damage from water speed** (DamFlood-relevant) | `disaster_proxy.rs` uses depth only | ½ρv² flow force | M | `plan_disaster_proxy_v1.md` |
+| 13 | **Event log filters + click-to-pan** | `player_event_log.rs`, Events tab as one text block | category chips; row → pan to `target_ref` | S | `design_event_log_ui_v1.md` |
+| 14 | **Tree species matter to fire** + seed bug | species render-only (`VegSpeciesTable`) | species → fuel/succession; **bug:** species noise ignores world seed (`vegetation_species.rs:294`) | M (bug S) | `veg_shape_cascade_v1.md` |
+| 15 | **Water utility network** (first non-power utility; feeds DamFlood P4 cooling) | `UtilityNetworkKind::Water`, `water_pipes` field | no tool, solver, gate or overlay | L | `world_layer_infrastructure_model_v1.md` |
+
+**Lower / only if in scope:** ES-4 haze, heat shimmer, ashfall and smoke columns (shaders parked in `assets/shaders/experiments/atmosphere/`) · stage-ring Tier 1–3 upload budgets (if hitches) · replay scrub (or drop the toggle) · wind ripples / storm spray on water · industrial adjacency placement hints + aluminum site templates (data) · minimap intel pins · HQ command range / order loss · keyboard focus navigation · rail gauge/electrification · GIS import · mesh-face building massing · occupation/heritage metrics. **Eye check:** map zoom ghosting fix (`SMOOTH_LAMBDA`, `defer_zoom_dirty`).
 
 ### 6. Parked (needs a decision or an outside trigger)
 

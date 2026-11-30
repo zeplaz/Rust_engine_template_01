@@ -6,8 +6,8 @@
 | **Program** | PLAN-POWER-GRID-ART-ASSETS-001 · Lane D |
 | **Date** | 2026-06-18 |
 | **Owner** | `@designer` |
-| **Depends** | [`design_power_line_tool_sheet_v1.md`](design_power_line_tool_sheet_v1.md) · [`design_power_voltage_picker_v1.md`](design_power_voltage_picker_v1.md) · [`design_power_routing_mode_v1.md`](design_power_routing_mode_v1.md) · [`design_utility_industrial_style_v1.md`](design_utility_industrial_style_v1.md) |
-| **Related** | [`design_plant_card_gauges_v1.md`](design_plant_card_gauges_v1.md) (DES-ART-PLANT-CARD-001) |
+| **Depends** | [`design_power_line_tool_sheet_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_power_line_tool_sheet_v1.md) · [`design_power_voltage_picker_v1.md`](design_power_voltage_picker_v1.md) · [`design_power_routing_mode_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_power_routing_mode_v1.md) · [`design_utility_industrial_style_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_utility_industrial_style_v1.md) |
+| **Related** | [`design_plant_card_gauges_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_plant_card_gauges_v1.md) (DES-ART-PLANT-CARD-001) |
 | **Handoff** | COD-ART-HUD-ICON-ATLAS-001 |
 | **Verdict** | **PASS** |
 
@@ -146,7 +146,7 @@ curved (~):                    90° (⊞):
 | Utilities → **Substation** | `icon_substation_place` |
 | Utilities → **Transformer** | `icon_transformer_place` |
 
-Selected slot: **gold** border per [`design_sim_hud_build_picker_v1.md`](design_sim_hud_build_picker_v1.md).
+Selected slot: **gold** border per [`design_sim_hud_build_picker_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_sim_hud_build_picker_v1.md).
 
 ---
 

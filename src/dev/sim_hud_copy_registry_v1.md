@@ -6,7 +6,7 @@
 | **Program** | PLAN-SIM-HUD-PROFESSIONAL-POLISH-001 · Track 5 |
 | **Date** | 2026-06-18 |
 | **Owner** | `@designer` |
-| **Authority** | Merges [`design_build_ux_redesign_v1.md`](design_build_ux_redesign_v1.md) · [`design_build_toolbox_hud_v1.md`](design_build_toolbox_hud_v1.md) |
+| **Authority** | Merges [`design_build_ux_redesign_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_build_ux_redesign_v1.md) · [`design_build_toolbox_hud_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_build_toolbox_hud_v1.md) |
 | **Verdict** | **PASS** |
 
 ```text
@@ -74,7 +74,7 @@ Single source — context strip, picker, tray, toast — no drift
 | `defense.hint.dragon_teeth` | `Dragon's teeth — needs staged heavy units` |
 | `defense.hint.minefield` | `Minefield — needs staged mine units` |
 
-**Authority:** [`design_mil_defense_place_v1.md`](design_mil_defense_place_v1.md) · [`design_mil_deployable_defense_v1.md`](design_mil_deployable_defense_v1.md) · witnesses `debug_runs/des_mil_defense_place_live.json` · `debug_runs/des_mil_deployable_defense_live.json`
+**Authority:** [`design_mil_defense_place_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_mil_defense_place_v1.md) · [`design_mil_deployable_defense_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_mil_deployable_defense_v1.md) · witnesses `debug_runs/des_mil_defense_place_live.json` · `debug_runs/des_mil_deployable_defense_live.json`
 
 ### Chain display names
 

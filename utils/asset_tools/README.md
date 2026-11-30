@@ -2,7 +2,7 @@
 
 This directory is **not** the supported editor. It predates the Fluent-based app and is **partially broken** (e.g. `PowerUI` import mismatch, undefined `BUILDING_TYPES`, stub/invalid `rail_pages` / `road_pages`).
 
-**Use instead:** [`../../src/utils/asset_tools/README.md`](../../src/utils/asset_tools/README.md)
+**Use instead:** [`../../src/utils/asset_tools/README.md`](../../../../../src/utils/asset_tools/README.md)
 
 **Why keep this folder (for now):** historical reference and occasional copy of regex/helpers. **Do not** add new features here.
 

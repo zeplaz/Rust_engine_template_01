@@ -5,7 +5,7 @@
 | **Queue ID** | **PLAN-VISUAL-PERF-EXEC-001** (alias **PLAN-VISUAL-PERF-PRODUCTION-EXEC-001**) |
 | **Artifact** | `plan_visual_perf_production_exec_001_v1.md` |
 | **Parent draft** | [`plan_visual_perf_production_v1.md`](plan_visual_perf_production_v1.md) |
-| **Runbook** | [`visual_test_runbook_v1.md`](visual_test_runbook_v1.md) |
+| **Runbook** | [`visual_test_runbook_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/visual_test_runbook_v1.md) |
 | **Version** | `1.0.0` |
 | **Date** | 2026-05-28 |
 | **Owner** | `@planner` → **`@coder`** (render/gui lane) |
@@ -112,7 +112,7 @@ Enforce via `configure_sets` in `engine_with_worldgen.rs` / lane plugins — do 
 |:---|:---|
 | **One minimap texture source** | `resolve_minimap_texture_source` is sole authority; `TileRasterBudget.minimap_cpu_allowed` must match |
 | **No env in release** | `RASTER_*` reads only under `cfg(debug_assertions)` behind `DEV_RASTER_*` |
-| **Spike degrade** | `UxFrameSpikeGuard` may lower `chunks_per_frame` (e.g. min 2) and skip preview — not projection graph merge · **Designer:** [`visual_perf_spike_degrade_ux_v1.md`](visual_perf_spike_degrade_ux_v1.md) (**DESIGN-VISUAL-PERF-DEGRADE-001** PASS) |
+| **Spike degrade** | `UxFrameSpikeGuard` may lower `chunks_per_frame` (e.g. min 2) and skip preview — not projection graph merge · **Designer:** [`visual_perf_spike_degrade_ux_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/visual_perf_spike_degrade_ux_v1.md) (**DESIGN-VISUAL-PERF-DEGRADE-001** PASS) |
 | **Viewport single commit** | `SimulationMapViewport` from `measure_sim_map_fill_viewport` only; camera scissor uses same `view_px` |
 
 ---
@@ -142,7 +142,7 @@ Enforce via `configure_sets` in `engine_with_worldgen.rs` / lane plugins — do 
 |:---|:---|
 | **P3-A** Single `SimulationMapViewport` commit after `PendingHudLayoutCommit` | No `SIM_MAP_VIEWPORT_VALIDITY_CHANGED` flap in steady sim (60 s) |
 | **P3-B** Ortho `view_px` aligned with scissor (`MainWorldCameraOrthoTrace`) | No full-window ortho + hole scissor mismatch |
-| **P3-C** MAP-BLINK-001 closure row | [`map_blink_001_repro_v1.md`](map_blink_001_repro_v1.md) signed + witness |
+| **P3-C** MAP-BLINK-001 closure row | [`map_blink_001_repro_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/map_blink_001_repro_v1.md) signed + witness |
 
 ### Phase 4 — Observability (P1)
 
@@ -241,7 +241,7 @@ cargo run -p proc_A_dine01 --release -- --test visual --stay-open
 3. Record 60 s of PERF lines (or enable `PERF_CAPTURE=1` once Slice 7 lands).
 4. Summarize p95 for: `wall`, `raster_b`, `view_fire` (if `-StallDebug` used for span), `stream_late`.
 
-**Profiling path** (bisect only): `PERF=1`, `STALL=1`, optional `STALL_SPAN_DEBUG=1` per [`visual_test_runbook_v1.md`](visual_test_runbook_v1.md).
+**Profiling path** (bisect only): `PERF=1`, `STALL=1`, optional `STALL_SPAN_DEBUG=1` per [`visual_test_runbook_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/visual_test_runbook_v1.md).
 
 Deliverable: [`debug_runs/perf_attribution_60s.md`](../../debug_runs/perf_attribution_60s.md) (create in Slice 7) with worked example.
 

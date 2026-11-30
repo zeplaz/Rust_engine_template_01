@@ -69,7 +69,7 @@
   ],
   "design_docs": [
     "src/dev/design_facility_binding_schema_v1.md",
-    "src/dev/design_factory_cluster_concept_v1.md",
-    "src/dev/plan_industrial_facility_grammar_suite_v1.md"
+    "docs/archive/2026-11-repo-cleanup/src-dev/design_factory_cluster_concept_v1.md",
+    "docs/archive/2026-11-repo-cleanup/src-dev/plan_industrial_facility_grammar_suite_v1.md"
   ]
 }

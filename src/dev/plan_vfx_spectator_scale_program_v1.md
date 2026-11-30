@@ -97,7 +97,7 @@ Entry: save │ campaign │ scenario script │ --test (parity only)
 
 ## Track 3 — SimEffect spine + fire as ECS consumer (VSS-T3)
 
-**Authority:** [`guide_sim_effect_spine_v1.md`](guide_sim_effect_spine_v1.md) — fire is consumer, not spine.
+**Authority:** [`guide_sim_effect_spine_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/guide_sim_effect_spine_v1.md) — fire is consumer, not spine.
 
 | Slice | ID | Owner | Deliverable |
 |:---|:---|:---|:---|

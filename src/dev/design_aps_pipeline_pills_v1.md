@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **ID** | **DES-APS-PIPELINE-PILLS-001** |
-| **Pairs** | [`design_aps_chrome_mockup_spec_v1.md`](design_aps_chrome_mockup_spec_v1.md) §3 |
+| **Pairs** | [`design_aps_chrome_mockup_spec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_chrome_mockup_spec_v1.md) §3 |
 | **Date** | 2026-06-16 |
 | **Owner** | `@designer` |
 | **Verdict** | **PASS** |

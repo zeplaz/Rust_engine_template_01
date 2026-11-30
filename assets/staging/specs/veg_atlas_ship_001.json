@@ -10,7 +10,7 @@
   "atlas_id": "landscape_lg5_expanded_v1",
   "tile_id": "landscape_lg5",
   "render_seed": 550005,
-  "authority_doc": "src/dev/dmcp_veg_atlas_ship_v1.md",
+  "authority_doc": "docs/archive/2026-11-repo-cleanup/src-dev/dmcp_veg_atlas_ship_v1.md",
   "g0_rules": "debug_runs/art_pipeline/landscape_expanded_g0_rules.yaml",
   "g4_signoff": "debug_runs/art_pipeline/landscape_expanded_g4_signoff.yaml",
   "keyframe_folder": "assets/staging/tiles/keyframe_stills/tile_landscape_expanded_v1",
@@ -24,7 +24,7 @@
   ],
   "g4_rubric_refs": [
     "src/dev/design_landscape_keyframe_burn_reqs_v1.md",
-    "src/dev/design_veg_burn_visual_language_v1.md"
+    "docs/archive/2026-11-repo-cleanup/src-dev/design_veg_burn_visual_language_v1.md"
   ],
   "rollup_witnesses": [
     "debug_runs/art_pipeline/tile_landscape_expanded_v1_live.json",

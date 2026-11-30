@@ -5,15 +5,15 @@
 | **Program ID** | **PLAN-APS-GRAMMAR-EVOLUTION-001** |
 | **Status** | **NEARLY DONE 2026-11-27** — grammar set reports tier **G4**; **APS-GRAM-P3-002 landed** (`placement_rule_id` on each module placement in `assembly.py` + `assembly_graph_node_v1.schema.json`). Residual: regenerate example snapshots / APS UI copy if still showing “assign after regenerate”. |
 | **Machine queue** | [`aps_grammar_evolution_queue.json`](../tools/orchestrator/queues/aps_grammar_evolution_queue.json) (15 rows) |
-| **Agent board** | [`aps_grammar_evolution_agent_todos_v1.md`](aps_grammar_evolution_agent_todos_v1.md) |
+| **Agent board** | [`aps_grammar_evolution_agent_todos_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/aps_grammar_evolution_agent_todos_v1.md) |
 | **Dispatch** | [`aps_grammar_evolution_dispatch_orders_v1.md`](../tools/orchestrator/queues/aps_grammar_evolution_dispatch_orders_v1.md) |
-| **Witness** | [`plan_aps_grammar_evolution_witness_v1.md`](plan_aps_grammar_evolution_witness_v1.md) |
-| **Presence correction** | [`planner_routing_aps_presence_v1.md`](planner_routing_aps_presence_v1.md) · [`design_aps_default_presence_audit_v1.md`](design_aps_default_presence_audit_v1.md) |
+| **Witness** | [`plan_aps_grammar_evolution_witness_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_grammar_evolution_witness_v1.md) |
+| **Presence correction** | [`planner_routing_aps_presence_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/planner_routing_aps_presence_v1.md) · [`design_aps_default_presence_audit_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_default_presence_audit_v1.md) |
 | **Date** | 2026-06-07 · **G3 reconcile** 2026-06-21 |
 | **Owner** | @planner (plan) → @designer (IA) → @coder-mcp (APS/MCP) → @coder-mcp + @designer-mcp (content) |
-| **Parent** | [`plan_building_grammar_evolution_v1.md`](plan_building_grammar_evolution_v1.md) · [`plan_mcp_grammar_build_set_guards_v1.md`](plan_mcp_grammar_build_set_guards_v1.md) |
-| **APS UX** | [`plan_aps_uiux_overhaul_20260616_v1.md`](plan_aps_uiux_overhaul_20260616_v1.md) · [`aps_design_system_v1.md`](aps_design_system_v1.md) |
-| **Grammar schema** | [`arch_build_grammar_001_schema_v1.md`](arch_build_grammar_001_schema_v1.md) · [`arch_build_grammar_v0_baseline_v1.md`](arch_build_grammar_v0_baseline_v1.md) |
+| **Parent** | [`plan_building_grammar_evolution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md) · [`plan_mcp_grammar_build_set_guards_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_mcp_grammar_build_set_guards_v1.md) |
+| **APS UX** | [`plan_aps_uiux_overhaul_20260616_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_uiux_overhaul_20260616_v1.md) · [`aps_design_system_v1.md`](aps_design_system_v1.md) |
+| **Grammar schema** | [`arch_build_grammar_001_schema_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/arch_build_grammar_001_schema_v1.md) · [`arch_build_grammar_v0_baseline_v1.md`](arch_build_grammar_v0_baseline_v1.md) |
 | **Landscape mirror** | [`design_aps_grammar_panel_v1.md`](design_aps_grammar_panel_v1.md) · [`plan_landscape_grammar_exec_001_v1.md`](plan_landscape_grammar_exec_001_v1.md) |
 
 ---
@@ -69,7 +69,7 @@ Ship check → Variants → Atlas
 
 ## Grammar set maturity model (G0–G4)
 
-Reported authoritatively by `grammar_set_tier()` + `grammar_set_brief` + `building_set_coverage_report` (see [`plan_mcp_grammar_build_set_guards_v1.md`](plan_mcp_grammar_build_set_guards_v1.md)).
+Reported authoritatively by `grammar_set_tier()` + `grammar_set_brief` + `building_set_coverage_report` (see [`plan_mcp_grammar_build_set_guards_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_mcp_grammar_build_set_guards_v1.md)).
 
 | Tier | Content bar | Example today (2026-06-21) |
 |:---|:---|:---|
@@ -81,7 +81,7 @@ Reported authoritatively by `grammar_set_tier()` + `grammar_set_brief` + `buildi
 
 **Live tier witness:** `debug_runs/grammar_set_tier_live.json` → **G4** · `debug_runs/aps_g4_coverage_live.json` → `APS-G4-COVERAGE-001` green.
 
-**G4 close (honest):** coverage + hardcode guards green; grammar pilots feed studio massing export ([`plan_studio_massing_grammar_bridge_v1.md`](plan_studio_massing_grammar_bridge_v1.md)). RND-09 column instancing remains DEFER.
+**G4 close (honest):** coverage + hardcode guards green; grammar pilots feed studio massing export ([`plan_studio_massing_grammar_bridge_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_studio_massing_grammar_bridge_v1.md)). RND-09 column instancing remains DEFER.
 
 **APS reads tier at runtime** (cached from last `grammar_set_brief` or witness) — do not hardcode “we have grammar” from a single file on disk.
 
@@ -89,7 +89,7 @@ Reported authoritatively by `grammar_set_tier()` + `grammar_set_brief` + `buildi
 
 ## APS exposure map (what unlocks when)
 
-**Designer-owned IA contract** — canonical matrix: [`design_aps_grammar_tier_exposure_v1.md`](design_aps_grammar_tier_exposure_v1.md) (`@designer`). Wireframes: [`design_aps_grammar_tier_wireframes_v1.md`](design_aps_grammar_tier_wireframes_v1.md). Implementation gates in `assembly_panel.py` + pipeline spine.
+**Designer-owned IA contract** — canonical matrix: [`design_aps_grammar_tier_exposure_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_grammar_tier_exposure_v1.md) (`@designer`). Wireframes: [`design_aps_grammar_tier_wireframes_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_grammar_tier_wireframes_v1.md). Implementation gates in `assembly_panel.py` + pipeline spine.
 
 ### Always visible (all tiers)
 
@@ -124,7 +124,7 @@ Reported authoritatively by `grammar_set_tier()` + `grammar_set_brief` + `buildi
 
 ## Preview fidelity ladder (buildings)
 
-Coupled to tier — see also [`plan_building_grammar_evolution_v1.md`](plan_building_grammar_evolution_v1.md) APS-PREVIEW-*.
+Coupled to tier — see also [`plan_building_grammar_evolution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md) APS-PREVIEW-*.
 
 | Level | ID | What artist sees | Unlocks |
 |:---|:---|:---|:---|
@@ -262,7 +262,7 @@ Buildings grammar evolves on **Assembly**; landscape on **Presets → Grammar �
 4. APS-GRAM-G4-001    P4 preview chip + ship check ↔ diversity witness
 ```
 
-**Do not:** re-open tier exposure IA — [`design_aps_grammar_tier_exposure_v1.md`](design_aps_grammar_tier_exposure_v1.md) PASS at G3.
+**Do not:** re-open tier exposure IA — [`design_aps_grammar_tier_exposure_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_aps_grammar_tier_exposure_v1.md) PASS at G3.
 
 ---
 

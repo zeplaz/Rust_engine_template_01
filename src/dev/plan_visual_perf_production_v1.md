@@ -71,7 +71,7 @@
 |------|--------|------|
 | **P3-A** | Audit `SimulationMapViewport` writers — single commit per frame after HUD layout settle (`PendingHudLayoutCommit`). | No `SIM_MAP_VIEWPORT_VALIDITY_CHANGED` flapping during steady sim. |
 | **P3-B** | Ortho fit uses same `view_px` as scissor decision (`sync_main_world_camera_viewport_and_projection`) — witness in `MainWorldCameraOrthoTrace` when `VISUAL_DIAG=1` only. | No full-window ortho + hole scissor mismatch. |
-| **P3-C** | Map-blink repro doc: [`map_blink_001_repro_v1.md`](map_blink_001_repro_v1.md) closed with witness JSON. | Signoff row in planner matrix. |
+| **P3-C** | Map-blink repro doc: [`map_blink_001_repro_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/map_blink_001_repro_v1.md) closed with witness JSON. | Signoff row in planner matrix. |
 
 ---
 
@@ -119,4 +119,4 @@ Use `PERF=1` + `STALL=1` only while actively profiling. Do **not** set `RASTER_*
 | 2 | `PERF-VIS-002` | 60s perf attribution + p95 gates |
 | 3 | `PERF-VIS-003` | viewport validity witness, no RENDER_HOLE_FLIP in steady sim |
 
-Link: [`visual_test_runbook_v1.md`](visual_test_runbook_v1.md) · [`visual_run_blockers.md`](visual_run_blockers.md) · [`operational_readiness_vs_infrastructure_perf_v1.md`](../../prompts/guides/operational_readiness_vs_infrastructure_perf_v1.md)
+Link: [`visual_test_runbook_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/visual_test_runbook_v1.md) · [`visual_run_blockers.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/visual_run_blockers.md) · [`operational_readiness_vs_infrastructure_perf_v1.md`](../../prompts/guides/operational_readiness_vs_infrastructure_perf_v1.md)

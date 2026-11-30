@@ -3,8 +3,8 @@
 | Field | Value |
 |:---|:---|
 | **Queue ID** | **PLAN-WSS-ACTIVE-CHUNK-001** |
-| **Paired exec** | [`plan_wss_slab_pr3_exec_001_v1.md`](plan_wss_slab_pr3_exec_001_v1.md) (**WSS-SLAB-PR-3**) |
-| **Parent** | [`wssr_plan_002_chunk_authority_v1.md`](wssr_plan_002_chunk_authority_v1.md) § hybrid ECS |
+| **Paired exec** | [`plan_wss_slab_pr3_exec_001_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_slab_pr3_exec_001_v1.md) (**WSS-SLAB-PR-3**) |
+| **Parent** | [`wssr_plan_002_chunk_authority_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_plan_002_chunk_authority_v1.md) § hybrid ECS |
 | **Version** | `1.0.0` |
 | **Date** | 2026-05-27 |
 | **Owner** | `@planner` |

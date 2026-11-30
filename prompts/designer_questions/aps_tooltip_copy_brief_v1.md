@@ -1,6 +1,6 @@
 # APS-UX-TOOLTIPS-002 — Tooltip copy brief
 
-**Program:** [`plan_aps_artist_tool_exec_v1.md`](../../src/dev/plan_aps_artist_tool_exec_v1.md) Phase 4  
+**Program:** [`plan_aps_artist_tool_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_aps_artist_tool_exec_v1.md) Phase 4  
 **Audit:** [`design_aps_ux_audit_v1.md`](../../docs/archive/2026-06-src-dev/plans/design_aps_ux_audit_v1.md)  
 **Owner:** `@designer`  
 **Consumer:** `@coder-mcp` → [`aps_tooltips.py`](../../tools/mcp/art_pipeline_suite/aps_tooltips.py)

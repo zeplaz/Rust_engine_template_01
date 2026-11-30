@@ -4,9 +4,9 @@
 |:---|:---|
 | **Queue ID** | **PLAN-WSS-HYDRO-RUNTIME-EXEC-001** |
 | **Slice ID** | **WSS-HYDRO-RUNTIME-001** |
-| **Prior** | [`wssr_plan_003_hydrology_runtime_v1.md`](wssr_plan_003_hydrology_runtime_v1.md) (**WSS-PLAN-003 SIGNED**) |
-| **Parent** | [`wssr_index_v1.md`](wssr_index_v1.md) (**WSS-PLAN-001**) |
-| **Design** | [`wssr_design_signoff_v1.md`](wssr_design_signoff_v1.md) · [`hydrology_v1.md`](../prompts/designer_questions/terrain_world/hydrology_v1.md) |
+| **Prior** | [`wssr_plan_003_hydrology_runtime_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_plan_003_hydrology_runtime_v1.md) (**WSS-PLAN-003 SIGNED**) |
+| **Parent** | [`wssr_index_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_index_v1.md) (**WSS-PLAN-001**) |
+| **Design** | [`wssr_design_signoff_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_design_signoff_v1.md) · [`hydrology_v1.md`](../prompts/designer_questions/terrain_world/hydrology_v1.md) |
 | **Version** | `1.0.0` |
 | **Date** | 2026-05-26 |
 | **Owner** | `@planner` |
@@ -17,8 +17,8 @@
 
 | Gate | Path | Status |
 |:---|:---|:---:|
-| **WSS-DESIGN-GATE-001** | [`wssr_design_signoff_v1.md`](wssr_design_signoff_v1.md) | **PASS (qualified)** ☑ |
-| **WSS-CHUNK-SLAB-001** | [`plan_wss_chunk_slab_exec_001_v1.md`](plan_wss_chunk_slab_exec_001_v1.md) | `hydrate_wired` + full `HydrologyState` in `WorldChunkState` |
+| **WSS-DESIGN-GATE-001** | [`wssr_design_signoff_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wssr_design_signoff_v1.md) | **PASS (qualified)** ☑ |
+| **WSS-CHUNK-SLAB-001** | [`plan_wss_chunk_slab_exec_001_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_wss_chunk_slab_exec_001_v1.md) | `hydrate_wired` + full `HydrologyState` in `WorldChunkState` |
 
 ---
 
@@ -296,7 +296,7 @@ PreExtract
 | `ocean_tile_count` | slab `ocean_mask` sum |
 | `river_channel_cells` | `river_mask` sum |
 
-Optional designer doc: extend [`wss_substrate_debug_overlay_names_v1.md`](wss_substrate_debug_overlay_names_v1.md) in P2.
+Optional designer doc: extend [`wss_substrate_debug_overlay_names_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/wss_substrate_debug_overlay_names_v1.md) in P2.
 
 ---
 

@@ -6,7 +6,7 @@
 | **Status** | **SIGNED** |
 | **Date** | 2026-06-03 |
 | **Owner** | @planner + @designer-mcp |
-| **Programs** | [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) · [`plan_tile_pipeline_automation_exec_v1.md`](plan_tile_pipeline_automation_exec_v1.md) |
+| **Programs** | [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) · [`plan_tile_pipeline_automation_exec_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_automation_exec_v1.md) |
 
 ---
 
@@ -122,7 +122,7 @@ python tools/mcp/art_pipeline_suite/run.py
 
 CLI parity (agents): `assembly_snapshot_generate` → `assembly_build_job` → `variant_bake` / `tile-batch-run` → `tile-atlas-pack`.
 
-**Debug/recovery only** (manual Blender): [`warehouse_tile_ship_workflow_v1.md`](warehouse_tile_ship_workflow_v1.md) — not ship until **PILOT-001**.
+**Debug/recovery only** (manual Blender): [`warehouse_tile_ship_workflow_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/warehouse_tile_ship_workflow_v1.md) — not ship until **PILOT-001**.
 
 **APS Atlas tab:** **Pack atlas** on real PNG folders; `tile_batch_run` = production bake when RENDER-001 green, else CI/smoke until then.
 
@@ -132,9 +132,9 @@ CLI parity (agents): `assembly_snapshot_generate` → `assembly_build_job` → `
 
 | Doc | Change |
 |:---|:---|
-| [`utils/LEGACY_ART_PIPELINE_README.md`](../../utils/LEGACY_ART_PIPELINE_README.md) | Renamed conceptually to **proven spine** (files stay) |
-| [`design_procedural_tile_production_bar_v1.md`](design_procedural_tile_production_bar_v1.md) | T-bake uses keyframe spine |
-| [`mcp_fleet_tile_automation_orders_v1.md`](mcp_fleet_tile_automation_orders_v1.md) | AUTO-004 smoke-only banner |
+| [`utils/LEGACY_ART_PIPELINE_README.md`](../../docs/archive/2026-11-repo-cleanup/utils/LEGACY_ART_PIPELINE_README.md) | Renamed conceptually to **proven spine** (files stay) |
+| [`design_procedural_tile_production_bar_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/design_procedural_tile_production_bar_v1.md) | T-bake uses keyframe spine |
+| [`mcp_fleet_tile_automation_orders_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/mcp_fleet_tile_automation_orders_v1.md) | AUTO-004 smoke-only banner |
 | `.cursor/skills/tile-generation` | Primary workflow = keyframe → tilemapgen |
 | `.cursor/agents/designer-mcp` | Forbidden: ortho stub as ship |
 

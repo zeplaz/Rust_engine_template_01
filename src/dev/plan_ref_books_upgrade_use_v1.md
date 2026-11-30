@@ -7,7 +7,7 @@
 | **Date** | 2026-11-14 (PLAYCHECK-1 close → haul-amplify) |
 | **P0 Bevy** | [`plan_bevy_020_migration_v1.md`](plan_bevy_020_migration_v1.md) — **PROGRAM CLOSE**; residual lib-test defer |
 | **Index hub** | [`INDEX_MATRIX.md`]($REF_BOOKS_DIR/lookup/INDEX_MATRIX.md) → matrix: `$REF_BOOKS_DIR\lookup\keyword_book_matrix.csv` (**158** keywords · **4** books) |
-| **Spine** | [`plan_production_restock_spine_v1.md`](plan_production_restock_spine_v1.md) — **P0–P7 SHIPPED**; residual **OPEN**: [`plan_haul_amplify_v1.md`](plan_haul_amplify_v1.md) |
+| **Spine** | [`plan_production_restock_spine_v1.md`](plan_production_restock_spine_v1.md) — **P0–P7 SHIPPED**; residual **OPEN**: [`plan_haul_amplify_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_haul_amplify_v1.md) |
 | **Architecture truth** | [bevy-simulation-grade](.cursor/skills/bevy-simulation-grade/SKILL.md) · [`07-repo-authority-map.md`](../../.cursor/skills/bevy-simulation-grade/07-repo-authority-map.md) · [`plan_schedule_sync_v1.md`](plan_schedule_sync_v1.md) |
 | **Obeys** | `AGENTS.md` — **Sim → View → Render → UI** never inverted; one writer per resource; named SystemSets only |
 | **Game fit** | City / logistics / ecology Bevy sim — formations, order-sim haul, MissionBook air, weather/smoke, construction nets, industrial MFG, play UI only |
@@ -373,8 +373,8 @@ Validate with `validate_cargo_report` / targeted `cargo test -p proc_A_dine01 --
 | **5** | Missile **catalog** + chain | `@coder` + assets | **DONE** — MISSILE-CATALOG-1 (§5d) |
 | **6** | Missile **picker** | `@coder` / `@designer` | **DONE** — industrial menu auto-lists `missile_*` |
 | **7** | **P7** + dual-bus | `@coder` | **DONE** — `catalog_id_allows_manufacturing_node` + dual-bus note |
-| **7b** | **PLAYCHECK-1** — UAS+missile dump/score | `@coder` | **SHIPPED** — [`plan_playcheck_uas_missile_v1.md`](plan_playcheck_uas_missile_v1.md) |
-| **8** | **Haul-amplify** | `@coder` | **DONE** — [`plan_haul_amplify_v1.md`](plan_haul_amplify_v1.md); Formation mul on order-sim only |
+| **7b** | **PLAYCHECK-1** — UAS+missile dump/score | `@coder` | **SHIPPED** — [`plan_playcheck_uas_missile_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_playcheck_uas_missile_v1.md) |
+| **8** | **Haul-amplify** | `@coder` | **DONE** — [`plan_haul_amplify_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_haul_amplify_v1.md); Formation mul on order-sim only |
 
 ## 5b. Next major phase — **FIDELITY-1** (Slice B2/B6 + sensory productize)
 

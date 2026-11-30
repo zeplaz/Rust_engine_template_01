@@ -4,8 +4,8 @@
 |:---|:---|
 | **Program ID** | **BUILDING-TILE-SPINE-001** |
 | **Source** | [`prompts/planner_fix_auto_build.md`](../../prompts/planner_fix_auto_build.md) (Phases 1–10 + post–line 400) |
-| **Parent index** | [`plan_tile_pipeline_fix_auto_build_v1.md`](plan_tile_pipeline_fix_auto_build_v1.md) (TILE-FIX foundation) |
-| **Grammar program** | [`plan_building_grammar_evolution_v1.md`](plan_building_grammar_evolution_v1.md) (planner §824+ — hierarchical grammar, APS authoring) |
+| **Parent index** | [`plan_tile_pipeline_fix_auto_build_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_tile_pipeline_fix_auto_build_v1.md) (TILE-FIX foundation) |
+| **Grammar program** | [`plan_building_grammar_evolution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md) (planner §824+ — hierarchical grammar, APS authoring) |
 | **Status** | **ACTIVE** |
 | **Pilot** | `warehouse_industrial` / `industrial_west_4x2_s43_a879` |
 
@@ -29,7 +29,7 @@ Asset Definition
 **Wrong spine (retire):** PG assembly → greybox GLB → single ortho snapshot → pack → registry.
 
 **Wrong primary UX (retire):** Designer → open Blender → fix → render → export.  
-See [`warehouse_tile_ship_workflow_v1.md`](warehouse_tile_ship_workflow_v1.md) — **debug/recovery only**.
+See [`warehouse_tile_ship_workflow_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/warehouse_tile_ship_workflow_v1.md) — **debug/recovery only**.
 
 ---
 

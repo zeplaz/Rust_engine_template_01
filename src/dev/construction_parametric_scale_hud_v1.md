@@ -4,7 +4,7 @@
 |:---|:---|
 | **Queue ID** | **DESIGN-PARAM-SCALE-HUD-001** |
 | **Coder lane** | **B-C5** · **CONSTRUCTION-PARAM-CODER-006** (P4-A economy) |
-| **Tray baseline** | [`construction_parametric_tray_mock_v1.md`](construction_parametric_tray_mock_v1.md) § Active ghost readout |
+| **Tray baseline** | [`construction_parametric_tray_mock_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/construction_parametric_tray_mock_v1.md) § Active ghost readout |
 | **Curves** | [`construction_parametric_placement_spec_v1.md`](construction_parametric_placement_spec_v1.md) § Economy scaling |
 | **Plan** | [`plan_construction_parametric_placement_v1.md`](plan_construction_parametric_placement_v1.md) · Phase 4 |
 | **Version** | `1.0.0` |

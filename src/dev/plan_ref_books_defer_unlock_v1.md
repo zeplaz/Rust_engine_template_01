@@ -6,7 +6,7 @@
 | **Status** | **OPEN (residual only) — 2026-11-24.** The 2026-11-16 re-grades are resolved: TAC-03, MOVE-05, MOVE-10, TAC-05, PCG-07 are ADOPTED with production callers (cleanup CQ-50/51/52/54/57g/58); RND-07 test-shaped verdict deleted (CQ-31), stays DEFER. Ledger: **125 ADOPTED · 3 PARTIAL (EXEC-05, RND-02, RND-12) · 9 DEFER**. |
 | **Date** | 2026-11-15 |
 | **Parents** | [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md) (**PROGRAM CLOSE**) · [`plan_ref_books_upgrade_v2.md`](plan_ref_books_upgrade_v2.md) §8 · [`plan_deferral_registry_v1.md`](plan_deferral_registry_v1.md) |
-| **Child charters** | [`plan_unit_member_v1.md`](plan_unit_member_v1.md) · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) **TWN-PCG07** · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) **OCC-P4…P6** · [`plan_dense_heat_wgsl_v1.md`](plan_dense_heat_wgsl_v1.md) (conditional) |
+| **Child charters** | [`plan_unit_member_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_unit_member_v1.md) · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) **TWN-PCG07** · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) **OCC-P4…P6** · [`plan_dense_heat_wgsl_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_dense_heat_wgsl_v1.md) (conditional) |
 | **Rule** | Flip `adoption.tsv` DEFER→OPEN only when **trigger true** + owner charter signed. ADOPTED only with Accept evidence. No forever park. |
 
 **Deferrals:** cite **DR-BOOKS-DEFER-UNLOCK** · **DR-BOOKS-UNIT-MEMBER** · **DR-BOOKS-TAC03-DENSE**.
@@ -59,7 +59,7 @@ Book wants **dense separable convolution** (fixed stencil, two 1-D passes, CPU�
 
 Shipped: `compute/heat_diffusion.rs` = **sparse Jacobi-like** (active cells only, variable neighbor divisor, decay+source blend). GPU **uploads** CPU rows — no WGSL diffusion kernel. `relax.rs` / `hybrid_fields.rs` are different operators.
 
-PARTIAL ≠ broken. Unlock only via [`plan_dense_heat_wgsl_v1.md`](plan_dense_heat_wgsl_v1.md) when scale/GPU twin is measured.
+PARTIAL ≠ broken. Unlock only via [`plan_dense_heat_wgsl_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_dense_heat_wgsl_v1.md) when scale/GPU twin is measured.
 
 ---
 
@@ -87,7 +87,7 @@ PARTIAL ≠ broken. Unlock only via [`plan_dense_heat_wgsl_v1.md`](plan_dense_he
 
 ## 3. Wave W1 — unit-member → MOVE-05/06/07 → TAC-10
 
-**Owner:** [`plan_unit_member_v1.md`](plan_unit_member_v1.md)  
+**Owner:** [`plan_unit_member_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_unit_member_v1.md)  
 **Trigger:** Front wants **visible unit positions** (not one Formation blob).  
 **DR:** **DR-BOOKS-UNIT-MEMBER**
 
@@ -167,8 +167,8 @@ PARTIAL ≠ broken. Unlock only via [`plan_dense_heat_wgsl_v1.md`](plan_dense_he
 
 | Id | Trigger | Notes | Unlocks |
 |:---|:---|:---|:---|
-| **MOVE-10-FLOCK** | Wildlife/crowd agents exist | **CLOSED** 2026-11-16 — [`plan_move10_wildlife_v1.md`](plan_move10_wildlife_v1.md); ecology-only ⛔ Formation.tile | **MOVE-10** |
-| **TAC-03** | Dense scale / GPU twin | [`plan_dense_heat_wgsl_v1.md`](plan_dense_heat_wgsl_v1.md) | **TAC-03** |
+| **MOVE-10-FLOCK** | Wildlife/crowd agents exist | **CLOSED** 2026-11-16 — [`plan_move10_wildlife_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_move10_wildlife_v1.md); ecology-only ⛔ Formation.tile | **MOVE-10** |
+| **TAC-03** | Dense scale / GPU twin | [`plan_dense_heat_wgsl_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_dense_heat_wgsl_v1.md) | **TAC-03** |
 | **EXEC-05** | — | Stay **PARTIAL LOCKED**; further LOD = consumer slices | — |
 
 ---

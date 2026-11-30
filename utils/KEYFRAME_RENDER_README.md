@@ -1,6 +1,6 @@
 # keyframe_render.py — legacy iso still export
 
-**Spine:** [`LEGACY_ART_PIPELINE_README.md`](LEGACY_ART_PIPELINE_README.md) · operator runbook [`docs/archive/2026-06-src-dev/plans/pilot_grammar_operator_runbook_v1.md`](../docs/archive/2026-06-src-dev/plans/pilot_grammar_operator_runbook_v1.md)
+**Spine:** [`LEGACY_ART_PIPELINE_README.md`](../docs/archive/2026-11-repo-cleanup/utils/LEGACY_ART_PIPELINE_README.md) · operator runbook [`docs/archive/2026-06-src-dev/plans/pilot_grammar_operator_runbook_v1.md`](../docs/archive/2026-06-src-dev/plans/pilot_grammar_operator_runbook_v1.md)
 
 ## Where is the UI?
 
