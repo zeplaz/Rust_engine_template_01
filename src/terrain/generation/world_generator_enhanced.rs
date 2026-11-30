@@ -850,11 +850,18 @@ fn world_gen_pipeline_tick(
                         &hydro,
                         &job.run_params,
                     );
-                    // PLAN-WATER-DEPTH-TRUTH-v1 W2: bootstrap static depth from class+DEM.
+                    // PLAN-WATER-DEPTH-TRUTH-v1 W2: bootstrap static depth from class + carved DEM
+                    // (after apply_water_grid) so bed and freeboard stay one fluid.
+                    let elev_for_depth = dense_cache
+                        .as_ref()
+                        .filter(|c| c.is_live_height_grid())
+                        .map(|c| c.elevation.as_slice())
+                        .unwrap_or(job.height_grid.as_slice());
                     let static_depth = crate::systems::water::WorldStaticWaterDepth::from_water_grid(
                         &water_grid,
-                        &job.height_grid,
+                        elev_for_depth,
                         job.run_params.biome_tuning.shallow_water_height_max,
+                        job.run_params.elevation_range_m,
                     );
                     commands.insert_resource(water_grid);
                     commands.insert_resource(static_depth.clone());

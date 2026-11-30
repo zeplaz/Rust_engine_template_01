@@ -44,11 +44,16 @@ impl WorldStaticWaterDepth {
     }
 
     /// Bootstrap from world-gen class + DEM. Class is a **bake hint** only — output is depth.
+    ///
+    /// Pass the **carved** dense elevation (after `apply_water_grid`), not the pre-carve height
+    /// grid, so freeboard matches the bed the player sees. `elevation_range_m` converts normalised
+    /// DEM to metres (not horizontal tile size).
     #[must_use]
     pub fn from_water_grid(
         grid: &WorldWaterGrid,
         elevation: &[f32],
         water_line: f32,
+        elevation_range_m: f32,
     ) -> Self {
         let w = grid.width;
         let h = grid.height;
@@ -62,16 +67,17 @@ impl WorldStaticWaterDepth {
                 stamp: grid.stamp,
             };
         }
-        // Channel / standing depths in metres (tile ≈ 16 m horizontally; depth is vertical).
+        // Channel / standing depths in metres (vertical).
         const RIVER_DEPTH_M: f32 = 2.5;
         const LAKE_MIN_M: f32 = 4.0;
         const OCEAN_MIN_M: f32 = 8.0;
+        let range_m = elevation_range_m.max(1.0);
         let _ = TILE_METRES_GAMEPLAY;
         for i in 0..n {
             let class = grid.classes[i];
             let elev = elevation.get(i).copied().unwrap_or(water_line);
-            // Freeboard under water_line → depth when terrain is submerged.
-            let from_dem = ((water_line - elev) * TILE_METRES_GAMEPLAY).max(0.0);
+            // Freeboard under water_line → depth when the carved bed is submerged.
+            let from_dem = ((water_line - elev) * range_m).max(0.0);
             depth_m[i] = match class {
                 WaterClass::Dry | WaterClass::Wetland => 0.0,
                 WaterClass::River => RIVER_DEPTH_M.max(from_dem * 0.35),
@@ -118,11 +124,29 @@ mod tests {
             stamp: 1,
         };
         let elev = vec![0.5_f32; 4];
-        let d = WorldStaticWaterDepth::from_water_grid(&grid, &elev, 0.4);
+        let d = WorldStaticWaterDepth::from_water_grid(&grid, &elev, 0.4, 1200.0);
         assert_eq!(d.depth_at_world(0, 0), Some(0.0));
         assert!(d.depth_at_world(1, 0).unwrap() >= WET_DEPTH_M);
         assert!(d.is_wet_world(0, 1).unwrap());
         assert!(d.is_wet_world(1, 1).unwrap());
         let _ = &mut grid;
+    }
+
+    #[test]
+    fn freeboard_uses_elevation_range_not_tile_metres() {
+        let grid = WorldWaterGrid {
+            width: 1,
+            height: 1,
+            classes: vec![WaterClass::Lake],
+            stamp: 1,
+        };
+        // Bed 0.10 below water_line → 0.10 * 1200 = 120 m freeboard (not * 16).
+        let elev = vec![0.30_f32];
+        let d = WorldStaticWaterDepth::from_water_grid(&grid, &elev, 0.40, 1200.0);
+        let depth = d.depth_at_world(0, 0).unwrap();
+        assert!(
+            (depth - 120.0).abs() < 1e-3,
+            "lake freeboard should be elevation_range metres, got {depth}"
+        );
     }
 }
