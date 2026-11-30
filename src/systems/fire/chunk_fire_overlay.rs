@@ -21,7 +21,8 @@ use super::cell_spread::{
     admit_spark, apply_snow_to_hold, burn_fuel_step, directional_heat_gain, fire_cell_hash01,
     fire_front_deposit_jitter, lightning_spark, neighbor_step_dist,
     rain_mm_h_blocks_neighbor_spread, scaled_neighbor_heat_gain, should_arm_burn_hold, slope_rise,
-    spread_allowed, step_burn_hold, take_neighbor_deposit, FireCell, BURNED_HOLD_TICKS, NEIGHBOR8,
+    moisture_spread_mul, spread_allowed, step_burn_hold, take_neighbor_deposit, FireCell,
+    BURNED_HOLD_TICKS, NEIGHBOR8,
     NEIGHBOR_FUEL_DRAW, SPREAD_HEAT_MIN,
 };
 use super::chunk_fuel_profile::ChunkFuelProfile;
@@ -293,7 +294,8 @@ const BURN_HEAT_RISE: f32 = 1.2;
 
 #[inline]
 fn wet_diffusion_barrier(moisture: f32) -> f32 {
-    let over = (moisture - 0.72).max(0.0) / 0.28;
+    use super::cell_spread::MOISTURE_BLOCKS_SPREAD;
+    let over = (moisture - MOISTURE_BLOCKS_SPREAD).max(0.0) / (1.0 - MOISTURE_BLOCKS_SPREAD).max(0.01);
     (1.0 - over * 0.88).clamp(0.08, 1.0)
 }
 
@@ -837,7 +839,8 @@ pub fn chunk_fire_overlay_tick(
                         }
                         let gain = directional_heat_gain(base_gain, dx, dy, wind, gust, rise)
                             * deposit_k
-                            * gain_mul;
+                            * gain_mul
+                            * moisture_spread_mul(dest_m);
                         if gain <= 1e-8 {
                             continue;
                         }
@@ -1054,7 +1057,9 @@ pub fn chunk_fire_edge_spread(
                 } else {
                     0.0
                 };
-                let gain = directional_heat_gain(base, dx, dy, wind, gust, rise) * deposit_k;
+                let gain = directional_heat_gain(base, dx, dy, wind, gust, rise)
+                    * deposit_k
+                    * moisture_spread_mul(nm.moisture[di]);
                 let src = FireCell {
                     heat: ovl.heat[si],
                     fuel: ovl.fuel[si],
@@ -1095,7 +1100,9 @@ pub fn chunk_fire_edge_spread(
                 } else {
                     0.0
                 };
-                let gain = directional_heat_gain(base, dx, dy, wind, gust, rise) * deposit_k;
+                let gain = directional_heat_gain(base, dx, dy, wind, gust, rise)
+                    * deposit_k
+                    * moisture_spread_mul(nm.moisture[di]);
                 let src = FireCell {
                     heat: ovl.heat[si],
                     fuel: ovl.fuel[si],

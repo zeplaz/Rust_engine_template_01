@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vehicle_family_spec_v1.schema.json",
+  "title": "VehicleFamilySpecV1",
+  "description": "PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1 V1 — authority for reused fleet sheets (civ_truck / ural / bus). Pins each sheet by sha256; records which engine sheets are reuse stand-ins.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "spec_id",
+    "plan",
+    "bake_source",
+    "provenance",
+    "determinism",
+    "rules_applied",
+    "engine_catalog",
+    "families"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "spec_id": { "type": "string", "minLength": 1 },
+    "plan": { "type": "string" },
+    "phase": { "type": "string" },
+    "bake_source": { "const": "keyframe_pack" },
+    "provenance": { "enum": ["legacy_prebaked", "keyframe_pack_rebake"] },
+    "seed": { "type": ["integer", "null"] },
+    "determinism": { "enum": ["seeded", "sha256_pinned"] },
+    "rules_applied": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "enum": ["no_ai_generated_images", "deterministic_output", "batch_processing", "grid_alignment"]
+      }
+    },
+    "engine_catalog": { "type": "string", "minLength": 1 },
+    "gaps": { "type": "array", "items": { "type": "string" } },
+    "families": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["family_id", "kind", "grid", "atlas_meta", "sheets"],
+        "properties": {
+          "family_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+          "kind": { "enum": ["truck", "bus"] },
+          "grid": {
+            "type": "object",
+            "required": ["columns", "rows", "tile_px", "facings", "cell_order"],
+            "properties": {
+              "columns": { "type": "integer", "minimum": 1 },
+              "rows": { "type": "integer", "minimum": 1 },
+              "tile_px": { "type": "integer", "minimum": 16 },
+              "facings": { "enum": [4, 8] },
+              "cell_order": { "const": "row_major" },
+              "unused_cells": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+            },
+            "additionalProperties": false
+          },
+          "atlas_meta": { "type": "string", "minLength": 1 },
+          "sheets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["variant", "load", "lighting", "path", "sha256", "status", "engine_catalog"],
+              "properties": {
+                "variant": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+                "load": { "enum": ["empty", "full"] },
+                "lighting": { "enum": ["midday", "night"] },
+                "emission_level": { "type": "number", "minimum": 0 },
+                "path": { "type": "string", "minLength": 1 },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "status": { "enum": ["authored", "reused"] },
+                "engine_catalog": { "type": "boolean" },
+                "reuse_of": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          },
+          "engine_reuse": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["load", "lighting", "reuses_variant"],
+              "properties": {
+                "load": { "enum": ["empty", "full"] },
+                "lighting": { "enum": ["midday", "night"] },
+                "reuses_variant": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

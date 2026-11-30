@@ -24,9 +24,23 @@ struct FireControlRoot;
 #[derive(Component)]
 struct FireControlBody;
 
-/// Bottom-right resize grip (14×14).
+/// Left registry column — width follows live resize without a full rebuild.
 #[derive(Component)]
-struct FireControlResizeGrip;
+struct FireControlRegistry;
+
+/// Which edge/corner is being dragged to resize (panel is bottom-right anchored).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResizeEdge {
+    Left,
+    Right,
+    Bottom,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Invisible hit strip / corner for live resize (Button so panel-drag ignores it).
+#[derive(Component)]
+struct FireControlResizeGrip(ResizeEdge);
 
 /// Player layout for Fire Control — survives rebuilds; drives drag + resize + font scale.
 #[derive(Resource, Debug, Clone)]
@@ -48,8 +62,14 @@ impl Default for FireControlLayout {
 }
 
 impl FireControlLayout {
-    pub const MIN: Vec2 = Vec2::new(360.0, 220.0);
+    /// Floor keeps registry + sheet + action chips readable without wrapping chrome.
+    pub const MIN: Vec2 = Vec2::new(480.0, 280.0);
     pub const MAX: Vec2 = Vec2::new(1100.0, 720.0);
+    const EDGE_PX: f32 = 8.0;
+    const CORNER_PX: f32 = 16.0;
+    /// Fixed type — resize only changes geometry so live drag never reflows fonts.
+    pub const BODY_PT: f32 = 10.5;
+    pub const TITLE_PT: f32 = 11.5;
 
     #[must_use]
     pub fn clamp_size(size: Vec2) -> Vec2 {
@@ -59,15 +79,20 @@ impl FireControlLayout {
         )
     }
 
-    /// Body / chip text pt from panel height (scales with resize).
     #[must_use]
     pub fn font_pt(&self) -> f32 {
-        (11.0 * (self.size.y / 300.0)).clamp(9.0, 16.0)
+        Self::BODY_PT
     }
 
     #[must_use]
     pub fn title_pt(&self) -> f32 {
-        (self.font_pt() + 1.0).clamp(10.0, 17.0)
+        Self::TITLE_PT
+    }
+
+    /// Registry column width from panel width (shrinks on narrow resize).
+    #[must_use]
+    pub fn registry_w(&self) -> f32 {
+        (self.size.x * 0.34).clamp(148.0, 220.0)
     }
 }
 
@@ -126,12 +151,13 @@ impl Plugin for FireControlPanelPlugin {
                         sync_fire_control_live_labels,
                     )
                         .chain(),
+                    // Resize first so the same frame's place applies the new size (no 1-frame lag).
+                    resize_fire_control_panel_system,
                     persist_fire_control_drag_system
                         .after(crate::gui::hud::panel_drag::drag_hud_panels_system),
                     place_fire_control_panel_system
-                        .after(persist_fire_control_drag_system),
-                    resize_fire_control_panel_system
-                        .after(place_fire_control_panel_system),
+                        .after(persist_fire_control_drag_system)
+                        .after(resize_fire_control_panel_system),
                 )
                     .run_if(in_simulation_or_editor),
             );
@@ -143,8 +169,24 @@ fn toggle_panel_hotkey(
     bindings: Res<InputBindings>,
     mut ui: ResMut<FireControlUiState>,
 ) {
+    if keys.just_pressed(KeyCode::Escape) {
+        // Smooth exit: targeting off first, then close the drawer.
+        if ui.targeting_mode {
+            ui.targeting_mode = false;
+            return;
+        }
+        if ui.panel_open {
+            ui.panel_open = false;
+            ui.wx_override_pending = None;
+            return;
+        }
+    }
     if keys.just_pressed(bindings.toggle_fire_control_panel) {
         ui.panel_open = !ui.panel_open;
+        if !ui.panel_open {
+            ui.targeting_mode = false;
+            ui.wx_override_pending = None;
+        }
     }
 }
 
@@ -185,7 +227,9 @@ fn apply_fire_actions(
                     name: format!("{} Package", d.label()),
                     domain: *d,
                 });
+                // Smooth path: create selects the draft (book.insert) and arms map targeting.
                 ui.panel_open = true;
+                ui.targeting_mode = true;
             }
             FireAction::Select(id) => {
                 intents.push(StrikePackageIntent::Select {
@@ -193,7 +237,12 @@ fn apply_fire_actions(
                 });
             }
             FireAction::FilterDomain(f) => ui.domain_filter = *f,
-            FireAction::ToggleTargeting => ui.targeting_mode = !ui.targeting_mode,
+            FireAction::ToggleTargeting => {
+                ui.targeting_mode = !ui.targeting_mode;
+                if ui.targeting_mode {
+                    ui.panel_open = true;
+                }
+            }
             FireAction::SetDistribution(id, mode) => {
                 intents.push(StrikePackageIntent::SetDistribution {
                     package_id: id.clone(),
@@ -316,8 +365,8 @@ fn rebuild_fire_control_panel(
         ui.targeting_mode.hash(&mut h);
         ui.domain_filter.hash(&mut h);
         ui.wx_override_pending.hash(&mut h);
-        layout.size.x.to_bits().hash(&mut h);
-        layout.size.y.to_bits().hash(&mut h);
+        // Size is NOT hashed: live resize updates Node w/h (+ registry width) only.
+        // Fonts are fixed so mouse-up must not force a rebuild (that flash felt "swishy").
         snap.0.packages.len().hash(&mut h);
         snap.0.selected_id.hash(&mut h);
         for p in &snap.0.packages {
@@ -405,7 +454,7 @@ fn rebuild_fire_control_panel(
                 },
             ))
             .with_children(|body| {
-                build_registry(body, &look, font.as_ref(), &ui, &snap.0, pt);
+                build_registry(body, &look, font.as_ref(), &ui, &snap.0, pt, layout.registry_w());
                 body.spawn((
                     Node {
                         width: Val::Px(2.0),
@@ -417,26 +466,92 @@ fn rebuild_fire_control_panel(
                 ));
                 build_editor(body, &look, font.as_ref(), &ui, &snap.0, pt);
             });
-            // Resize grip — bottom-right corner.
-            root.spawn((
-                FireControlResizeGrip,
-                Button,
-                Node {
-                    position_type: PositionType::Absolute,
-                    right: Val::Px(2.0),
-                    bottom: Val::Px(2.0),
-                    width: Val::Px(14.0),
-                    height: Val::Px(14.0),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BackgroundColor(look.bevy_wire_magenta().with_alpha(0.4)),
-                BorderColor::all(look.bevy_wire_magenta()),
-                FocusPolicy::Block,
-                ZIndex(2),
-                Name::new("fire_control_resize_grip"),
-            ));
+            spawn_resize_edges(root, &look);
         });
+}
+
+fn spawn_resize_edges(root: &mut ChildSpawnerCommands<'_>, look: &UiPalette) {
+    let rim = look.bevy_wire_magenta().with_alpha(0.35);
+    let corner = look.bevy_wire_magenta().with_alpha(0.55);
+    let e = FireControlLayout::EDGE_PX;
+    let c = FireControlLayout::CORNER_PX;
+    let strip = |edge: ResizeEdge, node: Node, fill: Color| {
+        (
+            FireControlResizeGrip(edge),
+            Button,
+            node,
+            BackgroundColor(fill),
+            FocusPolicy::Block,
+            ZIndex(3),
+            Name::new("fire_control_resize_edge"),
+        )
+    };
+    // Sides + bottom — drag to grow/shrink; corners for diagonal.
+    root.spawn(strip(
+        ResizeEdge::Left,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            bottom: Val::Px(c),
+            width: Val::Px(e),
+            ..default()
+        },
+        rim,
+    ));
+    root.spawn(strip(
+        ResizeEdge::Right,
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(0.0),
+            top: Val::Px(0.0),
+            bottom: Val::Px(c),
+            width: Val::Px(e),
+            ..default()
+        },
+        rim,
+    ));
+    root.spawn(strip(
+        ResizeEdge::Bottom,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(c),
+            right: Val::Px(c),
+            bottom: Val::Px(0.0),
+            height: Val::Px(e),
+            ..default()
+        },
+        rim,
+    ));
+    root.spawn(strip(
+        ResizeEdge::BottomLeft,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            bottom: Val::Px(0.0),
+            width: Val::Px(c),
+            height: Val::Px(c),
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        corner,
+    ));
+    root.spawn((
+        strip(
+            ResizeEdge::BottomRight,
+            Node {
+                position_type: PositionType::Absolute,
+                right: Val::Px(0.0),
+                bottom: Val::Px(0.0),
+                width: Val::Px(c),
+                height: Val::Px(c),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            corner,
+        ),
+        BorderColor::all(look.bevy_wire_magenta()),
+    ));
 }
 
 /// Keep layout.offset in sync with the live drag component (rebuild must not wipe it).
@@ -453,9 +568,10 @@ fn persist_fire_control_drag_system(
 
 /// Apply bottom-right anchor + player offset every frame (same contract as other panels).
 fn place_fire_control_panel_system(
-    layout: Res<FireControlLayout>,
+    mut layout: ResMut<FireControlLayout>,
     tray: Option<Res<crate::gui::hud::ContextTrayState>>,
     mut q: Query<(&mut Node, &HudPanelDrag), With<FireControlRoot>>,
+    mut reg: Query<&mut Node, (With<FireControlRegistry>, Without<FireControlRoot>)>,
 ) {
     let Ok((mut node, drag)) = q.single_mut() else {
         return;
@@ -467,6 +583,9 @@ fn place_fire_control_panel_system(
     let right = 12.0 - drag.offset.x;
     let bottom = tray_h + 10.0 - drag.offset.y;
     let size = FireControlLayout::clamp_size(layout.size);
+    if layout.size != size {
+        layout.size = size;
+    }
     if node.right != Val::Px(right) {
         node.right = Val::Px(right);
     }
@@ -479,64 +598,104 @@ fn place_fire_control_panel_system(
     if node.height != Val::Px(size.y) {
         node.height = Val::Px(size.y);
     }
+    let reg_w = layout.registry_w();
+    for mut n in &mut reg {
+        if n.width != Val::Px(reg_w) {
+            n.width = Val::Px(reg_w);
+            n.min_width = Val::Px(120.0);
+            n.max_width = Val::Px(reg_w);
+        }
+    }
 }
 
 #[derive(Default)]
 struct FireResizeState {
-    active: bool,
+    edge: Option<ResizeEdge>,
     last: Vec2,
 }
 
-/// Drag the corner grip to resize; text scale follows on rebuild when size changes.
+/// Drag left / right / bottom edges (and BL/BR corners) to resize — geometry only.
 fn resize_fire_control_panel_system(
     window: Query<&Window, With<PrimaryWindow>>,
     buttons: Res<ButtonInput<MouseButton>>,
     mut layout: ResMut<FireControlLayout>,
-    mut stamp: ResMut<FireControlRebuildStamp>,
-    grips: Query<
-        (&ComputedNode, &UiGlobalTransform, &InheritedVisibility),
-        With<FireControlResizeGrip>,
-    >,
+    grips: Query<(
+        &FireControlResizeGrip,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &InheritedVisibility,
+    )>,
+    mut drag_q: Query<&mut HudPanelDrag, With<FireControlRoot>>,
     mut state: Local<FireResizeState>,
 ) {
     let Ok(window) = window.single() else {
         return;
     };
+    if !buttons.pressed(MouseButton::Left) {
+        state.edge = None;
+        return;
+    }
     let Some(cursor) = window.cursor_position() else {
-        state.active = false;
         return;
     };
     let scale = window.scale_factor().max(1e-3);
     if buttons.just_pressed(MouseButton::Left) {
-        state.active = grips.iter().any(|(node, xf, vis)| {
+        state.edge = None;
+        // Prefer corners (listed after edges in spawn order — scan for smallest hit area first).
+        let mut hits: Vec<(f32, ResizeEdge)> = Vec::new();
+        for (grip, node, xf, vis) in &grips {
             if !vis.get() || node.is_empty() {
-                return false;
+                continue;
             }
             let size = node.size() / scale;
             let centre = xf.translation / scale;
-            Rect::from_center_size(centre, size).contains(cursor)
-        });
+            if Rect::from_center_size(centre, size).contains(cursor) {
+                hits.push((size.x * size.y, grip.0));
+            }
+        }
+        hits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        state.edge = hits.first().map(|h| h.1);
         state.last = cursor;
     }
-    if !buttons.pressed(MouseButton::Left) {
-        if state.active {
-            // Rebuild once on release so fonts pick up the new scale.
-            stamp.0 = 0;
-        }
-        state.active = false;
+    let Some(edge) = state.edge else {
         return;
-    }
-    if !state.active {
-        return;
-    }
+    };
     let delta = cursor - state.last;
     state.last = cursor;
-    // Grip at bottom-right: drag right/down grows size; right/bottom anchors stay (panel grows up/left).
-    if delta.length_squared() > 0.0 {
-        let next = FireControlLayout::clamp_size(layout.size + Vec2::new(delta.x, delta.y));
-        if next != layout.size {
-            layout.size = next;
+    if delta.length_squared() == 0.0 {
+        return;
+    }
+    let old = layout.size;
+    let mut next = old;
+    match edge {
+        ResizeEdge::Left | ResizeEdge::BottomLeft => next.x -= delta.x,
+        ResizeEdge::Right | ResizeEdge::BottomRight => next.x += delta.x,
+        ResizeEdge::Bottom => {}
+    }
+    match edge {
+        ResizeEdge::Bottom | ResizeEdge::BottomLeft | ResizeEdge::BottomRight => next.y += delta.y,
+        _ => {}
+    }
+    next = FireControlLayout::clamp_size(next);
+    let dx = next.x - old.x;
+    let dy = next.y - old.y;
+    if dx == 0.0 && dy == 0.0 {
+        return;
+    }
+    layout.size = next;
+    // Right/bottom edges move with the cursor: keep the opposite edge planted via offset.
+    match edge {
+        ResizeEdge::Right | ResizeEdge::BottomRight => layout.offset.x += dx,
+        _ => {}
+    }
+    match edge {
+        ResizeEdge::Bottom | ResizeEdge::BottomLeft | ResizeEdge::BottomRight => {
+            layout.offset.y += dy;
         }
+        _ => {}
+    }
+    if let Ok(mut drag) = drag_q.single_mut() {
+        drag.offset = layout.offset;
     }
 }
 
@@ -561,11 +720,14 @@ fn build_top_bar(
             min_height: Val::Px(grab_h),
             max_height: Val::Px(grab_h),
             flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::NoWrap,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(8.0),
-            padding: UiRect::axes(Val::Px(10.0), Val::Px(4.0)),
+            column_gap: Val::Px(6.0),
+            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
             border_radius: BorderRadius::ZERO,
             flex_shrink: 0.0,
+            // Fixed bar height — wrap used to steal body space and shove sheet out of frame.
+            overflow: Overflow::clip(),
             ..default()
         },
         BackgroundColor(look.bevy_header_bar()),
@@ -573,58 +735,23 @@ fn build_top_bar(
     ))
     .with_children(|bar| {
         label_pt(bar, font, &title, look.bevy_primary_text(), title_pt);
-        // Domain create cluster (left of targeting).
-        jewel_chip(
-            bar,
-            look,
-            font,
-            "+ARTY",
-            JewelKind::SubMagenta,
-            false,
-            FireAction::NewPackage(FireDomain::Artillery),
-        );
-        jewel_chip(
-            bar,
-            look,
-            font,
-            "+MSLE",
-            JewelKind::SubMagenta,
-            false,
-            FireAction::NewPackage(FireDomain::Missile),
-        );
-        jewel_chip(
-            bar,
-            look,
-            font,
-            "+DRNE",
-            JewelKind::SubMagenta,
-            false,
-            FireAction::NewPackage(FireDomain::Drone),
-        );
-        jewel_chip(
-            bar,
-            look,
-            font,
-            "+AIR",
-            JewelKind::SubMagenta,
-            false,
-            FireAction::NewPackage(FireDomain::Air),
-        );
         bar.spawn((
             Node {
                 width: Val::Px(2.0),
                 height: Val::Px(16.0),
                 margin: UiRect::axes(Val::Px(4.0), Val::Px(0.0)),
+                flex_shrink: 0.0,
                 ..default()
             },
             BackgroundColor(look.bevy_wire_magenta()),
         ));
+        // Targeting is the primary arming control — stays on the grab bar, always in frame.
         if ui.targeting_mode {
             jewel_chip(
                 bar,
                 look,
                 font,
-                "TARGETING ON",
+                "● LIVE TARGET",
                 JewelKind::Terminal,
                 true,
                 FireAction::ToggleTargeting,
@@ -634,8 +761,8 @@ fn build_top_bar(
                 bar,
                 look,
                 font,
-                "TARGETING OFF",
-                JewelKind::Idle,
+                "ARM TARGETING",
+                JewelKind::Warn,
                 false,
                 FireAction::ToggleTargeting,
             );
@@ -643,10 +770,11 @@ fn build_top_bar(
         bar.spawn((
             Node {
                 flex_grow: 1.0,
+                min_width: Val::Px(4.0),
                 ..default()
             },
         ));
-        let mut tf = TextFont::from_font_size(11.0);
+        let mut tf = TextFont::from_font_size(10.5);
         if let Some(f) = font {
             tf = tf.with_font(f.clone());
         }
@@ -657,6 +785,7 @@ fn build_top_bar(
             )),
             tf,
             TextColor(look.bevy_text_muted()),
+            TextLayout::new(Justify::Left, LineBreak::NoWrap),
             FireControlCountsLabel,
         ));
         jewel_chip(
@@ -678,26 +807,81 @@ fn build_registry(
     ui: &FireControlUiState,
     snap: &FireControlSnapshot,
     pt: f32,
+    reg_w: f32,
 ) {
-    let reg_w = (210.0 * (pt / 11.0)).clamp(160.0, 280.0);
-    body.spawn(Node {
-        width: Val::Px(reg_w),
-        min_width: Val::Px(reg_w),
-        max_width: Val::Px(reg_w),
-        height: Val::Percent(100.0),
-        flex_direction: FlexDirection::Column,
-        row_gap: Val::Px(4.0),
-        padding: UiRect::all(Val::Px(6.0)),
-        border_radius: BorderRadius::ZERO,
-        overflow: Overflow::scroll_y(),
-        ..default()
-    })
+    body.spawn((
+        FireControlRegistry,
+        Node {
+            width: Val::Px(reg_w),
+            min_width: Val::Px(120.0),
+            max_width: Val::Px(reg_w),
+            height: Val::Percent(100.0),
+            min_height: Val::Px(0.0),
+            flex_shrink: 0.0,
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(4.0),
+            padding: UiRect::all(Val::Px(6.0)),
+            border_radius: BorderRadius::ZERO,
+            overflow: Overflow::scroll_y(),
+            ..default()
+        },
+    ))
     .with_children(|col| {
         label_pt(col, font, "REGISTRY", look.bevy_wire_magenta(), pt);
+        // New mission row lives here (not the grab bar) so chips stay in frame when resized.
+        col.spawn(Node {
+            width: Val::Percent(100.0),
+            flex_direction: FlexDirection::Row,
+            column_gap: Val::Px(3.0),
+            flex_wrap: FlexWrap::Wrap,
+            row_gap: Val::Px(3.0),
+            flex_shrink: 0.0,
+            ..default()
+        })
+        .with_children(|new_row| {
+            label_pt(new_row, font, "NEW", look.bevy_text_muted(), pt);
+            jewel_chip(
+                new_row,
+                look,
+                font,
+                "+ARTY",
+                JewelKind::SubMagenta,
+                false,
+                FireAction::NewPackage(FireDomain::Artillery),
+            );
+            jewel_chip(
+                new_row,
+                look,
+                font,
+                "+MSLE",
+                JewelKind::SubMagenta,
+                false,
+                FireAction::NewPackage(FireDomain::Missile),
+            );
+            jewel_chip(
+                new_row,
+                look,
+                font,
+                "+DRNE",
+                JewelKind::SubMagenta,
+                false,
+                FireAction::NewPackage(FireDomain::Drone),
+            );
+            jewel_chip(
+                new_row,
+                look,
+                font,
+                "+AIR",
+                JewelKind::SubMagenta,
+                false,
+                FireAction::NewPackage(FireDomain::Air),
+            );
+        });
         col.spawn(Node {
             flex_direction: FlexDirection::Row,
             column_gap: Val::Px(2.0),
             flex_wrap: FlexWrap::Wrap,
+            flex_shrink: 0.0,
             ..default()
         })
         .with_children(|pills| {
@@ -860,13 +1044,37 @@ fn build_editor(
     pt: f32,
 ) {
     let Some(pid) = snap.selected_id.clone() else {
-        label_pt(
-            body,
-            font,
-            "Select or create a package",
-            look.bevy_text_muted(),
-            pt,
-        );
+        body.spawn(Node {
+            flex_grow: 1.0,
+            flex_shrink: 1.0,
+            flex_basis: Val::Px(0.0),
+            min_width: Val::Px(0.0),
+            min_height: Val::Px(0.0),
+            height: Val::Percent(100.0),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            row_gap: Val::Px(8.0),
+            padding: UiRect::all(Val::Px(12.0)),
+            overflow: Overflow::clip(),
+            ..default()
+        })
+        .with_children(|ed| {
+            label_pt(
+                ed,
+                font,
+                "NEW mission → pick domain in REGISTRY",
+                look.bevy_primary_text(),
+                pt,
+            );
+            label_pt(
+                ed,
+                font,
+                "Then ARM TARGETING and click the map",
+                look.bevy_text_muted(),
+                pt,
+            );
+        });
         return;
     };
     let Some(pkg) = snap.packages.iter().find(|p| p.package_id == pid) else {
@@ -875,24 +1083,82 @@ fn build_editor(
 
     body.spawn(Node {
         flex_grow: 1.0,
+        flex_shrink: 1.0,
+        flex_basis: Val::Px(0.0),
+        min_width: Val::Px(0.0),
+        min_height: Val::Px(0.0),
+        height: Val::Percent(100.0),
         flex_direction: FlexDirection::Column,
-        padding: UiRect::all(Val::Px(8.0)),
-        row_gap: Val::Px(6.0),
+        padding: UiRect::all(Val::Px(6.0)),
+        row_gap: Val::Px(4.0),
+        overflow: Overflow::clip(),
         ..default()
     })
     .with_children(|ed| {
+        // Operator cue strip — makes create → targeting → pin a single readable path.
+        let cue = if ui.targeting_mode {
+            if pkg.targets.is_empty() {
+                "● LIVE · click map to pin · Shift-drag for area"
+            } else {
+                "● LIVE · click adds pin · then STAGE / EXECUTE"
+            }
+        } else if pkg.targets.is_empty() {
+            "Next: ARM TARGETING → click map to aim"
+        } else {
+            "Armed pins on map · STAGE when ready"
+        };
+        ed.spawn((
+            Node {
+                width: Val::Percent(100.0),
+                flex_shrink: 0.0,
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                overflow: Overflow::clip(),
+                ..default()
+            },
+            BackgroundColor(if ui.targeting_mode {
+                look.bevy_accent_terminal().with_alpha(0.18)
+            } else {
+                look.bevy_header_bar()
+            }),
+            BorderColor::all(if ui.targeting_mode {
+                look.bevy_accent_terminal()
+            } else {
+                look.bevy_border_subtle()
+            }),
+        ))
+        .with_children(|cue_row| {
+            label_pt(
+                cue_row,
+                font,
+                cue,
+                if ui.targeting_mode {
+                    look.bevy_accent_terminal()
+                } else {
+                    look.bevy_text_muted()
+                },
+                pt,
+            );
+        });
         ed.spawn(Node {
+            width: Val::Percent(100.0),
+            min_height: Val::Px(28.0),
+            max_height: Val::Px(52.0),
             flex_direction: FlexDirection::Row,
-            column_gap: Val::Px(8.0),
+            flex_wrap: FlexWrap::NoWrap,
+            column_gap: Val::Px(6.0),
             align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            overflow: Overflow::scroll_x(),
             ..default()
         })
         .with_children(|hdr| {
-            label(
+            label_pt(
                 hdr,
                 font,
                 &format!("{} · {}", pkg.name, pkg.domain_type.label()),
                 look.bevy_primary_text(),
+                pt,
             );
             jewel_chip(
                 hdr,
@@ -1053,18 +1319,21 @@ fn build_editor(
                 Node {
                     width: Val::Percent(100.0),
                     flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::NoWrap,
                     column_gap: Val::Px(8.0),
                     align_items: AlignItems::Center,
                     padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     border_radius: BorderRadius::ZERO,
+                    flex_shrink: 0.0,
+                    overflow: Overflow::scroll_x(),
                     ..default()
                 },
                 BackgroundColor(look.bevy_accent_hot().with_alpha(0.18)),
                 BorderColor::all(look.bevy_accent_hot()),
             ))
             .with_children(|bar| {
-                label(
+                label_pt(
                     bar,
                     font,
                     &format!(
@@ -1073,6 +1342,7 @@ fn build_editor(
                         cost.abort_risk * 100.0
                     ),
                     look.bevy_primary_text(),
+                    pt,
                 );
                 chip(
                     bar,
@@ -1089,8 +1359,10 @@ fn build_editor(
         }
 
         ed.spawn(Node {
-            height: Val::Px(88.0),
             width: Val::Percent(100.0),
+            min_height: Val::Px(36.0),
+            max_height: Val::Px(72.0),
+            flex_shrink: 0.0,
             flex_direction: FlexDirection::Row,
             column_gap: Val::Px(6.0),
             overflow: Overflow::scroll_x(),
@@ -1133,6 +1405,10 @@ fn build_editor(
         ed.spawn((
             Node {
                 flex_grow: 1.0,
+                flex_shrink: 1.0,
+                flex_basis: Val::Px(0.0),
+                min_height: Val::Px(48.0),
+                min_width: Val::Px(0.0),
                 flex_direction: FlexDirection::Column,
                 width: Val::Percent(100.0),
                 overflow: Overflow::scroll_y(),
@@ -1397,8 +1673,8 @@ fn sheet_cell(
                 flex_grow: flex,
                 flex_shrink: 1.0,
                 flex_basis: Val::Px(0.0),
-                min_width: Val::Px(28.0),
-                padding: UiRect::axes(Val::Px(5.0), Val::Px(3.0)),
+                min_width: Val::Px(22.0),
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
                 align_items: AlignItems::Center,
                 overflow: Overflow::clip(),
                 border,
@@ -1421,7 +1697,7 @@ fn sheet_cell(
 }
 
 fn label(parent: &mut ChildSpawnerCommands<'_>, font: Option<&Handle<Font>>, text: &str, color: Color) {
-    label_pt(parent, font, text, color, 12.0);
+    label_pt(parent, font, text, color, FireControlLayout::BODY_PT);
 }
 
 fn label_pt(
@@ -1435,7 +1711,12 @@ fn label_pt(
     if let Some(f) = font {
         tf = tf.with_font(f.clone());
     }
-    parent.spawn((Text::new(text), tf, TextColor(color)));
+    parent.spawn((
+        Text::new(text),
+        tf,
+        TextColor(color),
+        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+    ));
 }
 
 fn jewel_chip(
@@ -1504,6 +1785,7 @@ fn package_row(
                 Text::new(title),
                 tf.clone(),
                 TextColor(look.bevy_primary_text()),
+                TextLayout::new(Justify::Left, LineBreak::NoWrap),
                 FirePackageRowLabel(package_id),
             ));
             let mut status = JewelLamp::new(kind, true);

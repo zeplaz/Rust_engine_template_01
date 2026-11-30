@@ -1,6 +1,7 @@
 //! Pan / zoom / edge-scroll / rotate for [`MainWorldCamera`] (RTT path).
 //!
-//! **Pan:** right-mouse drag (primary), middle-mouse / Space grip (legacy), WASD, edge-scroll.
+//! **Pan:** right-mouse drag (primary), middle-mouse / Space grip (legacy), **WASD** (default
+//! binds) **and arrow keys** (fixed RTS aliases), edge-scroll.
 //!
 //! **RPC-2-002…004:** ApplyInput + wheel + startup/focus commit [`ViewProjectionAuthority`] first
 //! (`MapCameraInput`). [`apply_derived_map_camera_desired`] /
@@ -614,17 +615,18 @@ fn map_camera_apply_input(
     let zoom_pan = (1.0 / zoom).clamp(0.06, 5.0);
     let key_speed = KEY_PAN * dt * zoom_pan * if fast { 2.2 } else { 1.0 };
 
+    // Default binds are WASD; arrow keys always alias (classic RTS) even if WASD is rebound.
     let mut pan = Vec2::ZERO;
-    if keys.pressed(bindings.map_pan_west) {
+    if keys.pressed(bindings.map_pan_west) || keys.pressed(KeyCode::ArrowLeft) {
         pan.x -= 1.0;
     }
-    if keys.pressed(bindings.map_pan_east) {
+    if keys.pressed(bindings.map_pan_east) || keys.pressed(KeyCode::ArrowRight) {
         pan.x += 1.0;
     }
-    if keys.pressed(bindings.map_pan_north) {
+    if keys.pressed(bindings.map_pan_north) || keys.pressed(KeyCode::ArrowUp) {
         pan.y += 1.0;
     }
-    if keys.pressed(bindings.map_pan_south) {
+    if keys.pressed(bindings.map_pan_south) || keys.pressed(KeyCode::ArrowDown) {
         pan.y -= 1.0;
     }
     if pan != Vec2::ZERO {

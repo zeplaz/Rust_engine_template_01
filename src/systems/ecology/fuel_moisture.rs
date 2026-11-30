@@ -160,7 +160,10 @@ mod tests {
         let live = effective_fuel_moisture01(0.65, false, false, None);
         let dead = effective_fuel_moisture01(0.65, true, false, Some(0.22));
         assert!(dead < live, "dead wood must read drier than live at same ambient");
-        assert!(dead < 0.72, "dead should clear MOISTURE_BLOCKS_SPREAD more often");
+        assert!(
+            dead < crate::systems::fire::MOISTURE_BLOCKS_SPREAD,
+            "dead should clear MOISTURE_BLOCKS_SPREAD more often"
+        );
         let wet = effective_fuel_moisture01(0.2, true, true, Some(0.2));
         assert!((wet - 1.0).abs() < 1e-5);
     }

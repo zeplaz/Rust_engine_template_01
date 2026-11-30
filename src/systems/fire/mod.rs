@@ -46,6 +46,7 @@ pub use fire_light_emission::{fire_light_emission_for_heat, FireLightEmission};
 pub use play_fire_visibility::{
     sync_sim_map_fire_overlay_when_sim_has_heat, TriageFirePlayVis001Inputs,
 };
+pub use cell_spread::{moisture_spread_mul, MOISTURE_BLOCKS_SPREAD, MOISTURE_DRY_REF};
 pub use surface_water::SurfaceWaterFireGate;
 pub use types::ChunkFireOverlay;
 pub use ecology_metrics::{finalize_fire_ecology_witness_frame, FireEcologyStats};

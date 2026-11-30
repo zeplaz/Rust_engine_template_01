@@ -90,6 +90,41 @@ impl DestructibleDamageStage {
     }
 }
 
+/// Per-footprint-tile remaining structure ∈ `[0, 1]`, parallel to site footprint tiles.
+///
+/// Sole writer: blast carve (same path as dam column integrity). Presentation reads this for
+/// broken-off building voxels instead of wiping the whole site.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct SiteColumnIntegrity {
+    pub columns: Vec<f32>,
+}
+
+impl SiteColumnIntegrity {
+    #[must_use]
+    pub fn full(n: usize) -> Self {
+        Self {
+            columns: vec![1.0; n],
+        }
+    }
+
+    pub fn ensure_len(&mut self, n: usize) {
+        if self.columns.len() < n {
+            self.columns.resize(n, 1.0);
+        } else if self.columns.len() > n {
+            self.columns.truncate(n);
+        }
+    }
+
+    #[must_use]
+    pub fn mean(&self) -> f32 {
+        if self.columns.is_empty() {
+            1.0
+        } else {
+            self.columns.iter().copied().sum::<f32>() / self.columns.len() as f32
+        }
+    }
+}
+
 /// Per-site PHYS-08 damage ladder (component on the construction site entity).
 ///
 /// Sole writers: fire integrity sync + blast scar/collapse paths + flood proxy. Terminal

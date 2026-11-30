@@ -2,8 +2,17 @@
 //!
 //! **GPU-C:** each plant is **one (or two) axis-aligned instance quads** — no polygon
 //! crown tessellation. [`VegetationInstanceFrame`] holds the instance list for the draw.
-//! Full GPU instance-buffer / indirect draw remains GPU-C.2.
+//! **GPU-C.2 (RND-02):** Fine / Tree / Blob bands pack the frustum-filtered quads into
+//! [`VegGpuQuadFrame`] → `VEG_QUAD_INSTANCES_BUFFER` → one Core2d instanced draw
+//! (`render::pipelines::gpu_veg_quad_draw`); no `Mesh` is built or uploaded on pan. The
+//! Wash band stays a `Mesh2d`. The `Mesh2d` quad path (`geometry_from_veg_instances`) remains
+//! only when the RTT camera has no Core2d overlay host ([`RttCore2dOverlayHostState`] false:
+//! diagnostic unhook camera modes — the same gate that stops fire / water raster).
 //! [`plan_gpu_stubs_kill_v1.md`](../dev/plan_gpu_stubs_kill_v1.md) Upgrade C.
+//!
+//! Three narrow systems, one writer each (chained): [`sample_world_map_vegetation`] →
+//! [`VegetationInstanceFrame`]; [`pack_world_map_vegetation_draw`] → [`VegGpuQuadFrame`] +
+//! [`VegMeshFeed`]; [`apply_world_map_vegetation_layer`] → the `Mesh2d` entity.
 //!
 //! Reads [`VegetationExtractFrame`] and nothing else about vegetation (no second extract,
 //! no second LOD ladder). The extract carries one row per chunk, so each row is expanded
@@ -16,8 +25,8 @@
 //!
 //! Zoom is the camera ([`MainWorldCameraOrthoTrace`]): pixels per tile pick one of four
 //! [`VegLod`] bands. Extract re-sample runs on content / LOD / **snapped** window change.
-//! Pan inside a snap cell frustum-culls cached [`VegetationInstanceFrame`] and rebuilds the
-//! mesh only (BOOK-S3 / RND-02) — no second extract pass.
+//! Pan inside a snap cell frustum-culls cached [`VegetationInstanceFrame`] and re-packs the
+//! GPU quads only (BOOK-S3 / RND-02) — no second extract pass, no mesh rebuild.
 //!
 //! Per cell: every extract row carries the sim's per-cell stand state ([`ChunkCellStand::render`]): live
 //! stage, burning, burnt snags, regrowth, open water (the water class decided once by world generation).
@@ -33,8 +42,13 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use crate::engine::states::BaseState;
-use crate::gui::{MainWorldCameraOrthoTrace, WorldPresentationMode};
+use crate::gui::{MainWorldCameraOrthoTrace, RttCore2dOverlayHostState, WorldPresentationMode};
+use crate::render::extraction::extracted_camera_metrics::ExtractedCameraMetrics;
 use crate::render::extraction::{VegExtractRow, VegetationExtractFrame, VegetationExtractFrameSet};
+use crate::render::pipelines::gpu_veg_quad_buffer::{
+    register_veg_quad_instance_storage_upload, GpuVegQuadInstance, VegGpuQuadFrame,
+};
+use crate::render::pipelines::gpu_veg_quad_draw::register_veg_instanced_draw;
 use crate::render::vegetation_species::{CrownProfile, Maturity, TreeShape, VegSpeciesTable, SPECIES_DEFAULT};
 use crate::systems::ecology::{
     SuccessionTopologyStage, CELL_BURNING, CELL_BURNT, CELL_DEAD, CELL_GRASS, CELL_OLD, CELL_REGROWTH,
@@ -57,16 +71,27 @@ const SAMPLE_WINDOW_SNAP_CHUNKS: i32 = 4;
 #[derive(Component)]
 pub(crate) struct WorldMapVegetationLayer;
 
-/// GPU-C — last built plant instances (flat layer). Frustum cull feeds mesh rebuild / future GPU draw.
+/// GPU-C — last sampled plant instances (flat layer). Single writer: [`sample_world_map_vegetation`].
+/// Frustum cull / pack read it ([`pack_world_map_vegetation_draw`]); draw counters live on
+/// [`VegGpuQuadFrame`].
 #[derive(Resource, Debug, Default, Clone)]
 pub struct VegetationInstanceFrame {
     pub(crate) instances: Vec<VegInstance>,
-    pub symbols: u32,
+    /// Bumps on every re-sample.
     pub revision: u64,
-    /// BOOK-S3 / RND-02 — last frustum sphere cull counters.
-    pub submitted: u32,
-    pub visible: u32,
-    pub culled: u32,
+    /// Band the last sample actually used (coarser than asked past the symbol budget).
+    pub(crate) lod: Option<VegLod>,
+    /// Wash-band block geometry (only set when `lod == Wash`; Wash has no per-plant instances).
+    pub(crate) wash: Option<VegGeometry>,
+}
+
+/// Geometry the `Mesh2d` layer should show: Wash blocks, or the no-host fallback quads.
+/// `None` = nothing for the mesh (GPU path active, or empty). Single writer:
+/// [`pack_world_map_vegetation_draw`]; the layer system takes it when `revision` moves.
+#[derive(Resource, Default)]
+pub(crate) struct VegMeshFeed {
+    geometry: Option<VegGeometry>,
+    revision: u64,
 }
 
 /// Zoom band, chosen from screen pixels per tile.
@@ -83,6 +108,7 @@ pub(crate) enum VegLod {
 }
 
 impl VegLod {
+    /// Nominal band from pixels-per-tile (no memory — use [`Self::select`] in live loops).
     #[must_use]
     pub(crate) fn for_px_per_tile(px: f32) -> Self {
         if px < 1.2 {
@@ -93,6 +119,56 @@ impl VegLod {
             Self::Tree
         } else {
             Self::Fine
+        }
+    }
+
+    /// Hold the current band until zoom clearly crosses a widened threshold.
+    /// Stops Fine↔Tree↔Blob thrash (trees popping in/out) when `px_per_tile` wobbles at an edge.
+    #[must_use]
+    pub(crate) fn with_hysteresis(self, px: f32) -> Self {
+        // Nominal enters: Wash<1.2, Blob<4, Tree<10, Fine≥10. Exit margins ~15–20%.
+        match self {
+            Self::Fine => {
+                if px < 8.5 {
+                    Self::Tree
+                } else {
+                    Self::Fine
+                }
+            }
+            Self::Tree => {
+                if px >= 11.5 {
+                    Self::Fine
+                } else if px < 3.3 {
+                    Self::Blob
+                } else {
+                    Self::Tree
+                }
+            }
+            Self::Blob => {
+                if px >= 4.6 {
+                    Self::Tree
+                } else if px < 0.95 {
+                    Self::Wash
+                } else {
+                    Self::Blob
+                }
+            }
+            Self::Wash => {
+                if px >= 1.45 {
+                    Self::Blob
+                } else {
+                    Self::Wash
+                }
+            }
+        }
+    }
+
+    /// First frame uses the nominal band; later frames keep [`Self::with_hysteresis`].
+    #[must_use]
+    pub(crate) fn select(px: f32, held: Option<Self>) -> Self {
+        match held {
+            Some(h) => h.with_hysteresis(px),
+            None => Self::for_px_per_tile(px),
         }
     }
 
@@ -348,8 +424,32 @@ pub(crate) fn cell_probability(cover: Cover, density: f32) -> f32 {
     }
 }
 
-/// Merged vertex-colored triangle soup in tile space.
+/// Where [`push_symbol`] emits axis-aligned quads: merged mesh geometry (Wash / no-host fallback)
+/// or the packed GPU rows. One emitter, two sinks — the plant shapes are defined once.
+pub(crate) trait VegQuadSink {
+    fn quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: [f32; 4]);
+    fn symbol_done(&mut self);
+}
+
+/// GPU sink: one [`GpuVegQuadInstance`] per quad, painter order preserved.
 #[derive(Default)]
+pub(crate) struct VegQuadPack {
+    pub quads: Vec<GpuVegQuadInstance>,
+    pub symbols: usize,
+}
+
+impl VegQuadSink for VegQuadPack {
+    fn quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: [f32; 4]) {
+        self.quads.push(GpuVegQuadInstance::from_rect(x0, y0, x1, y1, c));
+    }
+
+    fn symbol_done(&mut self) {
+        self.symbols += 1;
+    }
+}
+
+/// Merged vertex-colored triangle soup in tile space.
+#[derive(Default, Debug, Clone)]
 pub(crate) struct VegGeometry {
     pub positions: Vec<[f32; 3]>,
     pub colors: Vec<[f32; 4]>,
@@ -371,6 +471,16 @@ impl VegGeometry {
         let d = self.vertex(x1, y1, c);
         let e = self.vertex(x0, y1, c);
         self.indices.extend_from_slice(&[a, b, d, a, d, e]);
+    }
+}
+
+impl VegQuadSink for VegGeometry {
+    fn quad(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, c: [f32; 4]) {
+        self.rect(x0, y0, x1, y1, c);
+    }
+
+    fn symbol_done(&mut self) {
+        self.symbols += 1;
     }
 }
 
@@ -522,14 +632,14 @@ const CROWN_R_PER_WIDTH: f32 = 0.64;
 const TACTICAL_CROWN_SHADE: f32 = -0.3;
 
 /// GPU-C — one axis-aligned instance quad (profile only scales radius; no polygon fan).
-fn crown_symbol(g: &mut VegGeometry, profile: CrownProfile, pos: Vec2, r: f32, c: [f32; 4]) {
+fn crown_symbol<S: VegQuadSink>(g: &mut S, profile: CrownProfile, pos: Vec2, r: f32, c: [f32; 4]) {
     let rr = match profile {
         CrownProfile::Round => r,
         CrownProfile::Cone => r * 1.15,
         CrownProfile::Column => r,
         CrownProfile::Spread => r * 1.05,
     };
-    g.rect(pos.x - rr, pos.y - rr, pos.x + rr, pos.y + rr, c);
+    g.quad(pos.x - rr, pos.y - rr, pos.x + rr, pos.y + rr, c);
 }
 
 /// Small deterministic per-instance variation shared by both views (flat symbols and voxel boxes), derived
@@ -561,12 +671,12 @@ fn shape_rgba(c: [f32; 3], a: f32, shade: f32) -> [f32; 4] {
 }
 
 /// Axis-aligned bar centred `(cx, cy)`, half sizes `(hx, hy)`.
-fn bar(g: &mut VegGeometry, cx: f32, cy: f32, hx: f32, hy: f32, c: [f32; 4]) {
-    g.rect(cx - hx, cy - hy, cx + hx, cy + hy, c);
+fn bar<S: VegQuadSink>(g: &mut S, cx: f32, cy: f32, hx: f32, hy: f32, c: [f32; 4]) {
+    g.quad(cx - hx, cy - hy, cx + hx, cy + hy, c);
 }
 
 /// Live tree: trunk (every band) under a crown quad that sits on top of it, offset by the instance lean.
-fn tree_symbol(g: &mut VegGeometry, s: &Site, sh: &TreeShape, v: &Variation, detailed: bool) {
+fn tree_symbol<S: VegQuadSink>(g: &mut S, s: &Site, sh: &TreeShape, v: &Variation, detailed: bool) {
     let (pos, i) = (s.inst.pos, &s.inst);
     let r = s.step * CROWN_R_PER_WIDTH * sh.crown_width * v.size;
     let old = sh.maturity == Maturity::Old;
@@ -592,7 +702,7 @@ fn tree_symbol(g: &mut VegGeometry, s: &Site, sh: &TreeShape, v: &Variation, det
     }
 }
 
-fn push_symbol(g: &mut VegGeometry, s: &Site, table: &VegSpeciesTable) {
+fn push_symbol<S: VegQuadSink>(g: &mut S, s: &Site, table: &VegSpeciesTable) {
     let (pos, step, i) = (s.inst.pos, s.step, &s.inst);
     let v = Variation::of(i.rand);
     let shade = v.tint;
@@ -658,7 +768,7 @@ fn push_symbol(g: &mut VegGeometry, s: &Site, table: &VegSpeciesTable) {
             bar(g, pos.x + v.dx * r, pos.y + 0.25 * r, 0.8 * r, 0.7 * r, rgba(0.45, 0.78, 0.28, 0.95, shade));
         }
     }
-    g.symbols += 1;
+    g.symbol_done();
 }
 
 /// Wash block edge in tiles. Coarse, but fine enough that a coast is not painted over.
@@ -727,12 +837,29 @@ fn wash_cover(view: &CellView, x0: u32, y0: u32, x1: u32, y1: u32) -> Option<Cov
 ///
 /// Rows that carry per-cell stand codes are drawn cell by cell (water and bare ground draw nothing, fire
 /// states are the sim's). A row without them falls back to its chunk-level cover.
+///
+/// Test helper: production re-samples through [`build_vegetation_geometry_impl`] with
+/// `emit_plants = false` (the draw stage owns plant geometry / GPU quads).
+#[cfg(test)]
 pub(crate) fn build_vegetation_geometry(
     rows: &[VegExtractRow],
     chunk: UVec2,
     lod: VegLod,
     window: Option<(IVec2, IVec2)>,
     table: &VegSpeciesTable,
+) -> (VegGeometry, VegLod, Vec<VegInstance>) {
+    build_vegetation_geometry_impl(rows, chunk, lod, window, table, true)
+}
+
+/// `emit_plants = false` skips per-plant geometry (the GPU path packs quads from the cached
+/// instances instead); Wash block geometry is always emitted.
+fn build_vegetation_geometry_impl(
+    rows: &[VegExtractRow],
+    chunk: UVec2,
+    lod: VegLod,
+    window: Option<(IVec2, IVec2)>,
+    table: &VegSpeciesTable,
+    emit_plants: bool,
 ) -> (VegGeometry, VegLod, Vec<VegInstance>) {
     let mut visible: Vec<&VegExtractRow> = rows
         .iter()
@@ -805,8 +932,10 @@ pub(crate) fn build_vegetation_geometry(
         instances.clear();
         sample_row_instances(row, chunk, lod.step_tiles(), &mut instances);
         all_instances.extend_from_slice(&instances);
-        for inst in &instances {
-            push_symbol(&mut g, &Site { lod, step, inst: *inst }, table);
+        if emit_plants {
+            for inst in &instances {
+                push_symbol(&mut g, &Site { lod, step, inst: *inst }, table);
+            }
         }
     }
     (g, lod, all_instances)
@@ -836,6 +965,26 @@ pub(crate) fn geometry_from_veg_instances(
         push_symbol(&mut g, &Site { lod, step, inst: *inst }, table);
     }
     g
+}
+
+/// RND-02 GPU-C.2 — pack (already frustum-filtered) instances straight into GPU quad rows.
+/// Same emitter as [`geometry_from_veg_instances`] (shared [`push_symbol`]), different sink.
+#[must_use]
+pub(crate) fn pack_veg_instances_gpu(
+    instances: &[VegInstance],
+    lod: VegLod,
+    table: &VegSpeciesTable,
+) -> VegQuadPack {
+    let mut pack = VegQuadPack::default();
+    if lod == VegLod::Wash || instances.is_empty() {
+        return pack;
+    }
+    let step = lod.step_tiles() as f32;
+    pack.quads.reserve(instances.len() * 3);
+    for inst in instances {
+        push_symbol(&mut pack, &Site { lod, step, inst: *inst }, table);
+    }
+    pack
 }
 
 /// Sphere radius proxy for a veg crown (half-step).
@@ -907,17 +1056,33 @@ fn extract_content_hash(rows: &[VegExtractRow], chunk: UVec2) -> u64 {
     h
 }
 
+/// Sampler memory (stage 1).
 #[derive(Default)]
-pub(crate) struct LayerState {
+pub(crate) struct SampleState {
     /// Content + LOD + snapped sample window (re-sample extract).
     sample_key: Option<u64>,
-    /// Frustum / draw fingerprint (rebuild mesh from cached instances only).
-    draw_key: Option<u64>,
     content_hash: u64,
-    cached_lod: Option<VegLod>,
+    /// Last selected band (hysteresis input).
+    held_lod: Option<VegLod>,
+}
+
+/// Draw-stage memory (stage 2).
+#[derive(Default)]
+pub(crate) struct DrawState {
+    /// Revision + quantized frustum fingerprint (re-pack from cached instances only).
+    draw_key: Option<u64>,
+    /// The layer is currently told to show non-empty mesh geometry (Wash / fallback).
+    mesh_shown: bool,
+}
+
+/// `Mesh2d` layer memory (stage 3).
+#[derive(Default)]
+pub(crate) struct LayerState {
     mesh: Option<Handle<Mesh>>,
     material: Option<Handle<ColorMaterial>>,
-    last_empty: bool,
+    /// Last [`VegMeshFeed::revision`] consumed.
+    feed_revision: u64,
+    drawable: bool,
 }
 
 /// Visible chunk range plus a margin, or `None` when no camera fit exists yet.
@@ -945,34 +1110,38 @@ fn px_per_tile(trace: &MainWorldCameraOrthoTrace) -> f32 {
     }
 }
 
-pub(crate) fn sync_world_map_vegetation(
-    mut commands: Commands,
+/// Run condition: vegetation sampling / packing only runs for the tactical flat map. PixelWorld3D
+/// draws its own voxel stands from the same extract rows.
+fn world_presentation_is_tactical(mode: Option<Res<WorldPresentationMode>>) -> bool {
+    mode.as_deref().is_none_or(|m| m.is_tactical())
+}
+
+/// Stable hash of the sample inputs that are not the extract rows.
+fn sample_window_key(window: Option<(IVec2, IVec2)>) -> u64 {
+    window.map_or(0, |(lo, hi)| {
+        mix64(
+            (lo.x as u32 as u64)
+                ^ ((lo.y as u32 as u64) << 16)
+                ^ ((hi.x as u32 as u64) << 32)
+                ^ ((hi.y as u32 as u64) << 48),
+        )
+    })
+}
+
+/// Stage 1 — re-sample the extract into [`VegetationInstanceFrame`] on content / LOD / snapped
+/// window change. Never touches meshes or GPU buffers.
+pub(crate) fn sample_world_map_vegetation(
     base: Res<State<BaseState>>,
-    mode: Option<Res<WorldPresentationMode>>,
     frame: Option<Res<VegetationExtractFrame>>,
     table: Res<VegSpeciesTable>,
     trace: Option<Res<MainWorldCameraOrthoTrace>>,
-    cam: Option<Res<crate::render::extraction::extracted_camera_metrics::ExtractedCameraMetrics>>,
     matrices: Query<&ChunkCellMatrix>,
-    mut layer: Query<(Entity, &mut Visibility, &Mesh2d), With<WorldMapVegetationLayer>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-    mut veg_instances: ResMut<VegetationInstanceFrame>,
-    mut state: Local<LayerState>,
+    mut veg: ResMut<VegetationInstanceFrame>,
+    mut state: Local<SampleState>,
 ) {
     if !matches!(base.get(), BaseState::Simulation) {
-        for (e, _, _) in &layer {
-            commands.entity(e).despawn();
-        }
         state.sample_key = None;
-        state.draw_key = None;
-        return;
-    }
-    // PixelWorld3D has its own LG-5 atlas stamps. Hide, keep the built mesh for the way back.
-    if mode.as_deref().is_some_and(|m| !m.is_tactical()) {
-        for (_, mut vis, _) in &mut layer {
-            vis.set_if_neq(Visibility::Hidden);
-        }
+        state.held_lod = None;
         return;
     }
     let Some(frame) = frame else {
@@ -989,102 +1158,177 @@ pub(crate) fn sync_world_map_vegetation(
     }
     let default_trace = MainWorldCameraOrthoTrace::default();
     let trace = trace.as_deref().unwrap_or(&default_trace);
-    let lod = VegLod::for_px_per_tile(px_per_tile(trace));
+    let lod = VegLod::select(px_per_tile(trace), state.held_lod);
+    state.held_lod = Some(lod);
     let window = if lod == VegLod::Wash {
         None
     } else {
         chunk_window_snapped(trace, chunk)
     };
-    let window_key = window.map_or(0, |(lo, hi)| {
-        mix64(
-            (lo.x as u32 as u64)
-                ^ ((lo.y as u32 as u64) << 16)
-                ^ ((hi.x as u32 as u64) << 32)
-                ^ ((hi.y as u32 as u64) << 48),
-        )
-    });
-    let sample_key = mix64(state.content_hash ^ (lod as u64) ^ window_key);
+    let sample_key = mix64(state.content_hash ^ (lod as u64) ^ sample_window_key(window));
+    if state.sample_key == Some(sample_key) {
+        return;
+    }
+    state.sample_key = Some(sample_key);
+    // Plant geometry is not built here: the GPU path packs quads from the cached instances and the
+    // no-host fallback meshes the filtered subset. Only Wash block geometry comes back.
+    let (geo, used_lod, instances) =
+        build_vegetation_geometry_impl(&frame.rows, chunk, lod, window, &table, false);
+    veg.instances = instances;
+    veg.revision = veg.revision.wrapping_add(1);
+    veg.lod = Some(used_lod);
+    veg.wash = (used_lod == VegLod::Wash).then_some(geo);
+}
 
-    let material = state
-        .material
-        .get_or_insert_with(|| materials.add(ColorMaterial::from_color(Color::WHITE)))
-        .clone();
+/// Draw fingerprint for one revision: quantized frustum planes so tiny camera jitter does not
+/// re-pack. Wash and no-frustum frames key on the revision alone.
+fn veg_draw_key(
+    revision: u64,
+    gpu_path: bool,
+    frustum: Option<&crate::render::culling::FrustumPlanes>,
+) -> u64 {
+    let mut h = mix64(revision ^ (u64::from(gpu_path) << 63));
+    if let Some(fr) = frustum {
+        for p in &fr.planes {
+            h = mix64(
+                h ^ (((p.d * 4.0).round() as i32) as u32 as u64)
+                    ^ ((((p.n.x * 64.0).round() as i32) as u32 as u64) << 16),
+            );
+        }
+    }
+    h
+}
 
-    let frustum = cam.as_ref().and_then(|c| {
-        if c.view_proj == Mat4::IDENTITY {
-            None
-        } else {
-            Some(crate::render::culling::FrustumPlanes::from_view_proj(c.view_proj))
+fn publish_veg_quads(
+    out: &mut VegGpuQuadFrame,
+    quads: Vec<GpuVegQuadInstance>,
+    symbols: u32,
+    counters: (u32, u32, u32),
+) {
+    out.quads = std::sync::Arc::new(quads);
+    out.revision = out.revision.wrapping_add(1);
+    out.symbols = symbols;
+    (out.submitted, out.visible, out.culled) = counters;
+}
+
+/// Stage 2 — frustum-filter the cached instances and publish the draw: packed GPU quads
+/// ([`VegGpuQuadFrame`]) when a Core2d overlay host exists, else (and for Wash) mesh geometry via
+/// [`VegMeshFeed`]. Runs only when the revision or the quantized frustum changed.
+pub(crate) fn pack_world_map_vegetation_draw(
+    base: Res<State<BaseState>>,
+    veg: Res<VegetationInstanceFrame>,
+    table: Res<VegSpeciesTable>,
+    cam: Option<Res<ExtractedCameraMetrics>>,
+    host: Option<Res<RttCore2dOverlayHostState>>,
+    mut quads: ResMut<VegGpuQuadFrame>,
+    mut feed: ResMut<VegMeshFeed>,
+    mut state: Local<DrawState>,
+) {
+    if !matches!(base.get(), BaseState::Simulation) {
+        state.draw_key = None;
+        if quads.symbols != 0 || !quads.quads.is_empty() {
+            publish_veg_quads(&mut quads, Vec::new(), 0, (0, 0, 0));
         }
-    });
-    let draw_key = match frustum {
-        Some(fr) => {
-            // Quantize plane distances so tiny camera jitter does not thrash the mesh.
-            let mut h = sample_key;
-            for p in &fr.planes {
-                h = mix64(
-                    h ^ (((p.d * 4.0).round() as i32) as u32 as u64)
-                        ^ ((((p.n.x * 64.0).round() as i32) as u32 as u64) << 16),
-                );
-            }
-            h
-        }
-        None => sample_key,
+        return;
+    }
+    let Some(used_lod) = veg.lod else {
+        return;
     };
-
-    let need_sample = state.sample_key != Some(sample_key);
-    let need_draw = need_sample || state.draw_key != Some(draw_key);
-
-    if need_sample {
-        let (geo, used_lod, instances) =
-            build_vegetation_geometry(&frame.rows, chunk, lod, window, &table);
-        veg_instances.instances = instances;
-        veg_instances.revision = veg_instances.revision.wrapping_add(1);
-        state.cached_lod = Some(used_lod);
-        state.sample_key = Some(sample_key);
-        if used_lod == VegLod::Wash {
-            // Wash has no per-plant instances — keep the sampled mesh as-is.
-            let symbols = geo.symbols as u32;
-            let drawable = geo.symbols > 0
-                && crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, geometry_to_mesh(geo));
-            state.last_empty = !drawable;
-            veg_instances.symbols = if drawable { symbols } else { 0 };
-            veg_instances.submitted = 0;
-            veg_instances.visible = 0;
-            veg_instances.culled = 0;
-            state.draw_key = Some(draw_key);
-        }
-    }
-
-    if need_draw && state.cached_lod.is_some_and(|l| l != VegLod::Wash) {
-        let used_lod = state.cached_lod.unwrap_or(lod);
-        let (visible, submitted, culled) = match frustum.as_ref() {
-            Some(fr) => frustum_filter_veg_instances(&veg_instances.instances, used_lod, fr),
-            None => (
-                veg_instances.instances.clone(),
-                veg_instances.instances.len() as u32,
-                0,
-            ),
-        };
-        veg_instances.submitted = submitted;
-        veg_instances.visible = visible.len() as u32;
-        veg_instances.culled = culled;
-        let geo = geometry_from_veg_instances(&visible, used_lod, &table);
-        veg_instances.symbols = geo.symbols as u32;
-        let drawable = geo.symbols > 0
-            && crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, geometry_to_mesh(geo));
-        state.last_empty = !drawable;
-        state.draw_key = Some(draw_key);
-    }
-
-    let want = if state.last_empty {
-        Visibility::Hidden
+    let gpu_path = host.as_deref().is_some_and(|h| h.host_present);
+    let frustum = if used_lod == VegLod::Wash {
+        None
     } else {
+        cam.as_deref().and_then(|c| {
+            (c.view_proj != Mat4::IDENTITY)
+                .then(|| crate::render::culling::FrustumPlanes::from_view_proj(c.view_proj))
+        })
+    };
+    let draw_key = veg_draw_key(veg.revision, gpu_path, frustum.as_ref());
+    if state.draw_key == Some(draw_key) {
+        return;
+    }
+    state.draw_key = Some(draw_key);
+
+    if used_lod == VegLod::Wash {
+        // Wash has no per-plant instances — the sampled block mesh is the draw.
+        let symbols = veg.wash.as_ref().map_or(0, |g| g.symbols as u32);
+        publish_veg_quads(&mut quads, Vec::new(), symbols, (0, 0, 0));
+        state.mesh_shown = veg.wash.as_ref().is_some_and(|g| g.symbols > 0);
+        feed.geometry = veg.wash.clone();
+        feed.revision = feed.revision.wrapping_add(1);
+        return;
+    }
+
+    let (visible, submitted, culled) = match frustum.as_ref() {
+        Some(fr) => frustum_filter_veg_instances(&veg.instances, used_lod, fr),
+        None => (veg.instances.clone(), veg.instances.len() as u32, 0),
+    };
+    let counters = (submitted, visible.len() as u32, culled);
+    if gpu_path {
+        let pack = pack_veg_instances_gpu(&visible, used_lod, &table);
+        publish_veg_quads(&mut quads, pack.quads, pack.symbols as u32, counters);
+        if state.mesh_shown {
+            // Leaving Wash / fallback: tell the layer to hide its mesh once.
+            state.mesh_shown = false;
+            feed.geometry = None;
+            feed.revision = feed.revision.wrapping_add(1);
+        }
+    } else {
+        let geo = geometry_from_veg_instances(&visible, used_lod, &table);
+        publish_veg_quads(&mut quads, Vec::new(), geo.symbols as u32, counters);
+        state.mesh_shown = geo.symbols > 0;
+        feed.geometry = state.mesh_shown.then_some(geo);
+        feed.revision = feed.revision.wrapping_add(1);
+    }
+}
+
+/// Stage 3 — the `Mesh2d` layer entity: uploads the fed geometry (Wash / no-host fallback) and
+/// hides itself when the GPU path (or nothing) is drawing.
+pub(crate) fn apply_world_map_vegetation_layer(
+    mut commands: Commands,
+    base: Res<State<BaseState>>,
+    mode: Option<Res<WorldPresentationMode>>,
+    mut feed: ResMut<VegMeshFeed>,
+    mut layer: Query<(Entity, &mut Visibility, &Mesh2d), With<WorldMapVegetationLayer>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut state: Local<LayerState>,
+) {
+    if !matches!(base.get(), BaseState::Simulation) {
+        for (e, _, _) in &layer {
+            commands.entity(e).despawn();
+        }
+        return;
+    }
+    // PixelWorld3D has its own LG-5 atlas stamps. Hide, keep the built mesh for the way back.
+    if mode.as_deref().is_some_and(|m| !m.is_tactical()) {
+        for (_, mut vis, _) in &mut layer {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    }
+    if feed.revision != state.feed_revision {
+        state.feed_revision = feed.revision;
+        state.drawable = match feed.geometry.take() {
+            Some(geo) => {
+                geo.symbols > 0
+                    && crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, geometry_to_mesh(geo))
+            }
+            None => false,
+        };
+    }
+    let want = if state.drawable {
         Visibility::Visible
+    } else {
+        Visibility::Hidden
     };
     let Some(mesh_handle) = state.mesh.clone() else {
         return;
     };
+    let material = state
+        .material
+        .get_or_insert_with(|| materials.add(ColorMaterial::from_color(Color::WHITE)))
+        .clone();
 
     if layer.is_empty() {
         commands.spawn((
@@ -1109,9 +1353,19 @@ pub struct WorldMapVegetationMeshPlugin;
 
 impl Plugin for WorldMapVegetationMeshPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<VegetationInstanceFrame>().add_systems(
+        app.init_resource::<VegetationInstanceFrame>().init_resource::<VegMeshFeed>();
+        // RND-02 GPU-C.2: quad frame + extract + storage upload + Core2d draw (render sub-app only).
+        register_veg_quad_instance_storage_upload(app);
+        register_veg_instanced_draw(app);
+        app.add_systems(
             Update,
-            sync_world_map_vegetation.after(VegetationExtractFrameSet::BuildProfiles),
+            (
+                sample_world_map_vegetation.run_if(world_presentation_is_tactical),
+                pack_world_map_vegetation_draw.run_if(world_presentation_is_tactical),
+                apply_world_map_vegetation_layer,
+            )
+                .chain()
+                .after(VegetationExtractFrameSet::BuildProfiles),
         );
     }
 }
@@ -1394,6 +1648,19 @@ mod tests {
     }
 
     #[test]
+    fn veg_lod_hysteresis_holds_band_across_nominal_edge() {
+        // At the Fine enter edge (10), Fine holds until well below; Tree needs a clear climb.
+        assert_eq!(VegLod::Fine.with_hysteresis(9.5), VegLod::Fine);
+        assert_eq!(VegLod::Fine.with_hysteresis(8.0), VegLod::Tree);
+        assert_eq!(VegLod::Tree.with_hysteresis(10.5), VegLod::Tree);
+        assert_eq!(VegLod::Tree.with_hysteresis(11.5), VegLod::Fine);
+        assert_eq!(VegLod::Tree.with_hysteresis(3.5), VegLod::Tree);
+        assert_eq!(VegLod::Tree.with_hysteresis(3.0), VegLod::Blob);
+        assert_eq!(VegLod::select(12.0, None), VegLod::Fine);
+        assert_eq!(VegLod::select(9.5, Some(VegLod::Fine)), VegLod::Fine);
+    }
+
+    #[test]
     fn window_culls_chunks_and_classify_reads_stand_type() {
         let chunk = UVec2::splat(32);
         let rows = known_rows();
@@ -1485,8 +1752,7 @@ mod tests {
             ..Default::default()
         };
         app.insert_resource(frame);
-        app.init_resource::<VegetationInstanceFrame>();
-        app.add_systems(Update, sync_world_map_vegetation);
+        app.add_plugins(WorldMapVegetationMeshPlugin);
         app.world_mut()
             .resource_mut::<NextState<BaseState>>()
             .set(BaseState::Simulation);
@@ -1523,5 +1789,171 @@ mod tests {
             WorldPresentationKind::TacticalFlat2D;
         app.update();
         assert_eq!(vis(&mut app), vec![Visibility::Visible]);
+    }
+
+    // ---- RND-02 GPU-C.2: GPU quad path ---------------------------------------------------------
+
+    /// Trace for a 64×64-tile view at `px` screen pixels per tile (Fine ≥ 10, Wash < 1).
+    fn veg_trace(px: f32) -> MainWorldCameraOrthoTrace {
+        MainWorldCameraOrthoTrace {
+            fixed_width: 64.0,
+            fixed_height: 64.0,
+            view_pixels: Vec2::splat(64.0 * px),
+            camera_center: Vec2::splat(32.0),
+            ..Default::default()
+        }
+    }
+
+    fn gpu_app(host: bool, px: f32) -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin, AssetPlugin::default()));
+        app.init_asset::<Mesh>();
+        app.init_asset::<ColorMaterial>();
+        app.insert_resource(VegSpeciesTable::default());
+        app.init_state::<BaseState>();
+        app.insert_resource(WorldPresentationMode::default());
+        app.insert_resource(VegetationExtractFrame { rows: known_rows(), ..Default::default() });
+        app.insert_resource(veg_trace(px));
+        if host {
+            app.insert_resource(RttCore2dOverlayHostState { host_present: true });
+        }
+        app.add_plugins(WorldMapVegetationMeshPlugin);
+        app.world_mut().resource_mut::<NextState<BaseState>>().set(BaseState::Simulation);
+        app.update();
+        app.update();
+        app
+    }
+
+    fn layer_vis(app: &mut App) -> Vec<Visibility> {
+        let mut q = app.world_mut().query_filtered::<&Visibility, With<WorldMapVegetationLayer>>();
+        q.iter(app.world()).copied().collect()
+    }
+
+    fn ortho_view_proj(x0: f32, x1: f32) -> Mat4 {
+        Mat4::orthographic_rh_gl(x0, x1, 0.0, 64.0, -100.0, 100.0)
+    }
+
+    fn set_view_proj(app: &mut App, vp: Mat4) {
+        app.insert_resource(ExtractedCameraMetrics { view_proj: vp, ..Default::default() });
+    }
+
+    #[test]
+    fn gpu_pack_matches_mesh_quads_one_for_one() {
+        let table = VegSpeciesTable::default();
+        let covers = [
+            Cover::Grass,
+            Cover::Shrub,
+            Cover::YoungForest,
+            Cover::OldGrowth,
+            Cover::Burning,
+            Cover::Burnt,
+            Cover::Dead,
+            Cover::Regrowth,
+        ];
+        let instances: Vec<VegInstance> = covers
+            .iter()
+            .enumerate()
+            .map(|(i, cover)| VegInstance {
+                pos: Vec2::new(8.5 + i as f32, 9.5),
+                cover: *cover,
+                species: 2,
+                rand: 0.1 + 0.1 * i as f32,
+                riparian: i % 2 == 0,
+                burn_phase: (i % 3) as u8,
+            })
+            .collect();
+        for lod in [VegLod::Fine, VegLod::Tree, VegLod::Blob] {
+            let geo = geometry_from_veg_instances(&instances, lod, &table);
+            let pack = pack_veg_instances_gpu(&instances, lod, &table);
+            assert_eq!(pack.symbols, geo.symbols, "{lod:?}");
+            assert_eq!(pack.quads.len() * 4, geo.positions.len(), "{lod:?} quad count");
+            for (i, q) in pack.quads.iter().enumerate() {
+                let v = &geo.positions[i * 4..i * 4 + 4];
+                let (x0, y0, x1, y1) = (v[0][0], v[0][1], v[1][0], v[2][1]);
+                let want = [(x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0) * 0.5, (y1 - y0) * 0.5];
+                for k in 0..4 {
+                    assert!((q.center_half[k] - want[k]).abs() < 1e-5, "{lod:?} quad {i} lane {k}");
+                }
+                assert_eq!(q.color, geo.colors[i * 4], "{lod:?} quad {i} colour");
+            }
+        }
+        assert!(pack_veg_instances_gpu(&instances, VegLod::Wash, &table).quads.is_empty());
+        assert!(pack_veg_instances_gpu(&[], VegLod::Fine, &table).quads.is_empty());
+    }
+
+    #[test]
+    fn fine_with_host_packs_gpu_quads_and_builds_no_mesh() {
+        let mut app = gpu_app(true, 16.0);
+        let quads = app.world().resource::<VegGpuQuadFrame>().clone();
+        assert!(!quads.quads.is_empty(), "Fine packs quads");
+        assert!(quads.symbols > 0);
+        assert_eq!(quads.submitted, quads.visible, "no frustum yet: nothing culled");
+        assert_eq!(quads.culled, 0);
+        assert_eq!(app.world().resource::<VegetationInstanceFrame>().lod, Some(VegLod::Fine));
+        assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 0, "Fine path uploads no Mesh");
+        assert!(layer_vis(&mut app).iter().all(|v| *v == Visibility::Hidden));
+    }
+
+    #[test]
+    fn pan_updates_frustum_counters_and_quads_without_resample_or_mesh() {
+        let mut app = gpu_app(true, 16.0);
+        let samples = app.world().resource::<VegetationInstanceFrame>().revision;
+        let base_rev = app.world().resource::<VegGpuQuadFrame>().revision;
+        let all = app.world().resource::<VegGpuQuadFrame>().quads.len();
+
+        set_view_proj(&mut app, ortho_view_proj(0.0, 20.0));
+        app.update();
+        let a = app.world().resource::<VegGpuQuadFrame>().clone();
+        assert!(a.revision != base_rev, "pan re-packs");
+        assert!(a.culled > 0 && a.visible < a.submitted, "frustum culled instances");
+        assert_eq!(a.visible + a.culled, a.submitted);
+        assert!(a.quads.len() < all, "culled plants drop their quads");
+        assert!(!a.quads.is_empty());
+
+        set_view_proj(&mut app, ortho_view_proj(30.0, 50.0));
+        app.update();
+        let b = app.world().resource::<VegGpuQuadFrame>().clone();
+        assert!(b.revision != a.revision, "second pan re-packs");
+        assert_eq!(b.visible + b.culled, b.submitted);
+        assert_ne!(b.quads.as_slice(), a.quads.as_slice(), "different window, different quads");
+
+        // Same frustum again: nothing republished.
+        app.update();
+        assert_eq!(app.world().resource::<VegGpuQuadFrame>().revision, b.revision);
+
+        assert_eq!(
+            app.world().resource::<VegetationInstanceFrame>().revision,
+            samples,
+            "pan inside the sample window never re-samples the extract"
+        );
+        assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 0, "pan never builds a Mesh");
+    }
+
+    #[test]
+    fn no_overlay_host_keeps_mesh_fallback_for_fine() {
+        let mut app = gpu_app(false, 16.0);
+        let quads = app.world().resource::<VegGpuQuadFrame>().clone();
+        assert!(quads.quads.is_empty(), "no host: nothing for the GPU pass");
+        assert!(quads.symbols > 0);
+        assert_eq!(layer_vis(&mut app), vec![Visibility::Visible]);
+        assert_eq!(app.world().resource::<Assets<Mesh>>().len(), 1);
+    }
+
+    #[test]
+    fn wash_stays_mesh2d_and_leaving_wash_hides_it_for_gpu_bands() {
+        // Start at Wash: block mesh, no quads.
+        let mut app = gpu_app(true, 0.5);
+        assert_eq!(app.world().resource::<VegetationInstanceFrame>().lod, Some(VegLod::Wash));
+        assert!(app.world().resource::<VegGpuQuadFrame>().quads.is_empty());
+        assert_eq!(layer_vis(&mut app), vec![Visibility::Visible]);
+
+        // Zoom in: hysteresis walks Wash → Blob → Tree → Fine one band per update.
+        app.insert_resource(veg_trace(16.0));
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<VegetationInstanceFrame>().lod, Some(VegLod::Fine));
+        assert!(!app.world().resource::<VegGpuQuadFrame>().quads.is_empty());
+        assert_eq!(layer_vis(&mut app), vec![Visibility::Hidden], "GPU path active: Mesh2d hidden");
     }
 }

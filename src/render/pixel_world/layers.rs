@@ -81,10 +81,15 @@ pub(crate) struct TreeLayerState {
     chunks: HashMap<IVec2, TreeChunkSlot>,
     /// Reused site buffer for chunk rebuilds.
     scratch: Vec<VegInstance>,
+    /// Last veg LOD band (hysteresis — stops Fine↔Tree density pop on zoom wobble).
+    held_lod: Option<VegLod>,
 }
 
 /// Chunk meshes rebuilt per frame (nearest first); the rest wait a frame.
 const TREE_CHUNKS_PER_FRAME: usize = 48;
+/// When the LOD band actually changes, remesh many chunks in one frame so the forest
+/// does not crawl Fine→Tree over many frames (looks like trees popping in/out).
+const TREE_CHUNKS_LOD_BURST: usize = 256;
 
 /// Crown / trunk sizes scale with the sampling step so a coarse band still reads as forest.
 fn step_scale(step: u32) -> f32 {
@@ -93,6 +98,28 @@ fn step_scale(step: u32) -> f32 {
         2 => 1.7,
         4 => 3.0,
         _ => 5.5,
+    }
+}
+
+/// Soft scale inside a held LOD band so crowns ease toward the neighboring band's size
+/// before density flips (less of a hard pop at Fine↔Tree / Tree↔Blob edges).
+fn tree_display_scale(px: f32, lod: VegLod) -> f32 {
+    let base = step_scale(lod.step_tiles().max(1));
+    match lod {
+        VegLod::Fine => {
+            // Enter Fine at ~11.5; exit toward Tree at 8.5. Blend size down→up into Tree's 1.7.
+            let t = ((px - 8.5) / (16.0 - 8.5)).clamp(0.0, 1.0);
+            1.7 + (base - 1.7) * t
+        }
+        VegLod::Tree => {
+            let t = ((px - 3.3) / (11.5 - 3.3)).clamp(0.0, 1.0);
+            2.6 + (1.15 - 2.6) * t
+        }
+        VegLod::Blob => {
+            let t = ((px - 0.95) / (4.6 - 0.95)).clamp(0.0, 1.0);
+            4.2 + (2.2 - 4.2) * t
+        }
+        VegLod::Wash => 5.5,
     }
 }
 
@@ -218,6 +245,7 @@ pub(crate) fn build_tree_chunk(
     field: &PixelWorldTerrainField,
     table: &VegSpeciesTable,
     scratch: &mut Vec<VegInstance>,
+    px_per_tile: f32,
 ) -> MeshBuf {
     let mut buf = MeshBuf::default();
     // Prefer per-cell stand codes when ready; otherwise sample from row density so trees
@@ -226,7 +254,7 @@ pub(crate) fn build_tree_chunk(
         VegLod::Wash => 8,
         other => other.step_tiles().max(1),
     };
-    let k = step_scale(step);
+    let k = tree_display_scale(px_per_tile, lod);
     scratch.clear();
     sample_row_instances(row, chunk, step, scratch);
     for inst in scratch.iter() {
@@ -241,7 +269,7 @@ pub(crate) fn build_tree_chunk(
     buf
 }
 
-fn tree_chunk_key(row: &VegExtractRow, lod: VegLod, field_rev: u64) -> u64 {
+fn tree_chunk_key(row: &VegExtractRow, lod: VegLod, field_rev: u64, scale_bucket: u64) -> u64 {
     let burn = if row.burn_active { u64::from(row.frame_index / 3) + 1 } else { 0 };
     mix64(
         u64::from(row.cells_rev)
@@ -249,7 +277,8 @@ fn tree_chunk_key(row: &VegExtractRow, lod: VegLod, field_rev: u64) -> u64 {
             ^ (lod as u64) << 32
             ^ burn << 40
             ^ field_rev.wrapping_mul(0x9E37_79B9)
-            ^ ((row.modifiers.mean_density.clamp(0.0, 1.0) * 16.0) as u64) << 56,
+            ^ ((row.modifiers.mean_density.clamp(0.0, 1.0) * 16.0) as u64) << 56
+            ^ scale_bucket.wrapping_mul(0xC2B2_AE3D_27D4_EB4F),
     )
 }
 
@@ -292,7 +321,9 @@ pub(crate) fn sync_pixel_world_trees(
         .map(|m| m.size)
         .filter(|s| s.x > 0 && s.y > 0)
         .unwrap_or(UVec2::splat(CHUNK_TILES_SIM));
-    let lod = VegLod::for_px_per_tile(cam.px_per_tile);
+    let lod = VegLod::select(cam.px_per_tile, state.held_lod);
+    let lod_changed = state.held_lod.is_some_and(|h| h != lod);
+    state.held_lod = Some(lod);
     let material = state
         .material
         .get_or_insert_with(|| {
@@ -332,11 +363,17 @@ pub(crate) fn sync_pixel_world_trees(
         k
     });
 
-    let mut budget = TREE_CHUNKS_PER_FRAME;
+    let mut budget = if lod_changed {
+        TREE_CHUNKS_LOD_BURST.max(wanted.len())
+    } else {
+        TREE_CHUNKS_PER_FRAME
+    };
+    // Coarse crown-scale buckets (~0.25 steps) so zoom eases size without thrashing every frame.
+    let scale_bucket = (tree_display_scale(cam.px_per_tile, lod) * 4.0).round() as u64;
     for (_, row) in wanted {
         // Trees stand on `field.ground` only: key on the ground revision. `revision` bumps on
         // every water rebuild, which re-meshed every tree chunk per water tick (flicker).
-        let key = tree_chunk_key(row, lod, field.ground_revision);
+        let key = tree_chunk_key(row, lod, field.ground_revision, scale_bucket);
         if state.chunks.get(&row.coord).is_some_and(|s| s.key == key) {
             continue;
         }
@@ -344,7 +381,15 @@ pub(crate) fn sync_pixel_world_trees(
             break;
         }
         budget -= 1;
-        let buf = build_tree_chunk(row, chunk, lod, field.as_ref(), &table, &mut state.scratch);
+        let buf = build_tree_chunk(
+            row,
+            chunk,
+            lod,
+            field.as_ref(),
+            &table,
+            &mut state.scratch,
+            cam.px_per_tile,
+        );
         let prev = state.chunks.remove(&row.coord);
         let slot = publish_tree_chunk(&mut commands, &mut meshes, &material, prev, buf, key);
         state.chunks.insert(row.coord, slot);
@@ -715,6 +760,7 @@ pub(crate) fn sync_pixel_world_sites(
         &ConstructionSite,
         &SiteFootprint,
         Option<&crate::construction::DamBody>,
+        Option<&crate::construction::SiteColumnIntegrity>,
         Option<&crate::construction::DestructibleDamage>,
     )>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -724,21 +770,27 @@ pub(crate) fn sync_pixel_world_sites(
     if !pixel_world_on(&mode, &cam, &field) {
         return;
     }
-    // Per-column remaining height: dams from their column integrity (DW-3), other sites from
-    // their damage stage (D-1: a damaged building shows broken columns before it collapses).
+    // Per-column remaining height: dams (DW-3) → blast-carved SiteColumnIntegrity → stage pattern
+    // (D-1 fallback when fire/flood stamped a ladder without a carve).
     let col_fracs = |dam: Option<&crate::construction::DamBody>,
+                     cols: Option<&crate::construction::SiteColumnIntegrity>,
                      dmg: Option<&crate::construction::DestructibleDamage>,
                      tiles: &[IVec2]|
      -> Option<Vec<f32>> {
         if let Some(d) = dam {
             return Some(d.column_integrity.iter().map(|i| crate::construction::dam_column_crest_fraction(*i)).collect());
         }
+        if let Some(c) = cols {
+            if c.columns.len() == tiles.len() {
+                return Some(c.columns.clone());
+            }
+        }
         dmg.and_then(|d| damage_stage_column_fracs(d.stage, tiles))
     };
     let mut key = mix64(field.revision ^ mask.as_ref().map_or(0, |m| m.revision));
-    for (e, planned, site, fp, dam, damage) in &sites {
+    for (e, planned, site, fp, dam, cols, damage) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
-        let dmg = col_fracs(dam, damage, &fp.tiles)
+        let dmg = col_fracs(dam, cols, damage, &fp.tiles)
             .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
         key = mix64(
             key ^ dmg ^ e.to_bits()
@@ -754,8 +806,8 @@ pub(crate) fn sync_pixel_world_sites(
     state.key = Some(key);
     let mut buf = MeshBuf::default();
     let mask_ref = mask.as_deref();
-    for (_, planned, site, fp, dam, damage) in &sites {
-        let fr = col_fracs(dam, damage, &fp.tiles);
+    for (_, planned, site, fp, dam, cols, damage) in &sites {
+        let fr = col_fracs(dam, cols, damage, &fp.tiles);
         build_site(&mut buf, planned, site, fp, field.as_ref(), mask_ref, fr.as_deref());
     }
     let material = state
@@ -1689,20 +1741,34 @@ mod tests {
 
     fn build(row: &VegExtractRow, lod: VegLod) -> (MeshBuf, usize) {
         let mut scratch = Vec::new();
-        let buf = build_tree_chunk(row, UVec2::splat(CHUNK), lod, &flat_field(), &VegSpeciesTable::default(), &mut scratch);
+        let px = match lod {
+            VegLod::Fine => 14.0,
+            VegLod::Tree => 7.0,
+            VegLod::Blob => 2.5,
+            VegLod::Wash => 0.8,
+        };
+        let buf = build_tree_chunk(
+            row,
+            UVec2::splat(CHUNK),
+            lod,
+            &flat_field(),
+            &VegSpeciesTable::default(),
+            &mut scratch,
+            px,
+        );
         (buf, scratch.len())
     }
 
     #[test]
     fn burn_tick_does_not_change_key_of_unburnt_chunk() {
         let mut r = row(|_| 0);
-        let k0 = tree_chunk_key(&r, VegLod::Fine, 7);
+        let k0 = tree_chunk_key(&r, VegLod::Fine, 7, 4);
         r.frame_index = 5;
-        assert_eq!(k0, tree_chunk_key(&r, VegLod::Fine, 7), "no burn: frame tick is ignored");
+        assert_eq!(k0, tree_chunk_key(&r, VegLod::Fine, 7, 4), "no burn: frame tick is ignored");
         r.burn_active = true;
-        let a = tree_chunk_key(&r, VegLod::Fine, 7);
+        let a = tree_chunk_key(&r, VegLod::Fine, 7, 4);
         r.frame_index = 8;
-        assert_ne!(a, tree_chunk_key(&r, VegLod::Fine, 7), "burning chunk animates");
+        assert_ne!(a, tree_chunk_key(&r, VegLod::Fine, 7, 4), "burning chunk animates");
     }
 
     #[test]
@@ -1715,7 +1781,7 @@ mod tests {
         let mut scratch = Vec::new();
         let field = flat_field();
         let mut publish = |world: &mut World, prev: Option<TreeChunkSlot>, key: u64| {
-            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), VegLod::Fine, &field, &table, &mut scratch);
+            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), VegLod::Fine, &field, &table, &mut scratch, 14.0);
             let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             let slot = {

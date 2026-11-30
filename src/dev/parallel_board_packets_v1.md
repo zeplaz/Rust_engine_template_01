@@ -99,9 +99,10 @@ DF-10: [ ] BLOCKED [ ] lock baseline_dam_v1.json
 | Flag | Default |
 |:---|:---|
 | `derived_mirror_enabled` / `commit_authority_enabled` | **false** |
-| Env `RUST_ENGINE_VOXEL_OCCUPATION_*` | helpers exist, **unwired at boot** |
+| Env `RUST_ENGINE_VOXEL_OCCUPATION_*` | **wired at boot** (`VoxelOccupationConfig::from_env` in strategic plugin) |
 
 ```text
-Decision: [ ] Yes now [ ] No stay off [x] Phased (recommended)
-OCC-P4 steward: ________ date: ________
+Decision: [ ] Yes now [ ] No stay off [x] Phased (recorded 2026-11-30)
+OCC-P4 steward: Auto/coder (save proven CQ-07/20/30; Default stays off; env opt-in live) date: 2026-11-30
+Next flip to Default-on: after one play session with RUST_ENGINE_VOXEL_OCCUPATION_COMMIT=1 green (no dual-writer / save break).
 ```

@@ -67,7 +67,7 @@ pub use destruction::{
 };
 pub use demolish::{
     destructible_catastrophic_collapse, destructible_stage_from_integrity,
-    execute_demolish_at_tile, DestructibleDamage, DestructibleDamageStage,
+    execute_demolish_at_tile, DestructibleDamage, DestructibleDamageStage, SiteColumnIntegrity,
     DESTRUCTIBLE_COLLAPSE_INTEGRITY,
 };
 pub(crate) mod ghost_visual;

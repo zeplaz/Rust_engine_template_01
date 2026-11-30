@@ -25,6 +25,8 @@ pub mod gpu_frustum_cull;
 pub mod gpu_indirect_draw;
 pub mod gpu_particle_draw;
 pub mod gpu_tile_debug_draw;
+pub mod gpu_veg_quad_buffer;
+pub mod gpu_veg_quad_draw;
 pub mod gpu_water_particle_draw;
 pub mod gpu_water_particle_raster;
 pub mod gpu_water_surface_draw;

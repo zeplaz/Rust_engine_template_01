@@ -166,11 +166,13 @@ pub fn mirror_water_into_dam_book_system(
     gauges: Res<GaugeBook>,
     intakes: Query<(&CoolingIntake, &DamFloodCoolerTag)>,
     ballistics: Option<Res<BallisticFlightBook>>,
+    clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
     mut book: ResMut<DamFloodBenchmarkBook>,
 ) {
     if !field.wired || !book.seeded {
         return;
     }
+    let tick = clock.map_or(0, |c| c.steps);
     book.water_mass_m3 = field.mass_m3;
     book.outlet_flow_m3s = field.outlet_flow_m3s;
     book.spillway_flow_m3s = field.spillway_flow_m3s;
@@ -284,6 +286,24 @@ pub fn mirror_water_into_dam_book_system(
             book.s5_impact_err_m = book.s5_impact_err_m.min(b.last_impact_err_m);
         }
     }
+
+    // Stage label followed metrics only through S5 — dumps looked "stuck" on S5Strike even when
+    // integrity hit 0 and s7_wave_arrival_g3_s latched. Advance from the same latches.
+    if book.stage == DamFloodStage::S5Strike
+        && (field.hydraulics.barrier_damaged
+            || (book.dam_integrity_mean > 0.0 && book.dam_integrity_mean <= 0.5)
+            || book.s5_impact_err_m < 900.0)
+    {
+        book.enter_stage(DamFloodStage::S6Leak, tick);
+    }
+    if matches!(
+        book.stage,
+        DamFloodStage::S5Strike | DamFloodStage::S6Leak
+    ) && book.breach_sim_s >= 0.0
+    {
+        book.enter_stage(DamFloodStage::S7Collapse, tick);
+    }
+    // S8Recede / S9DryBurn stay script-driven (time-skip drain + IgniteAt).
 }
 
 /// Ecology stand counters + S3/S9 latches (scenario dump mirror; ecology owns stands).

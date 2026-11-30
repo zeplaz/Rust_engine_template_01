@@ -18,9 +18,9 @@ use super::fixture::load_dam_valley_fixture;
 use super::scene_seed::DamFloodWaterConfigLatch;
 
 const RIVER_HALF_WIDTH: u32 = 3;
-/// Soil/fuel moisture of the fire test woodland (0..1): dry upland.
-pub const WOODLAND_TEST_MOISTURE: f32 = 0.18;
-/// Width (tiles) of the bare stone firebreak around the woodland test zone.
+/// Fallback soil/fuel moisture when a plot omits a value (0..1).
+pub const WOODLAND_TEST_MOISTURE: f32 = 0.38;
+/// Width (tiles) of the bare stone firebreak around each woodland fire plot.
 pub const WOODLAND_FIREBREAK_TILES: i32 = 4;
 /// Authored channel depth (metres) — matrix wet / inundation threshold uses [`WET_DEPTH_M`].
 const CORRIDOR_DEPTH_M: f32 = 3.5;
@@ -39,9 +39,13 @@ const CORRIDOR_DEPTH_M: f32 = 3.5;
 /// conductance (`Q = 16*dx*sqrt(g*h) * dEta` per cell); a steeper bed (it was 0.15 m/tile) makes
 /// the solver run the river as a ~7 cm film while world static water says 3.5 m (OP-10 seam).
 pub const CHANNEL_FALL_M_PER_TILE: f32 = 0.02;
-/// Floodplain terrace above the channel bed at the channel edge, and its cross-slope.
+/// Floodplain terrace above the channel bed once the bank ramp finishes, and its cross-slope.
 pub const TERRACE_ABOVE_BED_M: f32 = 6.0;
 pub const TERRACE_SLOPE_M_PER_TILE: f32 = 0.15;
+/// Dry tiles over which terrace height ramps from [`BANK_LIP_ABOVE_BED_M`] to [`TERRACE_ABOVE_BED_M`].
+pub const BANK_RAMP_TILES: u32 = 3;
+/// First dry tile above the bed (soft lip — avoids a full terrace cliff at the wet edge).
+pub const BANK_LIP_ABOVE_BED_M: f32 = 2.5;
 /// Lowest dry cell above the world water line (see [`ValleyProfile::bed0_m`]).
 pub const LAND_ABOVE_WATER_LINE_M: f32 = 2.0;
 /// Valley walls: start this many tiles from the river axis, rise this fast, plateau at this height.
@@ -89,12 +93,18 @@ impl ValleyProfile {
             return 0.0;
         }
         let (xf, zf) = (x as f32, z as f32);
-        // Gentle swells on the floodplain (0..+2 m: never below the terrace, so the lowest dry
+        // Soft bank: lip at BANK_LIP, then ramp to full terrace — channel is a hole with a slope,
+        // not a 6 m cliff at the wet edge (matches world-gen bank soften).
+        let from_edge = dx - RIVER_HALF_WIDTH;
+        let ramp = (from_edge as f32 / BANK_RAMP_TILES as f32).clamp(0.0, 1.0);
+        let terrace =
+            BANK_LIP_ABOVE_BED_M + (TERRACE_ABOVE_BED_M - BANK_LIP_ABOVE_BED_M) * ramp;
+        // Gentle swells on the floodplain (0..+2 m: never below the lip, so the lowest dry
         // ground stays above the world water line and is never stamped as lake).
         let swell = 1.0 + 0.6 * (xf * 0.21 + zf * 0.13).sin() + 0.4 * (zf * 0.17 - xf * 0.07).sin();
-        let mut m = TERRACE_ABOVE_BED_M
-            + (dx - RIVER_HALF_WIDTH) as f32 * TERRACE_SLOPE_M_PER_TILE
-            + swell.max(0.0);
+        let mut m = terrace
+            + from_edge as f32 * TERRACE_SLOPE_M_PER_TILE
+            + swell.max(0.0) * ramp;
         // Valley walls wander along the valley (each bank its own line), so a full reservoir
         // has a natural shoreline instead of a ruler-straight edge.
         let side = if x >= self.river_x { 1.3 } else { 0.0 };
@@ -119,13 +129,13 @@ impl ValleyProfile {
     }
 
     /// Channel bed at row 0 (metres above the world datum). The datum is chosen so the lowest dry
-    /// terrace cell stands [`LAND_ABOVE_WATER_LINE_M`] above the world water line: terrain stamping
-    /// (`stamp_water_class`) turns any cell at or under the water line into a Lake, which made the
-    /// whole forest floodplain open water to ecology (no vegetation, `CELL_WATER`) while the water
-    /// grid and the voxel field still called it dry land.
+    /// bank lip ([`BANK_LIP_ABOVE_BED_M`]) stands [`LAND_ABOVE_WATER_LINE_M`] above the world water
+    /// line: terrain stamping (`stamp_water_class`) turns any cell at or under the water line into
+    /// a Lake, which made the whole forest floodplain open water to ecology (no vegetation,
+    /// `CELL_WATER`) while the water grid and the voxel field still called it dry land.
     #[must_use]
     pub fn bed0_m(water_line: f32, range_m: f32) -> f32 {
-        water_line * range_m + LAND_ABOVE_WATER_LINE_M - TERRACE_ABOVE_BED_M
+        water_line * range_m + LAND_ABOVE_WATER_LINE_M - BANK_LIP_ABOVE_BED_M
     }
 
     /// Channel bed height above the world datum at row `z` given the bed at row 0.
@@ -184,13 +194,34 @@ pub fn author_dam_flood_valley_system(
     // CLOSE-T3: the fixture's forest floodplain is forest ground (S0 "forest on the floodplain");
     // grassland everywhere capped every stand at shrub, so no tree stage could exist.
     let forest = families.id("Forest").unwrap_or(grassland);
-    // Firebreak ring (cleared stone road) around the woodland test zone: the fire test stays in
-    // its zone instead of running through the dry grassland into the dam test area.
+    // Firebreak rings (cleared stone) around each woodland fire plot so the three moisture
+    // bands stay isolated and cannot run into the dam / floodplain test.
     let stone = families.id("Stone").unwrap_or(grassland);
     let fp = &fixture.forest_floodplain;
+    let plots = if fixture.woodland_fire_plots.is_empty() {
+        vec![super::fixture::WoodlandFirePlot {
+            id: "legacy".into(),
+            aabb: fixture.woodland_test_zone.clone(),
+            moisture: WOODLAND_TEST_MOISTURE,
+            strike_tile: (
+                (fixture.woodland_test_zone.min.0 + fixture.woodland_test_zone.max.0) / 2,
+                (fixture.woodland_test_zone.min.1 + fixture.woodland_test_zone.max.1) / 2,
+            ),
+        }]
+    } else {
+        fixture.woodland_fire_plots.clone()
+    };
     let in_floodplain = |x: u32, z: u32| {
         let (x, z) = (x as i32, z as i32);
         x >= fp.min.0 && x <= fp.max.0 && z >= fp.min.1 && z <= fp.max.1
+    };
+    let plot_at = |x: i32, z: i32| -> Option<&super::fixture::WoodlandFirePlot> {
+        plots.iter().find(|p| p.aabb.contains(x, z))
+    };
+    let in_any_firebreak = |x: i32, z: i32| -> bool {
+        plots.iter().any(|p| {
+            !p.aabb.contains(x, z) && p.aabb.contains_padded(x, z, WOODLAND_FIREBREAK_TILES)
+        })
     };
 
     // Ensure static depth grid matches world size.
@@ -226,13 +257,10 @@ pub fn author_dam_flood_valley_system(
                     + profile.above_channel_m(x as i32, z as i32);
                 dense.elevation[i] = (ground_m / range_m).clamp(0.02, 0.98);
                 dense.moisture[i] = dense.moisture[i].min(0.55);
-                let wz = &fixture.woodland_test_zone;
                 let (xi, zi) = (x as i32, z as i32);
-                let in_box = |pad: i32| {
-                    xi >= wz.min.0 - pad && xi <= wz.max.0 + pad && zi >= wz.min.1 - pad && zi <= wz.max.1 + pad
-                };
-                let in_woodland = in_box(0);
-                let in_firebreak = !in_woodland && in_box(WOODLAND_FIREBREAK_TILES);
+                let plot = plot_at(xi, zi);
+                let in_woodland = plot.is_some();
+                let in_firebreak = !in_woodland && in_any_firebreak(xi, zi);
                 dense.family[i] = if in_firebreak {
                     stone
                 } else if in_floodplain(x, z) || in_woodland {
@@ -240,10 +268,10 @@ pub fn author_dam_flood_valley_system(
                 } else {
                     grassland
                 };
-                if in_woodland {
-                    // Fire test zone: dry upland woods (summer-dry plateau), so a strike or a
-                    // spark spreads like a real forest fire instead of guttering in green wood.
-                    dense.moisture[i] = dense.moisture[i].min(WOODLAND_TEST_MOISTURE);
+                if let Some(p) = plot {
+                    // Per-plot moisture band (same Forest density). Dry plots run hot; moist
+                    // plots exercise natural slowdown without a hard "always runaway" front.
+                    dense.moisture[i] = dense.moisture[i].min(p.moisture.clamp(0.05, 0.95));
                 }
                 if let Some(st) = static_depth.as_mut() {
                     st.depth_m[i] = 0.0;

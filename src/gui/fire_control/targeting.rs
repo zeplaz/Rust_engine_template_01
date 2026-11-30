@@ -125,7 +125,7 @@ fn sync_targeting_map_pill(
                 tf = tf.with_font(f.clone());
             }
             b.spawn((
-                Text::new(format!("● TARGETING: {short}  · ESC")),
+                Text::new(format!("● AIM {short} · click map · Esc")),
                 tf,
                 TextColor(look.bevy_fg_on_accent()),
                 JewelLabel,

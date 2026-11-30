@@ -23,8 +23,10 @@
         SetDamControl(gate_open01: 0.0, outlet_open01: 1.0, turbine_flow_setpoint_m3s: 0.0),
         // Moderate speed so corridor works + trucks are visible (120x made hauls a blur).
         SetSimSpeed(speed: 10.0),
-        // Let gravel/rail works supply and SiteRailLegBook publish before the yard shuttle.
-        WaitUntilTick(tick: 220),
+        // Let HQ→dam gravel + rail works land before the dam bill steals the truck pool
+        // (otherwise LinkCorridor stays Building with incomplete works at dump time).
+        WaitUntilTick(tick: 280),
+        SimAdvance(ticks: 360),
         // RD-7: west-bank rail yard→yard gravel so the consist moves (dam hauls alone never trip
         // intermodal — HQ→dam is under the 60-tile min). South yard holds the train.
         StandingHaul(
@@ -49,14 +51,16 @@
         // Fast-forward through impound / operate / strike / flood / burn (minutes of sim time).
         SetSimSpeed(speed: 30.0),
         Log(message: "DF-4: dam operational (built by logistics) — crest installed by DamBody"),
-        // Woodland test zone (fixture `woodland_test_zone`, dry SW plateau far from the dam and
-        // the river): missile strike and forest fire run while the dam operates (after the scene's mature stands exist; before the time-skip fill so the burn is not skipped over), so the
-        // fire test and the water test never touch. Strike = crater + rim + dust + ground fire;
-        // a second ignition across the zone tests plain forest spread.
-        Log(message: "FIRE-ZONE: missile strike into the woodland test zone"),
-        StrikeOrder(target_x: 46, target_z: 44, warhead: "medium"),
-        Log(message: "FIRE-ZONE: ignite live forest across the zone"),
-        IgniteAt(tile: (tile_x: 70, tile_z: 70), spark: 0.85, cause_id: "fire_zone_live"),
+        // Three woodland fire harness plots (fixture `woodland_fire_plots`, SW plateau, firebreaks
+        // between them — far from dam/river). Same Forest density; moisture bands dry/moderate/moist.
+        // One medium missile each while the dam operates (before time-skip fill) so fire and water
+        // tests never touch. Use the three fronts to tune natural moisture slowdown (not runaway).
+        Log(message: "FIRE-ZONE: dry plot missile (moisture ~0.14)"),
+        StrikeOrder(target_x: 42, target_z: 42, warhead: "medium"),
+        Log(message: "FIRE-ZONE: moderate plot missile (moisture ~0.38)"),
+        StrikeOrder(target_x: 110, target_z: 42, warhead: "medium"),
+        Log(message: "FIRE-ZONE: moist plot missile (moisture ~0.55)"),
+        StrikeOrder(target_x: 42, target_z: 110, warhead: "medium"),
         // Bridge strike (PLAN-ROADS-v1): a small warhead on the paved road's concrete beam bridge
         // over the river downstream. It should damage the sections near the impact, not the
         // whole bridge; the dam burst flood later loads every section.

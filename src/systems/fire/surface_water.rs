@@ -40,9 +40,11 @@ impl SurfaceWaterFireGate<'_> {
     }
 
     /// Dryness from humidity proxy only (land cells); not used on standing water.
+    /// Soft zero past ~0.48 so humid stands (DamFlood moist plot ~0.55) do not ambient-ignite;
+    /// drought plots (~0.14) stay hot. Neighbor spread uses [`super::cell_spread::moisture_spread_mul`].
     #[inline]
     pub fn atmospheric_dryness(moisture: f32) -> f32 {
-        (0.42 - moisture).max(0.0)
+        (0.48 - moisture).max(0.0)
     }
 }
 

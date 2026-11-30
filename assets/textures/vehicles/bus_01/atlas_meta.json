@@ -12,6 +12,7 @@
     "tile_px": 512,
     "quarter_turn_fallback": true
   },
+  "lookup_mode": "full",
   "lookups": [
     {
       "variant": "default",
@@ -26,7 +27,8 @@
         0.0,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     },
     {
       "variant": "default",
@@ -41,7 +43,8 @@
         0.0,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     },
     {
       "variant": "default",
@@ -56,7 +59,8 @@
         0.0,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     },
     {
       "variant": "default",
@@ -71,7 +75,8 @@
         0.0,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     },
     {
       "variant": "default",
@@ -86,7 +91,8 @@
         0.5,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     },
     {
       "variant": "default",
@@ -101,7 +107,8 @@
         0.5,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     },
     {
       "variant": "default",
@@ -116,7 +123,8 @@
         0.5,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     },
     {
       "variant": "default",
@@ -131,7 +139,8 @@
         0.5,
         0.25,
         0.5
-      ]
+      ],
+      "png": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png"
     }
   ]
 }

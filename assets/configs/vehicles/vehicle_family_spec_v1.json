@@ -1,0 +1,193 @@
+{
+  "schema_version": 1,
+  "spec_id": "vehicle_family_spec_v1",
+  "plan": "PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1",
+  "phase": "V1",
+  "bake_source": "keyframe_pack",
+  "provenance": "legacy_prebaked",
+  "seed": null,
+  "determinism": "sha256_pinned",
+  "rules_applied": [
+    "no_ai_generated_images",
+    "deterministic_output",
+    "batch_processing",
+    "grid_alignment"
+  ],
+  "engine_catalog": "assets/configs/vehicles/vehicle_atlas_catalog.ron",
+  "families": [
+    {
+      "family_id": "civ_truck_01",
+      "kind": "truck",
+      "grid": {
+        "columns": 3,
+        "rows": 3,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": [
+          8
+        ]
+      },
+      "atlas_meta": "assets/textures/vehicles/civ_truck_01/atlas_meta.json",
+      "sheets": [
+        {
+          "variant": "empty_midday",
+          "load": "empty",
+          "lighting": "midday",
+          "emission_level": 0.0,
+          "path": "assets/textures/vehicles/civ_truck_01/tile_map_8_empty_miday.png",
+          "sha256": "9d2b54c2b7339e567d82a56c204f28e227d3ccdb154097aca2c9f9f064583c2e",
+          "status": "authored",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night",
+          "load": "empty",
+          "lighting": "night",
+          "emission_level": 4.0,
+          "path": "assets/textures/vehicles/civ_truck_01/tile_map_8_empty_night_e4.png",
+          "sha256": "5781e26720f8762fe679b644a60adfac2467a9bbbeaa7c9b53b84e727d219fcf",
+          "status": "authored",
+          "engine_catalog": true
+        },
+        {
+          "variant": "full_midday",
+          "load": "full",
+          "lighting": "midday",
+          "emission_level": 0.0,
+          "path": "assets/textures/vehicles/civ_truck_01/tile_map_8_full_miday.png",
+          "sha256": "e14deb796fbc247ac78232464f5a1268f7ec235857fee05da2ab56e48b9f9f6e",
+          "status": "authored",
+          "engine_catalog": true
+        },
+        {
+          "variant": "full_night",
+          "load": "full",
+          "lighting": "night",
+          "emission_level": 4.0,
+          "path": "assets/textures/vehicles/civ_truck_01/tile_map_8_full_night_e4.png",
+          "sha256": "f793302452e397c5be3d33726867dc2f3b1929ef837d00d128c67ecd78aae51a",
+          "status": "authored",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night_e16",
+          "load": "empty",
+          "lighting": "night",
+          "emission_level": 16.0,
+          "path": "assets/textures/vehicles/civ_truck_01/tile_map_8_empty_night_e16.png",
+          "sha256": "32ed969a2ac87ceba9114f730391e2decd0fcd140baf1f306d13fed9d5534398",
+          "status": "authored",
+          "engine_catalog": false
+        },
+        {
+          "variant": "full_night_e16",
+          "load": "full",
+          "lighting": "night",
+          "emission_level": 16.0,
+          "path": "assets/textures/vehicles/civ_truck_01/tile_map_8_full_night_e16.png",
+          "sha256": "c7a4dd06ff3be52fa3d27b400d75777aae31ea5d9774946234b18c34ee014daa",
+          "status": "authored",
+          "engine_catalog": false
+        }
+      ],
+      "engine_reuse": []
+    },
+    {
+      "family_id": "ural_01",
+      "kind": "truck",
+      "grid": {
+        "columns": 3,
+        "rows": 3,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": [
+          8
+        ]
+      },
+      "atlas_meta": "assets/textures/vehicles/ural_01/atlas_meta.json",
+      "sheets": [
+        {
+          "variant": "empty_midday",
+          "load": "empty",
+          "lighting": "midday",
+          "emission_level": 0.0,
+          "path": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png",
+          "sha256": "6134e1a522556fe9ca507392b7b1cd9fc695eefd9d7d2b9df98039c1e8524499",
+          "status": "authored",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night",
+          "load": "empty",
+          "lighting": "night",
+          "emission_level": 3.4,
+          "path": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png",
+          "sha256": "d39b0eeab6f0b3f11dd6fc27c9c1790f2e0e0eb8c3b8bb66c594c6795b194d0c",
+          "status": "authored",
+          "engine_catalog": true
+        }
+      ],
+      "engine_reuse": [
+        {
+          "load": "full",
+          "lighting": "midday",
+          "reuses_variant": "empty_midday"
+        },
+        {
+          "load": "full",
+          "lighting": "night",
+          "reuses_variant": "empty_night"
+        }
+      ]
+    },
+    {
+      "family_id": "bus_01",
+      "kind": "bus",
+      "grid": {
+        "columns": 4,
+        "rows": 2,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": []
+      },
+      "atlas_meta": "assets/textures/vehicles/bus_01/atlas_meta.json",
+      "sheets": [
+        {
+          "variant": "default",
+          "load": "empty",
+          "lighting": "midday",
+          "emission_level": 0.0,
+          "path": "assets/textures/vehicles/bus_01/tilemap_bus_01_alpha.png",
+          "sha256": "82fd090646535d7894d268054d933751c20026feb6b9e510e85f2cccb072f694",
+          "status": "authored",
+          "engine_catalog": true
+        }
+      ],
+      "engine_reuse": [
+        {
+          "load": "full",
+          "lighting": "midday",
+          "reuses_variant": "default"
+        },
+        {
+          "load": "empty",
+          "lighting": "night",
+          "reuses_variant": "default"
+        },
+        {
+          "load": "full",
+          "lighting": "night",
+          "reuses_variant": "default"
+        }
+      ]
+    }
+  ],
+  "gaps": [
+    "ural_01 full_* sheets not authored; engine reuses empty sheets (load state invisible)",
+    "bus_01 has one sheet; engine reuses it for full/night (no load or night read)",
+    "no render seed recorded for legacy sheets; identity pinned by sha256 until re-bake"
+  ]
+}

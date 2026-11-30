@@ -10,7 +10,7 @@
 //!
 //! The book's *sorted submission* of geometry (painter / front-to-back) maps here to a
 //! **fixed layer table** — not a runtime BVH. Map overlays are few, opaque-or-additive
-//! passes with a known composite contract: water surface → flood field → particles → tile debug →
+//! passes with a known composite contract: **vegetation (GPU-C.2)** → water surface → flood field → particles → tile debug →
 //! weather precip → **fire sparks last** (additive sparks vanish if buried). (The per-tile terrain
 //! layer left with GS-03: terrain draws from the world bake texture, not a Core2d overlay.)
 //!
@@ -34,7 +34,7 @@ pub const CORE2D_OVERLAY_SDR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSr
 
 /// Locked Core2d overlay layer count (must match [`CORE2D_OVERLAY_DRAW_ORDER`]).
 #[allow(dead_code)] // RND-03 order contract; read by the tripwire tests
-pub const CORE2D_OVERLAY_LAYER_COUNT: usize = 6;
+pub const CORE2D_OVERLAY_LAYER_COUNT: usize = 7;
 
 /// Index into `[sdr, hdr]` overlay pipeline tables (`0` = SDR, `1` = HDR float).
 #[inline]
@@ -53,6 +53,8 @@ pub fn core2d_overlay_pipeline_hdr_index(target_format: TextureFormat) -> usize 
 /// heavy draws after fire bury the additive spark pass (tint survives; sparks vanish).
 #[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone, Copy)]
 pub enum Core2dOverlaySet {
+    /// RND-02 GPU-C.2 — flat vegetation instance quads; first overlay so water / fire draw over it.
+    Vegetation,
     WaterSurface,
     /// DF-3 — live water field (sim depth / flow) over the static water surface.
     WaterField,
@@ -71,12 +73,13 @@ impl Core2dOverlaySet {
     #[allow(dead_code)] // RND-03 order contract; read by the tripwire tests
     pub const fn draw_rank(self) -> u8 {
         match self {
-            Self::WaterSurface => 0,
-            Self::WaterField => 1,
-            Self::WaterParticleRaster => 2,
-            Self::TileDebug => 3,
-            Self::WeatherPrecipRaster => 4,
-            Self::FireParticleRaster => 5,
+            Self::Vegetation => 0,
+            Self::WaterSurface => 1,
+            Self::WaterField => 2,
+            Self::WaterParticleRaster => 3,
+            Self::TileDebug => 4,
+            Self::WeatherPrecipRaster => 5,
+            Self::FireParticleRaster => 6,
         }
     }
 
@@ -86,6 +89,7 @@ impl Core2dOverlaySet {
     #[allow(dead_code)] // RND-03 order contract; read by the tripwire tests
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Vegetation => "Vegetation",
             Self::WaterSurface => "WaterSurface",
             Self::WaterField => "WaterField",
             Self::WaterParticleRaster => "WaterParticleRaster",
@@ -101,6 +105,7 @@ impl Core2dOverlaySet {
 /// RND-03: geometry sorting without a runtime spatial tree — fixed submission order.
 #[allow(dead_code)] // RND-03 order contract; read by the tripwire tests
 pub const CORE2D_OVERLAY_DRAW_ORDER: [Core2dOverlaySet; CORE2D_OVERLAY_LAYER_COUNT] = [
+    Core2dOverlaySet::Vegetation,
     Core2dOverlaySet::WaterSurface,
     Core2dOverlaySet::WaterField,
     Core2dOverlaySet::WaterParticleRaster,
@@ -120,6 +125,7 @@ impl Plugin for Core2dOverlayOrderPlugin {
         render_app.configure_sets(
             Core2d,
             (
+                Core2dOverlaySet::Vegetation,
                 Core2dOverlaySet::WaterSurface,
                 Core2dOverlaySet::WaterField,
                 Core2dOverlaySet::WaterParticleRaster,
@@ -335,6 +341,19 @@ mod rnd03_overlay_order_tests {
         assert!(
             Core2dOverlaySet::WaterField.draw_rank() > Core2dOverlaySet::WaterSurface.draw_rank()
         );
+    }
+
+    #[test]
+    fn rnd03_vegetation_is_first_overlay_under_water_tile_debug_and_fire() {
+        assert_eq!(CORE2D_OVERLAY_DRAW_ORDER.first().copied(), Some(Core2dOverlaySet::Vegetation));
+        assert_eq!(Core2dOverlaySet::Vegetation.draw_rank(), 0);
+        for above in [
+            Core2dOverlaySet::WaterSurface,
+            Core2dOverlaySet::TileDebug,
+            Core2dOverlaySet::FireParticleRaster,
+        ] {
+            assert!(Core2dOverlaySet::Vegetation.draw_rank() < above.draw_rank());
+        }
     }
 
     #[test]

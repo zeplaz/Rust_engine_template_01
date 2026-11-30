@@ -14,7 +14,7 @@ either closed below or retired with the witness system.
 
 ## Open
 
-### 0a. Corridor link intent — [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) (**OPEN · PICK · P0**)
+### 0a. Corridor link intent — [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) (**ADOPTED** · residual on §4 DF-10)
 
 Stop silent partial roads. Grade **Blocked** stays hard; own **link intent → gap report → retry assist → rebuild on loss** so players/AI/scenarios get continuous links after build, blast, and flood — not hand-nudged RON waypoints.
 
@@ -25,13 +25,13 @@ Stop silent partial roads. Grade **Blocked** stays hard; own **link intent → g
 | **L2** Player sheet/tray: gap reason + retry | designer + coder | **DONE** — Link gaps row + Retry link |
 | **L3** Re-arm intent on segment/bridge/rubble loss | coder | **DONE** — `rearm_corridor_links_on_loss_system` |
 | **L4** Scenario `LinkCorridor` for DamFlood HQ→dam | coder | **DONE** — DF uses LinkCorridor gravel/rail |
-| Live dam playcheck proof (`corridor_links.connected`) | coder / operator | **OPEN** — run `--scene dam` and confirm |
+| Live dam playcheck proof (`corridor_links.connected`) | coder / operator | **DONE** 11-30 — tip = closest-to-goal inside HQ→dam band (east terrace no longer steals); dump tick≈4478: gravel+rail **connected** (open=0 failed=0), `leg_road_share`≈0.14 mid-run. Full DF S2–S8 still needs longer `--scene dam` for DF-10 |
 
 ### 0. Fire mission control — [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (Phase 0–7 A–F SHIPPED · residual)
 
 | Item | Who | Note |
 |:---|:---|:---|
-| Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless green; P0 chrome shipped (F7/F8 + FIRE + drag) — live storm/override pass still open |
+| Operator F7/F8 playcheck (storm / override / all domains) | operator | Headless **PASS** (`storm_hold_override_and_ron_resume` 11-30); live eye pass in flight — F8 panel + F7 targeting + Override wx |
 | Play UI P1 (strip overflow, fold OBJ into tray, other window drag) | designer / coder | **DONE** 11-28 — drag on logistics/AI/front; Esc closes Fire Control; strip scroll_x; left stack folded; OpsStripOrdersPendingText retired |
 | D-7 bridge labour/materials gate (shared with roads B-3) | coder | **DONE** 11-28 — `apply_bridge_repairs_system` waits on open works `delivered_ratio` |
 | Fire tray craft + sheet grid ([`plan_fire_tray_style_card_v1.md`](plan_fire_tray_style_card_v1.md)) | designer / coder | **LANDED** 11-29 — hybrid palette, jewels, drag/resize FC, target sheet columns+rules; live F7/F8 craft pass + tray Peek polish still open |
@@ -64,19 +64,18 @@ In code: road tiers, congestion (BPR), bridges (type pick, flood scour/collapse,
 
 ### 2. Ref-books residual — [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md)
 
-Ledger [`ref_books_index/adoption.tsv`](ref_books_index/adoption.tsv): **125 ADOPTED · 3 PARTIAL · 9 DEFER** (137 rows, 2026-11-24).
+Ledger [`ref_books_index/adoption.tsv`](ref_books_index/adoption.tsv): **126 ADOPTED · 2 PARTIAL · 9 DEFER** (RND-02 ADOPTED 11-30).
 
 | Row | State | Gap |
 |:---|:---|:---|
-| RND-02 | PARTIAL | frustum mesh filter live; **BLOCKED** veg GPU buffer+instanced draw (no veg WGSL); PVS/portals DEFER |
+| RND-02 | **ADOPTED** 11-30 | GPU-C.2 veg instance buffer + Core2d draw (`veg_instance_draw.wgsl`, BufferId 18); frustum filter kept; PVS/portals DEFER; eye playcheck residual |
 | RND-12 | ADOPTED | full LOD upload → GPU cull compact → expand on culled + `dispatch_workgroups_indirect` (2026-11-28) |
 | EXEC-05 | PARTIAL (locked) | attention scaffold is enough; more consumers are their own slices |
 | DEFER ×9 | waiting on triggers | LEARN-02, TAC-10, RND-06, RND-07, TAC-14, ANIM-03, PHYS-11, DEC-09, DES-03 |
 
 ### 3. Voxel occupation — [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md)
 
-Review fixes done (save/load, deterministic site pick, witness code removed: CQ-07/20/30). Flags stay **off** by default
-until OCC-P4/P5 are re-scored for turning it on in play.
+Review fixes done (save/load, deterministic site pick, witness code removed: CQ-07/20/30). **OCC-P4 = Phased** (2026-11-30): Default stays **off**; opt-in via `RUST_ENGINE_VOXEL_OCCUPATION_COMMIT=1` / `_MIRROR=1`. Flip Default-on (OCC-P5) after one env-on play session is green.
 
 ### 4. Dam-flood benchmark — [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md)
 
@@ -84,8 +83,10 @@ DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visib
 
 | Item | Who | Note |
 |:---|:---|:---|
-| Full dam playcheck to S4+ (ticks≥1200, min-secs≥180) | coder | Prove train busy mid-run + `leg_road_share`>0 during build; score DF gates |
+| Full dam playcheck to S4+ (ticks≥1200, min-secs≥180) | coder | **LANDED** 11-30 long playcheck (~184s, tick≈5258): dam S0/S2–S5/S7/S8 **pass**; stage `S7Collapse`; gravel+rail `connected=2`; residual `trucks_on_road=0`, S9 skip, DF-3 Accept + DF-10 baseline lock |
 | DF-3 Accept + DF-10 baseline lock | operator / coder | Capture Accept then freeze baseline v1 |
+| Forest fire realism dial (3 moisture plots) | coder | **LANDED** 11-30 — production `moisture_spread_mul` + DamFlood SW plots (dry 0.14 / mod 0.38 / moist 0.55, same Forest, firebreaks). Scenario only lights them; **retune constants after live dam eye**, not RON. Target: dry can run, moderate crawls/starves, moist gutters |
+| World-gen shore cliffs / river holes | coder | **LANDED** 11-30 — `apply_water_grid` local incision + bank ramp (was global water-line shelf → cliffs); DamFlood terrace soft ramp. Eye-check generated + dam maps |
 
 ### 5. Smaller open items
 
@@ -99,7 +100,7 @@ DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visib
 
 | Item | Waiting on |
 |:---|:---|
-| Voxel occupation on in play | operator decision (OCC-P4/P5) |
+| Voxel occupation Default-on (OCC-P5) | Phased decided; one env-on playcheck then flip Default |
 | Who sets faction alliances in play (`FactionStanceBook`) — live pairs stay Neutral | operator decision; town growth plan leaves it open |
 | Shopfront / bunker production tile art (only archived greybox exists) | operator: build or drop from scope |
 | Fire `smoke_volume` | ES-4 (GPU stubs plan deferred it honestly) |

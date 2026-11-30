@@ -132,6 +132,10 @@ cargo run -p proc_A_dine01 -- --test dam --stay-open
 python tools/sim_review/score_dump.py
 ```
 
+### Forest fire eye harness (production spread dial)
+
+SW plateau has three same-density Forest plots with different moisture (`woodland_fire_plots` in `dam_valley_v1.ron`): dry `(42,42)`, moderate `(110,42)`, moist `(42,110)`. Scenario missiles light them; the world stamp + `moisture_spread_mul` are **production** fire. After unit tests / a dam session, retune `MOISTURE_DRY_REF` / `MOISTURE_BLOCKS_SPREAD` / `moisture_spread_mul` in `src/systems/fire/cell_spread.rs` from what you see (dry may run; moderate should crawl/starve; moist should gutter) — do not chase realism only in scenario RON.
+
 ### Dam matrix rows (what “green” means)
 
 Harness / wiring (expect PASS early):

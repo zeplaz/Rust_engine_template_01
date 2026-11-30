@@ -33,8 +33,18 @@ pub const NEIGHBOR_FUEL_DRAW: f32 = 0.02;
 /// Snow at or above this blocks spread and clears a burned hold.
 pub const SNOW_BLOCKS_SPREAD: f32 = 0.35;
 
-/// Cell moisture at or above this refuses a neighbor deposit.
-pub const MOISTURE_BLOCKS_SPREAD: f32 = 0.72;
+/// Cell moisture at or above this refuses a neighbor deposit (standing wet / drowned).
+/// Soft slowdown below this uses [`moisture_spread_mul`].
+///
+/// **Production dial (not scenario-only):** DamFlood's three woodland plots (dry / moderate /
+/// moist, same Forest density) are the live eye harness. After unit tests + a dam play/session,
+/// retune these refs so fronts slow naturally in humid fuel — wildfires rarely run forever
+/// without suppression. Scenario missiles only light the plots; this mul runs on every world.
+pub const MOISTURE_BLOCKS_SPREAD: f32 = 0.68;
+
+/// Moisture at or below this keeps full neighbor heat gain (drought / cured fine fuel).
+/// Pair with DamFlood dry plot (~0.14). Raise to make "typical" stands slower.
+pub const MOISTURE_DRY_REF: f32 = 0.12;
 
 /// Chunk rain at or above this stops neighbor deposits. It does not refill fuel.
 /// Legacy 0..1 intensity; prefer [`rain_mm_h_blocks_neighbor_spread`] when mm/h is available.
@@ -322,6 +332,28 @@ pub fn should_arm_burn_hold(arm_hold: bool, snow_depth: f32) -> bool {
 #[must_use]
 pub fn spread_allowed(snow_depth: f32, dest_moisture: f32) -> bool {
     snow_depth < SNOW_BLOCKS_SPREAD && dest_moisture < MOISTURE_BLOCKS_SPREAD
+}
+
+/// Soft attenuation of neighbor heat gain by destination fuel moisture (production path).
+///
+/// Eye bands on DamFlood SW plateau (same Forest density, one strike each):
+/// - dry ~0.14 → ≈1.0 (can still run)
+/// - moderate ~0.38 → ≈0.29 (should advance then starve / crawl)
+/// - moist ~0.55 → ≈0.05 (should gutter without clearing the plot)
+///
+/// Quadratic fade: mid-moisture slows before the hard cliff at [`MOISTURE_BLOCKS_SPREAD`].
+/// Change **this curve / the two refs**, not scenario RON, when adjusting realistic spread.
+#[must_use]
+pub fn moisture_spread_mul(dest_moisture: f32) -> f32 {
+    let m = dest_moisture.clamp(0.0, 1.0);
+    if m <= MOISTURE_DRY_REF {
+        return 1.0;
+    }
+    if m >= MOISTURE_BLOCKS_SPREAD {
+        return 0.0;
+    }
+    let t = (m - MOISTURE_DRY_REF) / (MOISTURE_BLOCKS_SPREAD - MOISTURE_DRY_REF);
+    (1.0 - t).powi(2).clamp(0.0, 1.0)
 }
 
 /// Heavy rain stops neighbor spread (legacy 0..1 intensity). Light rain does not. Fuel is untouched.
@@ -618,6 +650,25 @@ mod tests {
             let _ = take_neighbor_deposit(false, &src, &mut dst, NEIGHBOR_HEAT_GAIN);
         }
         assert_eq!(dst, before);
+    }
+
+    #[test]
+    fn moisture_spread_mul_ranks_dam_flood_harness_bands() {
+        let dry = moisture_spread_mul(0.14);
+        let moderate = moisture_spread_mul(0.38);
+        let moist = moisture_spread_mul(0.55);
+        assert!(dry > 0.90, "dry band should keep near-full gain, got {dry}");
+        assert!(
+            moderate > 0.25 && moderate < 0.45,
+            "moderate band should slow without stalling, got {moderate}"
+        );
+        assert!(
+            moist > 0.04 && moist < 0.15,
+            "moist band should creep slowly, got {moist}"
+        );
+        assert!(dry > moderate && moderate > moist);
+        assert_eq!(moisture_spread_mul(MOISTURE_BLOCKS_SPREAD), 0.0);
+        assert_eq!(moisture_spread_mul(MOISTURE_DRY_REF), 1.0);
     }
 
     #[test]

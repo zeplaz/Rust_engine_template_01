@@ -99,33 +99,53 @@ impl WorldGenDenseTerrainCache {
         }
     }
 
-    /// Carve the world water grid into the dense terrain: river and lake cells sit under the water line as
-    /// shallow water, wetland cells are wet. Ocean cells are already low terrain. The classes themselves are
-    /// not stored here; pass 4 stamps them into each chunk from the same grid.
+    /// Carve the world water grid into the dense terrain so bed + banks follow local DEM.
+    ///
+    /// Old path clamped every river/lake cell to a global water-line shelf (`water_line * 0.92`),
+    /// which yanked channels through hills and left dry neighbours as cliffs. Now:
+    /// 1. **Local incision** — cut a shallow trough under the existing DEM (rivers keep altitude).
+    /// 2. **Bank ramp** — dry cells near open water are pulled down onto a short slope so shores
+    ///    fall off smoothly and channels sit in visible holes.
+    /// Wetland only raises moisture. Ocean still seats edge water under the sea line.
     pub fn apply_water_grid(&mut self, params: &WorldGenParams, grid: &WorldWaterGrid) {
         if grid.width != self.width || grid.height != self.height {
+            return;
+        }
+        let n = self.elevation.len().min(grid.classes.len());
+        if n == 0 {
             return;
         }
         let shallow = default_terrain_families()
             .id("ShallowWater")
             .expect("terrain family registry must define ShallowWater");
         let water_line = params.biome_tuning.shallow_water_height_max;
-        let river_depth = (water_line * 0.92).clamp(0.02, 0.98);
-        let lake_depth = ((params.biome_tuning.deep_water_height_max + water_line) * 0.5)
+        // Soft floor near the sea line for coastal / lowland water — never a global shelf for all rivers.
+        let coastal_shelf = (water_line * 0.92).clamp(0.02, 0.98);
+        let lake_shelf = ((params.biome_tuning.deep_water_height_max + water_line) * 0.5)
             .clamp(0.02, 0.98);
 
-        for (i, class) in grid.classes.iter().enumerate() {
-            if i >= self.elevation.len() {
-                break;
-            }
-            match class {
+        // Pass 1 — open-water beds: local carve, not a flat world-wide trench.
+        for i in 0..n {
+            match grid.classes[i] {
                 WaterClass::River => {
-                    self.elevation[i] = self.elevation[i].min(river_depth);
+                    let carved = (self.elevation[i] - CHANNEL_INCISION_NORM).max(0.02);
+                    // Lowland channels still seat under the water line; highland ones keep altitude.
+                    self.elevation[i] = if self.elevation[i] <= water_line + CHANNEL_INCISION_NORM * 2.0
+                    {
+                        carved.min(coastal_shelf)
+                    } else {
+                        carved
+                    };
                     self.moisture[i] = 0.95;
                     self.family[i] = shallow;
                 }
                 WaterClass::Lake => {
-                    self.elevation[i] = self.elevation[i].min(lake_depth);
+                    let carved = (self.elevation[i] - LAKE_INCISION_NORM).max(0.02);
+                    self.elevation[i] = if self.elevation[i] <= water_line + 0.08 {
+                        carved.min(lake_shelf)
+                    } else {
+                        carved
+                    };
                     self.moisture[i] = 0.98;
                     self.family[i] = shallow;
                 }
@@ -133,15 +153,84 @@ impl WorldGenDenseTerrainCache {
                     self.moisture[i] = self.moisture[i].max(0.78);
                 }
                 WaterClass::Ocean => {
-                    // Sea-level water is already low terrain; an edge-connected depression above the line is not.
                     if self.elevation[i] > water_line {
-                        self.elevation[i] = lake_depth;
+                        self.elevation[i] = lake_shelf;
                         self.moisture[i] = 0.98;
                         self.family[i] = shallow;
                     }
                 }
                 WaterClass::Dry => {}
             }
+        }
+
+        // Pass 2 — soft bank ramps so dry land falls into channels / lakes instead of cliffing.
+        soften_water_banks(
+            &mut self.elevation,
+            &grid.classes,
+            self.width as usize,
+            self.height as usize,
+        );
+    }
+}
+
+/// Normalised elevation cut for a river cell relative to its pre-carve DEM.
+const CHANNEL_INCISION_NORM: f32 = 0.035;
+/// Lakes cut a touch deeper than channels.
+const LAKE_INCISION_NORM: f32 = 0.05;
+/// Dry cells within this Chebyshev distance get pulled onto a bank ramp.
+const BANK_RAMP_TILES: i32 = 3;
+/// Freeboard of the first dry tile above the wet bed (normalised).
+const BANK_FREEBOARD_NORM: f32 = 0.006;
+/// Extra rise per tile away from water along the ramp.
+const BANK_RISE_PER_TILE_NORM: f32 = 0.022;
+
+fn is_open_water(c: WaterClass) -> bool {
+    matches!(
+        c,
+        WaterClass::River | WaterClass::Lake | WaterClass::Ocean
+    )
+}
+
+/// Pull dry elevations down onto a short ramp from neighbouring open-water beds.
+fn soften_water_banks(elevation: &mut [f32], classes: &[WaterClass], w: usize, h: usize) {
+    let n = elevation.len().min(classes.len());
+    if w == 0 || h == 0 || n < w * h {
+        return;
+    }
+    let mut ceilings = vec![f32::INFINITY; n];
+    for i in 0..n {
+        if !is_open_water(classes[i]) {
+            continue;
+        }
+        let wet = elevation[i];
+        let (x, y) = ((i % w) as i32, (i / w) as i32);
+        for dy in -BANK_RAMP_TILES..=BANK_RAMP_TILES {
+            for dx in -BANK_RAMP_TILES..=BANK_RAMP_TILES {
+                let dist = dx.abs().max(dy.abs());
+                if dist == 0 || dist > BANK_RAMP_TILES {
+                    continue;
+                }
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                    continue;
+                }
+                let j = ny as usize * w + nx as usize;
+                if is_open_water(classes[j]) {
+                    continue;
+                }
+                let ceiling =
+                    wet + BANK_FREEBOARD_NORM + dist as f32 * BANK_RISE_PER_TILE_NORM;
+                if ceiling < ceilings[j] {
+                    ceilings[j] = ceiling;
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        if ceilings[i].is_finite() && elevation[i] > ceilings[i] {
+            // Keep a little of the original relief so banks are not perfectly planar.
+            let excess = elevation[i] - ceilings[i];
+            elevation[i] = ceilings[i] + excess * 0.25;
         }
     }
 }
@@ -205,5 +294,79 @@ pub fn hydrate_chunk_matrices_from_dense_terrain(
 
     if let Some(dirty) = raster_dirty.as_mut() {
         dirty.bump();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::terrain::generation::water_class::WaterClass;
+
+    fn params() -> WorldGenParams {
+        WorldGenParams::default()
+    }
+
+    #[test]
+    fn river_carve_keeps_highland_channel_near_local_dem() {
+        let mut cache = WorldGenDenseTerrainCache {
+            width: 5,
+            height: 1,
+            elevation: vec![0.70, 0.72, 0.74, 0.72, 0.70],
+            moisture: vec![0.4; 5],
+            temperature: vec![0.5; 5],
+            family: vec![DEFAULT_TERRAIN_FAMILY_ID; 5],
+            region_index: vec![0; 5],
+        };
+        let grid = WorldWaterGrid {
+            width: 5,
+            height: 1,
+            classes: vec![
+                WaterClass::Dry,
+                WaterClass::Dry,
+                WaterClass::River,
+                WaterClass::Dry,
+                WaterClass::Dry,
+            ],
+            stamp: 1,
+        };
+        let before = cache.elevation[2];
+        cache.apply_water_grid(&params(), &grid);
+        let river = cache.elevation[2];
+        assert!(
+            river > before - CHANNEL_INCISION_NORM - 0.01 && river < before,
+            "highland river should be a local trough, not a sea-shelf yank (before={before} after={river})"
+        );
+        let bank = cache.elevation[1];
+        let cliff = bank - river;
+        assert!(
+            cliff < 0.12,
+            "bank next to river should not cliff (delta={cliff})"
+        );
+        assert!(bank > river, "bank stays above channel");
+    }
+
+    #[test]
+    fn lowland_river_still_seats_under_water_line() {
+        let water_line = params().biome_tuning.shallow_water_height_max;
+        let mut cache = WorldGenDenseTerrainCache {
+            width: 3,
+            height: 1,
+            elevation: vec![water_line + 0.02, water_line + 0.01, water_line + 0.02],
+            moisture: vec![0.4; 3],
+            temperature: vec![0.5; 3],
+            family: vec![DEFAULT_TERRAIN_FAMILY_ID; 3],
+            region_index: vec![0; 3],
+        };
+        let grid = WorldWaterGrid {
+            width: 3,
+            height: 1,
+            classes: vec![WaterClass::Dry, WaterClass::River, WaterClass::Dry],
+            stamp: 1,
+        };
+        cache.apply_water_grid(&params(), &grid);
+        assert!(
+            cache.elevation[1] <= water_line,
+            "lowland river bed should sit at/under the water line"
+        );
     }
 }

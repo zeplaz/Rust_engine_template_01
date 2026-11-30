@@ -21,6 +21,13 @@
     hydro_plant_origin: (160, 152),
     launch_site_origin: (100, 180),
     forest_floodplain: (min: (120, 120), max: (200, 200)),
+    // Three forest fire harness plots (same Forest density; moisture bands for spread tuning).
+    woodland_fire_plots: [
+        (id: "dry", aabb: (min: (16, 16), max: (68, 68)), moisture: 0.14, strike_tile: (42, 42)),
+        (id: "moderate", aabb: (min: (84, 16), max: (136, 68)), moisture: 0.38, strike_tile: (110, 42)),
+        (id: "moist", aabb: (min: (16, 84), max: (68, 136)), moisture: 0.55, strike_tile: (42, 110)),
+    ],
+    woodland_test_zone: (min: (16, 16), max: (136, 136)),
     road_bridge_tile: (160, 110),
     // Gravel supply roads (PLAN-ROADS-v1 RD-11): HQ (140,168) -> west dam abutment, and down the
     // west bank to the bridge's west end so the bridge joins the network.

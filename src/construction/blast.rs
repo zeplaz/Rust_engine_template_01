@@ -6,8 +6,10 @@
 //!   rigid-body world; we bookkeep radius + falloff instead of middleware contacts.
 //!
 //! Combat ballistics **enqueue** [`BlastIntent`] only; only [`execute_blast_intents_system`]
-//! mutates sites / [`BlastCraterBook`] (construction invariants). A blast at or over the gate does
-//! not demolish at once: the site is staged `Collapsed` with a [`CollapsePending`] and
+//! mutates sites / [`BlastCraterBook`] (construction invariants). Local hits carve
+//! [`SiteColumnIntegrity`] (broken columns / voxels). Whole-site collapse only when mean
+//! integrity bottoms out or a large share of the footprint takes ≥ gate damage — then the site
+//! is staged `Collapsed` with a [`CollapsePending`] and
 //! [`super::drain_collapse_pending_system`] runs [`execute_demolish_at_tile`] (the sole despawn,
 //! voxel occupation included) after [`super::BLAST_COLLAPSE_MICROS`] of sim time.
 //!
@@ -24,8 +26,14 @@ use crate::systems::sim_control::SimControlSystemSet;
 use super::dam_barrier::DamBody;
 use super::demolish::{
     destructible_catastrophic_collapse, destructible_stage_from_integrity, DestructibleDamage,
-    DestructibleDamageStage, DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+    DestructibleDamageStage, SiteColumnIntegrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY,
 };
+
+/// Share of footprint tiles that must sit in the blast disk *and* take ≥ demolish-gate mean
+/// damage before a peak-capable warhead collapses the whole site (else: carve columns only).
+pub const BLAST_SITE_COLLAPSE_HIT_FRAC: f32 = 0.45;
+/// Column integrity at/below which that footprint tile is treated as broken off (mask destroyed).
+const SITE_COLUMN_GONE: f32 = 0.05;
 use super::destruction::{CollapsePending, DestroyCause, SiteDestroyed};
 use super::hydro_coupling::{emit_dam_breach_hydro_dirty, emit_site_execute_hydro_dirty};
 use crate::systems::water::{BarrierBreachRequest, BarrierBreachSpec};
@@ -221,6 +229,7 @@ pub fn execute_blast_intents_system(
         Option<&BuildingDefinitionRef>,
     )>,
     mut damage: Query<&mut DestructibleDamage>,
+    mut columns: Query<&mut SiteColumnIntegrity>,
     mut dams: Query<&mut DamBody>,
     mut breach: Option<ResMut<BarrierBreachRequest>>,
     collapsing: Query<(), With<CollapsePending>>,
@@ -267,62 +276,40 @@ pub fn execute_blast_intents_system(
             craters.recent.remove(0);
         }
 
-        // PHYS-08: map peak blast damage onto the damage ladder (scar / compromise) even
-        // when below the demolish gate; terminal collapse still goes through demolish.
-        let mut peaks: Vec<(Entity, f32)> = Vec::new();
+        // PHYS-08: carve per-tile columns (buildings + dams). Collapse the *whole* site only
+        // when mean integrity is gone or a large share of the footprint takes ≥ gate damage —
+        // a corner missile must break modules off, not wipe the factory.
+        let mut hits: Vec<(Entity, f32, usize)> = Vec::new();
         for (entity, _site, _planned, footprint, _) in sites.iter() {
-            let mut peak = 0.0f32;
-            let mut in_disk = false;
+            let mut sum = 0.0f32;
+            let mut hit = 0usize;
             for t in &footprint.tiles {
                 let c = tile_center_xz(*t);
                 if !blast_disk_contains(center, r, c) {
                     continue;
                 }
-                in_disk = true;
-                peak = peak.max(blast_damage_at_distance(
-                    intent.damage,
-                    c.distance(center),
-                    r,
-                ));
+                let d = blast_damage_at_distance(intent.damage, c.distance(center), r);
+                sum += d;
+                hit += 1;
             }
-            if !in_disk {
+            if hit == 0 {
                 continue;
             }
-            peaks.push((entity, peak));
+            hits.push((entity, sum / hit as f32, hit));
         }
-        for (entity, peak) in &peaks {
-            let collapse = destructible_catastrophic_collapse(*peak, gate);
-            if let Ok(mut dmg) = damage.get_mut(*entity) {
-                let integrity_left =
-                    (1.0 - (peak / gate).clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                let ladder = destructible_stage_from_integrity(
-                    integrity_left,
-                    DESTRUCTIBLE_COLLAPSE_INTEGRITY,
-                );
-                dmg.stage = dmg.stage.escalate(ladder);
-                if collapse {
-                    dmg.stage = DestructibleDamageStage::Collapsed;
-                }
-            } else if collapse {
-                // Not yet stamped by the fire domain's ensure pass: show Collapsed all the same.
-                commands.entity(*entity).insert_if_new(DestructibleDamage {
-                    stage: DestructibleDamageStage::Collapsed,
-                    held_micros: 0,
-                });
-            }
-            if collapse && pending_now.insert(*entity) {
-                // Visible collapse first; the drain demolishes through the funnel when it is spent.
-                commands
-                    .entity(*entity)
-                    .insert_if_new(CollapsePending::blast(intent.source_flight));
-                craters.sites_demolished = craters.sites_demolished.saturating_add(1);
-            }
-            // DF-8: sphere carve per dam column + aggregate integrity (construction funnel).
-            if let Ok(mut body) = dams.get_mut(*entity) {
-                if let Ok((_, _, _, footprint, _)) = sites.get(*entity) {
+        for (entity, mean_dmg, hit) in &hits {
+            let Ok((_, _, _, footprint, _)) = sites.get(*entity) else {
+                continue;
+            };
+            let n = footprint.tiles.len().max(1);
+            let hit_frac = *hit as f32 / n as f32;
+            let peak_loss = ((*mean_dmg / gate) * profile.dam_peak_loss_scale).clamp(0.0, 1.0);
+
+            // Building columns (non-dam sites get SiteColumnIntegrity; dams keep DamBody).
+            let is_dam = dams.get(*entity).is_ok();
+            let mean_integrity = if is_dam {
+                if let Ok(mut body) = dams.get_mut(*entity) {
                     body.ensure_columns(footprint.tiles.len());
-                    let peak_loss =
-                        ((peak / gate) * profile.dam_peak_loss_scale).clamp(0.0, 1.0);
                     let mean = carve_dam_columns(
                         &mut body.column_integrity,
                         &footprint.tiles,
@@ -349,7 +336,6 @@ pub fn execute_blast_intents_system(
                                     .clamp(profile.breach_flow_min, profile.breach_flow_max),
                             });
                         }
-                        // DF-8: substrate hydrology dirty via DamBreach (finally used).
                         if let (Some(q), Some(stats)) = (hydro_q.as_mut(), hydro_stats.as_mut()) {
                             if let Some(mid) = footprint.tiles.get(footprint.tiles.len() / 2) {
                                 emit_dam_breach_hydro_dirty(
@@ -362,13 +348,92 @@ pub fn execute_blast_intents_system(
                             }
                         }
                     }
-                    // Partial damage: no global leak. The carved columns lower their own crest
-                    // (DW-3 `publish_dam_column_crests_system`), so water flows through the
-                    // actual hole.
+                    mean
+                } else {
+                    1.0
                 }
+            } else if let Ok(mut cols) = columns.get_mut(*entity) {
+                cols.ensure_len(footprint.tiles.len());
+                let mean = carve_dam_columns(
+                    &mut cols.columns,
+                    &footprint.tiles,
+                    center,
+                    r,
+                    intent.penetration_m,
+                    peak_loss,
+                    &profile,
+                );
+                if let Some(mask) = destruction_mask.as_mut() {
+                    for (t, integ) in footprint.tiles.iter().zip(cols.columns.iter()) {
+                        if *integ <= SITE_COLUMN_GONE {
+                            mask.mark_tile(t.x, t.y, crate::render::pixel_world::MASK_DESTROYED);
+                        } else if *integ < 0.999
+                            && mask.cell(t.x, t.y) < crate::render::pixel_world::MASK_DAMAGED
+                        {
+                            mask.mark_tile(t.x, t.y, crate::render::pixel_world::MASK_DAMAGED);
+                        }
+                    }
+                }
+                mean
+            } else {
+                let mut fresh = SiteColumnIntegrity::full(footprint.tiles.len());
+                let mean = carve_dam_columns(
+                    &mut fresh.columns,
+                    &footprint.tiles,
+                    center,
+                    r,
+                    intent.penetration_m,
+                    peak_loss,
+                    &profile,
+                );
+                if let Some(mask) = destruction_mask.as_mut() {
+                    for (t, integ) in footprint.tiles.iter().zip(fresh.columns.iter()) {
+                        if *integ <= SITE_COLUMN_GONE {
+                            mask.mark_tile(t.x, t.y, crate::render::pixel_world::MASK_DESTROYED);
+                        } else if *integ < 0.999
+                            && mask.cell(t.x, t.y) < crate::render::pixel_world::MASK_DAMAGED
+                        {
+                            mask.mark_tile(t.x, t.y, crate::render::pixel_world::MASK_DAMAGED);
+                        }
+                    }
+                }
+                commands.entity(*entity).insert(fresh);
+                mean
+            };
+
+            let ladder = destructible_stage_from_integrity(
+                mean_integrity,
+                DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+            );
+            // Whole-site wipe only when the structure is mostly gone, or a large share of tiles
+            // took gate-level damage (tiny sheds still fall to a direct hit).
+            let collapse = ladder.is_terminal()
+                || mean_integrity <= DESTRUCTIBLE_COLLAPSE_INTEGRITY
+                || (hit_frac >= BLAST_SITE_COLLAPSE_HIT_FRAC
+                    && destructible_catastrophic_collapse(*mean_dmg, gate));
+
+            if let Ok(mut dmg) = damage.get_mut(*entity) {
+                dmg.stage = dmg.stage.escalate(ladder);
+                if collapse {
+                    dmg.stage = DestructibleDamageStage::Collapsed;
+                }
+            } else {
+                commands.entity(*entity).insert(DestructibleDamage {
+                    stage: if collapse {
+                        DestructibleDamageStage::Collapsed
+                    } else {
+                        ladder
+                    },
+                    held_micros: 0,
+                });
+            }
+            if collapse && pending_now.insert(*entity) {
+                commands
+                    .entity(*entity)
+                    .insert_if_new(CollapsePending::blast(intent.source_flight));
+                craters.sites_demolished = craters.sites_demolished.saturating_add(1);
             }
         }
-
     }
 }
 
@@ -518,6 +583,25 @@ mod tests {
     }
 
     fn spawn_site(app: &mut App, tile: IVec2, site_id: u64) {
+        spawn_site_tiles(app, vec![tile], site_id);
+    }
+
+    fn spawn_site_tiles(app: &mut App, tiles: Vec<IVec2>, site_id: u64) {
+        let origin = tiles.first().copied().unwrap_or(IVec2::ZERO);
+        let w = tiles
+            .iter()
+            .map(|t| t.x)
+            .max()
+            .unwrap_or(origin.x)
+            .saturating_sub(origin.x)
+            + 1;
+        let d = tiles
+            .iter()
+            .map(|t| t.y)
+            .max()
+            .unwrap_or(origin.y)
+            .saturating_sub(origin.y)
+            + 1;
         app.world_mut().spawn((
             ConstructionSite {
                 site_id,
@@ -529,17 +613,20 @@ mod tests {
             PlannedSite {
                 site_id: SiteId(site_id),
                 origin: BuildSiteTile {
-                    x: tile.x.max(0) as u32,
-                    z: tile.y.max(0) as u32,
+                    x: origin.x.max(0) as u32,
+                    z: origin.y.max(0) as u32,
                 },
-                footprint: FootprintTiles { width: 1, depth: 1 },
+                footprint: FootprintTiles {
+                    width: w as u32,
+                    depth: d as u32,
+                },
                 archetype: SiteArchetype::Factory,
                 layer: LayerType::Surface,
                 catalog_id: None,
                 placement: None,
             },
             SiteFootprint {
-                tiles: vec![tile],
+                tiles,
                 layer: LayerType::Surface,
             },
         ));
@@ -672,6 +759,51 @@ mod tests {
             0
         );
         assert_eq!(count_sites(&mut app), 1);
+    }
+
+    #[test]
+    fn phys07_corner_hit_carves_columns_without_wiping_large_site() {
+        // 3×3 factory: small warhead on one corner must break local columns, not CollapsePending.
+        let mut app = blast_test_app();
+        let tiles: Vec<IVec2> = (0..3)
+            .flat_map(|y| (0..3).map(move |x| IVec2::new(x, y)))
+            .collect();
+        spawn_site_tiles(&mut app, tiles, 4);
+        let corner = tile_center_xz(IVec2::new(0, 0));
+        app.world_mut()
+            .resource_mut::<BlastIntentQueue>()
+            .enqueue(BlastIntent {
+                center_xz: corner,
+                radius_m: 12.0,
+                damage: 55.0, // small warhead — historically wiped whole sites via peak≥gate
+                penetration_m: 2.0,
+                source_flight: 13,
+            });
+        app.update();
+        assert_eq!(
+            app.world().resource::<BlastCraterBook>().sites_demolished,
+            0,
+            "corner strike must not stage whole-site demolish"
+        );
+        assert_eq!(count_sites(&mut app), 1);
+        // Commands apply at end of update — flush once more so insert lands.
+        app.update();
+        let world = app.world_mut();
+        let mut q = world.query::<&SiteColumnIntegrity>();
+        let cols = q.iter(world).next().expect("carved columns");
+        assert_eq!(cols.columns.len(), 9);
+        assert!(
+            cols.columns.iter().any(|c| *c < 0.999),
+            "at least one column must be carved"
+        );
+        assert!(
+            cols.mean() > DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+            "mean integrity must remain above collapse floor (mean={})",
+            cols.mean()
+        );
+        let mut dmg_q = world.query::<&DestructibleDamage>();
+        let dmg = dmg_q.iter(world).next().expect("damage ladder stamped");
+        assert!(!dmg.stage.is_terminal());
     }
 
     #[test]

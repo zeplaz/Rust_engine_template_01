@@ -19,7 +19,7 @@
 //! - Diagnostics, AI explainability (L7), logistics cycle / list, world gen
 //! - Options window, simulation pause toggle (`SimControlState` via `sim_control`), capture cancel
 //! - Gameplay capture: window screenshots → PNG sequence + GIF (`gameplay_capture`)
-//! - Map camera: WASD / edge scroll / wheel+keys zoom / grip pan / rotate (`map_camera`)
+//! - Map camera: WASD (default) + arrow-key aliases / edge scroll / wheel+keys zoom / grip pan / rotate (`map_camera`)
 //!
 //! Reserved: capture flow uses [`InputBindings::cancel_keybinding_capture`] instead of a hardcoded key.
 
@@ -188,11 +188,15 @@ pub struct InputBindings {
     pub stop_gameplay_recording: KeyCode,
 
     // --- Map camera (`map_camera::MapCameraPlugin`) ---
+    /// Default **W**. ArrowUp always pans north too (RTS alias in `map_camera`).
     pub map_pan_north: KeyCode,
+    /// Default **S**. ArrowDown always pans south too.
     pub map_pan_south: KeyCode,
+    /// Default **A**. ArrowLeft always pans west too.
     pub map_pan_west: KeyCode,
+    /// Default **D**. ArrowRight always pans east too.
     pub map_pan_east: KeyCode,
-    /// Hold with WASD / edge pan for faster movement.
+    /// Hold with WASD / arrows / edge pan for faster movement.
     pub map_pan_fast_modifier: KeyCode,
     /// Hold + mouse drag pans (middle mouse also pans without this).
     pub map_mouse_grip: KeyCode,
@@ -475,6 +479,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn map_pan_defaults_are_wasd_rts_style() {
+        let b = InputBindings::default();
+        assert_eq!(b.map_pan_north, KeyCode::KeyW);
+        assert_eq!(b.map_pan_south, KeyCode::KeyS);
+        assert_eq!(b.map_pan_west, KeyCode::KeyA);
+        assert_eq!(b.map_pan_east, KeyCode::KeyD);
+        // Arrow aliases are hardwired in map_camera (not duplicate binds).
     }
 
     #[test]

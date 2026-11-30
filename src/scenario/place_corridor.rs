@@ -86,7 +86,14 @@ pub fn run_place_corridor_step_system(
                 None => routed.push(w[1]),
             }
         }
-        path = routed;
+        // Collapse assist duplicates so check never invents "too short" ghost stretches.
+        let mut cleaned = vec![routed[0]];
+        for &p in routed.iter().skip(1) {
+            if cleaned.last().is_some_and(|q| q.distance(p) >= 0.5) {
+                cleaned.push(p);
+            }
+        }
+        path = cleaned;
     }
     let started = std::time::Instant::now();
     let checks = check_corridor_path(&path, kind, &ground, &wet, roads.as_ref(), UVec2::new(params.width, params.height));

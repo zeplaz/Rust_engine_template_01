@@ -31,14 +31,14 @@
 ### Layout / flow
 - Fire: registry column | vertical purple divider | editor; grab 30px; rows left-align labels, right-align actions
 - Tray: `[OBJ] [VIEW]` | purple wire | tabs; Peek feeds 1–3 lines
-- Operator path: idle → FIRE open → select package → Targeting → (WX confirm) → Stage/Execute
+- Operator path: idle → FIRE open → **NEW +domain** (auto-select + arm targeting) → click map → (WX confirm) → Stage/Execute · Esc exits targeting then panel
 
 ### Symbols
 Status dual-coded: glyph + color (`●ACT` green, `◆QUE`, `▲WX!` amber flash) — never color-only.
 
 ## Layout constants (kept)
 
-Fire default **520×300** (resize grip BR; fonts scale; drag from 30px grab), bottom `tray_h+10`, registry ~**210px**, tray **30/64/136**, OBJ card ~**280px**. One-shot Completed/Aborted packages auto-delete.
+Fire default **520×300** (min **480×280**; resize **L/R/bottom + corners**; **fixed** fonts; drag from 30px grab — bar never wraps; NEW chips in registry), bottom `tray_h+10`, registry ~**148–220px**, tray **30/64/136**, OBJ card ~**280px**. One-shot Completed/Aborted packages auto-delete.
 
 ## Deferred
 

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "tile_id": "warehouse_industrial",
+  "atlas_id": "warehouse_industrial_west_v2_burn_stage",
+  "batch_id": "tile_warehouse_industrial_v2_burn_g4",
+  "assembly_id": "industrial_west_7x5_s39_9fa1",
+  "render_contract": {
+    "facings": 8,
+    "quarter_turn_fallback": true,
+    "tile_px": 128
+  },
+  "states": [
+    "burning_00"
+  ],
+  "fire": {
+    "key_prefix": "burning_",
+    "frame_count": 8,
+    "frame_period_ms": 125
+  }
+}

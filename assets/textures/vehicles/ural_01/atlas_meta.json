@@ -12,6 +12,7 @@
     "tile_px": 512,
     "quarter_turn_fallback": true
   },
+  "lookup_mode": "full",
   "lookups": [
     {
       "variant": "empty_midday",
@@ -26,7 +27,8 @@
         0.0,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -41,7 +43,8 @@
         0.0,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -56,7 +59,8 @@
         0.0,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -71,7 +75,8 @@
         0.3333333333333333,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -86,7 +91,8 @@
         0.3333333333333333,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -101,7 +107,8 @@
         0.3333333333333333,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -116,7 +123,8 @@
         0.6666666666666666,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -131,7 +139,136 @@
         0.6666666666666666,
         0.3333333333333333,
         0.3333333333333333
-      ]
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 0,
+      "frame": 0,
+      "grid": [
+        0,
+        0
+      ],
+      "uv": [
+        0.0,
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 1,
+      "frame": 0,
+      "grid": [
+        1,
+        0
+      ],
+      "uv": [
+        0.3333333333333333,
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 2,
+      "frame": 0,
+      "grid": [
+        2,
+        0
+      ],
+      "uv": [
+        0.6666666666666666,
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 3,
+      "frame": 0,
+      "grid": [
+        0,
+        1
+      ],
+      "uv": [
+        0.0,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 4,
+      "frame": 0,
+      "grid": [
+        1,
+        1
+      ],
+      "uv": [
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 5,
+      "frame": 0,
+      "grid": [
+        2,
+        1
+      ],
+      "uv": [
+        0.6666666666666666,
+        0.3333333333333333,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 6,
+      "frame": 0,
+      "grid": [
+        0,
+        2
+      ],
+      "uv": [
+        0.0,
+        0.6666666666666666,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
+    },
+    {
+      "variant": "empty_night",
+      "facing": 7,
+      "frame": 0,
+      "grid": [
+        1,
+        2
+      ],
+      "uv": [
+        0.3333333333333333,
+        0.6666666666666666,
+        0.3333333333333333,
+        0.3333333333333333
+      ],
+      "png": "assets/textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"
     }
   ]
 }

@@ -22,9 +22,13 @@ pub struct DamValleyFixture {
     pub hydro_plant_origin: (i32, i32),
     pub launch_site_origin: (i32, i32),
     pub forest_floodplain: DamValleyAabb,
-    /// Woodland test zone (fire + missile strike), on the dry plateau well away from the dam,
-    /// the river and the flood, so the fire test and the water test never interfere. A third
-    /// zone will bring water and fire together (S9 dead-over-live burn).
+    /// Three forest fire eye-harness plots (same Forest density, different soil/fuel moisture).
+    /// Stamped into the real world by `author_valley` — not scenario-only décor. Use them in a
+    /// live DamFlood / FC strike session to retune production `moisture_spread_mul` so fires slow
+    /// naturally. Stone firebreaks keep plots isolated and clear of the dam/flood.
+    #[serde(default = "default_woodland_fire_plots")]
+    pub woodland_fire_plots: Vec<WoodlandFirePlot>,
+    /// Union AABB of all fire plots (camera framing / legacy single-zone consumers / dumps).
     #[serde(default = "default_woodland_test_zone")]
     pub woodland_test_zone: DamValleyAabb,
     pub road_bridge_tile: (i32, i32),
@@ -51,6 +55,41 @@ pub struct DamValleyGaugeSpec {
 pub struct DamValleyAabb {
     pub min: (i32, i32),
     pub max: (i32, i32),
+}
+
+/// One forest fire harness plot: same stand density as siblings, authored moisture band.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WoodlandFirePlot {
+    /// Stable id for scenario comments / dumps (`dry` / `moderate` / `moist`).
+    pub id: String,
+    pub aabb: DamValleyAabb,
+    /// Soil / fuel moisture ∈ (0, 1]: lower = drier / faster spread.
+    pub moisture: f32,
+    /// Missile aim tile (centre of the plot).
+    pub strike_tile: (i32, i32),
+}
+
+impl DamValleyAabb {
+    #[must_use]
+    pub fn contains(&self, x: i32, z: i32) -> bool {
+        x >= self.min.0 && x <= self.max.0 && z >= self.min.1 && z <= self.max.1
+    }
+
+    #[must_use]
+    pub fn contains_padded(&self, x: i32, z: i32, pad: i32) -> bool {
+        x >= self.min.0 - pad
+            && x <= self.max.0 + pad
+            && z >= self.min.1 - pad
+            && z <= self.max.1 + pad
+    }
+
+    #[must_use]
+    pub fn union(a: &Self, b: &Self) -> Self {
+        Self {
+            min: (a.min.0.min(b.min.0), a.min.1.min(b.min.1)),
+            max: (a.max.0.max(b.max.0), a.max.1.max(b.max.1)),
+        }
+    }
 }
 
 fn default_extent() -> u32 {
@@ -97,9 +136,49 @@ pub fn load_dam_valley_fixture() -> DamValleyFixture {
     }
 }
 
-/// South-west plateau, ~100 tiles from the dam and ~80 from the river (outside the valley walls).
+/// Union of the three default fire plots (SW plateau, clear of dam/river).
 fn default_woodland_test_zone() -> DamValleyAabb {
-    DamValleyAabb { min: (24, 24), max: (84, 84) }
+    default_woodland_fire_plots()
+        .into_iter()
+        .map(|p| p.aabb)
+        .reduce(|a, b| DamValleyAabb::union(&a, &b))
+        .unwrap_or(DamValleyAabb {
+            min: (16, 16),
+            max: (148, 80),
+        })
+}
+
+/// Three ~52×52 plots: drought / typical summer / humid — same Forest family, firebreaks between.
+fn default_woodland_fire_plots() -> Vec<WoodlandFirePlot> {
+    vec![
+        WoodlandFirePlot {
+            id: "dry".into(),
+            aabb: DamValleyAabb {
+                min: (16, 16),
+                max: (68, 68),
+            },
+            moisture: 0.14,
+            strike_tile: (42, 42),
+        },
+        WoodlandFirePlot {
+            id: "moderate".into(),
+            aabb: DamValleyAabb {
+                min: (84, 16),
+                max: (136, 68),
+            },
+            moisture: 0.38,
+            strike_tile: (110, 42),
+        },
+        WoodlandFirePlot {
+            id: "moist".into(),
+            aabb: DamValleyAabb {
+                min: (16, 84),
+                max: (68, 136),
+            },
+            moisture: 0.55,
+            strike_tile: (42, 110),
+        },
+    ]
 }
 
 fn default_supply_roads() -> Vec<((i32, i32), (i32, i32))> {
@@ -148,6 +227,7 @@ fn default_fixture() -> DamValleyFixture {
             min: (120, 120),
             max: (200, 200),
         },
+        woodland_fire_plots: default_woodland_fire_plots(),
         woodland_test_zone: default_woodland_test_zone(),
         road_bridge_tile: (160, 110),
         supply_roads: default_supply_roads(),

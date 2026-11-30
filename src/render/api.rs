@@ -296,6 +296,10 @@ pub use super::pipelines::core2d_overlay_order::{
 };
 pub use super::pipelines::gpu_tile_debug_buffer::register_tile_debug_instance_storage_upload;
 pub use super::pipelines::gpu_tile_debug_draw::register_tile_debug_instanced_draw;
+pub use super::pipelines::gpu_veg_quad_buffer::{
+    register_veg_quad_instance_storage_upload, GpuVegQuadInstance, VegGpuQuadFrame,
+};
+pub use super::pipelines::gpu_veg_quad_draw::register_veg_instanced_draw;
 pub use super::pipelines::gpu_indirect_draw::{
     apply_gpu_indirect_spine_dispatch_authority, compact_world_fire_indirect_draw,
     sync_world_fire_indirect_draw, FireFrustumCullStats, GpuIndirectDrawSpine,

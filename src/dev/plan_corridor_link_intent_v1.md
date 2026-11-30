@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-CORRIDOR-LINK-INTENT-v1** |
-| **Status** | **LANDED L0–L4 (code)** — 2026-11-29 · live dam/AI proof still open |
+| **Status** | **ADOPTED L0–L4** — 2026-11-30 · tip = closest-to-goal inside from→to band · near-goal skip only when linked · dam dump: gravel+rail `connected` (tick≈4478) |
 | **Parent** | [`plan_roads_v1.md`](plan_roads_v1.md) (RD-6 / RD-8 follow-on) |
 | **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §0a |
 | **Authority** | Corridor tool kernel stays sole judge (`check_corridor_path` / `assist_route` / `commit_*`). This plan owns **link intent + gap loop + rebuild**, not new grade physics. |

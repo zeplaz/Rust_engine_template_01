@@ -31,11 +31,12 @@ use crate::render::core::gpu_buffer_registry::{
     BufferId, ECOLOGY_OVERLAY_BUFFER, FIRE_PARTICLE_EXPANDED_VERTICES_BUFFER,
     FIRE_PARTICLE_INSTANCES_BUFFER, FIRE_VISUAL_INSTANCES_BUFFER, HEAT_DIFFUSION_FIELD_BUFFER,
     LOGISTICS_OVERLAY_BUFFER, WATER_PARTICLE_EXPANDED_VERTICES_BUFFER,
-    WATER_PARTICLE_INSTANCES_BUFFER, WEATHER_PRECIP_INSTANCES_BUFFER,
+    VEG_QUAD_INSTANCES_BUFFER, WATER_PARTICLE_INSTANCES_BUFFER, WEATHER_PRECIP_INSTANCES_BUFFER,
 };
 use crate::render::pipelines::domain_overlay_gpu::{EcologyOverlayGpuRow, LogisticsOverlayGpuRow};
 use crate::render::fire_vfx::pack::{GpuParticleInstance, GpuParticleQuadVertex};
 use crate::render::pipelines::gpu_instanced_quad::GpuInstancedQuadInstance;
+use crate::render::pipelines::gpu_veg_quad_buffer::GpuVegQuadInstance;
 use crate::render::pipelines::gpu_water_particles::{GpuWaterParticleInstance, GpuWaterParticleQuadVertex};
 use crate::render::extraction::sim_visual_extract::FireVisualGpuInstance;
 
@@ -52,6 +53,8 @@ pub const WATER_PARTICLE_INSTANCE_FORMAT: PackedFormatId = PackedFormatId(7);
 pub const WATER_PARTICLE_EXPANDED_VERTEX_FORMAT: PackedFormatId = PackedFormatId(8);
 /// Weather precip streaks — same 32-byte stride as [`GpuInstancedQuadInstance`].
 pub const WEATHER_PRECIP_INSTANCE_FORMAT: PackedFormatId = PackedFormatId(9);
+/// Vegetation flat-layer quads (RND-02 GPU-C.2): centre+half-extent lane, RGBA lane.
+pub const VEG_QUAD_INSTANCE_FORMAT: PackedFormatId = PackedFormatId(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackedBufferFormat {
@@ -117,6 +120,15 @@ pub const fn weather_precip_instance_format() -> PackedBufferFormat {
 }
 
 #[must_use]
+pub const fn veg_quad_instance_format() -> PackedBufferFormat {
+    PackedBufferFormat {
+        format_id: VEG_QUAD_INSTANCE_FORMAT,
+        buffer_id: VEG_QUAD_INSTANCES_BUFFER,
+        stride: std::mem::size_of::<GpuVegQuadInstance>() as u32,
+    }
+}
+
+#[must_use]
 pub const fn heat_diffusion_cell_format() -> PackedBufferFormat {
     PackedBufferFormat {
         format_id: HEAT_DIFFUSION_CELL_FORMAT,
@@ -153,7 +165,7 @@ pub const fn is_aligned_row_stride(stride: u32) -> bool {
 }
 
 /// Every packed format the buffer registry allocates (single table; stride/id authority).
-pub const ALL_PACKED_FORMATS: [PackedBufferFormat; 9] = [
+pub const ALL_PACKED_FORMATS: [PackedBufferFormat; 10] = [
     fire_visual_instance_format(),
     heat_diffusion_cell_format(),
     fire_particle_instance_format(),
@@ -163,6 +175,7 @@ pub const ALL_PACKED_FORMATS: [PackedBufferFormat; 9] = [
     water_particle_instance_format(),
     water_particle_expanded_vertex_format(),
     weather_precip_instance_format(),
+    veg_quad_instance_format(),
 ];
 
 const fn all_formats_aligned() -> bool {
@@ -227,6 +240,7 @@ mod tests {
         assert_eq!(size_of::<FireVisualGpuInstance>(), 80);
         assert_eq!(size_of::<GpuParticleInstance>(), 32);
         assert_eq!(size_of::<GpuInstancedQuadInstance>(), 32);
+        assert_eq!(size_of::<GpuVegQuadInstance>(), 32);
         assert_eq!(size_of::<GpuParticleQuadVertex>(), 16);
         assert_eq!(size_of::<GpuWaterParticleInstance>(), 32);
         assert_eq!(size_of::<GpuWaterParticleQuadVertex>(), 32);
@@ -251,6 +265,9 @@ mod tests {
 
         assert_eq!(offset_of!(GpuInstancedQuadInstance, position_xyz_custom0), 0);
         assert_eq!(offset_of!(GpuInstancedQuadInstance, custom1_custom2_custom3_custom4), 16);
+
+        assert_eq!(offset_of!(GpuVegQuadInstance, center_half), 0);
+        assert_eq!(offset_of!(GpuVegQuadInstance, color), 16);
 
         assert_eq!(offset_of!(GpuParticleQuadVertex, world_xy_custom01), 0);
 
@@ -299,6 +316,15 @@ mod tests {
             std::mem::size_of::<GpuInstancedQuadInstance>() as u32
         );
         assert_eq!(weather_precip_instance_format().buffer_id, WEATHER_PRECIP_INSTANCES_BUFFER);
+    }
+
+    #[test]
+    fn veg_quad_stride_matches_pod_layout() {
+        assert_eq!(
+            veg_quad_instance_format().stride as usize,
+            std::mem::size_of::<GpuVegQuadInstance>()
+        );
+        assert_eq!(veg_quad_instance_format().buffer_id, VEG_QUAD_INSTANCES_BUFFER);
     }
 
     #[test]

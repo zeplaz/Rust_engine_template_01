@@ -509,8 +509,8 @@ pub fn assist_route(
     }
     let s = ASSIST_STEP_TILES;
     let step_m = s * TILE_METRES_GAMEPLAY;
-    // Search box: the two ends with a margin for detours.
-    let margin = (from.distance(to) * 0.5).max(24.0);
+    // Search box: the two ends with a margin for detours (wider so cut/fill cliffs can wind).
+    let margin = (from.distance(to) * 0.75).max(32.0);
     let lo = (from.min(to) - Vec2::splat(margin)).max(Vec2::ZERO);
     let hi = (from.max(to) + Vec2::splat(margin)).min(map_tiles.as_vec2() - Vec2::splat(0.5));
     let gw = ((hi.x - lo.x) / s).ceil() as i32 + 1;
@@ -560,8 +560,16 @@ pub fn assist_route(
             let cost = if water {
                 dist_m * ASSIST_WATER_MUL
             } else {
-                let grade = (h_at(n) - hc).abs() / dist_m;
+                let hn = h_at(n);
+                let grade = (hn - hc).abs() / dist_m;
                 if grade > spec.max_grade * 0.95 {
+                    continue;
+                }
+                // Mid-sample: A* only saw cell centres; spikes between them fail cut/fill in check.
+                let mid = (pos(c) + p) * 0.5;
+                let hm = ground_m(mid);
+                let h_chord = (hc + hn) * 0.5;
+                if (hm - h_chord).abs() > spec.max_cut_m {
                     continue;
                 }
                 dist_m * (1.0 + grade / spec.max_grade.max(1e-3))
@@ -600,6 +608,11 @@ pub fn assist_route(
         let mut j = i + 1;
         while j + 1 < raw.len() && buildable(prev, raw[i], raw[j + 1]) {
             j += 1;
+        }
+        // Never emit a stretch that fails check — old code always pushed j=i+1 even when
+        // blocked (silent partial corridors / "needs N m of cut/fill" after assist).
+        if !buildable(prev, raw[i], raw[j]) {
+            return None;
         }
         prev = Some(raw[i]);
         out.push(raw[j]);
@@ -658,6 +671,29 @@ mod tests {
         let checks = check(&pts, kind, &ridge, &dry);
         assert!(checks.iter().all(|c| c.verdict.buildable()), "{checks:?}");
         assert!(pts.len() > 2, "it bends");
+    }
+
+    #[test]
+    fn assist_never_emits_a_stretch_that_fails_cut_fill() {
+        // Knife ridge between cell centres — A* endpoints look flat; mid-sample / simplify must
+        // refuse, not hand back a "needs 27 m of cut/fill" corridor.
+        let spike = |p: Vec2| {
+            if (p.x - 41.0).abs() < 0.55 && (p.y - 10.5).abs() < 4.0 {
+                130.0
+            } else {
+                100.0
+            }
+        };
+        let kind = CorridorToolKind::Road(RoadTier::Gravel);
+        let (a, b) = (Vec2::new(30.5, 10.5), Vec2::new(52.5, 10.5));
+        if let Some(route) = assist_route(a, b, kind, &spike, &dry, &CorridorNetwork::default(), MAP) {
+            let pts: Vec<Vec2> = std::iter::once(a).chain(route.iter().copied()).collect();
+            let checks = check(&pts, kind, &spike, &dry);
+            assert!(
+                checks.iter().all(|c| c.verdict.buildable()),
+                "assist emitted a blocked stretch: {checks:?}"
+            );
+        }
     }
 
     #[test]
