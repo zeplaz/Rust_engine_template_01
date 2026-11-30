@@ -10,7 +10,7 @@ either closed below or retired with the witness system.
 
 ---
 
-**How to sequence everything:** [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) — waves W0–W5 + side lanes (maps operator list #1–#32).
+**How to sequence everything:** [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) — waves W0–W5 + side lanes (operator list #1–#35; #33 faction relations, #34 smoke columns, #35 street furniture added 11-30).
 **Parallel packets (legacy):** [`parallel_board_packets_v1.md`](parallel_board_packets_v1.md).
 
 ## NOW (primary — do in order)
@@ -32,13 +32,14 @@ either closed below or retired with the witness system.
 | # | Item | Wave |
 |:---|:---|:---|
 | 10 | Placement slope + road-access real checks | W3 |
+| 33 | Faction relations R0 — model + seed + save (deletes stance book + "slots 0/1 at war") | W3 · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) |
 | 9 | Town growth reacts to player | W3 |
 | 8 | Save/Load from play | W3 |
 | 11 | Map editor brush + scenario Load/Run/Stop | W4 (needs P2) |
 
 ## LATER / SIDE LANES
 
-See sequence plan W5 + side-lane table (#12–#22, #25–#31). Do not start L items while NOW #1–#5 are open unless the operator says so.
+See sequence plan W5 + side-lane table (#12–#22, #33b–d faction relations R1–R5, #34 smoke columns, #35 street furniture, #25–#31). Do not start L items while NOW #1–#5 are open unless the operator says so.
 
 ## Open (detail by program)
 

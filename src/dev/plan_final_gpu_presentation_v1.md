@@ -14,6 +14,7 @@
 Terrain pixels  → GpuBake world texture (atlas→world bake ON by default) → GPU sprite / PixelWorld ground sample
 Water pixels    → SurfaceWaterGpuField (static depth ⊕ ROI) → water_field.wgsl (2D) + water_field_3d.wgsl (PixelWorld)
 Fire / weather  → live Core2d GPU overlays (never baked into terrain)
+Smoke           → GPU column / volume pass driven by the fire field (ES-4 — OPEN, sequence #34)
 Particles       → gpu_* particle draws only
 UI / HUD        → Bevy UI (unchanged)
 ```
@@ -34,6 +35,20 @@ UI / HUD        → Bevy UI (unchanged)
 - Ground columns stay MeshBuf (geometry), textured from the **same** world bake / raster Image the flat view uses.
 - Water surface is **only** the GPU field shader (no translucent CPU quads).
 - Pick / focus height may probe depth on CPU from static+ROI books — not from a water mesh.
+
+## Smoke columns (ES-4 — unparked 2026-11-30, sequence #34)
+
+Today `assets/shaders/fire/smoke_volume.wgsl` (7 lines) and `assets/shaders/experiments/atmosphere/smoke_column.wgsl` (9 lines)
+are placeholders; fires draw particles only and the far-zoom `FireLodBand::SmokeOnly` band has nothing to draw.
+
+- One smoke pass reads the GPU fire field (intensity, fuel, wind from the weather field) and draws tall columns that lean with
+  the wind and stay visible at far zoom; near zoom blends into the particle smoke.
+- Same pass in flat and PixelWorld views (one source, two shaders, like water).
+- No CPU smoke mesh and no second fire extraction — attach to `FireVisualFrame`.
+- Haze, ashfall and heat shimmer stay later (board §5c lower tier).
+
+**Accept:** a strike-lit forest plot in the DamFlood scene shows a column readable at far zoom in both views; the dump counts the
+smoke columns drawn.
 
 ## Exit
 

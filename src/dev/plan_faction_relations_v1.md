@@ -6,6 +6,7 @@
 | **Status** | **PROPOSED** 2026-11-30 |
 | **Replaces** | `FactionStanceBook` + `FactionPairStance` (`strategic/settlement/faction_step.rs`), `hostility_from_stances` and the `Hostility::legacy_pair` "slots 0/1 at war" fallback (`combat/front.rs`) |
 | **Owners** | `@planner` (this doc) → `@coder` (sim, gates) → `@designer` (diplomacy card, overlays) |
+| **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md): **R0 = #33 in W3** (after placement #10, before growth #9 and save #8's faction slice) · **R1–R5 = #33b–d in W5** |
 
 ## 0. Problem
 
@@ -78,6 +79,17 @@ class, convoy attacked/seized, casualties caused, aid delivered (lowers tension)
 | **R3 engagement rules** | fire missions, air defence, formations, drones ask `EngagementRules` (posture + target limits + zone) | test: `DefendZone` fires only inside the zone; "no strikes on towns" blocks a town target |
 | **R4 AI diplomacy** | AI perceives `RelationView`, sets channels, declares red lines, escalates or backs down by doctrine (`ai/faction/decide.rs`) | dam/sandbox playcheck: an AI faction supplies one side without joining the war; dump section `relations` |
 | **R5 player diplomacy** | play-UI card per faction (posture, red lines with counters, transfer matrix toggles, access toggles); minimap layer for zones / airspace / red-line limits | operator eye check |
+
+## 4a. Couplings with other open work
+
+| Other item | How it connects |
+|:---|:---|
+| DamFlood promote P3 (`ScenarioMapV1`) | the map section carries the relation seed next to `faction_start`; R0 reads it |
+| Town growth (#9, `plan_town_growth_v1.md`) | "help ally / defend" reads `RelationView` instead of `FactionStanceBook`; answers that plan's open question |
+| Save/Load (#8) | R0 adds a relations save overlay; #8's faction slice includes it |
+| Recon / FoW (#12) | R2 airspace + incursion events need the recon/visibility field to know a violation happened |
+| Transformer strikes (#14), fire missions | R3 target limits ("no strikes on power / towns / dams") gate them |
+| Blocked-haul UI (#18) | R1 embargo / transit denial is a new block reason to show |
 
 ## 5. Open questions
 

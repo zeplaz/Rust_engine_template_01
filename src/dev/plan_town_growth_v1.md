@@ -213,6 +213,7 @@ No new witness file is required to start. The city launch `city_faction_progress
 ## Open questions
 
 - Who writes `FactionStanceBook` in play after this program? Not this plan. Until then only tests insert pairs, and live pairs stay Neutral.
+  **Answered 2026-11-30:** [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) replaces the stance book with a directed relation web (R0, sequence #33); help-ally / defend read its `RelationView`.
 - Should the world-gen knob default stay 0 so current full gens do not gain towns until the operator sets a count? Yes. Call that out in the knob label so an empty book is expected.
 
 ## Handoff

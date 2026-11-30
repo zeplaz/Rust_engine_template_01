@@ -45,7 +45,7 @@ Leaks found — generic code paths that import the scenario:
 | Item (today) | Target |
 |:---|:---|
 | `DamValleyFixture` (gauges, baseflow, faction start, site origins) + harness stub sites, formations, launch pad | `ScenarioMapV1` section of the scenario file: `terrain_stamps`, `river_inflows`, `gauges`, `faction_start`, `initial_sites`, `formations`, `camera` — applied by one generic scenario loader |
-| `insert_dam_flood_faction_start_system` | Generic loader applies `faction_start` for any scenario |
+| `insert_dam_flood_faction_start_system` | Generic loader applies `faction_start` for any scenario. The map section also reserves a `relations` seed for [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) R0 (sequence #33) |
 | `TestScene::DamFlood` / `is_dam_flood()` checks | `--scenario <path>`; DamFlood is a file. `--scene dam` stays as an alias |
 | Stage writes from generic steps | `MarkStage { name }` step in RON (+ dam observer system for metric-driven transitions S3/S6/S7) |
 | Fixture `supply_roads` / `road_bridge_tile` | **Delete** — the RON already places roads with `PlaceCorridor` / `LinkCorridor` |
