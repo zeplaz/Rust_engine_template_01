@@ -204,19 +204,21 @@ Four reviewers read all 702 archived docs and checked each feature against `src/
 | 14 | **Tree species matter to fire** + seed bug | species render-only (`VegSpeciesTable`) | species → fuel/succession; **bug:** species noise ignores world seed (`vegetation_species.rs:294`) | M (bug S) | `veg_shape_cascade_v1.md` |
 | 15 | **Water utility network** (first non-power utility; feeds DamFlood P4 cooling) | `UtilityNetworkKind::Water`, `water_pipes` field | no tool, solver, gate or overlay | L | `world_layer_infrastructure_model_v1.md` |
 
-**Lower / only if in scope:** ES-4 haze, heat shimmer, ashfall and smoke columns (shaders parked in `assets/shaders/experiments/atmosphere/`) · stage-ring Tier 1–3 upload budgets (if hitches) · replay scrub (or drop the toggle) · wind ripples / storm spray on water · industrial adjacency placement hints + aluminum site templates (data) · minimap intel pins · HQ command range / order loss · keyboard focus navigation · rail gauge/electrification · GIS import · mesh-face building massing · occupation/heritage metrics. **Eye check:** map zoom ghosting fix (`SMOOTH_LAMBDA`, `defer_zoom_dirty`).
+**Lower / only if in scope:** ES-4 haze, heat shimmer and ashfall (shaders parked in `assets/shaders/experiments/atmosphere/`) · stage-ring Tier 1–3 upload budgets (if hitches) · replay scrub (or drop the toggle) · wind ripples / storm spray on water · industrial adjacency placement hints + aluminum site templates (data) · minimap intel pins · HQ command range / order loss · keyboard focus navigation · rail gauge/electrification · GIS import · mesh-face building massing · occupation/heritage metrics. **Eye check:** map zoom ghosting fix (`SMOOTH_LAMBDA`, `defer_zoom_dirty`).
+
+### 5d. Unparked 2026-11-30
+
+| Item | Plan | Note |
+|:---|:---|:---|
+| **Faction relations — fuzzy political web** (replaces Ally/Enemy/Neutral) | [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) | Directed per-pair relations: engagement posture + target limits, red lines with tolerance counters and an escalation ladder, per-class transfer permissions (chips, military non-lethal, munitions…), transit/overflight rights, tension/trust/dependency. R0 model+seed+save → R1 transfer/access gates → R2 events + red lines → R3 engagement rules → R4 AI diplomacy → R5 player diplomacy card. Deletes `FactionStanceBook` and the "slots 0/1 at war" fallback at R0 |
+| **Smoke columns from the GPU fire field** (ES-4) | [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) | `smoke_volume.wgsl` (7 lines) and `experiments/atmosphere/smoke_column.wgsl` (9 lines) are placeholders; fires show particles only and the far-zoom `SmokeOnly` band draws no smoke. Real column/volume pass reading the fire field so fires and strikes read from far away. M |
+| **Street furniture along block edges** | [`plan_city_grammar_upgrade_v1.md`](plan_city_grammar_upgrade_v1.md) C6 | Fences, trees, lamps, path stones as recipe `edge()` placements along block edges / corridor splines, on the shipped `block_street_visual.rs` pilot. The BSN scene-format charter is dropped. Pairs with §5c #9 palette variety. M |
 
 ### 6. Parked (needs a decision or an outside trigger)
 
 | Item | Waiting on |
 |:---|:---|
 | Voxel occupation Default-on (OCC-P5) | Phased decided; one env-on playcheck then flip Default |
-| Who sets faction alliances in play (`FactionStanceBook`) — live pairs stay Neutral | operator decision; town growth plan leaves it open |
-| Shopfront / bunker production tile art (only archived greybox exists) | operator: build or drop from scope |
-| Fire `smoke_volume` | ES-4 (GPU stubs plan deferred it honestly) |
-| RGR-V2-001 raster migration, Material2d VFX port | operator call on view-projection raster migration |
-| BQ-Q2 screenshot QC | operator |
-| DR-CITY-C6-BSN | BSN charter after C6 visual |
 
 ---
 
@@ -224,6 +226,7 @@ Four reviewers read all 702 archived docs and checked each feature against `src/
 
 | What | Where |
 |:---|:---|
+| Parked review 11-30: shopfront/bunker tile art **dropped** (bunkers ship via fortification modules; reopen after warehouse v2 burn pipeline works) · RGR-V2-001 raster migration + Material2d VFX port **retired** (reopen only as a bug if fire/water misaligns on zoom/pan) · BQ-Q2 screenshot QC **closed** · DR-CITY-C6-BSN charter **dropped** (street furniture kept, §5d) | this board |
 | Lib tests green again: Fire Mission save flush optional (`SaveFlushRequested`); 2448 passed / 0 failed | `04116736` · formation + strategic_bundle harnesses |
 | DamFlood promote P1 code (authority leaks out of `scenario/dam_flood`) | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · `36c64cd9` — playcheck Accept still open |
 | CI green: `-D warnings` clean, lib tests 18 → 0 failed, Python steps fixed (jsonschema, `repo_root()` fallback) | [`plan_ci_test_triage_v1.md`](plan_ci_test_triage_v1.md) · `476ac36d`, `5d0263f2`, `cad07f75`, `d11695fe` |

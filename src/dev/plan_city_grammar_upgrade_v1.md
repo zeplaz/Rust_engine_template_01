@@ -5,7 +5,8 @@
 # Companions: codebase_index_v1.md · plan_cleanup_v1.md (S11/S1c routed here)
 # BSN (WorldAssetRoot): **product architecture — NOT migration.** MIG-A9 handoff **COMPLETE** (pilot + witness).
 #   Ongoing BSN work lives here (CITY-C6 · § BSN ASSEMBLY CHARTER) + construction/procedural spawn plans.
-# Deferrals: plan_deferral_registry_v1.md — DR-CITY-C6-VIS · DR-CITY-C6-BSN · DR-CITY-P1 · DR-CITY-P2
+# Deferrals: plan_deferral_registry_v1.md — DR-CITY-C6-VIS · DR-CITY-P1 · DR-CITY-P2
+# 2026-11-30: DR-CITY-C6-BSN charter **DROPPED** (operator). Street furniture stays as plain ECS/recipe work — see C6 below and the work board §5d.
 # Migration truth: debug_runs/mig_bevy_019/mig_v1_gate.json
 # Issue codes: CITY-G# (grammar foundations) · CITY-C# (bevy_city-derived components) · CITY-P# (perf/polish)
 #
@@ -164,9 +165,9 @@ CITY-C6 | Street-relative furniture + stretched corridor visuals (B6):
   · Visual-layer vehicles: children of corridor edge with parametric t (bevy_city Car pattern) as a
     CHEAP ambient layer, distinct from real logistics vehicles (EC-LOG) — flagged clearly as
     presentation-only so it never becomes a second traffic authority [K01].
-  BSN PART (**DR-CITY-C6-BSN** — product, not migration): scene assembly via `WorldAssetRoot` after C6-visual
-  + designer-mcp charter (§ BSN ASSEMBLY CHARTER). Pilot already shipped: `block_street_visual.rs` (settlement lane).
-  Effort: M-L.
+  BSN PART — **DROPPED 2026-11-30** (operator): no BSN scene-format charter. Street furniture (fences, trees,
+  lamps, path stones) is built as recipe `edge()` placements spawned through the ECS path on the shipped
+  `block_street_visual.rs` pilot. Effort: M. Board §5d.
 
 # ═════════════════════════════════════════════════════════════════════
 # PHASE G3 — GENERATION FLOW + PERF (adopts B7+B8+B9)
@@ -224,7 +225,7 @@ CITY-P2 | **SHIPPED 2026-07-03** — block LOD impostor (C8 pilot GLB fallback) 
 # OWNERSHIP (single authority per spawn path [K01]):
 #   Lane                    | BSN when                         | ECS spawn when
 #   ------------------------|----------------------------------|----------------------------------
-#   Block street furniture  | C6-BSN charter: recipe edge()    | Until DR-CITY-C6-BSN unblocks
+#   Block street furniture  | — (BSN charter dropped 11-30)    | Recipe edge() → ECS spawn (board §5d)
 #   Building commit         | G3+ procedural assembly plan     | Default today (module entities)
 #   Editor preview          | assembly_worker (existing)       | Transitional
 #   Block LOD impostor      | block_lod_impostor (CITY-P2)     | After C8 merged GLB exists
@@ -234,13 +235,13 @@ CITY-P2 | **SHIPPED 2026-07-03** — block LOD impostor (C8 pilot GLB fallback) 
 #   · Promoted scenes live under assets/models/modules/ — staging → validate → promote (MCP lane)
 #   · No runtime procedural mesh; scene files come from deterministic bake only
 #
-# DESIGNER-MCP GATE (required before DR-CITY-C6-BSN closes):
+# DESIGNER-MCP GATE (historical — BSN charter dropped 2026-11-30):
 #   · Which recipe primitives (edge/scatter) map to promotable BSN scene assets vs module GLB spawn
 #   · AssetSpec per street-furniture archetype · atlas/module-kit alignment
 #
 # ENGINE SLICES (queue when gates clear):
 #   CITY-C6-VIS-001  | C6 visual (ECS/recipe)     | coder_b  | DR-CITY-C6-VIS — pick now
-#   CITY-C6-BSN-001  | BSN assembly expansion     | coder    | DR-CITY-C6-BSN — after charter
+#   CITY-C6-BSN-001  | BSN assembly expansion     | —        | DROPPED 2026-11-30 → street furniture via ECS (board §5d)
 #   CITY-PROC-BSN-001| Building commit → scene    | coder    | After G1 + construction plan sign-off
 #
 # DO NOT: engine-wide BSN retrofit in one slice · duplicate spawn authority · pick "MIG-A9" from migration queue
