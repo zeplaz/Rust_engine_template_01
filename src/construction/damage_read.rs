@@ -131,7 +131,7 @@ mod tests {
             kind: DamKind::Gravity,
             crest_m: 40.0,
             half_span: 4,
-            hydro_site: None,
+            powerhouse: false,
             barrier_installed: true,
             integrity_01: integrity,
             damage_stage: stage,

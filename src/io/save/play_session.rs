@@ -7,8 +7,8 @@ use bevy::prelude::*;
 use crate::io::save::dto::encode_chunk_body_ron;
 use crate::io::save::load::read_manifest_from_bundle;
 use crate::io::save::{
-    chunk_artifact_path, ConstructionSitesHydrateState, DirtyChunkSaveQueue,
-    FacilityBuffersHydrateState, FireOverlayHydrateState, PendingSaveApplyQueue,
+    chunk_artifact_path, ConstructionSitesHydrateState, DestructionOverlayHydrateState,
+    DirtyChunkSaveQueue, FacilityBuffersHydrateState, FireOverlayHydrateState, PendingSaveApplyQueue,
     RequestWorldSaveFlush, SavePipelineJob, SettlementBooksHydrateState, StandOverlayHydrateState,
     TransportOverlayHydrateState, UtilityOverlayHydrateState, VoxelOccupationHydrateState,
     WaveSShellHydrateState, WeatherOverlayHydrateState, WorldSaveBundleSettings, WorldSaveSeed,
@@ -106,6 +106,7 @@ pub fn apply_play_hydrate_reset_b_system(
     mut shell: ResMut<WaveSShellHydrateState>,
     mut sites: ResMut<ConstructionSitesHydrateState>,
     mut buffers: ResMut<FacilityBuffersHydrateState>,
+    mut destruction: ResMut<DestructionOverlayHydrateState>,
 ) {
     if !flag.0 {
         return;
@@ -116,6 +117,10 @@ pub fn apply_play_hydrate_reset_b_system(
     *shell = WaveSShellHydrateState::default();
     *sites = ConstructionSitesHydrateState::default();
     *buffers = FacilityBuffersHydrateState::default();
+    // Keep the tick counter monotonic; the loader re-stages the slices from the new bundle.
+    let ticks = destruction.ticks;
+    *destruction = DestructionOverlayHydrateState::default();
+    destruction.ticks = ticks;
 }
 
 /// Apply bundle_dir + seed + chunk apply queue from disk. Returns false if manifest missing.

@@ -38,8 +38,10 @@ pub struct DamBody {
     pub kind: DamKind,
     pub crest_m: f32,
     pub half_span: u32,
-    /// Optional linked hydro plant site — `None` = cooling/flood-control dam only.
-    pub hydro_site: Option<Entity>,
+    /// Built with a powerhouse (turbines + generators at the downstream toe): a hydro dam. Without
+    /// one it is a storage / flood-control dam (gates and outlets only). Set from the catalog row on
+    /// commit (or by the powerhouse upgrade); construction is the only writer.
+    pub powerhouse: bool,
     pub barrier_installed: bool,
     /// Aggregate structural integrity 1 = intact → 0 = collapsed (DF-8).
     pub integrity_01: f32,
@@ -54,7 +56,7 @@ impl Default for DamBody {
             kind: DamKind::Embankment,
             crest_m: 40.0,
             half_span: 6,
-            hydro_site: None,
+            powerhouse: false,
             barrier_installed: false,
             integrity_01: 1.0,
             damage_stage: DestructibleDamageStage::Intact,
@@ -72,7 +74,7 @@ impl DamBody {
 }
 
 /// Player / scenario multi-channel control on a dam site (DF-4).
-/// Turbine bank is only meaningful when [`DamBody::hydro_site`] is `Some`.
+/// Turbine bank is only meaningful when [`DamBody::powerhouse`] is set.
 #[derive(Component, Clone, Debug, Reflect)]
 #[reflect(Component)]
 pub struct DamControl {
@@ -405,54 +407,12 @@ fn turbine_availability_caps(integrity_01: f32) -> [f32; crate::systems::water::
     }
 }
 
-/// Max gap (tiles) between a dam footprint and a hydro powerhouse footprint for the two to be
-/// one scheme (the powerhouse sits at the dam toe).
-pub const DAM_HYDRO_LINK_TILES: i32 = 16;
-
-/// Link each dam to the nearest hydro powerhouse at its toe. Nothing ever set
-/// `DamBody::hydro_site`, so the control mirror zeroed every turbine and a dam with a working
-/// powerhouse made no power unless a scenario wrote the barrier intent after the mirror ran.
-/// Re-links when the linked plant disappears.
-pub fn link_dam_hydro_site_system(
-    mut dams: Query<(&mut DamBody, &SiteFootprint)>,
-    plants: Query<(Entity, &crate::strategic::PlannedSite, &SiteFootprint), Without<DamBody>>,
-) {
-    for (mut body, dam_fp) in &mut dams {
-        if body.hydro_site.is_some_and(|e| plants.contains(e)) {
-            continue;
-        }
-        let mut best: Option<(i32, Entity)> = None;
-        for (e, planned, fp) in &plants {
-            let is_hydro = planned
-                .catalog_id
-                .as_deref()
-                .is_some_and(|id| id.to_ascii_lowercase().contains("hydro"));
-            if !is_hydro {
-                continue;
-            }
-            let gap = dam_fp
-                .tiles
-                .iter()
-                .flat_map(|a| fp.tiles.iter().map(move |b| (a.x - b.x).abs().max((a.y - b.y).abs())))
-                .min()
-                .unwrap_or(i32::MAX);
-            if gap <= DAM_HYDRO_LINK_TILES && best.is_none_or(|(g, _)| gap < g) {
-                best = Some((gap, e));
-            }
-        }
-        let next = best.map(|(_, e)| e);
-        if body.hydro_site != next {
-            body.hydro_site = next;
-        }
-    }
-}
-
 /// When dam integrity falls, trip hydro units offline so the operator must augment
 /// release via mid/low outlets (or risk overtop). Writes site [`DamControl`] only
 /// (construction must not depend on scenario resources).
 pub fn derate_turbines_from_dam_damage_system(mut dams: Query<(&DamBody, &mut DamControl)>) {
     for (body, mut ctrl) in &mut dams {
-        if body.hydro_site.is_none() {
+        if !body.powerhouse {
             continue;
         }
         let caps = turbine_availability_caps(body.integrity_01);
@@ -733,9 +693,12 @@ pub fn attach_dam_body_on_commit_system(
         let crest = def
             .and_then(|d| d.crest_m)
             .unwrap_or_else(|| default_crest_m_for_kind(kind));
+        // A hydro dam's catalog row is also a power plant (`utility_role: "hydro"` + plant def).
+        let powerhouse = def.is_some_and(dam_def_has_powerhouse);
         let mut body = DamBody {
             kind,
             crest_m: crest.max(1.0),
+            powerhouse,
             ..DamBody::default()
         };
         body.half_span = match kind {
@@ -751,6 +714,13 @@ pub fn attach_dam_body_on_commit_system(
             super::SiteStructuralRoles::default(),
         ));
     }
+}
+
+/// A dam catalog row that includes a powerhouse: it is also a power plant (`utility_role: "hydro"`).
+#[must_use]
+pub fn dam_def_has_powerhouse(def: &crate::construction::building_definitions::BuildingDefinition) -> bool {
+    use crate::construction::utility_infrastructure_role::UtilityInfrastructureRole as R;
+    matches!(R::resolve(def.id.as_str(), def.utility_role), Some(R::PowerPlant))
 }
 
 /// The control a dam site publishes to water: its own gates / outlets, and the turbine bank only
@@ -781,7 +751,7 @@ pub fn mirror_dam_control_to_barrier_system(
     let mut seen = 0_usize;
     for (e, body, ctrl) in &dams {
         seen += 1;
-        let ops = dam_ops_from_control(ctrl, body.hydro_site.is_some());
+        let ops = dam_ops_from_control(ctrl, body.powerhouse);
         if book.get(e) != Some(ops) {
             book.set(e, ops);
         }
@@ -857,17 +827,32 @@ mod tests {
     }
 
     #[test]
+    fn hydro_dam_rows_carry_a_powerhouse_and_stay_dams() {
+        use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
+        let reg = load_building_definitions_from_dir(default_buildings_dir());
+        for (id, powerhouse) in [
+            ("dam_embankment_hydro_v1", true),
+            ("dam_gravity_hydro_v1", true),
+            ("dam_embankment_v1", false),
+            ("dam_gravity_v1", false),
+        ] {
+            let def = reg.get(id).unwrap_or_else(|| panic!("{id} in catalog"));
+            assert_eq!(def.site_archetype, SiteArchetype::Dam, "{id} is a dam");
+            assert_eq!(dam_def_has_powerhouse(def), powerhouse, "{id} powerhouse");
+        }
+    }
+
+    #[test]
     fn mirror_publishes_each_dams_own_control() {
         use crate::systems::water::{BarrierControlBook, DamTurbineUnit};
         let mut app = App::new();
         app.init_resource::<BarrierControlBook>()
             .add_systems(Update, mirror_dam_control_to_barrier_system);
         let turbines = [DamTurbineUnit { setpoint_m3s: 20.0, available01: 1.0 }; 3];
-        let hydro_plant = app.world_mut().spawn_empty().id();
         let a = app
             .world_mut()
             .spawn((
-                DamBody { hydro_site: Some(hydro_plant), ..default() },
+                DamBody { powerhouse: true, ..default() },
                 DamControl { gate_open01: 0.9, outlet_open01: 0.1, turbines, ..default() },
             ))
             .id();
@@ -882,7 +867,7 @@ mod tests {
         let book = app.world().resource::<BarrierControlBook>();
         let (oa, ob) = (book.get(a).unwrap(), book.get(b).unwrap());
         assert_eq!((oa.gate_open01, oa.outlet_open01, oa.turbine_m3s), (0.9, 0.1, 60.0));
-        assert_eq!((ob.gate_open01, ob.outlet_open01, ob.turbine_m3s), (0.0, 0.7, 0.0), "no plant, no turbine");
+        assert_eq!((ob.gate_open01, ob.outlet_open01, ob.turbine_m3s), (0.0, 0.7, 0.0), "no powerhouse, no turbine");
         app.world_mut().despawn(b);
         app.update();
         let book = app.world().resource::<BarrierControlBook>();

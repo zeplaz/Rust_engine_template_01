@@ -196,6 +196,25 @@ pub struct BlastCraterBook {
     pub recent: Vec<(u64, Vec2, f32, f32)>,
 }
 
+impl BlastCraterBook {
+    /// VD-2: restore the persisted crater record (save hydrate; construction owns the book).
+    ///
+    /// `tiles` replace the live set. `blasts_applied` never moves backwards: every `recent`
+    /// consumer follows a seq cursor, so a lower value after a same-session load would silence
+    /// the next detonations. `recent` is deliberately **not** restored — replaying old
+    /// detonations would re-ignite fires, kill vehicles and re-damage bridges.
+    pub fn restore_saved(
+        &mut self,
+        tiles: impl IntoIterator<Item = (i32, i32)>,
+        blasts_applied: u64,
+        sites_demolished: u64,
+    ) {
+        self.tiles = tiles.into_iter().collect();
+        self.blasts_applied = self.blasts_applied.max(blasts_applied);
+        self.sites_demolished = sites_demolished;
+    }
+}
+
 const METRES_PER_TILE: f32 = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 fn tile_of_xz(xz: Vec2) -> IVec2 {

@@ -108,7 +108,6 @@ pub use dam_barrier::{
     apply_dam_control_requests_system, attach_dam_body_on_commit_system,
     centred_span_footprint, dam_integrity_progress_system,
     release_barrier_of_removed_dams_system, publish_dam_column_crests_system, dam_face_velocities_m_s,
-    link_dam_hydro_site_system,
     dam_column_crest_fraction,
     derate_turbines_from_dam_damage_system, dam_kind_site_suitable, dam_spans_banks,
     erode_dam_columns_by_flow,
@@ -118,7 +117,7 @@ pub use dam_barrier::{
 mod structural_role;
 pub use structural_role::{SiteStructuralRoles, StructuralRole};
 mod structural_cascade;
-pub use structural_cascade::cascade_mask_from_roles_system;
+pub use structural_cascade::{cascade_mask_from_roles_system, StructuralCascadeDump};
 mod disaster_proxy;
 pub use disaster_proxy::{
     apply_structural_collapse_demolish, flood_foundation_integrity_proxy_system,
@@ -646,10 +645,9 @@ impl Plugin for BuildPlanningPlugin {
                         .after(attach_dam_body_on_commit_system),
                     dam_integrity_progress_system
                         .after(install_barrier_from_operational_dam_system),
-                    link_dam_hydro_site_system.after(attach_dam_body_on_commit_system),
                     derate_turbines_from_dam_damage_system
                         .after(dam_integrity_progress_system)
-                        .after(link_dam_hydro_site_system),
+                        .after(attach_dam_body_on_commit_system),
                     apply_dam_control_requests_system
                         .before(mirror_dam_control_to_barrier_system),
                     mirror_dam_control_to_barrier_system
@@ -681,6 +679,7 @@ impl Plugin for BuildPlanningPlugin {
                     .run_if(in_simulation_or_editor),
             )
             .init_resource::<StructuralCollapseQueue>()
+            .init_resource::<StructuralCascadeDump>()
             .init_resource::<dam_barrier::LastDamControlRequest>()
             .add_message::<SiteDestroyed>()
             .add_message::<DamControlRequest>()

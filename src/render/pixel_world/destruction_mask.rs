@@ -133,6 +133,37 @@ impl DestructionMaskBook {
     pub fn cell(&self, x: i32, y: i32) -> u8 {
         self.idx(x, y).map(|i| self.cells[i]).unwrap_or(MASK_INTACT)
     }
+
+    /// Non-intact cells as sparse `(x, y, state)` rows, row-major order (save capture).
+    #[must_use]
+    pub fn sparse_non_intact(&self) -> Vec<(i32, i32, u8)> {
+        if self.width == 0 {
+            return Vec::new();
+        }
+        self.cells
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| **s != MASK_INTACT)
+            .map(|(i, s)| ((i % self.width as usize) as i32, (i / self.width as usize) as i32, *s))
+            .collect()
+    }
+
+    /// VD-2: replace the mask with a persisted sparse snapshot (save hydrate; this book's owner
+    /// applies it). Cells absent from `rows` are cleared; destroyed rows queue terrain remesh.
+    pub fn restore_sparse(&mut self, rows: &[(i32, i32, u8)]) {
+        let keep: std::collections::HashSet<(i32, i32)> =
+            rows.iter().map(|&(x, y, _)| (x, y)).collect();
+        let stale: Vec<IVec2> = self
+            .sparse_non_intact()
+            .into_iter()
+            .filter(|&(x, y, _)| !keep.contains(&(x, y)))
+            .map(|(x, y, _)| IVec2::new(x, y))
+            .collect();
+        self.clear_tiles(stale);
+        for &(x, y, state) in rows {
+            self.mark_tile(x, y, state.min(MASK_DESTROYED));
+        }
+    }
 }
 
 /// STAGE-RING — presentation upload tiers. Tier 0 (destruction mask) never skips.

@@ -26,6 +26,7 @@ mod wire_format;
 mod play_session;
 mod construction_sites_overlay;
 mod facility_buffers_overlay;
+mod destruction_overlay;
 
 pub use autosave::{tick_world_save_autosave, WorldSaveAutosaveSettings};
 pub use apply::{
@@ -149,6 +150,16 @@ pub use construction_sites_overlay::{
     try_hydrate_construction_sites_on_bundle_dir, write_construction_sites_overlay_on_save_flush,
     ConstructionSitesHydrateState, ConstructionSitesOverlaySnapshot,
     CONSTRUCTION_SITES_OVERLAY_NAME, CONSTRUCTION_SITES_OVERLAY_REL_PATH,
+};
+pub use destruction_overlay::{
+    build_destruction_overlay_refs, default_destruction_overlay_ref,
+    hydrate_blast_craters_from_destruction_overlay,
+    hydrate_destruction_mask_from_destruction_overlay,
+    hydrate_ground_delta_from_destruction_overlay,
+    hydrate_site_destruction_from_destruction_overlay, load_destruction_overlay_on_bundle_dir,
+    read_destruction_overlay_ron, write_destruction_overlay_on_save_flush,
+    write_destruction_overlay_ron, DestructionOverlayHydrateState, DestructionOverlaySnapshot,
+    DESTRUCTION_OVERLAY_NAME, DESTRUCTION_OVERLAY_REL_PATH,
 };
 pub use facility_buffers_overlay::{
     try_hydrate_facility_buffers_on_bundle_dir, write_facility_buffers_overlay_on_save_flush,

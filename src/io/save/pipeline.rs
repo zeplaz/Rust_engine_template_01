@@ -189,6 +189,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_transport_overlay_refs());
             overlays.extend(crate::io::save::build_utility_overlay_refs());
             overlays.extend(crate::io::save::build_weather_overlay_refs());
+            overlays.extend(crate::io::save::build_destruction_overlay_refs());
             overlays
         },
 
@@ -495,6 +496,7 @@ impl Plugin for WorldSaveSpinePlugin {
             .init_resource::<crate::io::save::PlayHydrateResetRequested>()
             .init_resource::<crate::io::save::ConstructionSitesHydrateState>()
             .init_resource::<crate::io::save::FacilityBuffersHydrateState>()
+            .init_resource::<crate::io::save::DestructionOverlayHydrateState>()
             // Infrastructure overlays (roads/rails/power lines): write before the manifest flush,
             // hydrate once per bundle dir like the settlement books.
             .add_systems(
@@ -510,6 +512,7 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::write_faction_relations_overlay_on_save_flush,
                     crate::io::save::write_construction_sites_overlay_on_save_flush,
                     crate::io::save::write_facility_buffers_overlay_on_save_flush,
+                    crate::io::save::write_destruction_overlay_on_save_flush,
                 )
                     .before(flush_dirty_chunk_save_queue),
             )
@@ -529,6 +532,20 @@ impl Plugin for WorldSaveSpinePlugin {
             .add_systems(
                 Update,
                 crate::io::save::try_hydrate_fire_overlay_on_bundle_dir,
+            )
+            // VD-2 destruction: load once per bundle, then each owner's slice in order. Ground
+            // deltas ride the terrain queue ahead of the sole-writer drain.
+            .add_systems(
+                Update,
+                (
+                    crate::io::save::load_destruction_overlay_on_bundle_dir,
+                    crate::io::save::hydrate_blast_craters_from_destruction_overlay,
+                    crate::io::save::hydrate_ground_delta_from_destruction_overlay
+                        .before(crate::terrain::ground_deform::GroundDeformSet::Drain),
+                    crate::io::save::hydrate_site_destruction_from_destruction_overlay,
+                    crate::io::save::hydrate_destruction_mask_from_destruction_overlay,
+                )
+                    .chain(),
             )
 
             .add_message::<crate::io::save::dirty_queue::RequestWorldSaveFlush>()

@@ -37,7 +37,7 @@ either closed below or retired with the witness system.
 | 38 | Auto junctions (roads/rail/power) + ghost markers + junction look | W6 · **ADOPTED** 12-01 — J-0…J-2/J-4/J-5 live (`plan_joins` + pads + `junction_mul`); J-3 → #37 · J-6 later · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) |
 | 37 | Power grid: one grid, easy placement, pylons/cables, building looks | W6 · **ADOPTED** 12-01 — PG-0…PG-7 · callers: `power_night.rs` publish + `sync_world_map_night_district_marks` + PixelWorld sites · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) |
 | 39 | Military presentation: tint, front look, fight feedback, units as vehicles | W6 · **ADOPTED** 12-01 — MP-0…MP-7 · `formation_view` + symbology + combat present · MP-6 ural stand-in until MCP · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) |
-| 36 | Voxel damage — full VD queue (see §3a) | W6 · **IN PROGRESS** 12-01 · VD-0+VD-D1 DONE · next VD-1 · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) |
+| 36 | Voxel damage — full VD queue (see §3a) | W6 · **IN PROGRESS** 12-01 · VD-0+VD-D1+VD-2 DONE · VD-1 PARKED · next OCC-P5 · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) |
 | 9 | Town growth reacts to player | W3 · **ADOPTED** 12-01 — live overlay metrics + `AutoBuildPolicyBook` drain + Build-tray Approve/Reject/Policy panel; residual: district pressure overlay toggles |
 | 8 | Save/Load from play | W3 · **ADOPTED** 12-01 — pause Save flush + Load→`PlayLoadPending` + sites/buffers overlays; factions via existing relations overlay; residual: cold-load chunk spawn when no world yet |
 | 11 | Map editor brush + scenario Load/Run/Stop | W4 (needs P2) |
@@ -113,7 +113,7 @@ Review fixes done (save/load, deterministic site pick, witness code removed: CQ-
 
 ### 3a. Voxel damage queue — [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) (**#36**)
 
-**IN PROGRESS** 12-01 (W6 #38/#37/#39 ADOPTED). **VD-D1 DONE**; next **VD-1** eye. Blast writer stays `construction/blast.rs`; demolish stays the terminal funnel.
+**IN PROGRESS** 12-01. **VD-D1 + VD-2 DONE**; **VD-1 PARKED**; next **OCC-P5 → VD-3**. Blast writer stays `construction/blast.rs`; demolish stays the terminal funnel.
 
 **W6 preferred lane (do this first)**
 
@@ -135,8 +135,8 @@ Review fixes done (save/load, deterministic site pick, witness code removed: CQ-
 |:---|:---|:---|:---|:---|
 | **36.0** | **VD-0** mask lifecycle | S | — | **DONE** 11-30 |
 | **36.D1** | **VD-D1** dam/site damage read on cards + event log | S | none (early OK) | **DONE** 12-01 — `damage_read.rs` + dam/site cards + event log |
-| **36.1** | **VD-1** eye pass — light every damage path; stills in `debug_runs/` | M | operator eye | **QUEUED** (next) |
-| **36.2** | **VD-2** save destruction overlays (craters, rubble, integrity, stages, mask) | M | **#8** play save **ADOPTED** | **QUEUED** |
+| **36.1** | **VD-1** eye pass — light every damage path; stills in `debug_runs/` | M | operator eye | **PARKED** |
+| **36.2** | **VD-2** save destruction overlays (craters, rubble, integrity, stages, mask) | M | **#8** play save **ADOPTED** | **DONE** 12-01 — `destruction_overlay.rs` |
 | **36.3** | **VD-3** physical partial collapse (fire/flood per-column + cascade by span) | M | **OCC-P5 (#29)** first | **QUEUED** |
 | **36.4** | **VD-4** flood flow force ½ρv² (= board §5c #12) | M | DamFlood path | **QUEUED** |
 | **36.D2** | **VD-D2** dam breach shape (ragged voxel notch, not straight columns) | M | after VD-1 eye preferred | **QUEUED** |

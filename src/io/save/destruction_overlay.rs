@@ -1,0 +1,947 @@
+//! VD-2 — destruction save overlay (PLAN-VOXEL-DAMAGE-v2 · #8 play save).
+//!
+//! One RON artifact (`overlays/destruction.ron`) carries every persisted slice of voxel damage:
+//!
+//! | Slice | Owner that applies it on hydrate |
+//! |---|---|
+//! | [`BlastCraterBook`] tiles + counters | construction (`BlastCraterBook::restore_saved`) |
+//! | [`GroundDeltaBook`] rubble / crater height deltas | terrain (`GroundDeformOp::Grade` through the queue; `drain_ground_deform_system` stays the sole height writer) |
+//! | [`SiteColumnIntegrity`] / [`DestructibleDamage`] / [`DamBody`] damage | construction (components on the re-committed site entity, matched by `site_id`) |
+//! | [`DestructionMaskBook`] non-intact cells | render mask owner (`DestructionMaskBook::restore_sparse`) |
+//!
+//! Hydrate reads the file once per bundle dir ([`load_destruction_overlay_on_bundle_dir`]) and
+//! each slice system consumes only its own slice, so no system touches two domains.
+//!
+//! Ordering notes:
+//! * Sites are re-committed by the construction-sites overlay, which spawns entities a few frames
+//!   later; the site slice waits for them (bounded by [`SITE_SLICE_MAX_WAIT_TICKS`]).
+//! * `clear_destruction_mask_on_site_commit_system` clears the mask on every freshly spawned site
+//!   footprint (VD-0), so the mask slice applies only after the site slice resolved plus
+//!   [`MASK_SETTLE_TICKS`].
+//! * `BlastCraterBook::recent` is not saved (replaying detonations would re-fire effects).
+//! * A site mid-collapse (`DestructibleDamageStage::Collapsed` on a non-dam) is not saved — it is
+//!   about to leave the world through the demolish funnel.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::construction::rubble::DamColumnsRestored;
+use crate::construction::{
+    BlastCraterBook, DamBody, DestructibleDamage, DestructibleDamageStage, SiteColumnIntegrity,
+};
+use crate::io::save::manifest::OverlaySnapshotRef;
+use crate::io::save::ConstructionSitesHydrateState;
+use crate::render::pixel_world::DestructionMaskBook;
+use crate::strategic::ConstructionSite;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
+use crate::terrain::ground_deform::{GroundDeformOp, GroundDeformQueue, GroundDeltaBook};
+
+pub const DESTRUCTION_OVERLAY_NAME: &str = "destruction";
+pub const DESTRUCTION_OVERLAY_REL_PATH: &str = "overlays/destruction.ron";
+pub const DESTRUCTION_OVERLAY_SCHEMA_V1: u32 = 1;
+
+/// Ground deltas below this (metres) are treated as zero (capture and restore diff).
+const GROUND_EPS_M: f32 = 1e-5;
+/// Columns at/above this are intact for capture purposes.
+const COLUMN_INTACT: f32 = 0.999;
+/// Ticks the site slice waits for re-committed site entities (counted once the construction
+/// overlay has emitted its commits) before dropping the rows it could not match.
+pub const SITE_SLICE_MAX_WAIT_TICKS: u32 = 1800;
+/// Ticks between the site slice resolving and the mask slice applying, so the footprint clear of
+/// the freshly spawned sites (VD-0) has already run.
+pub const MASK_SETTLE_TICKS: u64 = 3;
+
+// ── DTOs ────────────────────────────────────────────────────────────────────────────────────
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SavedBlastCraters {
+    pub tiles: Vec<(i32, i32)>,
+    pub blasts_applied: u64,
+    pub sites_demolished: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedGroundCell {
+    pub x: i32,
+    pub y: i32,
+    pub delta_m: f32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SavedGroundDelta {
+    pub width: u32,
+    pub height: u32,
+    pub cells: Vec<SavedGroundCell>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SavedDestructionMask {
+    pub width: u32,
+    pub height: u32,
+    /// Non-intact cells only: `(x, y, state)` with state 1 = damaged, 2 = destroyed.
+    pub cells: Vec<(i32, i32, u8)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedDamageStage {
+    /// [`DestructibleDamageStage::rank`].
+    pub stage: u8,
+    pub held_micros: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedDamBody {
+    pub integrity_01: f32,
+    /// [`DestructibleDamageStage::rank`].
+    pub damage_stage: u8,
+    pub column_integrity: Vec<f32>,
+}
+
+/// Damage of one construction site, keyed by `site_id` (entities do not survive a load).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedSiteDestruction {
+    pub site_id: u64,
+    pub damage: Option<SavedDamageStage>,
+    pub columns: Option<Vec<f32>>,
+    pub dam: Option<SavedDamBody>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct DestructionOverlaySnapshot {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub craters: SavedBlastCraters,
+    #[serde(default)]
+    pub ground: SavedGroundDelta,
+    #[serde(default)]
+    pub mask: SavedDestructionMask,
+    #[serde(default)]
+    pub sites: Vec<SavedSiteDestruction>,
+}
+
+#[must_use]
+pub fn stage_from_rank(rank: u8) -> DestructibleDamageStage {
+    match rank {
+        0 => DestructibleDamageStage::Intact,
+        1 => DestructibleDamageStage::Scarred,
+        2 => DestructibleDamageStage::Compromised,
+        _ => DestructibleDamageStage::Collapsed,
+    }
+}
+
+// ── Capture (pure over the owners' data) ────────────────────────────────────────────────────
+
+#[must_use]
+pub fn capture_blast_craters(book: &BlastCraterBook) -> SavedBlastCraters {
+    SavedBlastCraters {
+        tiles: book.tiles.iter().copied().collect(),
+        blasts_applied: book.blasts_applied,
+        sites_demolished: book.sites_demolished,
+    }
+}
+
+#[must_use]
+pub fn capture_ground_delta(book: &GroundDeltaBook) -> SavedGroundDelta {
+    let w = book.width as usize;
+    let cells = if w == 0 {
+        Vec::new()
+    } else {
+        book.delta_m
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.abs() > GROUND_EPS_M)
+            .map(|(i, d)| SavedGroundCell {
+                x: (i % w) as i32,
+                y: (i / w) as i32,
+                delta_m: *d,
+            })
+            .collect()
+    };
+    SavedGroundDelta {
+        width: book.width,
+        height: book.height,
+        cells,
+    }
+}
+
+#[must_use]
+pub fn capture_destruction_mask(book: &DestructionMaskBook) -> SavedDestructionMask {
+    SavedDestructionMask {
+        width: book.width,
+        height: book.height,
+        cells: book.sparse_non_intact(),
+    }
+}
+
+fn columns_damaged(cols: &[f32]) -> bool {
+    cols.iter().any(|c| *c < COLUMN_INTACT)
+}
+
+#[must_use]
+pub fn capture_site_destruction(
+    sites: &Query<(
+        &ConstructionSite,
+        Option<&DestructibleDamage>,
+        Option<&SiteColumnIntegrity>,
+        Option<&DamBody>,
+    )>,
+) -> Vec<SavedSiteDestruction> {
+    let mut rows: Vec<SavedSiteDestruction> = Vec::new();
+    for (site, damage, columns, dam) in sites.iter() {
+        let damage = damage
+            .filter(|d| d.stage != DestructibleDamageStage::Intact)
+            // Mid-collapse sites leave through the demolish funnel; do not persist the zombie.
+            .filter(|d| dam.is_some() || !d.stage.is_terminal())
+            .map(|d| SavedDamageStage {
+                stage: d.stage.rank(),
+                held_micros: d.held_micros,
+            });
+        let columns = columns
+            .filter(|c| columns_damaged(&c.columns))
+            .map(|c| c.columns.clone());
+        let dam = dam
+            .filter(|b| {
+                b.integrity_01 < COLUMN_INTACT
+                    || b.damage_stage != DestructibleDamageStage::Intact
+                    || columns_damaged(&b.column_integrity)
+            })
+            .map(|b| SavedDamBody {
+                integrity_01: b.integrity_01,
+                damage_stage: b.damage_stage.rank(),
+                column_integrity: b.column_integrity.clone(),
+            });
+        if damage.is_none() && columns.is_none() && dam.is_none() {
+            continue;
+        }
+        rows.push(SavedSiteDestruction {
+            site_id: site.site_id,
+            damage,
+            columns,
+            dam,
+        });
+    }
+    rows.sort_by_key(|r| r.site_id);
+    rows
+}
+
+// ── Restore math (pure) ─────────────────────────────────────────────────────────────────────
+
+/// Per-tile metre deltas that move `book` to `saved`. Applying them through the terrain queue is
+/// idempotent: a same-session reload with craters already present adds only the difference.
+#[must_use]
+pub fn ground_restore_cells(saved: &SavedGroundDelta, book: &GroundDeltaBook) -> Vec<(IVec2, f32)> {
+    let target: BTreeMap<(i32, i32), f32> = saved
+        .cells
+        .iter()
+        .map(|c| ((c.x, c.y), c.delta_m))
+        .collect();
+    let mut out: BTreeMap<(i32, i32), f32> = BTreeMap::new();
+    for (&(x, y), &want) in &target {
+        let diff = want - book.delta_at(x, y);
+        if diff.abs() > GROUND_EPS_M {
+            out.insert((x, y), diff);
+        }
+    }
+    let w = book.width as usize;
+    if w > 0 {
+        for (i, have) in book.delta_m.iter().enumerate() {
+            if have.abs() <= GROUND_EPS_M {
+                continue;
+            }
+            let key = ((i % w) as i32, (i / w) as i32);
+            if !target.contains_key(&key) {
+                out.insert(key, -*have);
+            }
+        }
+    }
+    out.into_iter()
+        .map(|((x, y), d)| (IVec2::new(x, y), d))
+        .collect()
+}
+
+// ── Refs / file IO ──────────────────────────────────────────────────────────────────────────
+
+#[must_use]
+pub fn default_destruction_overlay_ref() -> OverlaySnapshotRef {
+    OverlaySnapshotRef {
+        overlay_name: DESTRUCTION_OVERLAY_NAME.into(),
+        artifact_path: DESTRUCTION_OVERLAY_REL_PATH.into(),
+    }
+}
+
+#[must_use]
+pub fn build_destruction_overlay_refs() -> Vec<OverlaySnapshotRef> {
+    vec![default_destruction_overlay_ref()]
+}
+
+pub fn write_destruction_overlay_ron(
+    path: impl AsRef<Path>,
+    snap: &DestructionOverlaySnapshot,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.as_ref().parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let text = ron::ser::to_string_pretty(snap, ron::ser::PrettyConfig::new())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    std::fs::write(path, text)
+}
+
+pub fn read_destruction_overlay_ron(
+    path: impl AsRef<Path>,
+) -> std::io::Result<DestructionOverlaySnapshot> {
+    let text = std::fs::read_to_string(path)?;
+    ron::from_str(&text)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
+}
+
+// ── Write (save flush) ──────────────────────────────────────────────────────────────────────
+
+/// Write the destruction overlay when a save flush is armed. Always written (even empty) so a
+/// stale file in a reused slot cannot resurrect craters the player no longer has.
+pub fn write_destruction_overlay_on_save_flush(
+    flush: Res<crate::io::save::SaveFlushRequested>,
+    settings: Res<crate::io::save::WorldSaveBundleSettings>,
+    craters: Option<Res<BlastCraterBook>>,
+    ground: Option<Res<GroundDeltaBook>>,
+    mask: Option<Res<DestructionMaskBook>>,
+    sites: Query<(
+        &ConstructionSite,
+        Option<&DestructibleDamage>,
+        Option<&SiteColumnIntegrity>,
+        Option<&DamBody>,
+    )>,
+) {
+    if !flush.0 {
+        return;
+    }
+    let snap = DestructionOverlaySnapshot {
+        schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+        craters: craters.map(|b| capture_blast_craters(&b)).unwrap_or_default(),
+        ground: ground.map(|b| capture_ground_delta(&b)).unwrap_or_default(),
+        mask: mask.map(|b| capture_destruction_mask(&b)).unwrap_or_default(),
+        sites: capture_site_destruction(&sites),
+    };
+    let path = settings.bundle_dir.join(DESTRUCTION_OVERLAY_REL_PATH);
+    if let Err(e) = write_destruction_overlay_ron(&path, &snap) {
+        bevy::log::warn!(target: "save::destruction", "write {}: {e}", path.display());
+    }
+}
+
+// ── Hydrate ─────────────────────────────────────────────────────────────────────────────────
+
+/// Staged slices of the loaded overlay; each hydrate system takes only its own slice.
+#[derive(Resource, Debug, Default)]
+pub struct DestructionOverlayHydrateState {
+    pub last_bundle_dir: Option<std::path::PathBuf>,
+    pub hydrate_attempted: bool,
+    /// Frames since the loader armed (drives the settle / wait bounds).
+    pub ticks: u64,
+    craters: Option<SavedBlastCraters>,
+    ground: Option<SavedGroundDelta>,
+    mask: Option<SavedDestructionMask>,
+    sites: Option<Vec<SavedSiteDestruction>>,
+    site_wait_ticks: u32,
+    sites_resolved_tick: Option<u64>,
+}
+
+impl DestructionOverlayHydrateState {
+    /// True once every staged slice has been applied (or dropped with a warning).
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.hydrate_attempted
+            && self.craters.is_none()
+            && self.ground.is_none()
+            && self.mask.is_none()
+            && self.sites.is_none()
+    }
+}
+
+/// Read the overlay once per bundle dir and stage its slices.
+pub fn load_destruction_overlay_on_bundle_dir(
+    settings: Option<Res<crate::io::save::WorldSaveBundleSettings>>,
+    mut state: ResMut<DestructionOverlayHydrateState>,
+) {
+    state.ticks = state.ticks.saturating_add(1);
+    let Some(settings) = settings else {
+        return;
+    };
+    let bundle = settings.bundle_dir.clone();
+    if state.last_bundle_dir.as_ref() == Some(&bundle) && state.hydrate_attempted {
+        return;
+    }
+    *state = DestructionOverlayHydrateState {
+        last_bundle_dir: Some(bundle.clone()),
+        hydrate_attempted: true,
+        ticks: state.ticks,
+        ..Default::default()
+    };
+    let path = bundle.join(DESTRUCTION_OVERLAY_REL_PATH);
+    if !path.is_file() {
+        return;
+    }
+    let snap = match read_destruction_overlay_ron(&path) {
+        Ok(s) => s,
+        Err(e) => {
+            bevy::log::warn!(target: "save::destruction", "bad overlay {}: {e}", path.display());
+            return;
+        }
+    };
+    if snap.schema_version != DESTRUCTION_OVERLAY_SCHEMA_V1 {
+        bevy::log::warn!(
+            target: "save::destruction",
+            "overlay {} schema {} != {}; skipped",
+            path.display(),
+            snap.schema_version,
+            DESTRUCTION_OVERLAY_SCHEMA_V1
+        );
+        return;
+    }
+    state.craters = Some(snap.craters);
+    state.ground = Some(snap.ground);
+    state.mask = Some(snap.mask);
+    state.sites = Some(snap.sites);
+}
+
+/// Construction slice: crater tiles + counters.
+pub fn hydrate_blast_craters_from_destruction_overlay(
+    mut state: ResMut<DestructionOverlayHydrateState>,
+    craters: Option<ResMut<BlastCraterBook>>,
+) {
+    if state.craters.is_none() {
+        return;
+    }
+    let Some(mut craters) = craters else {
+        return;
+    };
+    let Some(saved) = state.craters.take() else {
+        return;
+    };
+    craters.restore_saved(saved.tiles, saved.blasts_applied, saved.sites_demolished);
+}
+
+/// Terrain slice: rubble / crater height deltas, applied as a `Grade` op so
+/// `drain_ground_deform_system` (sole height writer) updates terrain truth, book and journal.
+/// Runs `.before(GroundDeformSet::Drain)`.
+pub fn hydrate_ground_delta_from_destruction_overlay(
+    mut state: ResMut<DestructionOverlayHydrateState>,
+    book: Option<Res<GroundDeltaBook>>,
+    dense: Option<Res<WorldGenDenseTerrainCache>>,
+    queue: Option<ResMut<GroundDeformQueue>>,
+) {
+    if state.ground.is_none() {
+        return;
+    }
+    let (Some(book), Some(dense), Some(mut queue)) = (book, dense, queue) else {
+        return;
+    };
+    // Wait for the drain to have sized/reset the book for this (re)generated terrain.
+    if dense.is_added()
+        || !dense.is_live_height_grid()
+        || book.width != dense.width
+        || book.height != dense.height
+    {
+        return;
+    }
+    let Some(saved) = state.ground.take() else {
+        return;
+    };
+    if saved.width != book.width || saved.height != book.height {
+        if !saved.cells.is_empty() {
+            bevy::log::warn!(
+                target: "save::destruction",
+                "ground delta grid {}x{} != world {}x{}; rubble not restored",
+                saved.width,
+                saved.height,
+                book.width,
+                book.height
+            );
+        }
+        return;
+    }
+    let cells = ground_restore_cells(&saved, &book);
+    if !cells.is_empty() {
+        queue.push(GroundDeformOp::Grade { cells });
+    }
+}
+
+/// Construction slice: per-site damage ladder / column integrity / dam body, matched by `site_id`.
+pub fn hydrate_site_destruction_from_destruction_overlay(
+    mut state: ResMut<DestructionOverlayHydrateState>,
+    sites_state: Res<ConstructionSitesHydrateState>,
+    mut commands: Commands,
+    mut sites: Query<(Entity, &ConstructionSite, Option<&mut DamBody>)>,
+) {
+    if state.sites.is_none() || state.sites_resolved_tick.is_some() {
+        return;
+    }
+    // The construction overlay must have run for this bundle (it spawns the site entities).
+    if !sites_state.hydrate_attempted || sites_state.last_bundle_dir != state.last_bundle_dir {
+        return;
+    }
+    let tick = state.ticks;
+    let mut pending = state.sites.take().unwrap_or_default();
+    for (entity, site, dam_body) in &mut sites {
+        let Some(pos) = pending.iter().position(|r| r.site_id == site.site_id) else {
+            continue;
+        };
+        let row = &pending[pos];
+        // A dam's `DamBody` is attached a frame after commit: keep the row until it exists.
+        let dam_ready = row.dam.is_none() || dam_body.is_some();
+        if !dam_ready {
+            continue;
+        }
+        if let (Some(saved), Some(mut body)) = (&row.dam, dam_body) {
+            body.integrity_01 = saved.integrity_01;
+            body.damage_stage = stage_from_rank(saved.damage_stage);
+            body.column_integrity = saved.column_integrity.clone();
+            commands.entity(entity).try_insert(DamColumnsRestored);
+        }
+        if let Some(cols) = &row.columns {
+            commands
+                .entity(entity)
+                .try_insert(SiteColumnIntegrity { columns: cols.clone() });
+        }
+        if let Some(d) = &row.damage {
+            commands.entity(entity).try_insert(DestructibleDamage {
+                stage: stage_from_rank(d.stage),
+                held_micros: d.held_micros,
+            });
+        }
+        pending.swap_remove(pos);
+    }
+    if pending.is_empty() {
+        state.sites_resolved_tick = Some(tick);
+        return;
+    }
+    if sites_state.hydrated {
+        state.site_wait_ticks += 1;
+        if state.site_wait_ticks > SITE_SLICE_MAX_WAIT_TICKS {
+            bevy::log::warn!(
+                target: "save::destruction",
+                "{} saved site damage row(s) had no matching site after {} ticks; dropped (ids {:?})",
+                pending.len(),
+                SITE_SLICE_MAX_WAIT_TICKS,
+                pending.iter().map(|r| r.site_id).collect::<Vec<_>>()
+            );
+            state.sites_resolved_tick = Some(tick);
+            return;
+        }
+    }
+    state.sites = Some(pending);
+}
+
+/// Render-mask slice: non-intact cells. Applies after sites resolved + settle so the VD-0
+/// footprint clear on freshly spawned sites cannot wipe it.
+pub fn hydrate_destruction_mask_from_destruction_overlay(
+    mut state: ResMut<DestructionOverlayHydrateState>,
+    mask: Option<ResMut<DestructionMaskBook>>,
+) {
+    if state.mask.is_none() {
+        return;
+    }
+    // Resolved (vacuously for a save with no damaged sites) once the sites overlay has run.
+    let Some(resolved) = state.sites_resolved_tick else {
+        return;
+    };
+    if state.ticks < resolved.saturating_add(MASK_SETTLE_TICKS) {
+        return;
+    }
+    let Some(mut mask) = mask else {
+        return;
+    };
+    if mask.width == 0 || mask.height == 0 {
+        return; // not sized yet (ensure_destruction_mask_size owns sizing)
+    }
+    let Some(saved) = state.mask.take() else {
+        return;
+    };
+    if saved.width != mask.width || saved.height != mask.height {
+        if !saved.cells.is_empty() {
+            bevy::log::warn!(
+                target: "save::destruction",
+                "destruction mask grid {}x{} != world {}x{}; mask not restored",
+                saved.width,
+                saved.height,
+                mask.width,
+                mask.height
+            );
+        }
+        return;
+    }
+    mask.restore_sparse(&saved.cells);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::pixel_world::{MASK_DAMAGED, MASK_DESTROYED};
+    use crate::strategic::{
+        ConstructionSite, SiteArchetype, SiteConstructionPhase, SiteFootprint,
+    };
+    use crate::terrain::generation::{Chunk, ChunkCellMatrix};
+    use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+    use crate::terrain::ground_deform::{GroundDeformPlugin, GroundDeformSet};
+
+    fn site(id: u64) -> ConstructionSite {
+        ConstructionSite {
+            site_id: id,
+            owner: Entity::PLACEHOLDER,
+            archetype: SiteArchetype::Dam,
+            phase: SiteConstructionPhase::Operational,
+            operational_readiness: 1.0,
+        }
+    }
+
+    fn footprint(n: i32) -> SiteFootprint {
+        SiteFootprint {
+            tiles: (0..n).map(|x| IVec2::new(20 + x, 20)).collect(),
+            layer: crate::strategic::LayerType::Surface,
+        }
+    }
+
+    fn dense(w: u32, h: u32) -> WorldGenDenseTerrainCache {
+        let n = (w * h) as usize;
+        WorldGenDenseTerrainCache {
+            width: w,
+            height: h,
+            elevation: vec![0.5; n],
+            moisture: vec![0.3; n],
+            temperature: vec![0.3; n],
+            family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; n],
+            region_index: vec![0; n],
+        }
+    }
+
+    fn temp_bundle(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("vd2_destruction_overlay_{tag}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("tmpdir");
+        dir
+    }
+
+    #[test]
+    fn stage_rank_round_trips() {
+        for s in [
+            DestructibleDamageStage::Intact,
+            DestructibleDamageStage::Scarred,
+            DestructibleDamageStage::Compromised,
+            DestructibleDamageStage::Collapsed,
+        ] {
+            assert_eq!(stage_from_rank(s.rank()), s);
+        }
+    }
+
+    #[test]
+    fn ground_restore_cells_is_a_pure_diff() {
+        let mut book = GroundDeltaBook::default();
+        book.width = 4;
+        book.height = 4;
+        book.delta_m = vec![0.0; 16];
+        book.delta_m[5] = -1.0; // (1,1) stale crater not in the save
+        book.delta_m[6] = 0.5; // (2,1) already matches
+        let saved = SavedGroundDelta {
+            width: 4,
+            height: 4,
+            cells: vec![
+                SavedGroundCell { x: 2, y: 1, delta_m: 0.5 },
+                SavedGroundCell { x: 3, y: 3, delta_m: -2.0 },
+            ],
+        };
+        let cells = ground_restore_cells(&saved, &book);
+        assert_eq!(cells.len(), 2);
+        assert!(cells.contains(&(IVec2::new(1, 1), 1.0)));
+        assert!(cells.contains(&(IVec2::new(3, 3), -2.0)));
+    }
+
+    #[test]
+    fn mask_sparse_round_trip_clears_stale_and_queues_remesh() {
+        let mut a = DestructionMaskBook::default();
+        a.ensure_size(128, 128);
+        a.mark_tile(3, 4, MASK_DAMAGED);
+        a.mark_tile(70, 10, MASK_DESTROYED);
+        let rows = a.sparse_non_intact();
+        assert_eq!(rows.len(), 2);
+
+        let mut b = DestructionMaskBook::default();
+        b.ensure_size(128, 128);
+        b.mark_tile(9, 9, MASK_DESTROYED); // stale: must be cleared
+        b.remesh_priority.clear();
+        b.restore_sparse(&rows);
+        assert_eq!(b.cell(3, 4), MASK_DAMAGED);
+        assert_eq!(b.cell(70, 10), MASK_DESTROYED);
+        assert_eq!(b.cell(9, 9), 0);
+        assert!(b.remesh_priority.contains(&(1, 0)));
+    }
+
+    #[test]
+    fn blast_crater_restore_keeps_seq_monotonic_and_does_not_replay_recent() {
+        let mut live = BlastCraterBook::default();
+        live.blasts_applied = 50;
+        live.recent.push((50, Vec2::ZERO, 1.0, 1.0));
+        live.restore_saved([(1, 2), (3, 4)], 7, 2);
+        assert_eq!(live.blasts_applied, 50, "seq never moves backwards");
+        assert_eq!(live.tiles.len(), 2);
+        assert_eq!(live.sites_demolished, 2);
+        assert_eq!(live.recent.len(), 1, "recent untouched (no replay)");
+
+        let mut fresh = BlastCraterBook::default();
+        fresh.restore_saved([(1, 2)], 7, 0);
+        assert_eq!(fresh.blasts_applied, 7);
+        assert!(fresh.recent.is_empty());
+    }
+
+    #[test]
+    fn snapshot_ron_round_trips_through_bundle_file() {
+        let dir = temp_bundle("ron");
+        let snap = DestructionOverlaySnapshot {
+            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+            craters: SavedBlastCraters {
+                tiles: vec![(1, 2), (3, 4)],
+                blasts_applied: 5,
+                sites_demolished: 1,
+            },
+            ground: SavedGroundDelta {
+                width: 8,
+                height: 8,
+                cells: vec![SavedGroundCell { x: 2, y: 3, delta_m: -1.25 }],
+            },
+            mask: SavedDestructionMask {
+                width: 8,
+                height: 8,
+                cells: vec![(2, 3, 1), (4, 4, 2)],
+            },
+            sites: vec![SavedSiteDestruction {
+                site_id: 9,
+                damage: Some(SavedDamageStage { stage: 2, held_micros: 77 }),
+                columns: Some(vec![1.0, 0.25]),
+                dam: None,
+            }],
+        };
+        let path = dir.join(DESTRUCTION_OVERLAY_REL_PATH);
+        write_destruction_overlay_ron(&path, &snap).expect("write");
+        assert_eq!(read_destruction_overlay_ron(&path).expect("read"), snap);
+        assert_eq!(default_destruction_overlay_ref().artifact_path, DESTRUCTION_OVERLAY_REL_PATH);
+    }
+
+    /// Full save → load across two apps: write system on app A, hydrate systems on app B.
+    #[test]
+    fn destruction_write_then_hydrate_round_trip_across_apps() {
+        let dir = temp_bundle("e2e");
+
+        // ── App A: damaged world → save flush ──────────────────────────────────────────────
+        let mut a = App::new();
+        a.init_resource::<WorldGenParams>();
+        a.add_plugins(GroundDeformPlugin);
+        a.insert_resource(dense(64, 64));
+        a.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
+        a.insert_resource(crate::io::save::SaveFlushRequested(true));
+        let mut craters = BlastCraterBook::default();
+        craters.tiles.insert((10, 10));
+        craters.tiles.insert((11, 10));
+        craters.blasts_applied = 3;
+        craters.sites_demolished = 1;
+        a.insert_resource(craters);
+        let mut mask = DestructionMaskBook::default();
+        mask.ensure_size(64, 64);
+        mask.mark_tile(10, 10, MASK_DAMAGED);
+        mask.mark_tile(21, 20, MASK_DESTROYED);
+        a.insert_resource(mask);
+        a.world_mut().spawn((Chunk { coord: IVec2::ZERO }, {
+            let mut m = ChunkCellMatrix::new(UVec2::new(32, 32));
+            m.elevation.iter_mut().for_each(|e| *e = 0.5);
+            m
+        }));
+        a.world_mut()
+            .resource_mut::<GroundDeformQueue>()
+            .push(GroundDeformOp::Crater {
+                centre_m: Vec2::new(10.5 * 16.0, 10.5 * 16.0),
+                radius_m: 40.0,
+                depth_m: 6.0,
+            });
+        // Dam with a failed column + staged damage; plain site with broken columns.
+        a.world_mut().spawn((
+            site(1),
+            footprint(3),
+            DamBody {
+                integrity_01: 0.4,
+                damage_stage: DestructibleDamageStage::Compromised,
+                column_integrity: vec![1.0, 0.1, 0.0],
+                barrier_installed: true,
+                ..default()
+            },
+            DestructibleDamage {
+                stage: DestructibleDamageStage::Compromised,
+                held_micros: 1234,
+            },
+        ));
+        a.world_mut().spawn((
+            ConstructionSite { archetype: SiteArchetype::Factory, ..site(2) },
+            footprint(2),
+            SiteColumnIntegrity { columns: vec![0.5, 1.0] },
+            DestructibleDamage { stage: DestructibleDamageStage::Scarred, held_micros: 5 },
+        ));
+        // Mid-collapse site (non-dam Collapsed) and an undamaged site must NOT be saved.
+        a.world_mut().spawn((
+            ConstructionSite { archetype: SiteArchetype::Factory, ..site(3) },
+            footprint(1),
+            DestructibleDamage { stage: DestructibleDamageStage::Collapsed, held_micros: 0 },
+        ));
+        a.world_mut().spawn((ConstructionSite { archetype: SiteArchetype::Factory, ..site(4) }, footprint(1)));
+        a.add_systems(
+            Update,
+            write_destruction_overlay_on_save_flush.after(GroundDeformSet::Drain),
+        );
+        a.update();
+
+        let saved = read_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH))
+            .expect("overlay written on flush");
+        assert_eq!(saved.craters.tiles, vec![(10, 10), (11, 10)]);
+        assert!(saved.ground.cells.iter().any(|c| c.x == 10 && c.y == 10 && c.delta_m < -3.0));
+        assert_eq!(
+            saved.sites.iter().map(|r| r.site_id).collect::<Vec<_>>(),
+            vec![1, 2],
+            "intact and mid-collapse sites are not persisted"
+        );
+        let want_book = {
+            let b = a.world().resource::<GroundDeltaBook>();
+            (b.delta_m.clone(), b.net_volume_m3())
+        };
+        let want_dense = a.world().resource::<WorldGenDenseTerrainCache>().elevation.clone();
+
+        // ── App B: fresh world, same bundle → hydrate ──────────────────────────────────────
+        let mut b = App::new();
+        b.init_resource::<WorldGenParams>();
+        b.add_plugins(GroundDeformPlugin);
+        b.insert_resource(dense(64, 64));
+        b.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
+        b.init_resource::<DestructionOverlayHydrateState>();
+        b.init_resource::<BlastCraterBook>();
+        let mut fresh_mask = DestructionMaskBook::default();
+        fresh_mask.ensure_size(64, 64);
+        b.insert_resource(fresh_mask);
+        // Construction overlay already re-committed its sites for this bundle.
+        b.insert_resource(ConstructionSitesHydrateState {
+            last_bundle_dir: Some(dir.clone()),
+            hydrate_attempted: true,
+            hydrated: true,
+        });
+        b.world_mut().spawn((Chunk { coord: IVec2::ZERO }, {
+            let mut m = ChunkCellMatrix::new(UVec2::new(32, 32));
+            m.elevation.iter_mut().for_each(|e| *e = 0.5);
+            m
+        }));
+        // Pristine re-committed sites (site 1 gets its DamBody a frame late).
+        let dam = b.world_mut().spawn((site(1), footprint(3))).id();
+        let plant = b
+            .world_mut()
+            .spawn((ConstructionSite { archetype: SiteArchetype::Factory, ..site(2) }, footprint(2)))
+            .id();
+        b.add_systems(
+            Update,
+            (
+                load_destruction_overlay_on_bundle_dir,
+                hydrate_blast_craters_from_destruction_overlay,
+                hydrate_ground_delta_from_destruction_overlay
+                    .before(GroundDeformSet::Drain),
+                hydrate_site_destruction_from_destruction_overlay,
+                hydrate_destruction_mask_from_destruction_overlay,
+            )
+                .chain(),
+        );
+        b.update();
+        b.world_mut().entity_mut(dam).insert(DamBody {
+            barrier_installed: true,
+            ..default()
+        });
+        for _ in 0..12 {
+            b.update();
+        }
+
+        assert!(b.world().resource::<DestructionOverlayHydrateState>().is_complete());
+
+        let book = b.world().resource::<BlastCraterBook>();
+        assert_eq!(book.tiles.iter().copied().collect::<Vec<_>>(), vec![(10, 10), (11, 10)]);
+        assert_eq!(book.blasts_applied, 3);
+        assert_eq!(book.sites_demolished, 1);
+
+        let gb = b.world().resource::<GroundDeltaBook>();
+        assert_eq!(gb.delta_m.len(), want_book.0.len());
+        for (i, (got, want)) in gb.delta_m.iter().zip(&want_book.0).enumerate() {
+            assert!((got - want).abs() < 1e-3, "delta[{i}] {got} != {want}");
+        }
+        assert!((gb.net_volume_m3() - want_book.1).abs() < 1.0);
+        let got_dense = &b.world().resource::<WorldGenDenseTerrainCache>().elevation;
+        for (i, (got, want)) in got_dense.iter().zip(&want_dense).enumerate() {
+            assert!((got - want).abs() < 1e-5, "elevation[{i}] {got} != {want}");
+        }
+
+        let mask = b.world().resource::<DestructionMaskBook>();
+        assert_eq!(mask.cell(10, 10), MASK_DAMAGED);
+        assert_eq!(mask.cell(21, 20), MASK_DESTROYED);
+
+        let body = b.world().get::<DamBody>(dam).expect("dam body");
+        assert!((body.integrity_01 - 0.4).abs() < 1e-6);
+        assert_eq!(body.damage_stage, DestructibleDamageStage::Compromised);
+        assert_eq!(body.column_integrity, vec![1.0, 0.1, 0.0]);
+        let dmg = b.world().get::<DestructibleDamage>(dam).expect("dam stage");
+        assert_eq!(dmg.stage, DestructibleDamageStage::Compromised);
+        assert_eq!(dmg.held_micros, 1234);
+        assert!(b.world().get::<DamColumnsRestored>(dam).is_some());
+        let cols = b.world().get::<SiteColumnIntegrity>(plant).expect("columns");
+        assert_eq!(cols.columns, vec![0.5, 1.0]);
+        assert_eq!(
+            b.world().get::<DestructibleDamage>(plant).expect("stage").stage,
+            DestructibleDamageStage::Scarred
+        );
+    }
+
+    #[test]
+    fn ground_hydrate_is_idempotent_on_same_session_reload() {
+        let dir = temp_bundle("idem");
+        let mut app = App::new();
+        app.init_resource::<WorldGenParams>();
+        app.add_plugins(GroundDeformPlugin);
+        app.insert_resource(dense(64, 64));
+        app.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() });
+        app.init_resource::<DestructionOverlayHydrateState>();
+        app.world_mut()
+            .resource_mut::<GroundDeformQueue>()
+            .push(GroundDeformOp::Bowl {
+                centre_m: Vec2::new(10.5 * 16.0, 10.5 * 16.0),
+                radius_m: 32.0,
+                depth_m: 4.0,
+            });
+        app.add_systems(
+            Update,
+            (
+                load_destruction_overlay_on_bundle_dir,
+                hydrate_ground_delta_from_destruction_overlay.before(GroundDeformSet::Drain),
+            )
+                .chain(),
+        );
+        app.update();
+        app.update();
+        let live = app.world().resource::<GroundDeltaBook>().delta_m.clone();
+        let snap = DestructionOverlaySnapshot {
+            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+            craters: SavedBlastCraters::default(),
+            ground: capture_ground_delta(app.world().resource::<GroundDeltaBook>()),
+            mask: SavedDestructionMask::default(),
+            sites: Vec::new(),
+        };
+        write_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH), &snap).unwrap();
+        // Same-session reload: reset the latch, hydrate again onto the already-deformed ground.
+        *app.world_mut().resource_mut::<DestructionOverlayHydrateState>() =
+            DestructionOverlayHydrateState::default();
+        for _ in 0..4 {
+            app.update();
+        }
+        let after = &app.world().resource::<GroundDeltaBook>().delta_m;
+        for (i, (got, want)) in after.iter().zip(&live).enumerate() {
+            assert!((got - want).abs() < 1e-3, "delta[{i}] {got} != {want} (double-applied?)");
+        }
+    }
+}

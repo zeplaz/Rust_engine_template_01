@@ -234,20 +234,35 @@ pub fn ignite_rubble_of_burning_sites_system(
     burning.retain(|e| sites.contains(*e));
 }
 
+/// VD-2: set by the save hydrate when it restores a dam's column integrity. Those failed columns
+/// already left their rubble in the restored ground delta, so
+/// [`rubble_from_failed_dam_columns_system`] re-baselines on it (once) instead of dropping a
+/// second heap per column.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct DamColumnsRestored;
+
 /// A dam column that fails drops its rubble just downstream of its tile (the face it fell off).
 pub fn rubble_from_failed_dam_columns_system(
-    dams: Query<(Entity, &super::DamBody, &SiteFootprint)>,
+    mut commands: Commands,
+    dams: Query<(Entity, &super::DamBody, &SiteFootprint, Has<DamColumnsRestored>)>,
     mut queue: ResMut<GroundDeformQueue>,
     mut failed: Local<HashMap<Entity, Vec<bool>>>,
 ) {
     failed.retain(|e, _| dams.contains(*e));
-    for (e, body, fp) in &dams {
+    for (e, body, fp, restored) in &dams {
         if !body.barrier_installed || body.column_integrity.len() != fp.tiles.len() {
             continue;
         }
         let seen = failed.entry(e).or_insert_with(|| vec![false; fp.tiles.len()]);
         if seen.len() != fp.tiles.len() {
             *seen = vec![false; fp.tiles.len()];
+        }
+        if restored {
+            for (i, was) in body.column_integrity.iter().zip(seen.iter_mut()) {
+                *was = super::dam_column_crest_fraction(*i) <= 0.0;
+            }
+            commands.entity(e).remove::<DamColumnsRestored>();
+            continue;
         }
         for ((t, i), was) in fp.tiles.iter().zip(&body.column_integrity).zip(seen.iter_mut()) {
             let gone = super::dam_column_crest_fraction(*i) <= 0.0;
