@@ -15,6 +15,9 @@ struct Cli {
     /// Override unittest fixture path (default `assets/fixtures/unittest_world.ron`).
     #[arg(long, value_name = "PATH")]
     unittest_world: Option<String>,
+    /// Scenario RON path. `--test dam` aliases to `assets/scenarios/tests/dam_flood_df1.scenario.ron`.
+    #[arg(long, value_name = "PATH")]
+    scenario: Option<String>,
     #[arg(long)]
     debug_viewport_trace: bool,
     #[arg(long)]
@@ -34,7 +37,12 @@ struct Cli {
 
 fn main() {
     let cli = Cli::parse();
-    let launch = EngineLaunchArgs::from_cli(cli.test, cli.stay_open, cli.unittest_world);
+    let launch = EngineLaunchArgs::from_cli_with_scenario(
+        cli.test,
+        cli.stay_open,
+        cli.unittest_world,
+        cli.scenario,
+    );
     if launch.maneuver == proc_A_dine01::engine::DebugManeuver::FrameScreen {
         std::env::set_var("UI_LAYOUT_DEBUG", "1");
     }

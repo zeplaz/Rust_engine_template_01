@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-FACTION-RELATIONS-v1** |
-| **Status** | **PROPOSED** 2026-11-30 |
+| **Status** | **R0 ADOPTED** 2026-11-30 · R1–R5 OPEN |
 | **Replaces** | `FactionStanceBook` + `FactionPairStance` (`strategic/settlement/faction_step.rs`), `hostility_from_stances` and the `Hostility::legacy_pair` "slots 0/1 at war" fallback (`combat/front.rs`) |
 | **Owners** | `@planner` (this doc) → `@coder` (sim, gates) → `@designer` (diplomacy card, overlays) |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md): **R0 = #33 in W3** (after placement #10, before growth #9 and save #8's faction slice) · **R1–R5 = #33b–d in W5** |
@@ -73,7 +73,7 @@ class, convoy attacked/seized, casualties caused, aid delivered (lowers tension)
 
 | Phase | Scope | Accept |
 |:---|:---|:---|
-| **R0 model + seed + save** | `FactionRelationBook`, RON templates, faction start config + scenario file seed the web; save/load; `Hostility` derived from it; delete `FactionStanceBook`, `hostility_from_stances`, `legacy_pair` | lib tests: a 3-faction web (A supplies C, C fights B, A–B neutral) gives the right `Hostility`; save round-trip |
+| **R0 model + seed + save** | `FactionRelationBook`, RON templates, faction start config + scenario file seed the web; save/load; `Hostility` derived from it; delete `FactionStanceBook`, `hostility_from_stances`, `legacy_pair` | **ADOPTED** 11-30 — 3-faction web + overlay round-trip tests green; callers on fronts/relax/resolve/growth |
 | **R1 transfer + access gates** | cargo transfer-class tags; logistics refuses / licenses / prices shipments by class; convoy routing honours land transit; quota counters | test: A ships trucks to C, refuses munitions; B's convoy reroutes around A when transit is Deny |
 | **R2 events + red lines** | `RelationEvent` from combat, air ops, logistics; counters, decay, ladder; protests in the player event log | test: 4 airspace violations in a day → Protest → overflight revoked → shoot-down posture; quiet week steps back |
 | **R3 engagement rules** | fire missions, air defence, formations, drones ask `EngagementRules` (posture + target limits + zone) | test: `DefendZone` fires only inside the zone; "no strikes on towns" blocks a town target |

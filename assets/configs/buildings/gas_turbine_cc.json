@@ -1,0 +1,20 @@
+{
+    "asset_name": "Gas combined-cycle (500 MW)",
+    "asset_type": "Building",
+    "segment": "Utilities",
+    "description": "H-class CCGT — registry-driven output",
+    "utility_role": "gas",
+    "plant_definition_id": "cc_gtu_h_class_500mw_v1",
+    "is_building": true,
+    "is_power": true,
+    "is_productive": true,
+    "building_size_x": 5,
+    "building_size_y": 4,
+    "building_height": 3,
+    "construction_cost": 14000,
+    "power_consumption": 8,
+    "power_generation": 500,
+    "produces_resources": ["Electricity"],
+    "consumes_resources": ["Gas", "Water", "Labour"],
+    "version": "1.0.0"
+}

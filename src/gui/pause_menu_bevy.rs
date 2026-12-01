@@ -155,9 +155,9 @@ fn spawn_pause_card(
                 palette,
                 tf,
                 menu_pt,
-                "Save game (stub)",
+                "Save game",
                 PauseMenuButtonAction::Save,
-                PauseMenuButtonTier::Stub,
+                PauseMenuButtonTier::Normal,
             );
             spawn_pause_button(
                 card,
@@ -552,6 +552,11 @@ fn handle_pause_menu_buttons(
     >,
     mut nav: PauseMenuNavParams,
     mut wg: PauseMenuWorldGenParams,
+    mut settings: ResMut<crate::io::save::WorldSaveBundleSettings>,
+    load_path: Res<crate::gui::LoadStubPath>,
+    mut dirty: ResMut<crate::io::save::DirtyChunkSaveQueue>,
+    chunks: Query<&crate::terrain::generation::Chunk>,
+    mut flush_requests: MessageWriter<crate::io::save::RequestWorldSaveFlush>,
 ) {
     for (interaction, action) in &q {
         if *interaction != DeprecatedInteraction::Pressed {
@@ -562,7 +567,18 @@ fn handle_pause_menu_buttons(
                 NextState::set_if_different(&mut *nav.next_menu, InGameMenuState::Normal);
             }
             PauseMenuButtonAction::Save => {
-                info!("Pause menu: Save — wire to WorldSaveSpine when ready.");
+                crate::io::save::arm_play_save_flush(
+                    &mut settings,
+                    &load_path.0,
+                    &mut dirty,
+                    &chunks,
+                    &mut flush_requests,
+                );
+                info!(
+                    target: "save::play",
+                    "Pause Save → flush {}",
+                    settings.bundle_dir.display()
+                );
             }
             PauseMenuButtonAction::Load => {
                 NextState::set_if_different(&mut *nav.next_flow, WorldGenFlowState::LoadingSave);

@@ -303,9 +303,9 @@ pub fn dump_dam_flood_history_section(
     );
 }
 
-/// The scene's dam site build state + the logistics lines feeding it (counts only, no verdicts).
-/// Own section so `dump_dam_flood_section` stays narrow.
-pub fn dump_dam_site_section(
+/// Dam (and later bridge) site build state + logistics lines (counts only).
+/// Own section so `dump_dam_flood_section` stays scenario-latch-only (P4 dump split).
+pub fn dump_dam_sites_section(
     arm: Res<crate::dev::sim_run_dump::SimDumpArm>,
     sites: Query<(
         &crate::strategic::ConstructionSite,
@@ -381,5 +381,7 @@ pub fn dump_dam_site_section(
             "events_recent": events,
         }));
     }
+    dump.put_value("dam_sites", json!(out));
+    // Legacy alias for older score scripts.
     dump.put_value("dam_site", json!(out));
 }

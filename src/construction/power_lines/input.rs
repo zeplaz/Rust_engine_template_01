@@ -1,4 +1,4 @@
-//! Power line path input: LMB add, RMB undo, Shift+LMB commit, O cycle mode.
+//! Power line path input (PG-1): LMB add bend, live rubber-band, Enter / double-click finish.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -19,17 +19,17 @@ use crate::construction::build_tool_authority::{ActiveBuildTool, BuildTool};
 use crate::construction::path_feedback::ConstructionPathFeedback;
 use crate::construction::roads::cursor_world_on_map;
 
-use super::commit::commit_power_line_to_utility_graph;
+use super::commit::commit_power_line_to_utility_graph_with_works;
 use super::placement::{ActivePowerLinePlacement, PowerLineRoutingMode};
-use super::routing::{regenerate_power_line_segments, snap_power_grid};
+use super::routing::regenerate_power_line_segments;
+use super::snap::{snap_power_endpoint, PowerSnapTarget};
+use super::works::PowerLineWorksBook;
 
 #[inline]
 fn power_line_tool_active(tool: BuildTool) -> bool {
     matches!(tool, BuildTool::PowerLine(_))
 }
 
-/// Shift+commit must not enter the graph when any control point or curve sample
-/// sits outside the generated map.
 fn power_path_leaves_map(placement: &ActivePowerLinePlacement, width: u32, height: u32) -> bool {
     crate::construction::path_commit_leaves_generated_map(
         &placement.control_points,
@@ -47,6 +47,30 @@ fn resolve_voltage(tool: BuildTool) -> crate::infrastructure::VoltageClass {
         BuildTool::PowerLine(v) => v,
         _ => crate::infrastructure::VoltageClass::Medium,
     }
+}
+
+fn try_finish_power_path(
+    placement: &mut ActivePowerLinePlacement,
+    snap_res: &mut UtilityNetworkSnapshotResource,
+    graph: &mut UtilityGraph,
+    works: &mut PowerLineWorksBook,
+    voltage: crate::infrastructure::VoltageClass,
+    width: u32,
+    height: u32,
+) {
+    if placement.generated_segments.iter().filter(|s| s.valid).count() == 0 {
+        return;
+    }
+    if power_path_leaves_map(placement, width, height) {
+        return;
+    }
+    commit_power_line_to_utility_graph_with_works(
+        placement,
+        &mut snap_res.0,
+        graph,
+        Some(works),
+        voltage,
+    );
 }
 
 pub fn sync_power_line_from_build_tool(
@@ -97,12 +121,12 @@ pub fn power_line_routing_mode_hotkey_system(
 
 pub fn update_power_line_path_preview_system(
     tool: Res<ActiveBuildTool>,
-    keys: Res<ButtonInput<KeyCode>>,
     win: Query<&Window, With<PrimaryWindow>>,
     authority: Option<Res<ViewProjectionAuthority>>,
     desired: Res<MapCameraDesiredRes>,
     map_vp: Res<SimulationMapViewport>,
     params: Res<WorldGenParams>,
+    graph: Option<Res<UtilityGraph>>,
     mut placement: ResMut<ActivePowerLinePlacement>,
     pointer_gate: Option<Res<SimulationMapPointerGate>>,
 ) {
@@ -121,26 +145,32 @@ pub fn update_power_line_path_preview_system(
     let Ok(window) = win.single() else {
         return;
     };
-    let ctrl_preview = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
-    let cursor = if ctrl_preview {
-        cursor_world_on_map(
-            &window,
-            pointer_gate.as_deref(),
-            authority.as_deref(),
-            desired.as_ref(),
-            map_vp.as_ref(),
-            params.as_ref(),
-        )
-        .map(|w| {
-            if placement.routing_mode == PowerLineRoutingMode::Orthogonal90 && placement.grid_snap {
-                snap_power_grid(w)
-            } else {
-                w
-            }
-        })
-    } else {
-        None
-    };
+    // PG-1: live rubber-band always (no Ctrl).
+    let cursor = cursor_world_on_map(
+        &window,
+        pointer_gate.as_deref(),
+        authority.as_deref(),
+        desired.as_ref(),
+        map_vp.as_ref(),
+        params.as_ref(),
+    )
+    .map(|raw| {
+        let target = graph.as_deref().map_or_else(
+            || PowerSnapTarget::Grid(raw),
+            |g| snap_power_endpoint(raw, g, placement.grid_snap),
+        );
+        placement.snap_to = target.label();
+        target.world()
+    });
+    if let Some(first) = placement.control_points.first() {
+        if placement.snap_from.is_empty() {
+            placement.snap_from = format!(
+                "({}, {})",
+                first.x.floor() as i32,
+                first.z.floor() as i32
+            );
+        }
+    }
     placement.generated_segments = regenerate_power_line_segments(
         &placement.control_points,
         cursor,
@@ -177,10 +207,13 @@ pub fn sync_power_line_build_preview(
         ..Default::default()
     };
     feedback.required_actions.clear();
+    let summary = placement.path_summary();
     if invalid {
         feedback
             .required_actions
             .push("blocked: diagonal not allowed in 90° mode".into());
+    } else if !summary.notes.is_empty() {
+        feedback.required_actions.push(summary.notes);
     }
 }
 
@@ -205,10 +238,19 @@ pub fn sync_power_line_preview_overlay_system(
     }
 }
 
+#[derive(Default)]
+pub struct PowerClicks {
+    last_click: Option<(f64, Vec2)>,
+}
+
+const DOUBLE_CLICK_S: f64 = 0.35;
+const DOUBLE_CLICK_TILES: f32 = 1.0;
+
 pub fn power_line_path_input_system(
     tool: Res<ActiveBuildTool>,
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time<Real>>,
     win: Query<&Window, With<PrimaryWindow>>,
     authority: Option<Res<ViewProjectionAuthority>>,
     desired: Res<MapCameraDesiredRes>,
@@ -217,11 +259,41 @@ pub fn power_line_path_input_system(
     mut placement: ResMut<ActivePowerLinePlacement>,
     mut snap_res: ResMut<UtilityNetworkSnapshotResource>,
     mut graph: ResMut<UtilityGraph>,
+    mut works: ResMut<PowerLineWorksBook>,
     pointer_gate: Option<Res<SimulationMapPointerGate>>,
+    mut clicks: Local<PowerClicks>,
 ) {
     if !power_line_tool_active(tool.tool) {
         return;
     }
+    let voltage = resolve_voltage(tool.tool);
+
+    if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
+        try_finish_power_path(
+            placement.as_mut(),
+            snap_res.as_mut(),
+            graph.as_mut(),
+            works.as_mut(),
+            voltage,
+            params.width,
+            params.height,
+        );
+        return;
+    }
+    if keys.just_pressed(KeyCode::Backspace) {
+        placement.control_points.pop();
+        if placement.control_points.is_empty() {
+            placement.snap_from.clear();
+        }
+        placement.generated_segments = regenerate_power_line_segments(
+            &placement.control_points,
+            None,
+            placement.routing_mode,
+            placement.grid_snap,
+        );
+        return;
+    }
+
     if simulation_tool_pointer(pointer_gate.as_deref()) != SimulationToolPointer::Free {
         return;
     }
@@ -238,40 +310,81 @@ pub fn power_line_path_input_system(
     ) else {
         return;
     };
-    let world =
-        if placement.routing_mode == PowerLineRoutingMode::Orthogonal90 && placement.grid_snap {
-            snap_power_grid(raw)
-        } else {
-            raw
-        };
-
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    let voltage = resolve_voltage(tool.tool);
+    let target = snap_power_endpoint(raw, graph.as_ref(), placement.grid_snap);
+    let world = target.world();
+    let c2 = Vec2::new(world.x, world.z);
 
     if buttons.just_pressed(MouseButton::Left) {
-        if shift {
-            if power_path_leaves_map(placement.as_ref(), params.width, params.height) {
-                return;
+        let now = time.elapsed_secs_f64();
+        let double = clicks.last_click.is_some_and(|(t, p)| {
+            now - t <= DOUBLE_CLICK_S && p.distance(c2) <= DOUBLE_CLICK_TILES
+        });
+        clicks.last_click = Some((now, c2));
+
+        if double && !placement.control_points.is_empty() {
+            // Double-click finishes; ensure the end point is on the path.
+            if placement
+                .control_points
+                .last()
+                .is_none_or(|last| (*last - world).length_squared() > 0.01)
+            {
+                placement.control_points.push(world);
+                placement.snap_to = target.label();
+                placement.generated_segments = regenerate_power_line_segments(
+                    &placement.control_points,
+                    None,
+                    placement.routing_mode,
+                    placement.grid_snap,
+                );
             }
-            commit_power_line_to_utility_graph(
+            try_finish_power_path(
                 placement.as_mut(),
-                &mut snap_res.0,
+                snap_res.as_mut(),
                 graph.as_mut(),
+                works.as_mut(),
                 voltage,
+                params.width,
+                params.height,
             );
-        } else {
-            placement.control_points.push(world);
-            placement.generated_segments = regenerate_power_line_segments(
-                &placement.control_points,
-                None,
-                placement.routing_mode,
-                placement.grid_snap,
+            return;
+        }
+
+        // Ending on an existing node / tee with ≥1 prior point finishes (like road join).
+        let joins = matches!(
+            target,
+            PowerSnapTarget::Node { .. } | PowerSnapTarget::Tee { .. }
+        ) && !placement.control_points.is_empty();
+
+        placement.control_points.push(world);
+        if placement.control_points.len() == 1 {
+            placement.snap_from = target.label();
+        }
+        placement.snap_to = target.label();
+        placement.generated_segments = regenerate_power_line_segments(
+            &placement.control_points,
+            None,
+            placement.routing_mode,
+            placement.grid_snap,
+        );
+        if joins {
+            try_finish_power_path(
+                placement.as_mut(),
+                snap_res.as_mut(),
+                graph.as_mut(),
+                works.as_mut(),
+                voltage,
+                params.width,
+                params.height,
             );
         }
     }
 
     if buttons.just_pressed(MouseButton::Right) {
         placement.control_points.pop();
+        if placement.control_points.is_empty() {
+            placement.snap_from.clear();
+            placement.snap_to.clear();
+        }
         placement.generated_segments = regenerate_power_line_segments(
             &placement.control_points,
             None,

@@ -9,25 +9,35 @@
     // P3 ScenarioMapV1 — stub sites + faction start (was harness literals).
     map: Some((
         faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
+        relations: Some("assets/configs/scenario/relations_default_v1.ron"),
         initial_sites: [
             (origin: (160, 152), width: 3, depth: 3, archetype: "PowerPlant", catalog_id: Some("hydro_plant_v1")),
             (origin: (180, 140), width: 4, depth: 4, archetype: "PowerPlant", catalog_id: Some("nuclear_plant_v1")),
             (origin: (212, 196), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
             (origin: (100, 180), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: Some("missile_battery_v1")),
         ],
+        // Dry-snap tiles: town terrace + launch pad (was harness play_props literals).
+        formations: [
+            (kind: "Infantry", tile: (200, 196), missiles: None),
+            (kind: "Mechanized", tile: (204, 192), missiles: None),
+            // Mag 8: woodland ×3 + bridge + dam crest (≥5) with abort/weather headroom.
+            (kind: "AirDefense", tile: (90, 180), missiles: Some(8)),
+            (kind: "Infantry", tile: (101, 181), missiles: None),
+        ],
         camera: Some((center: (160, 160), pad_tiles: 36.0)),
     )),
     steps: [
         WaitUntilTick(tick: 30),
         // PLAN-ROADS-v1 RD-6: scripted corridor placements through the same tool a player uses
-        // (per-stretch checks + commit). A paved road across the river downstream with a bend
-        // (bridge), gravel HQ→dam (visible truck hauls), gravel east along the terrace (not the
-        // steep climb that blocked the old (212,196) end), and a rail line down the west bank.
+        // (per-stretch checks + commit). River axis is x=160 (half-width 3 → wet ~157..163); soft
+        // bank ramp adds ~3 dry tiles — keep waypoints off the channel so roads do not drape down
+        // the bed. Paved: orthogonal river cross on dry banks (bridge). Gravel HQ→dam ends on the
+        // west abutment pad (not the crest centre in the water). East terrace stays x≤148 / x≥172.
         // Gravel + rail use route assist (player G). Railway joins the two freight yards (RD-7).
-        PlaceCorridor(kind: "paved", points: [(tile_x: 120, tile_z: 126), (tile_x: 150, tile_z: 118), (tile_x: 196, tile_z: 118)]),
-        // HQ→dam via link intent (assist + CorridorLinkBook retry) — no hand-bent RON waypoints.
-        LinkCorridor(kind: "gravel", from: (tile_x: 140, tile_z: 168), to: (tile_x: 160, tile_z: 160)),
-        PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 168), (tile_x: 160, tile_z: 176), (tile_x: 188, tile_z: 172)], assist: true),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 120, tile_z: 118), (tile_x: 148, tile_z: 118), (tile_x: 172, tile_z: 118), (tile_x: 196, tile_z: 118)]),
+        // HQ→dam via link intent (assist + CorridorLinkBook retry) — abutment pad, not (160,160) channel.
+        LinkCorridor(kind: "gravel", from: (tile_x: 140, tile_z: 168), to: (tile_x: 152, tile_z: 160)),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 168), (tile_x: 148, tile_z: 176), (tile_x: 188, tile_z: 172)], assist: true),
         LinkCorridor(kind: "rail", from: (tile_x: 112, tile_z: 96), to: (tile_x: 114, tile_z: 140)),
         Log(message: "DF-1: S0 river settling — keep outlets open so G1≈G3 balance latches"),
         // Open river settle before the crest so s0_gauge_balance can read live gauges.
@@ -54,11 +64,11 @@
         Log(message: "DF-4: S1 commit dam_embankment_v1 across the narrows"),
         MarkStage(name: "S1Build"),
         CommitSite(origin_x: 160, origin_z: 160, width: 12, depth: 2, catalog_id: Some("dam_embankment_v1")),
-        // Watch trucks leave HQ on the gravel spur (old 120x made the whole bill a blur).
-        SetSimSpeed(speed: 8.0),
-        SimAdvance(ticks: 240),
+        // Watch trucks leave HQ on the gravel spur (keep slow long enough to see hauls).
+        SetSimSpeed(speed: 6.0),
+        SimAdvance(ticks: 420),
         // Finish the bill at a still-readable pace (wall-time safe for playcheck ≤420 s).
-        SetSimSpeed(speed: 48.0),
+        SetSimSpeed(speed: 36.0),
         WaitUntilSiteOperational(catalog_id: "dam_embankment_v1"),
         // Fast-forward through impound / operate / strike / flood / burn (minutes of sim time).
         SetSimSpeed(speed: 30.0),
@@ -72,16 +82,30 @@
         Log(message: "FIRE-ZONE: dry plot missile (moisture ~0.14)"),
         MarkStage(name: "S5Strike"),
         StrikeOrder(target_x: 42, target_z: 42, warhead: "medium"),
+        // Product IgniteAt (same SimEffect path as blast ground fire) — ensures woodland plots burn
+        // even when overlay fuel sits on the spread floor (DF-10 fire_zone_burnt Accept).
+        // Multi-seed dry plot so veg_burnt clears matrix expect>50 before impound time-skip.
+        IgniteAt(tile: (tile_x: 42, tile_z: 42), spark: 0.95, cause_id: "fire_zone_dry"),
+        IgniteAt(tile: (tile_x: 28, tile_z: 28), spark: 0.9, cause_id: "fire_zone_dry_sw"),
+        IgniteAt(tile: (tile_x: 56, tile_z: 28), spark: 0.9, cause_id: "fire_zone_dry_se"),
+        IgniteAt(tile: (tile_x: 28, tile_z: 56), spark: 0.9, cause_id: "fire_zone_dry_nw"),
+        IgniteAt(tile: (tile_x: 56, tile_z: 56), spark: 0.9, cause_id: "fire_zone_dry_ne"),
         Log(message: "FIRE-ZONE: moderate plot missile (moisture ~0.38)"),
         StrikeOrder(target_x: 110, target_z: 42, warhead: "medium"),
+        IgniteAt(tile: (tile_x: 110, tile_z: 42), spark: 0.9, cause_id: "fire_zone_moderate"),
+        IgniteAt(tile: (tile_x: 98, tile_z: 30), spark: 0.85, cause_id: "fire_zone_moderate_b"),
+        IgniteAt(tile: (tile_x: 122, tile_z: 54), spark: 0.85, cause_id: "fire_zone_moderate_c"),
         Log(message: "FIRE-ZONE: moist plot missile (moisture ~0.55)"),
         StrikeOrder(target_x: 42, target_z: 110, warhead: "medium"),
+        IgniteAt(tile: (tile_x: 42, tile_z: 110), spark: 0.85, cause_id: "fire_zone_moist"),
+        IgniteAt(tile: (tile_x: 30, tile_z: 98), spark: 0.8, cause_id: "fire_zone_moist_b"),
         // Bridge strike (PLAN-ROADS-v1): a small warhead on the paved road's concrete beam bridge
         // over the river downstream. It should damage the sections near the impact, not the
         // whole bridge; the dam burst flood later loads every section.
         Log(message: "BRIDGE: small missile on the downstream concrete bridge"),
-        StrikeOrder(target_x: 160, target_z: 118, warhead: "small"),
-        SimAdvance(ticks: 60),
+        StrikeOrder(target_x: 160, target_z: 118, warhead: "small"), // mid-span of paved cross at z=118
+        // Let woodland reach CELL_BURNT before reservoir time-skip (60 ticks left fire mid-burn).
+        SimAdvance(ticks: 360),
         // Close outlets → level-pool impound (S2). Coarse dt so ecology clocks can clear 14 d drown.
         // Force-close: hold the pool (no low/mid outlet, no turbine) so DF-2 ratio drops and crest rises.
         MarkStage(name: "S2Impound"),

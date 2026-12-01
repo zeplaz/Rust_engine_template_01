@@ -48,9 +48,9 @@ Plan: [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · benchmar
 |:---|:---|:---|:---|:---|
 | **1** | P1 playcheck score lock | S | **ACCEPT** 11-30 (S0/S2–S5/S7/S8; strike-serial fix) | `playcheck.py --scene dam` scores == last green run |
 | **2** | P2 terrain stamp (`TerrainStampRequest` + `TerrainEdited`) | M | **CODE DONE** (Accept run used stamp) | Valley tests unchanged; dam S0–S7 pass; editor brush can call the same API |
-| **3** | P3 `ScenarioMapV1` + `--scenario`; harness out of `test_harness`; drop fixture roads | M | OPEN | DamFlood runs from files; `is_dam_flood()` only as alias. Map section reserves a `relations` seed (filled by #33 R0) next to `faction_start` |
-| **4** | P4 cooling intakes / `StandCensus` / gauge surge / dump split | S–M | OPEN | Player nuclear draws cooling; book reads generic surfaces only |
-| **5** | DF-3 capture Accept → DF-10 baseline lock | S | After P1–P3 matrix stable | Eye + stills; then `baseline_dam_v1.json` |
+| **3** | P3 `ScenarioMapV1` + `--scenario`; harness out of `test_harness`; drop fixture roads | M | **ACCEPT** 11-30 | DamFlood runs from files; `is_dam_flood()` only as alias. Map section reserves a `relations` seed (filled by #33 R0) next to `faction_start` |
+| **4** | P4 cooling intakes / `StandCensus` / gauge surge / dump split | S–M | **ACCEPT** 11-30 | Player nuclear draws cooling; book reads generic surfaces only |
+| **5** | DF-3 capture Accept → DF-10 baseline lock | S | **LOCKED** 11-30 — `baseline_dam_v1.json` + multi N=3; fire_zone green | `expected/baseline_dam_v1.json` |
 
 **Order hard rule:** 1 → 2 → 3 → 4 → 5. Do not lock DF-10 before P1–P3 scores are unchanged.
 
@@ -61,7 +61,7 @@ Plan: [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) · benchmar
 | # | Item | Size | Exit |
 |:---|:---|:---|:---|
 | **6** | Delete `seed_stage7_behavioral_sim_session` fake beliefs | S | **DONE** — retired from OnEnter; no PLACEHOLDER play seed |
-| **7** | Delete or replace 8×8 FoW/jamming seed | S | Minimap FoW/EW empty until real writers exist (ties to #12) |
+| **7** | Delete or replace 8×8 FoW/jamming seed | S | **DONE** — retired from OnEnter/harness; empty until real writers (#12) |
 
 Do these right after W1 (or between P1 playcheck and P2 if playcheck is blocked on wall-time).
 
@@ -73,10 +73,10 @@ Depends on honest surfaces; save benefits from P3 map file later but can start a
 
 | # | Item | Size | Notes |
 |:---|:---|:---|:---|
-| **10** | Placement: real slope + road-access checks | M | Unblocks honest AI + player build; do before growth polish |
-| **33** | Faction relations **R0** — model + seed + save ([`plan_faction_relations_v1.md`](plan_faction_relations_v1.md)) | M | Deletes `FactionStanceBook` + "slots 0/1 at war"; `Hostility` derived from the relation web; seeded from faction start config / scenario map. Before #9 (growth "help ally / defend" reads it) and before #8's faction slice (relation book saves itself) |
-| **9** | Town growth reacts to player (metrics, auto-build policy, approve/reject) | M | After #10 so growth does not place on fake-pass terrain; ally/enemy reads come from #33 |
-| **8** | Save/Load from play (pause Save, Load screen, sites/buffers/factions) | L | Slice: stub → sites → economy buffers → factions (relation book from #33); reuse overlays |
+| **10** | Placement: real slope + road-access checks | M | **ADOPTED** 11-30 — live gates + ghost/AI callers (`validation.rs`, `build_interaction.rs`, `ai/construction`) |
+| **33** | Faction relations **R0** — model + seed + save ([`plan_faction_relations_v1.md`](plan_faction_relations_v1.md)) | M | **ADOPTED** 11-30 — `FactionRelationBook`; Hostility from Contest+; stance/legacy_pair gone; seed + save overlay |
+| **9** | Town growth reacts to player (metrics, auto-build policy, approve/reject) | M | **ADOPTED** 12-01 — overlay metrics + `apply_auto_build_policy_system` + Build-tray panel; residual pressure-overlay toggles |
+| **8** | Save/Load from play (pause Save, Load screen, sites/buffers/factions) | L | **ADOPTED** 12-01 — play flush + load pending + sites/buffers overlays; relations via #33; residual cold-load spawn |
 
 ---
 
@@ -115,15 +115,14 @@ Depends on honest surfaces; save benefits from P3 map file later but can start a
 
 ## W6 — Look + build feel (parallel lane, added 11-30)
 
-Runs beside W3–W5 when owners/files do not collide (render/ + construction tool code vs sim domains). Order inside the lane is
-the recommended pick order.
+Runs beside W3–W5 when owners/files do not collide (render/ + construction tool code vs sim domains). **Operator lock 12-01:** finish **#38 → #37 → #39** before taking **#36** VD to completion (optional early **VD-D1** only).
 
 | # | Item | Size | Plan | First slice | Couples with |
 |:---|:---|:---|:---|:---|:---|
-| **38** | Auto junctions for roads, rail, power lines + ghost markers | M | [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | J-0 kernel → J-1 ghost markers → J-2 junction look | #37 PG-1 uses the kernel (J-3 power tees) |
-| **37** | Power grid: one grid, easy placement, pylons/cables, plant + substation looks, roster, targeting | M–L | [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | PG-0 one grid → PG-1 easy placement | PG-6 = #14 transformer strikes + SCRAM; PG-4 art via MCP lane |
-| **39** | Military presentation: territory/ZoC tint, front line look, fight feedback, units as vehicles | M–L | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | MP-0 combat events → MP-1 tint → MP-2 front → MP-3 fight feedback | #33 relations (hostility colours), #12 FoW (MP-7), #36 VD-8 wrecks, DamFlood P3 (drop harness formations) |
-| **36** | Voxel damage: eye pass, save, physical partial collapse, flood force, repair, ground read, upload budget | M–L | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | VD-1 eye pass (VD-0 is in W0) | VD-4 = #19 flood force; VD-2 rides #8 save; OCC-P5 (#29) before VD-3 |
+| **38** | Auto junctions for roads, rail, power lines + ghost markers | M | [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 (J-0…J-2/J-4/J-5) | #37 PG-1 uses the kernel (J-3 power tees) |
+| **37** | Power grid: one grid, easy placement, pylons/cables, plant + substation looks, roster, targeting | M–L | [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **ADOPTED** 12-01 (PG-0…PG-7) | PG-6 = #14 transformer strikes + SCRAM; PG-4 art residual MCP |
+| **39** | Military presentation: territory/ZoC tint, front line look, fight feedback, units as vehicles | M–L | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **ADOPTED** 12-01 (MP-0…MP-7; MP-6 = ural stand-in families until MCP bake) | #33 relations (hostility colours), #12 FoW residual, #36 VD-8 wrecks couple |
+| **36** | Voxel damage: full VD queue on board §3a | M–L | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **VD-D1** any time → VD-1 → VD-2 → OCC-P5 → VD-3 → VD-4 → VD-D2 → VD-D3 → VD-5…8 | VD-0 = #36.0 DONE; VD-2 rides #8; VD-4 = §5c #12; VD-8 → #39 wrecks; DF-10 re-capture after VD-D3 |
 
 Board §5c rows now owned by these plans: #7 transformer strikes → PG-6 · #12 flood force → VD-4 · #5 force markers → MP-7.
 

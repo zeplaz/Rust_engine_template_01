@@ -43,14 +43,15 @@ pub use barrier_ops::{
 };
 pub use cooling_intake::{
     evaluate_cooling_from_stage, sample_intake_stage_m, update_cooling_intake_system, CoolingIntake,
-    CoolingIntakeSource, CoolingWaterState,
+    CoolingIntakeSource, CoolingWaterState, DesignThermalMw,
 };
 pub use flood_consequences::{
     cell_speed_mps, publish_flood_consequences_system, tile_flood_impassable, FloodRouteBlockBook,
     FloodSiteReadinessBook, FLOOD_ROUTE_DEPTH_M, FLOOD_ROUTE_SPEED_MPS,
 };
 pub use gauge::{
-    publish_gauge_readings_system, GaugeBook, GaugeId, GaugeReading, GaugeSite, GaugeBookPlugin,
+    publish_gauge_readings_system, GaugeBook, GaugeId, GaugeReading, GaugeSite, GaugeSurgeConfig,
+    GaugeBookPlugin,
 };
 pub use hydro::{update_hydro_generation_system, HydroGenerationState};
 pub use visual_frame::{publish_surface_water_visual_frame_system, SurfaceWaterVisualFrame};
@@ -374,6 +375,7 @@ impl Plugin for WaterSimPlugin {
             .register_type::<HydroGenerationState>()
             .register_type::<CoolingIntake>()
             .register_type::<CoolingIntakeSource>()
-            .register_type::<CoolingWaterState>();
+            .register_type::<CoolingWaterState>()
+            .register_type::<DesignThermalMw>();
     }
 }

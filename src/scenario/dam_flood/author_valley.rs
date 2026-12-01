@@ -152,6 +152,7 @@ pub struct DamFloodValleyAuthorLatch {
 
 pub fn author_dam_flood_valley_system(
     scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     mut latch: ResMut<DamFloodValleyAuthorLatch>,
     params: Res<WorldGenParams>,
     mut grid: Option<ResMut<WorldWaterGrid>>,
@@ -161,7 +162,10 @@ pub fn author_dam_flood_valley_system(
     mut gate: Option<ResMut<DenseTerrainHydrationGate>>,
     mut edited: MessageWriter<TerrainEdited>,
 ) {
-    if latch.done || !scene.is_some_and(|s| s.0.is_dam_flood()) {
+    if latch.done
+        || (!crate::scenario::dam_flood_session_active(launch.as_deref())
+            && !scene.is_some_and(|s| s.0.is_dam_flood()))
+    {
         return;
     }
     let Some(grid) = grid.as_mut() else {
@@ -307,11 +311,15 @@ pub fn author_dam_flood_valley_system(
 /// Generic water/raster rearm is [`crate::terrain::stamp::react_terrain_edited_rearm_water_system`].
 pub fn author_dam_flood_valley_rearm_water_system(
     scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     mut edited: MessageReader<TerrainEdited>,
     mut rear_latch: Local<bool>,
     mut water_cfg: Option<ResMut<DamFloodWaterConfigLatch>>,
 ) {
-    if *rear_latch || !scene.is_some_and(|s| s.0.is_dam_flood()) {
+    if *rear_latch
+        || (!crate::scenario::dam_flood_session_active(launch.as_deref())
+            && !scene.is_some_and(|s| s.0.is_dam_flood()))
+    {
         return;
     }
     let mut any = false;
@@ -330,12 +338,17 @@ pub fn author_dam_flood_valley_rearm_water_system(
 /// Presentation-only corridor inject after bed+depth author (look, not gameplay).
 pub fn author_dam_flood_valley_catalog_look_system(
     scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     latch: Res<DamFloodValleyAuthorLatch>,
     grid: Option<Res<WorldWaterGrid>>,
     mut catalog: Option<ResMut<WaterSurfaceVisualCatalog>>,
     mut done: Local<bool>,
 ) {
-    if *done || !latch.done || !scene.is_some_and(|s| s.0.is_dam_flood()) {
+    if *done
+        || !latch.done
+        || (!crate::scenario::dam_flood_session_active(launch.as_deref())
+            && !scene.is_some_and(|s| s.0.is_dam_flood()))
+    {
         return;
     }
     let Some(grid) = grid.as_ref() else {

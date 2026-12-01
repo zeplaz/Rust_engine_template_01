@@ -28,8 +28,7 @@ use crate::gui::{
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::gui::MainWorldCamera;
 use crate::render::{
-    seed_minimap_m2_overlay_witness, seed_minimap_m3_fow_ew_witness, EcologyVisualSnapshot,
-    FireSimulationSnapshot, MinimapOperationalSnapshot,
+    seed_minimap_m2_overlay_witness, EcologyVisualSnapshot, FireSimulationSnapshot,
 };
 use crate::render::extraction::sim_visual_extract::ClimateVisualAggregate;
 use crate::strategic::CorridorConstructionBook;
@@ -165,22 +164,6 @@ fn seed_minimap_m2_ecology_construction_on_simulation_enter(
         return;
     }
     seed_minimap_m2_overlay_witness(&fire, &mut book, &mut climate, &mut ecology);
-}
-
-/// **UI-P3-M4-001** — design M3 fog/EW snapshot (test / visual harness only).
-fn seed_minimap_m3_fow_ew_on_simulation_enter(
-    launch: Option<Res<EngineLaunchArgs>>,
-    test_scene: Option<Res<ActiveTestScene>>,
-    operational: Option<ResMut<MinimapOperationalSnapshot>>,
-) {
-    let witness_lane = launch.as_deref().is_some_and(|l| l.test_mode()) || test_scene.is_some();
-    if !witness_lane {
-        return;
-    }
-    let Some(mut operational) = operational else {
-        return;
-    };
-    seed_minimap_m3_fow_ew_witness(&mut operational);
 }
 
 /// Lower visual multirate on Simulation enter (main-thread perf).
@@ -380,13 +363,8 @@ impl Plugin for SimulationSessionPlugin {
             )
             .add_systems(
                 OnEnter(BaseState::Simulation),
-                seed_minimap_m3_fow_ew_on_simulation_enter
-                    .after(seed_minimap_m2_ecology_construction_on_simulation_enter),
-            )
-            .add_systems(
-                OnEnter(BaseState::Simulation),
                 refit_simulation_map_camera_on_enter
-                    .after(seed_minimap_m3_fow_ew_on_simulation_enter),
+                    .after(seed_minimap_m2_ecology_construction_on_simulation_enter),
             )
             .add_systems(
                 Update,

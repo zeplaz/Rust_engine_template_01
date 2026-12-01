@@ -50,6 +50,11 @@ pub mod road_look;
 /// Road / rail span → transport edge lookup (level crossings, corridor works).
 pub use corridor_transport::find_edge_id_for_segment;
 pub mod corridor_network;
+pub mod network_junction;
+pub use network_junction::{
+    plan_joins, ExistingSpanRef, JoinKind, NewLineClass, PlannedJoin, JOIN_SNAP_TILES,
+    JUNCTION_DELAY_S,
+};
 pub mod corridor_tool;
 pub mod corridor_link;
 pub mod bridges;
@@ -198,7 +203,8 @@ pub use build_tool_authority::{
 };
 pub use build_toolbox::{register_build_toolbox_bevy_systems, BuildToolboxBevyRoot};
 pub use build_validation::{
-    evaluate_ghost_site_placement, ghost_valid_flag, validate_planned_site_stubs,
+    evaluate_ghost_site_placement, evaluate_ghost_site_placement_live, ghost_valid_flag,
+    validate_planned_site_stubs,
 };
 pub use building_catalog::{
     default_preview_for_apartment, ApartmentForm, ApartmentUnitKind, BuildingFamily,
@@ -214,8 +220,9 @@ pub use corridor_link::{
     CorridorLinkBook, CorridorLinkIntent, CorridorLinkRequest, LinkGap, LinkKind, LinkPhase,
 };
 pub use construction_pipeline::{
-    execute_construction_plans_system, validate_construction_plans_system, ConstructionIntent,
-    ConstructionPlanQueue, ConstructionType, ConstructionWorldRevision,
+    execute_construction_plans_system, sync_junction_books_from_corridor_system,
+    validate_construction_plans_system, ConstructionIntent, ConstructionPlanQueue,
+    ConstructionType, ConstructionWorldRevision,
 };
 pub use construction_queue_intent::{
     apply_construction_queue_intents, sync_construction_queue_panel_view,
@@ -238,7 +245,8 @@ pub use grammar_labels::{
     human_massing_label,
 };
 pub use blast::{
-    blast_radius_falloff, BlastCraterBook, BlastIntent, BlastIntentQueue, BlastProfile, ConstructionBlastPlugin,
+    blast_radius_falloff, execute_blast_intents_system, BlastCraterBook, BlastIntent, BlastIntentQueue,
+    BlastProfile, ConstructionBlastPlugin,
 };
 pub use blast_present::BlastCraterDump;
 pub use hydro_coupling::{
@@ -247,17 +255,28 @@ pub use hydro_coupling::{
 pub use mock_shapes_menu::draw_mock_shapes_submenu;
 pub use pending_construction::{PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind};
 pub use power_lines::{
-    commit_power_line_to_utility_graph, cut_power_line_segment, damage_power_line_segment,
-    node_key_for_world, power_line_cut_input_wired,
+    building_node_key, commit_power_line_to_utility_graph, cut_power_line_segment,
+    damage_power_line_segment, node_key_for_world, power_line_cut_input_wired,
     power_line_demolish_cut_system, power_line_load_fraction,
     power_line_path_input_system, power_line_routing_mode_hotkey_system,
+    register_utility_building_on_graph, register_utility_buildings_on_graph_system,
     preview_island_offline_from_cut,
     register_power_segments_from_graph_system, sync_power_damage_to_presentation_system,
     sync_power_line_build_preview, sync_power_line_from_build_tool,
     sync_power_line_preview_overlay_system, tick_power_repair_queue_system,
-    update_power_line_path_preview_system, ActivePowerLinePlacement, PowerLineCutToast,
-    PowerLineDamageBook, PowerLineRoutingMode, PowerLineSegmentHealth, PowerRepairJob,
+    update_power_line_path_preview_system,     ActivePowerLinePlacement, PowerLineCutToast, PowerLineDamageBook, PowerLineRoutingMode,
+    PowerLineSegmentHealth, PowerLineWorksBook, PowerPathSummary, PowerRepairJob,
+    commit_power_line_to_utility_graph_with_works, power_line_conduct_fraction,
+    supply_power_works_system, sync_power_works_sites_system,
     PowerRepairQueue, POWER_REPAIR_PARTS_PER_SEGMENT, POWER_REPAIR_TICKS_PER_JOB,
+    draw_cable_for_stage, intermediate_pole_tiles, pole_height_3d, pole_mark_size,
+    sag_amount_2d, sag_amount_3d, sag_polyline_2d, sag_polyline_3d, CABLE_SAG_SAMPLES,
+    PowerWorksStage,
+    blocked_links_from_destroyed_nodes, damage_power_node, knockout_power_node,
+    knockout_preview_message, nearest_knockout_node, preview_island_offline_from_node_knockout,
+    register_power_nodes_from_graph_system, restore_power_node,
+    sync_power_node_damage_to_presentation_system, PowerNodeDamageBook, PowerNodeHealth,
+    PowerNodeKind,
 };
 pub use procedural::{
     init_procedural_module_registry, init_style_pack_registry, init_tile_atlas_registry,
@@ -360,6 +379,8 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<ActiveRailPlacement>()
             .init_resource::<ActivePowerLinePlacement>()
             .init_resource::<crate::construction::PowerLineDamageBook>()
+            .init_resource::<crate::construction::PowerNodeDamageBook>()
+            .init_resource::<crate::construction::PowerLineWorksBook>()
             .init_resource::<crate::construction::PowerRepairQueue>()
             .init_resource::<crate::construction::PowerLineCutToast>()
             .init_resource::<ActiveZonePaint>()
@@ -536,9 +557,12 @@ impl Plugin for BuildPlanningPlugin {
                     power_line_path_input_system.after(sync_power_line_build_preview),
                     power_line_routing_mode_hotkey_system,
                     power_lines::register_power_segments_from_graph_system,
+                    power_lines::register_power_nodes_from_graph_system,
                     crate::strategic::apply_shot_impacts_to_power_lines_system,
                     power_lines::tick_power_repair_queue_system,
                     power_lines::power_line_demolish_cut_system,
+                    sync_power_works_sites_system,
+                    supply_power_works_system.after(sync_power_works_sites_system),
                     crate::gui::hud::power_node_hover::sync_power_node_hover_pick,
                 )
                     .chain()
@@ -589,6 +613,7 @@ impl Plugin for BuildPlanningPlugin {
                     build_sync_ghost_cursor_entity_system,
                     validate_construction_plans_system,
                     execute_construction_plans_system,
+                    sync_junction_books_from_corridor_system,
                 )
                     .chain()
                     .after(build_confirm_site_system)

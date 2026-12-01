@@ -247,13 +247,15 @@ pub fn release_staged_block_lot_proposals_system(
 
 pub fn execute_staged_block_growth_system(
     staging: Res<BlockRolloutStagingBook>,
+    policy_book: Res<super::policy::AutoBuildPolicyBook>,
     mut queue: ResMut<GrowthProposalQueue>,
     mut pending: Option<ResMut<crate::construction::PendingConstructionQueue>>,
 ) {
     let Some(pending) = pending.as_mut() else {
         return;
     };
-    let _ = super::execute::commit_top_district_growth(&mut queue, pending);
+    // District proposals drain through AutoBuildPolicyBook; only assembled block lots
+    // that the district policy allows are committed here.
     for state in &staging.active {
         if state.phase != BlockRolloutPhase::Assembled {
             continue;
@@ -265,6 +267,25 @@ pub fn execute_staged_block_growth_system(
         else {
             continue;
         };
+        let policy = queue
+            .proposals
+            .get(idx)
+            .map(|p| {
+                policy_book
+                    .by_district
+                    .get(&p.district_id)
+                    .copied()
+                    .unwrap_or(super::policy::AutoBuildPolicy::AutoAll)
+            })
+            .unwrap_or(super::policy::AutoBuildPolicy::AutoAll);
+        let usage = queue
+            .proposals
+            .get(idx)
+            .map(|p| p.usage)
+            .unwrap_or(super::actors::BuildingUsage::Commercial);
+        if !super::policy::policy_allows(policy, usage) {
+            continue;
+        }
         let _ = super::execute::approve_growth_proposal_into_pending(&mut queue, idx, pending);
     }
 }

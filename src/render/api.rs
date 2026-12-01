@@ -11,6 +11,11 @@ pub use super::pipelines::infrastructure_overlay::{
     stroke_for_power_line_state, stroke_for_voltage_class, voltage_for_link,
     sync_power_overlay_auto_on_system, refresh_power_island_from_damage_system,
 };
+pub use super::pipelines::power_night::{
+    format_power_island_ops_suffix, format_power_island_toast, night_factor_from_daylight,
+    night_read_active, point_near_any, site_night_dim, window_glow_alpha,
+    PowerNightDistrictPresentation,
+};
 pub use super::pipelines::power_map_overlay_draw::{
     paint_stroke_line, };
 pub use super::core::terrain_render_authority::{
@@ -164,9 +169,10 @@ pub use super::extraction::visual_snapshot_commit::{commit_fire_visual_snapshot,
 pub use super::extraction::logistics_visual_snapshot::LogisticsVisualSnapshot;
 pub use super::extraction::ecology_visual_snapshot::EcologyVisualSnapshot;
 pub use super::extraction::visual_domain_snapshots::{
-    fill_logistics_snapshot, fill_minimap_unit_markers_from_logistics,
-    publish_ecology_visual_snapshot, publish_logistics_visual_snapshot,
-    publish_minimap_operational_unit_markers_system, seed_minimap_m2_logistics_construction_witness,
+    fill_logistics_snapshot, fill_minimap_unit_markers_from_formations,
+    fill_minimap_unit_markers_from_logistics, publish_ecology_visual_snapshot,
+    publish_logistics_visual_snapshot, publish_minimap_operational_unit_markers_system,
+    seed_minimap_m2_logistics_construction_witness,
     seed_minimap_m2_overlay_witness, seed_minimap_m3_fow_ew_witness,
     MinimapOperationalSnapshot, MINIMAP_UNIT_MARKER_SNAPSHOT_CAP,
 };

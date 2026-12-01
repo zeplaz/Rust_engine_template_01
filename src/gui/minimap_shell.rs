@@ -106,7 +106,8 @@ pub const fn simulation_minimap_overlay_defaults() -> MinimapOverlayMask {
         weather: false,
         fow: false,
         ew: false,
-        units: false,
+        // MP-7: formation markers on by default once combat forces exist.
+        units: true,
         replay_scrub: false,
     }
 }

@@ -14,8 +14,11 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::construction::{
-    CorridorPhaseDrawKind, ConstructionVisualRequests, VisualPathKind, world_map_tile_center,
+    draw_cable_for_stage, intermediate_pole_tiles, pole_mark_size, sag_amount_2d,
+    sag_polyline_2d, world_map_tile_center, CorridorPhaseDrawKind, ConstructionVisualRequests,
+    PowerLineWorksBook, PowerWorksStage, VisualPathKind, CABLE_SAG_SAMPLES,
 };
+use crate::infrastructure::VoltageClass;
 use crate::economy::logistics::intent_draw::LogisticsIntentDrawFrameRes;
 use crate::engine::states::BaseState;
 use crate::gui::tactical::map_camera::map_plane_horizontal_xy;
@@ -24,7 +27,9 @@ use crate::render::pipelines::infrastructure_overlay::{
     PowerLineOverlayState, PowerMapOverlayPresentation,
 };
 use crate::strategic::settlement::{admin_zone_drag_rect, AdminZoneDrag};
-use crate::strategic::{ConstructionSite, SiteConstructionPhase, SiteFootprint};
+use crate::strategic::{
+    ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint,
+};
 
 /// Just in front of `world_map_tile_center` (z = 1).
 const PLANE_Z: f32 = 1.04;
@@ -49,6 +54,9 @@ pub(crate) struct WorldMapPowerSeg;
 
 #[derive(Component)]
 pub(crate) struct WorldMapPowerMark;
+
+#[derive(Component)]
+pub(crate) struct WorldMapNightDistrictMark;
 
 #[derive(Component)]
 pub(crate) struct WorldMapLogisticsSeg;
@@ -87,6 +95,8 @@ impl Plugin for WorldMapNetworkMeshPlugin {
                     .after(crate::construction::sync_zone_visual_requests),
                 sync_world_map_power_meshes
                     .after(crate::construction::sync_power_line_preview_overlay_system),
+                sync_world_map_night_district_marks
+                    .after(crate::render::pipelines::power_night::publish_power_night_districts_system),
                 sync_world_map_phase_and_locks
                     .after(crate::construction::sync_zone_visual_requests),
                 sync_world_map_town_names_and_zone_shade,
@@ -428,12 +438,103 @@ fn spawn_zone_drag_rect(
     }
 }
 
+fn power_works_stage(book: Option<&PowerLineWorksBook>, link_id: u64) -> Option<PowerWorksStage> {
+    book.and_then(|b| b.works.get(&link_id)).map(|w| {
+        if w.closed {
+            PowerWorksStage::Live
+        } else {
+            w.stage()
+        }
+    })
+}
+
+fn spawn_power_sag_ribbons(
+    commands: &mut Commands,
+    unit: &Handle<Mesh>,
+    mat: Handle<ColorMaterial>,
+    a: Vec2,
+    b: Vec2,
+    voltage: VoltageClass,
+    destroyed: bool,
+    weight: f32,
+) {
+    let sag = sag_amount_2d(voltage, destroyed);
+    let chains: Vec<Vec<Vec2>> = if destroyed {
+        let mid = a.lerp(b, 0.5);
+        let left_end = a.lerp(mid, 0.68);
+        let right_start = b.lerp(mid, 0.68);
+        vec![
+            sag_polyline_2d(a, left_end, CABLE_SAG_SAMPLES, sag),
+            sag_polyline_2d(b, right_start, CABLE_SAG_SAMPLES, sag),
+        ]
+    } else {
+        vec![sag_polyline_2d(a, b, CABLE_SAG_SAMPLES, sag)]
+    };
+    for pts in chains {
+        for win in pts.windows(2) {
+            commands.spawn((
+                WorldMapPowerSeg,
+                Mesh2d(unit.clone()),
+                MeshMaterial2d(mat.clone()),
+                ribbon_transform(
+                    Vec3::new(win[0].x, win[0].y, 0.0),
+                    Vec3::new(win[1].x, win[1].y, 0.0),
+                    weight,
+                ),
+            ));
+        }
+    }
+}
+
+fn spawn_power_pole_mark(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    mat: Handle<ColorMaterial>,
+    pos: Vec2,
+    voltage: VoltageClass,
+) {
+    let size = pole_mark_size(voltage);
+    let mesh = meshes.add(Rectangle::new(size, size));
+    let mid = construction_point_on_world_map(Vec3::new(pos.x, pos.y, 0.0));
+    commands.spawn((
+        WorldMapPowerMark,
+        Mesh2d(mesh),
+        MeshMaterial2d(mat.clone()),
+        Transform::from_translation(mid + Vec3::new(0.0, 0.0, 0.025)),
+    ));
+    // HV pylons get a thin cross-arm so they read larger than MV poles.
+    if matches!(voltage, VoltageClass::High) {
+        let arm = meshes.add(Rectangle::new(size * 2.2, size * 0.28));
+        commands.spawn((
+            WorldMapPowerMark,
+            Mesh2d(arm),
+            MeshMaterial2d(mat),
+            Transform::from_translation(mid + Vec3::new(0.0, 0.0, 0.026)),
+        ));
+    }
+}
+
+fn power_site_glyph_size(catalog_id: Option<&str>) -> (f32, f32) {
+    let id = catalog_id.unwrap_or("").to_ascii_lowercase();
+    if id.contains("transformer") {
+        (0.55, 0.40)
+    } else if id.contains("substation") {
+        (0.85, 0.55)
+    } else if id.contains("nuclear") || id.contains("pwr") {
+        (0.95, 0.95)
+    } else {
+        (0.70, 0.70)
+    }
+}
+
 pub(crate) fn sync_world_map_power_meshes(
     mut commands: Commands,
     base: Res<State<BaseState>>,
     settings: Option<Res<InfrastructureOverlaySettings>>,
     presentation: Option<Res<PowerMapOverlayPresentation>>,
     overlays: Option<Res<InfrastructureOverlayDrawRequests>>,
+    works: Option<Res<PowerLineWorksBook>>,
+    power_sites: Query<(&PlannedSite, &SiteFootprint)>,
     segs: Query<Entity, With<WorldMapPowerSeg>>,
     marks: Query<Entity, With<WorldMapPowerMark>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -461,11 +562,43 @@ pub(crate) fn sync_world_map_power_meshes(
         for edge in overlays.edges.iter().filter(|e| e.layer == InfrastructureNetworkLayer::Power) {
             mix(&mut key, edge.link_id);
             mix(&mut key, q(edge.head.x) ^ q(edge.tail.y));
+            mix(
+                &mut key,
+                edge.voltage.map_or(0, |v| match v {
+                    VoltageClass::Low => 1,
+                    VoltageClass::Medium => 2,
+                    VoltageClass::High => 3,
+                }),
+            );
+            mix(
+                &mut key,
+                edge.line_state.map_or(0, |s| match s {
+                    PowerLineOverlayState::Live => 1,
+                    PowerLineOverlayState::Preview => 2,
+                    PowerLineOverlayState::Damaged => 3,
+                    PowerLineOverlayState::Destroyed => 4,
+                    PowerLineOverlayState::IslandUnpowered => 5,
+                    PowerLineOverlayState::IslandBoundary => 6,
+                }),
+            );
         }
     }
     if let Some(presentation) = presentation.as_deref() {
         mix(&mut key, presentation.preview_segments.len() as u64);
         mix(&mut key, presentation.island_offline_world_positions.len() as u64);
+    }
+    if let Some(works) = works.as_deref() {
+        mix(&mut key, works.revision);
+    }
+    for (planned, fp) in &power_sites {
+        if planned.archetype != SiteArchetype::PowerPlant {
+            continue;
+        }
+        mix(&mut key, planned.site_id.0 as u64);
+        mix(&mut key, fp.tiles.len() as u64);
+        if let Some(id) = planned.catalog_id.as_deref() {
+            mix(&mut key, id.len() as u64);
+        }
     }
     if key == stamp.key {
         return;
@@ -474,8 +607,18 @@ pub(crate) fn sync_world_map_power_meshes(
     despawn_query(&mut commands, &marks);
     stamp.key = key;
     let unit = unit_mesh(&mut meshes, &mut mesh_slot);
+    let pole_mat = material_for(
+        &mut mat_cache,
+        &mut materials,
+        Color::srgba(0.45, 0.42, 0.38, 0.95),
+    );
     if let Some(overlays) = overlays.as_deref() {
         for edge in overlays.edges.iter().filter(|e| e.layer == InfrastructureNetworkLayer::Power) {
+            let voltage = edge.voltage.unwrap_or(VoltageClass::Medium);
+            let destroyed = matches!(edge.line_state, Some(PowerLineOverlayState::Destroyed));
+            let stage = power_works_stage(works.as_deref(), edge.link_id);
+            let a = Vec2::new(edge.head.x, edge.head.y);
+            let b = Vec2::new(edge.tail.x, edge.tail.y);
             let rgb = edge.stroke.color_rgb;
             let color = Color::srgba(
                 rgb[0] as f32 / 255.0,
@@ -484,12 +627,24 @@ pub(crate) fn sync_world_map_power_meshes(
                 edge.stroke.alpha,
             );
             let mat = material_for(&mut mat_cache, &mut materials, color);
-            commands.spawn((
-                WorldMapPowerSeg,
-                Mesh2d(unit.clone()),
-                MeshMaterial2d(mat.clone()),
-                ribbon_transform(edge.head, edge.tail, edge.stroke.weight_px),
-            ));
+            if draw_cable_for_stage(stage) {
+                spawn_power_sag_ribbons(
+                    &mut commands,
+                    &unit,
+                    mat.clone(),
+                    a,
+                    b,
+                    voltage,
+                    destroyed,
+                    edge.stroke.weight_px,
+                );
+            }
+            // Poles at ends + intermediate spans (size by voltage).
+            spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), a, voltage);
+            spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), b, voltage);
+            for p in intermediate_pole_tiles(a, b, voltage) {
+                spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), p, voltage);
+            }
             if matches!(
                 edge.line_state,
                 Some(PowerLineOverlayState::Damaged) | Some(PowerLineOverlayState::Destroyed)
@@ -500,7 +655,7 @@ pub(crate) fn sync_world_map_power_meshes(
                     WorldMapPowerMark,
                     Mesh2d(mark),
                     MeshMaterial2d(mat),
-                    Transform::from_translation(mid + Vec3::new(0.0, 0.0, 0.02)),
+                    Transform::from_translation(mid + Vec3::new(0.0, 0.0, 0.03)),
                 ));
             }
         }
@@ -511,17 +666,19 @@ pub(crate) fn sync_world_map_power_meshes(
             &mut materials,
             Color::srgba(0.95, 0.85, 0.4, 0.6),
         );
-        for &(head, tail, _) in &presentation.preview_segments {
-            commands.spawn((
-                WorldMapPowerSeg,
-                Mesh2d(unit.clone()),
-                MeshMaterial2d(preview.clone()),
-                ribbon_transform(
-                    Vec3::new(head.x, head.y, 0.0),
-                    Vec3::new(tail.x, tail.y, 0.0),
-                    0.16,
-                ),
-            ));
+        for &(head, tail, voltage) in &presentation.preview_segments {
+            spawn_power_sag_ribbons(
+                &mut commands,
+                &unit,
+                preview.clone(),
+                head,
+                tail,
+                voltage,
+                false,
+                0.16,
+            );
+            spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), head, voltage);
+            spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), tail, voltage);
         }
         if presentation.island_highlight_active {
             let off = material_for(
@@ -541,6 +698,103 @@ pub(crate) fn sync_world_map_power_meshes(
                 ));
             }
         }
+    }
+    // PG-4: flat-map plant/substation/transformer glyphs (size by catalog).
+    let plant_mat = material_for(
+        &mut mat_cache,
+        &mut materials,
+        Color::srgba(0.78, 0.72, 0.42, 0.9),
+    );
+    for (planned, fp) in &power_sites {
+        if planned.archetype != SiteArchetype::PowerPlant || fp.tiles.is_empty() {
+            continue;
+        }
+        let mut acc = Vec2::ZERO;
+        for t in &fp.tiles {
+            acc += Vec2::new(t.x as f32 + 0.5, t.y as f32 + 0.5);
+        }
+        acc /= fp.tiles.len() as f32;
+        let (w, h) = power_site_glyph_size(planned.catalog_id.as_deref());
+        let mesh = meshes.add(Rectangle::new(w, h));
+        commands.spawn((
+            WorldMapPowerMark,
+            Mesh2d(mesh),
+            MeshMaterial2d(plant_mat.clone()),
+            Transform::from_translation(
+                construction_point_on_world_map(Vec3::new(acc.x, acc.y, 0.0))
+                    + Vec3::new(0.0, 0.0, 0.028),
+            ),
+        ));
+    }
+}
+
+/// PG-7: flat-map lit (warm) / dark (charcoal) district pads after sundown.
+pub(crate) fn sync_world_map_night_district_marks(
+    mut commands: Commands,
+    base: Res<State<BaseState>>,
+    night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
+    marks: Query<Entity, With<WorldMapNightDistrictMark>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut mat_cache: Local<HashMap<u32, Handle<ColorMaterial>>>,
+    mut stamp: Local<LayerStamp>,
+) {
+    if !matches!(base.get(), BaseState::Simulation) {
+        despawn_query(&mut commands, &marks);
+        stamp.key = 0;
+        return;
+    }
+    let Some(night) = night.as_deref() else {
+        despawn_query(&mut commands, &marks);
+        stamp.key = 0;
+        return;
+    };
+    if !crate::render::night_read_active(night.night_factor) {
+        despawn_query(&mut commands, &marks);
+        stamp.key = 0;
+        return;
+    }
+    let mut key = night.revision;
+    mix(&mut key, night.lit_world_xy.len() as u64);
+    mix(&mut key, night.dark_world_xy.len() as u64);
+    if key == stamp.key {
+        return;
+    }
+    despawn_query(&mut commands, &marks);
+    stamp.key = key;
+    let lit_mat = material_for(
+        &mut mat_cache,
+        &mut materials,
+        Color::srgba(1.0, 0.86, 0.42, 0.75),
+    );
+    let dark_mat = material_for(
+        &mut mat_cache,
+        &mut materials,
+        Color::srgba(0.18, 0.18, 0.22, 0.7),
+    );
+    let lit_mesh = meshes.add(Rectangle::new(0.55, 0.55));
+    let dark_mesh = meshes.add(Rectangle::new(0.5, 0.5));
+    for p in &night.lit_world_xy {
+        commands.spawn((
+            WorldMapNightDistrictMark,
+            Mesh2d(lit_mesh.clone()),
+            MeshMaterial2d(lit_mat.clone()),
+            Transform::from_translation(
+                construction_point_on_world_map(Vec3::new(p.x, p.y, 0.0))
+                    + Vec3::new(0.0, 0.0, 0.035),
+            ),
+        ));
+    }
+    for p in &night.dark_world_xy {
+        commands.spawn((
+            WorldMapNightDistrictMark,
+            Mesh2d(dark_mesh.clone()),
+            MeshMaterial2d(dark_mat.clone()),
+            Transform::from_translation(
+                construction_point_on_world_map(Vec3::new(p.x, p.y, 0.0))
+                    + Vec3::new(0.0, 0.0, 0.034),
+            ),
+        ));
     }
 }
 

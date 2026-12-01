@@ -529,7 +529,9 @@ fn world_gen_params_for_maneuver(
         p.recompute_symbolic_land_features();
     }
     // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1: MediumSmall valley (fixture extent hint 320²).
-    if launch.test_scene.is_dam_flood() && maneuver != DebugManeuver::FrameScreen {
+    if crate::scenario::dam_flood_session_active(Some(launch))
+        && maneuver != DebugManeuver::FrameScreen
+    {
         p.apply_tile_extent_preset(TileExtentPreset::MediumSmall);
         p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
         if let Some(seed) = launch.test_scene.isolation_world_seed() {
@@ -1125,9 +1127,8 @@ fn startup_seed_visual_minimap_m2_overlays_when_cli_visual(
         return;
     }
     seed_visual_minimap_m2_overlay_into(&fire, &mut book, &mut climate, &mut ecology);
-    if let Some(mut operational) = operational {
-        crate::render::seed_minimap_m3_fow_ew_witness(&mut operational);
-    }
+    // FoW/EW: no fake 8×8 lattice (W2 #7) — leave MinimapOperationalSnapshot empty until real writers.
+    let _ = operational;
     harness.minimap_m2_overlay_seeded = true;
     info!(
         target: "test_harness::minimap_m2",
@@ -1679,7 +1680,10 @@ fn seed_dam_flood_valley_once(
     if harness.dam_flood_seeded || !harness.defaults_applied {
         return;
     }
-    if !scene.is_some_and(|s| s.0.is_dam_flood()) || chunks.is_empty() {
+    if (!crate::scenario::dam_flood_session_active(launch.as_deref())
+        && !scene.is_some_and(|s| s.0.is_dam_flood()))
+        || chunks.is_empty()
+    {
         return;
     }
     harness.dam_flood_seeded = true;
@@ -1725,9 +1729,10 @@ fn seed_dam_flood_valley_once(
     );
 }
 
-/// DamFlood playability: formations + camera (roads come from scenario Place/LinkCorridor — P3).
+/// DamFlood playability: map formations + camera (roads from scenario Place/LinkCorridor).
 fn seed_dam_flood_play_props_once(
     scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     mut harness: ResMut<TestWorldHarness>,
     mut commands: Commands,
     balance: Option<Res<crate::combat::balance::FrontBalance>>,
@@ -1739,7 +1744,9 @@ fn seed_dam_flood_play_props_once(
     if harness.dam_flood_play_props || !harness.dam_flood_seeded {
         return;
     }
-    if !scene.is_some_and(|s| s.0.is_dam_flood()) {
+    if !crate::scenario::dam_flood_session_active(launch.as_deref())
+        && !scene.is_some_and(|s| s.0.is_dam_flood())
+    {
         return;
     }
     // Wait until authored valley wiped the ocean/lake world.
@@ -1764,65 +1771,19 @@ fn seed_dam_flood_play_props_once(
         );
     }
 
-    if let Some(balance) = balance.as_ref() {
-        let dry = |ox: i32, oz: i32| {
-            let o = IVec2::new(ox, oz);
-            grid.as_ref()
-                .map(|g| crate::systems::water::nearest_dry_tile(g, o, 24))
-                .unwrap_or(o)
-        };
-        let town_dry = dry(fixture.town_origin.0 - 12, fixture.town_origin.1);
-        let mech_dry = dry(fixture.town_origin.0 - 8, fixture.town_origin.1 - 4);
-        let launch_dry = dry(fixture.launch_site_origin.0 - 10, fixture.launch_site_origin.1);
-        crate::combat::formation::spawn_formation(
+    if let (Some(balance), Some(map)) = (
+        balance.as_ref(),
+        loaded_map.as_ref().and_then(|m| m.0.as_ref()),
+    ) {
+        crate::scenario::apply_scenario_map_formations(
+            map,
             &mut commands,
-            crate::combat::formation::Formation::new(
-                0,
-                crate::combat::balance::UnitKind::Infantry,
-                town_dry,
-            ),
             balance,
-        );
-        crate::combat::formation::spawn_formation(
-            &mut commands,
-            crate::combat::formation::Formation::new(
-                0,
-                crate::combat::balance::UnitKind::Mechanized,
-                mech_dry,
-            ),
-            balance,
-        );
-        let battery = crate::combat::formation::spawn_formation(
-            &mut commands,
-            crate::combat::formation::Formation::new(
-                0,
-                crate::combat::balance::UnitKind::AirDefense,
-                launch_dry,
-            ),
-            balance,
-        );
-        // DamFlood RON fires woodland ×3 + bridge + dam crest (≥5). Keep headroom above the
-        // scripted count so DF-8 is not starved when a round is aborted/weather-held.
-        commands.entity(battery).insert(
-            crate::combat::missile_supply::MissilePackage::with_count(
-                crate::combat::capability_toe::MissileClass::GenericCruise,
-                8,
-            ),
-        );
-        // Crew / pad security — visible voxel guys at the launcher.
-        let pad = dry(fixture.launch_site_origin.0 + 1, fixture.launch_site_origin.1 + 1);
-        crate::combat::formation::spawn_formation(
-            &mut commands,
-            crate::combat::formation::Formation::new(
-                0,
-                crate::combat::balance::UnitKind::Infantry,
-                pad,
-            ),
-            balance,
+            grid.as_deref(),
         );
     }
 
-    info!(target: "test_harness::dam_flood", "play props: dry formations + camera (roads from scenario RON)");
+    info!(target: "test_harness::dam_flood", "play props: map formations + camera (roads from scenario RON)");
 }
 
 /// PlayQuad dry→wet: after [`PLAYQUAD_RAIN_DELAY_FRAMES`] request the StormFront preset once. The weather

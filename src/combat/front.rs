@@ -16,7 +16,6 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use bevy::prelude::IVec2;
 
-use crate::strategic::settlement::{FactionPairStance, FactionStanceBook};
 use crate::strategic::MAX_STRATEGIC_FACTION_SLOTS;
 
 pub type SlotControl = [f32; MAX_STRATEGIC_FACTION_SLOTS];
@@ -41,11 +40,11 @@ impl Hostility {
         h
     }
 
-    /// Legacy front: slots 0 and 1 at war (what `derive_frontline_from_control_system` always assumed).
+    /// Explicit war pair for tests / seeded fronts (replaces deleted `legacy_pair`).
     #[must_use]
-    pub fn legacy_pair() -> Self {
+    pub fn pair(a: u8, b: u8) -> Self {
         let mut h = Self::default();
-        h.set(0, 1);
+        h.set(a, b);
         h
     }
 
@@ -68,20 +67,6 @@ impl Hostility {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.mask.iter().all(|m| *m == 0)
-    }
-}
-
-/// Hostility from the stance book; with no `Enemy` pair anywhere, slots 0/1 stay at war (legacy front).
-#[must_use]
-pub fn hostility_from_stances(stances: Option<&FactionStanceBook>) -> Hostility {
-    let Some(book) = stances else {
-        return Hostility::legacy_pair();
-    };
-    let h = Hostility::from_fn(|a, b| book.stance(a, b) == FactionPairStance::Enemy);
-    if h.is_empty() {
-        Hostility::legacy_pair()
-    } else {
-        h
     }
 }
 
@@ -200,6 +185,8 @@ impl FrontSegment {
 pub struct FrontDerivation {
     /// Sorted by pair.
     pub segments: Vec<FrontSegment>,
+    /// Soft territory paint: every classified / flooded ownership cell, sorted by `(y, x)`.
+    pub ownership: Vec<(IVec2, CellOwnership)>,
 }
 
 impl FrontDerivation {
@@ -455,7 +442,12 @@ pub fn derive_fronts(grid: &ControlGrid, hostility: &Hostility, own_min: f32, co
             length_m: edges as f32 * tile_size_m,
         });
     }
-    FrontDerivation { segments }
+    let mut ownership: Vec<(IVec2, CellOwnership)> = owners
+        .into_iter()
+        .map(|(k, o)| (IVec2::new(k.0, k.1), o))
+        .collect();
+    ownership.sort_by_key(|(t, _)| (t.y, t.x));
+    FrontDerivation { segments, ownership }
 }
 
 #[cfg(test)]
@@ -482,7 +474,7 @@ mod tests {
     #[test]
     fn straight_front_between_two_blocks() {
         let g = split_grid(6, 4, 3);
-        let d = derive_fronts(&g, &Hostility::legacy_pair(), 0.25, 0.3, 25.0);
+        let d = derive_fronts(&g, &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
         assert_eq!(d.segments.len(), 1);
         let s = &d.segments[0];
         assert_eq!(s.pair, (0, 1));
@@ -502,6 +494,19 @@ mod tests {
         let g = split_grid(6, 4, 3);
         let d = derive_fronts(&g, &Hostility::default(), 0.25, 0.3, 25.0);
         assert!(d.segments.is_empty());
+        assert_eq!(d.ownership.len(), 24, "ownership still paints without hostility");
+        assert!(d.ownership.windows(2).all(|w| (w[0].0.y, w[0].0.x) <= (w[1].0.y, w[1].0.x)));
+    }
+
+    #[test]
+    fn ownership_covers_split_blocks() {
+        let g = split_grid(6, 4, 3);
+        let d = derive_fronts(&g, &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
+        assert_eq!(d.ownership.len(), 24);
+        let left = d.ownership.iter().filter(|(t, o)| t.x < 3 && o.owner == 0 && !o.contested).count();
+        let right = d.ownership.iter().filter(|(t, o)| t.x >= 3 && o.owner == 1 && !o.contested).count();
+        assert_eq!(left, 12);
+        assert_eq!(right, 12);
     }
 
     #[test]
@@ -513,7 +518,7 @@ mod tests {
                 g.insert(IVec2::new(x, y), ctl(slot, 0.9));
             }
         }
-        let d = derive_fronts(&g, &Hostility::legacy_pair(), 0.25, 0.3, 25.0);
+        let d = derive_fronts(&g, &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
         let s = &d.segments[0];
         assert_eq!(s.cells.len(), 5, "enclave + 4 neighbours");
         assert_eq!(s.polylines.len(), 1);
@@ -531,7 +536,7 @@ mod tests {
         let mut c = ctl(0, 0.6);
         c[1] = 0.5;
         g.insert(IVec2::new(10, 10), c);
-        let d = derive_fronts(&g, &Hostility::legacy_pair(), 0.25, 0.3, 25.0);
+        let d = derive_fronts(&g, &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
         let s = &d.segments[0];
         assert_eq!(s.contested_cells, 1);
         assert_eq!(s.cells[0].owner, 0);
@@ -542,7 +547,7 @@ mod tests {
 
     #[test]
     fn below_floor_is_unowned() {
-        let o = classify_cell(&ctl(3, 0.1), &Hostility::legacy_pair(), 0.25, 0.3);
+        let o = classify_cell(&ctl(3, 0.1), &Hostility::pair(0, 1), 0.25, 0.3);
         assert!(o.is_none());
     }
 
@@ -572,8 +577,8 @@ mod tests {
                 g.insert(IVec2::new(x, y), ctl(slot, 0.5 + ((x + y) % 3) as f32 * 0.1));
             }
         }
-        let a = derive_fronts(&g, &Hostility::legacy_pair(), 0.25, 0.3, 25.0);
-        let b = derive_fronts(&g.clone(), &Hostility::legacy_pair(), 0.25, 0.3, 25.0);
+        let a = derive_fronts(&g, &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
+        let b = derive_fronts(&g.clone(), &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
         assert_eq!(a, b);
         // Every unit boundary edge is walked exactly once.
         let edges: u32 = a.segments[0].polylines.iter().map(|p| p.edge_count).sum();
@@ -611,7 +616,7 @@ mod tests {
         g.insert(IVec2::new(0, 0), ctl(0, 0.9));
         g.insert(IVec2::new(1, 0), [0.05; MAX_STRATEGIC_FACTION_SLOTS]);
         g.insert(IVec2::new(2, 0), ctl(1, 0.9));
-        let regions = flood_ownership_regions(&g, &Hostility::legacy_pair(), 0.25, 0.3);
+        let regions = flood_ownership_regions(&g, &Hostility::pair(0, 1), 0.25, 0.3);
         assert_eq!(regions.get(&(0, 0)), Some(&0));
         assert_eq!(regions.get(&(2, 0)), Some(&1));
         assert_eq!(
@@ -619,7 +624,7 @@ mod tests {
             Some(&0),
             "weak gap claimed by first processed clear seed (slot 0)"
         );
-        let d = derive_fronts(&g, &Hostility::legacy_pair(), 0.25, 0.3, 25.0);
+        let d = derive_fronts(&g, &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
         assert_eq!(d.segments.len(), 1);
         assert!(
             d.segments[0]
@@ -633,7 +638,7 @@ mod tests {
     #[test]
     fn tac09_condensation_thins_dense_front_candidates() {
         let g = split_grid(8, 4, 4);
-        let d = derive_fronts(&g, &Hostility::legacy_pair(), 0.25, 0.3, 25.0);
+        let d = derive_fronts(&g, &Hostility::pair(0, 1), 0.25, 0.3, 25.0);
         let full = &d.segments[0].cells;
         assert!(full.len() >= 8);
         let thin = condense_front_cells(full, 2);

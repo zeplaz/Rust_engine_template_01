@@ -555,7 +555,11 @@ impl Plugin for ConstructionBlastPlugin {
                         .after(crate::combat::ballistics::step_ballistic_flights),
                     super::blast_present::publish_blast_crater_dump
                         .after(execute_blast_intents_system),
-                    ignite_ground_from_blasts_system.after(execute_blast_intents_system),
+                    // Same-frame: enqueue IgniteCells before SimEffect drain (else heat waits a tick
+                    // and can miss Fire apply / dump sampling windows).
+                    ignite_ground_from_blasts_system
+                        .after(execute_blast_intents_system)
+                        .before(crate::sim::effects::SimEffectSystemSet::Drain),
                     hydro_dirty_from_blast_collapse_system,
                     blast_ground_deform_system
                         .after(execute_blast_intents_system)

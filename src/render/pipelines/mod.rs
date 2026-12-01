@@ -50,6 +50,7 @@ pub mod gpu_particles;
 pub mod gpu_water_particles;
 pub mod tactical_vector_overlay;
 pub mod infrastructure_overlay;
+pub mod power_night;
 pub mod light;
 pub mod core2d_overlay_order;
 

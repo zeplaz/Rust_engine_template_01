@@ -13,9 +13,10 @@ use crate::entities::production::power::failure_modes::{
     nuclear_decay_heat_cooling_system, nuclear_loop_scram_system, nuclear_meltdown_breach_system,
     project_containment_breach_to_player_event_log, project_meltdown_to_player_event_log,
     project_nuclear_cooling_degraded_to_player_event_log,
-    project_nuclear_scram_to_player_event_log, steam_system_placeholder,
-    sync_nuclear_offsite_from_utility, variable_renewable_placeholder, ContainmentBreachEvent,
-    MeltdownEvent, NuclearCoolingDegradedEvent, NuclearScramEvent,
+    drain_nuclear_scram_requests_system, project_nuclear_scram_to_player_event_log,
+    tick_steam_cycle_plants, sync_nuclear_offsite_from_utility, apply_variable_renewable_weather,
+    ContainmentBreachEvent, MeltdownEvent, NuclearCoolingDegradedEvent, NuclearScramEvent,
+    NuclearScramRequestQueue,
 };
 use crate::entities::production::power::grid_topology::{
     emit_grid_overload_signals, purge_removed_power_components_from_grids,
@@ -36,6 +37,7 @@ impl Plugin for PowerRuntimePlugin {
         app.init_resource::<GridConnectionRadiusSq>()
             .init_resource::<PlantDefinitionRegistry>()
             .init_resource::<crate::entities::production::power::failure_modes::RenewableWeatherFactors>()
+            .init_resource::<NuclearScramRequestQueue>()
             .add_message::<GridOverloadEvent>()
             .add_message::<NuclearScramEvent>()
             .add_message::<NuclearCoolingDegradedEvent>()
@@ -61,8 +63,9 @@ impl Plugin for PowerRuntimePlugin {
             .add_systems(
                 Update,
                 (
-                    steam_system_placeholder,
+                    tick_steam_cycle_plants,
                     sync_nuclear_offsite_from_utility,
+                    drain_nuclear_scram_requests_system,
                     nuclear_loop_scram_system,
                     nuclear_decay_heat_cooling_system,
                     nuclear_meltdown_breach_system,
@@ -71,7 +74,7 @@ impl Plugin for PowerRuntimePlugin {
                     project_nuclear_cooling_degraded_to_player_event_log,
                     project_meltdown_to_player_event_log,
                     project_containment_breach_to_player_event_log,
-                    variable_renewable_placeholder
+                    apply_variable_renewable_weather
                         .after(crate::systems::chunk_environment_set::ChunkEnvironmentSet::Weather),
                 )
                     .chain()

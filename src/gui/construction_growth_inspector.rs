@@ -1,5 +1,5 @@
-//! Ecology program summary read by the info tabs. (The growth approve/reject inspector had no UI and
-//! was removed in the dev-panel cull; growth proposals are approved through `strategic::settlement`.)
+//! Ecology program summary read by the info tabs. Growth approve/reject/policy lives in
+//! [`crate::gui::hud::growth_approve_panel`] (Build tray).
 
 use bevy::prelude::*;
 

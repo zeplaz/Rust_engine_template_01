@@ -7,17 +7,12 @@ use bevy::prelude::*;
 
 use crate::combat::BallisticFlightBook;
 use crate::engine::test_harness::ActiveTestScene;
-use crate::systems::ecology::{
-    effective_fuel_moisture01, ChunkCellFuelMoisture, ChunkCellStand, StandBurnConfig, StandKind,
-    StandPhase,
-};
+use crate::systems::ecology::StandCensus;
 use crate::systems::sim_control::SimTimeMicros;
 use crate::systems::water::{
-    CoolingIntake, GaugeBook, GaugeId, GaugeSite, HydroGenerationState, SlowDomainElapsedSecs,
+    CoolingIntake, DesignThermalMw, GaugeBook, GaugeId, GaugeSite, HydroGenerationState,
     SurfaceWaterBaseflow, SurfaceWaterField,
 };
-use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
-
 use super::DamFloodStage;
 
 use super::fixture::load_dam_valley_fixture;
@@ -29,23 +24,11 @@ pub struct DamFloodWaterConfigLatch {
     pub intakes_spawned: bool,
 }
 
-/// G3 counts the breach wave as arrived at this share above its operate-stage flux ...
-const WAVE_REL_MARGIN: f32 = 0.25;
-/// ... and at least this much more (m3/s) ...
-const WAVE_MIN_MARGIN_M3S: f32 = 5.0;
-/// ... for this many frames in a row.
-const WAVE_HITS: u8 = 3;
-
-/// Marker for DamFlood example coolers (nuclear + second industry share the reservoir).
-#[derive(Component, Debug, Clone, Copy)]
-pub struct DamFloodCoolerTag {
-    pub design_mw: f32,
-}
-
 /// One-shot: turn the authored valley fixture into the river baseflow + gauge configuration. The
 /// river enters at the scene's north edge and leaves at the south edge of the map field.
 pub fn enqueue_dam_flood_water_config_system(
     scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     mut latch: ResMut<DamFloodWaterConfigLatch>,
     mut book: ResMut<DamFloodBenchmarkBook>,
     mut baseflow: ResMut<SurfaceWaterBaseflow>,
@@ -55,7 +38,10 @@ pub fn enqueue_dam_flood_water_config_system(
         return;
     }
     // Example scene active, or harness already marked the benchmark book seeded.
-    if !scene.is_some_and(|s| s.0.is_dam_flood()) && !book.seeded {
+    if !crate::scenario::dam_flood_session_active(launch.as_deref())
+        && !scene.is_some_and(|s| s.0.is_dam_flood())
+        && !book.seeded
+    {
         return;
     }
 
@@ -81,9 +67,11 @@ pub fn enqueue_dam_flood_water_config_system(
     );
 }
 
-/// Spawn general [`CoolingIntake`] entities for nuclear + a second industry (any-cooler path).
+/// Seed general [`CoolingIntake`] + [`DesignThermalMw`] until map plants activate (P4 player path
+/// attaches the same components from plant definitions on Operational).
 pub fn spawn_dam_flood_cooling_intakes_system(
     scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
     mut latch: ResMut<DamFloodWaterConfigLatch>,
     book: Res<DamFloodBenchmarkBook>,
     mut commands: Commands,
@@ -91,7 +79,10 @@ pub fn spawn_dam_flood_cooling_intakes_system(
     if latch.intakes_spawned {
         return;
     }
-    if !scene.is_some_and(|s| s.0.is_dam_flood()) && !book.seeded {
+    if !crate::scenario::dam_flood_session_active(launch.as_deref())
+        && !scene.is_some_and(|s| s.0.is_dam_flood())
+        && !book.seeded
+    {
         return;
     }
     if !latch.enqueued {
@@ -99,21 +90,21 @@ pub fn spawn_dam_flood_cooling_intakes_system(
     }
     latch.intakes_spawned = true;
 
-    // Reservoir-pool intakes: thresholds in absolute stage metres above the reservoir bed.
+    // Same components a player nuclear plant gets from `PlantDefinition.cooling_intake`.
     commands.spawn((
         Name::new("DamFloodNuclearCooler"),
-        DamFloodCoolerTag { design_mw: 900.0 },
+        DesignThermalMw(900.0),
         CoolingIntake::reservoir(8.0, 3.0, 48.0),
     ));
     commands.spawn((
         Name::new("DamFloodIndustryCooler"),
-        DamFloodCoolerTag { design_mw: 120.0 },
+        DesignThermalMw(120.0),
         CoolingIntake::reservoir(6.0, 2.0, 20.0),
     ));
 
     info!(
         target: "dam_flood::scene_seed",
-        "spawned CoolingIntake entities (nuclear + industry) on general reservoir path"
+        "spawned CoolingIntake + DesignThermalMw (nuclear + industry) on general reservoir path"
     );
 }
 
@@ -121,8 +112,8 @@ pub fn spawn_dam_flood_cooling_intakes_system(
 pub fn mirror_water_into_dam_book_system(
     field: Res<SurfaceWaterField>,
     hydro: Res<HydroGenerationState>,
-    gauges: Res<GaugeBook>,
-    intakes: Query<(&CoolingIntake, &DamFloodCoolerTag)>,
+    mut gauges: ResMut<GaugeBook>,
+    intakes: Query<(&CoolingIntake, &DesignThermalMw)>,
     ballistics: Option<Res<BallisticFlightBook>>,
     clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
     mut book: ResMut<DamFloodBenchmarkBook>,
@@ -141,8 +132,8 @@ pub fn mirror_water_into_dam_book_system(
     book.hydro_mw = hydro.power_mw;
 
     let mut thermal = 0.0_f32;
-    for (intake, tag) in &intakes {
-        thermal += tag.design_mw * intake.cooling_factor;
+    for (intake, design) in &intakes {
+        thermal += design.0 * intake.cooling_factor;
     }
     book.thermal_mw = thermal;
 
@@ -223,19 +214,14 @@ pub fn mirror_water_into_dam_book_system(
         book.breach_sim_s = solver_s;
         book.breach_g3_baseline_m3s =
             if book.g3_flux_operate_m3s >= 0.0 { book.g3_flux_operate_m3s } else { g3_flux };
+        // Arm the generic GaugeBook surge detector (P4) — scenario only latches *when*.
+        gauges.set_surge_baseline(GaugeId::G3, book.breach_g3_baseline_m3s);
     }
-    // The wave has arrived when G3's real cross-section flux stands a wave's margin above its
-    // operate level for a few frames in a row (one noisy sample is not a wave).
-    if book.breach_sim_s >= 0.0 && book.s7_wave_arrival_g3_s <= 0.0 {
-        let margin = (WAVE_REL_MARGIN * book.breach_g3_baseline_m3s).max(WAVE_MIN_MARGIN_M3S);
-        book.g3_wave_hits = if g3_flux > book.breach_g3_baseline_m3s + margin {
-            book.g3_wave_hits.saturating_add(1)
-        } else {
-            0
-        };
-        if book.g3_wave_hits >= WAVE_HITS {
-            book.s7_wave_arrival_g3_s = (solver_s - book.breach_sim_s).max(0.01);
-        }
+    // Wave arrival: read GaugeBook surge latch (same margins the book used to own).
+    if book.breach_sim_s >= 0.0 && book.s7_wave_arrival_g3_s <= 0.0 && gauges.surge_latched(GaugeId::G3)
+    {
+        book.s7_wave_arrival_g3_s = (solver_s - book.breach_sim_s).max(0.01);
+        book.g3_wave_hits = 3;
     }
 
     if let Some(b) = ballistics.as_ref() {
@@ -264,90 +250,28 @@ pub fn mirror_water_into_dam_book_system(
     // S8Recede / S9DryBurn stay script-driven (time-skip drain + IgniteAt).
 }
 
-/// Ecology stand counters + S3/S9 latches (scenario dump mirror; ecology owns stands).
+/// Ecology stand counters + S3/S9 latches — reads [`StandCensus`] only (P4).
 pub fn mirror_stands_into_dam_book_system(
-    stands: Query<(&ChunkCellMatrix, &ChunkCellStand, Option<&ChunkCellFuelMoisture>)>,
-    burn_cfg: Res<StandBurnConfig>,
+    census: Res<StandCensus>,
     sim_time: Res<SimTimeMicros>,
-    slow_elapsed: Option<Res<SlowDomainElapsedSecs>>,
     mut book: ResMut<DamFloodBenchmarkBook>,
 ) {
     if !book.seeded {
         return;
     }
-    let now = ((sim_time.0 as f64 / 1_000_000.0)
-        + slow_elapsed.map(|s| s.0).unwrap_or(0.0)) as f32;
-    let mut live = 0u32;
-    let mut drowned = 0u32;
-    let mut dead = 0u32;
-    let mut moist_sum = 0.0f32;
-    let mut moist_n = 0u32;
-    let mut live_burn = 0.0f32;
-    let mut dead_burn = 0.0f32;
-    let mut live_n = 0u32;
-    let mut dead_n = 0u32;
-    for (matrix, stand, fuel_m) in &stands {
-        let n = stand.kind.len().min((matrix.size.x * matrix.size.y) as usize);
-        for i in 0..n {
-            if stand.kind[i] == StandKind::Bare {
-                continue;
-            }
-            let m = matrix.moisture.get(i).copied().unwrap_or(0.4);
-            let phase = stand.phase(i, now, &burn_cfg, 0, 1, m);
-            match phase {
-                StandPhase::Drowned => drowned += 1,
-                StandPhase::Dead => dead += 1,
-                StandPhase::Live => live += 1,
-                _ => {}
-            }
-            let fine = fuel_m.and_then(|f| f.fine_01.get(i).copied());
-            let eff = effective_fuel_moisture01(
-                m,
-                stand.flood_dead.get(i).copied().unwrap_or(false),
-                stand.submerged_since.get(i).copied().unwrap_or(-1.0) >= 0.0,
-                fine,
-            );
-            moist_sum += eff;
-            moist_n += 1;
-            let rate = burn_cfg.rate(stand.kind[i]) * (1.0 - eff).max(0.05);
-            let submerged = stand.submerged_since.get(i).copied().unwrap_or(-1.0) >= 0.0;
-            match phase {
-                StandPhase::Live => {
-                    live_burn += rate;
-                    live_n += 1;
-                }
-                // Dead fuel still under the receding reservoir can't burn: only exposed dead
-                // stands are S9 fuel (a submerged dead stand's wet fuel pulled the dead mean
-                // under the live one once the dam stopped failing early and the pool held).
-                StandPhase::Dead if !submerged => {
-                    dead_burn += rate;
-                    dead_n += 1;
-                }
-                _ if stand.flood_dead.get(i).copied().unwrap_or(false) && !submerged => {
-                    // Exposed flood-dead (dry fine fuel) — S9 burn-rate proxy.
-                    dead_burn += rate;
-                    dead_n += 1;
-                }
-                _ => {}
-            }
-        }
-    }
-    book.stand_live = live;
-    book.stand_drowned = drowned;
+    book.stand_live = census.live;
+    book.stand_drowned = census.drowned;
     // S3 is the impound drowning the forest: keep the peak (drowned stands later die and the
     // pool drains after a breach, so the end-of-run count reads 0).
-    book.s3_drowned_peak = book.s3_drowned_peak.max(drowned);
-    book.stand_dead = dead;
-    book.fuel_moisture_mean = if moist_n > 0 {
-        moist_sum / moist_n as f32
-    } else {
-        0.0
-    };
-    if live_n > 0 && dead_n > 0 {
-        let ratio = (dead_burn / dead_n as f32) / (live_burn / live_n as f32).max(1e-4);
-        book.s9_burn_rate_dead_over_live = book.s9_burn_rate_dead_over_live.max(ratio);
+    book.s3_drowned_peak = book.s3_drowned_peak.max(census.drowned);
+    book.stand_dead = census.dead;
+    book.fuel_moisture_mean = census.fuel_moisture_mean;
+    if census.burn_rate_dead_over_live > 0.0 {
+        book.s9_burn_rate_dead_over_live = book
+            .s9_burn_rate_dead_over_live
+            .max(census.burn_rate_dead_over_live);
     }
-    if book.stage == DamFloodStage::S2Impound && drowned > 0 {
+    if book.stage == DamFloodStage::S2Impound && census.drowned > 0 {
         let tick = (sim_time.0 / 1_000_000) as u64;
         book.enter_stage(DamFloodStage::S3Drown, tick);
     }

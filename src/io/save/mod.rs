@@ -19,9 +19,13 @@ mod transport_overlay;
 mod voxel_occupation_overlay;
 mod utility_overlay;
 mod surface_water_overlay;
+mod faction_relations_overlay;
 mod weather_overlay;
 mod wave_s_artifacts;
 mod wire_format;
+mod play_session;
+mod construction_sites_overlay;
+mod facility_buffers_overlay;
 
 pub use autosave::{tick_world_save_autosave, WorldSaveAutosaveSettings};
 pub use apply::{
@@ -122,6 +126,12 @@ pub use surface_water_overlay::{
     write_surface_water_overlay_to_bundle, write_surface_water_ron, SurfaceWaterOverlaySnapshot,
     SURFACE_WATER_OVERLAY_NAME, SURFACE_WATER_OVERLAY_REL_PATH,
 };
+pub use faction_relations_overlay::{
+    default_faction_relations_overlay_ref, try_hydrate_faction_relations_on_bundle_dir,
+    write_faction_relations_overlay_on_save_flush, write_faction_relations_ron,
+    FactionRelationsOverlaySnapshot, FACTION_RELATIONS_OVERLAY_NAME,
+    FACTION_RELATIONS_OVERLAY_REL_PATH,
+};
 pub use wave_s_artifacts::{
     apply_wave_s_shell_capture_requests, apply_wave_s_shell_restore_requests,
     hydrate_wave_s_artifacts_from_bundle, product_shell_bundle_exists, read_blueprint_presets,
@@ -129,6 +139,21 @@ pub use wave_s_artifacts::{
     write_blueprint_presets, write_product_shell_bundle, WaveSImportedBlueprints,
     WaveSShellCapturePending, WaveSShellHydrateState, WaveSShellHydrateStats,
     WaveSShellRestorePending, WAVE_S_BLUEPRINT_PRESETS_REL_PATH, WAVE_S_PRODUCT_SHELL_REL_PATH,
+};
+pub use play_session::{
+    apply_play_hydrate_reset_a_system, apply_play_hydrate_reset_b_system, arm_play_save_flush,
+    drain_play_load_pending_system, prepare_play_load_from_disk, resolve_play_bundle_dir,
+    PlayHydrateResetRequested, PlayLoadPending, DEFAULT_PLAY_SAVE_BUNDLE_DIR,
+};
+pub use construction_sites_overlay::{
+    try_hydrate_construction_sites_on_bundle_dir, write_construction_sites_overlay_on_save_flush,
+    ConstructionSitesHydrateState, ConstructionSitesOverlaySnapshot,
+    CONSTRUCTION_SITES_OVERLAY_NAME, CONSTRUCTION_SITES_OVERLAY_REL_PATH,
+};
+pub use facility_buffers_overlay::{
+    try_hydrate_facility_buffers_on_bundle_dir, write_facility_buffers_overlay_on_save_flush,
+    FacilityBuffersHydrateState, FacilityBuffersOverlaySnapshot, FACILITY_BUFFERS_OVERLAY_NAME,
+    FACILITY_BUFFERS_OVERLAY_REL_PATH,
 };
 
 pub use wire_format::{

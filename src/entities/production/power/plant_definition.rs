@@ -43,6 +43,36 @@ pub struct PlantDefinition {
     /// Present only on containment-class plants (`ContainmentBuilding`). Omit / null = no LOOP/SCRAM path.
     #[serde(default)]
     pub nuclear_failure_profile: Option<NuclearFailureProfile>,
+    /// When set, construction / power attach inserts [`crate::systems::water::CoolingIntake`] on Operational.
+    #[serde(default)]
+    pub cooling_intake: Option<CoolingIntakeSpec>,
+}
+
+/// Reservoir or world-tile cooling hook declared on a [`PlantDefinition`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoolingIntakeSpec {
+    #[serde(default = "default_cool_min")]
+    pub min_stage_m: f32,
+    #[serde(default = "default_cool_trip")]
+    pub trip_stage_m: f32,
+    #[serde(default = "default_cool_demand")]
+    pub demand_m3s: f32,
+    /// `"reservoir"` (default) or omit; world-tile later.
+    #[serde(default = "default_cool_source")]
+    pub source: String,
+}
+
+fn default_cool_min() -> f32 {
+    8.0
+}
+fn default_cool_trip() -> f32 {
+    3.0
+}
+fn default_cool_demand() -> f32 {
+    48.0
+}
+fn default_cool_source() -> String {
+    "reservoir".into()
 }
 
 /// Data-driven nuclear LOOP / SCRAM / diesel window (**DES-NUCLEAR-FAILURE-PROFILE-001**).

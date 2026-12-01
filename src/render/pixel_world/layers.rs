@@ -27,10 +27,9 @@ use crate::render::extraction::{VegExtractRow, VegetationExtractFrame};
 use crate::render::world_map_front_mesh::FrontOverlaySources;
 use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
 use crate::render::world_map_vegetation_mesh::{sample_row_instances, Cover, Variation, VegInstance, VegLod};
-use crate::combat::{BallisticPresentFrame, Formation, UnitKind};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint};
 use crate::terrain::generation::ChunkCellMatrix;
-use crate::terrain::world_scale_contract::{CHUNK_TILES_SIM, TILE_METRES_GAMEPLAY};
+use crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
 
 #[inline]
 pub(super) fn p3(x: f32, y: f32, h: f32) -> Vec3 {
@@ -649,6 +648,197 @@ pub(crate) fn damage_stage_column_fracs(
     )
 }
 
+/// PG-4: catalog-id → power building silhouette (not one grey mast for every plant).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PowerBuildingLook {
+    Transformer,
+    Substation,
+    Nuclear,
+    Hydro,
+    Thermal,
+}
+
+#[must_use]
+fn power_building_look(catalog_id: Option<&str>) -> PowerBuildingLook {
+    let id = catalog_id.unwrap_or("").to_ascii_lowercase();
+    if id.contains("transformer") {
+        PowerBuildingLook::Transformer
+    } else if id.contains("substation") {
+        PowerBuildingLook::Substation
+    } else if id.contains("nuclear") || id.contains("pwr") {
+        PowerBuildingLook::Nuclear
+    } else if id.contains("hydro") {
+        PowerBuildingLook::Hydro
+    } else if id.contains("solar") {
+        // Flat field — still Thermal-adjacent stack-free look via Hydro hall scale.
+        PowerBuildingLook::Hydro
+    } else if id.contains("wind") {
+        PowerBuildingLook::Thermal // tall stack stands in for tower until a nacelle prop ships
+    } else {
+        PowerBuildingLook::Thermal
+    }
+}
+
+fn push_cooling_tower(buf: &mut MeshBuf, c: Vec2, base: f32, dim: f32) {
+    // Hyperboloid approx: wide base → pinch → wide lip.
+    let concrete = [0.72, 0.70, 0.66];
+    let rings = [
+        (0.55, 0.0, 1.1),
+        (0.42, 1.1, 2.4),
+        (0.32, 2.4, 3.6),
+        (0.38, 3.6, 4.4),
+        (0.48, 4.4, 4.9),
+    ];
+    for (r, lo, hi) in rings {
+        column(
+            buf,
+            c.x - r,
+            c.y - r,
+            c.x + r,
+            c.y + r,
+            base + lo,
+            base + hi,
+            shade(concrete, dim, 1.0),
+            shade(concrete, dim * 0.88, 1.0),
+        );
+    }
+}
+
+fn push_power_building_props(
+    buf: &mut MeshBuf,
+    catalog_id: Option<&str>,
+    origin: Vec2,
+    hi: f32,
+    dim: f32,
+    tiles: &std::collections::HashSet<IVec2>,
+) {
+    let look = power_building_look(catalog_id);
+    let steel = [0.55, 0.56, 0.58];
+    let pad = [0.42, 0.40, 0.36];
+    match look {
+        PowerBuildingLook::Transformer => {
+            // Oil tank pad + three bushings.
+            column(
+                buf,
+                origin.x - 0.55,
+                origin.y - 0.35,
+                origin.x + 0.55,
+                origin.y + 0.35,
+                hi,
+                hi + 0.85,
+                shade(pad, dim, 1.0),
+                shade(pad, dim * 0.85, 1.0),
+            );
+            for dx in [-0.28, 0.0, 0.28] {
+                column(
+                    buf,
+                    origin.x + dx - 0.06,
+                    origin.y - 0.06,
+                    origin.x + dx + 0.06,
+                    origin.y + 0.06,
+                    hi + 0.85,
+                    hi + 1.45,
+                    shade(steel, dim, 1.0),
+                    shade(steel, dim * 0.85, 1.0),
+                );
+            }
+        }
+        PowerBuildingLook::Substation => {
+            // Yard gantries: two uprights + bus bar.
+            for dx in [-0.55, 0.55] {
+                column(
+                    buf,
+                    origin.x + dx - 0.07,
+                    origin.y - 0.07,
+                    origin.x + dx + 0.07,
+                    origin.y + 0.07,
+                    hi,
+                    hi + 2.2,
+                    shade(steel, dim, 1.0),
+                    shade(steel, dim * 0.85, 1.0),
+                );
+            }
+            column(
+                buf,
+                origin.x - 0.62,
+                origin.y - 0.05,
+                origin.x + 0.62,
+                origin.y + 0.05,
+                hi + 2.05,
+                hi + 2.2,
+                shade(steel, dim, 1.0),
+                shade(steel, dim * 0.9, 1.0),
+            );
+            // Equipment pads across a few footprint cells.
+            for t in tiles.iter().take(3) {
+                let p = Vec2::new(t.x as f32 + 0.5, t.y as f32 + 0.5);
+                if (p - origin).length_squared() < 0.01 {
+                    continue;
+                }
+                column(
+                    buf,
+                    p.x - 0.28,
+                    p.y - 0.22,
+                    p.x + 0.28,
+                    p.y + 0.22,
+                    hi,
+                    hi + 0.55,
+                    shade(pad, dim, 1.0),
+                    shade(pad, dim * 0.85, 1.0),
+                );
+            }
+        }
+        PowerBuildingLook::Nuclear => {
+            // Containment: squat drum near origin; cooling tower offset.
+            let dome = [0.68, 0.70, 0.72];
+            for (r, lo, hh) in [(0.85, 0.0, 1.6), (0.70, 1.6, 2.6), (0.45, 2.6, 3.2)] {
+                column(
+                    buf,
+                    origin.x - r,
+                    origin.y - r,
+                    origin.x + r,
+                    origin.y + r,
+                    hi + lo,
+                    hi + hh,
+                    shade(dome, dim, 1.0),
+                    shade(dome, dim * 0.88, 1.0),
+                );
+            }
+            let tower = origin + Vec2::new(2.2, 1.4);
+            push_cooling_tower(buf, tower, hi, dim);
+        }
+        PowerBuildingLook::Hydro => {
+            // Long low powerhouse hall.
+            column(
+                buf,
+                origin.x - 1.4,
+                origin.y - 0.45,
+                origin.x + 1.4,
+                origin.y + 0.45,
+                hi,
+                hi + 1.6,
+                shade([0.58, 0.62, 0.66], dim, 1.0),
+                shade([0.48, 0.52, 0.56], dim * 0.9, 1.0),
+            );
+        }
+        PowerBuildingLook::Thermal => {
+            push_cooling_tower(buf, origin + Vec2::new(1.1, 0.6), hi, dim);
+            // Exhaust stack — tall thin, not the whole plant.
+            column(
+                buf,
+                origin.x - 0.16,
+                origin.y - 0.16,
+                origin.x + 0.16,
+                origin.y + 0.16,
+                hi,
+                hi + 4.2,
+                shade([0.40, 0.38, 0.36], dim, 1.0),
+                shade([0.34, 0.32, 0.30], dim * 0.88, 1.0),
+            );
+        }
+    }
+}
+
 fn build_site(
     buf: &mut MeshBuf,
     planned: &PlannedSite,
@@ -657,6 +847,8 @@ fn build_site(
     field: &PixelWorldTerrainField,
     mask: Option<&super::DestructionMaskBook>,
     column_frac: Option<&[f32]>,
+    night_factor: f32,
+    powered: bool,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -685,6 +877,8 @@ fn build_site(
     };
     let (wall, roof, _) = archetype_look(planned.archetype);
     let (frac, tint, dim) = phase_look(site.phase);
+    let night_dim = crate::render::site_night_dim(night_factor, powered);
+    let dim = dim * night_dim;
     let wall = tint.unwrap_or(wall);
     let roof = tint.map(|c| [c[0] * 0.9, c[1] * 0.9, c[2] * 0.9]).unwrap_or(roof);
     let side = shade(wall, dim * 0.92, 1.0);
@@ -715,7 +909,7 @@ fn build_site(
             buf.quad([p3(a.x, a.y, base), p3(b.x, b.y, base), p3(b.x, b.y, h), p3(a.x, a.y, h)], n, [Vec2::ZERO; 4], if broken { rubble } else { side });
         }
     }
-    // Masts / stacks read the archetype at a glance once the shell stands.
+    // Masts / stacks / power props read the archetype at a glance once the shell stands.
     if frac >= 0.9 {
         let o = tiles.iter().copied().min_by_key(|t| (t.y, t.x)).unwrap_or_default();
         let c = Vec2::new(o.x as f32 + 0.5, o.y as f32 + 0.5);
@@ -723,7 +917,9 @@ fn build_site(
             column(buf, c.x - w, c.y - w, c.x + w, c.y + w, hi, hi + h, shade(col, dim, 1.0), shade(col, dim * 0.85, 1.0));
         };
         match planned.archetype {
-            SiteArchetype::PowerPlant => mast(buf, 0.18, 3.0, [0.45, 0.42, 0.40]),
+            SiteArchetype::PowerPlant => {
+                push_power_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim, &tiles);
+            }
             SiteArchetype::RadarSite => mast(buf, 0.08, 3.5, [0.80, 0.82, 0.85]),
             SiteArchetype::SensorPost => mast(buf, 0.06, 2.4, [0.80, 0.82, 0.85]),
             SiteArchetype::Airbase => mast(buf, 0.12, 2.8, [0.70, 0.72, 0.68]),
@@ -747,6 +943,28 @@ fn build_site(
             _ => {}
         }
     }
+    // PG-7: warm window strips on powered buildings after dark.
+    let glow = crate::render::window_glow_alpha(night_factor, powered, site.phase);
+    if glow > 0.05 {
+        let win = shade([1.0, 0.82, 0.45], 1.0, glow);
+        for t in tiles.iter().take(6) {
+            let (x0, y0) = (t.x as f32 + 0.2, t.y as f32 + 0.15);
+            let (x1, y1) = (t.x as f32 + 0.8, t.y as f32 + 0.28);
+            let h = top_of(t);
+            let mid = (lo + h) * 0.55;
+            buf.quad(
+                [
+                    p3(x0, y0, mid),
+                    p3(x1, y0, mid),
+                    p3(x1, y0, mid + 0.22),
+                    p3(x0, y0, mid + 0.22),
+                ],
+                Vec3::Z,
+                [Vec2::ZERO; 4],
+                win,
+            );
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -756,6 +974,7 @@ pub(crate) fn sync_pixel_world_sites(
     cam: Res<PixelWorldCameraFrame>,
     field: Res<PixelWorldTerrainField>,
     mask: Option<Res<super::DestructionMaskBook>>,
+    night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
     sites: Query<(
         Entity,
         &PlannedSite,
@@ -791,7 +1010,9 @@ pub(crate) fn sync_pixel_world_sites(
     };
     // Sites sit on ground only — same CLOSE-V1 rule as trees: `revision` bumps every water
     // rebuild and was despawn/respawn remeshing the whole site layer each tick (blink).
-    let mut key = mix64(field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision));
+    let night_rev = night.as_ref().map_or(0, |n| n.revision);
+    let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
+    let mut key = mix64(field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev);
     for (e, planned, site, fp, dam, cols, damage) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
@@ -810,9 +1031,37 @@ pub(crate) fn sync_pixel_world_sites(
     state.key = Some(key);
     let mut buf = MeshBuf::default();
     let mask_ref = mask.as_deref();
+    let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
+    let dark = night.as_ref().map(|n| n.dark_world_xy.as_slice()).unwrap_or(&[]);
     for (_, planned, site, fp, dam, cols, damage) in &sites {
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
-        build_site(&mut buf, planned, site, fp, field.as_ref(), mask_ref, fr.as_deref());
+        let mut acc = Vec2::ZERO;
+        for t in &fp.tiles {
+            acc += Vec2::new(t.x as f32 + 0.5, t.y as f32 + 0.5);
+        }
+        let center = if fp.tiles.is_empty() {
+            Vec2::ZERO
+        } else {
+            acc / fp.tiles.len() as f32
+        };
+        let powered = if crate::render::point_near_any(dark, center, 1.6) {
+            false
+        } else if lit.is_empty() {
+            true
+        } else {
+            crate::render::point_near_any(lit, center, 2.5)
+        };
+        build_site(
+            &mut buf,
+            planned,
+            site,
+            fp,
+            field.as_ref(),
+            mask_ref,
+            fr.as_deref(),
+            night_factor,
+            powered,
+        );
     }
     let material = state
         .material
@@ -1041,6 +1290,10 @@ const DRAPE_MAX_EDGE: f32 = 1.0;
 const DRAPE_LIFT: f32 = 0.35;
 /// Roads / rails sit just over the ground.
 pub(super) const PATH_LIFT: f32 = 0.06;
+/// Provisional deck above CPU water surface (display units). Water shader also lifts dry
+/// shoreline verts to the wet surface (`water_field_3d.wesl`) — keep decks well clear so
+/// camera orbits do not z-fight the sheet through the deck.
+pub(super) const BRIDGE_WATER_CLEARANCE: f32 = 1.75;
 
 /// Drape tile-space overlay triangles (`[x, y, z_order]`) on the voxel surface.
 /// Deck heights `(a, b)` when the straight segment `a → b` crosses a water cell; `None` for a dry
@@ -1065,7 +1318,7 @@ pub(crate) fn bridge_deck_heights(field: &PixelWorldTerrainField, a: Vec2, b: Ve
     }
     let ha = field.surface_max_around(a) + PATH_LIFT;
     let hb = field.surface_max_around(b) + PATH_LIFT;
-    let clear = water_top + 0.6;
+    let clear = water_top + BRIDGE_WATER_CLEARANCE;
     Some((ha.max(clear), hb.max(clear)))
 }
 
@@ -1150,7 +1403,7 @@ fn push_bridge_model(
     let deck_h = |t: f32| {
         let p = a + d * t;
         if kind == T::Pontoon {
-            water_at(p).map_or(ha + (hb - ha) * t, |w| w + 0.25)
+            water_at(p).map_or(ha + (hb - ha) * t, |w| w + BRIDGE_WATER_CLEARANCE * 0.5)
         } else {
             ha + (hb - ha) * t
         }
@@ -1349,6 +1602,7 @@ pub(crate) fn sync_pixel_world_fronts(
     cam: Res<PixelWorldCameraFrame>,
     field: Res<PixelWorldTerrainField>,
     src: FrontOverlaySources,
+    time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<FrontLayerState>,
@@ -1362,12 +1616,13 @@ pub(crate) fn sync_pixel_world_fronts(
         return;
     }
     let px = cam.px_per_tile;
-    let key = mix64(src.content_key(px) ^ field.revision.wrapping_mul(0xA24B_AED4_963E_E407));
+    let pulse_t = time.elapsed_secs();
+    let key = mix64(src.content_key(px, pulse_t) ^ field.revision.wrapping_mul(0xA24B_AED4_963E_E407));
     if state.key == Some(key) {
         return;
     }
     state.key = Some(key);
-    let geo = src.build_geometry(px);
+    let geo = src.build_geometry(px, pulse_t);
     let buf = drape(&geo.positions, &geo.colors, &geo.indices, field.as_ref(), DRAPE_LIFT);
     let material = state
         .material
@@ -1450,7 +1705,12 @@ pub(crate) fn committed_deck_heights(
     // Registered water bridges and dry overpasses (RD-9 grade separation).
     if let Some(br) = bridges.and_then(|bk| bk.on_stretch(a, b)) {
         let deck = br.deck_m * field.units_per_metre;
-        return Some((ground_bank(a).max(deck), ground_bank(b).max(deck)));
+        // Keep visual clearance even if sim deck sits close to the GPU shoreline sheet.
+        let water_floor = bridge_deck_heights(field, a, b)
+            .map(|(ha, hb)| ha.min(hb))
+            .unwrap_or(deck);
+        let top = deck.max(water_floor);
+        return Some((ground_bank(a).max(top), ground_bank(b).max(top)));
     }
     // Unregistered wet stretch: provisional deck above water.
     bridge_deck_heights(field, a, b)
@@ -1537,7 +1797,8 @@ pub(crate) fn sync_pixel_world_paths(
                 perceptual_roughness: 0.9,
                 double_sided: true,
                 cull_mode: None,
-                depth_bias: 4.0,
+                // Prefer deck over the water sheet when the camera grazes (shoreline verts share Y).
+                depth_bias: 16.0,
                 ..default()
             })
         })
@@ -1554,9 +1815,9 @@ pub(crate) fn sync_pixel_world_paths(
     match state.entity {
         Some(e) => {
             if before != Some(mesh.id()) {
-                commands.entity(e).try_insert((Mesh3d(mesh), vis));
+                commands.entity(e).try_insert((Mesh3d(mesh), MeshMaterial3d(material.clone()), vis));
             } else {
-                commands.entity(e).try_insert(vis);
+                commands.entity(e).try_insert((MeshMaterial3d(material.clone()), vis));
             }
         }
         None => {
@@ -1570,163 +1831,20 @@ pub(crate) fn sync_pixel_world_paths(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Formations + ballistic placeholders (voxel guys / missile body)
+// Legacy greybox unit columns — retired (MP-4). Formations + ballistics drape via
+// [`sync_pixel_world_fronts`] using shared [`crate::combat::UnitSymbol`] geometry.
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Component)]
 pub struct PixelWorldUnitLayer;
 
-#[derive(Default)]
-pub(crate) struct UnitLayerState {
-    key: Option<u64>,
-    material: Option<Handle<StandardMaterial>>,
-    mesh: Option<Handle<Mesh>>,
-    entity: Option<Entity>,
-}
-
-#[allow(clippy::too_many_arguments)]
+/// Hides any leftover greybox unit-column entity; symbols come from the front overlay drape.
 pub(crate) fn sync_pixel_world_units(
     mut commands: Commands,
-    mode: Option<Res<WorldPresentationMode>>,
-    cam: Res<PixelWorldCameraFrame>,
-    field: Res<PixelWorldTerrainField>,
-    formations: Query<&Formation>,
-    ballistics: Option<Res<BallisticPresentFrame>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut state: Local<UnitLayerState>,
+    mut layer: Query<Entity, With<PixelWorldUnitLayer>>,
 ) {
-    let on = pixel_world_on(&mode, &cam, &field);
-    if !on {
-        if let Some(e) = state.entity {
-            commands.entity(e).try_insert(Visibility::Hidden);
-        }
-        state.key = None;
-        return;
-    }
-    let mut key = mix64(field.revision ^ (formations.iter().len() as u64) << 20);
-    for f in &formations {
-        key = mix64(
-            key ^ ((f.tile.x as u64) << 32)
-                ^ (f.tile.y as u64)
-                ^ ((f.kind as u8 as u64) << 48)
-                ^ ((f.strength * 16.0) as u64),
-        );
-    }
-    if let Some(b) = ballistics.as_ref() {
-        key = mix64(key ^ b.revision ^ (b.in_flight as u64) << 8);
-    }
-    if state.key == Some(key) {
-        return;
-    }
-    state.key = Some(key);
-
-    let mut buf = MeshBuf::default();
-    for f in &formations {
-        let base = field
-            .surface_at_cell(f.tile.x, f.tile.y)
-            .unwrap_or(field.min_h);
-        let (w, h, rgb) = match f.kind {
-            UnitKind::Infantry => (0.18, 0.55, [0.22, 0.28, 0.18]),
-            UnitKind::AirDefense => (0.28, 0.85, [0.42, 0.38, 0.28]),
-            UnitKind::Armor => (0.32, 0.70, [0.36, 0.40, 0.28]),
-            UnitKind::Artillery => (0.30, 0.75, [0.40, 0.36, 0.26]),
-            _ => (0.22, 0.60, [0.34, 0.36, 0.30]),
-        };
-        let c = Vec2::new(f.tile.x as f32 + 0.5, f.tile.y as f32 + 0.5);
-        column(
-            &mut buf,
-            c.x - w,
-            c.y - w,
-            c.x + w,
-            c.y + w,
-            base,
-            base + h * f.strength.max(0.25),
-            shade(rgb, 1.05, 1.0),
-            shade(rgb, 0.85, 1.0),
-        );
-    }
-    if let Some(b) = ballistics.as_ref() {
-        let tm = TILE_METRES_GAMEPLAY.max(1e-3);
-        for (a, p) in &b.trail_segments {
-            let tile = Vec2::new(p.x / tm, p.y / tm);
-            let base = field.surface_at(tile).unwrap_or(field.min_h) + 1.2;
-            let c = tile;
-            column(
-                &mut buf,
-                c.x - 0.12,
-                c.y - 0.12,
-                c.x + 0.12,
-                c.y + 0.12,
-                base,
-                base + 0.55,
-                shade([0.85, 0.75, 0.35], 1.0, 1.0),
-                shade([0.70, 0.55, 0.25], 1.0, 1.0),
-            );
-            let _ = a;
-        }
-        for (p, age) in &b.impacts {
-            let tile = Vec2::new(p.x / tm, p.y / tm);
-            let base = field.surface_at(tile).unwrap_or(field.min_h);
-            let r = (0.55 + (1.0 - age / 2.5).max(0.0) * 0.6).clamp(0.4, 1.2);
-            column(
-                &mut buf,
-                tile.x - r * 0.5,
-                tile.y - r * 0.5,
-                tile.x + r * 0.5,
-                tile.y + r * 0.5,
-                base,
-                base + 0.35,
-                shade([0.95, 0.45, 0.15], 1.0, 0.9),
-                shade([0.80, 0.25, 0.10], 1.0, 0.9),
-            );
-        }
-    }
-
-    let material = state
-        .material
-        .get_or_insert_with(|| {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                unlit: true,
-                ..default()
-            })
-        })
-        .clone();
-    let before = state.mesh.as_ref().map(Handle::id);
-    let drawable = !buf.is_empty()
-        && crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, buf.into_mesh());
-    let vis = if drawable {
-        Visibility::Inherited
-    } else {
-        Visibility::Hidden
-    };
-    let Some(mesh) = state.mesh.clone() else {
-        return;
-    };
-    match state.entity {
-        Some(e) => {
-            if before != Some(mesh.id()) {
-                commands.entity(e).try_insert((Mesh3d(mesh), vis));
-            } else {
-                commands.entity(e).try_insert(vis);
-            }
-        }
-        None => {
-            state.entity = Some(
-                commands
-                    .spawn((
-                        PixelWorldUnitLayer,
-                        Mesh3d(mesh),
-                        MeshMaterial3d(material),
-                        Transform::IDENTITY,
-                        vis,
-                        layer(),
-                        Pickable::IGNORE,
-                    ))
-                    .id(),
-            );
-        }
+    for e in &mut layer {
+        commands.entity(e).try_insert(Visibility::Hidden);
     }
 }
 
@@ -1987,7 +2105,7 @@ mod op7_bridge_tests {
 
 #[cfg(test)]
 mod dw3_dam_column_tests {
-    use super::{build_site, MeshBuf};
+    use super::{build_site, power_building_look, MeshBuf, PowerBuildingLook};
     use crate::render::pixel_world::PixelWorldTerrainField;
     use crate::strategic::*;
     use bevy::prelude::*;
@@ -2021,7 +2139,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(&mut buf, &planned, &site, &fp, &f, None, fracs);
+            build_site(&mut buf, &planned, &site, &fp, &f, None, fracs, 0.0, true);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -2031,7 +2149,7 @@ mod dw3_dam_column_tests {
         let fracs = [1.0, 1.0, 0.0, 1.0, 1.0, 1.0];
         let intact = top_over(None, 2.0);
         let mut buf = MeshBuf::default();
-        build_site(&mut buf, &planned, &site, &fp, &f, None, Some(&fracs));
+        build_site(&mut buf, &planned, &site, &fp, &f, None, Some(&fracs), 0.0, true);
         // Top quad of column x=2 (all four corners inside [2,3]) sits below the intact top.
         let notch_top = buf
             .positions
@@ -2041,5 +2159,29 @@ mod dw3_dam_column_tests {
             .map(|(q, _)| q[0][1])
             .fold(f32::INFINITY, f32::min);
         assert!(notch_top < intact - 0.5, "notch {notch_top} vs intact {intact}");
+    }
+
+    #[test]
+    fn power_catalog_picks_distinct_looks() {
+        assert_eq!(
+            power_building_look(Some("grid_distribution_transformer")),
+            PowerBuildingLook::Transformer
+        );
+        assert_eq!(
+            power_building_look(Some("grid_substation")),
+            PowerBuildingLook::Substation
+        );
+        assert_eq!(
+            power_building_look(Some("nuclear_plant_pwr")),
+            PowerBuildingLook::Nuclear
+        );
+        assert_eq!(
+            power_building_look(Some("hydro_plant_v1")),
+            PowerBuildingLook::Hydro
+        );
+        assert_eq!(
+            power_building_look(Some("coal_plant_main")),
+            PowerBuildingLook::Thermal
+        );
     }
 }

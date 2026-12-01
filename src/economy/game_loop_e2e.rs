@@ -107,6 +107,7 @@ fn seed_town_and_grid(app: &mut App) {
             to,
             link_id: 100 + to,
             throughput: 1.0,
+            voltage: crate::infrastructure::VoltageClass::Medium,
         })
         .collect();
     app.insert_resource(UtilityGraph {

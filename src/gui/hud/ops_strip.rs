@@ -177,6 +177,7 @@ fn update_ops_strip_zone_lines_system(
     wx_read: Option<Res<WeatherPlayerReadFrame>>,
     renewables: Option<Res<RenewableWeatherFactors>>,
     world_fields: Option<Res<WorldFields>>,
+    night_district: Option<Res<crate::render::PowerNightDistrictPresentation>>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut qs: ParamSet<(
         Query<&mut Text, With<OpsStripTime>>,
@@ -295,12 +296,21 @@ fn update_ops_strip_zone_lines_system(
         .filter(|r| r.solar_n > 0)
         .map(|r| r.solar_mean)
         .unwrap_or(1.0);
+    let island_offline = night_district
+        .as_ref()
+        .map(|n| n.offline_buildings)
+        .unwrap_or(0);
     let power_fp = (power_proxy * 100.0).round() as i32
         + (wind_f * 100.0).round() as i32 * 1_000
-        + (solar_f * 100.0).round() as i32 * 1_000_000;
+        + (solar_f * 100.0).round() as i32 * 1_000_000
+        + island_offline as i32 * 10_000_000;
     if cache.power_fp != Some(power_fp) {
         cache.power_fp = Some(power_fp);
-        cache.power_line = format_ops_power_derate_line(power_proxy * 100.0, wind_f, solar_f);
+        cache.power_line = format!(
+            "{}{}",
+            format_ops_power_derate_line(power_proxy * 100.0, wind_f, solar_f),
+            crate::render::format_power_island_ops_suffix(island_offline)
+        );
         for mut t in qs.p4().iter_mut() {
             crate::gui::style::widgets::set_text_if_changed(&mut t, cache.power_line.clone());
         }

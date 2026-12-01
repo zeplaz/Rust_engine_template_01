@@ -1,0 +1,12 @@
+(
+    schema_version: 1,
+    // Player (0) contests slot 1; slot 2 DefendZone with player (supply partner, not at war).
+    pairs: [
+        (from: 0, to: 1, posture: Contest, tension: 0.55, trust: 0.15, dependency: 0.0),
+        (from: 1, to: 0, posture: Contest, tension: 0.55, trust: 0.15, dependency: 0.0),
+        (from: 0, to: 2, posture: DefendZone, tension: 0.1, trust: 0.75, dependency: 0.35),
+        (from: 2, to: 0, posture: DefendZone, tension: 0.1, trust: 0.75, dependency: 0.2),
+        (from: 2, to: 1, posture: Contest, tension: 0.6, trust: 0.1, dependency: 0.0),
+        (from: 1, to: 2, posture: TotalWar, tension: 0.8, trust: 0.05, dependency: 0.0),
+    ],
+)

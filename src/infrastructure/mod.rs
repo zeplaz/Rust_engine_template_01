@@ -22,9 +22,9 @@ pub use settlement::{
     SettlementKind, SettlementNode,
 };
 pub use utility::{
-    initial_utility_power_connected, sync_utility_connection_power_system,
-    PowerLine, UtilityAuthoringMode, UtilityAuthoringTool,
-    UtilityConnection, UtilityLink, UtilityNetworkKind, UtilityNetworkSnapshot,
-    UTILITY_NETWORK_SCHEMA_V1, VoltageClass, WaterPipe,
+    graph_node_id_at_transform, initial_utility_power_connected, powered_utility_node_ids,
+    reachable_utility_node_ids, sync_utility_connection_power_system, PowerLine,
+    UtilityAuthoringMode, UtilityAuthoringTool, UtilityConnection, UtilityGraph, UtilityLink,
+    UtilityNetworkKind, UtilityNetworkSnapshot, UTILITY_NETWORK_SCHEMA_V1, VoltageClass, WaterPipe,
 };
 

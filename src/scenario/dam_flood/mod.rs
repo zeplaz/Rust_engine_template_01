@@ -16,7 +16,7 @@ pub use fixture::{load_dam_valley_fixture, DamValleyFixture, DAM_VALLEY_FIXTURE_
 pub use scene_seed::{
     enqueue_dam_flood_water_config_system, mirror_dam_integrity_into_book_system,
     mirror_stands_into_dam_book_system, mirror_water_into_dam_book_system,
-    spawn_dam_flood_cooling_intakes_system, DamFloodCoolerTag,
+    spawn_dam_flood_cooling_intakes_system,
 };
 
 use bevy::prelude::*;

@@ -67,9 +67,12 @@ impl Plugin for IndustrialActivationPlugin {
                 crate::economy::site_placement::ensure_site_world_transform_system,
                 activate_industrial_facilities_system
                     .after(crate::strategic::site_provisioning_system),
+                crate::construction::register_utility_buildings_on_graph_system
+                    .after(activate_industrial_facilities_system),
                 crate::economy::logistics::register_facility_portals_system,
                 crate::economy::concrete_batch::register_concrete_batch_on_activation_system,
-                sync_utility_connection_power_system,
+                sync_utility_connection_power_system
+                    .after(crate::construction::register_utility_buildings_on_graph_system),
             ),
         );
         app.add_systems(
@@ -383,6 +386,33 @@ mod tests {
         let plant = app.world().get::<PowerPlant>(e).expect("power plant");
         assert_eq!(plant.definition_id, "coal_ultra_supercritical_650mw_v1");
         assert!(plant.max_output > 100.0);
+    }
+
+    #[test]
+    fn operational_hydro_and_nuclear_bind_plant_definitions() {
+        let mut app = app_with_registry();
+        let hydro = run_activation(&mut app, "hydro_powerhouse");
+        let h = app.world().get::<PowerPlant>(hydro).expect("hydro");
+        assert_eq!(h.definition_id, "reaction_francis_medium_head_v1");
+        assert!((h.max_output - 210.0).abs() < 1e-3);
+
+        let nuke = run_activation(&mut app, "nuclear_plant_pwr");
+        let n = app.world().get::<PowerPlant>(nuke).expect("nuclear");
+        assert_eq!(n.definition_id, "pwr_4loop_1100mw_v1");
+        assert!(n.max_output > 1000.0);
+    }
+
+    #[test]
+    fn operational_solar_and_wind_bind_renewable_definitions() {
+        let mut app = app_with_registry();
+        let solar = run_activation(&mut app, "solar_field_pv");
+        let s = app.world().get::<PowerPlant>(solar).expect("solar");
+        assert_eq!(s.definition_id, "utility_tracker_pv_150mw_ac_v1");
+
+        let wind = run_activation(&mut app, "wind_turbine_class_iii");
+        let w = app.world().get::<PowerPlant>(wind).expect("wind");
+        assert_eq!(w.definition_id, "class_III_turbine_80m_hub_3mw_v1");
+        assert!((w.max_output - 3.0).abs() < 1e-3);
     }
 
     #[test]

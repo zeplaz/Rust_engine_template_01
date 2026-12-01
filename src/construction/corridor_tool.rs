@@ -340,7 +340,8 @@ pub fn check_corridor_path(
                     (true, false) | (false, true) => "level crossing",
                     (false, false) if spec.limited_access || other_limited => "overpass",
                     (true, true) => "rail junction",
-                    _ => continue,
+                    // J-1: plain road×road crossing is a junction (was silent `_ => continue`).
+                    (false, false) => "junction",
                 };
                 if !works.iter().any(|w| w == label) {
                     works.push(label.into());
@@ -375,6 +376,8 @@ pub struct CorridorPathSummary {
     pub materials: Vec<(String, f32)>,
     /// Bridge type being built (when the path crosses water) and how many types fit.
     pub bridge: Option<(BridgeType, usize)>,
+    /// At-grade road/rail junctions along the path (J-4 readout).
+    pub junction_count: usize,
 }
 
 impl CorridorPathSummary {
@@ -405,6 +408,10 @@ pub fn summarize_path(checks: &[StretchCheck], kind: CorridorToolKind) -> Corrid
             StretchVerdict::Ok => s.stretches_ok += 1,
             StretchVerdict::Works(w) => {
                 s.stretches_works += 1;
+                s.junction_count += w
+                    .iter()
+                    .filter(|label| *label == "junction" || *label == "rail junction")
+                    .count();
                 works.push(format!("stretch {}: {}", i + 1, w.join(", ")));
             }
             StretchVerdict::Blocked(why) => {

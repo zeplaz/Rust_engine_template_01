@@ -9,10 +9,10 @@ Bevy 0.20, Bevy UI only.
 
 | Program | State | What is left |
 |:---|:---|:---|
-| **Network junctions** · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **PROPOSED** 11-30 | J-0..J-6: one join kernel for roads/rail/power; ghost markers; junction look (#38) |
-| **Power grid v2** · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **PROPOSED** 11-30 | PG-0..PG-7: one grid, easy placement, pylons/cables, building looks, roster, targeting (#37) |
+| **Network junctions** · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 | J-0…J-2/J-4/J-5 shipped (#38); J-3 → #37 PG-1; J-6 later |
+| **Power grid v2** · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **IN PROGRESS** 12-01 | PG-0…PG-2 done; PG-3…PG-7 open (#37) |
 | **Military presentation** · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **PROPOSED** 11-30 | MP-0..MP-7: combat events, territory tint, front look, fight feedback, units as vehicles (#39) |
-| **Voxel damage v2** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **PROPOSED** 11-30 | VD-0 mask bug, VD-1..8 eye pass, save, partial collapse, flood force, repair (#36) |
+| **Voxel damage v2** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **QUEUED** 12-01 | VD-0 DONE; board §3a: VD-D1, VD-1…8, VD-D2/D3 (#36.*) |
 | **Faction relations** · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) | **PROPOSED** 11-30 | R0–R5: fuzzy political web replaces Ally/Enemy/Neutral stance book |
 | **Corridor link intent** · [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) | **ADOPTED L0–L4** | Live dam gravel+rail `connected` (11-30); residual rides DF-10 long playcheck |
 | Artist Studio · vehicles + refine · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN** (after link L0–L1) | V1 Studio specs → V2 bind → S1–S2 Studio refine |
@@ -21,8 +21,8 @@ Bevy 0.20, Bevy UI only.
 | Cursor-wave cleanup · [`plan_cleanup_cursor_wave_v1.md`](plan_cleanup_cursor_wave_v1.md) | **CLOSED** 11-24 (70/70) | — |
 | Ref-books residual · [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md) | **OPEN** (residual) | RND-02, RND-12 PARTIAL; 9 DEFER on triggers |
 | Voxel occupation · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) | **OPEN** | default-on decision (OCC-P4/P5) |
-| Dam-flood benchmark · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **OPEN** | DF-10 baseline (blocked), DF-3 capture |
-| DamFlood promote · [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | **OPEN** (P3 in progress) | P1 Accept · P2 stamp · P3 map slice1–2; DF-10 after P1–P3 |
+| Dam-flood benchmark · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **BASELINE v1** 11-30 | DF-10 locked; S9 skip residual |
+| DamFlood promote · [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | **P1–P4 ACCEPT** · DF-10 locked | promote complete for board W1 |
 | Program sequence · [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) | **OPEN** | Waves W0–W6 for operator list #1–#39 (parked items decided 11-30; #33 relations, #34 smoke, #35 street furniture); board §NOW |
 | Final GPU presentation · [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) | **ACTIVE** | smoke columns from the fire field (ES-4, #34) |
 | City grammar · [`plan_city_grammar_upgrade_v1.md`](plan_city_grammar_upgrade_v1.md) | **OPEN** (C6) | street furniture via ECS (#35); BSN charter dropped 11-30 |

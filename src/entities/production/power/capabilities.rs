@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use crate::entities::production::power::components::PowerPlant;
 use crate::entities::production::power::plant_profile::PlantArchetype;
 use crate::entities::production::power::plant_registry::PlantDefinitionRegistry;
+use crate::systems::water::{CoolingIntake, DesignThermalMw};
 
 /// Thermal plant with a steam-water loop (coal, nuclear secondary, many gas/CHP, geothermal flash, etc.).
 #[derive(Component, Debug, Clone, Copy)]
@@ -36,7 +37,35 @@ pub fn attach_power_plant_capabilities(
     for (entity, plant) in &q {
         let flags = resolve_capabilities(plant, &defs);
         apply_capability_flags(&mut commands, entity, flags);
+        attach_cooling_from_def(&mut commands, entity, plant, &defs);
     }
+}
+
+/// Insert [`CoolingIntake`] + [`DesignThermalMw`] from the plant row (P4 / DF-6).
+fn attach_cooling_from_def(
+    commands: &mut Commands,
+    entity: Entity,
+    plant: &PowerPlant,
+    defs: &PlantDefinitionRegistry,
+) {
+    if plant.definition_id.is_empty() {
+        return;
+    }
+    let Some(def) = defs.get(plant.definition_id.as_str()) else {
+        return;
+    };
+    let Some(spec) = def.cooling_intake.as_ref() else {
+        return;
+    };
+    let intake = if spec.source.eq_ignore_ascii_case("reservoir") || spec.source.is_empty() {
+        CoolingIntake::reservoir(spec.min_stage_m, spec.trip_stage_m, spec.demand_m3s)
+    } else {
+        CoolingIntake::reservoir(spec.min_stage_m, spec.trip_stage_m, spec.demand_m3s)
+    };
+    let thermal = def.instance_template.unit_thermal_mw.max(0.0);
+    commands
+        .entity(entity)
+        .insert((intake, DesignThermalMw(thermal)));
 }
 
 fn resolve_capabilities(plant: &PowerPlant, defs: &PlantDefinitionRegistry) -> CapabilityFlagsResolved {

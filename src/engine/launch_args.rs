@@ -229,13 +229,21 @@ impl EngineLaunchArgs {
         stay_open: bool,
         unittest_fixture: Option<String>,
     ) -> Self {
+        Self::from_cli_with_scenario(test_raw, stay_open, unittest_fixture, None)
+    }
+
+    /// Like [`Self::from_cli`], with optional `--scenario <path>` (overrides dam alias default).
+    #[must_use]
+    pub fn from_cli_with_scenario(
+        test_raw: Option<String>,
+        stay_open: bool,
+        unittest_fixture: Option<String>,
+        scenario: Option<String>,
+    ) -> Self {
         let mut args = Self::default();
         args.unittest_fixture_path = unittest_fixture;
 
-        let Some(raw) = test_raw else {
-            return args;
-        };
-
+        if let Some(raw) = test_raw {
         match raw.to_lowercase().as_str() {
             "weather" => {
                 args.test_scene = TestScene::Weather;
@@ -319,6 +327,21 @@ impl EngineLaunchArgs {
                      `city`, `buildread`, `vfx`, `subfx`, `playquad`, `dam`. Combined sandbox: `sandbox`/`fireweather`. \
                      Capture: `visual`. Also `frame`, `demo`, `unittest`, `weather`, `fire`, `atmosphere`."
                 );
+            }
+        }
+        }
+
+        if let Some(path) = scenario {
+            args.scenario_path = Some(path.clone());
+            // `--scenario` alone boots the file session (DamFlood alias when path matches).
+            if args.test_scene == TestScene::None {
+                args.maneuver = DebugManeuver::DemoOpen;
+                args.visual_auto_exit = !stay_open;
+                if path.contains("dam_flood") || path.contains("dam_valley") {
+                    args.test_scene = TestScene::DamFlood;
+                } else {
+                    args.test_scene = TestScene::Visual;
+                }
             }
         }
 
@@ -473,6 +496,30 @@ mod tests {
         assert!(!a.sim_enter_uses_tactical_camera_zoom());
         let capture = EngineLaunchArgs::from_cli(Some("visual".into()), false, None);
         assert!(capture.sim_enter_uses_tactical_camera_zoom());
+    }
+
+    #[test]
+    fn cli_scenario_overrides_dam_alias_path() {
+        let dam = EngineLaunchArgs::from_cli(Some("dam".into()), false, None);
+        assert_eq!(dam.test_scene, TestScene::DamFlood);
+        assert!(dam.scenario_path.as_deref().is_some_and(|p| p.contains("dam_flood")));
+        let override_path = "assets/scenarios/tests/custom.scenario.ron";
+        let a = EngineLaunchArgs::from_cli_with_scenario(
+            Some("dam".into()),
+            false,
+            None,
+            Some(override_path.into()),
+        );
+        assert_eq!(a.test_scene, TestScene::DamFlood);
+        assert_eq!(a.scenario_path.as_deref(), Some(override_path));
+        let solo = EngineLaunchArgs::from_cli_with_scenario(
+            None,
+            false,
+            None,
+            Some("assets/scenarios/tests/dam_flood_df1.scenario.ron".into()),
+        );
+        assert_eq!(solo.test_scene, TestScene::DamFlood);
+        assert!(solo.scenario_path.as_deref().is_some_and(|p| p.contains("dam_flood")));
     }
 
     #[test]

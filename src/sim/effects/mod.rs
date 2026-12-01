@@ -60,6 +60,9 @@ impl Plugin for SimEffectsPlugin {
                     // Spot diffusion enqueues during Fire; drain must see those pushes same tick.
                     SimEffectSystemSet::Drain
                         .after(crate::systems::chunk_environment_set::ChunkEnvironmentSet::Ecology),
+                    // Blast → IgniteCells must land before drain (warhead fire zone / DF-10).
+                    SimEffectSystemSet::Drain
+                        .after(crate::construction::execute_blast_intents_system),
                 ),
             );
     }

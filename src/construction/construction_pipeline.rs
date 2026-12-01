@@ -373,6 +373,19 @@ pub fn execute_construction_plans_system(
     }
 }
 
+/// J-5: keep intersection / rail-switch books derived from the corridor graph.
+pub fn sync_junction_books_from_corridor_system(
+    roads: Res<CorridorNetwork>,
+    mut intersections: ResMut<super::roads::IntersectionRegistry>,
+    mut rail_junctions: ResMut<super::rail::RailJunctionAuthority>,
+) {
+    if !roads.is_changed() {
+        return;
+    }
+    intersections.sync_junction_tiles_from_network(&roads);
+    rail_junctions.sync_from_network(&roads);
+}
+
 /// Rebuild the transport graph from the corridor network (one edge per span, road tiers priced
 /// by time). The only path from built roads/rail into transport truth.
 pub(crate) fn rebuild_corridor_transport(

@@ -20,6 +20,9 @@ pub mod capability_toe;
 pub mod drone_doctrine;
 pub mod drone_missions;
 pub mod drone_supply;
+pub mod events;
+pub mod present;
+pub mod symbology;
 pub mod formation;
 pub mod formation_members;
 pub mod fortification;
@@ -46,8 +49,8 @@ pub use balance::{
     FortificationProfile, FrontBalance, UnitKind, UnitProfile, FRONT_BALANCE_RON,
 };
 pub use front::{
-    classify_cell, condense_front_cells, derive_fronts, flood_ownership_regions, hostility_from_stances, ControlGrid, FrontCell, FrontDerivation, FrontPolyline, FrontSegment,
-    Hostility,
+    classify_cell, condense_front_cells, derive_fronts, flood_ownership_regions, CellOwnership,
+    ControlGrid, FrontCell, FrontDerivation, FrontPolyline, FrontSegment, Hostility,
 };
 pub use relax::{control_relaxation_system, relax_step, ControlRelaxation, RelaxCell, RelaxGrid, RelaxParams};
 pub use theater::{
@@ -79,6 +82,13 @@ pub use orders::{
     FortifyPlans, OrderEffect, OutcomeRecord,
 };
 pub use resolve::{combat_resolve_system, resolve_step, Combatant, Outcome};
+pub use events::{
+    collect_combat_events, write_combat_event_stream, CombatEvent, FormationDestroyed,
+};
+pub use present::{
+    present_combat_events_system, CombatContactFlashBook, ContactFlash, CONTACT_FLASH_HOLD_TICKS,
+};
+pub use symbology::{Affiliation, SymbolFrame, SymbolStatus, UnitSymbol};
 pub use blast_casualties::{BlastCasualtyQueue, BlastStrike};
 pub use weather::{
     artillery_weather_stamp, engagement_visibility_scale, ArtilleryWeatherDump,
@@ -244,6 +254,9 @@ impl Plugin for CombatPlugin {
             .init_resource::<PersonnelRestockBook>()
             .init_resource::<FrontStockPoolFrame>()
             .init_resource::<CapabilityToeRegistry>()
+            .add_message::<CombatEvent>()
+            .add_message::<FormationDestroyed>()
+            .init_resource::<CombatContactFlashBook>()
             .add_systems(
                 Startup,
                 capability_toe::load_capability_toe_on_startup,
@@ -281,6 +294,7 @@ impl Plugin for CombatPlugin {
             Update,
             (
                 combat_resolve_system,
+                present_combat_events_system,
                 advance_formations_system,
                 assign_member_slots_system,
                 steer_members_to_slots_system,

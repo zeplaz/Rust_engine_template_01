@@ -17,13 +17,13 @@ either closed below or retired with the witness system.
 
 | # | Item | Plan | Note |
 |:---|:---|:---|:---|
-| 1 | DamFlood P1 playcheck score lock | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | **ACCEPT** 11-30 — rebuild playcheck: dam S0/S2–S5/S7/S8 **pass** (`s7_wave_arrival_g3=3.75`, stage `S7Collapse`); strike-serial + mag 8 unblocked DF-8. Residual: `dam.fire_zone_burnt_cells=0` |
-| 2 | DamFlood P2 terrain stamp | same | **CODE DONE** — `TerrainStampRequest` + `TerrainEdited`; valley stamp live on Accept run (uncommitted with Stage-7) |
-| 3 | DamFlood P3 scenario map + `--scenario` | same | **slice1–2** — map sites/faction/camera; harness roads peeled (RON corridors); formations still harness; residual: CLI `--scenario` flag + peel formations |
-| 4 | DamFlood P4 domain surfaces | same | cooling / StandCensus / surge / dump |
-| 5 | DF-3 Accept → DF-10 baseline | [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **after** P1–P3 scores stable |
+| 1 | DamFlood P1 playcheck score lock | [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | **ACCEPT** 11-30 — S0/S2–S5/S7/S8; fire residual cleared later for DF-10 |
+| 2 | DamFlood P2 terrain stamp | same | **CODE DONE** — `TerrainStampRequest` + `TerrainEdited`; valley stamp live on Accept run |
+| 3 | DamFlood P3 scenario map + `--scenario` | same | **ACCEPT** 11-30 — formations×4; S0/S2–S5/S7/S8 pass (`s7=6.125`); `--scenario` + roads peeled |
+| 4 | DamFlood P4 domain surfaces | same | **ACCEPT** 11-30 — same playcheck green; cooling/`StandCensus`/surge/dump live |
+| 5 | DF-3 Accept → DF-10 baseline | [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **LOCKED** 11-30 — `baseline_dam_v1.json` + multi N=3; `fire_zone_burnt` pass (mean≈2324); S9 skip honest |
 | 6 | Delete fake Stage-7 belief seed | sequence W2 | **DONE** — retired from `OnEnter(Simulation)`; lib proofs keep explicit seed |
-| 7 | Delete/replace fake 8×8 FoW/jamming seed | sequence W2 | same rule |
+| 7 | Delete/replace fake 8×8 FoW/jamming seed | sequence W2 | **DONE** — retired from OnEnter + harness; lib may still call deprecated seed |
 
 **Just closed:** #1 P1 Accept · #6 Stage-7 fake seed · #23 lib tests (`04116736`). Warnings + push (#24) still open.
 
@@ -31,15 +31,15 @@ either closed below or retired with the witness system.
 
 | # | Item | Wave |
 |:---|:---|:---|
-| 10 | Placement slope + road-access real checks | W3 |
-| 33 | Faction relations R0 — model + seed + save (deletes stance book + "slots 0/1 at war") | W3 · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) |
+| 10 | Placement slope + road-access real checks | W3 · **ADOPTED** 11-30 — live grade + road Chebyshev gates; ghost+AI callers |
+| 33 | Faction relations R0 — model + seed + save (deletes stance book + "slots 0/1 at war") | W3 · **ADOPTED** 11-30 — `FactionRelationBook` + Hostility from Contest+; stance/legacy_pair deleted; save overlay + seed RON |
 | 36.0 | Voxel damage VD-0: destruction mask never cleared (bug) | W0 · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · **DONE** 11-30 — clear on commit; cancel skips DESTROYED |
-| 38 | Auto junctions (roads/rail/power) + ghost markers + junction look | W6 · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) |
-| 37 | Power grid: one grid, easy placement, pylons/cables, building looks | W6 · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) |
-| 39 | Military presentation: tint, front look, fight feedback, units as vehicles | W6 · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) |
-| 36 | Voxel damage VD-1…8: eye pass, save, partial collapse, flood force, repair | W6 · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) |
-| 9 | Town growth reacts to player | W3 |
-| 8 | Save/Load from play | W3 |
+| 38 | Auto junctions (roads/rail/power) + ghost markers + junction look | W6 · **ADOPTED** 12-01 — J-0…J-2/J-4/J-5 live (`plan_joins` + pads + `junction_mul`); J-3 → #37 · J-6 later · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) |
+| 37 | Power grid: one grid, easy placement, pylons/cables, building looks | W6 · **ADOPTED** 12-01 — PG-0…PG-7 · callers: `power_night.rs` publish + `sync_world_map_night_district_marks` + PixelWorld sites · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) |
+| 39 | Military presentation: tint, front look, fight feedback, units as vehicles | W6 · **ADOPTED** 12-01 — MP-0…MP-7 · `formation_view` + symbology + combat present · MP-6 ural stand-in until MCP · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) |
+| 36 | Voxel damage — full VD queue (see §3a) | W6 · **LANE 4th — only after #38+#37+#39 ADOPTED** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · optional early **VD-D1** only |
+| 9 | Town growth reacts to player | W3 · **ADOPTED** 12-01 — live overlay metrics + `AutoBuildPolicyBook` drain + Build-tray Approve/Reject/Policy panel; residual: district pressure overlay toggles |
+| 8 | Save/Load from play | W3 · **ADOPTED** 12-01 — pause Save flush + Load→`PlayLoadPending` + sites/buffers overlays; factions via existing relations overlay; residual: cold-load chunk spawn when no world yet |
 | 11 | Map editor brush + scenario Load/Run/Stop | W4 (needs P2) |
 
 ## LATER / SIDE LANES
@@ -109,26 +109,63 @@ Ledger [`ref_books_index/adoption.tsv`](ref_books_index/adoption.tsv): **126 ADO
 
 ### 3. Voxel occupation — [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md)
 
-Review fixes done (save/load, deterministic site pick, witness code removed: CQ-07/20/30). **OCC-P4 = Phased** (2026-11-30): Default stays **off**; opt-in via `RUST_ENGINE_VOXEL_OCCUPATION_COMMIT=1` / `_MIRROR=1`. Flip Default-on (OCC-P5) after one env-on play session is green.
+Review fixes done (save/load, deterministic site pick, witness code removed: CQ-07/20/30). **OCC-P4 = Phased** (2026-11-30): Default stays **off**; opt-in via `RUST_ENGINE_VOXEL_OCCUPATION_COMMIT=1` / `_MIRROR=1`. Flip Default-on (OCC-P5) after one env-on play session is green. **OCC-P5 before VD-3.**
+
+### 3a. Voxel damage queue — [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) (**#36**)
+
+Queued 12-01. **Hard lane gate:** finish W6 **#38 → #37 → #39** (ADOPTED) **before** running VD to completion. Only **VD-D1** (S, HUD cards) may slip early. Blast writer stays `construction/blast.rs`; demolish stays the terminal funnel.
+
+**W6 preferred lane (do this first)**
+
+```text
+#38 junctions  →  #37 power grid  →  #39 military presentation
+        └─────────── then #36 VD to completion ───────────┘
+```
+
+**VD pick order (after the gate; VD-D1 optional anytime)**
+
+```text
+[optional VD-D1] → VD-1 eye → VD-2 save (#8 ready)
+  → OCC-P5 (#29) → VD-3 partial collapse
+  → VD-4 flood force → VD-D2 breach shape → VD-D3 erosion (needs VD-4)
+  → VD-5 repair → VD-6 ground read → VD-7 upload budget → VD-8 units/wrecks (#39 couple)
+```
+
+| Id | Phase | Size | Deps / gate | Status |
+|:---|:---|:---|:---|:---|
+| **36.0** | **VD-0** mask lifecycle | S | — | **DONE** 11-30 |
+| **36.D1** | **VD-D1** dam/site damage read on cards + event log | S | none (early OK) | **QUEUED** |
+| **36.1** | **VD-1** eye pass — light every damage path; stills in `debug_runs/` | M | operator eye | **QUEUED** |
+| **36.2** | **VD-2** save destruction overlays (craters, rubble, integrity, stages, mask) | M | **#8** play save **ADOPTED** | **QUEUED** |
+| **36.3** | **VD-3** physical partial collapse (fire/flood per-column + cascade by span) | M | **OCC-P5 (#29)** first | **QUEUED** |
+| **36.4** | **VD-4** flood flow force ½ρv² (= board §5c #12) | M | DamFlood path | **QUEUED** |
+| **36.D2** | **VD-D2** dam breach shape (ragged voxel notch, not straight columns) | M | after VD-1 eye preferred | **QUEUED** |
+| **36.D3** | **VD-D3** breach erosion under flow (widen notch; re-score DF-10 after) | M | **after VD-4** | **QUEUED** |
+| **36.5** | **VD-5** repair + clear-rubble + rebuild | M | logistics trucks | **QUEUED** |
+| **36.6** | **VD-6** ground read (crater/rubble tint + movement cost) | S–M | after VD-1 | **QUEUED** |
+| **36.7** | **VD-7** destruction-mask upload budget (dirty-rect / Tier 1–3) | M | perf | **QUEUED** |
+| **36.8** | **VD-8** units in damage model (cover + wreck shells → #39) | M | couples **#39** | **QUEUED** |
+
+Out of queue (still deferred): PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, screen-space heat distortion.
 
 ### 4. Dam-flood benchmark — [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md)
 
-DF-1…9 in code. Scenario now: FC strike path, StandingHaul rail shuttle, visible build speed, HQ→dam corridor. **DF-10** (lock baseline v1) blocked on a baseline capture; DF-3 capture Accept open. **Promote before lock:** [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) — hold DF-10 until P1–P3 land with unchanged playcheck scores.
+DF-1…9 in code. **DF-10 BASELINE v1 LOCKED** 11-30 (`tools/sim_review/expected/baseline_dam_v1.json`, multi N=3). Promote P1–P4 Accept. S9 skip remains honest (third water×fire zone).
 
 | Item | Who | Note |
 |:---|:---|:---|
 | Full dam playcheck to S4+ (ticks≥1200, min-secs≥180) | coder | **LANDED** 11-30 long playcheck (~184s, tick≈5258): dam S0/S2–S5/S7/S8 **pass**; stage `S7Collapse`; gravel+rail `connected=2`; residual `trucks_on_road=0`, S9 skip, DF-3 Accept + DF-10 baseline lock |
-| DF-3 Accept + DF-10 baseline lock | operator / coder | Capture Accept then freeze baseline v1 — **after** promote P1–P3 |
+| DF-3 Accept + DF-10 baseline lock | operator / coder | **LOCKED** 11-30 — `baseline_dam_v1.json` + multi; fire_zone pass |
 | Forest fire realism dial (3 moisture plots) | coder | **LANDED** 11-30 — production `moisture_spread_mul` + DamFlood SW plots (dry 0.14 / mod 0.38 / moist 0.55, same Forest, firebreaks). Scenario only lights them; **retune constants after live dam eye**, not RON. Target: dry can run, moderate crawls/starves, moist gutters |
 | World-gen shore cliffs / river holes | coder | **LANDED** 11-30 — `apply_water_grid` local incision + bank ramp (was global water-line shelf → cliffs); DamFlood terrace soft ramp. Eye-check generated + dam maps |
 
-### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**OPEN** · P1 Accept → P3)
+### 4a. DamFlood promote — [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) (**P1–P4 ACCEPT** · DF-10 locked)
 
 Peel gameplay + editor APIs out of `scenario/dam_flood/` (smell test 1). Sequence: [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) W1. Accept per phase: lib tests + `playcheck.py --scene dam` matrix unchanged.
 
 | Phase | Who | Note |
 |:---|:---|:---|
-| **P1** authority leaks | coder | **ACCEPT** 11-30 — S0/S2–S5/S7/S8; strike-serial + mag 8 (`fire_strike` / harness). Residual `fire_zone_burnt=0` |
+| **P1** authority leaks | coder | **ACCEPT** 11-30 — S0/S2–S5/S7/S8; strike-serial + mag 8; fire_zone cleared for DF-10 |
 | **P2** terrain stamp | coder | **CODE DONE** — `src/terrain/stamp.rs`; valley = stamp; Accept run green on hydro path |
 | **P3** scenario map file | coder | `ScenarioMapV1`; `--scenario`; harness seeding out of `test_harness` |
 | **P4** domain surfaces | coder | cooling intakes from defs; `StandCensus`; gauge surge flag |
@@ -194,9 +231,9 @@ Four reviewers read all 702 archived docs and checked each feature against `src/
 
 | # | Feature | In code now | Missing | Size | Archived source |
 |:---|:---|:---|:---|:---|:---|
-| 1 | ✔ **Save / Load from play** | save spine, autosave, overlays, `load.rs` | pause "Save game (stub)" only logs; Load screen "(stub)" reads nothing; `WorldGenFlowState::LoadingSave` has no handler; construction sites, plant buffers, factions not in the save | L | `ui_oh_p5_001_plan_v1.md`, `wave_s_open.md` |
-| 2 | ✔ **District growth reacts to the player** | full sim in `strategic/settlement/` | `rollup_district_metrics_system` hard-codes `transport_access 0.9` / `utility_service 1.0`, `default_town` only; `AutoBuildPolicyBook` never read (every proposal auto-approved); growth inspector removed in dev-panel cull → needs a play panel (approve/reject, policy per district, pressure overlay) | M | `plan_organic_growth_exec_001_v1.md`, `design_organic_growth_ux_v1.md` |
-| 3 | ✔ **Placement checks: slope + road access** | water/occupied rejection works | `validate_terrain_for_site` / `validate_network_access_for_site` always pass (`strategic/site/validation.rs`); player **and AI** build on any slope with no road | M | `construction_product_roadmap_phases_2_10_v1.md` |
+| 1 | ✔ **Save / Load from play** | **ADOPTED** 12-01 — pause Save→`arm_play_save_flush`; Load→`PlayLoadPending`+chunk apply; sites + facility buffer overlays; relations overlay (#33) | residual: cold main-menu load with zero chunk entities still needs spawn-from-manifest | — | `ui_oh_p5_001_plan_v1.md`, `wave_s_open.md` |
+| 2 | ✔ **District growth reacts to the player** | **ADOPTED** 12-01 — overlay-sampled metrics (all towns); `apply_auto_build_policy_system` + Manual Build tray (`growth_approve_panel`); defaults AutoAll until Policy cycled | residual: Pr/Pc/Pi pressure overlay toggles from design UX | — | `plan_organic_growth_exec_001_v1.md`, `design_organic_growth_ux_v1.md` |
+| 3 | ✔ **Placement checks: slope + road access** | **ADOPTED** 11-30 — `PlacementWorldContext` + dense elev grade (`MAX_SITE_GRADE`) + corridor road Chebyshev (`ROAD_ACCESS_TILES`); ghost `evaluate_ghost_site_placement_live` + AI `evaluate_site_placement_in_world`; soft-pass when no roads / no elev | — | M | `construction_product_roadmap_phases_2_10_v1.md` |
 | 4 | **Map editor + scenario tooling** (ties to the scenario editor goal and DamFlood promote P2/P3) | ✔ brush fns, map save/load readers exist | `emit_editor_tile_commit_for_brush` has no callers; nothing sends map save/load requests; `scenario_script_panel.rs` body is empty egui-retired stubs (no Load/Save/Run/Stop) | M | `todo_and_review_20261022_v1.md` |
 | 5 | **Fog of war / recon / EW + real force markers on the minimap** | compositor FoW/EW buffers; `ChunkStrategicOverlay.ew_denial`; `recon_confidence` field; formations | no visible/explored field; units layer plots freight mass, not formations; recon + logistics-stress tray flags have no renderer | M–L | `plan_m3_depth_exec_001_v1.md`, `minimap_unit_marker_visual_spec_v1.md`, `stage7_behavioral_implementation_plan_v1.md` |
 | 6 | ✔ **Contamination / radiation has consequences** | 5-channel `ContaminationState`; breach writes `radiation` | nothing reads it: no health/growth/habitability effect, no spread/decay, no overlay, no meltdown VFX; soil/water/bio channels never written | M–L | `plan_nuclear_power_failure_meltdown_v1.md`, `wss_contamination_visual_language_v1.md` |

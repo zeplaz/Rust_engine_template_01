@@ -86,7 +86,7 @@ impl Default for WorldSaveBundleSettings {
 
         Self {
 
-            bundle_dir: PathBuf::from("saves/incremental"),
+            bundle_dir: PathBuf::from(crate::io::save::DEFAULT_PLAY_SAVE_BUNDLE_DIR),
 
         }
 
@@ -328,10 +328,14 @@ pub fn flush_dirty_chunk_save_queue(
 
 ) {
 
-    if !flush.0 || queue.is_empty() {
-
+    if !flush.0 {
         return;
-
+    }
+    // Overlays already wrote this frame when flush was armed; clear even if no dirty chunks
+    // so SaveFlushRequested cannot stick true forever.
+    if queue.is_empty() {
+        flush.0 = false;
+        return;
     }
 
     flush.0 = false;
@@ -487,6 +491,10 @@ impl Plugin for WorldSaveSpinePlugin {
             .init_resource::<crate::io::save::StandOverlayHydrateState>()
             .init_resource::<crate::io::save::FireOverlayHydrateState>()
             .init_resource::<crate::io::save::VoxelOccupationHydrateState>()
+            .init_resource::<crate::io::save::PlayLoadPending>()
+            .init_resource::<crate::io::save::PlayHydrateResetRequested>()
+            .init_resource::<crate::io::save::ConstructionSitesHydrateState>()
+            .init_resource::<crate::io::save::FacilityBuffersHydrateState>()
             // Infrastructure overlays (roads/rails/power lines): write before the manifest flush,
             // hydrate once per bundle dir like the settlement books.
             .add_systems(
@@ -499,6 +507,9 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::write_fire_overlay_on_save_flush,
                     crate::io::save::write_voxel_occupation_overlay_on_save_flush,
                     crate::io::save::write_surface_water_overlay_on_save_flush,
+                    crate::io::save::write_faction_relations_overlay_on_save_flush,
+                    crate::io::save::write_construction_sites_overlay_on_save_flush,
+                    crate::io::save::write_facility_buffers_overlay_on_save_flush,
                 )
                     .before(flush_dirty_chunk_save_queue),
             )
@@ -510,6 +521,9 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::try_hydrate_weather_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_stand_overlay_on_bundle_dir,
                     crate::io::save::try_hydrate_voxel_occupation_on_bundle_dir,
+                    crate::io::save::try_hydrate_faction_relations_on_bundle_dir,
+                    crate::io::save::try_hydrate_construction_sites_on_bundle_dir,
+                    crate::io::save::try_hydrate_facility_buffers_on_bundle_dir,
                 ),
             )
             .add_systems(
@@ -540,6 +554,12 @@ impl Plugin for WorldSaveSpinePlugin {
 
                     poll_save_io_completions,
 
+                    crate::io::save::drain_play_load_pending_system
+                        .before(crate::io::save::apply_play_hydrate_reset_a_system),
+                    crate::io::save::apply_play_hydrate_reset_a_system
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                    crate::io::save::apply_play_hydrate_reset_b_system
+                        .before(crate::io::save::apply::apply_pending_save_pipeline_jobs),
                     crate::io::save::apply::apply_pending_save_pipeline_jobs,
                     crate::io::save::apply_wave_s_shell_capture_requests,
                     crate::io::save::try_autoload_wave_s_on_bundle_dir,

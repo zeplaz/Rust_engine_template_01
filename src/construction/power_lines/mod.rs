@@ -5,17 +5,30 @@ mod cut_input;
 mod damage;
 mod ghost;
 mod input;
+mod look;
+mod node_damage;
 mod placement;
+mod register;
 mod repair;
 mod routing;
+mod snap;
+mod works;
 
 pub use cut_input::{
     power_line_cut_input_wired, power_line_demolish_cut_system, PowerLineCutToast,
 };
 pub use damage::{
-    cut_power_line_segment, damage_power_line_segment, power_line_load_fraction, preview_island_offline_from_cut,
+    cut_power_line_segment, damage_power_line_segment, power_line_conduct_fraction,
+    power_line_load_fraction, preview_island_offline_from_cut,
     register_power_segments_from_graph_system, sync_power_damage_to_presentation_system,
     PowerLineDamageBook, PowerLineSegmentHealth,
+};
+pub use node_damage::{
+    blocked_links_from_destroyed_nodes, damage_power_node, knockout_power_node,
+    knockout_preview_message, nearest_knockout_node, preview_island_offline_from_node_knockout,
+    register_power_nodes_from_graph_system, restore_power_node,
+    sync_power_node_damage_to_presentation_system, PowerNodeDamageBook, PowerNodeHealth,
+    PowerNodeKind,
 };
 pub use repair::{
     tick_power_repair_queue_system, PowerRepairJob,
@@ -23,12 +36,28 @@ pub use repair::{
 };
 
 pub use commit::{
-    commit_power_line_to_utility_graph, node_key_for_world, };
+    commit_power_line_to_utility_graph, commit_power_line_to_utility_graph_with_works,
+    node_key_for_world, resolve_endpoint_key_at,
+};
+pub use register::{
+    building_node_key, register_utility_building_on_graph,
+    register_utility_buildings_on_graph_system,
+};
+pub use works::{
+    power_line_materials_per_m, register_power_link_works, supply_power_works_system,
+    sync_power_works_sites_system, PowerLineWorks, PowerLineWorksBook, PowerWorksSite,
+    PowerWorksStage,
+};
 
 pub use input::{
     power_line_path_input_system, power_line_routing_mode_hotkey_system,
     sync_power_line_build_preview, sync_power_line_from_build_tool,
     sync_power_line_preview_overlay_system, update_power_line_path_preview_system,
 };
-pub use placement::{ActivePowerLinePlacement, PowerLineRoutingMode};
+pub use look::{
+    draw_cable_for_stage, intermediate_pole_tiles, pole_height_3d, pole_mark_size,
+    sag_amount_2d, sag_amount_3d, sag_polyline_2d, sag_polyline_3d, CABLE_SAG_SAMPLES,
+};
+pub use placement::{ActivePowerLinePlacement, PowerLineRoutingMode, PowerPathSummary};
+pub use snap::{snap_power_endpoint, PowerSnapTarget};
 

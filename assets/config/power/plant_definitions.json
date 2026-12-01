@@ -860,6 +860,12 @@
         "decay_heat_time_compress": 60.0,
         "decay_heat_cool_c_per_s": 0.05,
         "breach_delay_s": 45.0
+      },
+      "cooling_intake": {
+        "min_stage_m": 8.0,
+        "trip_stage_m": 3.0,
+        "demand_m3s": 48.0,
+        "source": "reservoir"
       }
     },
     {

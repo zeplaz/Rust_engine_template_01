@@ -34,7 +34,6 @@ pub use assign::{
     BLOCK_GRID_SIZE,
 };
 pub use block::{BlockBook, BlockRecord};
-pub use faction_step::{FactionPairStance, FactionStanceBook};
 pub use block_frame::{
     block_bounds_from_tiles, build_block_frame, fixture_block_record_with_tiles, fixture_transport_graph_for_block_frame,
     orientation_from_street_side, rebuild_block_frames, scatter_interior_tiles, street_edge_tiles, street_side_from_junction, sync_block_frames_system,
@@ -99,8 +98,11 @@ pub use market::{
     SaturationCell,
 };
 pub use policy::{
-    push_proposal_ghosts_to_visual_requests, sync_growth_proposal_ghosts_system, AutoBuildPolicy,
-    AutoBuildPolicyBook, GrowthProposalGhostState,
+    apply_auto_build_policy_system, approve_top_waiting_growth_proposal,
+    cycle_district_auto_build_policy, ensure_auto_build_policy_defaults_system,
+    policy_allows, push_proposal_ghosts_to_visual_requests, reject_top_waiting_growth_proposal,
+    sync_growth_proposal_ghosts_system, AutoBuildPolicy, AutoBuildPolicyBook,
+    GrowthProposalGhostState,
 };
 pub use pressure::{compute_district_pressure_system, rollup_district_metrics_system};
 pub use road_skeleton::{
@@ -155,7 +157,6 @@ impl Plugin for SettlementPlugin {
             .init_resource::<town::GeneratedTownDrySnap>()
             .init_resource::<DistrictBook>()
             .init_resource::<admin_ink::AdminZoneDrag>()
-            .init_resource::<faction_step::FactionStanceBook>()
             .init_resource::<faction_step::GrowthPathStockLatch>()
             .init_resource::<faction_step::FactionGrowthSenseFrame>()
             .init_resource::<BlockBook>()
@@ -192,6 +193,7 @@ impl Plugin for SettlementPlugin {
             .add_systems(
                 Update,
                 (
+                    ensure_auto_build_policy_defaults_system,
                     rollup_district_metrics_system,
                     compute_district_pressure_system,
                     compute_market_saturation_system,
@@ -200,6 +202,7 @@ impl Plugin for SettlementPlugin {
                     faction_step::publish_faction_growth_sense_system,
                     faction_step::publish_faction_growth_power_sense_system,
                     faction_step::faction_growth_step_system,
+                    apply_auto_build_policy_system,
                     sync_growth_proposal_ghosts_system,
                     push_proposal_ghosts_to_visual_requests,
                 )

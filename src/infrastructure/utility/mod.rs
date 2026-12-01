@@ -7,8 +7,9 @@ pub mod graph;
 
 pub use activation_link::{
     facility_power_connected_from_graph, graph_node_id_at_transform, initial_utility_power_connected,
-    plant_reaches_consumer, powered_utility_node_ids, sync_utility_connection_power_system,
-    };
+    key_is_plant, key_is_voltage_bridge, plant_reaches_consumer, powered_utility_node_ids,
+    reachable_utility_node_ids, sync_utility_connection_power_system,
+};
 
 pub use authoring::{UtilityAuthoringMode, UtilityAuthoringTool};
 pub use connection::{UtilityConnection, UtilityNetworkKind};

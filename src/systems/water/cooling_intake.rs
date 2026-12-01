@@ -30,6 +30,12 @@ pub enum CoolingWaterState {
     Unavailable,
 }
 
+/// Design thermal output [MW] for plants that report cooling-derated thermal power.
+/// Attached with [`CoolingIntake`] from plant definitions (or scenario seed).
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component)]
+pub struct DesignThermalMw(pub f32);
+
 /// Declares an industrial cooling demand against general water truth.
 ///
 /// Attach to any cooler (nuclear, coal, chemical, …). Nuclear is one consumer.

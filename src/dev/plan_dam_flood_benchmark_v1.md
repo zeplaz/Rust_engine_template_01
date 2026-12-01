@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-DAM-FLOOD-BENCHMARK-v1** |
-| **Status** | **SIGNED** — DF-0 locked. **DF-1/2 ADOPTED**. **DF-3 landed** (GPU field + visual frame; capture Accept open). **DF-4 landed**. **DF-5–9 landed in code** (ecology flood/moisture, cooling/hydro, warheads, dam barrier leak path, flood consequences). **DF-10: BLOCKED baseline** (honest — S0 gauge + S3–S9 matrix not green). **Harness:** `src/scenario/dam_flood/`. **APS:** `kit_dam_flood_aps_001`. |
+| **Status** | **SIGNED** — DF-0 locked. **DF-1/2 ADOPTED**. **DF-3 landed** (GPU field + visual frame; stills on disk). **DF-4 landed**. **DF-5–9 landed in code**. **DF-10: BASELINE v1 LOCKED** 11-30 (`tools/sim_review/expected/baseline_dam_v1.json` + multi N=3; fire_zone green; S9 skip honest). **Harness:** `src/scenario/dam_flood/`. **APS:** `kit_dam_flood_aps_001`. |
 | **Date** | 2026-11-16 |
 | **Purpose** | One scripted **example** scene that proves the **general** water / structure / damage / ecology / fire / power stack works together. The scene is the acceptance harness — not a parallel dam-only simulation. The first fully scored run becomes **baseline v1**. |
 | **Supersedes** | `plan_wss_hydro_runtime_exec_001_v1.md` **HY-005 / HY-006** (deep solve + visual extract; witness-era exits) → replaced by **DF-2 / DF-3** here |

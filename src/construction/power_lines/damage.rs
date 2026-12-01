@@ -124,12 +124,26 @@ impl PowerLineDamageBook {
 }
 
 /// Conducted fraction for a committed link. An untracked link is still intact.
+/// Callers that also have [`super::works::PowerLineWorksBook`] should multiply by works gate.
 #[must_use]
 pub fn power_line_load_fraction(book: &PowerLineDamageBook, link_id: u64) -> f32 {
     book.segments
         .get(&link_id)
         .map(PowerLineSegmentHealth::load_fraction)
         .unwrap_or(1.0)
+}
+
+/// Damage × works conduction (PG-2).
+#[must_use]
+pub fn power_line_conduct_fraction(
+    damage: &PowerLineDamageBook,
+    works: Option<&super::works::PowerLineWorksBook>,
+    link_id: u64,
+) -> f32 {
+    if works.is_some_and(|w| !w.link_conducts(link_id)) {
+        return 0.0;
+    }
+    power_line_load_fraction(damage, link_id)
 }
 
 #[must_use]

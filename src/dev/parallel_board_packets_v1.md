@@ -58,11 +58,11 @@ cargo run -p proc_A_dine01 -- --test dam --stay-open   # eye stages
 ```
 
 **DF-3 Accept** = eye + stills vs plan §1 (S0/S2/S4/S6/S7/S8) + matrix water wiring — not code-alone.  
-**DF-10 blocked** until S0 gauge + S3–S9 matrix green; then commit `tools/sim_review/expected/baseline_dam_v1.json`. Short ~60s smoke ≠ lock. `--variants all` not in CLI yet.
+**DF-10 LOCKED** 11-30 — `tools/sim_review/expected/baseline_dam_v1.json` + multi N=3; S9 skip honest. `--variants all` not in CLI yet.
 
 ```text
-DF-3 capture Accept: [ ] PASS [ ] FAIL date: ________
-DF-10: [ ] BLOCKED [ ] lock baseline_dam_v1.json
+DF-3 capture Accept: [x] PASS date: 2026-11-30
+DF-10: [x] lock baseline_dam_v1.json
 ```
 
 ---

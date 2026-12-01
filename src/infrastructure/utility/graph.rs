@@ -31,6 +31,8 @@ pub struct UtilityGraphEdge {
     pub to: u64,
     pub link_id: u64,
     pub throughput: f32,
+    /// Line voltage (PG-0); cross-class hops only at sub/xfmr nodes.
+    pub voltage: VoltageClass,
 }
 
 const UTILITY_NODE_ID_BASE: u64 = 900_000;
@@ -61,8 +63,12 @@ pub fn hydrate_utility_graph_from_snapshot(snap: &UtilityNetworkSnapshot) -> Uti
         });
     }
 
-    let power_link_ids: std::collections::HashSet<u64> =
-        snap.power_lines.iter().map(|p| p.link_id).collect();
+    let voltage_by_link: HashMap<u64, VoltageClass> = snap
+        .power_lines
+        .iter()
+        .map(|p| (p.link_id, p.voltage))
+        .collect();
+    let power_link_ids: std::collections::HashSet<u64> = voltage_by_link.keys().copied().collect();
 
     for edge in &snap.edges {
         let is_power = edge.utility_type.eq_ignore_ascii_case("power") || power_link_ids.contains(&edge.id);
@@ -80,6 +86,10 @@ pub fn hydrate_utility_graph_from_snapshot(snap: &UtilityNetworkSnapshot) -> Uti
             to,
             link_id: edge.id,
             throughput: 1.0,
+            voltage: voltage_by_link
+                .get(&edge.id)
+                .copied()
+                .unwrap_or(VoltageClass::Medium),
         });
     }
 
@@ -176,13 +186,27 @@ pub fn apply_utility_power_with_line_load(
 pub fn merge_utility_power_into_infrastructure_graph(
     utility: Res<UtilityGraph>,
     book: Option<Res<crate::construction::PowerLineDamageBook>>,
+    works: Option<Res<crate::construction::PowerLineWorksBook>>,
     mut infra: ResMut<InfrastructureGraph>,
 ) {
+    let works_ref = works.as_deref();
     match book.as_deref() {
         Some(book) => apply_utility_power_with_line_load(&utility, &mut infra, |id| {
-            crate::construction::power_line_load_fraction(book, id)
+            crate::construction::power_line_conduct_fraction(book, works_ref, id)
         }),
-        None => apply_utility_power_to_infrastructure(&utility, &mut infra),
+        None => {
+            if works_ref.is_some_and(|w| !w.works.is_empty()) {
+                apply_utility_power_with_line_load(&utility, &mut infra, |id| {
+                    if works_ref.is_some_and(|w| !w.link_conducts(id)) {
+                        0.0
+                    } else {
+                        1.0
+                    }
+                });
+            } else {
+                apply_utility_power_to_infrastructure(&utility, &mut infra);
+            }
+        }
     }
 }
 

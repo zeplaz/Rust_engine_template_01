@@ -1,0 +1,20 @@
+{
+    "asset_name": "Wind turbine Class III (3 MW)",
+    "asset_type": "Building",
+    "segment": "Utilities",
+    "description": "80 m hub Class III turbine — weather-derated via VariableRenewable",
+    "utility_role": "wind",
+    "plant_definition_id": "class_III_turbine_80m_hub_3mw_v1",
+    "is_building": true,
+    "is_power": true,
+    "is_productive": true,
+    "building_size_x": 2,
+    "building_size_y": 2,
+    "building_height": 4,
+    "construction_cost": 2200,
+    "power_consumption": 0.5,
+    "power_generation": 3,
+    "produces_resources": ["Electricity"],
+    "consumes_resources": ["Labour"],
+    "version": "1.0.0"
+}

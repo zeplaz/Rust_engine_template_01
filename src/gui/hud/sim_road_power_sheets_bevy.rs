@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
 
 use crate::construction::{
-    commit_power_line_to_utility_graph, corridor_tool_kind, finish_corridor_path,
+    commit_power_line_to_utility_graph_with_works, corridor_tool_kind, finish_corridor_path,
     enqueue_road_upgrade, ActiveBuildTool, ActivePowerLinePlacement, ActiveRoadPlacement,
     ActiveToolSession, BuildStripState, BuildTool, ConstructionPlanQueue, CorridorLinkBook,
     CorridorLinkRequest, CorridorNetwork, LinkPhase, PowerLineRoutingMode, RailType,
@@ -374,6 +374,7 @@ pub fn spawn_sim_road_power_sheets_bevy(
             spawn_label_row(root, &kit, "Control points", "0", SimPowerStat(SimSheetStat::Points));
             spawn_label_row(root, &kit, "Valid segments", "0 of 0", SimPowerStat(SimSheetStat::Valid));
             spawn_label_row(root, &kit, "Est. cost", "0", SimPowerStat(SimSheetStat::Cost));
+            spawn_label_row(root, &kit, "Path", "click · Enter to finish", SimPowerStat(SimSheetStat::Notes));
             root.spawn(row_node()).with_children(|row| {
                 spawn_button(
                     row,
@@ -460,10 +461,25 @@ pub fn sync_sim_road_sheet_bevy(
     for (stat, mut t) in &mut stats_q {
         let next = match stat {
             SimSheetStat::Points => format!("{:.0} m", placement.summary.length_m),
-            SimSheetStat::Valid => format!(
-                "{} / {} / {}",
-                placement.summary.stretches_ok, placement.summary.stretches_works, placement.summary.stretches_blocked
-            ),
+            SimSheetStat::Valid => {
+                let j = placement.summary.junction_count;
+                if j > 0 {
+                    format!(
+                        "{} / {} / {} · j{}",
+                        placement.summary.stretches_ok,
+                        placement.summary.stretches_works,
+                        placement.summary.stretches_blocked,
+                        j
+                    )
+                } else {
+                    format!(
+                        "{} / {} / {}",
+                        placement.summary.stretches_ok,
+                        placement.summary.stretches_works,
+                        placement.summary.stretches_blocked
+                    )
+                }
+            }
             SimSheetStat::Cost => {
                 if placement.summary.trip_s > 0.0 {
                     format!("{:.0} s", placement.summary.trip_s)
@@ -549,17 +565,28 @@ pub fn sync_sim_power_sheet_bevy(
     for mut t in &mut title_q {
         set_text(&mut t, title);
     }
+    let summary = placement.path_summary();
     let valid = placement.generated_segments.iter().filter(|s| s.valid).count();
     let total = placement.generated_segments.len();
     for (stat, mut t) in &mut stats_q {
         let next = match stat.0 {
-            SimSheetStat::Points => placement.control_points.len().to_string(),
-            SimSheetStat::Valid => format!("{valid} of {total}"),
-            SimSheetStat::Cost => valid.saturating_mul(12).to_string(),
-            SimSheetStat::Notes
-            | SimSheetStat::Bridge
-            | SimSheetStat::Bill
-            | SimSheetStat::LinkGaps => String::new(),
+            SimSheetStat::Points => {
+                if summary.poles > 0 {
+                    format!("{} pts · {} poles", placement.control_points.len(), summary.poles)
+                } else {
+                    placement.control_points.len().to_string()
+                }
+            }
+            SimSheetStat::Valid => format!("{valid} of {total} · {}", summary.voltage_label),
+            SimSheetStat::Cost => {
+                if summary.cost_steel > 0 {
+                    format!("Steel {}", summary.cost_steel)
+                } else {
+                    "—".into()
+                }
+            }
+            SimSheetStat::Notes => summary.notes.clone(),
+            SimSheetStat::Bridge | SimSheetStat::Bill | SimSheetStat::LinkGaps => String::new(),
         };
         set_text(&mut t, &next);
     }
@@ -673,6 +700,7 @@ pub fn sim_power_sheet_actions(
     mut placement: ResMut<ActivePowerLinePlacement>,
     mut snap_res: ResMut<UtilityNetworkSnapshotResource>,
     mut graph: ResMut<UtilityGraph>,
+    mut works: ResMut<crate::construction::PowerLineWorksBook>,
 ) {
     for (i, b, pick) in &voltage_q {
         if ui_button_fired(i, b) {
@@ -689,10 +717,11 @@ pub fn sim_power_sheet_actions(
     for (i, b) in &build_q {
         if ui_button_fired(i, b) {
             let voltage = placement.voltage;
-            commit_power_line_to_utility_graph(
+            commit_power_line_to_utility_graph_with_works(
                 placement.as_mut(),
                 &mut snap_res.0,
                 graph.as_mut(),
+                Some(works.as_mut()),
                 voltage,
             );
         }

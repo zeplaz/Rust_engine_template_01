@@ -7,8 +7,8 @@
 
 use bevy::prelude::*;
 
-use crate::combat::{derive_fronts, hostility_from_stances, ControlGrid, FrontBalance, FrontSegment};
-use crate::strategic::settlement::FactionStanceBook;
+use crate::combat::{derive_fronts, CellOwnership, ControlGrid, FrontBalance, FrontSegment};
+use crate::strategic::relations::{hostility_from_relations, FactionRelationBook};
 use crate::strategic::ChunkStrategicOverlay;
 use crate::systems::sim_control::SimTick;
 
@@ -20,7 +20,9 @@ pub struct FrontlineState {
     pub contested_chunks: Vec<IVec2>,
     /// Cell-level fronts per hostile pair (empty until the combat balance resource exists).
     pub segments: Vec<FrontSegment>,
-    /// Bumped whenever `segments` is recomputed.
+    /// Soft territory ownership cells (presentation; empty until balance derivation runs).
+    pub ownership: Vec<(IVec2, CellOwnership)>,
+    /// Bumped whenever `segments` or `ownership` is recomputed.
     pub revision: u64,
     /// Sim tick of the last cell-level derivation.
     pub derived_at_tick: u64,
@@ -58,7 +60,7 @@ pub fn derive_frontline_from_control_system(
     overlays: Query<&ChunkStrategicOverlay>,
     mut front: ResMut<FrontlineState>,
     balance: Option<Res<FrontBalance>>,
-    stances: Option<Res<FactionStanceBook>>,
+    relations: Option<Res<FactionRelationBook>>,
     tick: Option<Res<SimTick>>,
     mut last_derive: Local<Option<u64>>,
 ) {
@@ -102,7 +104,7 @@ pub fn derive_frontline_from_control_system(
     }
     *last_derive = Some(now);
     let grid = control_grid_from_overlays(overlays.iter(), balance.front.own_min);
-    let hostility = hostility_from_stances(stances.as_deref());
+    let hostility = hostility_from_relations(relations.as_deref());
     let derived = derive_fronts(
         &grid,
         &hostility,
@@ -110,8 +112,9 @@ pub fn derive_frontline_from_control_system(
         balance.front.contest_band,
         balance.tile_size_m(),
     );
-    if derived.segments != front.segments {
+    if derived.segments != front.segments || derived.ownership != front.ownership {
         front.segments = derived.segments;
+        front.ownership = derived.ownership;
         front.revision = front.revision.wrapping_add(1);
     }
     front.derived_at_tick = now;
@@ -120,12 +123,14 @@ pub fn derive_frontline_from_control_system(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::Hostility;
-    use crate::strategic::settlement::FactionPairStance;
+    use crate::strategic::relations::{
+        hostility_from_relations, EngagementPosture, FactionRelationBook,
+    };
 
     fn app_with_overlay(ov: ChunkStrategicOverlay, with_balance: bool) -> App {
         let mut app = App::new();
         app.init_resource::<FrontlineState>()
+            .init_resource::<FactionRelationBook>()
             .add_systems(Update, derive_frontline_from_control_system);
         if with_balance {
             app.insert_resource(FrontBalance::default());
@@ -160,6 +165,7 @@ mod tests {
         let f = app.world().resource::<FrontlineState>();
         assert_eq!(f.segments.len(), 1);
         assert_eq!(f.revision, 1);
+        assert_eq!(f.ownership.len(), 8, "chunk slab ownership for territory tint");
         // Chunk (1,0) of width 4 ⇒ world x 4..8; boundary at x = 6.
         let p = &f.segments[0].polylines[0];
         assert_eq!(p.points, vec![IVec2::new(6, 0), IVec2::new(6, 2)]);
@@ -170,11 +176,12 @@ mod tests {
     }
 
     #[test]
-    fn stance_book_drives_hostility() {
-        let mut book = FactionStanceBook::default();
-        assert_eq!(hostility_from_stances(Some(&book)), Hostility::legacy_pair());
-        book.set_pair(2, 5, FactionPairStance::Enemy);
-        let h = hostility_from_stances(Some(&book));
+    fn relation_book_drives_hostility() {
+        let mut book = FactionRelationBook::empty();
+        assert!(hostility_from_relations(Some(&book)).is_empty());
+        book.set_posture(2, 5, EngagementPosture::Contest);
+        book.set_posture(5, 2, EngagementPosture::Contest);
+        let h = hostility_from_relations(Some(&book));
         assert!(h.hostile(5, 2));
         assert!(!h.hostile(0, 1));
     }

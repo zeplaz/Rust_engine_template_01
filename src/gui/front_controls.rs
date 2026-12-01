@@ -58,24 +58,50 @@ pub struct FrontOverlaySettings {
     pub pressure: bool,
     pub formations: bool,
     pub labels: bool,
+    /// Soft per-faction control-grid territory tint (MP-1).
+    pub territory: bool,
+    /// Formation zone-of-control halos (MP-1).
+    pub zoc: bool,
 }
 
 impl Default for FrontOverlaySettings {
     fn default() -> Self {
-        Self { fronts: true, theaters: true, pressure: true, formations: true, labels: true }
+        Self {
+            fronts: true,
+            theaters: true,
+            pressure: true,
+            formations: true,
+            labels: true,
+            territory: true,
+            zoc: true,
+        }
     }
 }
 
 impl FrontOverlaySettings {
     #[must_use]
     pub fn any(&self) -> bool {
-        self.fronts || self.theaters || self.pressure || self.formations || self.labels
+        self.fronts
+            || self.theaters
+            || self.pressure
+            || self.formations
+            || self.labels
+            || self.territory
+            || self.zoc
     }
 
     /// Everything off if anything is on, else everything on.
     pub fn toggle_all(&mut self) {
         let on = !self.any();
-        *self = Self { fronts: on, theaters: on, pressure: on, formations: on, labels: on };
+        *self = Self {
+            fronts: on,
+            theaters: on,
+            pressure: on,
+            formations: on,
+            labels: on,
+            territory: on,
+            zoc: on,
+        };
     }
 }
 
@@ -566,6 +592,12 @@ pub fn front_key_commands_system(
     }
     if keys.just_pressed(b.front_toggle_labels) {
         s.labels = !s.labels;
+    }
+    if keys.just_pressed(b.front_toggle_territory) {
+        s.territory = !s.territory;
+    }
+    if keys.just_pressed(b.front_toggle_zoc) {
+        s.zoc = !s.zoc;
     }
     settings.set_if_neq(s);
 

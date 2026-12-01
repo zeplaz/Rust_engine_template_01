@@ -18,12 +18,14 @@ use crate::gui::hud::simulation_pointer_gate::{
     simulation_tool_pointer, SimulationMapPointerGate, SimulationToolPointer,
 };
 use crate::gui::{InputBindings, SimulationMapViewport};
-use crate::strategic::{BuildSiteTile, LayerType, StrategicRasterConfig};
+use crate::strategic::{BuildSiteTile, LayerType};
 
 use super::build_state::{
     BuildGhostRoot, BuildGhostState, BuildPlacementMode, BuildPlacementPreview,
 };
-use super::build_validation::{evaluate_ghost_site_placement, ghost_valid_flag};
+use super::build_validation::{evaluate_ghost_site_placement_live, ghost_valid_flag};
+use super::CorridorNetwork;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
 use super::map_pick_params::ConstructionMapPick;
 use super::build_strip::{BuildStripState, ToolContext};
 use super::build_tool_authority::{ActiveBuildTool, BuildTool, DefenseKind};
@@ -351,8 +353,9 @@ pub fn build_refresh_placement_validation_system(
     tool: Res<ActiveBuildTool>,
     strip: Res<BuildStripState>,
     mut ghost: ResMut<BuildGhostState>,
-    config: Option<Res<StrategicRasterConfig>>,
     overlay: Query<&crate::strategic::ChunkStrategicOverlay>,
+    dense: Option<Res<WorldGenDenseTerrainCache>>,
+    corridors: Option<Res<CorridorNetwork>>,
     mut preview: ResMut<BuildPlacementPreview>,
 ) {
     if let Some(intent) = tool.building_intent.as_ref() {
@@ -376,8 +379,13 @@ pub fn build_refresh_placement_validation_system(
         return;
     };
 
-    preview.report =
-        evaluate_ghost_site_placement(origin, ghost.footprint, config.as_deref(), &overlay);
+    preview.report = evaluate_ghost_site_placement_live(
+        origin,
+        ghost.footprint,
+        &overlay,
+        dense.as_deref(),
+        corridors.as_deref(),
+    );
 
     let _stamped = super::preview_commit_guard::stamp_empty_footprint(
         &mut preview.report,

@@ -11,11 +11,16 @@ use crate::infrastructure::utility::UtilityGraph;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
 use super::damage::{cut_power_line_segment, preview_island_offline_from_cut, PowerLineDamageBook};
+use super::node_damage::{
+    knockout_power_node, knockout_preview_message, nearest_knockout_node,
+    preview_island_offline_from_node_knockout, PowerNodeDamageBook,
+};
 use crate::construction::build_tool_authority::{ActiveBuildTool, BuildTool};
 use crate::construction::roads::cursor_world_on_map;
 use crate::infrastructure::utility::graph::UtilityNetworkSnapshotResource;
 
 const CUT_PICK_RADIUS_M: f32 = 2.5;
+const NODE_PICK_RADIUS_M: f32 = 2.0;
 
 #[derive(Resource, Debug, Default, Clone)]
 pub struct PowerLineCutToast {
@@ -34,6 +39,7 @@ pub fn power_line_demolish_cut_system(
     utility: Option<Res<UtilityGraph>>,
     snap: Option<Res<UtilityNetworkSnapshotResource>>,
     mut book: ResMut<PowerLineDamageBook>,
+    mut nodes: ResMut<PowerNodeDamageBook>,
     mut toast: ResMut<PowerLineCutToast>,
     pointer_gate: Option<Res<SimulationMapPointerGate>>,
 ) {
@@ -63,6 +69,31 @@ pub fn power_line_demolish_cut_system(
         return;
     };
     let cursor2 = Vec2::new(cursor.x, cursor.z);
+
+    // Prefer transformer / substation knockout when the cursor is on the pad.
+    if let Some((node_id, kind, _)) =
+        nearest_knockout_node(&utility, &nodes, cursor2, NODE_PICK_RADIUS_M)
+    {
+        let offline = snap
+            .as_deref()
+            .map(|s| {
+                preview_island_offline_from_node_knockout(
+                    &utility, &s.0, &book, &nodes, node_id,
+                )
+            })
+            .unwrap_or(0);
+        if knockout_power_node(&mut nodes, node_id) {
+            toast.cuts_total = toast.cuts_total.saturating_add(1);
+            let _ = knockout_preview_message(kind, offline); // keep helper live for HUD callers
+            toast.last_message = if offline == 0 {
+                format!("✓ {kind:?} destroyed — no consumers lost")
+            } else {
+                format!("✓ {kind:?} destroyed — {offline} offline")
+            };
+        }
+        return;
+    }
+
     let node_pos: std::collections::HashMap<u64, Vec2> =
         utility.nodes.iter().map(|n| (n.id, n.position)).collect();
 

@@ -145,6 +145,12 @@ pub fn dump_road_flow_section(arm: Res<SimDumpArm>, flow: Option<Res<RoadFlowBoo
     };
     let mut rows: Vec<_> = flow.by_edge.iter().map(|(id, f)| (id.0, f.veh_h, f.cap_veh_h, f.vc())).collect();
     rows.sort_by(|a, b| b.3.total_cmp(&a.3));
+    let junction_edges = flow.junction_mul.len();
+    let junction_delay_mul_max = flow
+        .junction_mul
+        .values()
+        .copied()
+        .fold(1.0_f32, f32::max);
     dump.put_value(
         "road_flow",
         json!({
@@ -155,6 +161,8 @@ pub fn dump_road_flow_section(arm: Res<SimDumpArm>, flow: Option<Res<RoadFlowBoo
             "peak_vc": flow.peak_vc,
             "peak_time_mul": bpr_time_mul(flow.peak_vc),
             "peak_edges_with_traffic": flow.peak_edges,
+            "junction_edges": junction_edges,
+            "junction_delay_mul_max": junction_delay_mul_max,
             "busiest": rows.iter().take(8).map(|(id, v, c, vc)| json!({"edge": id, "veh_h": v, "cap_veh_h": c, "vc": vc})).collect::<Vec<_>>(),
         }),
     );

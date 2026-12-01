@@ -110,6 +110,76 @@ impl VehicleAtlasCatalog {
         }
         self.default_family.as_str()
     }
+
+    /// Prefer a family id when present, else default.
+    #[must_use]
+    pub fn prefer<'a>(&'a self, id: &'a str) -> &'a str {
+        if self.by_id.contains_key(id) {
+            id
+        } else {
+            self.default_family.as_str()
+        }
+    }
+}
+
+/// MP-5/6: map combat unit kinds onto atlas families.
+/// Dedicated MBT/IFV/SPG sheets are **UNWIRED** until MCP bake — fall back to `ural_01` / default.
+#[must_use]
+pub fn family_for_unit_kind(kind: crate::combat::UnitKind, catalog: &VehicleAtlasCatalog) -> &str {
+    use crate::combat::UnitKind;
+    match kind {
+        UnitKind::Armor if catalog.by_id.contains_key("mbt_01") => "mbt_01",
+        UnitKind::Mechanized if catalog.by_id.contains_key("ifv_01") => "ifv_01",
+        UnitKind::Artillery if catalog.by_id.contains_key("spg_01") => "spg_01",
+        UnitKind::AirDefense if catalog.by_id.contains_key("aa_01") => "aa_01",
+        UnitKind::Recon if catalog.by_id.contains_key("recon_01") => "recon_01",
+        UnitKind::Armor
+        | UnitKind::Mechanized
+        | UnitKind::Artillery
+        | UnitKind::AirDefense
+        | UnitKind::Recon
+        | UnitKind::Engineer
+        | UnitKind::Infantry => catalog.prefer("ural_01"),
+    }
+}
+
+/// 8-way facing index from a direction vector (iso bake grid).
+#[must_use]
+pub fn facing_from_dir(d: Vec2) -> u8 {
+    if d.length_squared() < 1e-4 {
+        return 0;
+    }
+    let ang = d.y.atan2(d.x);
+    let sector = ((ang + std::f32::consts::PI) / (std::f32::consts::TAU / 8.0)).floor() as i32;
+    sector.rem_euclid(8) as u8
+}
+
+/// Apply an atlas cell to a sprite (shared by truck + formation views).
+pub fn apply_vehicle_sprite(
+    sprite: &mut Sprite,
+    catalog: &VehicleAtlasCatalog,
+    family: &str,
+    load: VehicleLoadKey,
+    lighting: VehicleLightingKey,
+    facing: u8,
+    size: Vec2,
+) {
+    let Some(sheet) = catalog.sheet(family, load, lighting) else {
+        return;
+    };
+    let facings = catalog
+        .by_id
+        .get(family)
+        .or_else(|| catalog.by_id.get(&catalog.default_family))
+        .map(|f| f.facings.max(1))
+        .unwrap_or(8);
+    let index = (facing as usize) % (facings as usize);
+    sprite.image = sheet.image.clone();
+    sprite.texture_atlas = Some(TextureAtlas {
+        layout: sheet.layout.clone(),
+        index,
+    });
+    sprite.custom_size = Some(size);
 }
 
 pub fn load_vehicle_atlas_catalog_system(
@@ -183,13 +253,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catalog_ron_parses_and_lists_three_families() {
+    fn catalog_ron_parses_and_lists_families() {
         let text = std::fs::read_to_string("assets/configs/vehicles/vehicle_atlas_catalog.ron")
             .expect("catalog on disk");
         let file: CatalogFile = ron::from_str(&text).expect("ron");
         assert_eq!(file.schema_version, 1);
         assert_eq!(file.default_family, "civ_truck_01");
-        assert_eq!(file.families.len(), 3);
+        assert!(file.families.len() >= 3);
+        assert!(file.families.iter().any(|f| f.id == "mbt_01"), "MP-6 military family ids");
         let civ = file.families.iter().find(|f| f.id == "civ_truck_01").unwrap();
         assert_eq!(civ.columns, 3);
         assert_eq!(civ.rows, 3);

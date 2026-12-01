@@ -16,6 +16,7 @@ pub enum PlayerEventCategory {
     Weather,
     Build,
     Script,
+    Combat,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +124,7 @@ pub fn format_player_event_row_line(row: &PlayerEventRow) -> String {
         PlayerEventCategory::Weather => "WX",
         PlayerEventCategory::Build => "BUILD",
         PlayerEventCategory::Script => "SCRIPT",
+        PlayerEventCategory::Combat => "COMBAT",
     };
     let sev = match row.severity {
         PlayerEventSeverity::Info => "INFO",
@@ -184,6 +186,7 @@ fn player_event_category_ops_tag(category: PlayerEventCategory) -> &'static str 
         PlayerEventCategory::Weather => "WEATHER",
         PlayerEventCategory::Build => "BUILD",
         PlayerEventCategory::Script => "SCRIPT",
+        PlayerEventCategory::Combat => "COMBAT",
     }
 }
 

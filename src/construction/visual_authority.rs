@@ -444,6 +444,99 @@ pub fn sync_road_visual_requests(
             fill_override: None,
         });
     }
+    // J-1: ghost junction discs / overpass / level-crossing markers from the shared kernel.
+    push_planned_join_markers(&tool, &roads, &placement, kind, &mut requests);
+}
+
+fn push_planned_join_markers(
+    tool: &crate::construction::build_tool_authority::ActiveBuildTool,
+    roads: &crate::construction::CorridorNetwork,
+    placement: &crate::construction::roads::ActiveRoadPlacement,
+    path_kind: VisualPathKind,
+    requests: &mut ConstructionVisualRequests,
+) {
+    use crate::construction::build_tool_authority::BuildTool;
+    use crate::construction::network_junction::{
+        join_marker_tile, plan_joins, ExistingSpanRef, JoinKind, NewLineClass,
+    };
+    use crate::infrastructure::RoadTier;
+    use crate::strategic::BuildSiteTile;
+
+    let limited_access = matches!(tool.tool, BuildTool::Road(RoadTier::Motorway));
+    let new_class = NewLineClass {
+        is_rail: matches!(path_kind, VisualPathKind::Rail),
+        limited_access,
+    };
+    let mut existing: Vec<ExistingSpanRef> = Vec::new();
+    for seg in &roads.segments {
+        let (seg_head, seg_tail) = (seg.head(), seg.tail());
+        for (i, (p, q)) in seg.spans().enumerate() {
+            existing.push(ExistingSpanRef {
+                seg_id: seg.id,
+                span_index: i,
+                a: p,
+                b: q,
+                seg_head,
+                seg_tail,
+                is_rail: seg.kind.is_rail(),
+                limited_access: seg.kind.limited_access(),
+            });
+        }
+    }
+    let mut pairs: Vec<(BuildSiteTile, BuildSiteTile)> = Vec::new();
+    for w in placement.control_points.windows(2) {
+        pairs.push((
+            BuildSiteTile {
+                x: w[0].x.floor().max(0.0) as u32,
+                z: w[0].z.floor().max(0.0) as u32,
+            },
+            BuildSiteTile {
+                x: w[1].x.floor().max(0.0) as u32,
+                z: w[1].z.floor().max(0.0) as u32,
+            },
+        ));
+    }
+    if let (Some(last), Some(cur)) = (placement.control_points.last(), placement.cursor.as_ref()) {
+        pairs.push((
+            BuildSiteTile {
+                x: last.x.floor().max(0.0) as u32,
+                z: last.z.floor().max(0.0) as u32,
+            },
+            BuildSiteTile {
+                x: cur.x.floor().max(0.0) as u32,
+                z: cur.z.floor().max(0.0) as u32,
+            },
+        ));
+    }
+    for (head, tail) in pairs {
+        for join in plan_joins(&existing, head, tail, new_class) {
+            let color = match join.kind {
+                JoinKind::GradeSeparated => FootprintTileColorKind::Risky,
+                JoinKind::LevelCrossing => FootprintTileColorKind::Risky,
+                JoinKind::Tee => FootprintTileColorKind::Risky,
+                _ => FootprintTileColorKind::Valid,
+            };
+            let weight = if join.kind.shares_node() { 1.0 } else { 0.85 };
+            requests.footprint_tiles.push(FootprintTileRequest {
+                tile: join_marker_tile(&join),
+                color_kind: color,
+                weight,
+                fill_override: None,
+            });
+            // Disc: also paint the 4-neighbour ring so the junction reads before commit.
+            if join.kind.shares_node() {
+                let t = join_marker_tile(&join);
+                for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    requests.footprint_tiles.push(FootprintTileRequest {
+                        tile: IVec2::new(t.x + dx, t.y + dz),
+                        color_kind: FootprintTileColorKind::Valid,
+                        weight: 0.35,
+                        fill_override: None,
+                    });
+                }
+            }
+        }
+    }
 }
 
 fn sync_executed_road_paths(
@@ -453,6 +546,19 @@ fn sync_executed_road_paths(
 ) {
     use crate::construction::road_look::{rail_stretch_lines, road_stretch_lines, RoadState};
     use crate::construction::tile_visual::build_site_tiles_between;
+
+    // J-2: intersection pad at corridor nodes with incident degree ≥ 3 (flat footprint read).
+    for tile in roads.road_junction_tiles() {
+        let base = IVec2::new(tile.x as i32, tile.z as i32);
+        for (dx, dz) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+            requests.footprint_tiles.push(FootprintTileRequest {
+                tile: IVec2::new(base.x + dx, base.y + dz),
+                color_kind: FootprintTileColorKind::Valid,
+                weight: if dx == 0 && dz == 0 { 0.7 } else { 0.4 },
+                fill_override: None,
+            });
+        }
+    }
 
     // RD-9: each tier at its width and colour, its state over it; zone tiles keep the footprint.
     for (seg, a, b) in roads.road_spans() {

@@ -4,8 +4,11 @@
 //! [`PressurePointBook`], [`Formation`]); it writes no sim state except through
 //! [`DeploymentOrderQueue::enqueue`] (the one order funnel the AI also uses).
 //!
-//! * **Fronts** — one ribbon per boundary edge of every hostile pair's polylines, coloured by the
-//!   control margin there (contested = hot and thick, firm = the left faction's colour, thin).
+//! * **Territory** — soft per-cell ownership wash from [`FrontlineState::ownership`] (alpha by control;
+//!   contested cells hatch in the rival colour). Toggle: Digit6 / front controls.
+//! * **ZoC** — faint control-radius rings per formation (kind radius × strength). Toggle: Digit7.
+//! * **Fronts** — Chaikin-smoothed two-tone ribbons (left/right faction colours + soft glow);
+//!   contested stretches pulse/dash; firm stretches get push chevrons; thickness scales with flux.
 //! * **Theaters** — outline of the area of responsibility (front cells bbox plus the depth band) and a
 //!   `T<id>` label at the centroid.
 //! * **Pressure points** — triangles for Threatened, diamonds for Opportunity; rank 1 is largest and
@@ -32,8 +35,9 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use crate::combat::{
-    BallisticPresentFrame, DeploymentKind, DroneAo, Formation, FrontBalance, MissionBook, Posture,
-    PressureKind, PressurePointBook, TheaterBook, UnitKind,
+    BallisticPresentFrame, CellOwnership, CombatContactFlashBook, DeploymentKind, DroneAo,
+    Formation, FrontBalance, MissionBook, Posture, PressureKind, PressurePointBook, TheaterBook,
+    UnitKind, UnitSymbol,
 };
 use crate::engine::states::BaseState;
 use crate::gui::drone_mission_chrome::{drone_ao_preview_rect, DroneAoTool};
@@ -47,10 +51,13 @@ use bevy::ecs::system::SystemParam;
 
 /// Above the network ribbons (1.04); below nothing the player needs to click.
 pub const FRONT_Z: f32 = 1.10;
+const TERRITORY_Z: f32 = 1.05;
+const ZOC_Z: f32 = 1.06;
 const THEATER_Z: f32 = 1.08;
 const DRONE_AO_Z: f32 = 1.09;
 const BALLISTIC_Z: f32 = 1.11;
 const PRESSURE_Z: f32 = 1.12;
+const CONTACT_Z: f32 = 1.13;
 const SYMBOL_Z: f32 = 1.15;
 const LABEL_Z: f32 = 1.2;
 
@@ -193,28 +200,236 @@ fn edge_margin(cells: &std::collections::HashMap<(i32, i32), f32>, a: IVec2, b: 
     (n > 0.0).then(|| sum / n)
 }
 
-/// Front ribbons: colour by margin (contested hot and thick), thickness floored to a few pixels.
-pub(crate) fn build_front_lines(geo: &mut Geo, front: &FrontlineState, px_per_tile: f32, contest_band: f32) {
+/// Chaikin corner-cutting — softens tile-edge polylines into readable fronts.
+#[must_use]
+pub(crate) fn chaikin_smooth(points: &[Vec2], closed: bool, iters: u32) -> Vec<Vec2> {
+    if points.len() < 2 || iters == 0 {
+        return points.to_vec();
+    }
+    let mut pts = points.to_vec();
+    for _ in 0..iters {
+        let n = pts.len();
+        if n < 2 {
+            break;
+        }
+        let mut next = Vec::with_capacity(n * 2);
+        if !closed {
+            next.push(pts[0]);
+        }
+        let pairs = if closed { n } else { n.saturating_sub(1) };
+        for i in 0..pairs {
+            let a = pts[i];
+            let b = pts[(i + 1) % n];
+            next.push(a.lerp(b, 0.25));
+            next.push(a.lerp(b, 0.75));
+        }
+        if !closed {
+            next.push(pts[n - 1]);
+        }
+        pts = next;
+    }
+    pts
+}
+
+fn push_arrow(geo: &mut Geo, a: Vec2, b: Vec2, toward: Vec2, size: f32, z: f32, col: Rgba) {
+    let d = b - a;
+    let len = d.length();
+    if len < 1e-4 {
+        return;
+    }
+    let dir = d / len;
+    let tip = (a + b) * 0.5 + toward * (size * 0.55);
+    let base = tip - toward * size;
+    let side = Vec2::new(-toward.y, toward.x) * (size * 0.45);
+    geo.tri(tip, base + side, base - side, z, col);
+    let _ = dir;
+}
+
+/// Front ribbons: Chaikin-smoothed two-tone stroke + glow; contested stretches pulse.
+pub(crate) fn build_front_lines(
+    geo: &mut Geo,
+    front: &FrontlineState,
+    px_per_tile: f32,
+    contest_band: f32,
+    pulse_t: f32,
+) {
+    let pressure = 1.0 + front.flux * 0.55;
+    let pulse = (pulse_t * std::f32::consts::TAU * 0.7).sin() * 0.5 + 0.5;
     for seg in &front.segments {
         let margins: std::collections::HashMap<(i32, i32), f32> =
             seg.cells.iter().map(|c| ((c.tile.x, c.tile.y), c.margin)).collect();
         for pl in &seg.polylines {
-            let base = faction_color(pl.left_slot);
-            let other = faction_color(pl.right_slot);
+            let left_col = faction_color(pl.left_slot);
+            let right_col = faction_color(pl.right_slot);
+            let raw: Vec<Vec2> = pl.points.iter().map(|p| p.as_vec2()).collect();
+            if raw.len() < 2 {
+                continue;
+            }
+            // Sample firmness on original edges, then paint along the smoothed path.
+            let mut edge_samples: Vec<(Vec2, Vec2, f32)> = Vec::new();
             let mut edges: Vec<(IVec2, IVec2)> = pl.points.windows(2).map(|w| (w[0], w[1])).collect();
             if pl.closed && pl.points.len() > 2 {
                 edges.push((pl.points[pl.points.len() - 1], pl.points[0]));
             }
-            for (a, b) in edges {
-                let m = edge_margin(&margins, a, b).unwrap_or(1.0);
-                // 0 = dead even, 1 = firm.
+            for (a, b) in &edges {
+                let m = edge_margin(&margins, *a, *b).unwrap_or(1.0);
                 let firm = (m / contest_band.max(1e-3)).clamp(0.0, 1.0);
-                let hot = [1.0, 0.35, 0.1, 0.95];
-                let col = lerp_col(hot, with_alpha(lerp_col(base, other, 0.35), 0.9), firm);
-                let width = (0.34 - 0.18 * firm).max(px_to_tiles(2.5, px_per_tile));
-                geo.line(a.as_vec2(), b.as_vec2(), width, FRONT_Z, col);
+                edge_samples.push((a.as_vec2(), b.as_vec2(), firm));
+            }
+            let smooth = chaikin_smooth(&raw, pl.closed, 2);
+            let n = smooth.len();
+            let segs = if pl.closed { n } else { n.saturating_sub(1) };
+            for i in 0..segs {
+                let a = smooth[i];
+                let b = smooth[(i + 1) % n];
+                let mid = (a + b) * 0.5;
+                let firm = edge_samples
+                    .iter()
+                    .map(|(ea, eb, f)| {
+                        let ab = *eb - *ea;
+                        let t = if ab.length_squared() < 1e-8 {
+                            0.0
+                        } else {
+                            ((mid - *ea).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+                        };
+                        let closest = *ea + ab * t;
+                        ((mid - closest).length_squared(), *f)
+                    })
+                    .min_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|(_, f)| f)
+                    .unwrap_or(1.0);
+                let d = b - a;
+                let len = d.length();
+                if len < 1e-5 {
+                    continue;
+                }
+                let nrm = Vec2::new(-d.y, d.x) / len;
+                // Thickness: contested thick, firm thin; pressure (front flux) scales both.
+                let width = ((0.38 - 0.16 * firm) * pressure).max(px_to_tiles(2.4, px_per_tile));
+                let half = width * 0.5;
+                // Soft glow under the ribbon.
+                let glow_a = if firm < 0.4 { 0.18 + 0.14 * pulse } else { 0.10 };
+                geo.line(a, b, width * 2.2, FRONT_Z - 0.002, [1.0, 0.45, 0.15, glow_a]);
+                // Two-tone: left of travel = left_slot, right = right_slot.
+                let la = a - nrm * half * 0.15;
+                let lb = b - nrm * half * 0.15;
+                let ra = a + nrm * half * 0.15;
+                let rb = b + nrm * half * 0.15;
+                geo.line(la, lb, half, FRONT_Z, with_alpha(left_col, 0.88));
+                geo.line(ra, rb, half, FRONT_Z, with_alpha(right_col, 0.88));
+                // Contested: flowing dash / pulse on the centreline.
+                if firm < 0.4 {
+                    let phase = (mid.x + mid.y) * 0.55 + pulse_t * 2.4;
+                    let on = ((phase.sin() * 0.5 + 0.5) > 0.35) || pulse > 0.65;
+                    if on {
+                        let hot = [1.0, 0.32, 0.08, 0.55 + 0.35 * pulse];
+                        geo.line(a, b, width * 0.35, FRONT_Z + 0.002, hot);
+                    }
+                }
+                // Firm stretches: chevrons push toward the weaker (right) side.
+                if firm > 0.55 && len > 0.35 {
+                    let step = 1.1_f32;
+                    let mut t = 0.35;
+                    while t < len - 0.25 {
+                        let p0 = a + d * ((t - 0.12) / len);
+                        let p1 = a + d * ((t + 0.12) / len);
+                        push_arrow(
+                            geo,
+                            p0,
+                            p1,
+                            nrm,
+                            (width * 0.85).clamp(0.12, 0.45),
+                            FRONT_Z + 0.003,
+                            with_alpha(left_col, 0.75),
+                        );
+                        t += step;
+                    }
+                }
             }
         }
+    }
+}
+
+/// Short-lived contact flashes from [`CombatContactFlashBook`] (MP-3).
+pub(crate) fn build_contact_flashes(
+    geo: &mut Geo,
+    book: &CombatContactFlashBook,
+    px_per_tile: f32,
+    pulse_t: f32,
+) {
+    let pulse = (pulse_t * std::f32::consts::TAU * 2.0).sin() * 0.5 + 0.5;
+    let w = px_to_tiles(2.0, px_per_tile).max(0.08);
+    for f in &book.flashes {
+        let c = f.tile.as_vec2() + Vec2::splat(0.5);
+        let r = if f.destroyed { 0.55 + 0.2 * pulse } else { 0.35 + 0.12 * pulse };
+        let col = if f.destroyed {
+            [1.0, 0.2, 0.08, 0.7 + 0.25 * pulse]
+        } else {
+            [1.0, 0.75, 0.2, 0.45 + 0.35 * pulse]
+        };
+        let ring: Vec<Vec2> = (0..12)
+            .map(|i| {
+                let ang = std::f32::consts::TAU * (i as f32) / 12.0;
+                c + Vec2::new(ang.cos(), ang.sin()) * r
+            })
+            .collect();
+        geo.fan(c, &ring, CONTACT_Z, with_alpha(col, col[3] * 0.35));
+        geo.polyline(&ring, true, w, CONTACT_Z + 0.001, col);
+    }
+}
+
+/// Soft per-cell territory tint from ownership (alpha by control; contested get a hatch).
+pub(crate) fn build_territory_tints(geo: &mut Geo, ownership: &[(IVec2, CellOwnership)]) {
+    for (tile, o) in ownership {
+        let lo = tile.as_vec2();
+        let hi = lo + Vec2::ONE;
+        // Soft wash — not flat blocks: alpha tracks control strength.
+        let a = if o.contested {
+            0.10 + 0.16 * o.owner_control.clamp(0.0, 1.0)
+        } else {
+            0.06 + 0.18 * o.owner_control.clamp(0.0, 1.0)
+        };
+        let fill = with_alpha(faction_color(o.owner), a);
+        geo.quad(
+            Vec2::new(lo.x, lo.y),
+            Vec2::new(hi.x, lo.y),
+            Vec2::new(hi.x, hi.y),
+            Vec2::new(lo.x, hi.y),
+            TERRITORY_Z,
+            fill,
+        );
+        if o.contested {
+            let hatch = with_alpha(faction_color(o.rival.map_or(o.owner, |(r, _)| r)), 0.28);
+            let w = 0.06;
+            geo.line(lo, hi, w, TERRITORY_Z + 0.001, hatch);
+            geo.line(Vec2::new(lo.x, hi.y), Vec2::new(hi.x, lo.y), w, TERRITORY_Z + 0.001, hatch);
+        }
+    }
+}
+
+/// Faint ZoC rings from each formation's control radius (kind + strength).
+pub(crate) fn build_zoc_halos(
+    geo: &mut Geo,
+    formations: &[(Entity, &Formation)],
+    balance: &FrontBalance,
+    px_per_tile: f32,
+) {
+    let stroke = px_to_tiles(1.25, px_per_tile).max(0.04);
+    for (_, f) in formations {
+        let r0 = balance.metres_to_tiles(balance.unit(f.kind).control_radius_m);
+        let r = (r0 * (0.5 + 0.5 * f.strength)).max(1.0);
+        let c = f.tile.as_vec2() + Vec2::splat(0.5);
+        let a = (0.12 + 0.22 * f.strength * (0.5 + 0.5 * f.morale)).clamp(0.08, 0.35);
+        let col = with_alpha(faction_color(f.faction_slot), a);
+        let ring: Vec<Vec2> = (0..24)
+            .map(|i| {
+                let ang = std::f32::consts::TAU * (i as f32) / 24.0;
+                c + Vec2::new(ang.cos(), ang.sin()) * r
+            })
+            .collect();
+        // Soft fill under the ring so the halo reads at distance without a hard disc.
+        geo.fan(c, &ring, ZOC_Z, with_alpha(faction_color(f.faction_slot), a * 0.35));
+        geo.polyline(&ring, true, stroke, ZOC_Z + 0.001, col);
     }
 }
 
@@ -374,27 +589,53 @@ pub fn symbol_size_tiles(px_per_tile: f32) -> f32 {
     px_to_tiles(SYMBOL_PX, px_per_tile).clamp(SYMBOL_MIN_TILES, SYMBOL_MAX_TILES)
 }
 
-/// One APP-6-style symbol. `friend`: rectangle frame; otherwise diamond.
-pub(crate) fn build_formation_symbol(geo: &mut Geo, f: &Formation, friend: bool, selected: bool, px_per_tile: f32) {
+/// One APP-6-style symbol from the shared [`UnitSymbol`] contract (MP-4).
+pub(crate) fn build_formation_symbol(
+    geo: &mut Geo,
+    f: &Formation,
+    viewer_slot: u8,
+    selected: bool,
+    px_per_tile: f32,
+    pulse_t: f32,
+) {
+    let sym = UnitSymbol::from_formation(viewer_slot, f);
     let s = symbol_size_tiles(px_per_tile);
-    let c = f.tile.as_vec2() + Vec2::splat(0.5);
+    let c = sym.tile.as_vec2() + Vec2::splat(0.5);
     let half = s * 0.5;
     let line_w = px_to_tiles(1.6, px_per_tile).min(s * 0.2);
-    let fill = with_alpha(faction_color(f.faction_slot), 0.62);
+    let fill = with_alpha(faction_color(sym.faction_slot), 0.62);
     let edge = [0.05, 0.05, 0.08, 1.0];
     let ink = [0.97, 0.97, 0.97, 1.0];
     let z = SYMBOL_Z;
-    if friend {
+    if sym.friend_frame() {
         let (a, b, d, e) = (c + Vec2::new(-half, -half * 0.75), c + Vec2::new(half, -half * 0.75), c + Vec2::new(half, half * 0.75), c + Vec2::new(-half, half * 0.75));
         geo.quad(a, b, d, e, z, fill);
         geo.polyline(&[a, b, d, e], true, line_w, z + 0.001, edge);
     } else {
+        // Hostile diamond (Neutral/Unknown reuse diamond until dedicated frames ship).
         let r = half * 1.1;
         let pts = [c + Vec2::new(0.0, -r), c + Vec2::new(r, 0.0), c + Vec2::new(0.0, r), c + Vec2::new(-r, 0.0)];
         geo.quad(pts[0], pts[1], pts[2], pts[3], z, fill);
         geo.polyline(&pts, true, line_w, z + 0.001, edge);
     }
-    unit_icon(geo, f.kind, c, half * 0.45, line_w, z + 0.002, ink);
+    // Engaged / broken: pulse contact halo (hotter when broken).
+    if sym.status.engaged || sym.status.broken {
+        let pulse = (pulse_t * std::f32::consts::TAU * 1.4).sin() * 0.5 + 0.5;
+        let r = half * (1.25 + 0.18 * pulse);
+        let ring: Vec<Vec2> = (0..16)
+            .map(|i| {
+                let ang = std::f32::consts::TAU * (i as f32) / 16.0;
+                c + Vec2::new(ang.cos(), ang.sin()) * r
+            })
+            .collect();
+        let col = if sym.status.broken {
+            [0.95, 0.55, 0.15, 0.5 + 0.35 * pulse]
+        } else {
+            [1.0, 0.35 + 0.25 * pulse, 0.08, 0.55 + 0.35 * pulse]
+        };
+        geo.polyline(&ring, true, line_w * 1.4, z - 0.002, col);
+    }
+    unit_icon(geo, sym.kind, c, half * 0.45, line_w, z + 0.002, ink);
 
     // Strength (green to red) and morale (blue) bars under the frame.
     let bar_h = (s * 0.09).max(px_to_tiles(2.0, px_per_tile));
@@ -552,6 +793,7 @@ pub(crate) struct FrontOverlaySources<'w, 's> {
     missions: Option<Res<'w, MissionBook>>,
     drone_tool: Option<Res<'w, DroneAoTool>>,
     ballistic: Option<Res<'w, BallisticPresentFrame>>,
+    contacts: Option<Res<'w, CombatContactFlashBook>>,
     formations: Query<'w, 's, (Entity, &'static Formation)>,
 }
 
@@ -578,10 +820,27 @@ impl FrontOverlaySources<'_, '_> {
         fs
     }
 
-    /// Content key: books, formations, selection, drag box, markers and the zoom band at `px`.
-    pub(crate) fn content_key(&self, px: f32) -> u64 {
+    /// Content key: books, formations, selection, drag box, markers, zoom band, and front pulse.
+    pub(crate) fn content_key(&self, px: f32, pulse_t: f32) -> u64 {
         let settings = self.settings();
-        let mut key = mix64(zoom_band(px) as u64 ^ (u64::from(settings.fronts) | u64::from(settings.theaters) << 1 | u64::from(settings.pressure) << 2 | u64::from(settings.formations) << 3 | u64::from(settings.labels) << 4) << 40);
+        let mut key = mix64(
+            zoom_band(px) as u64
+                ^ (u64::from(settings.fronts)
+                    | u64::from(settings.theaters) << 1
+                    | u64::from(settings.pressure) << 2
+                    | u64::from(settings.formations) << 3
+                    | u64::from(settings.labels) << 4
+                    | u64::from(settings.territory) << 5
+                    | u64::from(settings.zoc) << 6)
+                    << 40,
+        );
+        // Contested dash / engaged halo animate ~5 Hz.
+        let needs_pulse = settings.fronts
+            || self.sorted_formations().iter().any(|(_, f)| f.engaged)
+            || self.contacts.as_deref().is_some_and(|c| !c.flashes.is_empty());
+        if needs_pulse {
+            key = mix64(key ^ ((pulse_t * 5.0).floor() as i64 as u64));
+        }
         if let Some(f) = self.front.as_deref() {
             key = mix64(key ^ f.revision);
         }
@@ -603,8 +862,20 @@ impl FrontOverlaySources<'_, '_> {
                     ^ ((f.morale * 32.0) as u64) << 46
                     ^ (f.posture as u64) << 52
                     ^ ((f.dug_in * 8.0) as u64) << 56
+                    ^ u64::from(f.engaged) << 60
                     ^ f.target.map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16),
             );
+        }
+        if let Some(c) = self.contacts.as_deref() {
+            key = mix64(key ^ c.flashes.len() as u64);
+            for f in &c.flashes {
+                key = mix64(
+                    key ^ (f.tile.x as u32 as u64)
+                        ^ (f.tile.y as u32 as u64) << 16
+                        ^ f.until_tick << 32
+                        ^ u64::from(f.destroyed) << 48,
+                );
+            }
         }
         for e in &self.selected() {
             key = mix64(key ^ e.to_bits());
@@ -658,11 +929,21 @@ impl FrontOverlaySources<'_, '_> {
     }
 
     /// Tile-space geometry of every enabled layer at `px` screen pixels per tile.
-    pub(crate) fn build_geometry(&self, px: f32) -> Geo {
+    pub(crate) fn build_geometry(&self, px: f32, pulse_t: f32) -> Geo {
         let settings = self.settings();
         let contest_band = self.balance.as_deref().map_or(0.3, |b| b.front.contest_band);
         let selected = self.selected();
         let mut geo = Geo::default();
+        if settings.territory {
+            if let Some(f) = self.front.as_deref() {
+                build_territory_tints(&mut geo, &f.ownership);
+            }
+        }
+        if settings.zoc {
+            if let Some(b) = self.balance.as_deref() {
+                build_zoc_halos(&mut geo, &self.sorted_formations(), b, px);
+            }
+        }
         if settings.theaters {
             if let Some(t) = self.theaters.as_deref() {
                 build_theater_outlines(&mut geo, t, px);
@@ -670,7 +951,7 @@ impl FrontOverlaySources<'_, '_> {
         }
         if settings.fronts {
             if let Some(f) = self.front.as_deref() {
-                build_front_lines(&mut geo, f, px, contest_band);
+                build_front_lines(&mut geo, f, px, contest_band, pulse_t);
             }
         }
         if settings.pressure {
@@ -703,9 +984,26 @@ impl FrontOverlaySources<'_, '_> {
                 build_ballistic_present(&mut geo, b, px);
             }
         }
+        if let Some(c) = self.contacts.as_deref() {
+            build_contact_flashes(&mut geo, c, px, pulse_t);
+        }
+        // MP-5 zoom band: APP-6 symbols far; near zoom defers to formation_view vehicle sprites
+        // (selected units keep a symbol so the selection ring still reads).
         if settings.formations {
+            let near = px >= crate::presentation::FORMATION_VEHICLE_PX_MIN;
             for (e, f) in &self.sorted_formations() {
-                build_formation_symbol(&mut geo, f, f.faction_slot == PLAYER_SLOT, selected.contains(e), px);
+                let is_sel = selected.contains(e);
+                if near && !is_sel {
+                    continue;
+                }
+                build_formation_symbol(
+                    &mut geo,
+                    f,
+                    PLAYER_SLOT,
+                    is_sel,
+                    px,
+                    pulse_t,
+                );
             }
         }
         if let Some((lo, hi)) = self.drag_rect() {
@@ -724,6 +1022,7 @@ pub(crate) fn sync_world_map_front_overlay(
     base: Res<State<BaseState>>,
     mode: Option<Res<WorldPresentationMode>>,
     src: FrontOverlaySources,
+    time: Res<Time>,
     trace: Option<Res<MainWorldCameraOrthoTrace>>,
     mut layer: Query<(Entity, &mut Visibility, &Mesh2d), With<WorldMapFrontLayer>>,
     labels: Query<Entity, With<WorldMapFrontLabel>>,
@@ -748,14 +1047,15 @@ pub(crate) fn sync_world_map_front_overlay(
     let default_trace = MainWorldCameraOrthoTrace::default();
     let px = px_per_tile(trace.as_deref().unwrap_or(&default_trace));
     let markers = src.markers();
-    let key = src.content_key(px);
+    let pulse_t = time.elapsed_secs();
+    let key = src.content_key(px, pulse_t);
     let theaters = src.theaters.as_ref();
     let pressure = src.pressure.as_ref();
 
     let material = state.material.get_or_insert_with(|| materials.add(ColorMaterial::from_color(Color::WHITE))).clone();
 
     if state.built_key != Some(key) {
-        let geo = src.build_geometry(px);
+        let geo = src.build_geometry(px, pulse_t);
         state.has_geometry = crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, geo.into_mesh());
 
         for e in &labels {
@@ -878,22 +1178,32 @@ mod tests {
     fn contested_front_is_hotter_and_thicker_than_a_firm_one() {
         let mut hot = Geo::default();
         let mut firm = Geo::default();
-        build_front_lines(&mut hot, &front_with_margin(0.02), 20.0, 0.3);
-        build_front_lines(&mut firm, &front_with_margin(0.9), 20.0, 0.3);
+        build_front_lines(&mut hot, &front_with_margin(0.02), 20.0, 0.3, 0.0);
+        build_front_lines(&mut firm, &front_with_margin(0.9), 20.0, 0.3, 0.0);
         assert!(!hot.positions.is_empty() && !firm.positions.is_empty());
-        // Hot is red-dominant; firm blends the faction colours (blue-ish).
-        assert!(hot.colors[0][0] > 0.9 && firm.colors[0][0] < 0.6, "{:?} vs {:?}", hot.colors[0], firm.colors[0]);
+        // Contested glow is red-hot; firm two-tone starts with a soft glow then faction colours.
+        assert!(hot.colors.iter().any(|c| c[0] > 0.9 && c[1] < 0.55), "{:?}", hot.colors[0]);
+        assert!(firm.colors.len() > hot.colors.len() / 2, "firm draws two-tone + arrows");
         let width = |g: &Geo| (g.positions[1][0] - g.positions[0][0]).abs().max((g.positions[1][1] - g.positions[0][1]).abs());
-        assert!(width(&hot) > width(&firm));
+        assert!(width(&hot) >= width(&firm) * 0.9, "contested glow at least as wide");
+    }
+
+    #[test]
+    fn chaikin_adds_points_and_preserves_ends() {
+        let raw = [Vec2::new(0.0, 0.0), Vec2::new(0.0, 4.0), Vec2::new(0.0, 8.0)];
+        let s = chaikin_smooth(&raw, false, 2);
+        assert!(s.len() > raw.len());
+        assert!((s[0] - raw[0]).length() < 1e-5);
+        assert!((s[s.len() - 1] - raw[2]).length() < 1e-5);
     }
 
     #[test]
     fn friend_and_hostile_frames_differ_and_every_kind_has_an_icon() {
         let mut f = Formation::new(0, UnitKind::Infantry, IVec2::new(5, 5));
         let (mut a, mut b) = (Geo::default(), Geo::default());
-        build_formation_symbol(&mut a, &f, true, false, 10.0);
+        build_formation_symbol(&mut a, &f, 0, false, 10.0, 0.0);
         f.faction_slot = 1;
-        build_formation_symbol(&mut b, &f, false, false, 10.0);
+        build_formation_symbol(&mut b, &f, 0, false, 10.0, 0.0);
         assert_ne!(a.positions, b.positions);
         for kind in UnitKind::ALL {
             let mut with = Geo::default();
@@ -922,5 +1232,50 @@ mod tests {
         let near = |g: &Geo, p: Vec2| g.positions.iter().any(|v| (Vec2::new(v[0], v[1]) - p).length() < 1.5);
         assert!(near(&bad, Vec2::new(2.5, 2.5)) && !near(&bad, Vec2::new(8.5, 8.5)));
         assert!(near(&ok, Vec2::new(8.5, 8.5)));
+    }
+
+    #[test]
+    fn territory_tint_alpha_tracks_control_and_contested_adds_hatch() {
+        let firm = CellOwnership {
+            owner: 0,
+            owner_control: 0.9,
+            rival: None,
+            contested: false,
+        };
+        let weak = CellOwnership {
+            owner: 0,
+            owner_control: 0.3,
+            rival: None,
+            contested: false,
+        };
+        let contest = CellOwnership {
+            owner: 0,
+            owner_control: 0.55,
+            rival: Some((1, 0.45)),
+            contested: true,
+        };
+        let (mut a, mut b, mut c) = (Geo::default(), Geo::default(), Geo::default());
+        build_territory_tints(&mut a, &[(IVec2::new(0, 0), firm)]);
+        build_territory_tints(&mut b, &[(IVec2::new(1, 0), weak)]);
+        build_territory_tints(&mut c, &[(IVec2::new(2, 0), contest)]);
+        assert!(a.colors[0][3] > b.colors[0][3], "stronger control → higher alpha");
+        assert!(c.positions.len() > a.positions.len(), "contested adds hatch strokes");
+    }
+
+    #[test]
+    fn zoc_halo_draws_a_ring_scaled_by_strength() {
+        let bal = FrontBalance::default();
+        let strong = Formation::new(0, UnitKind::Armor, IVec2::new(4, 4));
+        let mut weak = Formation::new(1, UnitKind::Infantry, IVec2::new(10, 10));
+        weak.strength = 0.2;
+        let (mut a, mut b) = (Geo::default(), Geo::default());
+        build_zoc_halos(&mut a, &[(Entity::from_bits(1), &strong)], &bal, 16.0);
+        build_zoc_halos(&mut b, &[(Entity::from_bits(2), &weak)], &bal, 16.0);
+        assert!(!a.positions.is_empty() && !b.positions.is_empty());
+        let span = |g: &Geo| {
+            let xs: Vec<f32> = g.positions.iter().map(|p| p[0]).collect();
+            xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
+        };
+        assert!(span(&a) > span(&b), "armor ZoC wider than weak infantry");
     }
 }

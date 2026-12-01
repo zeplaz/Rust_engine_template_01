@@ -1,4 +1,4 @@
-//! One faction growth step. Reads stance, threat, and the town gates.
+//! One faction growth step. Reads relations, threat, and the town gates.
 //! Writes one `growth:` proposal. Does not write the logistics graph, occupation, or player rows.
 
 use std::collections::HashMap;
@@ -6,19 +6,17 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::construction::{
-    building_may_occupy_water, land_building_blocked_on_water, PendingConstructionQueue,
-    PowerLineDamageBook,
+    building_may_occupy_water, land_building_blocked_on_water, PowerLineDamageBook,
 };
 use crate::infrastructure::utility::{plant_reaches_consumer, UtilityGraph};
+use crate::strategic::relations::{EngagementPosture, FactionRelationBook};
 use crate::strategic::{
     haul_crosses_town_flow, sample_overlay_site, ChunkStrategicOverlay, Faction, FrontlineState,
-    HaulTrafficClass, LogisticsAiRuntime, SiteSampleLabel,
-    MAX_STRATEGIC_FACTION_SLOTS,
+    HaulTrafficClass, LogisticsAiRuntime, SiteSampleLabel, MAX_STRATEGIC_FACTION_SLOTS,
 };
 
 use super::actors::{BuildingUsage, GrowthActorLayer, GrowthReasonCode};
 use super::district::{DistrictBook, DistrictRecord};
-use super::execute::approve_growth_proposal_into_pending;
 use super::growth::{GrowthProposal, GrowthProposalQueue};
 use super::ids::{ArchetypeId, DistrictId};
 use super::need_utility::rank_town_need;
@@ -26,40 +24,6 @@ use super::town::{town_allows_entry, town_allows_vehicle, TownBook, TownRecord};
 
 /// Chebyshev tiles from a town center. A defensive site must sit inside this range.
 pub const THREAT_RANGE_TILES: i32 = 16;
-
-/// Pair stance. Missing pairs are neutral. This is not a town access policy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FactionPairStance {
-    Ally,
-    Enemy,
-    Neutral,
-}
-
-#[derive(Resource, Clone, Debug, Default)]
-pub struct FactionStanceBook {
-    pairs: HashMap<(u8, u8), FactionPairStance>,
-}
-
-impl FactionStanceBook {
-    pub fn set_pair(&mut self, a: u8, b: u8, stance: FactionPairStance) {
-        if a == b {
-            return;
-        }
-        self.pairs.insert((a, b), stance);
-        self.pairs.insert((b, a), stance);
-    }
-
-    #[must_use]
-    pub fn stance(&self, a: u8, b: u8) -> FactionPairStance {
-        if a == b {
-            return FactionPairStance::Neutral;
-        }
-        self.pairs
-            .get(&(a, b))
-            .copied()
-            .unwrap_or(FactionPairStance::Neutral)
-    }
-}
 
 /// One overlay cell. The step keeps the winning cell only.
 #[derive(Clone, Copy, Debug)]
@@ -79,7 +43,7 @@ pub struct GrowthCellRead {
 pub struct FactionGrowthLook<'a> {
     pub towns: &'a TownBook,
     pub districts: &'a DistrictBook,
-    pub stance: &'a FactionStanceBook,
+    pub relations: &'a FactionRelationBook,
     pub resources: f32,
     pub threat_tiles: &'a [IVec2],
     pub shot_targets: &'a [IVec2],
@@ -141,7 +105,7 @@ fn defend_town(town: &TownRecord, look: &FactionGrowthLook<'_>) -> Option<Growth
 fn help_ally(town: &TownRecord, look: &FactionGrowthLook<'_>) -> Option<GrowthProposal> {
     let haul = look.haul?;
     let helper = (0..MAX_STRATEGIC_FACTION_SLOTS as u8).find(|slot| {
-        *slot != town.faction && look.stance.stance(*slot, town.faction) == FactionPairStance::Ally
+        *slot != town.faction && look.relations.friendly(*slot, town.faction)
     })?;
     if !town_allows_entry(town, helper, haul.clearance) {
         return None;
@@ -444,7 +408,7 @@ pub struct FactionGrowthSenseFrame {
     pub stockpile_fill_ratio: f32,
     pub industrial_output_proxy: f32,
     pub contested_chunks: Vec<IVec2>,
-    pub stance: FactionStanceBook,
+    pub relations: FactionRelationBook,
     pub resources: f32,
     pub path_stock_ok: bool,
     pub ready: bool,
@@ -523,7 +487,7 @@ pub fn publish_faction_growth_sense_system(
     logistics_ai: Option<Res<LogisticsAiRuntime>>,
     haul: Option<Res<HaulTrafficClass>>,
     latch: Res<GrowthPathStockLatch>,
-    stance: Option<Res<FactionStanceBook>>,
+    relations: Option<Res<FactionRelationBook>>,
     mut frame: ResMut<FactionGrowthSenseFrame>,
 ) {
     let mut threat_tiles = Vec::new();
@@ -563,7 +527,7 @@ pub fn publish_faction_growth_sense_system(
     frame.stockpile_fill_ratio = stockpile_fill_ratio;
     frame.industrial_output_proxy = industrial_output_proxy;
     frame.haul = haul.as_deref().copied();
-    frame.stance = stance.as_deref().cloned().unwrap_or_default();
+    frame.relations = relations.as_deref().cloned().unwrap_or_default();
     frame.path_stock_ok = latch.path_stock_ok;
     frame.ready = false; // power + resources stages still pending
 }
@@ -593,6 +557,7 @@ pub fn publish_faction_growth_power_sense_system(
 }
 
 /// Act stage: settlement books + sense frame + water probe (≤8 params).
+/// Enqueues one proposal; `apply_auto_build_policy_system` (or Manual approve) drains it.
 pub fn faction_growth_step_system(
     towns: Option<Res<TownBook>>,
     districts: Option<Res<DistrictBook>>,
@@ -600,11 +565,8 @@ pub fn faction_growth_step_system(
     sense: Res<FactionGrowthSenseFrame>,
     water_probe: crate::systems::water::WaterTileProbe,
     queue: Option<ResMut<GrowthProposalQueue>>,
-    pending: Option<ResMut<PendingConstructionQueue>>,
 ) {
-    let (Some(towns), Some(districts), Some(mut queue), Some(mut pending)) =
-        (towns, districts, queue, pending)
-    else {
+    let (Some(towns), Some(districts), Some(mut queue)) = (towns, districts, queue) else {
         return;
     };
     if !sense.ready || !sense.path_stock_ok {
@@ -623,7 +585,7 @@ pub fn faction_growth_step_system(
     let look = FactionGrowthLook {
         towns: &towns,
         districts: &districts,
-        stance: &sense.stance,
+        relations: &sense.relations,
         resources: sense.resources,
         threat_tiles: &sense.threat_tiles,
         shot_targets: &sense.shot_targets,
@@ -638,8 +600,6 @@ pub fn faction_growth_step_system(
         return;
     };
     queue.enqueue(proposal);
-    let index = queue.proposals.len() - 1;
-    let _ = approve_growth_proposal_into_pending(&mut queue, index, &mut pending);
 }
 
 #[cfg(test)]
@@ -648,6 +608,9 @@ mod tests {
     use crate::entities::MilitaryCivilian;
     use crate::construction::{
         PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind,
+    };
+    use crate::strategic::settlement::{
+        apply_auto_build_policy_system, AutoBuildPolicyBook,
     };
     use crate::strategic::settlement::district::{add_admin_zone, stamp_core_rings};
     use crate::strategic::settlement::execute::pending_blueprint_from_growth_proposal;
@@ -660,7 +623,7 @@ mod tests {
     fn init_growth_sense_resources(app: &mut App) {
         app.init_resource::<GrowthPathStockLatch>()
             .init_resource::<FactionGrowthSenseFrame>()
-            .init_resource::<FactionStanceBook>();
+            .init_resource::<FactionRelationBook>();
     }
 
     fn insert_finite_haul_and_stock(app: &mut App) {
@@ -778,7 +741,7 @@ mod tests {
     fn look<'a>(
         towns: &'a TownBook,
         districts: &'a DistrictBook,
-        stance: &'a FactionStanceBook,
+        relations: &'a FactionRelationBook,
         threats: &'a [IVec2],
         haul: Option<HaulTrafficClass>,
         is_water: &'a dyn Fn(IVec2) -> bool,
@@ -786,7 +749,7 @@ mod tests {
         FactionGrowthLook {
             towns,
             districts,
-            stance,
+            relations,
             resources: 12.0,
             threat_tiles: threats,
             shot_targets: &[],
@@ -803,12 +766,12 @@ mod tests {
     fn twn_ai_one_growth_site() {
         let dry = |_tile: IVec2| false;
         let (towns, districts) = satisfied_town(TownAccessPolicy::FreeLabor);
-        let stance = FactionStanceBook::default();
+        let relations = FactionRelationBook::default();
         let near = [IVec2::new(12, 12)];
         let chosen = select_faction_growth(&look(
             &towns,
             &districts,
-            &stance,
+            &relations,
             &near,
             None,
             &dry,
@@ -823,14 +786,15 @@ mod tests {
         assert!(row.label.starts_with("growth:"));
 
         let far = [IVec2::new(10 + THREAT_RANGE_TILES + 1, 10)];
-        assert!(select_faction_growth(&look(&towns, &districts, &stance, &far, None, &dry)).is_none());
+        assert!(select_faction_growth(&look(&towns, &districts, &relations, &far, None, &dry)).is_none());
 
         let wet = |tile: IVec2| tile == IVec2::new(12, 12);
-        assert!(select_faction_growth(&look(&towns, &districts, &stance, &near, None, &wet)).is_none());
+        assert!(select_faction_growth(&look(&towns, &districts, &relations, &near, None, &wet)).is_none());
 
         let (closed_towns, closed_districts) = satisfied_town(TownAccessPolicy::MilitaryClosed);
-        let mut ally = FactionStanceBook::default();
-        ally.set_pair(2, 1, FactionPairStance::Ally);
+        let mut ally = FactionRelationBook::empty();
+        ally.set_posture(2, 1, EngagementPosture::DefendZone);
+        ally.set_posture(1, 2, EngagementPosture::DefendZone);
         let civilian = HaulTrafficClass {
             kind: MilitaryCivilian::Civilian,
             clearance: 2,
@@ -846,8 +810,9 @@ mod tests {
         ))
         .is_none());
 
-        let mut enemy = FactionStanceBook::default();
-        enemy.set_pair(2, 1, FactionPairStance::Enemy);
+        let mut enemy = FactionRelationBook::empty();
+        enemy.set_posture(2, 1, EngagementPosture::Contest);
+        enemy.set_posture(1, 2, EngagementPosture::Contest);
         let free_haul = HaulTrafficClass {
             kind: MilitaryCivilian::Civilian,
             clearance: 0,
@@ -863,7 +828,8 @@ mod tests {
         ))
         .is_none());
 
-        ally.set_pair(2, 1, FactionPairStance::Ally);
+        ally.set_posture(2, 1, EngagementPosture::DefendZone);
+        ally.set_posture(1, 2, EngagementPosture::DefendZone);
         let helped = select_faction_growth(&look(
             &towns,
             &districts,
@@ -892,7 +858,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<GrowthProposalQueue>()
-            .init_resource::<FactionStanceBook>()
+            .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<FactionRelationBook>()
             .insert_resource(towns)
             .insert_resource(districts)
             .insert_resource(PendingConstructionQueue {
@@ -930,6 +897,7 @@ mod tests {
                 publish_faction_growth_sense_system,
                 publish_faction_growth_power_sense_system,
                 faction_growth_step_system,
+                apply_auto_build_policy_system,
                 crate::strategic::settlement::commit_growth_pending_to_funnel_system,
                 tally,
             )
@@ -966,7 +934,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<GrowthProposalQueue>()
-            .init_resource::<FactionStanceBook>()
+            .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<FactionRelationBook>()
             .insert_resource(towns)
             .insert_resource(districts)
             .insert_resource(PendingConstructionQueue {
@@ -1014,6 +983,7 @@ mod tests {
                     to: 1,
                     link_id: 1,
                     throughput: 3.0,
+                    voltage: crate::infrastructure::VoltageClass::Medium,
                 }],
                 hydrated_from_snapshot: false,
             })
@@ -1040,6 +1010,7 @@ mod tests {
                 publish_faction_growth_sense_system,
                 publish_faction_growth_power_sense_system,
                 faction_growth_step_system,
+                apply_auto_build_policy_system,
                 crate::strategic::settlement::commit_growth_pending_to_funnel_system,
                 tally_perception_commits,
             )
@@ -1117,11 +1088,11 @@ mod tests {
         let town = towns.towns.get_mut(&TownId("ash".into())).expect("town");
         town.housing = 2;
         town.population = 9;
-        let stance = FactionStanceBook::default();
+        let relations = FactionRelationBook::default();
         let growth_look = FactionGrowthLook {
             towns: &towns,
             districts: &districts,
-            stance: &stance,
+            relations: &relations,
             resources: 12.0,
             threat_tiles: &[],
             shot_targets: &[],
@@ -1166,8 +1137,9 @@ mod tests {
         let (mut closed, closed_districts) = satisfied_town(TownAccessPolicy::RestrictedLabor);
         let record = closed.towns.get_mut(&TownId("ash".into())).expect("town");
         record.required_clearance = 0;
-        let mut ally = FactionStanceBook::default();
-        ally.set_pair(2, 1, FactionPairStance::Ally);
+        let mut ally = FactionRelationBook::empty();
+        ally.set_posture(2, 1, EngagementPosture::DefendZone);
+        ally.set_posture(1, 2, EngagementPosture::DefendZone);
         let haul = HaulTrafficClass {
             kind: MilitaryCivilian::Civilian,
             clearance: 0,
@@ -1211,7 +1183,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<GrowthProposalQueue>()
-            .init_resource::<FactionStanceBook>()
+            .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<FactionRelationBook>()
             .insert_resource(towns)
             .insert_resource(districts)
             .insert_resource(LogisticsAiRuntime {
@@ -1260,6 +1233,7 @@ mod tests {
                 publish_faction_growth_sense_system,
                 publish_faction_growth_power_sense_system,
                 faction_growth_step_system,
+                apply_auto_build_policy_system,
                 crate::strategic::settlement::commit_growth_pending_to_funnel_system,
                 tally,
             )

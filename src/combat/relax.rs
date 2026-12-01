@@ -22,8 +22,7 @@ use bevy::prelude::*;
 
 use super::balance::FrontBalance;
 use super::front::{Hostility, SlotControl};
-use super::front::hostility_from_stances;
-use crate::strategic::settlement::FactionStanceBook;
+use crate::strategic::relations::{hostility_from_relations, FactionRelationBook};
 use crate::strategic::{ChunkStrategicOverlay, Zone, ZoneKind, MAX_STRATEGIC_FACTION_SLOTS};
 use crate::systems::sim_control::SimTimeMicros;
 
@@ -340,7 +339,7 @@ fn add_zone_presence(z: &Zone, out: &mut BTreeMap<(i32, i32), SlotControl>) {
 /// Advance faction control by elapsed sim time (cadence: `control.relax_step_s`).
 pub fn control_relaxation_system(
     balance: Res<FrontBalance>,
-    stances: Option<Res<FactionStanceBook>>,
+    relations: Option<Res<FactionRelationBook>>,
     time: Option<Res<SimTimeMicros>>,
     mut state: ResMut<ControlRelaxation>,
     zones: Query<&Zone>,
@@ -392,7 +391,7 @@ pub fn control_relaxation_system(
     let Some(mut dense) = DenseRelax::from_overlays(overlays.iter(), &active, &presence) else {
         return;
     };
-    let hostility = hostility_from_stances(stances.as_deref());
+    let hostility = hostility_from_relations(relations.as_deref());
     let params = RelaxParams::from_balance(&balance);
     let sub_cap = hitch_relax_substep_cap(hitch.as_deref());
     let n = ((dt_s / params.max_substep_s).ceil() as usize).clamp(1, sub_cap);
@@ -459,7 +458,7 @@ mod tests {
 
     #[test]
     fn front_advances_under_one_sided_pressure() {
-        let h = Hostility::legacy_pair();
+        let h = Hostility::pair(0, 1);
         let mut g = strip(12, 6, 1.0, 0.25, 1.0);
         let start = boundary(&g);
         for _ in 0..600 {
@@ -470,7 +469,7 @@ mod tests {
 
     #[test]
     fn balanced_pressure_holds_the_line() {
-        let h = Hostility::legacy_pair();
+        let h = Hostility::pair(0, 1);
         let mut g = strip(12, 6, 1.0, 1.0, 1.0);
         let start = boundary(&g);
         for _ in 0..600 {
@@ -481,7 +480,7 @@ mod tests {
 
     #[test]
     fn starved_side_loses_ground() {
-        let h = Hostility::legacy_pair();
+        let h = Hostility::pair(0, 1);
         let mut g = strip(12, 6, 1.0, 1.0, 0.0);
         let start = boundary(&g);
         for _ in 0..900 {
@@ -492,7 +491,7 @@ mod tests {
 
     #[test]
     fn abandoned_ground_decays_with_half_life() {
-        let h = Hostility::legacy_pair();
+        let h = Hostility::pair(0, 1);
         let mut g = RelaxGrid::new();
         let mut c = RelaxCell::default();
         c.control[0] = 0.8;
@@ -508,7 +507,7 @@ mod tests {
 
     #[test]
     fn relaxation_is_deterministic_and_substep_stable() {
-        let h = Hostility::legacy_pair();
+        let h = Hostility::pair(0, 1);
         let mut a = strip(12, 6, 1.0, 0.4, 0.7);
         let mut b = a.clone();
         relax_step(&mut a, &h, &params(), 8.0);
@@ -521,7 +520,7 @@ mod tests {
     /// is bit-identical to the production early-out over a sparse hashed grid, multi-step.
     #[test]
     fn conc08_predicated_step_matches_early_out() {
-        let h = Hostility::legacy_pair();
+        let h = Hostility::pair(0, 1);
         let p = params();
         let mut g = RelaxGrid::new();
         let mut dead_slots = 0usize;

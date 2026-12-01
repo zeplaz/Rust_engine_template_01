@@ -61,7 +61,7 @@ pub struct LoadStubPath(pub String);
 
 impl Default for LoadStubPath {
     fn default() -> Self {
-        Self("saves/slot_0.ron".to_string())
+        Self(crate::io::save::DEFAULT_PLAY_SAVE_BUNDLE_DIR.to_string())
     }
 }
 
@@ -287,13 +287,13 @@ fn spawn_load_menu(
         ))
         .with_children(|parent| {
             parent.spawn((
-                Text::new("Load World (stub)"),
+                Text::new("Load World"),
                 tf(18.0),
                 TextColor(palette.bevy_primary_text()),
             ));
             parent.spawn((
                 Text::new(
-                    "No file picker yet — path is developer-configurable via LoadStubPath resource.",
+                    "Loads the Wave S bundle at LoadStubPath (default saves/play_slot_0). No file picker yet.",
                 ),
                 tf(13.0),
                 TextColor(palette.bevy_text_muted()),
@@ -310,10 +310,10 @@ fn spawn_load_menu(
             for (label, action) in [
                 ("Cancel", LoadMenuButtonAction::Cancel),
                 (
-                    "Open in editor (stub)",
+                    "Open in editor",
                     LoadMenuButtonAction::EditorStub,
                 ),
-                ("Load into game (stub)", LoadMenuButtonAction::SimStub),
+                ("Load into game", LoadMenuButtonAction::SimStub),
             ] {
                 parent
                     .spawn((
@@ -430,9 +430,6 @@ fn handle_main_menu_buttons(
             MainMenuButtonAction::OpenLoad => {
                 NextState::set_if_different(&mut *next_world_flow, WorldGenFlowState::LoadingSave);
                 NextState::set_if_different(&mut *next_menu, MainMenuState::Load);
-                info!(
-                    "Load World: procedural generation is disabled in this flow; deserialize when saves are wired."
-                );
             }
             MainMenuButtonAction::NewMapEditor => {
                 NextState::set_if_different(&mut *next_world_flow, WorldGenFlowState::Idle);
@@ -505,7 +502,7 @@ fn handle_load_menu_buttons(
     mut commands: Commands,
     world_roots: Query<Entity, With<WorldMarker>>,
     path: Res<LoadStubPath>,
-    mut next_base: ResMut<NextState<BaseState>>,
+    mut play_load: ResMut<crate::io::save::PlayLoadPending>,
     mut next_menu: ResMut<NextState<MainMenuState>>,
     mut next_world_flow: ResMut<NextState<WorldGenFlowState>>,
 ) {
@@ -519,24 +516,12 @@ fn handle_load_menu_buttons(
                 NextState::set_if_different(&mut *next_world_flow, WorldGenFlowState::Idle);
             }
             LoadMenuButtonAction::EditorStub => {
-                info!(
-                    "Open saved map in editor (stub): no file read yet — would load {:?}",
-                    path.0.as_str()
-                );
                 despawn_generated_world_entities(&mut commands, &world_roots);
-                NextState::set_if_different(&mut *next_world_flow, WorldGenFlowState::Idle);
-                NextState::set_if_different(&mut *next_base, BaseState::Editor);
-                NextState::set_if_different(&mut *next_menu, MainMenuState::MainMenu);
+                play_load.arm_editor(path.0.clone());
             }
             LoadMenuButtonAction::SimStub => {
-                info!(
-                    "Load stub: no file read yet — would load {:?}; entering simulation.",
-                    path.0.as_str()
-                );
                 despawn_generated_world_entities(&mut commands, &world_roots);
-                NextState::set_if_different(&mut *next_world_flow, WorldGenFlowState::Idle);
-                NextState::set_if_different(&mut *next_base, BaseState::Simulation);
-                NextState::set_if_different(&mut *next_menu, MainMenuState::MainMenu);
+                play_load.arm_sim(path.0.clone());
             }
         }
     }

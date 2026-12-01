@@ -22,10 +22,13 @@ use crate::systems::transport::{
     TransportEdgeRecord, TransportNetworkSnapshot, TransportNodeRecord, TRANSPORT_NETWORK_SCHEMA_V1,
 };
 
+use super::network_junction::{
+    centre, joins_on_existing, joins_on_new_polyline, plan_joins, ExistingSpanRef, JoinKind,
+    NewLineClass,
+};
+
 /// Longest span (tiles) between two nodes of one segment.
 pub const NODE_SPACING_TILES: f32 = 8.0;
-/// A line end this close (tiles) to another line joins it.
-const JOIN_SNAP_TILES: f32 = 0.75;
 
 /// What a segment is.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,38 +113,7 @@ pub struct CorridorNetwork {
     pub revision: u64,
 }
 
-fn centre(t: BuildSiteTile) -> Vec2 {
-    Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5)
-}
-
-fn tile_at(p: Vec2) -> BuildSiteTile {
-    BuildSiteTile { x: p.x.floor().max(0.0) as u32, z: p.y.floor().max(0.0) as u32 }
-}
-
-/// Parameter (0..1) of the closest point on `a→b` to `p`, and the distance to it.
-fn project(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
-    let d = b - a;
-    let l2 = d.length_squared();
-    if l2 < 1e-6 {
-        return (0.0, p.distance(a));
-    }
-    let t = ((p - a).dot(d) / l2).clamp(0.0, 1.0);
-    (t, p.distance(a + d * t))
-}
-
-/// Proper crossing of `a→b` and `c→d` (parameters on each), ends excluded.
-fn crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<(f32, f32)> {
-    let r = b - a;
-    let s = d - c;
-    let den = r.perp_dot(s);
-    if den.abs() < 1e-6 {
-        return None;
-    }
-    let t = (c - a).perp_dot(s) / den;
-    let u = (c - a).perp_dot(r) / den;
-    let inner = |x: f32| (0.02..=0.98).contains(&x);
-    (inner(t) && inner(u)).then_some((t, u))
-}
+use super::network_junction::tile_at;
 
 /// Straight line head → tail with a node at least every [`NODE_SPACING_TILES`].
 fn subdivide(head: BuildSiteTile, tail: BuildSiteTile) -> Vec<(f32, BuildSiteTile)> {
@@ -150,7 +122,16 @@ fn subdivide(head: BuildSiteTile, tail: BuildSiteTile) -> Vec<(f32, BuildSiteTil
     let mut out: Vec<(f32, BuildSiteTile)> = (0..=n)
         .map(|k| {
             let t = k as f32 / n as f32;
-            (t, if k == 0 { head } else if k == n { tail } else { tile_at(a + (b - a) * t) })
+            (
+                t,
+                if k == 0 {
+                    head
+                } else if k == n {
+                    tail
+                } else {
+                    tile_at(a + (b - a) * t)
+                },
+            )
         })
         .collect();
     out.dedup_by(|x, y| x.1 == y.1);
@@ -165,57 +146,60 @@ fn insert_node(nodes: &mut Vec<BuildSiteTile>, span: usize, tile: BuildSiteTile)
 }
 
 impl CorridorNetwork {
-    /// Adds a straight line head → tail, joined to existing lines of the same class. Returns the id.
+    /// Adds a straight line head → tail, joined via [`plan_joins`] (J-0 kernel). Returns the id.
     pub fn add_segment(&mut self, kind: CorridorKind, head: BuildSiteTile, tail: BuildSiteTile) -> Option<u32> {
         if head == tail {
             return None;
         }
-        let (a, b) = (centre(head), centre(tail));
-        // New line's nodes with their parameter along it (joins add more).
-        let mut new_nodes = subdivide(head, tail);
-        let new_limited = kind.limited_access();
-        for seg in &mut self.segments {
-            if seg.kind.is_rail() != kind.is_rail() {
-                continue;
-            }
-            let old_limited = seg.kind.limited_access();
+        let new_class = NewLineClass {
+            is_rail: kind.is_rail(),
+            limited_access: kind.limited_access(),
+        };
+        let mut existing: Vec<ExistingSpanRef> = Vec::new();
+        for seg in &self.segments {
             let (seg_head, seg_tail) = (seg.head(), seg.tail());
-            // Walk the existing spans back to front so insertions keep earlier indices valid.
-            let spans: Vec<(usize, BuildSiteTile, BuildSiteTile)> =
-                seg.spans().enumerate().map(|(i, (p, q))| (i, p, q)).collect();
-            for &(i, p, q) in spans.iter().rev() {
-                let (cp, cq) = (centre(p), centre(q));
-                // New line ends on this span → the old line gets a node there.
-                for end in [head, tail] {
-                    let (_, dist) = project(centre(end), cp, cq);
-                    if dist <= JOIN_SNAP_TILES {
-                        let at_old_end = end == seg_head || end == seg_tail;
-                        if !old_limited || at_old_end {
-                            insert_node(&mut seg.nodes, i, end);
-                        }
-                    }
-                }
-                // Old line ends on the new line → the new line gets a node there.
-                for end in [seg_head, seg_tail] {
-                    if end != p && end != q {
-                        continue;
-                    }
-                    let (t, dist) = project(centre(end), a, b);
-                    let at_new_end = end == head || end == tail;
-                    if dist <= JOIN_SNAP_TILES && (!new_limited || at_new_end) {
-                        new_nodes.push((t, end));
-                    }
-                }
-                // Crossing mid-span → shared node (grade separated when either is a motorway).
-                if !new_limited && !old_limited {
-                    if let Some((t, _u)) = crossing(a, b, cp, cq) {
-                        let x = tile_at(a + (b - a) * t);
-                        insert_node(&mut seg.nodes, i, x);
-                        new_nodes.push((t, x));
-                    }
+            for (i, (p, q)) in seg.spans().enumerate() {
+                existing.push(ExistingSpanRef {
+                    seg_id: seg.id,
+                    span_index: i,
+                    a: p,
+                    b: q,
+                    seg_head,
+                    seg_tail,
+                    is_rail: seg.kind.is_rail(),
+                    limited_access: seg.kind.limited_access(),
+                });
+            }
+        }
+        let joins = plan_joins(&existing, head, tail, new_class);
+
+        // Insert shared nodes onto existing segments (back-to-front per segment).
+        let mut by_seg: HashMap<u32, Vec<_>> = HashMap::new();
+        for j in joins_on_existing(&joins) {
+            by_seg.entry(j.existing_seg).or_default().push(j.clone());
+        }
+        for seg in &mut self.segments {
+            let Some(list) = by_seg.get_mut(&seg.id) else {
+                continue;
+            };
+            list.sort_by_key(|j| std::cmp::Reverse(j.existing_span));
+            for j in list.iter() {
+                if matches!(
+                    j.kind,
+                    JoinKind::EndOnSpan | JoinKind::SpanCrossSpan | JoinKind::EndOnEnd
+                ) {
+                    // Skip grade-separated / level-crossing (filtered by shares_node already).
+                    insert_node(&mut seg.nodes, j.existing_span, j.at);
                 }
             }
         }
+
+        let mut new_nodes = subdivide(head, tail);
+        for (t, tile) in joins_on_new_polyline(&joins) {
+            new_nodes.push((t, tile));
+        }
+        // Also keep EndOnSpan endpoints that land on existing (already head/tail) — ensure
+        // old-line ends snapped onto the new line from SpanOnNewEnd are present.
         new_nodes.sort_by(|x, y| x.0.total_cmp(&y.0));
         let mut nodes: Vec<BuildSiteTile> = Vec::with_capacity(new_nodes.len());
         for (_, t) in new_nodes {
@@ -223,13 +207,19 @@ impl CorridorNetwork {
                 nodes.push(t);
             }
         }
-        // Ends stay ends.
         nodes.retain(|t| *t != head && *t != tail);
         nodes.insert(0, head);
         nodes.push(tail);
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        self.segments.push(CorridorSegment { id, kind, nodes, bridge_pref: None, charged: false, owner_slot: 0 });
+        self.segments.push(CorridorSegment {
+            id,
+            kind,
+            nodes,
+            bridge_pref: None,
+            charged: false,
+            owner_slot: 0,
+        });
         self.revision = self.revision.wrapping_add(1);
         Some(id)
     }
@@ -292,6 +282,38 @@ impl CorridorNetwork {
             .iter()
             .filter(|s| s.kind.is_rail())
             .flat_map(|s| s.spans().map(move |(a, b)| (s, a, b)))
+    }
+
+    /// Incident span count per node among non-rail segments (J-2/J-4/J-5).
+    #[must_use]
+    pub fn road_incident_degree(&self) -> HashMap<(u32, u32), u32> {
+        let mut deg: HashMap<(u32, u32), u32> = HashMap::new();
+        for (_, a, b) in self.road_spans() {
+            *deg.entry((a.x, a.z)).or_insert(0) += 1;
+            *deg.entry((b.x, b.z)).or_insert(0) += 1;
+        }
+        deg
+    }
+
+    /// Incident span count per node among rail segments (J-5 switches).
+    #[must_use]
+    pub fn rail_incident_degree(&self) -> HashMap<(u32, u32), u32> {
+        let mut deg: HashMap<(u32, u32), u32> = HashMap::new();
+        for (_, a, b) in self.rail_spans() {
+            *deg.entry((a.x, a.z)).or_insert(0) += 1;
+            *deg.entry((b.x, b.z)).or_insert(0) += 1;
+        }
+        deg
+    }
+
+    /// Road tiles where three or more spans meet (at-grade junction).
+    #[must_use]
+    pub fn road_junction_tiles(&self) -> Vec<BuildSiteTile> {
+        self.road_incident_degree()
+            .into_iter()
+            .filter(|(_, d)| *d >= 3)
+            .map(|((x, z), _)| BuildSiteTile { x, z })
+            .collect()
     }
 
     /// Transport snapshot: one edge per span; successors = edges of the same class meeting it at a

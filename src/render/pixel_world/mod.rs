@@ -29,6 +29,7 @@ mod clouds;
 mod ground_material;
 mod layers;
 mod fire;
+mod power;
 mod rain;
 mod roads;
 mod terrain;
@@ -174,6 +175,7 @@ impl Plugin for PixelWorldViewPlugin {
                     layers::sync_pixel_world_ghost,
                     layers::sync_pixel_world_fronts,
                     layers::sync_pixel_world_paths,
+                    power::sync_pixel_world_power,
                     roads::publish_pixel_world_road_surface,
                     roads::sync_pixel_world_trucks.after(roads::publish_pixel_world_road_surface),
                     rain::sync_pixel_world_precip,

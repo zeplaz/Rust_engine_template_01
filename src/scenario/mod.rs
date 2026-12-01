@@ -26,8 +26,9 @@ pub use objectives::{
     ObjectiveTargetRef, ScenarioObjectiveKindV1, ScenarioObjectiveMarker, ScenarioObjectiveV1,
 };
 pub use scenario_map::{
-    apply_scenario_map_faction_start_system, apply_scenario_map_initial_sites,
-    remember_scenario_map, LoadedScenarioMap, ScenarioMapV1,
+    apply_scenario_map_faction_start_system, apply_scenario_map_formations,
+    apply_scenario_map_initial_sites, dam_flood_session_active, remember_scenario_map,
+    LoadedScenarioMap, ScenarioMapV1,
 };
 pub use scenario_plugin::ScenarioScriptingPlugin;
 pub use scenario_types::ScenarioFileV1;

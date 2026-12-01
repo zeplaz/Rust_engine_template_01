@@ -40,9 +40,10 @@ pub use voxel_occupation::{
     VoxelOccupationProvenance, VoxelOccupationSnapshot, VOXEL_OCCUPATION_SNAPSHOT_SCHEMA_V1,
 };
 pub use validation::{
-    evaluate_site_placement_at_world_tile,
+    evaluate_site_placement_at_world_tile, evaluate_site_placement_in_world,
     evaluate_site_placement_stubs, validate_network_access_for_site, validate_site_placement_stubs,
-    validate_terrain_for_site, SitePlacementValidation,
+    validate_terrain_for_site, PlacementWorldContext, SitePlacementValidation, MAX_SITE_GRADE,
+    ROAD_ACCESS_TILES,
 };
 // Honesty helpers — available to callers; not referenced inside this barrel yet.
 #[allow(unused_imports)]

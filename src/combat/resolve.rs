@@ -21,16 +21,17 @@ use bevy::prelude::*;
 use super::balance::{FortificationProfile, FrontBalance, UnitKind};
 use super::blast_casualties::{apply_blast_strikes, BlastCasualtyQueue};
 use super::drone_missions::{DroneCombatModifiers, DronePackage, DroneRole};
+use super::events::{write_combat_event_stream, CombatEvent, FormationDestroyed};
 use super::formation::{CombatClock, Formation, Posture};
 use super::fortification::FortificationIndex;
-use super::front::{hostility_from_stances, Hostility};
+use super::front::Hostility;
+use crate::strategic::relations::{hostility_from_relations, FactionRelationBook};
 use super::personnel_supply::{
     formation_personnel_deficit, strength_from_replacements, take_personnel_credit,
     PersonnelRestockBook,
 };
 use super::weather::engagement_visibility_scale;
 use crate::ai::faction::log::TacticalFragMap;
-use crate::strategic::settlement::FactionStanceBook;
 use crate::systems::weather::WeatherPollingStations;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -212,7 +213,7 @@ pub fn combat_resolve_system(
     mut commands: Commands,
     mut clock: ResMut<CombatClock>,
     balance: Res<FrontBalance>,
-    stances: Option<Res<FactionStanceBook>>,
+    relations: Option<Res<FactionRelationBook>>,
     forts: Option<Res<FortificationIndex>>,
     stations: Res<WeatherPollingStations>,
     drone_mods: Option<Res<DroneCombatModifiers>>,
@@ -222,6 +223,8 @@ pub fn combat_resolve_system(
     mut formations: Query<(Entity, &mut Formation)>,
     mut frag: Option<ResMut<TacticalFragMap>>,
     mut blasts: Option<ResMut<BlastCasualtyQueue>>,
+    mut combat_events: MessageWriter<CombatEvent>,
+    mut destroyed_events: MessageWriter<FormationDestroyed>,
 ) {
     if clock.resolve_acc_s < balance.combat.step_s {
         return;
@@ -293,12 +296,20 @@ pub fn combat_resolve_system(
             apply_blast_strikes(&mut units, &strikes, &balance);
         }
     }
-    let hostility = hostility_from_stances(stances.as_deref());
+    let hostility = hostility_from_relations(relations.as_deref());
     let fort = |tile: IVec2, slot: u8| {
         let (owner, kind) = forts.as_ref()?.get(tile)?;
         (owner == slot).then(|| balance.fortification(kind).cloned()).flatten()
     };
     let outcomes = resolve_step(&mut units, &hostility, &balance, &fort, dt);
+    // MP-0: presentation stream before despawn so FormationDestroyed is visible this frame.
+    write_combat_event_stream(
+        &mut combat_events,
+        &mut destroyed_events,
+        &order,
+        &units,
+        &outcomes,
+    );
     for ((e, u), o) in order.iter().zip(&units).zip(&outcomes) {
         if o.destroyed {
             if let Ok(mut ec) = commands.get_entity(*e) {
@@ -354,6 +365,24 @@ mod tests {
     }
 
     #[test]
+    fn resolve_fight_feeds_combat_event_collect() {
+        use super::super::events::collect_combat_events;
+        let b = FrontBalance::default();
+        let mut units = vec![
+            unit(1, 0, UnitKind::Infantry, 0),
+            unit(2, 1, UnitKind::Infantry, 4),
+        ];
+        let outcomes = resolve_step(&mut units, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
+        let e0 = Entity::from_bits(1);
+        let e1 = Entity::from_bits(2);
+        let (ev, _) = collect_combat_events(&[e0, e1], &units, &outcomes);
+        assert!(
+            ev.iter().any(|e| matches!(e, crate::combat::CombatEvent::Shot { .. })),
+            "expected shot in {ev:?}"
+        );
+    }
+
+    #[test]
     fn low_visibility_prevents_long_range_engage() {
         let b = FrontBalance::default();
         // Artillery range 6000 m; place enemy at 2500 m (within clear, outside fog-scaled).
@@ -364,8 +393,8 @@ mod tests {
         ];
         let mut foggy = clear.clone();
         foggy[0].visibility_scale = 0.35;
-        let o_clear = resolve_step(&mut clear, &Hostility::legacy_pair(), &b, &no_fort, 1.0);
-        let o_fog = resolve_step(&mut foggy, &Hostility::legacy_pair(), &b, &no_fort, 1.0);
+        let o_clear = resolve_step(&mut clear, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
+        let o_fog = resolve_step(&mut foggy, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
         assert!(o_clear[0].fired_at.is_some());
         assert!(o_fog[0].fired_at.is_none());
     }
@@ -377,7 +406,7 @@ mod tests {
     fn run(units: &mut Vec<Combatant>, secs: u32) {
         let b = FrontBalance::default();
         for _ in 0..secs {
-            resolve_step(units, &Hostility::legacy_pair(), &b, &no_fort, 1.0);
+            resolve_step(units, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
         }
     }
 
@@ -403,7 +432,7 @@ mod tests {
         let b = FrontBalance::default();
         let mut broke = false;
         for _ in 0..600 {
-            let o = resolve_step(&mut u, &Hostility::legacy_pair(), &b, &no_fort, 1.0);
+            let o = resolve_step(&mut u, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
             broke |= o[3].broke || o[3].destroyed;
         }
         assert!(broke, "defender breaks or dies");
@@ -418,7 +447,7 @@ mod tests {
         let b = FrontBalance::default();
         let mut who = None;
         for _ in 0..1500 {
-            let o = resolve_step(&mut u, &Hostility::legacy_pair(), &b, &no_fort, 1.0);
+            let o = resolve_step(&mut u, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
             if let Some(i) = o.iter().position(|x| x.broke) {
                 who = Some(i);
                 break;
@@ -438,7 +467,7 @@ mod tests {
             u[0].posture = Posture::Attack;
             let f = |_: IVec2, s: u8| (fortified && s == 1).then(|| bunker.clone());
             for _ in 0..300 {
-                resolve_step(&mut u, &Hostility::legacy_pair(), &b, &f, 1.0);
+                resolve_step(&mut u, &Hostility::pair(0, 1), &b, &f, 1.0);
             }
             (u[0].strength, u[1].strength)
         };
@@ -456,7 +485,7 @@ mod tests {
             u[0].posture = Posture::Attack;
             u[1].dug_in = dug;
             for _ in 0..60 {
-                resolve_step(&mut u, &Hostility::legacy_pair(), &b, &no_fort, 1.0);
+                resolve_step(&mut u, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
             }
             1.0 - u[1].strength
         };
@@ -470,7 +499,7 @@ mod tests {
         alone[0].fire_exposure = 0.8;
         let before_s = alone[0].strength;
         let before_m = alone[0].morale;
-        resolve_step(&mut alone, &Hostility::legacy_pair(), &b, &no_fort, 5.0);
+        resolve_step(&mut alone, &Hostility::pair(0, 1), &b, &no_fort, 5.0);
         assert!(alone[0].strength < before_s);
         assert!(alone[0].morale < before_m);
     }

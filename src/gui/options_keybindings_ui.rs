@@ -69,6 +69,8 @@ pub enum BindingSlot {
     FrontTogglePressure,
     FrontToggleFormations,
     FrontToggleLabels,
+    FrontToggleTerritory,
+    FrontToggleZoc,
 }
 
 #[derive(Component)]
@@ -212,6 +214,8 @@ fn assign_binding(bindings: &mut InputBindings, slot: BindingSlot, k: KeyCode) {
         BindingSlot::FrontTogglePressure => bindings.front_toggle_pressure = k,
         BindingSlot::FrontToggleFormations => bindings.front_toggle_formations = k,
         BindingSlot::FrontToggleLabels => bindings.front_toggle_labels = k,
+        BindingSlot::FrontToggleTerritory => bindings.front_toggle_territory = k,
+        BindingSlot::FrontToggleZoc => bindings.front_toggle_zoc = k,
     }
 }
 
@@ -261,6 +265,8 @@ fn slot_label(slot: BindingSlot) -> &'static str {
         BindingSlot::FrontTogglePressure => "Front layer: pressure",
         BindingSlot::FrontToggleFormations => "Front layer: formations",
         BindingSlot::FrontToggleLabels => "Front layer: labels",
+        BindingSlot::FrontToggleTerritory => "Front layer: territory",
+        BindingSlot::FrontToggleZoc => "Front layer: ZoC",
     }
 }
 
@@ -310,6 +316,8 @@ fn slot_key(bindings: &InputBindings, slot: BindingSlot) -> KeyCode {
         BindingSlot::FrontTogglePressure => bindings.front_toggle_pressure,
         BindingSlot::FrontToggleFormations => bindings.front_toggle_formations,
         BindingSlot::FrontToggleLabels => bindings.front_toggle_labels,
+        BindingSlot::FrontToggleTerritory => bindings.front_toggle_territory,
+        BindingSlot::FrontToggleZoc => bindings.front_toggle_zoc,
     }
 }
 
@@ -343,6 +351,8 @@ const BINDING_SLOTS: &[BindingSlot] = &[
     BindingSlot::FrontTogglePressure,
     BindingSlot::FrontToggleFormations,
     BindingSlot::FrontToggleLabels,
+    BindingSlot::FrontToggleTerritory,
+    BindingSlot::FrontToggleZoc,
     BindingSlot::CancelCapture,
 ];
 

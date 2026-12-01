@@ -624,13 +624,17 @@ impl Plugin for InfrastructureOverlayPlugin {
         app.init_resource::<InfrastructureOverlaySettings>()
             .init_resource::<InfrastructureOverlayDrawRequests>()
             .init_resource::<PowerMapOverlayPresentation>()
+            .init_resource::<crate::render::pipelines::power_night::PowerNightDistrictPresentation>()
             .add_systems(
                 Update,
                 (
                     sync_power_overlay_auto_on_system,
                     crate::construction::sync_power_damage_to_presentation_system,
+                    crate::construction::sync_power_node_damage_to_presentation_system,
                     refresh_power_island_from_damage_system,
                     collect_infrastructure_overlay_edges_system,
+                    crate::render::pipelines::power_night::publish_power_night_districts_system,
+                    crate::render::pipelines::power_night::sync_power_island_outage_toast_system,
                 )
                     .chain()
                     .after(crate::systems::transport::TransportSchedule::Topology),

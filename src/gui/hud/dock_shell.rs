@@ -31,6 +31,8 @@ pub struct HudOverlayTrayState {
     pub ecology_heat: bool,
     /// W3 weather wash (cloud/rain).
     pub weather: bool,
+    /// Formation / force markers on the minimap (MP-7).
+    pub units: bool,
     pub tray_panel_state: HudPanelState,
 }
 
@@ -46,7 +48,7 @@ impl HudOverlayTrayState {
             weather: self.weather,
             fow: self.fow_visible,
             ew: self.ew_visible,
-            units: base.units,
+            units: self.units,
             replay_scrub: base.replay_scrub,
         }
     }
@@ -59,6 +61,7 @@ impl HudOverlayTrayState {
         self.weather = mask.weather;
         self.fow_visible = mask.fow;
         self.ew_visible = mask.ew;
+        self.units = mask.units;
     }
 }
 
@@ -76,6 +79,7 @@ impl Default for HudOverlayTrayState {
             construction_heat: mask.construction_heat,
             ecology_heat: mask.ecology_heat,
             weather: mask.weather,
+            units: mask.units,
             tray_panel_state: HudPanelState::Collapsed,
         }
     }

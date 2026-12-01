@@ -1,11 +1,16 @@
 //! Presentation contracts (sprite ASM, visual phases) — never write sim truth.
 
+pub mod formation_view;
 pub mod truck_view;
 pub mod vehicle_atlas;
 pub mod visual_asm;
 
 use bevy::prelude::*;
 
+use formation_view::{
+    spawn_formation_wrecks_system, sync_formation_presentation, tick_formation_wrecks_system,
+    FormationPresentationIndex,
+};
 use truck_view::{sync_truck_presentation, TruckPresentationIndex};
 use vehicle_atlas::load_vehicle_atlas_catalog_system;
 use visual_asm::tick_visual_action_age;
@@ -14,16 +19,22 @@ use crate::combat::{Formation, Posture};
 use crate::entities::production::core::ManufacturingNode;
 use crate::systems::fire::{SiteFireStage, SiteFireState};
 
+pub use formation_view::{
+    FormationMemberPresentation, FormationWreck, FORMATION_VEHICLE_PX_MIN,
+};
 pub use truck_view::TruckPresentation;
-pub use vehicle_atlas::{VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey};
+pub use vehicle_atlas::{
+    family_for_unit_kind, VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
+};
 pub use visual_asm::{VisualActionPhase, VisualActionState};
 
-/// Stamp [`VisualActionState`] on formations / plants; sync truck proxies; tick age.
+/// Stamp [`VisualActionState`] on formations / plants; sync truck + formation proxies; tick age.
 pub struct PresentationAsmPlugin;
 
 impl Plugin for PresentationAsmPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TruckPresentationIndex>()
+            .init_resource::<FormationPresentationIndex>()
             .init_resource::<VehicleAtlasCatalog>()
             .add_systems(Startup, load_vehicle_atlas_catalog_system)
             .add_systems(
@@ -36,6 +47,9 @@ impl Plugin for PresentationAsmPlugin {
                     sync_plant_visual_from_mfg,
                     sync_site_visual_from_fire,
                     sync_truck_presentation,
+                    sync_formation_presentation,
+                    spawn_formation_wrecks_system,
+                    tick_formation_wrecks_system,
                     tick_visual_action_age,
                 ),
             );

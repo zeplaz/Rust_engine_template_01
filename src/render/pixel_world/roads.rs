@@ -12,7 +12,8 @@ use super::layers::{layer, mix64, p3, pixel_world_on, shade, PATH_LIFT};
 use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
-use crate::presentation::{TruckPresentation, VehicleAtlasCatalog};
+use crate::presentation::TruckPresentation;
+use crate::systems::navigation::RoadVehicleKinematics;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Pixel-world truck draw domain (keeps the sync system ≤8 params).
@@ -22,7 +23,6 @@ pub(crate) struct PixelWorldTruckCtx<'w> {
     cam: Res<'w, PixelWorldCameraFrame>,
     field: Res<'w, PixelWorldTerrainField>,
     road: Res<'w, PixelWorldRoadSurface>,
-    atlas: Option<Res<'w, VehicleAtlasCatalog>>,
 }
 
 /// One drawn committed road segment (tactical tile XY).
@@ -137,6 +137,32 @@ pub(crate) struct TruckLayerState {
     entity: Option<Entity>,
 }
 
+/// Heading for a voxel truck/train box. Prefer kinematics; else route tangent; rail idle → north
+/// (DamFlood west-bank yard rail is N–S). Never use Transform.rotation — iso sprites force identity.
+#[must_use]
+fn vehicle_draw_heading(
+    kin: Option<&RoadVehicleKinematics>,
+    route: &[Vec2],
+    is_rail: bool,
+) -> Vec2 {
+    if let Some(k) = kin {
+        if k.heading.length_squared() > 1e-4 {
+            return k.heading.normalize_or_zero();
+        }
+    }
+    if route.len() >= 2 {
+        let d = route[1] - route[0];
+        if d.length_squared() > 1e-4 {
+            return d.normalize_or_zero();
+        }
+    }
+    if is_rail {
+        Vec2::Y
+    } else {
+        Vec2::X
+    }
+}
+
 /// Points `back` tile units behind `pos` along `points` (the route driven, tile units), each with
 /// its heading; falls back to straight behind along `dir` when there is no route (RD-7 wagons
 /// follow the track round curves).
@@ -179,15 +205,21 @@ pub fn trail_along(points: &[Vec2], pos: Vec2, dir: Vec2, back: &[f32]) -> Vec<(
         .collect()
 }
 
-/// Order-sim trucks as boxes standing on the road surface (deck height on a bridge); trains as an
-/// engine with its wagons trailing along the track (RD-7).
+/// Order-sim trucks as boxes on the road surface (deck height on a bridge); trains as an engine
+/// with wagons trailing the track (RD-7).
 ///
-/// V3: when [`VehicleAtlasCatalog`] is ready, road trucks are omitted here — atlas billboards in
-/// `presentation/truck_view` own the road-fleet read. Train boxes remain until rail sheets exist.
+/// Atlas billboards in `presentation/truck_view` own the **2D map** read. Voxel view always draws
+/// these greyboxes — when the atlas is ready the 2D sprites still do not appear in PixelWorld3D,
+/// so suppressing boxes here made DamFlood hauls invisible.
 pub(crate) fn sync_pixel_world_trucks(
     mut commands: Commands,
     ctx: PixelWorldTruckCtx,
-    trucks: Query<(&Transform, &TruckPresentation, Option<&crate::entities::components::Waypoints>)>,
+    trucks: Query<(
+        &Transform,
+        &TruckPresentation,
+        Option<&crate::entities::components::Waypoints>,
+        Option<&RoadVehicleKinematics>,
+    )>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<TruckLayerState>,
@@ -199,34 +231,38 @@ pub(crate) fn sync_pixel_world_trucks(
         state.key = None;
         return;
     }
-    let atlas_ready = ctx.atlas.as_ref().is_some_and(|a| a.ready);
     let tm = TILE_METRES_GAMEPLAY.max(1e-3);
     // (position, heading, half length, colour index): trucks 1 box; trains an engine + wagons.
     const CAR_GAP: f32 = 0.95;
     let mut placed: Vec<(Vec2, Vec2, f32, u8)> = Vec::new();
-    for (t, tp, wp) in &trucks {
-        let (yaw, _, _) = t.rotation.to_euler(EulerRot::ZYX);
-        let (pos, dir) = (t.translation.truncate() / tm, Vec2::new(yaw.cos(), yaw.sin()));
+    for (t, tp, wp, kin) in &trucks {
+        let pos = t.translation.truncate() / tm;
+        let route: Vec<Vec2> = wp
+            .map(|w| w.points.iter().map(|p| *p / tm).collect())
+            .unwrap_or_default();
+        // `truck_view` keeps Quat::IDENTITY for iso sheets — never trust Transform.rotation here.
+        let dir = vehicle_draw_heading(kin, &route, tp.wagons > 0);
         if tp.wagons == 0 {
-            // Atlas billboards replace greybox road trucks when the catalog is ready.
-            if !atlas_ready {
-                placed.push((pos, dir, 0.35, 0));
-            }
+            placed.push((pos, dir, 0.42, 0));
             continue;
         }
-        let route: Vec<Vec2> = wp.map(|w| w.points.iter().map(|p| *p / tm).collect()).unwrap_or_default();
-        let backs: Vec<f32> = (1..=tp.wagons).map(|k| CAR_GAP * f32::from(k)).collect();
+        // Idle at the yard with no rail route yet: engine only (full consist popping in looks janky).
+        let wagons = if route.len() >= 2 {
+            tp.wagons
+        } else {
+            0
+        };
         placed.push((pos, dir, 0.48, 1));
-        for (p, h) in trail_along(&route, pos, dir, &backs) {
-            placed.push((p, h, 0.42, 2));
+        if wagons > 0 {
+            let backs: Vec<f32> = (1..=wagons).map(|k| CAR_GAP * f32::from(k)).collect();
+            for (p, h) in trail_along(&route, pos, dir, &backs) {
+                placed.push((p, h, 0.42, 2));
+            }
         }
     }
     let q = |v: f32| (v * 16.0).round() as i64 as u64;
     let mut key = mix64(
-        ctx.field.revision
-            ^ (ctx.road.0.len() as u64) << 24
-            ^ (placed.len() as u64) << 40
-            ^ u64::from(atlas_ready),
+        ctx.field.revision ^ (ctx.road.0.len() as u64) << 24 ^ (placed.len() as u64) << 40,
     );
     for (p, d, _, _) in &placed {
         key = mix64(key ^ q(p.x) ^ q(p.y) << 20 ^ q(d.x) << 40 ^ q(d.y) << 52);
@@ -255,7 +291,8 @@ pub(crate) fn sync_pixel_world_trucks(
         let (f, s) = (*dir * *half_len, Vec2::new(-dir.y, dir.x) * half_w);
         let (lo, hi) = (
             base + 0.02,
-            base + if *c == 0 { 0.42 } else { 0.34 },
+            // Tall enough to read against terrace/road at DamFlood camera distances.
+            base + if *c == 0 { 0.55 } else { 0.42 },
         );
         let c = [p - f - s, p + f - s, p + f + s, p - f + s];
         buf.quad([p3(c[0].x, c[0].y, hi), p3(c[1].x, c[1].y, hi), p3(c[2].x, c[2].y, hi), p3(c[3].x, c[3].y, hi)], Vec3::Y, [Vec2::ZERO; 4], top);
@@ -314,5 +351,19 @@ mod tests {
         // No route: straight behind.
         let straight = trail_along(&[], Vec2::ZERO, Vec2::X, &[2.0]);
         assert_eq!(straight[0].0, Vec2::new(-2.0, 0.0));
+    }
+
+    #[test]
+    fn draw_heading_prefers_kinematics_not_identity_rotation() {
+        let kin = RoadVehicleKinematics {
+            heading: Vec2::new(0.0, -1.0),
+            ..Default::default()
+        };
+        let h = vehicle_draw_heading(Some(&kin), &[], true);
+        assert!((h - Vec2::NEG_Y).length() < 1e-4, "{h:?}");
+        let from_route = vehicle_draw_heading(None, &[Vec2::ZERO, Vec2::new(3.0, 0.0)], false);
+        assert!((from_route - Vec2::X).length() < 1e-4, "{from_route:?}");
+        let rail_idle = vehicle_draw_heading(None, &[], true);
+        assert!((rail_idle - Vec2::Y).length() < 1e-4, "{rail_idle:?}");
     }
 }

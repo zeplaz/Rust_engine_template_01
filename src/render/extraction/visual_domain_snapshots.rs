@@ -151,7 +151,9 @@ pub struct MinimapOperationalSnapshot {
     pub unit_markers: Vec<(u32, u32)>,
 }
 
-/// **UI-P3-M4-001** — seed FoW/EW minimap channels for witness (`D-MINIMAP-M3` M3-01 / M3-02).
+/// **Deprecated** — fake 8×8 FoW/EW lattice removed from play / OnEnter (W2 #7).
+/// Lib proofs that still need a filled snapshot may call this explicitly.
+#[deprecated(note = "removed from OnEnter(Simulation); do not reintroduce fake play FoW seeds")]
 pub fn seed_minimap_m3_fow_ew_witness(snapshot: &mut MinimapOperationalSnapshot) {
     if !snapshot.chunk_samples.is_empty() {
         return;
@@ -274,15 +276,53 @@ pub fn fill_minimap_unit_markers_from_logistics<'a>(
     source
 }
 
+/// Aggregate formation tiles into minimap unit markers (MP-7). Returns true when any marker written.
+pub fn fill_minimap_unit_markers_from_formations<'a>(
+    formations: impl Iterator<Item = &'a crate::combat::Formation>,
+    raster: Option<&StrategicRasterConfig>,
+    out: &mut Vec<(u32, u32)>,
+) -> bool {
+    out.clear();
+    let cells = raster.map(|c| c.cells_per_chunk).unwrap_or(UVec2::ONE);
+    let sx = cells.x.max(1) as i32;
+    let sy = cells.y.max(1) as i32;
+    let mut mass_by_chunk: HashMap<IVec2, f32> = HashMap::new();
+    for f in formations {
+        let chunk = IVec2::new(f.tile.x.div_euclid(sx), f.tile.y.div_euclid(sy));
+        // Cluster weight: stronger formations read louder on the minimap.
+        *mass_by_chunk.entry(chunk).or_insert(0.0) += 0.5 + f.strength;
+    }
+    if mass_by_chunk.is_empty() {
+        return false;
+    }
+    let mut ranked: Vec<(IVec2, f32)> = mass_by_chunk.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    for (chunk, _) in ranked.into_iter().take(MINIMAP_UNIT_MARKER_SNAPSHOT_CAP) {
+        if let Some(marker) = chunk_to_marker(chunk) {
+            out.push(marker);
+        }
+    }
+    !out.is_empty()
+}
+
 /// Single writer for [`MinimapOperationalSnapshot::unit_markers`] during Simulation.
+/// Prefers combat formations (MP-7); falls back to logistics freight markers.
 pub fn publish_minimap_operational_unit_markers_system(
     graph: Option<Res<LogisticsGraph>>,
     solver: Option<Res<ThroughputSolverState>>,
     directory: Option<Res<TransportEdgeDirectory>>,
     raster: Option<Res<StrategicRasterConfig>>,
     sites: Query<&PlannedSite>,
+    formations: Query<&crate::combat::Formation>,
     mut operational: ResMut<MinimapOperationalSnapshot>,
 ) {
+    if fill_minimap_unit_markers_from_formations(
+        formations.iter(),
+        raster.as_deref(),
+        &mut operational.unit_markers,
+    ) {
+        return;
+    }
     fill_minimap_unit_markers_from_logistics(
         graph.as_deref(),
         solver.as_deref(),

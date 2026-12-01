@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 
 use crate::infrastructure::VoltageClass;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PowerLineRoutingMode {
@@ -35,6 +36,18 @@ pub struct PowerLineSegmentPreview {
     pub valid: bool,
 }
 
+/// PG-1 sheet readout for the live path.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PowerPathSummary {
+    pub from_label: String,
+    pub to_label: String,
+    pub poles: usize,
+    pub length_m: f32,
+    pub cost_steel: u32,
+    pub voltage_label: &'static str,
+    pub notes: String,
+}
+
 #[derive(Resource, Debug, Clone)]
 pub struct ActivePowerLinePlacement {
     pub control_points: Vec<Vec3>,
@@ -42,6 +55,9 @@ pub struct ActivePowerLinePlacement {
     pub routing_mode: PowerLineRoutingMode,
     pub grid_snap: bool,
     pub voltage: VoltageClass,
+    /// Last snap labels for the sheet (from / cursor-or-end).
+    pub snap_from: String,
+    pub snap_to: String,
 }
 
 impl Default for ActivePowerLinePlacement {
@@ -52,6 +68,8 @@ impl Default for ActivePowerLinePlacement {
             routing_mode: PowerLineRoutingMode::Curved,
             grid_snap: true,
             voltage: VoltageClass::Medium,
+            snap_from: String::new(),
+            snap_to: String::new(),
         }
     }
 }
@@ -60,5 +78,81 @@ impl ActivePowerLinePlacement {
     pub fn clear_path(&mut self) {
         self.control_points.clear();
         self.generated_segments.clear();
+        self.snap_from.clear();
+        self.snap_to.clear();
+    }
+
+    #[must_use]
+    pub fn path_summary(&self) -> PowerPathSummary {
+        let length_tiles: f32 = self
+            .generated_segments
+            .iter()
+            .filter(|s| s.valid)
+            .map(|s| (s.start - s.end).length())
+            .sum();
+        let length_m = length_tiles * TILE_METRES_GAMEPLAY;
+        // Pole every ~4 tiles along valid cable.
+        let poles = ((length_tiles / 4.0).ceil() as usize).max(if length_tiles > 0.5 {
+            2
+        } else {
+            0
+        });
+        let cost_steel = (poles as u32).saturating_mul(4).saturating_add(
+            (length_m / 10.0).ceil().max(0.0) as u32,
+        );
+        let voltage_label = match self.voltage {
+            VoltageClass::Low => "LV",
+            VoltageClass::Medium => "MV",
+            VoltageClass::High => "HV",
+        };
+        let from = if self.snap_from.is_empty() {
+            self.control_points
+                .first()
+                .map(|p| {
+                    format!(
+                        "({}, {})",
+                        p.x.floor() as i32,
+                        p.z.floor() as i32
+                    )
+                })
+                .unwrap_or_else(|| "-".into())
+        } else {
+            self.snap_from.clone()
+        };
+        let to = if self.snap_to.is_empty() {
+            self.control_points
+                .last()
+                .map(|p| {
+                    format!(
+                        "({}, {})",
+                        p.x.floor() as i32,
+                        p.z.floor() as i32
+                    )
+                })
+                .unwrap_or_else(|| "-".into())
+        } else {
+            self.snap_to.clone()
+        };
+        let invalid = self
+            .generated_segments
+            .iter()
+            .any(|s| !s.valid && self.generated_segments.len() > 1);
+        let notes = if invalid {
+            "blocked stretch".into()
+        } else if poles == 0 {
+            "click to place · Enter / double-click to finish".into()
+        } else {
+            format!("connects {from} → {to}")
+        };
+        PowerPathSummary {
+            from_label: from,
+            to_label: to,
+            poles,
+            length_m,
+            cost_steel,
+            voltage_label,
+            notes,
+        }
     }
 }
+

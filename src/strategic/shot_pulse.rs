@@ -624,6 +624,7 @@ mod tests {
                 to: 2,
                 link_id: link,
                 throughput: 1.0,
+                voltage: crate::infrastructure::VoltageClass::Medium,
             }],
             hydrated_from_snapshot: true,
         }

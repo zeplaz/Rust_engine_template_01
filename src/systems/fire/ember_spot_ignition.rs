@@ -282,7 +282,15 @@ pub fn apply_ember_spot_ignitions(
             if spark <= 1e-6 {
                 continue;
             }
-            let fuel = ovl.fuel.get(i).copied().unwrap_or(0.0);
+            // Warhead / script sparks (≥ ~0.3) can light sparse litter — bump fuel to the
+            // spread floor so ember_heat_deposit does not no-op on DEFAULT_CELL_FUEL_SEED.
+            let mut fuel = ovl.fuel.get(i).copied().unwrap_or(0.0);
+            if spark >= 0.3 && fuel < super::combustion::MIN_CELL_FUEL_FOR_SPREAD {
+                fuel = super::combustion::MIN_CELL_FUEL_FOR_SPREAD;
+                if i < ovl.fuel.len() {
+                    ovl.fuel[i] = fuel;
+                }
+            }
             let spark = super::cell_spread::ember_heat_deposit(fuel, spark);
             if spark <= 1e-6 {
                 continue;

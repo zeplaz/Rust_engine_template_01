@@ -26,10 +26,23 @@ pub struct RailJunctionAuthority {
 
 impl RailJunctionAuthority {
     pub fn register_switch(&mut self, tile: BuildSiteTile, intersection: Option<IntersectionId>) {
+        if self.junctions.iter().any(|j| j.tile == tile) {
+            return;
+        }
         self.junctions.push(RailJunctionRecord {
             tile,
             kind: RailNodeKind::Switch,
             intersection,
         });
+    }
+
+    /// J-5: rebuild rail switches from corridor rail nodes with degree ≥ 3.
+    pub fn sync_from_network(&mut self, network: &crate::construction::CorridorNetwork) {
+        self.junctions.clear();
+        for ((x, z), deg) in network.rail_incident_degree() {
+            if deg >= 3 {
+                self.register_switch(BuildSiteTile { x, z }, None);
+            }
+        }
     }
 }

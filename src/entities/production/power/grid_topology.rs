@@ -1,6 +1,7 @@
-//! Rebuild **electrical grid membership** from transformer / line hosts and nearby buildings.
-//! Ported from the old `systems/production/power_systems.rs` `manage_electrical_grids_system` idea,
-//! updated for Bevy 0.18 and `entities/production/power` components.
+//! Rebuild **electrical grid membership** from the utility graph (PG-0).
+//! Hosts collect connected loads on the same feeder island — no radius hack.
+
+use std::collections::HashSet;
 
 use bevy::prelude::*;
 
@@ -8,9 +9,12 @@ use crate::entities::production::power::components::{
     ElectricalComponent, ElectricalGrid, PowerLineComponent, TransformerComponent,
 };
 use crate::entities::structure::components::Building;
-use crate::infrastructure::{UtilityConnection, UtilityNetworkKind};
+use crate::infrastructure::{
+    graph_node_id_at_transform, reachable_utility_node_ids, UtilityConnection, UtilityGraph,
+    UtilityNetworkKind,
+};
 
-/// World-space radius for associating a connected load with a transformer host (XZ plane).
+/// Legacy radius resource retained for tests/plugins that still insert it (unused by rebuild).
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct GridConnectionRadiusSq(pub f32);
 
@@ -29,7 +33,8 @@ pub struct GridOverloadEvent {
 }
 
 pub fn rebuild_electrical_grid_topology(
-    radius: Res<GridConnectionRadiusSq>,
+    utility: Option<Res<UtilityGraph>>,
+    presentation: Option<Res<crate::render::PowerMapOverlayPresentation>>,
     mut hosts: Query<
         (&Transform, &mut ElectricalGrid),
         Or<(With<TransformerComponent>, With<PowerLineComponent>)>,
@@ -39,16 +44,40 @@ pub fn rebuild_electrical_grid_topology(
         (With<Building>, With<ElectricalComponent>),
     >,
 ) {
-    let r2 = radius.0;
+    let Some(utility) = utility else {
+        for (_, mut grid) in &mut hosts {
+            grid.members.clear();
+        }
+        return;
+    };
+    let blocked: HashSet<u64> = presentation
+        .as_deref()
+        .map(|p| {
+            p.damaged_link_ids
+                .iter()
+                .chain(p.destroyed_link_ids.iter())
+                .copied()
+                .collect()
+        })
+        .unwrap_or_default();
 
     for (host_tf, mut grid) in &mut hosts {
         grid.members.clear();
-        let host_pos = host_tf.translation;
-        for (b_entity, b_tf, utility) in buildings.iter() {
-            if utility.kind != UtilityNetworkKind::Power || !utility.connected {
+        let Some(host_node) = graph_node_id_at_transform(&utility, host_tf) else {
+            continue;
+        };
+        let island = reachable_utility_node_ids(&utility, [host_node], &blocked);
+        if island.is_empty() {
+            continue;
+        }
+        for (b_entity, b_tf, utility_conn) in buildings.iter() {
+            if utility_conn.kind != UtilityNetworkKind::Power || !utility_conn.connected {
                 continue;
             }
-            if host_pos.distance_squared(b_tf.translation) <= r2 {
+            let Some(b_node) = graph_node_id_at_transform(&utility, b_tf) else {
+                continue;
+            };
+            if island.contains(&b_node) {
                 grid.members.insert(b_entity);
             }
         }
@@ -90,11 +119,8 @@ pub fn purge_stale_grid_references(
     valid_member: Query<Entity, (With<Building>, With<ElectricalComponent>)>,
 ) {
     for mut grid in &mut grids {
-        grid
-            .members
-            .retain(|&e| valid_member.contains(e));
-        grid
-            .connected_grids
+        grid.members.retain(|&e| valid_member.contains(e));
+        grid.connected_grids
             .retain(|&e| live_grid_host.contains(e));
     }
 }

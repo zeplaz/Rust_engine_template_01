@@ -1,0 +1,20 @@
+{
+    "asset_name": "Solar PV field (150 MW AC)",
+    "asset_type": "Building",
+    "segment": "Utilities",
+    "description": "Utility tracker PV — weather-derated via VariableRenewable",
+    "utility_role": "solar",
+    "plant_definition_id": "utility_tracker_pv_150mw_ac_v1",
+    "is_building": true,
+    "is_power": true,
+    "is_productive": true,
+    "building_size_x": 8,
+    "building_size_y": 8,
+    "building_height": 1,
+    "construction_cost": 9000,
+    "power_consumption": 2,
+    "power_generation": 150,
+    "produces_resources": ["Electricity"],
+    "consumes_resources": ["Labour"],
+    "version": "1.0.0"
+}

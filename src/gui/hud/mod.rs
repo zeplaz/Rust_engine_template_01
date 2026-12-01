@@ -47,6 +47,7 @@ pub mod sim_power_tool_sheet;
 pub mod power_grid_copy;
 pub mod power_node_hover;
 pub mod context_tray_build_egui;
+pub mod growth_approve_panel;
 
 pub use dock_shell::{
     HudCommandShellLayout, HudDockShellPlugin, HudOverlayTrayState,
@@ -108,6 +109,7 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             panel_drag::PanelDragPlugin,
             OpsStripPlugin,
             ContextTrayPlugin,
+            growth_approve_panel::GrowthApprovePanelPlugin,
             BuildRailPlugin,
             MinimapWindowPlugin,
             sim_build_picker_panel::SimBuildPickerPanelPlugin,

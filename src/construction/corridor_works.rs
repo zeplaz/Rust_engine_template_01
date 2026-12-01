@@ -252,21 +252,20 @@ fn on_the_way(snap: &LogisticsOrdersSnapshot, site: SiteId, cargo: &str) -> u32 
         .sum()
 }
 
-/// Runs to send for one line: for each cargo, what is neither delivered, on the way, nor already
-/// asked for since the snapshot refreshed, from the owner's nearest site with free stock (never
-/// another works site). `asked` holds units requested per `(source, cargo)` and per
-/// `(works site, cargo)` since the last snapshot.
+/// Runs to send for a works bill (corridor or power): nearest owner stock for each short cargo.
 #[must_use]
-pub fn plan_works_runs(
-    w: &CorridorWorks,
+pub fn plan_works_runs_for(
+    owner: OwnerId,
+    mid_tiles: Vec2,
+    bill: &[WorksMaterial],
     site: SiteId,
     snap: &LogisticsOrdersSnapshot,
     works_sites: &[SiteId],
     asked: &HashMap<(SiteId, String), u32>,
 ) -> Vec<WorksRun> {
-    let mid_m = w.mid * TILE_METRES_GAMEPLAY;
+    let mid_m = mid_tiles * TILE_METRES_GAMEPLAY;
     let mut runs = Vec::new();
-    for m in w.bill.iter().filter(|m| m.delivered + 1e-3 < m.needed) {
+    for m in bill.iter().filter(|m| m.delivered + 1e-3 < m.needed) {
         // Labour is local crew time — never trucked (facility_inputs: not a stock buffer).
         if is_local_works_cargo(&m.cargo) {
             continue;
@@ -281,7 +280,7 @@ pub fn plan_works_runs(
         let pick = snap
             .sites
             .iter()
-            .filter(|s| s.owner == w.owner && !works_sites.contains(&s.id))
+            .filter(|s| s.owner == owner && !works_sites.contains(&s.id))
             .filter_map(|s| {
                 let row = s.stock.iter().find(|r| r.cargo == m.cargo)?;
                 let a = asked.get(&(s.id, m.cargo.clone())).copied().unwrap_or(0);
@@ -290,10 +289,26 @@ pub fn plan_works_runs(
             })
             .min_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
         if let Some((source, free, _)) = pick {
-            runs.push(WorksRun { source, cargo: m.cargo.clone(), quantity: short.min(free).min(MAX_RUN_UNITS) });
+            runs.push(WorksRun {
+                source,
+                cargo: m.cargo.clone(),
+                quantity: short.min(free).min(MAX_RUN_UNITS),
+            });
         }
     }
     runs
+}
+
+/// Runs to send for one corridor line (wrapper over [`plan_works_runs_for`]).
+#[must_use]
+pub fn plan_works_runs(
+    w: &CorridorWorks,
+    site: SiteId,
+    snap: &LogisticsOrdersSnapshot,
+    works_sites: &[SiteId],
+    asked: &HashMap<(SiteId, String), u32>,
+) -> Vec<WorksRun> {
+    plan_works_runs_for(w.owner, w.mid, &w.bill, site, snap, works_sites, asked)
 }
 
 /// Books what has unloaded at each works site and sends one-off runs for the rest. A supplied line

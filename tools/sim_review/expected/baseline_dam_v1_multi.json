@@ -1,0 +1,754 @@
+{
+  "schema": "sim_review_multi_v1",
+  "n": 3,
+  "metrics": {
+    "atmosphere.frame_builds_tracked": {
+      "mean": 3775.0,
+      "stdev": 861.6443581896187,
+      "min": 3066.0,
+      "max": 4734.0,
+      "n": 3,
+      "stderr": 497.4706021464987,
+      "pass_rate": 1.0
+    },
+    "atmosphere.l0_advect_single_writer": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "atmosphere.l0_revision_tracked": {
+      "mean": 7718.666666666667,
+      "stdev": 1836.2726740147643,
+      "min": 6234.0,
+      "max": 9772.0,
+      "n": 3,
+      "stderr": 1060.1725226479782,
+      "pass_rate": 1.0
+    },
+    "atmosphere.second_writer_violations_clear": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "combat.engaged": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 0.0
+    },
+    "combat.fire_exposed_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "combat.formations": {
+      "mean": 4.0,
+      "stdev": 0.0,
+      "min": 4.0,
+      "max": 4.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "combat.fronts": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 0.0
+    },
+    "combat.orders_resolved": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 0.0
+    },
+    "combat.territory_changed": {
+      "mean": 1993.0,
+      "stdev": 0.0,
+      "min": 1993.0,
+      "max": 1993.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "construction.all_hq": {
+      "mean": 2.0,
+      "stdev": 0.0,
+      "min": 2.0,
+      "max": 2.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "construction.operational": {
+      "mean": 6.0,
+      "stdev": 0.0,
+      "min": 6.0,
+      "max": 6.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "construction.sites_exist": {
+      "mean": 6.0,
+      "stdev": 0.0,
+      "min": 6.0,
+      "max": 6.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "construction.starter_hq": {
+      "mean": 2.0,
+      "stdev": 0.0,
+      "min": 2.0,
+      "max": 2.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.extent": {
+      "mean": 320.0,
+      "stdev": 0.0,
+      "min": 320.0,
+      "max": 320.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.fire_zone_burnt_cells": {
+      "mean": 2323.6666666666665,
+      "stdev": 513.0695209553315,
+      "min": 1758.0,
+      "max": 2759.0,
+      "n": 3,
+      "stderr": 296.22082603655304,
+      "pass_rate": 1.0
+    },
+    "dam.harness.seeded": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.s0_gauge_balance": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.s2_downstream_ratio": {
+      "mean": 0.2460226515928904,
+      "stdev": 0.0245742881694675,
+      "min": 0.21764925122261047,
+      "max": 0.26053836941719055,
+      "n": 3,
+      "stderr": 0.014187971889785498,
+      "pass_rate": 1.0
+    },
+    "dam.s3_drowned_cells": {
+      "mean": 4159.0,
+      "stdev": 0.0,
+      "min": 4159.0,
+      "max": 4159.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.s4_hydro_mw": {
+      "mean": 13.995500882466635,
+      "stdev": 0.38430095400492836,
+      "min": 13.603439331054688,
+      "max": 14.371540069580078,
+      "n": 3,
+      "stderr": 0.22187625924457538,
+      "pass_rate": 1.0
+    },
+    "dam.s5_impact_err_m": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.s7_wave_arrival_g3": {
+      "mean": 35.041666666666664,
+      "stdev": 14.871498187248429,
+      "min": 17.875,
+      "max": 44.0,
+      "n": 3,
+      "stderr": 8.586063481660913,
+      "pass_rate": 1.0
+    },
+    "dam.s8_inundated_tiles": {
+      "mean": 2095.3333333333335,
+      "stdev": 828.936869329223,
+      "min": 1296.0,
+      "max": 2951.0,
+      "n": 3,
+      "stderr": 478.58692464843256,
+      "pass_rate": 1.0
+    },
+    "dam.stage_s0": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.water_gpu_field_wired": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.water_solver_wired": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "dam.water_upload_ms": {
+      "mean": 0.2840333382288615,
+      "stdev": 0.0753977670787619,
+      "min": 0.19920000433921814,
+      "max": 0.3434000015258789,
+      "n": 3,
+      "stderr": 0.04353092111921989,
+      "pass_rate": 1.0
+    },
+    "economy.not_all_starved": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "economy.plant_operational": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "economy.plants_exist": {
+      "mean": 2.0,
+      "stdev": 0.0,
+      "min": 2.0,
+      "max": 2.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "economy.produced": {
+      "mean": 11640.0,
+      "stdev": 0.0,
+      "min": 11640.0,
+      "max": 11640.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "economy.storage_used": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "fidelity.audio_mix_requests_tracked": {
+      "mean": 2.3333333333333335,
+      "stdev": 0.5773502691896257,
+      "min": 2.0,
+      "max": 3.0,
+      "n": 3,
+      "stderr": 0.3333333333333333,
+      "pass_rate": 1.0
+    },
+    "fidelity.ballistic_flights_tracked": {
+      "mean": 1.3333333333333333,
+      "stdev": 0.5773502691896257,
+      "min": 1.0,
+      "max": 2.0,
+      "n": 3,
+      "stderr": 0.3333333333333333,
+      "pass_rate": 1.0
+    },
+    "fidelity.blast_craters_tracked": {
+      "mean": 84.0,
+      "stdev": 0.0,
+      "min": 84.0,
+      "max": 84.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "fidelity.missile_dump_present": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "fidelity.samples": {
+      "mean": 3848.0,
+      "stdev": 865.3323061113574,
+      "min": 3128.0,
+      "max": 4808.0,
+      "n": 3,
+      "stderr": 499.5998398718719,
+      "pass_rate": 1.0
+    },
+    "fidelity.truck_proxies_tracked": {
+      "mean": 60.0,
+      "stdev": 0.0,
+      "min": 60.0,
+      "max": 60.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "fire.burns_out": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "fire.ember_spots_applied_tracked": {
+      "mean": 513.6666666666666,
+      "stdev": 101.0066004443934,
+      "min": 412.0,
+      "max": 614.0,
+      "n": 3,
+      "stderr": 58.316187956499505,
+      "pass_rate": 1.0
+    },
+    "fire.ember_spots_tracked": {
+      "mean": 858.6666666666666,
+      "stdev": 83.36266150581646,
+      "min": 768.0,
+      "max": 932.0,
+      "n": 3,
+      "stderr": 48.12945506074679,
+      "pass_rate": 1.0
+    },
+    "fire.heat_seen": {
+      "mean": 163.33333333333334,
+      "stdev": 44.37717130838032,
+      "min": 116.0,
+      "max": 204.0,
+      "n": 3,
+      "stderr": 25.621171800767517,
+      "pass_rate": 1.0
+    },
+    "fire.ignited": {
+      "mean": 2325.0,
+      "stdev": 513.8764442937621,
+      "min": 1758.0,
+      "max": 2760.0,
+      "n": 3,
+      "stderr": 296.6867034432113,
+      "pass_rate": 1.0
+    },
+    "fire.leaves_burnt": {
+      "mean": 2323.6666666666665,
+      "stdev": 513.0695209553315,
+      "min": 1758.0,
+      "max": 2759.0,
+      "n": 3,
+      "stderr": 296.22082603655304,
+      "pass_rate": 1.0
+    },
+    "fire.scar_holds": {
+      "mean": 0.025082893806851594,
+      "stdev": 0.005538854287322352,
+      "min": 0.01897709363328224,
+      "max": 0.029784523706710423,
+      "n": 3,
+      "stderr": 0.0031978590137876728,
+      "pass_rate": 1.0
+    },
+    "fire.sites_collapsed_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "fire.sites_threatened_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "fire.spreads": {
+      "mean": 161.33333333333334,
+      "stdev": 101.91336189790489,
+      "min": 101.0,
+      "max": 279.0,
+      "n": 3,
+      "stderr": 58.83970692577514,
+      "pass_rate": 1.0
+    },
+    "fire.wind_elongation": {
+      "mean": 3.8529411764705883,
+      "stdev": 3.6750585523664516,
+      "min": 1.0,
+      "max": 8.0,
+      "n": 3,
+      "stderr": 2.1217960444964072,
+      "pass_rate": 1.0
+    },
+    "logistics.delivered_units": {
+      "mean": 10440.0,
+      "stdev": 0.0,
+      "min": 10440.0,
+      "max": 10440.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "logistics.deliveries": {
+      "mean": 878.0,
+      "stdev": 0.0,
+      "min": 878.0,
+      "max": 878.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "logistics.fire_delayed_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "logistics.orders": {
+      "mean": 6.0,
+      "stdev": 0.0,
+      "min": 6.0,
+      "max": 6.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "logistics.standing_lines": {
+      "mean": 6.0,
+      "stdev": 0.0,
+      "min": 6.0,
+      "max": 6.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "logistics.unserved_draw": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "logistics.vehicles_lost_to_fire_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "occupation.dump_sampled": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "occupation.voxel_cells_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "perf.debug.avg_ms": {
+      "mean": 96.99798329671223,
+      "stdev": 19.174924989288954,
+      "min": 75.58550262451172,
+      "max": 112.58346557617188,
+      "n": 3,
+      "stderr": 11.07064810425686,
+      "pass_rate": 0.0
+    },
+    "perf.debug.hitches_per_min": {
+      "mean": 0.9849933981895447,
+      "stdev": 1.1483494121396838,
+      "min": 0.0,
+      "max": 2.246286153793335,
+      "n": 3,
+      "stderr": 0.662999842222595,
+      "pass_rate": 1.0
+    },
+    "perf.debug.p95_ms": {
+      "mean": 173.19843037923178,
+      "stdev": 18.813197290630406,
+      "min": 153.45608520507812,
+      "max": 190.91920471191406,
+      "n": 3,
+      "stderr": 10.861804520063004,
+      "pass_rate": 0.0
+    },
+    "perf.debug.stalls": {
+      "mean": 4.0,
+      "stdev": 6.928203230275509,
+      "min": 0.0,
+      "max": 12.0,
+      "n": 3,
+      "stderr": 4.0,
+      "pass_rate": 0.6666666666666666
+    },
+    "perf.sampled": {
+      "mean": 3665.0,
+      "stdev": 827.2466379502548,
+      "min": 3008.0,
+      "max": 4594.0,
+      "n": 3,
+      "stderr": 477.6110691067925,
+      "pass_rate": 1.0
+    },
+    "presentation.dump_sampled": {
+      "mean": 3848.0,
+      "stdev": 865.3323061113574,
+      "min": 3128.0,
+      "max": 4808.0,
+      "n": 3,
+      "stderr": 499.5998398718719,
+      "pass_rate": 1.0
+    },
+    "presentation.massing_columns_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "rivers.not_web": {
+      "mean": 0.02187499962747097,
+      "stdev": 0.0,
+      "min": 0.02187499962747097,
+      "max": 0.02187499962747097,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "water.has_open": {
+      "mean": 2665.0,
+      "stdev": 0.0,
+      "min": 2665.0,
+      "max": 2665.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.air_ground_speed_mul_tracked": {
+      "mean": 1.0639808177947998,
+      "stdev": 0.0,
+      "min": 1.0639808177947998,
+      "max": 1.0639808177947998,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.ao_count_tracked": {
+      "mean": 0.0,
+      "stdev": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.haul_mul_tracked": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.link_quality_radio_tracked": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.mean_cloud_tracked": {
+      "mean": 0.8206024219592413,
+      "stdev": 0.0,
+      "min": 0.8206024219592413,
+      "max": 0.8206024219592413,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.overlay_wind_published": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.rain_seen": {
+      "mean": 100.0,
+      "stdev": 0.0,
+      "min": 100.0,
+      "max": 100.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.sensor_range_mul_eo_tracked": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.solved": {
+      "mean": 1043.6666666666667,
+      "stdev": 259.3864555703195,
+      "min": 885.0,
+      "max": 1343.0,
+      "n": 3,
+      "stderr": 149.7568399476669,
+      "pass_rate": 1.0
+    },
+    "weather.systems": {
+      "mean": 2.0,
+      "stdev": 0.0,
+      "min": 2.0,
+      "max": 2.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.wind_changes_over_time": {
+      "mean": 2.9662553483738474,
+      "stdev": 0.0,
+      "min": 2.9662553483738474,
+      "max": 2.9662553483738474,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.wind_peak_plausible": {
+      "mean": 7.101169109344482,
+      "stdev": 0.0,
+      "min": 7.101169109344482,
+      "max": 7.101169109344482,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "weather.wind_varies_across_cells": {
+      "mean": 1.1948424854081405,
+      "stdev": 0.0,
+      "min": 1.1948424854081405,
+      "max": 1.1948424854081405,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "world.generated": {
+      "mean": 1.0,
+      "stdev": 0.0,
+      "min": 1.0,
+      "max": 1.0,
+      "n": 3,
+      "stderr": 0.0,
+      "pass_rate": 1.0
+    },
+    "world.tick": {
+      "mean": 3848.0,
+      "stdev": 865.3323061113574,
+      "min": 3128.0,
+      "max": 4808.0,
+      "n": 3,
+      "stderr": 499.5998398718719,
+      "pass_rate": 1.0
+    }
+  },
+  "verdict_rule": "a change is real only if |mean_after \u2212 mean_before| > 2 \u00d7 max(stderr_before, stderr_after)"
+}

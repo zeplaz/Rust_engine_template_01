@@ -108,10 +108,15 @@ def run_game(
     ticks: int,
     min_secs: int,
     capture_view: str | None,
+    scenario: str | None = None,
 ) -> list[str]:
     env = dict(os.environ)
     # DamFlood isolation seed is fixed in harness (77); don't let a random WORLD_GEN_SEED fight it.
-    world_seed = "77" if _scene_cli(scene) == "dam" else seed
+    damish = _scene_cli(scene) == "dam" or (
+        scenario is not None
+        and ("dam_flood" in scenario or "dam_valley" in scenario)
+    )
+    world_seed = "77" if damish else seed
     env.update({
         "RUST_ENGINE_SIM_DUMP": "1",
         "WORLD_GEN_SEED": world_seed,
@@ -128,8 +133,11 @@ def run_game(
     _OUT.mkdir(parents=True, exist_ok=True)
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         # --stay-open: FullCapture must not AppExit before dump ticks / playcheck kill.
+        cmd = [str(exe), "--test", _scene_cli(scene), "--stay-open"]
+        if scenario:
+            cmd.extend(["--scenario", scenario])
         proc = subprocess.Popen(
-            [str(exe), "--test", _scene_cli(scene), "--stay-open"], cwd=_REPO, env=env,
+            cmd, cwd=_REPO, env=env,
             stdout=log, stderr=subprocess.STDOUT,
         )
         say(f"game started pid={proc.pid}; waiting for capture (limit {secs}s), log {log_path}")
@@ -262,10 +270,11 @@ def run_one(
     ticks: int,
     min_secs: int,
     capture_view: str | None,
+    scenario: str | None = None,
 ) -> tuple[list[str], list[str]]:
     t0 = time.time()
     _drop_stale_dump()
-    lines = run_game(exe, seed, frame, secs, scene, ticks, min_secs, capture_view)
+    lines = run_game(exe, seed, frame, secs, scene, ticks, min_secs, capture_view, scenario)
     scored = score(t0)
     return lines, scored
 
@@ -285,6 +294,11 @@ def main() -> None:
     ap.add_argument("--secs", type=int, default=420, help="hard time limit")
     ap.add_argument("--ticks", type=int, default=3000, help="sim tick the dump must reach before stopping")
     ap.add_argument("--scene", default="visual", help="--test scene (e.g. visual, playquad, dam)")
+    ap.add_argument(
+        "--scenario",
+        default=None,
+        help="passthrough engine --scenario <path> (keeps --scene dam alias)",
+    )
     ap.add_argument(
         "--view",
         default=None,
@@ -330,7 +344,9 @@ def main() -> None:
         t0 = time.time()
         # Drop stale dump so an early capture / crash cannot score a previous run.
         _drop_stale_dump()
-        lines = run_game(exe, seeds[0], frame, a.secs, a.scene, a.ticks, min_secs, capture_view)
+        lines = run_game(
+            exe, seeds[0], frame, a.secs, a.scene, a.ticks, min_secs, capture_view, a.scenario
+        )
         s = summarise_log(lines)
         scored = score(t0)
 
@@ -370,7 +386,9 @@ def main() -> None:
     ]
     for seed in seeds:
         say(f"seed {seed}")
-        lines, scored = run_one(exe, seed, frame, a.secs, a.scene, a.ticks, min_secs, capture_view)
+        lines, scored = run_one(
+            exe, seed, frame, a.secs, a.scene, a.ticks, min_secs, capture_view, a.scenario
+        )
         s = summarise_log(lines)
         if _DUMP.exists():
             dest = _OUT / f"dump_{seed}.json"

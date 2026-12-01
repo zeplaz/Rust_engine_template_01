@@ -22,12 +22,18 @@ use crate::infrastructure::{UtilityConnection, UtilityNetworkKind};
 use crate::systems::weather::WeatherPollingStations;
 
 /// Placeholder: steam leak, condenser vacuum, feedwater chemistry — adjust `efficiency` or `status` later.
-pub fn steam_system_placeholder(_query: Query<&PowerPlant, With<SteamCycle>>) {}
+/// Steam-cycle plants: dispatch / fuel systems own `current_output`; this hook is the
+/// capability-scoped extension point (aux trips, condenser derates) — not a second authority.
+pub fn tick_steam_cycle_plants(_query: Query<&PowerPlant, With<SteamCycle>>) {}
 
 /// Why a containment plant SCRAMmed (P1 messages).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NuclearScramReason {
     LossOfOffsitePower,
+    /// Operator-initiated SCRAM (PG-6).
+    Manual,
+    /// Direct kinetic / blast hit on the island (PG-6).
+    DirectHit,
 }
 
 /// Emitted once when auto-SCRAM completes after LOOP delay.
@@ -220,6 +226,59 @@ pub fn sync_nuclear_offsite_from_utility(
             // No utility link yet (editor / pre-activation): treat as connected to avoid false SCRAM.
             _ => true,
         };
+    }
+}
+
+/// Immediate SCRAM (manual or direct hit). Returns false if already scrammed / no runtime.
+pub fn apply_nuclear_scram(
+    plant: &mut PowerPlant,
+    runtime: &mut NuclearContainmentRuntime,
+    reason: NuclearScramReason,
+) -> bool {
+    if runtime.scrammed {
+        return false;
+    }
+    plant.status = OperationalStatus::ExternalShutdown;
+    plant.current_output = 0.0;
+    runtime.scrammed = true;
+    runtime.diesel = NuclearDieselState::Starting;
+    runtime.diesel_start_elapsed_s = 0.0;
+    let _ = reason; // callers emit [`NuclearScramEvent`] with this reason
+    true
+}
+
+/// Request queue for player / combat SCRAM (drained by [`drain_nuclear_scram_requests_system`]).
+#[derive(Resource, Debug, Default, Clone)]
+pub struct NuclearScramRequestQueue {
+    pub requests: Vec<(Entity, NuclearScramReason)>,
+}
+
+impl NuclearScramRequestQueue {
+    pub fn push_manual(&mut self, entity: Entity) {
+        self.requests.push((entity, NuclearScramReason::Manual));
+    }
+
+    pub fn push_direct_hit(&mut self, entity: Entity) {
+        self.requests.push((entity, NuclearScramReason::DirectHit));
+    }
+}
+
+pub fn drain_nuclear_scram_requests_system(
+    mut queue: ResMut<NuclearScramRequestQueue>,
+    mut events: MessageWriter<NuclearScramEvent>,
+    mut q: Query<(Entity, &mut PowerPlant, &mut NuclearContainmentRuntime), With<ContainmentBuilding>>,
+) {
+    if queue.requests.is_empty() {
+        return;
+    }
+    let pending = std::mem::take(&mut queue.requests);
+    for (entity, reason) in pending {
+        let Ok((_, mut plant, mut runtime)) = q.get_mut(entity) else {
+            continue;
+        };
+        if apply_nuclear_scram(&mut plant, &mut runtime, reason) {
+            events.write(NuclearScramEvent { entity, reason });
+        }
     }
 }
 
@@ -520,8 +579,8 @@ pub struct RenewableWeatherFactors {
     pub solar_n: u32,
 }
 
-/// Wind / solar plants sample the weather field at their own position.
-pub fn variable_renewable_placeholder(
+/// Wind / solar plants sample the weather field at their own position and derate output.
+pub fn apply_variable_renewable_weather(
     stations: Option<Res<WeatherPollingStations>>,
     mut factors: ResMut<RenewableWeatherFactors>,
     mut query: Query<(&mut PowerPlant, Option<&Transform>), With<VariableRenewable>>,
@@ -586,6 +645,13 @@ pub fn project_nuclear_scram_to_player_event_log(
     };
     let tick = tick.map(|t| t.0).unwrap_or(0);
     for ev in reader.read() {
+        let label = match ev.reason {
+            NuclearScramReason::LossOfOffsitePower => {
+                "Nuclear · offsite power lost — SCRAM initiated"
+            }
+            NuclearScramReason::Manual => "Nuclear · manual SCRAM initiated",
+            NuclearScramReason::DirectHit => "Nuclear · direct hit — SCRAM initiated",
+        };
         crate::sim::effects::push_player_event_row(
             &mut log,
             crate::sim::effects::PlayerEventRow {
@@ -593,7 +659,7 @@ pub fn project_nuclear_scram_to_player_event_log(
                 category: crate::sim::effects::PlayerEventCategory::Grid,
                 severity: crate::sim::effects::PlayerEventSeverity::Warn,
                 target_ref: format!("entity({})", ev.entity),
-                label: "Nuclear · offsite power lost — SCRAM initiated".into(),
+                label: label.into(),
                 effect_id: 0,
                 parent_id: None,
                 dispatch_ok: true,
@@ -768,6 +834,7 @@ mod tests {
             research: Default::default(),
             grid_interface: Default::default(),
             nuclear_failure_profile: Some(profile),
+            cooling_intake: None,
         }
     }
 

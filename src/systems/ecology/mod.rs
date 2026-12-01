@@ -2,6 +2,7 @@
 //! **DES-06**: stable feedback via [`ecosystem_logistic_step`].
 
 mod cell_stand;
+mod stand_census;
 mod stand_flood;
 mod stand_ground;
 mod fuel_moisture;
@@ -25,6 +26,7 @@ pub use cell_stand::{
     parse_stand_burn_ron, CELL_GRASS, CELL_NONE, CELL_OLD, CELL_REGROWTH, CELL_SHRUB, CELL_WATER,
     CELL_YOUNG, SCAR_FRACTION,
 };
+pub use stand_census::{publish_stand_census_system, StandCensus};
 pub use stand_flood::stand_flood_from_water_system;
 pub use fuel_moisture::{
     effective_fuel_moisture01, equilibrium_moisture01, step_timelag01, ChunkCellFuelMoisture,
@@ -152,6 +154,7 @@ impl Plugin for EcologyPlugin {
         // through `CanopyDrivers` (inputs), so `vegetation_field_tick` stays the one canopy writer.
         app.insert_resource(load_stand_burn_config())
             .init_resource::<PendingFuelBreaks>()
+            .init_resource::<StandCensus>()
             .add_systems(
             Update,
             (
@@ -170,6 +173,7 @@ impl Plugin for EcologyPlugin {
                 stand_flood::stand_flood_from_water_system.after(stand_ground::stand_ground_deform_system),
                 fuel_moisture::cell_fuel_moisture_tick
                     .after(stand_flood::stand_flood_from_water_system),
+                publish_stand_census_system.after(fuel_moisture::cell_fuel_moisture_tick),
             )
                 .chain()
                 .in_set(ChunkEnvironmentSet::Ecology)

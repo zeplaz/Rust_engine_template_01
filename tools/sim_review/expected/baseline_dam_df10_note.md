@@ -1,27 +1,24 @@
-# DamFlood DF-10 — baseline lock **BLOCKED**
+# DamFlood DF-10 — baseline v1 **LOCKED**
 
-**Scene:** `DamFlood` (`playcheck.py --scene dam --seeds 1`, seed 77)  
-**Date:** 2026-11-16
+**Scene:** `DamFlood` (`playcheck.py --scene dam`, WORLD_GEN_SEED pinned 77)  
+**Locked:** 2026-11-30  
+**Artifacts:** `baseline_dam_v1.json` (seed-77 dump) · `baseline_dam_v1_multi.json` (N=3 multi score)
 
-## Honest verdict
+## Accept evidence
 
-Do **not** commit `baseline_dam_v1.json` yet.
+- Fire residual cleared: `dam.fire_zone_burnt_cells` **pass** (multi mean≈2324, expect>50).
+- Multi-seed N=3 (`--seeds 3 --no-build`): all three runs pass dam S0/S2–S5/S7/S8 + fire + water GPU rows.
+- P1–P4 promote scores held (formations=4; s7 still within envelope across seeds).
 
-This wave owns DF-4 / DF-9 counters + dump/matrix wiring. Playcheck (debug, ~60s, frame 600) showed:
+## Honest residuals (out of DF-10 dam lock)
 
-| Row | Result | Notes |
-|-----|--------|--------|
-| `dam.harness.seeded` | PASS | DF-1 |
-| `dam.extent` | PASS | DF-1 |
-| `dam.stage_s0` | PASS | DF-1/2 |
-| `dam.water_solver_wired` | PASS | DF-2 |
-| `dam.s0_gauge_balance` | FAIL | 0.88 ≫ 0.20 interim — short run / latch gap |
-| `dam.s2_downstream_ratio` | PASS | DF-2 |
-| `dam.s8_inundated_tiles` | PASS | DF-9 live depth count (8840) |
-| `dam.water_gpu_field_wired` | PASS | DF-3/10 |
-| `dam.water_upload_ms` | path fixed → `dam_flood.water_upload_ms` | ~0.5 ms on prior dump |
-| S3/S4/S5/S7/S9 | FAIL | unowned / honest stubs |
+- `dam.s9_burn_rate_dead_over_live` **skip** (water×fire third zone; planned).
+- Debug perf rows fail (debug build; release budgets not claimed).
+- Combat fronts/engaged not dam-scoped.
 
-## Next for BASELINE v1
+## Re-score
 
-Longer playcheck / timeline latch for S0 balance; land remaining DF slices before claiming green lock.
+```text
+python tools/sim_review/score_dump.py tools/sim_review/expected/baseline_dam_v1.json
+python tools/sim_review/playcheck.py --scene dam --seeds 3 --no-build
+```

@@ -213,6 +213,7 @@ fn sync_context_tray_visibility_system(
     staging_mode: Option<Res<crate::construction::StagedPlacementMode>>,
     staging_book: Option<Res<crate::construction::StagedPlacementBook>>,
     path_feedback: Option<Res<crate::construction::ConstructionPathFeedback>>,
+    growth_queue: Option<Res<crate::strategic::settlement::GrowthProposalQueue>>,
     mut q: ParamSet<(
         Query<(&mut Node, &mut Visibility), With<ContextTrayRoot>>,
         Query<(&mut Node, &mut Visibility), With<ContextTrayBodyRoot>>,
@@ -311,6 +312,16 @@ fn sync_context_tray_visibility_system(
                     locked,
                     snap,
                 );
+                let growth_waiting = growth_queue
+                    .as_deref()
+                    .map(|q| q.proposals.len())
+                    .unwrap_or(0);
+                if growth_waiting > 0 {
+                    body.push('\n');
+                    body.push_str(&format!(
+                        "growth waiting {growth_waiting} · Approve / Reject / Policy panel"
+                    ));
+                }
                 if let (Some(t), Some(g), Some(p), Some(reg)) = (
                     tool.as_deref(),
                     ghost.as_deref(),

@@ -351,6 +351,7 @@ fn grid_with_side_line() -> UtilityGraph {
         to: 51,
         link_id: SIDE_LINE,
         throughput: 1.0,
+        voltage: crate::infrastructure::VoltageClass::Medium,
     });
     graph
 }

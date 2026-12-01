@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-NETWORK-JUNCTIONS-v1** |
-| **Status** | **PROPOSED** 2026-11-30 |
+| **Status** | **ADOPTED** 2026-12-01 (J-0…J-2, J-4, J-5) · residual **J-3** → #37 PG-1 · **J-6** later |
 | **Builds on** | [`plan_roads_v1.md`](plan_roads_v1.md) (l.137 nodes at every crossing, l.186–187 auto-works + snap highlight, R-6 crossing rules) · [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) |
 | **Used by** | [`plan_power_grid_v2.md`](plan_power_grid_v2.md) PG-1 |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) **#38** |
@@ -40,10 +40,10 @@ plan_joins(existing_spans, new_polyline, class_rules) -> Vec<PlannedJoin { at, k
 
 | Phase | Scope | Accept |
 |:---|:---|:---|
-| **J-0 kernel** | extract join maths from `add_segment` into `network_junction`; `add_segment` calls it; existing corridor tests unchanged | `cargo test corridor_network` green; new kernel tests (T, X, motorway, rail/road) |
-| **J-1 ghost markers** | preview runs `plan_joins`; markers for junction / overpass / level crossing / rail switch; road/road crossing labelled "junction" in the per-stretch check; snap target highlighted before click (roads l.187) | operator: drawing across a road shows the junction disc before commit |
-| **J-2 junction look** | road junction geometry: intersection pad/cap at nodes with degree ≥3 (flat + PixelWorld), lane paint stops at the pad; rail switch glyph; replaces overlapping strips | eye both views |
-| **J-3 power tees** | power adapter: snap to mid-span, split link, tee node; voltage mismatch warning; crossing circuits do not join | test: line drawn onto a span joins that circuit; HV onto MV warns |
-| **J-4 junction cost (roads)** | per-junction delay for non-motorway tiers (roads l.101) in road flow; junction count in the corridor check readout | dump: `road_flow` shows junction delay |
-| **J-5 cleanup** | delete or wire `IntersectionRegistry`, `RailJunctionAuthority`; one junction book derived from the corridor graph | grep: no unused junction registries |
+| **J-0 kernel** | extract join maths from `add_segment` into `network_junction`; `add_segment` calls it; existing corridor tests unchanged | **DONE** — callers `corridor_network.rs` `add_segment` + kernel tests T/X/motorway/level-crossing |
+| **J-1 ghost markers** | preview runs `plan_joins`; markers for junction / overpass / level crossing / rail switch; road/road crossing labelled "junction" in the per-stretch check; snap target highlighted before click (roads l.187) | **DONE** — `visual_authority::push_planned_join_markers`; `check_corridor_path` labels `junction` |
+| **J-2 junction look** | road junction geometry: intersection pad/cap at nodes with degree ≥3 (flat + PixelWorld), lane paint stops at the pad; rail switch glyph; replaces overlapping strips | **DONE (flat)** — pads via `road_junction_tiles` in `sync_executed_road_paths`; PixelWorld/lane-stop residual |
+| **J-3 power tees** | power adapter: snap to mid-span, split link, tee node; voltage mismatch warning; crossing circuits do not join | **DEFER → #37 PG-1** (`JoinKind::Tee` reserved) |
+| **J-4 junction cost (roads)** | per-junction delay for non-motorway tiers (roads l.101) in road flow; junction count in the corridor check readout | **DONE** — `RoadFlowBook.junction_mul` + dump `junction_edges` / `junction_delay_mul_max`; sheet `jN` |
+| **J-5 cleanup** | delete or wire `IntersectionRegistry`, `RailJunctionAuthority`; one junction book derived from the corridor graph | **DONE** — `sync_junction_books_from_corridor_system` after execute |
 | **J-6 interchange (later)** | motorway interchanges/ramps (RD-9 residual) | — |

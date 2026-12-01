@@ -1,16 +1,17 @@
-//! Construction / site planning — uses [`evaluate_site_placement_at_world_tile`](crate::strategic::evaluate_site_placement_at_world_tile); no bypass.
+//! Construction / site planning — uses [`evaluate_site_placement_in_world`](crate::strategic::evaluate_site_placement_in_world); no bypass.
 
 use bevy::prelude::*;
 
 use crate::construction::{
     apply_deployable_staging_gate_archetype, enqueue_deployable_staging_debit_for_archetype,
-    note_ai_commit_gated,
+    note_ai_commit_gated, CorridorNetwork,
 };
 use crate::economy::logistics::{InTransitLedger, PendingSiteStagingDebits, SiteStagingStock};
 use crate::strategic::{
-    evaluate_site_placement_at_world_tile, BuildSiteTile, CommitConstructionSiteEvent,
-    FootprintTiles, LayerType, SiteArchetype, SiteId, StrategicRasterConfig,
+    evaluate_site_placement_in_world, BuildSiteTile, CommitConstructionSiteEvent, FootprintTiles,
+    LayerType, PlacementWorldContext, SiteArchetype, SiteId,
 };
+use crate::terrain::generation::WorldGenDenseTerrainCache;
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct ConstructionAiOwner(pub Entity);
@@ -42,32 +43,34 @@ impl Default for ConstructionAiConfig {
 }
 
 #[derive(Resource, Default)]
-struct ConstructionAiProbeState {
+struct ConstructionAiCandidate {
     frame: u32,
+    origin: Option<BuildSiteTile>,
 }
 
-fn construction_ai_shared_validation_probe_system(
+fn construction_ai_pick_candidate_system(
     cfg: Res<ConstructionAiConfig>,
-    owner: Res<ConstructionAiOwner>,
-    mut state: ResMut<ConstructionAiProbeState>,
-    mut writer: MessageWriter<CommitConstructionSiteEvent>,
+    mut candidate: ResMut<ConstructionAiCandidate>,
     overlay: Query<&crate::strategic::ChunkStrategicOverlay>,
-    raster: Option<Res<StrategicRasterConfig>>,
+    dense: Option<Res<WorldGenDenseTerrainCache>>,
+    corridors: Option<Res<CorridorNetwork>>,
     staging: Option<Res<SiteStagingStock>>,
-    mut pending_staging: Option<ResMut<PendingSiteStagingDebits>>,
+    pending_staging: Option<Res<PendingSiteStagingDebits>>,
     ledger: Option<Res<InTransitLedger>>,
 ) {
+    candidate.origin = None;
     if !cfg.enabled {
         return;
     }
-    state.frame = state.frame.wrapping_add(1);
-    if state.frame % cfg.frames_between_probes.max(1) != 0 {
+    candidate.frame = candidate.frame.wrapping_add(1);
+    if candidate.frame % cfg.frames_between_probes.max(1) != 0 {
         return;
     }
 
     let fp = cfg.footprint;
     let r = cfg.search_radius.max(0);
     let mut best: Option<(BuildSiteTile, f32)> = None;
+    let world = PlacementWorldContext::with_world(dense.as_deref(), corridors.as_deref());
 
     for dz in -r..=r {
         for dx in -r..=r {
@@ -80,8 +83,7 @@ fn construction_ai_shared_validation_probe_system(
                 x: xi as u32,
                 z: zi as u32,
             };
-            let mut report =
-                evaluate_site_placement_at_world_tile(origin, fp, raster.as_deref(), &overlay);
+            let mut report = evaluate_site_placement_in_world(origin, fp, &overlay, world);
             // COD-DEPLOYABLE-PLACE-001 — same staging gate as player place (no AI bypass).
             if let (Some(staging), Some(pending), Some(ledger)) = (
                 staging.as_deref(),
@@ -118,9 +120,21 @@ fn construction_ai_shared_validation_probe_system(
         }
     }
 
-    let Some((origin, _)) = best else {
+    candidate.origin = best.map(|(o, _)| o);
+}
+
+fn construction_ai_commit_candidate_system(
+    cfg: Res<ConstructionAiConfig>,
+    owner: Res<ConstructionAiOwner>,
+    mut candidate: ResMut<ConstructionAiCandidate>,
+    mut writer: MessageWriter<CommitConstructionSiteEvent>,
+    staging: Option<Res<SiteStagingStock>>,
+    mut pending_staging: Option<ResMut<PendingSiteStagingDebits>>,
+) {
+    let Some(origin) = candidate.origin.take() else {
         return;
     };
+    let fp = cfg.footprint;
 
     // Enqueue staging debit before the sole commit funnel (FreightDispatch applies try_debit).
     if let (Some(staging), Some(pending)) = (staging.as_deref(), pending_staging.as_deref_mut()) {
@@ -156,13 +170,14 @@ impl Plugin for ConstructionAiPlugin {
         let owner = app.world_mut().spawn_empty().id();
         app.insert_resource(ConstructionAiOwner(owner))
             .init_resource::<ConstructionAiConfig>()
-            .init_resource::<ConstructionAiProbeState>()
+            .init_resource::<ConstructionAiCandidate>()
             .init_resource::<crate::economy::logistics::intent_draw::AiConstructionIntent>()
             .add_message::<CommitConstructionSiteEvent>()
             .add_systems(
                 Update,
                 (
-                    construction_ai_shared_validation_probe_system,
+                    construction_ai_pick_candidate_system,
+                    construction_ai_commit_candidate_system,
                     crate::economy::logistics::intent_draw::record_ai_construction_intent_system,
                 )
                     .chain(),

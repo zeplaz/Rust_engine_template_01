@@ -242,6 +242,10 @@ pub struct InputBindings {
     pub front_toggle_formations: KeyCode,
     /// Toggle front overlay labels.
     pub front_toggle_labels: KeyCode,
+    /// Toggle soft territory ownership tint.
+    pub front_toggle_territory: KeyCode,
+    /// Toggle formation zone-of-control halos.
+    pub front_toggle_zoc: KeyCode,
 }
 
 impl Default for InputBindings {
@@ -297,6 +301,8 @@ impl Default for InputBindings {
             front_toggle_pressure: KeyCode::Digit3,
             front_toggle_formations: KeyCode::Digit4,
             front_toggle_labels: KeyCode::Digit5,
+            front_toggle_territory: KeyCode::Digit6,
+            front_toggle_zoc: KeyCode::Digit7,
         }
     }
 }

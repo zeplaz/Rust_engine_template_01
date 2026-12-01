@@ -14,6 +14,7 @@ use super::infrastructure_graph::InfrastructureGraphBridgePlugin;
 use super::mission_plugin::MissionPlugin;
 use super::faction_plugin::FactionPlugin;
 use super::plugin::StrategicFieldsPlugin;
+use super::relations::FactionRelationsPlugin;
 use super::sim::StrategicSimulationPlugin;
 use super::spatial_network::SpatialNetworkPlugin;
 use super::strategic_behavior_schedule::StrategicBehaviorSchedulePlugin;
@@ -34,6 +35,7 @@ impl Plugin for SimulationPlugin {
             BehaviorPlugin,
             FracturePlugin,
             FactionPlugin,
+            FactionRelationsPlugin,
             ConstructionAiPlugin,
             FactionAiPlugin,
             FactionStartPlugin,

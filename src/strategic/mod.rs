@@ -66,6 +66,7 @@ mod node_field_profile;
 mod operational_dependency;
 mod plugin;
 mod program;
+pub mod relations;
 mod runbook_rounds;
 mod schedule;
 mod shot_pulse;
@@ -159,6 +160,10 @@ pub use behavior_brain_plugin::BehaviorPlugin;
 pub use faction_plugin::FactionPlugin;
 pub use fracture_plugin::FracturePlugin;
 pub use frontline::{derive_frontline_from_control_system, FrontlineState};
+pub use relations::{
+    hostility_from_relations, DirectedRelation, EngagementPosture, FactionRelationBook,
+    FactionRelationsPlugin, FACTION_RELATIONS_SCHEMA_V1,
+};
 pub use gpu_bridge_plugin::{
     AgentGpuPacket, AgentGpuResult, GpuBridgePlugin, GpuBridgeState, GpuSimLane,
 };
@@ -195,7 +200,8 @@ pub use site::{
     apply_flood_site_readiness_system,
     apply_site_zone_emitters_to_overlays_system,
     commit_construction_site_system,
-    evaluate_site_placement_at_world_tile,
+    evaluate_site_placement_at_world_tile, evaluate_site_placement_in_world,
+    PlacementWorldContext, MAX_SITE_GRADE, ROAD_ACCESS_TILES,
     evaluate_site_placement_stubs,
     footprint_affected_chunk_coords,
     site_advance_planned_to_under_construction_system,

@@ -63,4 +63,28 @@ impl IntersectionRegistry {
     pub fn degree_at_tile(&self, tile: BuildSiteTile) -> usize {
         self.neighbors_at_tile(tile).len()
     }
+
+    /// J-5: ensure every corridor road junction tile (degree ≥ 3) has a registry node.
+    pub fn sync_junction_tiles_from_network(
+        &mut self,
+        network: &crate::construction::CorridorNetwork,
+    ) {
+        for tile in network.road_junction_tiles() {
+            let key = (tile.x, tile.z);
+            if self.by_tile.contains_key(&key) {
+                continue;
+            }
+            let id = IntersectionId(self.next_id);
+            self.next_id = self.next_id.wrapping_add(1);
+            self.by_tile.insert(key, id);
+            self.by_id.insert(
+                id,
+                IntersectionNode {
+                    id,
+                    tile,
+                    connected_segments: Vec::new(),
+                },
+            );
+        }
+    }
 }

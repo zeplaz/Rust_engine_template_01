@@ -5,12 +5,31 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use bevy::math::IVec2;
+
 use crate::ai::faction::{FactionStartConfig, LocalPlayerOwner};
+use crate::combat::balance::{FrontBalance, UnitKind};
 use crate::strategic::{
     BuildSiteTile, CommitConstructionSiteEvent, FootprintTiles, LayerType, SiteArchetype, SiteId,
 };
+use crate::terrain::generation::water_class::WorldWaterGrid;
 
 use super::scenario_types::ScenarioFileV1;
+
+/// True when this launch is the DamFlood session (TestScene alias and/or scenario path).
+#[must_use]
+pub fn dam_flood_session_active(launch: Option<&crate::engine::EngineLaunchArgs>) -> bool {
+    let Some(launch) = launch else {
+        return false;
+    };
+    if launch.test_scene.is_dam_flood() {
+        return true;
+    }
+    launch
+        .scenario_path
+        .as_deref()
+        .is_some_and(|p| p.contains("dam_flood") || p.contains("dam_valley"))
+}
 
 /// Optional map / world seed block on [`ScenarioFileV1`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Reflect)]
@@ -29,7 +48,7 @@ pub struct ScenarioMapV1 {
     /// Path to [`FactionStartConfig`] RON.
     #[serde(default)]
     pub faction_start: Option<String>,
-    /// Reserved for plan_faction_relations R0.
+    /// Path to [`crate::strategic::relations::RelationSeedFile`] RON (PLAN-FACTION-RELATIONS R0).
     #[serde(default)]
     pub relations: Option<String>,
     #[serde(default)]
@@ -172,6 +191,20 @@ pub fn apply_scenario_map_faction_start_system(
     }
 }
 
+#[must_use]
+pub fn parse_unit_kind(name: &str) -> Option<UnitKind> {
+    match name.trim() {
+        "Infantry" => Some(UnitKind::Infantry),
+        "Mechanized" => Some(UnitKind::Mechanized),
+        "Armor" => Some(UnitKind::Armor),
+        "Artillery" => Some(UnitKind::Artillery),
+        "Recon" => Some(UnitKind::Recon),
+        "Engineer" => Some(UnitKind::Engineer),
+        "AirDefense" => Some(UnitKind::AirDefense),
+        _ => None,
+    }
+}
+
 /// Commit `initial_sites` once the map is known (harness / loader calls after script load).
 pub fn apply_scenario_map_initial_sites(
     map: &ScenarioMapV1,
@@ -212,6 +245,47 @@ pub fn apply_scenario_map_initial_sites(
     }
 }
 
+/// Spawn map formations (dry-snap when a water grid is present). Optional `missiles` → cruise mag.
+pub fn apply_scenario_map_formations(
+    map: &ScenarioMapV1,
+    commands: &mut Commands,
+    balance: &FrontBalance,
+    grid: Option<&WorldWaterGrid>,
+) {
+    if map.formations.is_empty() {
+        return;
+    }
+    let dry = |ox: i32, oz: i32| {
+        let o = IVec2::new(ox, oz);
+        grid.map(|g| crate::systems::water::nearest_dry_tile(g, o, 24))
+            .unwrap_or(o)
+    };
+    for f in &map.formations {
+        let Some(kind) = parse_unit_kind(&f.kind) else {
+            warn!(
+                target: "scenario::map",
+                "unknown formation kind {:?} — skipped",
+                f.kind
+            );
+            continue;
+        };
+        let tile = dry(f.tile.0, f.tile.1);
+        let entity = crate::combat::formation::spawn_formation(
+            commands,
+            crate::combat::formation::Formation::new(0, kind, tile),
+            balance,
+        );
+        if let Some(n) = f.missiles.filter(|n| *n > 0) {
+            commands.entity(entity).insert(
+                crate::combat::missile_supply::MissilePackage::with_count(
+                    crate::combat::capability_toe::MissileClass::GenericCruise,
+                    n,
+                ),
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +298,13 @@ mod tests {
         );
         assert_eq!(parse_site_archetype("Dam"), Some(SiteArchetype::Dam));
         assert!(parse_site_archetype("Nope").is_none());
+    }
+
+    #[test]
+    fn parses_formation_kinds() {
+        assert_eq!(parse_unit_kind("Infantry"), Some(UnitKind::Infantry));
+        assert_eq!(parse_unit_kind("AirDefense"), Some(UnitKind::AirDefense));
+        assert!(parse_unit_kind("Tank").is_none());
     }
 
     #[test]
