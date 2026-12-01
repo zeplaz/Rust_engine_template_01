@@ -70,7 +70,7 @@ pub use sim_build_picker_sheet::{
 pub use sim_road_tool_sheet::SimRoadToolSheetState;
 pub use sim_power_tool_sheet::{sim_power_tool_sheet_icons_wired, SimPowerToolSheetState};
 pub use minimap_window::{
-    MinimapChromeOverlayHint, MinimapChromeResizeGrip, MinimapChromeRoot, MinimapChromeTitleBar,
+    MinimapChromeRoot, MinimapChromeTitleBar, MinimapTitleButton, MinimapTitleButtonLabel,
     MinimapChromeTitleText, MinimapGpuImageNode, MinimapWindowPlugin, MINIMAP_CHROME_STROKE_PAD_PX,
 };
 pub use build_rail::{
@@ -79,6 +79,7 @@ pub use build_rail::{
 };
 pub use context_tray::{
     collapse_context_tray_on_escape, ContextTrayBodyLine, ContextTrayBodyRoot, ContextTrayPlugin,
+    ContextTrayToggleButton, ContextTrayToggleLabel,
     ContextTrayRoot, ContextTrayState, ContextTrayTab, ContextTrayTabButton, ContextTrayTabLabel,
     LogisticsVehicleChip, LogisticsVehicleChipIcon, LogisticsVehicleChipLabel, LogisticsVehicleChipRow,
     ObjectivesTrayButton, CONTEXT_TRAY_BODY_H_PX, CONTEXT_TRAY_PEEK_BODY_H_PX, CONTEXT_TRAY_TAB_H_PX,
@@ -91,7 +92,7 @@ pub use layout::{
 pub use ops_strip::{
     format_sim_tick_line, OpsStripAlertBadge, OpsStripAlertBadgeText, OpsStripAlerts,
     OpsStripFireControlButton, OpsStripIntel, OpsStripPlugin, OpsStripPower, OpsStripTime,
-    OpsStripTimeAction, OpsStripTrayAffordance, OpsStripWeather, OpsStripZone, OpsStripZoneLinesSet,
+    OpsStripMinimapToggleLabel, OpsStripTimeAction, OpsStripWeather, OpsStripZone, OpsStripZoneLinesSet,
     OPS_STRIP_TOP_OFFSET_PX,
 };
 

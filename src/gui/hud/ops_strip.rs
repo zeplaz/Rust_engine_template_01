@@ -20,7 +20,6 @@ use crate::systems::weather::{
     format_ops_power_derate_line, format_tactical_wx_line, WeatherPlayerReadFrame,
     WeatherPrecipVisualSample,
 };
-use super::panel_state::HudPanelState;
 
 use super::context_tray::{ContextTrayState, ContextTrayTab, open_alerts_tray};
 
@@ -43,6 +42,7 @@ impl Plugin for OpsStripPlugin {
                     update_ops_strip_zone_lines_system.in_set(OpsStripZoneLinesSet),
                     sync_ops_strip_zone_hover_system,
                     sync_ops_strip_alert_badge_system,
+                    sync_ops_strip_minimap_label,
                     zone_shade_toggle_click_system,
                     sync_zone_shade_toggle_label,
                 )
@@ -63,7 +63,8 @@ pub enum OpsStripZone {
     Intel,
     Weather,
     Power,
-    TrayAffordance,
+    /// Opens / closes the minimap window.
+    Minimap,
 }
 
 /// Ops-strip time transport controls (slow / pause / fast / reset 1×).
@@ -113,7 +114,7 @@ impl Default for ZoneShadeToggle {
 }
 
 #[derive(Component)]
-pub struct OpsStripTrayAffordance;
+pub struct OpsStripMinimapToggleLabel;
 
 #[derive(Component)]
 pub struct OpsStripAlertBadge;
@@ -162,7 +163,6 @@ struct OpsStripZoneCache {
     weather_line: String,
     power_fp: Option<i32>,
     power_line: String,
-    tray_line: String,
 }
 
 fn update_ops_strip_zone_lines_system(
@@ -177,7 +177,6 @@ fn update_ops_strip_zone_lines_system(
     wx_read: Option<Res<WeatherPlayerReadFrame>>,
     renewables: Option<Res<RenewableWeatherFactors>>,
     world_fields: Option<Res<WorldFields>>,
-    tray: Res<ContextTrayState>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut qs: ParamSet<(
         Query<&mut Text, With<OpsStripTime>>,
@@ -185,7 +184,6 @@ fn update_ops_strip_zone_lines_system(
         Query<&mut Text, With<OpsStripIntel>>,
         Query<&mut Text, With<OpsStripWeather>>,
         Query<&mut Text, With<OpsStripPower>>,
-        Query<&mut Text, With<OpsStripTrayAffordance>>,
     )>,
     mut cache: Local<OpsStripZoneCache>,
 ) {
@@ -307,18 +305,6 @@ fn update_ops_strip_zone_lines_system(
             crate::gui::style::widgets::set_text_if_changed(&mut t, cache.power_line.clone());
         }
     }
-
-    let tray_label = match tray.panel_state {
-        HudPanelState::Collapsed => "▼ TRAY",
-        HudPanelState::Peek => "◧ TRAY",
-        HudPanelState::Expanded | HudPanelState::Pinned => "▲ TRAY",
-    };
-    if cache.tray_line != tray_label {
-        cache.tray_line = tray_label.to_string();
-        for mut t in qs.p5().iter_mut() {
-            crate::gui::style::widgets::set_text_if_changed(&mut t, cache.tray_line.clone());
-        }
-    }
 }
 
 fn zone_shade_toggle_click_system(
@@ -351,6 +337,7 @@ fn ops_strip_zone_click_system(
     mut intel_req: ResMut<OpsStripIntelFocusRequest>,
     mut ctrl: ResMut<SimControlState>,
     world: Option<Res<WorldRepresentationFrame>>,
+    mut minimap: ResMut<crate::gui::MinimapShellState>,
 ) {
     for (interaction, zone) in &q {
         if *interaction != DeprecatedInteraction::Pressed {
@@ -365,8 +352,16 @@ fn ops_strip_zone_click_system(
                     request_intel_focus(tray.as_mut(), w, intel_req.as_mut());
                 }
             }
-            OpsStripZone::TrayAffordance => {
-                tray.cycle_tray_affordance();
+            OpsStripZone::Minimap => {
+                // Closed or minimized → open full; open → close.
+                if minimap.visible && !minimap.minimized {
+                    minimap.visible = false;
+                } else {
+                    minimap.visible = true;
+                    minimap.minimized = false;
+                }
+                minimap.sync_layout_rects_from_panel_origin();
+                minimap.sync_panel_viewport_suggestion_from_layout();
             }
             OpsStripZone::Time => {
                 // Clicking the readout resets to 1× run (transport buttons handle ladder/pause).
@@ -464,6 +459,21 @@ fn sync_ops_strip_alert_badge_system(
     let label = format_ops_strip_alert_badge(count);
     for mut text in &mut count_q {
         crate::gui::style::widgets::set_text_if_changed(&mut text, label.clone());
+    }
+}
+
+
+/// MAP button reads open (▣) or closed / minimized (◻).
+fn sync_ops_strip_minimap_label(
+    minimap: Res<crate::gui::MinimapShellState>,
+    mut text: Query<&mut Text, With<OpsStripMinimapToggleLabel>>,
+) {
+    if !minimap.is_changed() {
+        return;
+    }
+    let label = if minimap.visible && !minimap.minimized { "▣ MAP" } else { "◻ MAP" };
+    for mut line in &mut text {
+        crate::gui::style::widgets::set_text_if_changed(&mut line, label);
     }
 }
 

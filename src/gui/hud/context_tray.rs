@@ -25,6 +25,8 @@ impl Plugin for ContextTrayPlugin {
                 sync_context_tray_visibility_system,
                 sync_context_tray_tab_chrome_system,
                 sync_logistics_vehicle_chips_system,
+                context_tray_toggle_click_system,
+                sync_context_tray_toggle_label,
             )
                 .run_if(in_simulation_or_editor),
         );
@@ -452,6 +454,43 @@ fn sync_logistics_vehicle_chips_system(
 
 pub fn collapse_context_tray_on_escape(tray: &mut ContextTrayState) {
     tray.panel_state.collapse_unpinned();
+}
+
+/// Open / close button at the right end of the tray's tab row.
+#[derive(Component)]
+pub struct ContextTrayToggleButton;
+
+#[derive(Component)]
+pub struct ContextTrayToggleLabel;
+
+/// Collapsed → expanded; peek / expanded → collapsed. Pinned stays pinned.
+fn context_tray_toggle_click_system(
+    q: Query<&crate::gui::DeprecatedInteraction, (Changed<crate::gui::DeprecatedInteraction>, With<ContextTrayToggleButton>)>,
+    mut tray: ResMut<ContextTrayState>,
+) {
+    for interaction in &q {
+        if *interaction != crate::gui::DeprecatedInteraction::Pressed || tray.panel_state.is_pinned() {
+            continue;
+        }
+        tray.panel_state = if tray.panel_state == HudPanelState::Collapsed {
+            HudPanelState::Expanded
+        } else {
+            HudPanelState::Collapsed
+        };
+    }
+}
+
+fn sync_context_tray_toggle_label(
+    tray: Res<ContextTrayState>,
+    mut text: Query<&mut Text, With<ContextTrayToggleLabel>>,
+) {
+    if !tray.is_changed() {
+        return;
+    }
+    let label = if tray.panel_state == HudPanelState::Collapsed { "▲" } else { "▼" };
+    for mut line in &mut text {
+        crate::gui::style::widgets::set_text_if_changed(&mut line, label);
+    }
 }
 
 #[cfg(test)]

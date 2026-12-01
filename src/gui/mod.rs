@@ -91,7 +91,7 @@ pub use minimap_shell::{
     native_minimap_window_supported, simulation_minimap_bootstrap_rect,
     minimap_overlay_witness_harness, simulation_minimap_overlay_defaults, MinimapCameraBookmark, MinimapEdge, MinimapFollowMode,
     MinimapOverlayMask, MinimapPresentationMode, MinimapPresentationSource, MinimapShellState,
-    MINIMAP_EDGE_RAIL_PX, MINIMAP_RESIZE_GRIP_PX, MINIMAP_TITLE_BAR_H_PX,
+    MINIMAP_BODY_MAX_PX, MINIMAP_BODY_MIN_PX, MINIMAP_EDGE_RAIL_PX, MINIMAP_TITLE_BAR_H_PX,
 };
 pub use minimap_viewport_frame::{
     clamp_tactical_viewport_frame_rect, paint_tactical_viewport_frame_on_minimap,

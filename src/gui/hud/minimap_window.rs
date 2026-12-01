@@ -33,13 +33,18 @@ pub struct MinimapChromeTitleBar;
 #[derive(Component)]
 pub struct MinimapChromeTitleText;
 
-/// Overlay-toggle affordance hint shown in the title bar (mirrors egui toolbar's frame/overlay row).
-#[derive(Component)]
-pub struct MinimapChromeOverlayHint;
+/// Title-bar buttons: fit the whole map, minimize to the title bar, close (reopen from the ops strip
+/// MAP button).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MinimapTitleButton {
+    Fit,
+    Minimize,
+    Close,
+}
 
-/// Bottom-right resize grip; visible target for the resize path in `minimap_bevy_pointer_system`.
+/// Label text inside a [`MinimapTitleButton`] (minimize shows – / + by state).
 #[derive(Component)]
-pub struct MinimapChromeResizeGrip;
+pub struct MinimapTitleButtonLabel;
 
 /// Registers the minimap window systems (Simulation only; chained so layout → image → pointer → frame
 /// see one consistent [`MinimapShellState`] per frame).
@@ -58,6 +63,11 @@ impl Plugin for MinimapWindowPlugin {
                     mm::pin_minimap_centered_fit_system,
                 )
                     .run_if(crate::gui::ui_gates::in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                (minimap_title_button_click_system, mm::minimap_resize_cursor_system)
+                    .run_if(in_state(BaseState::Simulation)),
             )
             .add_systems(
             PostUpdate,
@@ -90,6 +100,10 @@ fn sync_minimap_gpu_image_node_system(
     let Ok((mut node, mut vis, mut image)) = gpu_q.single_mut() else {
         return;
     };
+    if shell.minimized {
+        *vis = Visibility::Hidden;
+        return;
+    }
     let display = crate::gui::map_view::resolve_minimap_bevy_display_handle(
         &shell,
         &fallback,
@@ -167,10 +181,11 @@ fn sync_minimap_chrome_root_system(
         return;
     };
     let window = win.single().ok();
-    if !minimap.visible || minimap.minimized {
+    if !minimap.visible {
         *vis = Visibility::Hidden;
         return;
     }
+    // Minimized keeps the window on screen as its title bar (layout returns a title-height window).
     // MINIMAP-SIZE-AUTHORITY-001: the panel CONTENT logical size is owned by
     // `resolve_minimap_panel_viewport` (mirrored into `panel_viewport_suggestion_logical_size` and
     // applied to `viewport_size`). The chrome lays out INWARD from that content size — we must never
@@ -195,9 +210,9 @@ fn sync_minimap_chrome_root_system(
             Vec2::new(content.min.x, content.min.y)
         }
     };
-    // CONTENT rect = origin + authoritative content size. `sync_layout_rects_from_panel_origin`
-    // writes `last_window_rect`/`last_image_rect`/title/rails/grip as the CONTENT box (not the outer
-    // stroke box), so the next-frame read is stable.
+    // CONTENT rect = origin + window size for the square body (`sync_layout_rects_from_panel_origin`
+    // writes window / title / body rects as the CONTENT box, not the outer stroke box, so the
+    // next-frame read is stable).
     minimap.sync_layout_rects_from_panel_origin();
     let content = minimap
         .last_window_rect
@@ -216,27 +231,13 @@ fn sync_minimap_chrome_root_system(
     minimap.sync_panel_viewport_suggestion_from_layout();
 }
 
-/// MINIMAP-WIDGET-IMPL-001 — position the title bar + resize grip chrome children inside the chrome
-/// root, mirroring the `MinimapShellState` hit-test rects so the *visible* targets line up with the
-/// pointer system's `title_bar_rect` / `resize_grip_rect`. Read-only over the size authority: it only
-/// places children inside the already-resolved content box, never resizes the panel.
-#[allow(clippy::type_complexity)]
+/// Position the title bar inside the chrome root from the shell's `title_bar_rect`, so the visible
+/// bar lines up with the pointer hit-test rect. Never resizes the panel.
 fn sync_minimap_chrome_layout_system(
     minimap: Res<MinimapShellState>,
-    mut title_q: Query<
-        &mut Node,
-        (
-            With<MinimapChromeTitleBar>,
-            Without<MinimapChromeResizeGrip>,
-        ),
-    >,
-    mut grip_q: Query<
-        &mut Node,
-        (
-            With<MinimapChromeResizeGrip>,
-            Without<MinimapChromeTitleBar>,
-        ),
-    >,
+    mut title_q: Query<&mut Node, With<MinimapChromeTitleBar>>,
+    mut labels: Query<(&ChildOf, &mut Text), With<MinimapTitleButtonLabel>>,
+    buttons: Query<&MinimapTitleButton>,
 ) {
     let Some(content) = minimap.last_window_rect else {
         return;
@@ -244,7 +245,6 @@ fn sync_minimap_chrome_layout_system(
     let pad = MINIMAP_CHROME_STROKE_PAD_PX;
     // Chrome root top-left in screen space (the outer stroke box).
     let root_origin = bevy::prelude::Vec2::new(content.min.x - pad, content.min.y - pad);
-
     if let (Ok(mut title), Some(bar)) = (title_q.single_mut(), minimap.title_bar_rect) {
         title.position_type = PositionType::Absolute;
         title.left = Val::Px(bar.min.x - root_origin.x);
@@ -252,11 +252,55 @@ fn sync_minimap_chrome_layout_system(
         title.width = Val::Px(bar.width().max(1.0));
         title.height = Val::Px(bar.height().max(1.0));
     }
-    if let (Ok(mut grip), Some(g)) = (grip_q.single_mut(), minimap.resize_grip_rect) {
-        grip.position_type = PositionType::Absolute;
-        grip.left = Val::Px(g.min.x - root_origin.x);
-        grip.top = Val::Px(g.min.y - root_origin.y);
-        grip.width = Val::Px(g.width().max(1.0));
-        grip.height = Val::Px(g.height().max(1.0));
+    let minimize_label = if minimap.minimized { "+" } else { "–" };
+    for (parent, mut text) in &mut labels {
+        if buttons.get(parent.parent()) == Ok(&MinimapTitleButton::Minimize) && text.0 != minimize_label {
+            text.0 = minimize_label.to_string();
+        }
+    }
+}
+
+/// Title-bar buttons: Fit = whole map, follow camera; Minimize toggles title-bar-only; Close hides the
+/// window (the ops strip MAP button reopens it).
+fn minimap_title_button_click_system(
+    buttons: Query<(&crate::gui::DeprecatedInteraction, &MinimapTitleButton), Changed<crate::gui::DeprecatedInteraction>>,
+    mut shell: ResMut<MinimapShellState>,
+    mut map_views: ResMut<crate::gui::MapViewInstances>,
+    params: Res<WorldGenParams>,
+) {
+    for (interaction, button) in &buttons {
+        if *interaction != crate::gui::DeprecatedInteraction::Pressed {
+            continue;
+        }
+        match button {
+            MinimapTitleButton::Fit => {
+                let mm = &mut map_views.minimap;
+                mm.follow_mode = crate::gui::MinimapFollowMode::FollowCamera;
+                let panel = shell
+                    .last_body_rect
+                    .map(|r| Vec2::new(r.width(), r.height()))
+                    .unwrap_or(shell.viewport_size);
+                let zoom = crate::gui::map_fit_zoom_for_panel(
+                    panel,
+                    params.width.max(1) as f32,
+                    params.height.max(1) as f32,
+                    0.92,
+                );
+                mm.zoom = zoom;
+                mm.zoom_target = zoom;
+                mm.camera_center = Vec2::new(params.width as f32 * 0.5, params.height as f32 * 0.5);
+                mm.bump_revision();
+                shell.last_fit_body_size = panel;
+            }
+            MinimapTitleButton::Minimize => {
+                shell.minimized = !shell.minimized;
+                shell.sync_layout_rects_from_panel_origin();
+                shell.sync_panel_viewport_suggestion_from_layout();
+            }
+            MinimapTitleButton::Close => {
+                shell.visible = false;
+                shell.sync_panel_viewport_suggestion_from_layout();
+            }
+        }
     }
 }

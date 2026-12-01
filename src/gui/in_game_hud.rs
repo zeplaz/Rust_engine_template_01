@@ -25,9 +25,9 @@ use crate::gui::hud::{
     LogisticsVehicleChip, LogisticsVehicleChipIcon, LogisticsVehicleChipLabel,
     LogisticsVehicleChipRow, PetroleumPanelTabIcon, PetroleumPanelTabLabel, PetroleumPanelTabRoot,
     MapViewportFrameInset,
-    MinimapChromeRoot, MinimapChromeOverlayHint, MinimapChromeResizeGrip, MinimapChromeTitleBar,
+    MinimapChromeRoot, MinimapChromeTitleBar,
     MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
-    OpsStripAlerts, OpsStripIntel, OpsStripPower, OpsStripTime, OpsStripTrayAffordance,
+    OpsStripAlerts, OpsStripIntel, OpsStripMinimapToggleLabel, OpsStripPower, OpsStripTime,
     OpsStripWeather, OpsStripZone, OpsStripTimeAction, OpsStripFireControlButton,
     ObjectivesTrayButton, BUILD_RAIL_W_PX,
     COMMAND_LEFT_STACK_COLUMN_GAP_PX, LEFT_CONTEXT_STACK_BODY_W_PX,
@@ -623,14 +623,14 @@ fn spawn_simulation_command_shell(
                             },
                             BackgroundColor(Color::NONE),
                             BorderColor::all(palette.bevy_border_subtle()),
-                            OpsStripZone::TrayAffordance,
+                            OpsStripZone::Minimap,
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("▼ TRAY"),
+                                Text::new("▣ MAP"),
                                 TextFont::from_font_size(11.0).with_font(font.clone()),
                                 TextColor(palette.bevy_accent_terminal()),
-                                OpsStripTrayAffordance,
+                                OpsStripMinimapToggleLabel,
                             ));
                         });
                 });
@@ -877,11 +877,10 @@ fn spawn_simulation_command_shell(
                         });
                 });
 
-            // MINIMAP-WIDGET-IMPL-001 — GPU compositor minimap WINDOW. A real framed panel with a
-            // draggable title bar, the painted RT image in the body rect, and a corner resize grip.
-            // Child geometry (title/body/grip rects) is positioned every frame by
-            // `sync_minimap_chrome_layout_system` from `MinimapShellState` layout rects so the visible
-            // targets stay aligned with the pointer hit-test rects. Spawn-time positions are seeds.
+            // Minimap window (hud/minimap_window.rs): framed panel, draggable title bar with fit /
+            // minimize / close buttons, the GPU minimap image in a square body, resize by dragging the
+            // left / right / bottom border. Geometry is driven every frame from `MinimapShellState`;
+            // spawn-time positions are seeds.
             shell
                 .spawn((
                     Node {
@@ -976,33 +975,45 @@ fn spawn_simulation_command_shell(
                                 TextColor(palette.bevy_primary_text()),
                                 MinimapChromeTitleText,
                             ));
-                            // Overlay-toggle affordance hint (top edge rail toggles the view frame;
-                            // mirrors the egui "Show map view frame" / overlay controls row).
-                            bar.spawn((
-                                Text::new("frame ⌃ · drag · ⇲"),
-                                tf_hud(HUD_MONO_PT - 2.0),
-                                TextColor(palette.bevy_text_muted()),
-                                MinimapChromeOverlayHint,
-                            ));
+                            // Fit / minimize / close.
+                            bar.spawn(Node {
+                                flex_direction: FlexDirection::Row,
+                                column_gap: Val::Px(2.0),
+                                ..default()
+                            })
+                            .with_children(|row| {
+                                for (button, label) in [
+                                    (crate::gui::hud::MinimapTitleButton::Fit, "⤢"),
+                                    (crate::gui::hud::MinimapTitleButton::Minimize, "–"),
+                                    (crate::gui::hud::MinimapTitleButton::Close, "×"),
+                                ] {
+                                    row.spawn((
+                                        Button,
+                                        Node {
+                                            width: Val::Px(18.0),
+                                            height: Val::Px(18.0),
+                                            justify_content: JustifyContent::Center,
+                                            align_items: AlignItems::Center,
+                                            border: UiRect::all(Val::Px(1.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(Color::NONE),
+                                        BorderColor::all(palette.bevy_border_subtle()),
+                                        DeprecatedInteraction::default(),
+                                        button,
+                                    ))
+                                    .with_children(|b| {
+                                        b.spawn((
+                                            Text::new(label),
+                                            tf_hud(HUD_MONO_PT),
+                                            TextColor(palette.bevy_primary_text()),
+                                            crate::gui::hud::MinimapTitleButtonLabel,
+                                        ));
+                                    });
+                                }
+                            });
                         });
 
-                    // Bottom-right resize grip — visible target for the resize-drag path.
-                    chrome.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Px(244.0),
-                            top: Val::Px(204.0),
-                            width: Val::Px(14.0),
-                            height: Val::Px(14.0),
-                            border: UiRect::all(Val::Px(1.0)),
-                            ..default()
-                        },
-                        BackgroundColor(palette.bevy_wire_magenta().with_alpha(0.35)),
-                        BorderColor::all(palette.bevy_wire_magenta()),
-                        ZIndex(3),
-                        MinimapChromeResizeGrip,
-                        Name::new("minimap_chrome_resize_grip"),
-                    ));
                 });
 
             shell
@@ -1136,6 +1147,29 @@ fn spawn_simulation_command_shell(
                                 ));
                             });
                         }
+                        // Open / close the tray body (moved here from the ops strip).
+                        tabs.spawn((
+                            Button,
+                            Node {
+                                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
+                                margin: UiRect::left(Val::Auto),
+                                border: UiRect::all(Val::Px(1.0)),
+                                flex_shrink: 0.0,
+                                ..default()
+                            },
+                            BackgroundColor(palette.bevy_hud_panel_fill()),
+                            BorderColor::all(palette.bevy_wire_magenta().with_alpha(0.55)),
+                            DeprecatedInteraction::default(),
+                            crate::gui::hud::ContextTrayToggleButton,
+                        ))
+                        .with_children(|b| {
+                            b.spawn((
+                                Text::new("▲"),
+                                TextFont::from_font_size(11.0).with_font(font.clone()),
+                                TextColor(palette.bevy_accent_terminal()),
+                                crate::gui::hud::ContextTrayToggleLabel,
+                            ));
+                        });
                     });
                     tray.spawn((
                         Node {
@@ -1834,13 +1868,6 @@ mod tests {
             .expect("title bar spawned");
         assert!(child_of_root(world, title_bar), "title bar under chrome root");
 
-        let grip = world
-            .query_filtered::<Entity, With<MinimapChromeResizeGrip>>()
-            .iter(world)
-            .next()
-            .expect("resize grip spawned");
-        assert!(child_of_root(world, grip), "resize grip under chrome root");
-
         let image = world
             .query_filtered::<Entity, With<MinimapGpuImageNode>>()
             .iter(world)
@@ -1848,7 +1875,7 @@ mod tests {
             .expect("gpu image node spawned");
         assert!(child_of_root(world, image), "gpu image under chrome root");
 
-        // Title text + overlay hint live inside the title bar (grandchildren of the root).
+        // Title text + the three title buttons live inside the title bar.
         assert_eq!(
             world
                 .query_filtered::<Entity, With<MinimapChromeTitleText>>()
@@ -1859,11 +1886,11 @@ mod tests {
         );
         assert_eq!(
             world
-                .query_filtered::<Entity, With<MinimapChromeOverlayHint>>()
+                .query_filtered::<Entity, With<crate::gui::hud::MinimapTitleButton>>()
                 .iter(world)
                 .count(),
-            1,
-            "overlay-toggle hint spawned"
+            3,
+            "fit / minimize / close buttons spawned"
         );
     }
 

@@ -266,13 +266,17 @@ pub struct SelectionFilterStripRoot;
 #[derive(Component, Clone, Copy)]
 pub struct SelectionFilterButton(pub SelectionFilter);
 
-/// Spawn the four-button strip once (top-right, above the cards; movable like a card).
+/// Label inside a [`SelectionFilterButton`]; coloured accent when its filter is active.
+#[derive(Component, Clone, Copy)]
+pub struct SelectionFilterLabel(pub SelectionFilter);
+
+/// Pinned top-right just under the ops strip: a small row of text buttons, no panel box, not
+/// draggable. The minimap's default spot starts below it.
 pub fn spawn_selection_filter_strip_system(
     mut commands: Commands,
     existing: Query<(), With<SelectionFilterStripRoot>>,
     palette: Option<Res<crate::gui::style::UiPalette>>,
     mono: Option<Res<crate::gui::style::CmdUiMonoFont>>,
-    placements: Res<crate::gui::hud::panel_drag::HudCardPlacements>,
 ) {
     if !existing.is_empty() {
         return;
@@ -280,64 +284,70 @@ pub fn spawn_selection_filter_strip_system(
     let (Some(palette), Some(mono)) = (palette, mono) else {
         return;
     };
-    use crate::gui::style::widgets::{spawn_button, UiButton, UiButtonVariant, UiKit, UiTooltip, GAP};
-    let kit = UiKit::new(&palette, mono.0.clone());
-    let (anchor, drag, right, top) = placements.card("selection_filter", Vec2::new(12.0, 84.0));
+    use crate::gui::style::widgets::{UiTooltip, FONT_SMALL};
+    let font = TextFont::from_font_size(FONT_SMALL).with_font(mono.0.clone());
     commands
         .spawn((
             SelectionFilterStripRoot,
-            anchor,
-            drag,
             Node {
                 position_type: PositionType::Absolute,
-                right,
-                top,
+                right: Val::Px(12.0),
+                top: Val::Px(crate::gui::in_game_hud::SIMULATION_MAP_VIEWPORT_TOP_CHROME_PX + 4.0),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(GAP),
-                padding: UiRect::all(Val::Px(GAP)),
-                border: UiRect::all(Val::Px(1.0)),
+                column_gap: Val::Px(6.0),
+                padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
                 ..default()
             },
-            BackgroundColor(palette.bevy_hud_panel_fill()),
-            BorderColor::all(palette.bevy_border_subtle()),
+            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.55)),
             bevy::ui::FocusPolicy::Block,
             ZIndex(940),
         ))
         .with_children(|row| {
             row.spawn((
-                Text::new("Select:"),
-                kit.text_font(crate::gui::style::widgets::FONT_SMALL),
+                Text::new("SEL"),
+                font.clone(),
                 TextColor(palette.bevy_text_muted()),
             ));
             for f in SelectionFilter::ALL {
-                let mut b = UiButton::new(UiButtonVariant::Normal);
-                b.selected = f == SelectionFilter::default();
-                spawn_button(
-                    row,
-                    &kit,
-                    f.label(),
-                    b,
-                    (SelectionFilterButton(f), UiTooltip(format!("Click / box-drag selects {} (` cycles)", f.label().to_lowercase()))),
-                );
+                row.spawn((
+                    bevy::ui_widgets::Button,
+                    Node { padding: UiRect::axes(Val::Px(2.0), Val::Px(0.0)), ..default() },
+                    BackgroundColor(Color::NONE),
+                    crate::gui::DeprecatedInteraction::default(),
+                    SelectionFilterButton(f),
+                    UiTooltip(format!("Click / box-drag selects {} (` cycles)", f.label().to_lowercase())),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        Text::new(f.label()),
+                        font.clone(),
+                        TextColor(palette.bevy_text_muted()),
+                        SelectionFilterLabel(f),
+                    ));
+                });
             }
         });
 }
 
-/// Strip buttons set the filter; the selected button follows the filter.
+/// Buttons set the filter; the active label is accent-coloured.
 pub fn selection_filter_strip_system(
     mut filter: ResMut<SelectionFilter>,
-    mut buttons: Query<(&crate::gui::DeprecatedInteraction, &SelectionFilterButton, &mut crate::gui::style::widgets::UiButton)>,
+    buttons: Query<(&crate::gui::DeprecatedInteraction, &SelectionFilterButton), Changed<crate::gui::DeprecatedInteraction>>,
+    mut labels: Query<(&SelectionFilterLabel, &mut TextColor)>,
+    palette: Option<Res<crate::gui::style::UiPalette>>,
 ) {
-    for (i, b, _) in &buttons {
+    for (i, b) in &buttons {
         if *i == crate::gui::DeprecatedInteraction::Pressed && *filter != b.0 {
             *filter = b.0;
         }
     }
-    for (_, b, mut ui) in &mut buttons {
-        let sel = b.0 == *filter;
-        if ui.selected != sel {
-            ui.selected = sel;
+    if let Some(palette) = palette.as_ref() {
+        for (l, mut color) in &mut labels {
+            let want = if l.0 == *filter { palette.bevy_accent_terminal() } else { palette.bevy_text_muted() };
+            if color.0 != want {
+                color.0 = want;
+            }
         }
     }
 }

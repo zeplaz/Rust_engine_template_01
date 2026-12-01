@@ -456,7 +456,8 @@ pub fn simulation_chrome_blocks_map_pointer(
         return true;
     }
 
-    if minimap.visible && !minimap.minimized {
+    if minimap.visible {
+        // Minimized: `last_window_rect` is the title bar only.
         if let Some(r) = minimap.last_window_rect {
             if rect_contains(r, cursor) {
                 return true;

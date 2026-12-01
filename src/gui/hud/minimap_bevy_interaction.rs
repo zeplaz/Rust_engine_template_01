@@ -1,6 +1,8 @@
 //! Bevy minimap pointer UX for Simulation GPU chrome (Phase 2B gap fill).
 //!
-//! Title bar **drag** moves the widget; map image **drag** pans the minimap view; **wheel** zooms minimap only.
+//! Title bar **drag** moves the widget; left / right / bottom border or bottom corner **drag** resizes it
+//! (grow or shrink, opposite side stays put); map image **drag** pans the minimap view, **click** jumps
+//! the camera; **wheel** zooms the minimap only.
 
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
@@ -30,15 +32,16 @@ pub struct MinimapBevyPointerState {
     map_pan: bool,
     resize_drag: bool,
     click_pending: bool,
-    pressed_edge: Option<MinimapEdge>,
+    resize_edge: Option<MinimapEdge>,
     press_origin: Vec2,
     last_cursor: Vec2,
     last_click_at: f32,
-    resize_start_body: f32,
+    resize_start_side: f32,
+    resize_start_origin: Vec2,
 }
 
 impl MinimapBevyPointerState {
-    /// True while the title bar or resize grip is dragging the Bevy minimap frame.
+    /// True while the title bar or a resize border is dragging the Bevy minimap frame.
     #[must_use]
     pub fn chrome_drag_active(&self) -> bool {
         self.panel_drag || self.resize_drag
@@ -108,21 +111,6 @@ pub fn minimap_map_image_drag_pans_view() -> bool {
 #[must_use]
 pub fn minimap_title_bar_drag_moves_widget() -> bool {
     false
-}
-
-#[inline]
-fn hit_edge(cursor: Vec2, shell: &MinimapShellState) -> Option<MinimapEdge> {
-    if point_in_rect(cursor, shell.top_rail_rect) {
-        Some(MinimapEdge::Top)
-    } else if point_in_rect(cursor, shell.bottom_rail_rect) {
-        Some(MinimapEdge::Bottom)
-    } else if point_in_rect(cursor, shell.left_rail_rect) {
-        Some(MinimapEdge::Left)
-    } else if point_in_rect(cursor, shell.right_rail_rect) {
-        Some(MinimapEdge::Right)
-    } else {
-        None
-    }
 }
 
 pub fn pin_minimap_centered_fit_system(
@@ -196,42 +184,6 @@ pub fn minimap_bevy_active_input_system(
     }
 }
 
-fn apply_edge_rail_action(
-    edge: MinimapEdge,
-    shell: &mut MinimapShellState,
-    map_views: &mut MapViewInstances,
-    params: &WorldGenParams,
-) {
-    match edge {
-        MinimapEdge::Top => {
-            shell.show_tactical_viewport_frame = !shell.show_tactical_viewport_frame;
-        }
-        MinimapEdge::Bottom => {
-            map_views.minimap.follow_mode = MinimapFollowMode::FollowCamera;
-            let panel = shell
-                .last_body_rect
-                .map(|r| Vec2::new(r.width(), r.height()))
-                .unwrap_or(shell.viewport_size);
-            let tex_w = params.width.max(1) as f32;
-            let tex_h = params.height.max(1) as f32;
-            let zoom = map_fit_zoom_for_panel(panel, tex_w, tex_h, 0.92);
-            map_views.minimap.zoom = zoom;
-            map_views.minimap.zoom_target = zoom;
-            shell.last_fit_body_size = panel;
-        }
-        MinimapEdge::Left => {
-            map_views.minimap.zoom_target =
-                (map_views.minimap.zoom_target - 0.12).clamp(0.35, 4.0);
-            map_views.minimap.zoom = map_views.minimap.zoom_target;
-        }
-        MinimapEdge::Right => {
-            map_views.minimap.zoom_target =
-                (map_views.minimap.zoom_target + 0.12).clamp(0.35, 4.0);
-            map_views.minimap.zoom = map_views.minimap.zoom_target;
-        }
-    }
-}
-
 /// Map/title drag moves widget; map tap (no drag) jumps camera; edge rails = features; corner grip resizes.
 pub fn minimap_bevy_pointer_system(
     base: Res<State<BaseState>>,
@@ -245,46 +197,40 @@ pub fn minimap_bevy_pointer_system(
     params: Res<WorldGenParams>,
     window: Query<&Window, With<PrimaryWindow>>,
 ) {
-    if !matches!(base.get(), BaseState::Simulation) || !bevy_minimap_gpu_active(&shell) {
-        pointer.panel_drag = false;
-        pointer.map_pan = false;
-        pointer.resize_drag = false;
-        pointer.click_pending = false;
+    // Title-bar drag also works while minimized (title bar only); map + resize need the body.
+    if !matches!(base.get(), BaseState::Simulation) || !shell.visible {
+        *pointer = MinimapBevyPointerState { last_click_at: pointer.last_click_at, ..default() };
         return;
     }
     let Ok(window) = window.single() else {
         return;
     };
     let Some(cursor) = cursor_logical(window) else {
-        pointer.panel_drag = false;
-        pointer.map_pan = false;
-        pointer.resize_drag = false;
-        pointer.click_pending = false;
+        *pointer = MinimapBevyPointerState { last_click_at: pointer.last_click_at, ..default() };
         return;
     };
 
     let map_rect = minimap_map_rect(&shell);
     let on_title_bar = cursor_on_title_bar(cursor, &shell);
-    let on_resize = point_in_rect(cursor, shell.resize_grip_rect);
-    let on_map = point_in_rect(cursor, map_rect) && !on_title_bar;
-    let edge_hit = hit_edge(cursor, &shell);
+    let edge_hit = shell.resize_edge_at(cursor);
+    let on_map = !shell.minimized && point_in_rect(cursor, map_rect) && !on_title_bar && edge_hit.is_none();
 
     if mouse.just_pressed(MouseButton::Left) {
         pointer.press_origin = cursor;
         pointer.last_cursor = cursor;
-        pointer.pressed_edge = edge_hit;
-        if on_resize {
+        if let Some(edge) = edge_hit {
             pointer.resize_drag = true;
+            pointer.resize_edge = Some(edge);
             pointer.panel_drag = false;
             pointer.map_pan = false;
             pointer.click_pending = false;
-            pointer.resize_start_body = shell.viewport_size.x;
+            pointer.resize_start_side = shell.viewport_size.x;
+            pointer.resize_start_origin = shell.panel_screen_origin.unwrap_or(Vec2::ZERO);
         } else if on_title_bar {
             pointer.panel_drag = true;
             pointer.map_pan = false;
-            pointer.click_pending = edge_hit.is_some();
+            pointer.click_pending = false;
             pointer.resize_drag = false;
-            map_views.minimap.follow_mode = MinimapFollowMode::FollowCamera;
         } else if on_map {
             // MINIMAP-WIDGET-IMPL-001: map image pans view; title bar moves widget.
             pointer.panel_drag = false;
@@ -292,10 +238,6 @@ pub fn minimap_bevy_pointer_system(
             pointer.click_pending = true;
             pointer.resize_drag = false;
             map_views.minimap.follow_mode = MinimapFollowMode::Free;
-        } else if edge_hit.is_some() {
-            pointer.panel_drag = false;
-            pointer.resize_drag = false;
-            pointer.click_pending = true;
         } else {
             pointer.panel_drag = false;
             pointer.resize_drag = false;
@@ -306,11 +248,7 @@ pub fn minimap_bevy_pointer_system(
     if mouse.just_released(MouseButton::Left) {
         let moved = (cursor - pointer.press_origin).length_squared();
         if pointer.click_pending && moved < 64.0 {
-            if let Some(edge) = pointer.pressed_edge {
-                if moved < 81.0 {
-                    apply_edge_rail_action(edge, &mut shell, &mut map_views, &params);
-                }
-            } else if point_in_rect(pointer.press_origin, map_rect) {
+            if point_in_rect(pointer.press_origin, map_rect) {
                 if moved < 9.0 {
                     if let Some(image_rect) = map_rect {
                         let tex_w = params.width.max(1) as f32;
@@ -348,7 +286,7 @@ pub fn minimap_bevy_pointer_system(
         pointer.map_pan = false;
         pointer.resize_drag = false;
         pointer.click_pending = false;
-        pointer.pressed_edge = None;
+        pointer.resize_edge = None;
     }
 
     if pointer.panel_drag && !pointer.resize_drag {
@@ -385,12 +323,29 @@ pub fn minimap_bevy_pointer_system(
     }
 
     if pointer.resize_drag {
-        let delta = cursor - pointer.press_origin;
-        pointer.last_cursor = cursor;
-        let grow = (delta.x + delta.y) * 0.5;
-        shell.viewport_size.x = (pointer.resize_start_body + grow).clamp(120.0, 480.0);
-        shell.enforce_square_viewport();
-        shell.sync_layout_rects_from_panel_origin();
+        if let Some(edge) = pointer.resize_edge {
+            let delta = cursor - pointer.press_origin;
+            pointer.last_cursor = cursor;
+            // Square body: the dragged border(s) set the side; corners take the larger pull.
+            let horizontal = if edge.moves_left_side() { -delta.x } else { delta.x };
+            let grow = match edge {
+                MinimapEdge::Left | MinimapEdge::Right => horizontal,
+                MinimapEdge::Bottom => delta.y,
+                MinimapEdge::BottomLeft | MinimapEdge::BottomRight => {
+                    if horizontal.abs() > delta.y.abs() { horizontal } else { delta.y }
+                }
+            };
+            shell.set_body_side(pointer.resize_start_side + grow);
+            // Keep the opposite side put: dragging the left border moves the origin.
+            let applied = shell.viewport_size.x - pointer.resize_start_side;
+            let mut origin = pointer.resize_start_origin;
+            if edge.moves_left_side() {
+                origin.x -= applied;
+            }
+            shell.panel_screen_origin = Some(origin);
+            shell.sync_layout_rects_from_panel_origin();
+            shell.sync_panel_viewport_suggestion_from_layout();
+        }
     }
 }
 
@@ -535,5 +490,44 @@ mod tests {
     fn map_image_drag_pans_view_retired() {
         assert!(!minimap_map_image_drag_pans_view());
         assert!(!minimap_title_bar_drag_moves_widget());
+    }
+}
+
+/// Resize cursor while hovering a minimap border (and while resizing); title bar shows a move cursor.
+pub fn minimap_resize_cursor_system(
+    shell: Res<MinimapShellState>,
+    pointer: Res<MinimapBevyPointerState>,
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    mut commands: Commands,
+    mut we_set: Local<bool>,
+) {
+    use bevy::window::{CursorIcon, SystemCursorIcon};
+    let Ok((entity, window)) = windows.single() else {
+        return;
+    };
+    let hovered = window.cursor_position().and_then(|c| {
+        if !shell.visible {
+            return None;
+        }
+        let edge = pointer.resize_edge.or_else(|| shell.resize_edge_at(c));
+        match edge {
+            Some(MinimapEdge::Left | MinimapEdge::Right) => Some(SystemCursorIcon::EwResize),
+            Some(MinimapEdge::Bottom) => Some(SystemCursorIcon::NsResize),
+            Some(MinimapEdge::BottomRight) => Some(SystemCursorIcon::NwseResize),
+            Some(MinimapEdge::BottomLeft) => Some(SystemCursorIcon::NeswResize),
+            None if pointer.panel_drag || cursor_on_title_bar(c, &shell) => Some(SystemCursorIcon::Move),
+            None => None,
+        }
+    });
+    match hovered {
+        Some(icon) => {
+            commands.entity(entity).insert(CursorIcon::System(icon));
+            *we_set = true;
+        }
+        None if *we_set => {
+            commands.entity(entity).insert(CursorIcon::System(SystemCursorIcon::Default));
+            *we_set = false;
+        }
+        None => {}
     }
 }

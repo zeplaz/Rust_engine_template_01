@@ -6,10 +6,11 @@ use bevy::prelude::*;
 
 /// Title bar height for GPU minimap widget (MINIMAP-WIDGET-IMPL-001).
 pub const MINIMAP_TITLE_BAR_H_PX: f32 = 24.0;
-/// Body inset from the outer panel edge (matches the rail hit-test rects).
+/// Border band around the map body; the left / right / bottom bands are the resize handles.
 pub const MINIMAP_EDGE_RAIL_PX: f32 = 6.0;
-/// Bottom-right resize grip square side (matches the resize hit-test rect).
-pub const MINIMAP_RESIZE_GRIP_PX: f32 = 14.0;
+/// Map body side length bounds (the body is square).
+pub const MINIMAP_BODY_MIN_PX: f32 = 140.0;
+pub const MINIMAP_BODY_MAX_PX: f32 = 520.0;
 
 /// Logical client size — matches [`Window::width`]/[`Window::height`] and [`Window::cursor_position`].
 #[inline]
@@ -25,13 +26,22 @@ pub fn minimap_cursor_logical(window: &Window) -> Option<Vec2> {
     window.cursor_position()
 }
 
-/// Edge rail hit targets on the minimap widget body.
+/// Which border of the minimap window the pointer is on (resize handles). The top edge is the title
+/// bar (drag to move), so it never resizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MinimapEdge {
-    Top,
-    Bottom,
     Left,
     Right,
+    Bottom,
+    BottomLeft,
+    BottomRight,
+}
+
+impl MinimapEdge {
+    #[must_use]
+    pub const fn moves_left_side(self) -> bool {
+        matches!(self, Self::Left | Self::BottomLeft)
+    }
 }
 
 /// How the minimap panel is hosted (embedded HUD vs detached window vs fullscreen).
@@ -168,11 +178,6 @@ pub struct MinimapShellState {
     pub last_image_rect: Option<bevy::prelude::Rect>,
     pub last_body_rect: Option<bevy::prelude::Rect>,
     pub title_bar_rect: Option<bevy::prelude::Rect>,
-    pub top_rail_rect: Option<bevy::prelude::Rect>,
-    pub bottom_rail_rect: Option<bevy::prelude::Rect>,
-    pub left_rail_rect: Option<bevy::prelude::Rect>,
-    pub right_rail_rect: Option<bevy::prelude::Rect>,
-    pub resize_grip_rect: Option<bevy::prelude::Rect>,
     pub panel_screen_origin: Option<Vec2>,
     pub last_fit_body_size: Vec2,
     /// Non-authoritative panel extent from the latest egui layout pass.
@@ -198,7 +203,7 @@ impl Default for MinimapShellState {
             zoom: 0.85,
             zoom_target: 0.85,
             world_center: Vec2::ZERO,
-            viewport_size: Vec2::new(260.0, 220.0),
+            viewport_size: Vec2::splat(220.0),
             mode: MinimapPresentationMode::Embedded,
             presentation_source: MinimapPresentationSource::SharedRenderTargetImage,
             compositor_revision: 0,
@@ -208,15 +213,10 @@ impl Default for MinimapShellState {
             last_image_rect: None,
             last_body_rect: None,
             title_bar_rect: None,
-            top_rail_rect: None,
-            bottom_rail_rect: None,
-            left_rail_rect: None,
-            right_rail_rect: None,
-            resize_grip_rect: None,
             panel_screen_origin: None,
             last_fit_body_size: Vec2::ZERO,
             panel_viewport_suggestion_active: false,
-            panel_viewport_suggestion_logical_size: Vec2::new(260.0, 220.0),
+            panel_viewport_suggestion_logical_size: Vec2::splat(220.0),
             pending_camera_focus_world: None,
             pending_camera_focus_zoom: None,
             diagnostic_ui_wrote_camera: false,
@@ -235,9 +235,17 @@ impl MinimapShellState {
         self.zoom = self.zoom.clamp(0.35, 4.0);
     }
 
+    /// The map body is square: one side length, clamped. Callers that write a non-square size
+    /// (old 260×220 defaults) are normalised to the smaller side.
     pub fn clamp_viewport(&mut self) {
-        self.viewport_size.x = self.viewport_size.x.clamp(180.0, 720.0);
-        self.viewport_size.y = self.viewport_size.y.clamp(160.0, 720.0);
+        let s = self.viewport_size.x.min(self.viewport_size.y);
+        self.viewport_size = Vec2::splat(s.clamp(MINIMAP_BODY_MIN_PX, MINIMAP_BODY_MAX_PX));
+    }
+
+    /// Set the square map body side (resize).
+    pub fn set_body_side(&mut self, side: f32) {
+        self.viewport_size = Vec2::splat(side);
+        self.clamp_viewport();
     }
 
     pub fn tick_smooth_zoom(&mut self, dt: f32) {
@@ -281,8 +289,8 @@ impl MinimapShellState {
         // Authoritative content size — never derive from chrome body rects (sub-pixel jitter
         // caused +1px RT resize churn and compositor rebind tearing).
         let logical = Vec2::new(
-            self.viewport_size.x.round().max(180.0),
-            self.viewport_size.y.round().max(160.0),
+            self.viewport_size.x.round().max(MINIMAP_BODY_MIN_PX),
+            self.viewport_size.y.round().max(MINIMAP_BODY_MIN_PX),
         );
         let prev = self.panel_viewport_suggestion_logical_size;
         if (prev - logical).length_squared() <= 1.0 {
@@ -306,68 +314,69 @@ impl MinimapShellState {
         self.panel_screen_origin = Some(Vec2::new(rect.min.x, rect.min.y));
     }
 
+    /// Window (outer) size for the current body side: title bar on top, edge band left / right /
+    /// bottom and below the title. Minimized = title bar only.
+    #[must_use]
+    pub fn window_size_for_body(&self) -> Vec2 {
+        let side = self.viewport_size.x;
+        let w = side + 2.0 * MINIMAP_EDGE_RAIL_PX;
+        if self.minimized {
+            Vec2::new(w, MINIMAP_TITLE_BAR_H_PX)
+        } else {
+            Vec2::new(w, MINIMAP_TITLE_BAR_H_PX + side + 2.0 * MINIMAP_EDGE_RAIL_PX)
+        }
+    }
+
     fn apply_window_rect_layout(&mut self, window: bevy::prelude::Rect) {
+        use bevy::prelude::{Rect, Vec2 as V};
         self.last_window_rect = Some(window);
-        let title = bevy::prelude::Rect::from_corners(window.min, window.min + bevy::prelude::Vec2::new(window.width(), MINIMAP_TITLE_BAR_H_PX),);
+        let title = Rect::from_corners(window.min, window.min + V::new(window.width(), MINIMAP_TITLE_BAR_H_PX));
         self.title_bar_rect = Some(title);
-        let body_min = bevy::prelude::Vec2::new(
-            window.min.x + MINIMAP_EDGE_RAIL_PX,
-            window.min.y + MINIMAP_TITLE_BAR_H_PX + MINIMAP_EDGE_RAIL_PX,
-        );
-        let body_max = bevy::prelude::Vec2::new(
-            window.max.x - MINIMAP_EDGE_RAIL_PX,
-            window.max.y - MINIMAP_EDGE_RAIL_PX - MINIMAP_RESIZE_GRIP_PX,
-        );
-        let body = bevy::prelude::Rect::from_corners(body_min, body_max);
+        // Square body: exactly `viewport_size` — the same size the GPU render target is asked for,
+        // so texture, image node and viewport frame all share one extent.
+        let side = self.viewport_size.x;
+        let body_min = V::new(window.min.x + MINIMAP_EDGE_RAIL_PX, title.max.y + MINIMAP_EDGE_RAIL_PX);
+        let body = Rect::from_corners(body_min, body_min + V::splat(side));
         self.last_body_rect = Some(body);
         self.last_image_rect = Some(body);
-        // PERF-INSTR-VFX-001: this body rect (derived from the outer `window` rect) becomes the
-        // suggestion via `sync_panel_viewport_suggestion_from_layout`. Trace it to see if the outer
-        // window rect (`last_window_rect`) is the +2px/frame ratchet source feeding the body.
-        crate::render::trace_minimap_size_writer(
-            "shell.apply_window_rect_body",
-            body.width(),
-            body.height(),
-        );
-        self.top_rail_rect = Some(bevy::prelude::Rect::from_corners(
-            bevy::prelude::Vec2::new(window.min.x, title.max.y),
-            bevy::prelude::Vec2::new(window.max.x, body_min.y),
-        ));
-        self.bottom_rail_rect = Some(bevy::prelude::Rect::from_corners(
-            bevy::prelude::Vec2::new(window.min.x, body_max.y),
-            bevy::prelude::Vec2::new(window.max.x, window.max.y - MINIMAP_RESIZE_GRIP_PX),
-        ));
-        self.left_rail_rect = Some(bevy::prelude::Rect::from_corners(
-            bevy::prelude::Vec2::new(window.min.x, body_min.y),
-            bevy::prelude::Vec2::new(body_min.x, body_max.y),
-        ));
-        self.right_rail_rect = Some(bevy::prelude::Rect::from_corners(
-            bevy::prelude::Vec2::new(body_max.x, body_min.y),
-            bevy::prelude::Vec2::new(window.max.x, body_max.y),
-        ));
-        self.resize_grip_rect = Some(bevy::prelude::Rect::from_corners(bevy::prelude::Vec2::new(
-                window.max.x - MINIMAP_RESIZE_GRIP_PX,
-                window.max.y - MINIMAP_RESIZE_GRIP_PX,
-            ), bevy::prelude::Vec2::new(
-                window.max.x - MINIMAP_RESIZE_GRIP_PX,
-                window.max.y - MINIMAP_RESIZE_GRIP_PX,
-            ) + bevy::prelude::Vec2::new(MINIMAP_RESIZE_GRIP_PX, MINIMAP_RESIZE_GRIP_PX),));
+        crate::render::trace_minimap_size_writer("shell.apply_window_rect_body", body.width(), body.height());
+    }
+
+    /// Resize handle under the cursor: left / right / bottom bands and the two bottom corners.
+    #[must_use]
+    pub fn resize_edge_at(&self, cursor: Vec2) -> Option<MinimapEdge> {
+        if self.minimized {
+            return None;
+        }
+        let w = self.last_window_rect?;
+        let band = MINIMAP_EDGE_RAIL_PX + 2.0;
+        let below_title = w.min.y + MINIMAP_TITLE_BAR_H_PX;
+        if cursor.x < w.min.x - 2.0 || cursor.x > w.max.x + 2.0 || cursor.y < below_title || cursor.y > w.max.y + 2.0 {
+            return None;
+        }
+        let left = cursor.x <= w.min.x + band;
+        let right = cursor.x >= w.max.x - band;
+        let bottom = cursor.y >= w.max.y - band;
+        match (left, right, bottom) {
+            (true, _, true) => Some(MinimapEdge::BottomLeft),
+            (_, true, true) => Some(MinimapEdge::BottomRight),
+            (true, _, false) => Some(MinimapEdge::Left),
+            (_, true, false) => Some(MinimapEdge::Right),
+            (false, false, true) => Some(MinimapEdge::Bottom),
+            _ => None,
+        }
     }
 
     pub fn sync_layout_rects_from_panel_origin(&mut self) {
         let Some(origin) = self.panel_screen_origin else {
             return;
         };
-        let size = self.viewport_size;
-        let window = bevy::prelude::Rect::from_corners(bevy::prelude::Vec2::new(origin.x, origin.y), bevy::prelude::Vec2::new(origin.x, origin.y) + bevy::prelude::Vec2::new(size.x.max(120.0), size.y.max(120.0)),);
+        self.clamp_viewport();
+        let size = self.window_size_for_body();
+        let window = bevy::prelude::Rect::from_corners(origin, origin + size);
         self.apply_window_rect_layout(window);
     }
 
-    pub fn enforce_square_viewport(&mut self) {
-        let s = self.viewport_size.x.max(self.viewport_size.y);
-        self.viewport_size = Vec2::splat(s.clamp(120.0, 480.0));
-        self.clamp_viewport();
-    }
 }
 
 /// Default floating minimap placement for simulation (matches editor shell top-right bias).
@@ -379,8 +388,9 @@ pub fn simulation_minimap_bootstrap_rect(
 ) -> bevy::prelude::Rect {
     let margin = 12.0;
     let top = 64.0;
-    let w = viewport.x.min(window_width * 0.42);
-    let h = viewport.y.min(window_height * 0.5);
+    let side = viewport.x.min(viewport.y);
+    let w = (side + 2.0 * MINIMAP_EDGE_RAIL_PX).min(window_width * 0.42);
+    let h = (side + MINIMAP_TITLE_BAR_H_PX + 2.0 * MINIMAP_EDGE_RAIL_PX).min(window_height * 0.6);
     let x = (window_width - w - margin).max(margin);
     let y = (top + margin).min(window_height - h - margin);
     bevy::prelude::Rect::from_corners(bevy::prelude::Vec2::new(x, y), bevy::prelude::Vec2::new(x, y) + bevy::prelude::Vec2::new(w, h))
@@ -463,20 +473,18 @@ mod tests {
         assert!(r.width() > 100.0);
     }
 
-    /// MINIMAP-WIDGET-IMPL-001 chrome geometry: a content rect yields a title bar pinned to the top,
-    /// a body inset from the edges, and a resize grip in the bottom-right corner. These rects are
-    /// what `sync_minimap_chrome_layout_system` renders the title-bar / grip children from.
+    /// Chrome geometry: title bar pinned to the top, a square body exactly `viewport_size` inside the
+    /// edge band, resize handles on the left / right / bottom borders.
     #[test]
     fn chrome_layout_rects_match_window_regions() {
         let mut state = MinimapShellState::default();
-        state.viewport_size = Vec2::new(260.0, 220.0);
+        state.viewport_size = Vec2::splat(220.0);
         state.panel_screen_origin = Some(Vec2::new(100.0, 80.0));
         state.sync_layout_rects_from_panel_origin();
 
         let window = state.last_window_rect.expect("content rect");
         let title = state.title_bar_rect.expect("title rect");
         let body = state.last_body_rect.expect("body rect");
-        let grip = state.resize_grip_rect.expect("grip rect");
 
         // Title bar pinned to the top edge of the content, full width, fixed bar height.
         assert!((title.min.x - window.min.x).abs() < 0.01);
@@ -490,10 +498,36 @@ mod tests {
         assert!(body.max.x < window.max.x);
         assert!(body.width() > 0.0 && body.height() > 0.0);
 
-        // Resize grip is the bottom-right square of the content box.
-        assert!((grip.max.x - window.max.x).abs() < 0.01);
-        assert!((grip.max.y - window.max.y).abs() < 0.01);
-        assert!((grip.width() - MINIMAP_RESIZE_GRIP_PX).abs() < 0.01);
+        // Body is square and exactly the viewport size (= GPU render target size).
+        assert!((body.width() - 220.0).abs() < 0.01 && (body.height() - 220.0).abs() < 0.01);
+
+        // Resize handles: bottom-right corner, left edge; title bar never resizes.
+        assert_eq!(state.resize_edge_at(Vec2::new(window.max.x - 1.0, window.max.y - 1.0)), Some(MinimapEdge::BottomRight));
+        assert_eq!(state.resize_edge_at(Vec2::new(window.min.x + 1.0, body.center().y)), Some(MinimapEdge::Left));
+        assert_eq!(state.resize_edge_at(Vec2::new(title.center().x, title.center().y)), None);
+        assert_eq!(state.resize_edge_at(body.center()), None);
+    }
+
+    /// Shrinking works: a smaller side is kept (the old max(x, y) squaring made it grow-only).
+    #[test]
+    fn body_side_can_shrink() {
+        let mut state = MinimapShellState::default();
+        state.set_body_side(400.0);
+        state.set_body_side(200.0);
+        assert_eq!(state.viewport_size, Vec2::splat(200.0));
+        state.set_body_side(10.0);
+        assert_eq!(state.viewport_size, Vec2::splat(MINIMAP_BODY_MIN_PX));
+    }
+
+    #[test]
+    fn minimized_window_is_title_bar_only() {
+        let mut state = MinimapShellState::default();
+        state.panel_screen_origin = Some(Vec2::new(10.0, 10.0));
+        state.minimized = true;
+        state.sync_layout_rects_from_panel_origin();
+        let w = state.last_window_rect.expect("window");
+        assert!((w.height() - MINIMAP_TITLE_BAR_H_PX).abs() < 0.01);
+        assert_eq!(state.resize_edge_at(Vec2::new(w.max.x, w.max.y)), None);
     }
 
     /// MINIMAP-SIZE-AUTHORITY-001 regression guard: repeated chrome layout passes on an UNCHANGED
@@ -502,7 +536,7 @@ mod tests {
     #[test]
     fn static_window_layout_does_not_ratchet() {
         let mut state = MinimapShellState::default();
-        state.viewport_size = Vec2::new(300.0, 240.0);
+        state.viewport_size = Vec2::splat(240.0);
         state.panel_screen_origin = Some(Vec2::new(200.0, 120.0));
 
         state.sync_layout_rects_from_panel_origin();
