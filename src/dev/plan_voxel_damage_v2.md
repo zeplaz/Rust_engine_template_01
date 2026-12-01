@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-VOXEL-DAMAGE-v2** |
-| **Status** | **IN PROGRESS** 2026-12-01 — **VD-0 + VD-D1 + VD-2 DONE**; VD-1 eye **PARKED**; next OCC-P5 → VD-3 |
+| **Status** | **IN PROGRESS** 2026-12-01 — **VD-0 + VD-D1 + VD-2 DONE**; **OCC-P5 DONE**; VD-1 eye **PARKED**; next **VD-3** |
 | **Builds on** | [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md) (ADOPTED core) · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) · archived charters in `docs/archive/2026-11-repo-cleanup/src-dev/` (`plan_destroy_t2_mask_v1`, `plan_struct_cascade_v1`, `plan_struct_role_v1`, `plan_debris_fx_v1`, `plan_disaster_proxy_v1`, `plan_stage_ring_v1`) |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) **#36** (VD-0 in W0 as a bug; remainder in W6). Board ids: **36.D1**, **36.1…36.8**, **36.D2**, **36.D3** |
 
@@ -34,7 +34,7 @@ Status: almost all of this is **unit-tested but not seen live** (only lit voxel 
 | 4 | Fire and flood damage are stage patterns, not physical columns; flood cascade jumps Foundation → all load-bearing | `disaster_proxy.rs`, `structural_cascade.rs` |
 | 5 | Craters have height but no colour beyond soot; rubble has no surface colour | D-9 "not taken" |
 | 6 | Mask upload copies the whole image on any change; Tier 1–3 budgets never implemented (`tier2_budget_exhausted` never set) | `destruction_mask.rs` |
-| 7 | Flood damage uses depth only (no ½ρv² flow force) — DamFlood breach wave hits like standing water | `disaster_proxy.rs` (board §5c #12) |
+| 7 | Flood damage uses depth only (no ½ρv² flow force) — DamFlood breach wave hits like standing water | `disaster_proxy.rs` (board §6 #12) |
 | 8 | Units/vehicles: no damage shells, no cover from rubble/fortifications for casualties, craters don't slow movement | D-6, D-9 |
 | 9 | **Damaged dam still reads "operational".** After a strike blows out a large section, the site card says operational (status comes from construction phase only, `economy/facility_report.rs:98`) and the dam ops card reads `DamBody` only for crest height — no integrity, broken-column count, breach state or breach flow shown | operator playcheck 2026-11-30; `dam_ops_card.rs` |
 | 10 | **Breach looks like straight columns pulled out.** `carve_dam_columns` (`construction/blast.rs`) keeps one integrity value per footprint tile, so a hit removes whole vertical columns with clean vertical faces; a blown concrete dam should show a ragged V/U notch, crumbling edges, spalled faces and rebar stubs, and the notch should **erode wider and deeper while water pours through** (voxels wearing away), not stay a fixed slot | operator playcheck 2026-11-30 |

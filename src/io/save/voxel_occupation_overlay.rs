@@ -161,10 +161,11 @@ mod tests {
             overlays: vec![default_voxel_occupation_overlay_ref()],
         };
 
-        // Flags off must still hydrate saved state (CQ-07).
-        let config = VoxelOccupationConfig::default();
-        assert!(!config.derived_mirror_enabled);
-        assert!(!config.commit_authority_enabled);
+        // Flags off must still hydrate saved state (CQ-07 / OCC-P5 force-off).
+        let config = VoxelOccupationConfig {
+            derived_mirror_enabled: false,
+            commit_authority_enabled: false,
+        };
         let mut book = VoxelOccupationBook::default();
         assert!(try_hydrate_voxel_occupation_from_manifest(
             &dir,

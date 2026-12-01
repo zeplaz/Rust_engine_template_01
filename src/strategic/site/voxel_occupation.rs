@@ -15,8 +15,7 @@
 //! P3: massing derive may **RO-read** this book for column `z_layers` intent when commit or
 //! derived-mirror flags are on; dump emits `occupation.voxel_*` counts only.
 //!
-//! **CQ-07 / Review 2026-11-16:** both flags stay **default off** until the save overlay is
-//! wired and OCC-P4/P5 re-close product default-on. Env `"1"|"true"|"on"|"yes"` opts in.
+//! **OCC-P5:** both flags are **default on**. Env `"0"|"false"|"off"|"no"` forces off for debug.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -30,12 +29,12 @@ pub const VOXEL_OCCUPATION_MIRROR_ENV: &str = "RUST_ENGINE_VOXEL_OCCUPATION_MIRR
 pub const VOXEL_OCCUPATION_COMMIT_ENV: &str = "RUST_ENGINE_VOXEL_OCCUPATION_COMMIT";
 pub const VOXEL_OCCUPATION_SNAPSHOT_SCHEMA_V1: u32 = 1;
 
-/// Cutover flags — default **off** until save hydrate is proven (CQ-07); OCC-P4/P5 re-open default-on.
-/// Boot applies [`VoxelOccupationConfig::from_env`] (opt-in via env; `"0"|"false"|"off"` forces off).
+/// Cutover flags — **OCC-P5 default on**. Boot applies [`VoxelOccupationConfig::from_env`]
+/// (`"0"|"false"|"off"|"no"` forces a flag off).
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct VoxelOccupationConfig {
     pub derived_mirror_enabled: bool,
-    /// Commit funnel writes voxel cells (+ corridor reserve). Default **off** (CQ-07).
+    /// Commit funnel writes voxel cells (+ corridor reserve). Default **on** (OCC-P5).
     /// When on, voxel is sole occupation writer; tile book is derived cache.
     pub commit_authority_enabled: bool,
 }
@@ -43,32 +42,28 @@ pub struct VoxelOccupationConfig {
 impl Default for VoxelOccupationConfig {
     fn default() -> Self {
         Self {
-            derived_mirror_enabled: false,
-            commit_authority_enabled: false,
+            derived_mirror_enabled: true,
+            commit_authority_enabled: true,
         }
     }
 }
 
 impl VoxelOccupationConfig {
-    /// Product Default stays **off**; env may opt in for lab play (OCC-P5 prep).
+    /// Product Default **on** (OCC-P5); env may force either flag off.
     #[must_use]
     pub fn from_env() -> Self {
         let mut cfg = Self::default();
         if env_flag_force_off(VOXEL_OCCUPATION_MIRROR_ENV) {
             cfg.derived_mirror_enabled = false;
-        } else if env_mirror_enabled() {
-            cfg.derived_mirror_enabled = true;
         }
         if env_flag_force_off(VOXEL_OCCUPATION_COMMIT_ENV) {
             cfg.commit_authority_enabled = false;
-        } else if env_commit_enabled() {
-            cfg.commit_authority_enabled = true;
         }
         cfg
     }
 }
 
-/// Default **off**; only `"1"|"true"|"on"|"yes"` enables (CQ-07).
+/// Legacy opt-in helper (pre-OCC-P5). Prefer [`env_flag_force_off`] after Default-on.
 #[must_use]
 pub fn env_flag_default_off(key: &str) -> bool {
     match std::env::var(key) {
@@ -483,13 +478,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn voxel_occupation_from_env_defaults_off_without_env() {
+    fn voxel_occupation_from_env_defaults_on_without_env() {
         // Ensure clean env for this process slice (tests may inherit operator vars).
         std::env::remove_var(VOXEL_OCCUPATION_MIRROR_ENV);
         std::env::remove_var(VOXEL_OCCUPATION_COMMIT_ENV);
         let cfg = VoxelOccupationConfig::from_env();
+        assert!(cfg.derived_mirror_enabled);
+        assert!(cfg.commit_authority_enabled);
+    }
+
+    #[test]
+    fn voxel_occupation_from_env_force_off() {
+        std::env::set_var(VOXEL_OCCUPATION_MIRROR_ENV, "0");
+        std::env::set_var(VOXEL_OCCUPATION_COMMIT_ENV, "off");
+        let cfg = VoxelOccupationConfig::from_env();
         assert!(!cfg.derived_mirror_enabled);
         assert!(!cfg.commit_authority_enabled);
+        std::env::remove_var(VOXEL_OCCUPATION_MIRROR_ENV);
+        std::env::remove_var(VOXEL_OCCUPATION_COMMIT_ENV);
     }
 
     #[test]
@@ -510,10 +516,10 @@ mod tests {
     }
 
     #[test]
-    fn cq07_default_config_is_off_until_save_proven() {
+    fn occ_p5_default_config_is_on() {
         let config = VoxelOccupationConfig::default();
-        assert!(!config.derived_mirror_enabled);
-        assert!(!config.commit_authority_enabled);
+        assert!(config.derived_mirror_enabled);
+        assert!(config.commit_authority_enabled);
     }
 
     #[test]
@@ -540,7 +546,10 @@ mod tests {
         let mut tile = TileOccupationBook::default();
         tile.apply_site(SiteId(2), &[(IVec2::ZERO, 1.0)]);
 
-        let config = VoxelOccupationConfig::default();
+        let config = VoxelOccupationConfig {
+            derived_mirror_enabled: false,
+            commit_authority_enabled: false,
+        };
         let voxel = VoxelOccupationBook::default();
         assert!(voxel.dual_writer_guard_ok(&config));
         assert!(voxel.cells.is_empty());

@@ -5,7 +5,7 @@
 | **⟨ID⟩** | **PLAN-VOXEL-OCCUPATION-v1** |
 | **Slice** | **PLAN-REF-BOOKS-UPGRADE-v3** wave V3 **X1** (charter only — **no X2 impl**) |
 | **Owner** | `@planner` (charter) → **X2** `@coder` + `@sim-steward` (EV/Cx gate) |
-| **Status** | **OPEN 2026-11-30** — CQ-07/20/30 save/load + determinism fixed; **OCC-P4 decision = Phased** (Default stays **off**; boot already reads `RUST_ENGINE_VOXEL_OCCUPATION_*` via `from_env()`). Flip Default-on (OCC-P5) after one env-on play session proves green. DR-VOXEL-OCCUPATION stays open until that flip. |
+| **Status** | **OCC-P5 DONE** 2026-12-01 — Default **on** (`VoxelOccupationConfig`); env `"0"|"false"|"off"` forces off. Save overlay already live. |
 | **Parents** | [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) (**VOXEL-MASSING-PRES-001**) · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) · [`construction_invariants.md`](construction_invariants.md) |
 | **Book rows (dual-cite)** | **NEW:** **PCG-06** (aig3:8.5–8.5.2) · **ECS-15** (gea4v2:16.2.2) · **LEGACY:** `shape_grammars` (aig_e3 p748) · `asset_pipeline` (gea_v1_e4 p68) |
 | **Deferral** | **DR-VOXEL-OCCUPATION** — **CLOSED** 2026-11-15 (`voxel_occupation_authority_live.json`) |
