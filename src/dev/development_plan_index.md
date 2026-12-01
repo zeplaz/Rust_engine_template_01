@@ -12,7 +12,7 @@ Bevy 0.20, Bevy UI only.
 | **Network junctions** · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 | J-0…J-2/J-4/J-5 shipped (#38); J-3 → #37 PG-1; J-6 later |
 | **Power grid v2** · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **IN PROGRESS** 12-01 | PG-0…PG-2 done; PG-3…PG-7 open (#37) |
 | **Military presentation** · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **PROPOSED** 11-30 | MP-0..MP-7: combat events, territory tint, front look, fight feedback, units as vehicles (#39) |
-| **Voxel damage v2** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **QUEUED** 12-01 | VD-0 DONE; board §3a: VD-D1, VD-1…8, VD-D2/D3 (#36.*) |
+| **Voxel damage v2** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **IN PROGRESS** 12-01 | VD-0 + VD-D1 DONE; next VD-1…8, VD-D2/D3 (#36.*) |
 | **Faction relations** · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) | **PROPOSED** 11-30 | R0–R5: fuzzy political web replaces Ally/Enemy/Neutral stance book |
 | **Corridor link intent** · [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) | **ADOPTED L0–L4** | Live dam gravel+rail `connected` (11-30); residual rides DF-10 long playcheck |
 | Artist Studio · vehicles + refine · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN** (after link L0–L1) | V1 Studio specs → V2 bind → S1–S2 Studio refine |

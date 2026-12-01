@@ -122,7 +122,7 @@ Runs beside W3–W5 when owners/files do not collide (render/ + construction too
 | **38** | Auto junctions for roads, rail, power lines + ghost markers | M | [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 (J-0…J-2/J-4/J-5) | #37 PG-1 uses the kernel (J-3 power tees) |
 | **37** | Power grid: one grid, easy placement, pylons/cables, plant + substation looks, roster, targeting | M–L | [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **ADOPTED** 12-01 (PG-0…PG-7) | PG-6 = #14 transformer strikes + SCRAM; PG-4 art residual MCP |
 | **39** | Military presentation: territory/ZoC tint, front line look, fight feedback, units as vehicles | M–L | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **ADOPTED** 12-01 (MP-0…MP-7; MP-6 = ural stand-in families until MCP bake) | #33 relations (hostility colours), #12 FoW residual, #36 VD-8 wrecks couple |
-| **36** | Voxel damage: full VD queue on board §3a | M–L | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **VD-D1** any time → VD-1 → VD-2 → OCC-P5 → VD-3 → VD-4 → VD-D2 → VD-D3 → VD-5…8 | VD-0 = #36.0 DONE; VD-2 rides #8; VD-4 = §5c #12; VD-8 → #39 wrecks; DF-10 re-capture after VD-D3 |
+| **36** | Voxel damage: full VD queue on board §3a | M–L | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **VD-D1 DONE** → VD-1 → VD-2 → OCC-P5 → VD-3 → VD-4 → VD-D2 → VD-D3 → VD-5…8 | VD-0 = #36.0 DONE; VD-2 rides #8; VD-4 = §5c #12; VD-8 → #39 wrecks; DF-10 re-capture after VD-D3 |
 
 Board §5c rows now owned by these plans: #7 transformer strikes → PG-6 · #12 flood force → VD-4 · #5 force markers → MP-7.
 

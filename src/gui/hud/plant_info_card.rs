@@ -20,9 +20,12 @@ use crate::economy::facility_report::facility_report_lines;
 use crate::economy::resource_flow::{FacilityFlowState, ResourceFlowNode};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
-use crate::construction::SiteStageProgress;
+use crate::construction::{
+    site_damage_card_line, DamBody, DestructibleDamage, SiteColumnIntegrity, SiteStageProgress,
+};
 use crate::ai::faction::LocalPlayerOwner;
 use crate::strategic::{ConstructionSite, SiteMaterialStarved, SiteResourceManifest};
+use crate::systems::water::SurfaceWaterField;
 
 #[derive(Component)]
 pub struct FacilityInfoCardRoot;
@@ -46,18 +49,23 @@ pub fn sync_facility_info_card_system(
         Option<&ResourceFlowNode>,
         Option<&FacilityFlowState>,
         Option<&FacilityInputs>,
+        Option<&DamBody>,
+        Option<&DestructibleDamage>,
+        Option<&SiteColumnIntegrity>,
     )>,
     player_owner: Option<Res<LocalPlayerOwner>>,
+    field: Option<Res<SurfaceWaterField>>,
     other_sites: Query<&crate::economy::logistics::orders::LogisticsOrderSite, Without<ConstructionSite>>,
     roots: Query<Entity, With<FacilityInfoCardRoot>>,
     mut texts: Query<&mut Text, With<FacilityInfoCardText>>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>, Res<HudCardPlacements>),
 ) {
     let (palette, mono, placements) = style;
+    let breach = field.as_deref().map(|f| f.breach_flow_m3s).unwrap_or(0.0);
     let lines = focus
         .tracked_entity
         .and_then(|e| sites.get(e).ok())
-        .map(|(site, def, stage, manifest, starved, node, state, inputs)| {
+        .map(|(site, def, stage, manifest, starved, node, state, inputs, dam, dmg, cols)| {
             let id = def
                 .map(|d| d.catalog_id.as_str())
                 .unwrap_or_else(|| match site.archetype {
@@ -68,6 +76,21 @@ pub fn sync_facility_info_card_system(
                 });
             let mut lines =
                 facility_report_lines(id, site, stage, manifest, starved, node, state, inputs);
+            // VD-D1: damage status from DamBody / DestructibleDamage (not construction phase alone).
+            if let Some(body) = dam {
+                let status = crate::construction::dam_structure_damage_read(body, breach);
+                lines.insert(0, crate::construction::dam_damage_card_line(body, breach));
+                // Don't leave a misleading "operational" tag when the dam is breached/failed.
+                if status != crate::construction::StructureDamageRead::Operational {
+                    for line in &mut lines {
+                        if line.contains(" - operational") {
+                            *line = format!("{id} - {}", status.label().to_ascii_lowercase());
+                        }
+                    }
+                }
+            } else if let Some(line) = site_damage_card_line(dmg, cols) {
+                lines.insert(0, line);
+            }
             // Intel floor: always report; mark foreign when local player owner is known and differs.
             if let Some(local) = player_owner.as_ref().and_then(|o| o.0) {
                 if site.owner != local && site.owner != Entity::PLACEHOLDER {

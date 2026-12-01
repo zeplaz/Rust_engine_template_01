@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-VOXEL-DAMAGE-v2** |
-| **Status** | **QUEUED** 2026-12-01 — **VD-0 DONE**; VD rows on board §3a · **blocked on W6 lane #38→#37→#39** (VD-D1 may run early) |
+| **Status** | **IN PROGRESS** 2026-12-01 — **VD-0 + VD-D1 DONE**; W6 #38/#37/#39 ADOPTED · next VD-1 eye pass |
 | **Builds on** | [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md) (ADOPTED core) · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) · archived charters in `docs/archive/2026-11-repo-cleanup/src-dev/` (`plan_destroy_t2_mask_v1`, `plan_struct_cascade_v1`, `plan_struct_role_v1`, `plan_debris_fx_v1`, `plan_disaster_proxy_v1`, `plan_stage_ring_v1`) |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) **#36** (VD-0 in W0 as a bug; remainder in W6). Board ids: **36.D1**, **36.1…36.8**, **36.D2**, **36.D3** |
 
@@ -46,7 +46,7 @@ Live board: [`coder_todos_v1.md`](coder_todos_v1.md) §3a. Pick order: **VD-D1 �
 | Board id | Phase | Scope | Accept | Queue |
 |:---|:---|:---|:---|:---|
 | **36.0** | **VD-0** mask lifecycle (S) | Demolish marks DESTROYED; **site commit clears to INTACT** (or DAMAGED if rubble remains); undo/cancel of unbuilt site does not mark DESTROYED | destroy → rebuild → column drawn; dam playcheck rebuilt site visible | **DONE** 11-30 |
-| **36.D1** | **VD-D1** dam damage read (S) | Site/dam cards: Operational → Damaged → Breached → Failed from `DamBody` / `DestructibleDamage`; integrity %; broken columns; breach m³/s; event log | card reads "Breached — 38% integrity…" after strike | **QUEUED** |
+| **36.D1** | **VD-D1** dam damage read (S) | Site/dam cards: Operational → Damaged → Breached → Failed from `DamBody` / `DestructibleDamage`; integrity %; broken columns; breach m³/s; event log | **DONE** — `construction/damage_read.rs`; dam ops + site card; escalate log to `PlayerEventLog` |
 | **36.1** | **VD-1** eye pass (M) | One sandbox/dam playcheck lights blast, collapse, cascade, flood proxy, fire collapse, rubble, dust; stills in `debug_runs/` | operator stills + dump counts | **QUEUED** |
 | **36.2** | **VD-2** save destruction (M) | Overlays for `GroundDeltaBook`, `BlastCraterBook`, column integrity, damage stages, mask | save→load keeps craters/rubble/half-broken | **QUEUED** (#8 ready) |
 | **36.3** | **VD-3** physical partial collapse (M) | Fire/flood write per-column integrity; cascade by span, not all-at-once | one burnt corner drops corner + span | **QUEUED** (needs OCC-P5) |

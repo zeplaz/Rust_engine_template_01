@@ -65,6 +65,7 @@ mod defense_staging_stock;
 mod blast;
 mod blast_present;
 mod demolish;
+mod damage_read;
 pub mod destruction;
 pub use destruction::{
     drain_collapse_pending_system, CollapsePending, DestroyCause, SiteDestroyed, SiteMaterial,
@@ -74,6 +75,10 @@ pub use demolish::{
     clear_destruction_mask_on_site_commit_system, destructible_catastrophic_collapse,
     destructible_stage_from_integrity, execute_demolish_at_tile, DestructibleDamage,
     DestructibleDamageStage, SiteColumnIntegrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+};
+pub use damage_read::{
+    broken_column_count, dam_damage_card_line, dam_structure_damage_read, site_damage_card_line,
+    site_structure_damage_read, StructureDamageRead,
 };
 pub(crate) mod ghost_visual;
 mod grammar_labels;

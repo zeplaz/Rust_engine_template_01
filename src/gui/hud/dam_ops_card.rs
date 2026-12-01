@@ -13,7 +13,7 @@
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 
-use crate::construction::{DamBody, DamControl};
+use crate::construction::{dam_damage_card_line, DamBody, DamControl};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::DeprecatedInteraction;
 use crate::gui::style::widgets::{
@@ -151,6 +151,11 @@ fn dam_status_text(
         extras.push_str(&format!(" + breach {}", fmt_m3s(q_breach)));
     }
 
+    // VD-D1: structure status from DamBody integrity / breach flow (not construction phase).
+    let structure = body
+        .map(|b| format!("{}\n", dam_damage_card_line(b, q_breach)))
+        .unwrap_or_default();
+
     let hazard = if q_over > 0.5 {
         "⚠ OVERTOPPING — crest sheet eroding structure; open releases or lose the dam\n"
             .to_string()
@@ -236,7 +241,8 @@ fn dam_status_text(
     }
 
     format!(
-        "Natural inflow: {}  (river before the dam)\n\
+        "{structure}\
+         Natural inflow: {}  (river before the dam)\n\
          Release now:    {}  (low {} + spill {}{})\n\
          Pass-through:   {:.0}% of natural\n\
          {}\
@@ -716,6 +722,71 @@ pub fn refresh_dam_card_section_system(
     }
 }
 
+/// VD-D1: push player-event rows when a dam crosses into Breached / Failed.
+pub fn log_dam_damage_status_transitions_system(
+    dams: Query<(Entity, &DamBody)>,
+    field: Option<Res<SurfaceWaterField>>,
+    tick: Option<Res<crate::systems::sim_control::SimTick>>,
+    log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    mut last: Local<std::collections::HashMap<Entity, crate::construction::StructureDamageRead>>,
+) {
+    let Some(mut log) = log else {
+        return;
+    };
+    let breach = field.as_deref().map(|f| f.breach_flow_m3s).unwrap_or(0.0);
+    let tick = tick.map(|t| t.0).unwrap_or(0);
+    for (e, body) in &dams {
+        let now = crate::construction::dam_structure_damage_read(body, breach);
+        let prev = last.insert(e, now);
+        if prev == Some(now) || prev.is_none() && now == crate::construction::StructureDamageRead::Operational
+        {
+            continue;
+        }
+        if !matches!(
+            now,
+            crate::construction::StructureDamageRead::Breached
+                | crate::construction::StructureDamageRead::Failed
+                | crate::construction::StructureDamageRead::Damaged
+        ) {
+            continue;
+        }
+        // Only log escalations (Damaged→Breached→Failed) and first Damaged.
+        if let Some(p) = prev {
+            let rank = |r: crate::construction::StructureDamageRead| match r {
+                crate::construction::StructureDamageRead::Operational => 0,
+                crate::construction::StructureDamageRead::Damaged => 1,
+                crate::construction::StructureDamageRead::Breached => 2,
+                crate::construction::StructureDamageRead::Failed => 3,
+            };
+            if rank(now) <= rank(p) {
+                continue;
+            }
+        }
+        let severity = match now {
+            crate::construction::StructureDamageRead::Failed => {
+                crate::sim::effects::PlayerEventSeverity::Crit
+            }
+            crate::construction::StructureDamageRead::Breached => {
+                crate::sim::effects::PlayerEventSeverity::Warn
+            }
+            _ => crate::sim::effects::PlayerEventSeverity::Info,
+        };
+        crate::sim::effects::push_player_event_row(
+            &mut log,
+            crate::sim::effects::PlayerEventRow {
+                tick,
+                category: crate::sim::effects::PlayerEventCategory::Build,
+                severity,
+                target_ref: format!("dam({})", e),
+                label: crate::construction::dam_damage_card_line(body, breach),
+                effect_id: 0,
+                parent_id: None,
+                dispatch_ok: true,
+            },
+        );
+    }
+}
+
 pub struct DamOpsCardPlugin;
 
 impl Plugin for DamOpsCardPlugin {
@@ -729,6 +800,7 @@ impl Plugin for DamOpsCardPlugin {
                 apply_dam_actions_system,
                 sync_dam_card_section_system,
                 refresh_dam_card_section_system,
+                log_dam_damage_status_transitions_system,
             )
                 .chain()
                 .after(crate::gui::hud::plant_info_card::sync_facility_info_card_system)
@@ -767,6 +839,24 @@ mod tests {
         assert!(text.contains("Natural inflow"));
         assert!(text.contains("Release now"));
         assert!(text.contains("Held vs natural") || text.contains("Pass-through"));
+    }
+
+    #[test]
+    fn dam_ops_text_leads_with_breach_structure_line() {
+        let ctrl = DamControl::default();
+        let body = DamBody {
+            integrity_01: 0.38,
+            damage_stage: crate::construction::DestructibleDamageStage::Compromised,
+            column_integrity: vec![0.2, 0.2, 1.0, 1.0, 0.3, 1.0],
+            barrier_installed: true,
+            ..Default::default()
+        };
+        let mut field = SurfaceWaterField::default();
+        field.breach_flow_m3s = 120.0;
+        let text = dam_status_text(&ctrl, Some(&body), 0, Some(&field), None);
+        assert!(text.starts_with("Breached"), "{text}");
+        assert!(text.contains("38% integrity") || text.contains("integrity"));
+        assert!(text.contains("breach"));
     }
 
     #[test]
