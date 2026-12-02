@@ -403,11 +403,8 @@ fn rebuild_fire_control_panel(
         .as_deref()
         .map(crate::gui::hud::simulation_pointer_gate::context_tray_chrome_height)
         .unwrap_or(crate::gui::hud::CONTEXT_TRAY_TAB_H_PX);
-    let border = if ui.targeting_mode {
-        BorderColor::all(look.bevy_accent_terminal())
-    } else {
-        BorderColor::all(look.bevy_wire_magenta())
-    };
+    // UI-6: subtle frame idle; accent when armed (targeting).
+    let border = crate::gui::style::floating_window_frame(&look, ui.targeting_mode);
     let size = FireControlLayout::clamp_size(layout.size);
     let right = 12.0 - layout.offset.x;
     let bottom = tray_h + 10.0 - layout.offset.y;
@@ -427,8 +424,10 @@ fn rebuild_fire_control_panel(
                 min_height: Val::Px(FireControlLayout::MIN.y),
                 max_height: Val::Px(FireControlLayout::MAX.y),
                 flex_direction: FlexDirection::Column,
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::ZERO,
+                border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
+                border_radius: BorderRadius::all(Val::Px(
+                    crate::gui::style::UiSpacing::FRAME_RADIUS,
+                )),
                 overflow: Overflow::clip(),
                 ..default()
             },
@@ -438,6 +437,9 @@ fn rebuild_fire_control_panel(
             HudPanelDrag {
                 offset: layout.offset,
                 anywhere: false,
+            },
+            crate::gui::style::FloatingWindowRoot {
+                focused: ui.targeting_mode,
             },
             ZIndex(960),
             Name::new("fire_control_root"),
@@ -770,8 +772,12 @@ fn build_top_bar(
             flex_direction: FlexDirection::Row,
             flex_wrap: FlexWrap::NoWrap,
             align_items: AlignItems::Center,
-            column_gap: Val::Px(6.0),
-            padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+            column_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+            padding: UiRect::axes(
+                Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+            ),
+            border: UiRect::bottom(Val::Px(crate::gui::style::UiSpacing::ACCENT_UNDERLINE)),
             border_radius: BorderRadius::ZERO,
             flex_shrink: 0.0,
             // Fixed bar height — wrap used to steal body space and shove sheet out of frame.
@@ -779,6 +785,11 @@ fn build_top_bar(
             ..default()
         },
         BackgroundColor(look.bevy_header_bar()),
+        BorderColor {
+            bottom: look.bevy_accent_terminal(),
+            ..BorderColor::all(Color::NONE)
+        },
+        crate::gui::style::FloatingWindowTitleBar,
         Name::new("fire_control_grab"),
     ))
     .with_children(|bar| {
@@ -787,11 +798,11 @@ fn build_top_bar(
             Node {
                 width: Val::Px(2.0),
                 height: Val::Px(16.0),
-                margin: UiRect::axes(Val::Px(4.0), Val::Px(0.0)),
+                margin: UiRect::axes(Val::Px(crate::gui::style::UiSpacing::SPACE_XS), Val::Px(0.0)),
                 flex_shrink: 0.0,
                 ..default()
             },
-            BackgroundColor(look.bevy_wire_magenta()),
+            BackgroundColor(look.bevy_accent_terminal().with_alpha(0.7)),
         ));
         // Targeting is the primary arming control — stays on the grab bar, always in frame.
         if ui.targeting_mode {

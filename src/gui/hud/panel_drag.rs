@@ -11,10 +11,10 @@ use bevy::window::PrimaryWindow;
 
 use crate::gui::style::widgets::UiSlider;
 
-/// Height of the grab bar at the top of a panel (logical px).
-pub const PANEL_GRAB_BAR_PX: f32 = 30.0;
+/// Height of the grab bar at the top of a panel — UI-6 [`crate::gui::style::WINDOW_TITLE_BAR_H_PX`].
+pub const PANEL_GRAB_BAR_PX: f32 = crate::gui::style::WINDOW_TITLE_BAR_H_PX;
 /// Right end of the bar kept for the close button (logical px).
-const PANEL_GRAB_CLOSE_PX: f32 = 34.0;
+const PANEL_GRAB_CLOSE_PX: f32 = 36.0;
 
 /// A panel the player can move; `offset` is added to its anchored position.
 #[derive(Component, Debug, Default, Clone, Copy)]

@@ -946,11 +946,12 @@ fn spawn_simulation_command_shell(
                     FocusPolicy::Block,
                     DeprecatedInteraction::default(),
                     Visibility::Hidden,
-                    // Real window frame (replaces the 1px magenta debug border): panel fill + wire edge.
-                    BorderColor::all(palette.bevy_wire_magenta()),
+                    // UI-6: subtle frame (accent when focused via FloatingWindowRoot).
+                    BorderColor::all(palette.bevy_border_subtle()),
                     BackgroundColor(palette.bevy_hud_panel_fill()),
                     ZIndex(850),
                     MinimapChromeRoot,
+                    crate::gui::style::FloatingWindowRoot { focused: true },
                     Name::new("minimap_chrome_root"),
                 ))
                 .with_children(|chrome| {
@@ -1028,7 +1029,7 @@ fn spawn_simulation_command_shell(
                         });
                         });
 
-                    // Title bar — drag-grab strip mirroring the egui `Minimap` window header.
+                    // Title bar — UI-6 shared metrics + accent rule under title.
                     chrome
                         .spawn((
                             Node {
@@ -1040,17 +1041,23 @@ fn spawn_simulation_command_shell(
                                 flex_direction: FlexDirection::Row,
                                 align_items: AlignItems::Center,
                                 justify_content: JustifyContent::SpaceBetween,
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
-                                border: UiRect::bottom(Val::Px(1.0)),
+                                padding: UiRect::axes(
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                ),
+                                border: UiRect::bottom(Val::Px(
+                                    crate::gui::style::UiSpacing::ACCENT_UNDERLINE,
+                                )),
                                 ..default()
                             },
                             BackgroundColor(palette.bevy_bg_vellum()),
                             BorderColor {
-                                bottom: palette.bevy_wire_magenta(),
+                                bottom: palette.bevy_accent_terminal(),
                                 ..BorderColor::all(Color::NONE)
                             },
                             ZIndex(2),
                             MinimapChromeTitleBar,
+                            crate::gui::style::FloatingWindowTitleBar,
                             Name::new("minimap_chrome_title_bar"),
                         ))
                         .with_children(|bar| {
@@ -1059,11 +1066,12 @@ fn spawn_simulation_command_shell(
                                 tf_hud(HUD_MONO_PT),
                                 TextColor(palette.bevy_primary_text()),
                                 MinimapChromeTitleText,
+                                crate::gui::style::FloatingWindowTitleText,
                             ));
                             // Fit / minimize / close.
                             bar.spawn(Node {
                                 flex_direction: FlexDirection::Row,
-                                column_gap: Val::Px(2.0),
+                                column_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                 ..default()
                             })
                             .with_children(|row| {
@@ -1075,8 +1083,12 @@ fn spawn_simulation_command_shell(
                                     row.spawn((
                                         Button,
                                         Node {
-                                            width: Val::Px(18.0),
-                                            height: Val::Px(18.0),
+                                            width: Val::Px(
+                                                crate::gui::style::WINDOW_TITLE_BTN_PX,
+                                            ),
+                                            height: Val::Px(
+                                                crate::gui::style::WINDOW_TITLE_BTN_PX,
+                                            ),
                                             justify_content: JustifyContent::Center,
                                             align_items: AlignItems::Center,
                                             border: UiRect::all(Val::Px(1.0)),

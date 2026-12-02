@@ -14,6 +14,7 @@ mod palette;
 mod scroll;
 mod theme;
 pub mod widgets;
+pub mod window_chrome;
 
 use bevy::prelude::Color;
 use bevy::prelude::Resource;
@@ -43,6 +44,11 @@ pub use scroll::{
 pub use theme::UiThemePlugin;
 pub use widgets::{
     button_colors, FONT_BODY, FONT_SMALL, FONT_TITLE, GAP, PANEL_PAD, ROW_H, SECTION_GAP,
+};
+pub use window_chrome::{
+    floating_window_frame, spawn_window_title_bar, title_bar_border, title_bar_node,
+    FloatingWindowRoot, FloatingWindowTitleAction, FloatingWindowTitleBar,
+    FloatingWindowTitleText, WINDOW_TITLE_BAR_H_PX, WINDOW_TITLE_BTN_PX,
 };
 
 use crate::gui::ui_types::UiRgba;

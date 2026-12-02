@@ -240,8 +240,8 @@ pub fn panel_bundle(palette: &UiPalette, mut node: Node) -> impl Bundle {
     node.border = UiRect::all(Val::Px(FRAME_BORDER_PX));
     node.flex_direction = FlexDirection::Column;
     node.row_gap = Val::Px(GAP);
-    // Radius token exists (`FRAME_RADIUS_PX`); play chrome stays sharp until UI-6 unifies windows.
-    node.border_radius = BorderRadius::ZERO;
+    // UI-6: shared radius token on every floating panel frame.
+    node.border_radius = BorderRadius::all(Val::Px(FRAME_RADIUS_PX));
     (
         node,
         BackgroundColor(palette.bevy_hud_panel_fill()),
@@ -261,15 +261,21 @@ pub fn spawn_header(
     parent
         .spawn(Node {
             width: Val::Percent(100.0),
+            height: Val::Px(super::WINDOW_TITLE_BAR_H_PX),
+            min_height: Val::Px(super::WINDOW_TITLE_BAR_H_PX),
             flex_direction: FlexDirection::Row,
             justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
             column_gap: Val::Px(GAP),
-            padding: UiRect::bottom(Val::Px(GAP)),
-            border: UiRect::bottom(Val::Px(FRAME_BORDER_PX)),
+            padding: UiRect::axes(Val::Px(UiSpacing::SPACE_SM), Val::Px(UiSpacing::SPACE_XS)),
+            border: UiRect::bottom(Val::Px(UiSpacing::ACCENT_UNDERLINE)),
+            flex_shrink: 0.0,
             ..default()
         })
-        .insert(BorderColor::all(kit.palette.bevy_border_subtle()))
+        .insert(BorderColor {
+            bottom: kit.palette.bevy_accent_terminal().with_alpha(0.85),
+            ..BorderColor::all(Color::NONE)
+        })
         .with_children(|row| {
             row.spawn((
                 Text::new(title),
@@ -278,14 +284,14 @@ pub fn spawn_header(
                 title_marker,
             ));
             if let Some(close) = close_marker {
-                spawn_button(row, kit, "X", UiButton::new(UiButtonVariant::Normal), close)
+                spawn_button(row, kit, "×", UiButton::new(UiButtonVariant::Normal), close)
                     .insert((
                         Node {
-                            width: Val::Px(ROW_H),
-                            height: Val::Px(ROW_H),
+                            width: Val::Px(super::WINDOW_TITLE_BTN_PX),
+                            height: Val::Px(super::WINDOW_TITLE_BTN_PX),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
+                            border_radius: BorderRadius::all(Val::Px(FRAME_RADIUS_PX)),
                             ..default()
                         },
                         UiTooltip("Close (Esc)".to_string()),

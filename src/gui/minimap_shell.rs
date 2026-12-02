@@ -4,8 +4,8 @@
 
 use bevy::prelude::*;
 
-/// Title bar height for GPU minimap widget (MINIMAP-WIDGET-IMPL-001).
-pub const MINIMAP_TITLE_BAR_H_PX: f32 = 24.0;
+/// Title bar height — shared UI-6 chrome ([`crate::gui::style::WINDOW_TITLE_BAR_H_PX`]).
+pub const MINIMAP_TITLE_BAR_H_PX: f32 = crate::gui::style::WINDOW_TITLE_BAR_H_PX;
 /// Border band around the map body; the left / right / bottom bands are the resize handles.
 pub const MINIMAP_EDGE_RAIL_PX: f32 = 6.0;
 /// Map body side length bounds (the body is square).

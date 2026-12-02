@@ -101,13 +101,17 @@ pub fn sync_vehicle_info_card_system(
                 top,
                 right,
                 width: Val::Px(320.0),
-                padding: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(1.0)),
+                padding: UiRect::all(Val::Px(crate::gui::style::UiSpacing::SPACE_SM)),
+                border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
+                border_radius: BorderRadius::all(Val::Px(
+                    crate::gui::style::UiSpacing::FRAME_RADIUS,
+                )),
                 ..default()
             },
             BackgroundColor(palette.bevy_hud_panel_fill()),
-            BorderColor::all(palette.bevy_wire_magenta()),
+            BorderColor::all(palette.bevy_border_subtle()),
             FocusPolicy::Block,
+            crate::gui::style::FloatingWindowRoot { focused: false },
             ZIndex(950),
         ))
         .with_children(|root| {

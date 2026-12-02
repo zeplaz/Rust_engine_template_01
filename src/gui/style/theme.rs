@@ -13,6 +13,10 @@ impl Plugin for UiThemePlugin {
             .init_resource::<HudDensityProfile>()
             .init_resource::<UiScaleApplicationGate>()
             .add_plugins((super::widgets::UiWidgetsPlugin, super::jewel::JewelPlugin))
-            .add_systems(Startup, load_cmd_ui_mono_font);
+            .add_systems(Startup, load_cmd_ui_mono_font)
+            .add_systems(
+                Update,
+                super::window_chrome::sync_floating_window_focus_chrome_system,
+            );
     }
 }

@@ -134,15 +134,18 @@ pub fn sync_facility_info_card_system(
                 width: Val::Px(380.0),
                 flex_direction: FlexDirection::Column,
                 padding: UiRect::all(Val::Px(8.0)),
-                border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::ZERO,
+                border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
+                border_radius: BorderRadius::all(Val::Px(
+                    crate::gui::style::UiSpacing::FRAME_RADIUS,
+                )),
                 ..default()
             },
             anchor,
             drag,
             BackgroundColor(palette.bevy_hud_panel_fill()),
-            BorderColor::all(palette.bevy_wire_magenta()),
+            BorderColor::all(palette.bevy_border_subtle()),
             FocusPolicy::Block,
+            crate::gui::style::FloatingWindowRoot { focused: true },
             ZIndex(950),
         ))
         .with_children(|root| {
