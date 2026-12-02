@@ -1,5 +1,5 @@
-//! Bottom context tray: Alerts / Events / Intel / Logistics / Build tabs, peek → expand states, the
-//! objectives button and the Logistics tab's vehicle chips.
+//! Bottom context tray: underlined tab row + header-right Objectives / View / collapse (UI-3).
+//! Peek → expand body; Logistics vehicle chips.
 
 use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
@@ -414,26 +414,19 @@ fn sync_context_tray_tab_chrome_system(
     >,
     mut labels: Query<&mut TextColor, With<ContextTrayTabLabel>>,
 ) {
+    // UI-3: tabs are a flat row; active = accent underline only (no chip outline).
     for (btn, mut bg, mut border, mut node, children) in &mut tabs {
         let selected = btn.0 == tray.active_tab;
+        *bg = BackgroundColor(Color::NONE);
         if selected {
-            *bg = BackgroundColor(palette.bevy_bg_vellum());
             *border = BorderColor {
-                left: palette.bevy_accent_rule(),
-                top: palette.bevy_accent_rule().with_alpha(0.55),
-                right: palette.bevy_accent_rule().with_alpha(0.55),
                 bottom: palette.bevy_accent_terminal(),
+                ..BorderColor::all(Color::NONE)
             };
-            node.border = UiRect {
-                left: Val::Px(CONTEXT_TRAY_TAB_WIRE_BAR_PX),
-                top: Val::Px(UiSpacing::FRAME_BORDER),
-                right: Val::Px(UiSpacing::FRAME_BORDER),
-                bottom: Val::Px(UiSpacing::ACCENT_UNDERLINE),
-            };
+            node.border = UiRect::bottom(Val::Px(CONTEXT_TRAY_TAB_WIRE_BAR_PX));
         } else {
-            *bg = BackgroundColor(palette.bevy_hud_panel_fill());
-            *border = BorderColor::all(palette.bevy_accent_rule().with_alpha(0.35));
-            node.border = UiRect::all(Val::Px(UiSpacing::FRAME_BORDER));
+            *border = BorderColor::all(Color::NONE);
+            node.border = UiRect::bottom(Val::Px(0.0));
         }
         for child in children.iter() {
             if let Ok(mut color) = labels.get_mut(child) {

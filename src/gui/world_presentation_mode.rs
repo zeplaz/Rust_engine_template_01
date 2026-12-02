@@ -209,8 +209,8 @@ pub fn world_presentation_toggle_system(
         mode.toggle();
     }
     let label = match mode.kind {
-        WorldPresentationKind::TacticalFlat2D => "VIEW · Top",
-        WorldPresentationKind::PixelWorld3D => "VIEW · Voxel",
+        WorldPresentationKind::TacticalFlat2D => "View · Top",
+        WorldPresentationKind::PixelWorld3D => "View · Voxel",
     };
     for mut text in &mut labels {
         crate::gui::style::widgets::set_text_if_changed(&mut text, label);

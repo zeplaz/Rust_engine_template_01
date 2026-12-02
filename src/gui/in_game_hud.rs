@@ -1070,6 +1070,7 @@ fn spawn_simulation_command_shell(
                     Name::new("context_tray_root"),
                 ))
                 .with_children(|tray| {
+                    // UI-3: one underlined tab row + header-right controls (Objectives / View / collapse).
                     tray.spawn((
                         Node {
                             width: Val::Percent(100.0),
@@ -1079,79 +1080,24 @@ fn spawn_simulation_command_shell(
                             flex_direction: FlexDirection::Row,
                             flex_shrink: 0.0,
                             flex_grow: 0.0,
-                            align_items: AlignItems::Center,
-                            column_gap: Val::Px(3.0),
-                            padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                            border: UiRect::top(Val::Px(1.0)),
-                            // Scroll — never clip mid-label off the bottom edge of the strip.
+                            align_items: AlignItems::Stretch,
+                            column_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                            padding: UiRect::axes(
+                                Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                                Val::Px(0.0),
+                            ),
+                            border: UiRect::top(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
                             overflow: Overflow::scroll_x(),
                             ..default()
                         },
                         BackgroundColor(palette.bevy_hud_panel_fill()),
                         BorderColor {
-                            top: palette.bevy_wire_magenta(),
+                            top: palette.bevy_border_subtle(),
                             ..BorderColor::all(Color::NONE)
                         },
                         Name::new("context_tray_tabs"),
                     ))
                     .with_children(|tabs| {
-                        tabs.spawn((
-                            Button,
-                            JewelLamp::new(JewelKind::Terminal, false),
-                            Node {
-                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                                border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::ZERO,
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(palette.bevy_jewel_unlit()),
-                            BorderColor::all(palette.bevy_jewel_unlit_rim()),
-                            ObjectivesTrayButton,
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new("OBJ"),
-                                TextFont::from_font_size(11.0).with_font(font.clone()),
-                                TextColor(palette.bevy_text_muted()),
-                                JewelLabel,
-                            ));
-                        });
-                        tabs.spawn((
-                            Button,
-                            JewelLamp::new(JewelKind::SubPhosphor, false),
-                            Node {
-                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                                border: UiRect::all(Val::Px(1.0)),
-                                border_radius: BorderRadius::ZERO,
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(palette.bevy_jewel_unlit()),
-                            BorderColor::all(palette.bevy_jewel_unlit_rim()),
-                            crate::gui::world_presentation_mode::WorldPresentationToggleButton,
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new("VIEW"),
-                                TextFont::from_font_size(11.0).with_font(font.clone()),
-                                TextColor(palette.bevy_text_muted()),
-                                JewelLabel,
-                                crate::gui::world_presentation_mode::WorldPresentationToggleLabel,
-                            ));
-                        });
-                        // Primary purple wire — action cluster | body tabs.
-                        tabs.spawn((
-                            Node {
-                                width: Val::Px(2.0),
-                                height: Val::Px(16.0),
-                                margin: UiRect::axes(Val::Px(3.0), Val::Px(0.0)),
-                                flex_shrink: 0.0,
-                                ..default()
-                            },
-                            BackgroundColor(palette.bevy_wire_magenta()),
-                            Name::new("tray_action_wire"),
-                        ));
                         for tab in [
                             ContextTrayTab::Alerts,
                             ContextTrayTab::Events,
@@ -1163,46 +1109,130 @@ fn spawn_simulation_command_shell(
                             tabs.spawn((
                                 Button,
                                 Node {
-                                    padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                                    border: UiRect::all(Val::Px(1.0)),
+                                    padding: UiRect::axes(
+                                        Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                                        Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                    ),
+                                    // Underline only when selected (painted by sync chrome).
+                                    border: UiRect::bottom(Val::Px(0.0)),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
                                     flex_shrink: 0.0,
                                     ..default()
                                 },
-                                BackgroundColor(palette.bevy_hud_panel_fill()),
-                                BorderColor::all(palette.bevy_wire_magenta().with_alpha(0.55)),
+                                BackgroundColor(Color::NONE),
+                                BorderColor::all(Color::NONE),
                                 ContextTrayTabButton(tab),
                             ))
                             .with_children(|b| {
                                 b.spawn((
                                     Text::new(tab.label()),
-                                    TextFont::from_font_size(11.0).with_font(font.clone()),
+                                    TextFont::from_font_size(crate::gui::style::UiSpacing::TYPE_BODY)
+                                        .with_font(font.clone()),
                                     TextColor(palette.bevy_secondary_text()),
                                     ContextTrayTabLabel,
                                 ));
                             });
                         }
-                        // Open / close the tray body (moved here from the ops strip).
+                        // Header-right cluster: Objectives · View · collapse (not tab-shaped).
                         tabs.spawn((
-                            Button,
                             Node {
-                                padding: UiRect::axes(Val::Px(8.0), Val::Px(2.0)),
                                 margin: UiRect::left(Val::Auto),
-                                border: UiRect::all(Val::Px(1.0)),
+                                flex_direction: FlexDirection::Row,
+                                align_items: AlignItems::Center,
+                                column_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                 flex_shrink: 0.0,
+                                height: Val::Percent(100.0),
                                 ..default()
                             },
-                            BackgroundColor(palette.bevy_hud_panel_fill()),
-                            BorderColor::all(palette.bevy_wire_magenta().with_alpha(0.55)),
-                            DeprecatedInteraction::default(),
-                            crate::gui::hud::ContextTrayToggleButton,
+                            Name::new("context_tray_header_right"),
                         ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new("▲"),
-                                TextFont::from_font_size(11.0).with_font(font.clone()),
-                                TextColor(palette.bevy_accent_terminal()),
-                                crate::gui::hud::ContextTrayToggleLabel,
-                            ));
+                        .with_children(|right| {
+                            right
+                                .spawn((
+                                    Button,
+                                    JewelLamp::new(JewelKind::Terminal, false),
+                                    Node {
+                                        padding: UiRect::axes(
+                                            Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                                            Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                        ),
+                                        border_radius: BorderRadius::all(Val::Px(
+                                            crate::gui::style::UiSpacing::FRAME_RADIUS,
+                                        )),
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::NONE),
+                                    ObjectivesTrayButton,
+                                ))
+                                .with_children(|b| {
+                                    b.spawn((
+                                        Text::new("Objectives"),
+                                        TextFont::from_font_size(
+                                            crate::gui::style::UiSpacing::TYPE_SMALL,
+                                        )
+                                        .with_font(font.clone()),
+                                        TextColor(palette.bevy_text_muted()),
+                                        JewelLabel,
+                                    ));
+                                });
+                            right
+                                .spawn((
+                                    Button,
+                                    JewelLamp::new(JewelKind::SubPhosphor, false),
+                                    Node {
+                                        padding: UiRect::axes(
+                                            Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                                            Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                        ),
+                                        border_radius: BorderRadius::all(Val::Px(
+                                            crate::gui::style::UiSpacing::FRAME_RADIUS,
+                                        )),
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::NONE),
+                                    crate::gui::world_presentation_mode::WorldPresentationToggleButton,
+                                ))
+                                .with_children(|b| {
+                                    b.spawn((
+                                        Text::new("View"),
+                                        TextFont::from_font_size(
+                                            crate::gui::style::UiSpacing::TYPE_SMALL,
+                                        )
+                                        .with_font(font.clone()),
+                                        TextColor(palette.bevy_text_muted()),
+                                        JewelLabel,
+                                        crate::gui::world_presentation_mode::WorldPresentationToggleLabel,
+                                    ));
+                                });
+                            right
+                                .spawn((
+                                    Button,
+                                    Node {
+                                        width: Val::Px(CONTEXT_TRAY_TAB_H_PX),
+                                        height: Val::Percent(100.0),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        flex_shrink: 0.0,
+                                        ..default()
+                                    },
+                                    BackgroundColor(Color::NONE),
+                                    DeprecatedInteraction::default(),
+                                    crate::gui::hud::ContextTrayToggleButton,
+                                ))
+                                .with_children(|b| {
+                                    b.spawn((
+                                        Text::new("▲"),
+                                        TextFont::from_font_size(
+                                            crate::gui::style::UiSpacing::TYPE_BODY,
+                                        )
+                                        .with_font(font.clone()),
+                                        TextColor(palette.bevy_accent_terminal()),
+                                        crate::gui::hud::ContextTrayToggleLabel,
+                                    ));
+                                });
                         });
                     });
                     tray.spawn((
