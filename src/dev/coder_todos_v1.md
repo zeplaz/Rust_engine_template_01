@@ -17,7 +17,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 
 | Lane | Next slice | Why now | Owner files |
 |:---|:---|:---|:---|
-| **P0 — player-visible** | **UI-2** top strip rebuild | UI-3 tray done; tokens ready; blocks AD-11 Air tab | `gui/hud`, `gui/style` |
+| **P0 — player-visible** | **UI-4** left rail → **UI-5** map overlay text | UI-2/3 done; next chrome before AD-11 | `gui/hud`, `gui/style` |
 | **A — scale** | **PH-1** one `SimStepClock` for fire/atmosphere/steering | Unlocks PH-2 / WS-1; determinism before scale | `systems/fire`, `systems/water`, nav, atmosphere |
 | **E — air** | **AD-1…AD-5 DONE** → **AD-9** scoring (or AD-6/7/8/11 with lane C) | Tracks / sites / PN engagement / AI planner ship; next matrix bands or presentation | `combat/air_defense/`, scenario |
 | **F — drones** | **DR-0** unified `air_vehicles_v1.ron` **with** AD-1 (shared catalog contract, not parallel edit of ballistics) | DR-2 research done; catalog is the join point | `assets/configs` + thin combat readers |
