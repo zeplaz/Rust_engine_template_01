@@ -163,7 +163,9 @@ impl SimRunDumpState {
         let threshold = hitch.map_or(0.0, |h| h.threshold_ms);
         if self.frame_ms.is_empty() {
             return json!({ "build": build, "samples": 0, "avg_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0,
-                "p99_ms": 0.0, "max_ms": 0.0, "hitch_threshold_ms": threshold, "hitches": 0, "stalls": 0,
+                "p99_ms": 0.0, "max_ms": 0.0,
+                "frame_ms": hitch.map_or(0.0, |h| h.last_frame_ms),
+                "hitch_threshold_ms": threshold, "hitches": 0, "stalls": 0,
                 "hitches_per_min": 0.0, "worst_hitches": [], "series_avg_ms": [], "series_max_ms": [] });
         }
         let mut s = self.frame_ms.clone();
@@ -200,6 +202,8 @@ impl SimRunDumpState {
             "p95_ms": q(0.95),
             "p99_ms": q(0.99),
             "max_ms": s[s.len() - 1],
+            // DX-1: last wall frame (always filled after the first hitch sample, even when history is empty).
+            "frame_ms": hitch.map_or(0.0, |h| h.last_frame_ms),
             "hitch_threshold_ms": threshold,
             "hitches": self.hitches,
             "stalls": self.stalls,
@@ -381,6 +385,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_quadrants::dump_quadrants_section,
                         super::sim_run_dump_roads::dump_roads_section,
                         super::sim_run_dump_roads::dump_corridor_links_section,
+                        super::sim_run_dump_rubble::dump_rubble_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
@@ -391,6 +396,13 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_traffic::dump_offroad_field_section,
                         super::sim_run_dump_traffic::dump_track_wear_section,
                         super::sim_run_dump_traffic::dump_rail_section,
+                    )
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
+                    // Lane M measure (DX-1 / PH-0).
+                    (
+                        r::dump_pixel_world_measure_section,
+                        r::dump_system_ms_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),

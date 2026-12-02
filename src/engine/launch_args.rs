@@ -65,6 +65,12 @@ pub enum TestScene {
     /// PLAN-DAM-FLOOD-BENCHMARK-v1: authored valley fixture + dam-flood timeline. Stay-open `DemoOpen`.
     /// CLI: `--test dam` / `--test damflood`. DF-1 harness; water solver arrives in DF-2.
     DamFlood,
+    /// WS-0 / PH-0: **1408²** (~500 km² @ 16 m/tile) stress map. Stay-open. Multi-front content residual.
+    /// CLI: `--test bigmap`.
+    BigMap,
+    /// WS-0: **6272²** (~10,000 km²) sparse hugemap. Stay-open. Paging content residual.
+    /// CLI: `--test hugemap`.
+    HugeMap,
 }
 
 impl TestScene {
@@ -83,6 +89,18 @@ impl TestScene {
             Self::SubFx => "Weather + atmosphere",
             Self::PlayQuad => "Play-test quadrant world",
             Self::DamFlood => "Dam-flood benchmark valley",
+            Self::BigMap => "Big-map stress 1408²",
+            Self::HugeMap => "Huge-map stress 6272²",
+        }
+    }
+
+    /// WS-0 stress map tile extent (width = height), when this scene forces one.
+    #[must_use]
+    pub const fn stress_map_tiles(self) -> Option<u32> {
+        match self {
+            Self::BigMap => Some(1408),
+            Self::HugeMap => Some(6272),
+            _ => None,
         }
     }
 
@@ -167,7 +185,10 @@ impl TestScene {
     /// Fire-only and subordinate-field play must not call [`crate::strategic::settlement::seed_settlement_books_if_empty`].
     #[must_use]
     pub const fn suppresses_town_book_seed(self) -> bool {
-        matches!(self, Self::Vfx | Self::SubFx | Self::PlayQuad | Self::DamFlood)
+        matches!(
+            self,
+            Self::Vfx | Self::SubFx | Self::PlayQuad | Self::DamFlood | Self::BigMap | Self::HugeMap
+        )
     }
 
     /// Fixed world-gen seed for the dam-flood valley (topology from fixture; seed = noise only).
@@ -315,6 +336,18 @@ impl EngineLaunchArgs {
                 args.scenario_path =
                     Some("assets/scenarios/tests/dam_flood_df1.scenario.ron".into());
             }
+            // WS-0 / PH-0: 1408² (~500 km²) stress map — measure + multi-front content residual.
+            "bigmap" | "big_map" => {
+                args.test_scene = TestScene::BigMap;
+                args.maneuver = DebugManeuver::DemoOpen;
+                args.visual_auto_exit = false;
+            }
+            // WS-0: 6272² (~10,000 km²) sparse hugemap — paging content residual.
+            "hugemap" | "huge_map" => {
+                args.test_scene = TestScene::HugeMap;
+                args.maneuver = DebugManeuver::DemoOpen;
+                args.visual_auto_exit = false;
+            }
             // Weather + atmosphere only. CLI name `subfx` (menu label: Weather + atmosphere).
             "subfx" => {
                 args.test_scene = TestScene::SubFx;
@@ -324,7 +357,8 @@ impl EngineLaunchArgs {
             other => {
                 bevy::log::warn!(
                     "Unknown --test mode {other:?}; isolation commands: \
-                     `city`, `buildread`, `vfx`, `subfx`, `playquad`, `dam`. Combined sandbox: `sandbox`/`fireweather`. \
+                     `city`, `buildread`, `vfx`, `subfx`, `playquad`, `dam`, `bigmap`, `hugemap`. \
+                     Combined sandbox: `sandbox`/`fireweather`. \
                      Capture: `visual`. Also `frame`, `demo`, `unittest`, `weather`, `fire`, `atmosphere`."
                 );
             }
@@ -420,6 +454,8 @@ impl EngineLaunchArgs {
                 | TestScene::SubFx
                 | TestScene::PlayQuad
                 | TestScene::DamFlood
+                | TestScene::BigMap
+                | TestScene::HugeMap
         ) || self.full_capture_active();
         let flush_secs = if self.full_capture_active() { 2.0 } else { 5.0 };
         let frame_jsonl_stride = match self.test_scene {
@@ -430,7 +466,9 @@ impl EngineLaunchArgs {
             | TestScene::Vfx
             | TestScene::SubFx
             | TestScene::PlayQuad
-            | TestScene::DamFlood => 10,
+            | TestScene::DamFlood
+            | TestScene::BigMap
+            | TestScene::HugeMap => 10,
             TestScene::Weather | TestScene::Fire | TestScene::Atmosphere => 15,
             TestScene::None => 1,
         };
@@ -443,6 +481,8 @@ impl EngineLaunchArgs {
                 | TestScene::SubFx
                 | TestScene::PlayQuad
                 | TestScene::DamFlood
+                | TestScene::BigMap
+                | TestScene::HugeMap
                 | TestScene::Weather
                 | TestScene::Fire
                 | TestScene::Atmosphere
@@ -590,6 +630,27 @@ mod tests {
         assert!(!br.test_scene.menu_vfx_bootstrap());
         let alias = EngineLaunchArgs::from_cli(Some("readability".into()), false, None);
         assert_eq!(alias.test_scene, TestScene::BuildReadability);
+    }
+
+    #[test]
+    fn cli_bigmap_and_hugemap_map_stress_scenes() {
+        let big = EngineLaunchArgs::from_cli(Some("bigmap".into()), false, None);
+        assert_eq!(big.test_scene, TestScene::BigMap);
+        assert_eq!(big.maneuver, DebugManeuver::DemoOpen);
+        assert!(!big.visual_auto_exit);
+        assert_eq!(big.test_scene.stress_map_tiles(), Some(1408));
+        assert!(big.test_scene.suppresses_town_book_seed());
+        assert!(!big.test_scene.seeds_fire_overlay());
+        let alias = EngineLaunchArgs::from_cli(Some("big_map".into()), false, None);
+        assert_eq!(alias.test_scene, TestScene::BigMap);
+
+        let huge = EngineLaunchArgs::from_cli(Some("hugemap".into()), false, None);
+        assert_eq!(huge.test_scene, TestScene::HugeMap);
+        assert_eq!(huge.test_scene.stress_map_tiles(), Some(6272));
+        assert!(huge.test_instrumentation_profile().stall_spans);
+        assert_eq!(huge.test_instrumentation_profile().frame_jsonl_stride, 10);
+        let alias_h = EngineLaunchArgs::from_cli(Some("huge_map".into()), false, None);
+        assert_eq!(alias_h.test_scene, TestScene::HugeMap);
     }
 
     #[test]

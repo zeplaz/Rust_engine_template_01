@@ -265,6 +265,7 @@ pub(crate) fn sync_pixel_world_terrain(
     mut materials: ResMut<Assets<super::ground_material::PixelWorldGroundMaterial>>,
     mut ground_handle: ResMut<super::ground_material::PixelWorldGroundMaterialHandle>,
     chunks: Query<(Entity, &PixelWorldTerrainChunkCoord), With<PixelWorldTerrainChunk>>,
+    measure: Option<ResMut<super::measure::PixelWorldMeasure>>,
     mut state: Local<TerrainLayerState>,
 ) {
     // Same display Image as flat tactical (bake when ready).
@@ -355,6 +356,8 @@ pub(crate) fn sync_pixel_world_terrain(
         }
     }
     let layer = RenderLayers::layer(PIXEL_WORLD_RENDER_LAYER);
+    let remesh_t0 = std::time::Instant::now();
+    let mut remeshed = 0u32;
     for _ in 0..CHUNKS_PER_FRAME {
         let Some((cx, cy)) = state.pending.pop() else {
             break;
@@ -378,5 +381,18 @@ pub(crate) fn sync_pixel_world_terrain(
                 Pickable::IGNORE,
             ));
         }
+        remeshed = remeshed.saturating_add(1);
+    }
+    if remeshed > 0 {
+        if let Some(mut m) = measure {
+            m.note_remesh(
+                remeshed,
+                remesh_t0.elapsed().as_secs_f32() * 1000.0,
+                state.pending.len() as u32,
+            );
+        }
+    } else if let Some(mut m) = measure {
+        m.remesh_chunks_frame = 0;
+        m.remesh_pending = state.pending.len() as u32;
     }
 }

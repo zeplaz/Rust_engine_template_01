@@ -28,6 +28,7 @@ mod field;
 mod clouds;
 mod ground_material;
 mod ground_scar;
+mod measure;
 mod layers;
 mod fire;
 mod power;
@@ -42,6 +43,7 @@ pub use destruction_mask::{
 };
 pub use ground_material::{PixelWorldGroundMaterial, PixelWorldGroundMaterialHandle};
 pub use ground_scar::{pack_scar_u8, GroundScarGpu, GROUND_SCAR_FULL_M};
+pub use measure::PixelWorldMeasure;
 
 pub use camera::{
     clamp_pixel_world_zoom, pixel_world_pan_axes, PixelWorldCamera, PixelWorldCameraFrame,
@@ -118,6 +120,7 @@ impl Plugin for PixelWorldViewPlugin {
             .init_resource::<DestructionMaskBook>()
             .init_resource::<DestructionMaskGpu>()
             .init_resource::<GroundScarGpu>()
+            .init_resource::<PixelWorldMeasure>()
             .init_resource::<PresentationUploadRing>()
             .init_resource::<PixelWorldGroundMaterialHandle>()
             .configure_sets(
@@ -192,6 +195,7 @@ impl Plugin for PixelWorldViewPlugin {
                     rain::sync_pixel_world_precip,
                     fire::sync_pixel_world_fire,
                     clouds::sync_pixel_world_clouds,
+                    measure::publish_pixel_world_measure_system,
                 )
                     .in_set(PixelWorldViewSet::Layers),
             );

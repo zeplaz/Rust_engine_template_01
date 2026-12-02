@@ -265,7 +265,7 @@ pub use super::extraction::domain_projection_frame::{
     DomainProjectionId, DomainProjectionSlice,
 };
 pub use super::probes::frame_hitch::{
-    FrameHitchLog, HitchRecord, HITCH_TOP_SCOPES, STALL_MS,
+    FrameHitchLog, HitchRecord, ScopeMsAccum, HITCH_TOP_SCOPES, STALL_MS,
 };
 pub use super::probes::frame_perf::{
     attrib_fire_build_view_after, attrib_fire_build_view_before, attrib_fire_particles_after,

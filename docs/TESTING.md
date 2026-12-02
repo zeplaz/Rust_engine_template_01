@@ -61,6 +61,8 @@ cargo run -p proc_A_dine01 -- --test <scene> [--stay-open]
 |:---|:---|:---|
 | `dam` | `damflood` | **DamFlood benchmark** — authored valley, water ROI, timeline stages S0–S9. World seed pinned to **77**. Scores `dam.*` matrix rows. |
 | `playquad` | `quad`, `quadrant` | 512² quadrant world: NW fire · NE build · SW lakes · SE marsh · delayed rain. Scores `playquad.*` rows. |
+| `bigmap` | `big_map` | WS-0 / PH-0 stress: **1408²** (~500 km²). Measure dump + multi-front content residual. |
+| `hugemap` | `huge_map` | WS-0 stress: **6272²** (~10,000 km²). Sparse / paging content residual. |
 | `visual` | `capture`, `full` | Full-capture visual smoke (fire/weather/GPU). Auto-exits unless `--stay-open`. Default playcheck scene. |
 | `demo` | `open` | Same visual stack, stay-open demo. |
 | `sandbox` | `fireweather` | Fire + weather + atmosphere; stay-open. |

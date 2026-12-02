@@ -540,6 +540,16 @@ fn world_gen_params_for_maneuver(
         p.settlement_count = 0;
         p.recompute_symbolic_land_features();
     }
+    // WS-0: bigmap 1408² / hugemap 6272² stress extents (chunk-aligned; multi-front residual).
+    if let Some(n) = launch.test_scene.stress_map_tiles() {
+        if maneuver != DebugManeuver::FrameScreen {
+            p.width = n;
+            p.height = n;
+            p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
+            p.settlement_count = 0;
+            p.recompute_symbolic_land_features();
+        }
+    }
     // Isolation play entries keep this harness extent (MediumSmall). Each gets its own fixed seed.
     if matches!(
         launch.test_scene,
@@ -733,7 +743,9 @@ fn test_scene_fire_seed_count(scene: TestScene) -> u32 {
         | TestScene::City
         | TestScene::BuildReadability
         | TestScene::SubFx
-        | TestScene::DamFlood => 0,
+        | TestScene::DamFlood
+        | TestScene::BigMap
+        | TestScene::HugeMap => 0,
     }
 }
 
@@ -771,7 +783,9 @@ fn apply_test_scene_fire_seeds(
         | TestScene::City
         | TestScene::BuildReadability
         | TestScene::SubFx
-        | TestScene::DamFlood => (0.0, 0.0),
+        | TestScene::DamFlood
+        | TestScene::BigMap
+        | TestScene::HugeMap => (0.0, 0.0),
     };
     // P3: playquad confines ignition to the NW quadrant; every other scene keeps the world-center pick.
     let fire_region = scene
@@ -1951,6 +1965,17 @@ fn apply_test_scene_defaults(
             // ~25% of the valley before S1. Fire belongs to the strike and S9; calm still dries fuel.
             request_weather_preset(&mut weather_preset, WeatherPresetId::Calm);
         }
+        TestScene::BigMap | TestScene::HugeMap => {
+            // WS-0: stress extent only (multi-front / paging content residual). Quiet chrome for measure.
+            wx.enabled = false;
+            wx.overlay = false;
+            wx.particles = false;
+            focus_debug.enabled = false;
+            tile_debug.use_batched_mesh_overlay = false;
+            gpu.show = false;
+            sim.overlays.fire_heat = false;
+            sim.bump_revision();
+        }
         TestScene::City => {
             // Town stamps are the play raster. No fire overlay, weather particles, or wind field.
             focus_debug.enabled = false;
@@ -2276,6 +2301,34 @@ mod tests {
         let p = world_gen_params_for_maneuver(&l, m);
         assert_eq!((p.width, p.height), (320, 320));
         assert_eq!(p.seed, TestScene::DAM_FLOOD_WORLD_SEED);
+    }
+
+    /// WS-0: `--test bigmap` → 1408² chunk-authoritative; `--test hugemap` → 6272².
+    #[test]
+    fn stress_map_params_match_ws0_extents() {
+        let (big_l, big_m) = launch_for("bigmap");
+        assert_eq!(big_l.test_scene, TestScene::BigMap);
+        assert_eq!(TestScene::BigMap.stress_map_tiles(), Some(1408));
+        let big = world_gen_params_for_maneuver(&big_l, big_m);
+        assert_eq!((big.width, big.height), (1408, 1408));
+        assert_eq!(big.field_storage, TerrainFieldStorage::ChunkCellMatrixAuthoritative);
+        assert_eq!(big.settlement_count, 0);
+        assert_eq!(big.width % crate::terrain::world_scale_contract::CHUNK_TILES_SIM, 0);
+
+        let (huge_l, huge_m) = launch_for("hugemap");
+        assert_eq!(huge_l.test_scene, TestScene::HugeMap);
+        assert_eq!(TestScene::HugeMap.stress_map_tiles(), Some(6272));
+        let huge = world_gen_params_for_maneuver(&huge_l, huge_m);
+        assert_eq!((huge.width, huge.height), (6272, 6272));
+        assert_eq!(huge.field_storage, TerrainFieldStorage::ChunkCellMatrixAuthoritative);
+        assert_eq!(huge.settlement_count, 0);
+        assert_eq!(huge.width % crate::terrain::world_scale_contract::CHUNK_TILES_SIM, 0);
+
+        // FrameScreen stays tactical-small even when the CLI scene is a stress map.
+        let mut framed = launch_for("bigmap").0;
+        framed.maneuver = DebugManeuver::FrameScreen;
+        let p = world_gen_params_for_maneuver(&framed, DebugManeuver::FrameScreen);
+        assert_eq!(p.width, TileExtentPreset::TacticalSmall.tiles_per_axis());
     }
 
     /// PQ-S3: every other scene keeps its prior extent (320 harness / 192 frame).

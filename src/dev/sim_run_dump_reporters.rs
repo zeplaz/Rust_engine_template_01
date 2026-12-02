@@ -88,9 +88,11 @@ fn count_veg(stands: &Query<&ChunkCellStand>) -> (u32, u32, u32, u32) {
 
 pub fn dump_construction_section(
     arm: Res<SimDumpArm>,
-    sites: Query<&ConstructionSite>,
+    sites: Query<(&ConstructionSite, Option<&crate::construction::DestructibleDamage>)>,
     hqs: Query<&FactionHq>,
     start: Option<Res<FactionStartConfig>>,
+    collapse: Res<crate::construction::StructuralCollapseQueue>,
+    cascade: Res<crate::construction::StructuralCascadeDump>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -99,9 +101,15 @@ pub fn dump_construction_section(
     let mut by_phase: BTreeMap<String, u32> = BTreeMap::new();
     let mut operational = 0u32;
     let mut total = 0u32;
-    for site in &sites {
+    let mut by_archetype: BTreeMap<String, u32> = BTreeMap::new();
+    let mut by_stage: BTreeMap<String, u32> = BTreeMap::new();
+    for (site, damage) in &sites {
         total += 1;
         *by_phase.entry(format!("{:?}", site.phase)).or_default() += 1;
+        *by_archetype.entry(format!("{:?}", site.archetype)).or_default() += 1;
+        if let Some(d) = damage {
+            *by_stage.entry(format!("{:?}", d.stage)).or_default() += 1;
+        }
         if site.phase == SiteConstructionPhase::Operational {
             operational += 1;
         }
@@ -114,9 +122,14 @@ pub fn dump_construction_section(
             "sites_total": total,
             "sites_operational": operational,
             "sites_by_phase": by_phase,
+            "sites_by_archetype": by_archetype,
+            "sites_by_damage_stage": by_stage,
             "hq_present": hq_slots.len(),
             "hq_configured": configured,
             "hq_slots": hq_slots,
+            // VD-1: flood-proxy collapses through the demolish funnel; cascade-marked tiles.
+            "structural_collapsed": collapse.collapsed,
+            "cascade_tiles_marked": cascade.tiles_marked,
         }),
     );
 }
@@ -971,6 +984,64 @@ pub fn flush_sim_run_dump(
     if super::sim_run_dump::write_dump_files_pub(&body) {
         state.last_tick = arm.tick;
     }
+}
+
+/// DX-1: PixelWorld remesh / live chunk counts (presentation measure book).
+pub fn dump_pixel_world_measure_section(
+    arm: Res<SimDumpArm>,
+    measure: Option<Res<crate::render::pixel_world::PixelWorldMeasure>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(m) = measure.as_deref() else {
+        dump.put_value("pixel_world", json!(null));
+        return;
+    };
+    dump.put_value(
+        "pixel_world",
+        json!({
+            "active": m.pixel_world_active,
+            "remesh_chunks_frame": m.remesh_chunks_frame,
+            "remesh_chunks_cum": m.remesh_chunks_cum,
+            "remesh_pending": m.remesh_pending,
+            "remesh_ms_frame": m.remesh_ms_frame,
+            "ground_chunks_live": m.ground_chunks_live,
+            "tree_chunks_live": m.tree_chunks_live,
+            "site_roots_live": m.site_roots_live,
+        }),
+    );
+}
+
+/// PH-0: mean `PerfScope` ms per label (water / fire / steering / …).
+pub fn dump_system_ms_section(
+    arm: Res<SimDumpArm>,
+    scopes: Option<Res<crate::render::ScopeMsAccum>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(scopes) = scopes.as_deref() else {
+        dump.put_value("system_ms", json!(null));
+        return;
+    };
+    let mut rows = serde_json::Map::new();
+    for (label, (sum, n)) in &scopes.totals {
+        if *n == 0 {
+            continue;
+        }
+        rows.insert(
+            (*label).into(),
+            json!({
+                "avg_ms": sum / *n as f64,
+                "hits": n,
+                "sum_ms": sum,
+            }),
+        );
+    }
+    dump.put_value("system_ms", Value::Object(rows));
 }
 
 /// Voxel camera / pick rectangle (counts only): the map fill rect the click maths uses, and where

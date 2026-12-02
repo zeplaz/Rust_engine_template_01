@@ -1,0 +1,7 @@
+[
+ {
+  "from": "src/dev/coder_todos_v1.md (DONE / ACCEPT / LOCKED / ADOPTED / LANDED rows, 'Closed recently', 'Retired with the witness system')",
+  "to": "docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md",
+  "reason": "board keeps open / partial / parked work only; residuals of adopted rows stay on the board as their own items"
+ }
+]

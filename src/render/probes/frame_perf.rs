@@ -910,6 +910,7 @@ impl Plugin for FramePerfPlugin {
         app.init_resource::<FramePerf>()
             .init_resource::<FrameWallClock>()
             .init_resource::<super::frame_hitch::FrameHitchLog>()
+            .init_resource::<super::frame_hitch::ScopeMsAccum>()
             .init_resource::<FrameUpdateAttrib>()
             .init_resource::<FrameAttribScratch>()
             .add_systems(First, reset_frame_perf_counters)

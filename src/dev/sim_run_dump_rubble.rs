@@ -1,0 +1,45 @@
+//! VD-1 ground-aftermath dump (counts only — no verdicts): rubble heaps / craters in the
+//! terrain delta book plus the logistics tiles they block. One narrow reader, one section.
+
+use bevy::prelude::*;
+use serde_json::json;
+
+use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
+use crate::economy::logistics::DebrisRouteBlockBook;
+use crate::terrain::ground_deform::GroundDeltaBook;
+
+/// Net delta (m) a tile must exceed (either sign) to count as raised / lowered.
+const DELTA_COUNT_EPS_M: f32 = 0.05;
+
+/// Writes the `ground_delta` section.
+pub fn dump_rubble_section(
+    arm: Res<SimDumpArm>,
+    ground: Option<Res<GroundDeltaBook>>,
+    debris: Option<Res<DebrisRouteBlockBook>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(ground) = ground else {
+        dump.put_value("ground_delta", json!({ "present": false }));
+        return;
+    };
+    let raised = ground.delta_m.iter().filter(|d| **d > DELTA_COUNT_EPS_M).count();
+    let lowered = ground.delta_m.iter().filter(|d| **d < -DELTA_COUNT_EPS_M).count();
+    let max_raise_m = ground.delta_m.iter().copied().fold(0.0_f32, f32::max);
+    let max_dig_m = ground.delta_m.iter().copied().fold(0.0_f32, f32::min).abs();
+    dump.put_value(
+        "ground_delta",
+        json!({
+            "present": true,
+            "revision": ground.revision,
+            "tiles_raised": raised,
+            "tiles_lowered": lowered,
+            "max_raise_m": max_raise_m,
+            "max_dig_m": max_dig_m,
+            "net_volume_m3": ground.net_volume_m3(),
+            "debris_blocked_tiles": debris.as_ref().map_or(0, |d| d.blocked.len()),
+        }),
+    );
+}

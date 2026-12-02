@@ -557,7 +557,8 @@ pub type BiomeType = TerrainFamilyId;
 pub struct TerrainType(pub TerrainFamilyId);
 
 /// Max world width / height (tiles) for **full** generation (`GenerateWorldEvent` full phase).
-pub const MAX_WORLD_GEN_AXIS: u32 = 5120;
+/// Covers WS stretch 9888² ([`plan_world_scale_v2`] base 1408 / large 6272 / stretch 9888).
+pub const MAX_WORLD_GEN_AXIS: u32 = 9888;
 
 /// Hard cap on `width * height` for a **full** generation pass (prevents runaway ECS spawns / memory pressure).
 pub const MAX_WORLD_GEN_TILES: u64 = MAX_WORLD_GEN_AXIS as u64 * MAX_WORLD_GEN_AXIS as u64;

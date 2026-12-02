@@ -446,7 +446,12 @@ fn test_scene_zoom(test_scene: Option<Res<ActiveTestScene>>) -> f32 {
         .map(|ts| match ts.0 {
             TestScene::Weather => 1.25,
             TestScene::Fire | TestScene::Vfx => 1.95,
-            TestScene::Atmosphere | TestScene::SubFx | TestScene::PlayQuad | TestScene::DamFlood => {
+            TestScene::Atmosphere
+            | TestScene::SubFx
+            | TestScene::PlayQuad
+            | TestScene::DamFlood
+            | TestScene::BigMap
+            | TestScene::HugeMap => {
                 1.75
             }
             TestScene::Visual | TestScene::VfxSandbox => 2.1,

@@ -40,6 +40,34 @@ pub struct HitchRecord {
     pub scopes: [(&'static str, f32); HITCH_TOP_SCOPES],
 }
 
+/// PH-0: cumulative `PerfScope` ms across frames (label → (sum_ms, hits)).
+#[derive(Resource, Debug, Default, Clone)]
+pub struct ScopeMsAccum {
+    pub totals: std::collections::BTreeMap<&'static str, (f64, u64)>,
+}
+
+impl ScopeMsAccum {
+    pub fn add_frame(&mut self, scopes: &crate::dev::perf_scope_frame_log::FrameScopes) {
+        for i in 0..scopes.len {
+            let (label, ms) = scopes.entries[i];
+            if label.is_empty() || !(ms.is_finite() && ms > 0.0) {
+                continue;
+            }
+            let e = self.totals.entry(label).or_insert((0.0, 0));
+            e.0 += ms as f64;
+            e.1 = e.1.saturating_add(1);
+        }
+    }
+
+    #[must_use]
+    pub fn avg_ms(&self, label: &str) -> f32 {
+        self.totals
+            .get(label)
+            .map(|(sum, n)| if *n > 0 { (*sum / *n as f64) as f32 } else { 0.0 })
+            .unwrap_or(0.0)
+    }
+}
+
 #[derive(Resource, Debug)]
 pub struct FrameHitchLog {
     pub threshold_ms: f32,
@@ -88,9 +116,13 @@ pub fn detect_frame_hitches(
     mut log: ResMut<FrameHitchLog>,
     wall: Res<FrameWallClock>,
     tick: Option<Res<SimTick>>,
+    mut scope_ms: Option<ResMut<ScopeMsAccum>>,
 ) {
     let now = Instant::now();
     let scopes = take_frame_scopes();
+    if let Some(accum) = scope_ms.as_mut() {
+        accum.add_frame(&scopes);
+    }
     log.frame = log.frame.wrapping_add(1);
     log.this_frame = None;
     let Some(prev) = log.last_end.replace(now) else {
