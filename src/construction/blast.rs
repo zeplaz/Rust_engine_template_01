@@ -137,7 +137,28 @@ pub fn blast_damage_at_distance(base_damage: f32, distance_m: f32, radius_m: f32
 }
 
 /// DF-8: sphere carve over dam columns (metres). Returns mean integrity after carve.
-/// Crest-precise: only columns inside the disk lose integrity (no adjacent smear).
+/// Deterministic 0..1 hash for VD-D2 ragged notch (tile + blast centre).
+#[must_use]
+fn ragged_unit(tile: IVec2, blast_center_xz_m: Vec2) -> f32 {
+    let mut h = (tile.x as u32).wrapping_mul(0x9E37_79B1)
+        ^ (tile.y as u32).wrapping_mul(0x85EB_CA77)
+        ^ ((blast_center_xz_m.x * 100.0) as i32 as u32).wrapping_mul(0xC2B2_AE3D)
+        ^ ((blast_center_xz_m.y * 100.0) as i32 as u32);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7FEB_352D);
+    h ^= h >> 15;
+    (h as f32) * (1.0 / u32::MAX as f32)
+}
+
+/// Max crest step a column may stand above its neighbours before the lip crumbles (VD-D2).
+pub const DAM_OVERHANG_STEP: f32 = 0.22;
+
+/// Carve a **ragged V/U notch** into dam/building columns (VD-D2).
+///
+/// - Disk falloff digs deepest at the blast centre (U/V bowl).
+/// - Per-tile noise breaks clean vertical faces into a ragged lip.
+/// - A thin spall ring outside the disk chips the notch rim.
+/// - Overhang settle: a column cannot stand much taller than both neighbours.
 #[must_use]
 pub fn carve_dam_columns(
     columns: &mut [f32],
@@ -154,15 +175,40 @@ pub fn carve_dam_columns(
     }
     let pen = profile.penetration_mult(penetration_m);
     let r = radius_m.max(0.5);
+    let spall_r = r * 1.35;
     for i in 0..n {
         let t = tiles[i];
         let c = tile_center_xz(t);
-        let fall = blast_radius_falloff(c.distance(blast_center_xz_m), r);
-        if fall <= 0.0 {
-            continue;
+        let dist = c.distance(blast_center_xz_m);
+        let fall = blast_radius_falloff(dist, r);
+        let ragged = 0.72 + 0.56 * ragged_unit(t, blast_center_xz_m); // ~0.72..1.28
+        if fall > 0.0 {
+            // Soft V: emphasise centre loss so the notch reads as a bowl, not a slot.
+            let bowl = fall.powf(0.85);
+            let loss = (peak_loss * bowl * pen * ragged).clamp(0.0, 1.0);
+            columns[i] = (columns[i] - loss).clamp(0.0, 1.0);
+        } else if dist <= spall_r {
+            // Spall lip outside the primary disk — chips the rim without a second crater.
+            let edge = (1.0 - ((dist - r) / (spall_r - r).max(0.25)).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            let loss = (peak_loss * 0.22 * edge * pen * ragged).clamp(0.0, 0.45);
+            columns[i] = (columns[i] - loss).clamp(0.0, 1.0);
         }
-        let loss = (peak_loss * fall * pen).clamp(0.0, 1.0);
-        columns[i] = (columns[i] - loss).clamp(0.0, 1.0);
+    }
+    // Overhang settle along the footprint order — only on columns already touched by the
+    // blast/spall, so a local notch does not march abutment-to-abutment.
+    for _ in 0..2 {
+        for i in 0..n {
+            if columns[i] >= 0.999 {
+                continue;
+            }
+            let left = if i > 0 { columns[i - 1] } else { columns[i] };
+            let right = if i + 1 < n { columns[i + 1] } else { columns[i] };
+            let support = left.min(right);
+            let cap = (support + DAM_OVERHANG_STEP).clamp(0.0, 1.0);
+            if columns[i] > cap {
+                columns[i] = cap;
+            }
+        }
     }
     columns.iter().copied().sum::<f32>() / n as f32
 }
@@ -861,6 +907,22 @@ mod tests {
         let _ = carve_dam_columns(&mut small, &tiles, c, 24.0, 2.0, 0.5, &profile);
         let _ = carve_dam_columns(&mut large, &tiles, c, 64.0, 8.0, 0.5, &profile);
         assert!(large[0] < small[0], "larger yield+pen must carve deeper");
+    }
+
+    #[test]
+    fn vd_d2_mid_hit_forms_ragged_v_notch() {
+        // 9-column dam span; blast at centre → deepest at mid, rising toward abutments.
+        let tiles: Vec<IVec2> = (0..9).map(|x| IVec2::new(x, 0)).collect();
+        let mut cols = vec![1.0; tiles.len()];
+        let profile = BlastProfile::default();
+        let mid = Vec2::new(4.5 * METRES_PER_TILE, 0.5 * METRES_PER_TILE);
+        let _ = carve_dam_columns(&mut cols, &tiles, mid, 28.0, 6.0, 0.85, &profile);
+        assert!(cols[4] < cols[2], "centre deeper than near-mid: {cols:?}");
+        assert!(cols[2] < cols[0] + 0.05, "walls rise toward abutment: {cols:?}");
+        assert!(cols[0] > cols[4], "abutment higher than notch floor: {cols:?}");
+        // Ragged: neighbouring columns are not a perfectly flat shelf.
+        let lip_delta = (cols[3] - cols[5]).abs();
+        assert!(lip_delta > 1e-4 || (cols[3] - cols[4]).abs() > 1e-4, "lip should not be a perfect slot");
     }
 
     #[test]
