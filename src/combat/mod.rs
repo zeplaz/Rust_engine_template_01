@@ -113,7 +113,8 @@ pub use ballistics::{
     FlightKillReason, FlightKillRequest, FlightLaunchQueue, FlightLaunchRequest, InterceptorKind,
 };
 pub use air_defense::{
-    AirAttackMode, AirAttackPlanner, AirDefensePlugin, AirTrackBook, EngagementBook,
+    format_air_pill_line, format_air_tray_body, AirAltitudeBand, AirAttackMode, AirAttackPlanner,
+    AirDefensePlugin, AirPictureSnapshot, AirPictureSummary, AirTrackBook, EngagementBook,
 };
 pub use flight_kinematics::{FlightClass, FlightPhase};
 pub use missile_catalog::{

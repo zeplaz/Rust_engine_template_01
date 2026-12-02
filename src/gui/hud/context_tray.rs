@@ -121,6 +121,8 @@ pub enum ContextTrayTab {
     Build,
     /// PLAN-ENGINEERING-QUALITY-FLOWS EQ-5 — overview; pop out opens the Engineering window.
     Engineering,
+    /// AD-11 — tracks / sites / altitude band / leak summary.
+    Air,
 }
 
 impl ContextTrayTab {
@@ -133,6 +135,7 @@ impl ContextTrayTab {
             Self::Logistics => "Logistics",
             Self::Build => crate::gui::hud::sim_hud_copy::TRAY_BUILD_TAB,
             Self::Engineering => "Eng",
+            Self::Air => "Air",
         }
     }
 }
@@ -383,8 +386,12 @@ fn sync_context_tray_visibility_system(
                 // Filled by `sync_engineering_tray_overview_system` (narrow system).
                 String::new()
             }
+            ContextTrayTab::Air => {
+                // Filled by `air_defense_hud::sync_air_tray_body_system`.
+                String::new()
+            }
         };
-        if tray.active_tab != ContextTrayTab::Engineering {
+        if tray.active_tab != ContextTrayTab::Engineering && tray.active_tab != ContextTrayTab::Air {
             for mut text in &mut body_q {
                 crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
             }

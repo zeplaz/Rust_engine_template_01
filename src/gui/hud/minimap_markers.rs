@@ -37,6 +37,10 @@ pub enum MinimapMarkerKind {
     Site { dam: bool, built: bool },
     Formation { faction: u8 },
     Truck,
+    /// AD-11 air layer — EW / FC coverage radius (a = centre, b.x = radius tiles).
+    AirRadar { ew: bool },
+    /// AD-11 air layer — live track point.
+    AirTrack,
 }
 
 /// One marker in world tiles: a line `a → b` (roads, rail) or a box from `a` of size `b - a`
@@ -52,14 +56,24 @@ pub struct MinimapMarker {
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct MinimapMarkers(pub Vec<MinimapMarker>);
 
+/// AD-11 air layer markers (separate resource so collect stays ≤8 params).
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct MinimapAirMarkers(pub Vec<MinimapMarker>);
+
 pub struct MinimapMarkersPlugin;
 
 impl Plugin for MinimapMarkersPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<MinimapMarkers>().add_systems(
-            Update,
-            collect_minimap_markers_system.run_if(in_state(crate::engine::states::BaseState::Simulation)),
-        );
+        app.init_resource::<MinimapMarkers>()
+            .init_resource::<MinimapAirMarkers>()
+            .add_systems(
+                Update,
+                (
+                    collect_minimap_markers_system,
+                    collect_minimap_air_markers_system,
+                )
+                    .run_if(in_state(crate::engine::states::BaseState::Simulation)),
+            );
     }
 }
 
@@ -115,6 +129,44 @@ pub fn collect_minimap_markers_system(
     }
 }
 
+/// AD-11 — EW cones / FC rings / tracks when air lenses are on.
+pub fn collect_minimap_air_markers_system(
+    air: Option<Res<crate::combat::AirPictureSnapshot>>,
+    lenses: Option<Res<super::air_defense_hud::AirLensState>>,
+    mut out: ResMut<MinimapAirMarkers>,
+) {
+    let air_on = lenses.as_deref().is_some_and(|l| l.minimap_air || l.coverage);
+    if !air_on {
+        if !out.0.is_empty() {
+            out.0.clear();
+        }
+        return;
+    }
+    let Some(pic) = air.as_deref() else {
+        return;
+    };
+    let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY.max(1e-3);
+    let mut m = Vec::with_capacity(pic.sites.len() + pic.tracks.len());
+    for s in &pic.sites {
+        let r_tiles = (s.range_m / tm).max(1.0);
+        m.push(MinimapMarker {
+            kind: MinimapMarkerKind::AirRadar { ew: s.role_ew },
+            a: s.tile,
+            b: Vec2::new(r_tiles, 0.0),
+        });
+    }
+    for t in &pic.tracks {
+        m.push(MinimapMarker {
+            kind: MinimapMarkerKind::AirTrack,
+            a: t.tile,
+            b: t.tile,
+        });
+    }
+    if out.0 != m {
+        out.0 = m;
+    }
+}
+
 /// Pixel box (left, top, width, height, rotation) of one marker in image-local px, or `None` when
 /// it is off the shown part of the map.
 fn marker_box(mk: &MinimapMarker, to_px: &impl Fn(Vec2) -> Option<Vec2>, px_per_tile: f32) -> Option<(Vec2, Vec2, f32)> {
@@ -136,10 +188,20 @@ fn marker_box(mk: &MinimapMarker, to_px: &impl Fn(Vec2) -> Option<Vec2>, px_per_
             let size = (a.max(b) - lo).max(Vec2::splat(3.0));
             Some((lo, size, 0.0))
         }
-        MinimapMarkerKind::Formation { .. } | MinimapMarkerKind::Truck => {
+        MinimapMarkerKind::Formation { .. } | MinimapMarkerKind::Truck | MinimapMarkerKind::AirTrack => {
             let p = to_px(mk.a)?;
-            let s = if matches!(mk.kind, MinimapMarkerKind::Truck) { 3.0 } else { (px_per_tile * 2.0).clamp(4.0, 7.0) };
+            let s = match mk.kind {
+                MinimapMarkerKind::Truck => 3.0,
+                MinimapMarkerKind::AirTrack => (px_per_tile * 1.5).clamp(3.0, 6.0),
+                _ => (px_per_tile * 2.0).clamp(4.0, 7.0),
+            };
             Some((p - Vec2::splat(s * 0.5), Vec2::splat(s), 0.0))
+        }
+        MinimapMarkerKind::AirRadar { .. } => {
+            let p = to_px(mk.a)?;
+            // Approximate ring as a square footprint scaled by radius tiles.
+            let r_px = (mk.b.x * px_per_tile).clamp(6.0, 48.0);
+            Some((p - Vec2::splat(r_px * 0.5), Vec2::splat(r_px), 0.0))
         }
     }
 }
@@ -154,6 +216,9 @@ fn marker_colour(kind: MinimapMarkerKind) -> Color {
         MinimapMarkerKind::Formation { faction: 0 } => Color::srgb(0.25, 0.60, 1.0),
         MinimapMarkerKind::Formation { .. } => Color::srgb(0.95, 0.25, 0.20),
         MinimapMarkerKind::Truck => Color::srgb(1.0, 0.85, 0.25),
+        MinimapMarkerKind::AirRadar { ew: true } => Color::srgba(0.20, 0.75, 0.95, 0.22),
+        MinimapMarkerKind::AirRadar { ew: false } => Color::srgba(0.35, 0.95, 0.45, 0.28),
+        MinimapMarkerKind::AirTrack => Color::srgb(1.0, 0.35, 0.20),
     }
 }
 
@@ -163,6 +228,7 @@ fn marker_colour(kind: MinimapMarkerKind) -> Color {
 pub fn sync_minimap_marker_nodes_system(
     mut commands: Commands,
     markers: Res<MinimapMarkers>,
+    air_markers: Res<MinimapAirMarkers>,
     shell: Res<MinimapShellState>,
     map_views: Res<MapViewInstances>,
     view: (Res<MinimapRenderTargetRegistry>, Res<MinimapCompositorState>, Res<WorldGenParams>),
@@ -193,6 +259,7 @@ pub fn sync_minimap_marker_nodes_system(
     let boxes: Vec<_> = markers
         .0
         .iter()
+        .chain(air_markers.0.iter())
         .filter_map(|mk| marker_box(mk, &to_px, px_per_tile).map(|b| (b, marker_colour(mk.kind))))
         .take(MARKER_POOL_CAP)
         .collect();

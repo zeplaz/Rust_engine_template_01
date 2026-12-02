@@ -55,7 +55,7 @@ const INTEL_FOCUS_CHUNK_TILE_PX: f32 = 32.0;
 
 pub const OPS_STRIP_TOP_OFFSET_PX: f32 = 2.0;
 
-/// P1 ops strip zones: time | alerts | intel | weather | power | tray affordance.
+/// P1 ops strip zones: time | alerts | intel | weather | power | air | tray affordance.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpsStripZone {
     Time,
@@ -63,6 +63,8 @@ pub enum OpsStripZone {
     Intel,
     Weather,
     Power,
+    /// AD-11 — opens Air tray + coverage lens.
+    Air,
     /// Opens / closes the minimap window.
     Minimap,
 }
@@ -94,6 +96,14 @@ pub struct OpsStripWeather;
 
 #[derive(Component)]
 pub struct OpsStripPower;
+
+/// AD-11 AIR pill text.
+#[derive(Component)]
+pub struct OpsStripAir;
+
+/// Marker on the AIR zone button (pulse border while inbound).
+#[derive(Component)]
+pub struct OpsStripAirZone;
 
 /// Filter control on the ops strip. One flag, not a window.
 #[derive(Component)]
@@ -368,6 +378,7 @@ fn ops_strip_zone_click_system(
     mut ctrl: ResMut<SimControlState>,
     world: Option<Res<WorldRepresentationFrame>>,
     mut minimap: ResMut<crate::gui::MinimapShellState>,
+    mut air_lenses: ResMut<super::air_defense_hud::AirLensState>,
 ) {
     for (interaction, zone) in &q {
         if *interaction != DeprecatedInteraction::Pressed {
@@ -380,6 +391,16 @@ fn ops_strip_zone_click_system(
             OpsStripZone::Intel => {
                 if let Some(w) = world.as_deref() {
                     request_intel_focus(tray.as_mut(), w, intel_req.as_mut());
+                }
+            }
+            OpsStripZone::Air => {
+                if tray.active_tab == ContextTrayTab::Air
+                    && tray.panel_state != super::panel_state::HudPanelState::Collapsed
+                {
+                    air_lenses.altitude_band = air_lenses.altitude_band.cycle();
+                    air_lenses.arcs = !air_lenses.arcs;
+                } else {
+                    super::air_defense_hud::open_air_tray(tray.as_mut(), air_lenses.as_mut());
                 }
             }
             OpsStripZone::Minimap => {

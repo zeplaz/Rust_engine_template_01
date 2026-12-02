@@ -632,6 +632,35 @@ fn spawn_simulation_command_shell(
                                 OpsStripPower,
                             ));
                         });
+                    parent
+                        .spawn((
+                            Button,
+                            Node {
+                                padding: UiRect::axes(
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                ),
+                                border: UiRect::all(Val::Px(
+                                    crate::gui::style::UiSpacing::FRAME_BORDER,
+                                )),
+                                border_radius: BorderRadius::all(Val::Px(
+                                    crate::gui::style::UiSpacing::FRAME_RADIUS,
+                                )),
+                                ..default()
+                            },
+                            BackgroundColor(Color::NONE),
+                            BorderColor::all(Color::NONE),
+                            OpsStripZone::Air,
+                            crate::gui::hud::ops_strip::OpsStripAirZone,
+                        ))
+                        .with_children(|z| {
+                            z.spawn((
+                                Text::new("Air · in 0 · tracks 0 · ready 0"),
+                                TextFont::from_font_size(fs).with_font(font.clone()),
+                                TextColor(palette.bevy_fg_data()),
+                                crate::gui::hud::ops_strip::OpsStripAir,
+                            ));
+                        });
                     // SHADE / HEIGHT retired from the ops strip (narrow-width overlap). Keep
                     // ZoneShadeToggle / PlayMapHeightSlope systems for any residual callers.
                     parent
@@ -1168,6 +1197,7 @@ fn spawn_simulation_command_shell(
                             ContextTrayTab::Logistics,
                             ContextTrayTab::Build,
                             ContextTrayTab::Engineering,
+                            ContextTrayTab::Air,
                         ] {
                             tabs.spawn((
                                 Button,

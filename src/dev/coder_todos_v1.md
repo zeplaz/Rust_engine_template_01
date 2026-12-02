@@ -17,7 +17,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 
 | Lane | Next slice | Why now | Owner files |
 |:---|:---|:---|:---|
-| **P0 — player-visible** | **UI-7** eye pass · or **AD-11** Air surfaces | UI-2…6 chrome landed | `gui/hud`, `gui/style`, AD |
+| **P0 — player-visible** | **UI-7** eye pass | AD-11 Air surfaces landed; UI-2…6 chrome landed | `gui/hud`, `gui/style` |
 | **A — scale** | **PH-1** one `SimStepClock` for fire/atmosphere/steering | Unlocks PH-2 / WS-1; determinism before scale | `systems/fire`, `systems/water`, nav, atmosphere |
 | **E — air** | **AD-1…AD-5 DONE** → **AD-9** scoring (or AD-6/7/8/11 with lane C) | Tracks / sites / PN engagement / AI planner ship; next matrix bands or presentation | `combat/air_defense/`, scenario |
 | **F — drones** | **DR-0** unified `air_vehicles_v1.ron` **with** AD-1 (shared catalog contract, not parallel edit of ballistics) | DR-2 research done; catalog is the join point | `assets/configs` + thin combat readers |
@@ -27,7 +27,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 | **Research / eng** | **PLAN-ENGINEERING-QUALITY-FLOWS** EQ-0…5 **ADOPTED** 12-02 | Hybrid DP flows + doctrine + Eng window/tray | `research/engineering.rs`, `gui/hud/engineering_console.rs` |
 | **Ops residual** | dam `perf.debug.*` baseline compare · bridge/powerhouse eye · #24 warnings | cheap, operator-gated | playcheck / lib warnings |
 
-**Do not start yet:** AD-11 (needs UI-2/3) · DR-1 (needs AD-1 + catalog) · WS-1 (after PH-1) · U-6 Blender (after U-2/U-5).
+**Do not start yet:** DR-1 (needs AD-1 + catalog) · WS-1 (after PH-1) · U-6 Blender (after U-2/U-5).
 
 ---
 
@@ -198,7 +198,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 | AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **OPEN** |
 | AD-7 | Placement preview: radar horizon + envelope while placing | M | **OPEN** |
 | AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **OPEN** |
-| AD-11 | Air defence UI on existing surfaces: AIR pill, Air tray tab (tracks, sites, leak reasons, elevation profile), world lenses, minimap air layer | M | **OPEN** |
+| AD-11 | Air defence UI on existing surfaces: AIR pill, Air tray tab (tracks, sites, leak reasons, elevation profile), world lenses, minimap air layer | M | **DONE** 12-02 — `AirPictureSnapshot` · AIR pill · Air tray · coverage/arcs lenses · minimap air markers (PixelWorld coverage paint residual → AD-6/7) |
 | AD-9 | Scoring bands (3 seeds), good vs bad placement | S | **OPEN** |
 
 ## 3g. #46 Drone & munition families — [`plan_drone_families_v1.md`](plan_drone_families_v1.md) (**PROPOSED**, questions §8)

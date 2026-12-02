@@ -5,6 +5,7 @@
 //! [`FlightLaunchQueue`] / [`FlightKillQueue`] / [`FlightGuideQueue`].
 
 mod engagement;
+mod picture;
 mod planner;
 mod sites;
 mod tracks;
@@ -15,6 +16,11 @@ mod tests_integration;
 pub use engagement::{
     closest_approach_miss_m, predict_intercept_point, proportional_nav_aim, seeded_pk_roll,
     step_engagement_system, ActiveEngagement, EngagementBook,
+};
+pub use picture::{
+    flight_class_short, format_air_pill_line, format_air_tray_body, publish_air_picture_system,
+    AirAltitudeBand, AirPictureSiteRow, AirPictureSnapshot, AirPictureSummary, AirPictureTrackRow,
+    AirTrackLifecycle,
 };
 pub use planner::{
     plan_ai_salvo_wave, tick_air_attack_planner_system, AirAttackMode, AirAttackPlanner,
@@ -39,6 +45,7 @@ impl Plugin for AirDefensePlugin {
         app.init_resource::<AirTrackBook>()
             .init_resource::<EngagementBook>()
             .init_resource::<AirAttackPlanner>()
+            .init_resource::<AirPictureSnapshot>()
             .add_systems(
                 Update,
                 (
@@ -46,6 +53,7 @@ impl Plugin for AirDefensePlugin {
                     tick_air_attack_planner_system,
                     detect_tracks_system,
                     step_engagement_system,
+                    publish_air_picture_system,
                 )
                     .chain()
                     .after(SimControlSystemSet::AdvanceSimTick)
