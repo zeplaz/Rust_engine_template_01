@@ -211,10 +211,12 @@ fn dam_status_text(
         )
     };
 
-    let has_hydro = body.is_some_and(|b| b.hydro_site.is_some())
-        || commanded_turb > 0.0
-        || mw > 0.0;
+    let has_hydro = body.is_some_and(|b| b.powerhouse);
     let mut turb_lines = String::new();
+    if let Some(b) = body.filter(|b| b.powerhouse && b.powerhouse_integrity_01 < 0.999) {
+        let state = if b.powerhouse_integrity_01 <= 0.05 { "WRECKED (flooded)" } else { "damaged (flood)" };
+        turb_lines.push_str(&format!("Powerhouse:     {:.0}% {state}\n", b.powerhouse_integrity_01 * 100.0));
+    }
     if has_hydro {
         for (i, t) in ctrl.turbines.iter().enumerate() {
             let mark = if i as u8 == focus_turbine { '>' } else { ' ' };
@@ -237,7 +239,7 @@ fn dam_status_text(
             mw
         ));
     } else {
-        turb_lines.push_str("Turbines:       none (flood-control / reservoir dam)\n");
+        turb_lines.push_str("Turbines:       none (storage / flood-control dam: no powerhouse)\n");
     }
 
     format!(
@@ -328,6 +330,8 @@ pub enum DamAction {
     SelectTurbine(u8),
     /// Trip / restore the selected turbine unit.
     ToggleTurbine,
+    /// VD-5: restore dam column integrity / damage stage and clear rubble under the footprint.
+    RepairStructure,
 }
 
 /// Fraction (0..1) of a channel's range now.
@@ -408,6 +412,7 @@ pub fn apply_dam_action(ctrl: &mut DamControl, focus_turbine: &mut u8, action: D
             let ti = (*focus_turbine as usize).min(DAM_TURBINE_UNIT_COUNT - 1);
             ctrl.turbines[ti].available01 = if ctrl.turbines[ti].available01 > 0.5 { 0.0 } else { 1.0 };
         }
+        DamAction::RepairStructure => {}
     }
     sync_ctrl_aggregate(ctrl);
 }
@@ -462,16 +467,32 @@ pub fn apply_dam_actions_system(
     mut actions: MessageReader<DamAction>,
     mut state: ResMut<DamOpsCardState>,
     focus: Res<HudLogisticsFocus>,
-    mut dams: Query<(Entity, &ConstructionSite, &DamBody, &mut DamControl)>,
+    mut dams: Query<(
+        Entity,
+        &ConstructionSite,
+        &DamBody,
+        &mut DamControl,
+        Option<&crate::strategic::SiteFootprint>,
+    )>,
     field: Option<Res<SurfaceWaterField>>,
+    mut repair: ResMut<crate::construction::SiteRepairQueue>,
+    mut clear: ResMut<crate::construction::ClearRubbleQueue>,
 ) {
     if actions.is_empty() {
         return;
     }
-    let Some((_, _body, mut ctrl)) = focused_dam(&focus, &mut dams) else {
+    let Some(e) = focus.tracked_entity else {
         actions.clear();
         return;
     };
+    let Ok((entity, site, _body, mut ctrl, fp)) = dams.get_mut(e) else {
+        actions.clear();
+        return;
+    };
+    if site.archetype != SiteArchetype::Dam {
+        actions.clear();
+        return;
+    }
     let head = field.as_ref().map(|f| (f.pool.stage_m - f.pool.bed_min_m).max(0.5)).unwrap_or(10.0);
     let mid_area = field
         .as_ref()
@@ -485,6 +506,12 @@ pub fn apply_dam_actions_system(
         .unwrap_or(2.0);
     let mut focus_turbine = state.focus_turbine;
     for a in actions.read() {
+        if matches!(a, DamAction::RepairStructure) {
+            if let Some(fp) = fp {
+                crate::construction::enqueue_repair_and_clear_rubble(&mut repair, &mut clear, entity, fp);
+            }
+            continue;
+        }
         apply_dam_action(&mut ctrl, &mut focus_turbine, *a, head, mid_area);
     }
     if state.focus_turbine != focus_turbine {
@@ -518,6 +545,10 @@ pub struct DamTurbineButton(pub u8);
 
 #[derive(Component)]
 pub struct DamTurbineOnlineToggle;
+
+/// VD-5: repair dam structure / clear rubble under footprint.
+#[derive(Component)]
+pub struct DamRepairStructureButton;
 
 const PRESETS: [(u8, &str); 5] = [(1, "Shut"), (2, "Low"), (3, "Pass"), (4, "Flood"), (5, "Augment")];
 
@@ -583,6 +614,16 @@ pub fn sync_dam_card_section_system(
                         spawn_button(row, &kit, label, UiButton::new(UiButtonVariant::Normal), (DamPresetButton(n), UiTooltip(preset_tip(n).into())));
                     }
                 });
+            spawn_button(
+                sec,
+                &kit,
+                "Repair structure",
+                UiButton::new(UiButtonVariant::Normal),
+                (
+                    DamRepairStructureButton,
+                    UiTooltip("Restore column integrity and clear rubble under the dam footprint.".into()),
+                ),
+            );
             spawn_section_header(sec, &kit, "Channels");
             for ch in [DamChannel::Low, DamChannel::Mid, DamChannel::Spill] {
                 spawn_stepper(
@@ -641,6 +682,7 @@ pub fn dam_card_widgets_to_actions_system(
     steps: Query<(&DeprecatedInteraction, &DamChannelStep), Changed<DeprecatedInteraction>>,
     turbines: Query<(&DeprecatedInteraction, &DamTurbineButton), Changed<DeprecatedInteraction>>,
     online: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<DamTurbineOnlineToggle>)>,
+    repair: Query<&DeprecatedInteraction, (Changed<DeprecatedInteraction>, With<DamRepairStructureButton>)>,
     sliders: Query<(&DamChannelSlider, &DeprecatedInteraction, &RelativeCursorPosition)>,
     mut out: MessageWriter<DamAction>,
 ) {
@@ -664,6 +706,11 @@ pub fn dam_card_widgets_to_actions_system(
             out.write(DamAction::ToggleTurbine);
         }
     }
+    for i in &repair {
+        if *i == DeprecatedInteraction::Pressed {
+            out.write(DamAction::RepairStructure);
+        }
+    }
     for (s, i, cursor) in &sliders {
         if let Some(f) = ui_slider_drag(i, cursor) {
             out.write(DamAction::Set(s.0, f));
@@ -684,7 +731,7 @@ pub fn refresh_dam_card_section_system(
     mut toggles: (Query<(&DamTurbineButton, &mut UiButton)>, Query<&mut ToggleState, With<DamTurbineOnlineToggle>>),
 ) {
     let ft = state.focus_turbine;
-    let Some((_, body, ctrl)) = focused_dam(&focus, &mut dams) else {
+    let Some((dam_e, body, ctrl)) = focused_dam(&focus, &mut dams) else {
         return;
     };
     let (field, hydro) = readings;

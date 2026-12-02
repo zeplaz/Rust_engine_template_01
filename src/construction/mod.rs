@@ -110,6 +110,7 @@ pub use dam_barrier::{
     release_barrier_of_removed_dams_system, publish_dam_column_crests_system, dam_face_velocities_m_s,
     dam_column_crest_fraction,
     derate_turbines_from_dam_damage_system, dam_kind_site_suitable, dam_spans_banks,
+    dam_powerhouse_tiles,
     erode_dam_columns_by_flow,
     install_barrier_from_operational_dam_system, leak_flow_from_integrity,
     mirror_dam_control_to_barrier_system, DamBody, DamControl, DamControlRequest, DamKind,
@@ -122,6 +123,11 @@ mod disaster_proxy;
 pub use disaster_proxy::{
     apply_structural_collapse_demolish, flood_foundation_integrity_proxy_system,
     StructuralCollapseQueue, FLOOD_FOUNDATION_DEPTH_M,
+};
+mod site_repair;
+pub use site_repair::{
+    apply_clear_rubble_system, apply_site_repairs_system, clear_rubble_grade_cells,
+    enqueue_repair_and_clear_rubble, repair_site_columns, ClearRubbleQueue, SiteRepairQueue,
 };
 mod round4_corridor;
 pub use round4_corridor::CorridorPhaseDrawKind;
@@ -675,11 +681,17 @@ impl Plugin for BuildPlanningPlugin {
                     rubble::rubble_from_failed_dam_columns_system
                         .after(dam_integrity_progress_system)
                         .before(crate::terrain::ground_deform::GroundDeformSet::Drain),
+                    // VD-5: repair standing damage + clear rubble heaps for rebuild.
+                    apply_site_repairs_system,
+                    apply_clear_rubble_system
+                        .before(crate::terrain::ground_deform::GroundDeformSet::Drain),
                 )
                     .run_if(in_simulation_or_editor),
             )
             .init_resource::<StructuralCollapseQueue>()
             .init_resource::<StructuralCascadeDump>()
+            .init_resource::<SiteRepairQueue>()
+            .init_resource::<ClearRubbleQueue>()
             .init_resource::<dam_barrier::LastDamControlRequest>()
             .add_message::<SiteDestroyed>()
             .add_message::<DamControlRequest>()
