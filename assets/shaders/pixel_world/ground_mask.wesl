@@ -25,12 +25,19 @@ var destruction_samp: sampler;
 var scorch_tex: texture_2d<f32>;
 @group(3) @binding(104)
 var scorch_samp: sampler;
+// VD-6: packed signed ground delta (0.5 = flat, >0.5 rubble heap, <0.5 crater bowl).
+@group(3) @binding(105)
+var ground_scar_tex: texture_2d<f32>;
+@group(3) @binding(106)
+var ground_scar_samp: sampler;
 
 // CPU packs state in .r as 0/1/2 (u8): intact / damaged (crater) / destroyed.
 const MASK_DAMAGED: f32 = 0.5;
 const MASK_DESTROYED: f32 = 1.5;
 /// Crater ground (blast truth via the mask): charred soot.
 const SCORCH: vec3<f32> = vec3<f32>(0.20, 0.17, 0.14);
+/// Rubble heap surface (positive ground delta): broken masonry brown.
+const RUBBLE: vec3<f32> = vec3<f32>(0.42, 0.36, 0.30);
 /// Burning ground glow (fire heat from the scorch field).
 const EMBER: vec3<f32> = vec3<f32>(1.0, 0.36, 0.08);
 
@@ -48,6 +55,16 @@ fn mask_state(tile: vec2<i32>) -> f32 {
     let t = clamp(tile, vec2<i32>(0), vec2<i32>(extent) - vec2<i32>(1));
     let uv = (vec2<f32>(t) + vec2<f32>(0.5)) / extent;
     return textureSampleLevel(destruction_mask, destruction_samp, uv, 0.0).r * 255.0;
+}
+
+fn scar_signed(tile: vec2<i32>) -> f32 {
+    let dims = vec2<f32>(textureDimensions(ground_scar_tex));
+    if (dims.x < 2.0) {
+        return 0.0;
+    }
+    let uv = (vec2<f32>(tile) + vec2<f32>(0.5)) / dims;
+    // Packed: 0.5 = flat → signed −1..1
+    return textureSampleLevel(ground_scar_tex, ground_scar_samp, uv, 0.0).r * 2.0 - 1.0;
 }
 
 @vertex
@@ -84,11 +101,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.alpha_cutoff,
         pbr_input.material.base_color,
     );
-    // Crater scorch, per pixel (merged top quads span many tiles, so not per vertex).
+    // Crater scorch / rubble tint, per pixel (merged top quads span many tiles, so not per vertex).
     let tile = vec2<i32>(i32(floor(in.world_position.x)), i32(floor(-in.world_position.z)));
-    if (mask_state(tile) >= MASK_DAMAGED) {
+    let mask = mask_state(tile);
+    if (mask >= MASK_DESTROYED) {
+        let c = pbr_input.material.base_color.rgb;
+        pbr_input.material.base_color = vec4<f32>(mix(c, RUBBLE, 0.75), pbr_input.material.base_color.a);
+    } else if (mask >= MASK_DAMAGED) {
         let c = pbr_input.material.base_color.rgb;
         pbr_input.material.base_color = vec4<f32>(mix(c, SCORCH, 0.8), pbr_input.material.base_color.a);
+    }
+    // VD-6: height scars without a mask bit (rubble heaps / shallow bowls).
+    let scar = scar_signed(tile);
+    if (scar > 0.08) {
+        let c = pbr_input.material.base_color.rgb;
+        let w = clamp(scar * 1.4, 0.0, 0.85);
+        pbr_input.material.base_color = vec4<f32>(mix(c, RUBBLE, w), pbr_input.material.base_color.a);
+    } else if (scar < -0.08) {
+        let c = pbr_input.material.base_color.rgb;
+        let w = clamp((-scar) * 1.4, 0.0, 0.85);
+        pbr_input.material.base_color = vec4<f32>(mix(c, SCORCH, w), pbr_input.material.base_color.a);
     }
     // Burning ground: darken toward char and glow with the fire's heat.
     let heat = fire_heat(tile);

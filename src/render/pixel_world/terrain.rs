@@ -298,6 +298,8 @@ pub(crate) fn sync_pixel_world_terrain(
                 // Placeholder until the scorch field exists (mask R <= 2/255 stays under the
                 // glow threshold); `sync_ground_scorch_texture` swaps in the real field.
                 scorch: mask_gpu.image.clone(),
+                // Placeholder until `sync_ground_scar_texture` swaps in the scar field.
+                ground_scar: mask_gpu.image.clone(),
             },
         });
     }

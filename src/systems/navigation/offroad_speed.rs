@@ -8,7 +8,8 @@
 //! - stands: young/old/dead/burning woody [`ChunkCellStand`] cells are walls; shrubs slow;
 //! - slope: the dense terrain height (ground deformation included) against the profile's `max_grade`;
 //! - water: [`WaterTileProbe`] depth — a shallow ford is slow, deeper than `ford_max_m` is a wall;
-//! - rubble / craters: [`DebrisRouteBlockBook`] tiles;
+//! - rubble / craters: [`DebrisRouteBlockBook`] tiles (hard), plus graduated cost from
+//!   [`GroundDeltaBook`] shallow bowls / heaps (VD-6);
 //! - wetness: chunk weather soil moisture (mud) and snow cover.
 //!
 //! Sole writer: [`publish_offroad_speed_field_system`] (rebuilt when terrain changes and every
@@ -23,8 +24,11 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::logistics_floodfill::LogisticsTile;
-use crate::economy::logistics::debris_block::DebrisRouteBlockBook;
+use crate::economy::logistics::debris_block::{
+    tile_debris_impassable, DebrisRouteBlockBook, DEBRIS_ROUTE_CRATER_M, DEBRIS_ROUTE_RUBBLE_M,
+};
 use crate::infrastructure::road_tier::OffroadTuning;
+use crate::terrain::ground_deform::GroundDeltaBook;
 use crate::systems::sim_control::SimStepClock;
 use crate::systems::terrain::material_plugin::TerrainRegistriesHandles;
 use crate::systems::water::WaterTileProbe;
@@ -117,6 +121,23 @@ impl OffroadSpeedField {
     }
 }
 
+/// Graduated speed hit from a shallow crater / rubble heap (before the hard debris book threshold).
+#[must_use]
+pub fn ground_scar_speed_mul(delta_m: f32, t: &OffroadTuning) -> f32 {
+    if tile_debris_impassable(delta_m) {
+        return t.rubble_mul;
+    }
+    let severity = if delta_m >= 0.0 {
+        (delta_m / DEBRIS_ROUTE_RUBBLE_M).clamp(0.0, 1.0)
+    } else {
+        ((-delta_m) / DEBRIS_ROUTE_CRATER_M).clamp(0.0, 1.0)
+    };
+    if severity < 0.05 {
+        return 1.0;
+    }
+    1.0 - severity * (1.0 - t.rubble_mul)
+}
+
 /// One tile's multiplier from its land rule result, water depth, rubble and wetness.
 #[must_use]
 pub fn offroad_cell_mul(
@@ -124,6 +145,21 @@ pub fn offroad_cell_mul(
     land_blocked: bool,
     depth_m: f32,
     rubble: bool,
+    soil_moisture: f32,
+    snow: f32,
+    t: &OffroadTuning,
+) -> f32 {
+    offroad_cell_mul_with_scar(land_cost_mul, land_blocked, depth_m, rubble, 0.0, soil_moisture, snow, t)
+}
+
+/// Like [`offroad_cell_mul`], plus VD-6 scar cost from the live ground delta (m).
+#[must_use]
+pub fn offroad_cell_mul_with_scar(
+    land_cost_mul: f32,
+    land_blocked: bool,
+    depth_m: f32,
+    rubble: bool,
+    ground_delta_m: f32,
     soil_moisture: f32,
     snow: f32,
     t: &OffroadTuning,
@@ -137,6 +173,8 @@ pub fn offroad_cell_mul(
     }
     if rubble {
         m *= t.rubble_mul;
+    } else {
+        m *= ground_scar_speed_mul(ground_delta_m, t);
     }
     let mud = ((soil_moisture - t.mud_from_moisture) / (1.0 - t.mud_from_moisture).max(1e-3)).clamp(0.0, 1.0);
     m *= 1.0 - t.mud_slow * mud;
@@ -195,6 +233,7 @@ pub fn publish_offroad_speed_field_system(
     terrain: OffroadTerrainReads,
     water: WaterTileProbe,
     debris: Option<Res<DebrisRouteBlockBook>>,
+    ground: Option<Res<GroundDeltaBook>>,
     clock: Option<Res<SimStepClock>>,
     mut field: ResMut<OffroadSpeedField>,
     mut last: Local<Option<u64>>,
@@ -207,7 +246,8 @@ pub fn publish_offroad_speed_field_system(
     }
     let step = clock.as_ref().map_or(0, |c| c.steps);
     let terrain_changed = terrain.dense.as_ref().is_some_and(|d| d.is_changed())
-        || debris.as_ref().is_some_and(|d| d.is_changed());
+        || debris.as_ref().is_some_and(|d| d.is_changed())
+        || ground.as_ref().is_some_and(|g| g.is_changed());
     let due = last.is_none_or(|s| step >= s + REBUILD_EVERY_STEPS);
     if !field.is_empty() && !terrain_changed && !due {
         return;
@@ -287,7 +327,17 @@ pub fn publish_offroad_speed_field_system(
                 cost = cost.max(SHRUB_COST_MUL);
             }
             let t = IVec2::new(x, y);
-            let m = offroad_cell_mul(cost, blocked, water.depth_m(t), rubble.contains(&t), wet[i].0, wet[i].1, tuning);
+            let delta = ground.as_ref().map(|g| g.delta_at(x, y)).unwrap_or(0.0);
+            let m = offroad_cell_mul_with_scar(
+                cost,
+                blocked,
+                water.depth_m(t),
+                rubble.contains(&t),
+                delta,
+                wet[i].0,
+                wet[i].1,
+                tuning,
+            );
             walls += u32::from(m <= 0.0);
             mul.push(m);
         }
@@ -327,6 +377,10 @@ mod tests {
         let mud = offroad_cell_mul(1.0, false, 0.0, false, 1.0, 0.0, &t);
         let snow = offroad_cell_mul(1.0, false, 0.0, false, 0.45, 1.0, &t);
         let rubble = offroad_cell_mul(1.0, false, 0.0, true, 0.45, 0.0, &t);
+        let shallow_crater = offroad_cell_mul_with_scar(1.0, false, 0.0, false, -0.75, 0.45, 0.0, &t);
+        let shallow_heap = offroad_cell_mul_with_scar(1.0, false, 0.0, false, 0.5, 0.45, 0.0, &t);
+        assert!(shallow_crater < open && shallow_crater > rubble * 0.9, "shallow crater slows");
+        assert!(shallow_heap < open && shallow_heap > rubble, "shallow heap slows less than hard debris");
         for (name, m) in [("sparse", sparse), ("mud", mud), ("snow", snow), ("rubble", rubble)] {
             assert!(m < open && m >= MIN_PASSABLE_MUL, "{name} {m}");
         }

@@ -731,7 +731,7 @@ pub fn refresh_dam_card_section_system(
     mut toggles: (Query<(&DamTurbineButton, &mut UiButton)>, Query<&mut ToggleState, With<DamTurbineOnlineToggle>>),
 ) {
     let ft = state.focus_turbine;
-    let Some((dam_e, body, ctrl)) = focused_dam(&focus, &mut dams) else {
+    let Some((_dam_e, body, ctrl)) = focused_dam(&focus, &mut dams) else {
         return;
     };
     let (field, hydro) = readings;

@@ -33,6 +33,10 @@ pub struct PixelWorldGroundExt {
     #[texture(103)]
     #[sampler(104)]
     pub scorch: Handle<Image>,
+    /// VD-6 crater / rubble scar from [`super::ground_scar::GroundScarGpu`] (R8 packed delta).
+    #[texture(105)]
+    #[sampler(106)]
+    pub ground_scar: Handle<Image>,
 }
 
 impl MaterialExtension for PixelWorldGroundExt {
@@ -64,6 +68,28 @@ pub fn sync_ground_scorch_texture(
     if stale {
         if let Some(mut m) = materials.get_mut(&handle.0) {
             m.extension.scorch = scorch.image.clone();
+        }
+    }
+}
+
+/// VD-6: point the ground material at the scar field (crater / rubble tint).
+pub fn sync_ground_scar_texture(
+    scar: Option<Res<super::ground_scar::GroundScarGpu>>,
+    handle: Res<PixelWorldGroundMaterialHandle>,
+    mut materials: ResMut<Assets<PixelWorldGroundMaterial>>,
+) {
+    let Some(scar) = scar else {
+        return;
+    };
+    if scar.image == Handle::default() || handle.0 == Handle::default() {
+        return;
+    }
+    let stale = materials
+        .get(&handle.0)
+        .is_some_and(|m| m.extension.ground_scar != scar.image);
+    if stale {
+        if let Some(mut m) = materials.get_mut(&handle.0) {
+            m.extension.ground_scar = scar.image.clone();
         }
     }
 }

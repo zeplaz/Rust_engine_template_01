@@ -27,6 +27,7 @@ mod destruction_mask;
 mod field;
 mod clouds;
 mod ground_material;
+mod ground_scar;
 mod layers;
 mod fire;
 mod power;
@@ -40,6 +41,7 @@ pub use destruction_mask::{
     MASK_INTACT,
 };
 pub use ground_material::{PixelWorldGroundMaterial, PixelWorldGroundMaterialHandle};
+pub use ground_scar::{pack_scar_u8, GroundScarGpu, GROUND_SCAR_FULL_M};
 
 pub use camera::{
     clamp_pixel_world_zoom, pixel_world_pan_axes, PixelWorldCamera, PixelWorldCameraFrame,
@@ -48,7 +50,7 @@ pub use camera::{
 pub use field::PixelWorldTerrainField;
 #[cfg(test)]
 pub(crate) use field::sync_pixel_world_terrain_field;
-pub use layers::{ray_hit_site_boxes, PixelWorldSitePickBoxes, SitePickBox};
+pub use layers::{ray_hit_site_boxes, DeckProfile, PixelWorldSitePickBoxes, SitePickBox};
 pub use roads::{ray_hit_road_decks, PixelWorldRoadSurface, RoadSurfaceSeg};
 
 /// Render layer of every voxel-view entity (camera, sun, meshes).
@@ -115,6 +117,7 @@ impl Plugin for PixelWorldViewPlugin {
             .init_resource::<PixelWorldCameraFrame>()
             .init_resource::<DestructionMaskBook>()
             .init_resource::<DestructionMaskGpu>()
+            .init_resource::<GroundScarGpu>()
             .init_resource::<PresentationUploadRing>()
             .init_resource::<PixelWorldGroundMaterialHandle>()
             .configure_sets(
@@ -143,6 +146,9 @@ impl Plugin for PixelWorldViewPlugin {
                     destruction_mask::upload_destruction_mask_gpu
                         .after(crate::construction::cascade_mask_from_roles_system)
                         .run_if(crate::gui::in_simulation_or_editor_map),
+                    ground_scar::sync_ground_scar_field
+                        .after(crate::terrain::ground_deform::GroundDeformSet::Drain)
+                        .run_if(crate::gui::in_simulation_or_editor_map),
                     camera::pixel_world_rotate_input_system
                         .before(crate::gui::MapCameraSystemSet::ApplyInput)
                         .run_if(crate::gui::in_simulation_or_editor_map),
@@ -157,6 +163,7 @@ impl Plugin for PixelWorldViewPlugin {
                 (
                     camera::sync_pixel_world_day_cycle,
                     ground_material::sync_ground_scorch_texture,
+                    ground_material::sync_ground_scar_texture,
                 )
                     .run_if(crate::gui::in_simulation_or_editor_map),
             )
