@@ -114,7 +114,9 @@ pub use ballistics::{
 };
 pub use air_defense::{
     format_air_pill_line, format_air_tray_body, AirAltitudeBand, AirAttackMode, AirAttackPlanner,
-    AirDefensePlugin, AirPictureSnapshot, AirPictureSummary, AirTrackBook, EngagementBook,
+    AirDefensePlugin, AirDefenseSiteCommand, AirDefenseSiteCommandQueue, AirLeakEvent,
+    AirLeakEventLog, AirLeakReason, AirPictureSiteRow, AirPictureSnapshot, AirPictureSummary,
+    AirTrackBook, EngagementBook, InterceptorSite, RadarSite,
 };
 pub use flight_kinematics::{FlightClass, FlightPhase};
 pub use missile_catalog::{

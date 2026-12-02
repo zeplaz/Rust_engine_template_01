@@ -37,6 +37,7 @@ pub mod minimap_markers;
 pub mod build_rail;
 pub mod context_tray;
 pub mod air_defense_hud;
+pub mod air_defense_site_card;
 pub mod engineering_console;
 pub mod layout;
 pub mod ops_strip;
@@ -100,6 +101,7 @@ pub use ops_strip::{
     OpsStripZoneLinesSet, OPS_STRIP_TOP_OFFSET_PX,
 };
 pub use air_defense_hud::{AirDefenseHudPlugin, AirLensState};
+pub use air_defense_site_card::AirDefenseSiteCardPlugin;
 
 /// Play HUD: every sim-session widget plugin in one place (replaces `SimulationShellPhase2Plugin`).
 pub struct SimHudPlugin;
@@ -124,7 +126,7 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             plant_focus_card::PlantFocusCardPlugin,
         ))
         // Nested: Bevy Plugin tuple cap is 15.
-        .add_plugins(AirDefenseHudPlugin);
+        .add_plugins((AirDefenseHudPlugin, AirDefenseSiteCardPlugin));
     }
 }
 pub use simulation_session::{

@@ -104,6 +104,7 @@ pub struct AirPictureSiteRow {
     pub channels_max: u8,
     pub magazine: u32,
     pub interceptor: Option<InterceptorKind>,
+    pub weapons_hold: bool,
     /// World tiles (gameplay).
     pub tile: Vec2,
     pub range_m: f32,
@@ -214,6 +215,7 @@ pub fn publish_air_picture_system(
             channels_max: radar.channels,
             magazine: 0,
             interceptor: None,
+            weapons_hold: false,
             tile,
             range_m: radar.range_m,
         });
@@ -221,7 +223,7 @@ pub fn publish_air_picture_system(
     for (e, site, mag, xf) in &interceptors {
         let tile = Vec2::new(xf.translation.x, xf.translation.z) / tm;
         let free = site.free_channels();
-        if site.powered && free > 0 && mag.rounds > 0 {
+        if site.powered && !site.weapons_hold && free > 0 && mag.rounds > 0 {
             sites_ready = sites_ready.saturating_add(1);
             ready = ready.saturating_add(mag.rounds.min(u32::from(free)));
         }
@@ -235,6 +237,7 @@ pub fn publish_air_picture_system(
             row.interceptor = Some(site.kind);
             row.powered = site.powered;
             row.linked = site.linked;
+            row.weapons_hold = site.weapons_hold;
             row.range_m = site.kind.max_range_m();
         } else {
             out_sites.push(AirPictureSiteRow {
@@ -249,6 +252,7 @@ pub fn publish_air_picture_system(
                 channels_max: site.channels_total,
                 magazine: mag.rounds,
                 interceptor: Some(site.kind),
+                weapons_hold: site.weapons_hold,
                 tile,
                 range_m: site.kind.max_range_m(),
             });
@@ -341,15 +345,16 @@ pub fn format_air_tray_body(
         for s in snap.sites.iter().take(6) {
             let pwr = if s.powered { "pwr" } else { "off" };
             let link = if s.linked { "lnk" } else { "cut" };
+            let hold = if s.weapons_hold { "HOLD" } else { "free" };
             lines.push(format!(
-                "{}  ch {}/{}  mag {}  · {} {}",
-                s.kind_label, s.channels_used, s.channels_max, s.magazine, pwr, link
+                "{}  ch {}/{}  mag {}  · {} {} · {}",
+                s.kind_label, s.channels_used, s.channels_max, s.magazine, pwr, link, hold
             ));
         }
     }
     if snap.summary.leaked_session > 0 {
         lines.push(format!(
-            "— leaks —\nsession leaks {} (masked / envelope / channels / Pk — see AD-8 site card)",
+            "— leaks —\nsession leaks {} · open site card for why",
             snap.summary.leaked_session
         ));
     }

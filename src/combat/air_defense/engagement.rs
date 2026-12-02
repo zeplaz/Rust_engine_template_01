@@ -2,6 +2,7 @@
 
 use bevy::prelude::*;
 
+use super::leak_log::{AirLeakEvent, AirLeakEventLog, AirLeakReason};
 use super::sites::{InterceptorSite, SiteMagazine};
 use super::tracks::{AirTrack, AirTrackBook, TrackQuality};
 use crate::combat::ballistics::{
@@ -177,6 +178,7 @@ pub fn step_engagement_system(
     mut guides: ResMut<FlightGuideQueue>,
     mut kills: ResMut<FlightKillQueue>,
     mut counters: Option<ResMut<AirDefenseCounters>>,
+    mut leak_log: Option<ResMut<AirLeakEventLog>>,
 ) {
     if clock.due == 0 {
         return;
@@ -269,12 +271,27 @@ pub fn step_engagement_system(
                 if let Some(c) = counters.as_mut() {
                     c.note_intercept(class_id_of(th));
                 }
-            } else if separation < eng.kind.lethal_radius_m() * 0.5 {
-                // Passed through — interceptor spent.
-                kills.enqueue(FlightKillRequest {
-                    flight_id: eng.interceptor_flight_id,
-                    reason: FlightKillReason::SelfDestruct,
-                });
+            } else {
+                let reason = if separation > eng.kind.lethal_radius_m() * 1.5 {
+                    AirLeakReason::KinematicMiss
+                } else {
+                    AirLeakReason::FuzePk
+                };
+                if let Some(log) = leak_log.as_mut() {
+                    log.push(AirLeakEvent {
+                        step: now,
+                        track_or_flight_id: eng.threat_flight_id,
+                        site: Some(eng.site),
+                        reason,
+                    });
+                }
+                if separation < eng.kind.lethal_radius_m() * 0.5 {
+                    // Passed through — interceptor spent.
+                    kills.enqueue(FlightKillRequest {
+                        flight_id: eng.interceptor_flight_id,
+                        reason: FlightKillReason::SelfDestruct,
+                    });
+                }
             }
             resolved.push(i);
         }
@@ -310,7 +327,7 @@ pub fn step_engagement_system(
         // Pick best site: powered, free channel, in envelope, preferred kind for class.
         let mut best: Option<(Entity, InterceptorKind, Vec2, f32)> = None;
         for (entity, xf, site, mag, _) in sites.iter() {
-            if !site.powered || site.free_channels() == 0 || site.reaction_steps_left > 0 {
+            if !site.powered || site.weapons_hold || site.free_channels() == 0 || site.reaction_steps_left > 0 {
                 continue;
             }
             if site.faction_slot != track.owner_faction {

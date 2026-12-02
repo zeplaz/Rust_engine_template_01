@@ -5,6 +5,7 @@
 //! [`FlightLaunchQueue`] / [`FlightKillQueue`] / [`FlightGuideQueue`].
 
 mod engagement;
+mod leak_log;
 mod picture;
 mod planner;
 mod sites;
@@ -17,6 +18,9 @@ pub use engagement::{
     closest_approach_miss_m, predict_intercept_point, proportional_nav_aim, seeded_pk_roll,
     step_engagement_system, ActiveEngagement, EngagementBook,
 };
+pub use leak_log::{
+    diagnose_unengaged_tracks_system, AirLeakEvent, AirLeakEventLog, AirLeakReason,
+};
 pub use picture::{
     flight_class_short, format_air_pill_line, format_air_tray_body, publish_air_picture_system,
     AirAltitudeBand, AirPictureSiteRow, AirPictureSnapshot, AirPictureSummary, AirPictureTrackRow,
@@ -27,7 +31,9 @@ pub use planner::{
     AirAttackTarget, DEFAULT_ATTACK_SEED,
 };
 pub use sites::{
-    ensure_air_defense_sites_system, InterceptorSite, RadarKind, RadarSite, SiteMagazine,
+    drain_air_defense_site_commands_system, ensure_air_defense_sites_system,
+    AirDefenseSiteCommand, AirDefenseSiteCommandQueue, InterceptorSite, RadarKind, RadarSite,
+    SiteMagazine,
 };
 pub use tracks::{
     detect_tracks_system, radar_horizon_m, AirTrack, AirTrackBook, TrackQuality, RCS_REF_M2,
@@ -46,13 +52,17 @@ impl Plugin for AirDefensePlugin {
             .init_resource::<EngagementBook>()
             .init_resource::<AirAttackPlanner>()
             .init_resource::<AirPictureSnapshot>()
+            .init_resource::<AirLeakEventLog>()
+            .init_resource::<AirDefenseSiteCommandQueue>()
             .add_systems(
                 Update,
                 (
                     ensure_air_defense_sites_system,
+                    drain_air_defense_site_commands_system,
                     tick_air_attack_planner_system,
                     detect_tracks_system,
                     step_engagement_system,
+                    diagnose_unengaged_tracks_system,
                     publish_air_picture_system,
                 )
                     .chain()

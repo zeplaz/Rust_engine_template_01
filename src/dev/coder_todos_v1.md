@@ -19,7 +19,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 |:---|:---|:---|:---|
 | **P0 — player-visible** | **UI-7** eye pass | AD-11 Air surfaces landed; UI-2…6 chrome landed | `gui/hud`, `gui/style` |
 | **A — scale** | **PH-1** one `SimStepClock` for fire/atmosphere/steering | Unlocks PH-2 / WS-1; determinism before scale | `systems/fire`, `systems/water`, nav, atmosphere |
-| **E — air** | **AD-1…AD-5 DONE** → **AD-9** scoring (or AD-6/7/8/11 with lane C) | Tracks / sites / PN engagement / AI planner ship; next matrix bands or presentation | `combat/air_defense/`, scenario |
+| **E — air** | **AD-1…AD-5 + AD-11 DONE** → **AD-9** scoring (or AD-6/7/8) | Tracks / sites / PN / Air UI ship; next matrix bands or presentation | `combat/air_defense/`, scenario |
 | **F — drones** | **DR-0** unified `air_vehicles_v1.ron` **with** AD-1 (shared catalog contract, not parallel edit of ballistics) | DR-2 research done; catalog is the join point | `assets/configs` + thin combat readers |
 | **D — units** | **U-2** instanced vehicle layer | U-1 grammar/mesher done; shares cull kernel idea with DX-3 — **U-2 owns first** | `presentation/`, pixel_world instances |
 | **B — render** | **DX-3** GPU trees **after** U-2 lands the shared cull, **or** **DX-4** debris if U-2 owns the kernel | DX-2/5 done | `render/pixel_world` |
@@ -197,7 +197,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 | AD-5 | Hard threats: manoeuvre, hypersonic, decoys; ABM vs SRBM | M | **DONE** 12-02 — weave amp · decoy flag · class Pk table (bands → AD-9) |
 | AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **OPEN** |
 | AD-7 | Placement preview: radar horizon + envelope while placing | M | **OPEN** |
-| AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **OPEN** |
+| AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **DONE** 12-02 — AD section on facility card · weapons hold/free queue · `AirLeakEventLog` |
 | AD-11 | Air defence UI on existing surfaces: AIR pill, Air tray tab (tracks, sites, leak reasons, elevation profile), world lenses, minimap air layer | M | **DONE** 12-02 — `AirPictureSnapshot` · AIR pill · Air tray · coverage/arcs lenses · minimap air markers (PixelWorld coverage paint residual → AD-6/7) |
 | AD-9 | Scoring bands (3 seeds), good vs bad placement | S | **OPEN** |
 

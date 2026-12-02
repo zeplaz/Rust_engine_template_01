@@ -93,6 +93,10 @@ pub struct InterceptorSite {
     pub powered: bool,
     pub linked: bool,
     pub reaction_steps_left: u32,
+    /// AD-8 — weapons hold (no new launches while set).
+    pub weapons_hold: bool,
+    /// Optional priority defended asset (site entity); scheduler bias later.
+    pub priority_asset: Option<Entity>,
 }
 
 impl InterceptorSite {
@@ -106,12 +110,62 @@ impl InterceptorSite {
             powered: true,
             linked: true,
             reaction_steps_left: 0,
+            weapons_hold: false,
+            priority_asset: None,
         }
     }
 
     #[must_use]
     pub fn free_channels(&self) -> u8 {
         self.channels_total.saturating_sub(self.channels_busy)
+    }
+}
+
+/// UI → combat request queue (AD-8). Sole drain: [`drain_air_defense_site_commands_system`].
+#[derive(Clone, Debug)]
+pub enum AirDefenseSiteCommand {
+    SetWeaponsHold { site: Entity, hold: bool },
+    ToggleWeaponsHold { site: Entity },
+    SetPriorityAsset { site: Entity, asset: Option<Entity> },
+}
+
+#[derive(Resource, Default, Debug)]
+pub struct AirDefenseSiteCommandQueue {
+    pub pending: Vec<AirDefenseSiteCommand>,
+}
+
+impl AirDefenseSiteCommandQueue {
+    pub fn enqueue(&mut self, cmd: AirDefenseSiteCommand) {
+        self.pending.push(cmd);
+    }
+}
+
+pub fn drain_air_defense_site_commands_system(
+    mut queue: ResMut<AirDefenseSiteCommandQueue>,
+    mut sites: Query<&mut InterceptorSite>,
+) {
+    if queue.pending.is_empty() {
+        return;
+    }
+    let cmds = std::mem::take(&mut queue.pending);
+    for cmd in cmds {
+        match cmd {
+            AirDefenseSiteCommand::SetWeaponsHold { site, hold } => {
+                if let Ok(mut s) = sites.get_mut(site) {
+                    s.weapons_hold = hold;
+                }
+            }
+            AirDefenseSiteCommand::ToggleWeaponsHold { site } => {
+                if let Ok(mut s) = sites.get_mut(site) {
+                    s.weapons_hold = !s.weapons_hold;
+                }
+            }
+            AirDefenseSiteCommand::SetPriorityAsset { site, asset } => {
+                if let Ok(mut s) = sites.get_mut(site) {
+                    s.priority_asset = asset;
+                }
+            }
+        }
     }
 }
 
