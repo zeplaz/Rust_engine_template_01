@@ -82,6 +82,16 @@ def _eval_rule(rule: str, dump: dict) -> tuple[bool, str]:
             return False, "no AI roster"
         per = {s: int((factions.get(s) or {}).get(key) or 0) for s in roster}
         return all(v >= 1 for v in per.values()), f"{key} per slot={per}"
+    if rule == "ad_counters_consistent":
+        # AD-9: when salvos ran, leaked + intercepted must not exceed launched.
+        fid = dump.get("fidelity") or {}
+        launched = _num((fid.get("ad_launched_total") or {}).get("max") or 0)
+        leaked = _num((fid.get("ad_leaked_total") or {}).get("max") or 0)
+        intercepted = _num((fid.get("ad_intercepted_total") or {}).get("max") or 0)
+        if launched <= 0:
+            return True, "no AD launches this dump"
+        ok = (leaked + intercepted) <= launched + 1e-6
+        return ok, f"launched={launched} leaked={leaked} intercepted={intercepted}"
     return False, f"unknown rule {rule}"
 
 

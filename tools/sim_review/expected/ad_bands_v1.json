@@ -1,0 +1,15 @@
+{
+  "schema": "ad_scoring_bands_v1",
+  "plan": "PLAN-AIR-DEFENSE-v1 §5",
+  "seeds": [1, 2, 3],
+  "note": "Kill-rate bands as fractions. Rust mirror: combat::air_defense::scoring. Tune after 3-seed dam_flood_ad good/bad runs.",
+  "bands": {
+    "cruise_subsonic": { "good": [0.75, 0.95], "bad": [0.20, 0.50] },
+    "srbm_ballistic": { "good": [0.60, 0.85], "bad": [0.10, 0.40] },
+    "quasi_ballistic": { "good": [0.30, 0.60], "bad": [0.0, 0.25] },
+    "hypersonic_glide": { "good": [0.0, 0.25], "bad": [0.0, 0.05] }
+  },
+  "saturation": {
+    "note": "Saturation wave: good placement still leaks ≥ 1 by design; bad leaks most."
+  }
+}

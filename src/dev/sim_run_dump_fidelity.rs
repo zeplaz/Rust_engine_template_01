@@ -108,14 +108,27 @@ pub fn sample_fidelity_combat_series(
         track(&mut s, "blast_sites_demolished", 0.0);
     }
     if let Some(a) = ad.as_ref() {
+        let intercepted: u64 = a.intercepted_by_class.values().sum();
         track(&mut s, "ad_launched_total", a.launched_total() as f64);
         track(&mut s, "ad_leaked_total", a.leaked_total() as f64);
+        track(&mut s, "ad_intercepted_total", intercepted as f64);
         track(&mut s, "ad_detected", a.detected as f64);
         track(&mut s, "ad_engaged", a.engaged as f64);
+        let kill_rate = if a.launched_total() > 0 {
+            intercepted as f64 / a.launched_total() as f64
+        } else {
+            0.0
+        };
+        track(&mut s, "ad_kill_rate", kill_rate);
         track(
             &mut s,
             "ad_launched_cruise_subsonic",
             *a.launched_by_class.get("cruise_subsonic").unwrap_or(&0) as f64,
+        );
+        track(
+            &mut s,
+            "ad_intercepted_cruise_subsonic",
+            *a.intercepted_by_class.get("cruise_subsonic").unwrap_or(&0) as f64,
         );
         track(
             &mut s,
@@ -124,12 +137,24 @@ pub fn sample_fidelity_combat_series(
         );
         track(
             &mut s,
+            "ad_intercepted_srbm_ballistic",
+            *a.intercepted_by_class.get("srbm_ballistic").unwrap_or(&0) as f64,
+        );
+        track(
+            &mut s,
             "ad_launched_hypersonic_glide",
             *a.launched_by_class.get("hypersonic_glide").unwrap_or(&0) as f64,
+        );
+        track(
+            &mut s,
+            "ad_intercepted_hypersonic_glide",
+            *a.intercepted_by_class.get("hypersonic_glide").unwrap_or(&0) as f64,
         );
     } else {
         track(&mut s, "ad_launched_total", 0.0);
         track(&mut s, "ad_leaked_total", 0.0);
+        track(&mut s, "ad_intercepted_total", 0.0);
+        track(&mut s, "ad_kill_rate", 0.0);
     }
 }
 

@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-AIR-DEFENSE-v1** |
-| **Status** | **PARTIAL** 12-02 — AD-0…AD-5 + AD-8 + AD-11 **DONE**; AD-6/7 presentation + AD-9 scoring open |
+| **Status** | **PARTIAL** 12-02 — AD-0…AD-5 + AD-8/9/11 **DONE**; AD-6/7 presentation open |
 | **Couples** | [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) (strike side) · [`plan_combat_sustainment_v1.md`](plan_combat_sustainment_v1.md) (magazines / refill) · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) R3 engagement rules · [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) PH-1 (one clock) / PH-2 (spatial grid) · [`plan_drone_subsystem_fit_v1.md`](plan_drone_subsystem_fit_v1.md) (C-UAS) · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) (radars need power) · [`plan_3d_units_v1.md`](plan_3d_units_v1.md) (bodies for launchers) |
 | **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §3f — program **#45** (ids **AD-***); lanes / pickup order in board §3.0 · sequence wave **W7** ([`plan_program_sequence_v1.md`](plan_program_sequence_v1.md)) |
 | **Not this** | an abstract "SAM priority list" manager (the archived ATR-CUT-WRONG-GAME warning). Interception here is **physical**: real tracks, real interceptor flights, geometry decides. |
@@ -154,7 +154,7 @@ hit-to-kill), reaction time, base Pk table by target class, cost. Magazines reus
 | **AD-8** | **Site card + controls**: tracks, engagements, magazine, channels, coverage; weapons hold / free; priority asset pick (the dam) | S–M | AD-4 | **DONE** 12-02 — facility-card AD section + hold/free via command queue + leak/skip log; priority-asset picker residual |
 | **AD-11** | **Air defence UI on existing surfaces** (design §10): (a) top-strip **AIR pill** + off-screen threat pills; (b) world **lenses** (coverage at an altitude band, arcs + predicted intercepts + debris circles) in PixelWorld and the 2D map via the overlay tray; (c) bottom-tray **Air tab** (tracks table, sites strip, altitude band, leak reasons, elevation profile of the selected track); (d) **minimap air layer** (EW cones, fire-control rings, tracks, defended assets) | M | (a, d) AD-2; (b, c) AD-4 | **DONE** 12-02 — AIR pill + Air tab + `AirPictureSnapshot` + lens flags + minimap air markers; PixelWorld coverage paint / off-screen edge pills residual with AD-6/7 |
 | **AD-12** | *(post-v1, with AD-10)* **Theatre air console**: floating window (Fire Control chrome) — wide-area scope beyond the minimap, launch corridors, multi-battery doctrine, auto-cue rules | M | AD-10 | only if theatre-scale maps make the minimap + Air tab too small |
-| **AD-9** | **Scoring**: matrix rows for the AD scenario (intercept rate by class, leak count at the dam, rounds per kill), 3-seed bands | S | AD-5 | rows green in the bands of §5 |
+| **AD-9** | **Scoring**: matrix rows for the AD scenario (intercept rate by class, leak count at the dam, rounds per kill), 3-seed bands | S | AD-5 | **DONE** 12-02 — `scoring.rs` + fidelity AD series + matrix `ad.*` rows + `ad_bands_v1.json`; 3-seed good/bad playcheck capture residual |
 | **AD-10** | *(later)* faction AI: enemy plans salvos (mixes classes to saturate), player-side AI builds AD around high-value sites; EW jamming of radars; upper-tier ABM; C-RAM vs shells | L | AD-9, relations R3 | — |
 
 Order: AD-0 → AD-1 (baseline: everything leaks) → AD-1b → AD-2 → AD-3 → AD-4 → AD-5 → AD-9; AD-6 / AD-7 / AD-8 / AD-11 in

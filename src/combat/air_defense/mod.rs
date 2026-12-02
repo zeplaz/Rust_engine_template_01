@@ -8,6 +8,7 @@ mod engagement;
 mod leak_log;
 mod picture;
 mod planner;
+mod scoring;
 mod sites;
 mod tracks;
 
@@ -29,6 +30,10 @@ pub use picture::{
 pub use planner::{
     plan_ai_salvo_wave, tick_air_attack_planner_system, AirAttackMode, AirAttackPlanner,
     AirAttackTarget, DEFAULT_ATTACK_SEED,
+};
+pub use scoring::{
+    class_catalog_id, in_band, kill_rate_band, kill_rate_for_class, overall_kill_rate,
+    rounds_per_kill, AdPlacementFamily, KillRateBand,
 };
 pub use sites::{
     drain_air_defense_site_commands_system, ensure_air_defense_sites_system,

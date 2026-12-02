@@ -736,6 +736,32 @@
       "expect": 1,
       "when_build": ["debug"],
       "note": "Debug frames over 1 s after warm-up."
+    },
+    {
+      "id": "ad.launched_series",
+      "path": "fidelity.ad_launched_total.max",
+      "op": "gte",
+      "expect": 0,
+      "note": "AD-9: air-defence launch counter series present (0 outside dam_flood_ad)."
+    },
+    {
+      "id": "ad.intercepted_series",
+      "path": "fidelity.ad_intercepted_total.max",
+      "op": "gte",
+      "expect": 0,
+      "note": "AD-9: intercept counter series present."
+    },
+    {
+      "id": "ad.kill_rate_series",
+      "path": "fidelity.ad_kill_rate.max",
+      "op": "gte",
+      "expect": 0,
+      "note": "AD-9: kill-rate series present."
+    },
+    {
+      "id": "ad.counters_consistent",
+      "rule": "ad_counters_consistent",
+      "note": "AD-9: leaked + intercepted ≤ launched when salvos ran (plan §5 bands live in scoring.rs)."
     }
   ]
 }

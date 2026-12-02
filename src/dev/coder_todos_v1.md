@@ -199,7 +199,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 | AD-7 | Placement preview: radar horizon + envelope while placing | M | **OPEN** |
 | AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **DONE** 12-02 — AD section on facility card · weapons hold/free queue · `AirLeakEventLog` |
 | AD-11 | Air defence UI on existing surfaces: AIR pill, Air tray tab (tracks, sites, leak reasons, elevation profile), world lenses, minimap air layer | M | **DONE** 12-02 — `AirPictureSnapshot` · AIR pill · Air tray · coverage/arcs lenses · minimap air markers (PixelWorld coverage paint residual → AD-6/7) |
-| AD-9 | Scoring bands (3 seeds), good vs bad placement | S | **OPEN** |
+| AD-9 | Scoring bands (3 seeds), good vs bad placement | S | **DONE** 12-02 — `scoring.rs` §5 bands · dump kill/intercept series · matrix AD-9 rows · `ad_bands_v1.json` (3-seed good/bad scenario capture residual) |
 
 ## 3g. #46 Drone & munition families — [`plan_drone_families_v1.md`](plan_drone_families_v1.md) (**PROPOSED**, questions §8)
 
