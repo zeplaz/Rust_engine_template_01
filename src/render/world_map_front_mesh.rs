@@ -453,26 +453,96 @@ pub(crate) fn build_theater_outlines(geo: &mut Geo, book: &TheaterBook, px_per_t
 }
 
 /// D7 — player drone AO rectangles (+ in-progress draw preview).
-/// DF-7: projectile trails + impact flashes from [`BallisticPresentFrame`] (metres → tiles).
+/// DF-7 / AD-6: projectile trails + impact / intercept flashes + coverage rings
+/// from [`BallisticPresentFrame`] (metres → tiles).
 pub(crate) fn build_ballistic_present(
     geo: &mut Geo,
     frame: &BallisticPresentFrame,
     px_per_tile: f32,
 ) {
+    use crate::combat::ballistic_present::{BallisticFlashKind, BallisticTrailRole};
+    use crate::combat::flight_kinematics::FlightPhase;
+
     let m_per_tile = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
     let w = px_to_tiles(2.0, px_per_tile).clamp(0.08, 0.45);
-    let trail = [0.95, 0.85, 0.35, 0.85];
-    for &(a, b) in &frame.trail_segments {
-        let a_t = Vec2::new(a.x / m_per_tile, a.y / m_per_tile);
-        let b_t = Vec2::new(b.x / m_per_tile, b.y / m_per_tile);
-        geo.line(a_t, b_t, w, BALLISTIC_Z, trail);
+
+    // Coverage / envelope rings under trails (faint).
+    for ring in &frame.coverage_rings {
+        let c = Vec2::new(ring.center_m.x / m_per_tile, ring.center_m.y / m_per_tile);
+        let r = (ring.radius_m / m_per_tile).clamp(0.5, 80.0);
+        let col = if ring.ew {
+            [0.20, 0.70, 0.95, 0.18]
+        } else {
+            [0.30, 0.95, 0.40, 0.22]
+        };
+        let n = 24usize;
+        let mut pts = Vec::with_capacity(n);
+        for i in 0..n {
+            let a = (i as f32 / n as f32) * std::f32::consts::TAU;
+            pts.push(c + Vec2::new(a.cos(), a.sin()) * r);
+        }
+        geo.polyline(&pts, true, w * 0.6, BALLISTIC_Z, col);
     }
-    for &(pos, age) in &frame.impacts {
+
+    let trails = if frame.trails.is_empty() {
+        None
+    } else {
+        Some(&frame.trails)
+    };
+    if let Some(segs) = trails {
+        for seg in segs {
+            let a_t = Vec2::new(seg.a.x / m_per_tile, seg.a.y / m_per_tile);
+            let b_t = Vec2::new(seg.b.x / m_per_tile, seg.b.y / m_per_tile);
+            // Altitude thickens the stroke slightly so high arcs read on the flat map.
+            let alt_boost = (seg.alt_m / 20_000.0).clamp(0.0, 0.6);
+            let ww = w * (1.0 + alt_boost);
+            let mut col = match seg.role {
+                BallisticTrailRole::Threat => [0.95, 0.45, 0.20, 0.90],
+                BallisticTrailRole::Interceptor => [0.35, 0.95, 0.85, 0.90],
+                BallisticTrailRole::Decoy => [0.85, 0.85, 0.40, 0.70],
+            };
+            // Phase tint: boost warmer, terminal brighter.
+            match seg.phase {
+                FlightPhase::Boost => {
+                    col[0] = (col[0] + 0.1_f32).min(1.0);
+                }
+                FlightPhase::Terminal => {
+                    col[3] = 1.0;
+                }
+                _ => {}
+            }
+            geo.line(a_t, b_t, ww, BALLISTIC_Z, col);
+        }
+    } else {
+        let trail = [0.95, 0.85, 0.35, 0.85];
+        for &(a, b) in &frame.trail_segments {
+            let a_t = Vec2::new(a.x / m_per_tile, a.y / m_per_tile);
+            let b_t = Vec2::new(b.x / m_per_tile, b.y / m_per_tile);
+            geo.line(a_t, b_t, w, BALLISTIC_Z, trail);
+        }
+    }
+
+    let flashes: Vec<(Vec2, f32, BallisticFlashKind)> = if frame.flashes.is_empty() {
+        frame
+            .impacts
+            .iter()
+            .map(|&(p, a)| (p, a, BallisticFlashKind::Impact))
+            .collect()
+    } else {
+        frame
+            .flashes
+            .iter()
+            .map(|f| (f.pos, f.age_s, f.kind))
+            .collect()
+    };
+    for (pos, age, kind) in flashes {
         let t = Vec2::new(pos.x / m_per_tile, pos.y / m_per_tile);
         let fade = (1.0 - (age / 2.5).clamp(0.0, 1.0)).clamp(0.15, 1.0);
         let r = px_to_tiles(6.0, px_per_tile).clamp(0.2, 1.2) * fade;
-        let col = [1.0, 0.45 + 0.4 * fade, 0.12, 0.95 * fade];
-        // Diamond flash (two quads via fan of 4).
+        let col = match kind {
+            BallisticFlashKind::Impact => [1.0, 0.45 + 0.4 * fade, 0.12, 0.95 * fade],
+            BallisticFlashKind::Intercept => [0.35, 1.0, 0.95, 0.95 * fade],
+        };
         let ring = [
             t + Vec2::new(0.0, r),
             t + Vec2::new(r, 0.0),

@@ -177,6 +177,7 @@ impl Plugin for CombatPlugin {
                 (
                     ballistic_present::publish_ballistic_present_system,
                     ballistic_present::record_impacts_from_blast_craters,
+                    ballistic_present::present_air_defense_kills_system,
                 )
                     .after(crate::systems::sim_control::SimControlSystemSet::AdvanceSimTick),
             );
