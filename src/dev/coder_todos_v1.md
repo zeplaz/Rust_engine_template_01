@@ -67,7 +67,7 @@ first OPEN slice whose deps are done. Plan detail lives in each plan; the slice 
 
 | Lane | Program (#) | Owner agent | Entry slice | Then | Blocked by / shares with |
 |:---|:---|:---|:---|:---|:---|
-| **M — measure (do first, one slice)** | #40 DX-1 + #42 PH-0 + #43 WS-0 | coder | one combined slice: frame / draw / remesh counts, per-system ms, `bigmap` 1408² + `hugemap` 6272² stress scenes | feeds every lane below | **DONE** 12-01 (multi-front / paging content residual) |
+| **M — measure (do first, one slice)** | #40 DX-1 + #42 PH-0 + #43 WS-0 | coder | one combined slice: frame / draw / remesh counts, per-system ms, `bigmap` 1248² + `hugemap` 3424² stress scenes | feeds every lane below | **DONE** 12-01 (multi-front / paging content residual) |
 | **A — scale core** | #42 physics → #43 world scale | coder (sim) | PH-8a fire scale | PH-1 one clock → PH-2 mover grid → WS-1 chunk-only terrain → PH-3 → WS-2 residency + paging → PH-4 → WS-3 → WS-4 → PH-6 → WS-5 / WS-7 → WS-6 → WS-8 → WS-9 | lane M; owns `systems/water`, `systems/fire`, `systems/navigation`, `terrain/`, `io/save` |
 | **B — render look** | #40 extras | coder (render) | **DX-5 heat shimmer (priority)** | DX-2 cull → DX-3 GPU trees → DX-4 collapse debris; ES-4 smoke reuses the DX-5 mask | lane M; DX-3 and U-2 share one instancing / cull kernel (whoever lands first owns it) |
 | **C — play UI** | #41 UI polish | designer + coder (gui) | UI-1 tokens | UI-2 strip → UI-3 tray → UI-4 / UI-5 → UI-6 window chrome → UI-7 eye pass | must land UI-2 / UI-3 **before** AD-11 builds the AIR pill / Air tab; owns `gui/hud`, `gui/style` |
@@ -91,7 +91,7 @@ The old "out of queue" list (PVS/portals, mesh shaders, rigid-body debris, unit 
 | DX-2 | Default-on PixelWorld chunk culling (replaces "PVS/portals") | S | DX-1 | **OPEN** |
 | DX-3 | GPU tree instances in PixelWorld, shared frustum-cull kernel | M | DX-2 | **OPEN** |
 | DX-4 | Kinematic collapse debris (no physics crate) settling into the rubble heap | S–M | — | **OPEN** |
-| DX-5 | Heat shimmer post pass + shared fire → screen heat mask (ES-4 reuses it) | M | DX-1 | **OPEN — priority (after DX-1)** |
+| DX-5 | Heat shimmer post pass + shared fire → screen heat mask (ES-4 reuses it) | M | DX-1 | **IN PROGRESS** — GPU mask splat + Core3d post (soft depth; Core2d residual) |
 | DX-6 | Voxel unit bodies + damaged / wreck states → now **U-1…U-4** in §3e | M | VD-8 | **MOVED** |
 | — | PVS/portals as named · mesh shaders · Hi-Z · per-unit damage volumes | — | — | **PARKED** (DR-DEST-*) |
 
@@ -111,13 +111,13 @@ debug text over the map, per-window chrome. Do UI-2 / UI-3 before the air-defenc
 | UI-6 | One shared window chrome for every floating window | M | **OPEN** |
 | UI-7 | Eye pass stills at 1280 / 1920 / 2560, day + night | S | **OPEN** |
 
-## 3c. #42 Physics at scale — [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) (**PROPOSED**, decisions locked 12-01: 500 km² base (sizes now in world-scale plan), 2–5k movers, determinism early, no body contact)
+## 3c. #42 Physics at scale — [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) (**PROPOSED**, decisions locked 12-01: ≈ 400 km² base (sizes in world-scale plan, revised 12-02), 2–5k movers, determinism early, no body contact)
 
 Fields first, one sim clock, sleep everywhere, no rigid-body crate (parked DR-PHYS-RIGIDBODY).
 
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
-| PH-0 | Per-system ms in the dump + `--test bigmap` stress scene (500 km², multi-front, 2–5k movers; shares DX-1) | S–M | **DONE** 12-01 (`system_ms` dump + `--test bigmap` entry; multi-front content residual) |
+| PH-0 | Per-system ms in the dump + `--test bigmap` stress scene (≈ 400 km², multi-front, 2–5k movers; shares DX-1) | S–M | **DONE** 12-01 (`system_ms` dump + `--test bigmap` entry; multi-front content residual) |
 | PH-8a | Fire / ember scale reconcile (`FIRE_TILE_METERS` 4 m vs 16 m tile) before fire work | S | **OPEN — second** |
 | PH-1 | One clock: fire / atmosphere / steering on `SimStepClock`; water folding off wall-clock hitches (determinism) | M | **OPEN** |
 | PH-2 | Mover spatial hash grid (steering O(n²) → ~O(n)); `find_tile_at_position` → field index | M | **OPEN** |
@@ -129,22 +129,22 @@ Fields first, one sim clock, sleep everywhere, no rigid-body crate (parked DR-PH
 
 ## 3d. #43 World scale — [`plan_world_scale_v2.md`](plan_world_scale_v2.md) (**PROPOSED**, targets set 12-01)
 
-Base **500 km²** (1408²), large **10,000 km²** (6272²), stretch **25,000 km²** (9888²) at 16 m tiles: chunk residency
+Base **≈ 400 km²** (1248²), large **≈ 3,000 km²** (3424²), max **≈ 10,000 km²** (6240²) at 16 m tiles (revised 12-02): chunk residency
 (seed / overview / resident / active), lazy deterministic world gen, per-chunk deltas, overview layer, chunked saves,
-paged rendering + floating origin, hierarchical pathfinding.
+paged rendering (floating origin not needed at these sizes), hierarchical pathfinding.
 
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
-| WS-0 | Stress scenes: `bigmap` 1408² multi-front, `hugemap` 6272² sparse; memory / frame / load rows | M | **DONE** 12-01 (CLI + extents; multi-front / paging residual) |
+| WS-0 | Stress scenes: `bigmap` 1248² multi-front, `hugemap` 3424² sparse; memory / frame / load rows | M | **DONE** 12-01 (CLI + extents; multi-front / paging residual) |
 | WS-1 | Chunk-authoritative terrain only (retire `PerTileEntities`) | M | **OPEN** |
 | WS-2 | Chunk residency + paged field storage (memory ∝ resident chunks) | L | **OPEN** |
 | WS-3 | Lazy deterministic world gen + coarse world plan | L | **OPEN** |
 | WS-4 | Overview layer (minimap, far terrain, strategic AI) | M | **OPEN** |
 | WS-5 | Chunked delta saves | M | **OPEN** |
-| WS-6 | Virtual-textured bake, paged GPU fields, floating origin | L | **OPEN** |
+| WS-6 | Virtual-textured bake, paged GPU fields; far-corner jitter check (no floating origin expected) | L | **OPEN** |
 | WS-7 | Hierarchical pathfinding + lazy cost fields | L | **OPEN** |
-| WS-8 | World-sized atmosphere levels | M | **OPEN** |
-| WS-9 | Stretch 9888² validation | M | **OPEN** |
+| WS-8 | World-sized atmosphere — max size (6240²) only; base / large fit today | S–M | **OPEN** |
+| WS-9 | Max-size 6240² (≈ 10,000 km²) validation | M | **OPEN** |
 
 ## 3e. #44 3D units — [`plan_3d_units_v1.md`](plan_3d_units_v1.md) (**PROPOSED**, decisions locked 12-01)
 

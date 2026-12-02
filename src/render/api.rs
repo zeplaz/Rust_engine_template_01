@@ -217,6 +217,9 @@ pub use super::pipelines::gpu_weather_fire_field::{
     FireVisualGpuInstanceStorage, GpuWeatherFireFieldPlugin, WeatherFireFieldDebugOverlay,
     WeatherFireFieldUniforms,
 };
+pub use super::pipelines::heat_shimmer::{
+    HeatShimmerBudget, HeatShimmerPlugin, HeatShimmerSettings, ScreenHeatMaskGpu,
+};
 pub use super::fx_spine::fire_chunk_runtime::{
     chunk_coords_above_visual_eps, fire_chunk_lod_state_from_simulation, fire_lod_band_for_visual_heat, sync_active_fire_chunk_set,
     sync_fire_chunk_lod_from_snapshot, ActiveFireChunkSet, ChunkCoord, FireChunk, FireChunkLodState,

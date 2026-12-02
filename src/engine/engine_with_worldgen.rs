@@ -147,6 +147,7 @@ impl Plugin for EnginePlugin {
             .add_plugins(crate::dev::diagnostics::DevDiagnosticsPlugin)
             .add_plugins(Core2dOverlayOrderPlugin)
             .add_plugins(GpuWeatherFireFieldPlugin)
+            .add_plugins(crate::render::HeatShimmerPlugin)
             .add_plugins(crate::infrastructure::InfrastructureProfilesPlugin)
             .add_plugins(crate::infrastructure::InfrastructureTransportPlugin)
             .add_plugins(crate::infrastructure::utility::UtilityGraphPlugin)

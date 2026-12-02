@@ -55,6 +55,11 @@ struct DustBlast {
 pub struct BlastDustBook {
     live: Vec<DustBlast>,
     cursor: u64,
+    /// Run-total dust columns raised by detonations (dump counter).
+    pub blast_spawns: u64,
+    /// Run-total dust columns raised by collapses: site collapse, destroyed site, failed dam
+    /// column (dump counter).
+    pub collapse_spawns: u64,
 }
 
 impl BlastDustBook {
@@ -63,6 +68,36 @@ impl BlastDustBook {
         if self.live.len() > MAX_LIVE_DUST {
             self.live.remove(0);
         }
+    }
+
+    fn push_blast(&mut self, d: DustBlast) {
+        self.blast_spawns = self.blast_spawns.saturating_add(1);
+        self.push(d);
+    }
+
+    fn push_collapse(&mut self, d: DustBlast) {
+        self.collapse_spawns = self.collapse_spawns.saturating_add(1);
+        self.push(d);
+    }
+
+    /// Dust columns currently lingering.
+    #[must_use]
+    pub fn live_count(&self) -> usize {
+        self.live.len()
+    }
+
+    /// DX-5: fresh blast / collapse cores for the GPU heat mask (tile centre, radius tiles, strength).
+    #[must_use]
+    pub fn heat_cores(&self, now_s: f32) -> Vec<(Vec2, f32, f32)> {
+        self.live
+            .iter()
+            .filter_map(|b| {
+                let age = ((now_s - b.born_s) / b.life_s).clamp(0.0, 1.0);
+                // Fresh cores are hottest; fade with age (blast dust still shimmers early).
+                let strength = (1.0 - age).powf(1.25);
+                (strength > 0.05).then_some((b.centre_tiles, b.radius_tiles, strength))
+            })
+            .collect()
     }
 }
 
@@ -100,7 +135,7 @@ pub fn detect_collapse_dust(
     let now = time.elapsed_secs();
     let mut collapse_dust = |tiles: &[IVec2], material: SiteMaterial, salt: u32| {
         if let Some((centre_tiles, radius_tiles)) = footprint_dust_disk(tiles) {
-            book.push(DustBlast {
+            book.push_collapse(DustBlast {
                 centre_tiles,
                 radius_tiles,
                 born_s: now,
@@ -125,7 +160,7 @@ pub fn detect_collapse_dust(
         for (i, (tile, integrity)) in fp.tiles.iter().zip(&body.column_integrity).enumerate() {
             if *integrity <= bar && failed.insert((e, i)) {
                 let centre_tiles = tile.as_vec2() + Vec2::splat(0.5);
-                book.push(DustBlast {
+                book.push_collapse(DustBlast {
                     centre_tiles,
                     radius_tiles: 1.5,
                     born_s: now,
@@ -152,7 +187,7 @@ pub fn append_blast_dust_particles(
         for &(seq, centre_m, radius_m, _) in c.recent.iter().filter(|(s, ..)| *s > from) {
             book.cursor = book.cursor.max(seq);
             let m = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
-            book.push(DustBlast {
+            book.push_blast(DustBlast {
                 centre_tiles: centre_m / m,
                 radius_tiles: (radius_m / m).max(1.0),
                 born_s: now,
@@ -317,6 +352,8 @@ mod tests {
         at(&mut app, 1.0);
         assert_eq!(app.world().resource::<BlastDustBook>().live.len(), 1);
         assert_eq!(app.world().resource::<BlastDustBook>().live[0].tint, Some(SiteMaterial::Timber));
+        let book = app.world().resource::<BlastDustBook>();
+        assert_eq!((book.collapse_spawns, book.blast_spawns, book.live_count()), (1, 0, 1));
         at(&mut app, 2.0);
         let frame = app.world().resource::<WorldFireParticleFrame>();
         assert!(!frame.instances.is_empty());
