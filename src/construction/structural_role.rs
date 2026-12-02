@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 
-use super::demolish::DestructibleDamage;
+use super::demolish::{DestructibleDamage, SiteColumnIntegrity};
 use crate::strategic::{ConstructionSite, SiteArchetype, SiteFootprint};
 
 /// Load-bearing vs cosmetic role for one footprint tile (parallel to [`crate::strategic::SiteFootprint::tiles`]).
@@ -86,11 +86,17 @@ impl SiteStructuralRoles {
 pub fn ensure_default_structural_roles_system(
     mut commands: Commands,
     q: Query<
-        (Entity, &ConstructionSite, &SiteFootprint, Has<DestructibleDamage>),
+        (
+            Entity,
+            &ConstructionSite,
+            &SiteFootprint,
+            Has<DestructibleDamage>,
+            Has<SiteColumnIntegrity>,
+        ),
         Without<SiteStructuralRoles>,
     >,
 ) {
-    for (e, site, fp, has_damage) in &q {
+    for (e, site, fp, has_damage, has_columns) in &q {
         if site.archetype == SiteArchetype::Dam || fp.tiles.is_empty() {
             continue;
         }
@@ -100,6 +106,10 @@ pub fn ensure_default_structural_roles_system(
         ec.insert(roles);
         if !has_damage {
             ec.insert(DestructibleDamage::default());
+        }
+        // VD-3: per-tile columns so fire/flood can carve a corner without whole-site wipe.
+        if !has_columns {
+            ec.insert(SiteColumnIntegrity::full(fp.tiles.len()));
         }
     }
 }

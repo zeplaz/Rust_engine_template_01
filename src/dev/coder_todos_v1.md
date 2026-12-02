@@ -17,7 +17,7 @@ Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is le
 
 | # | Item | Plan | Status / what is left |
 |:---|:---|:---|:---|
-| 36 | Voxel damage queue — next **VD-3** (unlocked by OCC-P5) | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **PARTIAL** — VD-0 / D1 / 2 done; VD-1 parked; VD-3 … VD-8 open |
+| 36 | Voxel damage queue — next **VD-4** flood flow force | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **PARTIAL** — VD-0 / D1 / 2 / 3 done; VD-1 parked; VD-4 … VD-8 open |
 | 11 | Map editor brush + scenario Load / Run / Stop | sequence W4 · §6 #4 | **OPEN** — `emit_editor_tile_commit_for_brush` has no callers; nothing sends map save/load; `scenario_script_panel.rs` is empty stubs |
 | 24 | Warnings clean + push | — | **OPEN** — lib test build carries ~14 warnings (unused imports in `ai/faction/infrastructure.rs`, `gui/world_presentation_mode.rs`, `construction/power_lines/mod.rs`, …) |
 
@@ -43,14 +43,14 @@ Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is le
 Blast writer stays `construction/blast.rs`; demolish stays the terminal funnel.
 
 ```text
-VD-3 partial collapse → VD-4 flood force → VD-D2 breach shape → VD-D3 erosion (needs VD-4)
+VD-4 flood force → VD-D2 breach shape → VD-D3 erosion (needs VD-4)
   → VD-5 repair → VD-6 ground read → VD-7 upload budget → VD-8 units/wrecks (#39)
 ```
 
 | Id | Phase | Size | Deps | Status |
 |:---|:---|:---|:---|:---|
-| 36.3 | VD-3 physical partial collapse (fire/flood per column + cascade by span) | M | OCC-P5 done | **OPEN — next** |
-| 36.4 | VD-4 flood flow force ½ρv² (also §6 #12) | M | DamFlood | **OPEN** |
+| 36.3 | VD-3 physical partial collapse (fire/flood per column + cascade by span) | M | OCC-P5 done | **DONE** 12-01 |
+| 36.4 | VD-4 flood flow force ½ρv² (also §6 #12) | M | DamFlood | **OPEN — next** |
 | 36.D2 | VD-D2 ragged dam breach notch | M | VD-1 eye preferred | **OPEN** |
 | 36.D3 | VD-D3 breach erosion widens notch; re-score DF-10 | M | VD-4 | **OPEN** |
 | 36.5 | VD-5 repair + clear rubble + rebuild | M | trucks | **OPEN** |
@@ -59,7 +59,65 @@ VD-3 partial collapse → VD-4 flood force → VD-D2 breach shape → VD-D3 eros
 | 36.8 | VD-8 units in damage model (cover + wrecks) | M | #39 | **OPEN** |
 | 36.1 | VD-1 eye pass (stills of every damage path) | M | operator | **PARKED** |
 
-Out of queue: PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, heat distortion.
+**Extras (DX-*)** — the old "out of queue" list (PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, heat
+distortion), re-judged in [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md):
+
+| Id | Slice | Size | Deps | Status |
+|:---|:---|:---|:---|:---|
+| DX-1 | Measure the frame: real `frame_ms` + PixelWorld draw / instance / remesh counts in the dump | S | — | **OPEN — first** |
+| DX-2 | Default-on PixelWorld chunk culling (replaces "PVS/portals") | S | DX-1 | **OPEN** |
+| DX-3 | GPU tree instances in PixelWorld, shared frustum-cull kernel | M | DX-2 | **OPEN** |
+| DX-4 | Kinematic collapse debris (no physics crate) settling into the rubble heap | S–M | — | **OPEN** |
+| DX-5 | Heat shimmer post pass + shared fire → screen heat mask (ES-4 reuses it) | M | DX-1 | **OPEN — priority (after DX-1)** |
+| DX-6 | Voxel unit bodies + damaged / wreck states → now **U-1…U-4** in §3c | M | VD-8 | **MOVED** |
+| — | PVS/portals as named · mesh shaders · Hi-Z · per-unit damage volumes | — | — | **PARKED** (DR-DEST-*) |
+
+## 3b. Physics at scale — [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) (**PROPOSED**, operator questions §5)
+
+Fields first, one sim clock, sleep everywhere, no rigid-body crate (parked DR-PHYS-RIGIDBODY).
+
+| Id | Slice | Size | Status |
+|:---|:---|:---|:---|
+| PH-0 | Per-system ms in the dump + `--test bigmap` stress scene (shares DX-1) | S–M | **OPEN — first** |
+| PH-1 | One clock: fire / atmosphere / steering on `SimStepClock`; water folding off wall-clock hitches (determinism) | M | **OPEN** |
+| PH-2 | Mover spatial hash grid (steering O(n²) → ~O(n)); `find_tile_at_position` → field index | M | **OPEN** |
+| PH-3 | Iterate only awake: fire active-chunk set, sediment / off-road / rain incremental | M | **OPEN** |
+| PH-4 | Water CFL per awake island (+ deterministic parallel islands) | M–L | **OPEN** |
+| PH-5 | Big-world storage: chunk-authoritative play default, chunked on-demand field storage, world-sized atmosphere | L | **OPEN** |
+| PH-6 | Attention tiers for water / fire (coarse far field) | M | **OPEN** |
+| PH-8 | Ledger hygiene (stale V4-PHYS11 / CQ-53 rows, ember tile metres) | S | **OPEN** |
+
+## 3c. 3D units — [`plan_3d_units_v1.md`](plan_3d_units_v1.md) (**PROPOSED**, operator questions §5)
+
+No vehicle / unit 3D models exist (all vehicle art is hand-made 2D sheets; military kinds alias the Ural). Recommended:
+procedural voxel vehicle recipes → instanced 3D bodies + re-baked 2D sheets from the same source.
+
+| Id | Slice | Size | Status |
+|:---|:---|:---|:---|
+| U-1 | Vehicle recipe format (RON) + mesher | M | **OPEN** (after operator answers) |
+| U-2 | Instanced vehicle layer in PixelWorld (replaces greybox trucks) | M | **OPEN** |
+| U-3 | Military families + formation members as bodies | M | **OPEN** |
+| U-4 | States on the body: cargo, lights, damage, burning, wreck (= VD-8 / DX-6) | M | **OPEN** |
+| U-5 | Re-bake 2D sheets from recipes (seeded) | M | **OPEN** |
+
+## 3d. Air defence — [`plan_air_defense_v1.md`](plan_air_defense_v1.md) (**PROPOSED**, operator questions §9)
+
+Physical missiles (altitude, profiles: cruise / SRBM / quasi-ballistic / hypersonic glide), radar sites with horizon + terrain
+masking, interceptor sites (SHORAD / medium SAM / terminal ABM) built through the funnel, PN-guided interceptors, seeded
+end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
+
+| Id | Slice | Size | Status |
+|:---|:---|:---|:---|
+| AD-0 | 3D flights + sub-steps + launch / kill queues (DF matrix unchanged) | M | **OPEN — first** |
+| AD-1 | Threat catalog, `LaunchSalvo` step, enemy attacker, `dam_flood_ad` scenario + counters | M | **OPEN** |
+| AD-2 | Radar sites + track book (range × RCS × weather × EW, horizon, terrain LOS) | M | **OPEN** |
+| AD-3 | Interceptor sites + magazines + resupply; stop spending SAMs as strike sorties | M | **OPEN** |
+| AD-4 | Engagement, PN guidance, end game, debris, channels | L | **OPEN** |
+| AD-5 | Hard threats: manoeuvre, hypersonic, decoys; ABM vs SRBM | M | **OPEN** |
+| AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **OPEN** |
+| AD-7 | Placement preview: radar horizon + envelope while placing | M | **OPEN** |
+| AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **OPEN** |
+| AD-9 | Scoring bands (3 seeds), good vs bad placement | S | **OPEN** |
 
 ## 4. Residuals of adopted programs
 

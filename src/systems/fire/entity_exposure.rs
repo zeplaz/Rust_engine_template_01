@@ -338,7 +338,9 @@ pub fn site_fire_exposure_tick(
         &PlannedSite,
         &mut SiteFireState,
         Option<&mut crate::construction::DestructibleDamage>,
+        Option<&mut crate::construction::SiteColumnIntegrity>,
     )>,
+    mut destruction_mask: Option<ResMut<crate::render::pixel_world::DestructionMaskBook>>,
 ) {
     if !ctrl.should_tick() {
         return;
@@ -352,14 +354,17 @@ pub fn site_fire_exposure_tick(
     stats.sites_disrupted = 0;
     stats.sites_deteriorating = 0;
 
-    for (footprint, planned, mut state, destructible) in &mut sites {
+    for (footprint, planned, mut state, destructible, columns) in &mut sites {
         state.profile = profile_for_site_archetype(planned.archetype);
         let mut flux_sum = 0.0f32;
         let mut rain_max = 0.0f32;
         let mut n = 0u32;
+        let mut tile_flux: Vec<f32> = Vec::with_capacity(footprint.tiles.len());
         for &tile in &footprint.tiles {
             let (_h, rain) = sample_heat_at_tile(&index, tile);
-            flux_sum += sample_radiant_flux_kw_m2(&index, tile);
+            let f = sample_radiant_flux_kw_m2(&index, tile);
+            tile_flux.push(f);
+            flux_sum += f;
             rain_max = rain_max.max(rain);
             n += 1;
         }
@@ -377,7 +382,29 @@ pub fn site_fire_exposure_tick(
         let threat_gate = 0.06 * (0.4 + ignite);
         let disrupt_gate = 0.14 * (0.5 + ignite * 0.5);
 
-        if heat >= disrupt_gate && !state.suppression {
+        // VD-3: burn individual columns from local tile heat; site integrity tracks the mean.
+        if let Some(mut cols) = columns {
+            cols.ensure_len(footprint.tiles.len());
+            for (i, &tile) in footprint.tiles.iter().enumerate() {
+                let local_heat = normalized_heat_from_flux_kw_m2(tile_flux.get(i).copied().unwrap_or(0.0));
+                if local_heat >= disrupt_gate && !state.suppression {
+                    let rate = state.profile.fuel_load.max(0.2)
+                        * ignite
+                        * (local_heat - disrupt_gate * 0.5).max(0.0)
+                        * 0.08;
+                    cols.columns[i] = (cols.columns[i] - rate * dt).clamp(0.0, 1.0);
+                    if let Some(mask) = destruction_mask.as_mut() {
+                        use crate::render::pixel_world::{MASK_DAMAGED, MASK_DESTROYED};
+                        if cols.columns[i] <= state.profile.collapse_threshold.clamp(0.05, 0.5) {
+                            mask.mark_tile(tile.x, tile.y, MASK_DESTROYED);
+                        } else if cols.columns[i] < 0.98 {
+                            mask.mark_tile(tile.x, tile.y, MASK_DAMAGED);
+                        }
+                    }
+                }
+            }
+            state.integrity = cols.mean();
+        } else if heat >= disrupt_gate && !state.suppression {
             let rate = state.profile.fuel_load.max(0.2)
                 * ignite
                 * (heat - disrupt_gate * 0.5).max(0.0)
@@ -427,6 +454,8 @@ pub fn site_fire_exposure_tick(
             dmg.stage = dmg.stage.escalate(ladder);
         }
 
+        // Whole-site demolish only when mean integrity collapses — a single burnt corner stays
+        // as column + span damage (mask / cascade) without despawning the pad.
         if state.stage == SiteFireStage::Collapsing {
             if let Some(&tile) = footprint.tiles.first() {
                 collapse.tiles.push(BuildSiteTile {

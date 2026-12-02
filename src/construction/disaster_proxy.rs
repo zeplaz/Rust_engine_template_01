@@ -4,11 +4,11 @@ use bevy::prelude::*;
 
 use super::demolish::{
     destructible_stage_from_integrity, execute_demolish_at_tile, DestructibleDamage,
-    DestructibleDamageStage, DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+    DestructibleDamageStage, SiteColumnIntegrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY,
 };
 use super::structural_role::{SiteStructuralRoles, StructuralRole};
 use crate::economy::activation::BuildingDefinitionRef;
-use crate::render::pixel_world::{DestructionMaskBook, MASK_DESTROYED};
+use crate::render::pixel_world::{DestructionMaskBook, MASK_DAMAGED, MASK_DESTROYED};
 use crate::strategic::{
     BuildSiteTile, ConstructionSite, PlannedSite, SiteFootprint, TileOccupationBook,
     VoxelOccupationBook, VoxelOccupationConfig,
@@ -27,7 +27,19 @@ pub struct StructuralCollapseQueue {
     pub collapsed: u64,
 }
 
-/// Flood over Foundation tiles → escalate [`DestructibleDamage`] + mask; terminal → queue.
+/// Integrity remaining for one flooded foundation column (1 = dry-safe, 0 = failed).
+#[must_use]
+pub fn flood_column_integrity(depth_m: f32) -> f32 {
+    if depth_m < FLOOD_FOUNDATION_DEPTH_M {
+        return 1.0;
+    }
+    (1.0 - ((depth_m - FLOOD_FOUNDATION_DEPTH_M) / 2.0).clamp(0.0, 1.0)).clamp(0.0, 1.0)
+}
+
+/// Flood over Foundation tiles → per-column integrity (VD-3) + stage ladder; terminal → queue.
+///
+/// Only **wet** foundation columns lose integrity. Cascade (span-local) then drops the walls
+/// those foundations support — a single flooded corner does not nuke the whole footprint.
 pub fn flood_foundation_integrity_proxy_system(
     water: WaterTileProbe,
     mut mask: Option<ResMut<DestructionMaskBook>>,
@@ -39,6 +51,7 @@ pub fn flood_foundation_integrity_proxy_system(
             &PlannedSite,
             &SiteStructuralRoles,
             &mut DestructibleDamage,
+            Option<&mut SiteColumnIntegrity>,
         ),
         // DF-8 / §8: a dam's damage is its `DamBody` (voxel integrity, leak, erosion) — never
         // whole-site demolish from a wet foundation.
@@ -49,7 +62,7 @@ pub fn flood_foundation_integrity_proxy_system(
         return;
     }
     let dt_micros = clock.step_micros.saturating_mul(u64::from(clock.due));
-    for (fp, planned, roles, mut dmg) in &mut sites {
+    for (fp, planned, roles, mut dmg, columns) in &mut sites {
         // Same rule as placement (`preview_commit_guard`): a building allowed to stand in water
         // (port, intake, rig, weir…) has a wet foundation by design, so wetness is not damage.
         if super::preview_commit_guard::building_may_occupy_water(planned.catalog_id.as_deref()) {
@@ -59,39 +72,93 @@ pub fn flood_foundation_integrity_proxy_system(
         if n == 0 {
             continue;
         }
+
+        let mut wet_foundations = 0u32;
         let mut max_depth = 0.0f32;
-        let mut wet_tiles: Vec<IVec2> = Vec::new();
-        for i in 0..n {
-            if roles.roles[i] != StructuralRole::Foundation {
-                continue;
-            }
-            let t = fp.tiles[i];
-            let d = water.depth_m(t);
-            if d >= FLOOD_FOUNDATION_DEPTH_M {
-                max_depth = max_depth.max(d);
-                wet_tiles.push(t);
-            }
-        }
-        if wet_tiles.is_empty() {
-            continue;
-        }
-        // Integrity falls as depth exceeds gate (2m ≈ total loss); the stage then walks the
-        // ladder one dwell at a time (D-8) instead of vanishing in one frame.
-        let integrity = (1.0 - ((max_depth - FLOOD_FOUNDATION_DEPTH_M) / 2.0).clamp(0.0, 1.0))
-            .clamp(0.0, 1.0);
-        let target = destructible_stage_from_integrity(integrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
-        dmg.advance_toward(target, dt_micros);
-        // A failing foundation (Compromised or worse) drops its ground column; the cascade
-        // then takes the load-bearing walls.
-        if dmg.stage.rank() >= DestructibleDamageStage::Compromised.rank() {
-            if let Some(mask) = mask.as_mut() {
-                for t in &wet_tiles {
-                    mask.mark_tile(t.x, t.y, MASK_DESTROYED);
+
+        if let Some(mut cols) = columns {
+            cols.ensure_len(fp.tiles.len().max(n));
+            for i in 0..n {
+                if roles.roles[i] != StructuralRole::Foundation {
+                    continue;
+                }
+                let t = fp.tiles[i];
+                let depth = water.depth_m(t);
+                max_depth = max_depth.max(depth);
+                let integrity = flood_column_integrity(depth);
+                if depth < FLOOD_FOUNDATION_DEPTH_M {
+                    continue;
+                }
+                wet_foundations = wet_foundations.saturating_add(1);
+                cols.columns[i] = cols.columns[i].min(integrity);
+                if let Some(mask) = mask.as_mut() {
+                    if cols.columns[i] <= DESTRUCTIBLE_COLLAPSE_INTEGRITY {
+                        mask.mark_tile(t.x, t.y, MASK_DESTROYED);
+                    } else if cols.columns[i] < 0.98 {
+                        mask.mark_tile(t.x, t.y, MASK_DAMAGED);
+                    }
                 }
             }
-        }
-        if dmg.stage.is_terminal() {
-            queue.tiles.push(planned.origin);
+            if wet_foundations == 0 {
+                continue;
+            }
+            // Stage ladder follows foundation columns (not facade-diluted mean), so a fully
+            // flooded pad still walks Scarred→Compromised→Collapsed.
+            let foundation_mean = {
+                let mut sum = 0.0f32;
+                let mut count = 0u32;
+                for i in 0..n {
+                    if roles.roles[i] != StructuralRole::Foundation {
+                        continue;
+                    }
+                    sum += cols.columns[i];
+                    count = count.saturating_add(1);
+                }
+                if count == 0 {
+                    1.0
+                } else {
+                    sum / count as f32
+                }
+            };
+            let target =
+                destructible_stage_from_integrity(foundation_mean, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
+            dmg.advance_toward(target, dt_micros);
+            // Whole-site demolish only after the staged ladder reaches Collapsed. Partial
+            // corner loss (foundation_mean still high) never reaches terminal — span cascade
+            // alone presents the local failure.
+            if dmg.stage.is_terminal() {
+                queue.tiles.push(planned.origin);
+            }
+        } else {
+            // No column book yet (roles just spawned): staged whole-site path until columns exist.
+            let mut wet_tiles: Vec<IVec2> = Vec::new();
+            for i in 0..n {
+                if roles.roles[i] != StructuralRole::Foundation {
+                    continue;
+                }
+                let t = fp.tiles[i];
+                let d = water.depth_m(t);
+                if d >= FLOOD_FOUNDATION_DEPTH_M {
+                    max_depth = max_depth.max(d);
+                    wet_tiles.push(t);
+                }
+            }
+            if wet_tiles.is_empty() {
+                continue;
+            }
+            let integrity = flood_column_integrity(max_depth);
+            let target = destructible_stage_from_integrity(integrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
+            dmg.advance_toward(target, dt_micros);
+            if dmg.stage.rank() >= DestructibleDamageStage::Compromised.rank() {
+                if let Some(mask) = mask.as_mut() {
+                    for t in &wet_tiles {
+                        mask.mark_tile(t.x, t.y, MASK_DESTROYED);
+                    }
+                }
+            }
+            if dmg.stage.is_terminal() {
+                queue.tiles.push(planned.origin);
+            }
         }
     }
 }
@@ -213,7 +280,6 @@ mod tests {
     #[test]
     fn d2_d8_ordinary_building_flood_stages_cascade_and_funnel_collapse() {
         use crate::construction::structural_cascade::cascade_mask_from_roles_system;
-        use crate::construction::structural_role::ensure_default_structural_roles_system;
         use crate::strategic::{
             ConstructionSite, FootprintTiles, LayerType, SiteArchetype, SiteConstructionPhase,
             SiteId,
@@ -224,6 +290,7 @@ mod tests {
         field.depth_m.fill(3.0);
         app.insert_resource(field);
         app.init_resource::<StructuralCollapseQueue>();
+        app.init_resource::<crate::construction::StructuralCascadeDump>();
         app.insert_resource(one_second_clock());
         let mut mask = DestructionMaskBook::default();
         mask.ensure_size(16, 16);
@@ -232,6 +299,10 @@ mod tests {
         let tiles: Vec<IVec2> = (1..4)
             .flat_map(|y| (1..4).map(move |x| IVec2::new(x, y)))
             .collect();
+        let mut roles = SiteStructuralRoles::default();
+        roles.ensure_building_default(&tiles);
+        assert!(roles.roles.contains(&StructuralRole::Foundation));
+        assert!(roles.roles.contains(&StructuralRole::Column));
         let site = app
             .world_mut()
             .spawn((
@@ -251,31 +322,31 @@ mod tests {
                     catalog_id: Some("factory_light_v1".to_string()),
                     placement: None,
                 },
-                SiteFootprint { tiles, layer: LayerType::Surface },
+                SiteFootprint {
+                    tiles: tiles.clone(),
+                    layer: LayerType::Surface,
+                },
+                roles,
+                DestructibleDamage::default(),
+                SiteColumnIntegrity::full(tiles.len()),
             ))
             .id();
         app.add_systems(
             Update,
             (
-                ensure_default_structural_roles_system,
                 flood_foundation_integrity_proxy_system,
                 cascade_mask_from_roles_system,
                 apply_structural_collapse_demolish,
             )
                 .chain(),
         );
-        app.update();
-        let roles = app.world().get::<SiteStructuralRoles>(site).expect("roles");
-        assert!(roles.roles.contains(&StructuralRole::Foundation));
-        assert!(roles.roles.contains(&StructuralRole::Column));
-        // Frame 1 sees no damage component yet (inserted via commands) -> no stage change.
         let mut seen = Vec::new();
         for _ in 0..8 {
             app.update();
             if let Some(d) = app.world().get::<DestructibleDamage>(site) {
                 seen.push(d.stage);
                 if d.stage == DestructibleDamageStage::Compromised {
-                    // Cascade marked the load-bearing edge (2,1) while the house still stands.
+                    // Span cascade marks an edge column while the house still stands.
                     assert_eq!(
                         app.world().resource::<DestructionMaskBook>().cell(2, 1),
                         MASK_DESTROYED
@@ -290,6 +361,7 @@ mod tests {
         assert!(seen.contains(&DestructibleDamageStage::Compromised), "{seen:?}");
         assert!(app.world().get_entity(site).is_err(), "collapse must despawn via the funnel");
         assert!(app.world().resource::<StructuralCollapseQueue>().collapsed >= 1);
+        assert!(app.world().resource::<crate::construction::StructuralCascadeDump>().tiles_marked >= 1);
     }
 
     /// CLOSE-D1: water-legal buildings (placement rule) and dams (DamBody owns damage) are not
@@ -309,5 +381,61 @@ mod tests {
     #[test]
     fn disaster_proxy_flood_gate_constant_positive() {
         assert!(FLOOD_FOUNDATION_DEPTH_M > 0.0);
+    }
+
+    /// VD-3: flooding one foundation corner damages that column only; the site is not queued
+    /// for whole-pad demolish while other foundations stay dry.
+    #[test]
+    fn vd3_partial_corner_flood_does_not_queue_whole_site() {
+        use crate::strategic::{FootprintTiles, LayerType, SiteArchetype, SiteId};
+        let mut app = App::new();
+        let mut field = SurfaceWaterField::default();
+        field.allocate(0, 0, 8, 8, vec![0.0; 64], 0.0);
+        // Only SW corner tile is deep.
+        let i = field.idx(1, 1);
+        field.depth_m[i] = 3.0;
+        app.insert_resource(field);
+        app.init_resource::<StructuralCollapseQueue>();
+        app.insert_resource(one_second_clock());
+        let tiles: Vec<IVec2> = (1..4)
+            .flat_map(|y| (1..4).map(move |x| IVec2::new(x, y)))
+            .collect();
+        let mut roles = SiteStructuralRoles::default();
+        roles.ensure_building_default(&tiles);
+        let site = app
+            .world_mut()
+            .spawn((
+                PlannedSite {
+                    site_id: SiteId(3),
+                    origin: BuildSiteTile { x: 1, z: 1 },
+                    footprint: FootprintTiles { width: 3, depth: 3 },
+                    archetype: SiteArchetype::Factory,
+                    layer: LayerType::Surface,
+                    catalog_id: Some("factory_light_v1".into()),
+                    placement: None,
+                },
+                SiteFootprint {
+                    tiles: tiles.clone(),
+                    layer: LayerType::Surface,
+                },
+                roles,
+                DestructibleDamage::default(),
+                SiteColumnIntegrity::full(tiles.len()),
+            ))
+            .id();
+        app.add_systems(Update, flood_foundation_integrity_proxy_system);
+        for _ in 0..6 {
+            app.update();
+        }
+        assert!(
+            app.world().resource::<StructuralCollapseQueue>().tiles.is_empty(),
+            "partial corner flood must not demolish the whole pad"
+        );
+        // SW foundation column is the wet one.
+        let sw = tiles.iter().position(|t| *t == IVec2::new(1, 1)).unwrap();
+        let cols = app.world().get::<SiteColumnIntegrity>(site).expect("cols");
+        assert!(cols.columns[sw] < 0.5, "wet corner column should be damaged");
+        let ne = tiles.iter().position(|t| *t == IVec2::new(3, 3)).unwrap();
+        assert!(cols.columns[ne] > 0.9, "dry corner stays intact");
     }
 }

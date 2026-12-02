@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-VOXEL-DAMAGE-v2** |
-| **Status** | **IN PROGRESS** 2026-12-01 — **VD-0 + VD-D1 + VD-2 DONE**; **OCC-P5 DONE**; VD-1 eye **PARKED**; next **VD-3** |
+| **Status** | **IN PROGRESS** 2026-12-01 — **VD-0 + VD-D1 + VD-2 + VD-3 DONE**; **OCC-P5 DONE**; VD-1 eye **PARKED**; next **VD-4** |
 | **Builds on** | [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md) (ADOPTED core) · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) · archived charters in `docs/archive/2026-11-repo-cleanup/src-dev/` (`plan_destroy_t2_mask_v1`, `plan_struct_cascade_v1`, `plan_struct_role_v1`, `plan_debris_fx_v1`, `plan_disaster_proxy_v1`, `plan_stage_ring_v1`) |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) **#36** (VD-0 in W0 as a bug; remainder in W6). Board ids: **36.D1**, **36.1…36.8**, **36.D2**, **36.D3** |
 
@@ -49,7 +49,7 @@ Live board: [`coder_todos_v1.md`](coder_todos_v1.md) §3a. Pick order: **VD-D1 �
 | **36.D1** | **VD-D1** dam damage read (S) | Site/dam cards: Operational → Damaged → Breached → Failed from `DamBody` / `DestructibleDamage`; integrity %; broken columns; breach m³/s; event log | **DONE** — `construction/damage_read.rs`; dam ops + site card; escalate log to `PlayerEventLog` |
 | **36.1** | **VD-1** eye pass (M) | One sandbox/dam playcheck lights blast, collapse, cascade, flood proxy, fire collapse, rubble, dust; stills in `debug_runs/` | operator stills + dump counts | **PARKED** (dump/scenario gaps; revisit after OCC-P5/VD-3) |
 | **36.2** | **VD-2** save destruction (M) | Overlays for `GroundDeltaBook`, `BlastCraterBook`, column integrity, damage stages, mask | **DONE** — `io/save/destruction_overlay.rs` + hydrate chain; 7 unit tests green |
-| **36.3** | **VD-3** physical partial collapse (M) | Fire/flood write per-column integrity; cascade by span, not all-at-once | one burnt corner drops corner + span | **QUEUED** (needs OCC-P5) |
+| **36.3** | **VD-3** physical partial collapse (M) | Fire/flood write per-column integrity; cascade by span, not all-at-once | **DONE** — span-local cascade; flood/fire carve `SiteColumnIntegrity`; corner flood does not demolish whole pad |
 | **36.4** | **VD-4** flood flow force (M) | ½ρv² from water velocity on Foundation/Column | breach-path buildings take more damage than still water | **QUEUED** (= §5c #12) |
 | **36.D2** | **VD-D2** breach shape (M) | Damage per voxel cell (column × height band); ragged notch, spall, overhang fall | mid-dam hit is a ragged V/U, not straight slots | **QUEUED** |
 | **36.D3** | **VD-D3** breach erosion (M) | Flow erodes notch edges; breach area grows; debris to sediment | DamFlood notch widens in S7; re-capture DF-10 | **QUEUED** (after VD-4) |
@@ -58,7 +58,7 @@ Live board: [`coder_todos_v1.md`](coder_todos_v1.md) §3a. Pick order: **VD-D1 �
 | **36.7** | **VD-7** upload budget (M) | Dirty-rect mask upload; Tier 1–3 budgets | battle tick under frame budget | **QUEUED** |
 | **36.8** | **VD-8** units in damage model (M) | Rubble cover; vehicle damage shells → #39 wrecks | infantry in rubble take fewer casualties | **QUEUED** |
 
-Out of scope (still deferred): PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, screen-space heat distortion.
+Out of scope here: PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, heat distortion — re-judged and sliced in [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) (DX-1…6; mesh shaders / Hi-Z / per-unit volumes parked).
 
 ## 3. Rules
 
