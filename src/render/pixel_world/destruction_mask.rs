@@ -166,12 +166,28 @@ impl DestructionMaskBook {
     }
 }
 
-/// STAGE-RING — presentation upload tiers. Tier 0 (destruction mask) never skips.
+/// Default per-frame byte budget for Tier 2+ presentation uploads (VD-7).
+pub const PRESENTATION_TIER2_BYTES_BUDGET: u32 = 256 * 1024;
+
+/// STAGE-RING — presentation upload tiers.
+///
+/// | Tier | Content | Gate |
+/// |---|---|---|
+/// | 0 | Destruction mask | always |
+/// | 1 | On-frustum remesh priority (`CHUNKS_PER_FRAME`) | remesh drain |
+/// | 2 | Scorch / ground scar / off-frustum | [`tier2_budget_exhausted`] |
+/// | 3 | Bake / cold staging | deferred frames |
 #[derive(Resource, Debug, Clone)]
 pub struct PresentationUploadRing {
-    /// When true, Tier 2+ field uploads may defer (future). Tier 0 ignores this.
+    /// When true, Tier 2+ field uploads may defer. Tier 0 ignores this.
     pub tier2_budget_exhausted: bool,
     pub tier0_mask_uploads: u64,
+    /// Soft byte budget for Tier 2+ work this frame.
+    pub bytes_budget: u32,
+    /// Bytes attributed so far this frame (mask cells × 4 + scar cells).
+    pub bytes_spent: u32,
+    /// Cells written in the last Tier-0 dirty-rect upload.
+    pub last_tier0_cells: u32,
 }
 
 impl Default for PresentationUploadRing {
@@ -179,8 +195,67 @@ impl Default for PresentationUploadRing {
         Self {
             tier2_budget_exhausted: false,
             tier0_mask_uploads: 0,
+            bytes_budget: PRESENTATION_TIER2_BYTES_BUDGET,
+            bytes_spent: 0,
+            last_tier0_cells: 0,
         }
     }
+}
+
+impl PresentationUploadRing {
+    /// Charge bytes toward the Tier-2 soft budget (never blocks Tier 0).
+    pub fn charge(&mut self, bytes: u32) {
+        self.bytes_spent = self.bytes_spent.saturating_add(bytes);
+        if self.bytes_spent >= self.bytes_budget {
+            self.tier2_budget_exhausted = true;
+        }
+    }
+}
+
+/// Reset Tier-2 spend at the start of each presentation frame (VD-7).
+pub fn begin_presentation_upload_frame(mut ring: ResMut<PresentationUploadRing>) {
+    ring.bytes_spent = 0;
+    ring.tier2_budget_exhausted = false;
+    ring.last_tier0_cells = 0;
+}
+
+/// Inclusive dirty AABB cell count.
+#[must_use]
+pub fn dirty_rect_cell_count(dirty: (UVec2, UVec2)) -> u32 {
+    let (lo, hi) = dirty;
+    let w = hi.x.saturating_sub(lo.x).saturating_add(1);
+    let h = hi.y.saturating_sub(lo.y).saturating_add(1);
+    w.saturating_mul(h)
+}
+
+/// Fill RGBA8 mask pixels for an inclusive dirty AABB (CPU side of Tier-0 upload).
+pub fn fill_mask_dirty_rect(data: &mut [u8], cells: &[u8], width: u32, dirty: (UVec2, UVec2)) -> u32 {
+    let w = width as usize;
+    if w == 0 || data.len() < w * 4 {
+        return 0;
+    }
+    let (lo, hi) = dirty;
+    let x0 = lo.x.min(width.saturating_sub(1)) as usize;
+    let y0 = lo.y as usize;
+    let x1 = hi.x.min(width.saturating_sub(1)) as usize;
+    let y1 = hi.y as usize;
+    let h = cells.len() / w.max(1);
+    let mut written = 0u32;
+    for y in y0..=y1.min(h.saturating_sub(1)) {
+        for x in x0..=x1 {
+            let s = cells[y * w + x];
+            let i = (y * w + x) * 4;
+            if i + 3 >= data.len() {
+                return written;
+            }
+            data[i] = s;
+            data[i + 1] = 0;
+            data[i + 2] = 0;
+            data[i + 3] = 255;
+            written = written.saturating_add(1);
+        }
+    }
+    written
 }
 
 /// GPU Image handle for the mask (sampled by [`super::ground_material::PixelWorldGroundMaterial`]).
@@ -263,7 +338,10 @@ pub fn upload_destruction_mask_gpu(
 ) {
     // STAGE-RING Tier 0: never gated by `tier2_budget_exhausted`.
     let _ = ring.tier2_budget_exhausted;
-    if book.dirty.is_none() || book.width == 0 || book.height == 0 {
+    let Some(dirty) = book.dirty else {
+        return;
+    };
+    if book.width == 0 || book.height == 0 {
         return;
     }
     if gpu.image == Handle::default() {
@@ -280,20 +358,14 @@ pub fn upload_destruction_mask_gpu(
     if data.len() < w * h * 4 {
         data.resize(w * h * 4, 0);
     }
-    // Full upload when dirty (mask is tiny vs remesh); keeps VS in sync same frame.
-    for y in 0..h {
-        for x in 0..w {
-            let s = book.cells[y * w + x];
-            let i = (y * w + x) * 4;
-            data[i] = s;
-            data[i + 1] = 0;
-            data[i + 2] = 0;
-            data[i + 3] = 255;
-        }
-    }
+    // VD-7: dirty-rect only — keep VS in sync without walking the whole map.
+    let cells = fill_mask_dirty_rect(data, &book.cells, book.width, dirty);
     gpu.uploaded_revision = book.revision;
     book.dirty = None;
     ring.tier0_mask_uploads = ring.tier0_mask_uploads.saturating_add(1);
+    ring.last_tier0_cells = cells;
+    // Charge Tier-0 spend so Tier 2 knows the frame is already busy (never skips Tier 0).
+    ring.charge(cells.saturating_mul(4));
 }
 
 #[cfg(test)]
@@ -358,5 +430,34 @@ mod tests {
             !upload.contains("if ring.tier2_budget_exhausted"),
             "Tier 0 must not skip when Tier-2 budget is exhausted"
         );
+    }
+
+    #[test]
+    fn vd7_dirty_rect_fill_only_touches_aabb() {
+        let mut book = DestructionMaskBook::default();
+        book.ensure_size(8, 8);
+        book.dirty = None;
+        book.mark_tile(2, 3, MASK_DAMAGED);
+        book.mark_tile(3, 3, MASK_DESTROYED);
+        let dirty = book.dirty.expect("dirty");
+        assert_eq!(dirty_rect_cell_count(dirty), 2);
+        let mut data = vec![9u8; 8 * 8 * 4];
+        let n = fill_mask_dirty_rect(&mut data, &book.cells, 8, dirty);
+        assert_eq!(n, 2);
+        assert_eq!(data[(3 * 8 + 2) * 4], MASK_DAMAGED);
+        assert_eq!(data[(3 * 8 + 3) * 4], MASK_DESTROYED);
+        assert_eq!(data[0], 9, "outside dirty rect stays untouched");
+    }
+
+    #[test]
+    fn vd7_charge_sets_tier2_exhausted() {
+        let mut ring = PresentationUploadRing {
+            bytes_budget: 100,
+            ..Default::default()
+        };
+        ring.charge(50);
+        assert!(!ring.tier2_budget_exhausted);
+        ring.charge(50);
+        assert!(ring.tier2_budget_exhausted);
     }
 }

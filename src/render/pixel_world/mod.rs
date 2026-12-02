@@ -38,7 +38,7 @@ mod water_gpu;
 
 pub use destruction_mask::{
     DestructionMaskBook, DestructionMaskGpu, PresentationUploadRing, MASK_DAMAGED, MASK_DESTROYED,
-    MASK_INTACT,
+    MASK_INTACT, PRESENTATION_TIER2_BYTES_BUDGET,
 };
 pub use ground_material::{PixelWorldGroundMaterial, PixelWorldGroundMaterialHandle};
 pub use ground_scar::{pack_scar_u8, GroundScarGpu, GROUND_SCAR_FULL_M};
@@ -137,8 +137,11 @@ impl Plugin for PixelWorldViewPlugin {
                         .after(crate::terrain::ground_deform::GroundDeformSet::Drain)
                         // WM-5: patch water[] from the chunks the field moved this frame.
                         .after(crate::systems::water::publish_water_dirty_feed_system),
+                    destruction_mask::begin_presentation_upload_frame
+                        .run_if(crate::gui::in_simulation_or_editor_map),
                     destruction_mask::ensure_destruction_mask_size
                         .after(field::sync_pixel_world_terrain_field)
+                        .after(destruction_mask::begin_presentation_upload_frame)
                         .run_if(crate::gui::in_simulation_or_editor_map),
                     crate::construction::cascade_mask_from_roles_system
                         .after(destruction_mask::ensure_destruction_mask_size)
@@ -148,6 +151,7 @@ impl Plugin for PixelWorldViewPlugin {
                         .run_if(crate::gui::in_simulation_or_editor_map),
                     ground_scar::sync_ground_scar_field
                         .after(crate::terrain::ground_deform::GroundDeformSet::Drain)
+                        .after(destruction_mask::upload_destruction_mask_gpu)
                         .run_if(crate::gui::in_simulation_or_editor_map),
                     camera::pixel_world_rotate_input_system
                         .before(crate::gui::MapCameraSystemSet::ApplyInput)

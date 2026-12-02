@@ -10,6 +10,7 @@ use bevy::render::render_resource::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
 };
 
+use super::destruction_mask::PresentationUploadRing;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::terrain::ground_deform::{GroundDeltaBook, GroundDeltaJournal};
 
@@ -82,6 +83,7 @@ pub fn sync_ground_scar_field(
     journal: Option<Res<GroundDeltaJournal>>,
     params: Res<WorldGenParams>,
     field: Option<Res<super::PixelWorldTerrainField>>,
+    ring: Option<ResMut<PresentationUploadRing>>,
     mut gpu: ResMut<GroundScarGpu>,
     mut images: ResMut<Assets<Image>>,
     mut cursor: Local<(u64, u64)>,
@@ -98,7 +100,8 @@ pub fn sync_ground_scar_field(
         .unwrap_or(0)
         .max(params.height)
         .max(1);
-    if gpu.image == Handle::default() || gpu.width != w || gpu.height != h {
+    let needs_alloc = gpu.image == Handle::default() || gpu.width != w || gpu.height != h;
+    if needs_alloc {
         gpu.image = images.add(make_scar_image(w, h));
         gpu.width = w;
         gpu.height = h;
@@ -118,6 +121,14 @@ pub fn sync_ground_scar_field(
     if !journal_changed && !size_mismatch && gpu.uploaded_revision > 0 {
         return;
     }
+    // VD-7 Tier 2: defer scar refreshes when the frame budget is already spent (first fill always runs).
+    if gpu.uploaded_revision > 0
+        && ring
+            .as_ref()
+            .is_some_and(|r| r.tier2_budget_exhausted)
+    {
+        return;
+    }
     let Some(mut img) = images.get_mut(&gpu.image) else {
         return;
     };
@@ -131,16 +142,20 @@ pub fn sync_ground_scar_field(
     if data.len() != gw * gh {
         return;
     }
-    // Full rebuild (scar is cheap R8; journal overrun / resize is uncommon).
+    let mut written = 0u32;
     for y in 0..gh.min(bh) {
         for x in 0..gw.min(bw) {
             data[y * gw + x] = pack_scar_u8(book.delta_m[y * bw + x]);
+            written = written.saturating_add(1);
         }
     }
     if let Some(j) = journal.as_ref() {
         *cursor = (j.seq, j.epoch);
     }
     gpu.uploaded_revision = gpu.uploaded_revision.wrapping_add(1);
+    if let Some(mut ring) = ring {
+        ring.charge(written);
+    }
 }
 
 #[cfg(test)]
