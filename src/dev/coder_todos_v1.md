@@ -17,7 +17,7 @@ Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is le
 
 | # | Item | Plan | Status / what is left |
 |:---|:---|:---|:---|
-| 36 | Voxel damage queue — next **VD-D3** breach erosion | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **PARTIAL** — VD-0…4 + D2 done; VD-1 parked; VD-D3 … VD-8 open |
+| 36 | Voxel damage queue — next **VD-5** repair | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **PARTIAL** — VD-0…4 + D2/D3 done; VD-1 parked; VD-5 … VD-8 open |
 | 11 | Map editor brush + scenario Load / Run / Stop | sequence W4 · §6 #4 | **OPEN** — `emit_editor_tile_commit_for_brush` has no callers; nothing sends map save/load; `scenario_script_panel.rs` is empty stubs |
 | 40–46 | New programs (render extras, UI polish, physics, world scale, 3D units, air defence, drones) — lanes + pickup order | §3.0 | **OPEN** — start with lane M (measure), then lanes A–F in parallel |
 | 24 | Warnings clean + push | — | **OPEN** — lib test build carries ~14 warnings (unused imports in `ai/faction/infrastructure.rs`, `gui/world_presentation_mode.rs`, `construction/power_lines/mod.rs`, …) |
@@ -44,7 +44,7 @@ Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is le
 Blast writer stays `construction/blast.rs`; demolish stays the terminal funnel.
 
 ```text
-VD-D3 erosion → VD-5 repair → VD-6 ground read → VD-7 upload budget → VD-8 units/wrecks (#39)
+VD-5 repair → VD-6 ground read → VD-7 upload budget → VD-8 units/wrecks (#39)
 ```
 
 | Id | Phase | Size | Deps | Status |
@@ -52,7 +52,7 @@ VD-D3 erosion → VD-5 repair → VD-6 ground read → VD-7 upload budget → VD
 | 36.3 | VD-3 physical partial collapse (fire/flood per column + cascade by span) | M | OCC-P5 done | **DONE** 12-01 |
 | 36.4 | VD-4 flood flow force ½ρv² (also §6 #12) | M | DamFlood | **DONE** 12-01 |
 | 36.D2 | VD-D2 ragged dam breach notch | M | VD-1 eye preferred | **DONE** 12-01 |
-| 36.D3 | VD-D3 breach erosion widens notch; re-score DF-10 | M | VD-4 | **OPEN — next** |
+| 36.D3 | VD-D3 breach erosion widens notch; re-score DF-10 | M | VD-4 | **DONE** 12-01 (DF-10 re-capture residual) |
 | 36.5 | VD-5 repair + clear rubble + rebuild | M | trucks | **OPEN** |
 | 36.6 | VD-6 ground read (crater/rubble tint + move cost) | S–M | VD-1 | **OPEN** |
 | 36.7 | VD-7 destruction-mask upload budget | M | perf | **OPEN** |

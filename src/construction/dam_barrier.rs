@@ -42,6 +42,9 @@ pub struct DamBody {
     /// one it is a storage / flood-control dam (gates and outlets only). Set from the catalog row on
     /// commit (or by the powerhouse upgrade); construction is the only writer.
     pub powerhouse: bool,
+    /// Powerhouse structure 1 = intact → 0 = wrecked. Flood water over the toe (a breach wave
+    /// pouring out over it) batters it; the turbines trip with it. Construction is the only writer.
+    pub powerhouse_integrity_01: f32,
     pub barrier_installed: bool,
     /// Aggregate structural integrity 1 = intact → 0 = collapsed (DF-8).
     pub integrity_01: f32,
@@ -57,6 +60,7 @@ impl Default for DamBody {
             crest_m: 40.0,
             half_span: 6,
             powerhouse: false,
+            powerhouse_integrity_01: 1.0,
             barrier_installed: false,
             integrity_01: 1.0,
             damage_stage: DestructibleDamageStage::Intact,
@@ -307,6 +311,16 @@ pub fn default_crest_m_for_kind(kind: DamKind) -> f32 {
 /// DF-8: flow-driven erosion on dam columns. Embankment erodes above critical velocity;
 /// concrete/gravity only past a higher threshold. Returns mean integrity.
 #[must_use]
+#[must_use]
+fn dam_flow_erosion_params(kind: DamKind) -> (f32, f32) {
+    match kind {
+        DamKind::Embankment | DamKind::Coffer => (0.8_f32, 0.045_f32),
+        DamKind::Weir => (1.4, 0.02),
+        DamKind::Gravity | DamKind::Buttress => (2.5, 0.008),
+        DamKind::Arch => (3.0, 0.005),
+    }
+}
+
 pub fn erode_dam_columns_by_flow(
     columns: &mut [f32],
     kind: DamKind,
@@ -320,12 +334,7 @@ pub fn erode_dam_columns_by_flow(
             columns.iter().copied().sum::<f32>() / columns.len() as f32
         };
     }
-    let (v_crit, rate) = match kind {
-        DamKind::Embankment | DamKind::Coffer => (0.8_f32, 0.045_f32),
-        DamKind::Weir => (1.4, 0.02),
-        DamKind::Gravity | DamKind::Buttress => (2.5, 0.008),
-        DamKind::Arch => (3.0, 0.005),
-    };
+    let (v_crit, rate) = dam_flow_erosion_params(kind);
     let excess = (flow_speed_m_s - v_crit).max(0.0);
     if excess <= 0.0 {
         return columns.iter().copied().sum::<f32>() / columns.len() as f32;
@@ -335,6 +344,50 @@ pub fn erode_dam_columns_by_flow(
         *c = (*c - loss).clamp(0.0, 1.0);
     }
     columns.iter().copied().sum::<f32>() / columns.len() as f32
+}
+
+/// VD-D3: lateral undercutting — flow through an open notch also chips the taller neighbours,
+/// so the breach widens instead of only deepening the same slot.
+///
+/// Returns total integrity lost across the span (for sediment / debris accounting).
+#[must_use]
+pub fn widen_breach_notch_by_flow(
+    columns: &mut [f32],
+    speeds: &[f32],
+    kind: DamKind,
+    dt_s: f32,
+) -> f32 {
+    let n = columns.len().min(speeds.len());
+    if n < 2 || dt_s <= 0.0 {
+        return 0.0;
+    }
+    let (v_crit, rate) = dam_flow_erosion_params(kind);
+    // Copy speeds so we can apply edge chips without order bias.
+    let mut edge_loss = vec![0.0f32; n];
+    for i in 0..n {
+        let excess = (speeds[i] - v_crit).max(0.0);
+        if excess <= 0.0 || columns[i] > 0.55 {
+            // Only an already-opened notch (low column) undercuts its neighbours.
+            continue;
+        }
+        let chip = (excess * rate * 0.55 * dt_s).clamp(0.0, 0.12);
+        if i > 0 {
+            edge_loss[i - 1] = edge_loss[i - 1].max(chip);
+        }
+        if i + 1 < n {
+            edge_loss[i + 1] = edge_loss[i + 1].max(chip);
+        }
+    }
+    let mut total = 0.0f32;
+    for i in 0..n {
+        if edge_loss[i] <= 0.0 {
+            continue;
+        }
+        let before = columns[i];
+        columns[i] = (columns[i] - edge_loss[i]).clamp(0.0, 1.0);
+        total += before - columns[i];
+    }
+    total
 }
 
 /// Velocity (m/s) of water crossing each dam column, from the water field (DF-8).
@@ -407,6 +460,59 @@ fn turbine_availability_caps(integrity_01: f32) -> [f32; crate::systems::water::
     }
 }
 
+/// Tiles of a hydro dam's powerhouse: the row just downstream (−y) of the dam footprint, across
+/// the middle of its span (sim damage and the voxel model use the same cells).
+#[must_use]
+pub fn dam_powerhouse_tiles(dam_tiles: &[IVec2]) -> Vec<IVec2> {
+    let Some(min_y) = dam_tiles.iter().map(|t| t.y).min() else {
+        return Vec::new();
+    };
+    let (x_lo, x_hi) = dam_tiles.iter().fold((i32::MAX, i32::MIN), |(a, b), t| (a.min(t.x), b.max(t.x)));
+    let cx = (x_lo + x_hi + 1) as f32 * 0.5;
+    let half_w = ((x_hi - x_lo + 1) as f32 * 0.3).clamp(1.0, 2.5);
+    let (a, b) = ((cx - half_w).round() as i32, (cx + half_w).round() as i32);
+    (a.max(x_lo)..b.min(x_hi + 1)).map(|x| IVec2::new(x, min_y - 1)).collect()
+}
+
+/// Flood depth (m) over the powerhouse tiles that starts damage: well above normal tailwater (the
+/// hall stands in the tailrace, so ordinary river depth there is by design).
+pub const POWERHOUSE_FLOOD_DEPTH_M: f32 = 7.0;
+/// Extra depth over [`POWERHOUSE_FLOOD_DEPTH_M`] that wrecks it outright.
+pub const POWERHOUSE_FLOOD_WRECK_M: f32 = 8.0;
+/// Integrity lost per sim second at the wreck depth (lower depths scale down): a breach wave
+/// pouring over the toe takes it apart in about a minute, a brief surge only scars it.
+pub const POWERHOUSE_FLOOD_LOSS_PER_S: f32 = 1.0 / 60.0;
+
+/// Integrity after `dt_s` seconds of `depth_m` flood over the powerhouse (never recovers).
+#[must_use]
+pub fn powerhouse_integrity_after_flood(integrity: f32, depth_m: f32, dt_s: f32) -> f32 {
+    let over = ((depth_m - POWERHOUSE_FLOOD_DEPTH_M) / POWERHOUSE_FLOOD_WRECK_M).clamp(0.0, 1.0);
+    (integrity - over * POWERHOUSE_FLOOD_LOSS_PER_S * dt_s.max(0.0)).clamp(0.0, 1.0)
+}
+
+/// Breach / overtopping water pouring over a hydro dam's toe batters its powerhouse (the
+/// powerhouse is open to the water: the flood runs over it, not around it).
+pub fn flood_damage_dam_powerhouse_system(
+    water: crate::systems::water::WaterTileProbe,
+    clock: Res<crate::systems::sim_control::SimStepClock>,
+    mut dams: Query<(&mut DamBody, &SiteFootprint)>,
+) {
+    if !water.seeded() || clock.due == 0 {
+        return;
+    }
+    let dt_s = clock.step_micros.saturating_mul(u64::from(clock.due)) as f32 * 1e-6;
+    for (mut body, fp) in &mut dams {
+        if !body.powerhouse || body.powerhouse_integrity_01 <= 0.0 {
+            continue;
+        }
+        let depth = dam_powerhouse_tiles(&fp.tiles).into_iter().map(|t| water.depth_m(t)).fold(0.0_f32, f32::max);
+        let next = powerhouse_integrity_after_flood(body.powerhouse_integrity_01, depth, dt_s);
+        if next < body.powerhouse_integrity_01 {
+            body.powerhouse_integrity_01 = next;
+        }
+    }
+}
+
 /// When dam integrity falls, trip hydro units offline so the operator must augment
 /// release via mid/low outlets (or risk overtop). Writes site [`DamControl`] only
 /// (construction must not depend on scenario resources).
@@ -415,7 +521,12 @@ pub fn derate_turbines_from_dam_damage_system(mut dams: Query<(&DamBody, &mut Da
         if !body.powerhouse {
             continue;
         }
-        let caps = turbine_availability_caps(body.integrity_01);
+        // The dam structure and the powerhouse both trip units; the worse one wins.
+        let (dam, house) = (
+            turbine_availability_caps(body.integrity_01),
+            turbine_availability_caps(body.powerhouse_integrity_01),
+        );
+        let caps: [f32; crate::systems::water::DAM_TURBINE_UNIT_COUNT] = std::array::from_fn(|i| dam[i].min(house[i]));
         for (i, t) in ctrl.turbines.iter_mut().enumerate() {
             t.available01 = t.available01.min(caps[i]);
         }
@@ -470,6 +581,9 @@ pub fn dam_integrity_progress_system(
             for (col, v) in body.column_integrity.iter_mut().zip(&speeds) {
                 let _ = erode_dam_columns_by_flow(std::slice::from_mut(col), kind, *v, dt);
             }
+            // VD-D3: flow through the notch undercuts adjacent columns → breach widens.
+            let _widened =
+                widen_breach_notch_by_flow(&mut body.column_integrity, &speeds, kind, dt);
             let n = body.column_integrity.len().max(1) as f32;
             body.integrity_01 = body.column_integrity.iter().sum::<f32>() / n;
             body.damage_stage = crate::construction::demolish::destructible_stage_from_integrity(
@@ -827,6 +941,23 @@ mod tests {
     }
 
     #[test]
+    fn breach_flood_over_the_toe_wrecks_the_powerhouse_tailwater_does_not() {
+        // Ordinary tailwater: no loss however long.
+        assert_eq!(powerhouse_integrity_after_flood(1.0, 3.5, 3600.0), 1.0);
+        // Breach wave at the wreck depth for a minute: gone.
+        let wave = POWERHOUSE_FLOOD_DEPTH_M + POWERHOUSE_FLOOD_WRECK_M;
+        assert!(powerhouse_integrity_after_flood(1.0, wave, 60.0) <= 1e-4);
+        // A shallower surge only scars it.
+        let scar = powerhouse_integrity_after_flood(1.0, POWERHOUSE_FLOOD_DEPTH_M + 2.0, 20.0);
+        assert!(scar > 0.8 && scar < 1.0, "{scar}");
+        // The powerhouse row sits just downstream of the dam, across the middle of its span.
+        let dam: Vec<IVec2> = (154..166).flat_map(|x| [IVec2::new(x, 159), IVec2::new(x, 160)]).collect();
+        let ph = dam_powerhouse_tiles(&dam);
+        assert!(!ph.is_empty() && ph.iter().all(|t| t.y == 158), "{ph:?}");
+        assert!(ph.iter().any(|t| t.x == 160), "covers the river axis: {ph:?}");
+    }
+
+    #[test]
     fn hydro_dam_rows_carry_a_powerhouse_and_stay_dams() {
         use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
         let reg = load_building_definitions_from_dir(default_buildings_dir());
@@ -993,5 +1124,16 @@ mod tests {
             c_mean > mean1,
             "gravity concrete resists more than embankment at same flow"
         );
+    }
+
+    #[test]
+    fn vd_d3_notch_flow_widens_adjacent_columns() {
+        // Open mid notch with fast flow; abutments start intact — undercutting chips them.
+        let mut cols = vec![1.0, 1.0, 0.2, 1.0, 1.0];
+        let speeds = vec![0.0, 0.0, 3.5, 0.0, 0.0];
+        let lost = widen_breach_notch_by_flow(&mut cols, &speeds, DamKind::Embankment, 20.0);
+        assert!(lost > 0.0, "edge chip should remove integrity");
+        assert!(cols[1] < 1.0 && cols[3] < 1.0, "neighbours of the notch must erode: {cols:?}");
+        assert!((cols[0] - 1.0).abs() < 1e-4, "far abutment stays until the notch reaches it");
     }
 }
