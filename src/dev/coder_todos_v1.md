@@ -1,6 +1,6 @@
 # Open work board
 
-**Updated:** 2026-12-01 · **Branch:** `master` · **Bevy 0.20**.
+**Updated:** 2026-12-02 · **Branch:** `master` · **Bevy 0.20**.
 
 Only work still **to do** or **partly done** lives here. Each row links the plan that owns the detail.
 When a row is finished, move it (with date / commit) to the done log:
@@ -11,6 +11,24 @@ When a row is finished, move it (with date / commit) to the done log:
 
 Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is left is written) · **BLOCKED** needs something outside the code · **PARKED** waiting on a decision.
 
+### Next wave (12-02 evening) — parallel lanes, no shared files
+
+Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgrade/hydro · DX-5 · DX-2 · UI-1 · PH-8a · AD-0 · DR-2 · U-1 · research knowledge-flow · APS Vehicles lane shell (S1).
+
+| Lane | Next slice | Why now | Owner files |
+|:---|:---|:---|:---|
+| **P0 — player-visible** | **UI-3** finish tray rebuild → **UI-2** top strip | Diag gone; tokens ready; blocks AD-11 Air tab | `gui/hud`, `gui/style` |
+| **A — scale** | **PH-1** one `SimStepClock` for fire/atmosphere/steering | Unlocks PH-2 / WS-1; determinism before scale | `systems/fire`, `systems/water`, nav, atmosphere |
+| **E — air** | **AD-1…AD-5 DONE** → **AD-9** scoring (or AD-6/7/8/11 with lane C) | Tracks / sites / PN engagement / AI planner ship; next matrix bands or presentation | `combat/air_defense/`, scenario |
+| **F — drones** | **DR-0** unified `air_vehicles_v1.ron` **with** AD-1 (shared catalog contract, not parallel edit of ballistics) | DR-2 research done; catalog is the join point | `assets/configs` + thin combat readers |
+| **D — units** | **U-2** instanced vehicle layer | U-1 grammar/mesher done; shares cull kernel idea with DX-3 — **U-2 owns first** | `presentation/`, pixel_world instances |
+| **B — render** | **DX-3** GPU trees **after** U-2 lands the shared cull, **or** **DX-4** debris if U-2 owns the kernel | DX-2/5 done | `render/pixel_world` |
+| **APS side** | **V2** bind civ_truck atlas → `truck_view` · close S1 promote gates | Studio Vehicles tab exists; engine still proxies | `presentation/truck_view`, registry |
+| **Research / eng** | **PLAN-ENGINEERING-QUALITY-FLOWS** EQ-0…5 **ADOPTED** 12-02 | Hybrid DP flows + doctrine + Eng window/tray | `research/engineering.rs`, `gui/hud/engineering_console.rs` |
+| **Ops residual** | dam `perf.debug.*` baseline compare · bridge/powerhouse eye · #24 warnings | cheap, operator-gated | playcheck / lib warnings |
+
+**Do not start yet:** AD-11 (needs UI-2/3) · DR-1 (needs AD-1 + catalog) · WS-1 (after PH-1) · U-6 Blender (after U-2/U-5).
+
 ---
 
 ## 1. Up next
@@ -18,25 +36,26 @@ Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is le
 | # | Item | Plan | Status / what is left |
 |:---|:---|:---|:---|
 | 36 | Voxel damage queue | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **DONE** 12-01 — VD-0…8 + D2/D3; VD-1 parked; vehicle shells → #39; DF-10 re-capture residual |
+| — | Play-review residual (hydro upgrade funnel + glyph + catalog prune) | §2 below | **DONE** 12-02 |
+| 40–46 | New programs (render extras, UI polish, physics, world scale, 3D units, air defence, drones) — lanes + pickup order | §3.0 | **OPEN** — entry slices largely landed 12-02; **next wave** = UI-3→UI-2 · PH-1 · AD-1(+DR-0) · U-2 · truck_view V2 (see § Next wave) |
 | 11 | Map editor brush + scenario Load / Run / Stop | sequence W4 · §6 #4 | **OPEN** — `emit_editor_tile_commit_for_brush` has no callers; nothing sends map save/load; `scenario_script_panel.rs` is empty stubs |
-| 40–46 | New programs (render extras, UI polish, physics, world scale, 3D units, air defence, drones) — lanes + pickup order | §3.0 | **OPEN** — start with lane M (measure), then lanes A–F in parallel |
-| 24 | Warnings clean + push | — | **OPEN** — lib test build carries ~14 warnings (unused imports in `ai/faction/infrastructure.rs`, `gui/world_presentation_mode.rs`, `construction/power_lines/mod.rs`, …) |
+| 24 | Warnings clean + push | — | **OPEN** — lib test build carries unused-import / noop-clone warnings |
 
 ## 2. Fixes found 2026-12-01 (DamFlood play review)
 
 | Item | Where | Status / what is left |
 |:---|:---|:---|
-| Trucks jump: an unreachable leg "holds" ~8 s then the truck snaps to the destination — the hold route's 1e-4 m/s cap is floored to 0.1 m/s in `TruckRoute::time_s` | `economy/logistics/routes.rs` `time_s`; `systems/navigation/road_vehicles_motion.rs` hold route | **OPEN** — treat unreachable as unreachable (not a short wait); check dam-site corner (154,159) on the abutment |
-| Trucks jump sideways when roads change mid-leg (route swapped, same time fraction); straight line until the planner reaches a pair | `road_vehicles_motion.rs` waypoint sync | **OPEN** — re-project onto the new route or re-time the leg |
-| Trucks move in steps (fraction only changes on order ticks); fast speeds teleport | `orders/model.rs` leg fraction; `presentation/truck_view.rs` | **OPEN** — interpolate between ticks |
-| Truck targets are site footprint corners, not centres | `economy/site_placement.rs` `site_world_position` | **OPEN** |
-| Minimap view frame is the 2D tactical box, not the 3D camera's ground footprint | `gui/minimap_viewport_frame.rs` | **OPEN** — use `PixelWorldCameraFrame` when active |
-| Minimap logistics / construction heat specks are placed by edge-id hash, not position | `render/minimap_compositor/composite.rs` | **OPEN** — make geographic or remove |
-| Play UI has a **Diag** tab in the bottom bar (AGENTS "Play UI only") | bottom tray | **OPEN** — remove or move to dev |
-| Lib test `cpu_minimap_raster_skipped_on_main_sim_gpu_path` fails | `render/tile_world_fallback.rs` | **OPEN** — check on a clean tree; likely pre-existing |
+| Trucks jump: an unreachable leg "holds" ~8 s then the truck snaps to the destination — the hold route's 1e-4 m/s cap is floored to 0.1 m/s in `TruckRoute::time_s` | `economy/logistics/routes.rs` `time_s`; `systems/navigation/road_vehicles_motion.rs` hold route | **DONE** 12-02 — unreachable → `PlannedLeg::unreachable` / no crawl stub; `time_s` floors at 1e-6 only (game-wide) |
+| Trucks jump sideways when roads change mid-leg (route swapped, same time fraction); straight line until the planner reaches a pair | `road_vehicles_motion.rs` waypoint sync | **DONE** 12-02 — re-project `draw_fraction` onto new polyline |
+| Trucks move in steps (fraction only changes on order ticks); fast speeds teleport | `orders/model.rs` leg fraction; `presentation/truck_view.rs` | **DONE** 12-02 — `advance_truck_draw_fraction_system` + presentation reads `draw_fraction` |
+| Truck targets are site footprint corners, not centres | `economy/site_placement.rs` `site_world_position` | **DONE** 12-02 — `site_world_centre` for spawn/transform |
+| Minimap view frame is the 2D tactical box, not the 3D camera's ground footprint | `gui/minimap_viewport_frame.rs` | **DONE** 12-02 — prefer `PixelWorldCameraFrame` ground footprint when active |
+| Minimap logistics / construction heat specks are placed by edge-id hash, not position | `render/minimap_compositor/composite.rs` | **DONE** 12-02 — geographic sample from `TransportEdgeDirectory` control points |
+| Play UI has a **Diag** tab in the bottom bar (AGENTS "Play UI only") | bottom tray | **DONE** 12-02 — removed from tray enum / spawn |
+| Lib test `cpu_minimap_raster_skipped_on_main_sim_gpu_path` fails | `render/tile_world_fallback.rs` | **DONE** 12-02 — passes on clean tree |
 | Debug perf rows fail (`perf.debug.avg_ms` 71, `p95_ms` 191) on `--scene dam` | playcheck | **OPEN** — compare against an older run before treating as a regression |
-| Hydro: old separate `hydro_powerhouse` / `hydro_plant_v1` rows + id aliases still in catalog | `utility_infrastructure_role.rs`, `assets/configs/buildings/` | **OPEN** — remove once nothing loads them |
-| Hydro dams have no world-map glyph; AI never orders the powerhouse upgrade | `render/world_map_network_mesh.rs`; AI | **OPEN** |
+| Hydro: old separate `hydro_powerhouse` / `hydro_plant_v1` rows + id aliases still in catalog | `utility_infrastructure_role.rs`, `assets/configs/buildings/` | **DONE** 12-02 — deleted standalone JSON; aliases → `dam_*_hydro_v1` |
+| Hydro dams have no world-map glyph; AI never orders the powerhouse upgrade | `render/world_map_network_mesh.rs`; AI; `construction/site_upgrade.rs` | **DONE** 12-02 — wired upgrade funnel + dam-card / AI enqueue + flat-map hydro glyph |
 | Eye-check: paved road bridge in DamFlood after the deck ramp fix; powerhouse model at the dam toe | `--test dam` | **OPEN** (gravel crossing checked) |
 
 ## 3. Voxel damage queue — [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) (#36)
@@ -68,12 +87,12 @@ first OPEN slice whose deps are done. Plan detail lives in each plan; the slice 
 | Lane | Program (#) | Owner agent | Entry slice | Then | Blocked by / shares with |
 |:---|:---|:---|:---|:---|:---|
 | **M — measure (do first, one slice)** | #40 DX-1 + #42 PH-0 + #43 WS-0 | coder | one combined slice: frame / draw / remesh counts, per-system ms, `bigmap` 1248² + `hugemap` 3424² stress scenes | feeds every lane below | **DONE** 12-01 (multi-front / paging content residual) |
-| **A — scale core** | #42 physics → #43 world scale | coder (sim) | PH-8a fire scale | PH-1 one clock → PH-2 mover grid → WS-1 chunk-only terrain → PH-3 → WS-2 residency + paging → PH-4 → WS-3 → WS-4 → PH-6 → WS-5 / WS-7 → WS-6 → WS-8 → WS-9 | lane M; owns `systems/water`, `systems/fire`, `systems/navigation`, `terrain/`, `io/save` |
+| **A — scale core** | #42 physics → #43 world scale | coder (sim) | PH-8a **DONE** 12-02 | PH-1 one clock → PH-2 mover grid → WS-1 chunk-only terrain → PH-3 → WS-2 residency + paging → PH-4 → WS-3 → WS-4 → PH-6 → WS-5 / WS-7 → WS-6 → WS-8 → WS-9 | lane M; owns `systems/water`, `systems/fire`, `systems/navigation`, `terrain/`, `io/save` |
 | **B — render look** | #40 extras | coder (render) | **DX-5 heat shimmer (priority)** | DX-2 cull → DX-3 GPU trees → DX-4 collapse debris; ES-4 smoke reuses the DX-5 mask | lane M; DX-3 and U-2 share one instancing / cull kernel (whoever lands first owns it) |
-| **C — play UI** | #41 UI polish | designer + coder (gui) | UI-1 tokens | UI-2 strip → UI-3 tray → UI-4 / UI-5 → UI-6 window chrome → UI-7 eye pass | must land UI-2 / UI-3 **before** AD-11 builds the AIR pill / Air tab; owns `gui/hud`, `gui/style` |
+| **C — play UI** | #41 UI polish | designer + coder (gui) | UI-3 tray rebuild | UI-2 strip → UI-4 / UI-5 → UI-6 window chrome → UI-7 eye pass | must land UI-2 / UI-3 **before** AD-11 builds the AIR pill / Air tab; owns `gui/hud`, `gui/style` |
 | **D — units** | #44 3D units | coder (render) + coder-mcp (U-5 / U-6) | U-1 vehicle grammar + mesher | U-2 instancing → U-3 member bodies → U-4 socket states (after VD-8) → U-5 targeted bakes → U-6 Blender `module_vehicle` (Blender ready) | VD-8 for U-4; DR-8 reuses U-1 / U-2 |
-| **E — air defence** | #45 air defence | coder (combat) | AD-0 3D flights | AD-1 (+ DR-0 catalog) → AD-1b AI salvos → AD-2 radars → AD-3 sites → AD-4 engagement → AD-5 hard threats → AD-9 scoring; AD-6 / AD-7 / AD-8 / AD-11 after AD-2 + lane C | owns `combat/ballistics.rs` + new `combat/air_defense/`; PH-1 clock rules apply; PH-2 grid for sensors when ready |
-| **F — drones / research** | #46 drone families | coder (combat / economy) | **DR-2 research v2** (independent; fixes "nothing ever unlocks") | DR-0 catalog with AD-1 → DR-1 drones as flights (after AD-0) → DR-3 retooling → DR-4 variants → DR-7 interceptor drones (after AD-4) → DR-5 EW → DR-8 bodies (after U-2) → DR-6 glide + aircraft → DR-9 arms race | lane E owns flights — DR-0 / DR-1 land in AD order, not in parallel with AD-0 |
+| **E — air defence** | #45 air defence | coder (combat) | **AD-5** hard threats landed | AD-9 scoring; AD-6 / AD-7 / AD-8 / AD-11 with lane C | owns `combat/ballistics.rs` + `combat/air_defense/`; PH-1 clock rules apply; PH-2 grid for sensors when ready |
+| **F — drones / research** | #46 drone families | coder (combat / economy) | **DR-2 DONE** — next free: DR-0 with AD-1, or DR-3 after DR-0 | DR-0 catalog with AD-1 → DR-1 drones as flights (after AD-0) → DR-3 retooling → DR-4 variants → DR-7 interceptor drones (after AD-4) → DR-5 EW → DR-8 bodies (after U-2) → DR-6 glide + aircraft → DR-9 arms race | lane E owns flights — DR-0 / DR-1 land in AD order, not in parallel with AD-0 |
 
 **Pickup rules for agents**
 1. One slice per agent at a time; mark the row **IN PROGRESS** with your session / branch, then **DONE** + move it to the done log.
@@ -88,10 +107,10 @@ The old "out of queue" list (PVS/portals, mesh shaders, rigid-body debris, unit 
 | Id | Slice | Size | Deps | Status |
 |:---|:---|:---|:---|:---|
 | DX-1 | Measure the frame: real `frame_ms` + PixelWorld draw / instance / remesh counts in the dump | S | — | **DONE** 12-01 (`pixel_world` + `perf.frame_ms` in dump) |
-| DX-2 | Default-on PixelWorld chunk culling (replaces "PVS/portals") | S | DX-1 | **OPEN** |
+| DX-2 | Default-on PixelWorld chunk culling (replaces "PVS/portals") | S | DX-1 | **DONE** 12-02 — on by default; `PIXEL_WORLD_CULL=0` forces off |
 | DX-3 | GPU tree instances in PixelWorld, shared frustum-cull kernel | M | DX-2 | **OPEN** |
 | DX-4 | Kinematic collapse debris (no physics crate) settling into the rubble heap | S–M | — | **OPEN** |
-| DX-5 | Heat shimmer post pass + shared fire → screen heat mask (ES-4 reuses it) | M | DX-1 | **IN PROGRESS** — GPU mask splat + Core3d post (soft depth; Core2d residual) |
+| DX-5 | Heat shimmer post pass + shared fire → screen heat mask (ES-4 reuses it) | M | DX-1 | **DONE** 12-02 — Core2d tactical path + NDC soft-depth; true depth-prepass parked |
 | DX-6 | Voxel unit bodies + damaged / wreck states → now **U-1…U-4** in §3e | M | VD-8 | **MOVED** |
 | — | PVS/portals as named · mesh shaders · Hi-Z · per-unit damage volumes | — | — | **PARKED** (DR-DEST-*) |
 
@@ -103,9 +122,9 @@ debug text over the map, per-window chrome. Do UI-2 / UI-3 before the air-defenc
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
 | UI-0 | Fire Control: invisible resize zones + cursor, 1 px divider (no corner squares) | S | **DONE** 12-01 (eye check pending) |
-| UI-1 | Style tokens (type, spacing, frames, accent rule, button states) | S | **OPEN** |
+| UI-1 | Style tokens (type, spacing, frames, accent rule, button states) | S | **DONE** 12-02 — `UiSpacing` + `UiPalette` + `widgets` token surface; strip/tray/rail consts read tokens; full strip/tray rebuild remains UI-2/UI-3 |
 | UI-2 | Top strip rebuild: grouped icon pills, words not codes at every width | M | **OPEN** |
-| UI-3 | Bottom tray rebuild: one tab row, header controls, no `Diag` in play | M | **OPEN** |
+| UI-3 | Bottom tray rebuild: one tab row, header controls, no `Diag` in play | M | **PARTIAL** 12-02 — Diag removed; full tray rebuild still OPEN |
 | UI-4 | Left rail: fitted icon + label, clear selected state | S | **OPEN** |
 | UI-5 | No unframed text over the map; remove `cursor -` readout; tidy viewport outline | S | **OPEN** |
 | UI-6 | One shared window chrome for every floating window | M | **OPEN** |
@@ -118,7 +137,7 @@ Fields first, one sim clock, sleep everywhere, no rigid-body crate (parked DR-PH
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
 | PH-0 | Per-system ms in the dump + `--test bigmap` stress scene (≈ 400 km², multi-front, 2–5k movers; shares DX-1) | S–M | **DONE** 12-01 (`system_ms` dump + `--test bigmap` entry; multi-front content residual) |
-| PH-8a | Fire / ember scale reconcile (`FIRE_TILE_METERS` 4 m vs 16 m tile) before fire work | S | **OPEN — second** |
+| PH-8a | Fire / ember scale reconcile (`FIRE_TILE_METERS` 4 m vs 16 m tile) before fire work | S | **DONE** 12-02 — `FIRE_TILE_METERS = TILE_METRES_GAMEPLAY`; landing/spread tests; DamFlood fire-zone unchanged (neighbor spread already 16 m) |
 | PH-1 | One clock: fire / atmosphere / steering on `SimStepClock`; water folding off wall-clock hitches (determinism) | M | **OPEN** |
 | PH-2 | Mover spatial hash grid (steering O(n²) → ~O(n)); `find_tile_at_position` → field index | M | **OPEN** |
 | PH-3 | Iterate only awake: fire active-chunk set, sediment / off-road / rain incremental | M | **OPEN** |
@@ -154,7 +173,7 @@ formation member; 2D sheets baked only where missing.
 
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
-| U-1 | `vehicle_grammar_v1` schema + grammars for 9+ families + in-engine voxel mesher | M | **OPEN** |
+| U-1 | `vehicle_grammar_v1` schema + grammars for 9+ families + in-engine voxel mesher | M | **DONE** |
 | U-2 | Instanced vehicle layer (thousands; family × state draws) | M | **OPEN** |
 | U-3 | Military bodies, one per `FormationMember`, losses follow strength | M | **OPEN** |
 | U-4 | States from sockets: cargo, lights, damage, burning, wreck (= VD-8 / DX-6) | M | **OPEN** |
@@ -169,13 +188,13 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
-| AD-0 | 3D flights + sub-steps + launch / kill queues (DF matrix unchanged) | M | **OPEN — first** |
-| AD-1 | Threat catalog, `LaunchSalvo` step, enemy attacker, `dam_flood_ad` scenario + counters | M | **OPEN** |
-| AD-1b | Minimal AI salvo planner: picks targets, mixes / staggers threat classes | M | **OPEN** |
-| AD-2 | Radar sites + track book (range × RCS × weather × EW, horizon, terrain LOS) | M | **OPEN** |
-| AD-3 | Interceptor sites + magazines + resupply; stop spending SAMs as strike sorties | M | **OPEN** |
-| AD-4 | Engagement, PN guidance, end game, debris, channels | L | **OPEN** |
-| AD-5 | Hard threats: manoeuvre, hypersonic, decoys; ABM vs SRBM | M | **OPEN** |
+| AD-0 | 3D flights + sub-steps + launch / kill queues (DF matrix unchanged) | M | **DONE** 12-02 — `pos3`/`vel3`/class/faction/launcher; sub-steps; profile kinematics; `FlightLaunchQueue`/`FlightKillQueue`; `speed_m_per_step`; cruise_subsonic maps today's 180/128 launches |
+| AD-1 | Threat catalog, `LaunchSalvo` step, enemy attacker, `dam_flood_ad` scenario + counters | M | **DONE** 12-02 — `missiles_v1.ron` · `LaunchSalvo` · `dam_flood_ad.scenario.ron` · `AirDefenseCounters` dump |
+| AD-1b | Minimal AI salvo planner: picks targets, mixes / staggers threat classes | M | **DONE** 12-02 — `AirAttackPlanner` · `plan_ai_salvo_wave` · decoy soak lines |
+| AD-2 | Radar sites + track book (range × RCS × weather × EW, horizon, terrain LOS) | M | **DONE** 12-02 — `RadarSite` · `AirTrackBook` · horizon/RCS detect (terrain LOS residual) |
+| AD-3 | Interceptor sites + magazines + resupply; stop spending SAMs as strike sorties | M | **DONE** 12-02 — `InterceptorSite`/`SiteMagazine` · catalog buildings · SAMs not strike |
+| AD-4 | Engagement, PN guidance, end game, debris, channels | L | **DONE** 12-02 — PN + seeded Pk + channels (debris residual) |
+| AD-5 | Hard threats: manoeuvre, hypersonic, decoys; ABM vs SRBM | M | **DONE** 12-02 — weave amp · decoy flag · class Pk table (bands → AD-9) |
 | AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **OPEN** |
 | AD-7 | Placement preview: radar horizon + envelope while placing | M | **OPEN** |
 | AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **OPEN** |
@@ -191,7 +210,7 @@ decoys, glide kits), faction variants as data, per-faction research + retooling,
 |:---|:---|:---|:---|
 | DR-0 | Unified `air_vehicles_v1.ron` (missiles + drones + glide); catalog ids replace `DroneRole` / `MissileClass` arrays | M | **OPEN** (with AD-1) |
 | DR-1 | Drones as physical flights (after AD-0) | M | **OPEN** |
-| DR-2 | Research v2: per faction, prerequisites, cost / time, `UnlockResearch`; fixes "nothing ever unlocks" (`manuf.cruise_line`) | M | **OPEN** |
+| DR-2 | Research v2: per faction, prerequisites, cost / time, `UnlockResearch`; fixes "nothing ever unlocks" (`manuf.cruise_line`) | M | **DONE** — `ResearchCommandQueue` + driver unlock `uas.owa_jet` / `manuf.cruise_line`; plants gate per faction slot |
 | DR-3 | Production lines + retooling by catalog id; drone stock in starts / scenarios | M | **OPEN** |
 | DR-4 | Faction variants (data deltas) + per-faction catalogs | S | **OPEN** |
 | DR-5 | EW: GNSS drift, link loss by autonomy, anti-jam / fibre counters | M | **OPEN** |
@@ -231,7 +250,7 @@ decoys, glide kits), faction variants as data, per-faction research + retooling,
 | Phase | Status |
 |:---|:---|
 | V1 Studio vehicle family | **PARTIAL** — spec + `atlas_meta` ×3 done (`vehicle_family_spec_v1.json`, tests 6/6); missing ural `full_*` sheets and bus load/night axes are now baked by **#44 U-5** from the vehicle grammar. civ `night_e16` off-catalog |
-| S1–S2 Studio refine (vehicle tab, promote gates, dashboards) | **OPEN** — route @designer-mcp |
+| S1–S2 Studio refine (vehicle tab, promote gates, dashboards) | **PARTIAL** — Vehicles lane Families+Workspace shell in APS; promote gates + V2 `truck_view` bind still OPEN |
 
 ### 5.3 Ref-books — [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md)
 

@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1** |
-| **Status** | **OPEN** · V0 inventored · **V1/V2 in progress** (catalog + truck_view atlas bind) |
+| **Status** | **PARTIAL** · V0 inventored · **S1 shell** (Vehicles lane Families+Workspace) · V1/V2 still open |
 | **Owners** | `@designer-mcp` (specs/bake), `@coder-mcp` (schemas/CLI), `@coder` (engine truck presentation), `@designer` (Studio UX) |
 | **Parents** | [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) (**CLOSED** — reopen only via this child) · [`design_tile_bake_spine_convergence_v1.md`](design_tile_bake_spine_convergence_v1.md) · [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) |
 

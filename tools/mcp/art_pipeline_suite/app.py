@@ -24,6 +24,7 @@ from .aps_theme import (
     COLOR_INPUT_BG,
     COLOR_LANE_BUILDING,
     COLOR_LANE_LANDSCAPE,
+    COLOR_LANE_VEHICLE,
     COLOR_MUTED,
     COLOR_PANEL_BG,
     COLOR_TEXT_BODY,
@@ -39,10 +40,13 @@ from .domain_router import (
     authority_for,
     clear_cross_lane_selection,
     load_active_lane,
+    normalize_lane,
     pipeline_steps_for,
     next_action_for,
     save_active_lane,
 )
+from .vehicle_families_panel import VehicleFamiliesPanel
+from .vehicle_workspace_panel import VehicleWorkspacePanel
 from .aps_collapsible import CollapsibleSection
 from .aps_shell_wiring import wire_shell_events
 from .aps_headless import apply_headless_root, headless_tests_enabled
@@ -53,6 +57,7 @@ from .dashboard_panel import DashboardPanel
 from .voxel_massing_panel import VoxelMassingPanel
 from .param_frame_panel import ParamFramePanel
 # DES-APS-E1-IA-OPTION-D-001 — dual notebook page sets (not label-rename on one 5-tab row).
+# Vehicles adds a third persistent notebook (S1) without collapsing Option D buildings/landscape.
 OPTION_D_DUAL_NOTEBOOK = True
 class ArtPipelineSuiteApp(tk.Tk):
     def __init__(self) -> None:
@@ -88,6 +93,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._flow_handlers = {
             **self._buildings_flow_handlers(),
             **self._landscape_flow_handlers(),
+            **self._vehicles_flow_handlers(),
         }
         self._chrome_row2 = ttk.Frame(self, padding=(GAP_MD, 0, GAP_MD, 2))
         self._build_authority_strip(self._chrome_row2)
@@ -111,15 +117,19 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._pack_status_log()
         self._notebook_buildings = ttk.Notebook(self._notebook_container)
         self._notebook_landscape = ttk.Notebook(self._notebook_container)
+        self._notebook_vehicles = ttk.Notebook(self._notebook_container)
         self.notebook = self._notebook_buildings
         self._build_buildings_tabs()
         self._build_landscape_tabs()
+        self._build_vehicles_tabs()
         wire_shell_events(self)
         self._apply_lane(self.state.art_domain, log=False)
         self._notebook_buildings.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._notebook_landscape.bind("<<NotebookTabChanged>>", self._on_tab_changed)
+        self._notebook_vehicles.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self.bind("<Control-Key-1>", lambda _e: self._apply_lane(ArtDomain.BUILDINGS.value))
         self.bind("<Control-Key-2>", lambda _e: self._apply_lane(ArtDomain.LANDSCAPE.value))
+        self.bind("<Control-Key-3>", lambda _e: self._apply_lane(ArtDomain.VEHICLES.value))
         self._onboarding_panel = None
         self._maybe_onboarding()
     def _maybe_onboarding(self) -> None:
@@ -169,14 +179,29 @@ class ArtPipelineSuiteApp(tk.Tk):
             command=self._on_lane_selected,
         )
         self._lane_landscape_btn.pack(side=tk.LEFT, padx=4)
+        self._lane_vehicles_btn = ttk.Radiobutton(
+            bar,
+            text="Vehicles",
+            style="Aps.Lane.TRadiobutton",
+            value=ArtDomain.VEHICLES.value,
+            variable=self._lane_var,
+            command=self._on_lane_selected,
+        )
+        self._lane_vehicles_btn.pack(side=tk.LEFT, padx=4)
         self._lane_underline = tk.Frame(wrap, height=2, bg=COLOR_LANE_BUILDING)
         self._lane_underline.pack(fill=tk.X, pady=(2, 0))
         # P7 Slice B — the lane bar no longer carries flow-verb buttons; the
         # pipeline spine (row 2) is the single advance surface.
     def _on_lane_selected(self) -> None:
         self._apply_lane(self._lane_var.get())
+    def _lane_accent(self, lane: str) -> str:
+        if lane == ArtDomain.LANDSCAPE.value:
+            return COLOR_LANE_LANDSCAPE
+        if lane == ArtDomain.VEHICLES.value:
+            return COLOR_LANE_VEHICLE
+        return COLOR_LANE_BUILDING
     def _apply_lane(self, lane: str, *, log: bool = True) -> None:
-        lane = ArtDomain.LANDSCAPE.value if lane == ArtDomain.LANDSCAPE.value else ArtDomain.BUILDINGS.value
+        lane = normalize_lane(lane)
         # Re-selecting the already-applied lane is a no-op: the heavy work (disk
         # reads, pill rebuilds, lane persistence) only matters on an actual swap.
         # The lane radio var is re-pinned so the radiobutton stays consistent.
@@ -186,25 +211,36 @@ class ArtPipelineSuiteApp(tk.Tk):
         clear_cross_lane_selection(self.state, lane)
         self.state.art_domain = lane
         self._lane_var.set(lane)
-        # --- Instant visual swap (synchronous): the two notebooks are persistent
+        # --- Instant visual swap (synchronous): notebooks are persistent
         # (pack_forget/pack, never rebuilt) so their content survives the swap. ---
+        self._notebook_buildings.pack_forget()
+        self._notebook_landscape.pack_forget()
+        self._notebook_vehicles.pack_forget()
         if lane == ArtDomain.LANDSCAPE.value:
-            self._notebook_buildings.pack_forget()
             self._notebook_landscape.pack(fill=tk.BOTH, expand=True)
             self.notebook = self._notebook_landscape
+        elif lane == ArtDomain.VEHICLES.value:
+            self._notebook_vehicles.pack(fill=tk.BOTH, expand=True)
+            self.notebook = self._notebook_vehicles
+            if hasattr(self, "vehicle_families"):
+                self.vehicle_families.refresh()
+            if hasattr(self, "vehicle_workspace"):
+                self.vehicle_workspace.refresh()
         else:
-            self._notebook_landscape.pack_forget()
             self._notebook_buildings.pack(fill=tk.BOTH, expand=True)
             self.notebook = self._notebook_buildings
         self._authority_var.set(authority_for(lane))
-        fg = COLOR_LANE_BUILDING if lane == ArtDomain.BUILDINGS.value else COLOR_LANE_LANDSCAPE
+        fg = self._lane_accent(lane)
         self._lane_underline.configure(bg=fg)
-        if lane == ArtDomain.BUILDINGS.value:
-            self._lane_buildings_btn.configure(text="▣ Buildings")
-            self._lane_landscape_btn.configure(text="Landscape")
-        else:
-            self._lane_buildings_btn.configure(text="Buildings")
-            self._lane_landscape_btn.configure(text="▣ Landscape")
+        self._lane_buildings_btn.configure(
+            text="▣ Buildings" if lane == ArtDomain.BUILDINGS.value else "Buildings"
+        )
+        self._lane_landscape_btn.configure(
+            text="▣ Landscape" if lane == ArtDomain.LANDSCAPE.value else "Landscape"
+        )
+        self._lane_vehicles_btn.configure(
+            text="▣ Vehicles" if lane == ArtDomain.VEHICLES.value else "Vehicles"
+        )
         if hasattr(self, "_authority_border"):
             self._authority_border.configure(bg=fg)
         self._authority_lbl.configure(foreground=fg)
@@ -213,7 +249,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self.pipeline_status.set_domain(lane)
         if lane == ArtDomain.LANDSCAPE.value:
             self.landscape_atlas.set_domain(lane)
-        else:
+        elif lane == ArtDomain.BUILDINGS.value:
             self.atlas.set_domain(lane)
         self.pipeline_status.refresh()
         previous_lane = self._applied_lane
@@ -255,6 +291,11 @@ class ArtPipelineSuiteApp(tk.Tk):
             "generate_grammar": self.on_generate_grammar,
             "bake_states": self.on_bake_states,
             "pack_lg5_atlas": self.on_pack_lg5_atlas,
+        }
+    def _vehicles_flow_handlers(self) -> dict[str, object]:
+        return {
+            "refresh_families": self.on_refresh_vehicle_families,
+            "open_workspace": self.on_open_vehicle_workspace,
         }
     def _show_flow_prerequisite(self, action: str) -> bool:
         # P7 Slice B — the spine disables a not-ready advance button and shows the
@@ -372,6 +413,29 @@ class ArtPipelineSuiteApp(tk.Tk):
             nb, AtlasPanel, "Atlas", state=self.state, on_log=self._log, **job_kw
         )
         self.landscape_atlas.set_domain(ArtDomain.LANDSCAPE.value)
+    def _build_vehicles_tabs(self) -> None:
+        nb = self._notebook_vehicles
+        self.vehicle_families = self._add_scrollable_tab(
+            nb,
+            VehicleFamiliesPanel,
+            "Families",
+            state=self.state,
+            on_select=self._on_vehicle_family_select,
+            on_log=self._log,
+        )
+        self.vehicle_workspace = self._add_scrollable_tab(
+            nb,
+            VehicleWorkspacePanel,
+            "Workspace",
+            state=self.state,
+            on_log=self._log,
+        )
+    def _on_vehicle_family_select(self, family_id: str) -> None:
+        self.state.selected_vehicle_family_id = family_id
+        if hasattr(self, "vehicle_workspace"):
+            self.vehicle_workspace.refresh()
+        self.pipeline_status.refresh()
+        self._log(f"vehicle family → {family_id}")
     def _pack_status_log(self) -> None:
         # Bottom band, below the work area (Slice C — not an above-the-fold chrome row).
         self._status_log_frame.pack(side=tk.BOTTOM, fill=tk.X, expand=False)
@@ -557,6 +621,18 @@ class ArtPipelineSuiteApp(tk.Tk):
             self._log("Pack landscape atlas — tiles registered for the map.")
         else:
             self._log("Pack landscape atlas — bake states or set a PNG folder on the Landscape Atlas step first.")
+    def on_refresh_vehicle_families(self) -> None:
+        if not self._show_flow_prerequisite("refresh_families"):
+            return
+        self.vehicle_families.refresh()
+        self.notebook.select(self.vehicle_families._aps_tab_root)
+        self.pipeline_status.refresh()
+    def on_open_vehicle_workspace(self) -> None:
+        if not self._show_flow_prerequisite("open_workspace"):
+            return
+        self.vehicle_workspace.refresh()
+        self.notebook.select(self.vehicle_workspace._aps_tab_root)
+        self.pipeline_status.refresh()
 def run_app() -> None:
     app = ArtPipelineSuiteApp()
     app.mainloop()

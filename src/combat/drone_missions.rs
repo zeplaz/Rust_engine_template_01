@@ -716,16 +716,7 @@ pub fn step_drone_missions_system(
             .iter_mut()
             .map(|(e, f, p)| (*e, &*f, p))
             .collect();
-        // Prefer SAM short for AD screens; cruise when no SAM left (pulse tries preferred only).
-        launches.extend(pulse_missile_sorties(
-            &w.book,
-            &mut w.missile_dump,
-            &mut refs,
-            &r.tuning,
-            stations,
-            MissileClass::SamShort,
-            &allow,
-        ));
+        // AD-3: SAMs stay on interceptor sites — air-op sorties only spend GenericCruise.
         launches.extend(pulse_missile_sorties(
             &w.book,
             &mut w.missile_dump,
@@ -748,11 +739,12 @@ pub fn step_drone_missions_system(
     refresh_dump(&w.book, &mut w.dump);
 }
 
-/// FIDELITY-1: ballistics + audio from missile sorties (separate system — SystemParam budget).
+/// FIDELITY-1: enqueue flights + audio from missile sorties (separate system — SystemParam budget).
+/// Ballistics sole writer applies [`FlightLaunchQueue`] (AD-0).
 pub fn apply_missile_sortie_launches_system(
     mut launch_q: ResMut<super::missile_supply::MissileSortieLaunchQueue>,
     warheads: Option<Res<super::warheads::WarheadCatalog>>,
-    mut ballistics: Option<ResMut<super::ballistics::BallisticFlightBook>>,
+    mut flights: Option<ResMut<super::ballistics::FlightLaunchQueue>>,
     mut audio: Option<ResMut<crate::audio::AudioOneShotQueue>>,
 ) {
     if launch_q.pending.is_empty() {
@@ -774,16 +766,19 @@ pub fn apply_missile_sortie_launches_system(
                 launch.origin_xz,
             );
         }
-        if let Some(book) = ballistics.as_mut() {
-            // Metres: ~128 m/step cruise; radius/damage from warhead table (DF-7).
-            book.launch_with_warhead(
+        if let Some(q) = flights.as_mut() {
+            // Metres: ~128 m/step cruise_subsonic; radius/damage from warhead table (DF-7).
+            q.enqueue(super::ballistics::FlightLaunchRequest::cruise_subsonic(
                 launch.origin_xz,
                 launch.target_xz,
                 128.0,
-                &wh,
+                wh.blast_radius_m,
+                wh.peak_damage,
+                wh.penetration_m,
                 super::ballistics::BallisticKind::Missile,
+                launch.faction_slot,
                 launch.wind,
-            );
+            ));
         }
     }
 }
@@ -981,15 +976,28 @@ mod tests {
     #[test]
     fn apply_missile_sortie_launches_fills_ballistics_and_audio() {
         use crate::audio::AudioOneShotQueue;
-        use crate::combat::ballistics::BallisticFlightBook;
+        use crate::combat::ballistics::{
+            apply_flight_queues_system, BallisticFlightBook, FlightClass, FlightGuideQueue,
+            FlightKillQueue, FlightLaunchQueue,
+        };
         use crate::combat::missile_supply::{MissileSortieLaunch, MissileSortieLaunchQueue};
 
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<MissileSortieLaunchQueue>()
+            .init_resource::<FlightLaunchQueue>()
+            .init_resource::<FlightKillQueue>()
+            .init_resource::<FlightGuideQueue>()
             .init_resource::<BallisticFlightBook>()
             .init_resource::<AudioOneShotQueue>()
-            .add_systems(Update, apply_missile_sortie_launches_system);
+            .add_systems(
+                Update,
+                (
+                    apply_missile_sortie_launches_system,
+                    apply_flight_queues_system,
+                )
+                    .chain(),
+            );
         app.world_mut()
             .resource_mut::<MissileSortieLaunchQueue>()
             .pending
@@ -1006,10 +1014,16 @@ mod tests {
                 .pending
                 .is_empty()
         );
-        assert_eq!(
-            app.world().resource::<BallisticFlightBook>().flights.len(),
-            1
+        assert!(
+            app.world()
+                .resource::<FlightLaunchQueue>()
+                .pending
+                .is_empty()
         );
+        let book = app.world().resource::<BallisticFlightBook>();
+        assert_eq!(book.flights.len(), 1);
+        assert_eq!(book.flights[0].class, FlightClass::CruiseSubsonic);
+        assert!((book.flights[0].speed_m_per_step - 128.0).abs() < 1e-3);
         assert!(
             !app.world()
                 .resource::<AudioOneShotQueue>()

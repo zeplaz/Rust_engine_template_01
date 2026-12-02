@@ -46,6 +46,11 @@ def validate_building_grammar(data: dict[str, Any]) -> None:
     jsonschema.validate(instance=data, schema=_load_schema("building_grammar_v1.schema.json"))
 
 
+def validate_vehicle_grammar(data: dict[str, Any]) -> None:
+    """PLAN-3D-UNITS-v1 U-1 — vehicle_grammar_v1 (RON interchange as dict)."""
+    jsonschema.validate(instance=data, schema=_load_schema("vehicle_grammar_v1.schema.json"))
+
+
 def validate_assembly_snapshot(data: dict[str, Any]) -> None:
     snap = _load_schema("assembly_snapshot_v1.schema.json")
     node = _load_schema("assembly_graph_node_v1.schema.json")

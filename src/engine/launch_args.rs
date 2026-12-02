@@ -65,10 +65,10 @@ pub enum TestScene {
     /// PLAN-DAM-FLOOD-BENCHMARK-v1: authored valley fixture + dam-flood timeline. Stay-open `DemoOpen`.
     /// CLI: `--test dam` / `--test damflood`. DF-1 harness; water solver arrives in DF-2.
     DamFlood,
-    /// WS-0 / PH-0: **1408²** (~500 km² @ 16 m/tile) stress map. Stay-open. Multi-front content residual.
+    /// WS-0 / PH-0: **1248²** (~400 km² @ 16 m/tile, base tier) stress map. Stay-open. Multi-front content residual.
     /// CLI: `--test bigmap`.
     BigMap,
-    /// WS-0: **6272²** (~10,000 km²) sparse hugemap. Stay-open. Paging content residual.
+    /// WS-0: **3424²** (~3,000 km², large tier) sparse hugemap. Stay-open. Paging content residual.
     /// CLI: `--test hugemap`.
     HugeMap,
 }
@@ -89,8 +89,8 @@ impl TestScene {
             Self::SubFx => "Weather + atmosphere",
             Self::PlayQuad => "Play-test quadrant world",
             Self::DamFlood => "Dam-flood benchmark valley",
-            Self::BigMap => "Big-map stress 1408²",
-            Self::HugeMap => "Huge-map stress 6272²",
+            Self::BigMap => "Big-map stress 1248²",
+            Self::HugeMap => "Huge-map stress 3424²",
         }
     }
 
@@ -98,8 +98,8 @@ impl TestScene {
     #[must_use]
     pub const fn stress_map_tiles(self) -> Option<u32> {
         match self {
-            Self::BigMap => Some(1408),
-            Self::HugeMap => Some(6272),
+            Self::BigMap => Some(1248),
+            Self::HugeMap => Some(3424),
             _ => None,
         }
     }
@@ -336,13 +336,13 @@ impl EngineLaunchArgs {
                 args.scenario_path =
                     Some("assets/scenarios/tests/dam_flood_df1.scenario.ron".into());
             }
-            // WS-0 / PH-0: 1408² (~500 km²) stress map — measure + multi-front content residual.
+            // WS-0 / PH-0: 1248² (~400 km², base tier) stress map — measure + multi-front content residual.
             "bigmap" | "big_map" => {
                 args.test_scene = TestScene::BigMap;
                 args.maneuver = DebugManeuver::DemoOpen;
                 args.visual_auto_exit = false;
             }
-            // WS-0: 6272² (~10,000 km²) sparse hugemap — paging content residual.
+            // WS-0: 3424² (~3,000 km², large tier) sparse hugemap — paging content residual.
             "hugemap" | "huge_map" => {
                 args.test_scene = TestScene::HugeMap;
                 args.maneuver = DebugManeuver::DemoOpen;
@@ -638,7 +638,7 @@ mod tests {
         assert_eq!(big.test_scene, TestScene::BigMap);
         assert_eq!(big.maneuver, DebugManeuver::DemoOpen);
         assert!(!big.visual_auto_exit);
-        assert_eq!(big.test_scene.stress_map_tiles(), Some(1408));
+        assert_eq!(big.test_scene.stress_map_tiles(), Some(1248));
         assert!(big.test_scene.suppresses_town_book_seed());
         assert!(!big.test_scene.seeds_fire_overlay());
         let alias = EngineLaunchArgs::from_cli(Some("big_map".into()), false, None);
@@ -646,7 +646,7 @@ mod tests {
 
         let huge = EngineLaunchArgs::from_cli(Some("hugemap".into()), false, None);
         assert_eq!(huge.test_scene, TestScene::HugeMap);
-        assert_eq!(huge.test_scene.stress_map_tiles(), Some(6272));
+        assert_eq!(huge.test_scene.stress_map_tiles(), Some(3424));
         assert!(huge.test_instrumentation_profile().stall_spans);
         assert_eq!(huge.test_instrumentation_profile().frame_jsonl_stride, 10);
         let alias_h = EngineLaunchArgs::from_cli(Some("huge_map".into()), false, None);

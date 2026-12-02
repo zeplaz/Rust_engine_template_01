@@ -34,6 +34,8 @@ pub struct UiPalette {
     pub sub_magenta: UiRgba,
     /// Sub-panel phosphor `#10B981`.
     pub sub_phosphor: UiRgba,
+    /// Recessed chassis rim (panels / idle buttons) — not magenta wire.
+    pub border_subtle: UiRgba,
 }
 
 impl Default for UiPalette {
@@ -67,6 +69,8 @@ impl Default for UiPalette {
             // Sub-panel accents (combine new)
             sub_magenta: UiRgba::from_rgb(0xe1, 0x1d, 0x74),
             sub_phosphor: UiRgba::from_rgb(0x10, 0xb9, 0x81),
+            // ≈ srgba(0.06, 0.12, 0.12) — deep teal-black rim
+            border_subtle: UiRgba::from_rgb(0x0f, 0x1f, 0x1f),
         }
     }
 }
@@ -121,8 +125,45 @@ impl UiPalette {
 
     #[must_use]
     pub fn bevy_border_subtle(&self) -> Color {
-        // Recessed chassis rim — deep teal-black, not gray slate.
-        Color::srgba(0.06, 0.12, 0.12, 1.0)
+        self.ui_to_bevy(self.border_subtle)
+    }
+
+    /// Magenta accent stroke only — active tab underline, focused window title rule, alerts.
+    /// Not for every panel edge (those use [`Self::bevy_border_subtle`]).
+    #[must_use]
+    pub fn bevy_accent_rule(&self) -> Color {
+        self.bevy_wire_magenta()
+    }
+
+    /// Button fill — idle (interactive chassis).
+    #[must_use]
+    pub fn bevy_button_state_idle_bg(&self) -> Color {
+        self.bevy_button_idle()
+    }
+
+    /// Button fill — disabled.
+    #[must_use]
+    pub fn bevy_button_state_disabled_bg(&self) -> Color {
+        self.bevy_bg_elevated()
+    }
+
+    /// Button label — disabled.
+    #[must_use]
+    pub fn bevy_button_state_disabled_fg(&self) -> Color {
+        let m = self.fg_muted;
+        Color::srgba_u8(
+            ((m.r as u16 * 65) / 100) as u8,
+            ((m.g as u16 * 65) / 100) as u8,
+            ((m.b as u16 * 65) / 100) as u8,
+            255,
+        )
+    }
+
+    /// Selection wash behind selected tabs / chrome.
+    #[must_use]
+    pub fn bevy_selection_wash(&self) -> Color {
+        let c = self.selection_bg;
+        Color::srgba_u8(c.r, c.g, c.b, c.a)
     }
 
     #[must_use]

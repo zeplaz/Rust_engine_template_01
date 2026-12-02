@@ -31,12 +31,15 @@ pub struct RoadVehicleKinematics {
 }
 
 /// Tracks which order-sim leg produced the current waypoint polyline (presentation motion only).
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq)]
 pub struct TruckMotionLeg {
     pub vehicle_id: VehicleId,
     pub leg_key: u64,
     /// [`PlannedLeg::version`] the waypoints were copied from (0 = straight-line placeholder).
     pub route_version: u64,
+    /// Arc-length fraction used for drawing (may lead the order-sim tick fraction between ticks,
+    /// and is re-projected when the route polyline swaps mid-leg).
+    pub draw_fraction: f32,
 }
 
 /// Reused NAV-04 node array for truck tile path queries (sole writer: [`plan_site_leg_routes_system`]).
@@ -294,6 +297,40 @@ pub fn point_along_polyline(points: &[Vec2], fraction: f32) -> Option<(Vec2, Vec
     None
 }
 
+/// Arc length of a polyline (same units as `points`).
+#[must_use]
+pub fn polyline_length(points: &[Vec2]) -> f32 {
+    points.windows(2).map(|w| w[0].distance(w[1])).sum()
+}
+
+/// Fraction along `points` of the closest point to `world` (by chord distance).
+#[must_use]
+pub fn fraction_nearest_on_polyline(points: &[Vec2], world: Vec2) -> f32 {
+    let total = polyline_length(points);
+    if points.len() < 2 || total < 1e-4 {
+        return 0.0;
+    }
+    let mut best_d2 = f32::INFINITY;
+    let mut best_along = 0.0;
+    let mut along = 0.0;
+    for w in points.windows(2) {
+        let ab = w[1] - w[0];
+        let len = ab.length();
+        if len < 1e-6 {
+            continue;
+        }
+        let t = ((world - w[0]).dot(ab) / (len * len)).clamp(0.0, 1.0);
+        let p = w[0] + ab * t;
+        let d2 = p.distance_squared(world);
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_along = along + len * t;
+        }
+        along += len;
+    }
+    (best_along / total).clamp(0.0, 1.0)
+}
+
 /// Truck leg planning inputs: the cross-country grid scratch, the cost forecast and the built
 /// road network (one domain: how a truck gets from A to B).
 #[derive(bevy::ecs::system::SystemParam)]
@@ -315,13 +352,16 @@ const LEG_BOOK_CAP: usize = 512;
 
 /// The route a truck drives between two sites (tile units): the faster of the built-road route
 /// and the cross-country path, by time at [`PLAN_REF_TRUCK_MPS`].
+///
+/// `None` = unreachable (no road and no land path). Callers must **not** invent a crawl stub —
+/// that used to floor to 0.1 m/s in [`TruckRoute::time_s`] and finish in ~8 s, then snap.
 fn plan_leg_route(
     planner: &mut TruckLegPlanner,
     from_t: Vec2,
     to_t: Vec2,
     concern: LogisticsPathConcern,
     depart_tick: u64,
-) -> TruckRoute {
+) -> Option<TruckRoute> {
     let forecast = planner.forecast.as_deref();
     let field = planner.offroad.as_deref();
     let offroad = crate::infrastructure::road_tier_table().offroad_speed_mps();
@@ -332,18 +372,17 @@ fn plan_leg_route(
         let last = pts.len() - 1;
         pts[0] = from_t;
         pts[last] = to_t;
-        offroad_route(pts, offroad, field)
+        Some(offroad_route(pts, offroad, field))
     } else {
-        // No land path without fording a wall: hold near the origin (huge trip time) so any road
-        // wins, and trucks do not animate straight through rivers / closed canopy.
-        TruckRoute {
-            points: vec![from_t, from_t + Vec2::new(0.05, 0.0)],
-            caps_mps: vec![1e-4],
-        }
+        None
     };
     match planner.roads.route(forecast, depart_tick, from_t, to_t, PLAN_REF_TRUCK_MPS, field) {
-        Some(road) if !offroad_reachable || road.time_s(PLAN_REF_TRUCK_MPS) < cross_country.time_s(PLAN_REF_TRUCK_MPS) => {
-            road
+        Some(road)
+            if cross_country
+                .as_ref()
+                .is_none_or(|cc| road.time_s(PLAN_REF_TRUCK_MPS) < cc.time_s(PLAN_REF_TRUCK_MPS)) =>
+        {
+            Some(road)
         }
         _ => cross_country,
     }
@@ -421,10 +460,25 @@ pub fn plan_site_leg_routes_system(
         };
         budget -= 1;
         let concern = concern_for_sink(&concerns, &registry, pair.1);
-        let route = plan_leg_route(&mut planner, from_xz / TILE_METRES_GAMEPLAY, to_xz / TILE_METRES_GAMEPLAY, concern, tick);
+        let planned = plan_leg_route(
+            &mut planner,
+            from_xz / TILE_METRES_GAMEPLAY,
+            to_xz / TILE_METRES_GAMEPLAY,
+            concern,
+            tick,
+        );
         book.revision = book.revision.wrapping_add(1);
         let version = book.revision;
-        book.legs.insert(pair, PlannedLeg { route, version, network_stamp: stamp, last_used_tick: tick });
+        let leg = match planned {
+            Some(route) => PlannedLeg {
+                route,
+                version,
+                network_stamp: stamp,
+                last_used_tick: tick,
+            },
+            None => PlannedLeg::unreachable(version, stamp, tick),
+        };
+        book.legs.insert(pair, leg);
     }
     if book.legs.len() > LEG_BOOK_CAP {
         let mut ages: Vec<u64> = book.legs.values().map(|l| l.last_used_tick).collect();
@@ -484,19 +538,44 @@ pub fn sync_truck_motion_waypoints_system(
         if leg.leg_key == key && leg.route_version == version && !wp.points.is_empty() {
             continue;
         }
+        let order_f = match &v.phase {
+            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => l.fraction(),
+            _ => 0.0,
+        };
+        let old_pos = point_along_polyline(&wp.points, leg.draw_fraction.max(order_f))
+            .map(|(p, _)| p)
+            .or_else(|| wp.points.first().copied());
         let tiles = match planned {
-            Some(p) if p.route.points.len() >= 2 => p.route.points.clone(),
-            // Not planned yet: straight line until the planner gets to it (next frames).
-            _ => {
-                let (Some(a), Some(b)) = (site_xz(&registry, pair.0), site_xz(&registry, pair.1)) else {
+            Some(p) if p.is_reachable() => p.route.points.clone(),
+            // Unreachable: park at the origin site; do not invent a crawl stub.
+            Some(_) => {
+                let Some(a) = site_xz(&registry, pair.0) else {
+                    continue;
+                };
+                vec![a / TILE_METRES_GAMEPLAY]
+            }
+            // Not planned yet: keep the current polyline if we already have one (avoids a
+            // mid-leg straight-line flash). Only bootstrap a straight once.
+            None if !wp.points.is_empty() && leg.leg_key == key => continue,
+            None => {
+                let (Some(a), Some(b)) = (site_xz(&registry, pair.0), site_xz(&registry, pair.1))
+                else {
                     continue;
                 };
                 vec![a / TILE_METRES_GAMEPLAY, b / TILE_METRES_GAMEPLAY]
             }
         };
+        let new_points: Vec<Vec2> = tiles.into_iter().map(|p| p * TILE_METRES_GAMEPLAY).collect();
+        // Mid-leg route swap: keep world position, re-time onto the new polyline.
+        let reprojected = if leg.leg_key == key && !wp.points.is_empty() {
+            old_pos.map(|p| fraction_nearest_on_polyline(&new_points, p))
+        } else {
+            None
+        };
         leg.leg_key = key;
         leg.route_version = version;
-        wp.points = tiles.into_iter().map(|p| p * TILE_METRES_GAMEPLAY).collect();
+        leg.draw_fraction = reprojected.unwrap_or(order_f);
+        wp.points = new_points;
         wp.current_waypoint_index = 0;
         if let Some(mut k) = kin {
             k.velocity = Vec2::ZERO;
@@ -508,9 +587,71 @@ pub fn sync_truck_motion_waypoints_system(
     }
 }
 
+/// Advance presentation draw fraction between order-sim ticks so fast trucks do not teleport.
+/// Sole writer of [`TruckMotionLeg::draw_fraction`] outside waypoint re-sync.
+pub fn advance_truck_draw_fraction_system(
+    time: Res<Time>,
+    sim: Option<Res<LogisticsOrderSimRes>>,
+    mut q: Query<(&mut TruckMotionLeg, &Waypoints)>,
+) {
+    let Some(sim) = sim else {
+        return;
+    };
+    let dt = time.delta_secs().clamp(0.0, 0.25);
+    if dt <= 0.0 {
+        return;
+    }
+    for (mut leg, wp) in &mut q {
+        let Some(v) = sim.sim.vehicles.get(&leg.vehicle_id) else {
+            continue;
+        };
+        if leg.leg_key != truck_leg_key(v) || wp.points.len() < 2 {
+            continue;
+        }
+        let (order_f, total) = match &v.phase {
+            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => (l.fraction(), l.total),
+            _ => continue,
+        };
+        // Order tick jumped ahead (aggregate cadence / multi-due): snap up.
+        if order_f > leg.draw_fraction {
+            leg.draw_fraction = order_f;
+        }
+        let len_m = polyline_length(&wp.points);
+        if len_m < 1e-3 {
+            continue;
+        }
+        let speed = v.speed_mps.max(0.1);
+        leg.draw_fraction = (leg.draw_fraction + dt * speed / len_m).min(1.0);
+        // Cap lead to about one order tick so we never finish the trip before the sim.
+        let tick_span = if total == 0 {
+            0.05
+        } else {
+            (1.0 / total as f32).clamp(0.02, 0.25)
+        };
+        leg.draw_fraction = leg.draw_fraction.min((order_f + tick_span).min(1.0));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreachable_plan_is_none_not_a_crawl_stub() {
+        // Hold stub used to be 0.05 tiles @ 1e-4 m/s → floored to 0.1 → ~8 s then snap.
+        let hold = TruckRoute {
+            points: vec![Vec2::ZERO, Vec2::new(0.05, 0.0)],
+            caps_mps: vec![1e-4],
+        };
+        assert!(hold.time_s(12.0) > 60.0, "tiny caps must not floor to 0.1 m/s");
+    }
+
+    #[test]
+    fn reproject_fraction_stays_near_world_point() {
+        let pts = vec![Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)];
+        let f = fraction_nearest_on_polyline(&pts, Vec2::new(10.0, 5.0));
+        assert!((f - 0.75).abs() < 0.05, "f={f}");
+    }
 
     #[test]
     fn nav06_vehicle_smooth_matches_floodfill_pull() {

@@ -86,7 +86,10 @@ pub fn spawn_procedural_build_on_site_operational(
 
         if site_transform.is_none() {
             commands.entity(site_entity).insert((
-                Transform::from_translation(site_world_position(planned.origin)),
+                Transform::from_translation(crate::economy::site_placement::site_world_centre(
+                    planned.origin,
+                    planned.footprint,
+                )),
                 GlobalTransform::default(),
                 crate::economy::site_placement::SiteWorldTransformApplied,
             ));

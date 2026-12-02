@@ -53,6 +53,9 @@ impl TravelModel for SiteDistanceTravel {
 /// with a speed cap per stretch. Written by the truck route planner only
 /// (`plan_site_leg_routes_system`); read by the order sim (trip time) and truck presentation
 /// (where the truck is drawn).
+///
+/// Empty `route.points` means **unreachable** (no land/road path) — not a short hold. The order
+/// sim must treat that as [`None`] travel, not a finite wait that then snaps the truck.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PlannedLeg {
     pub route: crate::economy::logistics::routes::TruckRoute,
@@ -62,6 +65,23 @@ pub struct PlannedLeg {
     pub network_stamp: u64,
     /// Order-sim tick of the last time a vehicle needed this pair (stale pairs are dropped).
     pub last_used_tick: u64,
+}
+
+impl PlannedLeg {
+    #[must_use]
+    pub fn is_reachable(&self) -> bool {
+        self.route.points.len() >= 2
+    }
+
+    #[must_use]
+    pub fn unreachable(version: u64, network_stamp: u64, last_used_tick: u64) -> Self {
+        Self {
+            route: crate::economy::logistics::routes::TruckRoute::default(),
+            version,
+            network_stamp,
+            last_used_tick,
+        }
+    }
 }
 
 /// Planned legs by (from, to) site. Sole writer: the truck route planner.
@@ -121,8 +141,14 @@ impl TravelModel for RoutedTravel<'_> {
             return Some(0);
         }
         let secs = match self.legs.legs.get(&(from, to)) {
-            Some(leg) if leg.route.points.len() >= 2 => leg.route.time_s(speed_mps),
-            _ => self.base.distance_m(from, to)? * self.base.detour.max(1.0) / speed_mps.min(self.offroad_mps).max(0.1),
+            // Planned but no path: wait (do not invent an 8 s crawl that then snaps).
+            Some(leg) if !leg.is_reachable() => return None,
+            Some(leg) => leg.route.time_s(speed_mps),
+            // Not planned yet: straight × detour until the planner fills the book.
+            None => {
+                self.base.distance_m(from, to)? * self.base.detour.max(1.0)
+                    / speed_mps.min(self.offroad_mps).max(0.1)
+            }
         };
         Some((secs / self.base.seconds_per_tick.max(1e-3)).ceil().max(1.0) as u32)
     }

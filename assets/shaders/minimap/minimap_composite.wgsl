@@ -12,6 +12,10 @@ struct MinimapCompositeParams {
     ecology_rows: u32,
     fow_rows: u32,
     ew_rows: u32,
+    // 1 = land comes from the GPU world bake (bake_tex), nearest-sampled to the output size.
+    terrain_from_bake: u32,
+    // 1 = blend live water (water_tex: a = wet, r = depth / 12 m), same row order as the land.
+    water_enabled: u32,
 };
 
 @group(0) @binding(0) var terrain_tex: texture_storage_2d<rgba8unorm, read>;
@@ -23,6 +27,8 @@ struct MinimapCompositeParams {
 @group(0) @binding(6) var ew_tex: texture_storage_2d<rgba8unorm, read>;
 @group(0) @binding(7) var output_tex: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(8) var<uniform> params: MinimapCompositeParams;
+@group(0) @binding(9) var bake_tex: texture_2d<f32>;
+@group(0) @binding(10) var water_tex: texture_2d<f32>;
 
 @compute @workgroup_size(8, 8)
 fn composite(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -31,6 +37,21 @@ fn composite(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     var col = textureLoad(terrain_tex, gid.xy);
+    if params.terrain_from_bake != 0u {
+        // Same nearest downsample the CPU raster path does (mip 0: the bake's own pixels).
+        let bd = textureDimensions(bake_tex, 0);
+        let src = min(gid.xy * bd / dims, bd - vec2<u32>(1u, 1u));
+        col = textureLoad(bake_tex, src, 0);
+    }
+    if params.water_enabled != 0u {
+        let wd = textureDimensions(water_tex, 0);
+        let w = textureLoad(water_tex, min(gid.xy * wd / dims, wd - vec2<u32>(1u, 1u)), 0);
+        if w.a > 0.5 {
+            let shallow = vec3<f32>(0.36, 0.62, 0.86);
+            let deep = vec3<f32>(0.10, 0.28, 0.58);
+            col = vec4<f32>(mix(col.rgb, mix(shallow, deep, w.r), 0.88), 1.0);
+        }
+    }
     if params.fire_heat_enabled != 0u {
         let heat = textureLoad(fire_tex, gid.xy).r;
         col = vec4<f32>(col.rgb + vec3<f32>(heat * 0.85, heat * 0.35, 0.0), col.a);

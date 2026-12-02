@@ -26,8 +26,8 @@ impl UtilityInfrastructureRole {
             "grid_substation" => Some(Self::Substation),
             "utilities_coal_plant"
             | "nuclear_plant_pwr"
-            | "hydro_powerhouse"
-            | "hydro_plant_v1"
+            | "dam_embankment_hydro_v1"
+            | "dam_gravity_hydro_v1"
             | "gas_turbine_cc"
             | "solar_field_pv"
             | "wind_turbine_class_iii" => Some(Self::PowerPlant),

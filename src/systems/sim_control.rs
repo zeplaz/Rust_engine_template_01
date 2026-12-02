@@ -178,7 +178,9 @@ pub struct SimStepClock {
     pub steps: u64,
     /// Steps completed this frame (0 on most frames at 1x and 60 fps).
     pub due: u32,
-    last_micros: Option<u64>,
+    /// Last sampled sim-time boundary (micros). `pub(crate)` so same-crate tests can FRU-construct
+    /// the clock without a public setter (private fields block `..Default::default()`).
+    pub(crate) last_micros: Option<u64>,
 }
 
 impl Default for SimStepClock {

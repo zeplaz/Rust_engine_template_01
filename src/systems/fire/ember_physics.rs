@@ -2,9 +2,11 @@
 //! ([`crate::render::fire_vfx`]) and the sim's long-range spot ignition
 //! ([`super::ember_spot_ignition`]).
 //!
-//! Units are SI. One sim tile = [`FIRE_TILE_METERS`] metres **for fire physics**; this is a
-//! deliberately local scale (a 3x3-tile building is ~12 m), not the 100 m lore scale in
-//! `world_scale_contract::TILE_METERS_SYMBOLIC`.
+//! Units are SI. One sim tile = [`FIRE_TILE_METERS`] metres — the same gameplay scale as
+//! [`crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY`] (16 m). Fire spread, ember
+//! landing offsets, chunk indexing, and atmosphere / fire field mapping all use this one
+//! constant (PH-8a). Symbolic lore metres ([`TILE_METERS_SYMBOLIC`](crate::terrain::world_scale_contract::TILE_METERS_SYMBOLIC))
+//! are not used here.
 //!
 //! Ember model (closed form, stateless, deterministic):
 //! * air velocity = wind (horizontal) + plume updraft `W0 * exp(-t / TAU_BUOYANCY)` (vertical);
@@ -18,8 +20,11 @@
 
 use bevy::math::{Vec2, Vec3};
 
-/// Metres per sim tile for fire / ember physics.
-pub const FIRE_TILE_METERS: f32 = 4.0;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+/// Metres per sim tile for fire / ember / atmosphere field mapping.
+/// Alias of [`TILE_METRES_GAMEPLAY`] — one tile-metre constant for the whole fire lane (PH-8a).
+pub const FIRE_TILE_METERS: f32 = TILE_METRES_GAMEPLAY;
 /// Legacy scalar scale (`ChunkWeather::wind_speed == 1.0`); prefer `wind_mps` directly.
 pub const WIND_FULL_SCALE_MPS: f32 = 20.0;
 pub const GRAVITY_MPS2: f32 = 9.81;
@@ -230,6 +235,13 @@ pub fn ember_landing(l: &EmberLaunch, wind_mps: Vec2) -> Option<(f32, Vec2)> {
     None
 }
 
+/// Convert a horizontal offset in metres to sim tiles (1 tile = [`FIRE_TILE_METERS`]).
+#[inline]
+#[must_use]
+pub fn metres_to_fire_tiles(offset_m: Vec2) -> Vec2 {
+    offset_m / FIRE_TILE_METERS
+}
+
 /// Sim spot-ignition landing offset in **tiles** for one ember, or `None` if the ember is dark
 /// (cooled below visibility) before it lands — it then cannot ignite anything. Same model, wind
 /// and tile scale as the visual embers.
@@ -246,7 +258,7 @@ pub fn spot_landing_offset_tiles(
     let wind = wind_vector_from_field(wind_mps, r_wind_scatter * 2.0 - 1.0);
     let launch = EmberLaunch::from_randoms(intensity, size01, r_angle, r_speed, r_up);
     let (t_land, off) = ember_landing(&launch, wind)?;
-    (t_land <= ember_lifetime_s(size01)).then_some(off / FIRE_TILE_METERS)
+    (t_land <= ember_lifetime_s(size01)).then_some(metres_to_fire_tiles(off))
 }
 
 /// Flame flicker in `[-1, 1]`: three incommensurate components in the 2.2–10.7 Hz band, each
@@ -359,5 +371,44 @@ mod tests {
         // Flicker stays bounded and decorrelates neighbours.
         let a: f32 = (0..200).map(|i| flame_flicker(i as f32 * 0.05, 1)).sum();
         assert!(flame_flicker(1.0, 1) != flame_flicker(1.0, 2) && a.is_finite());
+    }
+
+    /// PH-8a: fire tile metres is the gameplay 16 m cell, not a private 4 m scale.
+    #[test]
+    fn fire_tile_metres_matches_gameplay_tile() {
+        assert!((FIRE_TILE_METERS - TILE_METRES_GAMEPLAY).abs() < 1e-6);
+        assert!((FIRE_TILE_METERS - 16.0).abs() < 1e-6);
+    }
+
+    /// PH-8a: an ember that travels N metres lands N / TILE_METRES_GAMEPLAY tiles away.
+    #[test]
+    fn ember_travelling_n_metres_lands_n_over_tile_metres_tiles_away() {
+        for &n_m in &[16.0_f32, 32.0, 48.0, 80.0] {
+            let tiles = metres_to_fire_tiles(Vec2::new(n_m, 0.0));
+            assert!(
+                (tiles.x - n_m / TILE_METRES_GAMEPLAY).abs() < 1e-5,
+                "N={n_m} m → {} tiles, expected {}",
+                tiles.x,
+                n_m / TILE_METRES_GAMEPLAY
+            );
+        }
+        // Closed-form landing metres → tiles through the same divisor as spot ignition.
+        // Large brand + moderate wind so landing stays inside glow lifetime.
+        let wind = wind_vector_from_field(Vec2::new(6.0, 0.0), 0.0);
+        let size01 = 1.0;
+        let l = EmberLaunch::from_randoms(0.7, size01, 0.0, 0.5, 0.5);
+        let (t_land, off_m) = ember_landing(&l, wind).expect("lands");
+        assert!(
+            t_land <= ember_lifetime_s(size01),
+            "still glowing at landing (t={t_land}, life={})",
+            ember_lifetime_s(size01)
+        );
+        let tiles = metres_to_fire_tiles(off_m);
+        assert!((tiles - off_m / TILE_METRES_GAMEPLAY).length() < 1e-5);
+        assert!((tiles.length() * FIRE_TILE_METERS - off_m.length()).abs() < 1e-4);
+        // Spot path uses the same conversion (r_wind_scatter 0.5 → zero angular scatter).
+        let spot = spot_landing_offset_tiles(0.7, Vec2::new(6.0, 0.0), size01, 0.0, 0.5, 0.5, 0.5)
+            .expect("spot lands while glowing");
+        assert!((spot - tiles).length() < 1e-4);
     }
 }

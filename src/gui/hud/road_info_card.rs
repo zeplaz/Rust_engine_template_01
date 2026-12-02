@@ -104,7 +104,15 @@ pub fn sync_road_report_system(
             let (ca, cb) = (a.as_vec2() + Vec2::splat(0.5), b.as_vec2() + Vec2::splat(0.5));
             let bridge = mode.as_deref().is_some_and(|m| m.is_pixel_world())
                 && surface.as_deref().is_some_and(|s| {
-                    s.0.iter().any(|g| g.deck.is_some() && g.a.distance(ca) < 0.01 && g.b.distance(cb) < 0.01)
+                    {
+                        // The deck is the bridged part of this span (road ramps either side).
+                        let on_span = |p: Vec2| {
+                            let d = cb - ca;
+                            let t = ((p - ca).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                            p.distance(ca + d * t) < 0.01
+                        };
+                        s.0.iter().any(|g| g.deck.is_some() && on_span(g.a) && on_span(g.b))
+                    }
                 });
             let key = |t: IVec2| format!("t{}_{}", t.x, t.y);
             let (ka, kb) = (key(a), key(b));

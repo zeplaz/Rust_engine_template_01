@@ -344,7 +344,7 @@ pub(crate) fn sync_pixel_world_trees(
         .filter_map(|r| {
             let c0 = r.coord.as_vec2() * csize;
             let c1 = c0 + csize;
-            // Culling off (default, `PixelWorldCulling`): every chunk is kept, nearest first.
+            // DX-2: cull against ground footprint unless `PIXEL_WORLD_CULL=0`.
             let overlaps = !view.culling.trees
                 || (c1.x >= lo.x && c0.x <= hi.x && c1.y >= lo.y && c0.y <= hi.y);
             let d = (c0 + csize * 0.5).distance(cam.focus);
@@ -967,6 +967,43 @@ fn build_site(
     }
 }
 
+/// Downstream-toe powerhouse of a hydro dam (`dam_powerhouse_tiles`, the same cells flood damage
+/// reads): a long low hall, its back against the dam's downstream face, on the toe ground. A
+/// battered hall stands lower and darker; a wrecked one is a rubble stub.
+fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorldTerrainField, dim: f32, integrity: f32) {
+    let tiles = crate::construction::dam_powerhouse_tiles(dam_tiles);
+    let (Some(first), Some(last)) = (tiles.first(), tiles.last()) else {
+        return;
+    };
+    let (x0, x1) = (first.x as f32, last.x as f32 + 1.0);
+    let (y0, y1) = (first.y as f32, first.y as f32 + 1.0);
+    // Stand on the lowest ground under the hall (the channel bed at the toe), never float.
+    let ground = tiles
+        .iter()
+        .filter_map(|t| field.index(t.x, t.y).map(|i| field.ground[i]))
+        .fold(f32::INFINITY, f32::min);
+    let ground = if ground.is_finite() { ground } else { field.min_h };
+    let k = integrity.clamp(0.0, 1.0);
+    let rubble = shade([0.42, 0.38, 0.33], dim, 1.0);
+    if k <= 0.05 {
+        column(buf, x0, y0, x1, y1, ground, ground + 0.25, rubble, rubble);
+        return;
+    }
+    let top = ground + 1.1 * (0.35 + 0.65 * k);
+    let c = 0.55 + 0.45 * k;
+    let hall = [0.58 * c, 0.62 * c, 0.66 * c];
+    column(buf, x0, y0, x1, y1, ground, top, shade(hall, dim, 1.0), shade(hall, dim * 0.88, 1.0));
+    if k > 0.5 {
+        // Penstock blocks from the dam face down onto the hall roof (one per turbine unit).
+        let pen = [0.40, 0.42, 0.44];
+        let w = x1 - x0;
+        for n in 0..3 {
+            let x = x0 + w * (0.2 + 0.3 * n as f32);
+            column(buf, x - 0.15, y1 - 0.35, x + 0.15, y1, top, top + 0.35, shade(pen, dim, 1.0), shade(pen, dim * 0.85, 1.0));
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_pixel_world_sites(
     mut commands: Commands,
@@ -1017,8 +1054,9 @@ pub(crate) fn sync_pixel_world_sites(
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
             .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
+        let ph = dam.filter(|d| d.powerhouse).map_or(0, |d| 1 + (d.powerhouse_integrity_01 * 20.0) as u64) << 40;
         key = mix64(
-            key ^ dmg ^ e.to_bits()
+            key ^ dmg ^ ph ^ e.to_bits()
                 ^ (site.phase as u64) << 48
                 ^ (planned.archetype as u64) << 56
                 ^ (fp.tiles.len() as u64) << 32
@@ -1062,6 +1100,15 @@ pub(crate) fn sync_pixel_world_sites(
             night_factor,
             powered,
         );
+        // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
+        if dam.is_some_and(|d| d.powerhouse) {
+            let (frac, _, dim) = phase_look(site.phase);
+            if frac >= 0.9 {
+                let dim = dim * crate::render::site_night_dim(night_factor, powered);
+                let integrity = dam.map_or(1.0, |d| d.powerhouse_integrity_01);
+                push_dam_powerhouse(&mut buf, &fp.tiles, field.as_ref(), dim, integrity);
+            }
+        }
     }
     let material = state
         .material
@@ -1290,36 +1337,107 @@ const DRAPE_MAX_EDGE: f32 = 1.0;
 const DRAPE_LIFT: f32 = 0.35;
 /// Roads / rails sit just over the ground.
 pub(super) const PATH_LIFT: f32 = 0.06;
-/// Provisional deck above CPU water surface (display units). Water shader also lifts dry
-/// shoreline verts to the wet surface (`water_field_3d.wesl`) — keep decks well clear so
+/// Provisional deck above CPU water surface (display units, 1 unit = 16 m). Water shader also
+/// lifts dry shoreline verts to the wet surface (`water_field_3d.wesl`) — keep decks clear so
 /// camera orbits do not z-fight the sheet through the deck.
-pub(super) const BRIDGE_WATER_CLEARANCE: f32 = 1.75;
+pub(super) const BRIDGE_WATER_CLEARANCE: f32 = 1.0;
+/// Length (tiles) of the ramp that lifts a bridge deck from the road on the bank to its span.
+const BRIDGE_RAMP_TILES: f32 = 4.0;
 
-/// Drape tile-space overlay triangles (`[x, y, z_order]`) on the voxel surface.
-/// Deck heights `(a, b)` when the straight segment `a → b` crosses a water cell; `None` for a dry
-/// path. Each end sits on its bank (surface + lift); the deck never dips below the water surface.
-#[must_use]
-pub(crate) fn bridge_deck_heights(field: &PixelWorldTerrainField, a: Vec2, b: Vec2) -> Option<(f32, f32)> {
-    let len = (b - a).length();
-    let steps = (len * 2.0).ceil().max(2.0) as usize;
-    let mut wet = false;
-    let mut water_top = f32::NEG_INFINITY;
+/// Height of a drawn bridge deck along its own ends (`t` 0..1): ramps up from the road ribbon
+/// height `ha` to the span `top` by `t0`, level to `t1`, then down to the ribbon height `hb`.
+/// The ends equal the draped road at those points, so road and deck meet without a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeckProfile {
+    pub ha: f32,
+    pub top: f32,
+    pub hb: f32,
+    pub t0: f32,
+    pub t1: f32,
+}
+
+impl DeckProfile {
+    #[must_use]
+    pub fn height(&self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        if t < self.t0 {
+            self.ha + (self.top - self.ha) * (t / self.t0)
+        } else if t > self.t1 {
+            self.top + (self.hb - self.top) * ((t - self.t1) / (1.0 - self.t1))
+        } else {
+            self.top
+        }
+    }
+
+    /// Slope break points (`t`): the deck is planar between consecutive knots.
+    #[must_use]
+    pub fn knots(&self) -> [f32; 4] {
+        [0.0, self.t0, self.t1, 1.0]
+    }
+}
+
+/// The deck part of a road stretch that crosses water: its own ends (on the stretch line) and
+/// height profile. The stretch outside `a..b` stays a draped ribbon.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeckSpan {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub profile: DeckProfile,
+}
+
+/// Wet part of the straight stretch `a → b`: `(t of first wet sample, t of last wet sample,
+/// highest water surface)`, or `None` for a dry stretch. Sampled every half tile.
+fn wet_range(field: &PixelWorldTerrainField, a: Vec2, b: Vec2) -> Option<(f32, f32, f32)> {
+    let steps = ((b - a).length() * 2.0).ceil().max(2.0) as usize;
+    let mut out: Option<(f32, f32, f32)> = None;
     for k in 0..=steps {
-        let p = a + (b - a) * (k as f32 / steps as f32);
+        let t = k as f32 / steps as f32;
+        let p = a + (b - a) * t;
         if let Some(i) = field.index(p.x.floor() as i32, p.y.floor() as i32) {
-            if field.water[i].is_finite() {
-                wet = true;
-                water_top = water_top.max(field.water[i]);
+            let w = field.water[i];
+            if w.is_finite() {
+                out = Some(out.map_or((t, t, w), |(t0, _, top)| (t0, t, top.max(w))));
             }
         }
     }
-    if !wet {
-        return None;
+    out
+}
+
+/// Deck span for a stretch `a → b` whose water crossing (bank to bank) is `bank0..bank1` (`t`
+/// along the stretch), with span height at least `top`. The deck starts a ramp's length before
+/// the near bank (never before `a`) on the draped road height there, and ramps up to the span.
+fn deck_span(field: &PixelWorldTerrainField, a: Vec2, b: Vec2, bank0: f32, bank1: f32, top: f32) -> DeckSpan {
+    let d = b - a;
+    let len = d.length().max(1e-3);
+    let ramp = BRIDGE_RAMP_TILES / len;
+    let (s0, s1) = ((bank0 - ramp).max(0.0), (bank1 + ramp).min(1.0));
+    let (da, db) = (a + d * s0, a + d * s1);
+    let ha = field.surface_max_around(da) + PATH_LIFT;
+    let hb = field.surface_max_around(db) + PATH_LIFT;
+    // Never below the ground it passes over (a bank that rises before the water).
+    let steps = ((s1 - s0) * len * 2.0).ceil().max(2.0) as usize;
+    let ground_max = (0..=steps)
+        .map(|k| field.surface_max_around(da + (db - da) * (k as f32 / steps as f32)) + PATH_LIFT)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let top = top.max(ground_max).max(ha).max(hb);
+    let span = (s1 - s0).max(1e-3);
+    let r = (BRIDGE_RAMP_TILES / (span * len)).min(0.45);
+    let mut t0 = ((bank0 - s0) / span).max(r).clamp(0.0, 1.0);
+    let mut t1 = ((bank1 - s0) / span).min(1.0 - r).clamp(0.0, 1.0);
+    if t0 > t1 {
+        let m = (t0 + t1) * 0.5;
+        (t0, t1) = (m, m);
     }
-    let ha = field.surface_max_around(a) + PATH_LIFT;
-    let hb = field.surface_max_around(b) + PATH_LIFT;
-    let clear = water_top + BRIDGE_WATER_CLEARANCE;
-    Some((ha.max(clear), hb.max(clear)))
+    DeckSpan { a: da, b: db, profile: DeckProfile { ha, top, hb, t0: t0.max(1e-3), t1: t1.min(1.0 - 1e-3) } }
+}
+
+/// Deck of a straight stretch `a → b` that crosses a water cell; `None` for a dry path. The deck
+/// clears the water and meets the draped road at both ends.
+#[must_use]
+pub(crate) fn bridge_deck_span(field: &PixelWorldTerrainField, a: Vec2, b: Vec2) -> Option<DeckSpan> {
+    let (w0, w1, water_top) = wet_range(field, a, b)?;
+    let half = 0.5 / (b - a).length().max(1e-3);
+    Some(deck_span(field, a, b, (w0 - half).max(0.0), (w1 + half).min(1.0), water_top + BRIDGE_WATER_CLEARANCE))
 }
 
 /// Straight bridge deck (top + two side faces) from `a` to `b` at heights `ha` → `hb`.
@@ -1332,6 +1450,20 @@ fn push_bridge_deck(buf: &mut MeshBuf, a: Vec2, b: Vec2, n: Vec2, ha: f32, hb: f
     for (u, v) in [(a0, b0), (a1, b1)] {
         let (hu, hv) = (ha, hb);
         buf.quad([p3(u.x, u.y, hu - t), p3(v.x, v.y, hv - t), p3(v.x, v.y, hv), p3(u.x, u.y, hu)], Vec3::Y, [Vec2::ZERO; 4], side);
+    }
+}
+
+/// Deck along `a → b` between `t_from..t_to` following `prof`, split at its slope breaks.
+#[allow(clippy::too_many_arguments)]
+fn push_deck_range(buf: &mut MeshBuf, a: Vec2, b: Vec2, n: Vec2, prof: &DeckProfile, t_from: f32, t_to: f32, col: [f32; 4]) {
+    let mut cuts = vec![t_from];
+    cuts.extend(prof.knots().into_iter().filter(|k| *k > t_from + 1e-4 && *k < t_to - 1e-4));
+    cuts.push(t_to);
+    let d = b - a;
+    for w in cuts.windows(2) {
+        if w[1] - w[0] > 1e-4 {
+            push_bridge_deck(buf, a + d * w[0], a + d * w[1], n, prof.height(w[0]), prof.height(w[1]), col);
+        }
     }
 }
 
@@ -1367,16 +1499,16 @@ fn push_bridge_model(
     a: Vec2,
     b: Vec2,
     n: Vec2,
-    ha: f32,
-    hb: f32,
+    prof: &DeckProfile,
     rec: Option<&crate::construction::bridges::BridgeRecord>,
 ) {
     use crate::infrastructure::bridge_types::BridgeType as T;
     let Some(rec) = rec else {
         // Not registered yet (first frames after build): plain deck.
-        push_bridge_deck(buf, a, b, n, ha, hb, [0.62, 0.62, 0.60, 1.0]);
+        push_deck_range(buf, a, b, n, prof, 0.0, 1.0, [0.62, 0.62, 0.60, 1.0]);
         return;
     };
+    let (ha, hb) = (prof.ha, prof.hb);
     let kind = rec.bridge_type;
     let (deck_col, side_col): ([f32; 4], [f32; 4]) = match kind {
         T::Culvert => ([0.40, 0.38, 0.34, 1.0], [0.46, 0.38, 0.26, 1.0]),
@@ -1403,17 +1535,17 @@ fn push_bridge_model(
     let deck_h = |t: f32| {
         let p = a + d * t;
         if kind == T::Pontoon {
-            water_at(p).map_or(ha + (hb - ha) * t, |w| w + BRIDGE_WATER_CLEARANCE * 0.5)
+            water_at(p).map_or(prof.height(t), |w| w + BRIDGE_WATER_CLEARANCE * 0.5)
         } else {
-            ha + (hb - ha) * t
+            prof.height(t)
         }
     };
-    // Approaches (bank to the bridge's span ends) are plain deck.
+    // Approach ramps (road on the bank up to the bridge's span ends) are plain deck.
     if bt0 > 0.01 {
-        push_bridge_deck(buf, a, a + d * bt0, n, ha, deck_h(bt0), deck_col);
+        push_deck_range(buf, a, b, n, prof, 0.0, bt0, deck_col);
     }
     if bt1 < 0.99 {
-        push_bridge_deck(buf, a + d * bt1, b, n, deck_h(bt1), hb, deck_col);
+        push_deck_range(buf, a, b, n, prof, bt1, 1.0, deck_col);
     }
     let sec_t = |s: f32| bt0 + (bt1 - bt0) * s;
     let thick = match kind {
@@ -1454,7 +1586,11 @@ fn push_bridge_model(
             col = [col[0] * c, col[1] * c, col[2] * c, 1.0];
         }
         // Deck + its structure depth.
-        push_bridge_deck(buf, p0, p1, n, h0, h1, col);
+        if kind == T::Pontoon {
+            push_bridge_deck(buf, p0, p1, n, h0, h1, col);
+        } else {
+            push_deck_range(buf, a, b, n, prof, t0, t1, col);
+        }
         let mid = (p0 + p1) * 0.5;
         let sec_len = (p1 - p0).length();
         let hm = (h0 + h1) * 0.5;
@@ -1689,31 +1825,26 @@ pub(crate) struct LayerAssets<'w> {
 
 /// Deck top (display units) of a committed stretch `a → b` that crosses water: the bridge's built
 /// deck height when the sim knows the bridge (fixed: a flood does not lift it), else above the
-/// current water. Each end at least its bank. `None` for a dry stretch.
-pub(crate) fn committed_deck_heights(
+/// current water. The deck ramps up from the draped road on each bank (no step where road meets
+/// bridge); the stretch outside the returned span stays road. `None` for a dry stretch.
+pub(crate) fn committed_deck_span(
     field: &PixelWorldTerrainField,
     bridges: Option<&crate::construction::bridges::BridgeBook>,
     a: Vec2,
     b: Vec2,
-) -> Option<(f32, f32)> {
-    let bank = |p: Vec2| field.surface_max_around(p) + PATH_LIFT;
-    let ground_bank = |p: Vec2| {
-        field
-            .index(p.x.floor() as i32, p.y.floor() as i32)
-            .map_or(bank(p), |i| field.ground[i] + PATH_LIFT)
-    };
+) -> Option<DeckSpan> {
     // Registered water bridges and dry overpasses (RD-9 grade separation).
     if let Some(br) = bridges.and_then(|bk| bk.on_stretch(a, b)) {
         let deck = br.deck_m * field.units_per_metre;
         // Keep visual clearance even if sim deck sits close to the GPU shoreline sheet.
-        let water_floor = bridge_deck_heights(field, a, b)
-            .map(|(ha, hb)| ha.min(hb))
-            .unwrap_or(deck);
-        let top = deck.max(water_floor);
-        return Some((ground_bank(a).max(top), ground_bank(b).max(top)));
+        let top = wet_range(field, a, b).map_or(deck, |(_, _, w)| deck.max(w + BRIDGE_WATER_CLEARANCE));
+        let d = b - a;
+        let to_t = |p: Vec2| ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        let (t0, t1) = (to_t(br.a), to_t(br.b));
+        return Some(deck_span(field, a, b, t0.min(t1), t0.max(t1), top));
     }
     // Unregistered wet stretch: provisional deck above water.
-    bridge_deck_heights(field, a, b)
+    bridge_deck_span(field, a, b)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1766,25 +1897,39 @@ pub(crate) fn sync_pixel_world_paths(
         // placeholder model (concrete deck, piers, railings) in their sim condition.
         // RD-9 detail lines (rails, sleepers, median) are not drawn on a bridge: its deck model
         // stands in for them.
-        if p.look.overlay && committed_deck_heights(field.as_ref(), bridges.as_deref(), a, b).is_some() {
+        // The road ribbons either side of a deck end exactly where the deck starts, at the same
+        // draped height, so road and bridge meet.
+        let mut ribbon = |s: Vec2, e: Vec2| {
+            if (e - s).length_squared() < 1e-4 {
+                return;
+            }
+            let base = positions.len() as u32;
+            for v in [s - n, s + n, e + n, e - n] {
+                positions.push([v.x, v.y, 1.0]);
+                colors.push(col);
+            }
+            indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        };
+        let deck = if p.committed {
+            committed_deck_span(field.as_ref(), bridges.as_deref(), a, b)
+        } else {
+            bridge_deck_span(field.as_ref(), a, b)
+        };
+        let Some(span) = deck else {
+            ribbon(a, b);
+            continue;
+        };
+        ribbon(a, span.a);
+        ribbon(span.b, b);
+        if p.look.overlay {
             continue;
         }
         if p.committed {
-            if let Some((ha, hb)) = committed_deck_heights(field.as_ref(), bridges.as_deref(), a, b) {
-                let rec = bridges.as_deref().and_then(|bk| bk.on_stretch(a, b));
-                push_bridge_model(&mut decks, field.as_ref(), a, b, n, ha, hb, rec);
-                continue;
-            }
-        } else if let Some((ha, hb)) = bridge_deck_heights(field.as_ref(), a, b) {
-            push_bridge_deck(&mut decks, a, b, n, ha, hb, col);
-            continue;
+            let rec = bridges.as_deref().and_then(|bk| bk.on_stretch(a, b));
+            push_bridge_model(&mut decks, field.as_ref(), span.a, span.b, n, &span.profile, rec);
+        } else {
+            push_deck_range(&mut decks, span.a, span.b, n, &span.profile, 0.0, 1.0, col);
         }
-        let base = positions.len() as u32;
-        for v in [a - n, a + n, b + n, b - n] {
-            positions.push([v.x, v.y, 1.0]);
-            colors.push(col);
-        }
-        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
     }
     let mut buf = drape(&positions, &colors, &indices, field.as_ref(), PATH_LIFT);
     buf.append(decks);
@@ -2078,7 +2223,7 @@ mod op1_pick_tests {
 
 #[cfg(test)]
 mod op7_bridge_tests {
-    use super::bridge_deck_heights;
+    use super::{bridge_deck_span, PATH_LIFT};
     use crate::render::pixel_world::PixelWorldTerrainField;
     use bevy::prelude::*;
 
@@ -2097,9 +2242,41 @@ mod op7_bridge_tests {
     #[test]
     fn op7_water_crossing_is_a_level_deck() {
         let f = canyon();
-        let (ha, hb) = bridge_deck_heights(&f, Vec2::new(1.5, 1.5), Vec2::new(14.5, 1.5)).expect("crosses water");
-        assert!(ha >= 30.0 && hb >= 30.0, "deck at bank height: {ha} {hb}");
-        assert!(bridge_deck_heights(&f, Vec2::new(0.5, 1.5), Vec2::new(4.5, 1.5)).is_none(), "dry road drapes");
+        let span = bridge_deck_span(&f, Vec2::new(1.5, 1.5), Vec2::new(14.5, 1.5)).expect("crosses water");
+        let p = span.profile;
+        assert!(p.top >= 30.0, "deck at bank height: {}", p.top);
+        assert!(p.height(0.5) >= 30.0, "span over the river level with the banks");
+        assert!(bridge_deck_span(&f, Vec2::new(0.5, 1.5), Vec2::new(4.5, 1.5)).is_none(), "dry road drapes");
+    }
+
+    /// Road and deck meet: each deck end sits at the draped road height at that point (no step).
+    #[test]
+    fn deck_ends_meet_the_draped_road() {
+        // Low banks (ground 1) over a wide river (bed 0, water 0.8): the span must lift above the
+        // banks, and the ends must still come down to the road.
+        let mut f = PixelWorldTerrainField::default();
+        f.width = 40;
+        f.height = 4;
+        let wet = |i: usize| (16..=23).contains(&(i % 40));
+        f.ground = (0..160).map(|i| if wet(i) { 0.0 } else { 1.0 }).collect();
+        f.water = (0..160).map(|i| if wet(i) { 0.8 } else { f32::NEG_INFINITY }).collect();
+        f.class = vec![Default::default(); 160];
+        let (a, b) = (Vec2::new(0.5, 1.5), Vec2::new(39.5, 1.5));
+        let span = bridge_deck_span(&f, a, b).expect("crosses water");
+        let p = span.profile;
+        for (end, h) in [(span.a, p.ha), (span.b, p.hb)] {
+            let road = f.surface_max_around(end) + PATH_LIFT;
+            assert!((h - road).abs() < 1e-4, "deck end {h} vs road {road} at {end}");
+        }
+        assert!(span.a.x > a.x && span.b.x < b.x, "dry approach stays road: {span:?}");
+        assert!(span.a.x < 16.0 && span.b.x > 24.0, "deck covers the river: {span:?}");
+        assert!(p.top > 1.0 + 0.5, "span clears the water: {}", p.top);
+        // Over the whole river the deck is above the water.
+        for k in 0..=20 {
+            let x = 16.0 + 8.0 * k as f32 / 20.0;
+            let t = (x - span.a.x) / (span.b.x - span.a.x);
+            assert!(p.height(t) > 0.8, "deck above water at x={x}: {}", p.height(t));
+        }
     }
 }
 
@@ -2176,7 +2353,7 @@ mod dw3_dam_column_tests {
             PowerBuildingLook::Nuclear
         );
         assert_eq!(
-            power_building_look(Some("hydro_plant_v1")),
+            power_building_look(Some("dam_embankment_hydro_v1")),
             PowerBuildingLook::Hydro
         );
         assert_eq!(

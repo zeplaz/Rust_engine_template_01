@@ -255,8 +255,10 @@ pub fn minimap_bevy_pointer_system(
                         let tex_h = params.height.max(1) as f32;
                         let center = Vec2::new(tex_w * 0.5, tex_h * 0.5);
                         let fit_zoom = map_views.minimap.zoom.max(1e-6);
+                        // Undo the map's mirror + camera rotation first.
+                        let at = super::minimap_window::minimap_display_to_image(&shell, image_rect, cursor);
                         let world = map_surface_screen_to_world(
-                            bevy::prelude::Vec2::new(cursor.x, cursor.y),
+                            at,
                             image_rect,
                             center,
                             fit_zoom,
@@ -306,6 +308,7 @@ pub fn minimap_bevy_pointer_system(
     if pointer.map_pan && !pointer.resize_drag {
         let delta = cursor - pointer.last_cursor;
         pointer.last_cursor = cursor;
+        let delta = super::minimap_window::minimap_display_vec_to_image(&shell, delta);
         if delta.length_squared() > 0.0 {
             if let Some(image_rect) = map_rect {
                 let tex_w = params.width.max(1) as f32;
@@ -378,6 +381,38 @@ pub fn minimap_bevy_scroll_zoom_system(
     }
 }
 
+/// Part of the world texture (UV) the minimap image shows: all of it, or the crop around the
+/// minimap camera in free-follow mode. Shared by the viewport frame and the markers.
+#[must_use]
+pub fn minimap_sample_uv(
+    shell: &MinimapShellState,
+    map_views: &MapViewInstances,
+    registry: &crate::render::MinimapRenderTargetRegistry,
+    compositor: &crate::render::MinimapCompositorState,
+    params: &WorldGenParams,
+) -> bevy::prelude::Rect {
+    let mm = &map_views.minimap;
+    let panel = shell
+        .last_body_rect
+        .map(|r| Vec2::new(r.width().max(1.0), r.height().max(1.0)))
+        .unwrap_or(mm.viewport_size);
+    if crate::gui::map_presentation_fit::minimap_gpu_presentation_uses_crop(mm.follow_mode) {
+        let display_extent =
+            crate::gui::map_view::minimap_bevy_display_texel_extent(shell, registry, compositor.stamp, params);
+        crate::gui::map_presentation_fit::minimap_gpu_texture_uv_rect_from_world(
+            mm.camera_center,
+            mm.zoom,
+            params.width.max(1),
+            params.height.max(1),
+            display_extent.x,
+            display_extent.y,
+            panel,
+        )
+    } else {
+        crate::gui::map_view_projection::map_texture_uv_rect()
+    }
+}
+
 /// Positions [`MinimapViewportFrameOverlay`] from tactical camera + minimap fit/zoom.
 pub fn sync_minimap_viewport_frame_overlay_system(
     base: Res<State<BaseState>>,
@@ -390,6 +425,7 @@ pub fn sync_minimap_viewport_frame_overlay_system(
     map_views: Res<MapViewInstances>,
     registry: Res<crate::render::MinimapRenderTargetRegistry>,
     compositor: Res<crate::render::MinimapCompositorState>,
+    pixel_frame: Option<Res<crate::render::pixel_world::PixelWorldCameraFrame>>,
     mut overlay_q: Query<
         (&mut Node, &mut Visibility, &mut BackgroundColor, &mut BorderColor),
         With<MinimapViewportFrameOverlay>,
@@ -416,25 +452,8 @@ pub fn sync_minimap_viewport_frame_overlay_system(
         .last_body_rect
         .map(|r| Vec2::new(r.width().max(1.0), r.height().max(1.0)))
         .unwrap_or(mm.viewport_size);
-    let display_extent = crate::gui::map_view::minimap_bevy_display_texel_extent(
-        &shell,
-        &registry,
-        compositor.stamp,
-        &params,
-    );
-    let sample_uv = if crate::gui::map_presentation_fit::minimap_gpu_presentation_uses_crop(mm.follow_mode) {
-        crate::gui::map_presentation_fit::minimap_gpu_texture_uv_rect_from_world(
-            mm.camera_center,
-            mm.zoom,
-            params.width.max(1),
-            params.height.max(1),
-            display_extent.x,
-            display_extent.y,
-            panel,
-        )
-    } else {
-        crate::gui::map_view_projection::map_texture_uv_rect()
-    };
+    let _ = panel;
+    let sample_uv = minimap_sample_uv(&shell, &map_views, &registry, &compositor, &params);
 
     let Some(world_rect) =
         tactical_visible_world_rect(
@@ -444,6 +463,7 @@ pub fn sync_minimap_viewport_frame_overlay_system(
             &sim_viewport,
             world_w,
             world_h,
+            pixel_frame.as_deref(),
         )
     else {
         *vis = Visibility::Hidden;

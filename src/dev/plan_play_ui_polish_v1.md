@@ -1,0 +1,76 @@
+# PLAN-PLAY-UI-POLISH-v1 — top strip, bottom tray, left rail, windows: one tidy look
+
+| Field | Value |
+|:---|:---|
+| **Id** | **PLAN-PLAY-UI-POLISH-v1** |
+| **Status** | **PROPOSED** 2026-12-01 — Fire Control frame fix landed same day (UI-0) |
+| **Owner** | `designer` (layout / look) + `coder` (Bevy UI) — UI boundary guide [`prompts/guides/ui_boundary_guide_v1.md`](../../prompts/guides/ui_boundary_guide_v1.md) |
+| **Couples** | [`plan_fire_tray_style_card_v1.md`](plan_fire_tray_style_card_v1.md) (palette, jewels) · [`plan_air_defense_v1.md`](plan_air_defense_v1.md) §10 (AIR pill, Air tab) · AGENTS "Play UI only" |
+| **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §3b — program **#41** (ids **UI-***); lanes / pickup order in board §3.0 · sequence wave **W7** ([`plan_program_sequence_v1.md`](plan_program_sequence_v1.md)) |
+
+## 0. Review (DamFlood play captures, 1296 × 759 window, 2026-12-01)
+
+The play UI works but reads as a set of dev widgets, not one product. Concrete problems:
+
+**Top ops strip** (`gui/hud/ops_strip.rs`)
+1. **Codes instead of words**: `WX r0.0 s0.0` (rain / snow raw values — the compact format kicks in below 1920 px wide, so
+   most windows see it), `INTEL routes off c 1.00` (a congestion proxy), `PWR —`, `◆0 ◆0 ALERTS 0` (two unlabeled counters
+   next to a labelled one), `T+01472 RUN v=10.0x`.
+2. **Uneven groups**: wide empty gaps between pills, different paddings, some pills outlined in magenta, some plain text,
+   the `FIRE` pill a solid magenta block; no consistent height / baseline.
+3. **Mixed glyph sets**: `«`, `▯▯`, `»`, `◆`, `⊞` from different fonts / sizes beside text buttons.
+
+**Bottom tray** (`gui/hud/context_tray.rs`)
+4. `OBJ` and `VIEW · Voxel` sit beside the tabs as if they were tabs; a lone `▲` far right; the tray bar spans the window
+   but holds a few small outlined chips.
+5. **`Diag` tab** in the play UI (breaks AGENTS "Play UI only").
+6. Tabs are outlined chips with a green fill when active — a third button style next to the strip and the rail.
+
+**Left build rail**
+7. Labels overflow / clip (`Defense`, `Industry` wider than the button); dark boxes with no icon; no clear selected state.
+
+**Floating text over the map**
+8. `SEL All Buildings Civilian Military` filter strip and a gold `cursor -` box sit on the map near the minimap — the cursor
+   readout is a debug widget (`debug_cursor_readout.rs`); the filter strip has no frame.
+9. A thin magenta frame runs round the whole map viewport (map fill rect) — reads as a debug outline.
+
+**Windows**
+10. **Fire Control**: resize zones were painted — two filled magenta squares at the bottom corners and 35 % magenta strips
+    down both sides and the bottom (a thick uneven second border) + a 2 px magenta column divider. **Fixed (UI-0)**: zones are
+    invisible with a resize cursor on hover; divider 1 px subtle; one clean 1 px frame, same as the minimap window.
+11. Window chrome differs per window (minimap title bar vs Fire Control top bar vs facility card).
+
+## 1. Direction
+
+One small design system applied everywhere (tokens in `gui/style/` — palette already exists):
+
+- **Type**: one UI font + one mono for numbers; three sizes (title / body / small).
+- **Spacing**: 4 px grid (4 / 8 / 12 / 16); one bar height (top 32 px, tray tab row 28 px).
+- **Frames**: 1 px `border_subtle` for panels; magenta only as the **accent** (active tab underline, focused window
+  title rule, alerts) — not on every edge; one corner radius (2 px) or none, everywhere the same.
+- **Buttons**: one family with states (idle / hover / active / disabled), icon + label; pills = the same button in a
+  compact form.
+- **Words, not codes**: every strip value is a short readable label + value + unit, with a tooltip for detail
+  (`Rain 0 mm/h · Wind 4 m/s`, `Power 120 / 180 MW`, `Routes: off`).
+- **Icons**: one icon atlas (the power HUD icon atlas exists) for transport, alerts, weather, power, map, air.
+
+## 2. Slices
+
+| Id | Slice | Size | Accept |
+|:---|:---|:---|:---|
+| **UI-0** | Fire Control frame: invisible resize zones + resize cursor; 1 px subtle divider | S | **DONE** 12-01 (code; eye check pending) |
+| **UI-1** | **Tokens**: type sizes, spacing, bar heights, frame / accent rules, button state colours in `gui/style/` (extend `UiPalette` / `widgets.rs`, no second style module) | S | **DONE** 12-02 — `UiSpacing` / `UiPalette` / `widgets` tokens; strip/tray/rail heights+fonts+borders alias tokens (rebuild still UI-2/UI-3) |
+| **UI-2** | **Top strip rebuild**: groups left (time: pause / play / speed as icon buttons + `Day 3 · 14:20 · ×10`), centre (alerts with one counter + severity colour), right (Weather, Power, Intel, Air, Map pills — icon + short value, tooltip detail); no compact codes at any width (pills drop text before they show raw numbers) | M | readable at 1280 and 1920 wide; no `r0.0` / `c 1.00` style text |
+| **UI-3** | **Bottom tray rebuild**: tabs as one underlined tab row (accent underline on active), `View` and `Objectives` moved to the strip or the tray header right, collapse chevron in the header, consistent tray height; remove the `Diag` tab from play (dev builds only) | M | tray reads as one docked panel; no debug tab in play |
+| **UI-4** | **Left rail**: icon + label buttons sized to fit (or icon-only with tooltip when narrow), clear selected state, same button family | S | no clipped labels; selected category obvious |
+| **UI-5** | **Map-overlay text**: give the selection filter a small frame and place it in the strip / tray; remove the `cursor -` debug readout from play (hover info goes to the tooltip); drop the magenta map-viewport outline (or make it the subtle border) | S | nothing floats unframed over the map |
+| **UI-6** | **One window chrome**: shared title bar (title, drag, min / close), 1 px subtle frame, accent rule under the title when focused, invisible resize zones + cursor — used by minimap, Fire Control, facility card, logistics, AI explain, future Air console | M | every floating window looks and behaves the same |
+| **UI-7** | **Eye pass**: stills at 1280 / 1920 / 2560 wide, day and night, in DamFlood (strip, tray each tab, rail, each window) — `debug_runs/ui_polish/` | S | operator sign-off on the stills |
+
+Order: UI-1 → UI-2 → UI-3 → UI-4 / UI-5 → UI-6 → UI-7. UI-2 / UI-3 should land before the AIR pill / Air tab (air-defence
+AD-11) so those are built in the new style.
+
+## 3. Rules
+
+Play UI only (AGENTS): no dev / debug panels or toggles in play builds. UI reads snapshots, never writes sim. Narrow
+systems: the strip publishes from one snapshot per domain (weather, power, alerts) rather than one system reading all.

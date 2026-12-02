@@ -7,6 +7,9 @@ mod pass;
 mod plugin;
 mod render_target;
 mod state;
+mod water;
+
+pub use water::{paint_minimap_water_system, MinimapWaterTexture};
 
 #[cfg(test)]
 mod tests;

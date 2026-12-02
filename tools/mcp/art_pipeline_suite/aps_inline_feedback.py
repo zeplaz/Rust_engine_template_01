@@ -236,15 +236,15 @@ def flow_prerequisite_message(action: str, state) -> str | None:
         return None
 
     if action_key in ("send_to_assembly",):
-        if domain == ArtDomain.LANDSCAPE.value:
-            return "Send to Assembly is a Buildings-lane verb — switch lane or use Generate grammar."
+        if domain != ArtDomain.BUILDINGS.value:
+            return "Send to Assembly is a Buildings-lane verb — switch lane first."
         if not (getattr(state, "selected_module_id", None) or getattr(state, "selected_module_ids", None)):
             return "Select a module in Catalog before Send to Assembly."
         return None
 
     if action_key == "bake_variants":
-        if domain == ArtDomain.LANDSCAPE.value:
-            return "Bake variants is a Buildings-lane verb — use Bake states in Landscape lane."
+        if domain != ArtDomain.BUILDINGS.value:
+            return "Bake variants is a Buildings-lane verb — switch lane first."
         if not getattr(state, "assembly_snapshot_data", None) and not getattr(state, "assembly_snapshot_path", None):
             return "Generate or load an Assembly snapshot before Bake variants."
         if not getattr(state, "variant_set_data", None) and not getattr(state, "variant_set_path", None):
@@ -252,10 +252,22 @@ def flow_prerequisite_message(action: str, state) -> str | None:
         return None
 
     if action_key == "pack_atlas":
-        if domain == ArtDomain.LANDSCAPE.value:
-            return "Pack atlas is a Buildings-lane verb — use Pack landscape atlas in Landscape lane."
+        if domain != ArtDomain.BUILDINGS.value:
+            return "Pack atlas is a Buildings-lane verb — switch lane first."
         if not getattr(state, "atlas_folder", None) and not getattr(state, "tile_batch_path", None):
             return "Prepare a tile batch or set an atlas PNG folder on Atlas before Pack atlas."
+        return None
+
+    if action_key == "refresh_families":
+        if domain != ArtDomain.VEHICLES.value:
+            return "Switch to Vehicles lane before Refresh families."
+        return None
+
+    if action_key == "open_workspace":
+        if domain != ArtDomain.VEHICLES.value:
+            return "Switch to Vehicles lane before Open workspace."
+        if not getattr(state, "selected_vehicle_family_id", None):
+            return "Select a vehicle family on Families before Open workspace."
         return None
 
     return None

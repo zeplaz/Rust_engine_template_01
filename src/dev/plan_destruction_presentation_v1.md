@@ -77,13 +77,13 @@ flowchart LR
 
 | Topic | Why |
 |:---|:---|
-| PVS / portals | Top-down + destruction; cost > benefit (RND-02) |
-| Mesh shaders / meshlets | Not Bevy 0.20 production path |
+| PVS / portals | Top-down + destruction; cost > benefit (RND-02) → **closed** as named; culling need = DX-1…3 in [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) |
+| Mesh shaders / meshlets | Not Bevy 0.20 production path → parked DR-DEST-MESHSHADER ([`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md)) |
 | tokio / task-pool remesh as prerequisite | Determinism + `Assets<Mesh>` races; time-sliced remesh OK once mask works |
 | Full \(½ρv²\) hydro force field | Prefer later `depth × speed²` (or momentum) vs integrity |
-| Unit SDF / local voxel damage shells | Separate vehicle program |
-| Rigid-body tumbling debris | GPU particles + CPU rubble occupancy only |
-| Screen-space heat distortion as Accept | Polish only |
+| Unit SDF / local voxel damage shells | Separate vehicle program → DX-6 voxel unit bodies; per-unit volumes parked DR-DEST-UNITSHELL |
+| Rigid-body tumbling debris | GPU particles + CPU rubble occupancy only → DX-4 kinematic chunks (no physics crate) |
+| Screen-space heat distortion as Accept | Polish only → DX-5 after ES-4 |
 
 ## Related live code (do not reinvent)
 

@@ -259,23 +259,27 @@ pub fn enforce_world_gen_chrome_closed_in_simulation(
     );
 }
 
-/// Keep minimap panel alive during Simulation — re-bootstrap if layout authority was lost.
-pub fn maintain_simulation_minimap_shell(
-    base: Res<State<BaseState>>,
-    primary_window: Query<&Window, With<PrimaryWindow>>,
-    mut minimap: ResMut<MinimapShellState>,
-    mut dock: ResMut<HudDockRegistry>,
-) {
-    if !matches!(base.get(), BaseState::Simulation) {
-        return;
-    }
+/// Open the minimap when a Simulation session starts. After that the player owns it (title-bar
+/// close / minimise, the MAP toggle).
+pub fn open_minimap_on_simulation_enter(mut minimap: ResMut<MinimapShellState>, mut dock: ResMut<HudDockRegistry>) {
     minimap.visible = true;
     minimap.minimized = false;
     dock.slot_mut(ProductShellWidgetId::Minimap).visible = true;
     dock.slot_mut(ProductShellWidgetId::Minimap).minimized = false;
+}
 
-    let undersized = minimap.viewport_size.x < 180.0 || minimap.viewport_size.y < 160.0;
-    if undersized {
+/// Keep the minimap layout valid during Simulation — re-bootstrap if layout authority was lost.
+/// Does not reopen a minimap the player closed or minimised.
+pub fn maintain_simulation_minimap_shell(
+    base: Res<State<BaseState>>,
+    primary_window: Query<&Window, With<PrimaryWindow>>,
+    mut minimap: ResMut<MinimapShellState>,
+) {
+    if !matches!(base.get(), BaseState::Simulation) {
+        return;
+    }
+    let min = crate::gui::minimap_shell::MINIMAP_BODY_MIN_PX;
+    if minimap.viewport_size.x < min || minimap.viewport_size.y < min {
         minimap.viewport_size = Vec2::new(260.0, 220.0);
     }
 
@@ -344,6 +348,10 @@ impl Plugin for SimulationSessionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MinimapGpuBootstrapWatch>()
             .add_systems(OnEnter(BaseState::Simulation), apply_simulation_hud_defaults)
+            .add_systems(
+                OnEnter(BaseState::Simulation),
+                open_minimap_on_simulation_enter.after(apply_simulation_hud_defaults),
+            )
             .add_systems(
                 OnEnter(BaseState::Simulation),
                 suppress_simulation_visual_debug_chrome.after(apply_simulation_hud_defaults),

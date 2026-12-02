@@ -13,8 +13,9 @@ pub const TILE_SIM_UNIT: f32 = 1.0;
 pub const TILE_METERS_SYMBOLIC: f32 = 100.0;
 
 /// Gameplay metres per world tile: the one scale every sim distance uses (site placement and
-/// logistics travel, workforce reach, combat ranges / speeds / front lengths). A subsystem that
-/// stores metres converts tile coordinates with this constant at its boundary.
+/// logistics travel, workforce reach, combat ranges / speeds / front lengths, fire / ember /
+/// atmosphere cell mapping — see `systems::fire::ember_physics::FIRE_TILE_METERS`). A subsystem
+/// that stores metres converts tile coordinates with this constant at its boundary.
 pub const TILE_METRES_GAMEPLAY: f32 = 16.0;
 
 /// Default height range of a generated world (metres between normalized elevation 0 and 1).

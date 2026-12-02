@@ -3,6 +3,8 @@
 pub mod formation_view;
 pub mod truck_view;
 pub mod vehicle_atlas;
+pub mod vehicle_grammar;
+pub mod vehicle_voxel_mesher;
 pub mod visual_asm;
 
 use bevy::prelude::*;
@@ -13,6 +15,8 @@ use formation_view::{
 };
 use truck_view::{sync_truck_presentation, TruckPresentationIndex};
 use vehicle_atlas::load_vehicle_atlas_catalog_system;
+use vehicle_grammar::load_vehicle_grammar_registry_system;
+use vehicle_voxel_mesher::bake_vehicle_voxel_meshes_system;
 use visual_asm::tick_visual_action_age;
 
 use crate::combat::{Formation, Posture};
@@ -26,6 +30,10 @@ pub use truck_view::TruckPresentation;
 pub use vehicle_atlas::{
     family_for_unit_kind, VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
 };
+pub use vehicle_grammar::{
+    VehicleGrammar, VehicleGrammarRegistry, VehicleGrammarRegistryRes, VehicleMeshState,
+};
+pub use vehicle_voxel_mesher::{VehicleVoxelMesh, VehicleVoxelMeshCatalog};
 pub use visual_asm::{VisualActionPhase, VisualActionState};
 
 /// Stamp [`VisualActionState`] on formations / plants; sync truck + formation proxies; tick age.
@@ -36,7 +44,16 @@ impl Plugin for PresentationAsmPlugin {
         app.init_resource::<TruckPresentationIndex>()
             .init_resource::<FormationPresentationIndex>()
             .init_resource::<VehicleAtlasCatalog>()
-            .add_systems(Startup, load_vehicle_atlas_catalog_system)
+            .init_resource::<VehicleGrammarRegistryRes>()
+            .init_resource::<VehicleVoxelMeshCatalog>()
+            .add_systems(
+                Startup,
+                (
+                    load_vehicle_atlas_catalog_system,
+                    load_vehicle_grammar_registry_system,
+                    bake_vehicle_voxel_meshes_system.after(load_vehicle_grammar_registry_system),
+                ),
+            )
             .add_systems(
                 Update,
                 (

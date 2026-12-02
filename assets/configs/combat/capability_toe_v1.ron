@@ -92,5 +92,13 @@
                 (tag: "missile_seeker", qty: 1),
             ],
         ),
+        (
+            class: "AbmTerminal",
+            toe_count: 8,
+            lines: [
+                (tag: "missile_body", qty: 1),
+                (tag: "missile_seeker", qty: 1),
+            ],
+        ),
     ],
 )

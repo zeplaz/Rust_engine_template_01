@@ -132,18 +132,19 @@ pub fn apply_cep_offset(target: Vec2, cep_m: f32, seed: u64) -> Vec2 {
     target + Vec2::new(angle.cos() * radius, angle.sin() * radius)
 }
 
-/// Drain strike orders into ballistic flights (metres throughout). Applies CEP from warhead def.
+/// Drain strike orders into [`FlightLaunchQueue`] (metres throughout). Applies CEP from warhead def.
+/// Ballistics sole writer applies the queue (AD-0).
 pub fn apply_strike_orders_system(
     mut queue: ResMut<StrikeOrderQueue>,
     catalog: Res<WarheadCatalog>,
-    mut ballistics: Option<ResMut<super::ballistics::BallisticFlightBook>>,
+    mut launches: Option<ResMut<super::ballistics::FlightLaunchQueue>>,
     mut audio: Option<ResMut<crate::audio::AudioOneShotQueue>>,
 ) {
     if queue.pending.is_empty() {
         return;
     }
-    let Some(book) = ballistics.as_mut() else {
-        // Keep pending until BallisticFlightBook exists — do not drop strikes.
+    let Some(launch_q) = launches.as_mut() else {
+        // Keep pending until FlightLaunchQueue exists — do not drop strikes.
         return;
     };
     let orders = std::mem::take(&mut queue.pending);
@@ -168,15 +169,18 @@ pub fn apply_strike_orders_system(
             h.finish()
         };
         let aim = apply_cep_offset(order.target_xz_m, wh.cep_m, seed);
-        // Speed ≈ 180 m/s → metres per 1 s sim step (clock may differ; field is m/step).
-        book.launch_with_warhead(
+        // Speed ≈ 180 m/s → metres per 1 s sim step; class = cruise_subsonic (AD-0 / DF stable).
+        launch_q.enqueue(super::ballistics::FlightLaunchRequest::cruise_subsonic(
             order.origin_xz_m,
             aim,
             180.0,
-            wh,
+            wh.blast_radius_m,
+            wh.peak_damage,
+            wh.penetration_m,
             super::ballistics::BallisticKind::Missile,
+            0,
             None,
-        );
+        ));
     }
 }
 

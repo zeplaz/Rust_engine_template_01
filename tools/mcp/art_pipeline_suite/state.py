@@ -12,12 +12,14 @@ class ArtDomain(str, Enum):
 
     BUILDINGS = "buildings"
     LANDSCAPE = "landscape"
+    VEHICLES = "vehicles"
 
 
 @dataclass
 class SuiteState:
     art_domain: str = ArtDomain.BUILDINGS.value
     selected_landscape_preset_id: str | None = None
+    selected_vehicle_family_id: str | None = None
     landscape_preset_validate_ok: bool | None = None
     landscape_grammar_saved: bool = False
     landscape_states_ready: bool = False

@@ -43,12 +43,13 @@ pub fn dump_roads_section(
         if pick_road_segment(roads, mid, 0.35).is_some() {
             pick_2d_ok += 1;
         }
-        if let (Some((ha, hb)), Some(surf)) = (s.deck, surface.as_deref()) {
+        if let (Some(prof), Some(surf)) = (s.deck, surface.as_deref()) {
             deck_segs += 1;
-            let top = (ha + hb) * 0.5 + 40.0;
+            let mid_h = prof.height(0.5);
+            let top = mid_h + 40.0;
             // Oblique ray down onto the deck midpoint, as from a tilted camera.
             let origin = Vec3::new(mid.x - 6.0, top, -(mid.y - 6.0));
-            let target = Vec3::new(mid.x, (ha + hb) * 0.5, -mid.y);
+            let target = Vec3::new(mid.x, mid_h, -mid.y);
             if let Some((_, hit)) = ray_hit_road_decks(surf, origin, (target - origin).normalize(), 0.3) {
                 if hit.distance(mid) < 1.0 {
                     deck_ray_ok += 1;

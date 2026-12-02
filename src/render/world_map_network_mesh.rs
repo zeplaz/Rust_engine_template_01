@@ -522,8 +522,25 @@ fn power_site_glyph_size(catalog_id: Option<&str>) -> (f32, f32) {
         (0.85, 0.55)
     } else if id.contains("nuclear") || id.contains("pwr") {
         (0.95, 0.95)
+    } else if id.contains("dam") && id.contains("hydro") {
+        // Hydro dam crest reads as a wide power mark on the flat map.
+        (1.35, 0.55)
+    } else if id.contains("hydro") {
+        (0.85, 0.65)
     } else {
         (0.70, 0.70)
+    }
+}
+
+#[must_use]
+fn power_glyph_site(planned: &PlannedSite) -> bool {
+    match planned.archetype {
+        SiteArchetype::PowerPlant => true,
+        SiteArchetype::Dam => planned
+            .catalog_id
+            .as_deref()
+            .is_some_and(|id| id.to_ascii_lowercase().contains("hydro")),
+        _ => false,
     }
 }
 
@@ -591,7 +608,7 @@ pub(crate) fn sync_world_map_power_meshes(
         mix(&mut key, works.revision);
     }
     for (planned, fp) in &power_sites {
-        if planned.archetype != SiteArchetype::PowerPlant {
+        if !power_glyph_site(planned) {
             continue;
         }
         mix(&mut key, planned.site_id.0 as u64);
@@ -706,7 +723,7 @@ pub(crate) fn sync_world_map_power_meshes(
         Color::srgba(0.78, 0.72, 0.42, 0.9),
     );
     for (planned, fp) in &power_sites {
-        if planned.archetype != SiteArchetype::PowerPlant || fp.tiles.is_empty() {
+        if !power_glyph_site(planned) || fp.tiles.is_empty() {
             continue;
         }
         let mut acc = Vec2::ZERO;

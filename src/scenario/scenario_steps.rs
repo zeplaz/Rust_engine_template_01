@@ -165,6 +165,42 @@ pub enum ScenarioStep {
         #[serde(default = "default_dt_slow")]
         dt_slow_secs: u32,
     },
+    /// DR-2 — force-unlock a research capability for a faction (scenario cheat / era start).
+    /// Applied by `unlock_research::run_unlock_research_step_system` → research command queue.
+    UnlockResearch {
+        capability_id: String,
+        /// Overlay faction slot (`0` = player).
+        #[serde(default)]
+        faction_slot: u8,
+    },
+    /// AD-1 — scripted threat wave into [`crate::combat::FlightLaunchQueue`].
+    /// Applied by `launch_salvo::run_launch_salvo_step_system` (staggered by `interval_s`).
+    LaunchSalvo {
+        /// Attacker faction (DamFlood AD uses `1`).
+        #[serde(default = "default_attacker_faction")]
+        faction_slot: u8,
+        origin: ScenarioWorldTile,
+        target: ScenarioWorldTile,
+        /// Catalog id from `assets/configs/combat/missiles_v1.ron` (e.g. `cruise_subsonic`).
+        class: String,
+        #[serde(default = "default_salvo_count")]
+        count: u32,
+        /// Sim seconds between rounds (≥ 1).
+        #[serde(default = "default_salvo_interval")]
+        interval_s: u32,
+        #[serde(default)]
+        warhead: Option<String>,
+    },
+}
+
+fn default_attacker_faction() -> u8 {
+    1
+}
+fn default_salvo_count() -> u32 {
+    1
+}
+fn default_salvo_interval() -> u32 {
+    2
 }
 
 fn default_warhead_tag() -> String {

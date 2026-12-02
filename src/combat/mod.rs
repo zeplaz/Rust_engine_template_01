@@ -15,6 +15,8 @@ use bevy::prelude::*;
 pub mod balance;
 pub mod ballistics;
 pub mod ballistic_present;
+pub mod flight_kinematics;
+pub mod missile_catalog;
 pub mod blast_casualties;
 pub mod capability_toe;
 pub mod drone_doctrine;
@@ -34,6 +36,7 @@ pub mod front;
 pub mod missile_supply;
 pub mod fire_mission;
 pub mod warheads;
+pub mod air_defense;
 pub mod orders;
 pub mod personnel_supply;
 pub mod pressure;
@@ -105,7 +108,17 @@ pub use capability_toe::{
     load_capability_toe_registry, CapabilityToeRegistry, MissileClass, CAPABILITY_TOE_RON,
 };
 pub use drone_supply::DroneCargoDemandBook;
-pub use ballistics::{BallisticFlightBook, BallisticKind, BallisticsPlugin};
+pub use ballistics::{
+    BallisticFlightBook, BallisticKind, BallisticsPlugin, FlightGuideQueue, FlightKillQueue,
+    FlightKillReason, FlightKillRequest, FlightLaunchQueue, FlightLaunchRequest, InterceptorKind,
+};
+pub use air_defense::{
+    AirAttackMode, AirAttackPlanner, AirDefensePlugin, AirTrackBook, EngagementBook,
+};
+pub use flight_kinematics::{FlightClass, FlightPhase};
+pub use missile_catalog::{
+    AirDefenseCounters, MissileCatalogPlugin, MissileThreatCatalog, MISSILES_RON,
+};
 pub use ballistic_present::BallisticPresentFrame;
 pub use missile_supply::{
     pulse_missile_sorties, MissileSortieLaunch, MissileSortieLaunchQueue, MissileCargoDemandBook,
@@ -142,6 +155,8 @@ impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         crate::systems::sim_control::ensure_sim_step_clock(app);
         app.add_plugins(ballistics::BallisticsPlugin);
+        app.add_plugins(missile_catalog::MissileCatalogPlugin);
+        app.add_plugins(air_defense::AirDefensePlugin);
         app.add_plugins(fire_mission::FireMissionPlugin);
         // What the combat systems read / write but other domains own: declared here so the plugin
         // stands on its own (registering an existing resource or message is a no-op).

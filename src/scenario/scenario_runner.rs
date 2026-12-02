@@ -21,6 +21,7 @@ impl Plugin for ScenarioRunnerPlugin {
         app.init_resource::<super::place_corridor::CorridorPlacementLog>();
         app.init_resource::<super::fire_strike::FireStrikeLog>();
         app.init_resource::<super::standing_haul::StandingHaulLog>();
+        app.init_resource::<super::launch_salvo::LaunchSalvoBook>();
         // Declare messages so the runner stands alone in minimal test apps.
         app.add_message::<crate::strategic::CommitConstructionSiteEvent>();
         app.add_message::<crate::construction::DamControlRequest>();
@@ -35,10 +36,21 @@ impl Plugin for ScenarioRunnerPlugin {
                 super::place_corridor::run_link_corridor_step_system,
                 super::fire_strike::run_scenario_fire_strike_system,
                 super::standing_haul::run_scenario_standing_haul_system,
+                super::unlock_research::run_unlock_research_step_system,
+                super::launch_salvo::run_launch_salvo_step_system,
                 drain_script_steps,
             )
                 .chain()
                 .in_set(ScenarioScriptSystemSet::DrainScenarioSteps),
+        );
+        app.add_systems(
+            Update,
+            (
+                super::launch_salvo::tick_launch_salvo_book_system,
+                super::launch_salvo::sync_air_defense_leak_counters_system,
+            )
+                .chain()
+                .after(SimControlSystemSet::AdvanceSimTick),
         );
     }
 }

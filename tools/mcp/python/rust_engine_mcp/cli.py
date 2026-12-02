@@ -969,6 +969,7 @@ def build_parser() -> argparse.ArgumentParser:
             "massing_preview",
             "massing",
             "building_grammar",
+            "vehicle_grammar",
         ],
         help="Validator id",
     )

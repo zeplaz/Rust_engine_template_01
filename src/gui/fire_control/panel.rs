@@ -141,6 +141,7 @@ impl Plugin for FireControlPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FireControlRebuildStamp>()
             .init_resource::<FireControlLayout>()
+            .init_resource::<FireResizeCursor>()
             .add_systems(
                 Update,
                 (
@@ -153,6 +154,7 @@ impl Plugin for FireControlPanelPlugin {
                         .chain(),
                     // Resize first so the same frame's place applies the new size (no 1-frame lag).
                     resize_fire_control_panel_system,
+                    fire_control_resize_cursor_system.after(resize_fire_control_panel_system),
                     persist_fire_control_drag_system
                         .after(crate::gui::hud::panel_drag::drag_hud_panels_system),
                     place_fire_control_panel_system
@@ -457,22 +459,24 @@ fn rebuild_fire_control_panel(
                 build_registry(body, &look, font.as_ref(), &ui, &snap.0, pt, layout.registry_w());
                 body.spawn((
                     Node {
-                        width: Val::Px(2.0),
+                        width: Val::Px(1.0),
                         height: Val::Percent(100.0),
                         flex_shrink: 0.0,
                         ..default()
                     },
-                    BackgroundColor(look.bevy_wire_magenta()),
+                    BackgroundColor(look.bevy_border_subtle()),
                 ));
                 build_editor(body, &look, font.as_ref(), &ui, &snap.0, pt);
             });
-            spawn_resize_edges(root, &look);
+            spawn_resize_edges(root);
         });
 }
 
-fn spawn_resize_edges(root: &mut ChildSpawnerCommands<'_>, look: &UiPalette) {
-    let rim = look.bevy_wire_magenta().with_alpha(0.35);
-    let corner = look.bevy_wire_magenta().with_alpha(0.55);
+/// Invisible resize hit zones along the left / right / bottom edges and the two bottom corners.
+/// Nothing is painted: the panel's own 1 px border is the frame; hovering a zone shows the resize
+/// cursor (`fire_control_resize_cursor_system`).
+fn spawn_resize_edges(root: &mut ChildSpawnerCommands<'_>) {
+    let (rim, corner) = (Color::NONE, Color::NONE);
     let e = FireControlLayout::EDGE_PX;
     let c = FireControlLayout::CORNER_PX;
     let strip = |edge: ResizeEdge, node: Node, fill: Color| {
@@ -531,26 +535,21 @@ fn spawn_resize_edges(root: &mut ChildSpawnerCommands<'_>, look: &UiPalette) {
             bottom: Val::Px(0.0),
             width: Val::Px(c),
             height: Val::Px(c),
-            border: UiRect::all(Val::Px(1.0)),
             ..default()
         },
         corner,
     ));
-    root.spawn((
-        strip(
-            ResizeEdge::BottomRight,
-            Node {
-                position_type: PositionType::Absolute,
-                right: Val::Px(0.0),
-                bottom: Val::Px(0.0),
-                width: Val::Px(c),
-                height: Val::Px(c),
-                border: UiRect::all(Val::Px(1.0)),
-                ..default()
-            },
-            corner,
-        ),
-        BorderColor::all(look.bevy_wire_magenta()),
+    root.spawn(strip(
+        ResizeEdge::BottomRight,
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(0.0),
+            bottom: Val::Px(0.0),
+            width: Val::Px(c),
+            height: Val::Px(c),
+            ..default()
+        },
+        corner,
     ));
 }
 
@@ -614,6 +613,63 @@ struct FireResizeState {
     last: Vec2,
 }
 
+/// Resize zone under `cursor` (logical px): the smallest zone hit wins, so corners beat edges.
+fn grip_under_cursor<'a>(
+    grips: impl Iterator<Item = (&'a FireControlResizeGrip, &'a ComputedNode, &'a UiGlobalTransform, &'a InheritedVisibility)>,
+    cursor: Vec2,
+    scale: f32,
+) -> Option<ResizeEdge> {
+    let mut best: Option<(f32, ResizeEdge)> = None;
+    for (grip, node, xf, vis) in grips {
+        if !vis.get() || node.is_empty() {
+            continue;
+        }
+        let size = node.size() / scale;
+        let centre = xf.translation / scale;
+        if Rect::from_center_size(centre, size).contains(cursor) && best.is_none_or(|(a, _)| size.x * size.y < a) {
+            best = Some((size.x * size.y, grip.0));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Resize cursor over the invisible edge / corner zones (and while dragging one).
+fn fire_control_resize_cursor_system(
+    windows: Query<(Entity, &Window), With<PrimaryWindow>>,
+    grips: Query<(&FireControlResizeGrip, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
+    state: Res<FireResizeCursor>,
+    mut commands: Commands,
+    mut we_set: Local<bool>,
+) {
+    use bevy::window::{CursorIcon, SystemCursorIcon};
+    let Ok((entity, window)) = windows.single() else {
+        return;
+    };
+    let scale = window.scale_factor().max(1e-3);
+    let edge = state.0.or_else(|| window.cursor_position().and_then(|c| grip_under_cursor(grips.iter(), c, scale)));
+    let icon = edge.map(|e| match e {
+        ResizeEdge::Left | ResizeEdge::Right => SystemCursorIcon::EwResize,
+        ResizeEdge::Bottom => SystemCursorIcon::NsResize,
+        ResizeEdge::BottomRight => SystemCursorIcon::NwseResize,
+        ResizeEdge::BottomLeft => SystemCursorIcon::NeswResize,
+    });
+    match icon {
+        Some(icon) => {
+            commands.entity(entity).insert(CursorIcon::System(icon));
+            *we_set = true;
+        }
+        None if *we_set => {
+            commands.entity(entity).insert(CursorIcon::System(SystemCursorIcon::Default));
+            *we_set = false;
+        }
+        None => {}
+    }
+}
+
+/// Edge being dragged right now (written by the resize system, read by the cursor system).
+#[derive(Resource, Default)]
+struct FireResizeCursor(Option<ResizeEdge>);
+
 /// Drag left / right / bottom edges (and BL/BR corners) to resize — geometry only.
 fn resize_fire_control_panel_system(
     window: Query<&Window, With<PrimaryWindow>>,
@@ -627,12 +683,17 @@ fn resize_fire_control_panel_system(
     )>,
     mut drag_q: Query<&mut HudPanelDrag, With<FireControlRoot>>,
     mut state: Local<FireResizeState>,
+    mut cursor_edge: ResMut<FireResizeCursor>,
 ) {
+    if cursor_edge.0 != state.edge {
+        cursor_edge.0 = state.edge;
+    }
     let Ok(window) = window.single() else {
         return;
     };
     if !buttons.pressed(MouseButton::Left) {
         state.edge = None;
+        cursor_edge.0 = None;
         return;
     }
     let Some(cursor) = window.cursor_position() else {
@@ -640,21 +701,8 @@ fn resize_fire_control_panel_system(
     };
     let scale = window.scale_factor().max(1e-3);
     if buttons.just_pressed(MouseButton::Left) {
-        state.edge = None;
-        // Prefer corners (listed after edges in spawn order — scan for smallest hit area first).
-        let mut hits: Vec<(f32, ResizeEdge)> = Vec::new();
-        for (grip, node, xf, vis) in &grips {
-            if !vis.get() || node.is_empty() {
-                continue;
-            }
-            let size = node.size() / scale;
-            let centre = xf.translation / scale;
-            if Rect::from_center_size(centre, size).contains(cursor) {
-                hits.push((size.x * size.y, grip.0));
-            }
-        }
-        hits.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-        state.edge = hits.first().map(|h| h.1);
+        state.edge = grip_under_cursor(grips.iter(), cursor, scale);
+        cursor_edge.0 = state.edge;
         state.last = cursor;
     }
     let Some(edge) = state.edge else {

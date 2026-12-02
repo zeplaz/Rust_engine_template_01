@@ -1,0 +1,297 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "vehicle_grammar_v1.schema.json",
+  "title": "VehicleGrammarV1",
+  "description": "PLAN-3D-UNITS-v1 U-1 — deterministic per-family vehicle grammar (proportions, sockets, livery, state rules, seed). Sibling of building_grammar_v1; sockets follow module-contract naming. Engine RON under assets/configs/vehicles/grammar/.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "family_id",
+    "kind",
+    "seed",
+    "proportions",
+    "chassis",
+    "ground_contact_y",
+    "voxel_resolution_m",
+    "sockets",
+    "livery",
+    "state_rules"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "family_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "Matches vehicle atlas / UnitKind family ids (civ_truck_01, mbt_01, train_engine_01, …)."
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "truck",
+        "bus",
+        "armor",
+        "ifv",
+        "spg",
+        "aa",
+        "recon",
+        "train_engine",
+        "train_wagon"
+      ]
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Family seed; same seed + grammar ⇒ byte-identical mesh in every consumer."
+    },
+    "proportions": { "$ref": "#/$defs/proportions" },
+    "chassis": { "$ref": "#/$defs/box_part" },
+    "cab": { "$ref": "#/$defs/box_part" },
+    "bed_or_hull": { "$ref": "#/$defs/box_part" },
+    "turret": { "$ref": "#/$defs/turret_part" },
+    "barrel": { "$ref": "#/$defs/barrel_part" },
+    "wheels": { "$ref": "#/$defs/wheels" },
+    "tracks": { "$ref": "#/$defs/tracks" },
+    "ground_contact_y": {
+      "type": "number",
+      "description": "Y of the ground-contact plane in vehicle frame (+Y up). Wheel/track bottoms sit here."
+    },
+    "voxel_resolution_m": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1.0,
+      "description": "Voxel cell size for the in-engine mesher."
+    },
+    "sockets": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/socket" }
+    },
+    "livery": { "$ref": "#/$defs/livery" },
+    "state_rules": { "$ref": "#/$defs/state_rules" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "rgba": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 4,
+      "items": { "type": "number", "minimum": 0, "maximum": 1 }
+    },
+    "proportions": {
+      "type": "object",
+      "required": ["length_m", "width_m", "height_m"],
+      "properties": {
+        "length_m": { "type": "number", "exclusiveMinimum": 0 },
+        "width_m": { "type": "number", "exclusiveMinimum": 0 },
+        "height_m": { "type": "number", "exclusiveMinimum": 0 },
+        "length_class": {
+          "type": "string",
+          "enum": ["compact", "medium", "long", "extra_long"]
+        },
+        "width_class": {
+          "type": "string",
+          "enum": ["narrow", "standard", "wide"]
+        },
+        "height_class": {
+          "type": "string",
+          "enum": ["low", "standard", "tall"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "box_part": {
+      "type": "object",
+      "required": ["size_m", "center_m"],
+      "properties": {
+        "size_m": { "$ref": "#/$defs/vec3" },
+        "center_m": { "$ref": "#/$defs/vec3" },
+        "color_slot": {
+          "type": "string",
+          "enum": ["body", "trim", "glass", "faction", "cargo", "charred"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "turret_part": {
+      "type": "object",
+      "required": ["size_m", "center_m", "pivot_m"],
+      "properties": {
+        "size_m": { "$ref": "#/$defs/vec3" },
+        "center_m": { "$ref": "#/$defs/vec3" },
+        "pivot_m": { "$ref": "#/$defs/vec3" },
+        "color_slot": {
+          "type": "string",
+          "enum": ["body", "trim", "glass", "faction", "cargo", "charred"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "barrel_part": {
+      "type": "object",
+      "required": ["size_m", "center_m", "elevation_pivot_m"],
+      "properties": {
+        "size_m": { "$ref": "#/$defs/vec3" },
+        "center_m": { "$ref": "#/$defs/vec3" },
+        "elevation_pivot_m": { "$ref": "#/$defs/vec3" },
+        "color_slot": {
+          "type": "string",
+          "enum": ["body", "trim", "glass", "faction", "cargo", "charred"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "wheels": {
+      "type": "object",
+      "required": ["count", "diameter_m", "axle_spacing_m", "track_width_m"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 2, "maximum": 16 },
+        "diameter_m": { "type": "number", "exclusiveMinimum": 0 },
+        "axle_spacing_m": { "type": "number", "exclusiveMinimum": 0 },
+        "track_width_m": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Lateral half-spacing from centerline to wheel center."
+        },
+        "color_slot": {
+          "type": "string",
+          "enum": ["body", "trim", "glass", "faction", "cargo", "charred"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "tracks": {
+      "type": "object",
+      "required": ["run_length_m", "road_wheels", "height_m", "track_width_m"],
+      "properties": {
+        "run_length_m": { "type": "number", "exclusiveMinimum": 0 },
+        "road_wheels": { "type": "integer", "minimum": 3, "maximum": 12 },
+        "height_m": { "type": "number", "exclusiveMinimum": 0 },
+        "track_width_m": { "type": "number", "exclusiveMinimum": 0 },
+        "color_slot": {
+          "type": "string",
+          "enum": ["body", "trim", "glass", "faction", "cargo", "charred"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "socket_name": {
+      "type": "string",
+      "enum": [
+        "muzzle",
+        "cargo_bed",
+        "headlights",
+        "taillights",
+        "fire_plume",
+        "smoke_exhaust",
+        "wreck_pivot",
+        "antenna",
+        "hatch"
+      ]
+    },
+    "socket": {
+      "type": "object",
+      "required": ["name", "translation_m"],
+      "properties": {
+        "name": { "$ref": "#/$defs/socket_name" },
+        "translation_m": { "$ref": "#/$defs/vec3" },
+        "rotation_deg": { "$ref": "#/$defs/vec3" }
+      },
+      "additionalProperties": false
+    },
+    "livery": {
+      "type": "object",
+      "required": ["body", "trim", "glass"],
+      "properties": {
+        "body": { "$ref": "#/$defs/rgba" },
+        "trim": { "$ref": "#/$defs/rgba" },
+        "glass": { "$ref": "#/$defs/rgba" },
+        "faction_tint_mask": { "type": "number", "minimum": 0, "maximum": 1 },
+        "camo_pattern_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "cargo": { "$ref": "#/$defs/rgba" },
+        "charred": { "$ref": "#/$defs/rgba" }
+      },
+      "additionalProperties": false
+    },
+    "state_id": {
+      "type": "string",
+      "enum": ["empty", "full", "night", "damaged", "burning", "wreck"]
+    },
+    "state_rule": {
+      "type": "object",
+      "required": ["parts"],
+      "properties": {
+        "parts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": [
+              "chassis",
+              "cab",
+              "bed_or_hull",
+              "turret",
+              "barrel",
+              "wheels",
+              "tracks",
+              "cargo"
+            ]
+          }
+        },
+        "enable_sockets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/socket_name" }
+        },
+        "lit_sockets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/socket_name" }
+        },
+        "attach_sockets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/socket_name" }
+        },
+        "drop_parts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "chassis",
+              "cab",
+              "bed_or_hull",
+              "turret",
+              "barrel",
+              "wheels",
+              "tracks",
+              "cargo"
+            ]
+          }
+        },
+        "bend_factor": { "type": "number", "minimum": 0, "maximum": 1 },
+        "collapse_socket": { "$ref": "#/$defs/socket_name" },
+        "palette": {
+          "type": "string",
+          "enum": ["default", "charred", "scorch"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "state_rules": {
+      "type": "object",
+      "required": ["empty", "full", "night", "damaged", "burning", "wreck"],
+      "properties": {
+        "empty": { "$ref": "#/$defs/state_rule" },
+        "full": { "$ref": "#/$defs/state_rule" },
+        "night": { "$ref": "#/$defs/state_rule" },
+        "damaged": { "$ref": "#/$defs/state_rule" },
+        "burning": { "$ref": "#/$defs/state_rule" },
+        "wreck": { "$ref": "#/$defs/state_rule" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

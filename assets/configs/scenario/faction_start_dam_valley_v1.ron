@@ -21,11 +21,14 @@
             // Scripted scene: nobody at the orders panel, so the player runs auto-supply.
             auto_supply: Some(true),
             hq: Tile(x: 140, z: 168),
+            // Sites are built through the same bill: the hydro dam (dam_embankment_hydro_v1, dam +
+            // powerhouse) is 46000 -> 9200 concrete, 3680 steel, 1840 fuel, 920 machinery. Stock
+            // covers it + the VD-1 sacrificial houses with headroom (7000/3300/1600/800 starved it).
             stockpile: [
-                (cargo: "Concrete", amount: 7000),
-                (cargo: "Steel", amount: 3300),
-                (cargo: "Fuel", amount: 1600),
-                (cargo: "Machinery", amount: 800),
+                (cargo: "Concrete", amount: 11000),
+                (cargo: "Steel", amount: 5000),
+                (cargo: "Fuel", amount: 2800),
+                (cargo: "Machinery", amount: 1400),
                 (cargo: "Cement", amount: 500),
                 // Roads and the railway built in the scene draw on these (works bills).
                 (cargo: "Gravel", amount: 3000),

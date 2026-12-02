@@ -165,8 +165,9 @@ fn fire_particle_quad_base_half_world(
 ) -> f32 {
     let _ = (influence_light_radius_world, camera_zoom, zoom_alpha);
     let h = heat.clamp(0.0, 1.0);
-    // Physical half-edge in tiles (1 tile = FIRE_TILE_METERS): flame/ember glow of a few
-    // decimetres. The shader enforces the screen-space minimum and compensates alpha.
+    // Physical half-edge in tiles (1 tile = TILE_METRES_GAMEPLAY / FIRE_TILE_METERS = 16 m):
+    // flame/ember glow of a few decimetres. The shader enforces the screen-space minimum and
+    // compensates alpha.
     match class {
         ParticleClass::Spark => 0.05 + 0.06 * h,
         ParticleClass::Ember => 0.03 + 0.04 * h,

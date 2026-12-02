@@ -31,8 +31,8 @@ pub struct RoadSurfaceSeg {
     pub a: Vec2,
     pub b: Vec2,
     pub half_width: f32,
-    /// Deck heights at `a` / `b` when the segment is a bridge over water.
-    pub deck: Option<(f32, f32)>,
+    /// Deck height profile along `a → b` when the segment is a bridge deck (incl. its ramps).
+    pub deck: Option<super::layers::DeckProfile>,
 }
 
 /// Committed roads as drawn in the voxel view (the path layer publishes, others read).
@@ -44,7 +44,7 @@ impl PixelWorldRoadSurface {
     #[must_use]
     pub fn deck_height_at(&self, p: Vec2) -> Option<f32> {
         self.0.iter().find_map(|s| {
-            let (ha, hb) = s.deck?;
+            let prof = s.deck?;
             let d = s.b - s.a;
             let len2 = d.length_squared();
             if len2 < 1e-6 {
@@ -52,7 +52,7 @@ impl PixelWorldRoadSurface {
             }
             let t = (p - s.a).dot(d) / len2;
             let lateral = (p - (s.a + d * t.clamp(0.0, 1.0))).length();
-            ((0.0..=1.0).contains(&t) && lateral <= s.half_width + 0.1).then(|| ha + (hb - ha) * t)
+            ((0.0..=1.0).contains(&t) && lateral <= s.half_width + 0.1).then(|| prof.height(t))
         })
     }
 }
@@ -63,31 +63,44 @@ impl PixelWorldRoadSurface {
 pub fn ray_hit_road_decks(road: &PixelWorldRoadSurface, origin: Vec3, dir: Vec3, slack: f32) -> Option<(f32, Vec2)> {
     let mut best: Option<(f32, Vec2)> = None;
     for s in &road.0 {
-        let Some((ha, hb)) = s.deck else { continue };
-        let d = s.b - s.a;
-        let len = d.length();
-        if len < 1e-3 {
+        let Some(prof) = s.deck else { continue };
+        let full = s.b - s.a;
+        if full.length() < 1e-3 {
             continue;
         }
-        let perp = Vec2::new(-d.y, d.x) / len;
-        // World: x = tile x, y = height, z = -tile y.
-        let a_w = Vec3::new(s.a.x, ha, -s.a.y);
-        let u_w = Vec3::new(d.x, hb - ha, -d.y);
-        let v_w = Vec3::new(perp.x, 0.0, -perp.y);
-        let n = u_w.cross(v_w);
-        let denom = dir.dot(n);
-        if denom.abs() < 1e-8 {
-            continue;
-        }
-        let t = (a_w - origin).dot(n) / denom;
-        if t <= 0.0 || best.is_some_and(|(bt, _)| bt <= t) {
-            continue;
-        }
-        let rel = origin + dir * t - a_w;
-        let along = rel.dot(u_w) / u_w.length_squared();
-        let lateral = rel.dot(v_w);
-        if (0.0..=1.0).contains(&along) && lateral.abs() <= s.half_width + slack {
-            best = Some((t, s.a + d * along));
+        // The deck is planar between its slope breaks (ramp up, level span, ramp down).
+        let k = prof.knots();
+        for w in k.windows(2) {
+            if w[1] - w[0] < 1e-4 {
+                continue;
+            }
+            let (pa, pb) = (s.a + full * w[0], s.a + full * w[1]);
+            let (ha, hb) = (prof.height(w[0]), prof.height(w[1]));
+            let d = pb - pa;
+            let len = d.length();
+            if len < 1e-3 {
+                continue;
+            }
+            let perp = Vec2::new(-d.y, d.x) / len;
+            // World: x = tile x, y = height, z = -tile y.
+            let a_w = Vec3::new(pa.x, ha, -pa.y);
+            let u_w = Vec3::new(d.x, hb - ha, -d.y);
+            let v_w = Vec3::new(perp.x, 0.0, -perp.y);
+            let n = u_w.cross(v_w);
+            let denom = dir.dot(n);
+            if denom.abs() < 1e-8 {
+                continue;
+            }
+            let t = (a_w - origin).dot(n) / denom;
+            if t <= 0.0 || best.is_some_and(|(bt, _)| bt <= t) {
+                continue;
+            }
+            let rel = origin + dir * t - a_w;
+            let along = rel.dot(u_w) / u_w.length_squared();
+            let lateral = rel.dot(v_w);
+            if (0.0..=1.0).contains(&along) && lateral.abs() <= s.half_width + slack {
+                best = Some((t, pa + d * along));
+            }
         }
     }
     best
@@ -110,15 +123,21 @@ pub(crate) fn publish_pixel_world_road_surface(
             if (b - a).length_squared() < 1e-6 {
                 continue;
             }
-            segs.push(RoadSurfaceSeg {
-                a,
-                b,
-                half_width: crate::render::world_map_network_mesh::world_ribbon_width(p.width) * 0.5,
-                // Same deck the path layer draws; a failed bridge has none to stand on.
-                deck: super::layers::committed_deck_heights(&field, bridges.as_deref(), a, b).filter(|_| {
-                    !bridges.as_deref().and_then(|bk| bk.on_stretch(a, b)).is_some_and(|r| r.fallen_sections() > 0)
-                }),
-            });
+            let half_width = crate::render::world_map_network_mesh::world_ribbon_width(p.width) * 0.5;
+            // Same deck span the path layer draws (road either side of it); a failed bridge has
+            // no deck to stand on.
+            let fallen = bridges.as_deref().and_then(|bk| bk.on_stretch(a, b)).is_some_and(|r| r.fallen_sections() > 0);
+            match super::layers::committed_deck_span(&field, bridges.as_deref(), a, b) {
+                Some(span) => {
+                    for (s, e) in [(a, span.a), (span.b, b)] {
+                        if (e - s).length_squared() >= 1e-4 {
+                            segs.push(RoadSurfaceSeg { a: s, b: e, half_width, deck: None });
+                        }
+                    }
+                    segs.push(RoadSurfaceSeg { a: span.a, b: span.b, half_width, deck: (!fallen).then_some(span.profile) });
+                }
+                None => segs.push(RoadSurfaceSeg { a, b, half_width, deck: None }),
+            }
         }
     }
     if out.0 != segs {
@@ -137,14 +156,35 @@ pub(crate) struct TruckLayerState {
     entity: Option<Entity>,
 }
 
-/// Heading for a voxel truck/train box. Prefer kinematics; else route tangent; rail idle → north
-/// (DamFlood west-bank yard rail is N–S). Never use Transform.rotation — iso sprites force identity.
+/// Heading for a voxel truck/train box: the route stretch the vehicle is on (follows bends);
+/// else kinematics (set once per leg); rail idle → north (DamFlood west-bank yard rail is N–S).
+/// Never use Transform.rotation — iso sprites force identity.
 #[must_use]
 fn vehicle_draw_heading(
     kin: Option<&RoadVehicleKinematics>,
     route: &[Vec2],
+    pos: Vec2,
     is_rail: bool,
 ) -> Vec2 {
+    // Nearest stretch of the driven route (the truck sits a lane offset beside it).
+    let mut best: Option<(f32, Vec2)> = None;
+    for w in route.windows(2) {
+        let d = w[1] - w[0];
+        let len2 = d.length_squared();
+        if len2 < 1e-6 {
+            continue;
+        }
+        let t = ((pos - w[0]).dot(d) / len2).clamp(0.0, 1.0);
+        let dist = (w[0] + d * t).distance(pos);
+        if best.is_none_or(|(bd, _)| dist < bd) {
+            best = Some((dist, d / len2.sqrt()));
+        }
+    }
+    if let Some((dist, h)) = best {
+        if dist < 2.0 {
+            return h;
+        }
+    }
     if let Some(k) = kin {
         if k.heading.length_squared() > 1e-4 {
             return k.heading.normalize_or_zero();
@@ -241,7 +281,7 @@ pub(crate) fn sync_pixel_world_trucks(
             .map(|w| w.points.iter().map(|p| *p / tm).collect())
             .unwrap_or_default();
         // `truck_view` keeps Quat::IDENTITY for iso sheets — never trust Transform.rotation here.
-        let dir = vehicle_draw_heading(kin, &route, tp.wagons > 0);
+        let dir = vehicle_draw_heading(kin, &route, pos, tp.wagons > 0);
         if tp.wagons == 0 {
             placed.push((pos, dir, 0.42, 0));
             continue;
@@ -359,11 +399,20 @@ mod tests {
             heading: Vec2::new(0.0, -1.0),
             ..Default::default()
         };
-        let h = vehicle_draw_heading(Some(&kin), &[], true);
+        let h = vehicle_draw_heading(Some(&kin), &[], Vec2::ZERO, true);
         assert!((h - Vec2::NEG_Y).length() < 1e-4, "{h:?}");
-        let from_route = vehicle_draw_heading(None, &[Vec2::ZERO, Vec2::new(3.0, 0.0)], false);
+        let from_route = vehicle_draw_heading(None, &[Vec2::ZERO, Vec2::new(3.0, 0.0)], Vec2::ZERO, false);
         assert!((from_route - Vec2::X).length() < 1e-4, "{from_route:?}");
-        let rail_idle = vehicle_draw_heading(None, &[], true);
+        let rail_idle = vehicle_draw_heading(None, &[], Vec2::ZERO, true);
         assert!((rail_idle - Vec2::Y).length() < 1e-4, "{rail_idle:?}");
+    }
+
+    /// A truck past a bend faces along the stretch it is on, not the leg's first stretch.
+    #[test]
+    fn draw_heading_follows_route_bends() {
+        let kin = RoadVehicleKinematics { heading: Vec2::X, ..Default::default() };
+        let route = [Vec2::ZERO, Vec2::new(5.0, 0.0), Vec2::new(5.0, 5.0)];
+        let h = vehicle_draw_heading(Some(&kin), &route, Vec2::new(5.1, 3.0), false);
+        assert!((h - Vec2::Y).length() < 1e-4, "{h:?}");
     }
 }

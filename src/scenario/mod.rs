@@ -18,6 +18,8 @@ pub mod script_host;
 pub mod standing_haul;
 pub mod trigger_registry;
 pub mod trigger_spec;
+pub mod unlock_research;
+pub mod launch_salvo;
 pub mod validation;
 
 pub use dam_flood::DamFloodPlugin;

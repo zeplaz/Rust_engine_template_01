@@ -24,6 +24,50 @@ pub struct MinimapChromeRoot;
 #[derive(Component)]
 pub struct MinimapGpuImageNode;
 
+/// Body-rect clip around [`MinimapGpuImageNode`]: the image rotates with the camera inside it.
+#[derive(Component)]
+pub struct MinimapBodyClip;
+
+/// Clockwise UI rotation (radians) that turns the north-up minimap so the 3D camera's forward
+/// (`yaw`, see `pixel_world_pan_axes`) points up.
+#[must_use]
+pub fn minimap_rotation_for_yaw(yaw: f32) -> f32 {
+    let (_, fwd) = crate::render::pixel_world::pixel_world_pan_axes(yaw);
+    // North-up screen (y down): world (x, y) -> (x, -y). Rotate that forward onto screen up.
+    let f = Vec2::new(fwd.x, -fwd.y);
+    let up = Vec2::new(0.0, -1.0);
+    f.angle_to(up)
+}
+
+/// Shrink that keeps a square map rotated by `rotation` wholly inside the (square) body.
+#[must_use]
+pub fn minimap_fit_scale(rotation: f32) -> f32 {
+    let (s, c) = rotation.sin_cos();
+    1.0 / (s.abs() + c.abs()).max(1.0)
+}
+
+/// UI transform of the painted map: mirror the texture north-up (rows run south → north), rotate
+/// by `rotation` (clockwise radians) and shrink so the whole rotated map stays in the body.
+#[must_use]
+pub fn minimap_image_transform(rotation: f32) -> UiTransform {
+    let k = minimap_fit_scale(rotation);
+    UiTransform { scale: Vec2::new(k, -k), rotation: Rot2::radians(rotation), ..UiTransform::IDENTITY }
+}
+
+/// Map a screen point on the minimap body to the unrotated, unmirrored image rect (where the
+/// world → minimap mapping applies).
+#[must_use]
+pub fn minimap_display_to_image(shell: &MinimapShellState, image_rect: Rect, p: Vec2) -> Vec2 {
+    image_rect.center() + minimap_display_vec_to_image(shell, p - image_rect.center())
+}
+
+/// [`minimap_display_to_image`] for a screen vector (drag delta).
+#[must_use]
+pub fn minimap_display_vec_to_image(shell: &MinimapShellState, v: Vec2) -> Vec2 {
+    let r = Rot2::radians(-shell.display_rotation) * v / minimap_fit_scale(shell.display_rotation);
+    Vec2::new(r.x, -r.y)
+}
+
 /// Title bar of the GPU minimap window (drag-grab strip; mirrors the egui `Minimap` window header).
 /// MINIMAP-WIDGET-IMPL-001 chrome — positioned by [`sync_minimap_chrome_layout_system`].
 #[derive(Component)]
@@ -77,6 +121,7 @@ impl Plugin for MinimapWindowPlugin {
                 sync_minimap_gpu_image_node_system,
                 super::minimap_bevy_interaction::minimap_bevy_pointer_system,
                 super::minimap_bevy_interaction::sync_minimap_viewport_frame_overlay_system,
+                super::minimap_markers::sync_minimap_marker_nodes_system,
             )
                 .chain()
                 .run_if(in_state(BaseState::Simulation)),
@@ -91,15 +136,22 @@ fn sync_minimap_gpu_image_node_system(
     mut compositor: ResMut<MinimapCompositorState>,
     map_views: Res<crate::gui::MapViewInstances>,
     params: Res<WorldGenParams>,
-    chrome_q: Query<&Node, (With<MinimapChromeRoot>, Without<MinimapGpuImageNode>)>,
+    camera: Option<Res<crate::render::pixel_world::PixelWorldCameraFrame>>,
+    mut clip_q: Query<&mut Node, (With<MinimapBodyClip>, Without<MinimapGpuImageNode>)>,
     mut gpu_q: Query<
-        (&mut Node, &mut Visibility, &mut bevy::ui::widget::ImageNode),
-        (With<MinimapGpuImageNode>, Without<MinimapChromeRoot>),
+        (&mut Node, &mut Visibility, &mut bevy::ui::widget::ImageNode, &mut UiTransform),
+        (With<MinimapGpuImageNode>, Without<MinimapBodyClip>),
     >,
 ) {
-    let Ok((mut node, mut vis, mut image)) = gpu_q.single_mut() else {
+    let Ok((mut node, mut vis, mut image, mut xform)) = gpu_q.single_mut() else {
         return;
     };
+    // Turn with the 3D camera (voxel view); north-up otherwise.
+    shell.display_rotation = camera.as_deref().filter(|c| c.active).map_or(0.0, |c| minimap_rotation_for_yaw(c.yaw));
+    let want = minimap_image_transform(shell.display_rotation);
+    if *xform != want {
+        *xform = want;
+    }
     if shell.minimized {
         *vis = Visibility::Hidden;
         return;
@@ -155,19 +207,21 @@ fn sync_minimap_gpu_image_node_system(
     };
 
     let pad = MINIMAP_CHROME_STROKE_PAD_PX;
-    let _ = chrome_q; // root geometry mirrors `last_window_rect`; rects come from the shell directly.
-    if let (Some(content), Some(body)) = (shell.last_window_rect, shell.last_body_rect) {
+    // The clip sits on the body rect; the image fills it (then mirrors / rotates about its centre).
+    node.position_type = PositionType::Absolute;
+    node.left = Val::Px(0.0);
+    node.top = Val::Px(0.0);
+    node.width = Val::Percent(100.0);
+    node.height = Val::Percent(100.0);
+    if let (Ok(mut clip), Some(content), Some(body)) = (clip_q.single_mut(), shell.last_window_rect, shell.last_body_rect) {
         let root_origin = bevy::prelude::Vec2::new(content.min.x - pad, content.min.y - pad);
-        node.position_type = PositionType::Absolute;
-        node.left = Val::Px(body.min.x - root_origin.x);
-        node.top = Val::Px(body.min.y - root_origin.y);
-        node.width = Val::Px(body.width().max(1.0));
-        node.height = Val::Px(body.height().max(1.0));
-        // Image fills exactly the body rect — this IS the painted-image rect.
+        clip.position_type = PositionType::Absolute;
+        clip.left = Val::Px(body.min.x - root_origin.x);
+        clip.top = Val::Px(body.min.y - root_origin.y);
+        clip.width = Val::Px(body.width().max(1.0));
+        clip.height = Val::Px(body.height().max(1.0));
+        // Image fills exactly the body rect (before its transform) — the painted-image rect.
         shell.last_image_rect = Some(body);
-    } else {
-        node.width = Val::Percent(100.0);
-        node.height = Val::Percent(100.0);
     }
     compositor.dual_minimap_present = false;
 }
@@ -302,5 +356,50 @@ fn minimap_title_button_click_system(
                 shell.sync_panel_viewport_suggestion_from_layout();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod display_transform_tests {
+    use super::*;
+
+    fn shell(rot: f32) -> MinimapShellState {
+        MinimapShellState { display_rotation: rot, ..Default::default() }
+    }
+
+    /// Camera looking north: north-up, no rotation (texture rows mirrored so +Y is up).
+    #[test]
+    fn yaw_zero_is_north_up() {
+        assert!(minimap_rotation_for_yaw(0.0).abs() < 1e-5);
+        let rect = Rect::new(0.0, 0.0, 200.0, 200.0);
+        // A click above centre on screen is north (+Y) = lower texture row... i.e. image y > centre
+        // before the mirror: the mirror maps screen-up to image-down.
+        let p = minimap_display_to_image(&shell(0.0), rect, Vec2::new(100.0, 50.0));
+        assert!((p - Vec2::new(100.0, 150.0)).length() < 1e-3, "{p:?}");
+    }
+
+    /// The camera's forward always ends up pointing up on the minimap, any yaw.
+    #[test]
+    fn camera_forward_points_up_for_any_yaw() {
+        for k in 0..16 {
+            let yaw = k as f32 * std::f32::consts::TAU / 16.0;
+            let rot = minimap_rotation_for_yaw(yaw);
+            let (_, fwd) = crate::render::pixel_world::pixel_world_pan_axes(yaw);
+            // World forward -> image px (y down, rows by +Y) -> mirror -> rotate (clockwise).
+            let img = Vec2::new(fwd.x, fwd.y);
+            let shown = Rot2::radians(rot) * Vec2::new(img.x, -img.y);
+            assert!((shown.normalize() - Vec2::new(0.0, -1.0)).length() < 1e-4, "yaw {yaw}: {shown:?}");
+            // Inverse: a screen point straight up of centre maps back along +forward.
+            let rect = Rect::new(0.0, 0.0, 200.0, 200.0);
+            let back = minimap_display_to_image(&shell(rot), rect, Vec2::new(100.0, 60.0)) - rect.center();
+            assert!((back.normalize() - img).length() < 1e-3, "yaw {yaw}: {back:?}");
+        }
+    }
+
+    #[test]
+    fn rotated_map_fits_inside_the_body() {
+        assert!((minimap_fit_scale(0.0) - 1.0).abs() < 1e-6);
+        let k = minimap_fit_scale(std::f32::consts::FRAC_PI_4);
+        assert!((k - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4, "{k}");
     }
 }

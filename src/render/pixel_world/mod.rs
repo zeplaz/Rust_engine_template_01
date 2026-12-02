@@ -58,14 +58,21 @@ pub use roads::{ray_hit_road_decks, PixelWorldRoadSurface, RoadSurfaceSeg};
 /// Render layer of every voxel-view entity (camera, sun, meshes).
 pub const PIXEL_WORLD_RENDER_LAYER: usize = 9;
 
-/// Camera culling for the voxel view's trees and fire. **Off by default** while those layers are
-/// being verified (operator call, 2026-11-19): every tree chunk is kept and fire is extracted for
-/// the whole world at full detail, independent of the camera. Switch on with `PIXEL_WORLD_CULL=1`
-/// (or per layer: `PIXEL_WORLD_CULL=trees` / `=fire`) once both are proven, then make it default.
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Camera culling for the voxel view's trees and fire (**DX-2**: on by default).
+/// Force off with `PIXEL_WORLD_CULL=0` / `off` / `false`; per layer: `trees` / `fire`.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PixelWorldCulling {
     pub trees: bool,
     pub fire: bool,
+}
+
+impl Default for PixelWorldCulling {
+    fn default() -> Self {
+        Self {
+            trees: true,
+            fire: true,
+        }
+    }
 }
 
 impl PixelWorldCulling {
@@ -77,9 +84,23 @@ impl PixelWorldCulling {
     #[must_use]
     pub fn parse(v: Option<&str>) -> Self {
         match v.map(str::trim) {
-            Some("1" | "true" | "on" | "all") => Self { trees: true, fire: true },
-            Some("trees") => Self { trees: true, fire: false },
-            Some("fire") => Self { trees: false, fire: true },
+            None => Self::default(),
+            Some("0" | "false" | "off" | "none") => Self {
+                trees: false,
+                fire: false,
+            },
+            Some("1" | "true" | "on" | "all") => Self {
+                trees: true,
+                fire: true,
+            },
+            Some("trees") => Self {
+                trees: true,
+                fire: false,
+            },
+            Some("fire") => Self {
+                trees: false,
+                fire: true,
+            },
             _ => Self::default(),
         }
     }
@@ -208,9 +229,40 @@ mod culling_tests {
 
     #[test]
     fn culling_defaults_off_and_parses_per_layer() {
-        assert_eq!(PixelWorldCulling::parse(None), PixelWorldCulling { trees: false, fire: false });
-        assert_eq!(PixelWorldCulling::parse(Some("1")), PixelWorldCulling { trees: true, fire: true });
-        assert_eq!(PixelWorldCulling::parse(Some("trees")), PixelWorldCulling { trees: true, fire: false });
-        assert_eq!(PixelWorldCulling::parse(Some("fire")), PixelWorldCulling { trees: false, fire: true });
+        assert_eq!(
+            PixelWorldCulling::parse(None),
+            PixelWorldCulling {
+                trees: true,
+                fire: true
+            }
+        );
+        assert_eq!(
+            PixelWorldCulling::parse(Some("0")),
+            PixelWorldCulling {
+                trees: false,
+                fire: false
+            }
+        );
+        assert_eq!(
+            PixelWorldCulling::parse(Some("1")),
+            PixelWorldCulling {
+                trees: true,
+                fire: true
+            }
+        );
+        assert_eq!(
+            PixelWorldCulling::parse(Some("trees")),
+            PixelWorldCulling {
+                trees: true,
+                fire: false
+            }
+        );
+        assert_eq!(
+            PixelWorldCulling::parse(Some("fire")),
+            PixelWorldCulling {
+                trees: false,
+                fire: true
+            }
+        );
     }
 }

@@ -229,6 +229,7 @@ pub fn tick_manufacturing_nodes(
     blueprints: Res<ManufacturingBlueprintRegistry>,
     attention: Option<Res<crate::systems::sim_attention::SimAttentionFrame>>,
     research: Option<Res<crate::research::ResearchCapabilityBook>>,
+    mut design_points: Option<ResMut<crate::research::DesignPointBook>>,
     mut nodes: Query<(&mut ManufacturingNode, Option<&mut ManufacturingOutputBuffers>)>,
 ) {
     let mut scale = clock.due as f32;
@@ -248,15 +249,23 @@ pub fn tick_manufacturing_nodes(
         .as_ref()
         .map(|b| b.yield_mul(crate::research::ids::MANUF_UAS_ASSEMBLY))
         .unwrap_or(1.0);
+    let sim_step = clock.steps;
     for (mut node, buffers) in nodes.iter_mut() {
         let bp = blueprints.get(node.blueprint_id.as_str());
         let target = bp.map(|b| b.throughput_target).unwrap_or(1.0);
+        let stream =
+            crate::research::EngineeringStream::from_blueprint_id(node.blueprint_id.as_str());
+        let recipe = design_points
+            .as_ref()
+            .map(|b| b.recipe_for(0, node.blueprint_id.as_str()))
+            .unwrap_or_default();
         let yield_mul = if node.blueprint_id.contains("uas") {
             uas_yield
         } else {
             1.0
-        };
-        // Efficiency drifts toward 1.0; throughput = target × efficiency × research yield.
+        } * recipe.throughput_mul
+            / recipe.time_mul.max(0.25);
+        // Efficiency drifts toward 1.0; throughput = target × efficiency × research/recipe.
         let eff = node.local_efficiency.clamp(0.05, 1.25);
         let toward = 1.0;
         node.local_efficiency = eff + (toward - eff) * 0.02 * scale;
@@ -270,7 +279,16 @@ pub fn tick_manufacturing_nodes(
             continue;
         };
         let credit = node.current_throughput.max(0.0) * scale;
-        buffers.credit(tag, credit);
+        // Fail bias bleeds a fraction of credit (parts/quality loss).
+        let kept = credit * (1.0 - recipe.failure_rate * 0.35).clamp(0.2, 1.0);
+        buffers.credit(tag, kept);
+        // Learning curve: stamp a batch when at least one whole unit is credited.
+        let units = kept.floor() as u32;
+        if units >= 1 {
+            if let Some(book) = design_points.as_mut() {
+                book.record_production(0, node.blueprint_id.as_str(), stream, sim_step, units);
+            }
+        }
     }
 }
 

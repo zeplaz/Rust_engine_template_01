@@ -16,18 +16,32 @@ pub enum MissileClass {
     GenericCruise = 0,
     SamShort = 1,
     SamMedium = 2,
+    /// Terminal ABM (AD-3+) — never spent as a strike sortie.
+    AbmTerminal = 3,
 }
 
 impl MissileClass {
-    pub const ALL: [MissileClass; 3] = [
+    pub const ALL: [MissileClass; 4] = [
         MissileClass::GenericCruise,
         MissileClass::SamShort,
         MissileClass::SamMedium,
+        MissileClass::AbmTerminal,
     ];
+
+    /// Strike / air-op sorties may only consume these (AD-3: SAMs stay on sites).
+    pub const STRIKE_OK: [MissileClass; 1] = [MissileClass::GenericCruise];
 
     #[must_use]
     pub fn index(self) -> usize {
         self as usize
+    }
+
+    #[must_use]
+    pub fn is_interceptor(self) -> bool {
+        matches!(
+            self,
+            Self::SamShort | Self::SamMedium | Self::AbmTerminal
+        )
     }
 
     #[must_use]
@@ -36,6 +50,7 @@ impl MissileClass {
             MissileClass::GenericCruise => "GenericCruise",
             MissileClass::SamShort => "SamShort",
             MissileClass::SamMedium => "SamMedium",
+            MissileClass::AbmTerminal => "AbmTerminal",
         }
     }
 
@@ -45,6 +60,7 @@ impl MissileClass {
             "GenericCruise" => Some(Self::GenericCruise),
             "SamShort" => Some(Self::SamShort),
             "SamMedium" => Some(Self::SamMedium),
+            "AbmTerminal" | "abm_terminal" => Some(Self::AbmTerminal),
             _ => None,
         }
     }
@@ -156,6 +172,7 @@ fn default_missile_toe(class: MissileClass) -> MissileClassToe {
         MissileClass::GenericCruise => 4,
         MissileClass::SamShort => 8,
         MissileClass::SamMedium => 6,
+        MissileClass::AbmTerminal => 8,
     };
     MissileClassToe {
         toe_count,

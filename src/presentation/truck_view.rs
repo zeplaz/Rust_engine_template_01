@@ -185,12 +185,11 @@ pub fn sync_truck_presentation(
         if let Some(&e) = index.by_vehicle.get(id) {
             if let Ok((_, mut tf, mut vis, mut sprite, wp, leg)) = q.get_mut(e) {
                 let driven = nav_driven
-                    .then(|| match &v.phase {
-                        VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => Some(l.fraction()),
-                        _ => None,
+                    .then(|| {
+                        (leg.leg_key == truck_leg_key(v) && wp.points.len() >= 2)
+                            .then_some(leg.draw_fraction)
                     })
                     .flatten()
-                    .filter(|_| leg.leg_key == truck_leg_key(v) && wp.points.len() >= 2)
                     .and_then(|f| point_along_polyline(&wp.points, f));
                 let (pos, heading) = driven.unwrap_or((xz, Vec2::ZERO));
                 let lane = if is_rail {
@@ -205,7 +204,13 @@ pub fn sync_truck_presentation(
                     // Facing comes from the atlas cell; keep world rotation upright for iso sheets.
                     tf.rotation = Quat::IDENTITY;
                 }
-                vis.facing = facing_from_motion(v, &registry);
+                // Face along the road being driven (bends, ramps), not the straight line to the
+                // destination; idle / undriven trucks keep the trip bearing.
+                vis.facing = if heading != Vec2::ZERO {
+                    super::vehicle_atlas::facing_from_dir(heading)
+                } else {
+                    facing_from_motion(v, &registry)
+                };
                 vis.set_phase(phase);
                 if atlas.ready && !is_rail {
                     apply_vehicle_sprite(&mut sprite, &atlas, &family, load, lighting, vis.facing);
@@ -262,6 +267,7 @@ pub fn sync_truck_presentation(
                         vehicle_id: *id,
                         leg_key: 0,
                         route_version: 0,
+                        draw_fraction: 0.0,
                     },
                     Name::new(label),
                 ))

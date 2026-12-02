@@ -45,7 +45,7 @@ are placeholders; fires draw particles only and the far-zoom `FireLodBand::Smoke
   the wind and stay visible at far zoom; near zoom blends into the particle smoke.
 - Same pass in flat and PixelWorld views (one source, two shaders, like water).
 - No CPU smoke mesh and no second fire extraction — attach to `FireVisualFrame`.
-- Haze, ashfall and heat shimmer stay later (board §5c lower tier).
+- Haze, ashfall and heat shimmer stay later (board §6 lower tier).
 
 **Accept:** a strike-lit forest plot in the DamFlood scene shows a column readable at far zoom in both views; the dump counts the
 smoke columns drawn.

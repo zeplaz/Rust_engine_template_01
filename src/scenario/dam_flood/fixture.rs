@@ -19,7 +19,6 @@ pub struct DamValleyFixture {
     pub gauges: Vec<DamValleyGaugeSpec>,
     pub town_origin: (i32, i32),
     pub nuclear_plant_origin: (i32, i32),
-    pub hydro_plant_origin: (i32, i32),
     pub launch_site_origin: (i32, i32),
     pub forest_floodplain: DamValleyAabb,
     /// Three forest fire eye-harness plots (same Forest density, different soil/fuel moisture).
@@ -206,7 +205,6 @@ fn default_fixture() -> DamValleyFixture {
         ],
         town_origin: (212, 196),
         nuclear_plant_origin: (180, 140),
-        hydro_plant_origin: (160, 152),
         launch_site_origin: (100, 180),
         forest_floodplain: DamValleyAabb {
             min: (120, 120),

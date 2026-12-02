@@ -50,10 +50,13 @@ fn project_uv(world: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(uv, ndc.z);
 }
 
-fn soft_depth(world_y: f32) -> f32 {
-    // Below the orbit focus plane → occluded by the near ground shelf.
+fn soft_depth(world_y: f32, ndc_z: f32) -> f32 {
+    // Height vs focus plane (true depth-prepass still parked — no PixelWorld depth texture yet).
     let dh = world_y - u.eye.w;
-    return smoothstep(-2.0, 1.5, dh);
+    let height = smoothstep(-2.0, 1.5, dh);
+    // Far NDC → fade heat behind the near shelf / distant background.
+    let depth_fade = 1.0 - smoothstep(0.55, 0.98, ndc_z);
+    return height * depth_fade;
 }
 
 fn splat_disk(uv: vec2<f32>, radius_uv: f32, heat: f32) {
@@ -101,12 +104,12 @@ fn splat_fire(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let world = inst.world_xyz_radius.xyz;
-    let depth = soft_depth(world.y);
-    if depth <= 0.01 {
-        return;
-    }
     let proj = project_uv(world);
     if proj.x < -0.05 || proj.x > 1.05 || proj.y < -0.05 || proj.y > 1.05 || proj.z < -1.0 || proj.z > 1.0 {
+        return;
+    }
+    let depth = soft_depth(world.y, proj.z);
+    if depth <= 0.01 {
         return;
     }
     let radius_m = max(inst.world_xyz_radius.w, 1.0);
@@ -126,12 +129,12 @@ fn splat_blast(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     let world = b.world_xyz_radius.xyz;
-    let depth = soft_depth(world.y);
-    if depth <= 0.01 {
-        return;
-    }
     let proj = project_uv(world);
     if proj.x < -0.05 || proj.x > 1.05 || proj.y < -0.05 || proj.y > 1.05 {
+        return;
+    }
+    let depth = soft_depth(world.y, proj.z);
+    if depth <= 0.01 {
         return;
     }
     let radius_uv = clamp(b.world_xyz_radius.w * 0.005, 0.012, 0.08);

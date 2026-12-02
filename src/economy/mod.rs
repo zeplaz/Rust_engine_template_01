@@ -22,7 +22,9 @@ pub use resource_flow::{
     FacilityFlowState, ResourceFlowNode, ResourceFlowNodeRegistered, ResourceFlowPlugin,
     ResourceFlowRegistry, ResourceFlowSimStats, ResourceRate, TransportMode,
 };
-pub use site_placement::{ensure_site_world_transform_system, site_world_position};
+pub use site_placement::{
+    ensure_site_world_transform_system, site_world_centre, site_world_position,
+};
 pub use spatial_district::{
     attach_district_anchors_system, measure_spatial_industrial_district_system,
     IndustrialDistrictAnchor, IndustrialDistrictSnapshot, SpatialDistrictPlugin,

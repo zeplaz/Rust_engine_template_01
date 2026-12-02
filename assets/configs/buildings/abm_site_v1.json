@@ -1,0 +1,17 @@
+{
+    "asset_name": "Terminal ABM site",
+    "asset_type": "Building",
+    "segment": "Military",
+    "description": "Terminal hit-to-kill ABM (abm_terminal). Envelope 15–40 km / 5–25 km alt vs SRBM / quasi-ballistic (AD-3).",
+    "utility_role": "air_defense",
+    "is_building": true,
+    "is_power": false,
+    "building_size_x": 5,
+    "building_size_y": 5,
+    "building_height": 4,
+    "construction_cost": 72000,
+    "power_consumption": 18,
+    "power_generation": 0,
+    "procedural_module_id": "abm_site_v1",
+    "version": "1.0.0"
+}

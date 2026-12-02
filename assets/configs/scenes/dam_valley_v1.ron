@@ -18,7 +18,6 @@
     // (140,200) would sit under 30 m of impounded water.
     town_origin: (212, 196),
     nuclear_plant_origin: (180, 140),
-    hydro_plant_origin: (160, 152),
     launch_site_origin: (100, 180),
     forest_floodplain: (min: (120, 120), max: (200, 200)),
     // Three forest fire harness plots (same Forest density; moisture bands for spread tuning).

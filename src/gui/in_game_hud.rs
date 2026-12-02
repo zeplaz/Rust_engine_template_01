@@ -44,7 +44,7 @@ use crate::entities::production::core::{
 use super::input_bindings::InputBindings;
 use super::logistics_focus::{HudAggregateSettings, HudLogisticsFocus};
 use super::{CmdUiMonoFont, UiPalette};
-use crate::gui::style::{JewelKind, JewelLabel, JewelLamp};
+use crate::gui::style::{JewelKind, JewelLabel, JewelLamp, UiSpacing};
 use crate::gui::minimap_shell::MINIMAP_TITLE_BAR_H_PX;
 
 #[derive(Component)]
@@ -107,15 +107,15 @@ impl Default for CommandLeftStackState {
         Self { collapsed: true }
     }
 }
-const OPS_STRIP_H_PX: f32 = 30.0; // HUD-A-001 — 28–32 px ops strip row
-const OPS_STRIP_MONO_PT: f32 = 13.0;
-const TRAY_BODY_MONO_PT: f32 = 11.5;
-const HUD_MONO_PT: f32 = 13.5;
+const OPS_STRIP_H_PX: f32 = UiSpacing::BAR_OPS_STRIP;
+const OPS_STRIP_MONO_PT: f32 = UiSpacing::TYPE_BODY;
+const TRAY_BODY_MONO_PT: f32 = UiSpacing::TYPE_SMALL;
+const HUD_MONO_PT: f32 = UiSpacing::TYPE_TITLE;
 
 /// Fixed chrome above the simulation map fill node (logical px).
 pub const SIMULATION_MAP_VIEWPORT_TOP_CHROME_PX: f32 = OPS_STRIP_TOP_OFFSET_PX + OPS_STRIP_H_PX;
 /// `center_row` padding (must match spawn — used for rescue-floor math).
-pub(crate) const CENTER_ROW_EDGE_PAD_PX: f32 = 8.0;
+pub(crate) const CENTER_ROW_EDGE_PAD_PX: f32 = UiSpacing::SPACE_SM;
 #[inline]
 #[must_use]
 pub fn simulation_map_fallback_logical_extent(window: Vec2) -> Vec2 {
@@ -905,6 +905,8 @@ fn spawn_simulation_command_shell(
                 .with_children(|chrome| {
                     // Painted GPU map image — sits in the body rect (below title bar, inside rails);
                     // `sync_minimap_gpu_image_node_system` insets + binds it to the committed RT handle.
+                    // Body clip: the map image rotates with the camera (corners swing out of the
+                    // square) and is clipped to the body rect.
                     chrome
                         .spawn((
                             Node {
@@ -913,13 +915,44 @@ fn spawn_simulation_command_shell(
                                 top: Val::Px(MINIMAP_TITLE_BAR_H_PX),
                                 width: Val::Px(258.0),
                                 height: Val::Px(218.0 - MINIMAP_TITLE_BAR_H_PX),
+                                overflow: Overflow::clip(),
+                                ..default()
+                            },
+                            crate::gui::hud::minimap_window::MinimapBodyClip,
+                            Name::new("minimap_body_clip"),
+                        ))
+                        .with_children(|clip| {
+                    clip
+                        .spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: Val::Px(0.0),
+                                top: Val::Px(0.0),
+                                width: Val::Percent(100.0),
+                                height: Val::Percent(100.0),
                                 ..default()
                             },
                             Visibility::Hidden,
                             MinimapGpuImageNode,
+                            UiTransform::default(),
                             bevy::ui::widget::ImageNode::from(Handle::<Image>::default()),
                         ))
                         .with_children(|img| {
+                            // Sites, units, trucks and roads (rotate with the map).
+                            img.spawn((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: Val::Px(0.0),
+                                    top: Val::Px(0.0),
+                                    width: Val::Percent(100.0),
+                                    height: Val::Percent(100.0),
+                                    ..default()
+                                },
+                                ZIndex(2),
+                                bevy::ui::FocusPolicy::Pass,
+                                crate::gui::hud::minimap_markers::MinimapMarkerLayer,
+                                Name::new("minimap_marker_layer"),
+                            ));
                             // MINIMAP-BOX-001: gold tactical-viewport frame. The marker +
                             // positioning system (sync_minimap_viewport_frame_overlay_system)
                             // landed in 88fc0420 without any spawn — the frame never rendered.
@@ -941,6 +974,7 @@ fn spawn_simulation_command_shell(
                                 crate::gui::hud::minimap_bevy_interaction::MinimapViewportFrameOverlay,
                                 Name::new("minimap_viewport_frame_overlay"),
                             ));
+                        });
                         });
 
                     // Title bar — drag-grab strip mirroring the egui `Minimap` window header.
@@ -1124,7 +1158,7 @@ fn spawn_simulation_command_shell(
                             ContextTrayTab::Intel,
                             ContextTrayTab::Logistics,
                             ContextTrayTab::Build,
-                            ContextTrayTab::Diagnostics,
+                            ContextTrayTab::Engineering,
                         ] {
                             tabs.spawn((
                                 Button,
@@ -1873,7 +1907,13 @@ mod tests {
             .iter(world)
             .next()
             .expect("gpu image node spawned");
-        assert!(child_of_root(world, image), "gpu image under chrome root");
+        let clip = world
+            .query_filtered::<Entity, With<crate::gui::hud::minimap_window::MinimapBodyClip>>()
+            .iter(world)
+            .next()
+            .expect("body clip spawned");
+        assert!(child_of_root(world, clip), "body clip under chrome root");
+        assert_eq!(world.get::<ChildOf>(image).map(|c| c.parent()), Some(clip), "gpu image inside body clip");
 
         // Title text + the three title buttons live inside the title bar.
         assert_eq!(

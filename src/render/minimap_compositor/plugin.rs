@@ -33,6 +33,7 @@ impl Plugin for MinimapCompositorPlugin {
             .init_resource::<MinimapGpuCompositorDiagnostics>()
             .init_resource::<MinimapCompositeHeatTextures>()
             .init_resource::<MinimapCompositeDispatch>()
+            .init_resource::<super::water::MinimapWaterTexture>()
             .init_resource::<crate::render::MinimapOperationalSnapshot>();
         register_minimap_composite_gpu(app);
         app.add_systems(
@@ -62,6 +63,7 @@ impl Plugin for MinimapCompositorPlugin {
             Update,
             (
                 sync_minimap_presentation_source,
+                super::water::paint_minimap_water_system,
                 run_minimap_compositor_pass,
             )
                 .chain()

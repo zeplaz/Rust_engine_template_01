@@ -20,14 +20,15 @@ use crate::systems::weather::{
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Formation-local missile magazine counts (not airframe entities).
+/// Index order matches [`MissileClass`] (`GenericCruise`…`AbmTerminal`).
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct MissilePackage {
-    pub counts: [u32; 3],
+    pub counts: [u32; 4],
 }
 
 impl Default for MissilePackage {
     fn default() -> Self {
-        Self { counts: [0; 3] }
+        Self { counts: [0; 4] }
     }
 }
 

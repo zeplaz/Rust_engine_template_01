@@ -42,6 +42,7 @@ COLOR_SELECT_ACTIVE = "#cce0ff"
 COLOR_OUTLINE = "#c8ccd4"
 COLOR_LANE_BUILDING = COLOR_ACCENT
 COLOR_LANE_LANDSCAPE = "#1f6b54"
+COLOR_LANE_VEHICLE = "#6b4f1f"
 # Semantic text/surface aliases — panels must use these, not raw hex literals.
 COLOR_TEXT_SUBTLE = "#444444"
 COLOR_TEXT_HINT = "#666666"
@@ -110,6 +111,7 @@ _LIGHT_TOKENS: dict[str, str] = {
     "COLOR_SELECT_ACTIVE": "#cce0ff",
     "COLOR_OUTLINE": "#c8ccd4",
     "COLOR_LANE_LANDSCAPE": "#1f6b54",
+    "COLOR_LANE_VEHICLE": "#6b4f1f",
     "COLOR_TEXT_SUBTLE": "#444444",
     "COLOR_TEXT_HINT": "#666666",
     "COLOR_TEXT_BODY": "#333333",
@@ -139,6 +141,7 @@ _DARK_TOKENS: dict[str, str] = {
     "COLOR_SELECT_ACTIVE": "#4a6080",
     "COLOR_OUTLINE": "#454550",
     "COLOR_LANE_LANDSCAPE": "#4cc9a0",
+    "COLOR_LANE_VEHICLE": "#d4a84b",
     "COLOR_TEXT_SUBTLE": "#b4b8c4",
     "COLOR_TEXT_HINT": "#9098a8",
     "COLOR_TEXT_BODY": "#e8eaf0",

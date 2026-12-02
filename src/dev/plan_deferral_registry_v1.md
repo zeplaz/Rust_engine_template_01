@@ -50,6 +50,17 @@
 | **DR-MIG-020-WESL** | Full owned-shader WESL port | post_m0 | After M0; may lag M2 if WGSL still accepted | `plan_bevy_020_migration_v1.md` M2 |
 | **DR-MIG-020-LEGACY** | Opportunistic pre-0.20 leftover purge | never_blocks | Same-PR only when touching a path; **0.20 precedence** | `plan_bevy_020_migration_v1.md` § Legacy |
 
+### Destruction / render extras (PLAN-DEST-EXTRAS-v1, 2026-12-01)
+
+| ID | Item | Class | unblock_when | Owner plan |
+|:---|:---|:---|:---|:---|
+| **DR-DEST-PVS** | PVS / portals | closed_wont_adopt | Never — open heightfield, no enclosed cells; culling = DX-2/3 | `plan_destruction_render_extras_v1.md` |
+| **DR-DEST-HIZ** | Hi-Z / occlusion culling | product_blocked | DX-1 counts show overdraw-bound frames after DX-2 + DX-3 | `plan_destruction_render_extras_v1.md` |
+| **DR-DEST-MESHSHADER** | Mesh shaders / meshlets | ecosystem_blocked | Bevy mesh pipelines via `PipelineCache` / materials **AND** DX-1 shows GPU vertex-bound after DX-3 | `plan_destruction_render_extras_v1.md` |
+| **DR-PHYS-RIGIDBODY** | Rigid-body crate (avian / rapier) | product_blocked | A gameplay plan needs body–body contact **AND** it runs deterministically on `SimStepClock` with sole-writer rules | `plan_physics_scale_v1.md` |
+| **DR-PHYS-GPU-WATER** | Water solver authority on GPU | product_blocked | PH-4 + PH-6 still miss the stress-scene target | `plan_physics_scale_v1.md` |
+| **DR-DEST-UNITSHELL** | Per-unit damage volumes (DX-7) | product_blocked | DX-6 shipped **AND** a combat plan needs hit locations | `plan_destruction_render_extras_v1.md` |
+
 ### Migration / Bevy 0.19 (CLOSED — do not reopen)
 
 | ID | Item | Class | unblock_when | Owner plan |

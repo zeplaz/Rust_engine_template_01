@@ -1,0 +1,963 @@
+//! PLAN-ENGINEERING-QUALITY-FLOWS-v1 — design points, flows, doctrine, batches, recipes.
+//!
+//! Sole writer: systems in this module (+ command apply). Manuf / combat / UI read recipes
+//! and [`EngineeringFrame`]; UI enqueues cmds only.
+
+use std::collections::BTreeMap;
+
+use bevy::prelude::*;
+
+use crate::systems::sim_control::SimStepClock;
+
+use super::{ResearchCapacityBook, ResearchSystemSet};
+
+/// Design points earned per sim step from labs at capacity rate 1.0 (split by flow weights).
+pub const DP_LAB_INCOME_PER_STEP: f32 = 0.35;
+/// Base DP from producing one unit (before diminishing returns).
+pub const DP_PER_UNIT_BASE: f32 = 0.85;
+/// DP from one field-usage / failure feedback event.
+pub const DP_FIELD_FEEDBACK: f32 = 0.55;
+/// Cost in DP to raise one aspect by 0.05.
+pub const DP_ASPECT_STEP_COST: f32 = 2.0;
+pub const ASPECT_STEP: f32 = 0.05;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum EngineeringStream {
+    Civil,
+    Military,
+    Power,
+    Logistics,
+    Comms,
+}
+
+impl EngineeringStream {
+    pub const ALL: [Self; 5] = [
+        Self::Civil,
+        Self::Military,
+        Self::Power,
+        Self::Logistics,
+        Self::Comms,
+    ];
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Civil => "civil",
+            Self::Military => "military",
+            Self::Power => "power",
+            Self::Logistics => "logistics",
+            Self::Comms => "comms",
+        }
+    }
+
+    #[must_use]
+    pub fn from_capability_domain(domain: &str) -> Self {
+        match domain {
+            "power" => Self::Power,
+            "comms" | "sat" => Self::Comms,
+            "manuf" | "uas" | "sensor" => Self::Military,
+            "wx" => Self::Logistics,
+            _ => Self::Civil,
+        }
+    }
+
+    #[must_use]
+    pub fn from_blueprint_id(blueprint_id: &str) -> Self {
+        let b = blueprint_id.to_ascii_lowercase();
+        if b.contains("uas") || b.contains("missile") || b.contains("cruise") || b.contains("sam")
+        {
+            Self::Military
+        } else if b.contains("power") || b.contains("hydro") || b.contains("nuclear") {
+            Self::Power
+        } else if b.contains("fiber") || b.contains("comms") {
+            Self::Comms
+        } else if b.contains("truck") || b.contains("rail") || b.contains("concrete") {
+            Self::Logistics
+        } else {
+            Self::Civil
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum EngineeringAspect {
+    Quality,
+    Optimization,
+    Standardization,
+    Spares,
+    FieldAdapt,
+}
+
+impl EngineeringAspect {
+    pub const ALL: [Self; 5] = [
+        Self::Quality,
+        Self::Optimization,
+        Self::Standardization,
+        Self::Spares,
+        Self::FieldAdapt,
+    ];
+
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quality => "quality",
+            Self::Optimization => "optimization",
+            Self::Standardization => "standardization",
+            Self::Spares => "spares",
+            Self::FieldAdapt => "field_adapt",
+        }
+    }
+}
+
+/// WWII-style production posture per design.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum ProductionDoctrine {
+    Prototype,
+    Iterate,
+    #[default]
+    Mass,
+}
+
+impl ProductionDoctrine {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Prototype => "prototype",
+            Self::Iterate => "iterate",
+            Self::Mass => "mass",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AspectTiers {
+    pub quality: f32,
+    pub optimization: f32,
+    pub standardization: f32,
+    pub spares: f32,
+    pub field_adapt: f32,
+}
+
+impl AspectTiers {
+    #[must_use]
+    pub fn get(&self, a: EngineeringAspect) -> f32 {
+        match a {
+            EngineeringAspect::Quality => self.quality,
+            EngineeringAspect::Optimization => self.optimization,
+            EngineeringAspect::Standardization => self.standardization,
+            EngineeringAspect::Spares => self.spares,
+            EngineeringAspect::FieldAdapt => self.field_adapt,
+        }
+        .clamp(0.0, 1.0)
+    }
+
+    pub fn set(&mut self, a: EngineeringAspect, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        match a {
+            EngineeringAspect::Quality => self.quality = v,
+            EngineeringAspect::Optimization => self.optimization = v,
+            EngineeringAspect::Standardization => self.standardization = v,
+            EngineeringAspect::Spares => self.spares = v,
+            EngineeringAspect::FieldAdapt => self.field_adapt = v,
+        }
+    }
+
+    pub fn add(&mut self, a: EngineeringAspect, delta: f32) {
+        self.set(a, self.get(a) + delta);
+    }
+
+    pub fn scale_all(&mut self, mul: f32) {
+        for a in EngineeringAspect::ALL {
+            self.set(a, self.get(a) * mul.clamp(0.0, 1.0));
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DesignEngineeringState {
+    pub design_id: String,
+    pub stream: EngineeringStream,
+    pub doctrine: ProductionDoctrine,
+    pub aspects: AspectTiers,
+    pub units_produced: u64,
+    pub scale_lines: u32,
+    pub recipe_rev: u32,
+    pub last_batch_quality: f32,
+    pub spare_depth_01: f32,
+    pub failure_bias_01: f32,
+    /// Retool cooldown steps remaining after doctrine / rev change.
+    pub retool_ticks_remaining: u32,
+}
+
+impl DesignEngineeringState {
+    #[must_use]
+    pub fn new(design_id: impl Into<String>, stream: EngineeringStream) -> Self {
+        Self {
+            design_id: design_id.into(),
+            stream,
+            doctrine: ProductionDoctrine::Mass,
+            aspects: AspectTiers::default(),
+            units_produced: 0,
+            scale_lines: 1,
+            recipe_rev: 0,
+            last_batch_quality: 0.55,
+            spare_depth_01: 0.35,
+            failure_bias_01: 0.15,
+            retool_ticks_remaining: 0,
+        }
+    }
+}
+
+/// Effective manuf modifiers derived from doctrine + aspects + learning.
+#[derive(Clone, Debug)]
+pub struct DesignRecipe {
+    pub cost_mul: f32,
+    pub time_mul: f32,
+    pub throughput_mul: f32,
+    pub quality_mean: f32,
+    pub quality_var: f32,
+    pub failure_rate: f32,
+    pub spare_availability: f32,
+    pub retool_active: bool,
+}
+
+impl Default for DesignRecipe {
+    fn default() -> Self {
+        Self {
+            cost_mul: 1.0,
+            time_mul: 1.0,
+            throughput_mul: 1.0,
+            quality_mean: 0.55,
+            quality_var: 0.12,
+            failure_rate: 0.12,
+            spare_availability: 0.4,
+            retool_active: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ProductionBatchRecord {
+    pub batch_id: u64,
+    pub design_id: String,
+    pub faction_slot: u8,
+    pub quality_01: f32,
+    pub recipe_rev: u32,
+    pub failure_bias: f32,
+    pub doctrine: ProductionDoctrine,
+    pub sim_step: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FactionEngineeringState {
+    /// Unspent design points by stream.
+    pub pool_by_stream: BTreeMap<EngineeringStream, f32>,
+    /// Flow weights by aspect within each stream (sum ≈ 1).
+    pub flow_by_stream: BTreeMap<EngineeringStream, BTreeMap<EngineeringAspect, f32>>,
+    pub designs: BTreeMap<String, DesignEngineeringState>,
+    pub recent_batches: Vec<ProductionBatchRecord>,
+    pub next_batch_id: u64,
+    /// Ring buffer of DP income samples for charts (oldest first).
+    pub dp_income_history: Vec<f32>,
+    pub volume_history: Vec<u64>,
+}
+
+impl FactionEngineeringState {
+    fn ensure_flow(&mut self, stream: EngineeringStream) {
+        self.flow_by_stream.entry(stream).or_insert_with(|| {
+            let mut m = BTreeMap::new();
+            let w = 1.0 / EngineeringAspect::ALL.len() as f32;
+            for a in EngineeringAspect::ALL {
+                m.insert(a, w);
+            }
+            m
+        });
+        self.pool_by_stream.entry(stream).or_insert(0.0);
+    }
+
+    #[must_use]
+    pub fn pool(&self, stream: EngineeringStream) -> f32 {
+        self.pool_by_stream.get(&stream).copied().unwrap_or(0.0)
+    }
+
+    pub fn ensure_design(
+        &mut self,
+        design_id: &str,
+        stream: EngineeringStream,
+    ) -> &mut DesignEngineeringState {
+        if !self.designs.contains_key(design_id) {
+            self.designs
+                .insert(design_id.into(), DesignEngineeringState::new(design_id, stream));
+        }
+        self.designs.get_mut(design_id).expect("just inserted")
+    }
+}
+
+/// Sole engineering ledger (per faction).
+#[derive(Resource, Clone, Debug, Default)]
+pub struct DesignPointBook {
+    pub by_faction: BTreeMap<u8, FactionEngineeringState>,
+    pub revision: u64,
+}
+
+impl DesignPointBook {
+    fn ensure_faction(&mut self, slot: u8) -> &mut FactionEngineeringState {
+        self.by_faction.entry(slot).or_default()
+    }
+
+    #[must_use]
+    pub fn faction(&self, slot: u8) -> Option<&FactionEngineeringState> {
+        self.by_faction.get(&slot)
+    }
+
+    pub fn earn_dp(&mut self, slot: u8, stream: EngineeringStream, amount: f32) {
+        if amount <= 0.0 {
+            return;
+        }
+        let fac = self.ensure_faction(slot);
+        fac.ensure_flow(stream);
+        // Split earned DP: portion banks in pool; portion auto-applies via flow weights.
+        let bank = amount * 0.45;
+        let auto = amount - bank;
+        *fac.pool_by_stream.entry(stream).or_insert(0.0) += bank;
+        let weights = fac
+            .flow_by_stream
+            .get(&stream)
+            .cloned()
+            .unwrap_or_default();
+        // Apply auto spend onto a virtual "stream aspects" held on a synthetic design key.
+        let synth = format!("__stream.{}", stream.as_str());
+        {
+            let d = fac.ensure_design(&synth, stream);
+            for a in EngineeringAspect::ALL {
+                let w = weights.get(&a).copied().unwrap_or(0.0);
+                if w > 0.0 {
+                    let steps = (auto * w) / DP_ASPECT_STEP_COST;
+                    d.aspects.add(a, steps * ASPECT_STEP);
+                }
+            }
+        }
+        fac.dp_income_history.push(amount);
+        if fac.dp_income_history.len() > 64 {
+            fac.dp_income_history.remove(0);
+        }
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub fn set_flow_weights(
+        &mut self,
+        slot: u8,
+        stream: EngineeringStream,
+        weights: BTreeMap<EngineeringAspect, f32>,
+    ) {
+        let fac = self.ensure_faction(slot);
+        fac.ensure_flow(stream);
+        let sum: f32 = weights.values().copied().sum::<f32>().max(1e-6);
+        let mut norm = BTreeMap::new();
+        for a in EngineeringAspect::ALL {
+            norm.insert(a, weights.get(&a).copied().unwrap_or(0.0) / sum);
+        }
+        fac.flow_by_stream.insert(stream, norm);
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub fn spend_aspect(
+        &mut self,
+        slot: u8,
+        design_id: &str,
+        stream: EngineeringStream,
+        aspect: EngineeringAspect,
+        steps: u32,
+    ) -> bool {
+        let cost = DP_ASPECT_STEP_COST * steps as f32;
+        let fac = self.ensure_faction(slot);
+        fac.ensure_flow(stream);
+        let pool = fac.pool_by_stream.entry(stream).or_insert(0.0);
+        if *pool + 1e-6 < cost {
+            return false;
+        }
+        *pool -= cost;
+        let d = fac.ensure_design(design_id, stream);
+        d.aspects.add(aspect, ASPECT_STEP * steps as f32);
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
+    pub fn set_doctrine(
+        &mut self,
+        slot: u8,
+        design_id: &str,
+        stream: EngineeringStream,
+        doctrine: ProductionDoctrine,
+    ) {
+        let fac = self.ensure_faction(slot);
+        let d = fac.ensure_design(design_id, stream);
+        if d.doctrine != doctrine {
+            d.doctrine = doctrine;
+            d.recipe_rev = d.recipe_rev.wrapping_add(1);
+            d.retool_ticks_remaining = match doctrine {
+                ProductionDoctrine::Prototype => 8,
+                ProductionDoctrine::Iterate => 20,
+                ProductionDoctrine::Mass => 35,
+            };
+            // Mass freeze bumps standardization slightly; iterate taxes it.
+            match doctrine {
+                ProductionDoctrine::Mass => d.aspects.add(EngineeringAspect::Standardization, 0.05),
+                ProductionDoctrine::Iterate => {
+                    d.aspects.add(EngineeringAspect::Standardization, -0.08);
+                    d.spare_depth_01 = (d.spare_depth_01 * 0.85).clamp(0.0, 1.0);
+                }
+                ProductionDoctrine::Prototype => {}
+            }
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    #[must_use]
+    pub fn recipe_for(&self, slot: u8, design_id: &str) -> DesignRecipe {
+        let Some(fac) = self.faction(slot) else {
+            return DesignRecipe::default();
+        };
+        let Some(d) = fac.designs.get(design_id) else {
+            return DesignRecipe::default();
+        };
+        recipe_from_design(d)
+    }
+
+    /// Record production volume; returns stamped batch.
+    pub fn record_production(
+        &mut self,
+        slot: u8,
+        design_id: &str,
+        stream: EngineeringStream,
+        sim_step: u64,
+        units: u32,
+    ) -> ProductionBatchRecord {
+        let fac = self.ensure_faction(slot);
+        let batch_id = fac.next_batch_id;
+        fac.next_batch_id = fac.next_batch_id.wrapping_add(1);
+        let (quality, failure_bias, recipe_rev, doctrine) = {
+            let d = fac.ensure_design(design_id, stream);
+            d.units_produced = d.units_produced.saturating_add(units as u64);
+            let recipe = recipe_from_design(d);
+            // Deterministic quality sample from mean/var + unit count.
+            let wobble = ((batch_id.wrapping_mul(2654435761) % 1000) as f32 / 1000.0 - 0.5)
+                * recipe.quality_var
+                * 2.0;
+            let quality = (recipe.quality_mean + wobble).clamp(0.05, 0.98);
+            d.last_batch_quality = quality;
+            d.failure_bias_01 = recipe.failure_rate;
+            d.spare_depth_01 = recipe.spare_availability;
+            if d.retool_ticks_remaining > 0 {
+                d.retool_ticks_remaining = d.retool_ticks_remaining.saturating_sub(1);
+            }
+            (quality, recipe.failure_rate, d.recipe_rev, d.doctrine)
+        };
+        // Learning DP from volume (diminishing).
+        let produced = fac
+            .designs
+            .get(design_id)
+            .map(|d| d.units_produced)
+            .unwrap_or(1);
+        let diminish = 1.0 / (1.0 + (produced as f32).sqrt() * 0.08);
+        let doctrine_learn = fac
+            .designs
+            .get(design_id)
+            .map(|d| match d.doctrine {
+                ProductionDoctrine::Prototype => 1.6,
+                ProductionDoctrine::Iterate => 1.15,
+                ProductionDoctrine::Mass => 0.75,
+            })
+            .unwrap_or(1.0);
+        let earn = DP_PER_UNIT_BASE * units as f32 * diminish * doctrine_learn;
+        self.earn_dp(slot, stream, earn);
+
+        let fac = self.ensure_faction(slot);
+        fac.volume_history.push(
+            fac.designs
+                .get(design_id)
+                .map(|d| d.units_produced)
+                .unwrap_or(0),
+        );
+        if fac.volume_history.len() > 64 {
+            fac.volume_history.remove(0);
+        }
+        let rec = ProductionBatchRecord {
+            batch_id,
+            design_id: design_id.into(),
+            faction_slot: slot,
+            quality_01: quality,
+            recipe_rev,
+            failure_bias,
+            doctrine,
+            sim_step,
+        };
+        fac.recent_batches.push(rec.clone());
+        if fac.recent_batches.len() > 48 {
+            fac.recent_batches.remove(0);
+        }
+        self.revision = self.revision.wrapping_add(1);
+        rec
+    }
+
+    pub fn field_feedback(&mut self, slot: u8, design_id: &str, stream: EngineeringStream) {
+        {
+            let fac = self.ensure_faction(slot);
+            let d = fac.ensure_design(design_id, stream);
+            d.aspects.add(EngineeringAspect::FieldAdapt, 0.02);
+        }
+        self.earn_dp(slot, stream, DP_FIELD_FEEDBACK);
+    }
+
+    pub fn note_scale_line(&mut self, slot: u8, design_id: &str, stream: EngineeringStream) {
+        let fac = self.ensure_faction(slot);
+        let d = fac.ensure_design(design_id, stream);
+        d.scale_lines = d.scale_lines.saturating_add(1);
+        let rush_penalty = if d.aspects.standardization < 0.25 {
+            0.08
+        } else {
+            0.0
+        };
+        d.failure_bias_01 = (d.failure_bias_01 + rush_penalty).clamp(0.0, 0.85);
+        self.revision = self.revision.wrapping_add(1);
+        self.earn_dp(slot, stream, 1.2);
+    }
+}
+
+#[must_use]
+pub fn recipe_from_design(d: &DesignEngineeringState) -> DesignRecipe {
+    let q = d.aspects.quality;
+    let opt = d.aspects.optimization;
+    let std = d.aspects.standardization;
+    let sp = d.aspects.spares;
+    let adapt = d.aspects.field_adapt;
+    let learn = (d.units_produced as f32).ln_1p() * 0.04;
+    let lines = (d.scale_lines as f32).max(1.0);
+
+    let (cost_b, time_b, thru_b, q_b, var_b, fail_b, spare_b) = match d.doctrine {
+        ProductionDoctrine::Prototype => (1.45, 1.55, 0.45, 0.62, 0.22, 0.22, 0.18),
+        ProductionDoctrine::Iterate => (1.2, 1.25, 0.75, 0.58, 0.18, 0.18, 0.28),
+        ProductionDoctrine::Mass => (0.85, 0.8, 1.15, 0.52, 0.08, 0.1, 0.55),
+    };
+
+    let retool = d.retool_ticks_remaining > 0;
+    let retool_mul = if retool { 1.25 } else { 1.0 };
+
+    DesignRecipe {
+        cost_mul: (cost_b * (1.0 - opt * 0.25) * retool_mul).clamp(0.45, 2.2),
+        time_mul: (time_b * (1.0 - opt * 0.2) * retool_mul).clamp(0.45, 2.2),
+        throughput_mul: (thru_b * (1.0 + learn * 0.5 + std * 0.25) * (lines.sqrt() * 0.35 + 0.65))
+            .clamp(0.2, 2.5),
+        quality_mean: (q_b + q * 0.35 + adapt * 0.1 + learn * 0.15 - if retool {
+            0.08
+        } else {
+            0.0
+        })
+        .clamp(0.1, 0.95),
+        quality_var: (var_b * (1.0 - std * 0.6)).clamp(0.02, 0.35),
+        failure_rate: (fail_b * (1.0 - q * 0.35 - std * 0.25 - adapt * 0.15)
+            + d.failure_bias_01 * 0.35)
+            .clamp(0.02, 0.75),
+        spare_availability: (spare_b + sp * 0.4 + std * 0.25 - if matches!(
+            d.doctrine,
+            ProductionDoctrine::Iterate
+        ) {
+            0.12
+        } else {
+            0.0
+        })
+        .clamp(0.05, 0.98),
+        retool_active: retool,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum EngineeringCmd {
+    SetFlow {
+        faction_slot: u8,
+        stream: EngineeringStream,
+        weights: BTreeMap<EngineeringAspect, f32>,
+    },
+    SpendAspect {
+        faction_slot: u8,
+        design_id: String,
+        stream: EngineeringStream,
+        aspect: EngineeringAspect,
+        steps: u32,
+    },
+    SetDoctrine {
+        faction_slot: u8,
+        design_id: String,
+        stream: EngineeringStream,
+        doctrine: ProductionDoctrine,
+    },
+    FieldFeedback {
+        faction_slot: u8,
+        design_id: String,
+        stream: EngineeringStream,
+    },
+    NoteScaleLine {
+        faction_slot: u8,
+        design_id: String,
+        stream: EngineeringStream,
+    },
+    /// Supply-chain / knowledge shock: burn pool + degrade aspects.
+    SupplyShock {
+        faction_slot: u8,
+        stream: EngineeringStream,
+        pool_mul: f32,
+        aspect_mul: f32,
+    },
+}
+
+#[derive(Resource, Clone, Debug, Default)]
+pub struct EngineeringCommandQueue {
+    pub cmds: Vec<EngineeringCmd>,
+}
+
+impl EngineeringCommandQueue {
+    pub fn push(&mut self, cmd: EngineeringCmd) {
+        self.cmds.push(cmd);
+    }
+}
+
+pub fn apply_engineering_commands_system(
+    mut queue: ResMut<EngineeringCommandQueue>,
+    mut book: ResMut<DesignPointBook>,
+) {
+    if queue.cmds.is_empty() {
+        return;
+    }
+    let cmds = std::mem::take(&mut queue.cmds);
+    for cmd in cmds {
+        match cmd {
+            EngineeringCmd::SetFlow {
+                faction_slot,
+                stream,
+                weights,
+            } => book.set_flow_weights(faction_slot, stream, weights),
+            EngineeringCmd::SpendAspect {
+                faction_slot,
+                design_id,
+                stream,
+                aspect,
+                steps,
+            } => {
+                let _ = book.spend_aspect(faction_slot, &design_id, stream, aspect, steps);
+            }
+            EngineeringCmd::SetDoctrine {
+                faction_slot,
+                design_id,
+                stream,
+                doctrine,
+            } => book.set_doctrine(faction_slot, &design_id, stream, doctrine),
+            EngineeringCmd::FieldFeedback {
+                faction_slot,
+                design_id,
+                stream,
+            } => book.field_feedback(faction_slot, &design_id, stream),
+            EngineeringCmd::NoteScaleLine {
+                faction_slot,
+                design_id,
+                stream,
+            } => book.note_scale_line(faction_slot, &design_id, stream),
+            EngineeringCmd::SupplyShock {
+                faction_slot,
+                stream,
+                pool_mul,
+                aspect_mul,
+            } => {
+                let fac = book.ensure_faction(faction_slot);
+                if let Some(p) = fac.pool_by_stream.get_mut(&stream) {
+                    *p *= pool_mul.clamp(0.0, 1.0);
+                }
+                for d in fac.designs.values_mut().filter(|d| d.stream == stream) {
+                    d.aspects.scale_all(aspect_mul);
+                    d.spare_depth_01 *= pool_mul.clamp(0.0, 1.0);
+                }
+                book.revision = book.revision.wrapping_add(1);
+            }
+        }
+    }
+}
+
+/// Passive lab DP income scaled by research capacity.
+pub fn tick_engineering_lab_income_system(
+    clock: Res<SimStepClock>,
+    capacity: Option<Res<ResearchCapacityBook>>,
+    mut book: ResMut<DesignPointBook>,
+) {
+    let due = clock.due;
+    if due == 0 {
+        return;
+    }
+    let due_f = due as f32;
+    let slots: Vec<u8> = if book.by_faction.is_empty() {
+        vec![0]
+    } else {
+        book.by_faction.keys().copied().collect()
+    };
+    for slot in slots {
+        let rate = capacity
+            .as_ref()
+            .map(|c| c.capacity(slot).rate())
+            .unwrap_or(1.0);
+        let income = DP_LAB_INCOME_PER_STEP * due_f * rate.max(0.0);
+        if income <= 0.0 {
+            continue;
+        }
+        // Spread lab income across streams evenly (player flow still decides aspect split).
+        let per = income / EngineeringStream::ALL.len() as f32;
+        for stream in EngineeringStream::ALL {
+            book.earn_dp(slot, stream, per);
+        }
+    }
+}
+
+/// Immutable UI/read snapshot — rebuilt each tick after engineering drive.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct EngineeringFrame {
+    pub revision: u64,
+    pub faction_slot: u8,
+    pub streams: Vec<EngineeringStreamKpi>,
+    pub designs: Vec<EngineeringDesignRow>,
+    pub recent_batches: Vec<ProductionBatchRecord>,
+    pub dp_income_history: Vec<f32>,
+    pub volume_history: Vec<u64>,
+    pub filter_stream: Option<EngineeringStream>,
+    pub filter_design: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EngineeringStreamKpi {
+    pub stream: EngineeringStream,
+    pub pool: f32,
+    pub flow: BTreeMap<EngineeringAspect, f32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EngineeringDesignRow {
+    pub design_id: String,
+    pub stream: EngineeringStream,
+    pub doctrine: ProductionDoctrine,
+    pub units_produced: u64,
+    pub scale_lines: u32,
+    pub recipe_rev: u32,
+    pub last_batch_quality: f32,
+    pub spare_depth_01: f32,
+    pub failure_bias_01: f32,
+    pub recipe: DesignRecipe,
+}
+
+pub fn publish_engineering_frame_system(
+    book: Res<DesignPointBook>,
+    filter: Option<Res<EngineeringUiFilter>>,
+    mut frame: ResMut<EngineeringFrame>,
+) {
+    let slot = filter.as_ref().map(|f| f.faction_slot).unwrap_or(0);
+    let filter_stream = filter.as_ref().and_then(|f| f.stream);
+    let filter_design = filter.as_ref().and_then(|f| f.design_id.clone());
+    frame.faction_slot = slot;
+    frame.revision = book.revision;
+    frame.filter_stream = filter_stream;
+    frame.filter_design = filter_design.clone();
+    frame.streams.clear();
+    frame.designs.clear();
+    frame.recent_batches.clear();
+    frame.dp_income_history.clear();
+    frame.volume_history.clear();
+    let Some(fac) = book.faction(slot) else {
+        return;
+    };
+    for stream in EngineeringStream::ALL {
+        if filter_stream.is_some_and(|s| s != stream) {
+            continue;
+        }
+        let flow = fac
+            .flow_by_stream
+            .get(&stream)
+            .cloned()
+            .unwrap_or_default();
+        frame.streams.push(EngineeringStreamKpi {
+            stream,
+            pool: fac.pool(stream),
+            flow,
+        });
+    }
+    for d in fac.designs.values() {
+        if d.design_id.starts_with("__stream.") {
+            continue;
+        }
+        if filter_stream.is_some_and(|s| s != d.stream) {
+            continue;
+        }
+        if filter_design
+            .as_ref()
+            .is_some_and(|id| id != &d.design_id)
+        {
+            continue;
+        }
+        frame.designs.push(EngineeringDesignRow {
+            design_id: d.design_id.clone(),
+            stream: d.stream,
+            doctrine: d.doctrine,
+            units_produced: d.units_produced,
+            scale_lines: d.scale_lines,
+            recipe_rev: d.recipe_rev,
+            last_batch_quality: d.last_batch_quality,
+            spare_depth_01: d.spare_depth_01,
+            failure_bias_01: d.failure_bias_01,
+            recipe: recipe_from_design(d),
+        });
+    }
+    frame.recent_batches = fac.recent_batches.clone();
+    if let Some(s) = filter_stream {
+        frame
+            .recent_batches
+            .retain(|b| fac.designs.get(&b.design_id).is_some_and(|d| d.stream == s));
+    }
+    if let Some(id) = &filter_design {
+        frame.recent_batches.retain(|b| &b.design_id == id);
+    }
+    frame.dp_income_history = fac.dp_income_history.clone();
+    frame.volume_history = fac.volume_history.clone();
+}
+
+/// UI filter state (written by Engineering console / tray; does not write sim ledger).
+#[derive(Resource, Clone, Debug, Default)]
+pub struct EngineeringUiFilter {
+    pub faction_slot: u8,
+    pub stream: Option<EngineeringStream>,
+    pub design_id: Option<String>,
+    pub window_open: bool,
+}
+
+/// Request to open/focus the Engineering window (tray Pop out).
+#[derive(Resource, Clone, Debug, Default)]
+pub struct EngineeringWindowRequest {
+    pub open: bool,
+    pub focus_stream: Option<EngineeringStream>,
+}
+
+pub struct EngineeringQualityPlugin;
+
+impl Plugin for EngineeringQualityPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<DesignPointBook>()
+            .init_resource::<EngineeringCommandQueue>()
+            .init_resource::<EngineeringFrame>()
+            .init_resource::<EngineeringUiFilter>()
+            .init_resource::<EngineeringWindowRequest>()
+            .add_systems(
+                Update,
+                (
+                    apply_engineering_commands_system,
+                    tick_engineering_lab_income_system,
+                    publish_engineering_frame_system,
+                )
+                    .chain()
+                    .in_set(ResearchSystemSet::Drive)
+                    .after(super::tick_research_progress_system),
+            );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn earn_allocate_raises_stream_aspects() {
+        let mut book = DesignPointBook::default();
+        let mut weights = BTreeMap::new();
+        weights.insert(EngineeringAspect::Quality, 1.0);
+        book.set_flow_weights(0, EngineeringStream::Military, weights);
+        book.earn_dp(0, EngineeringStream::Military, 20.0);
+        let fac = book.faction(0).unwrap();
+        let synth = fac.designs.get("__stream.military").unwrap();
+        assert!(
+            synth.aspects.quality > 0.0,
+            "auto flow should raise quality"
+        );
+        assert!(fac.pool(EngineeringStream::Military) > 0.0);
+    }
+
+    #[test]
+    fn spend_aspect_consumes_pool() {
+        let mut book = DesignPointBook::default();
+        book.earn_dp(0, EngineeringStream::Power, 50.0);
+        let ok = book.spend_aspect(
+            0,
+            "hydro_turbine",
+            EngineeringStream::Power,
+            EngineeringAspect::Spares,
+            2,
+        );
+        assert!(ok);
+        let d = book
+            .faction(0)
+            .unwrap()
+            .designs
+            .get("hydro_turbine")
+            .unwrap();
+        assert!(d.aspects.spares >= ASPECT_STEP * 2.0 - 1e-4);
+    }
+
+    #[test]
+    fn mass_vs_prototype_recipe_differs() {
+        let mut book = DesignPointBook::default();
+        book.set_doctrine(
+            0,
+            "tank_a",
+            EngineeringStream::Military,
+            ProductionDoctrine::Mass,
+        );
+        let mass = book.recipe_for(0, "tank_a");
+        book.set_doctrine(
+            0,
+            "tank_b",
+            EngineeringStream::Military,
+            ProductionDoctrine::Prototype,
+        );
+        let proto = book.recipe_for(0, "tank_b");
+        assert!(
+            mass.throughput_mul > proto.throughput_mul,
+            "mass should out-produce prototype"
+        );
+        assert!(
+            proto.cost_mul > mass.cost_mul,
+            "prototype should cost more"
+        );
+    }
+
+    #[test]
+    fn production_volume_earns_dp_and_stamps_batch() {
+        let mut book = DesignPointBook::default();
+        let rec = book.record_production(0, "uas_body", EngineeringStream::Military, 10, 3);
+        assert_eq!(rec.design_id, "uas_body");
+        assert!(rec.quality_01 > 0.0);
+        let fac = book.faction(0).unwrap();
+        assert!(fac.designs.get("uas_body").unwrap().units_produced >= 3);
+        assert!(!fac.recent_batches.is_empty());
+    }
+
+    #[test]
+    fn doctrine_retool_tax_on_switch() {
+        let mut book = DesignPointBook::default();
+        book.set_doctrine(
+            0,
+            "truck",
+            EngineeringStream::Logistics,
+            ProductionDoctrine::Mass,
+        );
+        book.set_doctrine(
+            0,
+            "truck",
+            EngineeringStream::Logistics,
+            ProductionDoctrine::Iterate,
+        );
+        let d = book.faction(0).unwrap().designs.get("truck").unwrap();
+        assert!(d.retool_ticks_remaining > 0);
+        assert_eq!(d.doctrine, ProductionDoctrine::Iterate);
+    }
+}

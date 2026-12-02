@@ -1,13 +1,17 @@
-//! DX-5 — GPU heat shimmer: half-res screen heat mask (compute splat) + Core3d post UV warp.
+//! DX-5 — GPU heat shimmer: half-res screen heat mask (compute splat) + Core3d/Core2d post UV warp.
 //!
 //! Presentation only. Mask = packed [`FIRE_VISUAL_INSTANCES_BUFFER`] + blast cores from
 //! [`crate::render::BlastDustBook`]. ES-4 reuses [`ScreenHeatMaskGpu`].
+//! Soft depth uses focus-height + NDC fade (true depth-prepass parked — no PixelWorld depth RT).
 
 use std::borrow::Cow;
 
 use bevy::{
     asset::RenderAssetUsages,
-    core_pipeline::{schedule::Core3d, Core3dSystems, FullscreenShader},
+    core_pipeline::{
+        schedule::{Core2d, Core3d},
+        Core2dSystems, Core3dSystems, FullscreenShader,
+    },
     prelude::*,
     render::{
         extract_component::{
@@ -30,6 +34,7 @@ use bevy::{
 };
 use bytemuck::{Pod, Zeroable};
 
+use crate::gui::tactical::map_camera::{MainWorldCamera, MainWorldCameraOrthoTrace};
 use crate::gui::{SimulationMapTexture, WorldPresentationMode};
 use crate::render::core::gpu_buffer_registry::{
     BufferId, BufferVisibility, GPUBufferRegistry, RegisteredBufferDescriptor,
@@ -178,7 +183,8 @@ impl Plugin for HeatShimmerPlugin {
                     ensure_screen_heat_mask_size,
                     publish_heat_mask_blast_extract,
                     sync_heat_mask_uniforms,
-                    sync_heat_shimmer_on_camera,
+                    ensure_heat_shimmer_settings_on_cameras,
+                    sync_heat_shimmer_settings_values,
                 )
                     .chain()
                     .run_if(crate::gui::in_simulation_or_editor_map),
@@ -209,6 +215,10 @@ impl Plugin for HeatShimmerPlugin {
             .add_systems(
                 Core3d,
                 heat_shimmer_post_system.in_set(Core3dSystems::PostProcess),
+            )
+            .add_systems(
+                Core2d,
+                heat_shimmer_post_system.in_set(Core2dSystems::EarlyPostProcess),
             )
             .configure_sets(
                 RenderGraph,
@@ -276,8 +286,26 @@ fn view_proj_from_frame(frame: &PixelWorldCameraFrame) -> Mat4 {
     proj * view
 }
 
-fn heat_shimmer_active(budget: &HeatShimmerBudget, frame: &PixelWorldCameraFrame, pixel: bool) -> bool {
-    budget.enabled && pixel && frame.active && frame.px_per_tile >= MIN_PX_PER_TILE
+/// Orthographic view-projection for the tactical Core2d map (tile XY → clip).
+fn view_proj_from_ortho(ortho: &MainWorldCameraOrthoTrace) -> Mat4 {
+    let hw = (ortho.fixed_width * 0.5).max(1.0);
+    let hh = (ortho.fixed_height * 0.5).max(1.0);
+    let c = ortho.camera_center;
+    // Map plane is Z=0 looking −Z; splat shader uses world (x, y_height, −tile_y).
+    let proj = Mat4::orthographic_rh(-hw, hw, -hh, hh, -500.0, 500.0);
+    let view = Mat4::from_translation(Vec3::new(-c.x, 0.0, c.y));
+    proj * view
+}
+
+fn heat_shimmer_pixel_active(budget: &HeatShimmerBudget, frame: &PixelWorldCameraFrame) -> bool {
+    budget.enabled && frame.active && frame.px_per_tile >= MIN_PX_PER_TILE
+}
+
+fn heat_shimmer_tactical_active(budget: &HeatShimmerBudget, ortho: &MainWorldCameraOrthoTrace) -> bool {
+    budget.enabled
+        && ortho.fixed_width > 1.0
+        && ortho.fixed_height > 1.0
+        && ortho.authority_zoom >= MIN_PX_PER_TILE
 }
 
 fn publish_heat_mask_blast_extract(
@@ -285,13 +313,17 @@ fn publish_heat_mask_blast_extract(
     frame: Res<PixelWorldCameraFrame>,
     budget: Res<HeatShimmerBudget>,
     mode: Option<Res<WorldPresentationMode>>,
+    ortho: Option<Res<MainWorldCameraOrthoTrace>>,
     dust: Option<Res<BlastDustBook>>,
     field: Option<Res<crate::render::pixel_world::PixelWorldTerrainField>>,
     mut out: ResMut<HeatMaskBlastExtract>,
 ) {
     out.cores.clear();
     let pixel = mode.is_some_and(|m| m.is_pixel_world());
-    if !heat_shimmer_active(&budget, &frame, pixel) {
+    let tactical_on = ortho
+        .as_ref()
+        .is_some_and(|o| heat_shimmer_tactical_active(&budget, o));
+    if !(pixel && heat_shimmer_pixel_active(&budget, &frame)) && !tactical_on {
         return;
     }
     let Some(dust) = dust else {
@@ -320,20 +352,37 @@ fn sync_heat_mask_uniforms(
     frame: Res<PixelWorldCameraFrame>,
     budget: Res<HeatShimmerBudget>,
     mode: Option<Res<WorldPresentationMode>>,
+    ortho: Option<Res<MainWorldCameraOrthoTrace>>,
     mask: Res<ScreenHeatMaskGpu>,
     graph: Option<Res<RenderProjectionGraph>>,
     blast: Res<HeatMaskBlastExtract>,
     mut uniforms: ResMut<HeatMaskUniforms>,
 ) {
     let pixel = mode.is_some_and(|m| m.is_pixel_world());
-    let enabled = heat_shimmer_active(&budget, &frame, pixel) && mask.width > 0;
-    let vp = view_proj_from_frame(&frame);
+    let pixel_on = pixel && heat_shimmer_pixel_active(&budget, &frame);
+    let tactical_on = !pixel
+        && ortho
+            .as_ref()
+            .is_some_and(|o| heat_shimmer_tactical_active(&budget, o));
+    let enabled = (pixel_on || tactical_on) && mask.width > 0;
+    let vp = if pixel_on {
+        view_proj_from_frame(&frame)
+    } else if let Some(o) = ortho.as_ref() {
+        view_proj_from_ortho(o)
+    } else {
+        Mat4::IDENTITY
+    };
     let cols = vp.to_cols_array_2d();
     uniforms.view_proj_c0 = Vec4::from_array(cols[0]);
     uniforms.view_proj_c1 = Vec4::from_array(cols[1]);
     uniforms.view_proj_c2 = Vec4::from_array(cols[2]);
     uniforms.view_proj_c3 = Vec4::from_array(cols[3]);
-    uniforms.eye = Vec4::new(frame.eye.x, frame.eye.y, frame.eye.z, frame.focus_height);
+    uniforms.eye = if pixel_on {
+        Vec4::new(frame.eye.x, frame.eye.y, frame.eye.z, frame.focus_height)
+    } else {
+        let c = ortho.map(|o| o.camera_center).unwrap_or(Vec2::ZERO);
+        Vec4::new(c.x, 40.0, -c.y, 0.0)
+    };
     uniforms.mask_size = Vec2::new(mask.width as f32, mask.height as f32);
     uniforms.time_secs = time.elapsed_secs();
     uniforms.fire_count = graph
@@ -342,28 +391,50 @@ fn sync_heat_mask_uniforms(
         .unwrap_or(0);
     uniforms.blast_count = blast.cores.len() as u32;
     uniforms.enabled = u32::from(enabled);
-    uniforms.strength = 1.0;
+    uniforms.strength = if tactical_on { 0.85 } else { 1.0 };
     uniforms._pad = 0.0;
 }
 
-fn sync_heat_shimmer_on_camera(
+fn ensure_heat_shimmer_settings_on_cameras(
+    mut commands: Commands,
+    bare_pixel: Query<Entity, (With<PixelWorldCamera>, Without<HeatShimmerSettings>)>,
+    bare_tactical: Query<Entity, (With<MainWorldCamera>, Without<HeatShimmerSettings>)>,
+) {
+    for e in &bare_pixel {
+        commands.entity(e).insert(HeatShimmerSettings::default());
+    }
+    for e in &bare_tactical {
+        commands.entity(e).insert(HeatShimmerSettings::default());
+    }
+}
+
+fn sync_heat_shimmer_settings_values(
     time: Res<Time>,
     budget: Res<HeatShimmerBudget>,
     frame: Res<PixelWorldCameraFrame>,
     mode: Option<Res<WorldPresentationMode>>,
-    mut q: Query<&mut HeatShimmerSettings, With<PixelWorldCamera>>,
-    mut commands: Commands,
-    bare: Query<Entity, (With<PixelWorldCamera>, Without<HeatShimmerSettings>)>,
+    ortho: Option<Res<MainWorldCameraOrthoTrace>>,
+    mut pixel_q: Query<&mut HeatShimmerSettings, With<PixelWorldCamera>>,
+    mut tactical_q: Query<
+        &mut HeatShimmerSettings,
+        (With<MainWorldCamera>, Without<PixelWorldCamera>),
+    >,
 ) {
-    for e in &bare {
-        commands.entity(e).insert(HeatShimmerSettings::default());
-    }
     let pixel = mode.is_some_and(|m| m.is_pixel_world());
-    let on = heat_shimmer_active(&budget, &frame, pixel);
-    for mut s in &mut q {
+    let pixel_on = pixel && heat_shimmer_pixel_active(&budget, &frame);
+    let tactical_on = !pixel
+        && ortho
+            .as_ref()
+            .is_some_and(|o| heat_shimmer_tactical_active(&budget, o));
+    for mut s in &mut pixel_q {
         s.intensity = budget.intensity;
         s.time_secs = time.elapsed_secs();
-        s.enabled = if on { 1.0 } else { 0.0 };
+        s.enabled = if pixel_on { 1.0 } else { 0.0 };
+    }
+    for mut s in &mut tactical_q {
+        s.intensity = budget.intensity * 0.85;
+        s.time_secs = time.elapsed_secs();
+        s.enabled = if tactical_on { 1.0 } else { 0.0 };
     }
 }
 

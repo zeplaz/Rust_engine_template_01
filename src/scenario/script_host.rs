@@ -228,6 +228,14 @@ pub fn drain_script_steps(
     if matches!(host.pending_steps.front(), Some(ScenarioStep::StandingHaul { .. })) {
         return;
     }
+    // Research cheats run in `unlock_research` (research command queue).
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::UnlockResearch { .. })) {
+        return;
+    }
+    // AD-1 salvos run in `launch_salvo` → FlightLaunchQueue.
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::LaunchSalvo { .. })) {
+        return;
+    }
 
     let Some(step) = host.pending_steps.pop_front() else {
         host.execution_log.push("Scenario complete".into());
@@ -243,7 +251,9 @@ pub fn drain_script_steps(
         | ScenarioStep::PlaceCorridor { .. }
         | ScenarioStep::LinkCorridor { .. }
         | ScenarioStep::StrikeOrder { .. }
-        | ScenarioStep::StandingHaul { .. } => {}
+        | ScenarioStep::StandingHaul { .. }
+        | ScenarioStep::UnlockResearch { .. }
+        | ScenarioStep::LaunchSalvo { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);
             host.execution_log.push(format!("SetSimSpeed: {:.1}x", sim_control.speed));

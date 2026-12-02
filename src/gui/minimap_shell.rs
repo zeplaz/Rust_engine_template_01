@@ -193,6 +193,10 @@ pub struct MinimapShellState {
     /// DES-MINIMAP-VEG-LEGEND-001 — ecology topology legend strip.
     pub topology_legend_expanded: bool,
     pub topology_legend_user_toggled: bool,
+    /// Clockwise rotation (radians) of the painted map inside the body, so the 3D camera's
+    /// forward points up. The map is also mirrored north-up (texture rows run south → north).
+    /// Written by the image sync; pointer mapping inverts it.
+    pub display_rotation: f32,
 }
 
 impl Default for MinimapShellState {
@@ -226,6 +230,7 @@ impl Default for MinimapShellState {
             show_tactical_viewport_frame: true,
             topology_legend_expanded: false,
             topology_legend_user_toggled: false,
+            display_rotation: 0.0,
         }
     }
 }

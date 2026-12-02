@@ -47,6 +47,7 @@ pub struct MinimapCompositorHeatSources<'w> {
     pub overlay: Option<Res<'w, SharedOverlayFieldBuffers>>,
     pub logistics: Option<Res<'w, LogisticsVisualSnapshot>>,
     pub construction_book: Option<Res<'w, CorridorConstructionBook>>,
+    pub edge_directory: Option<Res<'w, crate::systems::transport::TransportEdgeDirectory>>,
     pub ecology: Option<Res<'w, EcologyVisualSnapshot>>,
     pub operational: Option<Res<'w, MinimapOperationalSnapshot>>,
     pub construction_channel: Option<Res<'w, ConstructionPhaseGpuChannel>>,
@@ -61,6 +62,8 @@ pub struct MinimapCompositorTerrainFeed<'w> {
     pub fallback: Res<'w, TileWorldFallbackState>,
     pub raster_dirty: Option<Res<'w, crate::render::TileWorldFallbackRasterDirty>>,
     pub bake_spike: Option<Res<'w, crate::render::TerrainGpuBakeSpikeState>>,
+    /// Live water layer (reservoir / flood) blended over the land.
+    pub water: Option<Res<'w, super::water::MinimapWaterTexture>>,
 }
 
 /// Allocate committed minimap RT immediately on sim enter so Bevy chrome never binds CPU terrain.
@@ -328,7 +331,9 @@ pub fn run_minimap_compositor_pass(
         construction_rows_hint,
         ecology_rows_hint,
         registry.revision,
-        fallback_revision.wrapping_add(bake_revision),
+        fallback_revision
+            .wrapping_add(bake_revision)
+            .wrapping_add(terrain_feed.water.as_ref().map_or(0, |w| w.revision.rotate_left(32))),
         overlays.fire_heat,
         overlays.logistics_heat,
         overlays.construction_heat,
@@ -389,7 +394,12 @@ pub fn run_minimap_compositor_pass(
     }
 
     let extent = registry.committed_size.max(UVec2::splat(1));
-    if !sync_minimap_terrain_storage(&mut images, &mut heat, &terrain, extent) {
+    // The GPU world bake has no CPU pixels (GPU owns its mips): the compute pass reads it
+    // directly. Only the CPU world raster is copied into the terrain storage texture.
+    let from_bake = bake_handle.is_some();
+    if from_bake {
+        super::composite::ensure_heat_textures(&mut images, &mut heat, extent);
+    } else if !sync_minimap_terrain_storage(&mut images, &mut heat, &terrain, extent) {
         dispatch.commit_stamp = 0;
         diagnostics.record_skip(MinimapGpuSkipReason::UploadFailed);
         return;
@@ -410,6 +420,7 @@ pub fn run_minimap_compositor_pass(
         heat_sources.overlay.as_deref(),
         heat_sources.logistics.as_deref(),
         heat_sources.construction_book.as_deref(),
+        heat_sources.edge_directory.as_deref(),
         heat_sources.ecology.as_deref(),
         heat_sources.operational.as_deref(),
         heat_sources.construction_channel.as_deref(),
@@ -442,6 +453,8 @@ pub fn run_minimap_compositor_pass(
         ecology_rows,
         fow_rows,
         ew_rows,
+        terrain_from_bake: u32::from(from_bake),
+        water_enabled: u32::from(terrain_feed.water.as_ref().is_some_and(|w| w.revision > 0)),
     };
     dispatch.commit_stamp = compositor.stamp;
 

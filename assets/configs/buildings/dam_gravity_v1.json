@@ -2,7 +2,7 @@
     "asset_name": "Dam gravity",
     "asset_type": "Building",
     "segment": "Hydraulic",
-    "description": "Weight-stable concrete/masonry gravity dam (includes crib fill). Crest → SurfaceWater barrier. Hydro optional (DF-4).",
+    "description": "Weight-stable concrete/masonry gravity dam (includes crib fill). Crest → SurfaceWater barrier. No powerhouse: storage / flood-control (see dam_gravity_hydro_v1 for the hydro dam).",
     "utility_role": "dam",
     "dam_kind": "gravity",
     "is_building": true,

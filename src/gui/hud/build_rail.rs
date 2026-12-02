@@ -7,6 +7,7 @@ use bevy::ui_widgets::Button;
 use crate::construction::{BuildStripState, ToolContext};
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::gui::UiPalette;
+use crate::gui::style::UiSpacing;
 use super::panel_state::HudPanelState;
 use super::icon_atlas::{IconAtlasManifest, IconAtlasUi, IconId};
 
@@ -29,20 +30,22 @@ impl Plugin for BuildRailPlugin {
 }
 
 /// P4 — build tool rail width (Phase 2B; mock § P4 dual column — **2C-B**).
+/// Width stays local until UI-4 refits icon+label slots.
 pub const BUILD_RAIL_W_PX: f32 = 52.0;
 
 /// Build rail container + slot geometry (must match `in_game_hud` spawn).
-pub const BUILD_RAIL_CONTAINER_PAD_PX: f32 = 4.0;
+pub const BUILD_RAIL_CONTAINER_PAD_PX: f32 = UiSpacing::SPACE_XS;
 
-/// Hit target ≥48 px (HUD-A-001 presentation contract).
+/// Hit target ≥48 px (HUD-A-001 presentation contract) — UI-4 may retune via tokens.
 pub const BUILD_RAIL_SLOT_MIN_H_PX: f32 = 42.0;
 
+/// Residual half-step until UI-4; prefer [`UiSpacing::SPACE_XS`] for new chrome.
 pub const BUILD_RAIL_SLOT_PAD_Y_PX: f32 = 3.0;
 
-pub const BUILD_RAIL_ROW_GAP_PX: f32 = 4.0;
+pub const BUILD_RAIL_ROW_GAP_PX: f32 = UiSpacing::SPACE_XS;
 
-/// Gap between build rail and egui picker sheets.
-pub const BUILD_PICKER_SHEET_GAP_PX: f32 = 8.0;
+/// Gap between build rail and picker sheets.
+pub const BUILD_PICKER_SHEET_GAP_PX: f32 = UiSpacing::SPACE_SM;
 
 #[must_use]
 pub fn build_rail_slot_step_px() -> f32 {

@@ -1,0 +1,231 @@
+//! RON registry load + post-deserialize validation for `vehicle_grammar_v1`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::types::{
+    SocketName, VehicleGrammar, VehicleGrammarRegistry, VehicleKind, VehicleMeshState,
+};
+
+pub const GRAMMARS_DIR: &str = "assets/configs/vehicles/grammar";
+
+/// Families required by PLAN-3D-UNITS-v1 U-1 accept.
+pub const REQUIRED_FAMILIES: &[&str] = &[
+    "civ_truck_01",
+    "bus_01",
+    "ural_01",
+    "mbt_01",
+    "ifv_01",
+    "spg_01",
+    "aa_01",
+    "recon_01",
+    "train_engine_01",
+    "train_wagon_01",
+];
+
+const REQUIRED_SOCKETS_COMMON: &[SocketName] = &[
+    SocketName::Headlights,
+    SocketName::Taillights,
+    SocketName::FirePlume,
+    SocketName::SmokeExhaust,
+    SocketName::WreckPivot,
+    SocketName::Antenna,
+    SocketName::Hatch,
+];
+
+#[must_use]
+pub fn repo_asset_path(rel: &str) -> PathBuf {
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .map(|root| root.join(rel))
+        .unwrap_or_else(|| PathBuf::from(rel))
+}
+
+pub fn load_vehicle_grammar_from_path(path: &Path) -> Result<VehicleGrammar, String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let grammar: VehicleGrammar =
+        ron::from_str(&text).map_err(|e| format!("RON parse {}: {e}", path.display()))?;
+    validate_vehicle_grammar(&grammar)?;
+    Ok(grammar)
+}
+
+pub fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String> {
+    if grammar.schema_version != 1 {
+        return Err(format!(
+            "schema_version must be 1, got {}",
+            grammar.schema_version
+        ));
+    }
+    if grammar.family_id.is_empty() {
+        return Err("family_id must not be empty".into());
+    }
+    if !grammar
+        .family_id
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    {
+        return Err(format!("family_id must be snake_case: {}", grammar.family_id));
+    }
+    if grammar.proportions.length_m <= 0.0
+        || grammar.proportions.width_m <= 0.0
+        || grammar.proportions.height_m <= 0.0
+    {
+        return Err("proportions must be > 0".into());
+    }
+    if grammar.voxel_resolution_m <= 0.0 {
+        return Err("voxel_resolution_m must be > 0".into());
+    }
+    if grammar.wheels.is_none() && grammar.tracks.is_none() {
+        return Err("grammar needs wheels or tracks for ground contact".into());
+    }
+
+    let names: Vec<SocketName> = grammar.sockets.iter().map(|s| s.name).collect();
+    for required in REQUIRED_SOCKETS_COMMON {
+        if !names.contains(required) {
+            return Err(format!(
+                "{} missing required socket {}",
+                grammar.family_id,
+                required.as_str()
+            ));
+        }
+    }
+    match grammar.kind {
+        VehicleKind::Truck | VehicleKind::Bus | VehicleKind::TrainWagon => {
+            if !names.contains(&SocketName::CargoBed) {
+                return Err(format!(
+                    "{} ({:?}) requires cargo_bed socket",
+                    grammar.family_id, grammar.kind
+                ));
+            }
+        }
+        VehicleKind::Armor
+        | VehicleKind::Ifv
+        | VehicleKind::Spg
+        | VehicleKind::Aa
+        | VehicleKind::Recon => {
+            if !names.contains(&SocketName::Muzzle) {
+                return Err(format!(
+                    "{} ({:?}) requires muzzle socket",
+                    grammar.family_id, grammar.kind
+                ));
+            }
+        }
+        VehicleKind::TrainEngine => {}
+    }
+
+    for state in VehicleMeshState::ALL {
+        let rule = grammar.state_rules.for_state(state);
+        if rule.parts.is_empty() {
+            return Err(format!(
+                "{} state {} has empty parts",
+                grammar.family_id,
+                state.as_str()
+            ));
+        }
+    }
+
+    // Ground contact: wheel/track bottoms must sit on the contact plane.
+    if let Some(w) = &grammar.wheels {
+        let bottom = w.diameter_m * 0.5;
+        // Wheels are placed with center at ground_contact_y + radius; bottom = contact.
+        if bottom <= 0.0 {
+            return Err("wheel diameter must be > 0".into());
+        }
+    }
+    if let Some(t) = &grammar.tracks {
+        if t.height_m <= 0.0 || t.run_length_m <= 0.0 {
+            return Err("tracks height/run_length must be > 0".into());
+        }
+    }
+
+    let _ = grammar.ground_contact_y;
+    Ok(())
+}
+
+#[must_use]
+pub fn load_vehicle_grammar_registry_from_dir(dir: &Path) -> VehicleGrammarRegistry {
+    let mut registry = VehicleGrammarRegistry::default();
+    if !dir.is_dir() {
+        registry
+            .load_errors
+            .push(format!("grammars dir missing: {}", dir.display()));
+        return registry;
+    }
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("ron") {
+            continue;
+        }
+        match load_vehicle_grammar_from_path(&path) {
+            Ok(grammar) => {
+                let key = grammar.family_id.clone();
+                registry.by_family.insert(key, grammar);
+            }
+            Err(err) => registry
+                .load_errors
+                .push(format!("{}: {err}", path.display())),
+        }
+    }
+    for required in REQUIRED_FAMILIES {
+        if !registry.by_family.contains_key(*required) {
+            registry
+                .load_errors
+                .push(format!("missing required family grammar: {required}"));
+        }
+    }
+    registry
+}
+
+#[must_use]
+pub fn load_vehicle_grammar_registry() -> VehicleGrammarRegistry {
+    load_vehicle_grammar_registry_from_dir(&repo_asset_path(GRAMMARS_DIR))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ship_grammars_load_without_errors() {
+        let registry = load_vehicle_grammar_registry();
+        assert!(
+            registry.load_errors.is_empty(),
+            "{:?}",
+            registry.load_errors
+        );
+        for id in REQUIRED_FAMILIES {
+            assert!(
+                registry.by_family.contains_key(*id),
+                "missing family {id}"
+            );
+        }
+    }
+
+    #[test]
+    fn required_sockets_present_on_all_families() {
+        let registry = load_vehicle_grammar_registry();
+        assert!(registry.load_errors.is_empty(), "{:?}", registry.load_errors);
+        for (id, g) in &registry.by_family {
+            for s in REQUIRED_SOCKETS_COMMON {
+                assert!(
+                    g.socket(*s).is_some(),
+                    "{id} missing {}",
+                    s.as_str()
+                );
+            }
+            match g.kind {
+                VehicleKind::Truck | VehicleKind::Bus | VehicleKind::TrainWagon => {
+                    assert!(g.socket(SocketName::CargoBed).is_some(), "{id} cargo_bed");
+                }
+                VehicleKind::Armor
+                | VehicleKind::Ifv
+                | VehicleKind::Spg
+                | VehicleKind::Aa
+                | VehicleKind::Recon => {
+                    assert!(g.socket(SocketName::Muzzle).is_some(), "{id} muzzle");
+                }
+                VehicleKind::TrainEngine => {}
+            }
+        }
+    }
+}

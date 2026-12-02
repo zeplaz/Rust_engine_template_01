@@ -24,6 +24,7 @@ Superseded plans, fleet dispatches, planner audits, and prompt drafts live here 
 | [`2026-06-prompts-guides/`](2026-06-prompts-guides/) | UI phase specs, runbooks, matrix |
 | [`2026-06-src-dev/`](2026-06-src-dev/) | Closed plans, signoffs, stage trees (~437 files) |
 | [`2026-11-repo-cleanup/`](2026-11-repo-cleanup/README.md) | 702 unlinked `src/dev` docs, old `src/dev/archive`, stray root files, dead utils, plan-index history (756 moves) |
+| [`2026-12-01-board-done/`](2026-12-01-board-done/coder_todos_done_2026-12.md) | Finished rows moved off the open work board (`src/dev/coder_todos_v1.md`) |
 
 ## Reference (not archive — user/outside material)
 

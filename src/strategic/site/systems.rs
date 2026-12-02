@@ -80,6 +80,10 @@ pub fn commit_construction_site_system(
                 &tiles,
                 |x, z| water.is_water(x, z),
             ) {
+                warn!(
+                    "commit_construction_site: land building on water rejected at {:?} ({:?})",
+                    ev.origin, ev.catalog_id
+                );
                 continue;
             }
         }

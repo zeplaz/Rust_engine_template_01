@@ -1,4 +1,4 @@
-"""Lane config — buildings vs landscape tab sets (Option D IA)."""
+"""Lane config — buildings / landscape / vehicles tab sets (Option D IA + vehicle S1)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ FLOW_CAVEAT = "Every button here runs the same tools the build pipeline uses."
 
 BUILDINGS_TAB_LABELS = ("Catalog", "Materials", "Effects", "Assembly", "Variants", "Atlas")
 LANDSCAPE_TAB_LABELS = ("Presets", "Grammar", "States", "Atlas")
+VEHICLES_TAB_LABELS = ("Families", "Workspace")
 
 AUTHORITY_BY_LANE: dict[str, str] = {
     ArtDomain.BUILDINGS.value: (
@@ -25,6 +26,10 @@ AUTHORITY_BY_LANE: dict[str, str] = {
     ArtDomain.LANDSCAPE.value: (
         "What ships: the Landscape preset you select here. "
         "Tiles are baked through the keyframe step only."
+    ),
+    ArtDomain.VEHICLES.value: (
+        "What ships: the vehicle atlas folder you promote (facing × load × lighting). "
+        "Reuse on-disk sheets first; engine truck_view binds the registry."
     ),
 }
 
@@ -43,6 +48,10 @@ PIPELINE_STEPS_BY_LANE: dict[str, tuple[tuple[str, str], ...]] = {
         ("states", "States"),
         ("atlas", "Atlas"),
     ),
+    ArtDomain.VEHICLES.value: (
+        ("families", "Families"),
+        ("workspace", "Workspace"),
+    ),
 }
 
 FLOW_VERBS_BY_LANE: dict[str, tuple[tuple[str, str], ...]] = {
@@ -55,6 +64,10 @@ FLOW_VERBS_BY_LANE: dict[str, tuple[tuple[str, str], ...]] = {
         ("generate_grammar", "Generate grammar"),
         ("bake_states", "Bake states"),
         ("pack_lg5_atlas", "Pack landscape atlas"),
+    ),
+    ArtDomain.VEHICLES.value: (
+        ("refresh_families", "Refresh families"),
+        ("open_workspace", "Open workspace"),
     ),
 }
 
@@ -80,6 +93,10 @@ NEXT_ACTION_BY_LANE: dict[str, dict[str, tuple[str, str | None]]] = {
         "states": ("Bake the vegetation states into tiles.", "bake_states"),
         "atlas": ("Pack the tiles into the landscape atlas.", "pack_lg5_atlas"),
     },
+    ArtDomain.VEHICLES.value: {
+        "families": ("Select a vehicle family, then open Workspace.", "open_workspace"),
+        "workspace": ("Inspect atlas_meta and sheet preview; promote via registry later.", None),
+    },
 }
 
 # Artist label for each flow verb (sentence-case imperative; the spine button).
@@ -90,6 +107,8 @@ FLOW_VERB_LABELS: dict[str, str] = {
     "generate_grammar": "Generate layout",
     "bake_states": "Bake states",
     "pack_lg5_atlas": "Pack landscape atlas",
+    "refresh_families": "Refresh families",
+    "open_workspace": "Open workspace",
 }
 
 
@@ -155,6 +174,7 @@ DES_APS_E1_IA_SIGN_ID = "DES-APS-E1-IA-OPTION-D-001"
 CATALOG_SOURCE_BY_LANE: dict[str, str] = {
     ArtDomain.BUILDINGS.value: "building_modules",
     ArtDomain.LANDSCAPE.value: "landscape_presets",
+    ArtDomain.VEHICLES.value: "vehicle_families",
 }
 
 
@@ -162,11 +182,18 @@ def normalize_lane(raw: str | None) -> str:
     val = str(raw or ArtDomain.BUILDINGS.value).strip().lower()
     if val in (ArtDomain.LANDSCAPE.value, "landscape"):
         return ArtDomain.LANDSCAPE.value
+    if val in (ArtDomain.VEHICLES.value, "vehicle", "vehicles"):
+        return ArtDomain.VEHICLES.value
     return ArtDomain.BUILDINGS.value
 
 
 def tab_labels_for(lane: str) -> tuple[str, ...]:
-    return LANDSCAPE_TAB_LABELS if normalize_lane(lane) == ArtDomain.LANDSCAPE.value else BUILDINGS_TAB_LABELS
+    norm = normalize_lane(lane)
+    if norm == ArtDomain.LANDSCAPE.value:
+        return LANDSCAPE_TAB_LABELS
+    if norm == ArtDomain.VEHICLES.value:
+        return VEHICLES_TAB_LABELS
+    return BUILDINGS_TAB_LABELS
 
 
 def catalog_source_for(lane: str) -> str:
@@ -268,11 +295,18 @@ def des_aps_e1_ia_verdict(*, repo: Path | None = None) -> dict[str, Any]:
 
 def clear_cross_lane_selection(state: SuiteState, lane: str) -> None:
     """Lane switch does not carry selection across lanes."""
-    if normalize_lane(lane) == ArtDomain.LANDSCAPE.value:
+    norm = normalize_lane(lane)
+    if norm == ArtDomain.LANDSCAPE.value:
         state.selected_module_id = None
         state.selected_module_ids = []
+        state.selected_vehicle_family_id = None
+    elif norm == ArtDomain.VEHICLES.value:
+        state.selected_module_id = None
+        state.selected_module_ids = []
+        state.selected_landscape_preset_id = None
     else:
         state.selected_landscape_preset_id = None
+        state.selected_vehicle_family_id = None
 
 
 def load_active_lane(*, repo: Path | None = None) -> str:

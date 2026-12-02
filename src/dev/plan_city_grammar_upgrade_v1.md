@@ -6,7 +6,7 @@
 # BSN (WorldAssetRoot): **product architecture — NOT migration.** MIG-A9 handoff **COMPLETE** (pilot + witness).
 #   Ongoing BSN work lives here (CITY-C6 · § BSN ASSEMBLY CHARTER) + construction/procedural spawn plans.
 # Deferrals: plan_deferral_registry_v1.md — DR-CITY-C6-VIS · DR-CITY-P1 · DR-CITY-P2
-# 2026-11-30: DR-CITY-C6-BSN charter **DROPPED** (operator). Street furniture stays as plain ECS/recipe work — see C6 below and the work board §5d.
+# 2026-11-30: DR-CITY-C6-BSN charter **DROPPED** (operator). Street furniture stays as plain ECS/recipe work — see C6 below and the work board §6 #18.
 # Migration truth: debug_runs/mig_bevy_019/mig_v1_gate.json
 # Issue codes: CITY-G# (grammar foundations) · CITY-C# (bevy_city-derived components) · CITY-P# (perf/polish)
 #
@@ -225,7 +225,7 @@ CITY-P2 | **SHIPPED 2026-07-03** — block LOD impostor (C8 pilot GLB fallback) 
 # OWNERSHIP (single authority per spawn path [K01]):
 #   Lane                    | BSN when                         | ECS spawn when
 #   ------------------------|----------------------------------|----------------------------------
-#   Block street furniture  | — (BSN charter dropped 11-30)    | Recipe edge() → ECS spawn (board §5d)
+#   Block street furniture  | — (BSN charter dropped 11-30)    | Recipe edge() → ECS spawn (board §6 #18)
 #   Building commit         | G3+ procedural assembly plan     | Default today (module entities)
 #   Editor preview          | assembly_worker (existing)       | Transitional
 #   Block LOD impostor      | block_lod_impostor (CITY-P2)     | After C8 merged GLB exists
@@ -241,7 +241,7 @@ CITY-P2 | **SHIPPED 2026-07-03** — block LOD impostor (C8 pilot GLB fallback) 
 #
 # ENGINE SLICES (queue when gates clear):
 #   CITY-C6-VIS-001  | C6 visual (ECS/recipe)     | coder_b  | DR-CITY-C6-VIS — pick now
-#   CITY-C6-BSN-001  | BSN assembly expansion     | —        | DROPPED 2026-11-30 → street furniture via ECS (board §5d)
+#   CITY-C6-BSN-001  | BSN assembly expansion     | —        | DROPPED 2026-11-30 → street furniture via ECS (board §6 #18)
 #   CITY-PROC-BSN-001| Building commit → scene    | coder    | After G1 + construction plan sign-off
 #
 # DO NOT: engine-wide BSN retrofit in one slice · duplicate spawn authority · pick "MIG-A9" from migration queue

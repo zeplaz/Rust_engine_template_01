@@ -6,11 +6,11 @@ use bevy::prelude::*;
 use bevy::render::extract_resource::ExtractResourcePlugin;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    binding_types::{texture_storage_2d, uniform_buffer},
+    binding_types::{texture_2d, texture_storage_2d, uniform_buffer},
     *,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
-use bevy::render::texture::GpuImage;
+use bevy::render::texture::{FallbackImage, GpuImage};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::ShaderCacheError;
 
@@ -38,6 +38,8 @@ pub struct MinimapCompositeUniforms {
     pub ecology_rows: u32,
     pub fow_rows: u32,
     pub ew_rows: u32,
+    pub terrain_from_bake: u32,
+    pub water_enabled: u32,
 }
 
 impl From<MinimapCompositeParamsGpu> for MinimapCompositeUniforms {
@@ -55,6 +57,8 @@ impl From<MinimapCompositeParamsGpu> for MinimapCompositeUniforms {
             ecology_rows: p.ecology_rows,
             fow_rows: p.fow_rows,
             ew_rows: p.ew_rows,
+            terrain_from_bake: p.terrain_from_bake,
+            water_enabled: p.water_enabled,
         }
     }
 }
@@ -71,21 +75,9 @@ struct MinimapCompositePipeline {
 #[derive(Resource, Default)]
 struct MinimapCompositeBindGpu {
     bind_group: Option<BindGroup>,
-    terrain_id: AssetId<Image>,
-    fire_id: AssetId<Image>,
-    logistics_id: AssetId<Image>,
-    construction_id: AssetId<Image>,
-    ecology_id: AssetId<Image>,
-    fow_id: AssetId<Image>,
-    ew_id: AssetId<Image>,
-    output_id: AssetId<Image>,
-    params_stamp: u64,
-    fire_enabled: u32,
-    logistics_enabled: u32,
-    construction_enabled: u32,
-    ecology_enabled: u32,
-    fow_enabled: u32,
-    ew_enabled: u32,
+    /// Commit the bind group was built for. Rebuilt on every commit: the CPU-written storage
+    /// textures are re-uploaded (new GPU texture, same asset id) and the bake can change.
+    commit_stamp: u64,
 }
 
 #[derive(Resource, Default)]
@@ -102,6 +94,7 @@ pub fn register_minimap_composite_gpu(app: &mut App) {
     app.add_plugins((
         ExtractResourcePlugin::<MinimapCompositeDispatch>::default(),
         ExtractResourcePlugin::<MinimapCompositeHeatTextures>::default(),
+        ExtractResourcePlugin::<super::water::MinimapWaterTexture>::default(),
     ));
 
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -142,6 +135,8 @@ fn init_minimap_composite_pipeline(
                 texture_storage_2d(STORAGE_FORMAT, StorageTextureAccess::ReadOnly),
                 texture_storage_2d(STORAGE_FORMAT, StorageTextureAccess::WriteOnly),
                 uniform_buffer::<MinimapCompositeUniforms>(false),
+                texture_2d(TextureSampleType::Float { filterable: true }),
+                texture_2d(TextureSampleType::Float { filterable: true }),
             ),
         ),
     );
@@ -163,54 +158,13 @@ fn prepare_minimap_composite_bind_groups(
     dispatch: Res<MinimapCompositeDispatch>,
     heat: Res<MinimapCompositeHeatTextures>,
     mut bind_gpu: ResMut<MinimapCompositeBindGpu>,
+    fallback: Res<FallbackImage>,
+    water: Option<Res<super::water::MinimapWaterTexture>>,
     render_device: Res<RenderDevice>,
     pipeline_cache: Res<PipelineCache>,
     queue: Res<RenderQueue>,
 ) {
-    if !dispatch.has_commit() {
-        return;
-    }
-
-    let terrain_id = heat.terrain.id();
-    let fire_id = heat.fire.id();
-    let logistics_id = heat.logistics.id();
-    let construction_id = heat.construction.id();
-    let ecology_id = heat.ecology.id();
-    let fow_id = heat.fow.id();
-    let ew_id = heat.ew.id();
-    let output_id = dispatch.output.id();
-
-    let params_key = (
-        dispatch.params.fire_heat_enabled,
-        dispatch.params.logistics_heat_enabled,
-        dispatch.params.construction_heat_enabled,
-        dispatch.params.ecology_heat_enabled,
-        dispatch.params.fow_heat_enabled,
-        dispatch.params.ew_heat_enabled,
-        dispatch.params.overlay_revision,
-        dispatch.params.logistics_rows,
-        dispatch.params.construction_rows,
-        dispatch.params.ecology_rows,
-        dispatch.params.fow_rows,
-        dispatch.params.ew_rows,
-    );
-    let same_assets = bind_gpu.terrain_id == terrain_id
-        && bind_gpu.fire_id == fire_id
-        && bind_gpu.logistics_id == logistics_id
-        && bind_gpu.construction_id == construction_id
-        && bind_gpu.ecology_id == ecology_id
-        && bind_gpu.fow_id == fow_id
-        && bind_gpu.ew_id == ew_id
-        && bind_gpu.output_id == output_id
-        && bind_gpu.params_stamp == params_key.6
-        && bind_gpu.fire_enabled == params_key.0
-        && bind_gpu.logistics_enabled == params_key.1
-        && bind_gpu.construction_enabled == params_key.2
-        && bind_gpu.ecology_enabled == params_key.3
-        && bind_gpu.fow_enabled == params_key.4
-        && bind_gpu.ew_enabled == params_key.5;
-
-    if same_assets && bind_gpu.bind_group.is_some() {
+    if !dispatch.has_commit() || bind_gpu.commit_stamp == dispatch.commit_stamp {
         return;
     }
 
@@ -239,7 +193,17 @@ fn prepare_minimap_composite_bind_groups(
         return;
     };
 
-    let ub_value: MinimapCompositeUniforms = dispatch.params.into();
+    // Land from the GPU world bake when the main world says so and it is uploaded; else the
+    // terrain storage texture (CPU raster copy) with a fallback image in the bake slot.
+    let bake = (dispatch.params.terrain_from_bake != 0)
+        .then(|| gpu_images.get(&dispatch.terrain))
+        .flatten();
+    let bake_view = bake.map_or(&fallback.d2.texture_view, |b| &b.texture_view);
+    let water_gpu = water.as_deref().and_then(|w| gpu_images.get(&w.image));
+    let water_view = water_gpu.map_or(&fallback.d2.texture_view, |w| &w.texture_view);
+    let mut ub_value: MinimapCompositeUniforms = dispatch.params.into();
+    ub_value.terrain_from_bake = u32::from(bake.is_some());
+    ub_value.water_enabled = u32::from(dispatch.params.water_enabled != 0 && water_gpu.is_some());
     let mut ub = UniformBuffer::from(ub_value);
     ub.write_buffer(&render_device, &queue);
 
@@ -257,25 +221,13 @@ fn prepare_minimap_composite_bind_groups(
             &ew.texture_view,
             &output.texture_view,
             &ub,
+            bake_view,
+            water_view,
         )),
     );
 
     bind_gpu.bind_group = Some(bind_group);
-    bind_gpu.terrain_id = terrain_id;
-    bind_gpu.fire_id = fire_id;
-    bind_gpu.logistics_id = logistics_id;
-    bind_gpu.construction_id = construction_id;
-    bind_gpu.ecology_id = ecology_id;
-    bind_gpu.fow_id = fow_id;
-    bind_gpu.ew_id = ew_id;
-    bind_gpu.output_id = output_id;
-    bind_gpu.params_stamp = dispatch.params.overlay_revision;
-    bind_gpu.fire_enabled = dispatch.params.fire_heat_enabled;
-    bind_gpu.logistics_enabled = dispatch.params.logistics_heat_enabled;
-    bind_gpu.construction_enabled = dispatch.params.construction_heat_enabled;
-    bind_gpu.ecology_enabled = dispatch.params.ecology_heat_enabled;
-    bind_gpu.fow_enabled = dispatch.params.fow_heat_enabled;
-    bind_gpu.ew_enabled = dispatch.params.ew_heat_enabled;
+    bind_gpu.commit_stamp = dispatch.commit_stamp;
 }
 
 fn minimap_composite_pass(

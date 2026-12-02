@@ -28,7 +28,9 @@ pub fn dam_flood_session_active(launch: Option<&crate::engine::EngineLaunchArgs>
     launch
         .scenario_path
         .as_deref()
-        .is_some_and(|p| p.contains("dam_flood") || p.contains("dam_valley"))
+        .is_some_and(|p| {
+            p.contains("dam_flood") || p.contains("dam_valley") || p.contains("dam_flood_ad")
+        })
 }
 
 /// Optional map / world seed block on [`ScenarioFileV1`].
@@ -313,16 +315,19 @@ mod tests {
             faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron".into()),
             initial_sites: vec![ScenarioInitialSiteV1 {
                 origin: (160, 152),
-                width: 3,
-                depth: 3,
-                archetype: "PowerPlant".into(),
-                catalog_id: Some("hydro_plant_v1".into()),
+                width: 12,
+                depth: 2,
+                archetype: "Dam".into(),
+                catalog_id: Some("dam_embankment_hydro_v1".into()),
             }],
             ..Default::default()
         };
         let text = ron::ser::to_string(&map).expect("ser");
         let back: ScenarioMapV1 = ron::from_str(&text).expect("de");
         assert_eq!(back.initial_sites.len(), 1);
-        assert_eq!(back.initial_sites[0].catalog_id.as_deref(), Some("hydro_plant_v1"));
+        assert_eq!(
+            back.initial_sites[0].catalog_id.as_deref(),
+            Some("dam_embankment_hydro_v1")
+        );
     }
 }

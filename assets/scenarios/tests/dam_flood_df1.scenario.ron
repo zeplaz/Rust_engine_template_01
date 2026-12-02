@@ -11,10 +11,35 @@
         faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
         relations: Some("assets/configs/scenario/relations_default_v1.ron"),
         initial_sites: [
-            (origin: (160, 152), width: 3, depth: 3, archetype: "PowerPlant", catalog_id: Some("hydro_plant_v1")),
             (origin: (180, 140), width: 4, depth: 4, archetype: "PowerPlant", catalog_id: Some("nuclear_plant_v1")),
             (origin: (212, 196), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
             (origin: (100, 180), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: Some("missile_battery_v1")),
+            // VD-1 sacrificial sites (eye pass: each lights one voxel-damage path; no dam / hydro
+            // catalog id, so the flood proxy treats them as ordinary buildings).
+            // Fire collapse + rubble + collapse dust: inside the dry woodland plot on the (56,56)
+            // ignition (far outside the (42,42) medium blast), so only the fire can take it. 2x2:
+            // site heat is the footprint mean of per-tile flame, so every tile is ignited below.
+            (origin: (55, 55), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: None),
+            // Extra 1x1 chances on the other plot ignitions (single-tile flame = footprint mean 1).
+            (origin: (28, 28), width: 1, depth: 1, archetype: "CivilHousing", catalog_id: None),
+            (origin: (56, 28), width: 1, depth: 1, archetype: "CivilHousing", catalog_id: None),
+            (origin: (28, 56), width: 1, depth: 1, archetype: "CivilHousing", catalog_id: None),
+            // Flood proxy + cascade: low banks just below the road bridge (z=118 road waypoints at
+            // x=148 / x=172 are dry; z=126..140 is wet at S0 both banks), flooded by the breach
+            // wave. 3x3 so the edge tiles are load-bearing (cascade). A short ladder by the
+            // channel (G3 at z=100): any that stay dry are inert, any wet at commit are rejected.
+            (origin: (151, 106), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (166, 106), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (151, 98), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (166, 98), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            // Closer rungs (rejected at commit if the channel margin is wet).
+            (origin: (154, 112), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (164, 112), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (154, 92), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (164, 92), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            // Blast building collapse (sites_demolished): the town terrace (known dry), struck
+            // once below, clear of the two formations and the original house.
+            (origin: (224, 196), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
         ],
         // Dry-snap tiles: town terrace + launch pad (was harness play_props literals).
         formations: [
@@ -61,15 +86,16 @@
         Log(message: "DF-1: RD-7 yard shuttle queued (train should leave South yard)"),
         // S1 Build: commit the dam through the construction funnel (player play path). Logistics
         // hauls the bill from the HQ depot; once Operational, DamBody installs its crest on water.
-        Log(message: "DF-4: S1 commit dam_embankment_v1 across the narrows"),
+        Log(message: "DF-4: S1 commit dam_embankment_hydro_v1 (embankment + powerhouse) across the narrows"),
         MarkStage(name: "S1Build"),
-        CommitSite(origin_x: 160, origin_z: 160, width: 12, depth: 2, catalog_id: Some("dam_embankment_v1")),
+        // Hydro dam: the powerhouse is part of the dam (its own catalog row), not a separate site.
+        CommitSite(origin_x: 160, origin_z: 160, width: 12, depth: 2, catalog_id: Some("dam_embankment_hydro_v1")),
         // Watch trucks leave HQ on the gravel spur (keep slow long enough to see hauls).
         SetSimSpeed(speed: 6.0),
         SimAdvance(ticks: 420),
         // Finish the bill at a still-readable pace (wall-time safe for playcheck ≤420 s).
         SetSimSpeed(speed: 36.0),
-        WaitUntilSiteOperational(catalog_id: "dam_embankment_v1"),
+        WaitUntilSiteOperational(catalog_id: "dam_embankment_hydro_v1"),
         // Fast-forward through impound / operate / strike / flood / burn (minutes of sim time).
         SetSimSpeed(speed: 30.0),
         Log(message: "DF-4: dam operational (built by logistics) — crest installed by DamBody"),
@@ -90,6 +116,12 @@
         IgniteAt(tile: (tile_x: 56, tile_z: 28), spark: 0.9, cause_id: "fire_zone_dry_se"),
         IgniteAt(tile: (tile_x: 28, tile_z: 56), spark: 0.9, cause_id: "fire_zone_dry_nw"),
         IgniteAt(tile: (tile_x: 56, tile_z: 56), spark: 0.9, cause_id: "fire_zone_dry_ne"),
+        // VD-1 sacrificial: flame on every tile of the 2x2 house at (55,55) so its footprint-mean
+        // heat clears the fire-collapse ladder (the (56,56) seed above is the 4th corner).
+        IgniteAt(tile: (tile_x: 55, tile_z: 55), spark: 0.95, cause_id: "vd1_house_fire_a"),
+        IgniteAt(tile: (tile_x: 56, tile_z: 55), spark: 0.95, cause_id: "vd1_house_fire_b"),
+        IgniteAt(tile: (tile_x: 55, tile_z: 56), spark: 0.95, cause_id: "vd1_house_fire_c"),
+        IgniteAt(tile: (tile_x: 56, tile_z: 56), spark: 0.95, cause_id: "vd1_house_fire_d"),
         Log(message: "FIRE-ZONE: moderate plot missile (moisture ~0.38)"),
         StrikeOrder(target_x: 110, target_z: 42, warhead: "medium"),
         IgniteAt(tile: (tile_x: 110, tile_z: 42), spark: 0.9, cause_id: "fire_zone_moderate"),
@@ -104,6 +136,9 @@
         // whole bridge; the dam burst flood later loads every section.
         Log(message: "BRIDGE: small missile on the downstream concrete bridge"),
         StrikeOrder(target_x: 160, target_z: 118, warhead: "small"), // mid-span of paved cross at z=118
+        // VD-1 sacrificial: one medium missile on the lone west house (blast building collapse).
+        Log(message: "VD-1: medium missile on sacrificial house (blast collapse)"),
+        StrikeOrder(target_x: 225, target_z: 197, warhead: "medium"),
         // Let woodland reach CELL_BURNT before reservoir time-skip (60 ticks left fire mid-burn).
         SimAdvance(ticks: 360),
         // Close outlets → level-pool impound (S2). Coarse dt so ecology clocks can clear 14 d drown.

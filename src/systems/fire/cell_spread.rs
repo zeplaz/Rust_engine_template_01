@@ -487,6 +487,27 @@ pub fn apply_snow_to_hold(cell: &mut FireCell, snow_depth: f32) {
 mod tests {
     use super::*;
     use crate::systems::fire::combustion::MIN_WILDLAND_FUEL_MASS;
+    use crate::systems::fire::ember_physics::FIRE_TILE_METERS;
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+    /// PH-8a: neighbor spread slope / step distances are per 16 m gameplay cell.
+    #[test]
+    fn spread_rates_are_per_gameplay_tile_metres_cell() {
+        assert!((FIRE_TILE_METERS - TILE_METRES_GAMEPLAY).abs() < 1e-6);
+        let cell_m = TILE_METRES_GAMEPLAY;
+        // Cardinal neighbour: one cell = 16 m horizontal.
+        let step_card = cell_m * neighbor_step_dist(1, 0);
+        assert!((step_card - 16.0).abs() < 1e-5);
+        // Diagonal neighbour: √2 × 16 m.
+        let step_diag = cell_m * neighbor_step_dist(1, 1);
+        assert!((step_diag - 16.0 * std::f32::consts::SQRT_2).abs() < 1e-4);
+        // Rise of 8 m over one cardinal cell → slope 0.5; factor must use that metre step.
+        let rise = slope_rise(0.0, 8.0, step_card);
+        assert!((rise - 0.5).abs() < 1e-5);
+        let gain_flat = directional_heat_gain(NEIGHBOR_HEAT_GAIN, 1, 0, Vec2::ZERO, 0.0, 0.0);
+        let gain_up = directional_heat_gain(NEIGHBOR_HEAT_GAIN, 1, 0, Vec2::ZERO, 0.0, rise);
+        assert!(gain_up > gain_flat, "upslope accelerates spread on the 16 m cell");
+    }
 
     #[test]
     fn sweep_spark_below_wildland_mass_is_zero() {

@@ -2,7 +2,7 @@
     "asset_name": "Dam embankment",
     "asset_type": "Building",
     "segment": "Hydraulic",
-    "description": "Earth/rock-fill embankment — sloping faces, length>height; crest → SurfaceWater barrier. Hydro plant optional (DF-4).",
+    "description": "Earth/rock-fill embankment — sloping faces, length>height; crest → SurfaceWater barrier. No powerhouse: storage / flood-control (see dam_embankment_hydro_v1 for the hydro dam).",
     "utility_role": "dam",
     "dam_kind": "embankment",
     "is_building": true,

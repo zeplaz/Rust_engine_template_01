@@ -4,18 +4,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
 
-use crate::economy::logistics::orders::model::{CargoKind, OwnerId, Priority, SiteId};
+use crate::economy::logistics::orders::model::{OwnerId, SiteId};
 use crate::economy::logistics::orders::plugin::{
     LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
 };
-use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
 use crate::economy::logistics::orders::snapshot::SiteRole;
 use crate::infrastructure::VoltageClass;
 use crate::systems::sim_control::SimStepClock;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 use super::super::corridor_works::{
-    add_to_bill, is_local_works_cargo, plan_works_runs_for, WorksMaterial,
+    add_to_bill, is_local_works_cargo, supply_works_bill, WorksBillRow, WorksMaterial, WorksSupplyPass,
 };
 
 /// Build stage visible on the sheet / overlay (poles first, then cable).
@@ -225,9 +224,9 @@ pub fn supply_power_works_system(
     if clock.due == 0 || book.works.values().all(|w| w.closed) {
         return;
     }
-    let snap = &snapshot.0;
     let site_of: BTreeMap<u64, SiteId> = sites.iter().map(|(w, id)| (w.link_id, id.0)).collect();
     let works_sites: Vec<SiteId> = site_of.values().copied().collect();
+    let mut pass = WorksSupplyPass { snap: &snapshot.0, works_sites: &works_sites, asked: &mut asked, requests: &mut requests };
     let mut ordered = 0.0;
     let mut changed = false;
     for w in book.works.values_mut().filter(|w| !w.closed) {
@@ -238,56 +237,10 @@ pub fn supply_power_works_system(
             w.site = Some(site);
             changed = true;
         }
-        for m in &mut w.bill {
-            if is_local_works_cargo(&m.cargo) {
-                if m.delivered + 1e-3 < m.needed {
-                    m.delivered = m.needed;
-                    changed = true;
-                }
-                continue;
-            }
-            let here = snap
-                .site(site)
-                .and_then(|s| s.stock.iter().find(|r| r.cargo == m.cargo))
-                .map_or(0.0, |r| (r.on_hand as f32).min(m.needed));
-            if here > m.delivered {
-                m.delivered = here;
-                changed = true;
-            }
-        }
-        if w.supplied() {
-            for o in snap
-                .orders
-                .iter()
-                .filter(|o| o.sink == site && !o.status.is_terminal())
-            {
-                requests.write(LogisticsOrderRequest(LogisticsOrderCommand::Cancel {
-                    order: o.id,
-                }));
-            }
-            w.closed = true;
-            changed = true;
-            continue;
-        }
-        for run in plan_works_runs_for(w.owner, w.mid, &w.bill, site, snap, &works_sites, &asked)
-        {
-            requests.write(LogisticsOrderRequest(
-                LogisticsOrderCommand::CreateOneOffRun {
-                    owner: w.owner,
-                    source: run.source,
-                    sink: site,
-                    cargo: CargoKind::new(run.cargo.clone()),
-                    quantity: run.quantity,
-                    priority: Priority::Normal,
-                    vehicle_cap: None,
-                },
-            ));
-            *asked.entry((run.source, run.cargo.clone())).or_insert(0) += run.quantity;
-            *asked.entry((site, run.cargo)).or_insert(0) += run.quantity;
-            w.last_source = Some(run.source);
-            ordered += run.quantity as f32;
-            changed = true;
-        }
+        let row = WorksBillRow { owner: w.owner, mid: w.mid, bill: &mut w.bill, last_source: &mut w.last_source, closed: &mut w.closed };
+        let (c, o) = supply_works_bill(row, site, &mut pass);
+        changed |= c;
+        ordered += o;
     }
     if changed {
         book.ordered_total += ordered;

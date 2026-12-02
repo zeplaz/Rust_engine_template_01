@@ -156,3 +156,58 @@ def validate_building_grammar_path(path: Path, *, compression_level: int = 3) ->
         id_field="grammar_id",
         compression_level=compression_level,
     )
+
+
+def _load_vehicle_grammar_data(path: Path) -> dict[str, Any]:
+    suffix = path.suffix.lower()
+    if suffix == ".ron":
+        from rust_engine_mcp.ron_lite import load_path
+
+        data = load_path(path)
+        if not isinstance(data, dict):
+            raise ValueError("vehicle grammar RON root must be a struct")
+        return data
+    return schemas.load_json_file(path)
+
+
+def validate_vehicle_grammar_path(path: Path, *, compression_level: int = 3) -> ValidationReport:
+    """PLAN-3D-UNITS-v1 U-1 — validate one RON/JSON grammar, or a directory of them."""
+    if path.is_dir():
+        issues: list[ValidationIssue] = []
+        data: dict[str, Any] = {"family_id": path.name, "count": 0}
+        files = sorted(path.glob("*.ron")) + sorted(path.glob("*.json"))
+        if not files:
+            issues = _load_fail(path, ValueError("no .ron/.json grammars in directory"), "vehicle_grammar_empty_dir")
+        for file in files:
+            try:
+                row = _load_vehicle_grammar_data(file)
+                schemas.validate_vehicle_grammar(row)
+                data["count"] = int(data["count"]) + 1
+            except Exception as exc:  # noqa: BLE001
+                issues.extend(_load_fail(file, exc, "vehicle_grammar_invalid"))
+        return _schema_report(
+            validator="vehicle_grammar",  # type: ignore[arg-type]
+            path=path,
+            data=data,
+            issues=issues,
+            label="vehicle_grammar_v1",
+            id_field="family_id",
+            compression_level=compression_level,
+        )
+
+    issues = []
+    data = {}
+    try:
+        data = _load_vehicle_grammar_data(path)
+        schemas.validate_vehicle_grammar(data)
+    except Exception as exc:  # noqa: BLE001
+        issues = _load_fail(path, exc, "vehicle_grammar_invalid")
+    return _schema_report(
+        validator="vehicle_grammar",  # type: ignore[arg-type]
+        path=path,
+        data=data,
+        issues=issues,
+        label="vehicle_grammar_v1",
+        id_field="family_id",
+        compression_level=compression_level,
+    )

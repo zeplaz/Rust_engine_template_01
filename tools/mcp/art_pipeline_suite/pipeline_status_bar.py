@@ -81,6 +81,10 @@ class PipelineStatusBar(ttk.Frame):
             self._hint.configure(
                 text="Final landscape tile art is signed off separately from passing the schema and bake checks."
             )
+        elif self.state.art_domain == ArtDomain.VEHICLES.value:
+            self._hint.configure(
+                text="Reuse on-disk vehicle atlases first. Workspace shows atlas_meta + sheet preview; promote binds truck_view later."
+            )
         else:
             self._hint.configure(
                 text="You can build, assign materials, and preview without baking tiles. Tile bake happens on the Atlas step."

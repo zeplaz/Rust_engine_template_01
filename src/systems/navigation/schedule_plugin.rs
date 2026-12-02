@@ -58,6 +58,9 @@ impl Plugin for NavigationSchedulePlugin {
                         .after(crate::systems::navigation::rail_legs::plan_rail_legs_system),
                     crate::systems::navigation::sync_truck_motion_waypoints_system
                         .after(crate::systems::navigation::plan_site_leg_routes_system),
+                    // Presentation: smooth draw fraction between order ticks (no teleports).
+                    crate::systems::navigation::advance_truck_draw_fraction_system
+                        .after(crate::systems::navigation::sync_truck_motion_waypoints_system),
                     // RD-5: traffic wears tracks; well-worn runs along legs become Track roads.
                     (
                         crate::economy::logistics::track_wear::accumulate_track_wear_system,

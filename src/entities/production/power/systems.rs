@@ -261,14 +261,16 @@ fn update_power_output_system(
 }
 
 /// DF-6 — hydro plants take `current_output` from general [`HydroGenerationState`] (P=ηρgQH).
+/// The powerhouse is part of its dam, so each takes its own dam entity's output (two dams no
+/// longer both report the sum).
 fn apply_hydro_generation_to_plants_system(
     hydro: Option<Res<crate::systems::water::HydroGenerationState>>,
-    mut query: Query<&mut PowerPlant>,
+    mut query: Query<(Entity, &mut PowerPlant)>,
 ) {
     let Some(hydro) = hydro else {
         return;
     };
-    for mut plant in &mut query {
+    for (e, mut plant) in &mut query {
         if plant.plant_type != PowerPlantType::Hydro {
             continue;
         }
@@ -276,7 +278,7 @@ fn apply_hydro_generation_to_plants_system(
             plant.current_output = 0.0;
             continue;
         }
-        plant.current_output = hydro.power_mw.clamp(0.0, plant.max_output.max(0.0));
+        plant.current_output = hydro.mw_of(e).clamp(0.0, plant.max_output.max(0.0));
     }
 }
 

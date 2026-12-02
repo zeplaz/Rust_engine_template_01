@@ -42,7 +42,7 @@ pub fn draw_utilities_submenu(registry: &BuildingDefinitionRegistry) -> Vec<Menu
     rows.push(MenuRow::Item(MenuItem::building(
         BuildingArchetypeId::Dam,
         intent_from_archetype(BuildingArchetypeId::Dam, registry),
-        Some("Embankment / gravity / weir — reservoir first; hydro optional".into()),
+        Some("Embankment / gravity / weir. Pick a '+ powerhouse' dam for hydro power".into()),
     )));
     let mut dam_defs: Vec<_> = registry
         .ids_by_family(BuildingFamily::Civic)
@@ -63,6 +63,9 @@ pub fn draw_utilities_submenu(registry: &BuildingDefinitionRegistry) -> Vec<Menu
         .ids_by_family(BuildingFamily::Power)
         .into_iter()
         .filter(|id| !id.starts_with("builtin:") && !id.starts_with("mock:"))
+        // A hydro powerhouse is part of its dam (the '+ powerhouse' dams above), not a standalone
+        // plant: on its own it has no head and no turbines.
+        .filter(|id| !id.contains("hydro"))
         .filter_map(|id| registry.get(id))
         .collect();
     defs.sort_by(|a, b| a.display_name.cmp(&b.display_name));

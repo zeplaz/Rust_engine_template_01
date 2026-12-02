@@ -1,0 +1,17 @@
+{
+    "asset_name": "Medium SAM site",
+    "asset_type": "Building",
+    "segment": "Military",
+    "description": "Medium SAM battery with organic fire-control radar (sam_medium). Envelope 3–40 km (AD-3).",
+    "utility_role": "air_defense",
+    "is_building": true,
+    "is_power": false,
+    "building_size_x": 5,
+    "building_size_y": 5,
+    "building_height": 3,
+    "construction_cost": 48000,
+    "power_consumption": 14,
+    "power_generation": 0,
+    "procedural_module_id": "sam_site_medium_v1",
+    "version": "1.0.0"
+}

@@ -132,6 +132,7 @@ mod tests {
             crest_m: 40.0,
             half_span: 4,
             powerhouse: false,
+            powerhouse_integrity_01: 1.0,
             barrier_installed: true,
             integrity_01: integrity,
             damage_stage: stage,

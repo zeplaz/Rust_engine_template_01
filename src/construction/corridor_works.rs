@@ -311,6 +311,79 @@ pub fn plan_works_runs(
     plan_works_runs_for(w.owner, w.mid, &w.bill, site, snap, works_sites, asked)
 }
 
+/// One open works bill being supplied (corridor line, power link, site upgrade): the shared kernel
+/// every works book runs per row, so the protocol lives once ([`supply_works_bill`]).
+pub struct WorksBillRow<'a> {
+    pub owner: OwnerId,
+    pub mid: Vec2,
+    pub bill: &'a mut Vec<WorksMaterial>,
+    pub last_source: &'a mut Option<SiteId>,
+    pub closed: &'a mut bool,
+}
+
+/// Shared inputs of one supply pass over a works book.
+pub struct WorksSupplyPass<'a, 'w> {
+    pub snap: &'a LogisticsOrdersSnapshot,
+    /// Every works site of this book (never picked as a source).
+    pub works_sites: &'a [SiteId],
+    /// Runs sent since the snapshot refreshed (not in it yet).
+    pub asked: &'a mut HashMap<(SiteId, String), u32>,
+    pub requests: &'a mut MessageWriter<'w, LogisticsOrderRequest>,
+}
+
+/// Book what has unloaded at `site` for this bill and send one-off runs for the rest; a supplied
+/// bill cancels its leftover runs and closes. Returns `(changed, units ordered)`.
+pub fn supply_works_bill(row: WorksBillRow<'_>, site: SiteId, pass: &mut WorksSupplyPass<'_, '_>) -> (bool, f32) {
+    let snap = pass.snap;
+    let mut changed = false;
+    // Delivered = unloaded at the works site (nothing is drawn from it until the bill closes).
+    // Labour is local crew — mark delivered immediately so caps are not stuck on Labour.
+    for m in row.bill.iter_mut() {
+        if is_local_works_cargo(&m.cargo) {
+            if m.delivered + 1e-3 < m.needed {
+                m.delivered = m.needed;
+                changed = true;
+            }
+            continue;
+        }
+        let here = (on_hand(snap, site, &m.cargo) as f32).min(m.needed);
+        if here > m.delivered {
+            m.delivered = here;
+            changed = true;
+        }
+    }
+    let supplied = row
+        .bill
+        .iter()
+        .filter(|m| m.needed > 0.0)
+        .all(|m| m.delivered + 1e-4 * m.needed.max(1.0) >= m.needed);
+    if supplied {
+        for o in snap.orders.iter().filter(|o| o.sink == site && !o.status.is_terminal()) {
+            pass.requests.write(LogisticsOrderRequest(LogisticsOrderCommand::Cancel { order: o.id }));
+        }
+        *row.closed = true;
+        return (true, 0.0);
+    }
+    let mut ordered = 0.0;
+    for run in plan_works_runs_for(row.owner, row.mid, row.bill, site, snap, pass.works_sites, pass.asked) {
+        pass.requests.write(LogisticsOrderRequest(LogisticsOrderCommand::CreateOneOffRun {
+            owner: row.owner,
+            source: run.source,
+            sink: site,
+            cargo: CargoKind::new(run.cargo.clone()),
+            quantity: run.quantity,
+            priority: Priority::Normal,
+            vehicle_cap: None,
+        }));
+        *pass.asked.entry((run.source, run.cargo.clone())).or_insert(0) += run.quantity;
+        *pass.asked.entry((site, run.cargo)).or_insert(0) += run.quantity;
+        *row.last_source = Some(run.source);
+        ordered += run.quantity as f32;
+        changed = true;
+    }
+    (changed, ordered)
+}
+
 /// Books what has unloaded at each works site and sends one-off runs for the rest. A supplied line
 /// cancels its leftover runs and closes (its works site is then released).
 pub fn supply_corridor_works_system(
@@ -331,9 +404,9 @@ pub fn supply_corridor_works_system(
     if clock.due == 0 || book.works.values().all(|w| w.closed) {
         return;
     }
-    let snap = &snapshot.0;
     let site_of: BTreeMap<u32, SiteId> = sites.iter().map(|(w, id)| (w.segment_id, id.0)).collect();
     let works_sites: Vec<SiteId> = site_of.values().copied().collect();
+    let mut pass = WorksSupplyPass { snap: &snapshot.0, works_sites: &works_sites, asked: &mut asked, requests: &mut requests };
     let mut ordered = 0.0;
     let mut changed = false;
     for w in book.works.values_mut().filter(|w| !w.closed) {
@@ -344,46 +417,10 @@ pub fn supply_corridor_works_system(
             w.site = Some(site);
             changed = true;
         }
-        // Delivered = unloaded at the works site (nothing is drawn from it until the line closes).
-        // Labour is local crew — mark delivered immediately so caps are not stuck on Labour.
-        for m in &mut w.bill {
-            if is_local_works_cargo(&m.cargo) {
-                if m.delivered + 1e-3 < m.needed {
-                    m.delivered = m.needed;
-                    changed = true;
-                }
-                continue;
-            }
-            let here = (on_hand(snap, site, &m.cargo) as f32).min(m.needed);
-            if here > m.delivered {
-                m.delivered = here;
-                changed = true;
-            }
-        }
-        if w.supplied() {
-            for o in snap.orders.iter().filter(|o| o.sink == site && !o.status.is_terminal()) {
-                requests.write(LogisticsOrderRequest(LogisticsOrderCommand::Cancel { order: o.id }));
-            }
-            w.closed = true;
-            changed = true;
-            continue;
-        }
-        for run in plan_works_runs(w, site, snap, &works_sites, &asked) {
-            requests.write(LogisticsOrderRequest(LogisticsOrderCommand::CreateOneOffRun {
-                owner: w.owner,
-                source: run.source,
-                sink: site,
-                cargo: CargoKind::new(run.cargo.clone()),
-                quantity: run.quantity,
-                priority: Priority::Normal,
-                vehicle_cap: None,
-            }));
-            *asked.entry((run.source, run.cargo.clone())).or_insert(0) += run.quantity;
-            *asked.entry((site, run.cargo)).or_insert(0) += run.quantity;
-            w.last_source = Some(run.source);
-            ordered += run.quantity as f32;
-            changed = true;
-        }
+        let row = WorksBillRow { owner: w.owner, mid: w.mid, bill: &mut w.bill, last_source: &mut w.last_source, closed: &mut w.closed };
+        let (c, o) = supply_works_bill(row, site, &mut pass);
+        changed |= c;
+        ordered += o;
     }
     if changed {
         book.ordered_total += ordered;

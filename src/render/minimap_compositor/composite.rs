@@ -18,6 +18,7 @@ use crate::render::{
 use crate::render::extraction::visual_domain_snapshots::MinimapOperationalSnapshot;
 use crate::strategic::{ConstructionPhase, CorridorConstructionBook};
 use crate::systems::sim_frame_delta::CommittedSimReplayRing;
+use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId, TransportEdgeMeta};
 
 const M3_UNIT_MARKER_CAP: usize = 8;
 
@@ -79,6 +80,11 @@ pub struct MinimapCompositeParamsGpu {
     pub ew_heat_enabled: u32,
     pub fow_rows: u32,
     pub ew_rows: u32,
+    /// 1 = read land from `MinimapCompositeDispatch::terrain` (the GPU world bake) on the GPU;
+    /// the bake has no CPU pixels to copy into the terrain storage texture.
+    pub terrain_from_bake: u32,
+    /// 1 = blend the live water layer (`MinimapWaterTexture`).
+    pub water_enabled: u32,
 }
 
 #[derive(Resource, Debug, Default, ExtractResource, Clone)]
@@ -120,11 +126,40 @@ fn construction_phase_strength(phase: ConstructionPhase, progress: f32) -> f32 {
     }
 }
 
+/// Sample an edge polyline in world XZ at fraction `t` (0 = head, 1 = tail).
+#[must_use]
+fn edge_sample_xz(meta: &TransportEdgeMeta, t: f32) -> Option<(f32, f32)> {
+    let pts = &meta.control_points;
+    if pts.len() < 2 {
+        return None;
+    }
+    let head = pts[0];
+    let tail = *pts.last()?;
+    let t = t.clamp(0.0, 1.0);
+    Some((
+        head[0] + (tail[0] - head[0]) * t,
+        head[2] + (tail[2] - head[2]) * t,
+    ))
+}
+
+#[must_use]
+fn world_xz_to_tex(x: f32, z: f32, world_w: u32, world_h: u32, tex_w: u32, tex_h: u32) -> (u32, u32) {
+    let ww = world_w.max(1) as f32;
+    let hh = world_h.max(1) as f32;
+    let tw = tex_w.max(1);
+    let th = tex_h.max(1);
+    let px = ((x / ww) * tw as f32).floor().clamp(0.0, (tw - 1) as f32) as u32;
+    let py = ((z / hh) * th as f32).floor().clamp(0.0, (th - 1) as f32) as u32;
+    (px, py)
+}
+
 fn fill_construction_heat_from_book(
     out: &mut [u8],
     w: u32,
     h: u32,
     book: Option<&CorridorConstructionBook>,
+    directory: Option<&TransportEdgeDirectory>,
+    world_size: (u32, u32),
     enabled: bool,
 ) -> u32 {
     if !enabled {
@@ -133,18 +168,26 @@ fn fill_construction_heat_from_book(
     let Some(book) = book else {
         return 0;
     };
-    let ww = u64::from(w.max(1));
-    let hh = u64::from(h.max(1));
+    let Some(directory) = directory else {
+        return 0;
+    };
+    let ww = w.max(1);
+    let hh = h.max(1);
     let mut active = 0u32;
     for row in book.rows.values() {
         if row.phase == ConstructionPhase::Completed {
             continue;
         }
+        let Some(meta) = directory.by_edge.get(&row.edge_id) else {
+            continue;
+        };
+        let Some((x, z)) = edge_sample_xz(meta, 0.5) else {
+            continue;
+        };
         active = active.saturating_add(1);
-        let x = row.edge_id.0 % ww;
-        let y = (row.edge_id.0 / ww) % hh;
+        let (px, py) = world_xz_to_tex(x, z, world_size.0, world_size.1, ww, hh);
         let v = (construction_phase_strength(row.phase, row.progress) * 255.0) as u8;
-        let i = ((y * ww + x) * 4) as usize;
+        let i = ((py * ww + px) * 4) as usize;
         if i < out.len() {
             out[i] = out[i].saturating_add(v);
         }
@@ -341,6 +384,8 @@ fn fill_logistics_heat_from_snapshot(
     w: u32,
     h: u32,
     logistics: Option<&LogisticsVisualSnapshot>,
+    directory: Option<&TransportEdgeDirectory>,
+    world_size: (u32, u32),
     enabled: bool,
 ) {
     if !enabled {
@@ -349,11 +394,18 @@ fn fill_logistics_heat_from_snapshot(
     let Some(log) = logistics else {
         return;
     };
+    let Some(directory) = directory else {
+        return;
+    };
     let ww = w.max(1);
     let hh = h.max(1);
     for (i, &(edge_id, traffic)) in log.edge_rows.iter().enumerate() {
         let haul = log.haul_marker_t.get(i).copied().unwrap_or(0.0);
-        let (x, y, v) = haul_heat_pixel(edge_id, traffic, haul, ww, hh);
+        let Some((x, y, v)) =
+            haul_heat_pixel(edge_id, traffic, haul, directory, world_size, ww, hh)
+        else {
+            continue;
+        };
         let i = ((y * ww + x) * 4 + 1) as usize;
         if i < out.len() {
             out[i] = out[i].saturating_add(v);
@@ -361,17 +413,32 @@ fn fill_logistics_heat_from_snapshot(
     }
 }
 
-fn haul_heat_pixel(edge_id: u32, traffic: f32, haul: f32, ww: u32, hh: u32) -> (u32, u32, u8) {
-        let (x, y) = crate::strategic::haul_marker_cell(edge_id, traffic, haul, ww, hh);
-        let v = if traffic <= 0.0 {
-            1
-        } else {
-            (traffic.clamp(0.0, 1.0) * 255.0) as u8
-        };
-        (x, y, v.max(1))
+fn haul_heat_pixel(
+    edge_id: u32,
+    traffic: f32,
+    haul: f32,
+    directory: &TransportEdgeDirectory,
+    world_size: (u32, u32),
+    ww: u32,
+    hh: u32,
+) -> Option<(u32, u32, u8)> {
+    let meta = directory.by_edge.get(&TransportEdgeId(u64::from(edge_id)))?;
+    let t = if traffic <= 0.0 {
+        0.0
+    } else {
+        haul.clamp(0.0, 1.0)
+    };
+    let (x, z) = edge_sample_xz(meta, t)?;
+    let (px, py) = world_xz_to_tex(x, z, world_size.0, world_size.1, ww, hh);
+    let v = if traffic <= 0.0 {
+        1
+    } else {
+        (traffic.clamp(0.0, 1.0) * 255.0) as u8
+    };
+    Some((px, py, v.max(1)))
 }
 
-fn ensure_heat_textures(
+pub(crate) fn ensure_heat_textures(
     images: &mut Assets<Image>,
     heat: &mut MinimapCompositeHeatTextures,
     extent: UVec2,
@@ -471,6 +538,7 @@ pub fn upload_minimap_heat_textures(
     overlay: Option<&SharedOverlayFieldBuffers>,
     logistics: Option<&LogisticsVisualSnapshot>,
     construction_book: Option<&CorridorConstructionBook>,
+    edge_directory: Option<&TransportEdgeDirectory>,
     ecology: Option<&EcologyVisualSnapshot>,
     operational: Option<&MinimapOperationalSnapshot>,
     construction_channel: Option<&ConstructionPhaseGpuChannel>,
@@ -495,6 +563,7 @@ pub fn upload_minimap_heat_textures(
     let w = extent.x;
     let h = extent.y;
     let chunk_count = (fallback.last_w.max(1), fallback.last_h.max(1));
+    let world_size = chunk_count;
 
     let mut fire_buf = vec![0u8; (w * h * 4) as usize];
     if map_views.minimap.overlays.fire_heat {
@@ -512,6 +581,8 @@ pub fn upload_minimap_heat_textures(
             w,
             h,
             logistics,
+            edge_directory,
+            world_size,
             true,
         );
     }
@@ -529,6 +600,8 @@ pub fn upload_minimap_heat_textures(
             w,
             h,
             construction_book,
+            edge_directory,
+            world_size,
             true,
         );
         if let Some(channel) = construction_channel {
@@ -688,6 +761,18 @@ mod tests {
             .contains(TextureUsages::STORAGE_BINDING));
     }
 
+    fn test_edge_dir(id: u64, head: [f32; 3], tail: [f32; 3]) -> TransportEdgeDirectory {
+        let mut dir = TransportEdgeDirectory::default();
+        dir.by_edge.insert(
+            TransportEdgeId(id),
+            TransportEdgeMeta {
+                control_points: vec![head, tail],
+                ..Default::default()
+            },
+        );
+        dir
+    }
+
     #[test]
     fn logistics_heat_upload_maps_edge_rows() {
         let mut images = Assets::<Image>::default();
@@ -699,6 +784,21 @@ mod tests {
             last_h: 64,
             ..Default::default()
         };
+        let mut dir = TransportEdgeDirectory::default();
+        dir.by_edge.insert(
+            TransportEdgeId(3),
+            TransportEdgeMeta {
+                control_points: vec![[8.0, 0.0, 4.0], [24.0, 0.0, 4.0]],
+                ..Default::default()
+            },
+        );
+        dir.by_edge.insert(
+            TransportEdgeId(7),
+            TransportEdgeMeta {
+                control_points: vec![[12.0, 0.0, 20.0], [12.0, 0.0, 40.0]],
+                ..Default::default()
+            },
+        );
         let logistics = LogisticsVisualSnapshot {
             active_overlay_rows: 2,
             edge_rows: vec![(3, 0.8), (7, 0.5)],
@@ -710,6 +810,7 @@ mod tests {
             None,
             Some(&logistics),
             None,
+            Some(&dir),
             None,
             None,
             None,
@@ -732,6 +833,7 @@ mod tests {
         map_views.minimap.overlays.fire_heat = false;
         map_views.minimap.overlays.logistics_heat = true;
         let mut log_buf = vec![0u8; 32 * 32 * 4];
+        let dir = test_edge_dir(5, [5.0, 0.0, 5.0], [20.0, 0.0, 5.0]);
         fill_logistics_heat_from_snapshot(
             &mut log_buf,
             32,
@@ -740,6 +842,8 @@ mod tests {
                 edge_rows: vec![(5, 1.0)],
                 ..Default::default()
             }),
+            Some(&dir),
+            (32, 32),
             map_views.minimap.overlays.logistics_heat,
         );
         assert!(log_buf.iter().any(|&b| b > 0));
@@ -751,6 +855,21 @@ mod tests {
     fn logistics_haul_pixel_moves_and_idle_stays_at_origin() {
         let mut at_rest = vec![0u8; 16 * 16 * 4];
         let mut moved = vec![0u8; 16 * 16 * 4];
+        let mut dir = TransportEdgeDirectory::default();
+        dir.by_edge.insert(
+            TransportEdgeId(2),
+            TransportEdgeMeta {
+                control_points: vec![[2.0, 0.0, 0.0], [12.0, 0.0, 0.0]],
+                ..Default::default()
+            },
+        );
+        dir.by_edge.insert(
+            TransportEdgeId(5),
+            TransportEdgeMeta {
+                control_points: vec![[5.0, 0.0, 0.0], [5.0, 0.0, 10.0]],
+                ..Default::default()
+            },
+        );
         let rest = LogisticsVisualSnapshot {
             edge_rows: vec![(2, 1.0), (5, 0.0)],
             haul_marker_t: vec![0.0, 0.8],
@@ -761,8 +880,24 @@ mod tests {
             haul_marker_t: vec![0.8, 0.8],
             ..Default::default()
         };
-        fill_logistics_heat_from_snapshot(&mut at_rest, 16, 16, Some(&rest), true);
-        fill_logistics_heat_from_snapshot(&mut moved, 16, 16, Some(&flowing), true);
+        fill_logistics_heat_from_snapshot(
+            &mut at_rest,
+            16,
+            16,
+            Some(&rest),
+            Some(&dir),
+            (16, 16),
+            true,
+        );
+        fill_logistics_heat_from_snapshot(
+            &mut moved,
+            16,
+            16,
+            Some(&flowing),
+            Some(&dir),
+            (16, 16),
+            true,
+        );
         let greens = |buf: &[u8]| -> Vec<(u32, u32)> {
             let mut cells = Vec::new();
             for y in 0..16u32 {
@@ -780,7 +915,7 @@ mod tests {
         assert!(moved_cells.contains(&(5, 0)));
         assert!(!moved_cells.contains(&(2, 0)));
         assert_ne!(rest_cells, moved_cells);
-        let idle_shift = haul_heat_pixel(5, 0.0, 0.8, 16, 16);
+        let idle_shift = haul_heat_pixel(5, 0.0, 0.8, &dir, (16, 16), 16, 16).expect("idle");
         assert_eq!((idle_shift.0, idle_shift.1), (5, 0));
     }
 
@@ -800,6 +935,7 @@ mod tests {
         };
         let mut book = CorridorConstructionBook::default();
         book.plan_edge(crate::systems::transport::TransportEdgeId(4));
+        let dir = test_edge_dir(4, [16.0, 0.0, 16.0], [32.0, 0.0, 16.0]);
         let ecology = EcologyVisualSnapshot {
             ecology_chunk_count: 2,
             chunk_rows: vec![
@@ -849,6 +985,7 @@ mod tests {
                 None,
                 None,
                 Some(&book),
+                Some(&dir),
                 Some(&ecology),
                 Some(&operational),
                 None,

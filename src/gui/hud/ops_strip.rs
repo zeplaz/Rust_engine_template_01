@@ -448,7 +448,7 @@ fn sync_ops_strip_zone_hover_system(
         } else {
             BorderColor::all(idle)
         };
-        node.border = UiRect::all(Val::Px(1.0));
+        node.border = UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER));
     }
 }
 

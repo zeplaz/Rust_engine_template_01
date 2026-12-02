@@ -27,6 +27,7 @@ from .studio_dcc import (
     validate_massing_preview_path,
     validate_param_frame_path,
     validate_veg_species_path,
+    validate_vehicle_grammar_path,
 )
 from .report import ValidationReport
 
@@ -52,6 +53,7 @@ __all__ = [
     "validate_param_frame_path",
     "validate_massing_preview_path",
     "validate_building_grammar_path",
+    "validate_vehicle_grammar_path",
     "run_validator",
 ]
 
@@ -259,6 +261,12 @@ def run_validator(
         if not target:
             raise ValueError("target path required for building_grammar (building_grammar_v1 JSON)")
         return validate_building_grammar_path(_resolve(target), compression_level=compression_level)
+    if name == "vehicle_grammar":
+        if not target:
+            raise ValueError(
+                "target path required for vehicle_grammar (vehicle_grammar_v1 RON/JSON or grammar dir)"
+            )
+        return validate_vehicle_grammar_path(_resolve(target), compression_level=compression_level)
     if name == "veg_species":
         return validate_veg_species_path(
             _resolve(target) if target else None,

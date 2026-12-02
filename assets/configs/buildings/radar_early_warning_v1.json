@@ -1,0 +1,17 @@
+{
+    "asset_name": "Early-warning radar",
+    "asset_type": "Building",
+    "segment": "Military",
+    "description": "Tall-mast early-warning radar (AD-2). Long range, coarse tracks; cues fire-control radars. Needs grid power.",
+    "utility_role": "radar",
+    "is_building": true,
+    "is_power": false,
+    "building_size_x": 3,
+    "building_size_y": 3,
+    "building_height": 5,
+    "construction_cost": 18000,
+    "power_consumption": 12,
+    "power_generation": 0,
+    "procedural_module_id": "radar_early_warning_v1",
+    "version": "1.0.0"
+}

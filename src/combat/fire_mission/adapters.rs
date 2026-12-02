@@ -8,7 +8,7 @@ use super::capable::{
 };
 use super::types::{DomainParams, FireDomain, RowStatus};
 use super::weather::{launch_consequence, package_may_launch};
-use crate::combat::ballistics::{BallisticFlightBook, BallisticKind};
+use crate::combat::ballistics::{BallisticKind, FlightClass, FlightLaunchQueue, FlightLaunchRequest};
 use crate::combat::capability_toe::MissileClass;
 use crate::combat::drone_missions::{
     AirOpZone, DroneAo, DroneMissionKind, DroneRole, MissionIntent, MissionIntentQueue,
@@ -28,7 +28,7 @@ pub fn emit_fire_mission_launches_system(
     warheads: Res<WarheadCatalog>,
     stations: Option<Res<WeatherPollingStations>>,
     mut strike_q: ResMut<StrikeOrderQueue>,
-    mut flights: ResMut<BallisticFlightBook>,
+    mut flights: ResMut<FlightLaunchQueue>,
     mut mission_intents: ResMut<MissionIntentQueue>,
     mut tasks: Query<(
         Entity,
@@ -98,6 +98,11 @@ pub fn emit_fire_mission_launches_system(
                     _ => ("medium".into(), "GenericCruise".into()),
                 };
                 let class = MissileClass::parse(&munition).unwrap_or(MissileClass::GenericCruise);
+                // AD-3: interceptor classes are not strike munitions.
+                if class.is_interceptor() {
+                    task.state = MissionTaskState::Reloading;
+                    continue;
+                }
                 let took = missiles
                     .as_mut()
                     .map(|m| m.take(class, 1))
@@ -160,14 +165,22 @@ pub fn emit_fire_mission_launches_system(
                         )
                         + Vec2::new(mrsi_bias, 0.0);
                     aim = apply_cep_offset(weather_aim, wh.cep_m * wx.cep_mul, seed);
-                    flights.launch_with_warhead(
+                    flights.enqueue(FlightLaunchRequest {
                         origin,
-                        aim,
-                        SHELL_SPEED_M_PER_STEP,
-                        wh,
-                        BallisticKind::Shell,
-                        None,
-                    );
+                        target: aim,
+                        speed_m_per_step: SHELL_SPEED_M_PER_STEP,
+                        blast_radius_m: wh.blast_radius_m,
+                        peak_damage: wh.peak_damage,
+                        penetration_m: wh.penetration_m,
+                        kind: BallisticKind::Shell,
+                        class: FlightClass::Shell,
+                        faction_slot: formation.map(|f| f.faction_slot).unwrap_or(0),
+                        launcher_id: Some(entity.to_bits()),
+                        wind: None,
+                        interceptor: None,
+                        is_decoy: false,
+                        manoeuvre_amp_m: 0.0,
+                    });
                     true
                 }
             }

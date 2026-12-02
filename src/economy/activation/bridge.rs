@@ -124,6 +124,7 @@ pub fn activate_industrial_facilities_system(
         Res<crate::entities::production::power::plant_registry::PlantDefinitionRegistry>,
     >,
     research: Option<Res<crate::research::ResearchCapabilityBook>>,
+    owners: Query<&crate::economy::logistics::orders::FactionSlot>,
     q: Query<
         (Entity, &ConstructionSite, &BuildingDefinitionRef),
         (
@@ -147,7 +148,9 @@ pub fn activate_industrial_facilities_system(
             let Some(book) = research.as_ref() else {
                 continue;
             };
-            if !book.all_unlocked(needed.iter().map(String::as_str)) {
+            // Owner faction slot (player default 0 when the owner has no FactionSlot).
+            let slot = owners.get(site.owner).map(|s| s.0).unwrap_or(0);
+            if !book.all_unlocked_for(slot, needed.iter().map(String::as_str)) {
                 continue;
             }
         }
@@ -293,6 +296,49 @@ mod tests {
     }
 
     #[test]
+    fn operational_missile_body_plant_activates_for_owning_faction_only() {
+        let mut app = app_with_registry();
+        let mut book = crate::research::ResearchCapabilityBook::default();
+        book.unlock_for(2, "manuf.cruise_line");
+        app.insert_resource(book);
+        let owner_locked = app.world_mut().spawn(crate::economy::logistics::orders::FactionSlot(1)).id();
+        let owner_ready = app.world_mut().spawn(crate::economy::logistics::orders::FactionSlot(2)).id();
+        let locked = app
+            .world_mut()
+            .spawn((
+                ConstructionSite {
+                    site_id: 1,
+                    owner: owner_locked,
+                    archetype: SiteArchetype::Factory,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                BuildingDefinitionRef {
+                    catalog_id: "missile_body_plant".into(),
+                },
+            ))
+            .id();
+        let ready = app
+            .world_mut()
+            .spawn((
+                ConstructionSite {
+                    site_id: 2,
+                    owner: owner_ready,
+                    archetype: SiteArchetype::Factory,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                BuildingDefinitionRef {
+                    catalog_id: "missile_body_plant".into(),
+                },
+            ))
+            .id();
+        app.update();
+        assert!(app.world().get::<IndustrialFacilityActivated>(locked).is_none());
+        assert!(app.world().get::<IndustrialFacilityActivated>(ready).is_some());
+    }
+
+    #[test]
     fn p7_empty_catalog_skips_manufacturing_node() {
         let mut app = app_with_registry();
         let e = run_activation(&mut app, "");
@@ -391,8 +437,8 @@ mod tests {
     #[test]
     fn operational_hydro_and_nuclear_bind_plant_definitions() {
         let mut app = app_with_registry();
-        let hydro = run_activation(&mut app, "hydro_powerhouse");
-        let h = app.world().get::<PowerPlant>(hydro).expect("hydro");
+        let hydro = run_activation(&mut app, "dam_embankment_hydro_v1");
+        let h = app.world().get::<PowerPlant>(hydro).expect("hydro dam");
         assert_eq!(h.definition_id, "reaction_francis_medium_head_v1");
         assert!((h.max_output - 210.0).abs() < 1e-3);
 

@@ -13,6 +13,9 @@ pub struct HydroGenerationState {
     pub power_mw: f32,
     pub head_m: f32,
     pub q_m3s: f32,
+    /// Each dam's own output (dam entity, MW) — a dam with a powerhouse is its own generator.
+    #[reflect(ignore)]
+    pub per_dam_mw: Vec<(Entity, f32)>,
 }
 
 impl Default for HydroGenerationState {
@@ -22,7 +25,16 @@ impl Default for HydroGenerationState {
             power_mw: 0.0,
             head_m: 0.0,
             q_m3s: 0.0,
+            per_dam_mw: Vec::new(),
         }
+    }
+}
+
+impl HydroGenerationState {
+    /// This dam's own output (MW); 0 for a dam the field has no turbines for.
+    #[must_use]
+    pub fn mw_of(&self, dam: Entity) -> f32 {
+        self.per_dam_mw.iter().find(|(e, _)| *e == dam).map_or(0.0, |(_, mw)| *mw)
     }
 }
 
@@ -36,17 +48,28 @@ pub fn update_hydro_generation_system(
         hydro.power_mw = 0.0;
         hydro.head_m = 0.0;
         hydro.q_m3s = 0.0;
+        hydro.per_dam_mw.clear();
         return;
     }
     let (mut q, mut power_mw, mut head) = (0.0_f32, 0.0_f32, 0.0_f32);
     let mut any_dam = false;
-    for (_, flows) in field.dam_flows() {
+    let mut per_dam = Vec::new();
+    for (owner, flows) in field.dam_flows() {
         any_dam = true;
         head = head.max(flows.head_m);
-        if flows.turbine_m3s > 0.0 && flows.head_m > 0.0 {
+        let mw = if flows.turbine_m3s > 0.0 && flows.head_m > 0.0 {
             q += flows.turbine_m3s;
-            power_mw += hydro_power_mw(hydro.eta, flows.turbine_m3s, flows.head_m);
+            hydro_power_mw(hydro.eta, flows.turbine_m3s, flows.head_m)
+        } else {
+            0.0
+        };
+        power_mw += mw;
+        if let Some(e) = owner {
+            per_dam.push((e, mw));
         }
+    }
+    if hydro.per_dam_mw != per_dam {
+        hydro.per_dam_mw = per_dam;
     }
     if !any_dam {
         // No dam recorded: the reservoir's own stage is the only head there is.

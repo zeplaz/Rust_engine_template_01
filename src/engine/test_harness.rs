@@ -540,7 +540,7 @@ fn world_gen_params_for_maneuver(
         p.settlement_count = 0;
         p.recompute_symbolic_land_features();
     }
-    // WS-0: bigmap 1408² / hugemap 6272² stress extents (chunk-aligned; multi-front residual).
+    // WS-0: bigmap 1248² (base ~400 km²) / hugemap 3424² (large ~3,000 km²) stress extents (chunk-aligned; multi-front residual).
     if let Some(n) = launch.test_scene.stress_map_tiles() {
         if maneuver != DebugManeuver::FrameScreen {
             p.width = n;
@@ -2303,23 +2303,23 @@ mod tests {
         assert_eq!(p.seed, TestScene::DAM_FLOOD_WORLD_SEED);
     }
 
-    /// WS-0: `--test bigmap` → 1408² chunk-authoritative; `--test hugemap` → 6272².
+    /// WS-0: `--test bigmap` → 1248² (base) chunk-authoritative; `--test hugemap` → 3424² (large).
     #[test]
     fn stress_map_params_match_ws0_extents() {
         let (big_l, big_m) = launch_for("bigmap");
         assert_eq!(big_l.test_scene, TestScene::BigMap);
-        assert_eq!(TestScene::BigMap.stress_map_tiles(), Some(1408));
+        assert_eq!(TestScene::BigMap.stress_map_tiles(), Some(1248));
         let big = world_gen_params_for_maneuver(&big_l, big_m);
-        assert_eq!((big.width, big.height), (1408, 1408));
+        assert_eq!((big.width, big.height), (1248, 1248));
         assert_eq!(big.field_storage, TerrainFieldStorage::ChunkCellMatrixAuthoritative);
         assert_eq!(big.settlement_count, 0);
         assert_eq!(big.width % crate::terrain::world_scale_contract::CHUNK_TILES_SIM, 0);
 
         let (huge_l, huge_m) = launch_for("hugemap");
         assert_eq!(huge_l.test_scene, TestScene::HugeMap);
-        assert_eq!(TestScene::HugeMap.stress_map_tiles(), Some(6272));
+        assert_eq!(TestScene::HugeMap.stress_map_tiles(), Some(3424));
         let huge = world_gen_params_for_maneuver(&huge_l, huge_m);
-        assert_eq!((huge.width, huge.height), (6272, 6272));
+        assert_eq!((huge.width, huge.height), (3424, 3424));
         assert_eq!(huge.field_storage, TerrainFieldStorage::ChunkCellMatrixAuthoritative);
         assert_eq!(huge.settlement_count, 0);
         assert_eq!(huge.width % crate::terrain::world_scale_contract::CHUNK_TILES_SIM, 0);

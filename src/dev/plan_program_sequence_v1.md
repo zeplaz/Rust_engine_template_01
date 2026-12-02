@@ -3,8 +3,8 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-PROGRAM-SEQUENCE-v1** |
-| **Status** | **OPEN** 2026-11-30 · updated 11-30 with the parked-item decisions (#32) and new rows #33–#35 |
-| **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §NOW |
+| **Status** | **OPEN** 2026-11-30 · updated 11-30 with the parked-item decisions (#32) and new rows #33–#35 · 12-01: W7 programs #40–#46 |
+| **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §1 (up next) · §3.0 (W7 lanes) |
 | **Rule** | One primary lane at a time on `master`. Parallel only when owners/files do not collide. Prefer S rule-breaks before L features. |
 
 Numbered rows match the operator list (1–32) plus #33–#35 added when the parked items were decided and #36–#39 (voxel damage, power grid, junctions, military presentation) added 11-30. **Do not** pick a Later row while a Now/Next gate is open unless the operator says so.
@@ -24,6 +24,15 @@ W0 hygiene ──▶ W1 DamFlood promote close ──▶ W2 no-fake-data
 
 W6 look + build-feel lane (parallel to W3–W5; mostly render/ + construction tools, different files):
    #38 junctions · #37 power grid · #39 military presentation · #36 voxel damage
+
+W7 (after / beside #36, added 12-01) — measure once, then six lanes in parallel:
+   M measure (#40 DX-1 + #42 PH-0 + #43 WS-0)
+     ├─ A scale core: #42 physics → #43 world scale (400 / 3,000 / 10,000 km² max)
+     ├─ B render look: #40 extras (DX-5 heat shimmer first)
+     ├─ C play UI: #41 polish (before the AD Air tab)
+     ├─ D units: #44 3D units (vehicle grammar → instancing → bodies)
+     ├─ E air defence: #45 (3D flights → radars → interceptors)
+     └─ F drones / research: #46 (research v2 first; flights after AD-0)
 ```
 
 Parallel **side lanes** (operator / art / roads) may run beside W1–W2 when desktop/Blender is free — they never block W1 accept.
@@ -122,9 +131,24 @@ Runs beside W3–W5 when owners/files do not collide (render/ + construction too
 | **38** | Auto junctions for roads, rail, power lines + ghost markers | M | [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 (J-0…J-2/J-4/J-5) | #37 PG-1 uses the kernel (J-3 power tees) |
 | **37** | Power grid: one grid, easy placement, pylons/cables, plant + substation looks, roster, targeting | M–L | [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **ADOPTED** 12-01 (PG-0…PG-7) | PG-6 = #14 transformer strikes + SCRAM; PG-4 art residual MCP |
 | **39** | Military presentation: territory/ZoC tint, front line look, fight feedback, units as vehicles | M–L | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **ADOPTED** 12-01 (MP-0…MP-7; MP-6 = ural stand-in families until MCP bake) | #33 relations (hostility colours), #12 FoW residual, #36 VD-8 wrecks couple |
-| **36** | Voxel damage: full VD queue on board §3a | M–L | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **VD-D1 DONE** → VD-1 → VD-2 → OCC-P5 → VD-3 → VD-4 → VD-D2 → VD-D3 → VD-5…8 | VD-0 = #36.0 DONE; VD-2 rides #8; VD-4 = §5c #12; VD-8 → #39 wrecks; DF-10 re-capture after VD-D3 |
+| **36** | Voxel damage: full VD queue on board §3 | M–L | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **VD-D1 DONE** → VD-1 → VD-2 → OCC-P5 → VD-3 → VD-4 → VD-D2 → VD-D3 → VD-5…8 | VD-0 = #36.0 DONE; VD-2 rides #8; VD-4 = board §6 #12; VD-8 → #39 wrecks; DF-10 re-capture after VD-D3 |
 
 Board §5c rows now owned by these plans: #7 transformer strikes → PG-6 · #12 flood force → VD-4 · #5 force markers → MP-7.
+
+## W7 — Scale, air war and polish (added 2026-12-01)
+
+Runs after / beside #36 (voxel damage). Lanes, owners, entry slices and file ownership are on the board §3.0; the plans hold
+the slices and operator decisions.
+
+| # | Program | Size | Plan | Entry slice | Lane |
+|:---|:---|:---|:---|:---|:---|
+| **40** | Destruction / render extras (heat shimmer, culling, GPU trees, collapse debris) | M | [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) | DX-1 (with PH-0 / WS-0) → DX-5 | M, B |
+| **41** | Play UI polish (strip, tray, rail, one window chrome) | M | [`plan_play_ui_polish_v1.md`](plan_play_ui_polish_v1.md) | UI-1 (UI-0 done) | C |
+| **42** | Physics at scale (one clock, mover grid, sleep, water islands, attention) | L | [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) | PH-0 → PH-8a | M, A |
+| **43** | World scale 400 / 3,000 / 10,000 km² max (residency, lazy gen, paging, overview) | L–XL | [`plan_world_scale_v2.md`](plan_world_scale_v2.md) | WS-0 → WS-1 | M, A |
+| **44** | 3D units from one vehicle grammar (voxel mesher + Blender GLB) | L | [`plan_3d_units_v1.md`](plan_3d_units_v1.md) | U-1 | D |
+| **45** | Air defence (physical missiles, radars, interceptors; `dam_flood_ad`) | L | [`plan_air_defense_v1.md`](plan_air_defense_v1.md) | AD-0 | E |
+| **46** | Drone & munition families + research v2 | L | [`plan_drone_families_v1.md`](plan_drone_families_v1.md) | DR-2 | F |
 
 ## Side lanes (parallel, non-blocking)
 
@@ -156,10 +180,10 @@ Only "voxel occupation default-on" (#29) remains parked-with-a-trigger.
 
 ---
 
-## Immediate next three sessions
+## Immediate next sessions (updated 2026-12-01)
 
-1. **#1** — re-run `python tools/sim_review/playcheck.py --scene dam` (long enough for S0–S7); compare matrix to last green; mark P1 Accept or fix score drift.
-2. **#2** — P2 terrain stamp API (valley = one stamp).
-3. **#6** (or #23 warnings) — delete Stage-7 fake beliefs if playcheck is wall-clock blocked.
+W1 is closed (P1–P4 Accept, DF-10 locked). Next:
 
-Then continue W1 through #5 before starting W3 L-items.
+1. **#36** — voxel damage: VD-D2 ragged breach → VD-D3 erosion (board §3).
+2. **Lane M** — the combined measure slice (#40 DX-1 + #42 PH-0 + #43 WS-0): numbers every W7 lane needs.
+3. Then W7 lanes A–F in parallel (board §3.0), one agent per lane; #24 warnings any time.

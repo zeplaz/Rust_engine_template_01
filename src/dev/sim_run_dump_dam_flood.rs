@@ -288,6 +288,19 @@ pub fn dump_dam_flood_history_section(
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>(),
+        // Hydro dam powerhouse at the toe: integrity and the deepest water over it (breach wave).
+        "powerhouse": dams.iter().find(|(d, _)| d.powerhouse).map(|(d, _)| (d.powerhouse_integrity_01 * 100.0).round() / 100.0),
+        "powerhouse_depth_m": dams
+            .iter()
+            .find(|(d, _)| d.powerhouse)
+            .and_then(|(_, fp)| {
+                let f = field.as_deref()?;
+                crate::construction::dam_powerhouse_tiles(&fp.tiles)
+                    .into_iter()
+                    .filter_map(|t| f.depth_at_world(t.x, t.y))
+                    .reduce(f32::max)
+                    .map(|d| (d * 10.0).round() / 10.0)
+            }),
         "notch": field.as_deref().is_some_and(|f| f.hydraulics.barrier_damaged),
         "breach_q": field.as_deref().map_or(0.0, |f| f.breach_flow_m3s),
         "overtop_q": field.as_deref().map_or(0.0, |f| f.overtopping_flow_m3s),

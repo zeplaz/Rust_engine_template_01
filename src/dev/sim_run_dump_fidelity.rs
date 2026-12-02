@@ -10,6 +10,7 @@ use crate::audio::AudioMixFrame;
 use crate::combat::{BallisticFlightBook, BallisticPresentFrame, MissileSortieDump};
 use crate::construction::BlastCraterDump;
 use crate::presentation::truck_view::TruckPresentationIndex;
+use crate::render::BlastDustBook;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Series {
@@ -63,6 +64,7 @@ pub fn sample_fidelity_combat_series(
     ballistics: Option<Res<BallisticFlightBook>>,
     ballistic_present: Option<Res<BallisticPresentFrame>>,
     blast: Option<Res<BlastCraterDump>>,
+    ad: Option<Res<crate::combat::AirDefenseCounters>>,
 ) {
     if !super::sim_run_dump::sim_dump_enabled(None) {
         return;
@@ -99,10 +101,51 @@ pub fn sample_fidelity_combat_series(
     if let Some(c) = blast.as_ref() {
         track(&mut s, "blast_crater_tiles", f64::from(c.tile_count));
         track(&mut s, "blast_applied", c.blasts_applied as f64);
+        track(&mut s, "blast_sites_demolished", c.sites_demolished as f64);
     } else {
         track(&mut s, "blast_crater_tiles", 0.0);
         track(&mut s, "blast_applied", 0.0);
+        track(&mut s, "blast_sites_demolished", 0.0);
     }
+    if let Some(a) = ad.as_ref() {
+        track(&mut s, "ad_launched_total", a.launched_total() as f64);
+        track(&mut s, "ad_leaked_total", a.leaked_total() as f64);
+        track(&mut s, "ad_detected", a.detected as f64);
+        track(&mut s, "ad_engaged", a.engaged as f64);
+        track(
+            &mut s,
+            "ad_launched_cruise_subsonic",
+            *a.launched_by_class.get("cruise_subsonic").unwrap_or(&0) as f64,
+        );
+        track(
+            &mut s,
+            "ad_launched_srbm_ballistic",
+            *a.launched_by_class.get("srbm_ballistic").unwrap_or(&0) as f64,
+        );
+        track(
+            &mut s,
+            "ad_launched_hypersonic_glide",
+            *a.launched_by_class.get("hypersonic_glide").unwrap_or(&0) as f64,
+        );
+    } else {
+        track(&mut s, "ad_launched_total", 0.0);
+        track(&mut s, "ad_leaked_total", 0.0);
+    }
+}
+
+/// Dust columns (blast vs collapse source) — render-side book, read only.
+pub fn sample_fidelity_dust_series(
+    mut s: ResMut<FidelityDumpSeries>,
+    dust: Option<Res<BlastDustBook>>,
+) {
+    if !super::sim_run_dump::sim_dump_enabled(None) {
+        return;
+    }
+    let (blast, collapse, live) =
+        dust.as_ref().map_or((0, 0, 0), |d| (d.blast_spawns, d.collapse_spawns, d.live_count()));
+    track(&mut s, "dust_blast_spawns", blast as f64);
+    track(&mut s, "dust_collapse_spawns", collapse as f64);
+    track(&mut s, "dust_live", live as f64);
 }
 
 /// Audio / truck presentation fidelity samples.
@@ -146,6 +189,7 @@ impl Plugin for FidelityDumpPlugin {
             (
                 sample_fidelity_combat_series,
                 sample_fidelity_audio_trucks_series.after(sample_fidelity_combat_series),
+                sample_fidelity_dust_series.after(sample_fidelity_audio_trucks_series),
             ),
         );
     }

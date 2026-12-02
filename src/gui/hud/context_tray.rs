@@ -6,6 +6,7 @@ use crate::gui::DeprecatedInteraction;
 use bevy::ui_widgets::Button;
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::gui::UiPalette;
+use crate::gui::style::UiSpacing;
 use super::live_data::HudInfoLiveData;
 use super::panel_state::HudPanelState;
 use super::icon_atlas::{IconAtlasManifest, IconAtlasUi, IconId};
@@ -23,6 +24,7 @@ impl Plugin for ContextTrayPlugin {
                 sync_obj_jewel_lit,
                 context_tray_tab_click_system,
                 sync_context_tray_visibility_system,
+                sync_engineering_tray_overview_system,
                 sync_context_tray_tab_chrome_system,
                 sync_logistics_vehicle_chips_system,
                 context_tray_toggle_click_system,
@@ -33,17 +35,34 @@ impl Plugin for ContextTrayPlugin {
     }
 }
 
-/// Style card: collapsed tab strip.
-pub const CONTEXT_TRAY_TAB_H_PX: f32 = 30.0;
+fn sync_engineering_tray_overview_system(
+    tray: Res<ContextTrayState>,
+    frame: Option<Res<crate::research::EngineeringFrame>>,
+    mut body_q: Query<&mut Text, With<ContextTrayBodyLine>>,
+) {
+    if tray.active_tab != ContextTrayTab::Engineering {
+        return;
+    }
+    let body = match frame.as_deref() {
+        Some(f) => super::engineering_console::format_engineering_tray_overview(f),
+        None => "Engineering overview\n(waiting for snapshot)".into(),
+    };
+    for mut text in &mut body_q {
+        crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
+    }
+}
 
-/// Style card: expanded body.
-pub const CONTEXT_TRAY_BODY_H_PX: f32 = 136.0;
+/// Collapsed tab strip — [`UiSpacing::BAR_TRAY_TAB`] (UI-1).
+pub const CONTEXT_TRAY_TAB_H_PX: f32 = UiSpacing::BAR_TRAY_TAB;
 
-/// Style card: peek body (Build armed / first click).
-pub const CONTEXT_TRAY_PEEK_BODY_H_PX: f32 = 64.0;
+/// Expanded body — [`UiSpacing::BAR_TRAY_BODY`].
+pub const CONTEXT_TRAY_BODY_H_PX: f32 = UiSpacing::BAR_TRAY_BODY;
 
-/// Selected tab purple-wire accent (hybrid craft — left bar).
-pub const CONTEXT_TRAY_TAB_WIRE_BAR_PX: f32 = 2.0;
+/// Peek body (Build armed / first click) — [`UiSpacing::BAR_TRAY_PEEK`].
+pub const CONTEXT_TRAY_PEEK_BODY_H_PX: f32 = UiSpacing::BAR_TRAY_PEEK;
+
+/// Selected tab accent underline / wire bar — [`UiSpacing::ACCENT_UNDERLINE`].
+pub const CONTEXT_TRAY_TAB_WIRE_BAR_PX: f32 = UiSpacing::ACCENT_UNDERLINE;
 
 /// Bottom context tray authority (mock § P2).
 #[derive(Resource, Clone, Debug)]
@@ -100,7 +119,8 @@ pub enum ContextTrayTab {
     Intel,
     Logistics,
     Build,
-    Diagnostics,
+    /// PLAN-ENGINEERING-QUALITY-FLOWS EQ-5 — overview; pop out opens the Engineering window.
+    Engineering,
 }
 
 impl ContextTrayTab {
@@ -112,7 +132,7 @@ impl ContextTrayTab {
             Self::Intel => "Intel",
             Self::Logistics => "Logistics",
             Self::Build => crate::gui::hud::sim_hud_copy::TRAY_BUILD_TAB,
-            Self::Diagnostics => "Diag",
+            Self::Engineering => "Eng",
         }
     }
 }
@@ -188,13 +208,25 @@ fn context_tray_tab_click_system(
     q: Query<(&DeprecatedInteraction, &ContextTrayTabButton), Changed<DeprecatedInteraction>>,
     mut tray: ResMut<ContextTrayState>,
     mut player_log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
+    mut eng_window: Option<ResMut<crate::research::EngineeringWindowRequest>>,
 ) {
     for (interaction, tab) in &q {
         if *interaction == DeprecatedInteraction::Pressed {
+            let already = tray.active_tab == tab.0
+                && matches!(
+                    tray.panel_state,
+                    HudPanelState::Expanded | HudPanelState::Pinned | HudPanelState::Peek
+                );
             tray.on_tab_pressed(tab.0);
             if tab.0 == ContextTrayTab::Events {
                 if let Some(log) = player_log.as_mut() {
                     crate::sim::effects::clear_player_event_crit_unread(log.as_mut());
+                }
+            }
+            // EQ-5: re-press Eng while open → pop out full Engineering window.
+            if tab.0 == ContextTrayTab::Engineering && already {
+                if let Some(req) = eng_window.as_mut() {
+                    req.open = true;
                 }
             }
         }
@@ -347,16 +379,15 @@ fn sync_context_tray_visibility_system(
                 }
                 body
             }
-            ContextTrayTab::Diagnostics => format!(
-                "DIAG · sim n={} · fire parts {} · pending {}/{}",
-                d.sim_tick,
-                d.fire_particle_rows,
-                d.pending_total.saturating_sub(d.pending_unapproved),
-                d.pending_total
-            ),
+            ContextTrayTab::Engineering => {
+                // Filled by `sync_engineering_tray_overview_system` (narrow system).
+                String::new()
+            }
         };
-        for mut text in &mut body_q {
-            crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
+        if tray.active_tab != ContextTrayTab::Engineering {
+            for mut text in &mut body_q {
+                crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
+            }
         }
     } else if tray.active_tab == ContextTrayTab::Events {
         let body = crate::sim::effects::format_player_event_tray_body(
@@ -388,21 +419,21 @@ fn sync_context_tray_tab_chrome_system(
         if selected {
             *bg = BackgroundColor(palette.bevy_bg_vellum());
             *border = BorderColor {
-                left: palette.bevy_wire_magenta(),
-                top: palette.bevy_wire_magenta().with_alpha(0.55),
-                right: palette.bevy_wire_magenta().with_alpha(0.55),
+                left: palette.bevy_accent_rule(),
+                top: palette.bevy_accent_rule().with_alpha(0.55),
+                right: palette.bevy_accent_rule().with_alpha(0.55),
                 bottom: palette.bevy_accent_terminal(),
             };
             node.border = UiRect {
                 left: Val::Px(CONTEXT_TRAY_TAB_WIRE_BAR_PX),
-                top: Val::Px(1.0),
-                right: Val::Px(1.0),
-                bottom: Val::Px(2.0),
+                top: Val::Px(UiSpacing::FRAME_BORDER),
+                right: Val::Px(UiSpacing::FRAME_BORDER),
+                bottom: Val::Px(UiSpacing::ACCENT_UNDERLINE),
             };
         } else {
             *bg = BackgroundColor(palette.bevy_hud_panel_fill());
-            *border = BorderColor::all(palette.bevy_wire_magenta().with_alpha(0.35));
-            node.border = UiRect::all(Val::Px(1.0));
+            *border = BorderColor::all(palette.bevy_accent_rule().with_alpha(0.35));
+            node.border = UiRect::all(Val::Px(UiSpacing::FRAME_BORDER));
         }
         for child in children.iter() {
             if let Ok(mut color) = labels.get_mut(child) {

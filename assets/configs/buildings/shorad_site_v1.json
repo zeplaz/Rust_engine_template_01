@@ -1,0 +1,17 @@
+{
+    "asset_name": "SHORAD site",
+    "asset_type": "Building",
+    "segment": "Military",
+    "description": "Short-range air defence (gun + sam_short). Own fire-control radar. Envelope 0.2–8 km (AD-3).",
+    "utility_role": "air_defense",
+    "is_building": true,
+    "is_power": false,
+    "building_size_x": 4,
+    "building_size_y": 4,
+    "building_height": 2,
+    "construction_cost": 22000,
+    "power_consumption": 8,
+    "power_generation": 0,
+    "procedural_module_id": "shorad_site_v1",
+    "version": "1.0.0"
+}

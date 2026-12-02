@@ -5,7 +5,7 @@
 | **Id** | **PLAN-MILITARY-PRESENTATION-v1** |
 | **Status** | **ADOPTED** 2026-12-01 — **MP-0…MP-7 DONE** (MP-6 military art = catalog aliases on ural_01 until MCP bake) |
 | **Builds on** | [`plan_front_combat_v1.md`](plan_front_combat_v1.md) (sim; graphics row l.204, `UnitSymbol` l.168) · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) · archived `plan_unit_member_v1` ("members not visible", operator choice pending) and `minimap_unit_marker_visual_spec_v1` |
-| **Couples** | [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) (who is hostile → tint/colour) · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) VD-8 (wrecks) · board §5c #5 FoW/real force markers |
+| **Couples** | [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) (who is hostile → tint/colour) · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) VD-8 (wrecks) · board §6 #5 FoW/real force markers |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) **#39** |
 
 ## 0. What exists (survey 2026-11-30)
@@ -46,7 +46,7 @@ out: clean symbols and front ribbons. Zoomed in: actual tanks, APCs, trucks and 
 | **MP-4 symbols cleanup** | `UnitSymbol` shared by flat + PixelWorld billboards (front_combat l.168); size scales with zoom band; engaged/suppressed/broken states; selection and order lines; delete the greybox box columns and DamFlood test-harness "dry formations" once scenarios spawn real forces (DamFlood promote P3) | **DONE** — `combat/symbology.rs` `UnitSymbol`; flat painter uses it; PixelWorld greybox columns retired (drape via fronts) |
 | **MP-5 units as vehicles** | military vehicle families in the atlas catalog (MBT, IFV/APC, SP artillery, AA, recon car, military truck = `ural_01`); a `formation_view` that spawns member proxies from `FormationMember` (like `truck_view` does from logistics) with facing from movement/target, firing pose, wrecks on destroy; infantry as small squad sprites; zoom band switch: symbols far, vehicles near | **DONE** — `presentation/formation_view.rs`; wrecks on `FormationDestroyed`; zoom gate `FORMATION_VEHICLE_PX_MIN` |
 | **MP-6 military art** | AssetSpecs + MCP bake for the military families (8 facings, damaged/wreck states, night) | **DONE (stand-in)** — catalog ids `mbt_01`/`ifv_01`/`spg_01`/`aa_01`/`recon_01` wired to ural sheets; **UNWIRED:** dedicated MCP bake / promote |
-| **MP-7 minimap forces** | real formation markers on the minimap (clusters far, individuals near; board §5c #5), filtered by FoW once recon exists | **DONE** — `fill_minimap_unit_markers_from_formations`; units overlay default on |
+| **MP-7 minimap forces** | real formation markers on the minimap (clusters far, individuals near; board §6 #5), filtered by FoW once recon exists | **DONE** — `fill_minimap_unit_markers_from_formations`; units overlay default on |
 
 Sim stays authoritative; presentation reads `Formation`, members, control grid, fronts and `CombatEvent` and never writes back.
 

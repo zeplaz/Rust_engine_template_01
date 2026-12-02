@@ -699,7 +699,12 @@ impl TruckRoute {
         self.points
             .windows(2)
             .zip(&self.caps_mps)
-            .map(|(w, cap)| w[0].distance(w[1]) * tm / speed_mps.min(*cap).max(0.1))
+            .map(|(w, cap)| {
+                // Cap floors at 1e-6 (avoid div0). Do **not** raise tiny crawl caps to 0.1 —
+                // that turned unreachable "hold" stubs into ~8 s trips that then snapped.
+                let v = speed_mps.min((*cap).max(1e-6)).max(1e-6);
+                w[0].distance(w[1]) * tm / v
+            })
             .sum()
     }
 

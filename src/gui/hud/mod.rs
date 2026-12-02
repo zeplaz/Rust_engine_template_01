@@ -33,8 +33,10 @@ pub mod plant_focus_card;
 pub mod dam_ops_card;
 pub mod debug_cursor_readout;
 pub mod minimap_window;
+pub mod minimap_markers;
 pub mod build_rail;
 pub mod context_tray;
+pub mod engineering_console;
 pub mod layout;
 pub mod ops_strip;
 pub mod sim_hud_copy;
@@ -109,9 +111,11 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             panel_drag::PanelDragPlugin,
             OpsStripPlugin,
             ContextTrayPlugin,
+            engineering_console::EngineeringConsolePlugin,
             growth_approve_panel::GrowthApprovePanelPlugin,
             BuildRailPlugin,
             MinimapWindowPlugin,
+            minimap_markers::MinimapMarkersPlugin,
             sim_build_picker_panel::SimBuildPickerPanelPlugin,
             sim_road_power_sheets_bevy::LineToolSheetsPlugin,
             sim_play_bevy_chrome::SimPlayChromePlugin,

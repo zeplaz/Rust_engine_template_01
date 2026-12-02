@@ -129,6 +129,13 @@ pub use site_repair::{
     apply_clear_rubble_system, apply_site_repairs_system, clear_rubble_grade_cells,
     enqueue_repair_and_clear_rubble, repair_site_columns, ClearRubbleQueue, SiteRepairQueue,
 };
+mod site_upgrade;
+pub use site_upgrade::{
+    complete_site_upgrades_system, execute_site_upgrade_requests_system,
+    powerhouse_variant_id, supply_site_upgrade_works_system, sync_site_upgrade_works_sites_system,
+    validate_powerhouse_upgrade, SiteUpgradeBook, SiteUpgradeKind, SiteUpgradeQueue,
+    SiteUpgradeRequest, SiteUpgradeWorks, SiteUpgradeWorksSite, POWERHOUSE_BUILD_S,
+};
 mod round4_corridor;
 pub use round4_corridor::CorridorPhaseDrawKind;
 mod sessions;
@@ -446,6 +453,8 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<corridor_works::CorridorWorksBook>()
             .init_resource::<corridor_works::CorridorWorksCaps>()
             .init_resource::<corridor_grading::CorridorGradingStats>()
+            .init_resource::<SiteUpgradeQueue>()
+            .init_resource::<SiteUpgradeBook>()
             .add_systems(
                 Update,
                 (
@@ -467,6 +476,14 @@ impl Plugin for BuildPlanningPlugin {
                     )
                         .chain()
                         .after(bridges::register_bridges_system),
+                    (
+                        execute_site_upgrade_requests_system,
+                        sync_site_upgrade_works_sites_system,
+                        supply_site_upgrade_works_system,
+                        complete_site_upgrades_system,
+                    )
+                        .chain()
+                        .after(corridor_works::supply_corridor_works_system),
                     corridor_grading::grade_new_corridors_system.after(bridges::register_bridges_system),
                     (
                         corridor_link::drain_corridor_link_requests_system,

@@ -13,16 +13,22 @@ use bevy::ui_widgets::Button;
 use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 use bevy::window::PrimaryWindow;
 
-use super::UiPalette;
+use super::{UiPalette, UiSpacing};
 
-pub const FONT_TITLE: f32 = 14.0;
-pub const FONT_BODY: f32 = 12.0;
-pub const FONT_SMALL: f32 = 10.0;
-pub const ROW_H: f32 = 26.0;
-pub const PANEL_PAD: f32 = 8.0;
-pub const GAP: f32 = 4.0;
-pub const SECTION_GAP: f32 = 8.0;
-pub const SCROLL_LINE_PX: f32 = 28.0;
+/// Type / spacing aliases — canonical values live on [`UiSpacing`] (UI-1).
+pub const FONT_TITLE: f32 = UiSpacing::TYPE_TITLE;
+pub const FONT_BODY: f32 = UiSpacing::TYPE_BODY;
+pub const FONT_SMALL: f32 = UiSpacing::TYPE_SMALL;
+pub const ROW_H: f32 = UiSpacing::BAR_ROW;
+pub const PANEL_PAD: f32 = UiSpacing::PANEL_PAD;
+pub const GAP: f32 = UiSpacing::SPACE_XS;
+pub const SECTION_GAP: f32 = UiSpacing::SPACE_SM;
+pub const FRAME_BORDER_PX: f32 = UiSpacing::FRAME_BORDER;
+pub const FRAME_RADIUS_PX: f32 = UiSpacing::FRAME_RADIUS;
+pub const ACCENT_UNDERLINE_PX: f32 = UiSpacing::ACCENT_UNDERLINE;
+pub const BAR_OPS_STRIP_PX: f32 = UiSpacing::BAR_OPS_STRIP;
+pub const BAR_TRAY_TAB_PX: f32 = UiSpacing::BAR_TRAY_TAB;
+pub const SCROLL_LINE_PX: f32 = UiSpacing::BAR_TRAY_TAB;
 
 /// Visual family for a [`UiButton`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -158,23 +164,26 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// Resolved (background, border, text) for a button state.
+///
+/// One family for Normal / Primary / Danger / Tab — idle · hover · pressed · selected · disabled.
+/// Pills (ops strip) reuse the same tokens in compact form (UI-2).
 #[must_use]
 pub fn button_colors(
     palette: &UiPalette,
     button: &UiButton,
     interaction: DeprecatedInteraction,
 ) -> (Color, Color, Color) {
-    let base = UiKit::rgba(palette.bg_interactive);
+    let base = palette.bevy_button_state_idle_bg();
     let fg = UiKit::rgba(palette.fg_primary);
-    let muted = UiKit::rgba(palette.fg_muted);
     let border = palette.bevy_border_subtle();
     if button.disabled {
         return (
-            UiKit::rgba(palette.bg_elevated),
+            palette.bevy_button_state_disabled_bg(),
             mix(border, Color::BLACK, 0.5),
-            mix(muted, Color::BLACK, 0.35),
+            palette.bevy_button_state_disabled_fg(),
         );
     }
+    let muted = UiKit::rgba(palette.fg_muted);
     // Hybrid craft: purple wire for selection, terminal green Primary jewel, danger red.
     let wire = palette.bevy_wire_magenta();
     let (mut bg, mut bd, mut tx) = match button.variant {
@@ -228,9 +237,11 @@ pub fn button_colors(
 #[must_use]
 pub fn panel_bundle(palette: &UiPalette, mut node: Node) -> impl Bundle {
     node.padding = UiRect::all(Val::Px(PANEL_PAD));
-    node.border = UiRect::all(Val::Px(1.0));
+    node.border = UiRect::all(Val::Px(FRAME_BORDER_PX));
     node.flex_direction = FlexDirection::Column;
     node.row_gap = Val::Px(GAP);
+    // Radius token exists (`FRAME_RADIUS_PX`); play chrome stays sharp until UI-6 unifies windows.
+    node.border_radius = BorderRadius::ZERO;
     (
         node,
         BackgroundColor(palette.bevy_hud_panel_fill()),
@@ -255,7 +266,7 @@ pub fn spawn_header(
             align_items: AlignItems::Center,
             column_gap: Val::Px(GAP),
             padding: UiRect::bottom(Val::Px(GAP)),
-            border: UiRect::bottom(Val::Px(1.0)),
+            border: UiRect::bottom(Val::Px(FRAME_BORDER_PX)),
             ..default()
         })
         .insert(BorderColor::all(kit.palette.bevy_border_subtle()))
@@ -274,7 +285,7 @@ pub fn spawn_header(
                             height: Val::Px(ROW_H),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
-                            border: UiRect::all(Val::Px(1.0)),
+                            border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
                             ..default()
                         },
                         UiTooltip("Close (Esc)".to_string()),
@@ -292,8 +303,8 @@ pub fn spawn_section_header(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, 
         Node {
             width: Val::Percent(100.0),
             margin: UiRect::top(Val::Px(SECTION_GAP)),
-            padding: UiRect::bottom(Val::Px(2.0)),
-            border: UiRect::bottom(Val::Px(1.0)),
+            padding: UiRect::bottom(Val::Px(UiSpacing::SPACE_XS * 0.5)),
+            border: UiRect::bottom(Val::Px(FRAME_BORDER_PX)),
             ..default()
         },
         BorderColor::all(kit.palette.bevy_sub_magenta()),
@@ -332,7 +343,7 @@ pub fn spawn_label_row(
     parent
         .spawn(Node {
             width: Val::Percent(100.0),
-            min_height: Val::Px(ROW_H - 4.0),
+            min_height: Val::Px(ROW_H - UiSpacing::SPACE_XS),
             flex_direction: FlexDirection::Row,
             justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
@@ -382,7 +393,7 @@ pub fn spawn_button_with<'a>(
         Node {
             min_height: Val::Px(ROW_H),
             padding: UiRect::axes(Val::Px(SECTION_GAP), Val::Px(GAP)),
-            border: UiRect::all(Val::Px(1.0)),
+            border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
             column_gap: Val::Px(GAP),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -415,9 +426,9 @@ pub fn spawn_list_button<'a>(
     let mut ec = spawn_button(parent, kit, label, state, marker);
     ec.insert(Node {
         width: Val::Percent(100.0),
-        min_height: Val::Px(ROW_H + 6.0),
+        min_height: Val::Px(ROW_H + UiSpacing::SPACE_INTER),
         padding: UiRect::axes(Val::Px(SECTION_GAP), Val::Px(GAP)),
-        border: UiRect::all(Val::Px(1.0)),
+        border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
         justify_content: JustifyContent::FlexStart,
         align_items: AlignItems::Center,
         ..default()
@@ -443,7 +454,7 @@ pub fn spawn_toggle<'a>(
             width: Val::Percent(100.0),
             min_height: Val::Px(ROW_H),
             padding: UiRect::axes(Val::Px(SECTION_GAP), Val::Px(GAP)),
-            border: UiRect::all(Val::Px(1.0)),
+            border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
             column_gap: Val::Px(SECTION_GAP),
             align_items: AlignItems::Center,
             ..default()
@@ -456,9 +467,9 @@ pub fn spawn_toggle<'a>(
         b.spawn((
             UiToggleBox,
             Node {
-                width: Val::Px(12.0),
-                height: Val::Px(12.0),
-                border: UiRect::all(Val::Px(1.0)),
+                width: Val::Px(UiSpacing::SPACE_MD),
+                height: Val::Px(UiSpacing::SPACE_MD),
+                border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
                 ..default()
             },
             BackgroundColor(Color::NONE),
@@ -495,7 +506,7 @@ pub fn spawn_stepper(
         .spawn(Node {
             width: Val::Percent(100.0),
             flex_direction: FlexDirection::Column,
-            row_gap: Val::Px(2.0),
+            row_gap: Val::Px(UiSpacing::SPACE_XS * 0.5),
             ..default()
         })
         .with_children(|col| {
@@ -515,10 +526,10 @@ pub fn spawn_stepper(
                 ));
                 spawn_button(row, kit, "-", UiButton::new(UiButtonVariant::Normal), minus)
                     .insert(Node {
-                        width: Val::Px(ROW_H - 4.0),
-                        height: Val::Px(ROW_H - 4.0),
+                        width: Val::Px(ROW_H - UiSpacing::SPACE_XS),
+                        height: Val::Px(ROW_H - UiSpacing::SPACE_XS),
                         padding: UiRect::ZERO,
-                        border: UiRect::all(Val::Px(1.0)),
+                        border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         ..default()
@@ -527,16 +538,20 @@ pub fn spawn_stepper(
                     Text::new(initial),
                     kit.text_font(FONT_BODY),
                     TextColor(kit.palette.bevy_primary_text()),
-                    Node { width: Val::Px(64.0), justify_content: JustifyContent::Center, ..default() },
+                    Node {
+                        width: Val::Px(UiSpacing::SPACE_XL * 2.0 + UiSpacing::SPACE_LG),
+                        justify_content: JustifyContent::Center,
+                        ..default()
+                    },
                     TextLayout::justify(Justify::Center),
                     readout,
                 ));
                 spawn_button(row, kit, "+", UiButton::new(UiButtonVariant::Normal), plus)
                     .insert(Node {
-                        width: Val::Px(ROW_H - 4.0),
-                        height: Val::Px(ROW_H - 4.0),
+                        width: Val::Px(ROW_H - UiSpacing::SPACE_XS),
+                        height: Val::Px(ROW_H - UiSpacing::SPACE_XS),
                         padding: UiRect::ZERO,
-                        border: UiRect::all(Val::Px(1.0)),
+                        border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         ..default()
@@ -550,8 +565,8 @@ pub fn spawn_stepper(
                 FocusPolicy::Block,
                 Node {
                     width: Val::Percent(100.0),
-                    height: Val::Px(8.0),
-                    border: UiRect::all(Val::Px(1.0)),
+                    height: Val::Px(UiSpacing::SPACE_SM),
+                    border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
                     ..default()
                 },
                 BackgroundColor(mix(kit.palette.bevy_button_idle(), Color::BLACK, 0.3)),
@@ -682,12 +697,12 @@ fn spawn_tooltip_root(mut commands: Commands, palette: Res<UiPalette>, assets: R
                 left: Val::Px(0.0),
                 top: Val::Px(0.0),
                 max_width: Val::Px(260.0),
-                padding: UiRect::axes(Val::Px(GAP + 2.0), Val::Px(GAP)),
-                border: UiRect::all(Val::Px(1.0)),
+                padding: UiRect::axes(Val::Px(GAP + UiSpacing::SPACE_XS * 0.5), Val::Px(GAP)),
+                border: UiRect::all(Val::Px(FRAME_BORDER_PX)),
                 ..default()
             },
             BackgroundColor(mix(palette.bevy_hud_panel_fill(), Color::BLACK, 0.4)),
-            BorderColor::all(palette.bevy_wire_magenta()),
+            BorderColor::all(palette.bevy_accent_rule()),
             FocusPolicy::Pass,
             Visibility::Hidden,
             GlobalZIndex(2000),
