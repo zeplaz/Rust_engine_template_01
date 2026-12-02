@@ -196,7 +196,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 | AD-4 | Engagement, PN guidance, end game, debris, channels | L | **DONE** 12-02 — PN + seeded Pk + channels (debris residual) |
 | AD-5 | Hard threats: manoeuvre, hypersonic, decoys; ABM vs SRBM | M | **DONE** 12-02 — weave amp · decoy flag · class Pk table (bands → AD-9) |
 | AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **DONE** 12-02 — typed trails + alt stroke · intercept flashes · coverage rings on 2D map · combat event log; PixelWorld 3D bodies residual |
-| AD-7 | Placement preview: radar horizon + envelope while placing | M | **OPEN** |
+| AD-7 | Placement preview: radar horizon + envelope while placing | M | **DONE** 12-02 — `AirDefensePlacementPreview` ghost rings (horizon-clamped); terrain LOS shading residual |
 | AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **DONE** 12-02 — AD section on facility card · weapons hold/free queue · `AirLeakEventLog` |
 | AD-11 | Air defence UI on existing surfaces: AIR pill, Air tray tab (tracks, sites, leak reasons, elevation profile), world lenses, minimap air layer | M | **DONE** 12-02 — `AirPictureSnapshot` · AIR pill · Air tray · coverage/arcs lenses · minimap air markers (PixelWorld coverage paint residual → AD-6/7) |
 | AD-9 | Scoring bands (3 seeds), good vs bad placement | S | **DONE** 12-02 — `scoring.rs` §5 bands · dump kill/intercept series · matrix AD-9 rows · `ad_bands_v1.json` (3-seed good/bad scenario capture residual) |

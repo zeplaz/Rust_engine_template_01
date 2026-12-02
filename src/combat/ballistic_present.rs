@@ -3,7 +3,7 @@
 
 use bevy::prelude::*;
 
-use super::air_defense::AirPictureSnapshot;
+use super::air_defense::{AirDefensePlacementPreview, AirPictureSnapshot};
 use super::ballistics::BallisticFlightBook;
 use super::flight_kinematics::FlightPhase;
 use crate::sim::effects::{
@@ -76,6 +76,7 @@ pub(crate) fn publish_ballistic_present_system(
     book: Res<BallisticFlightBook>,
     clock: Res<crate::systems::sim_control::SimStepClock>,
     picture: Option<Res<AirPictureSnapshot>>,
+    ghost_preview: Option<Res<AirDefensePlacementPreview>>,
     mut ring: ResMut<BallisticImpactRing>,
     mut frame: ResMut<BallisticPresentFrame>,
 ) {
@@ -132,6 +133,10 @@ pub(crate) fn publish_ballistic_present_system(
                 ew: s.role_ew,
             });
         }
+    }
+    // AD-7 ghost rings last so they paint on top of live site rings.
+    if let Some(g) = ghost_preview.as_deref() {
+        frame.coverage_rings.extend(g.rings.iter().copied());
     }
     frame.revision = frame.revision.wrapping_add(1);
 }

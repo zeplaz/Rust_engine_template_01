@@ -7,6 +7,7 @@
 mod engagement;
 mod leak_log;
 mod picture;
+mod placement_preview;
 mod planner;
 mod scoring;
 mod sites;
@@ -26,6 +27,9 @@ pub use picture::{
     flight_class_short, format_air_pill_line, format_air_tray_body, publish_air_picture_system,
     AirAltitudeBand, AirPictureSiteRow, AirPictureSnapshot, AirPictureSummary, AirPictureTrackRow,
     AirTrackLifecycle,
+};
+pub use placement_preview::{
+    publish_ad_placement_preview_system, AirDefensePlacementPreview,
 };
 pub use planner::{
     plan_ai_salvo_wave, tick_air_attack_planner_system, AirAttackMode, AirAttackPlanner,
@@ -59,6 +63,7 @@ impl Plugin for AirDefensePlugin {
             .init_resource::<AirPictureSnapshot>()
             .init_resource::<AirLeakEventLog>()
             .init_resource::<AirDefenseSiteCommandQueue>()
+            .init_resource::<AirDefensePlacementPreview>()
             .add_systems(
                 Update,
                 (
@@ -74,6 +79,7 @@ impl Plugin for AirDefensePlugin {
                     .after(SimControlSystemSet::AdvanceSimTick)
                     // Push launch/guide/kill before ballistics sole-writer drains queues.
                     .before(apply_flight_queues_system),
-            );
+            )
+            .add_systems(Update, publish_ad_placement_preview_system);
     }
 }
