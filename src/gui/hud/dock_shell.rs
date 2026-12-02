@@ -148,9 +148,8 @@ impl Plugin for HudDockShellPlugin {
                 )
                     .run_if(in_simulation_or_editor),
             );
-        // Debug builds only: cursor tile / ground / water readout for playtest reports.
-        #[cfg(debug_assertions)]
-        app.add_plugins(super::debug_cursor_readout::DebugCursorReadoutPlugin);
+        // UI-5: floating `cursor -` readout removed from play chrome (AGENTS play UI only).
+        // Pure helper + unit tests remain in `debug_cursor_readout.rs` for playtest tooling.
     }
 }
 

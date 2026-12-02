@@ -712,7 +712,8 @@ fn spawn_simulation_command_shell(
                             },
                             Pickable::IGNORE,
                             FocusPolicy::Pass,
-                            BorderColor::all(palette.bevy_wire_magenta().with_alpha(0.45)),
+                            // UI-5: subtle frame, not magenta debug outline.
+                            BorderColor::all(palette.bevy_border_subtle()),
                             MapViewportFrameInset,
                             Name::new("map_viewport_frame_inset"),
                         ));
@@ -783,24 +784,44 @@ fn spawn_simulation_command_shell(
                                     Button,
                                     Node {
                                         width: Val::Percent(100.0),
-                                        min_height: Val::Px(32.0),
-                                        padding: UiRect::axes(Val::Px(4.0), Val::Px(3.0)),
-                                        flex_direction: FlexDirection::Column,
+                                        min_height: Val::Px(
+                                            crate::gui::hud::build_rail::BUILD_RAIL_SLOT_MIN_H_PX,
+                                        ),
+                                        padding: UiRect::axes(
+                                            Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                            Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                        ),
+                                        flex_direction: FlexDirection::Row,
                                         align_items: AlignItems::Center,
-                                        justify_content: JustifyContent::Center,
-                                        border: UiRect::all(Val::Px(1.0)),
+                                        justify_content: JustifyContent::FlexStart,
+                                        // Selected chrome: left accent + bottom underline (UI-4).
+                                        border: UiRect {
+                                            left: Val::Px(
+                                                crate::gui::style::UiSpacing::ACCENT_UNDERLINE,
+                                            ),
+                                            bottom: Val::Px(
+                                                crate::gui::style::UiSpacing::FRAME_BORDER,
+                                            ),
+                                            ..UiRect::all(Val::Px(0.0))
+                                        },
+                                        border_radius: BorderRadius::all(Val::Px(
+                                            crate::gui::style::UiSpacing::FRAME_RADIUS,
+                                        )),
                                         ..default()
                                     },
-                                    BackgroundColor(palette.bevy_hud_panel_fill()),
-                                    BorderColor::all(palette.bevy_border_subtle()),
+                                    BackgroundColor(Color::NONE),
+                                    BorderColor::all(Color::NONE),
                                     BuildRailToolSlot(tool),
                                 ))
                                 .with_children(|b| {
-                                    // Text-only rail: an always-hidden 32px icon slot still took
-                                    // layout space and left an empty box above the word.
                                     b.spawn((
-                                        Text::new(tool.label()),
-                                        TextFont::from_font_size(10.0).with_font(font.clone()),
+                                        Text::new(
+                                            crate::gui::hud::sim_hud_copy::rail_player_label(tool),
+                                        ),
+                                        TextFont::from_font_size(
+                                            crate::gui::style::UiSpacing::TYPE_SMALL,
+                                        )
+                                        .with_font(font.clone()),
                                         TextColor(palette.bevy_text_muted()),
                                         BuildRailToolLabel,
                                     ));

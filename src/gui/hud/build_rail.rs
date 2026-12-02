@@ -29,18 +29,16 @@ impl Plugin for BuildRailPlugin {
     }
 }
 
-/// P4 — build tool rail width (Phase 2B; mock § P4 dual column — **2C-B**).
-/// Width stays local until UI-4 refits icon+label slots.
-pub const BUILD_RAIL_W_PX: f32 = 52.0;
+/// UI-4 — wide enough for "Defense" / "Industry" at [`UiSpacing::TYPE_SMALL`] without clip.
+pub const BUILD_RAIL_W_PX: f32 = 72.0;
 
 /// Build rail container + slot geometry (must match `in_game_hud` spawn).
 pub const BUILD_RAIL_CONTAINER_PAD_PX: f32 = UiSpacing::SPACE_XS;
 
-/// Hit target ≥48 px (HUD-A-001 presentation contract) — UI-4 may retune via tokens.
-pub const BUILD_RAIL_SLOT_MIN_H_PX: f32 = 42.0;
+/// Hit target height (HUD-A-001) — token-aligned.
+pub const BUILD_RAIL_SLOT_MIN_H_PX: f32 = 44.0;
 
-/// Residual half-step until UI-4; prefer [`UiSpacing::SPACE_XS`] for new chrome.
-pub const BUILD_RAIL_SLOT_PAD_Y_PX: f32 = 3.0;
+pub const BUILD_RAIL_SLOT_PAD_Y_PX: f32 = UiSpacing::SPACE_XS;
 
 pub const BUILD_RAIL_ROW_GAP_PX: f32 = UiSpacing::SPACE_XS;
 
@@ -187,17 +185,31 @@ fn sync_build_rail_from_strip_system(
         };
         let next_bg = if selected {
             BackgroundColor(palette.bevy_bg_vellum())
+        } else if matches!(
+            *interaction,
+            DeprecatedInteraction::Hovered | DeprecatedInteraction::Pressed
+        ) {
+            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.92))
         } else {
-            BackgroundColor(palette.bevy_hud_panel_fill())
+            BackgroundColor(Color::NONE)
         };
         if *bg != next_bg {
             *bg = next_bg;
         }
-        let next_border = BorderColor::all(build_rail_slot_border_color(
-            &palette,
-            interaction,
-            selected,
-        ));
+        // UI-4: selected = left accent bar + gold underline; idle = no chip outline.
+        let next_border = if selected {
+            BorderColor {
+                left: palette.bevy_accent_gold(),
+                bottom: palette.bevy_accent_gold().with_alpha(0.85),
+                ..BorderColor::all(Color::NONE)
+            }
+        } else {
+            BorderColor {
+                left: Color::NONE,
+                bottom: build_rail_slot_border_color(&palette, interaction, false).with_alpha(0.0),
+                ..BorderColor::all(Color::NONE)
+            }
+        };
         if *border != next_border {
             *border = next_border;
         }

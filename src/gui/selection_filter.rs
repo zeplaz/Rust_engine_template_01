@@ -286,37 +286,50 @@ pub fn spawn_selection_filter_strip_system(
     };
     use crate::gui::style::widgets::{UiTooltip, FONT_SMALL};
     let font = TextFont::from_font_size(FONT_SMALL).with_font(mono.0.clone());
+    use crate::gui::style::UiSpacing;
     commands
         .spawn((
             SelectionFilterStripRoot,
             Node {
                 position_type: PositionType::Absolute,
-                right: Val::Px(12.0),
-                top: Val::Px(crate::gui::in_game_hud::SIMULATION_MAP_VIEWPORT_TOP_CHROME_PX + 4.0),
+                right: Val::Px(UiSpacing::SPACE_MD),
+                top: Val::Px(
+                    crate::gui::in_game_hud::SIMULATION_MAP_VIEWPORT_TOP_CHROME_PX
+                        + UiSpacing::SPACE_XS,
+                ),
                 flex_direction: FlexDirection::Row,
                 align_items: AlignItems::Center,
-                column_gap: Val::Px(6.0),
-                padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
+                column_gap: Val::Px(UiSpacing::SPACE_SM),
+                padding: UiRect::axes(Val::Px(UiSpacing::SPACE_SM), Val::Px(UiSpacing::SPACE_XS)),
+                border: UiRect::all(Val::Px(UiSpacing::FRAME_BORDER)),
+                border_radius: BorderRadius::all(Val::Px(UiSpacing::FRAME_RADIUS)),
                 ..default()
             },
-            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.55)),
+            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.92)),
+            BorderColor::all(palette.bevy_border_subtle()),
             bevy::ui::FocusPolicy::Block,
             ZIndex(940),
         ))
         .with_children(|row| {
             row.spawn((
-                Text::new("SEL"),
+                Text::new("Select"),
                 font.clone(),
                 TextColor(palette.bevy_text_muted()),
             ));
             for f in SelectionFilter::ALL {
                 row.spawn((
                     bevy::ui_widgets::Button,
-                    Node { padding: UiRect::axes(Val::Px(2.0), Val::Px(0.0)), ..default() },
+                    Node {
+                        padding: UiRect::axes(Val::Px(UiSpacing::SPACE_XS), Val::Px(0.0)),
+                        ..default()
+                    },
                     BackgroundColor(Color::NONE),
                     crate::gui::DeprecatedInteraction::default(),
                     SelectionFilterButton(f),
-                    UiTooltip(format!("Click / box-drag selects {} (` cycles)", f.label().to_lowercase())),
+                    UiTooltip(format!(
+                        "Click / box-drag selects {} (F4 cycles)",
+                        f.label().to_lowercase()
+                    )),
                 ))
                 .with_children(|b| {
                     b.spawn((

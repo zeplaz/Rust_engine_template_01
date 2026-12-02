@@ -17,7 +17,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 
 | Lane | Next slice | Why now | Owner files |
 |:---|:---|:---|:---|
-| **P0 — player-visible** | **UI-4** left rail → **UI-5** map overlay text | UI-2/3 done; next chrome before AD-11 | `gui/hud`, `gui/style` |
+| **P0 — player-visible** | **UI-6** shared window chrome | UI-2…5 done; unblocks AD-11 Air surfaces | `gui/hud`, `gui/style` |
 | **A — scale** | **PH-1** one `SimStepClock` for fire/atmosphere/steering | Unlocks PH-2 / WS-1; determinism before scale | `systems/fire`, `systems/water`, nav, atmosphere |
 | **E — air** | **AD-1…AD-5 DONE** → **AD-9** scoring (or AD-6/7/8/11 with lane C) | Tracks / sites / PN engagement / AI planner ship; next matrix bands or presentation | `combat/air_defense/`, scenario |
 | **F — drones** | **DR-0** unified `air_vehicles_v1.ron` **with** AD-1 (shared catalog contract, not parallel edit of ballistics) | DR-2 research done; catalog is the join point | `assets/configs` + thin combat readers |
@@ -89,7 +89,7 @@ first OPEN slice whose deps are done. Plan detail lives in each plan; the slice 
 | **M — measure (do first, one slice)** | #40 DX-1 + #42 PH-0 + #43 WS-0 | coder | one combined slice: frame / draw / remesh counts, per-system ms, `bigmap` 1248² + `hugemap` 3424² stress scenes | feeds every lane below | **DONE** 12-01 (multi-front / paging content residual) |
 | **A — scale core** | #42 physics → #43 world scale | coder (sim) | PH-8a **DONE** 12-02 | PH-1 one clock → PH-2 mover grid → WS-1 chunk-only terrain → PH-3 → WS-2 residency + paging → PH-4 → WS-3 → WS-4 → PH-6 → WS-5 / WS-7 → WS-6 → WS-8 → WS-9 | lane M; owns `systems/water`, `systems/fire`, `systems/navigation`, `terrain/`, `io/save` |
 | **B — render look** | #40 extras | coder (render) | **DX-5 heat shimmer (priority)** | DX-2 cull → DX-3 GPU trees → DX-4 collapse debris; ES-4 smoke reuses the DX-5 mask | lane M; DX-3 and U-2 share one instancing / cull kernel (whoever lands first owns it) |
-| **C — play UI** | #41 UI polish | designer + coder (gui) | **UI-2** strip rebuild | UI-4 / UI-5 → UI-6 window chrome → UI-7 eye pass | must land UI-2 **before** AD-11 builds the AIR pill / Air tab; owns `gui/hud`, `gui/style` |
+| **C — play UI** | #41 UI polish | designer + coder (gui) | **UI-6** window chrome | UI-7 eye pass; AD-11 after | owns `gui/hud`, `gui/style` |
 | **D — units** | #44 3D units | coder (render) + coder-mcp (U-5 / U-6) | U-1 vehicle grammar + mesher | U-2 instancing → U-3 member bodies → U-4 socket states (after VD-8) → U-5 targeted bakes → U-6 Blender `module_vehicle` (Blender ready) | VD-8 for U-4; DR-8 reuses U-1 / U-2 |
 | **E — air defence** | #45 air defence | coder (combat) | **AD-5** hard threats landed | AD-9 scoring; AD-6 / AD-7 / AD-8 / AD-11 with lane C | owns `combat/ballistics.rs` + `combat/air_defense/`; PH-1 clock rules apply; PH-2 grid for sensors when ready |
 | **F — drones / research** | #46 drone families | coder (combat / economy) | **DR-2 DONE** — next free: DR-0 with AD-1, or DR-3 after DR-0 | DR-0 catalog with AD-1 → DR-1 drones as flights (after AD-0) → DR-3 retooling → DR-4 variants → DR-7 interceptor drones (after AD-4) → DR-5 EW → DR-8 bodies (after U-2) → DR-6 glide + aircraft → DR-9 arms race | lane E owns flights — DR-0 / DR-1 land in AD order, not in parallel with AD-0 |
@@ -125,8 +125,8 @@ debug text over the map, per-window chrome. Do UI-2 / UI-3 before the air-defenc
 | UI-1 | Style tokens (type, spacing, frames, accent rule, button states) | S | **DONE** 12-02 — `UiSpacing` + `UiPalette` + `widgets` token surface; strip/tray/rail consts read tokens; full strip/tray rebuild remains UI-2/UI-3 |
 | UI-2 | Top strip rebuild: grouped icon pills, words not codes at every width | M | **DONE** 12-02 — readable Day/Weather/Power/Intel/Alerts/Map; no compact `r0.0` codes |
 | UI-3 | Bottom tray rebuild: one tab row, header controls, no `Diag` in play | M | **DONE** 12-02 — underline tabs; Objectives/View/chevron header-right; Diag gone |
-| UI-4 | Left rail: fitted icon + label, clear selected state | S | **OPEN** |
-| UI-5 | No unframed text over the map; remove `cursor -` readout; tidy viewport outline | S | **OPEN** |
+| UI-4 | Left rail: fitted icon + label, clear selected state | S | **DONE** 12-02 — 72 px rail; gold accent selected |
+| UI-5 | No unframed text over the map; remove `cursor -` readout; tidy viewport outline | S | **DONE** 12-02 — framed Select strip; cursor readout off; subtle map frame |
 | UI-6 | One shared window chrome for every floating window | M | **OPEN** |
 | UI-7 | Eye pass stills at 1280 / 1920 / 2560, day + night | S | **OPEN** |
 
