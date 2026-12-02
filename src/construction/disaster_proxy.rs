@@ -17,8 +17,15 @@ use crate::systems::water::WaterTileProbe;
 #[cfg(test)]
 use crate::systems::water::SurfaceWaterField;
 
-/// Depth (m) over a Foundation tile that starts flood integrity loss.
+/// Depth (m) over a Foundation/Column tile that starts flood integrity loss.
 pub const FLOOD_FOUNDATION_DEPTH_M: f32 = 1.0;
+
+/// Freshwater density for the VD-4 dynamic-pressure term (kg/m³).
+pub const FLOOD_WATER_DENSITY_KG_M3: f32 = 1000.0;
+
+/// Dynamic pressure (Pa = ½ρv²) that counts as **1 m** of extra equivalent depth.
+/// ~5 kPa ≈ 3.2 m/s; breach waves (several m/s) therefore hit much harder than still water.
+pub const FLOOD_FLOW_REF_PA: f32 = 5_000.0;
 
 /// Queue of site origins to demolish after disaster proxies trip Collapsed.
 #[derive(Resource, Debug, Default)]
@@ -27,13 +34,37 @@ pub struct StructuralCollapseQueue {
     pub collapsed: u64,
 }
 
-/// Integrity remaining for one flooded foundation column (1 = dry-safe, 0 = failed).
+/// Equivalent depth (m) from standing depth + VD-4 flow force ½ρ|v|².
 #[must_use]
-pub fn flood_column_integrity(depth_m: f32) -> f32 {
-    if depth_m < FLOOD_FOUNDATION_DEPTH_M {
+pub fn flood_effective_depth_m(depth_m: f32, speed_mps: f32) -> f32 {
+    let v = speed_mps.max(0.0);
+    let q_pa = 0.5 * FLOOD_WATER_DENSITY_KG_M3 * v * v;
+    let flow_depth = (q_pa / FLOOD_FLOW_REF_PA).clamp(0.0, 4.0);
+    depth_m.max(0.0) + flow_depth
+}
+
+/// Integrity remaining for one flooded load-bearing column (1 = dry-safe, 0 = failed).
+///
+/// VD-4: `speed_mps` raises effective depth via ½ρv² so breach-path flow damages more than
+/// still water at the same depth.
+#[must_use]
+pub fn flood_column_integrity(depth_m: f32, speed_mps: f32) -> f32 {
+    let effective = flood_effective_depth_m(depth_m, speed_mps);
+    if effective < FLOOD_FOUNDATION_DEPTH_M {
         return 1.0;
     }
-    (1.0 - ((depth_m - FLOOD_FOUNDATION_DEPTH_M) / 2.0).clamp(0.0, 1.0)).clamp(0.0, 1.0)
+    (1.0 - ((effective - FLOOD_FOUNDATION_DEPTH_M) / 2.0).clamp(0.0, 1.0)).clamp(0.0, 1.0)
+}
+
+/// Columns only take the VD-4 flow term (breach wave); standing depth still hits Foundations
+/// first so the span cascade remains the still-water path.
+#[must_use]
+fn role_takes_flood_at(role: StructuralRole, speed_mps: f32) -> bool {
+    match role {
+        StructuralRole::Foundation => true,
+        StructuralRole::Column => speed_mps >= 0.5,
+        _ => false,
+    }
 }
 
 /// Flood over Foundation tiles → per-column integrity (VD-3) + stage ladder; terminal → queue.
@@ -73,23 +104,26 @@ pub fn flood_foundation_integrity_proxy_system(
             continue;
         }
 
-        let mut wet_foundations = 0u32;
-        let mut max_depth = 0.0f32;
+        let mut wet_load_bearing = 0u32;
+        let mut max_effective = 0.0f32;
 
         if let Some(mut cols) = columns {
             cols.ensure_len(fp.tiles.len().max(n));
             for i in 0..n {
-                if roles.roles[i] != StructuralRole::Foundation {
-                    continue;
-                }
                 let t = fp.tiles[i];
                 let depth = water.depth_m(t);
-                max_depth = max_depth.max(depth);
-                let integrity = flood_column_integrity(depth);
-                if depth < FLOOD_FOUNDATION_DEPTH_M {
+                let speed = water.flow(t).length();
+                if !role_takes_flood_at(roles.roles[i], speed) {
                     continue;
                 }
-                wet_foundations = wet_foundations.saturating_add(1);
+                let effective = flood_effective_depth_m(depth, speed);
+                max_effective = max_effective.max(effective);
+                let integrity = flood_column_integrity(depth, speed);
+                // Standing depth gate OR flow-equivalent depth (breach wave on a shallow pad).
+                if effective < FLOOD_FOUNDATION_DEPTH_M {
+                    continue;
+                }
+                wet_load_bearing = wet_load_bearing.saturating_add(1);
                 cols.columns[i] = cols.columns[i].min(integrity);
                 if let Some(mask) = mask.as_mut() {
                     if cols.columns[i] <= DESTRUCTIBLE_COLLAPSE_INTEGRITY {
@@ -99,12 +133,12 @@ pub fn flood_foundation_integrity_proxy_system(
                     }
                 }
             }
-            if wet_foundations == 0 {
+            if wet_load_bearing == 0 {
                 continue;
             }
-            // Stage ladder follows foundation columns (not facade-diluted mean), so a fully
-            // flooded pad still walks Scarred→Compromised→Collapsed.
-            let foundation_mean = {
+            // Stage ladder follows Foundations (Columns fall via cascade unless a flow wave
+            // hit them directly).
+            let load_mean = {
                 let mut sum = 0.0f32;
                 let mut count = 0u32;
                 for i in 0..n {
@@ -121,10 +155,10 @@ pub fn flood_foundation_integrity_proxy_system(
                 }
             };
             let target =
-                destructible_stage_from_integrity(foundation_mean, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
+                destructible_stage_from_integrity(load_mean, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
             dmg.advance_toward(target, dt_micros);
             // Whole-site demolish only after the staged ladder reaches Collapsed. Partial
-            // corner loss (foundation_mean still high) never reaches terminal — span cascade
+            // corner loss (load_mean still high) never reaches terminal — span cascade
             // alone presents the local failure.
             if dmg.stage.is_terminal() {
                 queue.tiles.push(planned.origin);
@@ -133,20 +167,22 @@ pub fn flood_foundation_integrity_proxy_system(
             // No column book yet (roles just spawned): staged whole-site path until columns exist.
             let mut wet_tiles: Vec<IVec2> = Vec::new();
             for i in 0..n {
-                if roles.roles[i] != StructuralRole::Foundation {
-                    continue;
-                }
                 let t = fp.tiles[i];
                 let d = water.depth_m(t);
-                if d >= FLOOD_FOUNDATION_DEPTH_M {
-                    max_depth = max_depth.max(d);
+                let speed = water.flow(t).length();
+                if !role_takes_flood_at(roles.roles[i], speed) {
+                    continue;
+                }
+                let effective = flood_effective_depth_m(d, speed);
+                if effective >= FLOOD_FOUNDATION_DEPTH_M {
+                    max_effective = max_effective.max(effective);
                     wet_tiles.push(t);
                 }
             }
             if wet_tiles.is_empty() {
                 continue;
             }
-            let integrity = flood_column_integrity(max_depth);
+            let integrity = flood_column_integrity(max_effective, 0.0);
             let target = destructible_stage_from_integrity(integrity, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
             dmg.advance_toward(target, dt_micros);
             if dmg.stage.rank() >= DestructibleDamageStage::Compromised.rank() {
@@ -381,6 +417,18 @@ mod tests {
     #[test]
     fn disaster_proxy_flood_gate_constant_positive() {
         assert!(FLOOD_FOUNDATION_DEPTH_M > 0.0);
+    }
+
+    #[test]
+    fn vd4_flow_force_hurts_more_than_still_water() {
+        let still = flood_column_integrity(1.5, 0.0);
+        let flowing = flood_column_integrity(1.5, 4.0); // ~8 kPa → +1.6 m equivalent
+        assert!(flowing < still, "flowing={flowing} still={still}");
+        assert!(flood_column_integrity(0.5, 0.0) >= 0.999, "shallow still water is safe");
+        // Shallow but fast breach wave can still damage (effective depth ≥ gate).
+        assert!(flood_column_integrity(0.5, 5.0) < 0.95);
+        let q = 0.5 * FLOOD_WATER_DENSITY_KG_M3 * 3.2 * 3.2;
+        assert!((flood_effective_depth_m(0.0, 3.2) - q / FLOOD_FLOW_REF_PA).abs() < 1e-3);
     }
 
     /// VD-3: flooding one foundation corner damages that column only; the site is not queued

@@ -6,7 +6,7 @@ Only work still **to do** or **partly done** lives here. Each row links the plan
 When a row is finished, move it (with date / commit) to the done log:
 [`docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md`](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
 
-- Sequence: [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) (waves W0–W6 + side lanes). Legacy packets: [`parallel_board_packets_v1.md`](parallel_board_packets_v1.md).
+- Sequence: [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) (waves W0–W7 + side lanes; W7 = programs #40–#46, lanes in §3.0 here). Legacy packets: [`parallel_board_packets_v1.md`](parallel_board_packets_v1.md).
 - How to check a run: [`AGENTS.md`](../../AGENTS.md) "Review path" (`sim_run_dump.json` → `tools/sim_review/score_dump.py`).
 
 Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is left is written) · **BLOCKED** needs something outside the code · **PARKED** waiting on a decision.
@@ -17,8 +17,9 @@ Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is le
 
 | # | Item | Plan | Status / what is left |
 |:---|:---|:---|:---|
-| 36 | Voxel damage queue — next **VD-4** flood flow force | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **PARTIAL** — VD-0 / D1 / 2 / 3 done; VD-1 parked; VD-4 … VD-8 open |
+| 36 | Voxel damage queue — next **VD-D2** ragged breach | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **PARTIAL** — VD-0…4 done; VD-1 parked; VD-D2 … VD-8 open |
 | 11 | Map editor brush + scenario Load / Run / Stop | sequence W4 · §6 #4 | **OPEN** — `emit_editor_tile_commit_for_brush` has no callers; nothing sends map save/load; `scenario_script_panel.rs` is empty stubs |
+| 40–46 | New programs (render extras, UI polish, physics, world scale, 3D units, air defence, drones) — lanes + pickup order | §3.0 | **OPEN** — start with lane M (measure), then lanes A–F in parallel |
 | 24 | Warnings clean + push | — | **OPEN** — lib test build carries ~14 warnings (unused imports in `ai/faction/infrastructure.rs`, `gui/world_presentation_mode.rs`, `construction/power_lines/mod.rs`, …) |
 
 ## 2. Fixes found 2026-12-01 (DamFlood play review)
@@ -43,14 +44,14 @@ Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is le
 Blast writer stays `construction/blast.rs`; demolish stays the terminal funnel.
 
 ```text
-VD-4 flood force → VD-D2 breach shape → VD-D3 erosion (needs VD-4)
+VD-D2 breach shape → VD-D3 erosion
   → VD-5 repair → VD-6 ground read → VD-7 upload budget → VD-8 units/wrecks (#39)
 ```
 
 | Id | Phase | Size | Deps | Status |
 |:---|:---|:---|:---|:---|
 | 36.3 | VD-3 physical partial collapse (fire/flood per column + cascade by span) | M | OCC-P5 done | **DONE** 12-01 |
-| 36.4 | VD-4 flood flow force ½ρv² (also §6 #12) | M | DamFlood | **OPEN — next** |
+| 36.4 | VD-4 flood flow force ½ρv² (also §6 #12) | M | DamFlood | **DONE** 12-01 |
 | 36.D2 | VD-D2 ragged dam breach notch | M | VD-1 eye preferred | **OPEN** |
 | 36.D3 | VD-D3 breach erosion widens notch; re-score DF-10 | M | VD-4 | **OPEN** |
 | 36.5 | VD-5 repair + clear rubble + rebuild | M | trucks | **OPEN** |
@@ -59,8 +60,31 @@ VD-4 flood force → VD-D2 breach shape → VD-D3 erosion (needs VD-4)
 | 36.8 | VD-8 units in damage model (cover + wrecks) | M | #39 | **OPEN** |
 | 36.1 | VD-1 eye pass (stills of every damage path) | M | operator | **PARKED** |
 
-**Extras (DX-*)** — the old "out of queue" list (PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, heat
-distortion), re-judged in [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md):
+## 3.0 Program queue after the damage work (#40–#46) — for agents picking work
+
+These seven programs were planned 2026-12-01 (operator decisions are in each plan). They run **after / beside the voxel
+damage queue (§3)**, in **lanes** that do not share files, so several agents can work at once. Inside a lane, take the
+first OPEN slice whose deps are done. Plan detail lives in each plan; the slice tables are §3a–§3g below.
+
+| Lane | Program (#) | Owner agent | Entry slice | Then | Blocked by / shares with |
+|:---|:---|:---|:---|:---|:---|
+| **M — measure (do first, one slice)** | #40 DX-1 + #42 PH-0 + #43 WS-0 | coder | one combined slice: frame / draw / remesh counts, per-system ms, `bigmap` 1408² + `hugemap` 6272² stress scenes | feeds every lane below | — |
+| **A — scale core** | #42 physics → #43 world scale | coder (sim) | PH-8a fire scale | PH-1 one clock → PH-2 mover grid → WS-1 chunk-only terrain → PH-3 → WS-2 residency + paging → PH-4 → WS-3 → WS-4 → PH-6 → WS-5 / WS-7 → WS-6 → WS-8 → WS-9 | lane M; owns `systems/water`, `systems/fire`, `systems/navigation`, `terrain/`, `io/save` |
+| **B — render look** | #40 extras | coder (render) | **DX-5 heat shimmer (priority)** | DX-2 cull → DX-3 GPU trees → DX-4 collapse debris; ES-4 smoke reuses the DX-5 mask | lane M; DX-3 and U-2 share one instancing / cull kernel (whoever lands first owns it) |
+| **C — play UI** | #41 UI polish | designer + coder (gui) | UI-1 tokens | UI-2 strip → UI-3 tray → UI-4 / UI-5 → UI-6 window chrome → UI-7 eye pass | must land UI-2 / UI-3 **before** AD-11 builds the AIR pill / Air tab; owns `gui/hud`, `gui/style` |
+| **D — units** | #44 3D units | coder (render) + coder-mcp (U-5 / U-6) | U-1 vehicle grammar + mesher | U-2 instancing → U-3 member bodies → U-4 socket states (after VD-8) → U-5 targeted bakes → U-6 Blender `module_vehicle` (Blender ready) | VD-8 for U-4; DR-8 reuses U-1 / U-2 |
+| **E — air defence** | #45 air defence | coder (combat) | AD-0 3D flights | AD-1 (+ DR-0 catalog) → AD-1b AI salvos → AD-2 radars → AD-3 sites → AD-4 engagement → AD-5 hard threats → AD-9 scoring; AD-6 / AD-7 / AD-8 / AD-11 after AD-2 + lane C | owns `combat/ballistics.rs` + new `combat/air_defense/`; PH-1 clock rules apply; PH-2 grid for sensors when ready |
+| **F — drones / research** | #46 drone families | coder (combat / economy) | **DR-2 research v2** (independent; fixes "nothing ever unlocks") | DR-0 catalog with AD-1 → DR-1 drones as flights (after AD-0) → DR-3 retooling → DR-4 variants → DR-7 interceptor drones (after AD-4) → DR-5 EW → DR-8 bodies (after U-2) → DR-6 glide + aircraft → DR-9 arms race | lane E owns flights — DR-0 / DR-1 land in AD order, not in parallel with AD-0 |
+
+**Pickup rules for agents**
+1. One slice per agent at a time; mark the row **IN PROGRESS** with your session / branch, then **DONE** + move it to the done log.
+2. Check the "Blocked by / shares with" column: two lanes never edit the same files at once (e.g. `combat/ballistics.rs` is lane E's; lane F waits).
+3. Every slice ends with `cargo test -p proc_A_dine01 --lib` (filtered) and, for sim changes, `python tools/sim_review/playcheck.py --scene dam` with the DF matrix unchanged (air defence uses its own `dam_flood_ad` scenario).
+4. Operator questions still open in a plan (drone §8, world scale §5) do not block the entry slices listed here.
+
+## 3a. #40 Destruction / render extras — [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) (**PROPOSED**)
+
+The old "out of queue" list (PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, heat distortion), re-judged.
 
 | Id | Slice | Size | Deps | Status |
 |:---|:---|:---|:---|:---|
@@ -69,38 +93,76 @@ distortion), re-judged in [`plan_destruction_render_extras_v1.md`](plan_destruct
 | DX-3 | GPU tree instances in PixelWorld, shared frustum-cull kernel | M | DX-2 | **OPEN** |
 | DX-4 | Kinematic collapse debris (no physics crate) settling into the rubble heap | S–M | — | **OPEN** |
 | DX-5 | Heat shimmer post pass + shared fire → screen heat mask (ES-4 reuses it) | M | DX-1 | **OPEN — priority (after DX-1)** |
-| DX-6 | Voxel unit bodies + damaged / wreck states → now **U-1…U-4** in §3c | M | VD-8 | **MOVED** |
+| DX-6 | Voxel unit bodies + damaged / wreck states → now **U-1…U-4** in §3e | M | VD-8 | **MOVED** |
 | — | PVS/portals as named · mesh shaders · Hi-Z · per-unit damage volumes | — | — | **PARKED** (DR-DEST-*) |
 
-## 3b. Physics at scale — [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) (**PROPOSED**, operator questions §5)
+## 3b. #41 Play UI polish — [`plan_play_ui_polish_v1.md`](plan_play_ui_polish_v1.md) (**PROPOSED**)
+
+Top strip codes / uneven pills, bottom tray mixed with view / objective buttons + a `Diag` tab, clipped rail labels,
+debug text over the map, per-window chrome. Do UI-2 / UI-3 before the air-defence AIR pill / Air tab.
+
+| Id | Slice | Size | Status |
+|:---|:---|:---|:---|
+| UI-0 | Fire Control: invisible resize zones + cursor, 1 px divider (no corner squares) | S | **DONE** 12-01 (eye check pending) |
+| UI-1 | Style tokens (type, spacing, frames, accent rule, button states) | S | **OPEN** |
+| UI-2 | Top strip rebuild: grouped icon pills, words not codes at every width | M | **OPEN** |
+| UI-3 | Bottom tray rebuild: one tab row, header controls, no `Diag` in play | M | **OPEN** |
+| UI-4 | Left rail: fitted icon + label, clear selected state | S | **OPEN** |
+| UI-5 | No unframed text over the map; remove `cursor -` readout; tidy viewport outline | S | **OPEN** |
+| UI-6 | One shared window chrome for every floating window | M | **OPEN** |
+| UI-7 | Eye pass stills at 1280 / 1920 / 2560, day + night | S | **OPEN** |
+
+## 3c. #42 Physics at scale — [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) (**PROPOSED**, decisions locked 12-01: 500 km² base (sizes now in world-scale plan), 2–5k movers, determinism early, no body contact)
 
 Fields first, one sim clock, sleep everywhere, no rigid-body crate (parked DR-PHYS-RIGIDBODY).
 
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
-| PH-0 | Per-system ms in the dump + `--test bigmap` stress scene (shares DX-1) | S–M | **OPEN — first** |
+| PH-0 | Per-system ms in the dump + `--test bigmap` stress scene (500 km², multi-front, 2–5k movers; shares DX-1) | S–M | **OPEN — first** |
+| PH-8a | Fire / ember scale reconcile (`FIRE_TILE_METERS` 4 m vs 16 m tile) before fire work | S | **OPEN — second** |
 | PH-1 | One clock: fire / atmosphere / steering on `SimStepClock`; water folding off wall-clock hitches (determinism) | M | **OPEN** |
 | PH-2 | Mover spatial hash grid (steering O(n²) → ~O(n)); `find_tile_at_position` → field index | M | **OPEN** |
 | PH-3 | Iterate only awake: fire active-chunk set, sediment / off-road / rain incremental | M | **OPEN** |
-| PH-4 | Water CFL per awake island (+ deterministic parallel islands) | M–L | **OPEN** |
-| PH-5 | Big-world storage: chunk-authoritative play default, chunked on-demand field storage, world-sized atmosphere | L | **OPEN** |
-| PH-6 | Attention tiers for water / fire (coarse far field) | M | **OPEN** |
-| PH-8 | Ledger hygiene (stale V4-PHYS11 / CQ-53 rows, ember tile metres) | S | **OPEN** |
+| PH-4 | Water CFL per awake island, flux-conservative seams (+ deterministic parallel islands) | M–L | **OPEN** |
+| PH-5 | → moved to world-scale WS-1 / WS-2 | — | **MOVED** |
+| PH-6 | Attention tiers for water / fire (coarse far field, conservative tier changes, promote before events) | M | **OPEN** |
+| PH-8 | Ledger hygiene (stale V4-PHYS11 / CQ-53 rows) | S | **OPEN** |
 
-## 3c. 3D units — [`plan_3d_units_v1.md`](plan_3d_units_v1.md) (**PROPOSED**, operator questions §5)
+## 3d. #43 World scale — [`plan_world_scale_v2.md`](plan_world_scale_v2.md) (**PROPOSED**, targets set 12-01)
 
-No vehicle / unit 3D models exist (all vehicle art is hand-made 2D sheets; military kinds alias the Ural). Recommended:
-procedural voxel vehicle recipes → instanced 3D bodies + re-baked 2D sheets from the same source.
+Base **500 km²** (1408²), large **10,000 km²** (6272²), stretch **25,000 km²** (9888²) at 16 m tiles: chunk residency
+(seed / overview / resident / active), lazy deterministic world gen, per-chunk deltas, overview layer, chunked saves,
+paged rendering + floating origin, hierarchical pathfinding.
 
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
-| U-1 | Vehicle recipe format (RON) + mesher | M | **OPEN** (after operator answers) |
-| U-2 | Instanced vehicle layer in PixelWorld (replaces greybox trucks) | M | **OPEN** |
-| U-3 | Military families + formation members as bodies | M | **OPEN** |
-| U-4 | States on the body: cargo, lights, damage, burning, wreck (= VD-8 / DX-6) | M | **OPEN** |
-| U-5 | Re-bake 2D sheets from recipes (seeded) | M | **OPEN** |
+| WS-0 | Stress scenes: `bigmap` 1408² multi-front, `hugemap` 6272² sparse; memory / frame / load rows | M | **OPEN — first** |
+| WS-1 | Chunk-authoritative terrain only (retire `PerTileEntities`) | M | **OPEN** |
+| WS-2 | Chunk residency + paged field storage (memory ∝ resident chunks) | L | **OPEN** |
+| WS-3 | Lazy deterministic world gen + coarse world plan | L | **OPEN** |
+| WS-4 | Overview layer (minimap, far terrain, strategic AI) | M | **OPEN** |
+| WS-5 | Chunked delta saves | M | **OPEN** |
+| WS-6 | Virtual-textured bake, paged GPU fields, floating origin | L | **OPEN** |
+| WS-7 | Hierarchical pathfinding + lazy cost fields | L | **OPEN** |
+| WS-8 | World-sized atmosphere levels | M | **OPEN** |
+| WS-9 | Stretch 9888² validation | M | **OPEN** |
 
-## 3d. Air defence — [`plan_air_defense_v1.md`](plan_air_defense_v1.md) (**PROPOSED**, operator questions §9)
+## 3e. #44 3D units — [`plan_3d_units_v1.md`](plan_3d_units_v1.md) (**PROPOSED**, decisions locked 12-01)
+
+One deterministic `vehicle_grammar_v1` per family (sibling of `building_grammar_v1`; sockets, states, seed) feeds both an
+in-engine voxel mesher and a Blender / Artist Studio GLB op; instanced bodies for thousands of vehicles; one body per
+formation member; 2D sheets baked only where missing.
+
+| Id | Slice | Size | Status |
+|:---|:---|:---|:---|
+| U-1 | `vehicle_grammar_v1` schema + grammars for 9+ families + in-engine voxel mesher | M | **OPEN** |
+| U-2 | Instanced vehicle layer (thousands; family × state draws) | M | **OPEN** |
+| U-3 | Military bodies, one per `FormationMember`, losses follow strength | M | **OPEN** |
+| U-4 | States from sockets: cargo, lights, damage, burning, wreck (= VD-8 / DX-6) | M | **OPEN** |
+| U-5 | Targeted 2D bakes: Ural / bus states + 5 military sheets (in-engine capture first) | M | **OPEN** |
+| U-6 | `module_vehicle` Blender / Artist Studio pass from the same grammar (headless Blender ready 12-01) | L | **OPEN** |
+
+## 3f. #45 Air defence — [`plan_air_defense_v1.md`](plan_air_defense_v1.md) (**PROPOSED**, operator decisions locked 12-01)
 
 Physical missiles (altitude, profiles: cruise / SRBM / quasi-ballistic / hypersonic glide), radar sites with horizon + terrain
 masking, interceptor sites (SHORAD / medium SAM / terminal ABM) built through the funnel, PN-guided interceptors, seeded
@@ -110,6 +172,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 |:---|:---|:---|:---|
 | AD-0 | 3D flights + sub-steps + launch / kill queues (DF matrix unchanged) | M | **OPEN — first** |
 | AD-1 | Threat catalog, `LaunchSalvo` step, enemy attacker, `dam_flood_ad` scenario + counters | M | **OPEN** |
+| AD-1b | Minimal AI salvo planner: picks targets, mixes / staggers threat classes | M | **OPEN** |
 | AD-2 | Radar sites + track book (range × RCS × weather × EW, horizon, terrain LOS) | M | **OPEN** |
 | AD-3 | Interceptor sites + magazines + resupply; stop spending SAMs as strike sorties | M | **OPEN** |
 | AD-4 | Engagement, PN guidance, end game, debris, channels | L | **OPEN** |
@@ -117,7 +180,26 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 | AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **OPEN** |
 | AD-7 | Placement preview: radar horizon + envelope while placing | M | **OPEN** |
 | AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **OPEN** |
+| AD-11 | Air defence UI on existing surfaces: AIR pill, Air tray tab (tracks, sites, leak reasons, elevation profile), world lenses, minimap air layer | M | **OPEN** |
 | AD-9 | Scoring bands (3 seeds), good vs bad placement | S | **OPEN** |
+
+## 3g. #46 Drone & munition families — [`plan_drone_families_v1.md`](plan_drone_families_v1.md) (**PROPOSED**, questions §8)
+
+Families with generations (prop → anti-jam → jet one-way attack, loitering, FPV radio → fibre, recon, interceptor drones,
+decoys, glide kits), faction variants as data, per-faction research + retooling, every type a physical flight.
+
+| Id | Slice | Size | Status |
+|:---|:---|:---|:---|
+| DR-0 | Unified `air_vehicles_v1.ron` (missiles + drones + glide); catalog ids replace `DroneRole` / `MissileClass` arrays | M | **OPEN** (with AD-1) |
+| DR-1 | Drones as physical flights (after AD-0) | M | **OPEN** |
+| DR-2 | Research v2: per faction, prerequisites, cost / time, `UnlockResearch`; fixes "nothing ever unlocks" (`manuf.cruise_line`) | M | **OPEN** |
+| DR-3 | Production lines + retooling by catalog id; drone stock in starts / scenarios | M | **OPEN** |
+| DR-4 | Faction variants (data deltas) + per-faction catalogs | S | **OPEN** |
+| DR-5 | EW: GNSS drift, link loss by autonomy, anti-jam / fibre counters | M | **OPEN** |
+| DR-6 | Glide munitions + aircraft release sortie | L | **OPEN** |
+| DR-7 | Interceptor drones via the AD engagement kernel; retire `cruise_threat` / `cuas_intercepts` scalars | M | **OPEN** |
+| DR-8 | Drone / munition bodies + FC picker by family / generation | M | **OPEN** |
+| DR-9 | AI arms race + scoring by family / generation | M | **OPEN** |
 
 ## 4. Residuals of adopted programs
 
@@ -126,7 +208,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 | Save/Load (#8) | — | cold main-menu load with zero chunk entities: spawn from manifest |
 | Town growth (#9) | `plan_organic_growth_exec_001_v1.md` | Pr/Pc/Pi district pressure overlay toggles |
 | Junctions (#38) | [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | J-3 (folded into power #37), J-6 later |
-| Military presentation (#39) | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | MP-6 uses the ural stand-in until MCP art |
+| Military presentation (#39) | [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | MP-6 uses the ural stand-in → replaced by #44 U-3 (3D bodies) and U-5 (military 2D sheets) |
 | Fake FoW/EW seed (#7) | — | `seed_minimap_m3_fow_ew_witness` (deprecated) still called from lib code; it is the only writer of `chunk_samples` — replace with real data (§6 #5) |
 | Fire mission (§0) | [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | Operator F7/F8 live eye (headless PASS; rerun `--test sandbox --stay-open` on a clear desktop) · live tray craft pass + Peek polish · interchange look polish (overpass deck shipped) |
 | Forest fire dial | `systems/fire/cell_spread.rs` | retune `MOISTURE_*` after a live dam eye (dry runs, moderate starves, moist gutters) |
@@ -149,7 +231,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 
 | Phase | Status |
 |:---|:---|
-| V1 Studio vehicle family | **PARTIAL** — spec + `atlas_meta` ×3 done (`vehicle_family_spec_v1.json`, tests 6/6); missing keyframe art: ural `full_*` sheets, bus load/night axes. Do not close until rendered or stand-ins accepted. civ `night_e16` off-catalog |
+| V1 Studio vehicle family | **PARTIAL** — spec + `atlas_meta` ×3 done (`vehicle_family_spec_v1.json`, tests 6/6); missing ural `full_*` sheets and bus load/night axes are now baked by **#44 U-5** from the vehicle grammar. civ `night_e16` off-catalog |
 | S1–S2 Studio refine (vehicle tab, promote gates, dashboards) | **OPEN** — route @designer-mcp |
 
 ### 5.3 Ref-books — [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md)
@@ -170,12 +252,12 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 2. `expand_bake_matrix` overwrites `fire_frame` with the loop frame;
 3. `_required_lookup_keys` stays 24-cell while visual_config has `minimum_g4_*`;
 4. `utils/keyframe_render.py` is 0 bytes since `88fc0420` (5654 B at `a01c9dbf`);
-5. headless `blender_exe` unset, `node` absent.
+5. ~~headless `blender_exe` unset~~ (fixed 12-01: Blender 4.5.10 LTS + `tools/mcp/config.local.json`); `node` still absent.
 Guard: `test_warehouse_v2_full_spec.py` (7/7). All 8 `burning_*` keys are needed or the resolver clamps to `clean_day`. Same work as `plan_pt5_burning_atlas_followon_v1.md`.
 
 ## 6. Features to build (from the 2026-11-30 archive review)
 
-Designed, still fit the game, missing or unwired. ✔ = confirmed by hand.
+Designed, still fit the game, missing or unwired. ✔ = confirmed by hand. (Large worlds → #43 WS-1; flood force → VD-4 done; minimap force markers / FoW → partly done 12-01.)
 
 | # | Feature | In code now | Missing | Size |
 |:---|:---|:---|:---|:---|
@@ -184,9 +266,7 @@ Designed, still fit the game, missing or unwired. ✔ = confirmed by hand.
 | 6 | ✔ Contamination / radiation consequences | 5-channel `ContaminationState`; breach writes `radiation` | no reader: health / growth / habitability, spread/decay, overlay, meltdown VFX; soil/water/bio never written | M–L |
 | 8 | Blueprint presets in play UI | `blueprint_preset.rs`, `ApplyImportedPreset`, RON load | capture / browse / apply UI | S–M |
 | 9 | Streetscape palette variety | `PaletteCatalogRegistry`, 3 palette RONs | registry never loaded; `__pal_` never applied | S–M |
-| 10 | Large worlds: chunk-authoritative terrain in play | `ChunkCellMatrixAuthoritative` (harness) | play defaults `PerTileEntities` (breaks past ~100k tiles) | M–L |
 | 11 | Show where a haul is blocked | `RouteProof.blocked_at`, `bottleneck_capacity` | UI; `reroute_recommended` test-only | S–M |
-| 12 | Flood damage from water speed | `disaster_proxy.rs` depth only | ½ρv² (= VD-4) | M |
 | 13 | Event log filters + click-to-pan | `player_event_log.rs` | category chips; row → pan | S |
 | 14 | Tree species matter to fire + seed bug | species render-only | species → fuel/succession; **bug:** species noise ignores world seed (`vegetation_species.rs:294`) | M (bug S) |
 | 15 | Water utility network | `UtilityNetworkKind::Water`, `water_pipes` | tool, solver, gate, overlay | L |
@@ -194,14 +274,14 @@ Designed, still fit the game, missing or unwired. ✔ = confirmed by hand.
 | 17 | Smoke columns from the GPU fire field (ES-4) | placeholder `smoke_volume.wgsl` | real column pass; far-zoom smoke | M |
 | 18 | Street furniture along block edges (C6) | `block_street_visual.rs` pilot | fences / trees / lamps via recipe `edge()` | M |
 
-**Lower / only if in scope:** ES-4 haze, heat shimmer, ashfall · stage-ring Tier 1–3 budgets · replay scrub (or drop the toggle) · wind ripples / storm spray · industrial adjacency hints + aluminum templates · minimap intel pins · HQ command range · keyboard focus · rail gauge / electrification · GIS import · mesh-face massing · occupation / heritage metrics. **Eye check:** map zoom ghosting (`SMOOTH_LAMBDA`, `defer_zoom_dirty`).
+**Lower / only if in scope:** ES-4 haze, ashfall (heat shimmer is now DX-5, priority) · stage-ring Tier 1–3 budgets · replay scrub (or drop the toggle) · wind ripples / storm spray · industrial adjacency hints + aluminum templates · minimap intel pins · HQ command range · keyboard focus · rail gauge / electrification · GIS import · mesh-face massing · occupation / heritage metrics. **Eye check:** map zoom ghosting (`SMOOTH_LAMBDA`, `defer_zoom_dirty`).
 
 ## 7. Plans to re-grade or board (2026-11-30 triage)
 
 | Plan | Verdict | Open work |
 |:---|:---|:---|
 | [`plan_close_voxel_water_v1.md`](plan_close_voxel_water_v1.md) | **board it** | W3 "one water system" (static river vs live solver look); T1 live trees not drawn |
-| [`plan_drone_subsystem_fit_v1.md`](plan_drone_subsystem_fit_v1.md) + [`plan_weather_wind_v1.md`](plan_weather_wind_v1.md) §4e | **one item** | D0 drone Link/Sensor/Flight envelopes; `ChunkCellStand` not saved (reload resurrects burnt stands) |
+| [`plan_drone_subsystem_fit_v1.md`](plan_drone_subsystem_fit_v1.md) + [`plan_weather_wind_v1.md`](plan_weather_wind_v1.md) §4e | **one item** | drone envelopes now ride #46 (per-family `AirOpsProfileId`); still open here: `ChunkCellStand` not saved (reload resurrects burnt stands) |
 | [`plan_slice_c_sensory_v1.md`](plan_slice_c_sensory_v1.md) | re-grade | what of audio bind / `VisualActionState` / ballistic FX is missing |
 | [`plan_front_combat_v1.md`](plan_front_combat_v1.md) | re-grade → likely closed | status line predates `combat/resolve.rs`, `front.rs` |
 | [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md), [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) | live eye only | fold into a dam / sandbox playcheck |
