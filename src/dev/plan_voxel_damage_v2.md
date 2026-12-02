@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-VOXEL-DAMAGE-v2** |
-| **Status** | **IN PROGRESS** 2026-12-01 — **VD-0…VD-7 + VD-D2/D3 DONE**; **OCC-P5 DONE**; VD-1 eye **PARKED**; next **VD-8** |
+| **Status** | **DONE** 2026-12-01 — **VD-0…VD-8 + VD-D2/D3**; **OCC-P5 DONE**; VD-1 eye **PARKED**; vehicle shells residual → #39 |
 | **Builds on** | [`plan_destruction_presentation_v1.md`](plan_destruction_presentation_v1.md) (ADOPTED core) · [`plan_voxel_occupation_v1.md`](plan_voxel_occupation_v1.md) · archived charters in `docs/archive/2026-11-repo-cleanup/src-dev/` (`plan_destroy_t2_mask_v1`, `plan_struct_cascade_v1`, `plan_struct_role_v1`, `plan_debris_fx_v1`, `plan_disaster_proxy_v1`, `plan_stage_ring_v1`) |
 | **Sequence** | [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) **#36** (VD-0 in W0 as a bug; remainder in W6). Board ids: **36.D1**, **36.1…36.8**, **36.D2**, **36.D3** |
 
@@ -56,7 +56,7 @@ Live board: [`coder_todos_v1.md`](coder_todos_v1.md) §3a. Pick order: **VD-D1 �
 | **36.5** | **VD-5** repair + rebuild (M) | Repair order + clear-rubble + rebuild; scaffold visuals | **DONE** — `site_repair.rs` + HUD `DamAction::RepairStructure` (`dam_ops_card.rs`); scaffold/trucks residual |
 | **36.6** | **VD-6** ground read (S–M) | Crater/rubble tint on ground bake; crater movement cost | **DONE** — `ground_scar.rs` + shader RUBBLE/SCORCH; `ground_scar_speed_mul` offroad cost |
 | **36.7** | **VD-7** upload budget (M) | Dirty-rect mask upload; Tier 1–3 budgets | **DONE** — dirty-rect Tier 0 fill + `PresentationUploadRing` Tier-2 soft budget gates scar |
-| **36.8** | **VD-8** units in damage model (M) | Rubble cover; vehicle damage shells → #39 wrecks | infantry in rubble take fewer casualties | **QUEUED** |
+| **36.8** | **VD-8** units in damage model (M) | Rubble cover; vehicle damage shells → #39 wrecks | **DONE** — `rubble_blast_cover01` in blast casualties; vehicle shells residual → #39 |
 
 Out of scope here: PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, heat distortion — re-judged and sliced in [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) (DX-1…6; mesh shaders / Hi-Z / per-unit volumes parked).
 

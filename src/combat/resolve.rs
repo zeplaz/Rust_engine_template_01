@@ -223,6 +223,7 @@ pub fn combat_resolve_system(
     mut formations: Query<(Entity, &mut Formation)>,
     mut frag: Option<ResMut<TacticalFragMap>>,
     mut blasts: Option<ResMut<BlastCasualtyQueue>>,
+    ground: Option<Res<crate::terrain::ground_deform::GroundDeltaBook>>,
     mut combat_events: MessageWriter<CombatEvent>,
     mut destroyed_events: MessageWriter<FormationDestroyed>,
 ) {
@@ -293,7 +294,10 @@ pub fn combat_resolve_system(
     if let Some(queue) = blasts.as_mut() {
         let strikes = queue.take();
         if !strikes.is_empty() {
-            apply_blast_strikes(&mut units, &strikes, &balance);
+            let ground = ground.as_deref();
+            apply_blast_strikes(&mut units, &strikes, &balance, |t| {
+                super::blast_casualties::rubble_cover_from_book(ground, t)
+            });
         }
     }
     let hostility = hostility_from_relations(relations.as_deref());
