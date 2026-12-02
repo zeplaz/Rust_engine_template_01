@@ -439,9 +439,9 @@ fn spawn_simulation_command_shell(
                         ))
                         .with_children(|time_row| {
                             for (label, action) in [
-                                ("«", OpsStripTimeAction::Slower),
+                                ("−", OpsStripTimeAction::Slower),
                                 ("❚❚", OpsStripTimeAction::TogglePause),
-                                ("»", OpsStripTimeAction::Faster),
+                                ("+", OpsStripTimeAction::Faster),
                             ] {
                                 time_row
                                     .spawn((
@@ -476,7 +476,7 @@ fn spawn_simulation_command_shell(
                                 ))
                                 .with_children(|z| {
                                     z.spawn((
-                                        Text::new("T+00000  RUN    v=1.0x"),
+                                        Text::new("Day 1 · 00:00 · ×1 · Running"),
                                         TextFont::from_font_size(fs).with_font(font.clone()),
                                         TextColor(palette.bevy_fg_data()),
                                         OpsStripTime,
@@ -489,20 +489,22 @@ fn spawn_simulation_command_shell(
                             JewelLamp::new(JewelKind::Wire, false),
                             Node {
                                 padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                                border: UiRect::all(Val::Px(1.0)),
+                                border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
                                 flex_shrink: 0.0,
-                                border_radius: BorderRadius::ZERO,
+                                border_radius: BorderRadius::all(Val::Px(
+                                    crate::gui::style::UiSpacing::FRAME_RADIUS,
+                                )),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 ..default()
                             },
                             BackgroundColor(palette.bevy_jewel_unlit()),
-                            BorderColor::all(palette.bevy_wire_magenta()),
+                            BorderColor::all(palette.bevy_accent_rule()),
                             OpsStripFireControlButton,
                         ))
                         .with_children(|b| {
                             b.spawn((
-                                Text::new("FIRE"),
+                                Text::new("Fire"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_text_muted()),
                                 JewelLabel,
@@ -516,12 +518,15 @@ fn spawn_simulation_command_shell(
                                 min_width: Val::Px(100.0),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
-                                column_gap: Val::Px(6.0),
-                                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                                column_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                                padding: UiRect::axes(
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                ),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
-                            BorderColor::all(palette.bevy_border_subtle()),
+                            BorderColor::all(Color::NONE),
                             OpsStripZone::Alerts,
                         ))
                         .with_children(|c| {
@@ -531,23 +536,31 @@ fn spawn_simulation_command_shell(
                                     height: Val::Px(22.0),
                                     justify_content: JustifyContent::Center,
                                     align_items: AlignItems::Center,
-                                    border: UiRect::all(Val::Px(1.0)),
+                                    border: UiRect::all(Val::Px(
+                                        crate::gui::style::UiSpacing::FRAME_BORDER,
+                                    )),
+                                    border_radius: BorderRadius::all(Val::Px(
+                                        crate::gui::style::UiSpacing::FRAME_RADIUS,
+                                    )),
                                     ..default()
                                 },
                                 BackgroundColor(palette.bevy_paper_fill()),
-                                BorderColor::all(palette.bevy_wire_magenta()),
+                                BorderColor::all(palette.bevy_border_subtle()),
                                 OpsStripAlertBadge,
                             ))
                             .with_children(|b| {
                                 b.spawn((
-                                    Text::new("◆0"),
-                                    TextFont::from_font_size(11.0).with_font(font.clone()),
+                                    Text::new("0"),
+                                    TextFont::from_font_size(
+                                        crate::gui::style::UiSpacing::TYPE_SMALL,
+                                    )
+                                    .with_font(font.clone()),
                                     TextColor(palette.bevy_fg_data()),
                                     OpsStripAlertBadgeText,
                                 ));
                             });
                             c.spawn((
-                                Text::new("◆0  ALERTS  0"),
+                                Text::new("Alerts · 0"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_fg_data()),
                                 OpsStripAlerts,
@@ -557,16 +570,19 @@ fn spawn_simulation_command_shell(
                         .spawn((
                             Button,
                             Node {
-                                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                                padding: UiRect::axes(
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                ),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
-                            BorderColor::all(palette.bevy_border_subtle()),
+                            BorderColor::all(Color::NONE),
                             OpsStripZone::Intel,
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("INTEL  —"),
+                                Text::new("Intel · —"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_fg_data()),
                                 OpsStripIntel,
@@ -576,16 +592,19 @@ fn spawn_simulation_command_shell(
                         .spawn((
                             Button,
                             Node {
-                                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                                padding: UiRect::axes(
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                ),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
-                            BorderColor::all(palette.bevy_border_subtle()),
+                            BorderColor::all(Color::NONE),
                             OpsStripZone::Weather,
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("WX  —"),
+                                Text::new("Weather · —"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_fg_data()),
                                 OpsStripWeather,
@@ -595,16 +614,19 @@ fn spawn_simulation_command_shell(
                         .spawn((
                             Button,
                             Node {
-                                padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                                padding: UiRect::axes(
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                ),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
-                            BorderColor::all(palette.bevy_border_subtle()),
+                            BorderColor::all(Color::NONE),
                             OpsStripZone::Power,
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("PWR  —"),
+                                Text::new("Power · —"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_secondary_text()),
                                 OpsStripPower,
@@ -616,19 +638,27 @@ fn spawn_simulation_command_shell(
                         .spawn((
                             Button,
                             Node {
-                                padding: UiRect::axes(Val::Px(6.0), Val::Px(2.0)),
-                                margin: UiRect::left(Val::Px(4.0)),
+                                padding: UiRect::axes(
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
+                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
+                                ),
+                                margin: UiRect::left(Val::Px(
+                                    crate::gui::style::UiSpacing::SPACE_XS,
+                                )),
                                 flex_shrink: 0.0,
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
-                            BorderColor::all(palette.bevy_border_subtle()),
+                            BorderColor::all(Color::NONE),
                             OpsStripZone::Minimap,
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("▣ MAP"),
-                                TextFont::from_font_size(11.0).with_font(font.clone()),
+                                Text::new("Map"),
+                                TextFont::from_font_size(
+                                    crate::gui::style::UiSpacing::TYPE_BODY,
+                                )
+                                .with_font(font.clone()),
                                 TextColor(palette.bevy_accent_terminal()),
                                 OpsStripMinimapToggleLabel,
                             ));

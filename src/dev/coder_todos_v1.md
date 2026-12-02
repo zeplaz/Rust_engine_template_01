@@ -123,7 +123,7 @@ debug text over the map, per-window chrome. Do UI-2 / UI-3 before the air-defenc
 |:---|:---|:---|:---|
 | UI-0 | Fire Control: invisible resize zones + cursor, 1 px divider (no corner squares) | S | **DONE** 12-01 (eye check pending) |
 | UI-1 | Style tokens (type, spacing, frames, accent rule, button states) | S | **DONE** 12-02 — `UiSpacing` + `UiPalette` + `widgets` token surface; strip/tray/rail consts read tokens; full strip/tray rebuild remains UI-2/UI-3 |
-| UI-2 | Top strip rebuild: grouped icon pills, words not codes at every width | M | **OPEN** |
+| UI-2 | Top strip rebuild: grouped icon pills, words not codes at every width | M | **DONE** 12-02 — readable Day/Weather/Power/Intel/Alerts/Map; no compact `r0.0` codes |
 | UI-3 | Bottom tray rebuild: one tab row, header controls, no `Diag` in play | M | **DONE** 12-02 — underline tabs; Objectives/View/chevron header-right; Diag gone |
 | UI-4 | Left rail: fitted icon + label, clear selected state | S | **OPEN** |
 | UI-5 | No unframed text over the map; remove `cursor -` readout; tidy viewport outline | S | **OPEN** |

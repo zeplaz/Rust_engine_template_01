@@ -77,12 +77,13 @@ pub fn format_tactical_wx_line(sample: &WeatherSample) -> String {
 
 #[must_use]
 pub fn format_ops_power_derate_line(pct: f32, wind_factor: f32, solar_factor: f32) -> String {
+    // UI-2: words, not `PWR` codes.
     if wind_factor < 0.95 {
-        format!("PWR  {pct:.0}%  (wind)")
+        format!("Power · {pct:.0}% (wind)")
     } else if solar_factor < 0.95 {
-        format!("PWR  {pct:.0}%  (solar)")
+        format!("Power · {pct:.0}% (solar)")
     } else {
-        format!("PWR  {pct:.0}%")
+        format!("Power · {pct:.0}%")
     }
 }
 

@@ -204,20 +204,12 @@ pub fn ops_strip_alert_tier_counts(log: &PlayerEventLog) -> (usize, usize) {
 
 #[must_use]
 pub fn format_ops_strip_alert_badge_v2(p0: usize, p1: usize) -> String {
-    if p0 > 0 {
-        if p0 > 99 {
-            "◆99+".to_string()
-        } else {
-            format!("◆{p0}")
-        }
-    } else if p1 > 0 {
-        if p1 > 99 {
-            "▲99+".to_string()
-        } else {
-            format!("▲{p1}")
-        }
+    // UI-2: numeric badge only (severity colour lives on the chrome, not a glyph prefix).
+    let n = if p0 > 0 { p0 } else { p1 };
+    if n > 99 {
+        "99+".to_string()
     } else {
-        "◆0".to_string()
+        format!("{n}")
     }
 }
 
@@ -234,7 +226,7 @@ pub fn format_ops_strip_alerts_line(n_missions: usize, log: &PlayerEventLog) -> 
             .find(|r| r.severity == PlayerEventSeverity::Crit && r.dispatch_ok)
         {
             return format!(
-                "{badge}  ALERTS  {n} · {}",
+                "Alerts · {n} · {}",
                 short_label(&row.label, 24)
             );
         }
@@ -247,13 +239,13 @@ pub fn format_ops_strip_alerts_line(n_missions: usize, log: &PlayerEventLog) -> 
             .find(|r| r.severity == PlayerEventSeverity::Warn && r.dispatch_ok)
         {
             return format!(
-                "{badge}  ALERTS  {n} · {}",
+                "Alerts · {n} · {}",
                 short_label(&row.label, 24)
             );
         }
     }
-    let _ = n_missions;
-    format!("{badge}  ALERTS  {n}")
+    let _ = (n_missions, badge);
+    format!("Alerts · {n}")
 }
 
 pub fn clear_player_event_crit_unread(log: &mut PlayerEventLog) {

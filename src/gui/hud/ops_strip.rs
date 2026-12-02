@@ -145,10 +145,15 @@ fn request_intel_focus(
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OpsStripZoneLinesSet;
 
+/// UI-2 — readable clock line (no `T+` / `v=` codes). Day = 86400 sim-seconds at 1 Hz clock.
 #[must_use]
 pub fn format_sim_tick_line(tick: u64, paused: bool, speed: f32) -> String {
-    let run = if paused { "PAUSE" } else { "RUN" };
-    format!("T+{:05}  {:<5}  v={:.1}x", tick, run, speed)
+    let day = tick / 86_400 + 1;
+    let tod = tick % 86_400;
+    let hh = tod / 3_600;
+    let mm = (tod % 3_600) / 60;
+    let run = if paused { "Paused" } else { "Running" };
+    format!("Day {day} · {hh:02}:{mm:02} · ×{speed:.0} · {run}")
 }
 
 #[derive(Default, Clone)]
@@ -232,10 +237,15 @@ fn update_ops_strip_zone_lines_system(
     );
     if cache.intel_fp != Some(intel_fp) {
         cache.intel_fp = Some(intel_fp);
+        let congestion = log.map(|l| l.congestion_proxy).unwrap_or(0.0);
         cache.intel_line = format!(
-            "INTEL  routes {}  c {:.2}",
-            if policy.apply_routing_congestion { "on" } else { "off" },
-            log.map(|l| l.congestion_proxy).unwrap_or(0.0),
+            "Intel · routes {} · load {:.0}%",
+            if policy.apply_routing_congestion {
+                "on"
+            } else {
+                "off"
+            },
+            (congestion * 100.0).clamp(0.0, 999.0),
         );
         for mut t in qs.p2().iter_mut() {
             crate::gui::style::widgets::set_text_if_changed(&mut t, cache.intel_line.clone());
@@ -259,25 +269,35 @@ fn update_ops_strip_zone_lines_system(
     };
     if cache.weather_fp != Some(weather_fp) {
         cache.weather_fp = Some(weather_fp);
-        let compact = window
+        // UI-2: never emit compact codes (`r0.0`); drop detail before inventing raw numbers.
+        let narrow = window
             .single()
-            .map(|w| w.width() < 1920.0)
+            .map(|win| win.width() < 1280.0)
             .unwrap_or(false);
-        cache.weather_line = if compact {
-            format!(
-                "WX r{:.1} s{:.1}",
-                w.map(|s| s.rain).unwrap_or(0.0),
-                w.map(|s| s.snow).unwrap_or(0.0),
-            )
-        } else if let Some(r) = read.filter(|r| r.ready) {
-            format!("WX  {}", format_tactical_wx_line(&r.display))
+        cache.weather_line = if let Some(r) = read.filter(|r| r.ready) {
+            if narrow {
+                let rain = r.display.rain_mm_h;
+                let wind = r.display.wind_mps.length();
+                if rain > 0.05 {
+                    format!("Weather · rain {rain:.0} mm/h")
+                } else if wind > 0.5 {
+                    format!("Weather · wind {wind:.0} m/s")
+                } else {
+                    "Weather · clear".into()
+                }
+            } else {
+                format!("Weather · {}", format_tactical_wx_line(&r.display))
+            }
         } else {
-            format!(
-                "WX  r {:.2}  s {:.2}  f {:.2}",
-                w.map(|s| s.rain).unwrap_or(0.0),
-                w.map(|s| s.snow).unwrap_or(0.0),
-                w.map(|s| s.fog).unwrap_or(0.0),
-            )
+            let rain = w.map(|s| s.rain).unwrap_or(0.0);
+            let snow = w.map(|s| s.snow).unwrap_or(0.0);
+            if snow > 0.05 {
+                format!("Weather · snow {:.0}%", snow * 100.0)
+            } else if rain > 0.05 {
+                format!("Weather · rain {:.0}%", rain * 100.0)
+            } else {
+                "Weather · —".into()
+            }
         };
         for mut t in qs.p3().iter_mut() {
             crate::gui::style::widgets::set_text_if_changed(&mut t, cache.weather_line.clone());
@@ -455,9 +475,9 @@ fn sync_ops_strip_zone_hover_system(
 #[must_use]
 pub fn format_ops_strip_alert_badge(count: usize) -> String {
     if count > 99 {
-        "◆99+".to_string()
+        "99+".to_string()
     } else {
-        format!("◆{count}")
+        format!("{count}")
     }
 }
 
@@ -481,7 +501,11 @@ fn sync_ops_strip_minimap_label(
     if !minimap.is_changed() {
         return;
     }
-    let label = if minimap.visible && !minimap.minimized { "▣ MAP" } else { "◻ MAP" };
+    let label = if minimap.visible && !minimap.minimized {
+        "Map · On"
+    } else {
+        "Map"
+    };
     for mut line in &mut text {
         crate::gui::style::widgets::set_text_if_changed(&mut line, label);
     }
@@ -492,14 +516,19 @@ mod tests {
     use super::*;
     #[test]
     fn sim_tick_line_format() {
-        assert_eq!(format_sim_tick_line(42, false, 1.0), "T+00042  RUN    v=1.0x");
+        assert_eq!(
+            format_sim_tick_line(42, false, 1.0),
+            "Day 1 · 00:00 · ×1 · Running"
+        );
+        assert!(format_sim_tick_line(90_000, true, 10.0).contains("Paused"));
+        assert!(format_sim_tick_line(90_000, true, 10.0).starts_with("Day 2"));
     }
 
     #[test]
-    fn ops_strip_alert_badge_diamond_and_count() {
-        assert_eq!(format_ops_strip_alert_badge(0), "◆0");
-        assert_eq!(format_ops_strip_alert_badge(42), "◆42");
-        assert_eq!(format_ops_strip_alert_badge(100), "◆99+");
+    fn ops_strip_alert_badge_count_only() {
+        assert_eq!(format_ops_strip_alert_badge(0), "0");
+        assert_eq!(format_ops_strip_alert_badge(42), "42");
+        assert_eq!(format_ops_strip_alert_badge(100), "99+");
     }
 
 }
