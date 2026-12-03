@@ -112,9 +112,12 @@ def run_game(
 ) -> list[str]:
     env = dict(os.environ)
     # DamFlood isolation seed is fixed in harness (77); don't let a random WORLD_GEN_SEED fight it.
-    damish = _scene_cli(scene) == "dam" or (
-        scenario is not None
-        and ("dam_flood" in scenario or "dam_valley" in scenario)
+    # AD-9 `dam_flood_ad_*` scenarios intentionally vary seeds for band capture.
+    scenario_l = (scenario or "").replace("\\", "/").lower()
+    ad_band_capture = "dam_flood_ad" in scenario_l
+    damish = (not ad_band_capture) and (
+        _scene_cli(scene) == "dam"
+        or ("dam_flood" in scenario_l or "dam_valley" in scenario_l)
     )
     world_seed = "77" if damish else seed
     env.update({

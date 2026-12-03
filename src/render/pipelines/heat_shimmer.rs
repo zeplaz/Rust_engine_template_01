@@ -234,9 +234,8 @@ struct HeatMaskPassSet;
 
 fn ensure_screen_heat_mask_size(
     tex: Option<Res<SimulationMapTexture>>,
-    images: Res<Assets<Image>>,
+    mut images: ResMut<Assets<Image>>,
     mut mask: ResMut<ScreenHeatMaskGpu>,
-    mut images_mut: ResMut<Assets<Image>>,
 ) {
     let Some(tex) = tex else {
         return;
@@ -273,7 +272,7 @@ fn ensure_screen_heat_mask_size(
     };
     image.data = Some(vec![0u8; (w * h * 4) as usize]);
     image.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
-    mask.image = images_mut.add(image);
+    mask.image = images.add(image);
     mask.width = w;
     mask.height = h;
 }

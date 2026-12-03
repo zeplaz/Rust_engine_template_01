@@ -111,9 +111,8 @@ fn sync_air_threat_edge_pills_system(
     snap: Option<Res<AirPictureSnapshot>>,
     desired: Option<Res<MapCameraDesiredRes>>,
     roots: Query<Entity, With<AirThreatEdgePillRoot>>,
-    existing: Query<(Entity, &AirThreatEdgePill)>,
+    mut existing: Query<(Entity, &mut AirThreatEdgePill)>,
     mut labels: Query<(&ChildOf, &mut Text), With<AirThreatEdgePillLabel>>,
-    mut pills_mut: Query<&mut AirThreatEdgePill>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>),
 ) {
     let Ok(root) = roots.single() else {
@@ -165,15 +164,22 @@ fn sync_air_threat_edge_pills_system(
         }
     }
 
-    for (e, pill) in &existing {
-        if !wanted.iter().any(|(id, _, _, _)| *id == pill.track_id) {
-            commands.entity(e).despawn();
-        }
+    let stale: Vec<Entity> = existing
+        .iter()
+        .filter(|(_, pill)| !wanted.iter().any(|(id, _, _, _)| *id == pill.track_id))
+        .map(|(e, _)| e)
+        .collect();
+    for e in stale {
+        commands.entity(e).despawn();
     }
 
     for (id, tile, edge, label) in &wanted {
-        if let Some((e, _)) = existing.iter().find(|(_, p)| p.track_id == *id) {
-            if let Ok(mut pill) = pills_mut.get_mut(e) {
+        let existing_e = existing
+            .iter()
+            .find(|(_, p)| p.track_id == *id)
+            .map(|(e, _)| e);
+        if let Some(e) = existing_e {
+            if let Ok((_, mut pill)) = existing.get_mut(e) {
                 pill.tile = *tile;
             }
             for (parent, mut text) in &mut labels {
