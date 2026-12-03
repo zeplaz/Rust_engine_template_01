@@ -1,21 +1,24 @@
-//! D1 — drone / air mission intent (AO + packages + MissionBook). No free-flying airframe entities.
+//! D1 — drone / air mission intent (AO + packages + MissionBook).
 //!
 //! Player/AI **enqueue** only ([`MissionIntentQueue`]); [`step_drone_missions_system`] is the sole
 //! writer of [`MissionBook`] / [`DroneCombatModifiers`]. Sorties are automated under weather
-//! envelopes; presentation hints are additive for D8 fidelity upgrades.
+//! envelopes; **DR-1** successful sorties enqueue physical flights via [`DroneSortieLaunchQueue`].
 //!
-//! Plan: [`plan_drone_subsystem_fit_v1.md`](../dev/plan_drone_subsystem_fit_v1.md).
+//! Plan: [`plan_drone_subsystem_fit_v1.md`](../dev/plan_drone_subsystem_fit_v1.md) ·
+//! [`plan_drone_families_v1.md`](../dev/plan_drone_families_v1.md) DR-1.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+use super::ballistics::MissileBallisticWind;
 use super::capability_toe::MissileClass;
 use super::drone_doctrine::{doctrine_effect_scale, FactionDroneDoctrine};
 use crate::research::{ids as research_ids, ResearchCapabilityBook};
 use super::formation::{CombatClock, Formation};
 use super::missile_supply::{pulse_missile_sorties, MissilePackage, MissileSortieDump};
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 use crate::systems::atmosphere::AtmosphereFrame;
 use crate::systems::fire::ChunkSmokeField;
 use crate::systems::sim_attention::SimAttentionFrame;
@@ -391,6 +394,7 @@ fn effective_sensor(pkg: &DronePackage, research: &ResearchCapabilityBook) -> Se
 }
 
 /// Pulse sorties for all active drone AOs (pure-ish core for tests + system).
+/// Returns physical flight launches (DR-1) for successful sorties.
 pub fn pulse_drone_sorties(
     book: &mut MissionBook,
     mods: &mut DroneCombatModifiers,
@@ -401,7 +405,7 @@ pub fn pulse_drone_sorties(
     doctrine: &FactionDroneDoctrine,
     smoke_by_chunk: Option<&HashMap<IVec2, f32>>,
     faction_allowed: &dyn Fn(u8) -> bool,
-) {
+) -> Vec<DroneSortieLaunch> {
     *mods = DroneCombatModifiers::default();
     book.presentation_hints.clear();
 
@@ -416,11 +420,13 @@ pub fn pulse_drone_sorties(
     let cells = UVec2::splat(SMOKE_SAMPLE_CELLS_PER_CHUNK);
     let empty_smoke = HashMap::new();
     let smoke_map = smoke_by_chunk.unwrap_or(&empty_smoke);
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
 
     let mut recon_ok = 0u32;
     let mut fpv_ok = 0u32;
     let mut cruise_ok = 0u32;
     let mut cuas_ok = 0u32;
+    let mut launches = Vec::new();
 
     for ao in aos {
         if ao.paused || !faction_allowed(ao.faction_slot) {
@@ -446,7 +452,7 @@ pub fn pulse_drone_sorties(
         let Some((idx, _)) = best else {
             continue;
         };
-        let (_, _f, pkg) = &mut packages[idx];
+        let (launcher_e, f, pkg) = &mut packages[idx];
         let modality = effective_modality(pkg, ao.role, research);
         let sensor = effective_sensor(pkg, research);
         let profile = tuning.profile_or_default(ao.role.air_ops_profile());
@@ -514,6 +520,26 @@ pub fn pulse_drone_sorties(
         if matches!(ao.mission, DroneMissionKind::CuasScreen) {
             cuas_ok += 1;
         }
+
+        // DR-1: physical flight so radars / engagement can see the airframe.
+        let origin_xz = Vec2::new(f.tile.x as f32 + 0.5, f.tile.y as f32 + 0.5) * tm;
+        let target_xz = Vec2::new(c.x as f32 + 0.5, c.y as f32 + 0.5) * tm;
+        let wind_opt = stations.filter(|s| s.ready).map(|_| MissileBallisticWind {
+            sample,
+            drift_coef: 0.35,
+            max_wind_mps: 25.0,
+        });
+        // Only enqueue when path has length (same tile → skip zero-range).
+        if (target_xz - origin_xz).length_squared() > 1.0 {
+            launches.push(DroneSortieLaunch {
+                faction_slot: ao.faction_slot,
+                origin_xz,
+                target_xz,
+                role: ao.role,
+                wind: wind_opt,
+                launcher_id: Some(launcher_e.to_bits()),
+            });
+        }
     }
 
     // D6: doctrine scales strike effects per first active AO faction (or slot 0).
@@ -536,6 +562,7 @@ pub fn pulse_drone_sorties(
     mods.cuas_intercepts = cuas_ok;
     let cut = (0.12 * cuas_ok as f32).min(raw_cruise);
     mods.cruise_threat = (raw_cruise - cut).clamp(0.0, 1.0);
+    launches
 }
 
 fn doctrine_for_book(
@@ -554,6 +581,36 @@ fn refresh_dump(book: &MissionBook, dump: &mut DroneMissionDump) {
     dump.ao_count = book.drone_aos.len() as u32;
     dump.sorties_aborted_wx = book.sorties_aborted_wx;
     dump.sorties_ok = book.sorties_ok;
+}
+
+/// One successful drone sortie → physical flight (DR-1).
+#[derive(Clone, Debug)]
+pub struct DroneSortieLaunch {
+    pub faction_slot: u8,
+    pub origin_xz: Vec2,
+    pub target_xz: Vec2,
+    pub role: DroneRole,
+    pub wind: Option<MissileBallisticWind>,
+    pub launcher_id: Option<u64>,
+}
+
+/// Drained by [`apply_drone_sortie_launches_system`] into [`FlightLaunchQueue`].
+#[derive(Resource, Default, Debug)]
+pub struct DroneSortieLaunchQueue {
+    pub pending: Vec<DroneSortieLaunch>,
+}
+
+/// Metres/step + warhead stub by role (DR-1 v1 profiles).
+#[must_use]
+fn drone_flight_params(role: DroneRole) -> (f32, f32, f32, f32, bool) {
+    // speed_m_per_step, blast_radius_m, peak_damage, penetration_m, is_decoy
+    match role {
+        DroneRole::ReconLoiter => (48.0, 0.5, 0.0, 0.0, false),
+        DroneRole::FpvStrike | DroneRole::SwarmMember => (64.0, 8.0, 25.0, 0.5, false),
+        DroneRole::MedAttack => (72.0, 16.0, 45.0, 1.0, false),
+        DroneRole::AttritCruise => (80.0, 24.0, 70.0, 1.5, false),
+        DroneRole::Interceptor => (96.0, 4.0, 10.0, 0.2, false),
+    }
 }
 
 /// Cross-domain sense for drone/missile pulses (RULE-NARROW-SYSTEMS §3.4).
@@ -629,6 +686,7 @@ pub struct MissionStepWriters<'w> {
     pub dump: ResMut<'w, DroneMissionDump>,
     pub missile_dump: ResMut<'w, MissileSortieDump>,
     pub launch_q: ResMut<'w, super::missile_supply::MissileSortieLaunchQueue>,
+    pub drone_launch_q: ResMut<'w, DroneSortieLaunchQueue>,
 }
 
 /// Mission-domain reads + one published sense frame (CQ-69).
@@ -684,7 +742,7 @@ pub fn step_drone_missions_system(
             .iter_mut()
             .map(|(e, f, p)| (*e, &*f, p))
             .collect();
-        pulse_drone_sorties(
+        let drone_launches = pulse_drone_sorties(
             &mut w.book,
             &mut w.mods,
             &mut refs,
@@ -695,6 +753,7 @@ pub fn step_drone_missions_system(
             Some(smoke_by_chunk),
             &allow,
         );
+        w.drone_launch_q.pending.extend(drone_launches);
     }
 
     for (e, _, p) in &rows {
@@ -737,6 +796,46 @@ pub fn step_drone_missions_system(
 
     w.dump.samples = w.dump.samples.wrapping_add(1);
     refresh_dump(&w.book, &mut w.dump);
+}
+
+/// DR-1: enqueue drone flights from successful sorties (separate system — SystemParam budget).
+pub fn apply_drone_sortie_launches_system(
+    mut launch_q: ResMut<DroneSortieLaunchQueue>,
+    mut flights: Option<ResMut<super::ballistics::FlightLaunchQueue>>,
+    mut audio: Option<ResMut<crate::audio::AudioOneShotQueue>>,
+) {
+    if launch_q.pending.is_empty() {
+        return;
+    }
+    let launches = std::mem::take(&mut launch_q.pending);
+    let Some(flights) = flights.as_mut() else {
+        return;
+    };
+    for launch in launches {
+        if let Some(audio) = audio.as_mut() {
+            audio.push_combat(
+                crate::audio::AudioOneShotKind::MissileLaunch,
+                launch.origin_xz,
+            );
+        }
+        let (speed, radius, damage, pen, is_decoy) = drone_flight_params(launch.role);
+        flights.enqueue(super::ballistics::FlightLaunchRequest {
+            origin: launch.origin_xz,
+            target: launch.target_xz,
+            speed_m_per_step: speed,
+            blast_radius_m: radius,
+            peak_damage: damage,
+            penetration_m: pen,
+            kind: super::ballistics::BallisticKind::Missile,
+            class: crate::combat::flight_kinematics::FlightClass::DroneOneway,
+            faction_slot: launch.faction_slot,
+            launcher_id: launch.launcher_id,
+            wind: launch.wind,
+            interceptor: None,
+            is_decoy,
+            manoeuvre_amp_m: 0.0,
+        });
+    }
 }
 
 /// FIDELITY-1: enqueue flights + audio from missile sorties (separate system — SystemParam budget).
@@ -826,7 +925,7 @@ mod tests {
         pkg.modality = LinkModality::SatRelay;
         let e = Entity::from_bits(1);
         let mut rows = vec![(e, &f, &mut pkg)];
-        pulse_drone_sorties(
+        let _ = pulse_drone_sorties(
             &mut book,
             &mut mods,
             &mut rows,
@@ -875,7 +974,7 @@ mod tests {
         let mut pkg = DronePackage::with_count(DroneRole::FpvStrike, 2);
         let e = Entity::from_bits(3);
         let mut rows = vec![(e, &f, &mut pkg)];
-        pulse_drone_sorties(
+        let _ = pulse_drone_sorties(
             &mut book,
             &mut mods,
             &mut rows,
@@ -930,7 +1029,7 @@ mod tests {
         let mut rows = vec![(e, &f, &mut pkg)];
         let mut research = ResearchCapabilityBook::default();
         research.unlock(crate::research::ids::MANUF_CRUISE_LINE);
-        pulse_drone_sorties(
+        let _ = pulse_drone_sorties(
             &mut book,
             &mut mods,
             &mut rows,
@@ -958,7 +1057,7 @@ mod tests {
         let mut smoke = HashMap::new();
         // AO centroid (5,5) → chunk (0,0) at 16 cells/chunk.
         smoke.insert(IVec2::ZERO, 1.0);
-        pulse_drone_sorties(
+        let _ = pulse_drone_sorties(
             &mut book,
             &mut mods,
             &mut rows,
@@ -971,6 +1070,80 @@ mod tests {
         );
         assert!(book.sorties_aborted_wx >= 1);
         assert_eq!(pkg.count(DroneRole::FpvStrike), 2, "aborted sortie does not expend");
+    }
+
+    #[test]
+    fn successful_fpv_sortie_enqueues_drone_flight() {
+        let mut book = MissionBook::default();
+        book.drone_aos.insert(1, ao(1, DroneRole::FpvStrike));
+        let mut mods = DroneCombatModifiers::default();
+        // Offset from AO centroid (5,5) so origin≠target and launch is enqueued.
+        let f = Formation::new(0, UnitKind::Infantry, IVec2::new(0, 0));
+        let mut pkg = DronePackage::with_count(DroneRole::FpvStrike, 2);
+        let e = Entity::from_bits(42);
+        let mut rows = vec![(e, &f, &mut pkg)];
+        let launches = pulse_drone_sorties(
+            &mut book,
+            &mut mods,
+            &mut rows,
+            &AirOpsTuning::default(),
+            None,
+            &ResearchCapabilityBook::default(),
+            &FactionDroneDoctrine::default(),
+            None,
+            &|_| true,
+        );
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0].role, DroneRole::FpvStrike);
+        assert_eq!(launches[0].launcher_id, Some(42));
+    }
+
+    #[test]
+    fn apply_drone_sortie_launches_fills_ballistics() {
+        use crate::audio::AudioOneShotQueue;
+        use crate::combat::ballistics::{
+            apply_flight_queues_system, BallisticFlightBook, FlightClass, FlightGuideQueue,
+            FlightKillQueue, FlightLaunchQueue,
+        };
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<DroneSortieLaunchQueue>()
+            .init_resource::<FlightLaunchQueue>()
+            .init_resource::<FlightKillQueue>()
+            .init_resource::<FlightGuideQueue>()
+            .init_resource::<BallisticFlightBook>()
+            .init_resource::<AudioOneShotQueue>()
+            .add_systems(
+                Update,
+                (
+                    apply_drone_sortie_launches_system,
+                    apply_flight_queues_system,
+                )
+                    .chain(),
+            );
+        app.world_mut()
+            .resource_mut::<DroneSortieLaunchQueue>()
+            .pending
+            .push(DroneSortieLaunch {
+                faction_slot: 1,
+                origin_xz: Vec2::new(2.0, 3.0),
+                target_xz: Vec2::new(40.0, 50.0),
+                role: DroneRole::FpvStrike,
+                wind: None,
+                launcher_id: Some(7),
+            });
+        app.update();
+        assert!(app
+            .world()
+            .resource::<DroneSortieLaunchQueue>()
+            .pending
+            .is_empty());
+        let book = app.world().resource::<BallisticFlightBook>();
+        assert_eq!(book.flights.len(), 1);
+        assert_eq!(book.flights[0].class, FlightClass::DroneOneway);
+        assert!((book.flights[0].speed_m_per_step - 64.0).abs() < 1e-3);
+        assert_eq!(book.flights[0].faction_slot, 1);
     }
 
     #[test]

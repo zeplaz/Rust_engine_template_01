@@ -49,6 +49,16 @@ pub struct CoverageRingPresent {
     pub ew: bool,
 }
 
+/// In-flight body cue for PixelWorld3D (AD-6).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BallisticBodyPresent {
+    pub pos_m: Vec2,
+    pub alt_m: f32,
+    /// Ground-track velocity direction (XZ), may be zero.
+    pub vel_dir: Vec2,
+    pub role: BallisticTrailRole,
+}
+
 /// View/HUD sample of ballistic activity (sole writer: [`publish_ballistic_present_system`]).
 #[derive(Resource, Debug, Default, Clone)]
 pub struct BallisticPresentFrame {
@@ -57,6 +67,8 @@ pub struct BallisticPresentFrame {
     pub trail_segments: Vec<(Vec2, Vec2)>,
     /// AD-6 typed trails.
     pub trails: Vec<BallisticTrailSeg>,
+    /// AD-6 elevated bodies for PixelWorld.
+    pub bodies: Vec<BallisticBodyPresent>,
     /// Recent flashes (metres, age_s).
     pub impacts: Vec<(Vec2, f32)>,
     pub flashes: Vec<BallisticFlash>,
@@ -88,6 +100,7 @@ pub(crate) fn publish_ballistic_present_system(
 
     frame.trail_segments.clear();
     frame.trails.clear();
+    frame.bodies.clear();
     frame.coverage_rings.clear();
     // OP-8: a short tail behind each projectile only.
     const TAIL_M: f32 = 160.0;
@@ -101,6 +114,13 @@ pub(crate) fn publish_ballistic_present_system(
         } else {
             BallisticTrailRole::Threat
         };
+        let vel_xz = Vec2::new(f.vel3.x, f.vel3.z);
+        frame.bodies.push(BallisticBodyPresent {
+            pos_m: f.pos,
+            alt_m: f.pos3.y,
+            vel_dir: vel_xz.normalize_or_zero(),
+            role,
+        });
         let flown = (f.pos - f.origin).length();
         if flown > 1.0 {
             let dir = (f.pos - f.origin).normalize_or_zero();

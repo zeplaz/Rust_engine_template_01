@@ -27,7 +27,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 | **Research / eng** | **PLAN-ENGINEERING-QUALITY-FLOWS** EQ-0…5 **ADOPTED** 12-02 | Hybrid DP flows + doctrine + Eng window/tray | `research/engineering.rs`, `gui/hud/engineering_console.rs` |
 | **Ops residual** | dam `perf.debug.*` baseline compare · bridge/powerhouse eye · #24 warnings | cheap, operator-gated | playcheck / lib warnings |
 
-**Do not start yet:** DR-1 (needs AD-1 + catalog) · WS-1 (after PH-1) · U-6 Blender (after U-2/U-5).
+**Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-2/U-5). DR-1 flights landed; DR-0 catalog still open.
 
 ---
 
@@ -195,7 +195,7 @@ end-game Pk. Test bed: a separate `dam_flood_ad` scenario (DF matrix untouched).
 | AD-3 | Interceptor sites + magazines + resupply; stop spending SAMs as strike sorties | M | **DONE** 12-02 — `InterceptorSite`/`SiteMagazine` · catalog buildings · SAMs not strike |
 | AD-4 | Engagement, PN guidance, end game, debris, channels | L | **DONE** 12-02 — PN + seeded Pk + channels (debris residual) |
 | AD-5 | Hard threats: manoeuvre, hypersonic, decoys; ABM vs SRBM | M | **DONE** 12-02 — weave amp · decoy flag · class Pk table (bands → AD-9) |
-| AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **DONE** 12-02 — typed trails + alt stroke · intercept flashes · coverage rings on 2D map · combat event log; PixelWorld 3D bodies residual |
+| AD-6 | 3D missiles / interceptors with altitude, flashes, coverage domes | M | **DONE** 12-02 — 2D + PixelWorld elevated bodies/trails (`BallisticPresentFrame`); click-to-pan residual |
 | AD-7 | Placement preview: radar horizon + envelope while placing | M | **DONE** 12-02 — `AirDefensePlacementPreview` ghost rings (horizon-clamped); terrain LOS shading residual |
 | AD-8 | Site card: tracks, engagements, magazine, why it leaked | S–M | **DONE** 12-02 — AD section on facility card · weapons hold/free queue · `AirLeakEventLog` |
 | AD-11 | Air defence UI on existing surfaces: AIR pill, Air tray tab (tracks, sites, leak reasons, elevation profile), world lenses, minimap air layer | M | **DONE** 12-02 — `AirPictureSnapshot` · AIR pill · Air tray · coverage/arcs lenses · minimap air markers (PixelWorld coverage paint residual → AD-6/7) |
@@ -209,7 +209,7 @@ decoys, glide kits), faction variants as data, per-faction research + retooling,
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
 | DR-0 | Unified `air_vehicles_v1.ron` (missiles + drones + glide); catalog ids replace `DroneRole` / `MissileClass` arrays | M | **OPEN** (with AD-1) |
-| DR-1 | Drones as physical flights (after AD-0) | M | **OPEN** |
+| DR-1 | Drones as physical flights (after AD-0) | M | **DONE** 12-02 — `DroneSortieLaunchQueue` → `FlightClass::DroneOneway`; DR-0 catalog ids residual |
 | DR-2 | Research v2: per faction, prerequisites, cost / time, `UnlockResearch`; fixes "nothing ever unlocks" (`manuf.cruise_line`) | M | **DONE** — `ResearchCommandQueue` + driver unlock `uas.owa_jet` / `manuf.cruise_line`; plants gate per faction slot |
 | DR-3 | Production lines + retooling by catalog id; drone stock in starts / scenarios | M | **OPEN** |
 | DR-4 | Faction variants (data deltas) + per-faction catalogs | S | **OPEN** |

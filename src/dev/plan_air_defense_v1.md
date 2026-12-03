@@ -149,7 +149,7 @@ hit-to-kill), reaction time, base Pk table by target class, cost. Magazines reus
 | **AD-4** | **Engagement + guidance + end game**: scheduler, interceptor flights with PN + g limit, closest-approach kill, seeded Pk, debris, shoot-look-shoot / salvo, channels | L | AD-3 | **DONE** 12-02 — PN + Pk + channels; debris residual |
 | **AD-1b** | **Minimal salvo-planning AI** (decision 12-01: AI from early, not only AD-10): the attacking faction picks targets (dam, powerhouse, bridge, town terrace) by value, and builds staggered / mixed salvos (cruise + decoys to soak channels, then faster / higher threats) from its magazine; deterministic per seed; scenario flag scripted vs AI | M | AD-1 (fuller with AD-5) | **DONE** 12-02 — `AirAttackPlanner` / `plan_ai_salvo_wave` |
 | **AD-5** | **Hard threats**: terminal manoeuvre, sustained weave, hypersonic glide, decoys; ABM terminal vs SRBM / quasi-ballistic | M | AD-4 | **DONE** 12-02 core flags + Pk table; bands → AD-9 |
-| **AD-6** | **Presentation**: missiles and interceptors as 3D bodies / trails **with altitude** in PixelWorld; boost plumes; intercept flash + debris; coverage domes; 2D map tracks; event log "intercepted / leaked" with click-to-pan | M | AD-4 | **DONE** 12-02 — 2D map typed trails/coverage/intercept flash + combat log; PixelWorld 3D bodies / click-to-pan residual |
+| **AD-6** | **Presentation**: missiles and interceptors as 3D bodies / trails **with altitude** in PixelWorld; boost plumes; intercept flash + debris; coverage domes; 2D map tracks; event log "intercepted / leaked" with click-to-pan | M | AD-4 | **DONE** 12-02 — 2D + PixelWorld elevated bodies/trails from `BallisticPresentFrame`; click-to-pan residual |
 | **AD-7** | **Placement preview**: radar horizon / masked-sector shading and envelope rings while placing a radar or interceptor site | M | AD-2 | **DONE** 12-02 — ghost coverage rings + horizon clamp by mast/tile proxy; masked-sector shading residual |
 | **AD-8** | **Site card + controls**: tracks, engagements, magazine, channels, coverage; weapons hold / free; priority asset pick (the dam) | S–M | AD-4 | **DONE** 12-02 — facility-card AD section + hold/free via command queue + leak/skip log; priority-asset picker residual |
 | **AD-11** | **Air defence UI on existing surfaces** (design §10): (a) top-strip **AIR pill** + off-screen threat pills; (b) world **lenses** (coverage at an altitude band, arcs + predicted intercepts + debris circles) in PixelWorld and the 2D map via the overlay tray; (c) bottom-tray **Air tab** (tracks table, sites strip, altitude band, leak reasons, elevation profile of the selected track); (d) **minimap air layer** (EW cones, fire-control rings, tracks, defended assets) | M | (a, d) AD-2; (b, c) AD-4 | **DONE** 12-02 — AIR pill + Air tab + `AirPictureSnapshot` + lens flags + minimap air markers; PixelWorld coverage paint / off-screen edge pills residual with AD-6/7 |
@@ -480,7 +480,7 @@ stateDiagram-v2
 | AD-3 sites + magazines | ✅ | SAMs no longer spent as strike sorties |
 | AD-4 engagement, PN, Pk, channels | ✅ | intercept debris → `BlastIntent` (altitude-scaled) |
 | AD-5 hard threats | ✅ | weave, decoy flag, class Pk table |
-| AD-6 presentation | 🟡 | 2D done; PixelWorld 3D bodies, click-to-pan |
+| AD-6 presentation | 🟡 | 2D + PixelWorld elevated bodies/trails shipped; click-to-pan residual |
 | AD-7 placement preview | 🟡 | ghost rings + horizon clamp shipped; masked-sector / terrain shading residual |
 | AD-8 site card | ✅ | hold/free + priority dam cycle + leak copy |
 | AD-9 scoring | 🟡 | good/bad scenarios + `score_ad_bands.py` shipped; 3-seed playcheck capture residual |
@@ -492,5 +492,5 @@ stateDiagram-v2
 
 1. ~~**Terrain line of sight**~~ — **DONE** 12-02: `terrain_los` heightfield ray + `RadarLosCache` (radar × coarse cell), invalidated by `GroundDeltaJournal`.
 2. ~~**Intercept debris**~~ — **DONE** 12-02: reduced fragment `BlastIntent` under kill point (`EngagementBook::pending_debris` → drain).
-3. **3D view** has no missile / interceptor bodies yet — the 2D map carries the read.
-4. **Drones** are still counts, not flights (drone plan DR-1), so radars cannot see them.
+3. ~~**3D view** missile / interceptor bodies~~ — **DONE** 12-02: PixelWorld `ballistics` layer (elevated bodies + trail stubs from `BallisticPresentFrame`).
+4. ~~**Drones** as counts only~~ — **DONE** 12-02 (DR-1): successful sorties enqueue `FlightClass::DroneOneway` via `DroneSortieLaunchQueue` → `FlightLaunchQueue`; scalars remain until DR-7.

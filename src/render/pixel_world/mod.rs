@@ -22,6 +22,7 @@
 
 use bevy::prelude::*;
 
+mod ballistics;
 mod camera;
 mod destruction_mask;
 mod field;
@@ -209,6 +210,7 @@ impl Plugin for PixelWorldViewPlugin {
                     layers::sync_pixel_world_units,
                     layers::sync_pixel_world_ghost,
                     layers::sync_pixel_world_fronts,
+                    ballistics::sync_pixel_world_ballistics,
                     layers::sync_pixel_world_paths,
                     power::sync_pixel_world_power,
                     roads::publish_pixel_world_road_surface,

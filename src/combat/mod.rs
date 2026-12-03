@@ -98,9 +98,10 @@ pub use weather::{
 };
 pub use weather_poll_sites::gather_weather_poll_sites;
 pub use drone_missions::{
-    apply_missile_sortie_launches_system, publish_mission_sense_frame_system, pulse_drone_sorties,
-    step_drone_missions_system, AirOpZone, DroneAo, DroneCombatModifiers, DroneMissionDump,
-    DroneMissionKind, DronePackage, script_group_package_intents, DroneRole, MissionBook,
+    apply_drone_sortie_launches_system, apply_missile_sortie_launches_system,
+    publish_mission_sense_frame_system, pulse_drone_sorties, step_drone_missions_system, AirOpZone,
+    DroneAo, DroneCombatModifiers, DroneMissionDump, DroneMissionKind, DronePackage,
+    script_group_package_intents, DroneRole, DroneSortieLaunch, DroneSortieLaunchQueue, MissionBook,
     MissionIntent, MissionIntentQueue, MissionSenseFrame,
 };
 pub use drone_doctrine::{doctrine_preferred_role, FactionDroneDoctrine};
@@ -270,6 +271,7 @@ impl Plugin for CombatPlugin {
             .init_resource::<MissileCargoDemandBook>()
             .init_resource::<MissileSortieDump>()
             .init_resource::<MissileSortieLaunchQueue>()
+            .init_resource::<DroneSortieLaunchQueue>()
             .init_resource::<BlastCasualtyQueue>()
             .init_resource::<PersonnelRestockBook>()
             .init_resource::<FrontStockPoolFrame>()
@@ -305,7 +307,10 @@ impl Plugin for CombatPlugin {
         )
         .add_systems(
             Update,
-            apply_missile_sortie_launches_system
+            (
+                apply_missile_sortie_launches_system,
+                apply_drone_sortie_launches_system,
+            )
                 .after(step_drone_missions_system)
                 .before(combat_resolve_system)
                 .in_set(crate::strategic::StrategicFieldPipeline::ZoneAndReadModel),
