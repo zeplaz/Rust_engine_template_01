@@ -26,6 +26,17 @@ CLASS_KEYS = (
 )
 
 
+def _series_last(v) -> int | None:
+    """Fidelity series are `{first,last,max,min}` dicts; also accept bare numbers."""
+    if v is None:
+        return None
+    if isinstance(v, dict):
+        if "last" in v:
+            return int(float(v["last"]))
+        return None
+    return int(float(v))
+
+
 def _counter_maps(dump: dict) -> tuple[dict[str, int], dict[str, int]]:
     """Return (intercepted_by_class, leaked_by_class)."""
     # Prefer fidelity AD series if present.
@@ -34,12 +45,20 @@ def _counter_maps(dump: dict) -> tuple[dict[str, int], dict[str, int]]:
         ix = {}
         leak = {}
         for k in CLASS_KEYS:
-            ik = fid.get(f"ad_intercepted_{k}")
-            lk = fid.get(f"ad_leaked_{k}")
+            ik = _series_last(fid.get(f"ad_intercepted_{k}"))
+            lk = _series_last(fid.get(f"ad_leaked_{k}"))
             if ik is not None:
-                ix[k] = int(ik)
+                ix[k] = ik
             if lk is not None:
-                leak[k] = int(lk)
+                leak[k] = lk
+        # Total-only dumps: synthesize cruise leak when class leaks absent.
+        if not leak:
+            total_leak = _series_last(fid.get("ad_leaked_total"))
+            total_ix = _series_last(fid.get("ad_intercepted_total"))
+            if total_leak is not None:
+                leak["cruise_subsonic"] = total_leak
+            if total_ix is not None:
+                ix.setdefault("cruise_subsonic", total_ix)
         if ix or leak:
             return ix, leak
 

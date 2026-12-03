@@ -14,11 +14,11 @@
             (origin: (212, 196), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
             (origin: (100, 180), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: Some("missile_battery_v1")),
             (origin: (158, 220), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: Some("missile_battery_v1")),
-            // Good AD: EW on approach ridge, medium SAM + SHORAD + ABM under the corridor / forward of dam (~160,160).
-            (origin: (158, 198), width: 3, depth: 3, archetype: "RadarSite", catalog_id: Some("radar_early_warning_v1")),
-            (origin: (154, 188), width: 5, depth: 5, archetype: "MilitaryBase", catalog_id: Some("sam_site_medium_v1")),
-            (origin: (164, 178), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: Some("shorad_site_v1")),
-            (origin: (148, 182), width: 5, depth: 5, archetype: "MilitaryBase", catalog_id: Some("abm_site_v1")),
+            // Good AD: 3×3 on proven-dry pads (large footprints were clipping water).
+            (origin: (150, 220), width: 3, depth: 3, archetype: "RadarSite", catalog_id: Some("radar_early_warning_v1")),
+            (origin: (100, 172), width: 3, depth: 3, archetype: "MilitaryBase", catalog_id: Some("sam_site_medium_v1")),
+            (origin: (212, 188), width: 3, depth: 3, archetype: "MilitaryBase", catalog_id: Some("shorad_site_v1")),
+            (origin: (90, 172), width: 3, depth: 3, archetype: "MilitaryBase", catalog_id: Some("abm_site_v1")),
         ],
         formations: [
             (kind: "Infantry", tile: (200, 196), missiles: None),
