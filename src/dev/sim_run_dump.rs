@@ -189,6 +189,16 @@ impl SimRunDumpState {
                     "main_ms": h.main_ms,
                     "outside_main_ms": h.outside_main_ms,
                     "tick": h.sim_tick,
+                    "scoped_sum_ms": h.scoped_sum_ms,
+                    "unscoped_main_ms": h.unscoped_main_ms,
+                    "cpu_pre_egui_ms": h.cpu_pre_egui_ms,
+                    "cpu_egui_ms": h.cpu_egui_ms,
+                    "cpu_post_egui_ms": h.cpu_post_egui_ms,
+                    "gpu_gap_ms": h.gpu_gap_ms,
+                    "post_render_gap_ms": h.post_render_gap_ms,
+                    "unattributed_gap_ms": h.unattributed_gap_ms,
+                    "update_ms": h.update_ms,
+                    "before_world_repr_ms": h.before_world_repr_ms,
                     "scopes": h.scopes.iter().filter(|(l, _)| !l.is_empty())
                         .map(|(l, ms)| json!({ "label": l, "ms": ms })).collect::<Vec<_>>(),
                 })

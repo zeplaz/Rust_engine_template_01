@@ -113,6 +113,11 @@ pub fn stall_watch_enabled() -> bool {
     if stall_span_debug_enabled() || frame_perf_verbose() {
         return true;
     }
+    // Playcheck / sim dump: keep schedule spans warm so hitch records can name the 5s gap
+    // (quiet DamFlood turns terminal STALL lines off, but dump still needs the numbers).
+    if crate::dev::sim_run_dump::sim_dump_enabled(None) {
+        return true;
+    }
     crate::dev::test_run_instrumentation::instrumentation_stall_spans()
         && crate::dev::test_run_instrumentation::stall_terminal_logging_enabled()
 }

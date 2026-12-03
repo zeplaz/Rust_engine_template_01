@@ -38,6 +38,20 @@ pub struct HitchRecord {
     pub outside_main_ms: f32,
     pub sim_tick: u64,
     pub scopes: [(&'static str, f32); HITCH_TOP_SCOPES],
+    /// Sum of `scopes` ms (instrumented hotspots only).
+    pub scoped_sum_ms: f32,
+    /// `main − scoped_sum`: schedule time with no PerfScope (often the real stall body).
+    pub unscoped_main_ms: f32,
+    pub cpu_pre_egui_ms: f32,
+    pub cpu_egui_ms: f32,
+    pub cpu_post_egui_ms: f32,
+    pub gpu_gap_ms: f32,
+    /// Frame-boundary gap (Last → next First): present / GPU / OS.
+    pub post_render_gap_ms: f32,
+    /// Large schedule gaps that no scope owns (see stall_watch).
+    pub unattributed_gap_ms: f32,
+    pub update_ms: f32,
+    pub before_world_repr_ms: f32,
 }
 
 /// PH-0: cumulative `PerfScope` ms across frames (label → (sum_ms, hits)).
@@ -117,6 +131,7 @@ pub fn detect_frame_hitches(
     wall: Res<FrameWallClock>,
     tick: Option<Res<SimTick>>,
     mut scope_ms: Option<ResMut<ScopeMsAccum>>,
+    stall_watch: Option<Res<super::stall_watch::FrameStallWatch>>,
 ) {
     let now = Instant::now();
     let scopes = take_frame_scopes();
@@ -134,13 +149,26 @@ pub fn detect_frame_hitches(
         return;
     }
     let main_ms = wall.stamped_wall_ms().min(dt_ms);
+    let top = scopes.top::<HITCH_TOP_SCOPES>();
+    let scoped_sum_ms = top.iter().map(|(_, ms)| *ms).sum::<f32>();
+    let spans = stall_watch.as_ref().map(|w| w.spans.clone());
     let record = HitchRecord {
         frame: log.frame,
         dt_ms,
         main_ms,
-        outside_main_ms: dt_ms - main_ms,
+        outside_main_ms: (dt_ms - main_ms).max(0.0),
         sim_tick: tick.map_or(0, |t| t.0),
-        scopes: scopes.top::<HITCH_TOP_SCOPES>(),
+        scopes: top,
+        scoped_sum_ms,
+        unscoped_main_ms: (main_ms - scoped_sum_ms).max(0.0),
+        cpu_pre_egui_ms: wall.cpu_pre_egui_ms,
+        cpu_egui_ms: wall.cpu_egui_ms,
+        cpu_post_egui_ms: wall.cpu_post_egui_ms,
+        gpu_gap_ms: wall.gpu_gap_ms,
+        post_render_gap_ms: spans.as_ref().map(|s| s.post_render_gap_ms).unwrap_or(0.0),
+        unattributed_gap_ms: spans.as_ref().map(|s| s.unattributed_gap_ms).unwrap_or(0.0),
+        update_ms: spans.as_ref().map(|s| s.update_ms).unwrap_or(0.0),
+        before_world_repr_ms: spans.as_ref().map(|s| s.before_world_repr_ms).unwrap_or(0.0),
     };
     log.this_frame = Some(record);
     log.hitches += 1;
@@ -158,13 +186,23 @@ pub fn detect_frame_hitches(
     let kind = if stall { "STALL" } else { "HITCH" };
     warn!(
         target: "hitch",
-        "{kind} frame={} dt={:.1}ms (>{:.0}) main={:.1}ms outside_main={:.1}ms tick={} top=[{} {:.1} | {} {:.1} | {} {:.1} | {} {:.1}] +{} unreported (worst {:.1}ms) total={}",
+        "{kind} frame={} dt={:.1}ms (>{:.0}) main={:.1}ms outside_main={:.1}ms tick={} scoped={:.1} unscoped={:.1} phases=[pre={:.1} egui={:.1} post={:.1} gpu_gap={:.1}] spans=[update={:.1} pre_repr={:.1} post_render={:.1} unattr={:.1}] top=[{} {:.1} | {} {:.1} | {} {:.1} | {} {:.1}] +{} unreported (worst {:.1}ms) total={}",
         record.frame,
         dt_ms,
         log.threshold_ms,
         main_ms,
         record.outside_main_ms,
         record.sim_tick,
+        record.scoped_sum_ms,
+        record.unscoped_main_ms,
+        record.cpu_pre_egui_ms,
+        record.cpu_egui_ms,
+        record.cpu_post_egui_ms,
+        record.gpu_gap_ms,
+        record.update_ms,
+        record.before_world_repr_ms,
+        record.post_render_gap_ms,
+        record.unattributed_gap_ms,
         s0.0, s0.1, s1.0, s1.1, s2.0, s2.1, s3.0, s3.1,
         log.unreported,
         log.unreported_worst_ms,
