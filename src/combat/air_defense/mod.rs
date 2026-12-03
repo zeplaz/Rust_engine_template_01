@@ -4,6 +4,8 @@
 //! tracks, site magazines / channels, and engagement scheduling; it only pushes
 //! [`FlightLaunchQueue`] / [`FlightKillQueue`] / [`FlightGuideQueue`].
 
+mod coverage;
+mod elevation_profile;
 mod engagement;
 mod leak_log;
 mod picture;
@@ -11,17 +13,27 @@ mod placement_preview;
 mod planner;
 mod scoring;
 mod sites;
+mod terrain_los;
 mod tracks;
 
 #[cfg(test)]
 mod tests_integration;
 
+pub use coverage::{
+    format_coverage_line, publish_air_coverage_system, AirCoverageBandRow, AirCoverageSnapshot,
+};
+pub use elevation_profile::{
+    build_elevation_profile, format_elevation_profile_block, publish_air_elevation_profiles_system,
+    AirElevationProfile, AirElevationProfileBook,
+};
 pub use engagement::{
-    closest_approach_miss_m, predict_intercept_point, proportional_nav_aim, seeded_pk_roll,
-    step_engagement_system, ActiveEngagement, EngagementBook,
+    closest_approach_miss_m, drain_intercept_debris_system, intercept_debris_intent,
+    predict_intercept_point, proportional_nav_aim, seeded_pk_roll, step_engagement_system,
+    ActiveEngagement, EngagementBook,
 };
 pub use leak_log::{
-    diagnose_unengaged_tracks_system, AirLeakEvent, AirLeakEventLog, AirLeakReason,
+    diagnose_unengaged_tracks_system, record_impact_leaks_system, AirLeakEvent, AirLeakEventLog,
+    AirLeakReason,
 };
 pub use picture::{
     flight_class_short, format_air_pill_line, format_air_tray_body, publish_air_picture_system,
@@ -44,6 +56,9 @@ pub use sites::{
     AirDefenseSiteCommand, AirDefenseSiteCommandQueue, InterceptorSite, RadarKind, RadarSite,
     SiteMagazine,
 };
+pub use terrain_los::{
+    invalidate_radar_los_cache_system, terrain_los_clear, terrain_los_clear_raw, RadarLosCache,
+};
 pub use tracks::{
     detect_tracks_system, radar_horizon_m, AirTrack, AirTrackBook, TrackQuality, RCS_REF_M2,
 };
@@ -64,16 +79,33 @@ impl Plugin for AirDefensePlugin {
             .init_resource::<AirLeakEventLog>()
             .init_resource::<AirDefenseSiteCommandQueue>()
             .init_resource::<AirDefensePlacementPreview>()
+            .init_resource::<RadarLosCache>()
+            .init_resource::<AirCoverageSnapshot>()
+            .init_resource::<AirElevationProfileBook>()
             .add_systems(
                 Update,
                 (
-                    ensure_air_defense_sites_system,
-                    drain_air_defense_site_commands_system,
-                    tick_air_attack_planner_system,
-                    detect_tracks_system,
-                    step_engagement_system,
-                    diagnose_unengaged_tracks_system,
-                    publish_air_picture_system,
+                    (
+                        invalidate_radar_los_cache_system,
+                        ensure_air_defense_sites_system,
+                        drain_air_defense_site_commands_system,
+                        tick_air_attack_planner_system,
+                        detect_tracks_system,
+                    )
+                        .chain(),
+                    (
+                        step_engagement_system,
+                        drain_intercept_debris_system,
+                        diagnose_unengaged_tracks_system,
+                        record_impact_leaks_system,
+                        publish_air_picture_system,
+                    )
+                        .chain(),
+                    (
+                        publish_air_coverage_system,
+                        publish_air_elevation_profiles_system,
+                    )
+                        .chain(),
                 )
                     .chain()
                     .after(SimControlSystemSet::AdvanceSimTick)

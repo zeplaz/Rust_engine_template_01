@@ -113,10 +113,11 @@ pub use ballistics::{
     FlightKillReason, FlightKillRequest, FlightLaunchQueue, FlightLaunchRequest, InterceptorKind,
 };
 pub use air_defense::{
-    format_air_pill_line, format_air_tray_body, AirAltitudeBand, AirAttackMode, AirAttackPlanner,
-    AirDefensePlugin, AirDefenseSiteCommand, AirDefenseSiteCommandQueue, AirLeakEvent,
-    AirLeakEventLog, AirLeakReason, AirPictureSiteRow, AirPictureSnapshot, AirPictureSummary,
-    AirTrackBook, EngagementBook, InterceptorSite, RadarSite,
+    flight_class_short, format_air_pill_line, format_air_tray_body, AirAltitudeBand, AirAttackMode,
+    AirAttackPlanner, AirCoverageSnapshot, AirDefensePlugin, AirDefenseSiteCommand,
+    AirDefenseSiteCommandQueue, AirElevationProfileBook, AirLeakEvent, AirLeakEventLog,
+    AirLeakReason, AirPictureSiteRow, AirPictureSnapshot, AirPictureSummary, AirTrackBook,
+    AirTrackLifecycle, EngagementBook, InterceptorSite, RadarSite,
 };
 pub use flight_kinematics::{FlightClass, FlightPhase};
 pub use missile_catalog::{

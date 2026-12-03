@@ -2,7 +2,10 @@
 
 use bevy::prelude::*;
 
+use super::coverage::{format_coverage_line, AirCoverageSnapshot};
+use super::elevation_profile::{format_elevation_profile_block, AirElevationProfileBook};
 use super::engagement::EngagementBook;
+use super::leak_log::AirLeakEventLog;
 use super::sites::{InterceptorSite, RadarKind, RadarSite, SiteMagazine};
 use super::tracks::{AirTrackBook, TrackQuality};
 use crate::combat::ballistics::InterceptorKind;
@@ -105,6 +108,8 @@ pub struct AirPictureSiteRow {
     pub magazine: u32,
     pub interceptor: Option<InterceptorKind>,
     pub weapons_hold: bool,
+    /// True when a priority defended asset is set on the launcher.
+    pub priority_set: bool,
     /// World tiles (gameplay).
     pub tile: Vec2,
     pub range_m: f32,
@@ -127,6 +132,8 @@ pub struct AirPictureSnapshot {
     pub tracks: Vec<AirPictureTrackRow>,
     pub sites: Vec<AirPictureSiteRow>,
     pub summary: AirPictureSummary,
+    /// Recent leak / skip lines for Air tab (from [`AirLeakEventLog`]).
+    pub recent_leak_lines: Vec<String>,
     pub revision: u64,
 }
 
@@ -150,6 +157,7 @@ pub fn publish_air_picture_system(
     tracks: Res<AirTrackBook>,
     engagements: Res<EngagementBook>,
     counters: Option<Res<AirDefenseCounters>>,
+    leak_log: Option<Res<AirLeakEventLog>>,
     radars: Query<(Entity, &RadarSite, &Transform)>,
     interceptors: Query<(Entity, &InterceptorSite, &SiteMagazine, &Transform)>,
     mut snap: ResMut<AirPictureSnapshot>,
@@ -216,6 +224,7 @@ pub fn publish_air_picture_system(
             magazine: 0,
             interceptor: None,
             weapons_hold: false,
+            priority_set: false,
             tile,
             range_m: radar.range_m,
         });
@@ -238,6 +247,7 @@ pub fn publish_air_picture_system(
             row.powered = site.powered;
             row.linked = site.linked;
             row.weapons_hold = site.weapons_hold;
+            row.priority_set = site.priority_asset.is_some();
             row.range_m = site.kind.max_range_m();
         } else {
             out_sites.push(AirPictureSiteRow {
@@ -253,6 +263,7 @@ pub fn publish_air_picture_system(
                 magazine: mag.rounds,
                 interceptor: Some(site.kind),
                 weapons_hold: site.weapons_hold,
+                priority_set: site.priority_asset.is_some(),
                 tile,
                 range_m: site.kind.max_range_m(),
             });
@@ -275,6 +286,24 @@ pub fn publish_air_picture_system(
         })
         .unwrap_or((0, 0));
 
+    let recent_leak_lines = leak_log
+        .as_deref()
+        .map(|log| {
+            log.events
+                .iter()
+                .rev()
+                .take(6)
+                .map(|e| {
+                    if e.track_or_flight_id > 0 {
+                        format!("T{} · {}", e.track_or_flight_id, e.reason.player_line())
+                    } else {
+                        e.reason.player_line().to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
     snap.tracks = out_tracks;
     snap.sites = out_sites;
     snap.summary = AirPictureSummary {
@@ -286,6 +315,7 @@ pub fn publish_air_picture_system(
         ready_interceptors: ready,
         sites_ready,
     };
+    snap.recent_leak_lines = recent_leak_lines;
     snap.revision = snap.revision.saturating_add(1);
 }
 
@@ -304,6 +334,8 @@ pub fn format_air_tray_body(
     snap: &AirPictureSnapshot,
     band: AirAltitudeBand,
     selected: Option<u64>,
+    coverage: Option<&AirCoverageSnapshot>,
+    profiles: Option<&AirElevationProfileBook>,
 ) -> String {
     let mut lines = Vec::new();
     lines.push(format!(
@@ -315,6 +347,9 @@ pub fn format_air_tray_body(
         band.label(),
         snap.summary.sites_ready,
     ));
+    if let Some(cov) = coverage {
+        lines.push(format_coverage_line(cov, band));
+    }
     lines.push("— tracks —".into());
     if snap.tracks.is_empty() {
         lines.push("no tracks".into());
@@ -352,14 +387,23 @@ pub fn format_air_tray_body(
             ));
         }
     }
-    if snap.summary.leaked_session > 0 {
+    if snap.summary.leaked_session > 0 || !snap.recent_leak_lines.is_empty() {
         lines.push(format!(
-            "— leaks —\nsession leaks {} · open site card for why",
+            "— leaks —\nsession {}",
             snap.summary.leaked_session
         ));
+        if snap.recent_leak_lines.is_empty() {
+            lines.push("  (reasons pending)".into());
+        } else {
+            for line in snap.recent_leak_lines.iter().take(5) {
+                lines.push(format!("  {line}"));
+            }
+        }
     }
     if let Some(id) = selected {
-        if let Some(t) = snap.tracks.iter().find(|t| t.id == id) {
+        if let Some(p) = profiles.and_then(|b| b.for_track(id)) {
+            lines.push(format_elevation_profile_block(p));
+        } else if let Some(t) = snap.tracks.iter().find(|t| t.id == id) {
             lines.push(format!(
                 "— profile T{} —\nalt {:.0} m · tile ({:.0},{:.0}) · class {}",
                 t.id,
@@ -396,8 +440,72 @@ mod tests {
 
     #[test]
     fn tray_body_empty_picture() {
-        let body = format_air_tray_body(&AirPictureSnapshot::default(), AirAltitudeBand::Low50, None);
+        let body = format_air_tray_body(
+            &AirPictureSnapshot::default(),
+            AirAltitudeBand::Low50,
+            None,
+            None,
+            None,
+        );
         assert!(body.contains("no tracks"));
         assert!(body.contains("50 m"));
+    }
+
+    #[test]
+    fn tray_body_lists_leak_reasons() {
+        let snap = AirPictureSnapshot {
+            summary: AirPictureSummary {
+                leaked_session: 2,
+                ..Default::default()
+            },
+            recent_leak_lines: vec![
+                "no rounds — resupply route".into(),
+                "impact leak — threat reached target".into(),
+            ],
+            ..Default::default()
+        };
+        let body = format_air_tray_body(&snap, AirAltitudeBand::Low50, None, None, None);
+        assert!(body.contains("— leaks —"));
+        assert!(body.contains("no rounds"));
+        assert!(body.contains("impact leak"));
+    }
+
+    #[test]
+    fn tray_body_includes_coverage_and_profile() {
+        use super::super::coverage::AirCoverageBandRow;
+        use super::super::elevation_profile::AirElevationProfile;
+        let cov = AirCoverageSnapshot {
+            bands: vec![AirCoverageBandRow {
+                band: AirAltitudeBand::Low50,
+                covered_cells: 9,
+                sites_contributing: 1,
+            }],
+            revision: 1,
+            ..Default::default()
+        };
+        let profiles = AirElevationProfileBook {
+            profiles: vec![AirElevationProfile {
+                track_id: 3,
+                flight_id: 3,
+                ground_spark: ".__-=#".repeat(4),
+                track_spark: "====".repeat(6),
+                track_alt_m: 50.0,
+                ground_min_m: 10.0,
+                ground_max_m: 80.0,
+                radar_fan_m: 12_000.0,
+            }],
+            revision: 1,
+        };
+        let snap = AirPictureSnapshot::default();
+        let body = format_air_tray_body(
+            &snap,
+            AirAltitudeBand::Low50,
+            Some(3),
+            Some(&cov),
+            Some(&profiles),
+        );
+        assert!(body.contains("coverage @ 50 m"));
+        assert!(body.contains("9 cells"));
+        assert!(body.contains("profile T3"));
     }
 }

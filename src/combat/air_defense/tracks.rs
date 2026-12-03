@@ -3,9 +3,12 @@
 use bevy::prelude::*;
 
 use super::sites::{RadarKind, RadarSite};
+use super::terrain_los::{terrain_los_clear, RadarLosCache};
 use crate::combat::ballistics::BallisticFlightBook;
 use crate::combat::missile_catalog::AirDefenseCounters;
 use crate::systems::sim_control::SimStepClock;
+use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
 
 /// Reference RCS (m²) for range scaling.
 pub const RCS_REF_M2: f32 = 1.0;
@@ -118,18 +121,23 @@ pub fn detection_range_m(r0: f32, rcs_m2: f32) -> f32 {
 pub fn detect_tracks_system(
     clock: Res<SimStepClock>,
     flights: Res<BallisticFlightBook>,
-    radars: Query<(&RadarSite, &Transform)>,
+    radars: Query<(Entity, &RadarSite, &Transform)>,
     mut tracks: ResMut<AirTrackBook>,
-    mut counters: Option<ResMut<AirDefenseCounters>>,
+    mut counters: ResMut<AirDefenseCounters>,
+    params: Option<Res<WorldGenParams>>,
+    heights: Option<Res<WorldGenDenseTerrainCache>>,
+    mut los_cache: ResMut<RadarLosCache>,
 ) {
     if clock.due == 0 {
         return;
     }
     let now = clock.steps;
     tracks.clear_stale(now, 30);
+    let params_ref = params.as_deref();
+    let heights_ref = heights.as_deref();
 
     let mut detected_new = 0u64;
-    for (radar, xf) in radars.iter() {
+    for (radar_e, radar, xf) in radars.iter() {
         if !radar.powered {
             continue;
         }
@@ -150,22 +158,23 @@ pub fn detect_tracks_system(
             if dist > r_det.min(horizon) {
                 continue;
             }
-            // Low cruise behind "ridge mask" proxy: if target alt < mast and dist > 0.55·horizon,
-            // EW still sees coarse; FC needs closer (placement matter without heightfield).
-            let masked = f.pos3.y < h_r * 0.5 && dist > horizon * 0.55;
+            // Heightfield LOS (cached coarse cell). Falls back to clear when no world params.
+            let los_ok = terrain_los_clear(
+                &mut los_cache,
+                radar_e,
+                radar_pos,
+                h_r,
+                f.pos,
+                f.pos3.y,
+                params_ref,
+                heights_ref,
+            );
+            if !los_ok {
+                continue;
+            }
             let (quality, from_ew, from_fc) = match radar.kind {
-                RadarKind::EarlyWarning => {
-                    if masked {
-                        continue; // ridge-masked low cruise — EW blind until closer
-                    }
-                    (TrackQuality::Coarse, true, false)
-                }
-                RadarKind::FireControl => {
-                    if masked && dist > radar.range_m * 0.35 {
-                        continue;
-                    }
-                    (TrackQuality::Engage, false, true)
-                }
+                RadarKind::EarlyWarning => (TrackQuality::Coarse, true, false),
+                RadarKind::FireControl => (TrackQuality::Engage, false, true),
             };
             let before = tracks.tracks.len();
             tracks.upsert(
@@ -188,9 +197,7 @@ pub fn detect_tracks_system(
         }
     }
     if detected_new > 0 {
-        if let Some(c) = counters.as_mut() {
-            c.detected = c.detected.saturating_add(detected_new);
-        }
+        counters.detected = counters.detected.saturating_add(detected_new);
     }
 }
 

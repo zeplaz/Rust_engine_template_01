@@ -36,6 +36,21 @@ impl AirLeakReason {
             Self::ImpactLeak => "impact leak",
         }
     }
+
+    /// Player-facing reason + short fix hint (§11.4).
+    #[must_use]
+    pub const fn player_line(self) -> &'static str {
+        match self {
+            Self::NoSite => "no site — build under the corridor",
+            Self::OutOfEnvelope => "out of envelope — move forward / ABM for arcs",
+            Self::ChannelsFull => "channels full — saturation",
+            Self::NoRounds => "no rounds — resupply route",
+            Self::WeaponsHold => "weapons hold — set weapons free",
+            Self::KinematicMiss => "kinematic miss — head-on siting / faster class",
+            Self::FuzePk => "fuze / Pk — salvo of 2",
+            Self::ImpactLeak => "impact leak — threat reached target",
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -68,6 +83,29 @@ impl AirLeakEventLog {
             .filter(|e| e.site.is_none_or(|s| s == site))
             .take(max)
             .collect()
+    }
+}
+
+/// Record ground impacts as ⛔ ImpactLeak (pairs with AD leak counters).
+pub fn record_impact_leaks_system(
+    clock: Res<SimStepClock>,
+    flights: Res<crate::combat::ballistics::BallisticFlightBook>,
+    mut log: ResMut<AirLeakEventLog>,
+    mut last_impacts: Local<u64>,
+) {
+    if flights.impacts <= *last_impacts {
+        return;
+    }
+    let delta = flights.impacts - *last_impacts;
+    *last_impacts = flights.impacts;
+    let now = clock.steps;
+    for _ in 0..delta.min(8) {
+        log.push(AirLeakEvent {
+            step: now,
+            track_or_flight_id: 0,
+            site: None,
+            reason: AirLeakReason::ImpactLeak,
+        });
     }
 }
 
@@ -165,6 +203,11 @@ fn diagnose_skip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::combat::air_defense::sites::{InterceptorSite, SiteMagazine};
+    use crate::combat::air_defense::tracks::{AirTrack, AirTrackBook, TrackQuality};
+    use crate::combat::ballistics::InterceptorKind;
+    use crate::combat::flight_kinematics::FlightClass;
+    use crate::systems::sim_control::SimStepClock;
 
     #[test]
     fn leak_log_caps_and_filters() {
@@ -180,5 +223,141 @@ mod tests {
         }
         assert!(log.events.len() <= LEAK_LOG_CAP);
         assert_eq!(log.recent_for_site(site, 3).len(), 3);
+    }
+
+    fn push_engage_track(book: &mut AirTrackBook, flight_id: u64, pos: Vec2, alt: f32) {
+        book.tracks.push(AirTrack {
+            id: flight_id,
+            flight_id,
+            faction_slot: 1,
+            owner_faction: 0,
+            pos_m: pos,
+            alt_m: alt,
+            vel_xz: Vec2::new(-100.0, 0.0),
+            class_guess: FlightClass::CruiseSubsonic,
+            quality: TrackQuality::Engage,
+            last_update_step: 1,
+            dwell: 1,
+            from_ew: false,
+            from_fc: true,
+            is_decoy_suspect: false,
+        });
+    }
+
+    fn ladder_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<AirTrackBook>()
+            .init_resource::<EngagementBook>()
+            .init_resource::<AirLeakEventLog>()
+            .init_resource::<SimStepClock>()
+            .add_systems(Update, diagnose_unengaged_tracks_system);
+        app
+    }
+
+    fn tick_due(app: &mut App) {
+        app.world_mut().resource_mut::<SimStepClock>().due = 1;
+        app.world_mut().resource_mut::<SimStepClock>().steps += 1;
+        app.update();
+    }
+
+    fn last_reason(app: &App) -> AirLeakReason {
+        app.world()
+            .resource::<AirLeakEventLog>()
+            .events
+            .back()
+            .expect("expected leak event")
+            .reason
+    }
+
+    #[test]
+    fn ladder_no_site() {
+        let mut app = ladder_app();
+        push_engage_track(
+            &mut app.world_mut().resource_mut::<AirTrackBook>(),
+            1,
+            Vec2::new(1_000.0, 0.0),
+            50.0,
+        );
+        tick_due(&mut app);
+        assert_eq!(last_reason(&app), AirLeakReason::NoSite);
+    }
+
+    #[test]
+    fn ladder_weapons_hold() {
+        let mut app = ladder_app();
+        let mut site = InterceptorSite::new(InterceptorKind::SamShort, 0);
+        site.weapons_hold = true;
+        app.world_mut().spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            site,
+            SiteMagazine::fresh(InterceptorKind::SamShort),
+        ));
+        push_engage_track(
+            &mut app.world_mut().resource_mut::<AirTrackBook>(),
+            2,
+            Vec2::new(2_000.0, 0.0),
+            50.0,
+        );
+        tick_due(&mut app);
+        assert_eq!(last_reason(&app), AirLeakReason::WeaponsHold);
+    }
+
+    #[test]
+    fn ladder_no_rounds() {
+        let mut app = ladder_app();
+        let mut mag = SiteMagazine::fresh(InterceptorKind::SamShort);
+        mag.rounds = 0;
+        app.world_mut().spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            InterceptorSite::new(InterceptorKind::SamShort, 0),
+            mag,
+        ));
+        push_engage_track(
+            &mut app.world_mut().resource_mut::<AirTrackBook>(),
+            3,
+            Vec2::new(2_000.0, 0.0),
+            50.0,
+        );
+        tick_due(&mut app);
+        assert_eq!(last_reason(&app), AirLeakReason::NoRounds);
+    }
+
+    #[test]
+    fn ladder_channels_full() {
+        let mut app = ladder_app();
+        let mut site = InterceptorSite::new(InterceptorKind::SamShort, 0);
+        site.channels_busy = site.channels_total;
+        app.world_mut().spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            site,
+            SiteMagazine::fresh(InterceptorKind::SamShort),
+        ));
+        push_engage_track(
+            &mut app.world_mut().resource_mut::<AirTrackBook>(),
+            4,
+            Vec2::new(2_000.0, 0.0),
+            50.0,
+        );
+        tick_due(&mut app);
+        assert_eq!(last_reason(&app), AirLeakReason::ChannelsFull);
+    }
+
+    #[test]
+    fn ladder_out_of_envelope_altitude() {
+        let mut app = ladder_app();
+        app.world_mut().spawn((
+            Transform::from_xyz(0.0, 0.0, 0.0),
+            InterceptorSite::new(InterceptorKind::SamShort, 0),
+            SiteMagazine::fresh(InterceptorKind::SamShort),
+        ));
+        // SHORAD max alt is low — put track way above envelope.
+        push_engage_track(
+            &mut app.world_mut().resource_mut::<AirTrackBook>(),
+            5,
+            Vec2::new(2_000.0, 0.0),
+            50_000.0,
+        );
+        tick_due(&mut app);
+        assert_eq!(last_reason(&app), AirLeakReason::OutOfEnvelope);
     }
 }

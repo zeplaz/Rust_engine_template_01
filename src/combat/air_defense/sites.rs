@@ -95,8 +95,10 @@ pub struct InterceptorSite {
     pub reaction_steps_left: u32,
     /// AD-8 — weapons hold (no new launches while set).
     pub weapons_hold: bool,
-    /// Optional priority defended asset (site entity); scheduler bias later.
+    /// Optional priority defended asset (dam / plant entity).
     pub priority_asset: Option<Entity>,
+    /// World metres XZ of [`Self::priority_asset`] (stamped on set for scheduler bias).
+    pub priority_pos_m: Option<Vec2>,
 }
 
 impl InterceptorSite {
@@ -112,6 +114,7 @@ impl InterceptorSite {
             reaction_steps_left: 0,
             weapons_hold: false,
             priority_asset: None,
+            priority_pos_m: None,
         }
     }
 
@@ -143,6 +146,7 @@ impl AirDefenseSiteCommandQueue {
 pub fn drain_air_defense_site_commands_system(
     mut queue: ResMut<AirDefenseSiteCommandQueue>,
     mut sites: Query<&mut InterceptorSite>,
+    transforms: Query<&Transform>,
 ) {
     if queue.pending.is_empty() {
         return;
@@ -163,6 +167,12 @@ pub fn drain_air_defense_site_commands_system(
             AirDefenseSiteCommand::SetPriorityAsset { site, asset } => {
                 if let Ok(mut s) = sites.get_mut(site) {
                     s.priority_asset = asset;
+                    s.priority_pos_m = asset.and_then(|e| {
+                        transforms
+                            .get(e)
+                            .ok()
+                            .map(|t| Vec2::new(t.translation.x, t.translation.z))
+                    });
                 }
             }
         }

@@ -5,7 +5,8 @@
 use bevy::prelude::*;
 
 use crate::combat::{
-    format_air_pill_line, format_air_tray_body, AirAltitudeBand, AirPictureSnapshot,
+    format_air_pill_line, format_air_tray_body, AirAltitudeBand, AirCoverageSnapshot,
+    AirElevationProfileBook, AirPictureSnapshot,
 };
 use crate::gui::style::UiPalette;
 use crate::gui::ui_gates::in_simulation_or_editor;
@@ -118,6 +119,8 @@ fn sync_ops_strip_air_pulse_system(
 fn sync_air_tray_body_system(
     tray: Res<ContextTrayState>,
     snap: Option<Res<AirPictureSnapshot>>,
+    coverage: Option<Res<AirCoverageSnapshot>>,
+    profiles: Option<Res<AirElevationProfileBook>>,
     lenses: Res<AirLensState>,
     mut body_q: Query<&mut Text, With<ContextTrayBodyLine>>,
 ) {
@@ -125,7 +128,13 @@ fn sync_air_tray_body_system(
         return;
     }
     let body = match snap.as_deref() {
-        Some(s) => format_air_tray_body(s, lenses.altitude_band, lenses.selected_track_id),
+        Some(s) => format_air_tray_body(
+            s,
+            lenses.altitude_band,
+            lenses.selected_track_id,
+            coverage.as_deref(),
+            profiles.as_deref(),
+        ),
         None => "AIR\n(waiting for air picture)".into(),
     };
     for mut text in &mut body_q {

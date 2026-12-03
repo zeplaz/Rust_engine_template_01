@@ -14,7 +14,15 @@ use crate::combat::capability_toe::MissileClass;
 use crate::combat::flight_kinematics::FlightClass;
 use crate::combat::missile_catalog::AirDefenseCounters;
 use crate::combat::missile_supply::MissilePackage;
+use crate::construction::{BlastIntent, BlastIntentQueue};
 use crate::systems::sim_control::SimStepClock;
+
+/// Fragment blast vs intact warhead (decision 12-01: light-to-moderate).
+const DEBRIS_RADIUS_FRAC: f32 = 0.35;
+const DEBRIS_DAMAGE_FRAC: f32 = 0.25;
+const DEBRIS_PEN_FRAC: f32 = 0.15;
+/// Altitude stretch: +100% radius per km, capped at ×3.
+const DEBRIS_ALT_SPREAD_PER_KM: f32 = 1.0;
 
 #[derive(Clone, Debug)]
 pub struct ActiveEngagement {
@@ -32,6 +40,35 @@ pub struct EngagementBook {
     pub active: Vec<ActiveEngagement>,
     /// Threat flight ids already allocated a channel this picture.
     pub committed_threats: Vec<u64>,
+    /// Pending fragment blasts from successful intercepts (drained → `BlastIntentQueue`).
+    pub pending_debris: Vec<BlastIntent>,
+}
+
+/// Build a reduced fragment blast under the kill point (altitude stretches fall-out).
+#[must_use]
+pub fn intercept_debris_intent(threat: &BallisticFlight) -> BlastIntent {
+    let alt_km = (threat.pos3.y.max(0.0) / 1_000.0).min(2.0);
+    let spread = 1.0 + alt_km * DEBRIS_ALT_SPREAD_PER_KM;
+    BlastIntent {
+        center_xz: threat.pos,
+        radius_m: (threat.blast_radius * DEBRIS_RADIUS_FRAC * spread).max(0.5),
+        damage: threat.peak_damage * DEBRIS_DAMAGE_FRAC,
+        penetration_m: threat.penetration_m * DEBRIS_PEN_FRAC,
+        source_flight: threat.id,
+    }
+}
+
+/// Drain intercept debris into the construction blast funnel (narrow sole writer).
+pub fn drain_intercept_debris_system(
+    mut book: ResMut<EngagementBook>,
+    mut blasts: Option<ResMut<BlastIntentQueue>>,
+) {
+    let Some(blasts) = blasts.as_mut() else {
+        return;
+    };
+    for intent in book.pending_debris.drain(..) {
+        blasts.enqueue(intent);
+    }
 }
 
 /// Forward-sim intercept point (constant vel threat, interceptor speed).
@@ -216,6 +253,7 @@ pub fn step_engagement_system(
 
     // Guide + end-game for active engagements.
     let mut resolved: Vec<usize> = Vec::new();
+    let mut new_debris: Vec<BlastIntent> = Vec::new();
     for (i, eng) in book.active.iter_mut().enumerate() {
         let Some(ix) = flights
             .flights
@@ -268,6 +306,7 @@ pub fn step_engagement_system(
                     flight_id: eng.interceptor_flight_id,
                     reason: FlightKillReason::SelfDestruct,
                 });
+                new_debris.push(intercept_debris_intent(th));
                 if let Some(c) = counters.as_mut() {
                     c.note_intercept(class_id_of(th));
                 }
@@ -303,6 +342,7 @@ pub fn step_engagement_system(
             book.committed_threats.retain(|id| *id != threat_id);
         }
     }
+    book.pending_debris.extend(new_debris);
 
     // Schedule new engagements from FC-quality tracks.
     let mut candidates: Vec<&AirTrack> = tracks
@@ -340,8 +380,8 @@ pub fn step_engagement_system(
             if !in_envelope(site.kind, pos, track) {
                 continue;
             }
-            // Prefer ABM vs ballistic / SAM vs cruise.
-            let score = match (site.kind, threat.class) {
+            // Prefer ABM vs ballistic / SAM vs cruise; boost if threat aims near priority asset.
+            let mut score = match (site.kind, threat.class) {
                 (InterceptorKind::AbmTerminal, FlightClass::SrbmBallistic) => 10.0,
                 (InterceptorKind::AbmTerminal, FlightClass::QuasiBallistic) => 9.0,
                 (InterceptorKind::AbmTerminal, FlightClass::HypersonicGlide) => 8.0,
@@ -351,6 +391,12 @@ pub fn step_engagement_system(
                 (InterceptorKind::SamShort, FlightClass::DroneOneway) => 8.0,
                 _ => 3.0,
             } - (track.pos_m - pos).length() * 1e-5;
+            if let Some(prio) = site.priority_pos_m {
+                let aim_err = (threat.target - prio).length();
+                if aim_err < 2_500.0 {
+                    score += 4.0 * (1.0 - aim_err / 2_500.0);
+                }
+            }
             if best.as_ref().is_none_or(|(_, _, _, s)| score > *s) {
                 best = Some((entity, site.kind, pos, score));
             }
@@ -463,5 +509,41 @@ mod tests {
         );
         assert!(aim.x < 1000.0);
         assert!(aim.x > 0.0);
+    }
+
+    #[test]
+    fn debris_is_fraction_of_warhead_and_grows_with_alt() {
+        let class = FlightClass::CruiseSubsonic;
+        let mut threat = BallisticFlight {
+            id: 7,
+            origin: Vec2::ZERO,
+            target: Vec2::ZERO,
+            pos: Vec2::new(100.0, 200.0),
+            pos3: Vec3::new(100.0, 0.0, 200.0),
+            vel3: Vec3::ZERO,
+            speed_m_per_step: 10.0,
+            blast_radius: 40.0,
+            peak_damage: 80.0,
+            penetration_m: 10.0,
+            kind: BallisticKind::Missile,
+            class,
+            faction_slot: 1,
+            launcher_id: None,
+            phase: crate::combat::flight_kinematics::FlightPhase::Cruise,
+            signature: class.default_signature(),
+            apogee_m: 0.0,
+            flight_time_s: 0.0,
+            wind: None,
+            interceptor: None,
+            is_decoy: false,
+            manoeuvre_amp_m: 0.0,
+        };
+        let low = intercept_debris_intent(&threat);
+        assert!((low.radius_m - 40.0 * DEBRIS_RADIUS_FRAC).abs() < 1e-3);
+        assert!((low.damage - 80.0 * DEBRIS_DAMAGE_FRAC).abs() < 1e-3);
+        assert_eq!(low.source_flight, 7);
+        threat.pos3.y = 1_000.0;
+        let high = intercept_debris_intent(&threat);
+        assert!(high.radius_m > low.radius_m * 1.5);
     }
 }

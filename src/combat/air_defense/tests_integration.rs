@@ -20,6 +20,7 @@ fn shorad_engages_nearby_cruise() {
         .init_resource::<FlightGuideQueue>()
         .init_resource::<AirTrackBook>()
         .init_resource::<EngagementBook>()
+        .init_resource::<RadarLosCache>()
         .init_resource::<AirDefenseCounters>()
         .init_resource::<SimStepClock>()
         .init_resource::<crate::audio::AudioOneShotQueue>()
@@ -28,6 +29,7 @@ fn shorad_engages_nearby_cruise() {
             (
                 detect_tracks_system,
                 step_engagement_system,
+                drain_intercept_debris_system,
                 apply_flight_queues_system,
                 step_ballistic_flights,
             )

@@ -2,7 +2,7 @@
   "schema": "ad_scoring_bands_v1",
   "plan": "PLAN-AIR-DEFENSE-v1 §5",
   "seeds": [1, 2, 3],
-  "note": "Kill-rate bands as fractions. Rust mirror: combat::air_defense::scoring. Tune after 3-seed dam_flood_ad good/bad runs.",
+  "note": "Kill-rate bands as fractions. Rust mirror: combat::air_defense::scoring. Scenarios: dam_flood_ad_good / dam_flood_ad_bad. Score: python tools/sim_review/score_ad_bands.py --placement good|bad <dump>. Capture: playcheck --scene dam --scenario assets/scenarios/tests/dam_flood_ad_good.scenario.ron --seeds 3 (same for _bad).",
   "bands": {
     "cruise_subsonic": { "good": [0.75, 0.95], "bad": [0.20, 0.50] },
     "srbm_ballistic": { "good": [0.60, 0.85], "bad": [0.10, 0.40] },

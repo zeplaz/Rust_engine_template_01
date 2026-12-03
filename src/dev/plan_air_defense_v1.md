@@ -269,97 +269,171 @@ Play-UI rule: the Air tab, AIR pill, lenses and minimap layer are player panels 
 | 🔒 | sole writer of that data |
 | 🎲 | seeded roll (deterministic per ids + step) |
 
-### 11.2 End-to-end flow
+### 11.2 Air defence — system overview: from launch to damage
 
-```text
- ATTACK SIDE                          FLIGHT DOMAIN 🔒 combat/ballistics.rs
- ───────────                          ─────────────────────────────────────
- ✅ Scripted waves                     ┌──────────────────────────────────────────────┐
-    LaunchSalvo{faction, origin,       │ BallisticFlightBook  (🔒 only writer)          │
-    class, count, interval, target}    │  BallisticFlight: id · pos3 (x,z,alt) · vel3  │
-    (dam_flood_ad.scenario.ron)        │   class (FlightClass) · faction · launcher    │
-           │                           │   phase (boost/mid/glide/cruise/terminal)     │
- ✅ AI salvo planner (AD-1b)           │   kind: Missile | Shell | Interceptor(kind)   │
-    AirAttackPlanner                   │  fixed sub-steps inside the 1 s sim step      │
-    mode Scripted | Ai                 │  profiles: cruise · ballistic arc · glide ·   │
-    plan_ai_salvo_wave(seed, wave)     │   terminal dive · weave (AD-5) · decoy flag   │
-    targets: dam · powerhouse ·        └───────▲──────────────▲─────────────┬─────────┘
-    bridge · town (by value)                   │              │             │ pos3 / vel3 each sub-step
-                                               │              │             │ (signature: RCS / IR; apogee)
-           │                                   │ ⇉ apply      │ ⇉ apply     ▼
-           ▼                                   │              │       ┌──────────────────────────┐
-   ⇉ FlightLaunchQueue ───────────────────────┘              │       │ SENSORS  tracks.rs        │
-     (threat launches)                                        │       │ RadarSite (sites.rs)      │
-                                                              │       │  RadarKind::EarlyWarning  │
- THREAT CATALOG ✅ assets/configs/combat/missiles_v1.ron       │       │  RadarKind::FireControl   │
-   cruise_subsonic   250 m/s  low   rcs 0.3                   │       │ detect if ALL hold:       │
-   cruise_supersonic 800 m/s  low   rcs 0.4                   │       │  range ≤ R0·(RCS/1)^¼     │
-   srbm_ballistic   1500 m/s  arc   rcs 0.8                   │       │   × weather × (1 − EW)    │
-   quasi_ballistic   arc + terminal jink                      │       │  radar horizon            │
-   hypersonic_glide  glide 30–40 km + weave                   │       │   4.12 km·(√h_r + √h_t)   │
-   drone_oneway      slow, low                                │       │  ⚠️ terrain LOS: approx   │
-   rocket_artillery  short arc                                │       │   (ridge mask w/o full    │
-   (→ unified air_vehicles_v1.ron in drone plan DR-0)         │       │    heightfield ray)       │
-                                                              │       └────────────┬─────────────┘
-                                                              │                    ▼
-                                                              │       ┌──────────────────────────┐
-                                                              │       │ AirTrackBook 🔒 (per faction)│
-                                                              │       │  AirTrack: flight id ·    │
-                                                              │       │   est. class · quality    │
-                                                              │       │  TrackQuality::Coarse (EW)│
-                                                              │       │  TrackQuality::Engage (FC)│
-                                                              │       │  lifecycle: Detected ▶    │
-                                                              │       │   Cued ▶ Tracked ▶ Engaged│
-                                                              │       └────────────┬─────────────┘
-                                                              │                    ▼
- DEFENCE SIDE  combat/air_defense/                            │       ┌──────────────────────────────────────┐
- ─────────────────────────────────                            │       │ ENGAGEMENT  engagement.rs             │
- ✅ InterceptorSite (sites.rs)                                 │       │ EngagementBook 🔒 / ActiveEngagement   │
-    shorad_site_v1     SamShort                               │       │ per site, per sub-step:               │
-    sam_site_medium_v1 SamMedium                              │       │  1 hostile? (FactionRelationBook)     │
-    abm_site_v1        AbmTerminal                            │       │  2 track quality = Engage? ── no ─▶ wait / ⛔
-    each: FC radar · channels · envelope ─────────────────────┼──────▶│  3 predict_intercept_point()          │
-    SiteMagazine (TOE refill by truck)                        │       │  4 in envelope? ───── no ─▶ ⛔ OutOfEnvelope
-    built through the construction funnel                     │       │  5 free channel? ──── no ─▶ ⛔ ChannelsFull
- ✅ AirDefenseSiteCommandQueue ⇉                               │       │  6 round in magazine? no ─▶ ⛔ NoRounds
-    SetWeaponsHold · ToggleWeaponsHold ·                      │       │  7 weapons free? ──── no ─▶ ⛔ WeaponsHold
-    SetPriorityAsset (🟡 picker UI residual)                  │       │  8 launch interceptor ─────────────┐  │
-                                                              │       └────────────────────────────────────┼──┘
-                                                              │                                            │
-                                ⇉ FlightLaunchQueue (interceptor) ◀────────────────────────────────────────┘
-                                ⇉ FlightGuideQueue  (PN aim each sub-step: proportional_nav_aim, g-limit)
-                                                              │
-                                                              ▼
-                              ┌────────────────────────────────────────────────────────┐
-                              │ END GAME  (closest approach)                            │
-                              │  miss = closest_approach_miss_m()                       │
-                              │  miss > lethal radius ─────────────▶ ⛔ KinematicMiss   │
-                              │  🎲 seeded_pk_roll(interceptor, threat, step) fails ─▶ ⛔ FuzePk
-                              │  else KILL ──▶ ⇉ FlightKillQueue{reason: Intercept} ────┼──▶ ballistics removes flight
-                              │             └─▶ debris fragment BlastIntent  🟡 residual│
-                              │  missed / no re-engage in time ─▶ threat continues      │
-                              └────────────────────────────────────────────────────────┘
-                                                              │ threat reaches target
-                                                              ▼
-                              ⛔ ImpactLeak ──▶ BlastIntentQueue ──▶ construction/blast.rs 🔒 (damage funnel)
-                                                 dam columns · powerhouse · sites · craters
+**What it shows:** every stage a threat passes through, the type that holds the data at each stage, and what travels on
+each arrow. **How to read it:** top to bottom is time; rounded blue pills are request queues (another domain asks, the
+owner applies); 🔒 marks the only system allowed to write that data.
 
- DIAGNOSIS  leak_log.rs                         PICTURE  picture.rs                     SCORING  scoring.rs
- ✅ diagnose_unengaged_tracks_system             ✅ publish_air_picture_system           ✅ AirDefenseCounters
-    AirLeakEventLog: AirLeakEvent{reason,        AirPictureSnapshot (read-only)          kill rate by class
-    track, site, time}                            ├ tracks: AirPictureTrackRow            rounds per kill
-    ⛔ NoSite (no site covers the track)          ├ sites:  AirPictureSiteRow             placement Good | Bad
-             │                                    ├ summary: inbound/tracked/engaged/     kill_rate_band()
-             │                                    │          killed/leaked/ready          ▶ sim_run_dump ad.*
-             │                                    └ band: Low50·Mid500·High5k·Strat30k    ▶ matrix ad.* rows
-             ▼                                              │                             ▶ ad_bands_v1.json
- PLAYER UI (reads snapshot + log only — never writes sim)  ▼                             🟡 3-seed good/bad capture
- ✅ AIR pill (top strip): inbound · tracks · ready         ✅ minimap air markers
- ✅ Air tray tab: tracks table · sites strip · leak reasons · altitude band
- ✅ site card AD section: channels · magazine · hold/free · leak log
- ✅ 2D map: typed trails + altitude stroke · intercept flash · coverage rings · combat log
- 🟡 PixelWorld 3D bodies / coverage paint / off-screen pills / click-to-pan (AD-6 / AD-11 residual)
- ⬜ AD-7 placement preview (radar horizon + envelope while placing)
+Colours: 🟩 shipped · 🟧 shipped with a residual · ⬜ open / waiting · 🟥 leak · 🟦 request queue · 🎲 seeded roll.
+
+```mermaid
+flowchart TB
+    subgraph ATK["🎯 Attack · air_defense/planner.rs · scenario"]
+        direction LR
+        SCR["Scripted waves<br/><i>LaunchSalvo step</i><br/>dam_flood_ad.scenario.ron"]:::done
+        AIP["AI salvo planner<br/><i>AirAttackPlanner</i><br/>Scripted | Ai · seeded"]:::done
+        CAT[("Threat catalog<br/><i>missiles_v1.ron → FlightClass</i><br/>7 classes")]:::done
+    end
+    Q1(["⇉ FlightLaunchQueue"]):::queue
+    FLT[("✈️ Flight book 🔒<br/><i>BallisticFlightBook</i><br/>pos3 · vel3 · phase · signature<br/>ballistics.rs")]:::done
+    subgraph SEN["📡 Sensors · tracks.rs"]
+        direction LR
+        EWR["Early-warning radar<br/><i>RadarSite · EarlyWarning</i><br/>long range · Coarse"]:::done
+        FCR["Fire-control radar<br/><i>RadarSite · FireControl</i><br/>Engage grade · terrain LOS ⚠️"]:::partial
+    end
+    TRK[("Track book 🔒<br/><i>AirTrackBook · AirTrack</i><br/>TrackQuality Coarse | Engage")]:::done
+    SITE["🏗️ Interceptor sites<br/><i>InterceptorSite + SiteMagazine</i><br/>SamShort · SamMedium · AbmTerminal"]:::done
+    CMD(["⇉ AirDefenseSiteCommandQueue<br/>hold / free · priority"]):::queue
+    ENG{{"🛡️ Engagement 🔒<br/><i>EngagementBook</i><br/>predict · check · launch"}}:::done
+    Q2(["⇉ FlightLaunchQueue<br/>⇉ FlightGuideQueue"]):::queue
+    EG{"💥 End game<br/>miss distance + 🎲 roll"}:::done
+    KILL(["⇉ FlightKillQueue<br/>reason Intercept"]):::queue
+    DEB["Debris fragment blast<br/><i>EngagementBook → BlastIntent</i>"]:::done
+    LEAK["⛔ Leak<br/><i>AirLeakReason</i>"]:::leak
+    BLAST["🏚️ Blast funnel 🔒<br/><i>BlastIntentQueue → blast.rs</i><br/>dam · powerhouse · sites"]:::done
+    PIC[("📊 Air picture<br/><i>AirPictureSnapshot</i><br/><i>AirLeakEventLog · AirDefenseCounters</i>")]:::done
+    UI["🖥️ Player UI · reads only<br/>AIR pill · Air tab · site card<br/>2D map · minimap · 3D bodies 🟧"]:::done
+
+    CAT -.->|class params| AIP
+    SCR -->|FlightLaunchRequest| Q1
+    AIP -->|FlightLaunchRequest| Q1
+    Q1 --> FLT
+    FLT -->|"pos3 / vel3 each sub-step"| SEN
+    SEN -->|"detections · range × RCS × weather × EW · horizon"| TRK
+    TRK -->|"AirTrack (Engage)"| ENG
+    SITE -->|"envelope · channels · rounds"| ENG
+    CMD -->|weapons hold| SITE
+    ENG -->|"interceptor launch + PN aim"| Q2
+    Q2 --> EG
+    EG -->|hit| KILL
+    KILL -->|fragments| DEB --> BLAST
+    ENG -->|cannot engage| LEAK
+    EG -->|miss| LEAK
+    LEAK -->|"ImpactLeak · BlastIntent"| BLAST
+    TRK -->|tracks| PIC
+    LEAK -->|AirLeakEvent| PIC
+    PIC -->|AirPictureSnapshot| UI
+
+    classDef done fill:#e6f4ea,stroke:#2e7d32,color:#1b3d1f
+    classDef partial fill:#fff4e0,stroke:#e08a00,color:#4a3000
+    classDef open fill:#eceff1,stroke:#78909c,color:#37474f,stroke-dasharray:4 3
+    classDef leak fill:#fdecea,stroke:#c62828,color:#5f1414
+    classDef queue fill:#e3f2fd,stroke:#1565c0,color:#0d2c54
+```
+
+### 11.2a Can this site shoot it? — engagement checks and leak reasons
+
+**What it shows:** the checks one site runs on one track, in order, every sub-step, and where the data for each check comes
+from. **How to read it:** follow "yes" left to right to a kill; every "no" drops to the red leak reason the player sees in
+the Air tab, site card and event log (`AirLeakReason`), with the player's fix. Dotted arrows are retries.
+
+```mermaid
+flowchart LR
+    T(["Track<br/><i>AirTrack</i>"]):::queue --> C0{"Seen by a site?<br/><i>RadarSite coverage</i>"}:::done
+    C0 -->|yes| C1{"Engage grade?<br/><i>TrackQuality::Engage</i>"}:::done
+    C1 -->|yes| C2{"In envelope?<br/><i>range + altitude<br/>vs interceptor class</i>"}:::done
+    C2 -->|yes| C3{"Free channel?<br/><i>InterceptorSite.channels</i>"}:::done
+    C3 -->|yes| C4{"Round left?<br/><i>SiteMagazine</i>"}:::done
+    C4 -->|yes| C5{"Weapons free?<br/><i>AirDefenseSiteCommand</i>"}:::done
+    C5 -->|yes| L["🚀 Launch interceptor<br/><i>FlightLaunchRequest</i><br/>then PN aim each sub-step"]:::done
+    L --> C6{"Miss ≤ lethal radius?<br/><i>closest_approach_miss_m</i>"}:::done
+    C6 -->|yes| C7{"🎲 Kill roll<br/><i>seeded_pk_roll(ids, step)</i><br/>Pk by class"}:::done
+    C7 -->|pass| K(["✅ Killed<br/><i>FlightKillRequest · Intercept</i>"]):::kill
+
+    C0 -->|no| R0["⛔ NoSite<br/>build under the corridor"]:::leak
+    C1 -->|no| W["⏳ wait for<br/>fire-control lock"]:::open
+    W -.-> C1
+    C2 -->|no| R2["⛔ OutOfEnvelope<br/>move forward / ABM for arcs"]:::leak
+    C3 -->|no| R3["⛔ ChannelsFull<br/>saturation"]:::leak
+    C4 -->|no| R4["⛔ NoRounds<br/>resupply route"]:::leak
+    C5 -->|no| R5["⛔ WeaponsHold<br/>set weapons free"]:::leak
+    C6 -->|no| R6["⛔ KinematicMiss<br/>weave · speed · tail chase"]:::leak
+    C7 -->|fail| R7["⛔ FuzePk<br/>salvo of 2"]:::leak
+    R6 -.->|time left: re-engage| C2
+    R7 -.->|time left: re-engage| C2
+
+    classDef done fill:#e6f4ea,stroke:#2e7d32,color:#1b3d1f
+    classDef open fill:#eceff1,stroke:#78909c,color:#37474f,stroke-dasharray:4 3
+    classDef leak fill:#fdecea,stroke:#c62828,color:#5f1414
+    classDef queue fill:#e3f2fd,stroke:#1565c0,color:#0d2c54
+    classDef kill fill:#c8e6c9,stroke:#1b5e20,color:#0b3d0e,font-weight:bold
+```
+
+### 11.2b One threat, one interceptor — message timeline
+
+**What it shows:** who talks to whom during a single engagement, in time order, with the queue or type carried by each
+message. **How to read it:** top to bottom is time; numbered arrows are messages; boxes are loops and alternatives.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as 🎯 Attacker<br/>planner / script
+    participant F as ✈️ Ballistics 🔒<br/>BallisticFlightBook
+    participant R as 📡 Radars<br/>RadarSite EW + FC
+    participant T as Track book 🔒<br/>AirTrackBook
+    participant E as 🛡️ Engagement 🔒<br/>EngagementBook
+    participant S as 🏗️ Site<br/>InterceptorSite
+    participant B as 🏚️ Blast funnel 🔒<br/>blast.rs
+
+    A->>F: FlightLaunchQueue · FlightLaunchRequest (class, target)
+    loop every sub-step (inside the 1 s sim step)
+        F->>F: advance pos3 / vel3 (profile, weave, phase)
+        F-->>R: flight positions + signature (RCS / IR)
+        R->>T: detection → AirTrack Coarse (EW) → Engage (FC)
+    end
+    T-->>E: AirTrack · TrackQuality::Engage
+    E->>E: predict_intercept_point()
+    E->>S: envelope · free channel · round · weapons free?
+    alt all checks pass
+        S-->>E: channel + round reserved (SiteMagazine)
+        E->>F: FlightLaunchQueue · interceptor (SamShort / SamMedium / AbmTerminal)
+        loop until closest approach
+            E->>F: FlightGuideQueue · PN aim (g-limited)
+        end
+        alt miss ≤ lethal radius AND 🎲 seeded_pk_roll passes
+            E->>F: FlightKillQueue · FlightKillReason::Intercept
+            E-)B: BlastIntent · debris fragments (planned)
+        else ⛔ KinematicMiss or ⛔ FuzePk
+            E->>E: AirLeakEventLog · re-engage if time allows
+        end
+    else ⛔ NoSite / OutOfEnvelope / ChannelsFull / NoRounds / WeaponsHold
+        E->>E: AirLeakEventLog · AirLeakEvent (reason, track, site)
+    end
+    opt threat still flying at its target
+        F->>B: BlastIntentQueue · ⛔ ImpactLeak
+    end
+```
+
+### 11.2c Track lifecycle — what the Air tab shows for each track
+
+**What it shows:** the states a track moves through (`AirTrackLifecycle` plus the final outcome) and what moves it on.
+**How to read it:** each arrow's label is the event or reason; a track always ends Killed or Leaked.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Detected: radar sees it<br/>range · RCS · horizon
+    Detected --> Cued: early-warning hands off<br/>(Coarse track)
+    Cued --> Tracked: fire-control locks<br/>(Engage quality)
+    Detected --> Tracked: fire-control sees it directly
+    Tracked --> Engaged: interceptor launched
+    Engaged --> Killed: miss ≤ lethal radius<br/>and 🎲 roll passes
+    Engaged --> Tracked: ⛔ KinematicMiss / FuzePk<br/>re-engage
+    Tracked --> Leaked: ⛔ OutOfEnvelope · ChannelsFull<br/>NoRounds · WeaponsHold
+    Detected --> Leaked: ⛔ NoSite / never Engage grade
+    Killed --> [*]: FlightKillQueue
+    Leaked --> [*]: ⛔ ImpactLeak at target
 ```
 
 ### 11.3 Info types (who owns what)
@@ -380,7 +454,7 @@ Play-UI rule: the Air tab, AIR pill, lenses and minimap layer are player panels 
 | `AirLeakEventLog` (`AirLeakReason`) | resource | leak diagnosis | Air tab, site card, event log | `air_defense/leak_log.rs` |
 | `AirPictureSnapshot` | resource (read-only snapshot) | picture | all UI | `air_defense/picture.rs` |
 | `AirDefenseCounters` | resource | engagement / ballistics | scoring, dump | `combat/missile_catalog.rs` |
-| `BlastIntentQueue` | request queue ⇉ | ballistics (impact), engagement (debris 🟡) | construction blast funnel | `construction/blast.rs` |
+| `BlastIntentQueue` | request queue ⇉ | ballistics (impact), engagement (debris) | construction blast funnel | `construction/blast.rs` |
 
 ### 11.4 Leak reasons ⛔ (`AirLeakReason`)
 
@@ -402,21 +476,21 @@ Play-UI rule: the Air tab, AIR pill, lenses and minimap layer are player panels 
 | AD-0 3D flights, sub-steps, queues | ✅ | DF launches still `cruise_subsonic` at legacy 180 / 128 m/step |
 | AD-1 catalog, `LaunchSalvo`, `dam_flood_ad` | ✅ | |
 | AD-1b AI salvo planner | ✅ | |
-| AD-2 radars + tracks | 🟡 | terrain LOS approximate |
+| AD-2 radars + tracks | ✅ | heightfield LOS + `RadarLosCache` (journal invalidate) |
 | AD-3 sites + magazines | ✅ | SAMs no longer spent as strike sorties |
-| AD-4 engagement, PN, Pk, channels | 🟡 | intercept debris |
+| AD-4 engagement, PN, Pk, channels | ✅ | intercept debris → `BlastIntent` (altitude-scaled) |
 | AD-5 hard threats | ✅ | weave, decoy flag, class Pk table |
 | AD-6 presentation | 🟡 | 2D done; PixelWorld 3D bodies, click-to-pan |
-| AD-7 placement preview | ⬜ | radar horizon + envelope while placing |
-| AD-8 site card | 🟡 | priority-asset picker |
-| AD-9 scoring | 🟡 | 3-seed good / bad playcheck capture |
-| AD-11 Air UI | 🟡 | PixelWorld coverage paint, off-screen pills |
+| AD-7 placement preview | 🟡 | ghost rings + horizon clamp shipped; masked-sector / terrain shading residual |
+| AD-8 site card | ✅ | hold/free + priority dam cycle + leak copy |
+| AD-9 scoring | 🟡 | good/bad scenarios + `score_ad_bands.py` shipped; 3-seed playcheck capture residual |
+| AD-11 Air UI | 🟡 | pills + elevation profile + band coverage grid shipped; PW coverage paint residual |
 | AD-10 AI defence building, EW jamming, upper-tier ABM | 💤 | post-v1 |
 | AD-12 theatre air console | 💤 | post-v1 |
 
 ### 11.6 Known gaps ⚠️
 
-1. **Terrain line of sight** is approximated; low cruise missiles masked by real ridges (DamFlood's lesson) need a heightfield ray (cache per radar × coarse cell, invalidated by `GroundDeltaJournal`).
-2. **Intercept debris** (decision 12-01: light-to-moderate fragment blast under the kill point) is not applied yet.
+1. ~~**Terrain line of sight**~~ — **DONE** 12-02: `terrain_los` heightfield ray + `RadarLosCache` (radar × coarse cell), invalidated by `GroundDeltaJournal`.
+2. ~~**Intercept debris**~~ — **DONE** 12-02: reduced fragment `BlastIntent` under kill point (`EngagementBook::pending_debris` → drain).
 3. **3D view** has no missile / interceptor bodies yet — the 2D map carries the read.
 4. **Drones** are still counts, not flights (drone plan DR-1), so radars cannot see them.

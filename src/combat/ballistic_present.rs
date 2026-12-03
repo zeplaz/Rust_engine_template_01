@@ -248,7 +248,7 @@ pub(crate) fn present_air_defense_kills_system(
                     category: PlayerEventCategory::Combat,
                     severity: PlayerEventSeverity::Warn,
                     target_ref: format!("air({:.0},{:.0})", pos.x, pos.y),
-                    label: format!("leaked · +{delta}"),
+                    label: format!("leaked · impact · +{delta}"),
                     effect_id: 0,
                     parent_id: None,
                     dispatch_ok: true,

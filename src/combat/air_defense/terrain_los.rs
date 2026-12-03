@@ -1,0 +1,259 @@
+//! AD-2 residual / §11.6#1 — terrain line-of-sight over the heightfield.
+//!
+//! Coarse cache: (radar entity, coarse cell of target) → clear/blocked.
+//! Invalidated when [`GroundDeltaJournal`] advances (epoch or seq).
+
+use bevy::prelude::*;
+use std::collections::HashMap;
+
+use crate::construction::terrain_conform::sample_height_norm;
+use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
+use crate::terrain::ground_deform::GroundDeltaJournal;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+/// Coarse cell size in world tiles (plan: ≈ 4 tiles).
+pub const LOS_COARSE_TILES: i32 = 4;
+/// Samples along the radar→target ground segment (excluding endpoints).
+const LOS_SAMPLES: u32 = 12;
+/// Metres the ray must clear above ground.
+const LOS_CLEARANCE_M: f32 = 2.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct LosKey {
+    radar_bits: u64,
+    cell_x: i32,
+    cell_z: i32,
+}
+
+/// Sole writer: [`invalidate_radar_los_cache_system`] + [`terrain_los_clear`] (detect path).
+#[derive(Resource, Debug, Default)]
+pub struct RadarLosCache {
+    journal_seq: u64,
+    journal_epoch: u64,
+    /// `true` = clear LOS, `false` = blocked by terrain.
+    cells: HashMap<LosKey, bool>,
+}
+
+impl RadarLosCache {
+    pub fn clear_all(&mut self) {
+        self.cells.clear();
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.cells.len()
+    }
+}
+
+#[must_use]
+pub fn coarse_cell(tile_x: f32, tile_z: f32) -> (i32, i32) {
+    let c = LOS_COARSE_TILES.max(1) as f32;
+    (
+        (tile_x / c).floor() as i32,
+        (tile_z / c).floor() as i32,
+    )
+}
+
+#[must_use]
+fn ground_m(
+    tile_x: f32,
+    tile_z: f32,
+    params: &WorldGenParams,
+    heights: Option<&WorldGenDenseTerrainCache>,
+) -> f32 {
+    sample_height_norm(tile_x, tile_z, params, heights) * params.elevation_range_m
+}
+
+/// Heightfield ray: clear iff every interior sample has ground + clearance below the eye line.
+#[must_use]
+pub fn terrain_los_clear_raw(
+    radar_m: Vec2,
+    radar_eye_m: f32,
+    target_m: Vec2,
+    target_eye_m: f32,
+    params: &WorldGenParams,
+    heights: Option<&WorldGenDenseTerrainCache>,
+) -> bool {
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let radar_t = radar_m / tm;
+    let target_t = target_m / tm;
+    let delta = target_t - radar_t;
+    if delta.length_squared() < 1e-6 {
+        return true;
+    }
+    for i in 1..=LOS_SAMPLES {
+        let t = i as f32 / (LOS_SAMPLES as f32 + 1.0);
+        let p = radar_t + delta * t;
+        let ground = ground_m(p.x, p.y, params, heights);
+        let ray_h = radar_eye_m + (target_eye_m - radar_eye_m) * t;
+        if ground + LOS_CLEARANCE_M > ray_h {
+            return false;
+        }
+    }
+    true
+}
+
+/// Cached LOS lookup for detect; fills [`RadarLosCache`] on miss.
+#[must_use]
+pub fn terrain_los_clear(
+    cache: &mut RadarLosCache,
+    radar: Entity,
+    radar_m: Vec2,
+    mast_m: f32,
+    target_m: Vec2,
+    target_alt_agl_m: f32,
+    params: Option<&WorldGenParams>,
+    heights: Option<&WorldGenDenseTerrainCache>,
+) -> bool {
+    let Some(params) = params else {
+        // No world params → fall back to clear (horizon/range still apply).
+        return true;
+    };
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let target_t = target_m / tm;
+    let (cx, cz) = coarse_cell(target_t.x, target_t.y);
+    let key = LosKey {
+        radar_bits: radar.to_bits(),
+        cell_x: cx,
+        cell_z: cz,
+    };
+    if let Some(v) = cache.cells.get(&key) {
+        return *v;
+    }
+    let radar_t = radar_m / tm;
+    let radar_ground = ground_m(radar_t.x, radar_t.y, params, heights);
+    let target_ground = ground_m(target_t.x, target_t.y, params, heights);
+    let radar_eye = radar_ground + mast_m.max(0.0);
+    let target_eye = target_ground + target_alt_agl_m.max(0.0);
+    let clear = terrain_los_clear_raw(
+        radar_m,
+        radar_eye,
+        target_m,
+        target_eye,
+        params,
+        heights,
+    );
+    cache.cells.insert(key, clear);
+    clear
+}
+
+/// Drop cache when ground deform journal advances.
+pub fn invalidate_radar_los_cache_system(
+    journal: Option<Res<GroundDeltaJournal>>,
+    mut cache: ResMut<RadarLosCache>,
+) {
+    let Some(j) = journal.as_deref() else {
+        return;
+    };
+    if cache.journal_epoch != j.epoch || cache.journal_seq != j.seq {
+        cache.clear_all();
+        cache.journal_epoch = j.epoch;
+        cache.journal_seq = j.seq;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat_params() -> WorldGenParams {
+        WorldGenParams {
+            width: 64,
+            height: 64,
+            elevation_range_m: 100.0,
+            ..Default::default()
+        }
+    }
+
+    fn flat_cache(p: &WorldGenParams, elev: f32) -> WorldGenDenseTerrainCache {
+        let n = (p.width * p.height) as usize;
+        WorldGenDenseTerrainCache {
+            width: p.width,
+            height: p.height,
+            elevation: vec![elev; n],
+            moisture: vec![0.3; n],
+            temperature: vec![0.3; n],
+            family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; n],
+            region_index: vec![0; n],
+        }
+    }
+
+    #[test]
+    fn flat_ground_is_clear_for_elevated_eyes() {
+        let p = flat_params();
+        let cache = flat_cache(&p, 0.1); // 10 m ground with elevation_range_m=100
+        assert!(terrain_los_clear_raw(
+            Vec2::ZERO,
+            80.0,
+            Vec2::new(2_000.0, 0.0),
+            100.0,
+            &p,
+            Some(&cache),
+        ));
+    }
+
+    #[test]
+    fn high_ridge_blocks_low_ray() {
+        // Force samples over a peak: stub height varies; use a synthetic dense grid with a wall.
+        let p = flat_params();
+        let n = (p.width * p.height) as usize;
+        let mut elevation = vec![0.1; n];
+        // Wall of high cells across x mid-band.
+        for z in 0..p.height {
+            for x in 28..36 {
+                elevation[(z * p.width + x) as usize] = 0.95;
+            }
+        }
+        let cache = WorldGenDenseTerrainCache {
+            width: p.width,
+            height: p.height,
+            elevation,
+            moisture: vec![0.3; n],
+            temperature: vec![0.3; n],
+            family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; n],
+            region_index: vec![0; n],
+        };
+        let tm = TILE_METRES_GAMEPLAY;
+        // Radar at tile (10,32), target at (50,32) — ray crosses the wall.
+        let radar_m = Vec2::new(10.5 * tm, 32.5 * tm);
+        let target_m = Vec2::new(50.5 * tm, 32.5 * tm);
+        let blocked = !terrain_los_clear_raw(radar_m, 15.0, target_m, 20.0, &p, Some(&cache));
+        assert!(blocked, "ridge should mask low cruise");
+        // High-flying target clears the same ridge.
+        let clear_high =
+            terrain_los_clear_raw(radar_m, 15.0, target_m, 200.0, &p, Some(&cache));
+        assert!(clear_high, "high target should clear the ridge");
+    }
+
+    #[test]
+    fn cache_returns_same_answer() {
+        let p = flat_params();
+        let heights = flat_cache(&p, 0.1);
+        let mut cache = RadarLosCache::default();
+        let radar = Entity::from_bits(1);
+        // Coarse cell = 4 tiles × 16 m = 64 m; both targets in the same cell.
+        let a = terrain_los_clear(
+            &mut cache,
+            radar,
+            Vec2::ZERO,
+            40.0,
+            Vec2::new(1_000.0, 0.0),
+            50.0,
+            Some(&p),
+            Some(&heights),
+        );
+        let b = terrain_los_clear(
+            &mut cache,
+            radar,
+            Vec2::ZERO,
+            40.0,
+            Vec2::new(1_010.0, 0.0),
+            50.0,
+            Some(&p),
+            Some(&heights),
+        );
+        assert_eq!(a, b);
+        assert_eq!(cache.len(), 1);
+    }
+}
