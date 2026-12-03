@@ -123,7 +123,7 @@ fn sync_air_threat_edge_pills_system(
     };
     let Some(snap) = snap.as_deref() else {
         for (e, _) in &existing {
-            commands.entity(e).despawn();
+            commands.entity(e).try_despawn();
         }
         return;
     };
@@ -170,7 +170,7 @@ fn sync_air_threat_edge_pills_system(
         .map(|(e, _)| e)
         .collect();
     for e in stale {
-        commands.entity(e).despawn();
+        commands.entity(e).try_despawn();
     }
 
     for (id, tile, edge, label) in &wanted {
@@ -190,37 +190,43 @@ fn sync_air_threat_edge_pills_system(
             continue;
         }
         let (left, top) = edge_anchor(*edge);
-        let child = commands
-            .spawn((
-                Button,
-                AirThreatEdgePill {
-                    track_id: *id,
-                    tile: *tile,
-                },
-                Node {
-                    position_type: PositionType::Absolute,
-                    left,
-                    top,
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
-                    border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
-                    border_radius: BorderRadius::all(Val::Px(
-                        crate::gui::style::UiSpacing::FRAME_RADIUS,
-                    )),
-                    ..default()
-                },
-                BackgroundColor(palette.bevy_paper_fill()),
-                BorderColor::all(palette.bevy_border_subtle()),
-            ))
-            .with_children(|b| {
-                b.spawn((
-                    AirThreatEdgePillLabel,
-                    Text::new(label.clone()),
-                    TextFont::from_font_size(11.0).with_font(mono.0.clone()),
-                    TextColor(palette.bevy_fg_data()),
-                ));
-            })
-            .id();
-        commands.entity(root).add_child(child);
+        let mono_font = mono.0.clone();
+        let label_owned = label.clone();
+        let pill = AirThreatEdgePill {
+            track_id: *id,
+            tile: *tile,
+        };
+        let paper = palette.bevy_paper_fill();
+        let border = palette.bevy_border_subtle();
+        let fg = palette.bevy_fg_data();
+        commands.entity(root).with_children(|parent| {
+            parent
+                .spawn((
+                    Button,
+                    pill,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left,
+                        top,
+                        padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
+                        border: UiRect::all(Val::Px(crate::gui::style::UiSpacing::FRAME_BORDER)),
+                        border_radius: BorderRadius::all(Val::Px(
+                            crate::gui::style::UiSpacing::FRAME_RADIUS,
+                        )),
+                        ..default()
+                    },
+                    BackgroundColor(paper),
+                    BorderColor::all(border),
+                ))
+                .with_children(|b| {
+                    b.spawn((
+                        AirThreatEdgePillLabel,
+                        Text::new(label_owned),
+                        TextFont::from_font_size(11.0).with_font(mono_font),
+                        TextColor(fg),
+                    ));
+                });
+        });
     }
 }
 

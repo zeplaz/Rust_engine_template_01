@@ -641,10 +641,19 @@ fn prepare_heat_mask_bind_groups(
     let Some(pipeline) = pipeline else {
         return;
     };
+    // Skip default / wrong-format handles — mismatched views panic wgpu (Rgba8 vs R32Float).
+    if mask.image == Handle::default() || mask.width == 0 || mask.height == 0 {
+        ready.ready = false;
+        return;
+    }
     let Some(gpu) = gpu_images.get(&mask.image) else {
         ready.ready = false;
         return;
     };
+    if gpu.texture_descriptor.format != TextureFormat::R32Float {
+        ready.ready = false;
+        return;
+    }
     let Some(fire_buf) = registry.get(FIRE_VISUAL_INSTANCES_BUFFER) else {
         ready.ready = false;
         return;
