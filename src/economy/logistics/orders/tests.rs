@@ -1678,3 +1678,41 @@ fn starving_front_line_outranks_older_starving_construction_line() {
     assert!(sim.stock.get(FRONT, &ammo()).on_hand > 0 || sim.orders[&front].stats.in_flight > 0);
     assert!(sim.orders[&build].stats.trips_done > 0, "construction still served between front refills");
 }
+
+#[test]
+fn trucks_held_back_for_a_short_front_line_while_construction_waits() {
+    let (mut sim, d) = world();
+    for _ in 0..3 {
+        truck(&mut sim, OwnerId::PLAYER, 10);
+    }
+    stock(&mut sim, DEPOT, cement(), 100_000);
+    demand(&mut sim, SITE, cement(), 500, 400, 600, Priority::Normal);
+    let build = line(&mut sim, cement(), SITE, Priority::Normal);
+    // Front is short but its source is empty for now: without the reserve all 3 trucks would
+    // leave on long construction hauls.
+    demand(&mut sim, FRONT, ammo(), 20, 10, 6, Priority::High);
+    let front = line(&mut sim, ammo(), FRONT, Priority::High);
+    step(&mut sim, &d, 3);
+    assert_eq!(sim.vehicles_on(build), 1, "construction takes only the trucks above the reserve");
+    assert_eq!(sim.orders[&build].status, OrderStatus::Active);
+    // Ammo arrives at the depot: the front leaves on the next tick, not after a construction trip.
+    stock(&mut sim, DEPOT, ammo(), 1_000);
+    step(&mut sim, &d, 1);
+    assert!(sim.vehicles_on(front) >= 1, "reserved truck went to the front: {:?}", sim.orders[&front]);
+}
+
+#[test]
+fn reserve_off_lets_construction_take_every_truck() {
+    let (mut sim, d) = world();
+    sim.config.priority_reserve_vehicles = 0;
+    for _ in 0..3 {
+        truck(&mut sim, OwnerId::PLAYER, 10);
+    }
+    stock(&mut sim, DEPOT, cement(), 100_000);
+    demand(&mut sim, SITE, cement(), 500, 400, 600, Priority::Normal);
+    let build = line(&mut sim, cement(), SITE, Priority::Normal);
+    demand(&mut sim, FRONT, ammo(), 20, 10, 6, Priority::High);
+    line(&mut sim, ammo(), FRONT, Priority::High);
+    step(&mut sim, &d, 3);
+    assert_eq!(sim.vehicles_on(build), 3, "reserve off: construction may take every truck");
+}

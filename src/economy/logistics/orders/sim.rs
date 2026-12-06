@@ -53,6 +53,10 @@ fn default_rail_headway_ticks() -> u32 {
     60
 }
 
+fn default_priority_reserve_vehicles() -> u32 {
+    2
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimConfig {
     pub load_ticks: u32,
@@ -70,6 +74,11 @@ pub struct SimConfig {
     /// same track (block headway).
     #[serde(default = "default_rail_headway_ticks")]
     pub rail_headway_ticks: u32,
+    /// Free vehicles per owner that orders below `High` may not take while one of the owner's
+    /// `High`+ orders feeds a sink that is short (fronts): a truck is free the moment the front
+    /// needs it, instead of after a long construction haul ends.
+    #[serde(default = "default_priority_reserve_vehicles")]
+    pub priority_reserve_vehicles: u32,
     pub max_events: usize,
 }
 
@@ -86,6 +95,7 @@ impl Default for SimConfig {
             starving_bonus: 120,
             keep_finished_ticks: 600,
             rail_headway_ticks: default_rail_headway_ticks(),
+            priority_reserve_vehicles: default_priority_reserve_vehicles(),
             max_events: 64,
         }
     }
@@ -1160,19 +1170,67 @@ impl LogisticsOrderSim {
         }
     }
 
+    /// Priority weight before aging: a standing line serves its sink's demand at least at the
+    /// priority the sink declared (fronts publish High), so lines made before a demand's priority
+    /// rose, or by hand at Normal, do not leave a front behind construction.
+    fn base_weight(&self, o: &Order) -> u32 {
+        match (o.kind, self.demands.get(&(o.sink, o.cargo.clone()))) {
+            (OrderKind::StandingLine, Some(d)) => o.priority.weight().max(d.priority.weight()),
+            _ => o.priority.weight(),
+        }
+    }
+
     fn effective_weight(&self, o: &Order) -> u32 {
         let aging = (o.waiting_ticks / self.config.aging_interval_ticks.max(1))
             .min(self.config.aging_cap);
-        let demand = self.demands.get(&(o.sink, o.cargo.clone()));
-        let starving = demand.is_some_and(|d| d.health == DemandHealth::Starving);
-        // A standing line serves its sink's demand at least at the priority the sink declared
-        // (fronts publish High): lines made before a demand's priority rose, or by hand at Normal,
-        // must not leave a front behind construction once every starving line has aged to the cap.
-        let base = match (o.kind, demand) {
-            (OrderKind::StandingLine, Some(d)) => o.priority.weight().max(d.priority.weight()),
-            _ => o.priority.weight(),
+        let starving = self
+            .demands
+            .get(&(o.sink, o.cargo.clone()))
+            .is_some_and(|d| d.health == DemandHealth::Starving);
+        self.base_weight(o) + aging + if starving { self.config.starving_bonus } else { 0 }
+    }
+
+    /// Cargo classes per owner that the truck reserve guards: those of `High`+ orders whose sink
+    /// is short (demand Low / Starving), or that have no demand (one-off runs).
+    fn reserve_guarded_classes(&self) -> BTreeMap<OwnerId, BTreeSet<CargoClass>> {
+        let mut out: BTreeMap<OwnerId, BTreeSet<CargoClass>> = BTreeMap::new();
+        if self.config.priority_reserve_vehicles == 0 {
+            return out;
+        }
+        for o in self.orders.values().filter(|o| o.status.accepts_trips()) {
+            if self.base_weight(o) < Priority::High.weight() {
+                continue;
+            }
+            let short = self
+                .demands
+                .get(&(o.sink, o.cargo.clone()))
+                .is_none_or(|d| d.health != DemandHealth::Satisfied);
+            if short {
+                out.entry(o.owner).or_default().insert(o.cargo.class());
+            }
+        }
+        out
+    }
+
+    /// Would taking `vid` for a below-`High` order eat into the owner's reserve?
+    fn breaks_reserve(
+        &self,
+        pool: &FreePool,
+        guarded: &BTreeMap<OwnerId, BTreeSet<CargoClass>>,
+        owner: OwnerId,
+        vid: VehicleId,
+    ) -> bool {
+        let Some(classes) = guarded.get(&owner) else {
+            return false;
         };
-        base + aging + if starving { self.config.starving_bonus } else { 0 }
+        let serves = |id: &VehicleId| classes.iter().any(|&c| self.vehicles[id].class_mask.accepts(c));
+        if !serves(&vid) {
+            return false;
+        }
+        let free = pool
+            .get(&owner)
+            .map_or(0, |sites| sites.values().flatten().filter(|id| serves(id)).count());
+        free <= self.config.priority_reserve_vehicles as usize
     }
 
     /// Free vehicles by owner → current site → ids (ascending), plus every `(owner, class)`
@@ -1291,6 +1349,7 @@ impl LogisticsOrderSim {
             }
         }
         let (mut pool, compatible) = self.free_pool();
+        let guarded = self.reserve_guarded_classes();
 
         // Round-robin: one vehicle per order per round. Within a tick vehicles and stock only
         // get consumed, so an order that could not be served drops out of later rounds.
@@ -1341,6 +1400,13 @@ impl LogisticsOrderSim {
                     );
                     continue;
                 };
+                if self.base_weight(&self.orders[&id]) < Priority::High.weight()
+                    && self.breaks_reserve(&pool, &guarded, owner, vid)
+                {
+                    // Counts as "no free vehicles" so fleet growth still buys trucks for it.
+                    reason.insert(id, Some(WaitReason::NoVehicles));
+                    continue;
+                }
                 let base_cap = self.vehicles[&vid].capacity_units;
                 let capacity = self.effective_capacity_units(owner, base_cap);
                 let held_now = held.get(&id).copied().unwrap_or(0);
