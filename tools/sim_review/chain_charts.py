@@ -137,12 +137,20 @@ def chart_cascade(path: Path, label: str, out: Path | None) -> Path:
     scene = d.get("scene") or (d.get("launch") or {}).get("test_scene") or path.stem
 
     lanes = ["power", "grid", "plants", "logistics", "roads", "front"]
-    fig, axes = plt.subplots(len(lanes), 1, figsize=(15, 2.25 * len(lanes) + 1.4), sharex=True)
+    lane_keys = {"power": ("mw_served",), "grid": ("nodes_knocked_out", "loads_dark", "debris_blocked_tiles"),
+                 "plants": ("plants_operational",), "logistics": ("deliveries",), "roads": ("road_max_vc",),
+                 "front": ("front_mean_supply", "territory")}
+    ratios = [1.0 if has(rows, *lane_keys[l]) else 0.3 for l in lanes]
+    if not any(r.get("mw_demand", 0) > 0 or r.get("mw_supply", 0) > 0 for r in rows):
+        ratios[0] = 0.3
+    fig, axes = plt.subplots(len(lanes), 1, figsize=(15, 2.3 * sum(ratios) + 1.6), sharex=True,
+                             gridspec_kw={"height_ratios": ratios})
     ax = dict(zip(lanes, axes))
 
     # Power: supply / demand / served + islands.
     a = ax["power"]
-    if has(rows, "mw_served"):
+    grid_live = any(r.get("mw_demand", 0) > 0 or r.get("mw_supply", 0) > 0 for r in rows)
+    if has(rows, "mw_served") and grid_live:
         for key, col, ls, name in (("mw_supply", "#718096", ":", "available"), ("mw_demand", "black", "--", "demand"),
                                    ("mw_served", "#2f855a", "-", "served")):
             x, y = series(rows, key)
@@ -158,7 +166,7 @@ def chart_cascade(path: Path, label: str, out: Path | None) -> Path:
         a.legend(loc="lower left", fontsize=7, frameon=False, ncol=3)
         a.set_ylabel("MW")
     else:
-        lane_no_data(a, "no power grid in this world (power_flow empty)")
+        lane_no_data(a, "no live power grid in this world (no plants or loads on power lines)")
     a.set_title("power: served vs demand, islands", fontsize=9, loc="left")
 
     # Grid damage.
@@ -241,9 +249,11 @@ def chart_cascade(path: Path, label: str, out: Path | None) -> Path:
             pts = [(r["tick"] / 60.0, r["territory"][s]) for r in rows if s in (r.get("territory") or {})]
             a2.plot([p[0] for p in pts], [p[1] for p in pts], color=SLOT_COLOURS[int(s) % len(SLOT_COLOURS)],
                     lw=1, ls="--", label=f"territory slot {s}")
-        xx, yy = series(rows, "formations_short")
-        if xx:
-            a2.step(xx, yy, where="post", color=STRIKE, lw=1.1, label="formations short")
+        pts = [(r["tick"] / 60.0, r["formations_short"] / r["formations"]) for r in rows
+               if r.get("formations") and "formations_short" in r]
+        if pts:
+            a.step([p[0] for p in pts], [p[1] for p in pts], where="post", color=STRIKE, lw=1.3,
+                   label="share of formations short of supply")
         a2.legend(loc="upper right", fontsize=7, frameon=False, ncol=2)
         a.legend(loc="upper left", fontsize=7, frameon=False)
     else:
@@ -370,8 +380,8 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
 
     # Power buildings (metres -> tiles).
     for b in power.get("buildings", []) or []:
-        bx0, bz0, bx1, bz1 = b.get("box_m", [b["x"], b["z"], b["x"], b["z"]])
-        ax.add_patch(plt.Rectangle((bx0, bz0), bx1 - bx0 + 1, bz1 - bz0 + 1, fill=False, lw=1.4, zorder=5,
+        bx0, bz0, bx1, bz1 = (v / TILE_M for v in b.get("box_m", [b["x"], b["z"], b["x"], b["z"]]))
+        ax.add_patch(plt.Rectangle((bx0, bz0), bx1 - bx0, bz1 - bz0, fill=False, lw=1.4, zorder=5,
                                    ec="#d69e2e" if b.get("connected") else "#718096", ls="-" if b.get("connected") else ":"))
 
     # Front lines, formations, supply points.
@@ -391,6 +401,15 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
         ax.annotate(f"front pt {p['theater']}/{p['side']}: {'—' if cov is None else f'{cov:.0%}'}",
                     (p["x_m"] / TILE_M, p["z_m"] / TILE_M), xytext=(8, -10), textcoords="offset points", fontsize=7, zorder=9)
 
+    pts = [p for e in graph.get("edge_rows", []) or [] for p in (e["head"], e["tail"])]
+    pts += [s["tile"] for s in legs.get("sites", []) or []]
+    pts += [(r[2], r[3]) for r in frows]
+    pts += [(p["x_m"] / TILE_M, p["z_m"] / TILE_M) for p in front.get("supply_points", []) or []]
+    if pts:
+        xs, zs = [p[0] for p in pts], [p[1] for p in pts]
+        pad = max(4.0, 0.06 * max(max(xs) - min(xs), max(zs) - min(zs)))
+        ax.set_xlim(min(xs) - pad, max(xs) + pad)
+        ax.set_ylim(min(zs) - pad, max(zs) + pad)
     ax.set_aspect("equal")
     ax.set_xlabel("tile x (16 m)")
     ax.set_ylabel("tile z (16 m)")
@@ -425,7 +444,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
                   key=lambda r: r[2])[:18]
     if rows:
         y = range(len(rows))
-        ax_cover.barh(list(y), [min(r[2], 60) for r in rows], color=[cover_colour(r[2]) for r in rows])
+        ax_cover.barh(list(y), [max(min(r[2], 60), 0.015) for r in rows], color=[cover_colour(r[2]) for r in rows])
         ax_cover.set_yticks(list(y))
         ax_cover.set_yticklabels([f"site {r[0]} {r[1]} ({r[4]}/{r[3]} per min)" for r in rows], fontsize=6.5)
         ax_cover.invert_yaxis()
@@ -443,7 +462,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
     if frows:
         slots = sorted({r[0] for r in frows})
         data = [[r[4] for r in frows if r[0] == s] for s in slots]
-        bp = ax_front.boxplot(data, vert=False, patch_artist=True, widths=0.5)
+        bp = ax_front.boxplot(data, orientation="horizontal", patch_artist=True, widths=0.5)
         for patch, s in zip(bp["boxes"], slots):
             patch.set_facecolor(SLOT_COLOURS[s % len(SLOT_COLOURS)])
             patch.set_alpha(0.5)

@@ -28,6 +28,7 @@ Not every run: pass `playcheck.py --charts perf,dam_flood` (or `all`) when a run
 | `overview/` | Run timeline from the dump `history` rows: sites operational, deliveries, produced units, engaged formations, fire cells, frame ms vs 30 fps | `chart_run.py` via `charts_all.py --only overview` |
 | `network/` | Road graph edges coloured by v/c (busiest), works lines, bridges, corridor link intents (connected / open / failed), network counters | `chart_run.py` via `charts_all.py --only network` |
 | `economy/` | Produced by tag, plant states, depot stock, AI orders per faction | `chart_run.py` via `charts_all.py --only economy` |
+| `chain/` | Cross-domain chain charts: strike cascade timeline (power → damage → plants → logistics → roads → front on one time axis, strikes/repairs marked, "felt after / recovered after" box) and supply map (roads by v/c, truck legs, sites by stock cover, front lines, formations by supply, front supply points by coverage). `bench_sample_grid/` = power test bench (strikes + repair crew), `visual_1234/` = seed 1234 war run | `tools/sim_review/chain_charts.py cascade\|supply` (dump sections `chain_history`, `front_supply`, `road_graph`, `road_flow`, `logistics_legs`, `logistics`, `power`); `playcheck --charts chain` |
 | `notes/` | The sessions' write-ups (cause → fix → checks) for water visuals, logistics legs, power attach, power lights, flood trees | — |
 
 Large raw data (`derived.npz`, sim dumps, run logs) is not copied; it stays in `debug_runs/` and the notes folders.

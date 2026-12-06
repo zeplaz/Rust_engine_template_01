@@ -50,7 +50,8 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
     };
     // Power.
     if dump.get("power_flow").and_then(|p| p.get("present")).and_then(Value::as_bool) == Some(true) {
-        put("mw_supply", num(dump, "power_flow", "supply_mw"));
+        let by_type = dump.get("power_flow").and_then(|p| p.get("supply_by_type_mw")).and_then(Value::as_object);
+        put("mw_supply", by_type.map(|m| m.values().filter_map(Value::as_f64).sum()));
         put("mw_demand", num(dump, "power_flow", "demand_mw"));
         put("mw_served", num(dump, "power_flow", "served_mw"));
         put("islands", num(dump, "power_flow", "island_count"));
@@ -138,7 +139,7 @@ mod tests {
         let mut dump = SimRunDump::default();
         dump.put_value(
             "power_flow",
-            json!({ "present": true, "supply_mw": 2350.0, "demand_mw": 2100.0, "served_mw": 1000.0,
+            json!({ "present": true, "supply_by_type_mw": { "Coal": 600.0, "Nuclear": 1750.0 }, "demand_mw": 2100.0, "served_mw": 1000.0,
                     "island_count": 4, "live_islands": 1,
                     "loads": [ { "demand_mw": 350.0, "served_mw": 0.0 }, { "demand_mw": 700.0, "served_mw": 700.0 } ] }),
         );
@@ -153,6 +154,7 @@ mod tests {
         let row = chain_row(&dump, 90);
         assert_eq!(row["tick"], 90);
         assert_eq!(row["mw_served"], 1000.0);
+        assert_eq!(row["mw_supply"], 2350.0);
         assert_eq!(row["islands"], 4.0);
         assert_eq!(row["loads_dark"], 1.0);
         assert_eq!(row["nodes_knocked_out"], 1.0);

@@ -30,6 +30,7 @@ Status: **ACTIVE** (standing practice, 2026-12-05). Owner: whoever reviews a run
 | overview | run timeline: growth, output, battle, fire, frame ms | `chart_run.py` | `history` |
 | network | road edges by v/c, works lines, bridges, link intents | `chart_run.py` | `road_graph`, `road_flow`, `corridor_links`, `rail` |
 | economy | produced by tag, plant states, AI orders per faction | `chart_run.py` | `economy`, `ai` |
+| chain | X2 strike cascade timeline, X3 supply map | `chain_charts.py` (`--charts chain`) | `chain_history`, `front_supply` (+ roads, legs, logistics, power) |
 | air defence | AD band scoring (text) | `score_ad_bands.py` | `combat` |
 
 ## What makes a chart worth keeping (from the ones the user rated best)
@@ -68,6 +69,8 @@ names the game element it should improve.
 | X10 | **Damage-to-recovery map**: voxel damage / rubble / closed edges after strikes and floods, coloured by time to reopen, with the detour trucks took | What does a bridge strike or a flood really cost logistics? | Repair priority, bridge redundancy, flood risk siting | have: `rubble`, `ground_delta`, `logistics_legs`, `dam_flood`; gap: reopen tick per edge |
 
 ### Order of work
+Status 2026-12-06: steps 1–3 partly done — `chain_history` (one shared row ring read from the collected dump,
+instead of three per-domain rings) and `front_supply` sections; X2 + X3 in `tools/sim_review/chain_charts.py`.
 1. **Rings first** (one `dump_<domain>_history` system per domain, ≤ 8 params, fixed-size ring at 1 sample / 10 sim s):
    `power_flow_history`, `economy_history`, `logistics_history`. These unlock X2, X7, X8 at once.
 2. **X2 strike cascade** on the sample-grid fixture + a DamFlood run with a scripted transformer strike: the chain
