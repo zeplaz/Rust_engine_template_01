@@ -32,6 +32,55 @@ Status: **ACTIVE** (standing practice, 2026-12-05). Owner: whoever reviews a run
 | economy | produced by tag, plant states, AI orders per faction | `chart_run.py` | `economy`, `ai` |
 | air defence | AD band scoring (text) | `score_ad_bands.py` | `combat` |
 
+## What makes a chart worth keeping (from the ones the user rated best)
+
+Reference charts: `charts/power/grid_flows_strike_stages.png`, `charts/logistics/*_trucks_trucks.png`,
+`charts/logistics/*_legs_detail.png`.
+
+1. **Map + balance side by side.** Geography on the left (where), an accounting bar on the right (how much,
+   supply vs demand, served vs dark). Neither alone explains the run.
+2. **Stages or phases, not one snapshot.** Intact → hit → hit again; or per-entity phase bands on a time
+   axis. Cause and effect are read top to bottom or left to right.
+3. **Failures named on the map.** Struck node ×, dark load red, unreachable leg dashed with `×N failed plans`.
+   The chart says *why*, not only *that*.
+4. **Units and real numbers on the marks** (MW on links, km/h, tile = 16 m). Metric always.
+5. **Same colour = same thing across charts**: power source types, logistics phases, faction slots. Put the
+   palette in `chart_out.py` so cross-domain charts reuse it.
+
+## Cross-domain charts — the chain (want, 2026-12-05)
+
+The game's strength is the chain **power → production → logistics on roads → front supply → combat**,
+with **air defence** protecting the chain and **missiles** cutting it. Single-domain charts cannot show a
+break that starts in one domain and is felt in another. Each chart below answers one design question and
+names the game element it should improve.
+
+| # | Chart | Question it answers | Improves | Data |
+|:---|:---|:---|:---|:---|
+| X1 | **Chain Sankey per faction**: MW by source → plants (powered / starved) → units produced by tag → tonnes delivered → tonnes reaching front formations | Where does the chain lose the most? | Balancing plant power draw, truck counts, depot sizes | have: `power_flow`, `economy`; gap: per-formation supply received |
+| X2 | **Strike cascade timeline** (extends `grid_flows_strike_stages`): stacked lanes sharing one time axis — MW served by island, plants starved, deliveries/min, front formations under-supplied, territory change — with strike ticks as vertical lines | How long until a transformer hit is felt at the front, and how long to recover? | Value of transformer targets, repair crews, redundancy links, generator backups | gap: `power_flow_history`, `economy_history`, `logistics_history` rings |
+| X3 | **Supply map overlay**: road edges by v/c (have) + depots + plants coloured by power state + front segments coloured by supply cover (days of stock) + arrows of truck flow | Is the front starved because of power, road capacity, or distance? | Road placement AI, depot siting, front logistics orders | have: `road_flow`, `road_graph`, `economy`, `combat.front_segments`; gap: stock per formation |
+| X4 | **Road demand vs freight purpose**: per busiest edge, veh/h split by cargo (fuel, ammo, construction, food) over time | Does construction traffic choke front supply? Do we need priority lanes or rail? | Order priority, rail vs road choice, junction design | have: `road_flow`; gap: cargo tag per traversal |
+| X5 | **AD coverage vs what matters**: radar / launcher range rings over map with power nodes, plants, depots and bridges weighted by "chain value" (MW or tonnes through them); uncovered value in a bar | Does air defence protect what the enemy would hit? | AD placement AI, AD-9 site scoring | have: `combat`, `power_flow`, `road_graph`; gap: radar/launcher positions + ranges |
+| X6 | **Missile track ledger**: per missile, launch → detected → engaged → intercept / leak → hit target type, as lanes; plus leak rate vs salvo size and range histogram | Where does AD leak: detection, engagement capacity, or interceptor stock? | Interceptor restock, radar placement, salvo doctrine | gap: per-missile track section (`air_tracks`) — DR-0 unified air vehicles is the natural source |
+| X7 | **Power mix resilience**: per source type, MW available vs dispatched over the day (solar curve, wind gusts, hydro vs reservoir stage from DamFlood), with islands' reserve margin | Which mix survives a strike and a calm night? Does a breach take hydro offline? | Plant type balance, storage, dispatch order | have: `power_flow`, `dam_flood_history`; gap: power history ring |
+| X8 | **Production bottleneck matrix**: plants × inputs heatmap (power, workforce, input stock, output storage full) per time bucket | Why is a plant idle — power, labour, input, or no outlet? | Production system tuning, storage sizing, truck pickup cadence | have: `economy.plants` snapshot; gap: per-plant starved-reason over time |
+| X9 | **Truck time budget per faction**: stacked share of fleet time in to-pickup / loading / hauling / unloading / idle / stuck / detoured-by-closure, beside road v/c peak | Is the fleet short of trucks, or wasting them on bad roads? | Fleet size, road upgrades, unstuck watchdog thresholds | have: `truck_track`, `truck_stuck`, `road_flow` |
+| X10 | **Damage-to-recovery map**: voxel damage / rubble / closed edges after strikes and floods, coloured by time to reopen, with the detour trucks took | What does a bridge strike or a flood really cost logistics? | Repair priority, bridge redundancy, flood risk siting | have: `rubble`, `ground_delta`, `logistics_legs`, `dam_flood`; gap: reopen tick per edge |
+
+### Order of work
+1. **Rings first** (one `dump_<domain>_history` system per domain, ≤ 8 params, fixed-size ring at 1 sample / 10 sim s):
+   `power_flow_history`, `economy_history`, `logistics_history`. These unlock X2, X7, X8 at once.
+2. **X2 strike cascade** on the sample-grid fixture + a DamFlood run with a scripted transformer strike: the chain
+   story in one picture, built from the chart the user already likes.
+3. **X3 supply map** and **X9 truck budget** (mostly existing data).
+4. **Formation supply received** (combat/logistics boundary: logistics publishes deliveries per formation; combat
+   only reads) → X1 Sankey.
+5. **`air_tracks` section** from the unified air-vehicle table → X6, then X5.
+6. X4, X10 when the questions come up in play.
+
+Cross-ref rule: a cross-domain chart **reads** several dump sections; it never needs a cross-domain dump system.
+Join on tick (all rings share the 10 s cadence) and on tile coordinates (16 m).
+
 ## Backlog (want) — pick when the question comes up
 
 | Domain | Chart idea | Data already in the dump |
