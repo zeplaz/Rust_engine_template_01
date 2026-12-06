@@ -372,6 +372,7 @@ impl Plugin for SimRunDumpPlugin {
         app.add_systems(Last, r::dump_control_relax_section.in_set(SimDumpSet).after(arm_sim_dump));
         app.add_plugins(super::sim_run_dump_weather::WeatherDumpPlugin);
         app.add_plugins(super::sim_run_dump_trucks::TruckTrackDumpPlugin);
+        app.add_plugins(super::sim_run_dump_rail::RailTrackDumpPlugin);
         app.add_plugins(super::sim_run_dump_fidelity::FidelityDumpPlugin);
         app.add_plugins(super::sim_run_dump_massing::PresentationDumpPlugin);
         app.init_resource::<SimRunDumpState>()
@@ -418,6 +419,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_legs::dump_road_graph_section,
                         super::sim_run_dump_trucks::dump_truck_track_section,
                         super::sim_run_dump_trucks::dump_truck_stuck_section,
+                        super::sim_run_dump_rail::dump_rail_track_section,
                         super::sim_run_dump_power::dump_power_section,
                         super::sim_run_dump_power::dump_power_flow_section,
                     )

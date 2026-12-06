@@ -27,6 +27,7 @@ pub mod sim_run_dump_ecology_flood;
 pub mod sim_run_dump_traffic;
 pub mod sim_run_dump_legs;
 pub mod sim_run_dump_trucks;
+pub mod sim_run_dump_rail;
 pub mod sim_run_dump_front;
 pub mod sim_run_dump_chain;
 pub mod sim_run_dump_reporters;
