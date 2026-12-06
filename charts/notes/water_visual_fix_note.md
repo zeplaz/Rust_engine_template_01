@@ -66,3 +66,19 @@ A full `pixel_world water` filter run showed 2 failures, neither in my files:
   - New: `shallow_water_rides_a_film_over_a_rounded_up_column`.
   - Shader-string test checks `texel_y` and `FILM_FRAC`.
   - wm5 field test updated.
+
+## 2026-12-05: flowing / breach look (lab GIFs)
+Checked in motion on the water lab (`--test waterlab`, seed 77, voxel view, ~6 fps bursts), old shader left vs new right:
+`charts/water_visual/lab_steady_flow_old_left_new_right.gif`, `lab_reservoir_filling_old_left_new_right.gif`, `lab_breach_old_left_new_right.gif`; close-up motion from the numpy prototype `look_zoom.gif`, `look_breach.gif`, `strip_zoom.png`; stills `h_compare.png`, `v3_compare.png`.
+
+| Problem | Cause | Fix |
+|:---|:---|:---|
+| Ripples strobe / jump at fast-forward | Shader read `SimVisualTime`, which runs up to 20× | `WaterAnimClock` (water_gpu.rs): water animation follows sim time but capped at 3× wall speed, stops on pause, wraps at 720 s |
+| White blotches on calm rivers | Foam came from the old field alpha (speed only), so every river at 1–2 m/s foamed | `water_foam`: Froude number `v/√(g·h)`, foam from Fr 0.8–1.8 plus very fast water (3–6 m/s); breach fronts and spillways foam, calm rivers stay clear; foam drawn as flecks on the streaks |
+| Round noise blobs, no sense of current | Single advected noise sample | Colour ripple averaged over 5 taps along the flow (2.6 tiles) → streak lanes downstream; slow broad "slicks" vary the body; ripple fades when zoomed out (`ripple_aa`, no moiré) |
+| Rivers grey/olive in the voxel view | No sky reflection, so a warm low sun greys a blue albedo; shallow water at ~30 % alpha let the bed show through (linear blending makes that read as ~60 %) | Hue keep after PBR lighting (keeps lit brightness, pulls 85 % of hue back to the water colour); deeper, bluer palette; near-opaque from ~1.4 m, only films under ~0.5 m show the bed |
+
+- Frame-to-frame differences in the GIFs are smooth; the one large step in the filling window is sunset (mean brightness 125 → 41), not water.
+- Flat and voxel shaders share the same look block verbatim (string test).
+- Tests: `water_anim_clock_caps_fast_forward_and_stops_on_pause` plus the existing 17 (`water_gpu`, `road_over_water`, `wm5`) pass. Committed in `3f261bb0`.
+- **Open:** the flat map view's ripple time comes from `src/render/fx_spine/water_surface_visual.rs` (not in this lane), so the flat view can still strobe at fast-forward. No in-game close-up capture (window zoom by message is ignored); the breach window has only 15 frames.
