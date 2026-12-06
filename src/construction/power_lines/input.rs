@@ -25,7 +25,7 @@ use crate::construction::roads::cursor_world_on_map;
 use super::commit::commit_power_line_to_utility_graph_with_works;
 use super::placement::{ActivePowerLinePlacement, PowerLineRoutingMode};
 use super::routing::regenerate_power_line_segments;
-use super::snap::{snap_power_endpoint, PowerSnapTarget};
+use super::snap::{snap_label_for_voltage, snap_power_endpoint, PowerSnapTarget};
 use super::works::PowerLineWorksBook;
 
 #[inline]
@@ -168,7 +168,9 @@ pub fn update_power_line_path_preview_system(
             || PowerSnapTarget::Grid(raw),
             |g| snap_power_endpoint(raw, g, placement.grid_snap),
         );
-        placement.snap_to = target.label();
+        placement.snap_to = graph
+            .as_deref()
+            .map_or_else(|| target.label(), |g| snap_label_for_voltage(&target, g, placement.voltage));
         target.world()
     });
     if let Some(first) = placement.control_points.first() {
@@ -413,7 +415,7 @@ pub fn power_line_path_input_system(
             &mut clicks,
             time.elapsed_secs_f64(),
             world,
-            target.label(),
+            snap_label_for_voltage(&target, graph.as_ref(), voltage),
             joins,
         );
         if outcome == PowerClickOutcome::Finish {

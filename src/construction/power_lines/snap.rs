@@ -5,6 +5,7 @@ use bevy::prelude::Vec3;
 
 use crate::construction::network_junction::{project, JOIN_SNAP_TILES};
 use crate::infrastructure::utility::{UtilityGraph, UtilityGraphNode};
+use crate::infrastructure::VoltageClass;
 
 use super::routing::snap_power_grid;
 
@@ -115,6 +116,50 @@ pub fn snap_power_endpoint(raw: Vec3, graph: &UtilityGraph, grid_snap: bool) -> 
     PowerSnapTarget::Grid(grid)
 }
 
+/// Marker the tool readout looks for (a join that carries no power without a transformer).
+pub const NEEDS_TRANSFORMER: &str = "needs a transformer";
+
+/// Voltage of the line a join lands on, when it differs from the line being drawn and no
+/// substation / transformer bridges it (conduction hops voltage only there, PG-0). Plants feed
+/// any voltage; a grid point joins nothing.
+#[must_use]
+pub fn snap_voltage_conflict(target: &PowerSnapTarget, graph: &UtilityGraph, voltage: VoltageClass) -> Option<VoltageClass> {
+    let on: Vec<VoltageClass> = match target {
+        PowerSnapTarget::Grid(_) => return None,
+        PowerSnapTarget::Tee { link_id, .. } => {
+            graph.power_edges.iter().filter(|e| e.link_id == *link_id).map(|e| e.voltage).collect()
+        }
+        PowerSnapTarget::Node { key, .. } => {
+            if !key.starts_with("pwr_") {
+                return None;
+            }
+            let id = graph.nodes.iter().find(|n| &n.key == key).map(|n| n.id)?;
+            graph.power_edges.iter().filter(|e| e.from == id || e.to == id).map(|e| e.voltage).collect()
+        }
+    };
+    if on.is_empty() || on.contains(&voltage) {
+        return None;
+    }
+    on.first().copied()
+}
+
+/// Snap label for the tool readout, flagged when the join needs a transformer.
+#[must_use]
+pub fn snap_label_for_voltage(target: &PowerSnapTarget, graph: &UtilityGraph, voltage: VoltageClass) -> String {
+    match snap_voltage_conflict(target, graph, voltage) {
+        Some(other) => format!("{} ({} line, {NEEDS_TRANSFORMER})", target.label(), voltage_short(other)),
+        None => target.label(),
+    }
+}
+
+fn voltage_short(v: VoltageClass) -> &'static str {
+    match v {
+        VoltageClass::Low => "LV",
+        VoltageClass::Medium => "MV",
+        VoltageClass::High => "HV",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,5 +211,18 @@ mod tests {
             PowerSnapTarget::Tee { link_id, .. } => assert_eq!(link_id, 42),
             other => panic!("expected tee, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn joining_another_voltage_without_a_transformer_is_flagged() {
+        let g = graph_with_span();
+        let tee = snap_power_endpoint(Vec3::new(5.5, 0.0, 0.6), &g, true);
+        let pole = snap_power_endpoint(Vec3::new(10.6, 0.0, 0.6), &g, true);
+        let plant = snap_power_endpoint(Vec3::new(0.7, 0.0, 0.6), &g, true);
+        assert_eq!(snap_voltage_conflict(&tee, &g, VoltageClass::Medium), None, "same voltage");
+        assert_eq!(snap_voltage_conflict(&tee, &g, VoltageClass::Low), Some(VoltageClass::Medium), "LV tee on an MV span");
+        assert_eq!(snap_voltage_conflict(&pole, &g, VoltageClass::High), Some(VoltageClass::Medium), "HV onto an MV pole");
+        assert_eq!(snap_voltage_conflict(&plant, &g, VoltageClass::High), None, "plants feed any voltage");
+        assert!(snap_label_for_voltage(&pole, &g, VoltageClass::Low).contains(NEEDS_TRANSFORMER));
     }
 }

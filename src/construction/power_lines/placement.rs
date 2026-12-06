@@ -159,8 +159,11 @@ impl ActivePowerLinePlacement {
             .generated_segments
             .iter()
             .any(|s| !s.valid && self.generated_segments.len() > 1);
+        let mismatch = [&from, &to].iter().any(|l| l.contains(super::snap::NEEDS_TRANSFORMER));
         let notes = if invalid {
             "blocked stretch".into()
+        } else if mismatch {
+            format!("{voltage_label} line joins another voltage: no power flows without a substation / transformer there")
         } else if poles == 0 {
             "click to place · Enter / double-click to finish".into()
         } else {
