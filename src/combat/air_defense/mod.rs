@@ -12,6 +12,7 @@ mod picture;
 mod placement_preview;
 mod planner;
 mod scoring;
+mod site_power;
 mod sites;
 mod terrain_los;
 mod tracks;
@@ -51,6 +52,7 @@ pub use scoring::{
     class_catalog_id, in_band, kill_rate_band, kill_rate_for_class, overall_kill_rate,
     rounds_per_kill, AdPlacementFamily, KillRateBand,
 };
+pub use site_power::{site_power_step, sync_air_defense_site_power_system, SiteBackupPower, AD_BACKUP_S};
 pub use sites::{
     drain_air_defense_site_commands_system, ensure_air_defense_sites_system,
     AirDefenseSiteCommand, AirDefenseSiteCommandQueue, InterceptorSite, RadarKind, RadarSite,
@@ -91,6 +93,7 @@ impl Plugin for AirDefensePlugin {
                     (
                         invalidate_radar_los_cache_system,
                         ensure_air_defense_sites_system,
+                        sync_air_defense_site_power_system,
                         drain_air_defense_site_commands_system,
                         tick_air_attack_planner_system,
                         detect_tracks_system,
