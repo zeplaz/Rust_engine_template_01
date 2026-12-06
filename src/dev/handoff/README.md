@@ -29,12 +29,11 @@ Each lane note has the state, numbered next steps, files and commands.
 |:---|:---|:---|:---|
 | Road mesh v2 (joined bends, markings, shoulders, junction pads, raised rail) | master | [road_mesh_v2.md](road_mesh_v2.md) | 3D road look |
 | Chain supply (truck reserve, fleet growth vs demand, road to the front) | master | [chain_supply.md](chain_supply.md) | front formations supplied, construction served |
-| Worldgen power grid | branch `claude/relaxed-poitras-174d32` | [worldgen_power_grid.md](worldgen_power_grid.md) | worlds build a grid so power limits production |
-| Roads: auto LV service drop, full-width grading | branch `claude/funny-bardeen-eed38a` | [roads_lv_grading.md](roads_lv_grading.md) | every building powered and connected; real road earthworks |
-| Rail v2 (RL-10 dump done or in progress → RL-2 blocks → RL-1 double track → RL-3 loops) | branch `claude/blissful-fermi-8d6bbb` | [rail_v2.md](rail_v2.md) + [`plan_rail_v2.md`](../plan_rail_v2.md) | signalled, double-track rail |
+| Worldgen power grid | master (merged 12-06) | [worldgen_power_grid.md](worldgen_power_grid.md) | worlds build a grid so power limits production |
+| Roads: auto LV service drop, full-width grading | master (merged 12-06) | [roads_lv_grading.md](roads_lv_grading.md) | every building powered and connected; real road earthworks |
+| Rail v2 (RL-10 dump done or in progress → RL-2 blocks → RL-1 double track → RL-3 loops) | master (merged 12-06) | [rail_v2.md](rail_v2.md) + [`plan_rail_v2.md`](../plan_rail_v2.md) | signalled, double-track rail |
 
-Each lane note lives on its own branch until that branch is merged. Merge branches into master one at a time, then run the
-lib tests: `tools/heavy.ps1 cargo test -p proc_A_dine01 --lib`.
+All lanes are merged into master (12-06). The worldgen lane is WIP: one lib test fails (`prebuilt_grid_powers_map_start_industry_on_seeded_layouts`), see its note. `src/economy/logistics/orders/front_roads.rs` is an unhooked draft (not in the module tree), see the chain_supply note.
 
 ## Open, not started (pick from the board)
 
