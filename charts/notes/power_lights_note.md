@@ -59,3 +59,22 @@ Chart / still: see below.
 ## Follow-ups
 - Persist `StreetLightSettings` with the per-user options RON.
 - Re-run the chart once DamFlood has a powered grid, to see yellow/red islands after a strike.
+
+## Round 2 (2026-12-05): proper lighting + outage look
+- **Outage rule:** power out → street and entrance lamps go **dark**. Only buildings keep a
+  **blinking red warning lamp** (1.2 s period). Powered lamps shine warm and steady.
+- **Glow:** the voxel view is display-referred SDR with tonemapping off (LGT-06), so Bevy bloom
+  is unavailable without changing the whole view. Instead: additive halos (three crossed soft discs
+  per bulb) + a light pool on the ground/roof under each lit lamp; glow scales with night (faint
+  by day). The blink and night strength run through two additive materials, so neither remeshes.
+- **Real light + shadows:** a pool of 24 `PointLight`s on the voxel layer goes to the lit lamps
+  nearest the camera focus (re-picked every 10 frames); the nearest 2 cast cube shadows. Off by
+  day. Lamp posts are lit geometry that cast sun shadows; bulbs and halos don't cast shadows, so they
+  never black out their own light. The pool is separate from `pipelines::light::LocalLightPlugin`,
+  which lives in map-plane space on the default layer and is fed by fire.
+- 4 passes: posts (lit), bulbs (unlit), glow (additive), warning (additive, blinking).
+- Tests: 12 in `power_lights` (+1 options): outage look, blink duty, night strength, nearest-lamp pick.
+- DamFlood night still (`charts/power/dam_lights_night_still.png`): street lamps dark (scene power
+  graph still has 0 nodes). The blinking building is off-screen, so the warm glow and red blink are
+  **not yet seen in a still**. Needs a scene with a live grid in view.
+- Perf: debug avg 39.6 ms vs 39.1 ms before the lamps (no measurable cost).
