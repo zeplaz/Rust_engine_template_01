@@ -1,4 +1,4 @@
-﻿//! VD-5 â€” repair damaged sites + clear rubble so pads can be rebuilt.
+//! VD-5 â€” repair damaged sites + clear rubble so pads can be rebuilt.
 //!
 //! Standing sites: restore column integrity / damage stage / dam columns and clear the
 //! destruction mask on the footprint. Rubble pads: grade positive ground deltas back to flat

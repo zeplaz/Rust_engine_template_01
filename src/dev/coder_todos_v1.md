@@ -1,4 +1,4 @@
-﻿# Open work board
+# Open work board
 
 **Updated:** 2026-12-02 · **Branch:** `master` · **Bevy 0.20**.
 

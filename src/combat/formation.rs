@@ -344,6 +344,16 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<FrontlineState>()
             .insert_resource(SimTimeMicros(0))
+            // Front / theater cadence counts sim ticks (one per test second here).
+            .insert_resource(crate::systems::sim_control::SimTick(0))
+            // Fronts need a declared war: an empty relation book is peace (no 0-vs-1 fallback).
+            .insert_resource({
+                use crate::strategic::{EngagementPosture, FactionRelationBook};
+                let mut book = FactionRelationBook::empty();
+                book.set_posture(0, 1, EngagementPosture::TotalWar);
+                book.set_posture(1, 0, EngagementPosture::TotalWar);
+                book
+            })
             // Resources/messages other plugins own; Bevy 0.20 panics on failed param validation.
             .init_resource::<crate::audio::AudioOneShotQueue>()
             .init_resource::<crate::construction::BlastCraterBook>()
@@ -367,6 +377,7 @@ mod tests {
     fn tick(app: &mut App, secs: u32) {
         for _ in 0..secs {
             app.world_mut().resource_mut::<SimTimeMicros>().0 += 1_000_000;
+            app.world_mut().resource_mut::<crate::systems::sim_control::SimTick>().0 += 1;
             app.update();
         }
     }

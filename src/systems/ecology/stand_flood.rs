@@ -1,4 +1,4 @@
-﻿//! DF-5 â€” flood drown clock from the live water field into [`ChunkCellStand`] (WM-4: the field
+//! DF-5 â€” flood drown clock from the live water field into [`ChunkCellStand`] (WM-4: the field
 //! only, through [`WaterTileProbe`]; no static-depth fallback).
 
 use bevy::prelude::*;

@@ -1,4 +1,4 @@
-﻿//! General surface-water schedule: seed the map field â†’ step on the sim clock â†’ project â†’ gauges
+//! General surface-water schedule: seed the map field â†’ step on the sim clock â†’ project â†’ gauges
 //! â†’ substrate.
 //!
 //! WM-1: one field covers the whole map. It is seeded once the world exists (every chunk is

@@ -1,4 +1,4 @@
-﻿//! RD-8 AI builds roads and rail (PLAN-ROADS-v1): an AI faction's **infrastructure brain**. Every
+//! RD-8 AI builds roads and rail (PLAN-ROADS-v1): an AI faction's **infrastructure brain**. Every
 //! couple of sim minutes it looks at its own network use and takes at most one action, through
 //! the same funnels a player uses (the line is billed to the faction, built by its trucks):
 //!

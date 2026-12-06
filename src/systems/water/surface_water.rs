@@ -1,4 +1,4 @@
-﻿//! DF-2 / WM-1 â€” `SurfaceWaterField` sole writer: one map-sized field, 2D virtual pipes solved
+//! DF-2 / WM-1 â€” `SurfaceWaterField` sole writer: one map-sized field, 2D virtual pipes solved
 //! over active tiles only ([`super::tiles`], [`super::step_kernel`]) plus a level pool for the
 //! reservoir window of the primary dam.
 //!

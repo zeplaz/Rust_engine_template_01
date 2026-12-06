@@ -1,4 +1,4 @@
-﻿//! DW-1 reader: ground rubble / crater -> logistics route block book (transport domain publishes only).
+//! DW-1 reader: ground rubble / crater -> logistics route block book (transport domain publishes only).
 //!
 //! Terrain owns ground height ([`GroundDeltaBook`] / [`GroundDeltaJournal`]); this module only reads
 //! them. A tile buried under more than [`DEBRIS_ROUTE_RUBBLE_M`] of loose rubble (graded fill is not debris), or sunk deeper than
