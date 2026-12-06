@@ -17,7 +17,19 @@ from typing import Any
 
 from rust_engine_mcp import paths
 
-DOMAINS = ("perf", "dam_flood", "logistics", "ecology_flood", "power", "overview", "network", "economy")
+# Keep in step with the plan list in tools/sim_review/charts_all.py.
+DOMAINS = (
+    "perf",
+    "dam_flood",
+    "logistics",
+    "ecology_flood",
+    "power",
+    "overview",
+    "network",
+    "economy",
+    "chain",
+    "rail",
+)
 
 
 def _python() -> str:

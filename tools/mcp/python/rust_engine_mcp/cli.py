@@ -23,7 +23,6 @@ from pathlib import Path
 from . import blender_runner, library, material_textures, paths, promote, schemas, validate_glb
 from .tile_pipeline import (
     assembly_build_run,
-    lod0_batch_run,
     tile_atlas_pack,
     tile_batch_run,
     tile_batch_status,
@@ -267,12 +266,6 @@ def _cmd_generate_material_textures(args: argparse.Namespace) -> int:
 
 def _cmd_tile_atlas_pack(args: argparse.Namespace) -> int:
     result = tile_atlas_pack(args.folder, keyframe_rename=args.keyframe_rename)
-    print(json.dumps(result, indent=2))
-    return 0 if result.get("ok") else 1
-
-
-def _cmd_lod0_batch_run(args: argparse.Namespace) -> int:
-    result = lod0_batch_run(args.batch_id, phase=args.phase)
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
 
@@ -809,15 +802,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("folder", help="Folder of PNG stills from Blender keyframe render")
     p.add_argument("-pk", "--keyframe-rename", action="store_true", help="Rename keyframe prefixes before pack")
     p.set_defaults(func=_cmd_tile_atlas_pack)
-
-    p = sub.add_parser("lod0-batch-run")
-    p.add_argument("--batch", dest="batch_id", default="kit_lod0_003")
-    p.add_argument(
-        "--phase",
-        default="full",
-        choices=["g0g1", "geometry", "promote", "full", "all"],
-    )
-    p.set_defaults(func=_cmd_lod0_batch_run)
 
     p = sub.add_parser("tile-batch-run")
     p.add_argument("path", nargs="?", default="", help="tile_batch_v1 JSON path")

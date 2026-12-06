@@ -214,29 +214,13 @@ def tile_atlas_pack(
 
 
 def lod0_batch_run(batch_id: str, phase: str = "full") -> dict:
-    """Run tools/mcp/scripts/kit_lod0_batch_runner.py."""
-    allowed = {"g0g1", "geometry", "promote", "full", "all"}
-    if phase not in allowed:
-        return {"ok": False, "error": f"phase must be one of {sorted(allowed)}"}
-
-    script = repo_root() / "tools" / "mcp" / "scripts" / "kit_lod0_batch_runner.py"
-    if not script.is_file():
-        return {"ok": False, "error": f"Missing script: {script}"}
-
-    proc = subprocess.run(
-        [sys.executable, str(script), "--batch", batch_id, "--phase", phase],
-        cwd=str(repo_root()),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    """Retired. ``kit_lod0_batch_runner.py`` is not in the tree. Ship tiles go through ``tile_batch_run``."""
     return {
-        "ok": proc.returncode == 0,
-        "exit_code": proc.returncode,
+        "ok": False,
+        "retired": True,
         "batch_id": batch_id,
         "phase": phase,
-        "log": ((proc.stdout or "") + (proc.stderr or "")).strip(),
+        "error": "lod0-batch-run is retired: kit_lod0_batch_runner.py is gone. Use tile_batch_run with bake_source keyframe_pack.",
     }
 
 

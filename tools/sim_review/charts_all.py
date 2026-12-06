@@ -13,6 +13,7 @@ Domains run only when their dump section is present (others are listed as skippe
   overview      run timeline: sites, deliveries, produced, battle, fire, frame ms   -> charts/overview/
   network       road edges by v/c, works lines, bridges, corridor link intents   -> charts/network/
   economy       produced by tag, plant states, AI orders per faction             -> charts/economy/
+  chain         strike cascade and supply map (chain_charts.py)                -> charts/chain/
   rail          string-line graph, block occupancy, yard queue, mode share (chart_rail.py) -> charts/rail/
 
 Prints one JSON line per domain (`{"domain", "status", "charts": [...]}`) so agents and the MCP

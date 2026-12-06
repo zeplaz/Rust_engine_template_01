@@ -12,15 +12,18 @@ from pathlib import Path
 
 try:
     from mcp.server.fastmcp import FastMCP
-except ImportError as exc:  # pragma: no cover
-    raise SystemExit(
-        "Install: pip install -r tools/mcp/requirements.txt && pip install -e tools/mcp/python"
-    ) from exc
+except ImportError:
+    try:
+        # mcp 2 renamed FastMCP to MCPServer; the decorator and run() surface match.
+        from mcp.server.mcpserver import MCPServer as FastMCP
+    except ImportError as exc:  # pragma: no cover
+        raise SystemExit(
+            "Install: pip install -r tools/mcp/requirements.txt && pip install -e tools/mcp/python"
+        ) from exc
 
 from rust_engine_mcp import blender_runner, library, paths, promote, schemas, validate_glb
 from rust_engine_mcp.tile_pipeline import (
     assembly_build_run,
-    lod0_batch_run,
     tile_atlas_pack,
     tile_batch_run,
     tile_batch_status,
@@ -274,12 +277,6 @@ def tile_atlas_pack_tool(folder: str, keyframe_rename: bool = False) -> str:
 
 
 @mcp.tool()
-def lod0_batch_run_tool(batch_id: str, phase: str = "full") -> str:
-    """Run kit_lod0 batch pipeline (g0g1|geometry|promote|full|all) — same as module viewer Pipeline tab."""
-    return json.dumps(lod0_batch_run(batch_id, phase=phase))
-
-
-@mcp.tool()
 def tile_batch_validate(tile_batch_path: str) -> str:
     """Validate tile_batch_v1 JSON — returns ValidationReport JSON."""
     report = run_validator("tile_batch", tile_batch_path)
@@ -510,8 +507,9 @@ def micro_tool_help() -> str:
 def sim_review_charts(dump: str = "debug_runs/sim_run_dump.json", label: str = "latest", domains: str = "") -> str:
     """Render matplotlib review charts from a sim dump into charts/<domain>/<label>/ (kept in git).
 
-    domains: comma-separated subset of perf, dam_flood, logistics, ecology_flood, power (empty = all the
-    dump supports). Returns per-domain status and chart paths; read the PNGs to review the run.
+    domains: comma-separated subset of perf, dam_flood, logistics, ecology_flood, power, overview,
+    network, economy, chain, rail (empty = all the dump supports). Returns per-domain status and
+    chart paths; read the PNGs to review the run.
     """
     from rust_engine_mcp import sim_charts
 

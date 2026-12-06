@@ -3,8 +3,9 @@
     "rust-engine-art": {
       "command": "cmd",
       "args": [
+        "/d",
         "/c",
-        "tools/mcp/scripts/run_rust_engine_mcp.cmd"
+        "tools\\mcp\\scripts\\run_rust_engine_mcp.cmd"
       ],
       "env": {
         "RUST_ENGINE_REPO": "<repo>",

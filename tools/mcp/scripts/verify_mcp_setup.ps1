@@ -5,6 +5,8 @@ $Repo = if ($env:RUST_ENGINE_REPO) { $env:RUST_ENGINE_REPO } else { (Resolve-Pat
 $Py = if ($env:RUST_ENGINE_PYTHON) { $env:RUST_ENGINE_PYTHON } else { "python" }
 $CursorDir = Join-Path $env:USERPROFILE ".cursor"
 $McpJson = Join-Path $CursorDir "mcp.json"
+$RepoCursor = Join-Path $Repo ".cursor\mcp.json"
+$RepoClaude = Join-Path $Repo ".mcp.json"
 $EnvRef = Join-Path $CursorDir "rust_engine_art_mcp.env"
 
 $fail = 0
@@ -17,14 +19,21 @@ function Assert-Ok($cond, $msg) {
 Write-Host "Rust Engine Art MCP verify" -ForegroundColor Cyan
 Write-Host "Repo: $Repo"
 
-Assert-Ok (Test-Path $Py) "Python 3.13: $Py"
+Assert-Ok ((Test-Path $Py) -or (Test-Path "$env:LOCALAPPDATA\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\python.exe")) "Python 3.13 on PATH or the Windows Store install"
 Assert-Ok (Test-Path "$Repo\Cargo.toml") "Repo root"
-Assert-Ok (Test-Path $McpJson) "~/.cursor/mcp.json"
-Assert-Ok (Test-Path $EnvRef) "~/.cursor/rust_engine_art_mcp.env"
+Assert-Ok ((Test-Path $McpJson) -or (Test-Path $RepoCursor)) "Cursor mcp.json (user or repo)"
+Assert-Ok (Test-Path $RepoClaude) "Claude Code .mcp.json"
+if (Test-Path $EnvRef) { Write-Host "[ok] $EnvRef" -ForegroundColor Green }
+else { Write-Host "[skip] $EnvRef is written by install_designer_mcp.ps1" -ForegroundColor Yellow }
 
-if (Test-Path $McpJson) {
-    $cfg = Get-Content $McpJson -Raw | ConvertFrom-Json
-    Assert-Ok ($null -ne $cfg.mcpServers."rust-engine-art") "mcp.json has rust-engine-art server"
+foreach ($path in @($McpJson, $RepoCursor, $RepoClaude)) {
+    if (Test-Path $path) {
+        $cfg = Get-Content $path -Raw | ConvertFrom-Json
+        Assert-Ok ($null -ne $cfg.mcpServers."rust-engine-art") "$path has rust-engine-art"
+        $args = @($cfg.mcpServers."rust-engine-art".args)
+        $joined = $args -join " "
+        Assert-Ok ($joined -notmatch "tools/mcp") "$path does not use a forward-slash tools path"
+    }
 }
 
 Push-Location "$Repo\tools\mcp\python"

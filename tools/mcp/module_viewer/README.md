@@ -95,7 +95,7 @@ Then re-promote modules if staging changed.
 | Action | What it runs |
 |--------|----------------|
 | **Pack tile atlas** | Legacy [`utils/tilemapgen`](../../utils/tilemapgen) — PNG folder → `tile_map_*.png`; optional **-pk** keyframe rename |
-| **Run batch** | [`kit_lod0_batch_runner.py`](../scripts/kit_lod0_batch_runner.py) phases `g0g1` / `geometry` / `promote` / `full` |
+| **Run batch** | Retired. `kit_lod0_batch_runner.py` is not in the tree. Ship tiles use `tile-batch-run` with `bake_source: keyframe_pack`. |
 | **Open light setup** | `utils/Light_keysshotsetup.blend` — iso/Keyshot-style rig for tile stills |
 | **Keyframe render addon** | `utils/keyframe_render.py` — render selected animation frames to PNG |
 
@@ -106,11 +106,11 @@ Architecture: [`docs/archive/2026-06-src-dev/plans/plan_art_preview_hub_v1.md`](
 
 ```powershell
 python -m rust_engine_mcp.cli tile-atlas-pack path/to/png_folder -pk
-python -m rust_engine_mcp.cli lod0-batch-run --batch kit_lod0_003 --phase geometry
+python -m rust_engine_mcp.cli tile-batch-run path\to\tile_batch.json
 python -m rust_engine_mcp.cli validate-report tile_batch tools\mcp\schemas\examples\tile_batch_factory_floor_v1.json
 ```
 
-MCP tools: `tile_atlas_pack_tool`, `lod0_batch_run_tool`, `tile_batch_validate`, `tile_batch_run` (stub).
+MCP tools: `tile_atlas_pack_tool`, `tile_batch_validate`, `tile_batch_run`. `lod0_batch_run_tool` is retired.
 
 **Workflow (manual):** assemble building in Blender (or future assembly import) → keyframe variants → PNG folder → pack atlas → engine atlas index (T2).
 

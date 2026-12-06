@@ -181,7 +181,7 @@ Extends [`plan_tile_pipeline_automation_exec_v1.md`](../../docs/archive/2026-11-
 | `variant_agent_request` | Variants (stub → returns patch template; optional LLM external) |
 | `tile_batch_run` | Atlas (batch of variants) |
 | `tile_atlas_pack_tool` | Atlas |
-| `lod0_batch_run_tool` | Catalog (module factory) |
+| `tile_batch_run` | Catalog (module factory). `lod0_batch_run_tool` is retired |
 
 **Rule:** Suite UI never imports bpy; only calls CLI/MCP Python API.
 

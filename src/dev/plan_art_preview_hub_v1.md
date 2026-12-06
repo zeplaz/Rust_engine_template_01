@@ -24,7 +24,7 @@
 ## Pipeline (coupled)
 
 ```text
-[Automated] kit_lod0_batch_runner / geometry_run_job
+[Automated] tile_batch_run / geometry_run_job
 [Manual]    Blender + Light_keysshotsetup.blend + keyframe_render.py
             ↓ PNG folder
             tilemapgen (utils) or future atlas_packer
@@ -64,7 +64,7 @@ Shared module: `tools/mcp/python/rust_engine_mcp/tile_pipeline.py`.
 
 | Step | Manual | CLI / MCP (agent) |
 |:---|:---|:---|
-| Module GLB | Blender review | `geometry_run_job` / `lod0_batch_run_tool` |
+| Module GLB | Blender review | `geometry_run_job` / `tile_batch_run` |
 | Assembly layout | Blender append modules | `assembly_import_blender` (**PLANNED**) |
 | Variant stills | `keyframe_render.py` UI | `tile_batch_run` (**PLANNED** T2) |
 | Atlas pack | Hub → **Pack tile folder** | `tile_atlas_pack_tool` / `tile-atlas-pack` |

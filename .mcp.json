@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "rust-engine-art": {
+      "command": "cmd",
+      "args": [
+        "/d",
+        "/c",
+        "C:\\dev_world\\gitstuff\\Rust_engine_template_01\\tools\\mcp\\scripts\\run_rust_engine_mcp.cmd"
+      ],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONUNBUFFERED": "1",
+        "RUST_ENGINE_REPO": "C:\\dev_world\\gitstuff\\Rust_engine_template_01",
+        "RUST_ENGINE_PYTHON": "C:\\Users\\oz\\AppData\\Local\\Microsoft\\WindowsApps\\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\\python.exe"
+      }
+    }
+  }
+}

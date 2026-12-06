@@ -20,14 +20,17 @@ $Launcher = Join-Path $Repo "tools\mcp\scripts\run_rust_engine_mcp.cmd"
 
 $server = @{
     command = "cmd"
-    args    = @("/c", $Launcher)
+    args    = @("/d", "/c", $Launcher)
     env     = @{
         RUST_ENGINE_REPO   = $Repo
         BLENDER_EXE        = $Blender
         PYTHONIOENCODING   = "utf-8"
         PYTHONUTF8         = "1"
-        RUST_ENGINE_PYTHON = $Python
+        PYTHONUNBUFFERED   = "1"
     }
+}
+if (Test-Path $Python) {
+    $server.env.RUST_ENGINE_PYTHON = $Python
 }
 
 if ($Merge -and (Test-Path $McpJsonPath)) {
@@ -41,7 +44,12 @@ if ($Merge -and (Test-Path $McpJsonPath)) {
     $out = @{ mcpServers = @{ "rust-engine-art" = $server } }
 }
 
-[System.IO.File]::WriteAllText($McpJsonPath, ($out | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
+$json = $out | ConvertTo-Json -Depth 6
+[System.IO.File]::WriteAllText($McpJsonPath, $json, [System.Text.UTF8Encoding]::new($false))
+$repoCursor = Join-Path $Repo ".cursor\mcp.json"
+$repoClaude = Join-Path $Repo ".mcp.json"
+[System.IO.File]::WriteAllText($repoCursor, $json, [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText($repoClaude, $json, [System.Text.UTF8Encoding]::new($false))
 
 $envLines = @(
     "# Rust Engine Art MCP machine reference (dotenv-style)"
