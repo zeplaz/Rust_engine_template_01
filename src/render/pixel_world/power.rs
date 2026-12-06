@@ -1,4 +1,5 @@
-//! PG-3: PixelWorld poles / pylons + sagging cables from infrastructure overlay.
+//! PG-3: PixelWorld poles / pylons + sagging cables. Always drawn (lines are physical); the power
+//! overlay switches cables to the bright map colour. Cables sag pole to pole.
 
 use bevy::prelude::*;
 
@@ -60,7 +61,18 @@ fn push_cable_ribbon(buf: &mut MeshBuf, pts: &[Vec3], half_w: f32, col: [f32; 4]
         let b0 = Vec3::new(b.x - n.x, b.y, b.z - n.y);
         let b1 = Vec3::new(b.x + n.x, b.y, b.z + n.y);
         buf.quad([a0, a1, b1, b0], Vec3::Y, [Vec2::ZERO; 4], col);
+        // Vertical fin: a flat ribbon vanishes edge-on, the cross reads as a wire from any angle.
+        let up = Vec3::Y * half_w;
+        buf.quad([a - up, a + up, b + up, b - up], Vec3::new(n.x, 0.0, n.y).normalize_or_zero(), [Vec2::ZERO; 4], col);
     }
+}
+
+/// Pole tiles along a link, ends included, in order.
+fn pole_run(a: Vec2, b: Vec2, voltage: VoltageClass) -> Vec<Vec2> {
+    let mut run = vec![a];
+    run.extend(intermediate_pole_tiles(a, b, voltage));
+    run.push(b);
+    run
 }
 
 fn push_pole(
@@ -113,22 +125,17 @@ pub(crate) fn sync_pixel_world_power(
     if !pixel_world_on(&mode, &cam, &field) {
         return;
     }
-    let show = settings.as_deref().is_some_and(|s| s.enabled && s.power)
+    // Lines are physical: always drawn. The power overlay (or an island highlight) switches the
+    // cables to the bright map colour.
+    let highlight = settings.as_deref().is_some_and(|s| s.enabled && s.power)
         || presentation.as_deref().is_some_and(|p| p.island_highlight_active);
-    if !show {
-        if let Some(e) = state.entity {
-            commands.entity(e).try_insert(Visibility::Hidden);
-        }
-        state.key = None;
-        return;
-    }
     let q = |v: f32| (v * 32.0).round() as i64 as u64;
     state.frames_since_drape = state.frames_since_drape.saturating_add(1);
     if state.key.is_none() || field.revision != state.drape_rev && state.frames_since_drape >= POWER_WATER_REDRAPE_FRAMES {
         state.drape_rev = field.revision;
         state.frames_since_drape = 0;
     }
-    let mut key = mix64(state.drape_rev ^ field.ground_revision.rotate_left(23) ^ 0x5050_4733);
+    let mut key = mix64(state.drape_rev ^ field.ground_revision.rotate_left(23) ^ 0x5050_4733 ^ u64::from(highlight));
     if let Some(overlays) = overlays.as_deref() {
         for edge in overlays
             .edges
@@ -150,7 +157,8 @@ pub(crate) fn sync_pixel_world_power(
     state.key = Some(key);
 
     let mut buf = MeshBuf::default();
-    let cable_col = shade([0.92, 0.82, 0.35], 1.0, 0.95);
+    // World look: dark conductor; map look (overlay on): the bright power colour.
+    let cable_col = if highlight { shade([0.92, 0.82, 0.35], 1.0, 0.95) } else { shade([0.16, 0.16, 0.17], 1.0, 1.0) };
     let destroyed_col = shade([0.95, 0.35, 0.28], 1.0, 0.9);
 
     if let Some(overlays) = overlays.as_deref() {
@@ -164,19 +172,19 @@ pub(crate) fn sync_pixel_world_power(
             let stage = works_stage(works.as_deref(), edge.link_id);
             let a = Vec2::new(edge.head.x, edge.head.y);
             let b = Vec2::new(edge.tail.x, edge.tail.y);
-            push_pole(&mut buf, field.as_ref(), a, voltage);
-            push_pole(&mut buf, field.as_ref(), b, voltage);
-            for p in intermediate_pole_tiles(a, b, voltage) {
+            let run = pole_run(a, b, voltage);
+            for &p in &run {
                 push_pole(&mut buf, field.as_ref(), p, voltage);
             }
             if !draw_cable_for_stage(stage) {
                 continue;
             }
-            let ga = field.surface_max_around(a) + pole_height_3d(voltage) * field.units_per_metre.max(0.25) * 0.92;
-            let gb = field.surface_max_around(b) + pole_height_3d(voltage) * field.units_per_metre.max(0.25) * 0.92;
-            let a3 = p3(a.x, a.y, ga);
-            let b3 = p3(b.x, b.y, gb);
-            let sag = sag_amount_3d(voltage, destroyed) * field.units_per_metre.max(0.25);
+            let top = |p: Vec2| {
+                p3(p.x, p.y, field.surface_max_around(p) + pole_height_3d(voltage) * field.units_per_metre.max(0.25) * 0.92)
+            };
+            // Sag per span between neighbouring poles (scaled by span length, not the whole link).
+            let link_len = a.distance(b).max(1e-3);
+            let sag_link = sag_amount_3d(voltage, destroyed) * field.units_per_metre.max(0.25);
             let col = if destroyed { destroyed_col } else { cable_col };
             let half_w = match voltage {
                 VoltageClass::Low => 0.03,
@@ -184,14 +192,25 @@ pub(crate) fn sync_pixel_world_power(
                 VoltageClass::High => 0.06,
             };
             if destroyed {
-                let mid = a3.lerp(b3, 0.5);
-                let left = sag_polyline_3d(a3, a3.lerp(mid, 0.68), CABLE_SAG_SAMPLES, sag);
-                let right = sag_polyline_3d(b3, b3.lerp(mid, 0.68), CABLE_SAG_SAMPLES, sag);
-                push_cable_ribbon(&mut buf, &left, half_w, col);
-                push_cable_ribbon(&mut buf, &right, half_w, col);
+                // A cut line: the middle span is down, the stubs hang from the poles either side.
+                let mid = run.len() / 2;
+                let (p, q) = (run[mid.saturating_sub(1)], run[mid.min(run.len() - 1)]);
+                for (i, w) in run.windows(2).enumerate() {
+                    if i + 1 == mid {
+                        continue;
+                    }
+                    let sag = sag_link * (w[0].distance(w[1]) / link_len).sqrt();
+                    push_cable_ribbon(&mut buf, &sag_polyline_3d(top(w[0]), top(w[1]), CABLE_SAG_SAMPLES, sag), half_w, col);
+                }
+                let (p3a, q3) = (top(p), top(q));
+                let m = p3a.lerp(q3, 0.5);
+                push_cable_ribbon(&mut buf, &sag_polyline_3d(p3a, p3a.lerp(m, 0.68), CABLE_SAG_SAMPLES, sag_link), half_w, col);
+                push_cable_ribbon(&mut buf, &sag_polyline_3d(q3, q3.lerp(m, 0.68), CABLE_SAG_SAMPLES, sag_link), half_w, col);
             } else {
-                let pts = sag_polyline_3d(a3, b3, CABLE_SAG_SAMPLES, sag);
-                push_cable_ribbon(&mut buf, &pts, half_w, col);
+                for w in run.windows(2) {
+                    let sag = sag_link * (w[0].distance(w[1]) / link_len).sqrt();
+                    push_cable_ribbon(&mut buf, &sag_polyline_3d(top(w[0]), top(w[1]), CABLE_SAG_SAMPLES, sag), half_w, col);
+                }
             }
         }
     }

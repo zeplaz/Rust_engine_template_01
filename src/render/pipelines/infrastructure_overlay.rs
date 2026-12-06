@@ -548,7 +548,6 @@ pub fn collect_infrastructure_overlay_edges_system(
     let presentation = presentation.as_deref().cloned().unwrap_or_default();
     let snap_body = snap.as_deref().map(|s| &s.0);
 
-    let draw_power = settings.enabled && settings.power || presentation.island_highlight_active;
     let draw_transport = settings.enabled;
 
     if draw_transport {
@@ -572,9 +571,8 @@ pub fn collect_infrastructure_overlay_edges_system(
         }
     }
 
-    if !draw_power {
-        return;
-    }
+    // Power lines are always published: the 3D world draws them as physical lines; the 2D map
+    // and the 3D highlight gate on the overlay settings themselves.
     let Some(utility) = utility else {
         return;
     };
