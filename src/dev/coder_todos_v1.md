@@ -20,14 +20,14 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 | **P0 — player-visible** | **UI-7** eye pass | AD-11 Air surfaces landed; UI-2…6 chrome landed | `gui/hud`, `gui/style` |
 | **A — scale** | **PH-1** one `SimStepClock` for fire/atmosphere/steering | Unlocks PH-2 / WS-1; determinism before scale | `systems/fire`, `systems/water`, nav, atmosphere |
 | **E — air** | **AD-1…AD-5 + AD-11 DONE** → **AD-9** scoring (or AD-6/7/8) | Tracks / sites / PN / Air UI ship; next matrix bands or presentation | `combat/air_defense/`, scenario |
-| **F — drones** | **DR-0** unified `air_vehicles_v1.ron` **with** AD-1 (shared catalog contract, not parallel edit of ballistics) | DR-2 research done; catalog is the join point | `assets/configs` + thin combat readers |
+| **F — drones** | **DR-3** production retooling (DR-0 catalog **DONE** 12-05) | catalog ids exist; packages still count by role/class slot | `combat/`, `economy` plants |
 | **D — units** | **U-2** instanced vehicle layer | U-1 grammar/mesher done; shares cull kernel idea with DX-3 — **U-2 owns first** | `presentation/`, pixel_world instances |
 | **B — render** | **DX-3** GPU trees **after** U-2 lands the shared cull, **or** **DX-4** debris if U-2 owns the kernel | DX-2/5 done | `render/pixel_world` |
 | **APS side** | **V2** bind civ_truck atlas → `truck_view` · close S1 promote gates | Studio Vehicles tab exists; engine still proxies | `presentation/truck_view`, registry |
 | **Research / eng** | **PLAN-ENGINEERING-QUALITY-FLOWS** EQ-0…5 **ADOPTED** 12-02 | Hybrid DP flows + doctrine + Eng window/tray | `research/engineering.rs`, `gui/hud/engineering_console.rs` |
 | **Ops residual** | dam `perf.debug.*` baseline compare · bridge/powerhouse eye · #24 warnings | cheap, operator-gated | playcheck / lib warnings |
 
-**Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-2/U-5). DR-1 flights landed; DR-0 catalog still open.
+**Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-2/U-5). DR-1 flights + DR-0 catalog landed.
 
 ---
 
@@ -91,7 +91,7 @@ first OPEN slice whose deps are done. Plan detail lives in each plan; the slice 
 | **C — play UI** | #41 UI polish | designer + coder (gui) | **UI-7** eye pass | AD-11 Air pill/tab free to land | owns `gui/hud`, `gui/style` |
 | **D — units** | #44 3D units | coder (render) + coder-mcp (U-5 / U-6) | U-1 vehicle grammar + mesher | U-2 instancing → U-3 member bodies → U-4 socket states (after VD-8) → U-5 targeted bakes → U-6 Blender `module_vehicle` (Blender ready) | VD-8 for U-4; DR-8 reuses U-1 / U-2 |
 | **E — air defence** | #45 air defence | coder (combat) | **AD-5** hard threats landed | AD-9 scoring; AD-6 / AD-7 / AD-8 / AD-11 with lane C | owns `combat/ballistics.rs` + `combat/air_defense/`; PH-1 clock rules apply; PH-2 grid for sensors when ready |
-| **F — drones / research** | #46 drone families | coder (combat / economy) | **DR-2 DONE** — next free: DR-0 with AD-1, or DR-3 after DR-0 | DR-0 catalog with AD-1 → DR-1 drones as flights (after AD-0) → DR-3 retooling → DR-4 variants → DR-7 interceptor drones (after AD-4) → DR-5 EW → DR-8 bodies (after U-2) → DR-6 glide + aircraft → DR-9 arms race | lane E owns flights — DR-0 / DR-1 land in AD order, not in parallel with AD-0 |
+| **F — drones / research** | #46 drone families | coder (combat / economy) | **DR-0 + DR-2 DONE** — next free: DR-3 / DR-4 | DR-0 catalog with AD-1 → DR-1 drones as flights (after AD-0) → DR-3 retooling → DR-4 variants → DR-7 interceptor drones (after AD-4) → DR-5 EW → DR-8 bodies (after U-2) → DR-6 glide + aircraft → DR-9 arms race | lane E owns flights — DR-0 / DR-1 land in AD order, not in parallel with AD-0 |
 
 **Pickup rules for agents**
 1. One slice per agent at a time; mark the row **IN PROGRESS** with your session / branch, then **DONE** + move it to the done log.
@@ -207,8 +207,8 @@ decoys, glide kits), faction variants as data, per-faction research + retooling,
 
 | Id | Slice | Size | Status |
 |:---|:---|:---|:---|
-| DR-0 | Unified `air_vehicles_v1.ron` (missiles + drones + glide); catalog ids replace `DroneRole` / `MissileClass` arrays | M | **OPEN** (with AD-1) |
-| DR-1 | Drones as physical flights (after AD-0) | M | **DONE** 12-02 — `DroneSortieLaunchQueue` → `FlightClass::DroneOneway`; DR-0 catalog ids residual |
+| DR-0 | Unified `air_vehicles_v1.ron` (missiles + drones + glide); catalog ids replace `DroneRole` / `MissileClass` arrays | M | **DONE** 12-05 — `assets/configs/combat/air_vehicles_v1.ron` supersedes `missiles_v1.ron` (threat ids kept) · `combat/air_vehicle_catalog.rs`: one `flight_stats(id)` kernel + `AirVehicleSlot` adapters (`DroneRole` / `MissileClass` → id bound in data) · drone sorties, air-op missile sorties, `LaunchSalvo`, AI planner read it (hard-coded `drone_flight_params` / 128 m/step gone) · RON/JSON by extension · tests: load, every used id exists, legacy numbers locked. Residual → DR-3: packages still store counts per enum slot (move to per-id when generations ship); interceptor kinematics (`InterceptorKind`) still in code, speeds test-locked to catalog |
+| DR-1 | Drones as physical flights (after AD-0) | M | **DONE** 12-02 — `DroneSortieLaunchQueue` → `FlightClass::DroneOneway`; stats from DR-0 catalog ids |
 | DR-2 | Research v2: per faction, prerequisites, cost / time, `UnlockResearch`; fixes "nothing ever unlocks" (`manuf.cruise_line`) | M | **DONE** — `ResearchCommandQueue` + driver unlock `uas.owa_jet` / `manuf.cruise_line`; plants gate per faction slot |
 | DR-3 | Production lines + retooling by catalog id; drone stock in starts / scenarios | M | **OPEN** |
 | DR-4 | Faction variants (data deltas) + per-faction catalogs | S | **OPEN** |

@@ -4,7 +4,8 @@ use bevy::prelude::*;
 
 use crate::combat::ballistics::{BallisticKind, FlightLaunchQueue, FlightLaunchRequest};
 use crate::combat::flight_kinematics::FlightClass;
-use crate::combat::missile_catalog::{AirDefenseCounters, MissileThreatCatalog};
+use crate::combat::air_vehicle_catalog::AirVehicleCatalog;
+use crate::combat::missile_catalog::AirDefenseCounters;
 use crate::combat::warheads::WarheadCatalog;
 use crate::systems::sim_control::SimStepClock;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -126,7 +127,7 @@ fn tile_center_m(tile: &ScenarioWorldTile) -> Vec2 {
 pub fn run_launch_salvo_step_system(
     mut host: ResMut<EngineScriptHost>,
     mut book: ResMut<LaunchSalvoBook>,
-    catalog: Option<Res<MissileThreatCatalog>>,
+    catalog: Option<Res<AirVehicleCatalog>>,
     warheads: Option<Res<WarheadCatalog>>,
     clock: Option<Res<SimStepClock>>,
 ) {

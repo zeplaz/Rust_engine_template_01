@@ -189,23 +189,11 @@ fn default_missile_toe(class: MissileClass) -> MissileClassToe {
     }
 }
 
-fn parse_role(s: &str) -> Option<DroneRole> {
-    match s {
-        "FpvStrike" => Some(DroneRole::FpvStrike),
-        "ReconLoiter" => Some(DroneRole::ReconLoiter),
-        "AttritCruise" => Some(DroneRole::AttritCruise),
-        "MedAttack" => Some(DroneRole::MedAttack),
-        "Interceptor" => Some(DroneRole::Interceptor),
-        "SwarmMember" => Some(DroneRole::SwarmMember),
-        _ => None,
-    }
-}
-
 fn parse_file(text: &str) -> Result<CapabilityToeRegistry, String> {
     let file: CapabilityToeFile = ron::de::from_str(text).map_err(|e| e.to_string())?;
     let mut drone = HashMap::new();
     for row in file.drone_roles {
-        let Some(role) = parse_role(&row.role) else {
+        let Some(role) = DroneRole::parse(&row.role) else {
             continue;
         };
         drone.insert(

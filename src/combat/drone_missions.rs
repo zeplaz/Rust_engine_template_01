@@ -65,6 +65,20 @@ impl DroneRole {
         }
     }
 
+    /// RON / catalog name (`FpvStrike`, …).
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "FpvStrike" => Some(Self::FpvStrike),
+            "ReconLoiter" => Some(Self::ReconLoiter),
+            "AttritCruise" => Some(Self::AttritCruise),
+            "MedAttack" => Some(Self::MedAttack),
+            "Interceptor" => Some(Self::Interceptor),
+            "SwarmMember" => Some(Self::SwarmMember),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn is_mass(self) -> bool {
         matches!(self, DroneRole::FpvStrike | DroneRole::SwarmMember)
@@ -602,17 +616,6 @@ pub struct DroneSortieLaunchQueue {
 
 /// Metres/step + warhead stub by role (DR-1 v1 profiles).
 #[must_use]
-fn drone_flight_params(role: DroneRole) -> (f32, f32, f32, f32, bool) {
-    // speed_m_per_step, blast_radius_m, peak_damage, penetration_m, is_decoy
-    match role {
-        DroneRole::ReconLoiter => (48.0, 0.5, 0.0, 0.0, false),
-        DroneRole::FpvStrike | DroneRole::SwarmMember => (64.0, 8.0, 25.0, 0.5, false),
-        DroneRole::MedAttack => (72.0, 16.0, 45.0, 1.0, false),
-        DroneRole::AttritCruise => (80.0, 24.0, 70.0, 1.5, false),
-        DroneRole::Interceptor => (96.0, 4.0, 10.0, 0.2, false),
-    }
-}
-
 /// Cross-domain sense for drone/missile pulses (RULE-NARROW-SYSTEMS §3.4).
 /// Sole writer: [`publish_mission_sense_frame_system`].
 #[derive(Resource, Debug, Clone, Default)]
@@ -801,6 +804,7 @@ pub fn step_drone_missions_system(
 /// DR-1: enqueue drone flights from successful sorties (separate system — SystemParam budget).
 pub fn apply_drone_sortie_launches_system(
     mut launch_q: ResMut<DroneSortieLaunchQueue>,
+    catalog: Option<Res<super::air_vehicle_catalog::AirVehicleCatalog>>,
     mut flights: Option<ResMut<super::ballistics::FlightLaunchQueue>>,
     mut audio: Option<ResMut<crate::audio::AudioOneShotQueue>>,
 ) {
@@ -811,6 +815,10 @@ pub fn apply_drone_sortie_launches_system(
     let Some(flights) = flights.as_mut() else {
         return;
     };
+    // DR-0: speed / blast / class resolve from the catalog id bound to the drone role.
+    let catalog = catalog
+        .as_deref()
+        .unwrap_or_else(|| super::air_vehicle_catalog::AirVehicleCatalog::embedded());
     for launch in launches {
         if let Some(audio) = audio.as_mut() {
             audio.push_combat(
@@ -818,21 +826,26 @@ pub fn apply_drone_sortie_launches_system(
                 launch.origin_xz,
             );
         }
-        let (speed, radius, damage, pen, is_decoy) = drone_flight_params(launch.role);
+        let stats = catalog.slot_stats(launch.role);
+        let blast = stats.blast.unwrap_or(super::air_vehicle_catalog::AirVehicleBlast {
+            radius_m: 0.5,
+            peak_damage: 0.0,
+            penetration_m: 0.0,
+        });
         flights.enqueue(super::ballistics::FlightLaunchRequest {
             origin: launch.origin_xz,
             target: launch.target_xz,
-            speed_m_per_step: speed,
-            blast_radius_m: radius,
-            peak_damage: damage,
-            penetration_m: pen,
+            speed_m_per_step: stats.speed_m_per_step,
+            blast_radius_m: blast.radius_m,
+            peak_damage: blast.peak_damage,
+            penetration_m: blast.penetration_m,
             kind: super::ballistics::BallisticKind::Missile,
-            class: crate::combat::flight_kinematics::FlightClass::DroneOneway,
+            class: stats.class,
             faction_slot: launch.faction_slot,
             launcher_id: launch.launcher_id,
             wind: launch.wind,
             interceptor: None,
-            is_decoy,
+            is_decoy: stats.is_decoy,
             manoeuvre_amp_m: 0.0,
         });
     }
@@ -843,6 +856,7 @@ pub fn apply_drone_sortie_launches_system(
 pub fn apply_missile_sortie_launches_system(
     mut launch_q: ResMut<super::missile_supply::MissileSortieLaunchQueue>,
     warheads: Option<Res<super::warheads::WarheadCatalog>>,
+    catalog: Option<Res<super::air_vehicle_catalog::AirVehicleCatalog>>,
     mut flights: Option<ResMut<super::ballistics::FlightLaunchQueue>>,
     mut audio: Option<ResMut<crate::audio::AudioOneShotQueue>>,
 ) {
@@ -850,6 +864,11 @@ pub fn apply_missile_sortie_launches_system(
         return;
     }
     let launches = std::mem::take(&mut launch_q.pending);
+    // DR-0: air-op sorties spend the GenericCruise magazine — class + speed from its catalog id.
+    let stats = catalog
+        .as_deref()
+        .unwrap_or_else(|| super::air_vehicle_catalog::AirVehicleCatalog::embedded())
+        .slot_stats(MissileClass::GenericCruise);
     let wh = warheads
         .as_ref()
         .map(|c| c.default_def().clone())
@@ -866,18 +885,20 @@ pub fn apply_missile_sortie_launches_system(
             );
         }
         if let Some(q) = flights.as_mut() {
-            // Metres: ~128 m/step cruise_subsonic; radius/damage from warhead table (DF-7).
-            q.enqueue(super::ballistics::FlightLaunchRequest::cruise_subsonic(
+            // Radius/damage from warhead table (DF-7); speed/class from the catalog entry.
+            let mut req = super::ballistics::FlightLaunchRequest::cruise_subsonic(
                 launch.origin_xz,
                 launch.target_xz,
-                128.0,
+                stats.speed_m_per_step,
                 wh.blast_radius_m,
                 wh.peak_damage,
                 wh.penetration_m,
                 super::ballistics::BallisticKind::Missile,
                 launch.faction_slot,
                 launch.wind,
-            ));
+            );
+            req.class = stats.class;
+            q.enqueue(req);
         }
     }
 }

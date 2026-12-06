@@ -181,7 +181,7 @@ pub enum ScenarioStep {
         faction_slot: u8,
         origin: ScenarioWorldTile,
         target: ScenarioWorldTile,
-        /// Catalog id from `assets/configs/combat/missiles_v1.ron` (e.g. `cruise_subsonic`).
+        /// Catalog id from `assets/configs/combat/air_vehicles_v1.ron` (e.g. `cruise_subsonic`).
         class: String,
         #[serde(default = "default_salvo_count")]
         count: u32,

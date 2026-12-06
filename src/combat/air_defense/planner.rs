@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use crate::combat::flight_kinematics::FlightClass;
-use crate::combat::missile_catalog::MissileThreatCatalog;
+use crate::combat::air_vehicle_catalog::AirVehicleCatalog;
 use crate::combat::warheads::WarheadCatalog;
 use crate::scenario::launch_salvo::LaunchSalvoBook;
 use crate::systems::sim_control::SimStepClock;
@@ -174,7 +174,7 @@ pub fn tick_air_attack_planner_system(
     clock: Res<SimStepClock>,
     mut planner: ResMut<AirAttackPlanner>,
     mut book: ResMut<LaunchSalvoBook>,
-    catalog: Option<Res<MissileThreatCatalog>>,
+    catalog: Option<Res<AirVehicleCatalog>>,
     warheads: Option<Res<WarheadCatalog>>,
 ) {
     if clock.due == 0 || planner.mode != AirAttackMode::Ai || !planner.armed {

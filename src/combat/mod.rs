@@ -16,6 +16,7 @@ pub mod balance;
 pub mod ballistics;
 pub mod ballistic_present;
 pub mod flight_kinematics;
+pub mod air_vehicle_catalog;
 pub mod missile_catalog;
 pub mod blast_casualties;
 pub mod capability_toe;
@@ -121,9 +122,10 @@ pub use air_defense::{
     AirTrackLifecycle, EngagementBook, InterceptorSite, RadarSite,
 };
 pub use flight_kinematics::{FlightClass, FlightPhase};
-pub use missile_catalog::{
-    AirDefenseCounters, MissileCatalogPlugin, MissileThreatCatalog, MISSILES_RON,
+pub use air_vehicle_catalog::{
+    AirVehicleCatalog, AirVehicleDef, AirVehicleFlightStats, AirVehicleSlot, AIR_VEHICLES_RON,
 };
+pub use missile_catalog::{AirDefenseCounters, MissileCatalogPlugin};
 pub use ballistic_present::BallisticPresentFrame;
 pub use missile_supply::{
     pulse_missile_sorties, MissileSortieLaunch, MissileSortieLaunchQueue, MissileCargoDemandBook,

@@ -48,7 +48,7 @@ per sub-step — fine enough for intercept geometry. Everything is on `SimStepCl
 Other domains never edit flights: they push to **`FlightLaunchQueue`** (new flights) and **`FlightKillQueue`** (destroyed by
 intercept, with debris) and the flight system applies both.
 
-### 2.2 Threat catalog — `assets/configs/combat/missiles_v1.ron` (becomes the unified `air_vehicles_v1.ron` with drones + glide munitions — [`plan_drone_families_v1.md`](plan_drone_families_v1.md) DR-0)
+### 2.2 Threat catalog — `assets/configs/combat/air_vehicles_v1.ron` (unified with drones + glide munitions + interceptors, DR-0 DONE 12-05; superseded `missiles_v1.ron` — [`plan_drone_families_v1.md`](plan_drone_families_v1.md))
 
 | Class | Profile | Speed | Altitude | Manoeuvre | Notes |
 |:---|:---|:---|:---|:---|:---|
@@ -63,7 +63,7 @@ intercept, with debris) and the flight system applies both.
 Each class: profile params, speeds per phase, range, apogee, manoeuvre (lateral g, period), RCS / IR signature, warhead id,
 decoys released, cost. **Hybrid tuning (decision 12-01):** kinematics anchored on public numbers (speeds, apogees, radar
 horizon, intercept geometry); pacing knobs — reaction time, salvo spacing, Pk multipliers, reload — are tuning multipliers
-in `missiles_v1.ron` and the site configs so fights stay readable. Fidelity is only cut (sub-step count, LOS cache
+in `air_vehicles_v1.ron` and the site configs so fights stay readable. Fidelity is only cut (sub-step count, LOS cache
 granularity, simplified arcs) when the large-salvo stress runs in `dam_flood_ad` show frame cost.
 
 **High apogee in v1 is a trajectory shape, not a separate flight regime:** SRBM / quasi-ballistic arcs reach 40–100 km and
@@ -283,7 +283,7 @@ flowchart TB
         direction LR
         SCR["Scripted waves<br/><i>LaunchSalvo step</i><br/>dam_flood_ad.scenario.ron"]:::done
         AIP["AI salvo planner<br/><i>AirAttackPlanner</i><br/>Scripted | Ai · seeded"]:::done
-        CAT[("Threat catalog<br/><i>missiles_v1.ron → FlightClass</i><br/>7 classes")]:::done
+        CAT[("Threat catalog<br/><i>air_vehicles_v1.ron → FlightClass</i><br/>7 threat classes + drones / magazines")]:::done
     end
     Q1(["⇉ FlightLaunchQueue"]):::queue
     FLT[("✈️ Flight book 🔒<br/><i>BallisticFlightBook</i><br/>pos3 · vel3 · phase · signature<br/>ballistics.rs")]:::done
@@ -444,7 +444,7 @@ stateDiagram-v2
 | `FlightLaunchQueue` | request queue ⇉ | planner, scenario, engagement push | ballistics drains | `combat/ballistics.rs` |
 | `FlightGuideQueue` | request queue ⇉ | engagement (PN aim) | ballistics drains | `combat/ballistics.rs` |
 | `FlightKillQueue` (`FlightKillReason`: Intercept · SelfDestruct · Cancelled) | request queue ⇉ | engagement | ballistics drains | `combat/ballistics.rs` |
-| `missiles_v1.ron` → `FlightClass` (threat classes) | config + enum | data | ballistics, planner, scoring | `assets/configs/combat/`, `combat/missile_catalog.rs` |
+| `air_vehicles_v1.ron` → `FlightClass` (threats, drones, magazines) | config + enum | data | ballistics, planner, scoring, drone sorties | `assets/configs/combat/`, `combat/air_vehicle_catalog.rs` |
 | `AirAttackPlanner` (`AirAttackMode` Scripted · Ai) | resource | planner | — | `air_defense/planner.rs` |
 | `RadarSite` (`RadarKind` EarlyWarning · FireControl) | component | site bootstrap | sensors, picture | `air_defense/sites.rs` |
 | `InterceptorSite` + `SiteMagazine` | component | site bootstrap / TOE refill | engagement, picture | `air_defense/sites.rs` |
