@@ -20,6 +20,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
+from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
 
 CONNECTED = "#2b6cb0"
 UNCONNECTED = "#dd6b20"
@@ -85,7 +86,7 @@ def main() -> None:
     ap.add_argument("dumps", nargs="+", type=Path)
     ap.add_argument("--labels", nargs="*")
     ap.add_argument("--title", default="power graph")
-    ap.add_argument("-o", "--out", type=Path, default=Path("debug_runs/sim_review/power_graph.png"))
+    ap.add_argument("-o", "--out", type=Path, default=charts_dir("power") / "power_graph.png")
     a = ap.parse_args()
     labels = a.labels or [p.stem for p in a.dumps]
     powers = [load_power(p) for p in a.dumps]

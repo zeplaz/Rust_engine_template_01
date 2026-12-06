@@ -24,6 +24,11 @@ python tools/sim_review/score_dump.py --multi tools/sim_review/fixtures
 python tools/sim_review/tune.py --dry-run       # T7: FrontBalance whitelist + planned perturbations
 ```
 
+Charts: `python tools/sim_review/charts_all.py [--dump D] [--label L] [--only perf,dam_flood,...]` renders
+every matplotlib chart the dump supports into `charts/<domain>/<label>/` (kept in git; see `charts/README.md`).
+Playcheck runs it after scoring. Scripts save through `chart_out.py`; MCP tools `sim_review_charts` /
+`sim_review_list_charts` wrap it for agents.
+
 Multi-seed verdict: a change is real only if `|mean_after − mean_before| > 2 × max(stderr_before, stderr_after)`.
 
 Frame time is always tracked. `perf` in the dump: avg / p50 / p95 / p99 / max (after warm-up),

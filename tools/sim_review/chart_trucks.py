@@ -17,6 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
 
 _REPO = Path(__file__).resolve().parents[2]
 TILE_M = 16.0
@@ -34,7 +35,7 @@ def seg_dist(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dump", type=Path, default=_REPO / "debug_runs/sim_run_dump.json")
-    ap.add_argument("--out", type=Path, default=_REPO / "debug_runs/sim_review")
+    ap.add_argument("--out", type=Path, default=charts_dir("logistics"))
     ap.add_argument("--tag", default="run")
     ap.add_argument("--trucks", default="", help="comma-separated vehicle ids (default: all tracked)")
     a = ap.parse_args()

@@ -28,6 +28,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from chart_out import keep_dir  # noqa: E402  (charts/water_lab/<label>/)
 
 G = 9.81
 WET_M = 0.05
@@ -386,7 +387,8 @@ def main(label: str = "latest") -> None:
     lines += ["", "## Flags", ""] + ([f"- {f}" for f in flags] or ["- none"])
     (out / "report.md").write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
-    print(f"\nwrote {out}")
+    kept = keep_dir(out, "water_lab", label)
+    print(f"\nwrote {out}; kept {len(kept)} files in charts/water_lab/{label}")
 
 
 NL = chr(10)
@@ -463,7 +465,8 @@ def game_compare(label: str) -> None:
     lines += ["## Flags", ""] + ([f"- {f}" for f in flags] or ["- none"])
     (out / "report.md").write_text(NL.join(lines), encoding="utf-8")
     print(NL.join(lines))
-    print(NL + f"wrote {out}")
+    kept = keep_dir(out, "water_lab", "game")
+    print(NL + f"wrote {out}; kept {len(kept)} files in charts/water_lab/game")
 
 
 if __name__ == "__main__":

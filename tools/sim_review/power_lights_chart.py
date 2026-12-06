@@ -22,6 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
+from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
 
 STATE_COLOUR = {
     "powered": "#e3b505",
@@ -42,7 +43,7 @@ def section(data: dict, key: str) -> dict | None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("dump", type=Path)
-    ap.add_argument("-o", "--out", type=Path, default=Path("power_lights.png"))
+    ap.add_argument("-o", "--out", type=Path, default=charts_dir("power") / "power_lights.png")
     ap.add_argument("--title", default=None)
     a = ap.parse_args()
     data = json.loads(a.dump.read_text(encoding="utf-8"))

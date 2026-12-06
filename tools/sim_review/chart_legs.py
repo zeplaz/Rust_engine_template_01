@@ -25,6 +25,7 @@ import numpy as np  # noqa: E402
 from matplotlib.colors import ListedColormap  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
+from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
 
 _REPO = Path(__file__).resolve().parents[2]
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN, VIOLET, RED = (
@@ -203,9 +204,9 @@ def chart_retries(dump: dict, log: Path | None, out: Path, tag: str) -> Path | N
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dump", type=Path, default=_REPO / "sim_run_dump.json")
+    ap.add_argument("--dump", type=Path, default=_REPO / "debug_runs/sim_run_dump.json")
     ap.add_argument("--log", type=Path, default=_REPO / "debug_runs/sim_review/playcheck_run.log")
-    ap.add_argument("--out", type=Path, default=_REPO / "debug_runs/sim_review")
+    ap.add_argument("--out", type=Path, default=charts_dir("logistics"))
     ap.add_argument("--tag", default="run")
     a = ap.parse_args()
     dump = json.loads(a.dump.read_text(encoding="utf-8"))

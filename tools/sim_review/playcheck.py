@@ -235,6 +235,31 @@ def score(since: float) -> list[str]:
     return out[-71:]
 
 
+def render_charts(dump: Path, label: str) -> list[str]:
+    """Matplotlib review charts for this run into `charts/<domain>/<label>/` (non-fatal)."""
+    if not dump.exists():
+        return []
+    try:
+        r = subprocess.run(
+            [sys.executable, str(Path(__file__).parent / "charts_all.py"), "--dump", str(dump), "--label", label],
+            cwd=_REPO, capture_output=True, text=True, timeout=600,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [f"charts: failed ({e})"]
+    out = []
+    for line in r.stdout.splitlines():
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        n = len(j.get("charts") or [])
+        out.append(f"charts {j.get('domain')}: {j.get('status')}" + (f" ({n} files)" if n else "")
+                   + (f" {j.get('error', '')}" if j.get("status") == "error" else ""))
+    if r.returncode != 0:
+        out.append(f"charts: exit {r.returncode} {(r.stderr or '').strip()[-200:]}")
+    return out
+
+
 def _keep_run_copies() -> str | None:
     """Copy the shared dump / matrix to `debug_runs/rounds/<time>_<build>_*`: the next playcheck
     (any session) overwrites the shared files, which lost per-system timings before."""
@@ -392,6 +417,7 @@ def main() -> None:
         )
         s = summarise_log(lines)
         scored = score(t0)
+        scored += render_charts(_DUMP, f"{a.scene}_{seeds[0]}" + ("_release" if a.release else ""))
 
         md = [
             f"# playcheck  {'release' if a.release else 'debug'} exe={exe.name} seed={seeds[0]} "
@@ -437,6 +463,7 @@ def main() -> None:
             dest = _OUT / f"dump_{seed}.json"
             shutil.copy2(_DUMP, dest)
             say(f"kept {dest}")
+            scored += render_charts(dest, f"{a.scene}_{seed}" + ("_release" if a.release else ""))
         summaries.append(f"## seed {seed}")
         summaries.append(f"panics: {len(s['panics'])}")
         summaries += [f"  {l}" for l in scored[-20:]]

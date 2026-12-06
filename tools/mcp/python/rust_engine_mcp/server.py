@@ -506,6 +506,27 @@ def micro_tool_help() -> str:
     return json.dumps(mcp_help_payload(build_parser()))
 
 
+@mcp.tool()
+def sim_review_charts(dump: str = "debug_runs/sim_run_dump.json", label: str = "latest", domains: str = "") -> str:
+    """Render matplotlib review charts from a sim dump into charts/<domain>/<label>/ (kept in git).
+
+    domains: comma-separated subset of perf, dam_flood, logistics, ecology_flood, power (empty = all the
+    dump supports). Returns per-domain status and chart paths; read the PNGs to review the run.
+    """
+    from rust_engine_mcp import sim_charts
+
+    only = [d.strip() for d in domains.split(",") if d.strip()] or None
+    return json.dumps(sim_charts.render_charts(dump, label, only))
+
+
+@mcp.tool()
+def sim_review_list_charts(domain: str = "") -> str:
+    """List kept review charts under charts/ (newest first), optionally for one domain."""
+    from rust_engine_mcp import sim_charts
+
+    return json.dumps(sim_charts.list_charts(domain or None))
+
+
 def main() -> None:
     mcp.run()
 

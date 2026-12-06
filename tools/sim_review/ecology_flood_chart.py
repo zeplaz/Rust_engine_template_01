@@ -19,6 +19,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.colors import ListedColormap  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
+from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
 
 REPO = Path(__file__).resolve().parents[2]
 CODES = [".", "l", "f", "w", "d", "s", "b"]
@@ -64,8 +65,8 @@ def bbox(grids: list[np.ndarray], pad: int = 6) -> tuple[slice, slice]:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("dump", nargs="?", default=str(REPO / "debug_runs/sim_review/dump_77.json"))
-    ap.add_argument("--out", default=str(REPO / "debug_runs/sim_review/ecology_flood"))
+    ap.add_argument("dump", nargs="?", default=str(REPO / "debug_runs/sim_run_dump.json"))
+    ap.add_argument("--out", default=str(charts_dir("ecology_flood")))
     ap.add_argument("--tag", default="", help="file name prefix")
     a = ap.parse_args()
     d = json.loads(Path(a.dump).read_text(encoding="utf-8"))

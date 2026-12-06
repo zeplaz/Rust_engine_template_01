@@ -4,6 +4,17 @@ Charts and stills from the 2026-12-04/05 review sessions, copied here so they su
 (`debug_runs/` is git-ignored) and the temporary session-notes folders. Regenerate with the scripts named per
 folder; new charts from a review go into the matching subfolder.
 
+**Workflow.** Every review chart script saves through `tools/sim_review/chart_out.py` straight into
+`charts/<domain>/[<label>/]`, so nothing needs copying by hand. One entry point renders everything a dump supports:
+
+```powershell
+python tools/sim_review/charts_all.py                                   # latest dump -> charts/<domain>/latest/
+python tools/sim_review/charts_all.py --dump debug_runs/sim_review/dump_1234.json --label seed1234
+```
+
+`playcheck.py` runs it after scoring (label `<scene>_<seed>[_release]`). Agents use the MCP tools
+`sim_review_charts` (render) and `sim_review_list_charts` (list) on the `rust-engine-art` server.
+
 | Folder | What | Made by |
 |:---|:---|:---|
 | `water_lab/r1`…`r5` | Headless water lab runs: `maps_*` (depth, speed, dh/dt, du/dt, Froude, flood envelope cell maps), `series_<river>` (reservoir volume, wet cells, discharge over time), `profiles.png`, `report.md` (hydraulics checks) | `python tools/sim_review/water_lab.py <label>` (source `debug_runs/water_lab/<label>/report/`) |
@@ -12,6 +23,8 @@ folder; new charts from a review go into the matching subfolder.
 | `logistics/` | Truck legs: map, detail, retries before/after (DamFlood, seed 1234), truck timelines (`*_trucks.png`: actual km/h, leg progress, phase, bridge spans), stuck-truck watchdog rungs per truck over time + totals (`dam_after_trucks_stuck.png`), dam window crops | `tools/sim_review/chart_legs.py`, `chart_trucks.py` (dump sections `logistics_legs`, `road_graph`, `truck_track`, `truck_stuck`) |
 | `power/` | Power graph attach before/after (DamFlood, seed, fixture), power lights map (`dam_power_lights*.png`: building / street / entrance lamps by state; `dam_lights_night_still.png`: DamFlood night, street lamps dark with no grid in the scene); sample grid flows by source type and islanding under missile strikes on transformers / substation (`grid_flows_strike_stages.png`, `grid_flows_by_source.png`) | `tools/sim_review/power_graph_chart.py`; `tools/sim_review/power_lights_chart.py` (dump section `power_lights`); `tools/sim_review/power_flow_chart.py` on `RUST_ENGINE_POWER_GRID_OUT=<dir> cargo test --lib power::sample_grid` exports |
 | `ecology_flood/` | Flooded stands: counts and state maps over time, history, stills flooded → drowned → after | ecology_flood dump section + session chart script |
+| `perf/` | Frame time per sample window against the 33.3 ms (30 fps) line, and ms per frame per system (top 18, with the unattributed rest of p50) | `charts_all.py` (`perf`, `system_ms` dump sections) |
+| `water/` | DamFlood timeline: pool stage vs crest, upstream/downstream storage, inundated / floodplain-wet cells and breach discharge, live / drowned / dead stands, stage markers | `charts_all.py` (`dam_flood_history` dump section) |
 | `notes/` | The sessions' write-ups (cause → fix → checks) for water visuals, logistics legs, power attach, power lights, flood trees | — |
 
 Large raw data (`derived.npz`, sim dumps, run logs) is not copied; it stays in `debug_runs/` and the notes folders.

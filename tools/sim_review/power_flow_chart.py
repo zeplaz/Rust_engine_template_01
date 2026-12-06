@@ -24,6 +24,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
+from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
 
 SOURCE_COLOURS = {
     "Coal": "#4a5568", "Hydro": "#2b6cb0", "Solar": "#d69e2e", "Nuclear": "#805ad5",
@@ -114,7 +115,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="+", type=Path)
     ap.add_argument("--labels", nargs="*")
-    ap.add_argument("-o", "--out", type=Path, default=Path("debug_runs/sim_review/power_grid/flows.png"))
+    ap.add_argument("-o", "--out", type=Path, default=charts_dir("power") / "grid_flows.png")
     a = ap.parse_args()
     runs = []
     for i, f in enumerate(a.files):
