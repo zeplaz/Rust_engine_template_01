@@ -118,6 +118,19 @@ pub fn dump_roads_section(
             "trucks": rows.len(),
             "trucks_on_road": on_road,
             "legs_planned": leg_rows.len(),
+            "leg_plans": legs.as_deref().map(|b| json!({
+                "hard": b.plans_hard,
+                "due_new": b.plans_new,
+                "due_roads": b.plans_roads,
+                "due_walls": b.plans_walls,
+                "soft": b.plans_soft,
+                "unreachable": b.plans_unreachable,
+                "stamp_part_changes": crate::economy::logistics::routes::STAMP_PART_NAMES
+                    .iter()
+                    .zip(b.stamp_part_changes)
+                    .map(|(k, v)| ((*k).to_string(), json!(v)))
+                    .collect::<serde_json::Map<_, _>>(),
+            })),
             "leg_road_share": if road_m + off_m > 0.0 { road_m / (road_m + off_m) } else { 0.0 },
             "leg_rows": leg_rows.into_iter().take(16).collect::<Vec<_>>(),
             "bridges": bridges.as_deref().map(|b| b.bridges.iter().map(|r| json!({

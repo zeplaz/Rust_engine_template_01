@@ -1,0 +1,185 @@
+//! **Options → Street lights** — the player's street-light choice, shown as a section inside the
+//! Options panel ([`KeybindingsBevyRoot`]): lamps along roads on/off, their spacing in metres,
+//! and lamps at building entrances on/off.
+//!
+//! [`StreetLightSettings`] is a per-user view option (sole writer: [`street_light_option_clicks`]).
+//! The voxel view reads it to derive lamps from the drawn roads
+//! (`render::pixel_world::power_lights`); it has no gameplay effect.
+
+use bevy::prelude::*;
+use bevy::ui::FocusPolicy;
+use bevy::ui_widgets::Button;
+
+use super::options_keybindings_ui::KeybindingsBevyRoot;
+use super::style::{CmdUiMonoFont, UiPalette};
+use crate::gui::DeprecatedInteraction;
+
+/// Street-light view option.
+#[derive(Resource, Debug, Clone, PartialEq)]
+pub struct StreetLightSettings {
+    /// Lamps along committed roads.
+    pub enabled: bool,
+    /// Distance between road lamps (m).
+    pub spacing_m: f32,
+    /// One lamp at each power-consumer building's entrance.
+    pub at_entrances: bool,
+}
+
+impl StreetLightSettings {
+    pub const SPACING_MIN_M: f32 = 10.0;
+    pub const SPACING_MAX_M: f32 = 120.0;
+    pub const SPACING_STEP_M: f32 = 5.0;
+
+    /// Moves the spacing by `delta_m`, kept inside the allowed band.
+    pub fn nudge_spacing(&mut self, delta_m: f32) {
+        self.spacing_m = (self.spacing_m + delta_m).clamp(Self::SPACING_MIN_M, Self::SPACING_MAX_M);
+    }
+}
+
+impl Default for StreetLightSettings {
+    fn default() -> Self {
+        Self { enabled: true, spacing_m: 30.0, at_entrances: true }
+    }
+}
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+enum StreetLightOptionButton {
+    ToggleRoads,
+    SpacingDown,
+    SpacingUp,
+    ToggleEntrances,
+}
+
+#[derive(Component)]
+struct StreetLightOptionsSection;
+
+pub(crate) struct StreetLightOptionsPlugin;
+
+impl Plugin for StreetLightOptionsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<StreetLightSettings>().add_systems(
+            Update,
+            (street_light_option_clicks, sync_street_light_options_section).chain(),
+        );
+    }
+}
+
+fn on_off(v: bool) -> &'static str {
+    if v {
+        "on"
+    } else {
+        "off"
+    }
+}
+
+fn sync_street_light_options_section(
+    mut commands: Commands,
+    roots: Query<Entity, With<KeybindingsBevyRoot>>,
+    sections: Query<(Entity, &ChildOf), With<StreetLightOptionsSection>>,
+    settings: Res<StreetLightSettings>,
+    palette: Res<UiPalette>,
+    mono: Res<CmdUiMonoFont>,
+) {
+    let Some(root) = roots.iter().next() else {
+        return;
+    };
+    let current = sections.iter().find(|(_, p)| p.parent() == root).map(|(e, _)| e);
+    if current.is_some() && !settings.is_changed() {
+        return;
+    }
+    if let Some(e) = current {
+        commands.entity(e).despawn();
+    }
+    let tf = TextFont::from_font_size(12.0).with_font(mono.0.clone());
+    let button = |label: String, which: StreetLightOptionButton| {
+        (
+            which,
+            Button,
+            Node {
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(palette.bevy_button_idle()),
+            BorderColor::all(palette.bevy_wire_magenta()),
+            FocusPolicy::Block,
+            children![(Text::new(label), tf.clone(), TextColor(palette.bevy_primary_text()))],
+        )
+    };
+    let section = commands
+        .spawn((
+            StreetLightOptionsSection,
+            Node {
+                width: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(4.0),
+                margin: UiRect::vertical(Val::Px(6.0)),
+                ..default()
+            },
+        ))
+        .with_children(|s| {
+            s.spawn((Text::new("Street lights"), tf.clone(), TextColor(palette.bevy_primary_text())));
+            s.spawn((
+                Text::new("Yellow = powered by the nearest grid, red = grid down, dark = no grid"),
+                tf.clone(),
+                TextColor(palette.bevy_text_muted()),
+            ));
+            s.spawn(button(
+                format!("Along roads: {}", on_off(settings.enabled)),
+                StreetLightOptionButton::ToggleRoads,
+            ));
+            s.spawn(Node { column_gap: Val::Px(6.0), align_items: AlignItems::Center, ..default() })
+                .with_children(|row| {
+                    row.spawn(button("−".into(), StreetLightOptionButton::SpacingDown));
+                    row.spawn((
+                        Text::new(format!("Spacing {:.0} m", settings.spacing_m)),
+                        tf.clone(),
+                        TextColor(palette.bevy_primary_text()),
+                    ));
+                    row.spawn(button("+".into(), StreetLightOptionButton::SpacingUp));
+                });
+            s.spawn(button(
+                format!("At building entrances: {}", on_off(settings.at_entrances)),
+                StreetLightOptionButton::ToggleEntrances,
+            ));
+        })
+        .id();
+    // Under the panel title lines (title, subtitle, capture hint), above the key rows.
+    commands.entity(root).insert_children(3, &[section]);
+}
+
+fn street_light_option_clicks(
+    mut settings: ResMut<StreetLightSettings>,
+    interactions: Query<(&DeprecatedInteraction, &StreetLightOptionButton), Changed<DeprecatedInteraction>>,
+) {
+    for (interaction, which) in &interactions {
+        if *interaction != DeprecatedInteraction::Pressed {
+            continue;
+        }
+        match which {
+            StreetLightOptionButton::ToggleRoads => settings.enabled = !settings.enabled,
+            StreetLightOptionButton::ToggleEntrances => settings.at_entrances = !settings.at_entrances,
+            StreetLightOptionButton::SpacingDown => settings.nudge_spacing(-StreetLightSettings::SPACING_STEP_M),
+            StreetLightOptionButton::SpacingUp => settings.nudge_spacing(StreetLightSettings::SPACING_STEP_M),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spacing_defaults_to_30_m_and_stays_in_band() {
+        let mut s = StreetLightSettings::default();
+        assert_eq!(s.spacing_m, 30.0);
+        for _ in 0..100 {
+            s.nudge_spacing(-StreetLightSettings::SPACING_STEP_M);
+        }
+        assert_eq!(s.spacing_m, StreetLightSettings::SPACING_MIN_M);
+        for _ in 0..100 {
+            s.nudge_spacing(StreetLightSettings::SPACING_STEP_M);
+        }
+        assert_eq!(s.spacing_m, StreetLightSettings::SPACING_MAX_M);
+    }
+}

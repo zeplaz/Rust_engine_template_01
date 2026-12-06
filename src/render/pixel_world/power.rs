@@ -26,7 +26,15 @@ pub(crate) struct PowerLayerState {
     material: Option<Handle<StandardMaterial>>,
     mesh: Option<Handle<Mesh>>,
     entity: Option<Entity>,
+    /// `field.revision` the poles last stood on, and frames since a water-only re-drape.
+    drape_rev: u64,
+    frames_since_drape: u32,
 }
+
+/// Fewest frames between re-drapes for water motion alone: water flips anywhere bump
+/// `field.revision` nearly every water tick, which re-meshed every line on the map each tick.
+/// Ground edits re-drape at once (`ground_revision`).
+const POWER_WATER_REDRAPE_FRAMES: u32 = 60;
 
 fn works_stage(book: Option<&PowerLineWorksBook>, link_id: u64) -> Option<PowerWorksStage> {
     book.and_then(|b| b.works.get(&link_id)).map(|w| {
@@ -115,7 +123,12 @@ pub(crate) fn sync_pixel_world_power(
         return;
     }
     let q = |v: f32| (v * 32.0).round() as i64 as u64;
-    let mut key = mix64(field.revision ^ 0x5050_4733);
+    state.frames_since_drape = state.frames_since_drape.saturating_add(1);
+    if state.key.is_none() || field.revision != state.drape_rev && state.frames_since_drape >= POWER_WATER_REDRAPE_FRAMES {
+        state.drape_rev = field.revision;
+        state.frames_since_drape = 0;
+    }
+    let mut key = mix64(state.drape_rev ^ field.ground_revision.rotate_left(23) ^ 0x5050_4733);
     if let Some(overlays) = overlays.as_deref() {
         for edge in overlays
             .edges

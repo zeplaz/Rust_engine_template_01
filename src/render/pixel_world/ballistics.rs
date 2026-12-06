@@ -11,7 +11,7 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::terrain::MeshBuf;
 use super::{tile_to_world3, PIXEL_WORLD_RENDER_LAYER};
-use crate::combat::ballistic_present::{BallisticBodyPresent, BallisticPresentFrame, BallisticTrailRole};
+use crate::combat::ballistic_present::{BallisticPresentFrame, BallisticTrailRole};
 use crate::gui::WorldPresentationMode;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -189,6 +189,7 @@ pub(crate) fn sync_pixel_world_ballistics(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::combat::ballistic_present::BallisticBodyPresent;
     use crate::combat::ballistic_present::BallisticTrailSeg;
     use crate::combat::flight_kinematics::FlightPhase;
 

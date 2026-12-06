@@ -9,6 +9,7 @@ Bevy 0.20, Bevy UI only.
 
 | Program | State | What is left |
 |:---|:---|:---|
+| **Crate split** · [`plan_crate_split_v1.md`](plan_crate_split_v1.md) | **PROPOSED** 12-03 | CS-0 measure → CS-1 core types → CS-2 terrain → CS-3 cut sim→render/gui back-edges → CS-4 `engine_sim` → CS-5 `engine_client` → CS-6 tests/tools → CS-7 re-measure |
 | **Network junctions** · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 | J-0…J-2/J-4/J-5 shipped (#38); J-3 → #37 PG-1; J-6 later |
 | **Power grid v2** · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **IN PROGRESS** 12-01 | PG-0…PG-2 done; PG-3…PG-7 open (#37) |
 | **Military presentation** · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **PROPOSED** 11-30 | MP-0..MP-7: combat events, territory tint, front look, fight feedback, units as vehicles (#39) |

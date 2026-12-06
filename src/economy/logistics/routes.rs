@@ -558,24 +558,63 @@ pub struct TruckRoadNetwork<'w> {
 
 impl TruckRoadNetwork<'_> {
     /// Changes whenever a road is built / removed or a flood or rubble block appears or clears;
-    /// legs planned under an older stamp are re-planned.
+    /// legs planned under an older stamp are re-planned. Traffic is not in it (see
+    /// [`Self::soft_stamp`]): congestion buckets move almost every frame with trucks on the road,
+    /// and folding them in re-planned every leg every frame.
     #[must_use]
     pub fn stamp(&self) -> u64 {
-        let flood = self.blocks.flood.as_deref().map_or(0, |b| b.revision);
-        let debris = self.blocks.debris.as_deref().map_or(0, |b| b.revision)
-            ^ self.blocks.bridges.as_deref().map_or(0, |b| b.revision).rotate_left(29)
-            ^ self.blocks.flow.as_deref().map_or(0, |f| f.revision).rotate_left(41);
-        let edges = self.directory.as_deref().map_or(0, |d| d.by_edge.len() as u64);
-        let closed = self
-            .graph
-            .as_deref()
-            .map_or(0, |g| g.edges.iter().filter(|e| e.disruption >= 1.0).count() as u64);
+        let [flood, debris, bridges, edges, closed, construction] = self.stamp_parts();
+        let debris = debris ^ bridges.rotate_left(29);
         flood
             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
             .wrapping_add(debris.wrapping_mul(0xBF58_476D_1CE4_E5B9))
             .wrapping_add(edges.rotate_left(17))
             .wrapping_add(closed.rotate_left(31))
-            .wrapping_add(self.construction.as_deref().map_or(0, |c| c.revision).rotate_left(47))
+            .wrapping_add(construction.rotate_left(47))
+    }
+
+    /// [`Self::stamp`] without the flood blocks: the truck planner checks flood flips per route
+    /// ([`Self::flood_flips_since`]) instead of re-planning every leg on any flip.
+    #[must_use]
+    pub fn stamp_without_flood(&self) -> u64 {
+        let [_, debris, bridges, edges, closed, construction] = self.stamp_parts();
+        let debris = debris ^ bridges.rotate_left(29);
+        debris
+            .wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            .wrapping_add(edges.rotate_left(17))
+            .wrapping_add(closed.rotate_left(31))
+            .wrapping_add(construction.rotate_left(47))
+    }
+
+    #[must_use]
+    pub fn flood_revision(&self) -> u64 {
+        self.blocks.flood.as_deref().map_or(0, |b| b.revision)
+    }
+
+    /// See [`crate::systems::water::FloodRouteBlockBook::flips_since`]; `Some(empty)` without a book.
+    #[must_use]
+    pub fn flood_flips_since(&self, since: u64) -> Option<(Vec<IVec2>, bool)> {
+        self.blocks.flood.as_deref().map_or(Some((Vec::new(), false)), |b| b.flips_since(since))
+    }
+
+    /// The inputs of [`Self::stamp`], in [`STAMP_PART_NAMES`] order (dump: which one churns).
+    #[must_use]
+    pub fn stamp_parts(&self) -> [u64; 6] {
+        [
+            self.blocks.flood.as_deref().map_or(0, |b| b.revision),
+            self.blocks.debris.as_deref().map_or(0, |b| b.revision),
+            self.blocks.bridges.as_deref().map_or(0, |b| b.revision),
+            self.directory.as_deref().map_or(0, |d| d.by_edge.len() as u64),
+            self.graph.as_deref().map_or(0, |g| g.edges.iter().filter(|e| e.disruption >= 1.0).count() as u64),
+            self.construction.as_deref().map_or(0, |c| c.revision),
+        ]
+    }
+
+    /// Soft route conditions (RD-4 traffic): they change a route's time, never whether it exists.
+    /// Planners re-time legs on it at a slow cadence.
+    #[must_use]
+    pub fn soft_stamp(&self) -> u64 {
+        self.blocks.flow.as_deref().map_or(0, |f| f.revision)
     }
 
     /// Rail route between two yards (tile units, see [`rail_yard_route`]).
@@ -1111,6 +1150,9 @@ pub fn collect_portal_entity_tiles_from_world(
         .map(|(entity, _, site)| (entity, site.origin))
         .collect()
 }
+
+/// Names of [`TruckRoadNetwork::stamp_parts`] (dump keys).
+pub const STAMP_PART_NAMES: [&str; 6] = ["flood_blocks", "debris_blocks", "bridges", "edges", "closed_edges", "construction"];
 
 #[cfg(test)]
 mod nav10_tests {

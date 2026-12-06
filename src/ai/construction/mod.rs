@@ -160,6 +160,7 @@ fn construction_ai_commit_candidate_system(
         layer: LayerType::Surface,
         catalog_id: None,
         placement: None,
+        start_built: false,
     });
 }
 

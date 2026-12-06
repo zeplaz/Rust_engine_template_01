@@ -108,6 +108,20 @@ impl WorldGenDenseTerrainCache {
     ///    fall off smoothly and channels sit in visible holes.
     /// Wetland only raises moisture. Ocean still seats edge water under the sea line.
     pub fn apply_water_grid(&mut self, params: &WorldGenParams, grid: &WorldWaterGrid) {
+        self.apply_water_grid_with_beds(params, grid, None);
+    }
+
+    /// [`Self::apply_water_grid`] with authored channel beds `(x, z, bed_m)` (a terrain stamp):
+    /// those cells take their authored bed instead of the generic incision **before** the bank
+    /// ramp runs, so the banks are measured from the real bed. Restoring the beds afterwards left
+    /// every first bank cell ramped off a bed 42 m lower (the incision) — a moat metres below
+    /// the channel that drained the river sideways and left its centre dry.
+    pub fn apply_water_grid_with_beds(
+        &mut self,
+        params: &WorldGenParams,
+        grid: &WorldWaterGrid,
+        authored_beds: Option<&[(u32, u32, f32)]>,
+    ) {
         if grid.width != self.width || grid.height != self.height {
             return;
         }
@@ -160,6 +174,20 @@ impl WorldGenDenseTerrainCache {
                     }
                 }
                 WaterClass::Dry => {}
+            }
+        }
+
+        // Authored beds replace the generic incision (stamped scenes own their channel shape).
+        if let Some(beds) = authored_beds {
+            let range_m = params.elevation_range_m.max(1.0);
+            let (w, h) = (self.width, self.height);
+            for &(x, z, bed_m) in beds {
+                if x < w && z < h {
+                    let i = (z as usize) * (w as usize) + (x as usize);
+                    if i < n {
+                        self.elevation[i] = (bed_m / range_m).clamp(0.02, 0.98);
+                    }
+                }
             }
         }
 
@@ -233,6 +261,36 @@ fn soften_water_banks(elevation: &mut [f32], classes: &[WaterClass], w: usize, h
             elevation[i] = ceilings[i] + excess * 0.25;
         }
     }
+}
+
+/// How far (normalised elevation) live chunk matrices have drifted from the dense cache that
+/// hydrated them: `(max |chunk - dense|, cells over `tol`)`. Zero on a healthy world; anything
+/// else is a second writer of chunk elevation that the dense cache (and its readers) never saw.
+#[must_use]
+pub fn chunk_dense_elevation_gap<'a>(
+    cache: &WorldGenDenseTerrainCache,
+    chunks: impl Iterator<Item = (&'a Chunk, &'a ChunkCellMatrix)>,
+    tol: f32,
+) -> (f32, u32) {
+    let (mut max, mut over) = (0.0_f32, 0_u32);
+    for (chunk, m) in chunks {
+        let (sx, sy) = (m.size.x as i32, m.size.y as i32);
+        for y in 0..sy {
+            for x in 0..sx {
+                let (wx, wy) = (chunk.coord.x * sx + x, chunk.coord.y * sy + y);
+                if wx < 0 || wy < 0 {
+                    continue;
+                }
+                let Some(src) = cache.idx_xy(wx as u32, wy as u32) else { continue };
+                let gap = (m.elevation[m.idx(x as u32, y as u32)] - cache.elevation[src]).abs();
+                max = max.max(gap);
+                if gap > tol {
+                    over += 1;
+                }
+            }
+        }
+    }
+    (max, over)
 }
 
 /// Copy dense cache into live chunk matrices (sim / fire / materialize path).
@@ -343,6 +401,43 @@ mod tests {
             "bank next to river should not cliff (delta={cliff})"
         );
         assert!(bank > river, "bank stays above channel");
+    }
+
+    #[test]
+    fn authored_channel_beds_keep_their_banks_above_the_channel() {
+        // A stamped 3-cell channel (bed 500 m) with 2.5 m banks: the bank ramp must be measured
+        // from the authored bed, never from the generic incision 42 m below it.
+        let p = params();
+        let range = p.elevation_range_m;
+        let w = 9_usize;
+        let bed_m = 500.0_f32;
+        let bank_m = bed_m + 2.5;
+        let mut elevation = vec![bank_m / range; w];
+        let mut classes = vec![WaterClass::Dry; w];
+        let mut beds = Vec::new();
+        for x in 3..6 {
+            elevation[x] = bed_m / range;
+            classes[x] = WaterClass::River;
+            beds.push((x as u32, 0_u32, bed_m));
+        }
+        let mut cache = WorldGenDenseTerrainCache {
+            width: w as u32,
+            height: 1,
+            elevation,
+            moisture: vec![0.4; w],
+            temperature: vec![0.5; w],
+            family: vec![DEFAULT_TERRAIN_FAMILY_ID; w],
+            region_index: vec![0; w],
+        };
+        let grid = WorldWaterGrid { width: w as u32, height: 1, classes, stamp: 1 };
+        cache.apply_water_grid_with_beds(&p, &grid, Some(&beds));
+        let m = |x: usize| cache.elevation[x] * range;
+        for x in 3..6 {
+            assert!((m(x) - bed_m).abs() < 0.01, "channel keeps its authored bed: {}", m(x));
+        }
+        for x in [0, 1, 2, 6, 7, 8] {
+            assert!(m(x) >= bed_m + 2.0, "bank {x} at {:.2} m sank below the channel bed {bed_m}", m(x));
+        }
     }
 
     #[test]

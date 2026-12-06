@@ -82,8 +82,7 @@ impl Plugin for EnginePlugin {
         // RND-19 / V4-RND19: sole primary-window present + buffer-count authority.
         let present = crate::render::view_runtime::resolve_present_surface_config_from_env();
 
-        app.add_plugins(
-            DefaultPlugins
+        let plugins = DefaultPlugins
                 .set(AssetPlugin {
                     file_path: asset_file_path,
                     ..default()
@@ -97,8 +96,16 @@ impl Plugin for EnginePlugin {
                         ..default()
                     }),
                     ..default()
-                }),
-        )
+                });
+        // `perf_spans`: per-system busy time from Bevy's system spans (sim dump `system_span_ms`).
+        #[cfg(feature = "perf_spans")]
+        let plugins = plugins.set(bevy::log::LogPlugin {
+            custom_layer: crate::dev::system_span_timing::system_span_layer,
+            ..default()
+        });
+        #[cfg(feature = "perf_spans")]
+        app.add_plugins(crate::dev::system_span_timing::SystemSpanTimingPlugin);
+        app.add_plugins(plugins)
             .add_plugins(crate::dev::MigAAdoptionPlugin)
             // PERF-PLAY: keep simulation in continuous mode; reactive low-power mode can sleep
             // near 1s between frames and makes camera/minimap feel "broken" under active play.
@@ -127,7 +134,8 @@ impl Plugin for EnginePlugin {
             // General surface water (player dams / plants / floods). DamFlood scene only configures it.
             .add_plugins(crate::systems::water::WaterSimPlugin)
             .add_plugins(crate::research::ResearchCapabilityPlugin)
-            .add_plugins(crate::scenario::DamFloodPlugin);
+            .add_plugins(crate::scenario::DamFloodPlugin)
+            .add_plugins(crate::scenario::water_lab::WaterLabPlugin);
         configure_chunk_environment_sets(app);
         #[cfg(any(debug_assertions, feature = "sim_dump"))]
         app.add_plugins(crate::dev::SimRunDumpPlugin);

@@ -17,9 +17,19 @@ pub struct VehicleInfoCardRoot;
 #[derive(Component)]
 pub struct VehicleInfoCardText;
 
-/// Card lines for one vehicle (site names from the order sim).
+/// What the stuck-truck watchdog sees a truck doing on its trip.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TripMotion {
+    /// Speed along the trip (m per sim second).
+    pub speed_mps: f32,
+    /// Rung the watchdog took since it last moved (`None` = moving fine).
+    pub stuck: Option<crate::economy::logistics::orders::stuck_watchdog::StuckRung>,
+}
+
+/// Card lines for one vehicle (site names from the order sim). `motion` is the watchdog's reading
+/// of its trip (`None` when it is not on one): the card shows what it is doing, not its rated speed.
 #[must_use]
-pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, selected: usize) -> Vec<String> {
+pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, selected: usize, motion: Option<TripMotion>) -> Vec<String> {
     let doing = match &v.phase {
         VehiclePhase::Idle => "idle".to_string(),
         VehiclePhase::ToPickup(l) => format!("driving to pick up ({:.0} %)", l.fraction() * 100.0),
@@ -43,11 +53,26 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
         }
         None => lines.push(format!("Cargo:     empty (capacity {})", v.capacity_units)),
     }
-    lines.push(format!("Home:      {}  · speed {:.0} km/h", site_name(v.home.0), v.speed_mps * 3.6));
+    let top_kmh = v.speed_mps * 3.6;
+    lines.push(match motion {
+        Some(TripMotion { stuck: Some(rung), .. }) => {
+            format!("Speed:     0 km/h · stuck ({}) · top {top_kmh:.0} km/h", rung.label())
+        }
+        Some(m) => format!("Speed:     {:.0} km/h · top {top_kmh:.0} km/h", m.speed_mps * 3.6),
+        None => format!("Speed:     stopped · top {top_kmh:.0} km/h"),
+    });
+    lines.push(format!("Home:      {}", site_name(v.home.0)));
     if selected > 1 {
         lines.push(format!("Selected:  {selected} vehicles (box) — showing the first"));
     }
     lines
+}
+
+/// The logistics surfaces the card reads (one domain: the order sim and its stuck-truck watch).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct VehicleCardSources<'w> {
+    sim: Option<Res<'w, LogisticsOrderSimRes>>,
+    stuck: Option<Res<'w, crate::economy::logistics::orders::stuck_watchdog::TruckStuckBook>>,
 }
 
 /// Show / update / close the vehicle card.
@@ -56,12 +81,13 @@ pub fn sync_vehicle_info_card_system(
     mut commands: Commands,
     mut focus: ResMut<HudVehicleFocus>,
     selected: Res<SelectedVehicles>,
-    sim: Option<Res<LogisticsOrderSimRes>>,
+    sources: VehicleCardSources,
     roots: Query<Entity, With<VehicleInfoCardRoot>>,
     mut texts: Query<&mut Text, With<VehicleInfoCardText>>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>),
     placements: Res<HudCardPlacements>,
 ) {
+    let sim = &sources.sim;
     let vehicle = focus.0.and_then(|id| sim.as_ref().and_then(|s| s.sim.vehicles.get(&id).cloned()));
     let Some(v) = vehicle else {
         if focus.0.is_some() {
@@ -79,7 +105,12 @@ pub fn sync_vehicle_info_card_system(
             .cloned()
             .unwrap_or_else(|| format!("site {id}"))
     };
-    let body = vehicle_card_lines(&v, &site_name, selected.0.len()).join("\n");
+    let motion = sources
+        .stuck
+        .as_ref()
+        .and_then(|b| b.tracks.get(&v.id))
+        .map(|t| TripMotion { speed_mps: t.speed_mps, stuck: t.rung() });
+    let body = vehicle_card_lines(&v, &site_name, selected.0.len(), motion).join("\n");
     if let Some(mut text) = texts.iter_mut().next() {
         if text.0 != body {
             text.0 = body;
@@ -145,11 +176,16 @@ mod tests {
             signal_hold: false,
         };
         let name = |id: u32| if id == 1 { "HQ".to_string() } else { "Works 2".to_string() };
-        let text = vehicle_card_lines(&v, &name, 3).join("\n");
+        let text = vehicle_card_lines(&v, &name, 3, Some(TripMotion { speed_mps: 0.0, stuck: None })).join("\n");
         assert!(text.contains("TRUCK #7"));
         assert!(text.contains("Gravel × 40 of 40"));
         assert!(text.contains("HQ → Works 2"));
         assert!(text.contains("hauling"));
         assert!(text.contains("3 vehicles"));
+        // The speed shown is what the truck is doing (standing: 0), with its top speed beside it.
+        assert!(text.contains("Speed:     0 km/h · top 43 km/h"), "{text}");
+        let stuck = TripMotion { speed_mps: 0.0, stuck: Some(crate::economy::logistics::orders::stuck_watchdog::StuckRung::Replan) };
+        assert!(vehicle_card_lines(&v, &name, 1, Some(stuck)).join("\n").contains("stuck (replan)"));
+        assert!(vehicle_card_lines(&v, &name, 1, None).join("\n").contains("Speed:     stopped"));
     }
 }

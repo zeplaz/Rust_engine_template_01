@@ -78,6 +78,48 @@ pub struct BuildEscCancelLatch {
     pub awaiting_second_esc_to_drop_tool: bool,
 }
 
+/// Esc1 step shared by every line tool: the cursor-following tail is pinned off while the
+/// placed control points stay buildable. One kernel, one adapter per placement resource.
+pub trait LineToolSnakePin {
+    fn has_placed_points(&self) -> bool;
+    fn snake_pinned(&self) -> bool;
+    fn pin_snake(&mut self);
+}
+
+impl LineToolSnakePin for ActiveRoadPlacement {
+    fn has_placed_points(&self) -> bool {
+        !self.control_points.is_empty()
+    }
+    fn snake_pinned(&self) -> bool {
+        self.snake_suppressed
+    }
+    fn pin_snake(&mut self) {
+        self.suppress_snake();
+    }
+}
+
+impl LineToolSnakePin for ActivePowerLinePlacement {
+    fn has_placed_points(&self) -> bool {
+        !self.control_points.is_empty()
+    }
+    fn snake_pinned(&self) -> bool {
+        self.snake_suppressed
+    }
+    fn pin_snake(&mut self) {
+        self.suppress_snake();
+    }
+}
+
+/// Pin the tail if there is a path with a live tail; true when this Esc was spent doing so.
+fn try_pin_line_snake(line: &mut dyn LineToolSnakePin) -> bool {
+    if line.has_placed_points() && !line.snake_pinned() {
+        line.pin_snake();
+        true
+    } else {
+        false
+    }
+}
+
 fn clear_placement_ephemera(
     ghost: &mut BuildGhostState,
     path: &mut ActiveRoadPlacement,
@@ -139,10 +181,15 @@ pub fn apply_build_escape_cancel(
         latch.awaiting_second_esc_to_drop_tool = true;
         return;
     }
-    // Corridor tools (road / rail / firebreak): Esc1 pins the rubber-band snake off and keeps
-    // locked click points so Build / Enter can commit; Esc2 clears the path; Esc3 drops the tool.
-    if !path.control_points.is_empty() && !path.snake_suppressed {
-        path.suppress_snake();
+    // Line tools (road / rail / firebreak / power line): Esc1 pins the rubber-band snake off and
+    // keeps locked click points so Build / Enter can commit; Esc2 clears the path; Esc3 drops
+    // the tool.
+    let line: &mut dyn LineToolSnakePin = if matches!(tool.tool, BuildTool::PowerLine(_)) {
+        power
+    } else {
+        path
+    };
+    if try_pin_line_snake(line) {
         latch.awaiting_second_esc_to_drop_tool = false;
         return;
     }
@@ -319,6 +366,77 @@ mod gui_esc_001_tests {
         );
         assert_eq!(tool.tool, BuildTool::None, "Esc3 drops tool");
         assert!(!latch.awaiting_second_esc_to_drop_tool);
+    }
+
+    #[test]
+    fn power_line_esc_pins_tail_then_clears_then_drops_tool() {
+        let session = ActiveToolSession {
+            keep_tool_after_commit: true,
+            ..Default::default()
+        };
+        let mut latch = BuildEscCancelLatch::default();
+        let mut tool = ActiveBuildTool {
+            tool: BuildTool::PowerLine(crate::infrastructure::VoltageClass::Medium),
+            ..Default::default()
+        };
+        let mut strip = BuildStripState {
+            active: ToolContext::Utilities,
+            ..Default::default()
+        };
+        let mut ghost = BuildGhostState::default();
+        let mut path = ActiveRoadPlacement::default();
+        let mut power = ActivePowerLinePlacement::default();
+        power.control_points = vec![
+            bevy::math::Vec3::new(2.5, 0.0, 2.5),
+            bevy::math::Vec3::new(10.5, 0.0, 2.5),
+        ];
+        power.regenerate_placed_segments();
+        // Stand-in for the live tail out to the cursor.
+        let tail = power.generated_segments.last().cloned().expect("placed segment");
+        power.generated_segments.push(tail);
+        let with_tail = power.generated_segments.len();
+        let mut rail = ActiveRailPlacement::default();
+        let mut zone = ActiveZonePaint::default();
+        let mut pending = PendingConstructionQueue::default();
+        let mut staged = StagedPlacementBook::default();
+        let mut staging_mode = StagedPlacementMode::default();
+
+        let mut esc = |latch: &mut BuildEscCancelLatch,
+                       tool: &mut ActiveBuildTool,
+                       power: &mut ActivePowerLinePlacement| {
+            let _ = apply_build_escape_cancel(
+                &session,
+                latch,
+                tool,
+                &mut strip,
+                &mut ghost,
+                &mut path,
+                power,
+                &mut rail,
+                &mut zone,
+                &mut pending,
+                &mut staged,
+                &mut staging_mode,
+            );
+        };
+
+        esc(&mut latch, &mut tool, &mut power);
+        assert_ne!(tool.tool, BuildTool::None, "Esc1 keeps the power tool");
+        assert!(power.snake_suppressed, "Esc1 pins the tail");
+        assert_eq!(power.control_points.len(), 2, "Esc1 keeps placed nodes");
+        assert!(power.generated_segments.len() < with_tail, "Esc1 drops the tail segments");
+        assert!(power.generated_segments.iter().any(|s| s.valid), "ghost stays buildable");
+        assert!(!latch.awaiting_second_esc_to_drop_tool);
+
+        esc(&mut latch, &mut tool, &mut power);
+        assert_ne!(tool.tool, BuildTool::None, "Esc2 keeps tool after clearing the path");
+        assert!(power.control_points.is_empty(), "Esc2 clears the ghost");
+        assert!(power.generated_segments.is_empty());
+        assert!(!power.snake_suppressed);
+        assert!(latch.awaiting_second_esc_to_drop_tool);
+
+        esc(&mut latch, &mut tool, &mut power);
+        assert_eq!(tool.tool, BuildTool::None, "Esc3 drops tool");
     }
 
     #[test]

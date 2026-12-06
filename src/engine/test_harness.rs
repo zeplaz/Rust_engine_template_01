@@ -528,11 +528,11 @@ fn world_gen_params_for_maneuver(
         ]);
         p.recompute_symbolic_land_features();
     }
-    // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1: MediumSmall valley (fixture extent hint 320²).
+    // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1: Medium 640² valley (2× prior MediumSmall for perspective).
     if crate::scenario::dam_flood_session_active(Some(launch))
         && maneuver != DebugManeuver::FrameScreen
     {
-        p.apply_tile_extent_preset(TileExtentPreset::MediumSmall);
+        p.apply_tile_extent_preset(TileExtentPreset::Medium);
         p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
         if let Some(seed) = launch.test_scene.isolation_world_seed() {
             p.seed = seed;
@@ -744,6 +744,7 @@ fn test_scene_fire_seed_count(scene: TestScene) -> u32 {
         | TestScene::BuildReadability
         | TestScene::SubFx
         | TestScene::DamFlood
+        | TestScene::WaterLab
         | TestScene::BigMap
         | TestScene::HugeMap => 0,
     }
@@ -784,6 +785,7 @@ fn apply_test_scene_fire_seeds(
         | TestScene::BuildReadability
         | TestScene::SubFx
         | TestScene::DamFlood
+        | TestScene::WaterLab
         | TestScene::BigMap
         | TestScene::HugeMap => (0.0, 0.0),
     };
@@ -1669,6 +1671,7 @@ fn seed_playquad_ne_build_order_once(
             layer: crate::strategic::LayerType::Surface,
             catalog_id: Some(pilot.catalog_id.clone()),
             placement: None,
+            start_built: false,
         });
         info!(
             target: "test_harness::playquad",
@@ -1964,6 +1967,15 @@ fn apply_test_scene_defaults(
             // Calm weather: Windy's storm lows brought lightning + 11 m/s ember spotting that burnt
             // ~25% of the valley before S1. Fire belongs to the strike and S9; calm still dries fuel.
             request_weather_preset(&mut weather_preset, WeatherPresetId::Calm);
+        }
+        TestScene::WaterLab => {
+            // Water lab: no weather (rain would muddy the river budgets); water overlay only.
+            wx.enabled = false;
+            wx.overlay = false;
+            wx.particles = false;
+            focus_debug.enabled = false;
+            tile_debug.use_batched_mesh_overlay = true;
+            gpu.show = false;
         }
         TestScene::BigMap | TestScene::HugeMap => {
             // WS-0: stress extent only (multi-front / paging content residual). Quiet chrome for measure.
@@ -2293,13 +2305,13 @@ mod tests {
         );
     }
 
-    /// DF-1: dam flood valley uses MediumSmall 320² + fixed seed 77.
+    /// DF-1: dam flood valley uses Medium 640² + fixed seed 77.
     #[test]
-    fn dam_flood_params_are_medium_small_320() {
+    fn dam_flood_params_are_medium_640() {
         let (l, m) = launch_for("dam");
         assert_eq!(l.test_scene, TestScene::DamFlood);
         let p = world_gen_params_for_maneuver(&l, m);
-        assert_eq!((p.width, p.height), (320, 320));
+        assert_eq!((p.width, p.height), (640, 640));
         assert_eq!(p.seed, TestScene::DAM_FLOOD_WORLD_SEED);
     }
 

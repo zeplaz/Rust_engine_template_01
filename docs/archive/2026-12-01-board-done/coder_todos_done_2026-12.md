@@ -139,3 +139,17 @@ RND-02 **ADOPTED** 11-30 (GPU-C.2 veg instance buffer + Core2d draw, `veg_instan
 
 RTT-C-001..003, DR-RTT-VR16, PERF-INSTR-VFX-002 were "refresh a live JSON" tasks. No witness gates now; a display check
 is a normal playcheck.
+
+## Done 12-04 — dam water model for any river direction
+
+Each dam reads which way its river runs when it is installed (`terrain::valley_axis::downstream_by_ground`:
+the river bed (lowest ground across the span) 6..24 tiles beyond each face; on flat ground the water already
+flowing through the site; else -z). A first version averaged the whole span: DamFlood's long downstream
+abutment fade flipped it and the reservoir drained (play24) — caught by the r23/r24 compare, fixed, and
+pinned by `dam_flood_dam_reads_its_river_flowing_south`. `DamAxis` on every `DamSite` drives the upstream side
+(`is_upstream` / `is_upstream_cell`, replacing `is_upstream_lz`), pool window padding, install water
+relocation, face search, overtop tally (`flux_x` too), column-erosion head
+(`dam_face_velocities_m_s` via `dam_downstream_of_tiles`) and notch widening along the span
+(`widen_breach_notch_along_span`). Rubble washout uses the same helper. Tests: four-direction valley
+(release, overtop, breach, level pool), five dam cases of different size/slope/direction, flat-ground
+flow case.

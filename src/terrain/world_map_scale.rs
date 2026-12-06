@@ -69,6 +69,8 @@ pub enum TileExtentPreset {
     TacticalSmall,
     /// 320×320 — visual harness / **medium-small** play (~32 km).
     MediumSmall,
+    /// 640×640 — DamFlood valley (2× MediumSmall) for readable corridor perspective (~64 km).
+    Medium,
     /// 512×512 — editor default (~51 km).
     Standard,
     /// 1024×1024 — large strategic patch (~102 km); chunk-authoritative path required at full gen.
@@ -81,6 +83,7 @@ impl TileExtentPreset {
         match self {
             Self::TacticalSmall => 192,
             Self::MediumSmall => 320,
+            Self::Medium => 640,
             Self::Standard => 512,
             Self::LargeStrategic => 1024,
         }
@@ -91,6 +94,7 @@ impl TileExtentPreset {
         match self {
             Self::TacticalSmall => "tactical small (192²)",
             Self::MediumSmall => "medium-small (320²)",
+            Self::Medium => "medium (640²)",
             Self::Standard => "standard (512²)",
             Self::LargeStrategic => "large strategic (1024²)",
         }

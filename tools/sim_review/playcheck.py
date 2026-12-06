@@ -13,6 +13,7 @@ GPU capture (DBG-04 · DBG-07 · LEGACY render_debug_tools / gea_v2_e4 p248):
   --view voxel  → VFX_CAPTURE_VIEW=voxel (PixelWorld3D: voxel terrain, massing, precip)
   --scene playquad → --test playquad; default capture frame 2000 (past PLAYQUAD_RAIN_DELAY ~1800)
   --scene dam → --test dam (DamFlood benchmark; DF-1 harness / dam.* matrix rows)
+  --scene waterlab → --test waterlab (8 rivers + barrier timeline; stills in debug_runs/water_lab/game/)
 
     python tools/sim_review/playcheck.py --scene playquad --view voxel --no-build --frame 2000
     python tools/sim_review/playcheck.py --scene dam --view voxel --frame 600 --ticks 800 --min-secs 60
@@ -81,6 +82,10 @@ def build(release: bool) -> None:
     if release:
         # Shipped release builds have no dump; the non-default `sim_dump` feature adds it back.
         cmd += ["--release", "--features", "sim_dump"]
+    else:
+        # Bevy as a DLL: a rebuild relinks only this crate. The run adds target/debug/deps to PATH.
+        # perf_spans: per-system frame cost in the dump (`system_span_ms`).
+        cmd += ["--features", "fast_dev,perf_spans"]
     r = subprocess.run(cmd, cwd=_REPO, capture_output=True, text=True)
     errors = [l for l in r.stderr.splitlines() if l.startswith("error")]
     if r.returncode != 0:
@@ -130,6 +135,17 @@ def run_game(
     })
     if capture_view:
         env["VFX_CAPTURE_VIEW"] = capture_view
+    # `fast_dev` builds load bevy_dylib.dll (next to the exe) and the toolchain's std-*.dll;
+    # `cargo run` puts both on PATH itself, a direct launch must too.
+    dll_dirs = [Path(exe).parent, Path(exe).parent / "deps"]
+    try:
+        sysroot = subprocess.run(["rustc", "--print", "sysroot"], capture_output=True, text=True).stdout.strip()
+        if sysroot:
+            dll_dirs.append(Path(sysroot) / "bin")
+            dll_dirs += list((Path(sysroot) / "lib" / "rustlib").glob("*/lib"))
+    except OSError:
+        pass
+    env["PATH"] = os.pathsep.join([str(d) for d in dll_dirs if d.is_dir()] + [env.get("PATH", "")])
     capture = _CAPTURES / "tactical_rtt_live.png"
     started = time.time()
     log_path = _OUT / "playcheck_run.log"
@@ -213,7 +229,30 @@ def score(since: float) -> list[str]:
         cwd=_REPO, capture_output=True, text=True,
     )
     out = (r.stdout + r.stderr).strip().splitlines()
-    return out[-70:]
+    kept = _keep_run_copies()
+    if kept:
+        out.append(f"kept this run's dump + matrix as {kept}")
+    return out[-71:]
+
+
+def _keep_run_copies() -> str | None:
+    """Copy the shared dump / matrix to `debug_runs/rounds/<time>_<build>_*`: the next playcheck
+    (any session) overwrites the shared files, which lost per-system timings before."""
+    try:
+        build = json.loads(_DUMP.read_text(encoding="utf-8")).get("perf", {}).get("build", "run")
+    except (OSError, ValueError):
+        build = "run"
+    stem = f"{time.strftime('%Y%m%d_%H%M%S')}_{build}"
+    rounds = _REPO / "debug_runs" / "rounds"
+    try:
+        rounds.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(_DUMP, rounds / f"{stem}_dump.json")
+        matrix = _OUT / "matrix.json"
+        if matrix.exists():
+            shutil.copy2(matrix, rounds / f"{stem}_matrix.json")
+    except OSError:
+        return None
+    return f"debug_runs/rounds/{stem}_*.json"
 
 
 def derive_seeds(base: str, n: int) -> list[str]:
@@ -325,6 +364,7 @@ def main() -> None:
         "dam",
         "damflood",
         "dam_flood",
+        "waterlab",
     ):
         capture_view = "voxel"
     if frame != a.frame:

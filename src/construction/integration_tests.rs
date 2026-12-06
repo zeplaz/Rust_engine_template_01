@@ -10,8 +10,7 @@ use super::build_tool_authority::{
     BuildingArchetypeId, ZoneTool,
 };
 use super::construction_pipeline::{
-    validate_road_segment, ConstructionIntent, ConstructionPlanQueue, ConstructionStatus,
-    ConstructionType,
+    ConstructionIntent, ConstructionType,
 };
 use super::pending_construction::PendingConstructionQueue;
 use super::roads::IntersectionRegistry;

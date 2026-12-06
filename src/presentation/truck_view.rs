@@ -45,6 +45,21 @@ fn site_xz(registry: &LogisticsSiteRegistry, site: SiteId) -> Option<Vec2> {
         .map(|m| Vec2::new(m.world_xz[0], m.world_xz[1]))
 }
 
+/// Farthest a truck's last route end may lie from its site and still be where it stands there (m):
+/// unload tiles sit on the site's footprint, apron, staging pad or the near bank.
+const PARKED_AT_ROUTE_END_M: f32 = 32.0 * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+/// Where a truck standing at the site at `site_xz` (m) is drawn: the end of the route it drove in
+/// on (`route_m`, the last leg's polyline) when that ended at this site, else the site's point.
+#[must_use]
+fn parked_xz(site_xz: Vec2, route_m: &[Vec2]) -> Vec2 {
+    route_m
+        .last()
+        .copied()
+        .filter(|end| end.distance(site_xz) <= PARKED_AT_ROUTE_END_M)
+        .unwrap_or(site_xz)
+}
+
 fn phase_to_visual(phase: &VehiclePhase) -> VisualActionPhase {
     match phase {
         VehiclePhase::Idle => VisualActionPhase::Idle,
@@ -191,7 +206,16 @@ pub fn sync_truck_presentation(
                     })
                     .flatten()
                     .and_then(|f| point_along_polyline(&wp.points, f));
-                let (pos, heading) = driven.unwrap_or((xz, Vec2::ZERO));
+                // With the nav layer on, a truck without a planned route (not planned yet, or no
+                // way there) waits at its origin site: the site-to-site lerp drew it gliding in a
+                // straight line over rivers and hills. A truck standing at a site (loading,
+                // unloading, idle) stands where its last leg ended — the tile it pulled up on — not
+                // on the site's registered point, which for a bridge line's works is mid-river.
+                let (pos, heading) = driven.unwrap_or_else(|| {
+                    let at = site_xz(&registry, v.at).unwrap_or(xz);
+                    let parked = if nav_driven { at } else { parked_xz(at, &wp.points) };
+                    (parked, Vec2::ZERO)
+                });
                 let lane = if is_rail {
                     Vec2::ZERO
                 } else {
@@ -306,4 +330,24 @@ fn facing_from_motion(
     let ang = d.y.atan2(d.x);
     let sector = ((ang + std::f32::consts::PI) / (std::f32::consts::TAU / 8.0)).floor() as i32;
     sector.rem_euclid(8) as u8
+}
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+
+    /// Truck #1 in DamFlood: it unloaded at the paved bridge line's works (registered mid-river
+    /// at tile 320.5,236.5) after driving in to the west bank; idle, it was drawn on the bridge.
+    #[test]
+    fn a_truck_at_a_site_stands_where_it_pulled_up_not_on_the_sites_point() {
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let works = Vec2::new(320.5, 236.5) * tm;
+        let route = vec![Vec2::new(280.5, 280.5) * tm, Vec2::new(296.5, 236.5) * tm, Vec2::new(312.5, 243.5) * tm];
+        assert_eq!(parked_xz(works, &route), Vec2::new(312.5, 243.5) * tm);
+        // No route yet (fresh truck at its depot), or the last route ended elsewhere (sent home):
+        // the site's own point.
+        assert_eq!(parked_xz(works, &[]), works);
+        let home = Vec2::new(280.5, 280.5) * tm;
+        assert_eq!(parked_xz(home, &route), home);
+    }
 }

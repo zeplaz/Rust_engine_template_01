@@ -266,10 +266,14 @@ pub fn bounding_overwatch_tick_system(
 /// While relocating, [`OverwatchRole::Cover`] holds position so the pair mate can advance (UM-07).
 pub fn steer_members_to_slots_system(
     clock: Res<CombatClock>,
+    step: Option<Res<crate::systems::sim_control::SimStepClock>>,
     mut members: Query<&mut FormationMember>,
     formations: Query<&Formation>,
 ) {
-    if clock.dt_s <= 0.0 {
+    // PH-1: one tile per whole sim step (was one per frame); without the step clock, one per
+    // frame of sim time.
+    let steps = step.map_or(u32::from(clock.dt_s > 0.0), |s| s.due);
+    if steps == 0 {
         return;
     }
     for mut m in &mut members {
@@ -283,13 +287,18 @@ pub fn steer_members_to_slots_system(
         if m.tile == want {
             continue;
         }
-        let d = want - m.tile;
-        // One tile step toward slot (dominant axis), same family as formation advance.
-        m.tile += if d.x.abs() >= d.y.abs() {
-            IVec2::new(d.x.signum(), 0)
-        } else {
-            IVec2::new(0, d.y.signum())
-        };
+        for _ in 0..steps {
+            let d = want - m.tile;
+            if d == IVec2::ZERO {
+                break;
+            }
+            // One tile step toward slot (dominant axis), same family as formation advance.
+            m.tile += if d.x.abs() >= d.y.abs() {
+                IVec2::new(d.x.signum(), 0)
+            } else {
+                IVec2::new(0, d.y.signum())
+            };
+        }
     }
 }
 

@@ -101,6 +101,13 @@ pub struct ScenarioInitialSiteV1 {
     pub archetype: String,
     #[serde(default)]
     pub catalog_id: Option<String>,
+    /// Already standing when the map starts (default). `false` = a build order the map opens with.
+    #[serde(default = "default_initial_site_built")]
+    pub start_built: bool,
+}
+
+fn default_initial_site_built() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
@@ -243,6 +250,9 @@ pub fn apply_scenario_map_initial_sites(
             layer: LayerType::Surface,
             catalog_id: site.catalog_id.clone(),
             placement: None,
+            // A map's initial sites are its existing buildings (town, plant, base), not build
+            // orders: they used to start Planned and pull the player's concrete off the dam.
+            start_built: site.start_built,
         });
     }
 }
@@ -319,6 +329,7 @@ mod tests {
                 depth: 2,
                 archetype: "Dam".into(),
                 catalog_id: Some("dam_embankment_hydro_v1".into()),
+                start_built: false,
             }],
             ..Default::default()
         };

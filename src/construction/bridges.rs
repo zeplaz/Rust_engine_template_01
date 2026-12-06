@@ -220,11 +220,18 @@ pub struct WetRun {
     pub b: Vec2,
     pub top_m: f32,
     pub depth_m: f32,
+    /// Fastest structural current along the run (m/s) when it was surveyed.
+    pub current_mps: f32,
 }
 
 /// Wet runs along `points` (tile units). `depth(tile)`, `surface(tile)`.
 #[must_use]
-pub fn wet_runs(points: &[Vec2], depth: &dyn Fn(IVec2) -> f32, surface: &dyn Fn(IVec2) -> Option<f32>) -> Vec<WetRun> {
+pub fn wet_runs(
+    points: &[Vec2],
+    depth: &dyn Fn(IVec2) -> f32,
+    surface: &dyn Fn(IVec2) -> Option<f32>,
+    flow: &dyn Fn(IVec2) -> Vec2,
+) -> Vec<WetRun> {
     let mut out = Vec::new();
     let mut run: Option<WetRun> = None;
     let mut last_dry: Option<Vec2> = None;
@@ -237,9 +244,11 @@ pub fn wet_runs(points: &[Vec2], depth: &dyn Fn(IVec2) -> f32, surface: &dyn Fn(
             let d = depth(t);
             if d > BRIDGE_WATER_DEPTH_M {
                 let s = surface(t).unwrap_or(f32::NEG_INFINITY);
-                let r = run.get_or_insert(WetRun { a: last_dry.unwrap_or(p), b: p, top_m: s, depth_m: d });
+                let v = structural_current_mps(flow(t).length(), d);
+                let r = run.get_or_insert(WetRun { a: last_dry.unwrap_or(p), b: p, top_m: s, depth_m: d, current_mps: v });
                 r.top_m = r.top_m.max(s);
                 r.depth_m = r.depth_m.max(d);
+                r.current_mps = r.current_mps.max(v);
             } else {
                 if let Some(mut r) = run.take() {
                     r.b = p;
@@ -283,11 +292,14 @@ pub fn bridge_for_run(segment_id: u32, kind: &CorridorKind, run: WetRun, bank_gr
     let length_m = run.a.distance(run.b) * TILE_METRES_GAMEPLAY;
     let fits = |t: &BridgeType| {
         let s = t.spec();
-        bridge_type_preference(carries).contains(t) && length_m <= s.max_length_m * 1.1 && (s.floating || run.depth_m <= s.max_depth_m * 1.1)
+        bridge_type_preference(carries).contains(t)
+            && length_m <= s.max_length_m * 1.1
+            && (s.floating || run.depth_m <= s.max_depth_m * 1.1)
+            && crate::infrastructure::bridge_types::current_allows(*t, run.current_mps)
     };
     let bridge_type = pref
         .filter(fits)
-        .or_else(|| choose_bridge_type(carries, length_m, run.depth_m))
+        .or_else(|| choose_bridge_type(carries, length_m, run.depth_m, run.current_mps))
         .unwrap_or_else(|| *bridge_type_preference(carries).last().expect("every line has a type"));
     let spec = bridge_type.spec();
     let water = if run.top_m.is_finite() { run.top_m } else { bank_ground_m };
@@ -474,12 +486,13 @@ pub fn register_bridges_system(
         };
         let depth = |t: IVec2| water.depth_m(t);
         let surface = |t: IVec2| water.surface_m(t);
+        let flow = |t: IVec2| water.flow(t);
         let fresh: Vec<&super::corridor_network::CorridorSegment> =
             network.segments.iter().filter(|s| !seen.contains(&s.id)).collect();
         for seg in fresh {
             seen.insert(seg.id);
             let pts: Vec<Vec2> = seg.nodes.iter().copied().map(centre).collect();
-            for run in wet_runs(&pts, &depth, &surface) {
+            for run in wet_runs(&pts, &depth, &surface, &flow) {
                 let banks = ground(run.a).max(ground(run.b));
                 book.bridges.push(bridge_for_run(seg.id, &seg.kind, run, banks, seg.bridge_pref));
                 changed = true;
@@ -899,7 +912,7 @@ mod tests {
     use crate::infrastructure::RoadTier;
 
     fn bridge(t: BridgeType, len_tiles: f32) -> BridgeRecord {
-        let run = WetRun { a: Vec2::new(10.0, 5.5), b: Vec2::new(10.0 + len_tiles, 5.5), top_m: 100.0, depth_m: 4.0 };
+        let run = WetRun { a: Vec2::new(10.0, 5.5), b: Vec2::new(10.0 + len_tiles, 5.5), top_m: 100.0, depth_m: 4.0, current_mps: 0.0 };
         let mut b = bridge_for_run(0, &CorridorKind::Road { tier: RoadTier::Paved, lanes: 2 }, run, 100.0, None);
         b.bridge_type = t;
         b.sections = bridge_sections(t, b.length_m());
@@ -909,7 +922,7 @@ mod tests {
     #[test]
     fn the_river_under_a_line_is_one_wet_run_bank_to_bank() {
         let river = |t: IVec2| if (14..17).contains(&t.x) { 3.0 } else { 0.0 };
-        let runs = wet_runs(&[Vec2::new(5.5, 5.5), Vec2::new(25.5, 5.5)], &river, &|_| Some(103.0));
+        let runs = wet_runs(&[Vec2::new(5.5, 5.5), Vec2::new(25.5, 5.5)], &river, &|_| Some(103.0), &|_| Vec2::ZERO);
         assert_eq!(runs.len(), 1);
         assert!(runs[0].a.x < 14.0 && runs[0].b.x >= 17.0, "{:?}", runs[0]);
         assert_eq!((runs[0].top_m, runs[0].depth_m), (103.0, 3.0));

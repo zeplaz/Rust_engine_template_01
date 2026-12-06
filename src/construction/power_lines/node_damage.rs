@@ -242,6 +242,88 @@ pub fn nearest_knockout_node(
     best
 }
 
+/// Damage every transformer / substation node inside one detonation's disk (PG-8): linear
+/// falloff from the centre ([`crate::construction::blast_radius_falloff`]), node position = its
+/// 1 m key cell centre. Returns the nodes this blast knocked out.
+pub fn apply_blast_to_power_nodes(
+    book: &mut PowerNodeDamageBook,
+    utility: &UtilityGraph,
+    centre_m: Vec2,
+    radius_m: f32,
+    peak_damage: f32,
+) -> Vec<u64> {
+    let mut knocked = Vec::new();
+    for node in &utility.nodes {
+        let kind = PowerNodeKind::from_key(&node.key);
+        if !kind.is_knockout_target() {
+            continue;
+        }
+        let Some(cell) = crate::infrastructure::utility::utility_node_cell(&node.key) else {
+            continue;
+        };
+        let at = cell.as_vec2() + Vec2::splat(0.5);
+        let dist = at.distance(centre_m);
+        if dist > radius_m {
+            continue;
+        }
+        let dmg = peak_damage * crate::construction::blast_radius_falloff(dist, radius_m);
+        book.ensure_node(node.id, kind);
+        if book.damage_node(node.id, dmg) {
+            knocked.push(node.id);
+        }
+    }
+    knocked
+}
+
+/// PG-8: missile / shell / demolition detonations ([`crate::construction::BlastCraterBook`]
+/// `recent`, seq cursor) damage grid nodes. Sole writer of node HP besides repair / the cut tool.
+pub fn power_node_blast_damage_system(
+    craters: Option<Res<crate::construction::BlastCraterBook>>,
+    utility: Option<Res<UtilityGraph>>,
+    mut book: ResMut<PowerNodeDamageBook>,
+    mut cursor: Local<u64>,
+) {
+    let (Some(craters), Some(utility)) = (craters, utility) else {
+        return;
+    };
+    let from = *cursor;
+    for &(seq, centre, radius, damage) in craters.recent.iter().filter(|(seq, ..)| *seq > from) {
+        *cursor = (*cursor).max(seq);
+        apply_blast_to_power_nodes(&mut book, &utility, centre, radius, damage);
+    }
+}
+
+#[cfg(test)]
+mod blast_tests {
+    use super::*;
+    use crate::infrastructure::utility::hydrate_utility_graph_from_snapshot;
+    use crate::infrastructure::{UtilityNetworkSnapshot, UTILITY_NETWORK_SCHEMA_V1};
+
+    #[test]
+    fn missile_blast_knocks_out_transformer_in_radius_only() {
+        let g = hydrate_utility_graph_from_snapshot(&UtilityNetworkSnapshot {
+            schema_version: UTILITY_NETWORK_SCHEMA_V1,
+            nodes: vec!["xfmr_100_100".into(), "sub_130_100".into(), "pwr_101_100".into()],
+            edges: vec![],
+            power_lines: vec![],
+            water_pipes: vec![],
+        });
+        let id = |k: &str| g.nodes.iter().find(|n| n.key == k).unwrap().id;
+        let mut book = PowerNodeDamageBook::default();
+        // 120-damage warhead, 20 m radius, 2 m from the transformer: ~108 > 100 HP.
+        let out = apply_blast_to_power_nodes(&mut book, &g, Vec2::new(102.5, 100.5), 20.0, 120.0);
+        assert_eq!(out, vec![id("xfmr_100_100")]);
+        assert!(book.destroyed_node_ids().contains(&id("xfmr_100_100")));
+        // The substation 28 m away is outside the disk; plain line nodes are not targets.
+        assert!(!book.nodes.contains_key(&id("sub_130_100")));
+        assert!(!book.nodes.contains_key(&id("pwr_101_100")));
+        // A glancing hit at the edge only scratches.
+        let out = apply_blast_to_power_nodes(&mut book, &g, Vec2::new(145.5, 100.5), 20.0, 120.0);
+        assert!(out.is_empty());
+        assert!(book.nodes[&id("sub_130_100")].hp > 0.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

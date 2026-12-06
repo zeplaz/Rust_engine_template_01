@@ -82,7 +82,7 @@ pub fn arm_play_save_flush(
 }
 
 pub fn apply_play_hydrate_reset_a_system(
-    mut flag: ResMut<PlayHydrateResetRequested>,
+    flag: ResMut<PlayHydrateResetRequested>,
     mut settlement: ResMut<SettlementBooksHydrateState>,
     mut transport: ResMut<TransportOverlayHydrateState>,
     mut utility: ResMut<UtilityOverlayHydrateState>,

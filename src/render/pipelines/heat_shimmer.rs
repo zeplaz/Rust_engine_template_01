@@ -21,7 +21,7 @@ use bevy::{
         extract_resource::{ExtractResource, ExtractResourcePlugin},
         render_asset::RenderAssets,
         render_resource::{
-            binding_types::{sampler, texture_2d, texture_storage_2d, uniform_buffer},
+            binding_types::{sampler, texture_2d, uniform_buffer},
             *,
         },
         renderer::{
@@ -46,7 +46,7 @@ use crate::render::pixel_world::{tile_to_world3, PixelWorldCamera, PixelWorldCam
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 const MASK_SHADER: &str = "shaders/post/heat_mask_splat.wgsl";
-const SHIMMER_SHADER: &str = "shaders/post/heat_shimmer.wgsl";
+const SHIMMER_SHADER: &str = "shaders/post/heat_shimmer.wesl";
 const WORKGROUP: u32 = 8;
 const SPLAT_WG: u32 = 64;
 const MAX_BLAST_CORES: usize = 48;
@@ -468,7 +468,9 @@ struct HeatShimmerPipeline {
     layout: BindGroupLayoutDescriptor,
     sampler: Sampler,
     heat_sampler: Sampler,
-    pipeline_id: CachedRenderPipelineId,
+    /// `[LDR=0 / HDR=1][msaa 1,2,4,8]`. A post pass writes the resolved (single-sample) main
+    /// texture, so every msaa column holds the same 1-sample PSO; only the format differs.
+    pipelines: [[CachedRenderPipelineId; 4]; 2],
 }
 
 fn init_heat_mask_pipeline(
@@ -575,27 +577,35 @@ fn init_heat_shimmer_pipeline(
         ..default()
     });
     let shader = asset_server.load(SHIMMER_SHADER);
-    let pipeline_id = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-        label: Some("heat_shimmer_post".into()),
-        layout: vec![layout.clone()],
-        vertex: fullscreen_shader.to_vertex_state(),
-        fragment: Some(FragmentState {
-            shader,
-            entry_point: Some(Cow::from("fragment")),
-            targets: vec![Some(ColorTargetState {
-                format: TextureFormat::Rgba8UnormSrgb,
-                blend: None,
-                write_mask: ColorWrites::ALL,
-            })],
+    let pipelines = std::array::from_fn(|hdr| {
+        let format = if hdr == 0 {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba16Float
+        };
+        let id = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+            label: Some("heat_shimmer_post".into()),
+            layout: vec![layout.clone()],
+            vertex: fullscreen_shader.to_vertex_state(),
+            fragment: Some(FragmentState {
+                shader: shader.clone(),
+                entry_point: Some(Cow::from("fragment")),
+                targets: vec![Some(ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                ..default()
+            }),
             ..default()
-        }),
-        ..default()
+        });
+        [id; 4]
     });
     commands.insert_resource(HeatShimmerPipeline {
         layout,
         sampler,
         heat_sampler,
-        pipeline_id,
+        pipelines,
     });
 }
 
@@ -824,7 +834,8 @@ fn heat_shimmer_post_system(
     if settings.enabled < 0.5 {
         return;
     }
-    let Some(rp) = pipeline_cache.get_render_pipeline(pipeline.pipeline_id) else {
+    let hdr = usize::from(view_target.main_texture_format() != TextureFormat::Rgba8UnormSrgb);
+    let Some(rp) = pipeline_cache.get_render_pipeline(pipeline.pipelines[hdr][0]) else {
         return;
     };
     let post = view_target.post_process_write();

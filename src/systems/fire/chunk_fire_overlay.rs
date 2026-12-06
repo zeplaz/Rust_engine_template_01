@@ -43,7 +43,7 @@ use crate::systems::chunk_sim_lod::ChunkSimLod;
 use crate::systems::ecology::{
     ChunkCellFuelMoisture, ChunkCellStand, ChunkEcology, StandBurnConfig, VegetationField,
 };
-use crate::systems::sim_control::SimControlState;
+use crate::systems::sim_control::FixedSimSteps;
 use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -314,13 +314,27 @@ pub struct FireTickScratch {
     water: Vec<bool>,
     tick_snapshots: HashMap<IVec2, ChunkFireTickSnap>,
     sleep_wake: HashSet<IVec2>,
+    /// Sim seconds banked per idle chunk (see [`IDLE_CHUNK_STEP_S`]).
+    idle_dt: HashMap<IVec2, f32>,
+}
+
+/// An idle chunk (nothing burning, smoking or held, not woken by a neighbour, no lightning) can
+/// only regrow fuel, which is slow: it is stepped once per this many sim seconds with the time
+/// banked since, instead of walking every cell every frame. Ticking it each frame also marked its
+/// overlay changed every frame for every chunk on the map.
+pub const IDLE_CHUNK_STEP_S: f32 = 4.0;
+
+/// Stagger of a chunk's first idle step (fraction of [`IDLE_CHUNK_STEP_S`]) so idle chunks do not
+/// all come due on the same frame.
+fn idle_phase(coord: IVec2) -> f32 {
+    let h = (coord.x as u32).wrapping_mul(0x9E37_79B1) ^ (coord.y as u32).wrapping_mul(0x85EB_CA77);
+    (h % 1024) as f32 / 1024.0
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn chunk_fire_overlay_tick(
     mut bufs: Local<FireTickScratch>,
-    ctrl: Res<SimControlState>,
-    time: Res<Time>,
+    sim_steps: FixedSimSteps,
     water_gate: SurfaceWaterFireGate,
     stand_cfg: Option<Res<StandBurnConfig>>,
     mut hooks: ResMut<ChunkEnvironmentPersistHooks>,
@@ -342,16 +356,14 @@ pub fn chunk_fire_overlay_tick(
         &mut ChunkEnvironmentDirty,
     )>,
 ) {
-    if !ctrl.should_tick() {
+    // PH-1: fire advances on whole sim steps (fixed dt), not frame time.
+    let Some((step_ix, dt)) = sim_steps.whole_steps() else {
         return;
-    }
-    let dt = time.delta_secs() * ctrl.dt_scale();
-    if dt <= 0.0 {
-        return;
-    }
+    };
     let _perf = crate::render::PerfScope::new("upd_fire_overlay_tick");
 
-    let ember_clock = (time.elapsed_secs() * 60.0) as u64;
+    // Deterministic roll clock: the sim step, not wall time.
+    let ember_clock = step_ix;
     let default_cfg = StandBurnConfig::default();
     let stand_cfg = stand_cfg.as_deref().unwrap_or(&default_cfg);
 
@@ -412,6 +424,7 @@ pub fn chunk_fire_overlay_tick(
         hold_src,
         taken,
         water,
+        idle_dt,
         ..
     } = &mut *bufs;
 
@@ -432,10 +445,32 @@ pub fn chunk_fire_overlay_tick(
         mut dirty,
     ) in &mut q
     {
+        let lod_s = lod.map(|l| l.dt_scale()).unwrap_or(1.0);
+        let mut dt_e = dt * lod_s;
+        // Idle chunks bank their time and step at a slow cadence (read-only checks: no change mark).
+        let idle = wx.lightning_risk <= 0.0 && !sleep_wake.contains(&chunk.coord) && overlay_sleeping(&ovl);
+        if idle {
+            let bank = idle_dt.entry(chunk.coord).or_insert_with(|| idle_phase(chunk.coord) * IDLE_CHUNK_STEP_S);
+            *bank += dt_e;
+            if *bank < IDLE_CHUNK_STEP_S {
+                let old_growth = prof_opt
+                    .map(|p| p.old_growth)
+                    .or_else(|| veg_opt.map(|v| v.old_growth))
+                    .unwrap_or(0.0);
+                let fuel_gate = fuel_ignition_gate(prof_opt.map(|p| p.wildland_fuel_mass).unwrap_or(0.0));
+                witness.chunks_sampled = witness.chunks_sampled.saturating_add(1);
+                if fuel_gate <= 0.0 {
+                    witness.chunks_fuel_gated = witness.chunks_fuel_gated.saturating_add(1);
+                }
+                witness.accumulate_chunk(surf.heat, surf.fuel, old_growth, fuel_gate > 0.0);
+                continue;
+            }
+            dt_e = std::mem::take(bank);
+        } else if let Some(banked) = idle_dt.remove(&chunk.coord) {
+            dt_e += banked;
+        }
         // One change-detection write per chunk instead of one per cell access.
         let ovl: &mut ChunkFireOverlay = &mut ovl;
-        let lod_s = lod.map(|l| l.dt_scale()).unwrap_or(1.0);
-        let dt_e = dt * lod_s;
 
         let sx = matrix.size.x as usize;
         let sy = matrix.size.y as usize;
@@ -887,8 +922,11 @@ pub fn chunk_fire_overlay_tick(
             0.0
         };
         let mean_f: f32 = ovl.fuel.iter().sum::<f32>() / n as f32;
-        surf.heat = mean_h;
-        surf.fuel = mean_f;
+        // Write only on change: `Changed<ChunkSurfaceFire>` drives fire disturbance.
+        if surf.heat != mean_h || surf.fuel != mean_f {
+            surf.heat = mean_h;
+            surf.fuel = mean_f;
+        }
 
         witness.accumulate_chunk(mean_h, mean_f, old_growth, fuel_gate > 0.0);
 
@@ -973,8 +1011,7 @@ pub fn apply_one_edge_deposit(
 /// [`chunk_fire_overlay_tick`], builds [`EdgeFireDeposit`] jobs, then
 /// [`apply_edge_fire_deposits`] on the main thread so the exchange is symmetric and order-independent.
 pub fn chunk_fire_edge_spread(
-    ctrl: Res<SimControlState>,
-    time: Res<Time>,
+    sim_steps: FixedSimSteps,
     water_gate: SurfaceWaterFireGate,
     mut q: Query<(
         Entity,
@@ -984,11 +1021,11 @@ pub fn chunk_fire_edge_spread(
         &mut ChunkFireOverlay,
     )>,
 ) {
-    if !ctrl.should_tick() {
+    let Some((_, dt)) = sim_steps.whole_steps() else {
         return;
-    }
-    let deposit_k = time.delta_secs() * ctrl.dt_scale() * DEPOSIT_RATE;
-    let deposit_fuel_k = time.delta_secs() * ctrl.dt_scale() * DEPOSIT_FUEL_RATE;
+    };
+    let deposit_k = dt * DEPOSIT_RATE;
+    let deposit_fuel_k = dt * DEPOSIT_FUEL_RATE;
     if deposit_k <= 0.0 {
         return;
     }
@@ -1401,5 +1438,53 @@ mod link_tests {
         assert!((drawn - NEIGHBOR_FUEL_DRAW * deposit_fuel_k).abs() < 1e-5);
         // Second apply would be a dual writer if a worker also mutated — contract: one apply call.
         assert_eq!(jobs.len(), 1);
+    }
+
+    /// PH-1: fire advances on whole sim steps. The same eight steps spread over more frames (a
+    /// faster frame rate: frames with no step due in between) burn exactly the same.
+    #[test]
+    fn fire_at_a_sim_time_is_the_same_at_any_frame_rate() {
+        use crate::systems::sim_control::SimStepClock;
+        let burn = |pattern: &[u32]| -> ChunkFireOverlay {
+            let (matrix, mut overlay) = grid();
+            overlay.heat[4] = 0.7;
+            overlay.fuel[4] = 0.9;
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)))
+                .insert_resource(SimControlState { paused: false, steps_remaining: 0, speed: 1.0 })
+                .init_resource::<SimStepClock>()
+                .init_resource::<ChunkEnvironmentPersistHooks>()
+                .init_resource::<FireEcologyStats>()
+                .add_systems(Update, (chunk_fire_overlay_tick, chunk_fire_edge_spread).chain());
+            let mut wx = ChunkWeather::default();
+            wx.wind_mps = Vec2::new(-8.0, 0.0);
+            wx.wind_speed = 0.65;
+            app.world_mut().spawn((
+                Chunk::default(),
+                matrix,
+                wx,
+                overlay,
+                ChunkSurfaceFire::default(),
+                ChunkEnvironmentDirty::default(),
+            ));
+            for &due in pattern {
+                {
+                    let mut c = app.world_mut().resource_mut::<SimStepClock>();
+                    c.due = due;
+                    c.steps += u64::from(due);
+                }
+                app.update();
+            }
+            let mut q = app.world_mut().query::<&ChunkFireOverlay>();
+            q.iter(app.world()).next().expect("overlay").clone()
+        };
+        let one_per_frame = burn(&[1; 8]);
+        let faster_frames = burn(&[1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0]);
+        let (_, start) = grid();
+        assert_ne!(one_per_frame.heat, start.heat, "the fire evolved");
+        assert_eq!(one_per_frame.heat, faster_frames.heat);
+        assert_eq!(one_per_frame.fuel, faster_frames.fuel);
+        assert_eq!(one_per_frame.burn_hold, faster_frames.burn_hold);
     }
 }

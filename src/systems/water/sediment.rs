@@ -16,6 +16,12 @@ use crate::terrain::ground_deform::{GroundDeformOp, GroundDeformQueue, GroundDel
 pub const WASH_THRESHOLD_M_S: f32 = 1.2;
 /// Metres of loose material moved per second per m/s above the threshold.
 pub const WASH_RATE_M_PER_S: f32 = 0.004;
+/// Engineered, compacted fill (graded embankments, road / rail fill) resists far more: bare
+/// compacted earth starts to erode near 2.5 m/s (loose gravel / rubble near 1.2 m/s) and at a
+/// fraction of the rate, so it goes by overtopping and breach flow, not by a river at its toe.
+pub const COMPACTED_WASH_THRESHOLD_M_S: f32 = 2.5;
+/// Erodibility of compacted fill relative to loose material.
+pub const COMPACTED_WASH_RATE_FACTOR: f32 = 0.25;
 /// Cap per cell per tick (m) so a time-skip step can't teleport a heap.
 const WASH_MAX_PER_TICK_M: f32 = 0.5;
 /// Cells processed per tick at most (bounded cost on a flood).
@@ -38,8 +44,9 @@ pub fn wash_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32)
                 continue;
             }
             let t = IVec2::new(field.origin_x + x as i32, field.origin_z + z as i32);
-            let loose = delta.delta_at(t.x, t.y);
-            if loose <= 0.01 {
+            let loose = delta.loose_at(t.x, t.y);
+            let compacted = delta.compacted_at(t.x, t.y);
+            if loose <= 0.01 && compacted <= 0.01 {
                 continue;
             }
             // Cell-centred discharge from the two faces (east/north face flux of this cell and
@@ -50,7 +57,18 @@ pub fn wash_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32)
             if v <= WASH_THRESHOLD_M_S {
                 continue;
             }
-            let take = ((v - WASH_THRESHOLD_M_S) * WASH_RATE_M_PER_S * dt_s).min(WASH_MAX_PER_TICK_M).min(loose);
+            // Loose cover first; compacted fill below it only under faster water, and slower.
+            let mut take = ((v - WASH_THRESHOLD_M_S) * WASH_RATE_M_PER_S * dt_s).min(loose);
+            if take < loose || loose <= 0.01 {
+                if v > COMPACTED_WASH_THRESHOLD_M_S && compacted > 0.0 {
+                    let core = (v - COMPACTED_WASH_THRESHOLD_M_S)
+                        * WASH_RATE_M_PER_S
+                        * COMPACTED_WASH_RATE_FACTOR
+                        * dt_s;
+                    take += core.min(compacted);
+                }
+            }
+            let take = take.min(WASH_MAX_PER_TICK_M);
             if take <= 1e-4 {
                 continue;
             }
@@ -68,12 +86,19 @@ pub fn wash_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32)
     out
 }
 
-/// Each sim step, queue the wash moves to terrain (the sole height writer).
+/// Sim seconds between wash passes. Transport is rate x dt, so batching keeps the same rate; per
+/// step it was sub-millimetre dribbles, each one a ground edit every terrain reader reacted to.
+/// Each pass is one combined ground edit (a breached dam's rubble fan put up to 2048 separate
+/// transfers per pass into the terrain journal).
+const WASH_PERIOD_S: f32 = 5.0;
+
+/// Once per [`WASH_PERIOD_S`] of sim time, queue the wash moves to terrain (the sole height writer).
 pub fn wash_debris_downstream_system(
     field: Res<SurfaceWaterField>,
     delta: Option<Res<GroundDeltaBook>>,
     clock: Res<crate::systems::sim_control::SimStepClock>,
     mut queue: ResMut<GroundDeformQueue>,
+    mut banked_s: Local<f32>,
 ) {
     let Some(delta) = delta else {
         return;
@@ -81,9 +106,21 @@ pub fn wash_debris_downstream_system(
     if clock.due == 0 {
         return;
     }
-    let dt = clock.step_secs() * clock.due as f32;
+    *banked_s += clock.step_secs() * clock.due as f32;
+    if *banked_s < WASH_PERIOD_S {
+        return;
+    }
+    let dt = std::mem::take(&mut *banked_s);
+    // Net per-tile change of the whole pass (volume kept: every take lands one tile on).
+    let mut net: std::collections::HashMap<IVec2, f32> = std::collections::HashMap::new();
     for (from, to, depth_m) in wash_moves(&field, &delta, dt) {
-        queue.push(GroundDeformOp::Transfer { from, to, depth_m });
+        *net.entry(from).or_insert(0.0) -= depth_m;
+        *net.entry(to).or_insert(0.0) += depth_m;
+    }
+    let mut cells: Vec<(IVec2, f32)> = net.into_iter().filter(|(_, d)| *d != 0.0).collect();
+    if !cells.is_empty() {
+        cells.sort_unstable_by_key(|(t, _)| (t.y, t.x));
+        queue.push(GroundDeformOp::Loose { cells });
     }
 }
 
@@ -95,7 +132,7 @@ mod tests {
     fn dw5_fast_water_moves_rubble_downstream_slow_water_leaves_it() {
         let mut f = SurfaceWaterField::default();
         f.allocate(0, 0, 4, 4, vec![100.0; 16], 0.0);
-        let mut book = GroundDeltaBook { width: 4, height: 4, delta_m: vec![0.0; 16], revision: 0 };
+        let mut book = GroundDeltaBook { width: 4, height: 4, delta_m: vec![0.0; 16], compacted_m: vec![0.0; 16], revision: 0 };
         book.delta_m[1 * 4 + 1] = 2.0; // rubble heap at (1,1)
         let i = f.idx(1, 1);
         f.depth_m[i] = 1.0;
@@ -110,5 +147,35 @@ mod tests {
         f.qy_m3s[i] = -1.0;
         f.qy_m3s[i - 4] = -1.0;
         assert!(wash_moves(&f, &book, 10.0).is_empty(), "slow water deposits, never picks up");
+    }
+
+    /// Compacted fill (a graded embankment) holds against river flow that moves loose rubble,
+    /// and only erodes, slower, under overtopping-speed water.
+    #[test]
+    fn compacted_fill_resists_flow_that_moves_loose_rubble() {
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, 4, 4, vec![100.0; 16], 0.0);
+        let mut book = GroundDeltaBook { width: 4, height: 4, delta_m: vec![0.0; 16], compacted_m: vec![0.0; 16], revision: 0 };
+        let c = 1 * 4 + 1;
+        book.delta_m[c] = 6.0;
+        book.compacted_m[c] = 6.0; // embankment, no loose cover
+        let i = f.idx(1, 1);
+        f.depth_m[i] = 1.0;
+        let set_v = |f: &mut SurfaceWaterField, v: f32| {
+            let q = -v * 1.0 * f.dx_m;
+            f.qy_m3s[i] = q;
+            f.qy_m3s[i - 4] = q;
+        };
+        set_v(&mut f, 2.0);
+        assert!(wash_moves(&f, &book, 10.0).is_empty(), "2 m/s: rubble would move, embankment holds");
+        book.compacted_m[c] = 4.0; // 2 m of loose cover on top
+        let loose = wash_moves(&f, &book, 10.0);
+        assert_eq!(loose.len(), 1, "loose cover still washes");
+        book.compacted_m[c] = 6.0;
+        set_v(&mut f, 4.0);
+        let core = wash_moves(&f, &book, 10.0);
+        assert_eq!(core.len(), 1, "overtopping speed erodes the fill");
+        let rubble_rate = (4.0 - WASH_THRESHOLD_M_S) * WASH_RATE_M_PER_S * 10.0;
+        assert!(core[0].2 < 0.5 * rubble_rate, "and slower than loose material");
     }
 }

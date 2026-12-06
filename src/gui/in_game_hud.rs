@@ -838,8 +838,8 @@ fn spawn_simulation_command_shell(
                                         )),
                                         ..default()
                                     },
-                                    BackgroundColor(Color::NONE),
-                                    BorderColor::all(Color::NONE),
+                                    BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.78)),
+                                    BorderColor::all(palette.bevy_border_subtle()),
                                     BuildRailToolSlot(tool),
                                 ))
                                 .with_children(|b| {
@@ -851,7 +851,9 @@ fn spawn_simulation_command_shell(
                                             crate::gui::style::UiSpacing::TYPE_SMALL,
                                         )
                                         .with_font(font.clone()),
-                                        TextColor(palette.bevy_text_muted()),
+                                        TextColor(palette.bevy_primary_text()),
+                                        // Dark drop shadow: the label stays legible over a daylit map.
+                                        TextShadow { offset: Vec2::splat(1.0), color: Color::srgba(0.0, 0.0, 0.0, 0.8) },
                                         BuildRailToolLabel,
                                     ));
                                 });

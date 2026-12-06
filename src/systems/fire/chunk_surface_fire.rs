@@ -25,7 +25,6 @@ use super::types::ChunkFireOverlay;
 use crate::systems::chunk_sim_lod::ChunkSimLod;
 use crate::systems::ecology::ChunkEcology;
 use crate::systems::ecology::VegetationField;
-use crate::systems::sim_control::SimControlState;
 use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 
@@ -66,8 +65,7 @@ pub(crate) fn spawn_chunk_surface_fire_on_new_chunk(
 
 /// Chunks **with** [`ChunkFireOverlay`] use per-cell sim; this path is **without** overlay only.
 pub fn chunk_surface_fire_tick(
-    ctrl: Res<SimControlState>,
-    time: Res<Time>,
+    sim_steps: crate::systems::sim_control::FixedSimSteps,
     water_gate: SurfaceWaterFireGate,
     mut query: Query<
         (
@@ -84,13 +82,10 @@ pub fn chunk_surface_fire_tick(
         Without<ChunkFireOverlay>,
     >,
 ) {
-    if !ctrl.should_tick() {
+    // PH-1: fire advances on whole sim steps (fixed dt), not frame time.
+    let Some((_, dt)) = sim_steps.whole_steps() else {
         return;
-    }
-    let dt = time.delta_secs() * ctrl.dt_scale();
-    if dt <= 0.0 {
-        return;
-    }
+    };
 
     for (chunk, matrix, wx, lod, eco_opt, veg_opt, prof_opt, fuel_opt, mut fire) in &mut query {
         let lod_s = lod.map(|l| l.dt_scale()).unwrap_or(1.0);

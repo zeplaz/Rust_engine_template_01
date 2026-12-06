@@ -60,8 +60,9 @@ impl Default for SimControlState {
     }
 }
 
-/// Operator speed ladder for the ops strip / `[` `]` bindings.
-pub const SIM_SPEED_LADDER: &[f32] = &[0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 10.0];
+/// Operator speed ladder for the ops strip / `[` `]` bindings (manual top: x50). Scenarios may
+/// set faster speeds (a x120 build warp); the ladder steps from there without snapping back.
+pub const SIM_SPEED_LADDER: &[f32] = &[0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 10.0, 15.0, 20.0, 30.0, 40.0, 50.0];
 
 impl SimControlState {
     /// Whether the gameplay timeline should advance this frame.
@@ -93,7 +94,8 @@ impl SimControlState {
         }
     }
 
-    /// Step one rung up the operator speed ladder (caps at the fastest rung).
+    /// Step one rung up the operator speed ladder (caps at the fastest rung; a faster scenario
+    /// speed is kept, never lowered).
     pub fn nudge_speed_faster(&mut self) {
         self.speed = next_sim_speed(self.speed, 1);
         self.paused = false;
@@ -106,28 +108,22 @@ impl SimControlState {
     }
 }
 
+/// Next rung from `current` in direction `dir`: up = the slowest rung above it, down = the
+/// fastest rung below it. Off-ladder speeds (a scenario's x120, x6) step to their neighbour
+/// rung instead of snapping to the nearest one, so "faster" never slows the sim down.
 #[must_use]
 pub fn next_sim_speed(current: f32, dir: i8) -> f32 {
-    let cur = if current.is_finite() && current > 0.0 {
-        current
-    } else {
-        1.0
-    };
-    let mut best_i = 0usize;
-    let mut best_d = f32::MAX;
-    for (i, &step) in SIM_SPEED_LADDER.iter().enumerate() {
-        let d = (step - cur).abs();
-        if d < best_d {
-            best_d = d;
-            best_i = i;
+    let cur = if current.is_finite() && current > 0.0 { current } else { 1.0 };
+    let eps = 1e-3;
+    match dir.cmp(&0) {
+        std::cmp::Ordering::Greater => {
+            SIM_SPEED_LADDER.iter().copied().find(|&s| s > cur + eps).unwrap_or(cur.max(SIM_SPEED_LADDER[SIM_SPEED_LADDER.len() - 1]))
         }
+        std::cmp::Ordering::Less => {
+            SIM_SPEED_LADDER.iter().rev().copied().find(|&s| s < cur - eps).unwrap_or(SIM_SPEED_LADDER[0])
+        }
+        std::cmp::Ordering::Equal => cur,
     }
-    let next = match dir.cmp(&0) {
-        std::cmp::Ordering::Less => best_i.saturating_sub(1),
-        std::cmp::Ordering::Greater => (best_i + 1).min(SIM_SPEED_LADDER.len() - 1),
-        std::cmp::Ordering::Equal => best_i,
-    };
-    SIM_SPEED_LADDER[next]
 }
 
 /// Monotonic simulation tick counter; incremented when `SimControlState::should_tick()`.
@@ -135,6 +131,31 @@ pub fn next_sim_speed(current: f32, dir: i8) -> f32 {
 /// **LOOP-04:** this `u64` (with [`SimTimeMicros`]) is sim-time truth — not f32 seconds.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SimTick(pub u64);
+
+/// Animation clock for presentation (water ripples, flow streaks): wall-clock frame time times
+/// the game speed, so motion speeds up with the sim and stops on pause. Capped at
+/// [`SIM_VISUAL_SPEED_CAP`] (faster reads as strobing, not motion) and wrapped at
+/// [`SIM_VISUAL_WRAP_S`] so shaders keep f32 precision. Presentation only: never gameplay.
+///
+/// Sole writer: [`advance_sim_visual_time`].
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct SimVisualTime {
+    pub secs: f32,
+}
+
+/// Fastest the presentation clock runs relative to wall time.
+pub const SIM_VISUAL_SPEED_CAP: f32 = 20.0;
+/// The presentation clock wraps here (periodic shader motion; keeps f32 precise).
+pub const SIM_VISUAL_WRAP_S: f32 = 7_200.0;
+
+/// Advance [`SimVisualTime`] by this frame's speed-scaled time (0 while paused).
+pub(crate) fn advance_sim_visual_time(time: Res<Time>, ctrl: Res<SimControlState>, mut vis: ResMut<SimVisualTime>) {
+    if !ctrl.should_tick() || ctrl.paused {
+        return;
+    }
+    let rate = ctrl.speed.clamp(0.0, SIM_VISUAL_SPEED_CAP);
+    vis.secs = (vis.secs + time.delta_secs().min(0.25) * rate) % SIM_VISUAL_WRAP_S;
+}
 
 /// Authoritative sim time in microseconds (monotonic while the sim advances).
 ///
@@ -235,6 +256,91 @@ pub fn sim_step_due(clock: Option<Res<SimStepClock>>) -> bool {
     clock.is_some_and(|c| c.due > 0)
 }
 
+/// Fixed sub-step of the sim clock (sim micros): water, atmosphere advection and steering step
+/// in these quanta so their state at a given sim time does not depend on the frame rate (PH-1).
+pub const SIM_SUBSTEP_MICROS: u64 = 200_000;
+
+/// Most sub-steps one fixed-step domain runs one by one in a frame (0.8 s of sim: exact up to
+/// ~24x at 30 fps, ~48x at 60 fps). Beyond it (sim speed far above the frame rate) the whole
+/// backlog folds into ONE step, as before PH-1: time-skip semantics, the one place frame timing
+/// can still reach the result. Running each sub-step there would only multiply the domain's
+/// per-frame cost (12 advect passes cost 7x one) with no determinism left to buy.
+pub const SIM_SUBSTEPS_MAX_PER_FRAME: u32 = 4;
+
+/// [`SimStepClock`]'s 0.2 s sibling, quantised from the same [`SimTimeMicros`]; never drops time.
+/// Sole writer: [`advance_sim_substep_clock`].
+#[derive(Resource, Debug, Clone, Default, PartialEq, Eq)]
+pub struct SimSubStepClock {
+    /// Sub-steps completed since the clock started.
+    pub steps: u64,
+    /// Sub-steps completed this frame.
+    pub due: u32,
+    pub(crate) last_micros: Option<u64>,
+}
+
+impl SimSubStepClock {
+    #[must_use]
+    pub fn step_secs(&self) -> f32 {
+        SIM_SUBSTEP_MICROS as f32 / 1_000_000.0
+    }
+}
+
+/// Quantise [`SimTimeMicros`] into whole sub-steps (no cap: consumers fold their own backlog).
+pub fn advance_sim_substep_clock(time: Option<Res<SimTimeMicros>>, mut clock: ResMut<SimSubStepClock>) {
+    let now = time.map_or(0, |t| t.0);
+    let (due, last) = due_steps(clock.last_micros, now, SIM_SUBSTEP_MICROS, u32::MAX);
+    clock.last_micros = Some(last);
+    clock.due = due;
+    clock.steps = clock.steps.wrapping_add(u64::from(due));
+}
+
+/// PH-1 — the fixed sim time a gameplay domain advances by this frame, read from the sim clocks
+/// instead of frame `Time`. Apps without the clocks (headless tools, focused tests) fall back
+/// to one step of speed-scaled frame time.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct FixedSimSteps<'w> {
+    step: Option<Res<'w, SimStepClock>>,
+    sub: Option<Res<'w, SimSubStepClock>>,
+    ctrl: Option<Res<'w, SimControlState>>,
+    time: Option<Res<'w, Time>>,
+    tick: Option<Res<'w, SimTick>>,
+}
+
+impl FixedSimSteps<'_> {
+    fn frame_fallback(&self) -> Option<(u64, f32)> {
+        let scale = self.ctrl.as_deref().map_or(1.0, SimControlState::dt_scale);
+        let dt = self.time.as_deref().map_or(0.0, Time::delta_secs) * scale;
+        (dt > 0.0).then(|| (self.tick.as_deref().map_or(0, |t| t.0), dt))
+    }
+
+    /// The whole gameplay steps (1 s) due this frame as one `(step index, dt)`: exact while at
+    /// most one step falls in a frame (sim speed up to the frame rate), folded beyond.
+    #[must_use]
+    pub fn whole_steps(&self) -> Option<(u64, f32)> {
+        match self.step.as_deref() {
+            Some(c) => (c.due > 0).then(|| (c.steps, c.step_secs() * c.due as f32)),
+            None => self.frame_fallback(),
+        }
+    }
+
+    /// Each 0.2 s sub-step due this frame as `(sub-step index, dt)`, in order, while at most
+    /// [`SIM_SUBSTEPS_MAX_PER_FRAME`] are due; a larger backlog is one folded step.
+    #[must_use]
+    pub fn sub_steps(&self) -> Vec<(u64, f32)> {
+        let Some(c) = self.sub.as_deref() else {
+            return self.frame_fallback().into_iter().collect();
+        };
+        if c.due == 0 {
+            return Vec::new();
+        }
+        if c.due > SIM_SUBSTEPS_MAX_PER_FRAME {
+            return vec![(c.steps.wrapping_sub(1), c.step_secs() * c.due as f32)];
+        }
+        let first = c.steps.wrapping_sub(u64::from(c.due));
+        (0..u64::from(c.due)).map(|k| (first + k, c.step_secs())).collect()
+    }
+}
+
 /// The step clock alone, for headless apps that drive [`SimTimeMicros`] themselves.
 /// [`SimControlPlugin`] orders it after the time advance. Add it through
 /// [`ensure_sim_step_clock`] from any plugin whose systems step on it.
@@ -244,9 +350,11 @@ impl Plugin for SimStepClockPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SimTimeMicros>()
             .init_resource::<SimStepClock>()
+            .init_resource::<SimSubStepClock>()
             .add_systems(
                 Update,
-                advance_sim_step_clock.in_set(SimControlSystemSet::AdvanceSimTick),
+                (advance_sim_step_clock, advance_sim_substep_clock)
+                    .in_set(SimControlSystemSet::AdvanceSimTick),
             );
     }
 }
@@ -310,7 +418,9 @@ impl Plugin for SimControlPlugin {
                 advance_sim_tick
                     .in_set(SimControlSystemSet::AdvanceSimTick)
                     .before(advance_sim_step_clock),
-            );
+            )
+            .init_resource::<SimVisualTime>()
+            .add_systems(Update, advance_sim_visual_time.in_set(SimControlSystemSet::AdvanceSimTick));
     }
 }
 
@@ -375,11 +485,18 @@ mod tests {
     use bevy::prelude::{App, MinimalPlugins};
 
     #[test]
-    fn speed_ladder_reaches_ten_x() {
+    fn speed_ladder_reaches_fifty_x_and_never_slows_a_faster_run() {
         assert_eq!(next_sim_speed(4.0, 1), 8.0);
-        assert_eq!(next_sim_speed(8.0, 1), 10.0);
-        assert_eq!(next_sim_speed(10.0, 1), 10.0);
+        assert_eq!(next_sim_speed(10.0, 1), 15.0);
+        assert_eq!(next_sim_speed(40.0, 1), 50.0);
+        assert_eq!(next_sim_speed(50.0, 1), 50.0, "manual top");
         assert_eq!(next_sim_speed(10.0, -1), 8.0);
+        // Off-ladder scenario speeds step to their neighbours.
+        assert_eq!(next_sim_speed(120.0, 1), 120.0, "faster keeps a x120 warp");
+        assert_eq!(next_sim_speed(120.0, -1), 50.0);
+        assert_eq!(next_sim_speed(6.0, 1), 8.0);
+        assert_eq!(next_sim_speed(6.0, -1), 4.0);
+        assert_eq!(next_sim_speed(0.25, -1), 0.25);
     }
 
     #[test]
@@ -513,4 +630,41 @@ mod tests {
         assert_eq!(app.world().resource::<SimTimeMicros>().0, SIM_STEP_MICROS);
     }
 
+
+    /// PH-1: sub-steps come out one per 0.2 s of sim time, in order; past the per-frame cap the
+    /// backlog folds into one step; without the clocks, one step of scaled frame time.
+    #[test]
+    fn fixed_sim_steps_split_sub_steps_and_fold_only_past_the_cap() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<(u64, f32)>, Option<(u64, f32)>);
+        fn read(steps: FixedSimSteps, mut seen: ResMut<Seen>) {
+            seen.0 = steps.sub_steps();
+            seen.1 = steps.whole_steps();
+        }
+        let mut app = App::new();
+        app.init_resource::<Seen>().add_systems(Update, read);
+        app.insert_resource(SimSubStepClock { steps: 13, due: 3, last_micros: None })
+            .insert_resource(SimStepClock { steps: 4, due: 1, ..Default::default() });
+        app.update();
+        let seen = app.world().resource::<Seen>();
+        assert_eq!(seen.0, vec![(10, 0.2), (11, 0.2), (12, 0.2)]);
+        assert_eq!(seen.1, Some((4, 1.0)));
+        let due = SIM_SUBSTEPS_MAX_PER_FRAME + 5;
+        app.insert_resource(SimSubStepClock { steps: 100, due, last_micros: None });
+        app.update();
+        let seen = &app.world().resource::<Seen>().0;
+        assert_eq!(seen.len(), 1, "past the cap: one folded step");
+        assert_eq!(seen[0].0, 99);
+        assert!((seen[0].1 - due as f32 * 0.2).abs() < 1e-4, "no sim time lost: {:?}", seen[0]);
+        // The clocks quantise sim time without dropping any.
+        let (mut sub, mut now) = (SimSubStepClock::default(), 0_u64);
+        let mut total = 0_u64;
+        for frame_us in [0, 70_000, 530_000, 3_000_000, 1, 199_999, 400_000] {
+            now += frame_us;
+            let (due, last) = due_steps(sub.last_micros, now, SIM_SUBSTEP_MICROS, u32::MAX);
+            sub.last_micros = Some(last);
+            total += u64::from(due);
+        }
+        assert_eq!(total, now / SIM_SUBSTEP_MICROS, "every whole sub-step counted once");
+    }
 }

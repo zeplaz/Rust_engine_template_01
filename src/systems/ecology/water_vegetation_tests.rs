@@ -84,6 +84,7 @@ fn generated_world_chunks() -> (WorldGenParams, Vec<(IVec2, ChunkCellMatrix)>) {
             &tag_reg,
             &TagSet::ALL,
             Some(&grid),
+            true,
         );
         out.push((chunk.coord, m));
     }

@@ -13,11 +13,9 @@
 use bevy::camera::ClearColorConfig;
 use crate::gui::DeprecatedInteraction;
 use bevy::prelude::*;
-use bevy::ui_widgets::Button;
 
 use crate::engine::states::BaseState;
 use crate::gui::representation_governance::ScaffoldContract;
-use crate::gui::style::UiPalette;
 use crate::gui::view_representation::ViewRepresentationSystemSet;
 
 /// Transitional PixelWorld path — landscape/env first; APS ship target.

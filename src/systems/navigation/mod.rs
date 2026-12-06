@@ -3,6 +3,7 @@ mod cost_forecast;
 mod logistics_floodfill;
 mod path_concerns;
 mod motion;
+pub mod mover_grid;
 mod nav;
 pub mod offroad_speed;
 pub mod rail_legs;
@@ -19,6 +20,7 @@ pub use path_concerns::{
     LogisticsPathConcern, LogisticsPathConcernRegistry, PATH_CONCERNS_RON,
 };
 pub use motion::*;
+pub use mover_grid::{MoverSpatialGrid, NavTileIndex};
 pub use nav::*;
 pub use potental_feild_nav::*;
 pub use road_vehicles_motion::{

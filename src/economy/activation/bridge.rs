@@ -37,6 +37,7 @@ impl Plugin for IndustrialActivationPlugin {
             super::power_island_ux::PowerIslandUxPlugin,
         ));
         app.init_resource::<crate::strategic::StrategicCommandQueue>()
+            .init_resource::<crate::infrastructure::PowerAttachBook>()
             .add_plugins(crate::strategic::Stage7BehavioralPlugin)
             .init_resource::<super::concrete_chain_e2e::ConcreteChainE2eStats>()
             .init_resource::<super::concrete_chain_e2e::Stage7PlayChainSeedState>()
@@ -71,8 +72,10 @@ impl Plugin for IndustrialActivationPlugin {
                     .after(activate_industrial_facilities_system),
                 crate::economy::logistics::register_facility_portals_system,
                 crate::economy::concrete_batch::register_concrete_batch_on_activation_system,
-                sync_utility_connection_power_system
+                crate::infrastructure::publish_power_attach_book_system
                     .after(crate::construction::register_utility_buildings_on_graph_system),
+                sync_utility_connection_power_system
+                    .after(crate::infrastructure::publish_power_attach_book_system),
             ),
         );
         app.add_systems(

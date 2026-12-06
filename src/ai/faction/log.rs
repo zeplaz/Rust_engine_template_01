@@ -310,7 +310,7 @@ mod behaviour_change_tests {
         let mut log = FactionBehaviourChangeLog::default();
         let hold = StrategicGoal::Hold;
         for tick in 0..10u64 {
-            log.maybe_push(FactionBehaviourChangeRecord {
+            let _ = log.maybe_push(FactionBehaviourChangeRecord {
                 sim_tick: tick,
                 slot: 1,
                 previous_goal: Some(hold),
@@ -328,7 +328,7 @@ mod behaviour_change_tests {
         let hold = StrategicGoal::Hold;
         let defend = StrategicGoal::DefendFront;
         for tick in 0..10u64 {
-            log.maybe_push(FactionBehaviourChangeRecord {
+            let _ = log.maybe_push(FactionBehaviourChangeRecord {
                 sim_tick: tick,
                 slot: 1,
                 previous_goal: Some(hold),

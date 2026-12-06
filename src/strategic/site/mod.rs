@@ -153,6 +153,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
         app.update();
 
@@ -170,6 +171,40 @@ mod tests {
             let stage = stage_q.iter(world).next().expect("stage progress");
             assert!(stage.progress < 0.01);
         }
+    }
+
+    /// A standing structure (map start / load) goes through the same funnel but enters
+    /// Operational with its bill met — so it never asks logistics for materials.
+    #[test]
+    fn start_built_commit_enters_operational_with_bill_met() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SiteConstructionBook>()
+            .init_resource::<SiteIdIssuer>()
+            .add_message::<CommitConstructionSiteEvent>()
+            .add_systems(Update, commit_construction_site_system);
+        let owner = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(CommitConstructionSiteEvent {
+            site_id: SiteId::UNASSIGNED,
+            owner,
+            archetype: SiteArchetype::Factory,
+            origin: BuildSiteTile { x: 0, z: 0 },
+            footprint: FootprintTiles { width: 2, depth: 2 },
+            layer: LayerType::Surface,
+            catalog_id: None,
+            placement: None,
+            start_built: true,
+        });
+        app.update();
+        let world = app.world_mut();
+        let mut q = world.query::<(&ConstructionSite, &super::components::SiteResourceManifest, &crate::construction::SiteStageProgress)>();
+        let (site, manifest, stage) = q.iter(world).next().expect("site bundle");
+        assert_eq!(site.phase, SiteConstructionPhase::Operational);
+        assert!(site.phase.is_built());
+        assert!((stage.progress - 1.0).abs() < 1e-6);
+        assert_eq!(manifest.delivered_concrete, manifest.concrete_required);
+        assert_eq!(manifest.consumed_concrete, manifest.concrete_required);
+        assert!(!crate::economy::logistics::orders::construction_demand::site_accepts_materials(site.phase));
     }
 
     #[test]
@@ -199,6 +234,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
         app.update();
 

@@ -479,6 +479,31 @@ pub fn dump_ai_section(
     );
 }
 
+/// Control relaxation cadence (counts only): chunks relaxed last frame, passes, and due chunks
+/// skipped because their inputs had not changed since they settled.
+pub fn dump_control_relax_section(
+    arm: Res<SimDumpArm>,
+    relax: Option<Res<crate::combat::ControlRelaxation>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(r) = relax else {
+        return;
+    };
+    dump.put_value(
+        "control_relax",
+        json!({
+            "steps": r.steps,
+            "last_chunks": r.last_chunks,
+            "last_dt_s": r.last_dt_s,
+            "settled_skips": r.settled_skips,
+            "chunks_relaxed": r.chunks_relaxed,
+        }),
+    );
+}
+
 pub fn dump_combat_section(
     arm: Res<SimDumpArm>,
     formations: Query<&Formation>,
@@ -1014,6 +1039,104 @@ pub fn dump_pixel_world_measure_section(
     );
 }
 
+/// Water sheet render chain (debug attribution): field texture -> bed texture -> sheet entity,
+/// and whether the sheet's bed matches the drawn ground (see `probe_water_sheet`).
+#[allow(clippy::too_many_arguments)]
+pub fn dump_water_render_section(
+    arm: Res<SimDumpArm>,
+    field: Option<Res<crate::render::pixel_world::PixelWorldTerrainField>>,
+    gpu: Option<Res<crate::systems::water::SurfaceWaterGpuField>>,
+    bed: Option<Res<crate::render::pixel_world::PixelWorldWaterBed>>,
+    sheet: Option<Res<crate::render::pixel_world::PixelWorldWaterSheet>>,
+    images: Res<Assets<Image>>,
+    vis: Query<&InheritedVisibility, With<crate::render::pixel_world::PixelWorldGpuWater>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let (Some(field), Some(gpu), Some(bed), Some(sheet)) = (field, gpu, bed, sheet) else {
+        dump.put_value("water_render", json!(null));
+        return;
+    };
+    let visible = vis.iter().next().map(|v| v.get());
+    let p = crate::render::pixel_world::probe_water_sheet(&field, &gpu, &bed, &sheet, &images, visible);
+    dump.put_value(
+        "water_render",
+        json!({
+            "gpu_wired": p.gpu_wired,
+            "wet_texels": p.wet_texels,
+            "texture": [p.texture.0, p.texture.1, p.texture.2],
+            "bed_ready": p.bed_ready,
+            "bed_current": p.bed_current,
+            "sheet_spawned": p.sheet_spawned,
+            "sheet_visible": p.sheet_visible,
+            "bed_encode": [p.bed_encode.0, p.bed_encode.1],
+            "field_h": [p.field_h.0, p.field_h.1],
+            "bed_err_max_m": p.bed_err_max_m,
+            "wet_checked": p.wet_checked,
+            "wet_under_ground": p.wet_under_ground,
+        }),
+    );
+}
+
+/// Rivers on any world: wet share of River / Lake class cells in the live field, moats beside
+/// channels (dry land below an adjacent river bed), spill water off the channels.
+pub fn dump_water_rivers_section(
+    arm: Res<SimDumpArm>,
+    field: Option<Res<crate::systems::water::SurfaceWaterField>>,
+    grid: Option<Res<crate::terrain::generation::WorldWaterGrid>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let census = field
+        .as_deref()
+        .zip(grid.as_deref())
+        .and_then(|(f, g)| crate::systems::water::river_census(f, g));
+    let Some(c) = census else {
+        dump.put_value("water_rivers", json!(null));
+        return;
+    };
+    dump.put_value(
+        "water_rivers",
+        json!({
+            "river_cells": c.river_cells,
+            "river_wet_frac": c.river_wet_frac(),
+            "river_depth_mean_m": c.river_depth_mean_m,
+            "lake_cells": c.lake_cells,
+            "lake_wet_frac": c.lake_wet_frac(),
+            "moat_cells": c.moat_cells,
+            "moat_drop_max_m": c.moat_drop_max_m,
+            "wet_off_channel": c.wet_off_channel,
+        }),
+    );
+}
+
+/// Terrain sync: live chunk elevation against the dense cache that hydrated it (metres).
+pub fn dump_terrain_sync_section(
+    arm: Res<SimDumpArm>,
+    params: Res<crate::terrain::generation::world_generator_enhanced::WorldGenParams>,
+    dense: Option<Res<crate::terrain::generation::WorldGenDenseTerrainCache>>,
+    chunks: Query<(&crate::terrain::generation::Chunk, &crate::terrain::generation::ChunkCellMatrix)>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(dense) = dense.as_deref().filter(|d| d.width > 0 && d.height > 0) else {
+        dump.put_value("terrain_sync", json!(null));
+        return;
+    };
+    let range_m = params.elevation_range_m.max(1.0);
+    let (max, over) = crate::terrain::generation::chunk_dense_elevation_gap(dense, chunks.iter(), 0.5 / range_m);
+    dump.put_value(
+        "terrain_sync",
+        json!({ "chunk_dense_gap_max_m": max * range_m, "cells_over_0_5m": over }),
+    );
+}
+
 /// PH-0: mean `PerfScope` ms per label (water / fire / steering / …).
 pub fn dump_system_ms_section(
     arm: Res<SimDumpArm>,
@@ -1042,6 +1165,134 @@ pub fn dump_system_ms_section(
         );
     }
     dump.put_value("system_ms", Value::Object(rows));
+}
+
+/// Per-system busy ms per frame from Bevy's system spans (feature `perf_spans`), plus the
+/// costliest systems of the slowest frames (over the 30 fps budget). `null` without the feature.
+pub fn dump_system_span_section(arm: Res<SimDumpArm>, mut dump: ResMut<SimRunDump>) {
+    if !arm.due {
+        return;
+    }
+    #[cfg(feature = "perf_spans")]
+    if let Some((frames, slow, rows, slowest)) = crate::dev::system_span_timing::system_span_snapshot(60) {
+        let systems: Vec<Value> = rows
+            .into_iter()
+            .map(|(name, avg, hits)| json!({ "name": name, "avg_ms_per_frame": avg, "frames_ran": hits }))
+            .collect();
+        let slow_frames: Vec<Value> = slowest
+            .into_iter()
+            .map(|f| {
+                json!({
+                    "frame": f.frame,
+                    "wall_ms": f.wall_ms,
+                    "top": f.top.into_iter().map(|(n, ms)| json!([n, ms])).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        dump.put_value(
+            "system_span_ms",
+            json!({
+                "frames": frames,
+                "slow_frames": slow,
+                "slow_frame_ms": crate::dev::system_span_timing::SLOW_FRAME_MS,
+                "systems": systems,
+                "slowest_frames": slow_frames,
+            }),
+        );
+        return;
+    }
+    dump.put_value("system_span_ms", json!(null));
+}
+
+/// Which entities draw a mesh asset (dump attribution only): the game's own component names on
+/// the first entity found with that `Mesh3d`.
+#[cfg(feature = "perf_spans")]
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct MeshOwnerNames<'w, 's> {
+    drawn: Query<'w, 's, (Entity, &'static Mesh3d)>,
+    entities: &'w bevy::ecs::entity::Entities,
+    archetypes: &'w bevy::ecs::archetype::Archetypes,
+    components: &'w bevy::ecs::component::Components,
+}
+
+#[cfg(feature = "perf_spans")]
+impl MeshOwnerNames<'_, '_> {
+    fn owner_of(&self, id: AssetId<Mesh>) -> Vec<String> {
+        let Some((e, _)) = self.drawn.iter().find(|(_, m)| m.0.id() == id) else {
+            return Vec::new();
+        };
+        let Ok(Some(loc)) = self.entities.get(e) else {
+            return Vec::new();
+        };
+        let Some(arch) = self.archetypes.get(loc.archetype_id) else {
+            return Vec::new();
+        };
+        arch.components().iter()
+            .filter_map(|c| self.components.get_info(*c).map(|i| format!("{}", i.name())))
+            .filter(|n| n.starts_with("proc_A_dine01::"))
+            .map(|n| n.rsplit("::").next().unwrap_or(&n).to_string())
+            .collect()
+    }
+}
+
+/// Asset churn (feature `perf_spans`): image / mesh rewrites per frame, the most-rewritten images
+/// by texture label and meshes by vertex count and the game components of the entity drawing them.
+#[cfg(feature = "perf_spans")]
+pub fn dump_asset_churn_section(
+    arm: Res<SimDumpArm>,
+    book: Option<Res<crate::dev::system_span_timing::AssetChurnBook>>,
+    images: Res<Assets<Image>>,
+    meshes: Res<Assets<Mesh>>,
+    owners: MeshOwnerNames,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(b) = book else {
+        return;
+    };
+    let frames = b.frames.max(1) as f64;
+    let mut top_images: Vec<(&AssetId<Image>, &u64)> = b.by_image.iter().collect();
+    top_images.sort_unstable_by(|a, b| b.1.cmp(a.1));
+    let images_rows: Vec<Value> = top_images
+        .into_iter()
+        .take(12)
+        .map(|(id, n)| {
+            let img = images.get(*id);
+            json!({
+                "label": img.and_then(|i| i.texture_descriptor.label).unwrap_or("?"),
+                "size": img.map(|i| [i.width(), i.height()]),
+                "per_frame": *n as f64 / frames,
+            })
+        })
+        .collect();
+    let mut top_meshes: Vec<(&AssetId<Mesh>, &u64)> = b.by_mesh.iter().collect();
+    top_meshes.sort_unstable_by(|a, b| b.1.cmp(a.1));
+    let mesh_rows: Vec<Value> = top_meshes
+        .into_iter()
+        .take(12)
+        .map(|(id, n)| {
+            json!({
+                "vertices": meshes.get(*id).map(|m| m.count_vertices()),
+                "drawn_by": owners.owner_of(*id),
+                "per_frame": *n as f64 / frames,
+            })
+        })
+        .collect();
+    dump.put_value(
+        "asset_churn",
+        json!({
+            "frames": b.frames,
+            "image_modified_per_frame": b.image_modified as f64 / frames,
+            "image_added_per_frame": b.image_added as f64 / frames,
+            "mesh_modified_per_frame": b.mesh_modified as f64 / frames,
+            "mesh_added_per_frame": b.mesh_added as f64 / frames,
+            "distinct_meshes_touched": b.by_mesh.len(),
+            "top_images": images_rows,
+            "top_meshes": mesh_rows,
+        }),
+    );
 }
 
 /// Voxel camera / pick rectangle (counts only): the map fill rect the click maths uses, and where

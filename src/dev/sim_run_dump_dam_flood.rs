@@ -156,10 +156,10 @@ fn reservoir_json(field: Option<&SurfaceWaterField>) -> Value {
             if wx >= fp.min.0 && wx <= fp.max.0 && wz >= fp.min.1 && wz <= fp.max.1 {
                 fp_total += 1;
                 fp_wet += u32::from(wet);
-                fp_wet_up += u32::from(wet && f.is_upstream_lz(lz));
+                fp_wet_up += u32::from(wet && f.is_upstream(lx, lz));
             }
             // Deep upstream water only: shallow film cells follow the bed, not the lake.
-            if f.is_upstream_lz(lz) && f.depth_m[i] >= 2.0 {
+            if f.is_upstream(lx, lz) && f.depth_m[i] >= 2.0 {
                 up_wet += 1;
                 let surface = f.surface_at(i);
                 surf_min = surf_min.min(surface);
@@ -173,8 +173,61 @@ fn reservoir_json(field: Option<&SurfaceWaterField>) -> Value {
         .step_by(16)
         .map(|lz| f.depth_m[f.idx(cx, lz)])
         .collect();
+    // Where the water is: one char per 16x16 tile block (max depth), north row first.
+    // '#' >= 1 m, '+' >= 0.2 m, '.' >= 0.05 m, ' ' dry.
+    let block = 16u32;
+    let wet_map: Vec<String> = (0..f.height.div_ceil(block))
+        .rev()
+        .map(|bz| {
+            (0..f.width.div_ceil(block))
+                .map(|bx| {
+                    let mut m = 0.0f32;
+                    for lz in bz * block..((bz + 1) * block).min(f.height) {
+                        for lx in bx * block..((bx + 1) * block).min(f.width) {
+                            m = m.max(f.depth_m[f.idx(lx, lz)]);
+                        }
+                    }
+                    match m {
+                        d if d >= 1.0 => '#',
+                        d if d >= 0.2 => '+',
+                        d if d >= 0.05 => '.',
+                        _ => ' ',
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    // Valley water budget over the whole field, split at the narrows row (north = upstream):
+    // wet cells and stored volume each side, so a run reads fill / spill / drain cell by cell.
+    let narrows_lz = fixture.narrows_tile.1 - f.origin_z;
+    let cell_m2 = f.dx_m * f.dx_m;
+    let (mut up_cells, mut down_cells, mut up_vol, mut down_vol) = (0_u32, 0_u32, 0.0_f64, 0.0_f64);
+    for lz in 0..f.height {
+        for lx in 0..f.width {
+            let d = f.depth_m[f.idx(lx, lz)];
+            if d < crate::systems::water::WET_DEPTH_M {
+                continue;
+            }
+            if lz as i32 > narrows_lz {
+                up_cells += 1;
+                up_vol += f64::from(d * cell_m2);
+            } else {
+                down_cells += 1;
+                down_vol += f64::from(d * cell_m2);
+            }
+        }
+    }
     let (tiles_total, tiles_active, tiles_awake) = f.tile_stats();
     json!({
+        "budget": {
+            "up_wet_cells": up_cells,
+            "up_volume_m3": up_vol.round(),
+            "down_wet_cells": down_cells,
+            "down_volume_m3": down_vol.round(),
+            "mass_m3": f.mass_m3.round(),
+            "inflow_m3s": f.inflow_m3s,
+        },
+        "wet_map_16_north_first": wet_map,
         "mode": format!("{:?}", f.mode),
         "field_origin": [f.origin_x, f.origin_z],
         "field_size": [f.width, f.height],
@@ -257,6 +310,8 @@ pub fn dump_dam_flood_history_section(
         "pool_stage_m": pick("pool_stage_m"),
         "fp_wet": pick("floodplain_cells_wet"),
         "up_deep": pick("upstream_deep_cells"),
+        "budget": pick("budget"),
+        "pool_storage_m3": pick("pool_storage_m3"),
         "surface_spread_m": pick("upstream_surface_spread_m"),
         "south_edge_m": pick("south_edge_depth_m"),
         "drowned": book.stand_drowned,

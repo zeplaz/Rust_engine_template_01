@@ -16,6 +16,7 @@ pub mod persistence;
 pub mod plant_demand;
 pub mod plugin;
 pub mod sim;
+pub mod stuck_watchdog;
 pub mod snapshot;
 pub mod source_pick;
 pub mod travel;
@@ -64,4 +65,4 @@ pub use snapshot::{
     FleetRow, LogisticsOrdersSnapshot, OrderRow, SiteMeta, SiteRole, SiteRow, StockRow,
     VehicleRow, TELEMETRY_FLOAT_QUANT_SCALE,
 };
-pub use travel::{PlannedLeg, RoutedTravel, SiteDistanceTravel, SiteLegRouteBook, SiteRailLegBook};
+pub use travel::{LegReplanRequests, PlannedLeg, RoutedTravel, SiteDistanceTravel, SiteLegRouteBook, SiteRailLegBook};

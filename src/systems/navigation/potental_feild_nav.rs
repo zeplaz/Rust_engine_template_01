@@ -16,11 +16,11 @@ use crate::idgen::EntityId;
 use crate::terrain::Tile;
 
 use super::motion::SpeedModifier;
+use super::mover_grid::{steering_neighbor_radius, MoverSpatialGrid, NavTileIndex, SteeringNeighborView};
 use super::nav::find_tile_at_position;
 use super::road_vehicles_motion::{
     filter_vehicle_steering_output, VehicleMotionLimits, RoadVehicleKinematics,
 };
-use crate::systems::sim_control::{SimControlState, SimStepClock};
 
 /// How close an agent must be before advancing to the next waypoint.
 const REACHED_WAYPOINT_THRESHOLD: f32 = 0.75;
@@ -34,7 +34,7 @@ pub const AVOIDANCE_LOOKAHEAD: f32 = 2.0;
 /// Lateral push when another agent sits in the look-ahead cone.
 pub const AVOIDANCE_STRENGTH: f32 = 0.85;
 /// Half-angle (radians) of the forward avoidance cone (~45°).
-const AVOIDANCE_HALF_ANGLE_COS: f32 = 0.70710678; // cos(π/4)
+pub const AVOIDANCE_HALF_ANGLE_COS: f32 = 0.70710678; // cos(π/4)
 
 fn calculate_potential_field_influence(
     position: Vec2,
@@ -167,9 +167,12 @@ pub fn combine_steering_for_depot_queue(
     arbitrate_steering_pipeline(seek, sep, avoid).0
 }
 
+/// Steering outputs are tuned as displacement per frame at this rate; per sim second they are
+/// scaled by it (PH-1: movement follows sim time, not the frame count).
+const STEERING_REF_FPS: f32 = 60.0;
+
 pub fn potential_field_navigation_system(
-    sim_ctrl: Res<SimControlState>,
-    clock: Option<Res<SimStepClock>>,
+    sim_steps: crate::systems::sim_control::FixedSimSteps,
     mut query: Query<(
         Entity,
         &mut Transform,
@@ -177,69 +180,66 @@ pub fn potential_field_navigation_system(
         &SpeedModifier,
         Option<&mut RoadVehicleKinematics>,
     )>,
-    tile_query: Query<&Tile>,
+    grid: Res<MoverSpatialGrid>,
+    tiles: Res<NavTileIndex>,
 ) {
-    if !sim_ctrl.should_tick() {
-        return;
-    }
-    let dt = clock
-        .as_ref()
-        .map(|c| c.step_secs() * sim_ctrl.dt_scale())
-        .unwrap_or_else(|| sim_ctrl.dt_scale() * (1.0 / 60.0));
-    // Pass 1: snapshot positions for MOVE-03 neighbor forces (no dual mut borrow).
-    let positions: Vec<(Entity, Vec2)> = query
-        .iter()
-        .map(|(e, t, _, _, _)| (e, t.translation.truncate()))
-        .collect();
-
-    for (entity, mut transform, mut wp, speed_modifier, mut road_kin) in query.iter_mut() {
-        if wp.points.is_empty() {
-            continue;
-        }
-
-        let idx = wp.current_waypoint_index.min(wp.points.len() - 1);
-        let waypoint = wp.points[idx];
-        let position = transform.translation.truncate();
-
-        let neighbors: Vec<Vec2> = positions
+    let radius = steering_neighbor_radius();
+    let (mut scratch, mut neighbors) = (Vec::new(), Vec::new());
+    // PH-1: steer one fixed 0.2 s sub-step at a time (sim time, speed and pause included); the
+    // steering output is a per-frame-at-60-fps displacement, so it is scaled to the sub-step.
+    for (_, dt) in sim_steps.sub_steps() {
+        // Pass 1: snapshot positions for MOVE-03 neighbor forces (no dual mut borrow).
+        let positions: Vec<(Entity, Vec2)> = query
             .iter()
-            .filter(|(e, _)| *e != entity)
-            .map(|(_, p)| *p)
+            .map(|(e, t, _, _, _)| (e, t.translation.truncate()))
             .collect();
+        // PH-2: neighbours from the published mover grid (exact brute-force set, ~O(n)).
+        let view = SteeringNeighborView::new(&grid, &positions, radius);
 
-        if let Some(ref tile) = find_tile_at_position(position, &tile_query) {
-            // TODO: replace default with entity-derived owner when AgentOwnable is on the vehicle entity.
-            let requester = EntityId::default();
-            let seek = calculate_potential_field_influence(position, waypoint, tile, requester);
-            let combined = combine_steering_for_depot_queue(position, seek, &neighbors);
-            let desired = combined * speed_modifier.value;
-            let movement_vector = if let Some(ref mut kin) = road_kin {
-                let (vel, heading) = filter_vehicle_steering_output(
-                    kin.velocity,
-                    desired,
-                    kin.heading,
-                    VehicleMotionLimits::TRUCK,
-                    dt,
-                );
-                kin.velocity = vel;
-                kin.heading = heading;
-                vel
-            } else {
-                desired
-            };
-            transform.translation += movement_vector.extend(0.0);
-
-            if movement_vector.length_squared() > f32::EPSILON {
-                let angle = movement_vector.y.atan2(movement_vector.x);
-                transform.rotation = Quat::from_rotation_z(angle);
+        for (i, (_, mut transform, mut wp, speed_modifier, mut road_kin)) in query.iter_mut().enumerate() {
+            if wp.points.is_empty() {
+                continue;
             }
-        }
 
-        let position = transform.translation.truncate();
-        if position.distance(waypoint) < REACHED_WAYPOINT_THRESHOLD
-            && wp.current_waypoint_index + 1 < wp.points.len()
-        {
-            wp.current_waypoint_index += 1;
+            let idx = wp.current_waypoint_index.min(wp.points.len() - 1);
+            let waypoint = wp.points[idx];
+            let position = transform.translation.truncate();
+
+            if let Some(tile) = find_tile_at_position(position, &tiles) {
+                view.neighbors_of(i, &mut scratch, &mut neighbors);
+                // TODO: replace default with entity-derived owner when AgentOwnable is on the vehicle entity.
+                let requester = EntityId::default();
+                let seek = calculate_potential_field_influence(position, waypoint, tile, requester);
+                let combined = combine_steering_for_depot_queue(position, seek, &neighbors);
+                let desired = combined * speed_modifier.value;
+                let movement_vector = if let Some(ref mut kin) = road_kin {
+                    let (vel, heading) = filter_vehicle_steering_output(
+                        kin.velocity,
+                        desired,
+                        kin.heading,
+                        VehicleMotionLimits::TRUCK,
+                        dt,
+                    );
+                    kin.velocity = vel;
+                    kin.heading = heading;
+                    vel
+                } else {
+                    desired
+                };
+                transform.translation += (movement_vector * dt * STEERING_REF_FPS).extend(0.0);
+
+                if movement_vector.length_squared() > f32::EPSILON {
+                    let angle = movement_vector.y.atan2(movement_vector.x);
+                    transform.rotation = Quat::from_rotation_z(angle);
+                }
+            }
+
+            let position = transform.translation.truncate();
+            if position.distance(waypoint) < REACHED_WAYPOINT_THRESHOLD
+                && wp.current_waypoint_index + 1 < wp.points.len()
+            {
+                wp.current_waypoint_index += 1;
+            }
         }
     }
 }

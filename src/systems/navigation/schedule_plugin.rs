@@ -11,6 +11,9 @@ pub struct NavigationSchedulePlugin;
 impl Plugin for NavigationSchedulePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<crate::systems::navigation::LogisticsGridPathScratch>()
+            // PH-2: mover grid + nav tile field (sole writers below, before steering).
+            .init_resource::<crate::systems::navigation::MoverSpatialGrid>()
+            .init_resource::<crate::systems::navigation::NavTileIndex>()
             .configure_sets(
                 Update,
                 (
@@ -68,6 +71,10 @@ impl Plugin for NavigationSchedulePlugin {
                     )
                         .chain()
                         .after(crate::systems::navigation::plan_site_leg_routes_system),
+                    crate::systems::navigation::mover_grid::rebuild_mover_spatial_grid_system
+                        .before(crate::systems::navigation::potential_field_navigation_system),
+                    crate::systems::navigation::mover_grid::index_nav_tiles_system
+                        .before(crate::systems::navigation::potential_field_navigation_system),
                     crate::systems::navigation::potential_field_navigation_system
                         .after(crate::systems::navigation::sync_truck_motion_waypoints_system),
                 )

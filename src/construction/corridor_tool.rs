@@ -288,7 +288,7 @@ pub fn check_corridor_path(
                 // The cheapest real structure that spans it for this line (culvert, timber,
                 // pontoon, Bailey, girder, concrete beam, truss, stone arch).
                 let carries = carries_of(kind);
-                match crate::infrastructure::bridge_types::choose_bridge_type(carries, span_m, deepest) {
+                match crate::infrastructure::bridge_types::choose_bridge_type(carries, span_m, deepest, 0.0) {
                     Some(t) => {
                         works.push(format!("{} {span_m:.0} m", t.label()));
                         bridge = Some(StretchBridge { carries, span_m, depth_m: deepest, cheapest: t, kind: t });

@@ -55,6 +55,7 @@ fn dam_site_receives_its_material_bill() {
         layer: LayerType::Surface,
         catalog_id: Some("dam_embankment_v1".to_string()),
         placement: None,
+        start_built: false,
     });
     for _ in 0..400 {
         frame(&mut app);
@@ -117,6 +118,7 @@ fn dam_finishes_without_over_delivery() {
         layer: LayerType::Surface,
         catalog_id: Some("dam_embankment_v1".to_string()),
         placement: None,
+        start_built: false,
     });
     let mut done = false;
     for _ in 0..20_000 {

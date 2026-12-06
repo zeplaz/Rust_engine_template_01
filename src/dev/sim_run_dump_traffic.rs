@@ -60,7 +60,9 @@ pub fn dump_offroad_field_section(
             "slow_tiles": slow,
             "mean_mul": mean,
             "revision": field.revision,
+            "wall_revision": field.wall_revision,
             "rebuilds": field.rebuilds,
+            "patches": field.patches,
         }),
     );
 }

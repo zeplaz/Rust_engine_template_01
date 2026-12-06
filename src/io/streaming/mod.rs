@@ -321,6 +321,13 @@ impl ChunkStreamingScheduler {
 }
 
 #[must_use]
+/// `coord` lies in the orb's square window (same set as [`chunk_window_coords`], no allocation).
+#[inline]
+fn orb_covers(orb: &InterestOrb, coord: IVec2) -> bool {
+    let r = orb.radius_chunks;
+    r >= 0 && (coord.x - orb.center.x).abs() <= r && (coord.y - orb.center.y).abs() <= r
+}
+
 pub fn build_residency_table(
     orbs: &[InterestOrb],
     core_coords: &[IVec2],
@@ -329,7 +336,7 @@ pub fn build_residency_table(
     for &coord in core_coords {
         let priority = orbs
             .iter()
-            .filter(|orb| chunk_window_coords(orb.center, orb.radius_chunks).contains(&coord))
+            .filter(|orb| orb_covers(orb, coord))
             .map(|orb| orb.priority)
             .max()
             .unwrap_or(0);
@@ -348,9 +355,7 @@ pub fn build_residency_table(
             entries.entry(neighbor).or_insert_with(|| {
                 let priority = orbs
                     .iter()
-                    .filter(|orb| {
-                        chunk_window_coords(orb.center, orb.radius_chunks).contains(&neighbor)
-                    })
+                    .filter(|orb| orb_covers(orb, neighbor))
                     .map(|orb| orb.priority)
                     .max()
                     .unwrap_or(0);
@@ -466,6 +471,7 @@ pub fn sync_chunk_residency_from_scheduler(
     zones: Res<LodZoneRegistry>,
     scheduler: Res<ChunkStreamingScheduler>,
     mut table: ResMut<ChunkResidencyTable>,
+    mut last_inputs: Local<Option<(Vec<InterestOrb>, Vec<IVec2>)>>,
 ) {
     const CHUNK_TILES: UVec2 = UVec2::splat(32);
     let mut orbs = vec![primary_interest_orb(&world)];
@@ -479,7 +485,12 @@ pub fn sync_chunk_residency_from_scheduler(
     } else {
         scheduler.pending_chunks.clone()
     };
+    // The table is a pure function of these inputs: rebuild only when they change.
+    if last_inputs.as_ref().is_some_and(|(o, c)| *o == orbs && *c == core_coords) {
+        return;
+    }
     *table = build_residency_table(&orbs, &core_coords);
+    *last_inputs = Some((orbs, core_coords));
 }
 
 pub fn hydrate_stream_jobs_from_save_bundle(

@@ -315,6 +315,20 @@ fn apply_stage7_overlay_witness_sync(
     map_views: &mut Option<ResMut<MapViewInstances>>,
     tray: &mut Option<ResMut<HudOverlayTrayState>>,
 ) {
+    // Edge-triggered: the overlays and tray toggles follow the samples only when a sample set
+    // appears or empties. Writing them every frame bumped the minimap revision (a redraw every
+    // frame) and pinned the player's tray toggles.
+    let enabled = (logistics_samples > 0, recon_samples > 0);
+    let was = (witness.logistics_stress_overlay_enabled, witness.recon_overlay_enabled);
+    if enabled == was {
+        if witness.logistics_stress_sample_count != logistics_samples
+            || witness.recon_overlay_sample_count != recon_samples
+        {
+            witness.logistics_stress_sample_count = logistics_samples;
+            witness.recon_overlay_sample_count = recon_samples;
+        }
+        return;
+    }
     if let (Some(map_views), Some(tray)) = (
         map_views.as_deref_mut(),
         tray.as_deref_mut(),
@@ -401,8 +415,15 @@ pub fn publish_stage7_behavioral_overlay_samples(
     mut map_views: Option<ResMut<MapViewInstances>>,
     mut tray: Option<ResMut<HudOverlayTrayState>>,
     mut witness: ResMut<Stage7BehavioralState>,
+    mut recon_cache: Local<(u32, u32)>,
 ) {
-    let recon_from_chunks = count_recon_overlay_samples(&overlays);
+    // Whole-map recon scan: once a second at 60 Hz is plenty for a sample count.
+    const RECON_RECOUNT_FRAMES: u32 = 60;
+    if recon_cache.0 == 0 {
+        recon_cache.1 = count_recon_overlay_samples(&overlays);
+    }
+    recon_cache.0 = (recon_cache.0 + 1) % RECON_RECOUNT_FRAMES;
+    let recon_from_chunks = recon_cache.1;
     let (logistics_samples, recon_samples) = resolve_stage7_m3_overlay_sample_counts(
         logistics.as_deref(),
         ecology.as_deref(),

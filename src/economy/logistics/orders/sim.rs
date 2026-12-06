@@ -45,6 +45,9 @@ fn mode_travel_ticks(travel: &dyn TravelModel, mode: VehicleMode, from: SiteId, 
     }
 }
 
+/// Ticks a loaded vehicle waits at its source before re-checking a leg with no route.
+const UNREACHABLE_RETRY_TICKS: u32 = 30;
+
 /// Tunables. Defaults assume one sim tick per simulated second.
 fn default_rail_headway_ticks() -> u32 {
     60
@@ -762,6 +765,54 @@ impl LogisticsOrderSim {
         }
     }
 
+    /// Stuck-truck recovery, last rung: the vehicle drops its trip and is sent home. Its task goes
+    /// back to the order (reservations / in-flight released, so the allocator re-issues it); cargo
+    /// already on board returns to the source's stock. Returns `false` when there is nothing to
+    /// release (no such vehicle, or it is not on a trip).
+    pub fn recall_vehicle_home(&mut self, vid: VehicleId) -> bool {
+        let Some(v) = self.vehicles.get(&vid) else {
+            return false;
+        };
+        if v.assignment.is_none() {
+            return false;
+        }
+        if matches!(v.phase, VehiclePhase::Hauling(_)) {
+            let v = self.vehicles.get_mut(&vid).expect("listed");
+            let a = v.assignment.take().expect("checked");
+            v.phase = VehiclePhase::Idle;
+            let src = self.stock.entry_mut(a.source, &a.cargo);
+            src.on_hand = src.on_hand.saturating_add(a.load);
+            let dst = self.stock.entry_mut(a.sink, &a.cargo);
+            dst.inbound = dst.inbound.saturating_sub(a.load);
+            if let Some(o) = self.orders.get_mut(&a.order) {
+                o.stats.in_flight = o.stats.in_flight.saturating_sub(a.load);
+                o.stats.trips_in_flight = o.stats.trips_in_flight.saturating_sub(1);
+            }
+        } else {
+            self.abort_unloaded_trip(vid);
+        }
+        let v = self.vehicles.get_mut(&vid).expect("listed");
+        v.phase = VehiclePhase::Idle;
+        v.at = v.home;
+        true
+    }
+
+    /// Stuck-truck recovery: re-time a vehicle's current trip leg to `total_ticks`, keeping the
+    /// share already driven (the route was re-planned under it). `false` if it is not on a trip.
+    pub fn retime_trip(&mut self, vid: VehicleId, total_ticks: u32) -> bool {
+        let Some(v) = self.vehicles.get_mut(&vid) else {
+            return false;
+        };
+        let (VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l)) = &mut v.phase else {
+            return false;
+        };
+        let total = total_ticks.max(1);
+        let f = l.fraction();
+        l.total = total;
+        l.remaining = ((1.0 - f) * total as f32).ceil().max(1.0) as u32;
+        true
+    }
+
     fn fail_orders_touching(&mut self, site: SiteId) {
         let ids: Vec<OrderId> = self
             .orders
@@ -892,6 +943,13 @@ impl LogisticsOrderSim {
                 }
                 let v = self.vehicles.get_mut(&vid).expect("listed");
                 v.signal_hold = false;
+                // No way to the sink right now (leg planned unreachable, route washed out): stay
+                // loading at the source and retry, instead of departing on a one-tick
+                // straight-line "teleport" across whatever lies between.
+                if mode_travel_ticks(travel, mode, a.source, a.sink, v.speed_mps).is_none() {
+                    v.phase = VehiclePhase::Loading(Leg::new(UNREACHABLE_RETRY_TICKS));
+                    return;
+                }
                 let mul = if self.weather_haul_mul <= 0.0 {
                     1.0
                 } else {
@@ -922,8 +980,8 @@ impl LogisticsOrderSim {
                 if let Some(asg) = v.assignment.as_mut() {
                     asg.load = actual;
                 }
-                // Route checked at allocation; a vanished route falls back to one tick.
-                let t = mode_travel_ticks(travel, mode, a.source, a.sink, speed).unwrap_or(1);
+                // Reachability checked just above (same tick, same travel model).
+                let t = mode_travel_ticks(travel, mode, a.source, a.sink, speed).unwrap_or(UNREACHABLE_RETRY_TICKS);
                 v.phase = VehiclePhase::Hauling(Leg::new(t));
             }
             VehiclePhase::Hauling(_) => {

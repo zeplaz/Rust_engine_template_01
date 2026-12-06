@@ -477,7 +477,7 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         let front: Vec<&(String, String)> = pairs.iter().filter(|(k, _)| k.starts_with("front_")).collect();
-        assert_eq!(front.len(), 9);
+        assert_eq!(front.len(), 11);
         for (k, v) in &front {
             for (k2, v2) in &pairs {
                 if k != k2 {

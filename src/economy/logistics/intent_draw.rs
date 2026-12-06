@@ -525,6 +525,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
         app.world_mut().write_message(CommitConstructionSiteEvent {
             site_id: SiteId::UNASSIGNED,
@@ -535,6 +536,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
         app.update();
         let recorded = app.world().resource::<AiConstructionIntent>();

@@ -5,9 +5,11 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use bevy::prelude::*;
 
-use crate::construction::node_key_for_world;
 use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole};
 
+use super::building_attach::{
+    NodeCellIndex, PowerAttachBook, PowerBus, PowerBusRole, POWER_ATTACH_SNAP_M,
+};
 use super::{UtilityConnection, UtilityGraph, UtilityGraphEdge, UtilityNetworkKind, VoltageClass};
 
 #[must_use]
@@ -32,6 +34,24 @@ pub fn reachable_utility_node_ids(
     sources: impl IntoIterator<Item = u64>,
     blocked_link_ids: &HashSet<u64>,
 ) -> HashSet<u64> {
+    reachable_utility_node_ids_with_buses(utility, sources, blocked_link_ids, &[])
+}
+
+/// [`reachable_utility_node_ids`] where each [`PowerBus`] (a utility building's footprint)
+/// fuses its nodes: reaching one member reaches all, on any voltage (PG-7).
+#[must_use]
+pub fn reachable_utility_node_ids_with_buses(
+    utility: &UtilityGraph,
+    sources: impl IntoIterator<Item = u64>,
+    blocked_link_ids: &HashSet<u64>,
+    buses: &[PowerBus],
+) -> HashSet<u64> {
+    let mut buses_of: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, bus) in buses.iter().enumerate() {
+        for id in &bus.node_ids {
+            buses_of.entry(*id).or_default().push(i);
+        }
+    }
     let key_by_id: HashMap<u64, &str> = utility.nodes.iter().map(|n| (n.id, n.key.as_str())).collect();
     let mut adjacency: HashMap<u64, Vec<&UtilityGraphEdge>> = HashMap::new();
     for edge in &utility.power_edges {
@@ -53,6 +73,13 @@ pub fn reachable_utility_node_ids(
             continue;
         }
         powered.insert(node);
+        for bus in buses_of.get(&node).into_iter().flatten() {
+            for member in &buses[*bus].node_ids {
+                if !seen_states.contains(&(*member, None)) {
+                    queue.push_back((*member, None));
+                }
+            }
+        }
         let bridge = key_by_id
             .get(&node)
             .is_some_and(|k| key_is_voltage_bridge(k));
@@ -84,16 +111,61 @@ pub fn powered_utility_node_ids(
     utility: &UtilityGraph,
     blocked_link_ids: &HashSet<u64>,
 ) -> HashSet<u64> {
-    let plant_nodes: Vec<u64> = utility
+    powered_utility_node_ids_with_buses(utility, blocked_link_ids, &[])
+}
+
+/// Plant-key nodes and every plant bus member are sources; buses conduct (PG-7).
+#[must_use]
+pub fn powered_utility_node_ids_with_buses(
+    utility: &UtilityGraph,
+    blocked_link_ids: &HashSet<u64>,
+    buses: &[PowerBus],
+) -> HashSet<u64> {
+    let mut sources: Vec<u64> = utility
         .nodes
         .iter()
         .filter(|n| key_is_plant(&n.key))
         .map(|n| n.id)
         .collect();
-    if plant_nodes.is_empty() {
+    sources.extend(
+        buses
+            .iter()
+            .filter(|b| b.role == PowerBusRole::Plant)
+            .flat_map(|b| b.node_ids.iter().copied()),
+    );
+    if sources.is_empty() {
         return HashSet::new();
     }
-    reachable_utility_node_ids(utility, plant_nodes, blocked_link_ids)
+    reachable_utility_node_ids_with_buses(utility, sources, blocked_link_ids, buses)
+}
+
+/// Links that do not conduct: damaged / destroyed lines, unfinished works (PG-2) and every
+/// feeder on a knocked-out transformer or substation node (PG-6).
+#[must_use]
+pub fn power_blocked_link_ids(
+    utility: &UtilityGraph,
+    presentation: Option<&crate::render::PowerMapOverlayPresentation>,
+    works: Option<&crate::construction::PowerLineWorksBook>,
+    node_damage: Option<&crate::construction::PowerNodeDamageBook>,
+) -> HashSet<u64> {
+    let mut blocked: HashSet<u64> = presentation
+        .map(|p| {
+            p.damaged_link_ids
+                .iter()
+                .chain(p.destroyed_link_ids.iter())
+                .copied()
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(w) = works {
+        blocked.extend(w.blocked_link_ids());
+    }
+    if let Some(nodes) = node_damage {
+        blocked.extend(crate::construction::blocked_links_from_destroyed_nodes(
+            utility, nodes,
+        ));
+    }
+    blocked
 }
 
 /// A plant supplies logistics only when some non-plant node is still on the live feeder.
@@ -113,19 +185,11 @@ pub fn plant_reaches_consumer(
         .any(|node| powered.contains(&node.id) && !key_is_plant(&node.key))
 }
 
+/// Nearest graph node to the transform's 1 m cell within [`POWER_ATTACH_SNAP_M`].
+/// Footprint-aware callers use [`PowerAttachBook`] / [`NodeCellIndex::attach`] instead.
 #[must_use]
 pub fn graph_node_id_at_transform(utility: &UtilityGraph, transform: &Transform) -> Option<u64> {
-    let p = transform.translation;
-    let x = p.x.floor() as i32;
-    let z = p.z.floor() as i32;
-    for prefix in ["plant", "sub", "xfmr", "pwr"] {
-        let key = format!("{prefix}_{x}_{z}");
-        if let Some(n) = utility.nodes.iter().find(|n| n.key == key) {
-            return Some(n.id);
-        }
-    }
-    let key = node_key_for_world(p);
-    utility.nodes.iter().find(|n| n.key == key).map(|n| n.id)
+    NodeCellIndex::build(utility).nearest_to_transform(transform, POWER_ATTACH_SNAP_M)
 }
 
 #[must_use]
@@ -156,43 +220,23 @@ pub fn initial_utility_power_connected(
         || def.id.to_ascii_lowercase().contains("substation")
 }
 
-/// Refresh [`UtilityConnection::connected`] from graph reachability (no radius hack).
+/// Refresh [`UtilityConnection::connected`] from [`PowerAttachBook`] (footprint attachment +
+/// graph reachability, published by [`super::publish_power_attach_book_system`]).
 pub fn sync_utility_connection_power_system(
-    utility: Option<Res<UtilityGraph>>,
-    presentation: Option<Res<crate::render::PowerMapOverlayPresentation>>,
-    works: Option<Res<crate::construction::PowerLineWorksBook>>,
-    node_damage: Option<Res<crate::construction::PowerNodeDamageBook>>,
-    mut q: Query<(&Transform, &mut UtilityConnection)>,
+    book: Option<Res<PowerAttachBook>>,
+    mut q: Query<(Entity, &mut UtilityConnection)>,
 ) {
-    let Some(utility) = utility else {
+    let Some(book) = book else {
         return;
     };
-    let mut blocked: HashSet<u64> = presentation
-        .as_deref()
-        .map(|p| {
-            p.damaged_link_ids
-                .iter()
-                .chain(p.destroyed_link_ids.iter())
-                .copied()
-                .collect()
-        })
-        .unwrap_or_default();
-    // PG-2: unfinished power works do not conduct.
-    if let Some(w) = works.as_deref() {
-        blocked.extend(w.blocked_link_ids());
-    }
-    // PG-6: knocked transformer/substation opens all incident feeders.
-    if let Some(nodes) = node_damage.as_deref() {
-        blocked.extend(crate::construction::blocked_links_from_destroyed_nodes(
-            &utility, nodes,
-        ));
-    }
-
-    for (transform, mut conn) in &mut q {
+    for (entity, mut conn) in &mut q {
         if conn.kind != UtilityNetworkKind::Power {
             continue;
         }
-        conn.connected = facility_power_connected_from_graph(&utility, transform, &blocked);
+        let connected = book.building_powered(entity);
+        if conn.connected != connected {
+            conn.connected = connected;
+        }
     }
 }
 

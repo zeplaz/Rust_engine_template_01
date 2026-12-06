@@ -364,7 +364,14 @@ impl Plugin for SimRunDumpPlugin {
             return;
         }
         use super::sim_run_dump_reporters as r;
+        #[cfg(feature = "perf_spans")]
+        app.add_systems(
+            Last,
+            super::sim_run_dump_reporters::dump_asset_churn_section.in_set(SimDumpSet).after(arm_sim_dump),
+        );
+        app.add_systems(Last, r::dump_control_relax_section.in_set(SimDumpSet).after(arm_sim_dump));
         app.add_plugins(super::sim_run_dump_weather::WeatherDumpPlugin);
+        app.add_plugins(super::sim_run_dump_trucks::TruckTrackDumpPlugin);
         app.add_plugins(super::sim_run_dump_fidelity::FidelityDumpPlugin);
         app.add_plugins(super::sim_run_dump_massing::PresentationDumpPlugin);
         app.init_resource::<SimRunDumpState>()
@@ -406,13 +413,29 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_traffic::dump_offroad_field_section,
                         super::sim_run_dump_traffic::dump_track_wear_section,
                         super::sim_run_dump_traffic::dump_rail_section,
+                        super::sim_run_dump_legs::dump_logistics_legs_section,
+                        super::sim_run_dump_legs::dump_road_graph_section,
+                        super::sim_run_dump_trucks::dump_truck_track_section,
+                        super::sim_run_dump_trucks::dump_truck_stuck_section,
+                        super::sim_run_dump_power::dump_power_section,
+                        super::sim_run_dump_power::dump_power_flow_section,
                     )
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
+                    super::sim_run_dump_ecology_flood::dump_ecology_flood_section
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
+                    super::sim_run_dump_power_lights::dump_power_lights_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
                     // Lane M measure (DX-1 / PH-0).
                     (
                         r::dump_pixel_world_measure_section,
+                        r::dump_water_render_section,
+                        r::dump_water_rivers_section,
+                        r::dump_terrain_sync_section,
                         r::dump_system_ms_section,
+                        r::dump_system_span_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),

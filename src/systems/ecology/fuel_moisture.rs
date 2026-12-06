@@ -59,8 +59,19 @@ pub fn equilibrium_moisture01(soil_m: f32, rain_mm_h: f32, submerged: bool) -> f
 /// Exponential approach toward equilibrium with a given timelag (hours).
 #[must_use]
 pub fn step_timelag01(current: f32, eq: f32, dt_s: f32, timelag_h: f32) -> f32 {
+    step_with_alpha01(current, eq, timelag_alpha(dt_s, timelag_h))
+}
+
+/// Blend factor of one [`step_timelag01`] step: depends only on `dt` and the class, so a tick
+/// computes it once per class instead of once per cell.
+#[inline]
+fn timelag_alpha(dt_s: f32, timelag_h: f32) -> f32 {
     let dt_h = (dt_s.max(0.0) / 3600.0).min(timelag_h.max(1e-3) * 4.0);
-    let a = 1.0 - (-dt_h / timelag_h.max(1e-3)).exp();
+    1.0 - (-dt_h / timelag_h.max(1e-3)).exp()
+}
+
+#[inline]
+fn step_with_alpha01(current: f32, eq: f32, a: f32) -> f32 {
     (current + (eq - current) * a).clamp(0.0, 1.0)
 }
 
@@ -126,6 +137,10 @@ pub(crate) fn cell_fuel_moisture_tick(
     if dt <= 0.0 {
         return;
     }
+    let a_fine = timelag_alpha(dt, TIMELAG_FINE_H);
+    let a_ten = timelag_alpha(dt, TIMELAG_TEN_H);
+    let a_hundred = timelag_alpha(dt, TIMELAG_HUNDRED_H);
+    let a_thousand = timelag_alpha(dt, TIMELAG_THOUSAND_H);
     for (matrix, stand, wx, mut fuel_m) in &mut q {
         let n = stand.kind.len();
         if n == 0 {
@@ -142,11 +157,10 @@ pub(crate) fn cell_fuel_moisture_tick(
             if !stand.flood_dead.get(i).copied().unwrap_or(false) && !submerged {
                 eq = eq.max(matrix.moisture.get(i).copied().unwrap_or(eq));
             }
-            fuel_m.fine_01[i] = step_timelag01(fuel_m.fine_01[i], eq, dt, TIMELAG_FINE_H);
-            fuel_m.ten_h_01[i] = step_timelag01(fuel_m.ten_h_01[i], eq, dt, TIMELAG_TEN_H);
-            fuel_m.hundred_h_01[i] = step_timelag01(fuel_m.hundred_h_01[i], eq, dt, TIMELAG_HUNDRED_H);
-            fuel_m.thousand_h_01[i] =
-                step_timelag01(fuel_m.thousand_h_01[i], eq, dt, TIMELAG_THOUSAND_H);
+            fuel_m.fine_01[i] = step_with_alpha01(fuel_m.fine_01[i], eq, a_fine);
+            fuel_m.ten_h_01[i] = step_with_alpha01(fuel_m.ten_h_01[i], eq, a_ten);
+            fuel_m.hundred_h_01[i] = step_with_alpha01(fuel_m.hundred_h_01[i], eq, a_hundred);
+            fuel_m.thousand_h_01[i] = step_with_alpha01(fuel_m.thousand_h_01[i], eq, a_thousand);
         }
     }
 }

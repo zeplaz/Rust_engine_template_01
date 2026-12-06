@@ -142,9 +142,14 @@ pub(crate) fn build_rail_icon_tint(palette: &UiPalette, interaction: &Deprecated
     } else if matches!(*interaction, DeprecatedInteraction::Hovered | DeprecatedInteraction::Pressed) {
         palette.bevy_accent_hot()
     } else {
-        palette.bevy_text_muted().with_alpha(0.72)
+        // Full-strength primary text: muted text at 72 % washed out over a daylit map.
+        palette.bevy_primary_text()
     }
 }
+
+/// Idle chip fill: a dark backing under every rail button so its label reads on a bright
+/// (daytime) map as well as at night.
+const RAIL_IDLE_FILL_ALPHA: f32 = 0.78;
 
 #[must_use]
 fn build_rail_slot_border_color(
@@ -189,14 +194,15 @@ fn sync_build_rail_from_strip_system(
             *interaction,
             DeprecatedInteraction::Hovered | DeprecatedInteraction::Pressed
         ) {
-            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.92))
+            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.95))
         } else {
-            BackgroundColor(Color::NONE)
+            BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(RAIL_IDLE_FILL_ALPHA))
         };
         if *bg != next_bg {
             *bg = next_bg;
         }
-        // UI-4: selected = left accent bar + gold underline; idle = no chip outline.
+        // UI-4: selected = left accent bar + gold underline; idle / hover = a subtle outline on
+        // the chip so the buttons read as buttons over the map.
         let next_border = if selected {
             BorderColor {
                 left: palette.bevy_accent_gold(),
@@ -204,11 +210,7 @@ fn sync_build_rail_from_strip_system(
                 ..BorderColor::all(Color::NONE)
             }
         } else {
-            BorderColor {
-                left: Color::NONE,
-                bottom: build_rail_slot_border_color(&palette, interaction, false).with_alpha(0.0),
-                ..BorderColor::all(Color::NONE)
-            }
+            BorderColor::all(build_rail_slot_border_color(&palette, interaction, false))
         };
         if *border != next_border {
             *border = next_border;
@@ -255,7 +257,7 @@ fn sync_petroleum_panel_tab_system(
     >,
 ) {
     let show = petroleum_panel_tab_visible(&strip, &tray);
-    let mut icon_tint = palette.bevy_text_muted().with_alpha(0.72);
+    let mut icon_tint = palette.bevy_primary_text();
     for (interaction, mut vis, mut node) in &mut roots {
         if show {
             *vis = Visibility::Visible;

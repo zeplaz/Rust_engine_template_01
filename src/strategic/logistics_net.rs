@@ -217,10 +217,6 @@ pub fn logistics_net_inject_into_overlays(
         }
     }
 
-    for (_chunk, mut overlay) in q.iter_mut() {
-        overlay.logistics_throughput.fill(0.0);
-    }
-
     let plant_feeds = match utility.as_deref() {
         None => true,
         Some(utility) => {
@@ -275,16 +271,26 @@ pub fn logistics_net_inject_into_overlays(
         }
     }
 
+    // Throughput is this frame's edge flow only (0 elsewhere); slot-0 strength mirrors it. Compare
+    // first and write a chunk only when a value moves: zero-filling and rewriting every cell of
+    // every chunk each frame marked the whole map's overlays changed for a handful of edge cells.
     for (chunk, mut overlay) in q.iter_mut() {
-        if let Some(cells) = by_chunk.get(&chunk.coord) {
-            for (ci, add) in cells {
-                if *ci < overlay.logistics_throughput.len() {
-                    overlay.logistics_throughput[*ci] += *add;
-                }
-            }
+        let cells = by_chunk.get(&chunk.coord);
+        let target = |i: usize| cells.and_then(|c| c.get(&i)).copied().unwrap_or(0.0);
+        let n = overlay.len_cells().min(overlay.logistics_throughput.len());
+        let ov = &*overlay;
+        let moved = (0..n).any(|i| {
+            let t = target(i);
+            ov.logistics_throughput[i] != t || ov.logistics_strength[i][0] != t.clamp(0.0, 1.0)
+        });
+        if !moved {
+            continue;
         }
-        for i in 0..overlay.len_cells() {
-            overlay.logistics_strength[i][0] = overlay.logistics_throughput[i].clamp(0.0, 1.0);
+        let ov = &mut *overlay;
+        for i in 0..n {
+            let t = target(i);
+            ov.logistics_throughput[i] = t;
+            ov.logistics_strength[i][0] = t.clamp(0.0, 1.0);
         }
     }
 }

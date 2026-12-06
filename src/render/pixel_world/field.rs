@@ -36,6 +36,19 @@ pub const HEIGHT_STEP: f32 = 0.5;
 /// Water surface sits this far under the lowest bank / rim.
 const SURFACE_UNDER_BANK: f32 = 0.3;
 
+/// Thinnest water drawn over its own column (metres): shallow water on a column the terrace
+/// rounded up above the true water level rides just over the column top instead of under it.
+pub const WATER_FILM_M: f32 = 0.3;
+
+/// Drawn water surface of a wet cell (display units): its true level (`exact ground + depth`),
+/// raised to a [`WATER_FILM_M`] film over the terraced column where the column pokes above it.
+/// Mirrored by `texel_surface` in `water_gpu.rs` / `water_field_3d.wesl`.
+#[inline]
+#[must_use]
+pub fn drawn_water_surface(column: f32, exact: f32, depth_m: f32, upm: f32) -> f32 {
+    (exact + depth_m * upm).max(column + WATER_FILM_M * upm)
+}
+
 /// No water surface on this cell.
 pub const NO_WATER: f32 = f32::NEG_INFINITY;
 
@@ -47,6 +60,9 @@ pub struct PixelWorldTerrainField {
     pub height: u32,
     /// Top of the ground column (bed under water), world units.
     pub ground: Vec<f32>,
+    /// The same ground before terracing (display units): the bed the water solver's depth sits
+    /// on. Water draws at `ground_exact + depth` (its true level), not on the 8 m terrace.
+    pub ground_exact: Vec<f32>,
     /// Water surface, or [`NO_WATER`].
     pub water: Vec<f32>,
     pub class: Vec<WaterClass>,
@@ -234,6 +250,9 @@ impl PixelWorldTerrainField {
             };
             let moved = new - self.ground[i];
             self.ground[i] = new;
+            if let Some(e) = self.ground_exact.get_mut(i) {
+                *e = dense.elevation[i] * params.elevation_range_m * upm;
+            }
             // Live water keeps its depth over a moved bed (mass conserved): the surface rides it.
             if self.water[i].is_finite() {
                 self.water[i] += moved;
@@ -281,8 +300,8 @@ impl PixelWorldTerrainField {
             && f.height == dense.height
     }
 
-    /// Water surface + look of cell `(x, y)` (index `i`) straight from the field: `ground + depth`
-    /// in display units (the height the GPU water draws), no terracing.
+    /// Water surface + look of cell `(x, y)` (index `i`) straight from the field: its true level
+    /// [`drawn_water_surface`] in display units (the height the GPU water draws).
     fn field_cell(&self, f: &SurfaceWaterField, x: u32, y: u32, i: usize, upm: f32) -> (f32, WaterClass) {
         let fi = f.idx(x, y);
         let d = f.depth_m.get(fi).copied().unwrap_or(0.0);
@@ -293,7 +312,8 @@ impl PixelWorldTerrainField {
         let qy = f.qy_m3s.get(fi).copied().unwrap_or(0.0).abs();
         let speed = (qx + qy) / (d * f.dx_m.max(1e-3)).max(1e-3);
         let coast = self.coast.get(i).copied().unwrap_or(false);
-        (self.ground[i] + d * upm, water_look_from_depth_speed(d, speed, coast))
+        let exact = self.ground_exact.get(i).copied().unwrap_or(self.ground[i]);
+        (drawn_water_surface(self.ground[i], exact, d, upm), water_look_from_depth_speed(d, speed, coast))
     }
 
     /// WM-5: fold the field's moved chunks into `water[]` / `class[]` in place (the way
@@ -391,6 +411,7 @@ impl PixelWorldTerrainField {
                 None => quantize(e * scale),
             })
             .collect();
+        self.ground_exact = dense.elevation.iter().map(|e| e * scale).collect();
         self.water = vec![NO_WATER; n];
 
         let is_open = |i: usize| self.class[i].is_open_water();
@@ -536,6 +557,7 @@ impl PixelWorldTerrainField {
                         _ => 2.0,
                     };
                     self.ground[i] = quantize(s - depth).min(s - 0.25);
+                    self.ground_exact[i] = self.ground[i];
                 }
             }
         }
@@ -775,7 +797,9 @@ mod surface_water_follow_tests {
         let f = app.world().resource::<PixelWorldTerrainField>();
         let upm = crate::terrain::world_scale_contract::display_units_per_metre();
         assert!(f.water[i].is_finite(), "the shallow water shows");
-        assert!((f.water[i] - (f.ground[i] + 0.4 * upm)).abs() < 1e-4, "surface = ground + depth");
+        let want = drawn_water_surface(f.ground[i], f.ground_exact[i], 0.4, upm);
+        assert!((f.water[i] - want).abs() < 1e-4, "surface = true level (exact ground + depth)");
+        assert!(f.water[i] >= f.ground[i] + WATER_FILM_M * upm - 1e-5, "never under its column");
         assert_eq!(f.surface_at(Vec2::new(x as f32 + 0.5, y as f32 + 0.5)), Some(f.water[i].max(f.ground[i])));
         assert_eq!(f.water[far], 123.0, "other chunks were not touched");
         assert_eq!(f.ground_full_revision, full_rev, "no full rebuild");

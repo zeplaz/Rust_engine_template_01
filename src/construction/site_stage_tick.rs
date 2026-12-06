@@ -201,6 +201,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
         app.update();
         let world = app.world_mut();
@@ -227,6 +228,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
         app.update();
 

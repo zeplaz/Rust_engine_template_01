@@ -10,8 +10,8 @@ use crate::entities::production::power::components::{
 };
 use crate::entities::structure::components::Building;
 use crate::infrastructure::{
-    graph_node_id_at_transform, reachable_utility_node_ids, UtilityConnection, UtilityGraph,
-    UtilityNetworkKind,
+    power_blocked_link_ids, reachable_utility_node_ids_with_buses, AttachRect, NodeCellIndex,
+    PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind, POWER_ATTACH_SNAP_M,
 };
 
 /// Legacy radius resource retained for tests/plugins that still insert it (unused by rebuild).
@@ -32,11 +32,14 @@ pub struct GridOverloadEvent {
     pub total_capacity: f32,
 }
 
+/// Hosts and loads attach by footprint ([`PowerAttachBook`], PG-7); entities the book does not
+/// cover (bare power runtime hosts) attach by the snap ring around their transform cell.
 pub fn rebuild_electrical_grid_topology(
     utility: Option<Res<UtilityGraph>>,
     presentation: Option<Res<crate::render::PowerMapOverlayPresentation>>,
+    book: Option<Res<PowerAttachBook>>,
     mut hosts: Query<
-        (&Transform, &mut ElectricalGrid),
+        (Entity, &Transform, &mut ElectricalGrid),
         Or<(With<TransformerComponent>, With<PowerLineComponent>)>,
     >,
     buildings: Query<
@@ -45,28 +48,27 @@ pub fn rebuild_electrical_grid_topology(
     >,
 ) {
     let Some(utility) = utility else {
-        for (_, mut grid) in &mut hosts {
+        for (_, _, mut grid) in &mut hosts {
             grid.members.clear();
         }
         return;
     };
-    let blocked: HashSet<u64> = presentation
-        .as_deref()
-        .map(|p| {
-            p.damaged_link_ids
-                .iter()
-                .chain(p.destroyed_link_ids.iter())
-                .copied()
-                .collect()
-        })
-        .unwrap_or_default();
+    let blocked: HashSet<u64> = power_blocked_link_ids(&utility, presentation.as_deref(), None, None);
+    let index = NodeCellIndex::build(&utility);
+    let book = book.as_deref();
+    let buses = book.map_or(&[][..], |b| b.buses.as_slice());
+    let attach_of = |entity: Entity, tf: &Transform| -> Vec<u64> {
+        book.and_then(|b| b.attach.get(&entity).cloned())
+            .unwrap_or_else(|| index.attach(&[AttachRect::cell_under(tf)], POWER_ATTACH_SNAP_M))
+    };
 
-    for (host_tf, mut grid) in &mut hosts {
+    for (host_entity, host_tf, mut grid) in &mut hosts {
         grid.members.clear();
-        let Some(host_node) = graph_node_id_at_transform(&utility, host_tf) else {
+        let host_nodes = attach_of(host_entity, host_tf);
+        if host_nodes.is_empty() {
             continue;
-        };
-        let island = reachable_utility_node_ids(&utility, [host_node], &blocked);
+        }
+        let island = reachable_utility_node_ids_with_buses(&utility, host_nodes, &blocked, buses);
         if island.is_empty() {
             continue;
         }
@@ -74,10 +76,7 @@ pub fn rebuild_electrical_grid_topology(
             if utility_conn.kind != UtilityNetworkKind::Power || !utility_conn.connected {
                 continue;
             }
-            let Some(b_node) = graph_node_id_at_transform(&utility, b_tf) else {
-                continue;
-            };
-            if island.contains(&b_node) {
+            if attach_of(b_entity, b_tf).iter().any(|id| island.contains(id)) {
                 grid.members.insert(b_entity);
             }
         }

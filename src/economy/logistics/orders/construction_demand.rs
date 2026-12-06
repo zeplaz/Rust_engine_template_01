@@ -125,6 +125,8 @@ pub fn tag_construction_sites_as_order_sites(
             // The site's owner entity carries its faction slot; no slot means the player.
             owner: slots.get(site.owner).map_or(OwnerId::PLAYER, |s| OwnerId(s.0)),
             role: SiteRole::Construction,
+            // Trucks pull up at the site's passable approach tile, picked per leg by the route
+            // planner (`site_approach_tile`) for every building, not a per-archetype pin.
             position_m: None,
         });
     }

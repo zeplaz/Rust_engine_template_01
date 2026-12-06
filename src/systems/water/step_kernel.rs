@@ -67,6 +67,43 @@ pub fn wave_substeps(dx_m: f32, h_max_m: f32, dt_s: f32) -> u32 {
     (dt_s / wave.max(1e-3)).ceil().clamp(1.0, 256.0) as u32
 }
 
+/// Baseline surface fall (m per cell) below which an edge counts as standing water.
+const OUTFALL_MIN_DROP_M: f32 = 1.0e-4;
+
+impl SurfaceWaterField {
+    /// Fall (m over one cell) of the *baseline* water surface from the inner neighbour to edge
+    /// cell `(x, z)` (largest over its inner neighbours at a corner): > 0 where a river runs out
+    /// of the map, 0 for standing water (level baseline), dry ground or a non-edge cell.
+    pub(super) fn edge_outfall_drop_m(&self, x: usize, z: usize) -> f32 {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let i = z * w + x;
+        let base = |c: usize| -> Option<f32> {
+            let r = self.ref_depth_m.get(c).copied().unwrap_or(0.0);
+            (r > CHANNEL_MIN_DEPTH_M).then(|| self.bed_m[c] + r)
+        };
+        let Some(eta) = base(i) else { return 0.0 };
+        let mut inner = [None; 4];
+        if x == 0 && w > 1 {
+            inner[0] = Some(i + 1);
+        }
+        if x == w - 1 && w > 1 {
+            inner[1] = Some(i - 1);
+        }
+        if z == 0 && h > 1 {
+            inner[2] = Some(i + w);
+        }
+        if z == h - 1 && h > 1 {
+            inner[3] = Some(i - w);
+        }
+        let drop = inner
+            .iter()
+            .flatten()
+            .filter_map(|&j| base(j).map(|e| e - eta))
+            .fold(0.0_f32, f32::max);
+        if drop > OUTFALL_MIN_DROP_M { drop } else { 0.0 }
+    }
+}
+
 /// Uniform-flow discharge (m3/s) of one `dx`-wide channel cell at depth `h_m` under a surface fall
 /// of `drop_m` over `dx_m` (Manning, [`MANNING_CHANNEL`]): the steady state of the face law above,
 /// so a river fed this much keeps its baseline depth.
@@ -111,10 +148,15 @@ impl SurfaceWaterField {
                 tg.add_base(t);
             }
         }
-        // Open boundary: an edge cell standing above its baseline drains, so its tile must run.
+        // Open boundary: an edge cell standing above its ghost drains, so its tile must run.
         let draining = |i: usize| {
-            self.depth_m[i] > self.ref_depth_m.get(i).copied().unwrap_or(0.0) + 1e-3
-                && self.river.rate_at(i) <= 0.0
+            let (x, z) = (i % w, i / w);
+            let ghost = if self.edge_outfall_drop_m(x, z) > 0.0 {
+                0.0
+            } else {
+                self.ref_depth_m.get(i).copied().unwrap_or(0.0)
+            };
+            self.depth_m[i] > ghost + 1e-3 && self.river.rate_at(i) <= 0.0
         };
         for x in 0..w {
             for z in [0, h - 1] {
@@ -416,7 +458,7 @@ impl SurfaceWaterField {
                 sc.pipe_out[p.from] = 0.0;
             }
         }
-        self.tally_overtop(&tg, &sc.flux_y, dt_s);
+        self.tally_overtop(&tg, &sc.flux_x, &sc.flux_y, dt_s);
 
         // Pass 4: divergence + boundaries, depth updated in place (a cell reads only its own old
         // depth and the already-final face fluxes).
@@ -442,17 +484,26 @@ impl SurfaceWaterField {
                         dvol += q_src * dt_s;
                         applied += f64::from(q_src * dt_s);
                     }
-                    // Open map edge: a radiating boundary into a ghost cell that holds the baseline
-                    // (static) depth. The excess over it leaves at the gravity-wave speed, so water
-                    // goes only while the edge stands above the world's own water and hands over
-                    // without a step (and without reflecting a wave back).
+                    // Open map edge. Where the baseline water surface falls out of the map (a
+                    // river mouth) the river runs on past the edge: the outflow is the uniform
+                    // flow of the cell's *current* depth on that fall (normal-depth boundary,
+                    // capped at critical flow), so it hands over without a step at baseflow and
+                    // drains the reach dry when the supply stops. Elsewhere (sea, lake, dry
+                    // ground) a radiating boundary into a ghost cell that holds the baseline
+                    // depth: the excess leaves at the gravity-wave speed, so standing water stays
+                    // at the world's level and a flood wave leaves without reflecting.
                     if q_src <= 0.0 && (x == 0 || z == 0 || x == w - 1 || z == h - 1) {
                         let h0 = self.depth_m[i];
-                        let h_ghost = self.ref_depth_m.get(i).copied().unwrap_or(0.0);
-                        if h0 > h_ghost {
-                            let q_free = dx * (G_MPS2 * h0).sqrt() * (h0 - h_ghost);
+                        let drop = self.edge_outfall_drop_m(x, z);
+                        let q_out = if drop > 0.0 {
+                            channel_baseflow_m3s(dx, h0, drop).min(dx * (G_MPS2 * h0).sqrt() * h0)
+                        } else {
+                            let h_ghost = self.ref_depth_m.get(i).copied().unwrap_or(0.0);
+                            if h0 > h_ghost { dx * (G_MPS2 * h0).sqrt() * (h0 - h_ghost) } else { 0.0 }
+                        };
+                        if q_out > 0.0 {
                             let avail = (h0 * cell_a + dvol).max(0.0);
-                            let sink = (q_free * dt_s).clamp(0.0, avail);
+                            let sink = (q_out * dt_s).clamp(0.0, avail);
                             dvol -= sink;
                             applied -= f64::from(sink);
                         }

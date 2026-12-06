@@ -1,6 +1,9 @@
 pub mod capabilities;
 pub mod components;
 pub mod failure_modes;
+pub mod flow;
+#[cfg(test)]
+mod sample_grid_tests;
 pub mod grid_topology;
 pub mod plant_definition;
 pub mod plant_profile;
@@ -15,6 +18,10 @@ pub use failure_modes::{
     wind_capacity_factor, ContainmentBreachEvent, MeltdownEvent, NuclearContainmentRuntime,
     NuclearCoolingDegradedEvent, NuclearDieselState, NuclearScramEvent, NuclearScramReason,
     NuclearScramRequestQueue, RenewableWeatherFactors, CONTAINMENT_BREACH_RADIATION_SEED,
+};
+pub use flow::{
+    compute_power_flow, compute_power_flow_system, BuildingPowerState, FlowLoad, FlowSource,
+    IslandFlow, PowerFlowBook,
 };
 pub use grid_topology::{emit_grid_overload_signals, GridConnectionRadiusSq, GridOverloadEvent};
 pub use plant_definition::{CoolingIntakeSpec, NuclearFailureProfile, PlantDefinition};

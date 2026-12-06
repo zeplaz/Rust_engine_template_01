@@ -287,9 +287,11 @@ impl InterceptorKind {
     #[must_use]
     pub fn min_range_m(self) -> f32 {
         match self {
+            // Valley / tile-scale maps: dam corridor engagements are ~0.5–2 km.
+            // Old 3 km / 15 km floors left medium SAM + ABM mute on DamFlood AD beds.
             Self::SamShort => 200.0,
-            Self::SamMedium => 3_000.0,
-            Self::AbmTerminal => 15_000.0,
+            Self::SamMedium => 500.0,
+            Self::AbmTerminal => 2_000.0,
         }
     }
 
@@ -315,7 +317,9 @@ impl InterceptorKind {
     pub fn min_alt_m(self) -> f32 {
         match self {
             Self::SamShort => 0.0,
-            Self::SamMedium => 100.0,
+            // Medium SAMs engage low-level cruise (real systems: ~10-60 m). At 100 m the 50 m
+            // subsonic cruise profile was never in envelope, so medium SAM never fired at it.
+            Self::SamMedium => 25.0,
             Self::AbmTerminal => 5_000.0,
         }
     }
@@ -458,6 +462,8 @@ pub struct BallisticFlightBook {
     /// Next id that [`Self::spawn_from_request`] will assign (AD-4 engagement bookkeeping).
     pub next_id: u64,
     pub impacts: u64,
+    /// Impacts of attacking flights only (not interceptors coming down): the AD leak count.
+    pub threat_impacts: u64,
     pub kills: u64,
     /// Metres between last impact and its aim point (DF-7 matrix `s5_impact_err_m`).
     pub last_impact_err_m: f32,
@@ -790,6 +796,9 @@ fn impact_flight(
 ) {
     let impact_pos = apply_missile_wind_to_impact(impact_pos, f.flight_time_s, f.wind);
     book.impacts = book.impacts.saturating_add(1);
+    if f.interceptor.is_none() {
+        book.threat_impacts = book.threat_impacts.saturating_add(1);
+    }
     book.last_impact_err_m = (impact_pos - f.target).length();
     book.last_impact_pos_m = Some(impact_pos);
     book.last_target_m = Some(f.target);

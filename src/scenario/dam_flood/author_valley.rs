@@ -17,11 +17,11 @@ use crate::terrain::stamp::{apply_terrain_stamp, TerrainEdited, TerrainStampBuff
 use super::fixture::load_dam_valley_fixture;
 use super::scene_seed::DamFloodWaterConfigLatch;
 
-const RIVER_HALF_WIDTH: u32 = 3;
+const RIVER_HALF_WIDTH: u32 = 6;
 /// Fallback soil/fuel moisture when a plot omits a value (0..1).
 pub const WOODLAND_TEST_MOISTURE: f32 = 0.38;
 /// Width (tiles) of the bare stone firebreak around each woodland fire plot.
-pub const WOODLAND_FIREBREAK_TILES: i32 = 4;
+pub const WOODLAND_FIREBREAK_TILES: i32 = 8;
 /// Authored channel depth (metres) — matrix wet / inundation threshold uses [`WET_DEPTH_M`].
 const CORRIDOR_DEPTH_M: f32 = 3.5;
 
@@ -43,25 +43,30 @@ pub const CHANNEL_FALL_M_PER_TILE: f32 = 0.02;
 pub const TERRACE_ABOVE_BED_M: f32 = 6.0;
 pub const TERRACE_SLOPE_M_PER_TILE: f32 = 0.15;
 /// Dry tiles over which terrace height ramps from [`BANK_LIP_ABOVE_BED_M`] to [`TERRACE_ABOVE_BED_M`].
-pub const BANK_RAMP_TILES: u32 = 3;
+pub const BANK_RAMP_TILES: u32 = 6;
 /// First dry tile above the bed (soft lip — avoids a full terrace cliff at the wet edge).
 pub const BANK_LIP_ABOVE_BED_M: f32 = 2.5;
 /// Lowest dry cell above the world water line (see [`ValleyProfile::bed0_m`]).
 pub const LAND_ABOVE_WATER_LINE_M: f32 = 2.0;
 /// Valley walls: start this many tiles from the river axis, rise this fast, plateau at this height.
-pub const WALL_START_TILES: u32 = 50;
+pub const WALL_START_TILES: u32 = 100;
 /// How far (tiles) each wall line wanders in or out along the valley (mean = `WALL_START_TILES`).
-pub const WALL_WANDER_TILES: f32 = 8.0;
+pub const WALL_WANDER_TILES: f32 = 16.0;
 pub const WALL_RISE_M_PER_TILE: f32 = 12.0;
 pub const WALL_PLATEAU_M: f32 = 100.0;
 /// Dam abutment hills across the narrows (must stand above crest + freeboard).
 pub const ABUTMENT_M: f32 = 90.0;
-/// Rows fully abutment-high either side of the dam centre row, and where the hill fades out.
-pub const ABUTMENT_FULL_ROWS: f32 = 4.0;
-pub const ABUTMENT_FADE_ROWS: f32 = 9.0;
+/// Rows fully abutment-high either side of the dam centre row.
+pub const ABUTMENT_FULL_ROWS: f32 = 8.0;
+/// Upstream fade (reservoir side): short so the floodplain stays below crest.
+pub const ABUTMENT_FADE_UPSTREAM_ROWS: f32 = 18.0;
+/// Downstream fade (construction approach): long enough for gravel ≤12% HQ→dam pad.
+pub const ABUTMENT_FADE_DOWNSTREAM_ROWS: f32 = 64.0;
+/// Legacy alias — tests / callers that want the tight (upstream) fade length.
+pub const ABUTMENT_FADE_ROWS: f32 = ABUTMENT_FADE_UPSTREAM_ROWS;
 /// The valley head closes (hills across the floodplain) this many rows upstream of the dam.
-pub const HEAD_START_ROWS: i32 = 44;
-pub const HEAD_RISE_ROWS: i32 = 16;
+pub const HEAD_START_ROWS: i32 = 88;
+pub const HEAD_RISE_ROWS: i32 = 32;
 pub const HEAD_RISE_M: f32 = 70.0;
 
 /// Geometry that places the narrows in the profile.
@@ -115,10 +120,17 @@ impl ValleyProfile {
             m += (into_wall * WALL_RISE_M_PER_TILE).min(WALL_PLATEAU_M);
         }
         // Abutments: only outside the dam span, so the dam closes exactly the gap between them.
+        // Asymmetric Z fade — short upstream (keep reservoir floodplain below crest), long
+        // downstream so HQ→dam gravel can climb the face within gravel max grade (12%).
         if dx as i32 >= self.dam_half_span {
-            let dz = (z as f32 - self.dam_z).abs();
-            let t = ((ABUTMENT_FADE_ROWS - dz) / (ABUTMENT_FADE_ROWS - ABUTMENT_FULL_ROWS))
-                .clamp(0.0, 1.0);
+            let signed = z as f32 - self.dam_z;
+            let fade = if signed < 0.0 {
+                ABUTMENT_FADE_DOWNSTREAM_ROWS
+            } else {
+                ABUTMENT_FADE_UPSTREAM_ROWS
+            };
+            let dz = signed.abs();
+            let t = ((fade - dz) / (fade - ABUTMENT_FULL_ROWS)).clamp(0.0, 1.0);
             m += ABUTMENT_M * t;
         }
         // Valley head, curved across the valley.
@@ -373,12 +385,13 @@ pub fn author_dam_flood_valley_catalog_look_system(
 mod tests {
     use super::*;
 
+    /// 640² production narrows (fixture `dam_valley_v1`).
     fn profile() -> ValleyProfile {
         ValleyProfile {
-            river_x: 160,
-            dam_z: 159.5,
-            dam_half_span: 6,
-            head_z: 204,
+            river_x: 320,
+            dam_z: 319.5,
+            dam_half_span: 12,
+            head_z: 320 + HEAD_START_ROWS,
         }
     }
 
@@ -388,9 +401,13 @@ mod tests {
     #[test]
     fn floodplain_sits_below_the_crest_so_the_reservoir_can_cover_it() {
         let p = profile();
-        // Forest floodplain upstream of the abutment hills: x 120..=200, z 169..=200.
-        for z in 169..=200 {
-            for x in 120..=200 {
+        // Upstream of the short abutment fade (dz ≥ 18 → z ≥ 338): forest floodplain must stay
+        // below crest so the reservoir can cover it.
+        for z in 340..=400 {
+            for x in 240..=400 {
+                if (x - p.river_x).unsigned_abs() <= RIVER_HALF_WIDTH {
+                    continue;
+                }
                 let above = p.above_channel_m(x, z);
                 assert!(
                     above >= 0.0 && above < CREST_M - 10.0,
@@ -409,24 +426,25 @@ mod tests {
         let (wl, range) = (tuning.shallow_water_height_max, 1200.0_f32);
         let bed0 = ValleyProfile::bed0_m(wl, range);
         let p = profile();
+        const N: usize = 640;
         let mut grid = WorldWaterGrid {
-            width: 320,
-            height: 320,
-            classes: vec![WaterClass::Dry; 320 * 320],
+            width: N as u32,
+            height: N as u32,
+            classes: vec![WaterClass::Dry; N * N],
             stamp: 0,
         };
-        let mut m = ChunkCellMatrix::new(UVec2::new(320, 1));
-        for z in [0_i32, 100, 169, 200, 319] {
-            for x in 0..320_i32 {
+        let mut m = ChunkCellMatrix::new(UVec2::new(N as u32, 1));
+        for z in [0_i32, 200, 340, 400, 639] {
+            for x in 0..N as i32 {
                 let river = (x - p.river_x).unsigned_abs() <= RIVER_HALF_WIDTH;
                 let m_above = if river { 0.0 } else { p.above_channel_m(x, z) };
                 let i = m.idx(x as u32, 0);
                 m.elevation[i] = ((ValleyProfile::channel_bed_m(bed0, z) + m_above) / range).clamp(0.02, 0.98);
-                grid.classes[(z as usize) * 320 + x as usize] =
+                grid.classes[(z as usize) * N + x as usize] =
                     if river { WaterClass::River } else { WaterClass::Dry };
             }
             stamp_water_class(&mut m, IVec2::new(0, z), wl, Some(&grid));
-            for x in 0..320_i32 {
+            for x in 0..N as i32 {
                 let river = (x - p.river_x).unsigned_abs() <= RIVER_HALF_WIDTH;
                 let got = m.water[m.idx(x as u32, 0)];
                 assert_eq!(
@@ -441,34 +459,88 @@ mod tests {
     #[test]
     fn abutments_close_the_narrows_above_crest() {
         let p = profile();
-        for z in [159, 160] {
-            for x in (0..=153).chain(166..320) {
+        // Outside the dam span / river: abutment hills must clear crest + freeboard.
+        for z in [319, 320] {
+            for x in (0..=307).chain(333..640) {
                 assert!(
                     p.above_channel_m(x, z) > CREST_M + 20.0,
                     "gap beside the dam at ({x},{z})"
                 );
             }
         }
-        // The span between the abutments is the dam's: terrace height, below crest (the
-        // footprint's west end x=154 is the abutment foot itself).
-        for x in 155..=165 {
-            assert!(p.above_channel_m(x, 159) < CREST_M);
+        // Inside the dam half-span but outside the river: soft bank / terrace only (below crest).
+        // Abutment contribution starts at dx >= dam_half_span (the feet at 308 / 332).
+        for x in 309..=331 {
+            if (x - p.river_x).unsigned_abs() <= RIVER_HALF_WIDTH {
+                assert_eq!(p.above_channel_m(x, 319), 0.0);
+            } else {
+                assert!(
+                    p.above_channel_m(x, 319) < CREST_M,
+                    "dam gap terrace at {x} should stay below crest"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn downstream_abutment_face_is_gravel_climbable() {
+        // HQ downstream → west pad must stay within gravel max grade 12%.
+        let p = profile();
+        let hq = (280_i32, 280_i32);
+        let pad = (304_i32, 320_i32);
+        let steps = 48;
+        let mut max_grade = 0.0_f32;
+        let mut prev_h = p.above_channel_m(hq.0, hq.1);
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            let x = (hq.0 as f32 + (pad.0 - hq.0) as f32 * t).round() as i32;
+            let z = (hq.1 as f32 + (pad.1 - hq.1) as f32 * t).round() as i32;
+            let h = p.above_channel_m(x, z);
+            let run = ((pad.0 - hq.0) as f32).hypot((pad.1 - hq.1) as f32) / steps as f32
+                * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+            max_grade = max_grade.max((h - prev_h).abs() / run.max(1.0));
+            prev_h = h;
+        }
+        assert!(
+            max_grade <= 0.12 + 1e-3,
+            "HQ→dam pad grade {max_grade:.3} exceeds gravel 12%"
+        );
     }
 
     #[test]
     fn valley_is_bounded_by_walls_and_head() {
         let p = profile();
-        assert!(p.above_channel_m(160 + 70, 180) > CREST_M + 20.0, "east wall");
-        assert!(p.above_channel_m(160 - 70, 180) > CREST_M + 20.0, "west wall");
-        assert!(p.above_channel_m(140, 225) > CREST_M + 20.0, "valley head");
-        assert_eq!(p.above_channel_m(160, 180), 0.0, "channel stays the bed");
+        // WALL_START=100 with ±16 wander — sample well past the wander band.
+        assert!(p.above_channel_m(320 + 130, 360) > CREST_M + 20.0, "east wall");
+        assert!(p.above_channel_m(320 - 130, 360) > CREST_M + 20.0, "west wall");
+        assert!(
+            p.above_channel_m(280, 320 + HEAD_START_ROWS + HEAD_RISE_ROWS) > CREST_M + 20.0,
+            "valley head"
+        );
+        assert_eq!(p.above_channel_m(320, 360), 0.0, "channel stays the bed");
     }
 
     #[test]
     fn channel_fall_is_the_slope_the_static_river_depth_needs() {
-        // 128 ROI rows fall only a few metres: the 3.5 m static river is equilibrium on it.
-        let drop = ValleyProfile::channel_bed_m(231.0, 224) - ValleyProfile::channel_bed_m(231.0, 96);
-        assert!(drop > 0.0 && drop < 4.0, "drop {drop}");
+        // ~128 ROI rows fall only a few metres: the 3.5 m static river is equilibrium on it.
+        let drop = ValleyProfile::channel_bed_m(231.0, 448) - ValleyProfile::channel_bed_m(231.0, 192);
+        assert!(drop > 0.0 && drop < 8.0, "drop {drop}");
+    }
+
+    /// The production DamFlood dam reads its river as flowing -z (reservoir north), from the
+    /// authored valley itself: the long downstream abutment fade must not flip it.
+    #[test]
+    fn dam_flood_dam_reads_its_river_flowing_south() {
+        let p = profile();
+        let bed0 = 300.0_f32;
+        let ground = |t: IVec2| {
+            let above = if (t.x - p.river_x).unsigned_abs() <= RIVER_HALF_WIDTH { 0.0 } else { p.above_channel_m(t.x, t.y) };
+            Some(ValleyProfile::channel_bed_m(bed0, t.y) + above)
+        };
+        // The 2-row footprint centred on the narrows (dam_z = 319.5 -> rows 319, 320).
+        let dam: Vec<IVec2> = (319..=320)
+            .flat_map(|z| (p.river_x - p.dam_half_span..=p.river_x + p.dam_half_span).map(move |x| IVec2::new(x, z)))
+            .collect();
+        assert_eq!(crate::terrain::valley_axis::downstream_across(&dam, ground), IVec2::NEG_Y);
     }
 }

@@ -153,6 +153,39 @@ pub fn gate_wait_until_site_operational_system(
     }
 }
 
+/// Release a front `WaitUntilReservoirFull` once the installed dam's pool reaches the asked share
+/// of its crest height, or its tick budget runs out (inflow too small to fill it).
+pub fn gate_wait_until_reservoir_full_system(
+    mut host: ResMut<EngineScriptHost>,
+    field: Option<Res<crate::systems::water::SurfaceWaterField>>,
+    clock: Option<Res<SimStepClock>>,
+    mut started: Local<Option<u64>>,
+) {
+    let Some(ScenarioStep::WaitUntilReservoirFull { fraction, max_ticks }) = host.pending_steps.front() else {
+        *started = None;
+        return;
+    };
+    let (fraction, max_ticks) = (*fraction, *max_ticks);
+    let tick = clock.map_or(0, |c| c.steps);
+    let since = tick.saturating_sub(*started.get_or_insert(tick));
+    let full = field.as_deref().and_then(|f| {
+        let h = f.hydraulics.barrier_height_m;
+        (f.wired && h > 0.0).then(|| (f.pool.stage_m - f.hydraulics.barrier_invert_m) / h)
+    });
+    let reached = full.is_some_and(|share| share >= fraction);
+    let timed_out = max_ticks.is_some_and(|m| since >= m);
+    if reached || timed_out {
+        host.pending_steps.pop_front();
+        host.current_step_index = host.current_step_index.saturating_add(1);
+        host.execution_log.push(format!(
+            "WaitUntilReservoirFull {}: share={:.2} after {since} ticks",
+            if reached { "reached" } else { "timed out" },
+            full.unwrap_or(0.0)
+        ));
+        *started = None;
+    }
+}
+
 pub fn drain_script_steps(
     mut commands: Commands,
     mut host: ResMut<EngineScriptHost>,
@@ -167,7 +200,7 @@ pub fn drain_script_steps(
     catalog: Option<Res<BuildingDefinitionRegistry>>,
     mut barrier_install: Option<ResMut<BarrierInstallRequest>>,
     mut barrier_breach: Option<ResMut<BarrierBreachRequest>>,
-    mut commit: MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
+    mut commit: MessageWriter<crate::construction::PlacementCheckedCommitRequest>,
     mut dam_control_req: MessageWriter<DamControlRequest>,
     mut stage_marks: MessageWriter<super::ScenarioStageMarked>,
 ) {
@@ -209,8 +242,11 @@ pub fn drain_script_steps(
             return;
         }
     }
-    // Site waits are released by `gate_wait_until_site_operational_system` (own domain query).
-    if matches!(host.pending_steps.front(), Some(ScenarioStep::WaitUntilSiteOperational { .. })) {
+    // Site / reservoir waits are released by their own gate systems (own domain queries).
+    if matches!(
+        host.pending_steps.front(),
+        Some(ScenarioStep::WaitUntilSiteOperational { .. } | ScenarioStep::WaitUntilReservoirFull { .. })
+    ) {
         return;
     }
     // Corridor placements / link intents run in `place_corridor`.
@@ -248,6 +284,7 @@ pub fn drain_script_steps(
 
     match step {
         ScenarioStep::WaitUntilSiteOperational { .. }
+        | ScenarioStep::WaitUntilReservoirFull { .. }
         | ScenarioStep::PlaceCorridor { .. }
         | ScenarioStep::LinkCorridor { .. }
         | ScenarioStep::StrikeOrder { .. }
@@ -307,7 +344,9 @@ pub fn drain_script_steps(
                     },
                 )
             };
-            commit.write(crate::strategic::CommitConstructionSiteEvent {
+            // Checked like a player placement (slope, road access, water, banks, occupancy).
+            commit.write(crate::construction::PlacementCheckedCommitRequest(
+                crate::strategic::CommitConstructionSiteEvent {
                 site_id: crate::strategic::SiteId::UNASSIGNED,
                 owner,
                 archetype,
@@ -316,7 +355,8 @@ pub fn drain_script_steps(
                 layer: crate::strategic::LayerType::Surface,
                 catalog_id,
                 placement: None,
-            });
+                start_built: false,
+            }));
             host.execution_log.push(format!(
                 "CommitSite: origin=({},{}) {}x{} archetype={archetype:?}",
                 origin.x, origin.z, footprint.width, footprint.depth

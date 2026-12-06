@@ -1,0 +1,397 @@
+//! Power-grid dump (data only — no verdicts): utility graph nodes / edges with world XZ (m)
+//! and every power-attached building with its footprint box and graph attachment.
+//! One narrow reader, one section (`power`). Chart: `tools/sim_review/power_graph_chart.py`.
+
+use bevy::prelude::*;
+use serde_json::json;
+
+use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
+use crate::economy::activation::BuildingDefinitionRef;
+use crate::entities::production::power::{PowerFlowBook, PowerPlant};
+use crate::infrastructure::{
+    footprint_attach_rects, PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind,
+};
+use crate::strategic::SiteFootprint;
+
+/// Most buildings / nodes / edges written (keeps a big procedural world's dump small).
+const POWER_DUMP_CAP: usize = 4000;
+
+/// `<kind>_<x>_<z>` keys carry their 1 m cell; other keys keep the graph position.
+fn node_xz(key: &str, fallback: Vec2) -> Vec2 {
+    let mut parts = key.rsplit('_');
+    match (parts.next().map(str::parse::<i32>), parts.next().map(str::parse::<i32>)) {
+        (Some(Ok(z)), Some(Ok(x))) => Vec2::new(x as f32 + 0.5, z as f32 + 0.5),
+        _ => fallback,
+    }
+}
+
+/// Writes the `power` section.
+pub fn dump_power_section(
+    arm: Res<SimDumpArm>,
+    utility: Option<Res<UtilityGraph>>,
+    book: Option<Res<PowerAttachBook>>,
+    buildings: Query<(
+        Entity,
+        &Transform,
+        &UtilityConnection,
+        Option<&SiteFootprint>,
+        Option<&BuildingDefinitionRef>,
+    )>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let empty = UtilityGraph::default();
+    let graph = utility.as_deref().unwrap_or(&empty);
+    let empty_book = PowerAttachBook::default();
+    let book = book.as_deref().unwrap_or(&empty_book);
+    let powered = &book.powered;
+    let nodes: Vec<_> = graph
+        .nodes
+        .iter()
+        .take(POWER_DUMP_CAP)
+        .map(|n| {
+            let p = node_xz(&n.key, n.position);
+            json!([n.key, p.x, p.y, powered.contains(&n.id), book.knocked_out_nodes.contains(&n.id)])
+        })
+        .collect();
+    let pos_of = |id: u64| {
+        graph
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| node_xz(&n.key, n.position))
+    };
+    let edges: Vec<_> = graph
+        .power_edges
+        .iter()
+        .take(POWER_DUMP_CAP)
+        .filter_map(|e| {
+            let (a, b) = (pos_of(e.from)?, pos_of(e.to)?);
+            Some(json!([a.x, a.y, b.x, b.y, format!("{:?}", e.voltage)]))
+        })
+        .collect();
+    let mut connected = 0_usize;
+    let mut attached = 0_usize;
+    let mut rows = Vec::new();
+    for (entity, tf, conn, footprint, def) in &buildings {
+        if conn.kind != UtilityNetworkKind::Power {
+            continue;
+        }
+        let attach = book.attach.get(&entity).map_or(&[][..], Vec::as_slice);
+        connected += usize::from(conn.connected);
+        attached += usize::from(!attach.is_empty());
+        if rows.len() >= POWER_DUMP_CAP {
+            continue;
+        }
+        // Same metre rectangles the power domain attaches with (map tiles -> m).
+        let rects = footprint_attach_rects(footprint, tf);
+        let lo = rects.iter().map(|r| r.lo).reduce(Vec2::min).unwrap_or_default();
+        let hi = rects.iter().map(|r| r.hi).reduce(Vec2::max).unwrap_or_default();
+        let tiles = footprint.map_or(0, |f| f.tiles.len());
+        rows.push(json!({
+            "entity": entity.to_bits(),
+            "catalog": def.map(|d| d.catalog_id.as_str()).unwrap_or(""),
+            "x": tf.translation.x,
+            "z": tf.translation.z,
+            "box_m": [lo.x, lo.y, hi.x, hi.y],
+            "tiles": tiles,
+            "connected": conn.connected,
+            "attach_nodes": attach.len(),
+        }));
+    }
+    dump.put_value(
+        "power",
+        json!({
+            "graph_present": utility.is_some(),
+            "node_count": graph.nodes.len(),
+            "edge_count": graph.power_edges.len(),
+            "powered_node_count": powered.len(),
+            "building_count": rows.len(),
+            "buildings_connected": connected,
+            "buildings_attached": attached,
+            "nodes_key_x_z_powered_out": nodes,
+            "edges_ax_az_bx_bz_v": edges,
+            "buildings": rows,
+        }),
+    );
+}
+
+/// Writes the `power_flow` section (PG-9): islands with supply by source type, line MW, plants
+/// and loads with their served share. Reads only [`PowerFlowBook`] plus positions.
+pub fn dump_power_flow_section(
+    arm: Res<SimDumpArm>,
+    utility: Option<Res<UtilityGraph>>,
+    flow: Option<Res<PowerFlowBook>>,
+    places: Query<(&Transform, Option<&PowerPlant>)>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let (Some(utility), Some(flow)) = (utility, flow) else {
+        dump.put_value("power_flow", json!({ "present": false }));
+        return;
+    };
+    let pos: std::collections::HashMap<u64, Vec2> = utility
+        .nodes
+        .iter()
+        .map(|n| (n.id, node_xz(&n.key, n.position)))
+        .collect();
+    let island = |id: u64| flow.island_of_node.get(&id).copied();
+    let links: Vec<_> = utility
+        .power_edges
+        .iter()
+        .take(POWER_DUMP_CAP)
+        .filter_map(|e| {
+            let (a, b) = (pos.get(&e.from)?, pos.get(&e.to)?);
+            let mw = flow.link_mw.get(&e.link_id).copied().unwrap_or(0.0);
+            Some(json!([a.x, a.y, b.x, b.y, mw, island(e.from), format!("{:?}", e.voltage)]))
+        })
+        .collect();
+    let nodes: Vec<_> = utility
+        .nodes
+        .iter()
+        .take(POWER_DUMP_CAP)
+        .map(|n| {
+            let p = node_xz(&n.key, n.position);
+            json!([n.key, p.x, p.y, island(n.id)])
+        })
+        .collect();
+    let mut plants = Vec::new();
+    let mut loads = Vec::new();
+    let mut entities: Vec<_> = flow.buildings.iter().collect();
+    entities.sort_by_key(|(e, _)| e.to_bits());
+    for (entity, state) in entities.into_iter().take(POWER_DUMP_CAP) {
+        let Ok((tf, plant)) = places.get(*entity) else {
+            continue;
+        };
+        let (x, z) = (tf.translation.x, tf.translation.z);
+        match plant {
+            Some(p) => plants.push(json!({
+                "x": x, "z": z, "type": format!("{:?}", p.plant_type),
+                "available_mw": p.current_output, "island": state.island,
+            })),
+            None => loads.push(json!({
+                "x": x, "z": z, "demand_mw": state.demand_mw, "served_mw": state.served_mw,
+                "island": state.island,
+            })),
+        }
+    }
+    let mut supply_by_type: std::collections::BTreeMap<String, f32> = Default::default();
+    let mut dispatched_by_type: std::collections::BTreeMap<String, f32> = Default::default();
+    for isl in &flow.islands {
+        for (k, v) in &isl.supply_mw {
+            *supply_by_type.entry(k.clone()).or_insert(0.0) += v;
+        }
+        for (k, share) in isl.mix() {
+            *dispatched_by_type.entry(k).or_insert(0.0) += share * isl.served_mw;
+        }
+    }
+    let islands: Vec<_> = flow
+        .islands
+        .iter()
+        .map(|i| {
+            json!({
+                "id": i.id, "nodes": i.node_count, "supply_mw": i.supply_mw,
+                "demand_mw": i.demand_mw, "served_mw": i.served_mw,
+                "plants": i.plants, "loads": i.loads,
+            })
+        })
+        .collect();
+    dump.put_value(
+        "power_flow",
+        json!({
+            "present": true,
+            "island_count": flow.islands.len(),
+            "live_islands": flow.islands.iter().filter(|i| i.plants > 0).count(),
+            "demand_mw": flow.islands.iter().map(|i| i.demand_mw).sum::<f32>(),
+            "served_mw": flow.islands.iter().map(|i| i.served_mw).sum::<f32>(),
+            "supply_by_type_mw": supply_by_type,
+            "dispatched_by_type_mw": dispatched_by_type,
+            "islands": islands,
+            "links_ax_az_bx_bz_mw_island_v": links,
+            "nodes_key_x_z_island": nodes,
+            "plants": plants,
+            "loads": loads,
+        }),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    //! Power-attach fixture at game scale: 16 m map-tile footprints, sites at footprint centres,
+    //! every line end in the 1 m cell just outside a footprint edge (how placement commits them
+    //! since 12-02). Runs the production register → attach → sync → dump systems.
+    //!
+    //! `RUST_ENGINE_POWER_FIXTURE_OUT=<dir>` keeps `fixture_after.json` (the dump section) and
+    //! `fixture_before.json` (same layout, connectivity by the pre-PG-7 exact-metre rule) for
+    //! `tools/sim_review/power_graph_chart.py`.
+
+    use std::collections::HashSet;
+
+    use super::*;
+    use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
+    use crate::economy::activation::IndustrialFacilityActivated;
+    use crate::infrastructure::utility::graph::{
+        hydrate_utility_graph_from_snapshot, UtilityNetworkSnapshotResource,
+    };
+    use crate::infrastructure::{
+        powered_utility_node_ids, PowerLine, UtilityLink, UtilityNetworkSnapshot, VoltageClass,
+    };
+    use crate::strategic::{LayerType, SiteFootprint};
+
+    /// Map tiles x0..=x1, z0..=z1 (16 m each).
+    fn tiles(x0: i32, z0: i32, x1: i32, z1: i32) -> SiteFootprint {
+        let tiles = (z0..=z1).flat_map(|z| (x0..=x1).map(move |x| IVec2::new(x, z))).collect();
+        SiteFootprint { tiles, layer: LayerType::Surface }
+    }
+
+    fn line_snapshot() -> UtilityNetworkSnapshot {
+        let links = [
+            (1, "pwr_192_176", "pwr_319_176", VoltageClass::High), // plant east edge -> sub west edge
+            (2, "pwr_336_176", "pwr_400_176", VoltageClass::Low),  // sub east edge -> tee
+            (3, "pwr_400_176", "pwr_400_223", VoltageClass::Low),  // tee -> 0.5 m below factory A
+            (4, "pwr_400_176", "pwr_431_176", VoltageClass::Low),  // tee -> 0.5 m west of factory B
+            (5, "pwr_400_176", "pwr_400_104", VoltageClass::Low),  // tee -> depot D centre metre
+            (6, "pwr_400_176", "pwr_462_215", VoltageClass::Low),  // tee -> 1.5 m short of house E
+        ];
+        let mut nodes: Vec<String> = Vec::new();
+        for (_, a, b, _) in links {
+            for k in [a, b] {
+                if !nodes.iter().any(|n| n == k) {
+                    nodes.push(k.into());
+                }
+            }
+        }
+        UtilityNetworkSnapshot {
+            schema_version: crate::infrastructure::UTILITY_NETWORK_SCHEMA_V1,
+            nodes,
+            edges: links
+                .iter()
+                .map(|(id, a, b, _)| UtilityLink {
+                    id: *id,
+                    head: (*a).into(),
+                    tail: (*b).into(),
+                    utility_type: "power".into(),
+                })
+                .collect(),
+            power_lines: links
+                .iter()
+                .map(|(id, _, _, v)| PowerLine { link_id: *id, voltage: *v })
+                .collect(),
+            water_pipes: vec![],
+        }
+    }
+
+    /// (name, catalog, footprint, centre x m, centre z m) — centres as `site_world_centre` puts them.
+    fn sites() -> Vec<(&'static str, &'static str, SiteFootprint, f32, f32)> {
+        vec![
+            ("plant", "utilities_coal_plant", tiles(10, 10, 11, 11), 176.0, 176.0),
+            ("substation", "grid_substation", tiles(20, 10, 20, 11), 328.0, 176.0),
+            ("factory_a", "", tiles(24, 14, 25, 14), 400.0, 232.0),
+            ("factory_b", "", tiles(27, 10, 28, 11), 448.0, 176.0),
+            ("depot_d", "", tiles(24, 6, 25, 6), 400.0, 104.0),
+            ("house_c", "", tiles(30, 14, 31, 15), 496.0, 240.0),
+            ("house_e", "", tiles(29, 13, 29, 13), 472.0, 216.0),
+        ]
+    }
+
+    fn run_fixture() -> (App, Vec<(&'static str, Entity)>) {
+        let snap = line_snapshot();
+        let mut app = App::new();
+        app.insert_resource(hydrate_utility_graph_from_snapshot(&snap))
+            .insert_resource(UtilityNetworkSnapshotResource(snap))
+            .insert_resource(load_building_definitions_from_dir(default_buildings_dir()))
+            .insert_resource(SimDumpArm { due: true, exiting: false, tick: 1 })
+            .init_resource::<SimRunDump>()
+            .init_resource::<PowerAttachBook>();
+        app.add_systems(
+            Update,
+            (
+                crate::construction::register_utility_buildings_on_graph_system,
+                crate::infrastructure::publish_power_attach_book_system,
+                crate::infrastructure::sync_utility_connection_power_system,
+                dump_power_section,
+            )
+                .chain(),
+        );
+        let mut ids = Vec::new();
+        for (name, catalog, footprint, x, z) in sites() {
+            let e = app
+                .world_mut()
+                .spawn((
+                    Transform::from_xyz(x, 0.0, z),
+                    footprint,
+                    UtilityConnection::power(1, 1.0, false),
+                    BuildingDefinitionRef { catalog_id: catalog.into() },
+                    IndustrialFacilityActivated,
+                ))
+                .id();
+            ids.push((name, e));
+        }
+        app.update();
+        app.update();
+        (app, ids)
+    }
+
+    /// The pre-PG-7 rule, kept only to draw the "before" panel: a node keyed on the exact
+    /// floored metre under the site centre, powered from plant-key nodes without yard buses.
+    fn legacy_connected(graph: &UtilityGraph, tf: &Transform, powered: &HashSet<u64>) -> bool {
+        let (x, z) = (tf.translation.x.floor() as i32, tf.translation.z.floor() as i32);
+        ["plant", "sub", "xfmr", "pwr"].iter().any(|p| {
+            let key = format!("{p}_{x}_{z}");
+            graph.nodes.iter().any(|n| n.key == key && powered.contains(&n.id))
+        })
+    }
+
+    #[test]
+    fn power_fixture_footprint_attach_end_to_end() {
+        let (app, ids) = run_fixture();
+        let world = app.world();
+        let connected: Vec<&str> = ids
+            .iter()
+            .filter(|(_, e)| world.get::<UtilityConnection>(*e).unwrap().connected)
+            .map(|(n, _)| *n)
+            .collect();
+        // Every line end sits beside a footprint; house_c has no line, house_e's stops 1.5 m out.
+        assert_eq!(connected, ["plant", "substation", "factory_a", "factory_b", "depot_d"]);
+
+        let graph = world.resource::<UtilityGraph>();
+        let legacy_powered = powered_utility_node_ids(graph, &HashSet::new());
+        let legacy: Vec<&str> = ids
+            .iter()
+            .filter(|(_, e)| {
+                legacy_connected(graph, world.get::<Transform>(*e).unwrap(), &legacy_powered)
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        assert_eq!(legacy, ["plant"], "old rule: only the plant's own node");
+
+        let after = world.resource::<SimRunDump>().get("power").cloned().expect("power section");
+        let Ok(dir) = std::env::var("RUST_ENGINE_POWER_FIXTURE_OUT") else {
+            return;
+        };
+        let mut before = after.clone();
+        let mut n_conn = 0;
+        for (row, (name, _)) in before["buildings"].as_array_mut().unwrap().iter_mut().zip(&ids) {
+            let c = legacy.contains(name);
+            n_conn += usize::from(c);
+            row["connected"] = c.into();
+            row["attach_nodes"] = usize::from(c).into();
+        }
+        for node in before["nodes_key_x_z_powered"].as_array_mut().unwrap() {
+            let key = node[0].as_str().unwrap().to_string();
+            let on = graph.nodes.iter().any(|n| n.key == key && legacy_powered.contains(&n.id));
+            node[3] = on.into();
+        }
+        before["buildings_connected"] = n_conn.into();
+        before["buildings_attached"] = n_conn.into();
+        before["powered_node_count"] = legacy_powered.len().into();
+        let dir = std::path::PathBuf::from(dir);
+        for (name, v) in [("fixture_before.json", &before), ("fixture_after.json", &after)] {
+            std::fs::write(dir.join(name), serde_json::to_string_pretty(v).unwrap()).unwrap();
+        }
+    }
+}

@@ -120,12 +120,77 @@ fn ensure_scorch_target(
     field.last_upload_texels = 0;
 }
 
+/// Hot texels written by the last upload (byte offset, packed RGBA), sorted by offset.
+#[derive(Default)]
+struct ScorchUploadMemo {
+    texels: Vec<(usize, [u8; 4])>,
+    next: Vec<(usize, [u8; 4])>,
+    /// Hot texels per chunk as of its fire overlay's last change; a chunk whose overlay did not
+    /// change is not rescanned (idle chunks change every few seconds, not every frame).
+    by_chunk: std::collections::HashMap<IVec2, Vec<(usize, [u8; 4])>>,
+    seen: std::collections::HashSet<IVec2>,
+    /// Field size the per-chunk lists were built for (offsets depend on it).
+    dims: (u32, u32),
+}
+
+/// Re-uploads the scorch image only when the set of hot texels changed. With nothing burning the
+/// image stays untouched: writing it every frame re-uploaded the whole 640² texture each frame.
 fn sync_scorch_from_chunk_fire(
     mut images: ResMut<Assets<Image>>,
     mut field: ResMut<TerrainScorchField>,
-    chunks: Query<(&Chunk, &ChunkCellMatrix, Option<&ChunkFireOverlay>)>,
+    chunks: Query<(&Chunk, &ChunkCellMatrix, Option<Ref<ChunkFireOverlay>>)>,
+    mut memo: Local<ScorchUploadMemo>,
 ) {
     if field.image == Handle::default() || field.w == 0 || field.h == 0 {
+        return;
+    }
+    let w = field.w;
+    let h = field.h;
+    let memo = &mut *memo;
+    if memo.dims != (w, h) {
+        memo.by_chunk.clear();
+        memo.dims = (w, h);
+    }
+    memo.seen.clear();
+    for (chunk, matrix, overlay) in chunks.iter() {
+        let Some(overlay) = overlay else {
+            continue;
+        };
+        let coord = chunk.coord;
+        memo.seen.insert(coord);
+        if !overlay.is_changed() && memo.by_chunk.contains_key(&coord) {
+            continue;
+        }
+        let list = memo.by_chunk.entry(coord).or_default();
+        list.clear();
+        let sx = matrix.size.x as usize;
+        let sy = matrix.size.y as usize;
+        if sx == 0 || sy == 0 {
+            continue;
+        }
+        for (i, &heat) in overlay.heat.iter().enumerate().take(sx * sy) {
+            let px = pack_scorch_rgba(heat);
+            if px[3] == 0 && px[0] == 0 {
+                continue;
+            }
+            let wx = coord.x as i64 * sx as i64 + (i % sx) as i64;
+            let wy = coord.y as i64 * sy as i64 + (i / sx) as i64;
+            if wx < 0 || wy < 0 || wx >= w as i64 || wy >= h as i64 {
+                continue;
+            }
+            list.push((((wy as usize) * w as usize + wx as usize) * 4, px));
+        }
+    }
+    let seen = &memo.seen;
+    memo.by_chunk.retain(|c, _| seen.contains(c));
+    memo.next.clear();
+    for list in memo.by_chunk.values() {
+        memo.next.extend_from_slice(list);
+    }
+    memo.next.sort_unstable_by_key(|t| t.0);
+    // Ready after the first sync (even with no hot cells) so CPU land tint stays suppressed.
+    let first = field.last_upload_texels == 0;
+    if !first && memo.next == memo.texels {
         return;
     }
     let Some(mut img) = images.get_mut(&field.image) else {
@@ -134,56 +199,19 @@ fn sync_scorch_from_chunk_fire(
     let Some(data) = img.data.as_mut() else {
         return;
     };
-    // Clear then stamp hot cells — accumulation texture, not land bake.
-    data.fill(0);
-    let w = field.w;
-    let h = field.h;
-    let mut written = 0u32;
-    for (chunk, matrix, overlay) in chunks.iter() {
-        let Some(overlay) = overlay else {
-            continue;
-        };
-        if overlay.heat.is_empty() {
-            continue;
-        }
-        let sx = matrix.size.x as usize;
-        let sy = matrix.size.y as usize;
-        if sx == 0 || sy == 0 {
-            continue;
-        }
-        for y in 0..sy {
-            for x in 0..sx {
-                let i = y * sx + x;
-                let heat = overlay.heat.get(i).copied().unwrap_or(0.0);
-                if heat <= 0.0 {
-                    continue;
-                }
-                let wx = chunk.coord.x as isize * sx as isize + x as isize;
-                let wy = chunk.coord.y as isize * sy as isize + y as isize;
-                if wx < 0 || wy < 0 {
-                    continue;
-                }
-                let xu = wx as u32;
-                let yu = wy as u32;
-                if xu >= w || yu >= h {
-                    continue;
-                }
-                let o = ((yu * w + xu) * 4) as usize;
-                if o + 3 >= data.len() {
-                    continue;
-                }
-                let px = pack_scorch_rgba(heat);
-                data[o..o + 4].copy_from_slice(&px);
-                written = written.saturating_add(1);
-            }
+    // Patch the difference: clear last upload's texels, stamp the new ones.
+    for &(o, _) in &memo.texels {
+        if let Some(t) = data.get_mut(o..o + 4) {
+            t.fill(0);
         }
     }
-    img.asset_usage = RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD;
-    if let Some(d) = img.data.as_ref() {
-        img.data = Some(d.clone());
+    for &(o, px) in &memo.next {
+        if let Some(t) = data.get_mut(o..o + 4) {
+            t.copy_from_slice(&px);
+        }
     }
-    // Ready after first sync (even if no hot cells yet) so CPU land tint stays suppressed.
-    field.last_upload_texels = written.max(1);
+    std::mem::swap(&mut memo.texels, &mut memo.next);
+    field.last_upload_texels = (memo.texels.len() as u32).max(1);
     field.revision = field.revision.wrapping_add(1);
 }
 

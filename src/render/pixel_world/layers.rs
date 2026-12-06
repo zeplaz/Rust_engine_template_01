@@ -3,8 +3,9 @@
 //!
 //! - trees: [`VegetationExtractFrame`] rows (per-cell [`crate::systems::ecology::ChunkCellStand`]
 //!   codes — live stage, burning, burnt snags, regrowth, water) with the flat layer's own site
-//!   sampler and zoom ladder ([`VegLod`]); one mesh per sim chunk in view, rebuilt when that
-//!   chunk's cells change;
+//!   sampler, thinned continuously with zoom (nested: a zoom-out drops plants one by one, each
+//!   shrinking away, never a band swap); one mesh per sim chunk in view, rebuilt when that
+//!   chunk's cells or the zoom's density step change;
 //! - sites: `PlannedSite` / `ConstructionSite` / `SiteFootprint` — footprint columns by archetype,
 //!   height by phase and footprint size ([`derive_massing_floors`]);
 //! - ghost: [`ConstructionVisualRequests`] footprint tiles + **RO** `massing_columns` /
@@ -20,13 +21,16 @@ use bevy::prelude::*;
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::terrain::MeshBuf;
+use super::water_gpu::WaterSheetBound;
 use super::PIXEL_WORLD_RENDER_LAYER;
 use crate::construction::{derive_massing_floors, ConstructionVisualRequests, FootprintTileColorKind};
 use crate::gui::WorldPresentationMode;
 use crate::render::extraction::{VegExtractRow, VegetationExtractFrame};
 use crate::render::world_map_front_mesh::FrontOverlaySources;
 use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
-use crate::render::world_map_vegetation_mesh::{sample_row_instances, Cover, Variation, VegInstance, VegLod};
+use crate::render::world_map_vegetation_mesh::{
+    sample_row_instances_thinned, thin_keep_fraction, Cover, DeadTreeLook, Variation, VegInstance,
+};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint};
 use crate::terrain::generation::ChunkCellMatrix;
 use crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
@@ -78,53 +82,34 @@ pub(crate) struct TreeChunkSlot {
 pub(crate) struct TreeLayerState {
     material: Option<Handle<StandardMaterial>>,
     chunks: HashMap<IVec2, TreeChunkSlot>,
-    /// Reused site buffer for chunk rebuilds.
-    scratch: Vec<VegInstance>,
-    /// Last veg LOD band (hysteresis — stops Fine↔Tree density pop on zoom wobble).
-    held_lod: Option<VegLod>,
+    /// Reused site buffer for chunk rebuilds (instance, fade).
+    scratch: Vec<(VegInstance, f32)>,
 }
 
-/// Chunk meshes rebuilt per frame (nearest first); the rest wait a frame.
+/// Chunk meshes rebuilt per frame (nearest first); far view is culled — no full-map thrash.
 const TREE_CHUNKS_PER_FRAME: usize = 48;
-/// When the LOD band actually changes, remesh many chunks in one frame so the forest
-/// does not crawl Fine→Tree over many frames (looks like trees popping in/out).
-const TREE_CHUNKS_LOD_BURST: usize = 256;
+/// Density steps per octave of keep fraction: a chunk remeshes when the zoom moves the keep
+/// fraction ~9 % (fading plants grow / shrink over ~3 such steps, so zoom reads as continuous).
+const KEEP_STEPS_PER_OCTAVE: f32 = 8.0;
 
-/// Crown / trunk sizes scale with the sampling step so a coarse band still reads as forest.
-fn step_scale(step: u32) -> f32 {
-    match step {
-        0 | 1 => 1.0,
-        2 => 1.7,
-        4 => 3.0,
-        _ => 5.5,
-    }
+/// Quantised keep fraction (the remesh key and the density actually drawn).
+fn keep_step(px_per_tile: f32) -> (i32, f32) {
+    let keep = thin_keep_fraction(px_per_tile);
+    let step = (keep.log2() * KEEP_STEPS_PER_OCTAVE).round() as i32;
+    (step, (step as f32 / KEEP_STEPS_PER_OCTAVE).exp2())
 }
 
-/// Soft scale inside a held LOD band so crowns ease toward the neighboring band's size
-/// before density flips (less of a hard pop at Fine↔Tree / Tree↔Blob edges).
-fn tree_display_scale(px: f32, lod: VegLod) -> f32 {
-    let base = step_scale(lod.step_tiles().max(1));
-    match lod {
-        VegLod::Fine => {
-            // Enter Fine at ~11.5; exit toward Tree at 8.5. Blend size down→up into Tree's 1.7.
-            let t = ((px - 8.5) / (16.0 - 8.5)).clamp(0.0, 1.0);
-            1.7 + (base - 1.7) * t
-        }
-        VegLod::Tree => {
-            let t = ((px - 3.3) / (11.5 - 3.3)).clamp(0.0, 1.0);
-            2.6 + (1.15 - 2.6) * t
-        }
-        VegLod::Blob => {
-            let t = ((px - 0.95) / (4.6 - 0.95)).clamp(0.0, 1.0);
-            4.2 + (2.2 - 4.2) * t
-        }
-        VegLod::Wash => 5.5,
-    }
+/// Crown / trunk scale for a kept share of sites: fewer plants, bigger ones, so a far forest keeps
+/// its cover (1 at full density, ~1.7 at 1/4, ~3 at 1/16, ~5.3 at 1/64 — the old band sizes,
+/// now continuous).
+fn crown_scale(keep: f32) -> f32 {
+    keep.clamp(1e-3, 1.0).powf(-0.4)
 }
 
 const TRUNK_COL: [f32; 3] = [0.30, 0.21, 0.13];
 const CHAR_COL: [f32; 3] = [0.11, 0.09, 0.08];
-const BLEACH_COL: [f32; 3] = [0.58, 0.54, 0.48];
+/// Earthy root plate of a fallen flood-killed tree.
+const DEAD_ROOT_COL: [f32; 3] = [0.30, 0.23, 0.16];
 const GRASS_COL: [f32; 3] = [0.50, 0.64, 0.26];
 const SAPLING_COL: [f32; 3] = [0.45, 0.78, 0.28];
 
@@ -217,15 +202,25 @@ fn push_tree(buf: &mut MeshBuf, table: &VegSpeciesTable, inst: &VegInstance, bas
             p.bx(buf, (0.0, 0.0), th, 0.7 * arm, 0.42 * kj * hs, 0.5 * kj * hs, CHAR_COL, false);
         }
         Cover::Dead => {
-            // Bleached standing dead (vs charred Burnt): grey trunk with bare arms.
+            // Flood-killed (vs charred Burnt): bare brown-to-bleached snag, or a fallen log with
+            // its root plate up. No crown either way.
             let sh = fire_shape();
             let hs = sh.height / 1.6;
+            let look = DeadTreeLook::of(inst.rand);
             let tw = 0.85 * sh.trunk_width * kj;
-            p.bx(buf, (0.0, 0.0), tw, tw, 0.0, 0.9 * kj * hs, BLEACH_COL, false);
-            let arm = 0.7 * sh.crown_width * kj;
-            let th = 0.07 * kj;
-            p.bx(buf, (0.0, 0.0), arm, th, 0.62 * kj * hs, 0.68 * kj * hs, BLEACH_COL, false);
-            p.bx(buf, (0.0, 0.0), th, 0.7 * arm, 0.46 * kj * hs, 0.52 * kj * hs, BLEACH_COL, false);
+            if look.fallen {
+                let len = 0.9 * kj * hs;
+                let (w, d, off) = if look.along_x { (len, tw, (0.5 * len, 0.0)) } else { (tw, len, (0.0, 0.5 * len)) };
+                p.bx(buf, off, w, d, 0.0, tw, look.bark, false);
+                let plate = 2.6 * tw;
+                p.bx(buf, (0.0, 0.0), plate, plate, 0.0, 1.8 * tw, DEAD_ROOT_COL, false);
+            } else {
+                p.bx(buf, (0.0, 0.0), tw, tw, 0.0, 0.9 * kj * hs, look.bark, false);
+                let arm = 0.7 * sh.crown_width * kj;
+                let th = 0.07 * kj;
+                p.bx(buf, (0.0, 0.0), arm, th, 0.62 * kj * hs, 0.68 * kj * hs, look.bark, false);
+                p.bx(buf, (0.0, 0.0), th, 0.7 * arm, 0.46 * kj * hs, 0.52 * kj * hs, look.bark, false);
+            }
         }
         Cover::Regrowth => {
             // Small bright sapling: thin stem, light crown.
@@ -236,48 +231,42 @@ fn push_tree(buf: &mut MeshBuf, table: &VegSpeciesTable, inst: &VegInstance, bas
 }
 
 /// Voxel trees for one extract row (one sim chunk). Sites come from the same sampler as the flat layer
-/// ([`sample_row_instances`]), so a plant keeps its tile, species and rand across the view toggle.
+/// ([`sample_row_instances_thinned`]), so a plant keeps its tile, species and rand across the view toggle.
 pub(crate) fn build_tree_chunk(
     row: &VegExtractRow,
     chunk: UVec2,
-    lod: VegLod,
     field: &PixelWorldTerrainField,
     table: &VegSpeciesTable,
-    scratch: &mut Vec<VegInstance>,
+    scratch: &mut Vec<(VegInstance, f32)>,
     px_per_tile: f32,
 ) -> MeshBuf {
     let mut buf = MeshBuf::default();
-    // Prefer per-cell stand codes when ready; otherwise sample from row density so trees
-    // appear as soon as extract + terrain field are up (not only after stand.render lands).
-    let step = match lod {
-        VegLod::Wash => 8,
-        other => other.step_tiles().max(1),
-    };
-    let k = tree_display_scale(px_per_tile, lod);
+    let (_, keep) = keep_step(px_per_tile);
+    let k = crown_scale(keep);
     scratch.clear();
-    sample_row_instances(row, chunk, step, scratch);
-    for inst in scratch.iter() {
+    sample_row_instances_thinned(row, chunk, keep, scratch);
+    for (inst, fade) in scratch.iter() {
         let Some(i) = field.index(inst.pos.x.floor() as i32, inst.pos.y.floor() as i32) else {
             continue;
         };
-        if field.water[i].is_finite() {
-            continue;
-        }
-        push_tree(&mut buf, table, inst, field.ground[i], k);
+        // Flood water does not remove a tree: it stands on the ground and the water sheet hides
+        // what is under the surface (crowns of tall timber stay above a shallow flood). Ecology
+        // decides its fate: swept stands turn Bare, drowned ones turn Dead (both via the cell
+        // codes). Rivers and lakes carry no stands (`footprint_wet` on the static class).
+        push_tree(&mut buf, table, inst, field.ground[i], k * fade);
     }
     buf
 }
 
-fn tree_chunk_key(row: &VegExtractRow, lod: VegLod, field_rev: u64, scale_bucket: u64) -> u64 {
+fn tree_chunk_key(row: &VegExtractRow, keep_step: i32, field_rev: u64) -> u64 {
     let burn = if row.burn_active { u64::from(row.frame_index / 3) + 1 } else { 0 };
     mix64(
         u64::from(row.cells_rev)
             ^ u64::from(row.species_rev).wrapping_mul(0xD6E8_FEB8_6659_FD93)
-            ^ (lod as u64) << 32
             ^ burn << 40
             ^ field_rev.wrapping_mul(0x9E37_79B9)
             ^ ((row.modifiers.mean_density.clamp(0.0, 1.0) * 16.0) as u64) << 56
-            ^ scale_bucket.wrapping_mul(0xC2B2_AE3D_27D4_EB4F),
+            ^ (keep_step as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F),
     )
 }
 
@@ -320,9 +309,7 @@ pub(crate) fn sync_pixel_world_trees(
         .map(|m| m.size)
         .filter(|s| s.x > 0 && s.y > 0)
         .unwrap_or(UVec2::splat(CHUNK_TILES_SIM));
-    let lod = VegLod::select(cam.px_per_tile, state.held_lod);
-    let lod_changed = state.held_lod.is_some_and(|h| h != lod);
-    state.held_lod = Some(lod);
+    let (keep_step, _) = keep_step(cam.px_per_tile);
     let material = state
         .material
         .get_or_insert_with(|| {
@@ -362,17 +349,13 @@ pub(crate) fn sync_pixel_world_trees(
         k
     });
 
-    let mut budget = if lod_changed {
-        TREE_CHUNKS_LOD_BURST.max(wanted.len())
-    } else {
-        TREE_CHUNKS_PER_FRAME
-    };
-    // Coarse crown-scale buckets (~0.25 steps) so zoom eases size without thrashing every frame.
-    let scale_bucket = (tree_display_scale(cam.px_per_tile, lod) * 4.0).round() as u64;
+    // Density steps are small (~9 %), so a chunk a step behind still matches its neighbours: the
+    // per-frame budget (nearest first) is enough; no burst remesh of the whole view.
+    let mut budget = TREE_CHUNKS_PER_FRAME;
     for (_, row) in wanted {
         // Trees stand on `field.ground` only: key on the ground revision. `revision` bumps on
         // every water rebuild, which re-meshed every tree chunk per water tick (flicker).
-        let key = tree_chunk_key(row, lod, field.ground_revision, scale_bucket);
+        let key = tree_chunk_key(row, keep_step, field.ground_revision);
         if state.chunks.get(&row.coord).is_some_and(|s| s.key == key) {
             continue;
         }
@@ -383,7 +366,6 @@ pub(crate) fn sync_pixel_world_trees(
         let buf = build_tree_chunk(
             row,
             chunk,
-            lod,
             field.as_ref(),
             &table,
             &mut state.scratch,
@@ -479,9 +461,10 @@ fn archetype_look(a: SiteArchetype) -> ([f32; 3], [f32; 3], f32) {
         SiteArchetype::Factory => ([0.58, 0.60, 0.62], [0.36, 0.38, 0.42], 2.6),
         SiteArchetype::PowerPlant => ([0.64, 0.62, 0.56], [0.30, 0.30, 0.32], 3.4),
         SiteArchetype::RailDepot => ([0.52, 0.44, 0.36], [0.34, 0.30, 0.28], 1.6),
-        SiteArchetype::MilitaryBase => ([0.44, 0.49, 0.34], [0.32, 0.36, 0.25], 1.6),
+        SiteArchetype::MilitaryBase => ([0.44, 0.49, 0.34], [0.32, 0.36, 0.25], 1.4),
         SiteArchetype::Airbase => ([0.50, 0.52, 0.48], [0.38, 0.40, 0.36], 2.0),
-        SiteArchetype::RadarSite | SiteArchetype::SensorPost => ([0.72, 0.74, 0.76], [0.55, 0.57, 0.60], 1.0),
+        // EW / sensor pads are low yards — silhouette height comes from props (mast / dish).
+        SiteArchetype::RadarSite | SiteArchetype::SensorPost => ([0.62, 0.64, 0.66], [0.48, 0.50, 0.52], 0.85),
         SiteArchetype::TrenchLine => ([0.34, 0.27, 0.19], [0.30, 0.24, 0.17], 0.3),
         SiteArchetype::BunkerComplex => ([0.58, 0.58, 0.54], [0.46, 0.46, 0.43], 1.0),
         SiteArchetype::DefensiveWall => ([0.62, 0.60, 0.57], [0.52, 0.50, 0.48], 1.4),
@@ -493,14 +476,27 @@ fn archetype_look(a: SiteArchetype) -> ([f32; 3], [f32; 3], f32) {
     }
 }
 
-/// Height fraction + colour override per phase (`None` = archetype colours).
-fn phase_look(p: SiteConstructionPhase) -> (f32, Option<[f32; 3]>, f32) {
+/// Ochre of a structure still going up (blends toward the archetype colours as it completes).
+const BUILD_TINT: [f32; 3] = [0.82, 0.66, 0.32];
+/// Shell height fraction when the structural stage starts / ends.
+const BUILD_FRAC_START: f32 = 0.12;
+const BUILD_FRAC_END: f32 = 0.9;
+
+/// Height fraction + colour override per phase (`None` = archetype colours). `progress` is the
+/// site's progress within its current phase (`SiteStageProgress`, 0..1): the shell rises with it
+/// during `UnderConstruction` instead of sitting at a fixed height until it flips to built.
+fn phase_look(p: SiteConstructionPhase, progress: f32) -> (f32, Option<[f32; 3]>, f32) {
+    let t = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
     match p {
         SiteConstructionPhase::Planned | SiteConstructionPhase::Surveying => (0.0, Some([0.92, 0.84, 0.36]), 1.0),
         SiteConstructionPhase::Clearing => (0.0, Some([0.48, 0.36, 0.22]), 1.0),
         SiteConstructionPhase::Foundation => (0.0, Some([0.66, 0.66, 0.63]), 1.0),
-        SiteConstructionPhase::UnderConstruction => (0.55, Some([0.82, 0.66, 0.32]), 1.0),
-        SiteConstructionPhase::Provisioning => (0.9, None, 1.0),
+        SiteConstructionPhase::UnderConstruction => (
+            BUILD_FRAC_START + (BUILD_FRAC_END - BUILD_FRAC_START) * t,
+            Some(BUILD_TINT),
+            1.0,
+        ),
+        SiteConstructionPhase::Provisioning => (BUILD_FRAC_END + (1.0 - BUILD_FRAC_END) * t, None, 1.0),
         SiteConstructionPhase::Operational => (1.0, None, 1.0),
         SiteConstructionPhase::Damaged => (0.7, None, 0.45),
         SiteConstructionPhase::Offline => (1.0, None, 0.7),
@@ -513,6 +509,7 @@ fn phase_look(p: SiteConstructionPhase) -> (f32, Option<[f32; 3]>, f32) {
 pub(crate) fn site_vertical_extent<'a>(
     planned: &PlannedSite,
     site: &ConstructionSite,
+    progress: f32,
     tiles: impl Iterator<Item = &'a IVec2>,
     field: &PixelWorldTerrainField,
 ) -> Option<(f32, f32)> {
@@ -533,11 +530,12 @@ pub(crate) fn site_vertical_extent<'a>(
     let (_, _, full) = archetype_look(planned.archetype);
     let floors = derive_massing_floors(n, None);
     let full = full * (1.0 + 0.25 * f32::from(floors.saturating_sub(1)));
-    let (frac, _, _) = phase_look(site.phase);
-    // Slabs (planned / clearing / foundation) sit just over the ground; the rest stand up.
+    let (frac, _, _) = phase_look(site.phase, progress);
+    // Slabs (planned / clearing / foundation) sit just over the ground; the rest stand up. The
+    // foundation slab thickens as it is poured.
     let height = if frac <= 0.0 {
         match site.phase {
-            SiteConstructionPhase::Foundation => 0.3,
+            SiteConstructionPhase::Foundation => 0.12 + 0.18 * progress.clamp(0.0, 1.0),
             _ => 0.12,
         }
     } else {
@@ -565,7 +563,12 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
     mode: Option<Res<WorldPresentationMode>>,
     cam: Res<PixelWorldCameraFrame>,
     field: Res<PixelWorldTerrainField>,
-    sites: Query<(&PlannedSite, &ConstructionSite, &SiteFootprint)>,
+    sites: Query<(
+        &PlannedSite,
+        &ConstructionSite,
+        &SiteFootprint,
+        Option<&crate::construction::SiteStageProgress>,
+    )>,
     mut out: ResMut<PixelWorldSitePickBoxes>,
 ) {
     if !pixel_world_on(&mode, &cam, &field) {
@@ -575,8 +578,9 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         return;
     }
     let mut boxes = Vec::new();
-    for (planned, site, fp) in &sites {
-        let Some((lo, hi)) = site_vertical_extent(planned, site, fp.tiles.iter(), &field) else {
+    for (planned, site, fp, stage) in &sites {
+        let progress = stage.map_or(0.0, |s| s.progress);
+        let Some((lo, hi)) = site_vertical_extent(planned, site, progress, fp.tiles.iter(), &field) else {
             continue;
         };
         let (mut mn, mut mx) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
@@ -676,6 +680,321 @@ fn power_building_look(catalog_id: Option<&str>) -> PowerBuildingLook {
         PowerBuildingLook::Thermal // tall stack stands in for tower until a nacelle prop ships
     } else {
         PowerBuildingLook::Thermal
+    }
+}
+
+/// Catalog-id → air-defence / military pad silhouette (placeholder, IRL-readable).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdBuildingLook {
+    EarlyWarningRadar,
+    SamMedium,
+    Shorad,
+    AbmTerminal,
+    MissileBattery,
+    GenericMilitary,
+}
+
+#[must_use]
+fn ad_building_look(catalog_id: Option<&str>) -> AdBuildingLook {
+    let id = catalog_id.unwrap_or("").to_ascii_lowercase();
+    if id.contains("radar") || id.contains("early_warning") {
+        AdBuildingLook::EarlyWarningRadar
+    } else if id.contains("shorad") {
+        AdBuildingLook::Shorad
+    } else if id.contains("abm") {
+        AdBuildingLook::AbmTerminal
+    } else if id.contains("sam") {
+        AdBuildingLook::SamMedium
+    } else if id.contains("missile") || id.contains("battery") || id.contains("tel") {
+        AdBuildingLook::MissileBattery
+    } else {
+        AdBuildingLook::GenericMilitary
+    }
+}
+
+/// Stacked lattice mast (search / EW radar tower).
+fn push_radar_mast(buf: &mut MeshBuf, c: Vec2, base: f32, dim: f32, height: f32) {
+    let steel = [0.72, 0.74, 0.78];
+    let steps = 5u32;
+    for i in 0..steps {
+        let t0 = i as f32 / steps as f32;
+        let t1 = (i + 1) as f32 / steps as f32;
+        let w = 0.10 - 0.012 * i as f32;
+        column(
+            buf,
+            c.x - w,
+            c.y - w,
+            c.x + w,
+            c.y + w,
+            base + height * t0,
+            base + height * t1,
+            shade(steel, dim, 1.0),
+            shade(steel, dim * 0.82, 1.0),
+        );
+    }
+}
+
+/// Flat-panel AESA / dish face at the top of a mast (reads as rotating search face).
+fn push_radar_face(buf: &mut MeshBuf, c: Vec2, base: f32, dim: f32, mast_h: f32) {
+    let face = [0.55, 0.78, 0.92];
+    let frame = [0.35, 0.38, 0.40];
+    let y0 = base + mast_h;
+    // Panel face (thin, wide) — like a billboard AESA.
+    column(
+        buf,
+        c.x - 0.55,
+        c.y - 0.06,
+        c.x + 0.55,
+        c.y + 0.06,
+        y0,
+        y0 + 0.85,
+        shade(face, dim, 1.0),
+        shade(frame, dim * 0.9, 1.0),
+    );
+    // Counterweight boom behind the face.
+    column(
+        buf,
+        c.x - 0.08,
+        c.y - 0.35,
+        c.x + 0.08,
+        c.y + 0.05,
+        y0 + 0.25,
+        y0 + 0.45,
+        shade(frame, dim, 1.0),
+        shade(frame, dim * 0.85, 1.0),
+    );
+}
+
+/// Angled box TEL (Patriot / S-300 style canister bank).
+fn push_tel_box(
+    buf: &mut MeshBuf,
+    c: Vec2,
+    base: f32,
+    dim: f32,
+    dx: f32,
+    dy: f32,
+    yaw_sign: f32,
+) {
+    let olive = [0.38, 0.42, 0.30];
+    let trim = [0.22, 0.24, 0.18];
+    // Stepped boxes climb away from the pad → “elevated” launcher look without real rotation.
+    let ox = c.x + dx;
+    let oy = c.y + dy;
+    for (i, (lo, hi, stretch)) in [
+        (0.0_f32, 0.45, 0.55),
+        (0.45, 0.95, 0.70),
+        (0.95, 1.55, 0.85),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let along = yaw_sign * (0.12 * i as f32);
+        column(
+            buf,
+            ox - 0.22 + along,
+            oy - stretch * 0.5,
+            ox + 0.22 + along,
+            oy + stretch * 0.5,
+            base + lo,
+            base + hi,
+            shade(olive, dim, 1.0),
+            shade(trim, dim * 0.88, 1.0),
+        );
+    }
+}
+
+fn push_ad_building_props(
+    buf: &mut MeshBuf,
+    catalog_id: Option<&str>,
+    origin: Vec2,
+    hi: f32,
+    dim: f32,
+) {
+    let look = ad_building_look(catalog_id);
+    let pad = [0.40, 0.38, 0.32];
+    let olive = [0.36, 0.40, 0.28];
+    let steel = [0.58, 0.60, 0.62];
+    match look {
+        AdBuildingLook::EarlyWarningRadar => {
+            // Yard pad + tall lattice mast + AESA face (IRL: 59N6 / AN/TPS-class silhouette).
+            column(
+                buf,
+                origin.x - 0.7,
+                origin.y - 0.7,
+                origin.x + 0.7,
+                origin.y + 0.7,
+                hi,
+                hi + 0.25,
+                shade(pad, dim, 1.0),
+                shade(pad, dim * 0.85, 1.0),
+            );
+            push_radar_mast(buf, origin, hi + 0.25, dim, 4.2);
+            push_radar_face(buf, origin, hi + 0.25, dim, 4.2);
+            // Equipment shelter at the foot.
+            column(
+                buf,
+                origin.x + 0.55,
+                origin.y - 0.35,
+                origin.x + 1.15,
+                origin.y + 0.35,
+                hi,
+                hi + 0.7,
+                shade(olive, dim, 1.0),
+                shade(olive, dim * 0.85, 1.0),
+            );
+        }
+        AdBuildingLook::SamMedium => {
+            // Concrete apron + organic FC dish + 3 angled TELs (IRL: Patriot / S-300 battery).
+            column(
+                buf,
+                origin.x - 1.1,
+                origin.y - 1.0,
+                origin.x + 1.1,
+                origin.y + 1.0,
+                hi,
+                hi + 0.18,
+                shade(pad, dim, 1.0),
+                shade(pad, dim * 0.85, 1.0),
+            );
+            push_radar_mast(buf, origin + Vec2::new(-0.75, 0.55), hi + 0.18, dim, 1.8);
+            push_radar_face(buf, origin + Vec2::new(-0.75, 0.55), hi + 0.18, dim, 1.8);
+            push_tel_box(buf, origin, hi + 0.18, dim, 0.55, -0.15, 1.0);
+            push_tel_box(buf, origin, hi + 0.18, dim, 0.05, 0.55, -1.0);
+            push_tel_box(buf, origin, hi + 0.18, dim, -0.35, -0.55, 1.0);
+        }
+        AdBuildingLook::Shorad => {
+            // Low turret hull + twin short tubes + cupola radar (IRL: Pantsir / C-RAM).
+            column(
+                buf,
+                origin.x - 0.55,
+                origin.y - 0.55,
+                origin.x + 0.55,
+                origin.y + 0.55,
+                hi,
+                hi + 0.55,
+                shade(olive, dim, 1.0),
+                shade(olive, dim * 0.85, 1.0),
+            );
+            column(
+                buf,
+                origin.x - 0.28,
+                origin.y - 0.28,
+                origin.x + 0.28,
+                origin.y + 0.28,
+                hi + 0.55,
+                hi + 1.05,
+                shade(steel, dim, 1.0),
+                shade(steel, dim * 0.85, 1.0),
+            );
+            for dx in [-0.18, 0.18] {
+                column(
+                    buf,
+                    origin.x + dx - 0.07,
+                    origin.y - 0.05,
+                    origin.x + dx + 0.07,
+                    origin.y + 0.85,
+                    hi + 0.85,
+                    hi + 1.15,
+                    shade([0.25, 0.26, 0.22], dim, 1.0),
+                    shade([0.18, 0.19, 0.16], dim, 1.0),
+                );
+            }
+            // Sensor ball / FC dish on the turret roof.
+            column(
+                buf,
+                origin.x - 0.14,
+                origin.y - 0.14,
+                origin.x + 0.14,
+                origin.y + 0.14,
+                hi + 1.05,
+                hi + 1.45,
+                shade([0.50, 0.72, 0.88], dim, 1.0),
+                shade(steel, dim * 0.9, 1.0),
+            );
+        }
+        AdBuildingLook::AbmTerminal => {
+            // Vertical silo bank + bunker (IRL: THAAD / A-135 terminal pad).
+            column(
+                buf,
+                origin.x - 0.9,
+                origin.y - 0.7,
+                origin.x + 0.9,
+                origin.y + 0.7,
+                hi,
+                hi + 0.35,
+                shade(pad, dim, 1.0),
+                shade(pad, dim * 0.85, 1.0),
+            );
+            for (i, (dx, dy)) in [(-0.35, -0.2), (0.0, -0.2), (0.35, -0.2), (-0.18, 0.25), (0.18, 0.25)]
+                .into_iter()
+                .enumerate()
+            {
+                let h = 2.2 + 0.15 * (i % 2) as f32;
+                column(
+                    buf,
+                    origin.x + dx - 0.14,
+                    origin.y + dy - 0.14,
+                    origin.x + dx + 0.14,
+                    origin.y + dy + 0.14,
+                    hi + 0.35,
+                    hi + 0.35 + h,
+                    shade(olive, dim, 1.0),
+                    shade([0.22, 0.24, 0.18], dim, 1.0),
+                );
+            }
+            push_radar_mast(buf, origin + Vec2::new(0.85, 0.55), hi + 0.35, dim, 2.4);
+            push_radar_face(buf, origin + Vec2::new(0.85, 0.55), hi + 0.35, dim, 2.4);
+        }
+        AdBuildingLook::MissileBattery => {
+            // Strike TEL pad: bunker + long angled rail (scud / cruise launcher).
+            column(
+                buf,
+                origin.x - 0.45,
+                origin.y - 0.45,
+                origin.x + 0.45,
+                origin.y + 0.45,
+                hi,
+                hi + 0.55,
+                shade(olive, dim, 1.0),
+                shade(olive, dim * 0.85, 1.0),
+            );
+            push_tel_box(buf, origin, hi + 0.55, dim, 0.15, 0.0, 1.0);
+            column(
+                buf,
+                origin.x - 0.06,
+                origin.y - 0.2,
+                origin.x + 0.06,
+                origin.y + 1.1,
+                hi + 0.9,
+                hi + 1.15,
+                shade([0.50, 0.48, 0.40], dim, 1.0),
+                shade([0.35, 0.34, 0.28], dim, 1.0),
+            );
+        }
+        AdBuildingLook::GenericMilitary => {
+            column(
+                buf,
+                origin.x - 0.35,
+                origin.y - 0.35,
+                origin.x + 0.35,
+                origin.y + 0.35,
+                hi,
+                hi + 0.5,
+                shade(olive, dim, 1.0),
+                shade(olive, dim * 0.85, 1.0),
+            );
+            column(
+                buf,
+                origin.x - 0.08,
+                origin.y - 0.25,
+                origin.x + 0.08,
+                origin.y + 0.45,
+                hi + 0.5,
+                hi + 1.4,
+                shade([0.55, 0.52, 0.42], dim, 1.0),
+                shade([0.40, 0.38, 0.30], dim, 1.0),
+            );
+        }
     }
 }
 
@@ -843,6 +1162,7 @@ fn build_site(
     buf: &mut MeshBuf,
     planned: &PlannedSite,
     site: &ConstructionSite,
+    progress: f32,
     fp: &SiteFootprint,
     field: &PixelWorldTerrainField,
     mask: Option<&super::DestructionMaskBook>,
@@ -872,15 +1192,25 @@ fn build_site(
     if tiles.is_empty() {
         return;
     }
-    let Some((lo, hi)) = site_vertical_extent(planned, site, tiles.iter(), field) else {
+    let Some((lo, hi)) = site_vertical_extent(planned, site, progress, tiles.iter(), field) else {
         return;
     };
     let (wall, roof, _) = archetype_look(planned.archetype);
-    let (frac, tint, dim) = phase_look(site.phase);
+    let (frac, tint, dim) = phase_look(site.phase, progress);
     let night_dim = crate::render::site_night_dim(night_factor, powered);
     let dim = dim * night_dim;
-    let wall = tint.unwrap_or(wall);
-    let roof = tint.map(|c| [c[0] * 0.9, c[1] * 0.9, c[2] * 0.9]).unwrap_or(roof);
+    // While the shell goes up its ochre blends toward the finished colours (half-way by the end
+    // of the structural stage; Provisioning is already in archetype colours).
+    let mix3 = |a: [f32; 3], b: [f32; 3], k: f32| {
+        [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+    };
+    let build_k = if site.phase == SiteConstructionPhase::UnderConstruction {
+        0.5 * progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let wall = tint.map_or(wall, |c| mix3(c, wall, build_k));
+    let roof = tint.map_or(roof, |c| mix3([c[0] * 0.9, c[1] * 0.9, c[2] * 0.9], roof, build_k));
     let side = shade(wall, dim * 0.92, 1.0);
     let cap = shade(roof, dim, 1.0);
     let rubble = shade([0.42, 0.38, 0.33], dim, 1.0);
@@ -910,7 +1240,7 @@ fn build_site(
         }
     }
     // Masts / stacks / power props read the archetype at a glance once the shell stands.
-    if frac >= 0.9 {
+    if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
         let o = tiles.iter().copied().min_by_key(|t| (t.y, t.x)).unwrap_or_default();
         let c = Vec2::new(o.x as f32 + 0.5, o.y as f32 + 0.5);
         let mast = |buf: &mut MeshBuf, w: f32, h: f32, col: [f32; 3]| {
@@ -920,25 +1250,14 @@ fn build_site(
             SiteArchetype::PowerPlant => {
                 push_power_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim, &tiles);
             }
-            SiteArchetype::RadarSite => mast(buf, 0.08, 3.5, [0.80, 0.82, 0.85]),
-            SiteArchetype::SensorPost => mast(buf, 0.06, 2.4, [0.80, 0.82, 0.85]),
+            SiteArchetype::RadarSite | SiteArchetype::SensorPost => {
+                push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
+            }
             SiteArchetype::Airbase => mast(buf, 0.12, 2.8, [0.70, 0.72, 0.68]),
             SiteArchetype::Factory => mast(buf, 0.14, 1.6, [0.50, 0.40, 0.34]),
-            // Missile pad placeholder: low bunker + angled launcher rail.
+            // SAM / SHORAD / ABM / TEL pads — catalog picks the IRL-ish silhouette.
             SiteArchetype::MilitaryBase => {
-                mast(buf, 0.22, 0.55, [0.38, 0.40, 0.32]);
-                let rail = [0.55, 0.52, 0.42];
-                column(
-                    buf,
-                    c.x - 0.08,
-                    c.y - 0.35,
-                    c.x + 0.08,
-                    c.y + 0.55,
-                    hi + 0.5,
-                    hi + 1.8,
-                    shade(rail, dim, 1.0),
-                    shade(rail, dim * 0.85, 1.0),
-                );
+                push_ad_building_props(buf, planned.catalog_id.as_deref(), c, hi, dim);
             }
             _ => {}
         }
@@ -949,7 +1268,7 @@ fn build_site(
         let win = shade([1.0, 0.82, 0.45], 1.0, glow);
         for t in tiles.iter().take(6) {
             let (x0, y0) = (t.x as f32 + 0.2, t.y as f32 + 0.15);
-            let (x1, y1) = (t.x as f32 + 0.8, t.y as f32 + 0.28);
+            let (x1, _y1) = (t.x as f32 + 0.8, t.y as f32 + 0.28);
             let h = top_of(t);
             let mid = (lo + h) * 0.55;
             buf.quad(
@@ -1020,6 +1339,7 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::DamBody>,
         Option<&crate::construction::SiteColumnIntegrity>,
         Option<&crate::construction::DestructibleDamage>,
+        Option<&crate::construction::SiteStageProgress>,
     )>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -1050,13 +1370,15 @@ pub(crate) fn sync_pixel_world_sites(
     let night_rev = night.as_ref().map_or(0, |n| n.revision);
     let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
     let mut key = mix64(field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev);
-    for (e, planned, site, fp, dam, cols, damage) in &sites {
+    for (e, planned, site, fp, dam, cols, damage, stage) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
             .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
         let ph = dam.filter(|d| d.powerhouse).map_or(0, |d| 1 + (d.powerhouse_integrity_01 * 20.0) as u64) << 40;
+        // Build progress in 5 % steps re-meshes the shell as it rises.
+        let built = stage.map_or(0u64, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64) << 24;
         key = mix64(
-            key ^ dmg ^ ph ^ e.to_bits()
+            key ^ dmg ^ ph ^ built ^ e.to_bits()
                 ^ (site.phase as u64) << 48
                 ^ (planned.archetype as u64) << 56
                 ^ (fp.tiles.len() as u64) << 32
@@ -1071,7 +1393,8 @@ pub(crate) fn sync_pixel_world_sites(
     let mask_ref = mask.as_deref();
     let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
     let dark = night.as_ref().map(|n| n.dark_world_xy.as_slice()).unwrap_or(&[]);
-    for (_, planned, site, fp, dam, cols, damage) in &sites {
+    for (_, planned, site, fp, dam, cols, damage, stage) in &sites {
+        let progress = stage.map_or(0.0, |s| s.progress);
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
         let mut acc = Vec2::ZERO;
         for t in &fp.tiles {
@@ -1093,6 +1416,7 @@ pub(crate) fn sync_pixel_world_sites(
             &mut buf,
             planned,
             site,
+            progress,
             fp,
             field.as_ref(),
             mask_ref,
@@ -1102,8 +1426,8 @@ pub(crate) fn sync_pixel_world_sites(
         );
         // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
         if dam.is_some_and(|d| d.powerhouse) {
-            let (frac, _, dim) = phase_look(site.phase);
-            if frac >= 0.9 {
+            let (frac, _, dim) = phase_look(site.phase, progress);
+            if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
                 let dim = dim * crate::render::site_night_dim(night_factor, powered);
                 let integrity = dam.map_or(1.0, |d| d.powerhouse_integrity_01);
                 push_dam_powerhouse(&mut buf, &fp.tiles, field.as_ref(), dim, integrity);
@@ -1325,6 +1649,9 @@ pub struct PixelWorldFrontLayer;
 #[derive(Default)]
 pub(crate) struct FrontLayerState {
     key: Option<u64>,
+    /// `field.revision` the overlay last draped on, and when (`Time::elapsed_secs`).
+    drape_rev: u64,
+    drape_at: f32,
     material: Option<Handle<StandardMaterial>>,
     mesh: Option<Handle<Mesh>>,
     entity: Option<Entity>,
@@ -1335,8 +1662,124 @@ pub(crate) struct FrontLayerState {
 const DRAPE_MAX_EDGE: f32 = 1.0;
 /// Overlay lift above the surface (world units); the 2D layer's z order adds a little more.
 const DRAPE_LIFT: f32 = 0.35;
-/// Roads / rails sit just over the ground.
-pub(super) const PATH_LIFT: f32 = 0.06;
+/// Slowest re-drape of the front overlay for water motion alone (seconds).
+const FRONT_WATER_REDRAPE_S: f32 = 2.0;
+/// Roads / rails sit just over the ground. Must clear a film the GPU draws but the CPU field
+/// calls dry (depth under `WET_DEPTH_M`): `0.3 m · upm + sheet LIFT` ≈ 0.06 — see
+/// `path_lift_clears_a_dry_film` (0.06 z-fought every film over a road).
+pub(super) const PATH_LIFT: f32 = 0.08;
+/// Road / ford clearance over the drawn water sheet bound ([`WaterSheetBound::over`]).
+const ROAD_OVER_SHEET: f32 = 0.06;
+/// Water drift (display units) under a drawn road that rebuilds the path mesh. Smaller than
+/// [`ROAD_OVER_SHEET`], so rising water never reaches a road before its rebuild.
+const ROAD_SHEET_REBUILD_DRIFT: f32 = 0.04;
+
+/// Height of the road surface at `p` (display units): the draped ground, and where the GPU water
+/// sheet can draw over `p`, clear of its highest possible surface — a ford reads at the surface,
+/// never under it. Ribbons, deck ends and trucks all stand on this one height.
+#[must_use]
+pub(crate) fn road_height_at(field: &PixelWorldTerrainField, p: Vec2) -> f32 {
+    RoadHeights::new(field, false).at(p)
+}
+
+/// [`road_height_at`] for many points: the water clearance of each cell is worked out once and
+/// shared by every vertex in it (a rebuild drapes tens of thousands of vertices over a few
+/// thousand cells), and with `track` set it records every water cell it read, once, so the path
+/// layer can rebuild when exactly those cells move.
+pub(crate) struct RoadHeights<'a> {
+    field: &'a PixelWorldTerrainField,
+    visible: i32,
+    reach: i32,
+    over: f32,
+    /// Per cell: water clearance height, `NEG_INFINITY` where no sheet can draw.
+    clear: bevy::platform::collections::HashMap<(i32, i32), f32>,
+    seen: Vec<bool>,
+    probed: Vec<u32>,
+    track: bool,
+}
+
+impl<'a> RoadHeights<'a> {
+    pub(crate) fn new(field: &'a PixelWorldTerrainField, track: bool) -> Self {
+        let bound = WaterSheetBound::of(field);
+        // Padded by a drape edge: a draped triangle interpolates between vertices at most that
+        // far apart, so every vertex already clears the sheet of every point inside its triangles.
+        let pad = DRAPE_MAX_EDGE.ceil() as i32;
+        Self {
+            field,
+            visible: bound.visible + pad,
+            reach: bound.reach + pad,
+            over: bound.over,
+            clear: Default::default(),
+            seen: if track { vec![false; field.water.len()] } else { Vec::new() },
+            probed: Vec::new(),
+            track,
+        }
+    }
+
+    pub(crate) fn at(&mut self, p: Vec2) -> f32 {
+        let ground = self.field.surface_max_around(p) + PATH_LIFT;
+        if self.field.water.len() != self.field.ground.len() {
+            return ground;
+        }
+        let cell = (p.x.floor() as i32, p.y.floor() as i32);
+        let clear = match self.clear.get(&cell) {
+            Some(c) => *c,
+            None => {
+                let c = self.cell_clearance(cell);
+                self.clear.insert(cell, c);
+                c
+            }
+        };
+        ground.max(clear)
+    }
+
+    fn cell_clearance(&mut self, (fx, fy): (i32, i32)) -> f32 {
+        let f = self.field;
+        let mut drawn = false;
+        for y in fy - self.visible..=fy + self.visible {
+            for x in fx - self.visible..=fx + self.visible {
+                if let Some(i) = f.index(x, y) {
+                    drawn |= f.water[i].is_finite();
+                }
+            }
+        }
+        if !drawn {
+            self.note_window(fx, fy, self.visible);
+            return f32::NEG_INFINITY;
+        }
+        let mut top = f32::NEG_INFINITY;
+        for y in fy - self.reach..=fy + self.reach {
+            for x in fx - self.reach..=fx + self.reach {
+                if let Some(i) = f.index(x, y) {
+                    top = top.max(f.water[i]);
+                }
+            }
+        }
+        self.note_window(fx, fy, self.reach);
+        top + self.over + ROAD_OVER_SHEET
+    }
+
+    fn note_window(&mut self, fx: i32, fy: i32, r: i32) {
+        if !self.track {
+            return;
+        }
+        for y in fy - r..=fy + r {
+            for x in fx - r..=fx + r {
+                if let Some(i) = self.field.index(x, y) {
+                    if !self.seen[i] {
+                        self.seen[i] = true;
+                        self.probed.push(i as u32);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Water cells read so far (each once).
+    pub(crate) fn into_probed(self) -> Vec<u32> {
+        self.probed
+    }
+}
 /// Provisional deck above CPU water surface (display units, 1 unit = 16 m). Water shader also
 /// lifts dry shoreline verts to the wet surface (`water_field_3d.wesl`) — keep decks clear so
 /// camera orbits do not z-fight the sheet through the deck.
@@ -1412,12 +1855,15 @@ fn deck_span(field: &PixelWorldTerrainField, a: Vec2, b: Vec2, bank0: f32, bank1
     let ramp = BRIDGE_RAMP_TILES / len;
     let (s0, s1) = ((bank0 - ramp).max(0.0), (bank1 + ramp).min(1.0));
     let (da, db) = (a + d * s0, a + d * s1);
-    let ha = field.surface_max_around(da) + PATH_LIFT;
-    let hb = field.surface_max_around(db) + PATH_LIFT;
-    // Never below the ground it passes over (a bank that rises before the water).
+    // Ends on the road height (the ribbon drapes the same function), so road meets deck.
+    let mut heights = RoadHeights::new(field, false);
+    let mut road = |p: Vec2| heights.at(p);
+    let ha = road(da);
+    let hb = road(db);
+    // Never below the ground or drawn water it passes over (a bank that rises before the water).
     let steps = ((s1 - s0) * len * 2.0).ceil().max(2.0) as usize;
     let ground_max = (0..=steps)
-        .map(|k| field.surface_max_around(da + (db - da) * (k as f32 / steps as f32)) + PATH_LIFT)
+        .map(|k| road(da + (db - da) * (k as f32 / steps as f32)))
         .fold(f32::NEG_INFINITY, f32::max);
     let top = top.max(ground_max).max(ha).max(hb);
     let span = (s1 - s0).max(1e-3);
@@ -1686,7 +2132,9 @@ fn push_bridge_model(
     }
 }
 
-fn drape(positions: &[[f32; 3]], colors: &[[f32; 4]], indices: &[u32], field: &PixelWorldTerrainField, lift: f32) -> MeshBuf {
+/// Drape 2D overlay triangles (tactical XY, `z` = stacking order) on `height(xy)`, bisecting
+/// edges longer than [`DRAPE_MAX_EDGE`] so the ribbon follows the columns.
+fn drape(positions: &[[f32; 3]], colors: &[[f32; 4]], indices: &[u32], mut height: impl FnMut(Vec2) -> f32) -> MeshBuf {
     let mut buf = MeshBuf::default();
     let mut stack: Vec<([Vec3; 3], [[f32; 4]; 3])> = Vec::new();
     for tri in indices.chunks_exact(3) {
@@ -1719,7 +2167,7 @@ fn drape(positions: &[[f32; 3]], colors: &[[f32; 4]], indices: &[u32], field: &P
             }
             let base = buf.positions.len() as u32;
             for k in 0..3 {
-                let h = field.surface_max_around(p[k].truncate()) + lift + (p[k].z - 1.0).max(0.0) * 4.0;
+                let h = height(p[k].truncate()) + (p[k].z - 1.0).max(0.0) * 4.0;
                 buf.positions.push([p[k].x, h, -p[k].y]);
                 buf.normals.push([0.0, 1.0, 0.0]);
                 buf.uvs.push([0.0, 0.0]);
@@ -1753,13 +2201,24 @@ pub(crate) fn sync_pixel_world_fronts(
     }
     let px = cam.px_per_tile;
     let pulse_t = time.elapsed_secs();
-    let key = mix64(src.content_key(px, pulse_t) ^ field.revision.wrapping_mul(0xA24B_AED4_963E_E407));
+    // Water flips anywhere bump `field.revision` almost every water tick; the overlay floats
+    // DRAPE_LIFT above the surface, so re-drape for water at most every FRONT_WATER_REDRAPE_S.
+    // Ground edits re-drape at once.
+    if state.key.is_none() || field.revision != state.drape_rev && pulse_t - state.drape_at >= FRONT_WATER_REDRAPE_S {
+        state.drape_rev = field.revision;
+        state.drape_at = pulse_t;
+    }
+    let key = mix64(
+        src.content_key(px, pulse_t)
+            ^ state.drape_rev.wrapping_mul(0xA24B_AED4_963E_E407)
+            ^ field.ground_revision.rotate_left(29),
+    );
     if state.key == Some(key) {
         return;
     }
     state.key = Some(key);
     let geo = src.build_geometry(px, pulse_t);
-    let buf = drape(&geo.positions, &geo.colors, &geo.indices, field.as_ref(), DRAPE_LIFT);
+    let buf = drape(&geo.positions, &geo.colors, &geo.indices, |p| field.surface_max_around(p) + DRAPE_LIFT);
     let material = state
         .material
         .get_or_insert_with(|| {
@@ -1814,6 +2273,27 @@ pub(crate) struct PathLayerState {
     material: Option<Handle<StandardMaterial>>,
     mesh: Option<Handle<Mesh>>,
     entity: Option<Entity>,
+    /// Water cells the last build's road heights read, with their `water[]` then.
+    water_probe: Vec<(u32, f32)>,
+    /// `field.water_revision` the probe was last checked against.
+    water_seen: u64,
+}
+
+impl PathLayerState {
+    /// Water under a drawn road moved enough (wet/dry flip or more than
+    /// [`ROAD_SHEET_REBUILD_DRIFT`]) that the ribbons must re-drape. `field.revision` alone only
+    /// bumps on half-terrace drift anywhere, which let a rising river cover a road for seconds.
+    /// Cost: the probed cells, and only on frames the water changed.
+    fn water_under_roads_moved(&mut self, field: &PixelWorldTerrainField) -> bool {
+        if self.water_seen == field.water_revision {
+            return false;
+        }
+        self.water_seen = field.water_revision;
+        self.water_probe.iter().any(|&(i, was)| {
+            let now = field.water.get(i as usize).copied().unwrap_or(f32::NEG_INFINITY);
+            now.is_finite() != was.is_finite() || (now.is_finite() && (now - was).abs() > ROAD_SHEET_REBUILD_DRIFT)
+        })
+    }
 }
 
 /// Mesh + material assets a voxel layer uploads to (render domain).
@@ -1866,7 +2346,9 @@ pub(crate) fn sync_pixel_world_paths(
     };
     let q = |v: f32| (v * 32.0).round() as i64 as u64;
     let bridge_rev = bridges.as_deref().map_or(0, |b| b.revision);
-    let mut key = mix64(field.revision ^ (req.paths.len() as u64) << 40 ^ bridge_rev.rotate_left(13));
+    // Ground only: water under the roads is tracked by `water_under_roads_moved` (the probe), so a
+    // wet/dry flip elsewhere on the map no longer re-drapes every road.
+    let mut key = mix64(field.ground_revision ^ (req.paths.len() as u64) << 40 ^ bridge_rev.rotate_left(13));
     for p in &req.paths {
         key = mix64(key ^ q(p.start.x) ^ q(p.start.z) << 16 ^ q(p.end.x) << 32 ^ q(p.end.z) << 48);
         key = mix64(key ^ u64::from(p.committed) ^ u64::from(p.valid) << 1 ^ u64::from(p.slope_ok) << 2 ^ (p.kind as u64) << 3);
@@ -1875,10 +2357,12 @@ pub(crate) fn sync_pixel_world_paths(
         }
         key = mix64(key ^ q(p.look.offset) << 5 ^ u64::from(p.look.overlay) << 60 ^ q(p.width) << 44);
     }
-    if state.key == Some(key) {
+    let water_moved = state.water_under_roads_moved(field.as_ref());
+    if state.key == Some(key) && !water_moved {
         return;
     }
     state.key = Some(key);
+    state.water_seen = field.water_revision;
     let (mut positions, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new());
     let mut decks = MeshBuf::default();
     for p in &req.paths {
@@ -1931,7 +2415,10 @@ pub(crate) fn sync_pixel_world_paths(
             push_deck_range(&mut decks, span.a, span.b, n, &span.profile, 0.0, 1.0, col);
         }
     }
-    let mut buf = drape(&positions, &colors, &indices, field.as_ref(), PATH_LIFT);
+    let mut heights = RoadHeights::new(field.as_ref(), true);
+    let mut buf = drape(&positions, &colors, &indices, |p| heights.at(p));
+    let probed = heights.into_probed();
+    state.water_probe = probed.into_iter().map(|i| (i, field.water[i as usize])).collect();
     buf.append(decks);
     let material = state
         .material
@@ -1994,12 +2481,62 @@ pub(crate) fn sync_pixel_world_units(
 }
 
 #[cfg(test)]
+mod build_up_tests {
+    use super::*;
+
+    #[test]
+    fn under_construction_shell_rises_with_progress() {
+        let at = |p: f32| phase_look(SiteConstructionPhase::UnderConstruction, p).0;
+        assert!((at(0.0) - BUILD_FRAC_START).abs() < 1e-6);
+        assert!((at(1.0) - BUILD_FRAC_END).abs() < 1e-6);
+        assert!(at(0.25) < at(0.5) && at(0.5) < at(0.75), "monotonic rise");
+        // Out-of-range / NaN progress never escapes the stage band.
+        assert!((at(f32::NAN) - BUILD_FRAC_START).abs() < 1e-6);
+        assert!((at(7.0) - BUILD_FRAC_END).abs() < 1e-6);
+        // Provisioning continues from where the shell stopped; finished = full height.
+        assert!((phase_look(SiteConstructionPhase::Provisioning, 0.0).0 - BUILD_FRAC_END).abs() < 1e-6);
+        assert_eq!(phase_look(SiteConstructionPhase::Operational, 0.0).0, 1.0);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::render::extraction::VegExtractModifiers;
     use crate::render::pixel_world::field::NO_WATER;
-    use crate::render::world_map_vegetation_mesh::build_vegetation_geometry;
+    use crate::render::world_map_vegetation_mesh::{build_vegetation_geometry, VegLod};
     use crate::systems::ecology::{SuccessionTopologyStage, CELL_OLD};
+
+    /// Zoom changes thin a NESTED set: every plant drawn at a farther zoom is one of the plants
+    /// drawn closer in, at the same spot, and the count falls gradually (no band swap).
+    #[test]
+    fn zooming_out_drops_plants_one_by_one_from_the_same_set() {
+        let r = row(|_| 0);
+        let sites = |px: f32| -> Vec<(Vec2, f32)> {
+            let mut out = Vec::new();
+            let (_, keep) = keep_step(px);
+            sample_row_instances_thinned(&r, UVec2::splat(CHUNK), keep, &mut out);
+            out.into_iter().map(|(i, f)| (i.pos, f)).collect()
+        };
+        let mut prev = sites(16.0);
+        let mut px = 16.0_f32;
+        while px > 1.0 {
+            // One density step: keep ~ px^2, so px moves by half a step's octave.
+            px *= (-0.5 / KEEP_STEPS_PER_OCTAVE).exp2();
+            let cur = sites(px);
+            for (p, _) in &cur {
+                assert!(prev.iter().any(|(q, _)| q == p), "a plant appeared on zoom-out at {p:?} (px {px})");
+            }
+            // No step drops more than ~a fifth of the plants at once.
+            assert!(cur.len() * 5 >= prev.len() * 4 || prev.len() < 10, "{} -> {} at px {px}", prev.len(), cur.len());
+            prev = cur;
+        }
+        // Plants close to the cut are drawn small, not at full size.
+        let (_, keep) = keep_step(6.0);
+        let mut out = Vec::new();
+        sample_row_instances_thinned(&r, UVec2::splat(CHUNK), keep, &mut out);
+        assert!(out.iter().any(|(_, f)| *f < 0.5) && out.iter().any(|(_, f)| *f > 0.99));
+    }
 
     const CHUNK: u32 = 32;
 
@@ -2041,7 +2578,6 @@ mod tests {
         let buf = build_tree_chunk(
             row,
             UVec2::splat(CHUNK),
-            lod,
             &flat_field(),
             &VegSpeciesTable::default(),
             &mut scratch,
@@ -2053,13 +2589,13 @@ mod tests {
     #[test]
     fn burn_tick_does_not_change_key_of_unburnt_chunk() {
         let mut r = row(|_| 0);
-        let k0 = tree_chunk_key(&r, VegLod::Fine, 7, 4);
+        let k0 = tree_chunk_key(&r, 0, 7);
         r.frame_index = 5;
-        assert_eq!(k0, tree_chunk_key(&r, VegLod::Fine, 7, 4), "no burn: frame tick is ignored");
+        assert_eq!(k0, tree_chunk_key(&r, 0, 7), "no burn: frame tick is ignored");
         r.burn_active = true;
-        let a = tree_chunk_key(&r, VegLod::Fine, 7, 4);
+        let a = tree_chunk_key(&r, 0, 7);
         r.frame_index = 8;
-        assert_ne!(a, tree_chunk_key(&r, VegLod::Fine, 7, 4), "burning chunk animates");
+        assert_ne!(a, tree_chunk_key(&r, 0, 7), "burning chunk animates");
     }
 
     #[test]
@@ -2072,7 +2608,7 @@ mod tests {
         let mut scratch = Vec::new();
         let field = flat_field();
         let mut publish = |world: &mut World, prev: Option<TreeChunkSlot>, key: u64| {
-            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), VegLod::Fine, &field, &table, &mut scratch, 14.0);
+            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), &field, &table, &mut scratch, 14.0);
             let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             let slot = {
@@ -2164,7 +2700,7 @@ mod tests {
 
     fn one(cover: Cover, rand: f32, step: u32) -> MeshBuf {
         let mut b = MeshBuf::default();
-        push_tree(&mut b, &VegSpeciesTable::default(), &stage_instance(cover, rand), 0.0, step_scale(step));
+        push_tree(&mut b, &VegSpeciesTable::default(), &stage_instance(cover, rand), 0.0, crown_scale(1.0 / (step * step) as f32));
         b
     }
 
@@ -2186,6 +2722,22 @@ mod tests {
         for cover in [Cover::YoungForest, Cover::OldGrowth, Cover::Burning, Cover::Burnt, Cover::Dead] {
             assert!(one(cover, 0.5, 8).positions.len() > 20, "{cover:?} has trunk + more");
         }
+    }
+
+    /// A fallen flood-killed tree lies on the ground (well below a standing snag of the same
+    /// species) and is drawn longer than it is tall; neither carries a crown.
+    #[test]
+    fn fallen_dead_tree_lies_low_standing_snag_stays_tall() {
+        let rands: Vec<f32> = (0..200).map(|k| (k as f32 + 0.5) / 200.0).collect();
+        let fallen = *rands.iter().find(|r| DeadTreeLook::of(**r).fallen).unwrap();
+        let standing = *rands.iter().find(|r| !DeadTreeLook::of(**r).fallen).unwrap();
+        let (f, s) = (one(Cover::Dead, fallen, 1), one(Cover::Dead, standing, 1));
+        assert!(height(&f) < 0.5 * height(&s), "fallen {} vs standing {}", height(&f), height(&s));
+        let span = |b: &MeshBuf, axis: usize| {
+            let v = b.positions.iter().map(|p| p[axis]);
+            v.clone().fold(f32::MIN, f32::max) - v.fold(f32::MAX, f32::min)
+        };
+        assert!(span(&f, 0).max(span(&f, 2)) > 2.0 * height(&f), "log is long and low");
     }
 
     #[test]
@@ -2223,7 +2775,7 @@ mod op1_pick_tests {
 
 #[cfg(test)]
 mod op7_bridge_tests {
-    use super::{bridge_deck_span, PATH_LIFT};
+    use super::{bridge_deck_span, road_height_at};
     use crate::render::pixel_world::PixelWorldTerrainField;
     use bevy::prelude::*;
 
@@ -2265,7 +2817,7 @@ mod op7_bridge_tests {
         let span = bridge_deck_span(&f, a, b).expect("crosses water");
         let p = span.profile;
         for (end, h) in [(span.a, p.ha), (span.b, p.hb)] {
-            let road = f.surface_max_around(end) + PATH_LIFT;
+            let road = road_height_at(&f, end);
             assert!((h - road).abs() < 1e-4, "deck end {h} vs road {road} at {end}");
         }
         assert!(span.a.x > a.x && span.b.x < b.x, "dry approach stays road: {span:?}");
@@ -2316,7 +2868,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(&mut buf, &planned, &site, &fp, &f, None, fracs, 0.0, true);
+            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, true);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -2326,7 +2878,7 @@ mod dw3_dam_column_tests {
         let fracs = [1.0, 1.0, 0.0, 1.0, 1.0, 1.0];
         let intact = top_over(None, 2.0);
         let mut buf = MeshBuf::default();
-        build_site(&mut buf, &planned, &site, &fp, &f, None, Some(&fracs), 0.0, true);
+        build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, Some(&fracs), 0.0, true);
         // Top quad of column x=2 (all four corners inside [2,3]) sits below the intact top.
         let notch_top = buf
             .positions
@@ -2360,5 +2912,121 @@ mod dw3_dam_column_tests {
             power_building_look(Some("coal_plant_main")),
             PowerBuildingLook::Thermal
         );
+    }
+}
+
+#[cfg(test)]
+mod road_over_water_tests {
+    use super::{drape, road_height_at, PathLayerState, PATH_LIFT, ROAD_OVER_SHEET, ROAD_SHEET_REBUILD_DRIFT};
+    use crate::render::pixel_world::water_gpu::{WaterSheetBound, LIFT};
+    use crate::render::pixel_world::PixelWorldTerrainField;
+    use bevy::prelude::*;
+
+    /// 40×12 valley: banks at 2, a sloping river (cols 16..=23, bed 0) whose surface falls from
+    /// 1.4 to 0.6 along x, plus a dry flood plain at 0.5 next to it (cols 24..=27).
+    fn valley() -> PixelWorldTerrainField {
+        let (w, h) = (40u32, 12u32);
+        let n = (w * h) as usize;
+        let mut f = PixelWorldTerrainField::default();
+        f.width = w;
+        f.height = h;
+        f.units_per_metre = 1.0 / 16.0;
+        let wet = |x: u32| (16..=23).contains(&x);
+        f.ground = (0..n).map(|i| match i as u32 % w { x if wet(x) => 0.0, 24..=27 => 0.5, _ => 2.0 }).collect();
+        f.water = (0..n)
+            .map(|i| {
+                let x = i as u32 % w;
+                if wet(x) { 1.4 - 0.1 * (x - 16) as f32 } else { f32::NEG_INFINITY }
+            })
+            .collect();
+        f.class = vec![Default::default(); n];
+        f.min_h = 0.0;
+        f.max_h = 2.0;
+        f
+    }
+
+    /// Highest surface the GPU sheet can draw over `p` (mirror of `water_field_3d.wesl`): any
+    /// water whose texels the fragment samples there, carried from anywhere in the vertex reach.
+    fn sheet_ceiling(f: &PixelWorldTerrainField, p: Vec2) -> Option<f32> {
+        let b = WaterSheetBound::of(f);
+        let (fx, fy) = (p.x.floor() as i32, p.y.floor() as i32);
+        let max_in = |r: i32| {
+            (fy - r..=fy + r)
+                .flat_map(|y| (fx - r..=fx + r).map(move |x| (x, y)))
+                .filter_map(|(x, y)| f.index(x, y))
+                .map(|i| f.water[i])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        max_in(b.visible).is_finite().then(|| max_in(b.reach) + b.over)
+    }
+
+    /// Road surface is never under the drawn water: across the river, its banks and the flood
+    /// plain, every point clears the sheet ceiling by the road clearance (no z-fight, no sinking).
+    #[test]
+    fn road_height_clears_the_drawn_water_sheet() {
+        let f = valley();
+        let mut fords = 0;
+        for xi in 0..=80 {
+            for y in [2.0_f32, 5.5, 6.0, 9.25] {
+                let p = Vec2::new(xi as f32 * 0.5, y);
+                let road = road_height_at(&f, p);
+                assert!(road >= f.surface_max_around(p) + PATH_LIFT - 1e-5, "road under ground at {p}");
+                if let Some(top) = sheet_ceiling(&f, p) {
+                    fords += 1;
+                    assert!(road >= top + ROAD_OVER_SHEET - 1e-5, "road {road} under sheet {top} at {p}");
+                    assert!(road > top + LIFT, "road {road} vs lifted sheet at {p}");
+                }
+            }
+        }
+        assert!(fords > 0, "the valley has drawn water");
+        // Far from water the road stays on the ground.
+        let dry = Vec2::new(3.5, 5.5);
+        assert!((road_height_at(&f, dry) - (2.0 + PATH_LIFT)).abs() < 1e-5);
+    }
+
+    /// A ribbon draped across the river (between drape vertices too) stays above the sheet.
+    #[test]
+    fn draped_ribbon_over_water_stays_above_the_sheet() {
+        let f = valley();
+        let (a, b, n) = (Vec2::new(10.5, 5.5), Vec2::new(30.5, 5.5), Vec2::new(0.0, 0.4));
+        let positions: Vec<[f32; 3]> = [a - n, a + n, b + n, b - n].iter().map(|v| [v.x, v.y, 1.0]).collect();
+        let buf = drape(&positions, &[[1.0; 4]; 4], &[0, 1, 2, 0, 2, 3], |p| road_height_at(&f, p));
+        for tri in buf.indices.chunks_exact(3) {
+            let v: Vec<Vec3> = tri.iter().map(|&i| Vec3::from_array(buf.positions[i as usize])).collect();
+            for (wa, wb, wc) in [(1.0, 0.0, 0.0), (0.34, 0.33, 0.33), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5)] {
+                let p = v[0] * wa + v[1] * wb + v[2] * wc;
+                let xy = Vec2::new(p.x, -p.z);
+                if let Some(top) = sheet_ceiling(&f, xy) {
+                    assert!(p.y > top, "ribbon {} under sheet {top} at {xy}", p.y);
+                }
+            }
+        }
+    }
+
+    /// A dry film the CPU field cannot see (depth < WET_DEPTH_M) still draws under the road.
+    #[test]
+    fn path_lift_clears_a_dry_film() {
+        let upm = crate::terrain::world_scale_contract::display_units_per_metre();
+        let film = crate::systems::water::WET_DEPTH_M * upm + LIFT;
+        assert!(PATH_LIFT > film + 0.01, "PATH_LIFT {PATH_LIFT} vs film sheet {film}");
+    }
+
+    /// Water rising under a drawn road re-drapes it before it can reach the road; water elsewhere
+    /// or a sub-tolerance wobble does not.
+    #[test]
+    fn water_drift_under_a_road_rebuilds_the_path_layer() {
+        let mut f = valley();
+        let mut st = PathLayerState { water_probe: vec![(5 * 40 + 18, f.water[5 * 40 + 18]), (5 * 40 + 3, f32::NEG_INFINITY)], ..default() };
+        assert!(!st.water_under_roads_moved(&f), "nothing moved");
+        f.water[5 * 40 + 18] += ROAD_SHEET_REBUILD_DRIFT * 0.5;
+        f.water_revision += 1;
+        assert!(!st.water_under_roads_moved(&f), "wobble under the tolerance");
+        f.water[5 * 40 + 18] += ROAD_SHEET_REBUILD_DRIFT;
+        f.water_revision += 1;
+        assert!(st.water_under_roads_moved(&f), "rise past the tolerance");
+        f.water[5 * 40 + 3] = 2.1;
+        f.water_revision += 1;
+        assert!(st.water_under_roads_moved(&f), "dry road cell flooded");
+        assert!(ROAD_SHEET_REBUILD_DRIFT < ROAD_OVER_SHEET, "a road never sinks before its rebuild");
     }
 }

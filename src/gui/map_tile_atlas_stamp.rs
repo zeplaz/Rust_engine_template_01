@@ -21,7 +21,7 @@ use crate::strategic::{
 };
 
 /// GPU terrain stamp indices (world tile → material index), not CPU RGBA blit.
-#[derive(Resource, Debug, Default, Clone)]
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct TerrainGpuStampIndices {
     pub tiles: HashMap<IVec2, u32>,
 }

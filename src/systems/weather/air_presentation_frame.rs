@@ -142,7 +142,7 @@ mod tests {
         });
         let policy = AirPresentationPolicy::default();
         let zoom = AirPresentationZoom { nearness: 0.05 };
-        let mut frame = AirPresentationFrame::default();
+        let frame = AirPresentationFrame::default();
         // Manual call body:
         let mass_n = 1;
         let density_high = mass_n > policy.sprite_cap_per_view as usize / 2;

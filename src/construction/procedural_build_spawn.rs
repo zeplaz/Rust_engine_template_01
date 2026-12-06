@@ -8,7 +8,6 @@ use crate::construction::procedural::{
     footprint_grid_for_assembly,
     ProceduralAssemblyRequest, ProceduralModuleRegistry, StylePackRegistry,
 };
-use crate::economy::site_placement::site_world_position;
 use crate::render::extraction::{
     assemble_procedural_build_instances, ProceduralBuildExtract, ProceduralBuildInstance,
     ProceduralModuleSceneCatalog, ProceduralModuleVisualPolicy,

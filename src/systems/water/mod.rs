@@ -22,6 +22,7 @@ mod hydro;
 mod nearest_dry;
 mod probe;
 mod rain;
+mod river_census;
 mod salinity;
 mod solver_tick;
 mod sources;
@@ -65,6 +66,7 @@ pub use solver_tick::{
     publish_gauges_from_solver_system, seed_surface_water_system, step_surface_water_system, SurfaceWaterBaseflow,
     SurfaceWaterSeedLatch, SurfaceWaterSolverPlugin, MAX_WATER_STEPS_PER_FRAME,
 };
+pub use step_kernel::MANNING_CHANNEL;
 pub use dam_faces::{DamFlows, DamGeometry, DamOps, DamSite, FaceFlows, CHANNEL_BAND_M};
 pub use surface_water::{
     hydro_power_mw, measure_dam_break_front_distance, ritter_front_speed_mps, BarrierHydraulics,
@@ -75,6 +77,7 @@ pub use field_feed::{publish_water_dirty_feed_system, WaterFieldDirtyFeed};
 pub use wet_mask::{update_water_wet_mask_system, WaterFieldWetMask, WET_MASK_DEPTH_M};
 pub use tiles::{WaterTileGrid, WATER_SLEEP_STEPS, WATER_TILE_CELLS};
 pub use probe::WaterTileProbe;
+pub use river_census::{river_census, RiverCensus, MOAT_DROP_M};
 pub use salinity::WorldWaterSalinity;
 pub use static_depth::WorldStaticWaterDepth;
 pub use nearest_dry::{nearest_dry_tile, nearest_dry_tile_depth};

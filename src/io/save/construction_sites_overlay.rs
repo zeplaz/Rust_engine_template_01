@@ -246,6 +246,7 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
             layer: parse_layer(&row.layer),
             catalog_id: row.catalog_id.clone(),
             placement: None,
+            start_built: parse_site_phase(&row.phase).is_built(),
         });
         if let Some(book) = book.as_mut() {
             book.by_site.insert(

@@ -1,7 +1,6 @@
 // DamFlood scene start (dam_valley_v1.ron `faction_start`). Same schema as faction_start_v1.ron.
-// Player HQ on the west bank near the narrows (160,160) with a stockpile sized for an embankment
-// dam (bill = construction_cost 28000 -> 5600 concrete, 2240 steel, 1120 fuel, 560 machinery)
-// and a fleet that can haul it. The dam is committed by the scenario at S1 and built by logistics.
+// Player HQ on the west bank downstream of the abutment ridge (280,280) with a stockpile sized
+// for the hydro dam bill + a fleet that can haul it. Scenario commits the dam at S1; logistics builds.
 // No formations: the default config's contact line (~64,64) started a war that set the valley
 // on fire within ~15 game-minutes. Scene units (launch site, props) come from the harness.
 // Units: cargo in its own unit (t for bulk goods, m3 for liquids); capacity in t (m3 tanker, seats
@@ -20,12 +19,17 @@
             ai: None,
             // Scripted scene: nobody at the orders panel, so the player runs auto-supply.
             auto_supply: Some(true),
-            hq: Tile(x: 140, z: 168),
+            // Downstream of the abutment ridge (z < narrows) so HQ→dam gravel climbs the
+            // long downstream face instead of fighting the steep upstream skirt.
+            hq: Tile(x: 280, z: 280),
             // Sites are built through the same bill: the hydro dam (dam_embankment_hydro_v1, dam +
             // powerhouse) is 46000 -> 9200 concrete, 3680 steel, 1840 fuel, 920 machinery. Stock
             // covers it + the VD-1 sacrificial houses with headroom (7000/3300/1600/800 starved it).
+            // Concrete also pays the HQ-side road works: from (280,280) the haul road crosses the
+            // river on a 248 m bridge (1984 concrete) plus a 672-concrete segment. 11000 left the
+            // dam 856 short at 91% (12-04); 9200 + 2656 + houses + ~15% headroom = 14000.
             stockpile: [
-                (cargo: "Concrete", amount: 11000),
+                (cargo: "Concrete", amount: 14000),
                 (cargo: "Steel", amount: 5000),
                 (cargo: "Fuel", amount: 2800),
                 (cargo: "Machinery", amount: 1400),
@@ -51,8 +55,8 @@
             // (112,96) → (114,140); further south the bank is too steep for rail); the south
             // yard holds the train.
             yards: [
-                (name: "North yard", tile: (116, 98)),
-                (name: "South yard", tile: (118, 140), trains: 1, wagons: 12),
+                (name: "North yard", tile: (232, 196)),
+                (name: "South yard", tile: (236, 280), trains: 1, wagons: 12),
             ],
         ),
         (
@@ -65,7 +69,7 @@
                 development_focus: 0.5,
                 commitment: 0.1,
             )),
-            hq: Tile(x: 104, z: 104),
+            hq: Tile(x: 208, z: 208),
             stockpile: [
                 (cargo: "Concrete", amount: 1000),
                 (cargo: "Steel", amount: 400),

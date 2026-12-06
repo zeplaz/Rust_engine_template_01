@@ -60,10 +60,23 @@ pub const DAM_BREACH_REMNANT_SHARE: f32 = 0.1;
 pub const DAM_BREACH_FAN_OFFSET_TILES: f32 = 20.0;
 pub const DAM_BREACH_FAN_RADIUS_TILES: f32 = 20.0;
 
-/// Remnant on the footprint + thin downstream fan; total volume = the embankment's rubble.
-/// Downstream is -z (the dam scene's valley runs +z -> -z, like the solver's river edges).
+/// Unit downstream direction (tile axes) of a dam footprint: across the dam's long axis, toward
+/// the lower valley floor on either side. Read from the ground, so a dam on any river (any
+/// orientation) washes out the right way. Falls back to -z when the ground cannot tell.
 #[must_use]
-pub fn breached_dam_rubble_ops(tiles: &[IVec2], height_m: f32, material: SiteMaterial) -> Vec<GroundDeformOp> {
+pub fn dam_downstream_dir(tiles: &[IVec2], ground_m: impl Fn(IVec2) -> Option<f32>) -> Vec2 {
+    crate::terrain::valley_axis::downstream_across(tiles, ground_m).as_vec2()
+}
+
+/// Remnant on the footprint + thin downstream fan; total volume = the embankment's rubble.
+/// `downstream` is a unit direction (see [`dam_downstream_dir`]).
+#[must_use]
+pub fn breached_dam_rubble_ops(
+    tiles: &[IVec2],
+    height_m: f32,
+    material: SiteMaterial,
+    downstream: Vec2,
+) -> Vec<GroundDeformOp> {
     let Some(GroundDeformOp::Heap { centre_m, outer_radius_m, volume_m3, .. }) =
         rubble_heap_op(tiles, height_m, material)
     else {
@@ -78,7 +91,7 @@ pub fn breached_dam_rubble_ops(tiles: &[IVec2], height_m: f32, material: SiteMat
             volume_m3: volume_m3 * DAM_BREACH_REMNANT_SHARE,
         },
         GroundDeformOp::Heap {
-            centre_m: centre_m - Vec2::new(0.0, DAM_BREACH_FAN_OFFSET_TILES * tm),
+            centre_m: centre_m + downstream.normalize_or(Vec2::NEG_Y) * DAM_BREACH_FAN_OFFSET_TILES * tm,
             inner_radius_m: 0.0,
             outer_radius_m: DAM_BREACH_FAN_RADIUS_TILES * tm,
             volume_m3: volume_m3 * (1.0 - DAM_BREACH_REMNANT_SHARE),
@@ -94,6 +107,24 @@ fn standing_height_m(site: &ConstructionSite, fp: &SiteFootprint, dam: Option<&s
     super::water_obstacles::water_obstacle_height_m(site.archetype, site.phase, fp.tiles.len()).unwrap_or(0.0)
 }
 
+/// Read-only ground heights (m) for washout direction.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct DamGround<'w> {
+    dense: Option<Res<'w, crate::terrain::generation::WorldGenDenseTerrainCache>>,
+    params: Option<Res<'w, crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
+}
+
+impl DamGround<'_> {
+    fn height_m(&self, t: IVec2) -> Option<f32> {
+        let d = self.dense.as_deref()?;
+        let range = self.params.as_deref().map_or(1.0, |p| p.elevation_range_m);
+        (t.x >= 0 && t.y >= 0 && (t.x as u32) < d.width && (t.y as u32) < d.height)
+            .then(|| d.elevation.get(t.y as usize * d.width as usize + t.x as usize).copied())
+            .flatten()
+            .map(|e| e * range)
+    }
+}
+
 /// Remember what every standing site would collapse from; when the funnel announces one destroyed
 /// with a wreckage-leaving cause, heap its rubble on its footprint. Dams keep their own account:
 /// the remembered height already discounts the columns that failed (and heaped) earlier.
@@ -101,6 +132,7 @@ pub fn rubble_from_destroyed_sites_system(
     sites: Query<(Entity, &ConstructionSite, &SiteFootprint, Option<&super::DamBody>)>,
     mut destroyed: MessageReader<SiteDestroyed>,
     mut queue: ResMut<GroundDeformQueue>,
+    ground: DamGround,
     mut standing: Local<HashMap<Entity, (Vec<IVec2>, f32)>>,
     mut dams_seen: Local<HashSet<Entity>>,
 ) {
@@ -135,7 +167,8 @@ pub fn rubble_from_destroyed_sites_system(
             // footprint and the rest settles as a thin sediment fan downstream. Heaping the whole
             // 40 m x 0.6 earth volume on the footprint built a ~24 m rubble weir that held the
             // reservoir back and made the breach drain like syrup.
-            for op in breached_dam_rubble_ops(&ev.tiles, height, ev.material) {
+            let downstream = dam_downstream_dir(&ev.tiles, |t| ground.height_m(t));
+            for op in breached_dam_rubble_ops(&ev.tiles, height, ev.material, downstream) {
                 queue.push(op);
             }
         } else if let Some(op) = rubble_heap_op(&ev.tiles, height, ev.material) {
@@ -246,6 +279,7 @@ pub fn rubble_from_failed_dam_columns_system(
     mut commands: Commands,
     dams: Query<(Entity, &super::DamBody, &SiteFootprint, Has<DamColumnsRestored>)>,
     mut queue: ResMut<GroundDeformQueue>,
+    ground: DamGround,
     mut failed: Local<HashMap<Entity, Vec<bool>>>,
 ) {
     failed.retain(|e, _| dams.contains(*e));
@@ -267,19 +301,14 @@ pub fn rubble_from_failed_dam_columns_system(
         for ((t, i), was) in fp.tiles.iter().zip(&body.column_integrity).zip(seen.iter_mut()) {
             let gone = super::dam_column_crest_fraction(*i) <= 0.0;
             if gone && !*was {
-                // Downstream = -z in the dam scene valley (river runs +z -> -z).
                 // The failed column's earth is carried off by the water pouring through the gap:
-                // a thin fan just below the dam, not a column-high heap at the toe.
-                if let Some(GroundDeformOp::Heap { centre_m, volume_m3, .. }) =
-                    rubble_heap_op(&[*t], body.crest_m, SiteMaterial::Earth)
-                {
-                    let tm = TILE_METRES_GAMEPLAY;
-                    queue.push(GroundDeformOp::Heap {
-                        centre_m: centre_m - Vec2::new(0.0, 4.0 * tm),
-                        inner_radius_m: 0.0,
-                        outer_radius_m: 6.0 * tm,
-                        volume_m3,
-                    });
+                // the same washout as a whole-dam breach (low remnant on the column, the rest a
+                // thin fan well downstream). A full column heaped 4 tiles below the toe stacked,
+                // over a 10-column gap, into a ~10 m weir that held the reservoir back.
+                // Downstream from the whole footprint (one column cannot tell the dam's axis).
+                let downstream = dam_downstream_dir(&fp.tiles, |t| ground.height_m(t));
+                for op in breached_dam_rubble_ops(&[*t], body.crest_m, SiteMaterial::Earth, downstream) {
+                    queue.push(op);
                 }
             }
             *was = gone;
@@ -421,4 +450,23 @@ mod tests {
         assert!(with_embers.len() > disk.len());
         assert!(with_embers.iter().any(|(_, s)| *s < 0.5), "embers are weaker than the rubble fire");
     }
+
+    /// Downstream comes from the ground, not the map axis: a dam across an east-west river
+    /// that flows west washes out to the west.
+    #[test]
+    fn washout_direction_follows_the_valley_floor() {
+        // Dam spans z 10..20 at x = 30 (a north-south dam on an east-west river).
+        let tiles: Vec<IVec2> = (10..=20).map(|z| IVec2::new(30, z)).collect();
+        // Valley floor falls toward -x.
+        let ground = |t: IVec2| Some(100.0 + t.x as f32 * 0.5);
+        assert_eq!(dam_downstream_dir(&tiles, ground), Vec2::new(-1.0, 0.0));
+        // Same dam, river flowing east.
+        let ground = |t: IVec2| Some(100.0 - t.x as f32 * 0.5);
+        assert_eq!(dam_downstream_dir(&tiles, ground), Vec2::new(1.0, 0.0));
+        // East-west dam on a river falling toward +z.
+        let row: Vec<IVec2> = (10..=30).map(|x| IVec2::new(x, 40)).collect();
+        let ground = |t: IVec2| Some(100.0 - t.y as f32 * 0.5);
+        assert_eq!(dam_downstream_dir(&row, ground), Vec2::new(0.0, 1.0));
+    }
+
 }

@@ -67,6 +67,19 @@ impl WaterTileProbe<'_> {
             .unwrap_or(0.0)
     }
 
+    /// Deepest of the live depth and the world's static water stamp (m): the tile is part of a
+    /// water channel even while it is momentarily shallow or dry (riffle, not yet reached, drawn
+    /// down). For earthworks that must not dam a channel; wet tests use [`Self::depth_m`].
+    #[must_use]
+    pub fn channel_depth_m(&self, tile: IVec2) -> f32 {
+        let stamped = self
+            .static_depth
+            .as_deref()
+            .and_then(|s| s.depth_at_world(tile.x, tile.y))
+            .unwrap_or(0.0);
+        self.depth_m(tile).max(stamped)
+    }
+
     /// Water surface height (world m) over `tile`; `None` unless the seeded field covers it.
     #[must_use]
     pub fn surface_m(&self, tile: IVec2) -> Option<f32> {

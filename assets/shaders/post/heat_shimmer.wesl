@@ -1,7 +1,7 @@
 // DX-5b — Core3d post: UV offset by animated noise × screen heat mask (rising with V).
-// Asset path: `shaders/post/heat_shimmer.wgsl`.
+// Asset path: `shaders/post/heat_shimmer.wesl`.
 
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
 struct HeatShimmerSettings {
     intensity: f32,

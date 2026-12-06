@@ -1068,12 +1068,13 @@ fn sync_tile_fallback_raster_policy(
         c.building_stamp_count = raster_ctrl.atlas_stamps.len();
     }
     // Landscape stamps are queued by `queue_pixel_world_landscape_atlas_stamps` (PixelWorld only).
+    // Write only on a real change: the GPU bake index map re-collects every terrain tile when
+    // these indices are marked changed (rewriting them each run cost ~5 ms every frame).
     if authority.is_gpu() {
-        crate::gui::map_tile_atlas_stamp::queue_gpu_terrain_stamp_indices(
-            &raster_ctrl.atlas_stamps,
-            gpu_stamp_inputs.gpu_stamps.as_mut(),
-        );
-    } else {
+        let mut next = crate::gui::map_tile_atlas_stamp::TerrainGpuStampIndices::default();
+        crate::gui::map_tile_atlas_stamp::queue_gpu_terrain_stamp_indices(&raster_ctrl.atlas_stamps, &mut next);
+        gpu_stamp_inputs.gpu_stamps.set_if_neq(next);
+    } else if !gpu_stamp_inputs.gpu_stamps.tiles.is_empty() {
         gpu_stamp_inputs.gpu_stamps.tiles.clear();
     }
 }

@@ -5,6 +5,7 @@ mod cell_stand;
 mod stand_census;
 mod stand_flood;
 mod stand_ground;
+pub mod stand_works;
 mod fuel_moisture;
 mod fuel_break;
 mod chunk_ecology;
@@ -155,6 +156,7 @@ impl Plugin for EcologyPlugin {
         app.insert_resource(load_stand_burn_config())
             .init_resource::<PendingFuelBreaks>()
             .init_resource::<StandCensus>()
+            .init_resource::<stand_works::StandClearingRevision>()
             .add_systems(
             Update,
             (
@@ -170,7 +172,8 @@ impl Plugin for EcologyPlugin {
                 stand_ground::stand_ground_deform_system
                     .after(cell_stand::cell_stand_tick)
                     .after(crate::terrain::ground_deform::GroundDeformSet::Drain),
-                stand_flood::stand_flood_from_water_system.after(stand_ground::stand_ground_deform_system),
+                stand_works::stand_works_clearing_system.after(stand_ground::stand_ground_deform_system),
+                stand_flood::stand_flood_from_water_system.after(stand_works::stand_works_clearing_system),
                 fuel_moisture::cell_fuel_moisture_tick
                     .after(stand_flood::stand_flood_from_water_system),
                 publish_stand_census_system.after(fuel_moisture::cell_fuel_moisture_tick),

@@ -60,7 +60,7 @@ pub fn plan_rail_legs_system(
                 let version = book.legs.get(&(from, to)).map_or(1, |l| if l.route == r { l.version } else { l.version + 1 });
                 legs.insert(
                     (from, to),
-                    PlannedLeg { route: r, version, network_stamp: stamp.0, last_used_tick: tick },
+                    PlannedLeg { route: r, version, network_stamp: stamp.0, last_used_tick: tick, planned_tick: tick, ..Default::default() },
                 );
             }
         }

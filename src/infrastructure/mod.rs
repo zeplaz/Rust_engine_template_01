@@ -24,6 +24,9 @@ pub use settlement::{
 pub use utility::{
     graph_node_id_at_transform, initial_utility_power_connected, powered_utility_node_ids,
     reachable_utility_node_ids, sync_utility_connection_power_system, PowerLine,
+    power_blocked_link_ids, publish_power_attach_book_system,
+    reachable_utility_node_ids_with_buses, footprint_attach_rects, AttachRect, NodeCellIndex,
+    PowerAttachBook, POWER_ATTACH_SNAP_M,
     UtilityAuthoringMode, UtilityAuthoringTool, UtilityConnection, UtilityGraph, UtilityLink,
     UtilityNetworkKind, UtilityNetworkSnapshot, UTILITY_NETWORK_SCHEMA_V1, VoltageClass, WaterPipe,
 };

@@ -550,9 +550,10 @@ fn sync_gpu_bake_indices_from_chunks(
     handles: Option<Res<TerrainRegistriesHandles>>,
     materials: Res<Assets<MaterialRegistry>>,
     gpu_stamps: Res<TerrainGpuStampIndices>,
-    chunks: Query<(&Chunk, &ChunkCellMatrix)>,
+    chunks: Query<(&Chunk, Ref<ChunkCellMatrix>)>,
     dense: Option<Res<WorldGenDenseTerrainCache>>,
     mut map: ResMut<TerrainGpuBakeIndexMap>,
+    mut seen_chunks: Local<usize>,
 ) {
     if !state.enabled {
         if !map.instances.is_empty() {
@@ -561,11 +562,27 @@ fn sync_gpu_bake_indices_from_chunks(
         }
         return;
     }
+    // Re-collect only when an input changed (this walked and cloned every chunk matrix every
+    // frame: ~7 ms of each debug frame for an index map that rarely changes).
+    let dense_live = dense.as_deref().is_some_and(|c| !c.family.is_empty() && c.width > 0);
+    // (`state` is touched every frame by the enabled-flag sync; re-enabling empties the map.)
+    let inputs_changed = params.is_changed()
+        || materials.is_changed()
+        || gpu_stamps.is_changed()
+        || handles.as_ref().is_some_and(|h| h.is_changed())
+        || dense.as_ref().is_some_and(|d| d.is_changed())
+        || (!dense_live && (chunks.iter().len() != *seen_chunks || chunks.iter().any(|(_, m)| m.is_changed())));
+    if !inputs_changed && !map.instances.is_empty() {
+        return;
+    }
+    *seen_chunks = chunks.iter().len();
 
-    let owned: Vec<(Chunk, ChunkCellMatrix)> = chunks
-        .iter()
-        .map(|(c, m)| (*c, m.clone()))
-        .collect();
+    // The dense cache is authoritative when it exists; chunk matrices are read only without it.
+    let owned: Vec<(Chunk, ChunkCellMatrix)> = if dense_live {
+        Vec::new()
+    } else {
+        chunks.iter().map(|(c, m)| (*c, ChunkCellMatrix::clone(&m))).collect()
+    };
     let out = collect_material_bake_instances(
         params.as_ref(),
         materials.as_ref(),

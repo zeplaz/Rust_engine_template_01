@@ -3,6 +3,8 @@
 //! **V4-DBG04** · **DBG-04** / LEGACY `render_debug_tools` — see [`visual_capture_probe`] and
 //! [`crate::render::probes::vfx_capture_env`].
 
+pub mod air_event_capture;
+pub mod flood_ecology_capture;
 pub mod plugin;
 pub mod visual_capture_probe;
 

@@ -1,0 +1,426 @@
+//! Building ↔ power graph attachment by footprint (PG-7).
+//!
+//! Sites sit at footprint centres (footprint tiles are [`TILE_METRES_GAMEPLAY`] m map tiles)
+//! while line ends snap to 1 m cells, so a building rarely has a node on the exact metre under
+//! its transform. A building instead attaches to **every graph node whose 1 m cell centre lies
+//! inside its footprint, or within [`POWER_ATTACH_SNAP_M`] of its edge**.
+//!
+//! Utility buildings also conduct across their own footprint: a plant, substation or
+//! transformer fuses its role node and every attached line end into one [`PowerBus`] (a plant
+//! bus is a source; a sub/xfmr bus passes any voltage). Ordinary loads never conduct — a
+//! factory between two lines does not join them.
+//!
+//! [`publish_power_attach_book_system`] is the one writer of [`PowerAttachBook`]; it also
+//! publishes the powered node set, which [`super::sync_utility_connection_power_system`]
+//! turns into `UtilityConnection::connected` and grid topology reads for islands.
+
+use std::collections::{HashMap, HashSet};
+
+use bevy::prelude::*;
+
+use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole};
+use crate::economy::activation::BuildingDefinitionRef;
+use crate::strategic::SiteFootprint;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+use super::activation_link::{power_blocked_link_ids, powered_utility_node_ids_with_buses};
+use super::{UtilityConnection, UtilityGraph, UtilityNetworkKind};
+
+/// Snap tolerance past a footprint edge (m). A line end committed beside a building sits in
+/// the 1 m cell next to the edge (cell centre 0.5 m out, 0.71 m on a corner); the cell after
+/// that (1.5 m out) is a different lot and does not attach.
+pub const POWER_ATTACH_SNAP_M: f32 = 1.0;
+
+/// Index bucket edge (m): one map tile, so a footprint tile probes at most 3×3 buckets.
+const ATTACH_BUCKET_M: f32 = TILE_METRES_GAMEPLAY;
+
+/// The 1 m cell a `<kind>_<x>_<z>` node key names (`pwr_`, `plant_`, `sub_`, `xfmr_`, …).
+#[must_use]
+pub fn utility_node_cell(key: &str) -> Option<IVec2> {
+    let mut parts = key.rsplit('_');
+    let z = parts.next()?.parse::<i32>().ok()?;
+    let x = parts.next()?.parse::<i32>().ok()?;
+    parts.next()?; // a kind prefix must remain
+    Some(IVec2::new(x, z))
+}
+
+/// An axis-aligned world XZ rectangle (m) a building occupies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttachRect {
+    pub lo: Vec2,
+    pub hi: Vec2,
+}
+
+impl AttachRect {
+    /// One footprint tile of `tile_m` metres.
+    #[must_use]
+    pub fn tile(tile: IVec2, tile_m: f32) -> Self {
+        let lo = tile.as_vec2() * tile_m;
+        Self { lo, hi: lo + Vec2::splat(tile_m) }
+    }
+
+    /// The 1 m cell under a transform (entities without a footprint).
+    #[must_use]
+    pub fn cell_under(transform: &Transform) -> Self {
+        let p = transform.translation;
+        let lo = Vec2::new(p.x.floor(), p.z.floor());
+        Self { lo, hi: lo + Vec2::ONE }
+    }
+
+    #[must_use]
+    pub fn centre(&self) -> Vec2 {
+        (self.lo + self.hi) * 0.5
+    }
+
+    fn contains_within(&self, p: Vec2, snap_m: f32) -> bool {
+        p.x >= self.lo.x - snap_m
+            && p.x <= self.hi.x + snap_m
+            && p.y >= self.lo.y - snap_m
+            && p.y <= self.hi.y + snap_m
+    }
+}
+
+/// Footprint tiles as metre rectangles, or the transform's 1 m cell without a footprint.
+#[must_use]
+pub fn footprint_attach_rects(
+    footprint: Option<&SiteFootprint>,
+    transform: &Transform,
+) -> Vec<AttachRect> {
+    match footprint.filter(|f| !f.tiles.is_empty()) {
+        Some(f) => f.tiles.iter().map(|t| AttachRect::tile(*t, TILE_METRES_GAMEPLAY)).collect(),
+        None => vec![AttachRect::cell_under(transform)],
+    }
+}
+
+/// Graph nodes bucketed per map tile by their 1 m cell centre (built once per pass).
+#[derive(Debug, Default)]
+pub struct NodeCellIndex {
+    buckets: HashMap<IVec2, Vec<(u64, Vec2)>>,
+}
+
+impl NodeCellIndex {
+    #[must_use]
+    pub fn build(utility: &UtilityGraph) -> Self {
+        let mut buckets: HashMap<IVec2, Vec<(u64, Vec2)>> = HashMap::new();
+        for node in &utility.nodes {
+            if let Some(cell) = utility_node_cell(&node.key) {
+                let p = cell.as_vec2() + Vec2::splat(0.5);
+                buckets.entry(bucket_of(p)).or_default().push((node.id, p));
+            }
+        }
+        Self { buckets }
+    }
+
+    /// Nodes inside any rect or within `snap_m` of its edge, nearest to the rects' centroid
+    /// first (ties by id, so the order is stable).
+    #[must_use]
+    pub fn attach(&self, rects: &[AttachRect], snap_m: f32) -> Vec<u64> {
+        if rects.is_empty() || self.buckets.is_empty() {
+            return Vec::new();
+        }
+        let snap_m = snap_m.max(0.0);
+        let mut found: HashMap<u64, Vec2> = HashMap::new();
+        for rect in rects {
+            let b0 = bucket_of(rect.lo - Vec2::splat(snap_m));
+            let b1 = bucket_of(rect.hi + Vec2::splat(snap_m));
+            for bz in b0.y..=b1.y {
+                for bx in b0.x..=b1.x {
+                    let Some(nodes) = self.buckets.get(&IVec2::new(bx, bz)) else {
+                        continue;
+                    };
+                    for (id, p) in nodes {
+                        if rect.contains_within(*p, snap_m) {
+                            found.insert(*id, *p);
+                        }
+                    }
+                }
+            }
+        }
+        let centroid = rects.iter().fold(Vec2::ZERO, |a, r| a + r.centre()) / rects.len() as f32;
+        let mut out: Vec<(u64, f32)> = found
+            .into_iter()
+            .map(|(id, p)| (id, p.distance_squared(centroid)))
+            .collect();
+        out.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        out.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Nearest node to a transform's 1 m cell within `snap_m`.
+    #[must_use]
+    pub fn nearest_to_transform(&self, transform: &Transform, snap_m: f32) -> Option<u64> {
+        self.attach(&[AttachRect::cell_under(transform)], snap_m).first().copied()
+    }
+}
+
+fn bucket_of(p: Vec2) -> IVec2 {
+    IVec2::new(
+        (p.x / ATTACH_BUCKET_M).floor() as i32,
+        (p.y / ATTACH_BUCKET_M).floor() as i32,
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerBusRole {
+    /// Generation: every bus node is a source.
+    Plant,
+    /// Substation / transformer: any voltage in, any voltage out.
+    Bridge,
+}
+
+/// A utility building's footprint fused into one electrical node.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PowerBus {
+    pub role: PowerBusRole,
+    pub node_ids: Vec<u64>,
+}
+
+/// Published by [`publish_power_attach_book_system`] (power domain); read-only elsewhere.
+#[derive(Resource, Debug, Default)]
+pub struct PowerAttachBook {
+    /// Graph nodes each power-attached building touches (nearest first).
+    pub attach: HashMap<Entity, Vec<u64>>,
+    /// Utility-building footprints that conduct.
+    pub buses: Vec<PowerBus>,
+    /// Nodes energised from a plant this pass (blocked links, works, KO nodes applied).
+    pub powered: HashSet<u64>,
+    /// Links that do not conduct this pass (damage, works, knocked-out bridge nodes).
+    pub blocked_links: HashSet<u64>,
+    /// Transformer / substation nodes knocked out (PG-6 / PG-8 strikes).
+    pub knocked_out_nodes: HashSet<u64>,
+}
+
+impl PowerAttachBook {
+    #[must_use]
+    pub fn building_powered(&self, entity: Entity) -> bool {
+        self.attach
+            .get(&entity)
+            .is_some_and(|ids| ids.iter().any(|id| self.powered.contains(id)))
+    }
+}
+
+/// The bus a utility building forms over its attached nodes, if it is one.
+#[must_use]
+pub fn power_bus_for_role(role: UtilityInfrastructureRole, node_ids: Vec<u64>) -> Option<PowerBus> {
+    if node_ids.is_empty() {
+        return None;
+    }
+    let role = match role {
+        UtilityInfrastructureRole::PowerPlant => PowerBusRole::Plant,
+        UtilityInfrastructureRole::Substation | UtilityInfrastructureRole::Transformer => {
+            PowerBusRole::Bridge
+        }
+    };
+    Some(PowerBus { role, node_ids })
+}
+
+/// Rebuild [`PowerAttachBook`] from the graph and power-attached buildings.
+pub fn publish_power_attach_book_system(
+    utility: Option<Res<UtilityGraph>>,
+    presentation: Option<Res<crate::render::PowerMapOverlayPresentation>>,
+    works: Option<Res<crate::construction::PowerLineWorksBook>>,
+    node_damage: Option<Res<crate::construction::PowerNodeDamageBook>>,
+    registry: Option<Res<BuildingDefinitionRegistry>>,
+    buildings: Query<(
+        Entity,
+        &Transform,
+        &UtilityConnection,
+        Option<&SiteFootprint>,
+        Option<&BuildingDefinitionRef>,
+    )>,
+    mut book: ResMut<PowerAttachBook>,
+) {
+    book.attach.clear();
+    book.buses.clear();
+    book.powered.clear();
+    book.blocked_links.clear();
+    book.knocked_out_nodes.clear();
+    let Some(utility) = utility else {
+        return;
+    };
+    let index = NodeCellIndex::build(&utility);
+    let destroyed: HashSet<u64> = node_damage
+        .as_deref()
+        .map(crate::construction::PowerNodeDamageBook::destroyed_node_ids)
+        .unwrap_or_default();
+    for (entity, tf, conn, footprint, def_ref) in &buildings {
+        if conn.kind != UtilityNetworkKind::Power {
+            continue;
+        }
+        let rects = footprint_attach_rects(footprint, tf);
+        let ids = index.attach(&rects, POWER_ATTACH_SNAP_M);
+        let role = def_ref.zip(registry.as_deref()).and_then(|(r, reg)| {
+            let def = reg.get(r.catalog_id.as_str())?;
+            UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role)
+        });
+        // A knocked-out sub/xfmr stops conducting across its yard (PG-6).
+        let knocked_out = ids.iter().any(|id| destroyed.contains(id))
+            && role.is_some_and(|r| r != UtilityInfrastructureRole::PowerPlant);
+        if let Some(bus) = role
+            .filter(|_| !knocked_out)
+            .and_then(|r| power_bus_for_role(r, ids.clone()))
+        {
+            book.buses.push(bus);
+        }
+        if !ids.is_empty() {
+            book.attach.insert(entity, ids);
+        }
+    }
+    let blocked = power_blocked_link_ids(
+        &utility,
+        presentation.as_deref(),
+        works.as_deref(),
+        node_damage.as_deref(),
+    );
+    let powered = powered_utility_node_ids_with_buses(&utility, &blocked, &book.buses);
+    book.powered = powered;
+    book.blocked_links = blocked;
+    book.knocked_out_nodes = destroyed;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::utility::graph::hydrate_utility_graph_from_snapshot;
+    use crate::infrastructure::utility::powered_utility_node_ids_with_buses;
+    use crate::infrastructure::{PowerLine, UtilityLink, UtilityNetworkSnapshot, VoltageClass};
+
+    fn graph(links: &[(u64, &str, &str, VoltageClass)], extra: &[&str]) -> UtilityGraph {
+        let mut nodes: Vec<String> = extra.iter().map(|k| (*k).to_string()).collect();
+        for (_, a, b, _) in links {
+            for k in [*a, *b] {
+                if !nodes.iter().any(|n| n == k) {
+                    nodes.push(k.into());
+                }
+            }
+        }
+        hydrate_utility_graph_from_snapshot(&UtilityNetworkSnapshot {
+            schema_version: crate::infrastructure::UTILITY_NETWORK_SCHEMA_V1,
+            nodes,
+            edges: links
+                .iter()
+                .map(|(id, a, b, _)| UtilityLink {
+                    id: *id,
+                    head: (*a).into(),
+                    tail: (*b).into(),
+                    utility_type: "power".into(),
+                })
+                .collect(),
+            power_lines: links.iter().map(|(id, _, _, v)| PowerLine { link_id: *id, voltage: *v }).collect(),
+            water_pipes: vec![],
+        })
+    }
+
+    fn id(g: &UtilityGraph, key: &str) -> u64 {
+        g.nodes.iter().find(|n| n.key == key).unwrap().id
+    }
+
+    /// 1 m cells x0..=x1, z0..=z1 as one metre rectangle.
+    fn rect(x0: i32, z0: i32, x1: i32, z1: i32) -> Vec<AttachRect> {
+        vec![AttachRect {
+            lo: Vec2::new(x0 as f32, z0 as f32),
+            hi: Vec2::new(x1 as f32 + 1.0, z1 as f32 + 1.0),
+        }]
+    }
+
+    #[test]
+    fn node_cell_parses_kind_x_z_keys() {
+        assert_eq!(utility_node_cell("pwr_12_-3"), Some(IVec2::new(12, -3)));
+        assert_eq!(utility_node_cell("plant_4_9"), Some(IVec2::new(4, 9)));
+        assert_eq!(utility_node_cell("power_plant_main"), None);
+        assert_eq!(utility_node_cell("12_3"), None, "a kind prefix is required");
+    }
+
+    #[test]
+    fn footprint_attaches_line_end_within_one_cell_only() {
+        let g = graph(
+            &[(1, "pwr_20_5", "pwr_30_5", VoltageClass::Low), (2, "pwr_9_5", "pwr_9_20", VoltageClass::Low)],
+            &["pwr_18_5"],
+        );
+        let index = NodeCellIndex::build(&g);
+        // Footprint x 10..=17, z 2..=8: pwr_9_5 touches the west edge, pwr_18_5 the east edge;
+        // pwr_20_5 is two cells out and must not attach.
+        let attached = index.attach(&rect(10, 2, 17, 8), POWER_ATTACH_SNAP_M);
+        assert_eq!(attached.len(), 2);
+        assert!(attached.contains(&id(&g, "pwr_9_5")));
+        assert!(attached.contains(&id(&g, "pwr_18_5")));
+        assert!(!attached.contains(&id(&g, "pwr_20_5")));
+        // Site centre (13.5, 5.5) has no node on its metre: the old exact-key lookup missed.
+        let centre = Transform::from_xyz(13.5, 0.0, 5.5);
+        assert_eq!(index.nearest_to_transform(&centre, POWER_ATTACH_SNAP_M), None);
+    }
+
+    #[test]
+    fn map_tile_footprint_attaches_line_end_beside_its_metre_edge() {
+        // Real site (DamFlood dump): tiles x 210..=212, z 206..=207 of 16 m, centre (3384, 3312) m.
+        let tiles: Vec<IVec2> =
+            (206..=207).flat_map(|z| (210..=212).map(move |x| IVec2::new(x, z))).collect();
+        let footprint = SiteFootprint { tiles, layer: crate::strategic::LayerType::Surface };
+        let centre = Transform::from_xyz(3384.0, 0.0, 3312.0);
+        // East edge is x = 3408 m: pwr_3408 sits beside it, pwr_3409 is 1.5 m out.
+        let g = graph(
+            &[(1, "pwr_3408_3300", "pwr_3500_3300", VoltageClass::Low)],
+            &["pwr_3409_3310"],
+        );
+        let index = NodeCellIndex::build(&g);
+        let rects = footprint_attach_rects(Some(&footprint), &centre);
+        assert_eq!(index.attach(&rects, POWER_ATTACH_SNAP_M), vec![id(&g, "pwr_3408_3300")]);
+        // The footprint's tile indices (210, 206) are not metres: nothing attaches there.
+        let g2 = graph(&[(1, "pwr_211_207", "pwr_250_207", VoltageClass::Low)], &[]);
+        assert!(NodeCellIndex::build(&g2).attach(&rects, POWER_ATTACH_SNAP_M).is_empty());
+    }
+
+    #[test]
+    fn attach_is_nearest_first_and_diagonal_counts() {
+        let g = graph(&[], &["pwr_7_7", "pwr_3_3", "pwr_5_5"]);
+        let index = NodeCellIndex::build(&g);
+        let got = index.attach(&rect(4, 4, 6, 6), 1.0);
+        // pwr_3_3 and pwr_7_7 tie on distance: lower id (pwr_7_7, listed first) wins.
+        assert_eq!(got, vec![id(&g, "pwr_5_5"), id(&g, "pwr_7_7"), id(&g, "pwr_3_3")]);
+        assert!(index.attach(&rect(4, 4, 6, 6), 0.0) == vec![id(&g, "pwr_5_5")]);
+    }
+
+    #[test]
+    fn plant_and_substation_buses_power_a_load_beside_the_line() {
+        // plant yard (node plant_2_2) -- HV from its edge -- sub yard -- LV to beside a factory.
+        let g = graph(
+            &[(1, "pwr_5_2", "pwr_19_2", VoltageClass::High), (2, "pwr_24_2", "pwr_39_2", VoltageClass::Low)],
+            &["plant_2_2", "sub_22_2"],
+        );
+        let index = NodeCellIndex::build(&g);
+        let plant = index.attach(&rect(0, 0, 4, 4), POWER_ATTACH_SNAP_M);
+        let sub = index.attach(&rect(20, 0, 23, 4), POWER_ATTACH_SNAP_M);
+        let factory = index.attach(&rect(40, 0, 45, 5), POWER_ATTACH_SNAP_M);
+        assert_eq!(factory, vec![id(&g, "pwr_39_2")]);
+
+        let none = std::collections::HashSet::new();
+        let no_bus = powered_utility_node_ids_with_buses(&g, &none, &[]);
+        assert!(!no_bus.contains(&id(&g, "pwr_39_2")), "without buses the plant node is an island");
+
+        let buses = [
+            power_bus_for_role(UtilityInfrastructureRole::PowerPlant, plant).unwrap(),
+            power_bus_for_role(UtilityInfrastructureRole::Substation, sub).unwrap(),
+        ];
+        let powered = powered_utility_node_ids_with_buses(&g, &none, &buses);
+        assert!(powered.contains(&id(&g, "pwr_39_2")), "HV -> sub yard -> LV reaches the factory");
+
+        // Only the plant bus: HV cannot step down onto the LV feeder without the substation.
+        let powered = powered_utility_node_ids_with_buses(&g, &none, &buses[..1]);
+        assert!(powered.contains(&id(&g, "pwr_19_2")));
+        assert!(!powered.contains(&id(&g, "pwr_39_2")));
+    }
+
+    #[test]
+    fn a_load_does_not_bridge_two_lines() {
+        // Live feeder ends west of the factory, a dead spur leaves its east side.
+        let g = graph(
+            &[(1, "plant_0_0", "pwr_9_0", VoltageClass::Low), (2, "pwr_16_0", "pwr_30_0", VoltageClass::Low)],
+            &[],
+        );
+        let index = NodeCellIndex::build(&g);
+        let factory = index.attach(&rect(10, -2, 15, 2), POWER_ATTACH_SNAP_M);
+        assert_eq!(factory.len(), 2);
+        let powered = powered_utility_node_ids_with_buses(&g, &std::collections::HashSet::new(), &[]);
+        assert!(factory.iter().any(|n| powered.contains(n)), "factory is fed from the west end");
+        assert!(!powered.contains(&id(&g, "pwr_30_0")), "a load is not a bus");
+    }
+}

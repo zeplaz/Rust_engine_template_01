@@ -396,6 +396,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: Some("test_factory".into()),
             placement: None,
+            start_built: false,
         };
         record_demolish_execution(&mut history, vec![ev.clone()]);
         match &history.undo_stack[0] {

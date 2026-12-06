@@ -87,16 +87,17 @@ impl DamValleyAabb {
 }
 
 fn default_extent() -> u32 {
-    320
+    640
 }
+/// 0 = the river carries its own channel's baseflow (`water::sources`).
 fn default_baseflow() -> f32 {
-    150.0
+    0.0
 }
 fn default_span() -> u32 {
-    12
+    24
 }
 fn default_half() -> u32 {
-    4
+    8
 }
 
 impl DamValleyFixture {
@@ -137,40 +138,40 @@ fn default_woodland_test_zone() -> DamValleyAabb {
         .map(|p| p.aabb)
         .reduce(|a, b| DamValleyAabb::union(&a, &b))
         .unwrap_or(DamValleyAabb {
-            min: (16, 16),
-            max: (148, 80),
+            min: (32, 32),
+            max: (296, 160),
         })
 }
 
-/// Three ~52×52 plots: drought / typical summer / humid — same Forest family, firebreaks between.
+/// Three ~104×104 plots: drought / typical summer / humid — same Forest family, firebreaks between.
 fn default_woodland_fire_plots() -> Vec<WoodlandFirePlot> {
     vec![
         WoodlandFirePlot {
             id: "dry".into(),
             aabb: DamValleyAabb {
-                min: (16, 16),
-                max: (68, 68),
+                min: (32, 32),
+                max: (136, 136),
             },
             moisture: 0.14,
-            strike_tile: (42, 42),
+            strike_tile: (84, 84),
         },
         WoodlandFirePlot {
             id: "moderate".into(),
             aabb: DamValleyAabb {
-                min: (84, 16),
-                max: (136, 68),
+                min: (168, 32),
+                max: (272, 136),
             },
             moisture: 0.38,
-            strike_tile: (110, 42),
+            strike_tile: (220, 84),
         },
         WoodlandFirePlot {
             id: "moist".into(),
             aabb: DamValleyAabb {
-                min: (16, 84),
-                max: (68, 136),
+                min: (32, 168),
+                max: (136, 272),
             },
             moisture: 0.55,
-            strike_tile: (42, 110),
+            strike_tile: (84, 220),
         },
     ]
 }
@@ -179,36 +180,36 @@ fn default_fixture() -> DamValleyFixture {
     DamValleyFixture {
         schema_version: 1,
         id: "dam_valley_v1_default".into(),
-        extent_tiles: 320,
-        river_baseflow_m3s: 220.0,
-        narrows_tile: (160, 160),
-        dam_span_tiles: 12,
+        extent_tiles: 640,
+        river_baseflow_m3s: 0.0,
+        narrows_tile: (320, 320),
+        dam_span_tiles: 24,
         gauges: vec![
             DamValleyGaugeSpec {
                 id: "G1".into(),
                 label: "upstream".into(),
-                tile: (160, 220),
-                cross_section_half_tiles: 4,
+                tile: (320, 440),
+                cross_section_half_tiles: 8,
             },
             DamValleyGaugeSpec {
                 id: "G2".into(),
                 label: "dam_site".into(),
-                tile: (160, 160),
-                cross_section_half_tiles: 4,
+                tile: (320, 320),
+                cross_section_half_tiles: 8,
             },
             DamValleyGaugeSpec {
                 id: "G3".into(),
                 label: "downstream".into(),
-                tile: (160, 100),
-                cross_section_half_tiles: 4,
+                tile: (320, 200),
+                cross_section_half_tiles: 8,
             },
         ],
-        town_origin: (212, 196),
-        nuclear_plant_origin: (180, 140),
-        launch_site_origin: (100, 180),
+        town_origin: (424, 392),
+        nuclear_plant_origin: (360, 280),
+        launch_site_origin: (200, 360),
         forest_floodplain: DamValleyAabb {
-            min: (120, 120),
-            max: (200, 200),
+            min: (240, 240),
+            max: (400, 400),
         },
         woodland_fire_plots: default_woodland_fire_plots(),
         woodland_test_zone: default_woodland_test_zone(),
@@ -225,6 +226,7 @@ mod tests {
         let f = load_dam_valley_fixture();
         assert!(f.schema_version >= 1);
         assert_eq!(f.gauges.len(), 3);
-        assert!(f.river_baseflow_m3s > 0.0);
+        // 0 = derived from the channel; a pin is a positive rate.
+        assert!(f.river_baseflow_m3s >= 0.0);
     }
 }

@@ -1,0 +1,63 @@
+// Sample power grid (PG-9 / PG-8): two regions tied by one HV line, three voltage levels.
+// Footprints are 16 m map tiles (x0, z0, x1, z1 inclusive); sites sit at footprint centres.
+// Line ends are metres, each in the 1 m cell beside a footprint edge (how placement commits).
+// HV: plant yard -> substation and the west-east tie. MV: substation -> transformer.
+// LV: transformer -> load. Strikes are cumulative stages: a warhead at the target's centre.
+// Used by `entities::production::power::sample_grid_tests` and charted by
+// `tools/sim_review/power_flow_chart.py`.
+(
+    plants: [
+        (name: "coal_w",    catalog: "utilities_coal_plant",   kind: Coal,    mw: 600.0,  tiles: (4, 20, 5, 21)),
+        (name: "hydro_w",   catalog: "dam_gravity_hydro_v1",   kind: Hydro,   mw: 300.0,  tiles: (4, 8, 5, 9)),
+        (name: "solar_w",   catalog: "solar_field_pv",         kind: Solar,   mw: 80.0,   tiles: (4, 32, 6, 33)),
+        (name: "nuclear_e", catalog: "nuclear_plant_pwr",      kind: Nuclear, mw: 1000.0, tiles: (80, 20, 82, 22)),
+        (name: "gas_e",     catalog: "gas_turbine_cc",         kind: Gas,     mw: 250.0,  tiles: (80, 8, 81, 9)),
+        (name: "wind_e",    catalog: "wind_turbine_class_iii", kind: Wind,    mw: 120.0,  tiles: (80, 32, 81, 33)),
+    ],
+    yards: [
+        (name: "sub_w",   catalog: "grid_substation",               tiles: (14, 20, 15, 21)),
+        (name: "sub_e",   catalog: "grid_substation",               tiles: (64, 20, 65, 21)),
+        (name: "xfmr_w1", catalog: "grid_distribution_transformer", tiles: (20, 26, 20, 26)),
+        (name: "xfmr_w2", catalog: "grid_distribution_transformer", tiles: (20, 14, 20, 14)),
+        (name: "xfmr_e1", catalog: "grid_distribution_transformer", tiles: (62, 12, 62, 12)),
+        (name: "xfmr_e2", catalog: "grid_distribution_transformer", tiles: (68, 12, 68, 12)),
+    ],
+    loads: [
+        (name: "town_w1",     mw: 350.0, tiles: (24, 25, 26, 27)),
+        (name: "town_w2",     mw: 300.0, tiles: (24, 13, 26, 15)),
+        (name: "factory_w",   mw: 250.0, tiles: (22, 19, 24, 21)),
+        (name: "city_e1",     mw: 700.0, tiles: (60, 4, 63, 7)),
+        (name: "industry_e2", mw: 500.0, tiles: (67, 4, 70, 7)),
+    ],
+    lines: [
+        // West generation -> sub_w (HV)
+        (from: (96, 336),   to: (223, 336),  voltage: High),
+        (from: (96, 144),   to: (223, 325),  voltage: High),
+        (from: (112, 528),  to: (223, 347),  voltage: High),
+        // East generation -> sub_e (HV)
+        (from: (1279, 336), to: (1056, 336), voltage: High),
+        (from: (1279, 144), to: (1056, 325), voltage: High),
+        (from: (1279, 528), to: (1056, 347), voltage: High),
+        // West-east tie (HV)
+        (from: (240, 319),  to: (1023, 330), voltage: High),
+        // sub_w -> transformers (MV)
+        (from: (256, 336),  to: (300, 336),  voltage: Medium),
+        (from: (300, 336),  to: (319, 424),  voltage: Medium),
+        (from: (300, 336),  to: (319, 232),  voltage: Medium),
+        // sub_e -> transformers (MV)
+        (from: (1040, 319), to: (1040, 260), voltage: Medium),
+        (from: (1040, 260), to: (1000, 208), voltage: Medium),
+        (from: (1040, 260), to: (1096, 208), voltage: Medium),
+        // Transformers -> loads (LV)
+        (from: (336, 424),  to: (383, 424),  voltage: Low),
+        (from: (328, 415),  to: (376, 352),  voltage: Low),
+        (from: (336, 232),  to: (383, 232),  voltage: Low),
+        (from: (1000, 191), to: (1000, 128), voltage: Low),
+        (from: (1096, 191), to: (1096, 128), voltage: Low),
+    ],
+    strikes: [
+        (stage: "transformers_hit", target: "xfmr_w1", radius_m: 25.0, peak_damage: 220.0),
+        (stage: "transformers_hit", target: "xfmr_e2", radius_m: 25.0, peak_damage: 220.0),
+        (stage: "east_substation_hit", target: "sub_e", radius_m: 25.0, peak_damage: 220.0),
+    ],
+)

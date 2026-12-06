@@ -34,13 +34,19 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use crate::combat::air_defense::terrain_los_clear_raw;
 use crate::combat::{
     BallisticPresentFrame, CellOwnership, CombatContactFlashBook, DeploymentKind, DroneAo,
     Formation, FrontBalance, MissionBook, Posture, PressureKind, PressurePointBook, TheaterBook,
     UnitKind, UnitSymbol,
 };
+use crate::construction::terrain_conform::sample_height_norm;
 use crate::engine::states::BaseState;
 use crate::gui::drone_mission_chrome::{drone_ao_preview_rect, DroneAoTool};
+use crate::terrain::generation::water_class::WorldWaterGrid;
+use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 use crate::gui::front_controls::{
     reject_text, FrontControlsSet, FrontDragBox, FrontOrderFeedback, FrontOverlaySettings, MarkerState, OrderMarker,
     SelectedFormation, PLAYER_SLOT,
@@ -245,6 +251,14 @@ fn push_arrow(geo: &mut Geo, a: Vec2, b: Vec2, toward: Vec2, size: f32, z: f32, 
     let _ = dir;
 }
 
+/// Any front edge contested enough to pulse in [`build_front_lines`] (firmness < 0.4 of the band).
+/// Edge margins average their cells, so a contested edge needs at least one cell under that margin.
+#[must_use]
+pub(crate) fn front_has_contested_stretch(front: &FrontlineState, contest_band: f32) -> bool {
+    let limit = 0.4 * contest_band.max(1e-3);
+    front.segments.iter().any(|s| !s.polylines.is_empty() && s.cells.iter().any(|c| c.margin < limit))
+}
+
 /// Front ribbons: Chaikin-smoothed two-tone stroke + glow; contested stretches pulse.
 pub(crate) fn build_front_lines(
     geo: &mut Geo,
@@ -407,28 +421,140 @@ pub(crate) fn build_territory_tints(geo: &mut Geo, ownership: &[(IVec2, CellOwne
     }
 }
 
-/// Faint ZoC rings from each formation's control radius (kind + strength).
+/// Warm ochre / olive control tint — distinct from faction blue and open water.
+fn zoc_tint(slot: u8, a: f32) -> Rgba {
+    // Player lean: amber. Rival lean: olive. Never water-blue.
+    let (r, g, b) = if slot % 2 == 0 {
+        (0.82, 0.55, 0.14)
+    } else {
+        (0.62, 0.68, 0.22)
+    };
+    with_alpha([r, g, b, 1.0], a)
+}
+
+/// Facing for the influence lobe: toward target when ordered; else map-north.
+fn zoc_facing(f: &Formation) -> Vec2 {
+    let center = f.tile.as_vec2() + Vec2::splat(0.5);
+    match f.posture {
+        Posture::Attack | Posture::Move => f
+            .target
+            .map(|t| (t.as_vec2() + Vec2::splat(0.5) - center).normalize_or_zero())
+            .filter(|d| d.length_squared() > 1e-6)
+            .unwrap_or(Vec2::Y),
+        Posture::Retreat => f
+            .target
+            .map(|t| (center - (t.as_vec2() + Vec2::splat(0.5))).normalize_or_zero())
+            .filter(|d| d.length_squared() > 1e-6)
+            .unwrap_or(-Vec2::Y),
+        Posture::Hold => Vec2::Y,
+    }
+}
+
+/// Front / back reach multipliers by unit kind (front-heavy for mobile combat arms).
+fn zoc_front_back(kind: UnitKind) -> (f32, f32) {
+    match kind {
+        UnitKind::Recon => (1.20, 0.32),
+        UnitKind::Armor | UnitKind::Mechanized => (1.10, 0.42),
+        UnitKind::Infantry => (1.05, 0.38),
+        UnitKind::Engineer => (0.95, 0.50),
+        UnitKind::Artillery | UnitKind::AirDefense => (0.90, 0.65),
+    }
+}
+
+fn zoc_angular_scale(facing: Vec2, dir: Vec2, front: f32, back: f32) -> f32 {
+    let f = if facing.length_squared() < 1e-6 {
+        Vec2::Y
+    } else {
+        facing.normalize()
+    };
+    let d = if dir.length_squared() < 1e-6 {
+        f
+    } else {
+        dir.normalize()
+    };
+    let cos = f.dot(d).clamp(-1.0, 1.0);
+    // Front hemisphere gets most of the lobe; rear stays a stub.
+    let t = (0.5 + 0.5 * cos).powf(1.4);
+    back + (front - back) * t
+}
+
+fn zoc_ground_m(
+    tile_x: f32,
+    tile_z: f32,
+    params: &WorldGenParams,
+    heights: Option<&WorldGenDenseTerrainCache>,
+) -> f32 {
+    sample_height_norm(tile_x, tile_z, params, heights) * params.elevation_range_m
+}
+
+/// Walk a ray out to `r_max`; stop early at open water or a terrain ridge (observer eye ~1.7 m).
+fn zoc_ray_reach(
+    origin: Vec2,
+    dir: Vec2,
+    r_max: f32,
+    params: Option<&WorldGenParams>,
+    heights: Option<&WorldGenDenseTerrainCache>,
+    water: Option<&WorldWaterGrid>,
+) -> f32 {
+    let steps = 16u32;
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let mut reach = r_max;
+    for i in 1..=steps {
+        let t = (i as f32 / steps as f32) * r_max;
+        let p = origin + dir * t;
+        let tx = p.x.floor() as i32;
+        let tz = p.y.floor() as i32;
+        if water.is_some_and(|w| {
+            w.class_at(tx, tz)
+                .is_some_and(|c| c.is_open_water())
+        }) {
+            // Soft edge: keep a little of the previous step so the lobe kisses the bank.
+            reach = ((i.saturating_sub(1)) as f32 / steps as f32) * r_max;
+            break;
+        }
+        if let Some(params) = params {
+            let o_h = zoc_ground_m(origin.x, origin.y, params, heights) + 1.7;
+            let p_h = zoc_ground_m(p.x, p.y, params, heights) + 0.5;
+            if !terrain_los_clear_raw(origin * tm, o_h, p * tm, p_h, params, heights) {
+                reach = ((i.saturating_sub(1)) as f32 / steps as f32) * r_max;
+                break;
+            }
+        }
+    }
+    reach.max(0.45)
+}
+
+/// ZoC lobes from each formation's control radius — front-biased, LOS/water clipped, ochre tint.
 pub(crate) fn build_zoc_halos(
     geo: &mut Geo,
     formations: &[(Entity, &Formation)],
     balance: &FrontBalance,
     px_per_tile: f32,
+    params: Option<&WorldGenParams>,
+    heights: Option<&WorldGenDenseTerrainCache>,
+    water: Option<&WorldWaterGrid>,
 ) {
     let stroke = px_to_tiles(1.25, px_per_tile).max(0.04);
+    const RING_N: usize = 28;
     for (_, f) in formations {
         let r0 = balance.metres_to_tiles(balance.unit(f.kind).control_radius_m);
         let r = (r0 * (0.5 + 0.5 * f.strength)).max(1.0);
         let c = f.tile.as_vec2() + Vec2::splat(0.5);
-        let a = (0.12 + 0.22 * f.strength * (0.5 + 0.5 * f.morale)).clamp(0.08, 0.35);
-        let col = with_alpha(faction_color(f.faction_slot), a);
-        let ring: Vec<Vec2> = (0..24)
+        let facing = zoc_facing(f);
+        let (front, back) = zoc_front_back(f.kind);
+        let a = (0.14 + 0.24 * f.strength * (0.5 + 0.5 * f.morale)).clamp(0.10, 0.38);
+        let col = zoc_tint(f.faction_slot, a);
+        let fill = zoc_tint(f.faction_slot, a * 0.38);
+        let ring: Vec<Vec2> = (0..RING_N)
             .map(|i| {
-                let ang = std::f32::consts::TAU * (i as f32) / 24.0;
-                c + Vec2::new(ang.cos(), ang.sin()) * r
+                let ang = std::f32::consts::TAU * (i as f32) / RING_N as f32;
+                let dir = Vec2::new(ang.cos(), ang.sin());
+                let scale = zoc_angular_scale(facing, dir, front, back);
+                let reach = zoc_ray_reach(c, dir, r * scale, params, heights, water);
+                c + dir * reach
             })
             .collect();
-        // Soft fill under the ring so the halo reads at distance without a hard disc.
-        geo.fan(c, &ring, ZOC_Z, with_alpha(faction_color(f.faction_slot), a * 0.35));
+        geo.fan(c, &ring, ZOC_Z, fill);
         geo.polyline(&ring, true, stroke, ZOC_Z + 0.001, col);
     }
 }
@@ -864,6 +990,9 @@ pub(crate) struct FrontOverlaySources<'w, 's> {
     drone_tool: Option<Res<'w, DroneAoTool>>,
     ballistic: Option<Res<'w, BallisticPresentFrame>>,
     contacts: Option<Res<'w, CombatContactFlashBook>>,
+    world_gen: Option<Res<'w, WorldGenParams>>,
+    heights: Option<Res<'w, WorldGenDenseTerrainCache>>,
+    water: Option<Res<'w, WorldWaterGrid>>,
     formations: Query<'w, 's, (Entity, &'static Formation)>,
 }
 
@@ -904,8 +1033,10 @@ impl FrontOverlaySources<'_, '_> {
                     | u64::from(settings.zoc) << 6)
                     << 40,
         );
-        // Contested dash / engaged halo animate ~5 Hz.
-        let needs_pulse = settings.fronts
+        // Contested dash / engaged halo animate ~5 Hz — only while something actually pulses: with
+        // the fronts overlay on but no contested stretch, the whole layer re-meshed 5x a second.
+        let contest_band = self.balance.as_deref().map_or(0.3, |b| b.front.contest_band);
+        let needs_pulse = (settings.fronts && self.front.as_deref().is_some_and(|f| front_has_contested_stretch(f, contest_band)))
             || self.sorted_formations().iter().any(|(_, f)| f.engaged)
             || self.contacts.as_deref().is_some_and(|c| !c.flashes.is_empty());
         if needs_pulse {
@@ -918,7 +1049,8 @@ impl FrontOverlaySources<'_, '_> {
             key = mix64(key ^ t.source_revision ^ (t.theaters.len() as u64) << 32);
         }
         if let Some(p) = self.pressure.as_deref() {
-            key = mix64(key ^ p.source_tick ^ (p.source_theater_revision << 20) ^ p.points.len() as u64);
+            // Not `source_tick`: it moves on every derive even when no marker changed (points are hashed below).
+            key = mix64(key ^ (p.source_theater_revision << 20) ^ p.points.len() as u64);
             for pt in &p.points {
                 key = mix64(key ^ (pt.tile.x as u32 as u64) ^ (pt.tile.y as u32 as u64) << 32 ^ (pt.score * 64.0) as u64);
             }
@@ -988,12 +1120,27 @@ impl FrontOverlaySources<'_, '_> {
             }
         }
         if let Some(b) = self.ballistic.as_deref() {
-            key = mix64(
-                key ^ b.revision
-                    ^ b.in_flight as u64
-                    ^ (b.trail_segments.len() as u64) << 16
-                    ^ (b.impacts.len() as u64) << 32,
-            );
+            // The frame is rebuilt (revision bumped) every tick; only moving content needs that.
+            // With nothing in flight or flashing, key on the static coverage rings instead.
+            let live = b.in_flight > 0 || !b.trail_segments.is_empty() || !b.impacts.is_empty() || !b.flashes.is_empty();
+            if live {
+                key = mix64(
+                    key ^ b.revision
+                        ^ b.in_flight as u64
+                        ^ (b.trail_segments.len() as u64) << 16
+                        ^ (b.impacts.len() as u64) << 32,
+                );
+            } else {
+                key = mix64(key ^ (b.coverage_rings.len() as u64) << 20);
+                for r in &b.coverage_rings {
+                    key = mix64(
+                        key ^ r.center_m.x.to_bits() as u64
+                            ^ (r.center_m.y.to_bits() as u64) << 32
+                            ^ (r.radius_m.to_bits() as u64).rotate_left(17)
+                            ^ u64::from(r.ew) << 63,
+                    );
+                }
+            }
         }
         key
     }
@@ -1011,7 +1158,15 @@ impl FrontOverlaySources<'_, '_> {
         }
         if settings.zoc {
             if let Some(b) = self.balance.as_deref() {
-                build_zoc_halos(&mut geo, &self.sorted_formations(), b, px);
+                build_zoc_halos(
+                    &mut geo,
+                    &self.sorted_formations(),
+                    b,
+                    px,
+                    self.world_gen.as_deref(),
+                    self.heights.as_deref(),
+                    self.water.as_deref(),
+                );
             }
         }
         if settings.theaters {
@@ -1339,13 +1494,55 @@ mod tests {
         let mut weak = Formation::new(1, UnitKind::Infantry, IVec2::new(10, 10));
         weak.strength = 0.2;
         let (mut a, mut b) = (Geo::default(), Geo::default());
-        build_zoc_halos(&mut a, &[(Entity::from_bits(1), &strong)], &bal, 16.0);
-        build_zoc_halos(&mut b, &[(Entity::from_bits(2), &weak)], &bal, 16.0);
+        build_zoc_halos(
+            &mut a,
+            &[(Entity::from_bits(1), &strong)],
+            &bal,
+            16.0,
+            None,
+            None,
+            None,
+        );
+        build_zoc_halos(
+            &mut b,
+            &[(Entity::from_bits(2), &weak)],
+            &bal,
+            16.0,
+            None,
+            None,
+            None,
+        );
         assert!(!a.positions.is_empty() && !b.positions.is_empty());
         let span = |g: &Geo| {
             let xs: Vec<f32> = g.positions.iter().map(|p| p[0]).collect();
             xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min)
         };
         assert!(span(&a) > span(&b), "armor ZoC wider than weak infantry");
+    }
+
+    #[test]
+    fn zoc_halo_front_bias_extends_forward() {
+        let bal = FrontBalance::default();
+        let mut f = Formation::new(0, UnitKind::Infantry, IVec2::new(10, 10));
+        f.posture = Posture::Attack;
+        f.target = Some(IVec2::new(10, 20)); // face +Y
+        let mut geo = Geo::default();
+        build_zoc_halos(
+            &mut geo,
+            &[(Entity::from_bits(1), &f)],
+            &bal,
+            16.0,
+            None,
+            None,
+            None,
+        );
+        let ys: Vec<f32> = geo.positions.iter().map(|p| p[1]).collect();
+        let y_min = ys.iter().cloned().fold(f32::MAX, f32::min);
+        let y_max = ys.iter().cloned().fold(f32::MIN, f32::max);
+        let center_y = 10.5;
+        assert!(
+            (y_max - center_y) > (center_y - y_min) * 1.15,
+            "attack lobe should reach farther forward than back"
+        );
     }
 }

@@ -26,14 +26,125 @@ struct VertexOutput {
 }
 
 // ONE water look (flat + voxel share this block verbatim; test water_look_ramps_match).
-// Blue, semi-transparent: the bed shows through shallows, deep water reads darker blue.
-const WATER_DEEP: vec3<f32> = vec3<f32>(0.040, 0.140, 0.360);
-const WATER_MID: vec3<f32> = vec3<f32>(0.090, 0.270, 0.560);
-const WATER_SHALLOW: vec3<f32> = vec3<f32>(0.090, 0.300, 0.600);
-const FOAM: vec3<f32> = vec3<f32>(0.86, 0.92, 0.97);
-const WATER_ALPHA_BASE: f32 = 0.70;
-const WATER_ALPHA_DEPTH: f32 = 0.20;
-const WATER_ALPHA_MAX: f32 = 0.90;
+// Deep, slightly green-blue body. Blending is linear: a bed showing through 30 % reads as ~60 %
+// on screen and greys a shallow river out, so water is near opaque from ~1.4 m (R 0.12) and only
+// films (under ~0.5 m) let the bed through. The old pale ramp lit up to a flat sky-blue sheet.
+const WATER_DEEP: vec3<f32> = vec3<f32>(0.018, 0.080, 0.240);
+const WATER_MID: vec3<f32> = vec3<f32>(0.035, 0.160, 0.360);
+const WATER_SHALLOW: vec3<f32> = vec3<f32>(0.060, 0.250, 0.420);
+const FOAM: vec3<f32> = vec3<f32>(0.88, 0.93, 0.96);
+const WATER_ALPHA_BASE: f32 = 0.55;
+const WATER_ALPHA_DEPTH: f32 = 0.42;
+const WATER_ALPHA_MAX: f32 = 0.97;
+// Share of the lit colour pulled back to the water hue (voxel view; the flat view is unlit).
+const WATER_HUE_KEEP: f32 = 0.85;
+
+// ONE flow look (flat + voxel share this block verbatim; test water_flow_look_matches).
+// Two-phase flow map: the ripple is read at `p - flow * t`, so it travels with the local flow at
+// its speed (downstream, whatever the river's axis). Two layers half a cycle apart cross-fade, so
+// the shift stays bounded: no world-scale phase (no moire) and still water only breathes.
+const FLOW_CYCLE_S: f32 = 2.4;
+// Pattern travel in tiles / s at encoded speed 1 (FLOW_SPEED_SCALE = 4 m/s).
+const FLOW_TILES_PER_S: f32 = 1.2;
+// Ripple cells per tile.
+const RIPPLE_FREQ: f32 = 1.7;
+// Streaks: the ripple is averaged over taps along the current (tiles at encoded speed 1), so
+// moving water shows lanes drawn out downstream instead of round blobs.
+const STREAK_TAPS: i32 = 5;
+const STREAK_LEN_TILES: f32 = 2.6;
+// Slicks: a broad, slow pattern on the same flow (body variation without noise).
+const SLICK_FREQ: f32 = 0.35;
+// Field encodings (gpu_field.rs): depth01 = sqrt(depth / 96 m), flow 1 = 4 m/s.
+const DEPTH_SCALE_M: f32 = 96.0;
+const FLOW_SPEED_MPS: f32 = 4.0;
+
+fn ripple_hash(p: vec2<f32>) -> f32 {
+    var q = fract(p * vec2<f32>(0.1031, 0.1030));
+    q = q + dot(q, q.yx + vec2<f32>(33.33));
+    return fract((q.x + q.y) * q.x);
+}
+
+fn ripple_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (vec2<f32>(3.0) - 2.0 * f);
+    let a = ripple_hash(i);
+    let b = ripple_hash(i + vec2<f32>(1.0, 0.0));
+    let c = ripple_hash(i + vec2<f32>(0.0, 1.0));
+    let d = ripple_hash(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn ripple_layer(p: vec2<f32>) -> f32 {
+    return ripple_noise(p) * 0.65 + ripple_noise(p * 2.3 + vec2<f32>(17.1, 5.3)) * 0.35;
+}
+
+// Two-phase advected pattern, 0..1, at world tile point `p` for encoded flow (-1..1 per axis).
+fn flow_phase(p: vec2<f32>, flow: vec2<f32>, t: f32, cycle: f32, freq: f32) -> f32 {
+    let ph0 = fract(t / cycle);
+    let ph1 = fract(t / cycle + 0.5);
+    let travel = flow * (FLOW_TILES_PER_S * cycle);
+    let a = ripple_layer((p - travel * ph0) * freq);
+    let b = ripple_layer((p - travel * ph1) * freq + vec2<f32>(37.0, 11.0));
+    // Each layer weighs 0 where its phase wraps and 1 half a cycle later.
+    return mix(b, a, 1.0 - abs(1.0 - 2.0 * ph0));
+}
+
+// Surface ripple (normals): one advected sample.
+fn flow_bump(p: vec2<f32>, flow: vec2<f32>, t: f32) -> f32 {
+    return flow_phase(p, flow, t, FLOW_CYCLE_S, RIPPLE_FREQ);
+}
+
+// Colour ripple: the advected pattern drawn out along the current (streak lanes), contrast
+// restored where it moves. Still water keeps the round, breathing pattern.
+fn flow_ripple(p: vec2<f32>, flow: vec2<f32>, t: f32) -> f32 {
+    var acc = 0.0;
+    for (var i = 0; i < STREAK_TAPS; i = i + 1) {
+        let s = (f32(i) / f32(STREAK_TAPS - 1) - 0.5) * STREAK_LEN_TILES;
+        acc = acc + flow_phase(p - flow * s, flow, t, FLOW_CYCLE_S, RIPPLE_FREQ);
+    }
+    let r = acc / f32(STREAK_TAPS);
+    let gain = 1.0 + 1.2 * clamp(length(flow) * 2.5, 0.0, 1.0);
+    return clamp(0.5 + (r - 0.5) * gain, 0.0, 1.0);
+}
+
+// Broad slow slicks riding the same flow.
+fn flow_slick(p: vec2<f32>, flow: vec2<f32>, t: f32) -> f32 {
+    return flow_phase(p, flow, t, FLOW_CYCLE_S * 3.0, SLICK_FREQ);
+}
+
+// Ripple fades out before its cells shrink to pixel size (zoomed-out moire).
+fn ripple_aa(p: vec2<f32>) -> f32 {
+    let w = max(fwidth(p.x), fwidth(p.y)) * RIPPLE_FREQ * 2.3;
+    return clamp(1.5 - w * 1.5, 0.0, 1.0);
+}
+
+// White water where flow breaks: Froude number ~1+ (breach fronts, spillways, rapids) or very
+// fast water. A calm river at 1-2 m/s (Fr ~0.2-0.5) stays clear: speed alone foamed every river.
+fn water_foam(depth01: f32, speed: f32) -> f32 {
+    let h = max(depth01 * depth01 * DEPTH_SCALE_M, 0.05);
+    let v = speed * FLOW_SPEED_MPS;
+    let froude = v / sqrt(9.81 * h);
+    return clamp(smoothstep(0.8, 1.8, froude) + smoothstep(3.0, 6.0, v) * 0.5, 0.0, 1.0);
+}
+
+// Water colour from depth / flow / foam / shoreline (the flat view draws it as is).
+fn water_tint(depth01: f32, speed: f32, foam01: f32, shoreline: f32, rip: f32, slick: f32, aa: f32) -> vec4<f32> {
+    var tint = mix(WATER_SHALLOW, WATER_MID, smoothstep(0.05, 0.35, depth01));
+    // R is sqrt-encoded: 0.35 ~ 12 m, 0.6 ~ 35 m.
+    tint = mix(tint, WATER_DEEP, smoothstep(0.35, 0.6, depth01));
+    // Moving water shows its streaks; still water only faintly. Slicks vary the body slowly.
+    let motion = clamp(speed * 2.5, 0.0, 1.0);
+    tint = tint * (1.0 + (rip - 0.5) * aa * (0.10 + 0.30 * motion)) * (1.0 + (slick - 0.5) * 0.22);
+    // Foam: flecks on the streaks, only where the water breaks.
+    let foam_w = smoothstep(0.1, 0.8, foam01);
+    let fleck = smoothstep(0.56, 0.74, rip) * aa;
+    tint = mix(tint, FOAM, clamp(foam_w * fleck * 0.75 + shoreline * 0.4, 0.0, 0.8));
+    let alpha = WATER_ALPHA_BASE + smoothstep(0.02, 0.12, depth01) * WATER_ALPHA_DEPTH
+        + foam_w * fleck * 0.25 + shoreline * 0.1;
+    return vec4<f32>(tint, alpha);
+}
+// END flow look
 
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
@@ -69,16 +180,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Flow encoded as signed in G/B (0.5 = still).
     let flow = (texel.gb - vec2<f32>(0.5)) * 2.0;
-    let foam01 = texel.a;
     let speed = length(flow);
-
-    // Flow-map scroll: offset UV along velocity for streaking.
-    let scroll_uv = in.uv - flow * globals.time_secs * 0.035;
-    let scrolled = sample_field(scroll_uv);
-    // Fixed-direction phase (see water_field_3d.wesl): normalize(flow) x world coords = moire.
-    let ph = dot(in.world_xy, vec2<f32>(0.31, 0.47));
-    let ph_aa = clamp(1.0 - fwidth(ph) * 0.6, 0.0, 1.0);
-    let scroll_mix = (sin(ph - globals.time_secs * (0.4 + speed * 1.2)) * 0.5 + 0.5) * ph_aa;
 
     // Shoreline wetting from depth neighborhood gradient.
     let eps = vec2<f32>(1.5) / max(globals.origin_extent.zw, vec2<f32>(1.0));
@@ -90,22 +192,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // Shoreline lip only at the wet edge (thin, shallow water is not 'shore' everywhere).
     let shoreline = smoothstep(0.04, 0.2, grad) * smoothstep(0.08, 0.0, depth01) * 0.6;
 
-    var tint = mix(WATER_SHALLOW, WATER_MID, smoothstep(0.05, 0.35, depth01));
-    // R is sqrt-encoded: 0.35 ~ 12 m, 0.6 ~ 35 m.
-    tint = mix(tint, WATER_DEEP, smoothstep(0.35, 0.6, depth01));
-    tint = mix(tint, WATER_SHALLOW, scroll_mix * 0.18 * clamp(speed, 0.0, 1.0));
-    // Foam is a broken, moving highlight on blue water, not the water's colour: flow-driven
-    // foam is cut into streaks along the flow and capped, so a fast flood reads blue + white
-    // streaks instead of a white/grey sheet.
-    let sp = dot(in.world_xy, vec2<f32>(0.9, 1.7)) * 1.3;
-    // Stripes vanish well before they reach pixel size (they read as zigzag moire on a
-    // zoomed-out flood), and foam only marks genuinely turbulent water, not every fast cell.
-    let sp_aa = clamp(1.0 - fwidth(sp) * 1.5, 0.0, 1.0);
-    let foam_w = smoothstep(0.45, 0.9, foam01);
-    let streak = smoothstep(0.55, 0.95, sin(sp + scroll_mix * 3.1416) * 0.5 + 0.5) * sp_aa;
-    tint = mix(tint, FOAM, clamp(foam_w * streak * 0.35 + shoreline * 0.4, 0.0, 0.20));
-
-    var alpha = WATER_ALPHA_BASE + depth01 * WATER_ALPHA_DEPTH + foam_w * streak * 0.08 + shoreline * 0.1;
+    let aa = ripple_aa(in.world_xy);
+    let rip = flow_ripple(in.world_xy, flow, globals.time_secs);
+    let slick = flow_slick(in.world_xy, flow, globals.time_secs);
+    let look = water_tint(depth01, speed, water_foam(depth01, speed), shoreline, rip, slick, aa);
+    let tint = look.rgb;
+    var alpha = look.a;
     alpha *= clamp(globals.zoom_alpha * 0.15 + 0.85, 0.85, 1.0); // zoom fade no longer greys the river
     // Soft edge so subsampled ROI does not brick-wall.
     let edge = smoothstep(0.0, 0.04, min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y)));

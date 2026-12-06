@@ -29,6 +29,17 @@ pub fn dump_rubble_section(
     let lowered = ground.delta_m.iter().filter(|d| **d < -DELTA_COUNT_EPS_M).count();
     let max_raise_m = ground.delta_m.iter().copied().fold(0.0_f32, f32::max);
     let max_dig_m = ground.delta_m.iter().copied().fold(0.0_f32, f32::min).abs();
+    // Where the ground moved most (tile, metres): a road cut beside a river can capture it.
+    let w = ground.width.max(1) as usize;
+    let mut top: Vec<(usize, f32)> = ground
+        .delta_m
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.abs() > DELTA_COUNT_EPS_M)
+        .map(|(i, d)| (i, *d))
+        .collect();
+    top.sort_unstable_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+    let top_tiles: Vec<_> = top.iter().take(16).map(|(i, d)| json!([i % w, i / w, d])).collect();
     dump.put_value(
         "ground_delta",
         json!({
@@ -40,6 +51,7 @@ pub fn dump_rubble_section(
             "max_dig_m": max_dig_m,
             "net_volume_m3": ground.net_volume_m3(),
             "debris_blocked_tiles": debris.as_ref().map_or(0, |d| d.blocked.len()),
+            "top_tiles_x_z_m": top_tiles,
         }),
     );
 }

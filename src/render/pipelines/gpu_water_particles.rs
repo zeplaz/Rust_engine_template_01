@@ -498,7 +498,7 @@ pub fn update_world_water_particles_from_catalog(
 }
 
 pub fn emit_world_water_particles_from_catalog(
-    time: Res<Time>,
+    time: Res<crate::systems::sim_control::SimVisualTime>,
     catalog: Option<Res<WaterSurfaceVisualCatalog>>,
     sim_water: Option<Res<crate::systems::water::SurfaceWaterVisualFrame>>,
     cam: Res<FireParticleCameraScale>,
@@ -517,7 +517,7 @@ pub fn emit_world_water_particles_from_catalog(
         }
         return;
     };
-    update_world_water_particles_from_catalog(catalog.as_ref(), frame.as_mut(), *cam, time.elapsed_secs());
+    update_world_water_particles_from_catalog(catalog.as_ref(), frame.as_mut(), *cam, time.secs);
     if let Some(sw) = sim_water.as_ref() {
         append_sim_water_jet_foam(frame.as_mut(), sw.as_ref(), *cam);
     }

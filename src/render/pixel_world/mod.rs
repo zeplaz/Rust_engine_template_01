@@ -33,10 +33,15 @@ mod measure;
 mod layers;
 mod fire;
 mod power;
+pub mod power_lights;
 mod rain;
 mod roads;
+mod selection_halo;
 mod terrain;
 mod water_gpu;
+pub(crate) use water_gpu::{
+    probe_water_sheet, PixelWorldGpuWater, PixelWorldWaterBed, PixelWorldWaterSheet,
+};
 
 pub use destruction_mask::{
     DestructionMaskBook, DestructionMaskGpu, PresentationUploadRing, MASK_DAMAGED, MASK_DESTROYED,
@@ -132,6 +137,7 @@ impl Plugin for PixelWorldViewPlugin {
         app.insert_resource(PixelWorldCulling::from_env());
         app.init_resource::<layers::PixelWorldSitePickBoxes>();
         app.init_resource::<roads::PixelWorldRoadSurface>();
+        app.add_plugins(power_lights::PowerLightsPlugin);
         app.add_plugins((
             water_gpu::PixelWorldWaterGpuPlugin,
             ground_material::PixelWorldGroundMaterialPlugin,
@@ -215,6 +221,7 @@ impl Plugin for PixelWorldViewPlugin {
                     power::sync_pixel_world_power,
                     roads::publish_pixel_world_road_surface,
                     roads::sync_pixel_world_trucks.after(roads::publish_pixel_world_road_surface),
+                    selection_halo::sync_pixel_world_selection_halo,
                     rain::sync_pixel_world_precip,
                     fire::sync_pixel_world_fire,
                     clouds::sync_pixel_world_clouds,

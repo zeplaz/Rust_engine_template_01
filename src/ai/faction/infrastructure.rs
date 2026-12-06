@@ -1,11 +1,11 @@
-//! RD-8 AI builds roads and rail (PLAN-ROADS-v1): an AI faction's **infrastructure brain**. Every
+﻿//! RD-8 AI builds roads and rail (PLAN-ROADS-v1): an AI faction's **infrastructure brain**. Every
 //! couple of sim minutes it looks at its own network use and takes at most one action, through
 //! the same funnels a player uses (the line is billed to the faction, built by its trucks):
 //!
 //! 1. **Clear rubble** off a road or railway near its sites that rubble or a crater blocks
-//!    (cut roads reroute by themselves — the router treats them as walls — this reopens them).
-//! 2. **Upgrade** a busy road near its sites (volume / capacity ≥ `upgrade_vc`; track → dirt →
-//!    gravel → paved; worn tracks included).
+//!    (cut roads reroute by themselves â€” the router treats them as walls â€” this reopens them).
+//! 2. **Upgrade** a busy road near its sites (volume / capacity â‰¥ `upgrade_vc`; track â†’ dirt â†’
+//!    gravel â†’ paved; worn tracks included).
 //! 3. **Pave** a long truck leg that runs mostly off-road: a gravel road along the route assist.
 //! 4. **Rail link** a heavy long haul with no yards: a freight yard near each end and a railway
 //!    between them (route assist); hauls then go by rail (RD-7 intermodal).
@@ -21,7 +21,6 @@ use bevy::prelude::*;
 use super::FactionAiController;
 use crate::construction::corridor_network::{CorridorKind, CorridorNetwork};
 use crate::construction::corridor_link::{CorridorLinkRequest, LinkKind};
-use crate::construction::corridor_tool::CorridorToolKind;
 use crate::construction::{ConstructionPlanQueue, ConstructionIntent, ConstructionType};
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
 use crate::economy::logistics::orders::{LogisticsOrdersSnapshotRes, OwnerId, SiteLegRouteBook};
@@ -256,8 +255,8 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
             let (Some(delta), Some(deform)) = (inputs.delta.as_deref(), sinks.deform.as_deref_mut()) else {
                 return;
             };
-            // Engineers level the heap / fill the crater back to the ground it was.
-            let cells: Vec<(IVec2, f32)> = tiles.iter().map(|t| (*t, -delta.delta_at(t.x, t.y))).filter(|(_, d)| d.abs() > 0.05).collect();
+            // Engineers level the loose heap / fill the crater back; graded fill (dams, causeways) stays.
+            let cells: Vec<(IVec2, f32)> = tiles.iter().map(|t| (*t, -delta.debris_at(t.x, t.y))).filter(|(_, d)| d.abs() > 0.05).collect();
             if !cells.is_empty() {
                 deform.push(crate::terrain::ground_deform::GroundDeformOp::Grade { cells });
             }
@@ -275,7 +274,7 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
             }
         }
         InfraAction::PaveLeg { from, to } => {
-            // L1: continuous link intent (assist/retry/gaps) — not a one-shot silent partial.
+            // L1: continuous link intent (assist/retry/gaps) â€” not a one-shot silent partial.
             let Some(links) = sinks.link_requests.as_mut() else { return };
             links.write(CorridorLinkRequest {
                 owner_slot: slot,
@@ -308,6 +307,7 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
                     layer: LayerType::Surface,
                     catalog_id: Some("freight_yard_v1".into()),
                     placement: None,
+                    start_built: false,
                 });
             }
             let track = |y: IVec2| y.as_vec2() + Vec2::new(4.0, 4.5);

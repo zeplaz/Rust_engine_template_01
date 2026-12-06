@@ -46,6 +46,15 @@ pub enum SiteConstructionPhase {
     Abandoned,
 }
 
+impl SiteConstructionPhase {
+    /// The structure physically exists (finished once): it can operate, be damaged or sit
+    /// idle. False while the site is still being planned, cleared or built.
+    #[must_use]
+    pub const fn is_built(self) -> bool {
+        matches!(self, Self::Operational | Self::Damaged | Self::Offline | Self::Abandoned)
+    }
+}
+
 #[inline]
 pub fn site_phase_from_corridor_coarse(phase: CorridorConstructionPhase) -> SiteConstructionPhase {
     match phase {

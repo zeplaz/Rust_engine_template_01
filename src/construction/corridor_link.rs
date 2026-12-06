@@ -151,7 +151,7 @@ impl CorridorLinkBook {
 
     #[must_use]
     pub fn primary_gap_line(&self) -> String {
-        let mut parts: Vec<String> = self
+        let parts: Vec<String> = self
             .intents
             .iter()
             .filter(|i| i.phase.needs_work() || i.phase == LinkPhase::Failed)

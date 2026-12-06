@@ -8,7 +8,7 @@
     "is_power": false,
     "building_size_x": 5,
     "building_size_y": 5,
-    "building_height": 3,
+    "building_height": 4,
     "construction_cost": 48000,
     "power_consumption": 14,
     "power_generation": 0,

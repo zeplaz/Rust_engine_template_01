@@ -21,6 +21,7 @@ pub mod trigger_spec;
 pub mod unlock_research;
 pub mod launch_salvo;
 pub mod validation;
+pub mod water_lab;
 
 pub use dam_flood::DamFloodPlugin;
 

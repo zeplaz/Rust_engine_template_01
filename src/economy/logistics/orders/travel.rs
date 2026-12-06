@@ -65,6 +65,20 @@ pub struct PlannedLeg {
     pub network_stamp: u64,
     /// Order-sim tick of the last time a vehicle needed this pair (stale pairs are dropped).
     pub last_used_tick: u64,
+    /// Sim tick this plan was made (re-plan back-off).
+    pub planned_tick: u64,
+    /// Off-road speed revision the plan was timed on (speed-only refresh).
+    pub speed_revision: u64,
+    /// Off-road wall revision the route was last checked against.
+    pub wall_revision: u64,
+    /// Flood block revision the route was last checked against.
+    pub flood_revision: u64,
+    /// Plans in a row that came out unreachable (0 once reachable): the planner backs off
+    /// exponentially on it, so a leg nothing can reach is not re-searched every few seconds.
+    pub failed_plans: u32,
+    /// Where the planner aimed the leg (tile units): the unload tiles it searched between.
+    pub from_tile: bevy::math::Vec2,
+    pub to_tile: bevy::math::Vec2,
 }
 
 impl PlannedLeg {
@@ -80,6 +94,13 @@ impl PlannedLeg {
             version,
             network_stamp,
             last_used_tick,
+            planned_tick: last_used_tick,
+            speed_revision: 0,
+            wall_revision: 0,
+            flood_revision: 0,
+            failed_plans: 0,
+            from_tile: bevy::math::Vec2::ZERO,
+            to_tile: bevy::math::Vec2::ZERO,
         }
     }
 }
@@ -89,7 +110,25 @@ impl PlannedLeg {
 pub struct SiteLegRouteBook {
     pub legs: BTreeMap<(SiteId, SiteId), PlannedLeg>,
     pub revision: u64,
+    /// Plans made because roads changed or a wall landed on the leg (dump: planner churn).
+    pub plans_hard: u64,
+    /// Of those: first plan of a pair / road stamp changed / a wall or flood block landed on the route.
+    pub plans_new: u64,
+    pub plans_roads: u64,
+    pub plans_walls: u64,
+    /// Plans made to re-time a leg on new speeds / traffic.
+    pub plans_soft: u64,
+    /// Plans that came out unreachable.
+    pub plans_unreachable: u64,
+    /// Road-stamp inputs as last seen, and how often each changed (dump: which one churns).
+    pub stamp_parts_seen: [u64; 6],
+    pub stamp_part_changes: [u64; 6],
 }
+
+/// Site pairs to re-plan now, past the planner's back-off (the stuck-truck watchdog asks when a
+/// truck has stood still on a trip). Written by the watchdog, drained by the truck route planner.
+#[derive(bevy::prelude::Resource, Clone, Debug, Default)]
+pub struct LegReplanRequests(pub Vec<(SiteId, SiteId)>);
 
 /// Planned yard-to-yard rail legs (RD-7): the rail route between two yards (tile units, a speed
 /// cap per stretch). Sole writer: the rail leg planner. Read by the order sim (train trip time)

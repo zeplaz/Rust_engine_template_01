@@ -27,6 +27,7 @@ pub use node_damage::{
     blocked_links_from_destroyed_nodes, damage_power_node, knockout_power_node,
     knockout_preview_message, nearest_knockout_node, preview_island_offline_from_node_knockout,
     register_power_nodes_from_graph_system, restore_power_node,
+    power_node_blast_damage_system,
     sync_power_node_damage_to_presentation_system, PowerNodeDamageBook, PowerNodeHealth,
     PowerNodeKind,
 };
@@ -37,15 +38,15 @@ pub use repair::{
 
 pub use commit::{
     commit_power_line_to_utility_graph, commit_power_line_to_utility_graph_with_works,
-    node_key_for_world, resolve_endpoint_key_at,
+    node_key_for_world,
 };
 pub use register::{
     building_node_key, register_utility_building_on_graph,
     register_utility_buildings_on_graph_system,
 };
 pub use works::{
-    power_line_materials_per_m, register_power_link_works, supply_power_works_system,
-    sync_power_works_sites_system, PowerLineWorks, PowerLineWorksBook, PowerWorksSite,
+    supply_power_works_system,
+    sync_power_works_sites_system, PowerLineWorksBook,
     PowerWorksStage,
 };
 
@@ -59,5 +60,4 @@ pub use look::{
     sag_amount_2d, sag_amount_3d, sag_polyline_2d, sag_polyline_3d, CABLE_SAG_SAMPLES,
 };
 pub use placement::{ActivePowerLinePlacement, PowerLineRoutingMode, PowerPathSummary};
-pub use snap::{snap_power_endpoint, PowerSnapTarget};
 

@@ -1,6 +1,9 @@
 //! AD-11 — coarse altitude-band coverage grid (≈4-tile cells).
 //!
-//! Rebuilt when sites move / power or [`GroundDeltaJournal`] advances — not every frame.
+//! Rebuilt when sites move / power or the world is regenerated — not every frame. Coverage is
+//! range ∩ radar horizon only (terrain LOS is the detect path's), so ground edits do not rebuild
+//! it: a river washing debris bumped the ground journal every sim step and re-ran this full build
+//! (over 1 s in debug) on each one.
 
 use bevy::prelude::*;
 use std::collections::HashSet;
@@ -67,22 +70,21 @@ pub fn cell_covered_by_radar(
     dist <= r_det.min(horizon)
 }
 
-/// Publish / refresh coverage grids when sites or ground journal change.
+/// Publish / refresh coverage grids when sites change or the world is regenerated.
 pub fn publish_air_coverage_system(
     clock: Res<SimStepClock>,
     radars: Query<(Entity, &RadarSite, &Transform)>,
     journal: Option<Res<GroundDeltaJournal>>,
+    params: Option<Res<crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
     mut snap: ResMut<AirCoverageSnapshot>,
 ) {
     let fp = site_fingerprint(&radars);
+    // Epoch only (a regenerated world); per-edit `seq` does not change range or horizon.
     let (j_epoch, j_seq) = journal
         .as_deref()
         .map(|j| (j.epoch, j.seq))
         .unwrap_or((0, 0));
-    let dirty = snap.revision == 0
-        || snap.site_fp != fp
-        || snap.journal_epoch != j_epoch
-        || snap.journal_seq != j_seq;
+    let dirty = snap.revision == 0 || snap.site_fp != fp || snap.journal_epoch != j_epoch;
     if !dirty {
         return;
     }
@@ -93,6 +95,12 @@ pub fn publish_air_coverage_system(
 
     let tm = TILE_METRES_GAMEPLAY.max(1e-3);
     let coarse = LOS_COARSE_TILES.max(1) as f32;
+    // Cells on the map only: long-range radars at the high bands reach far past the world edge,
+    // and walking that square cost seconds for cells nothing can stand in.
+    let map_cells = params.as_deref().map(|p| {
+        let c = LOS_COARSE_TILES.max(1) as u32;
+        (p.width.div_ceil(c) as i32, p.height.div_ceil(c) as i32)
+    });
     let bands = [
         AirAltitudeBand::Low50,
         AirAltitudeBand::Mid500,
@@ -116,10 +124,17 @@ pub fn publish_air_coverage_system(
             let cx0 = (radar_m.x / tm / coarse).floor() as i32;
             let cz0 = (radar_m.y / tm / coarse).floor() as i32;
             let cell_span = ((reach_tiles as f32 / coarse).ceil() as i32).max(1);
-            for dz in -cell_span..=cell_span {
-                for dx in -cell_span..=cell_span {
-                    let cx = cx0 + dx;
-                    let cz = cz0 + dz;
+            let (x_lo, x_hi, z_lo, z_hi) = match map_cells {
+                Some((mw, mh)) => (
+                    (cx0 - cell_span).max(0),
+                    (cx0 + cell_span).min(mw - 1),
+                    (cz0 - cell_span).max(0),
+                    (cz0 + cell_span).min(mh - 1),
+                ),
+                None => (cx0 - cell_span, cx0 + cell_span, cz0 - cell_span, cz0 + cell_span),
+            };
+            for cz in z_lo..=z_hi {
+                for cx in x_lo..=x_hi {
                     let center_m = Vec2::new(
                         (cx as f32 + 0.5) * coarse * tm,
                         (cz as f32 + 0.5) * coarse * tm,

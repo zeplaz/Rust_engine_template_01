@@ -66,18 +66,24 @@ pub fn sync_facility_info_card_system(
         .tracked_entity
         .and_then(|e| sites.get(e).ok())
         .map(|(site, def, stage, manifest, starved, node, state, inputs, dam, dmg, cols)| {
-            let id = def
-                .map(|d| d.catalog_id.as_str())
-                .unwrap_or_else(|| match site.archetype {
-                    crate::strategic::SiteArchetype::Dam => "dam",
-                    crate::strategic::SiteArchetype::Factory => "factory",
-                    crate::strategic::SiteArchetype::PowerPlant => "power_plant",
-                    _ => "site",
-                });
+            // Catalog buildings by their row id; sites without one (towns, bases a map or a
+            // settlement places) by what they are, not a bare "site".
+            let id = def.map_or_else(
+                || crate::gui::hud::validation_feedback::site_archetype_operational_name(site.archetype),
+                |d| d.catalog_id.as_str(),
+            );
             let mut lines =
                 facility_report_lines(id, site, stage, manifest, starved, node, state, inputs);
+            // A standing site with no production line: say what it gives its zone.
+            if node.is_none() && site.phase == crate::strategic::SiteConstructionPhase::Operational {
+                if let Some(line) = zone_role_line(crate::strategic::zone_emitter_for_archetype(site.archetype)) {
+                    lines.push(line);
+                }
+            }
             // VD-D1: damage status from DamBody / DestructibleDamage (not construction phase alone).
-            if let Some(body) = dam {
+            // An unbuilt dam has a DamBody from commit on, but no structure yet: its phase line
+            // ("UnderConstruction N%") is the status, not "Operational — 100% integrity".
+            if let Some(body) = dam.filter(|_| site.phase.is_built()) {
                 let status = crate::construction::dam_structure_damage_read(body, breach);
                 lines.insert(0, crate::construction::dam_damage_card_line(body, breach));
                 // Don't leave a misleading "operational" tag when the dam is breached/failed.
@@ -88,6 +94,8 @@ pub fn sync_facility_info_card_system(
                         }
                     }
                 }
+            } else if dam.is_some() {
+                // Under construction: the facility report's phase line already says so.
             } else if let Some(line) = site_damage_card_line(dmg, cols) {
                 lines.insert(0, line);
             }
@@ -156,4 +164,20 @@ pub fn sync_facility_info_card_system(
                 TextColor(palette.bevy_primary_text()),
             ));
         });
+}
+
+/// "Provides: …" from a site's zone emitter strengths (what an operational site stamps onto the
+/// strategic overlay); `None` when it emits nothing.
+fn zone_role_line(z: crate::strategic::ZoneEmitter) -> Option<String> {
+    let parts: Vec<String> = [
+        ("supply", z.supply_strength),
+        ("fire control", z.fire_control_strength),
+        ("sensor cover", z.sensor_strength),
+        ("civil authority", z.civil_authority_strength),
+    ]
+    .into_iter()
+    .filter(|(_, v)| *v > 0.0)
+    .map(|(tag, v)| format!("{tag} {:.0}%", v * 100.0))
+    .collect();
+    (!parts.is_empty()).then(|| format!("Provides to its zone: {}", parts.join(", ")))
 }

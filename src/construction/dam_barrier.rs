@@ -137,8 +137,9 @@ impl DamControl {
 }
 
 /// Scripts / AI / UI enqueue dam setpoints; construction drains and writes [`DamControl`].
-/// `target: None` applies to every dam site; with no sites yet, falls back to
-/// [`crate::systems::water::BarrierControlIntent`] (pre-commit river settle).
+/// `target: None` applies to every dam site that exists *now*. With no dam the request does
+/// nothing — there is nothing to operate (it used to write the global barrier intent, steering
+/// the river through a dam that was not built, and replay onto dams committed later).
 #[derive(Message, Clone, Debug)]
 pub struct DamControlRequest {
     pub target: Option<Entity>,
@@ -161,9 +162,6 @@ impl DamControlRequest {
     }
 }
 
-#[derive(Resource, Default, Debug, Clone)]
-pub struct LastDamControlRequest(Option<DamControlRequest>);
-
 fn apply_request_to_control(ctrl: &mut DamControl, req: &DamControlRequest) {
     ctrl.gate_open01 = req.gate_open01.clamp(0.0, 1.0);
     ctrl.outlet_open01 = req.outlet_open01.clamp(0.0, 1.0);
@@ -171,33 +169,12 @@ fn apply_request_to_control(ctrl: &mut DamControl, req: &DamControlRequest) {
     ctrl.set_legacy_turbine_setpoint(req.turbine_flow_setpoint_m3s.max(0.0));
 }
 
-fn apply_request_to_barrier(
-    barrier: &mut crate::systems::water::BarrierControlIntent,
-    req: &DamControlRequest,
-) {
-    barrier.gate_open01 = req.gate_open01.clamp(0.0, 1.0);
-    barrier.outlet_open01 = req.outlet_open01.clamp(0.0, 1.0);
-    barrier.mid_outlet_open01 = req.mid_outlet_open01.clamp(0.0, 1.0);
-    barrier.turbines[0].setpoint_m3s = req.turbine_flow_setpoint_m3s.max(0.0);
-    if barrier.turbines[0].available01 <= 0.0 {
-        barrier.turbines[0].available01 = 1.0;
-    }
-    for t in barrier.turbines.iter_mut().skip(1) {
-        t.setpoint_m3s = 0.0;
-    }
-    barrier.sync_turbine_aggregate();
-}
-
-/// Sole writer of scenario/UI dam setpoints onto site [`DamControl`] (and barrier fallback).
+/// Sole writer of scenario/UI dam setpoints onto site [`DamControl`].
 pub fn apply_dam_control_requests_system(
     mut requests: MessageReader<DamControlRequest>,
-    mut last: ResMut<LastDamControlRequest>,
     mut sites: Query<(Entity, &mut DamControl)>,
-    mut barrier: ResMut<crate::systems::water::BarrierControlIntent>,
-    mut last_site_n: Local<usize>,
 ) {
     for req in requests.read() {
-        last.0 = Some(req.clone());
         let mut applied = 0usize;
         for (e, mut ctrl) in &mut sites {
             if req.target.is_some_and(|t| t != e) {
@@ -207,24 +184,7 @@ pub fn apply_dam_control_requests_system(
             applied += 1;
         }
         if applied == 0 {
-            apply_request_to_barrier(&mut barrier, req);
-        }
-    }
-    let n = sites.iter().len();
-    if n != *last_site_n {
-        *last_site_n = n;
-        if let Some(req) = last.0.clone() {
-            let mut applied = 0usize;
-            for (e, mut ctrl) in &mut sites {
-                if req.target.is_some_and(|t| t != e) {
-                    continue;
-                }
-                apply_request_to_control(&mut ctrl, &req);
-                applied += 1;
-            }
-            if applied == 0 {
-                apply_request_to_barrier(&mut barrier, &req);
-            }
+            debug!(target: "construction::dam", "DamControlRequest with no dam to operate — ignored");
         }
     }
 }
@@ -311,7 +271,6 @@ pub fn default_crest_m_for_kind(kind: DamKind) -> f32 {
 /// DF-8: flow-driven erosion on dam columns. Embankment erodes above critical velocity;
 /// concrete/gravity only past a higher threshold. Returns mean integrity.
 #[must_use]
-#[must_use]
 fn dam_flow_erosion_params(kind: DamKind) -> (f32, f32) {
     match kind {
         DamKind::Embankment | DamKind::Coffer => (0.8_f32, 0.045_f32),
@@ -349,13 +308,36 @@ pub fn erode_dam_columns_by_flow(
 /// VD-D3: lateral undercutting — flow through an open notch also chips the taller neighbours,
 /// so the breach widens instead of only deepening the same slot.
 ///
+/// The columns a notch undercuts are its neighbours along the dam's span (across the river
+/// `downstream`), found by tile position, so the breach widens along the crest whatever the
+/// footprint's order or the river's direction.
+///
 /// Returns total integrity lost across the span (for sediment / debris accounting).
 #[must_use]
-pub fn widen_breach_notch_by_flow(
+pub fn widen_breach_notch_along_span(
+    columns: &mut [f32],
+    speeds: &[f32],
+    tiles: &[IVec2],
+    downstream: IVec2,
+    kind: DamKind,
+    dt_s: f32,
+) -> f32 {
+    let span = IVec2::new(downstream.y.abs(), downstream.x.abs());
+    let at: std::collections::HashMap<IVec2, usize> = tiles.iter().enumerate().map(|(i, t)| (*t, i)).collect();
+    widen_notch_kernel(columns, speeds, kind, dt_s, |i| {
+        let Some(t) = tiles.get(i) else {
+            return [None, None];
+        };
+        [at.get(&(*t - span)).copied(), at.get(&(*t + span)).copied()]
+    })
+}
+
+fn widen_notch_kernel(
     columns: &mut [f32],
     speeds: &[f32],
     kind: DamKind,
     dt_s: f32,
+    neighbours: impl Fn(usize) -> [Option<usize>; 2],
 ) -> f32 {
     let n = columns.len().min(speeds.len());
     if n < 2 || dt_s <= 0.0 {
@@ -371,11 +353,8 @@ pub fn widen_breach_notch_by_flow(
             continue;
         }
         let chip = (excess * rate * 0.55 * dt_s).clamp(0.0, 0.12);
-        if i > 0 {
-            edge_loss[i - 1] = edge_loss[i - 1].max(chip);
-        }
-        if i + 1 < n {
-            edge_loss[i + 1] = edge_loss[i + 1].max(chip);
+        for j in neighbours(i).into_iter().flatten().filter(|j| *j < n) {
+            edge_loss[j] = edge_loss[j].max(chip);
         }
     }
     let mut total = 0.0f32;
@@ -408,12 +387,13 @@ pub fn dam_face_velocities_m_s(
             field.idx((x - field.origin_x) as u32, (z - field.origin_z) as u32)
         })
     };
+    // The river crosses this dam along its own downstream axis (any map direction).
+    let down = field.dam_downstream_of_tiles(tiles);
     tiles
         .iter()
         .map(|t| {
-            // Valley runs +z (upstream) → −z (downstream), as the solver's inflow/outflow edges.
             let (Some(i), Some(u), Some(d)) =
-                (at(t.x, t.y), at(t.x, t.y + 1), at(t.x, t.y - 1))
+                (at(t.x, t.y), at(t.x - down.x, t.y - down.y), at(t.x + down.x, t.y + down.y))
             else {
                 return 0.0;
             };
@@ -582,8 +562,15 @@ pub fn dam_integrity_progress_system(
                 let _ = erode_dam_columns_by_flow(std::slice::from_mut(col), kind, *v, dt);
             }
             // VD-D3: flow through the notch undercuts adjacent columns → breach widens.
-            let _widened =
-                widen_breach_notch_by_flow(&mut body.column_integrity, &speeds, kind, dt);
+            let downstream = field.as_deref().map_or(IVec2::NEG_Y, |f| f.dam_downstream_of_tiles(&footprint.tiles));
+            let _widened = widen_breach_notch_along_span(
+                &mut body.column_integrity,
+                &speeds,
+                &footprint.tiles,
+                downstream,
+                kind,
+                dt,
+            );
             let n = body.column_integrity.len().max(1) as f32;
             body.integrity_01 = body.column_integrity.iter().sum::<f32>() / n;
             body.damage_stage = crate::construction::demolish::destructible_stage_from_integrity(
@@ -1131,7 +1118,9 @@ mod tests {
         // Open mid notch with fast flow; abutments start intact — undercutting chips them.
         let mut cols = vec![1.0, 1.0, 0.2, 1.0, 1.0];
         let speeds = vec![0.0, 0.0, 3.5, 0.0, 0.0];
-        let lost = widen_breach_notch_by_flow(&mut cols, &speeds, DamKind::Embankment, 20.0);
+        let tiles: Vec<IVec2> = (0..5).map(|x| IVec2::new(x, 0)).collect();
+        let lost =
+            widen_breach_notch_along_span(&mut cols, &speeds, &tiles, IVec2::NEG_Y, DamKind::Embankment, 20.0);
         assert!(lost > 0.0, "edge chip should remove integrity");
         assert!(cols[1] < 1.0 && cols[3] < 1.0, "neighbours of the notch must erode: {cols:?}");
         assert!((cols[0] - 1.0).abs() < 1e-4, "far abutment stays until the notch reaches it");

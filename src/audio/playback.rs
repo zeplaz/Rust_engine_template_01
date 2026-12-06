@@ -3,11 +3,17 @@
 //!
 //! Continuum beds (ambient / spatial) must **loop and persist** across frames. Recreating
 //! short WAVs every tick sounds like beep-beep-doom.
+//!
+//! Placeholder WAVs under ~1 s must **not** loop as beds — they read as a constant
+//! "dun-dun-dun" pulse (0.25–0.4 s stubs in `assets/sfx/`).
 
 use bevy::prelude::*;
 
 use super::mix_frame::{AudioEventClass, AudioMixFrame, AudioMixSet};
 use super::sfx_catalog::{AudioCuePicker, SfxCatalog};
+
+/// Skip continuum beds shorter than this (mono 16-bit 22.05 kHz ≈ 44 kB/s).
+const MIN_CONTINUUM_WAV_BYTES: usize = 40_000;
 
 #[derive(Component)]
 pub struct AudioMixVoice {
@@ -44,6 +50,16 @@ pub fn apply_audio_mix_playback(
             continue;
         }
         let play_tag = catalog.resolve_play_tag(req.tag, &mut cue_picker);
+        let Some(handle) = catalog.get(play_tag) else {
+            continue;
+        };
+        // Drop short placeholder beds so they neither start nor keep looping.
+        if sources
+            .get(handle)
+            .is_none_or(|s| s.bytes.len() < MIN_CONTINUUM_WAV_BYTES)
+        {
+            continue;
+        }
         if !continuum_wanted.contains(&play_tag) {
             continuum_wanted.push(play_tag);
         }
@@ -71,6 +87,9 @@ pub fn apply_audio_mix_playback(
         );
 
         if is_continuum {
+            if !continuum_wanted.iter().any(|t| *t == play_tag) {
+                continue;
+            }
             let already = existing
                 .iter()
                 .any(|(_, v)| v.continuum && v.tag == play_tag);
@@ -79,7 +98,6 @@ pub fn apply_audio_mix_playback(
             }
             let mut gain = req.gain.clamp(0.0, 1.0);
             gain = (gain * lowpass_g).clamp(0.0, 1.0);
-            // Soften placeholder beds — short loops are harsh at full gain.
             gain *= 0.35;
             commands.spawn((
                 AudioPlayer::new(handle.clone()),

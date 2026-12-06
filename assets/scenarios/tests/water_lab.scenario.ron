@@ -1,0 +1,14 @@
+(
+    schema_version: 2,
+    metadata: (
+        id: "water_lab",
+        display_name: "Water lab: rivers + barriers",
+        author: Some("water lab"),
+        description: Some("Eight authored rivers; embankments placed at 1800 s sim and breached from 6000 s (src/scenario/water_lab). Headless twin: water_lab_record + tools/sim_review/water_lab.py."),
+    ),
+    steps: [
+        Log(message: "water lab: rivers settle, barriers at 1800 s, breaches 6000 / 7200 / 8400 s"),
+        // 20x keeps the water step exact at 30 fps (backlog fold) and reaches the last breach in ~7 min.
+        SetSimSpeed(speed: 20.0),
+    ],
+)

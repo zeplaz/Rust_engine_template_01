@@ -92,4 +92,30 @@ mod tests {
         // Outside the ROI: no panic, ROI cells outside the strike untouched.
         assert!((f.bed_m[0] - 600.0).abs() < 1e-6);
     }
+
+    /// Fill laid into standing water pushes that water aside (volume kept, surface not lifted);
+    /// with nowhere lower to go it stays on the fill.
+    #[test]
+    fn fill_displaces_the_water_it_is_laid_into() {
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, 3, 1, vec![99.0, 100.0, 99.0], 0.0);
+        f.depth_m = vec![2.0, 1.5, 2.0];
+        let mass: f32 = f.depth_m.iter().sum();
+        assert!(f.apply_bed_delta(1, 0, 4.0));
+        assert_eq!(f.depth_m[1], 0.0, "fill now stands dry above the water");
+        assert!((f.depth_m[0] - 2.75).abs() < 1e-5 && (f.depth_m[2] - 2.75).abs() < 1e-5);
+        assert!((f.depth_m.iter().sum::<f32>() - mass).abs() < 1e-5, "mass kept");
+        // Partly under water: only the submerged part of the column is displaced.
+        let mut g = SurfaceWaterField::default();
+        g.allocate(0, 0, 2, 1, vec![100.0, 100.0], 0.0);
+        g.depth_m = vec![3.0, 0.0];
+        assert!(g.apply_bed_delta(0, 0, 1.0));
+        assert!((g.depth_m[0] - 2.0).abs() < 1e-5 && (g.depth_m[1] - 1.0).abs() < 1e-5);
+        // Level pool all round: nowhere lower, the water stays.
+        let mut l = SurfaceWaterField::default();
+        l.allocate(0, 0, 1, 1, vec![100.0], 0.0);
+        l.depth_m = vec![2.0];
+        assert!(l.apply_bed_delta(0, 0, 1.0));
+        assert_eq!(l.depth_m[0], 2.0);
+    }
 }

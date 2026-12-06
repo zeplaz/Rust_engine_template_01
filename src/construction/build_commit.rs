@@ -26,5 +26,6 @@ pub fn queue_commit_construction_site(
         layer,
         catalog_id,
         placement,
+        start_built: false,
     });
 }

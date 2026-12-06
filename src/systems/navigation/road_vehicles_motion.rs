@@ -159,6 +159,146 @@ fn site_xz(registry: &LogisticsSiteRegistry, site: SiteId) -> Option<Vec2> {
         .or_else(|| registry.meta.get(&site).map(|m| Vec2::new(m.world_xz[0], m.world_xz[1])))
 }
 
+/// Where a truck pulls up at a site (tile units): the passable tile of the site's footprint or its
+/// one-tile apron nearest `toward` (the other end of the leg). A building's centre can be a tile no
+/// truck can stand on — a dam's centre is mid-river, a hillside plant's a slope — and planning to
+/// it made the leg unreachable, so the haul never arrived. Sites without a footprint (depots,
+/// yards) and an empty speed field keep their registered point.
+fn site_approach_tile(
+    centre_t: Vec2,
+    toward_t: Vec2,
+    footprint: Option<&crate::strategic::SiteFootprint>,
+    field: Option<&super::offroad_speed::OffroadSpeedField>,
+) -> Vec2 {
+    let Some(field) = field else {
+        return centre_t;
+    };
+    if field.is_empty() || field.mul_at(centre_t.floor().as_ivec2()) > 0.0 {
+        return centre_t;
+    }
+    let Some(fp) = footprint.filter(|fp| !fp.tiles.is_empty()) else {
+        // Point sites (depots, corridor works at a line's midpoint) can sit on a bank slope or the
+        // water's edge: pull up at the nearest passable tile close by, as a driver would. A
+        // bridge line's works sit mid-river, wider than that search: pull up on the bank next to
+        // it that faces the other end of the leg (the near bridge head).
+        return nearest_passable_near(centre_t, toward_t, field)
+            .or_else(|| bank_toward(centre_t, toward_t, field))
+            .unwrap_or(centre_t);
+    };
+    let tiles: std::collections::HashSet<IVec2> = fp.tiles.iter().copied().collect();
+    let mut best: Option<(f32, Vec2)> = None;
+    for t in &fp.tiles {
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let c = *t + IVec2::new(dx, dz);
+                // Footprint tiles once (dx = dz = 0); apron tiles from any neighbour.
+                if (dx != 0 || dz != 0) && tiles.contains(&c) {
+                    continue;
+                }
+                if field.mul_at(c) <= 0.0 {
+                    continue;
+                }
+                let p = c.as_vec2() + Vec2::splat(0.5);
+                let d = p.distance_squared(toward_t);
+                if best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, p));
+                }
+            }
+        }
+    }
+    best.map_or(centre_t, |(_, p)| p)
+}
+
+/// Tiles searched round a point site for somewhere a truck can stand.
+const POINT_SITE_APPROACH_TILES: i32 = 4;
+
+/// Passable tile within [`POINT_SITE_APPROACH_TILES`] of `centre_t` (tile units), nearest the
+/// centre, ties toward `toward_t`.
+fn nearest_passable_near(
+    centre_t: Vec2,
+    toward_t: Vec2,
+    field: &super::offroad_speed::OffroadSpeedField,
+) -> Option<Vec2> {
+    let c = centre_t.floor().as_ivec2();
+    let r = POINT_SITE_APPROACH_TILES;
+    let mut best: Option<(i32, f32, Vec2)> = None;
+    for dz in -r..=r {
+        for dx in -r..=r {
+            let t = c + IVec2::new(dx, dz);
+            if field.mul_at(t) <= 0.0 {
+                continue;
+            }
+            let p = t.as_vec2() + Vec2::splat(0.5);
+            let key = (dx * dx + dz * dz, p.distance_squared(toward_t));
+            if best.is_none_or(|(d, tw, _)| key.0 < d || (key.0 == d && key.1 < tw)) {
+                best = Some((key.0, key.1, p));
+            }
+        }
+    }
+    best.map(|(_, _, p)| p)
+}
+
+/// How far a walled-in point site looks for a bank (tiles).
+const POINT_SITE_BANK_TILES: i32 = 24;
+/// Passable tiles at most this much farther from the site than the nearest one count as "the
+/// bank next to it" (tiles): the river's two banks are about equally near a mid-river site.
+const POINT_SITE_BANK_SLACK_TILES: f32 = 4.0;
+
+/// A tile a truck can stand on next to a walled-in point site (a bridge line's works mid-river):
+/// of the passable tiles nearly as close as the nearest one, the one nearest `toward_t` (the other
+/// end of the leg) — the near bank, not the far one the truck cannot reach yet.
+fn bank_toward(
+    centre_t: Vec2,
+    toward_t: Vec2,
+    field: &super::offroad_speed::OffroadSpeedField,
+) -> Option<Vec2> {
+    let c = centre_t.floor().as_ivec2();
+    let r = POINT_SITE_BANK_TILES;
+    let mut dry: Vec<(f32, Vec2)> = Vec::new();
+    for dz in -r..=r {
+        for dx in -r..=r {
+            let t = c + IVec2::new(dx, dz);
+            if field.mul_at(t) > 0.0 {
+                let p = t.as_vec2() + Vec2::splat(0.5);
+                dry.push((p.distance(centre_t), p));
+            }
+        }
+    }
+    let nearest = dry.iter().map(|(d, _)| *d).fold(f32::INFINITY, f32::min);
+    dry.into_iter()
+        .filter(|(d, _)| *d <= nearest + POINT_SITE_BANK_SLACK_TILES)
+        .min_by(|a, b| a.1.distance_squared(toward_t).total_cmp(&b.1.distance_squared(toward_t)))
+        .map(|(_, p)| p)
+}
+
+/// Where a truck unloads at a site: its staging area's centre when it has one a truck can reach
+/// (the laydown pad, cleared and joined to the road by its access track), else
+/// [`site_approach_tile`].
+fn site_unload_tile(
+    centre_t: Vec2,
+    toward_t: Vec2,
+    site: Option<(&crate::strategic::SiteFootprint, Option<&crate::construction::site_staging::SiteStagingArea>)>,
+    field: Option<&super::offroad_speed::OffroadSpeedField>,
+) -> Vec2 {
+    if let (Some((_, Some(area))), Some(field)) = (site, field) {
+        if !field.is_empty() && field.mul_at(area.centre.floor().as_ivec2()) > 0.0 {
+            return area.centre;
+        }
+    }
+    site_approach_tile(centre_t, toward_t, site.map(|(fp, _)| fp), field)
+}
+
+/// Whether a route (tile-unit waypoints, straight between them) crosses any of `tiles`.
+fn route_crosses(points: &[Vec2], tiles: &std::collections::HashSet<IVec2>) -> bool {
+    if tiles.is_empty() {
+        return false;
+    }
+    points.windows(2).any(|w| {
+        let n = (w[0].distance(w[1]) * 2.0).ceil().max(1.0) as usize;
+        (0..=n).any(|k| tiles.contains(&(w[0] + (w[1] - w[0]) * (k as f32 / n as f32)).floor().as_ivec2()))
+    })
+}
+
 /// Grid cell of a tile-space position (cell = floor).
 fn xz_to_grid(xz: Vec2) -> (i32, i32) {
     (xz.x.floor() as i32, xz.y.floor() as i32)
@@ -212,6 +352,14 @@ pub fn plan_truck_tile_waypoints(
     let (sx, sy) = xz_to_grid(from_xz);
     let (gx, gy) = xz_to_grid(to_xz);
     let field = field.filter(|f| !f.is_empty());
+    // A wall at either end (a site centre mid-river, a cliff) can never be reached: answer now
+    // instead of flood-filling the local box and then the whole map (409 600 cells at 640²) to
+    // find that out — that ran up to LEG_PLANS_PER_FRAME times in one frame.
+    if let Some(f) = field {
+        if f.mul_at(IVec2::new(sx, sy)) <= 0.0 || f.mul_at(IVec2::new(gx, gy)) <= 0.0 {
+            return vec![from_xz];
+        }
+    }
     let (map_w, map_h) = field.map_or((i32::MAX, i32::MAX), |f| (f.width as i32, f.height as i32));
     // Prefer a local box, then the full map — never invent a straight line through walls.
     let margins: &[i32] = if field.is_some() {
@@ -340,10 +488,33 @@ pub struct TruckLegPlanner<'w> {
     roads: TruckRoadNetwork<'w>,
     /// RD-2 off-road speed per tile (cross-country path, its time, and road ramps).
     offroad: Option<Res<'w, super::offroad_speed::OffroadSpeedField>>,
+    /// Pairs the stuck-truck watchdog wants re-planned now (drained here).
+    replan: Option<ResMut<'w, crate::economy::logistics::orders::LegReplanRequests>>,
 }
 
 /// Site pairs (re)planned per frame at most; the rest wait (unplanned pairs use the off-road estimate).
-const LEG_PLANS_PER_FRAME: usize = 16;
+/// Each can fall back to a whole-map search, so keep the per-frame burst small (legs are cached
+/// per network stamp; a handful a frame drains a full re-plan within a second or two).
+const LEG_PLANS_PER_FRAME: usize = 4;
+/// An unreachable pair is retried at most this often (sim steps) even when walls move: each
+/// failed plan searches the whole map, and water edges move walls on most field rebuilds.
+const UNREACHABLE_RETRY_STEPS: u64 = 120;
+/// Back-off doublings for a pair that keeps failing while only walls / water move (120 → 3 840
+/// steps).
+const UNREACHABLE_BACKOFF_DOUBLINGS: u32 = 5;
+/// Back-off doublings when the road network changed (120 → 480 steps): a new road is what usually
+/// opens a leg, but while many lines build the network changes every few steps.
+const UNREACHABLE_ROAD_BACKOFF_DOUBLINGS: u32 = 2;
+
+/// Sim steps an unreachable leg waits before it is searched again: doubles with each failed plan
+/// in a row, capped lower when the road network changed than when only walls or water moved.
+#[must_use]
+pub(crate) fn unreachable_retry_steps(failed_plans: u32, roads_changed: bool) -> u64 {
+    let cap = if roads_changed { UNREACHABLE_ROAD_BACKOFF_DOUBLINGS } else { UNREACHABLE_BACKOFF_DOUBLINGS };
+    UNREACHABLE_RETRY_STEPS << failed_plans.saturating_sub(1).min(cap)
+}
+/// A reachable leg is re-timed on new off-road speeds (same walls) at most this often (sim steps).
+const SPEED_REFRESH_STEPS: u64 = 600;
 /// Truck speed (m/s) the planner compares road and off-road routes at.
 const PLAN_REF_TRUCK_MPS: f32 = 12.0;
 /// Most site pairs kept; past this the least recently driven pairs are dropped. (Pruning by age
@@ -434,6 +605,10 @@ pub fn plan_site_leg_routes_system(
     clock: Option<Res<SimStepClock>>,
     mut planner: TruckLegPlanner,
     mut book: ResMut<SiteLegRouteBook>,
+    footprints: Query<(
+        &crate::strategic::SiteFootprint,
+        Option<&crate::construction::site_staging::SiteStagingArea>,
+    )>,
 ) {
     if !sim_ctrl.should_tick() {
         return;
@@ -442,41 +617,157 @@ pub fn plan_site_leg_routes_system(
         return;
     };
     let tick = clock.as_ref().map(|c| c.steps).unwrap_or(0);
-    let stamp = planner.roads.stamp();
-    let mut wanted: Vec<(SiteId, SiteId)> = sim.sim.vehicles.values().filter_map(vehicle_leg_pair).collect();
+    // Re-plan when roads change, or when off-road walls move onto a leg (water seeded, reservoir
+    // impounds, flood): a leg planned on an early dry field kept driving through the river. Water
+    // edges move some walls on most field rebuilds, so a leg re-plans only when a new wall lands
+    // on its route (unreachable legs: when a wall opened anywhere). Speed-only changes re-time
+    // reachable legs at a slower cadence.
+    // Flood blocks are checked per route below (like walls), not through the stamp.
+    let stamp = planner.roads.stamp_without_flood();
+    let flood_revision = planner.roads.flood_revision();
+    let mut flood_cache: std::collections::HashMap<u64, Option<(std::collections::HashSet<IVec2>, bool)>> =
+        std::collections::HashMap::new();
+    let parts = planner.roads.stamp_parts();
+    if parts != book.stamp_parts_seen {
+        for (n, (a, b)) in parts.iter().zip(book.stamp_parts_seen).enumerate() {
+            if *a != b {
+                book.stamp_part_changes[n] += 1;
+            }
+        }
+        book.stamp_parts_seen = parts;
+    }
+    // Off-road speeds and road traffic: soft, re-timed at `SPEED_REFRESH_STEPS`.
+    let speed_revision = planner.offroad.as_deref().map_or(0, |f| f.revision)
+        ^ planner.roads.soft_stamp().wrapping_mul(0x94D0_49BB_1331_11EB);
+    let wall_revision = planner.offroad.as_deref().map_or(0, |f| f.wall_revision);
+    let mut wall_cache: std::collections::HashMap<u64, Option<(std::collections::HashSet<IVec2>, bool)>> =
+        std::collections::HashMap::new();
+    // A vehicle already at its next stop has no leg to drive (the order sim times it as 0).
+    let mut wanted: Vec<(SiteId, SiteId)> =
+        sim.sim.vehicles.values().filter_map(vehicle_leg_pair).filter(|(a, b)| a != b).collect();
     wanted.sort_unstable_by_key(|(a, b)| (a.0, b.0));
     wanted.dedup();
-    let mut budget = LEG_PLANS_PER_FRAME;
+    // Stale-stamp legs first (they may drive through walls), then speed refreshes.
+    let mut todo: Vec<(u8, (SiteId, SiteId))> = Vec::new();
+    let (mut n_new, mut n_roads, mut n_walls) = (0u64, 0u64, 0u64);
     for pair in wanted {
-        let fresh = book.legs.get(&pair).is_some_and(|l| l.network_stamp == stamp);
-        if let Some(l) = book.legs.get_mut(&pair) {
-            l.last_used_tick = tick;
-        }
-        if fresh || budget == 0 {
+        let Some(l) = book.legs.get_mut(&pair) else {
+            todo.push((0, pair));
+            n_new += 1;
             continue;
+        };
+        l.last_used_tick = tick;
+        let since = tick.saturating_sub(l.planned_tick);
+        let mut stale = l.network_stamp != stamp;
+        let roads_changed = stale;
+        if !stale && l.wall_revision != wall_revision {
+            let walls = wall_cache.entry(l.wall_revision).or_insert_with(|| {
+                planner.offroad.as_deref().and_then(|f| f.walls_since(l.wall_revision)).map(|(c, o)| (c.into_iter().collect(), o))
+            });
+            stale = match walls {
+                None => true,
+                Some((closed, opened)) => {
+                    if l.is_reachable() { route_crosses(&l.route.points, closed) } else { *opened }
+                }
+            };
+            if !stale {
+                // Walls moved elsewhere: this leg is still good as planned.
+                l.wall_revision = wall_revision;
+            }
+        }
+        if !stale && l.flood_revision != flood_revision {
+            let flips = flood_cache.entry(l.flood_revision).or_insert_with(|| {
+                planner.roads.flood_flips_since(l.flood_revision).map(|(c, o)| (c.into_iter().collect(), o))
+            });
+            stale = match flips {
+                None => true,
+                Some((closed, opened)) => {
+                    if l.is_reachable() { route_crosses(&l.route.points, closed) } else { *opened }
+                }
+            };
+            if !stale {
+                // Flooding moved elsewhere: this leg is still good as planned.
+                l.flood_revision = flood_revision;
+            }
+        }
+        if stale {
+            if l.is_reachable() || since >= unreachable_retry_steps(l.failed_plans, roads_changed) {
+                todo.push((0, pair));
+                if roads_changed {
+                    n_roads += 1;
+                } else {
+                    n_walls += 1;
+                }
+            }
+        } else if l.is_reachable() && l.speed_revision != speed_revision && since >= SPEED_REFRESH_STEPS {
+            todo.push((1, pair));
+        }
+    }
+    // The stuck-truck watchdog's pairs go first, past the back-off (a truck is standing on them).
+    todo.sort_by_key(|(rank, _)| *rank);
+    if let Some(req) = planner.replan.as_mut() {
+        for pair in req.0.drain(..) {
+            todo.retain(|(_, p)| *p != pair);
+            if pair.0 != pair.1 {
+                todo.insert(0, (0, pair));
+            }
+        }
+    }
+    // Reasons count what was due this frame (a pair waiting on the budget counts again next frame).
+    book.plans_new += n_new;
+    book.plans_roads += n_roads;
+    book.plans_walls += n_walls;
+    for (rank, pair) in todo.into_iter().take(LEG_PLANS_PER_FRAME) {
+        if rank == 0 {
+            book.plans_hard += 1;
+        } else {
+            book.plans_soft += 1;
         }
         let (Some(from_xz), Some(to_xz)) = (site_xz(&registry, pair.0), site_xz(&registry, pair.1)) else {
             continue;
         };
-        budget -= 1;
         let concern = concern_for_sink(&concerns, &registry, pair.1);
-        let planned = plan_leg_route(
-            &mut planner,
-            from_xz / TILE_METRES_GAMEPLAY,
-            to_xz / TILE_METRES_GAMEPLAY,
-            concern,
-            tick,
-        );
+        let fp_of = |site: SiteId| registry.entity_of.get(&site).and_then(|e| footprints.get(*e).ok());
+        let (from_c, to_c) = (from_xz / TILE_METRES_GAMEPLAY, to_xz / TILE_METRES_GAMEPLAY);
+        let field = planner.offroad.as_deref();
+        let from_t = site_unload_tile(from_c, to_c, fp_of(pair.0), field);
+        let to_t = site_unload_tile(to_c, from_t, fp_of(pair.1), field);
+        let mul = |t: Vec2| field.map_or(1.0, |f| f.mul_at(t.floor().as_ivec2()));
+        let (from_mul, to_mul) = (mul(from_t), mul(to_t));
+        let planned = plan_leg_route(&mut planner, from_t, to_t, concern, tick);
         book.revision = book.revision.wrapping_add(1);
         let version = book.revision;
+        let failed_before = book.legs.get(&pair).map_or(0, |l| l.failed_plans);
         let leg = match planned {
             Some(route) => PlannedLeg {
                 route,
                 version,
                 network_stamp: stamp,
                 last_used_tick: tick,
+                planned_tick: tick,
+                speed_revision,
+                wall_revision,
+                flood_revision,
+                failed_plans: 0,
+                from_tile: from_t,
+                to_tile: to_t,
             },
-            None => PlannedLeg::unreachable(version, stamp, tick),
+            None => {
+                book.plans_unreachable += 1;
+                info!(
+                    target: "logistics::legs",
+                    "leg {}->{} unreachable (try {}, tick {}): from tile ({:.0},{:.0}) mul {:.2} -> to tile ({:.0},{:.0}) mul {:.2}",
+                    pair.0 .0, pair.1 .0, failed_before + 1, tick, from_t.x, from_t.y, from_mul, to_t.x, to_t.y, to_mul
+                );
+                PlannedLeg {
+                    wall_revision,
+                    flood_revision,
+                    failed_plans: failed_before.saturating_add(1),
+                    from_tile: from_t,
+                    to_tile: to_t,
+                    ..PlannedLeg::unreachable(version, stamp, tick)
+                }
+            }
         };
         book.legs.insert(pair, leg);
     }
@@ -555,14 +846,14 @@ pub fn sync_truck_motion_waypoints_system(
                 vec![a / TILE_METRES_GAMEPLAY]
             }
             // Not planned yet: keep the current polyline if we already have one (avoids a
-            // mid-leg straight-line flash). Only bootstrap a straight once.
+            // mid-leg flash); otherwise wait at the origin until the planner fills the pair (a
+            // straight A→B bootstrap drove trucks across water and over hills).
             None if !wp.points.is_empty() && leg.leg_key == key => continue,
             None => {
-                let (Some(a), Some(b)) = (site_xz(&registry, pair.0), site_xz(&registry, pair.1))
-                else {
+                let Some(a) = site_xz(&registry, pair.0) else {
                     continue;
                 };
-                vec![a / TILE_METRES_GAMEPLAY, b / TILE_METRES_GAMEPLAY]
+                vec![a / TILE_METRES_GAMEPLAY]
             }
         };
         let new_points: Vec<Vec2> = tiles.into_iter().map(|p| p * TILE_METRES_GAMEPLAY).collect();
@@ -629,6 +920,78 @@ pub fn advance_truck_draw_fraction_system(
             (1.0 / total as f32).clamp(0.02, 0.25)
         };
         leg.draw_fraction = leg.draw_fraction.min((order_f + tick_span).min(1.0));
+    }
+}
+
+#[cfg(test)]
+mod approach_tile_tests {
+    use super::*;
+
+    #[test]
+    fn route_crosses_only_tiles_on_its_stretches() {
+        let pts = [Vec2::new(0.5, 0.5), Vec2::new(10.5, 0.5), Vec2::new(10.5, 6.5)];
+        let on: std::collections::HashSet<IVec2> = [IVec2::new(5, 0)].into_iter().collect();
+        let off: std::collections::HashSet<IVec2> = [IVec2::new(5, 3)].into_iter().collect();
+        let corner_leg: std::collections::HashSet<IVec2> = [IVec2::new(10, 4)].into_iter().collect();
+        assert!(route_crosses(&pts, &on));
+        assert!(!route_crosses(&pts, &off));
+        assert!(route_crosses(&pts, &corner_leg));
+        assert!(!route_crosses(&pts, &std::collections::HashSet::new()));
+    }
+    use crate::systems::navigation::offroad_speed::OffroadSpeedField;
+
+    /// 12×4 dam across a 4-wide river (x 4..8 wet): the approach is the dry footprint tile
+    /// nearest the far end, not the mid-river centre.
+    #[test]
+    fn dam_centre_mid_river_approaches_from_the_near_dry_bank() {
+        let (w, h) = (16u32, 8u32);
+        let mut field = OffroadSpeedField::default();
+        field.width = w;
+        field.height = h;
+        field.mul = (0..w * h).map(|i| if (4..8).contains(&(i % w)) { 0.0 } else { 1.0 }).collect();
+        let tiles: Vec<IVec2> = (0..12).flat_map(|x| (2..6).map(move |z| IVec2::new(x, z))).collect();
+        let fp = crate::strategic::SiteFootprint { tiles, layer: crate::strategic::LayerType::Surface };
+        let centre = Vec2::new(6.0, 4.0);
+        let west = site_approach_tile(centre, Vec2::new(0.5, 0.5), Some(&fp), Some(&field));
+        assert!(field.mul_at(west.floor().as_ivec2()) > 0.0 && west.x < 4.0, "west bank {west}");
+        let east = site_approach_tile(centre, Vec2::new(15.5, 7.5), Some(&fp), Some(&field));
+        assert!(field.mul_at(east.floor().as_ivec2()) > 0.0 && east.x >= 8.0, "east bank {east}");
+        // A dry centre keeps its registered point.
+        assert_eq!(site_approach_tile(Vec2::new(1.5, 3.5), Vec2::ZERO, Some(&fp), Some(&field)), Vec2::new(1.5, 3.5));
+        // A footprint-less point site in the water pulls up at the nearest dry tile.
+        let point = site_approach_tile(Vec2::new(4.5, 4.5), Vec2::ZERO, None, Some(&field));
+        assert_eq!(point, Vec2::new(3.5, 4.5), "nearest dry tile, west");
+    }
+
+    /// A bridge line's works site sits mid-river (13 wet tiles, as in DamFlood at x 314..326):
+    /// wider than the nearby search, so trucks pull up on the bank they come from, not nowhere.
+    #[test]
+    fn works_site_mid_wide_river_pulls_up_on_the_near_bank() {
+        let (w, h) = (64u32, 16u32);
+        let mut field = OffroadSpeedField::default();
+        field.width = w;
+        field.height = h;
+        field.mul = (0..w * h).map(|i| if (24..37).contains(&(i % w)) { 0.0 } else { 1.0 }).collect();
+        let mid = Vec2::new(30.5, 8.5);
+        assert!(nearest_passable_near(mid, Vec2::ZERO, &field).is_none(), "river wider than the ring");
+        let west = site_approach_tile(mid, Vec2::new(2.5, 2.5), None, Some(&field));
+        assert!(field.mul_at(west.floor().as_ivec2()) > 0.0 && west.x < 24.0, "west bank {west}");
+        let east = site_approach_tile(mid, Vec2::new(60.5, 12.5), None, Some(&field));
+        assert!(field.mul_at(east.floor().as_ivec2()) > 0.0 && east.x >= 37.0, "east bank {east}");
+        // Nothing passable between the site and the other end within reach: keep the centre.
+        let mut wet = field.clone();
+        wet.mul.iter_mut().for_each(|m| *m = 0.0);
+        assert_eq!(site_approach_tile(mid, Vec2::new(2.5, 2.5), None, Some(&wet)), mid);
+    }
+
+    #[test]
+    fn unreachable_legs_back_off_harder_when_only_walls_move() {
+        let walls: Vec<u64> = (1..=8).map(|n| unreachable_retry_steps(n, false)).collect();
+        assert_eq!(walls, vec![120, 240, 480, 960, 1920, 3840, 3840, 3840]);
+        let roads: Vec<u64> = (1..=5).map(|n| unreachable_retry_steps(n, true)).collect();
+        assert_eq!(roads, vec![120, 240, 480, 480, 480]);
+        // The very first failure (0 failed before it) waits the base step too.
+        assert_eq!(unreachable_retry_steps(0, false), 120);
     }
 }
 

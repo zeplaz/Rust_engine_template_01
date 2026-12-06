@@ -162,6 +162,57 @@ pub(super) struct Pipe {
     pub q: f32,
 }
 
+/// Which side of a dam is upstream. The river crosses the dam along `downstream` (a unit tile
+/// axis, read from the ground at install); a cell is upstream when its position along that axis
+/// falls short of the dam's upstream face `up_s`. A dam across an east-west river is as much a
+/// dam as one across a north-south river.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+pub struct DamAxis {
+    pub downstream: IVec2,
+    /// Smallest `along` over the dam's cells (its upstream face).
+    pub up_s: i32,
+}
+
+impl Default for DamAxis {
+    fn default() -> Self {
+        Self { downstream: IVec2::NEG_Y, up_s: 0 }
+    }
+}
+
+impl DamAxis {
+    /// Axis of a dam on `cells` (row-major, width `w`) whose river runs `downstream`.
+    #[must_use]
+    pub fn of_cells(cells: &[usize], w: usize, downstream: IVec2) -> Self {
+        let mut axis = Self { downstream, up_s: 0 };
+        axis.up_s = cells
+            .iter()
+            .map(|&i| axis.along((i % w.max(1)) as u32, (i / w.max(1)) as u32))
+            .min()
+            .unwrap_or(0);
+        axis
+    }
+
+    /// Position of local cell `(x, z)` along the river (grows downstream).
+    #[inline]
+    #[must_use]
+    pub fn along(&self, x: u32, z: u32) -> i32 {
+        x as i32 * self.downstream.x + z as i32 * self.downstream.y
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_upstream(&self, x: u32, z: u32) -> bool {
+        self.along(x, z) < self.up_s
+    }
+
+    /// The river runs along x (the dam spans z).
+    #[inline]
+    #[must_use]
+    pub fn river_along_x(&self) -> bool {
+        self.downstream.x != 0
+    }
+}
+
 /// One installed dam: crest cells, per-dam numbers for the column-damage model, its own control
 /// and the discharge it released. Runtime only (rebuilt from the crest cells on load).
 #[derive(Clone, Debug, Default)]
@@ -171,7 +222,8 @@ pub struct DamSite {
     /// Dam height above its invert; 0 = installed as a bare row (no column damage model).
     pub height_m: f32,
     pub damaged: bool,
-    pub lz: u32,
+    /// Which way the river crosses it.
+    pub axis: DamAxis,
     pub owner: Option<Entity>,
     /// This dam's gates / outlets / turbines.
     pub ops: DamOps,
@@ -184,8 +236,8 @@ pub struct DamSite {
 
 impl DamSite {
     #[must_use]
-    pub fn new(cells: Vec<usize>, invert_m: f32, height_m: f32, lz: u32, owner: Option<Entity>) -> Self {
-        Self { cells, invert_m, height_m, lz, owner, ..Self::default() }
+    pub fn new(cells: Vec<usize>, invert_m: f32, height_m: f32, axis: DamAxis, owner: Option<Entity>) -> Self {
+        Self { cells, invert_m, height_m, axis, owner, ..Self::default() }
     }
 
     /// Spill crest of this dam: the lowest standing crest cell (0 when none stands).
@@ -301,17 +353,22 @@ impl SurfaceWaterField {
                 if !standing || self.bed_m[i] > site.invert_m + CHANNEL_BAND_M {
                     continue;
                 }
-                let (x, z) = (i % w, i / w);
+                let p = IVec2::new((i % w) as i32, (i / w) as i32);
+                let d = site.axis.downstream;
                 let open = |j: usize| self.hydraulics.barrier_crest_m[j] <= 0.0;
-                let up = (1..=FACE_SEARCH_CELLS)
-                    .map(|s| z + s)
-                    .take_while(|zz| *zz < h)
-                    .map(|zz| zz * w + x)
-                    .find(|j| open(*j));
-                let down = (1..=FACE_SEARCH_CELLS)
-                    .take_while(|s| *s <= z)
-                    .map(|s| (z - s) * w + x)
-                    .find(|j| open(*j));
+                let cell = |q: IVec2| {
+                    (q.x >= 0 && q.y >= 0 && (q.x as usize) < w && (q.y as usize) < h)
+                        .then(|| q.y as usize * w + q.x as usize)
+                };
+                // Search across a thick dam: upstream against the river, downstream with it.
+                let search = |dir: IVec2| {
+                    (1..=FACE_SEARCH_CELLS as i32)
+                        .map(|s| cell(p + dir * s))
+                        .take_while(Option::is_some)
+                        .flatten()
+                        .find(|j| open(*j))
+                };
+                let (up, down) = (search(-d), search(d));
                 if let (Some(up), Some(down)) = (up, down) {
                     let face = DamFace { up, down };
                     if !faces.contains(&face) {
@@ -466,22 +523,35 @@ impl SurfaceWaterField {
     }
 
     /// Flow over each dam's standing crest this sub-step, from the final face fluxes: water that
-    /// leaves a crest cell downstream (`flux_y` below the cell is negative when it goes -z).
-    pub(super) fn tally_overtop(&mut self, tg: &WaterTileGrid, flux_y: &[f32], dt_s: f32) {
-        let w = self.width.max(1) as usize;
+    /// leaves a crest cell on the dam's downstream side. `flux_x[i]` / `flux_y[i]` are positive
+    /// toward +x / +z, so a downstream step along -x / -z reads the neighbour's face, negated.
+    pub(super) fn tally_overtop(&mut self, tg: &WaterTileGrid, flux_x: &[f32], flux_y: &[f32], dt_s: f32) {
+        let (w, h) = (self.width.max(1) as i32, self.height as i32);
         for k in 0..self.dams.len() {
+            let d = self.dams[k].axis.downstream;
             let mut over = 0.0_f32;
             for &i in &self.dams[k].cells {
-                if i < w || self.hydraulics.barrier_crest_m.get(i).is_none_or(|c| *c <= 0.0) {
+                if self.hydraulics.barrier_crest_m.get(i).is_none_or(|c| *c <= 0.0) {
                     continue;
                 }
-                let (x, z) = (i % w, i / w);
+                let (x, z) = (i as i32 % w, i as i32 / w);
+                let (nx, nz) = (x + d.x, z + d.y);
+                if nx < 0 || nz < 0 || nx >= w || nz >= h {
+                    continue;
+                }
                 if !tg.is_active(tg.tile_of(x as u32, z as u32))
-                    || !tg.is_active(tg.tile_of(x as u32, (z - 1) as u32))
+                    || !tg.is_active(tg.tile_of(nx as u32, nz as u32))
                 {
                     continue;
                 }
-                over += (-flux_y[i - w]).max(0.0);
+                let j = (nz * w + nx) as usize;
+                let q = match (d.x, d.y) {
+                    (1, _) => flux_x[i],
+                    (-1, _) => -flux_x[j],
+                    (_, 1) => flux_y[i],
+                    _ => -flux_y[j],
+                };
+                over += q.max(0.0);
             }
             self.dams[k].acc.overtop_m3s += over * dt_s;
         }
@@ -763,5 +833,392 @@ mod tests {
         assert!((fl.spillway_m3s - 100.0).abs() < 8.0, "the full pool passes its inflow over the sill: {}", fl.spillway_m3s);
         assert_eq!(fl.overtop_m3s, 0.0);
         assert!(below_dam_m3(&f, 0) > 10.0, "the toe holds the released water");
+    }
+
+    // ---- the same valley with its river running any map direction --------------------------
+
+    /// Canonical valley cell `(cx, cz)` (river toward -z) in a field whose river runs `flow`.
+    fn rotate(flow: IVec2, cx: u32, cz: u32) -> (u32, u32) {
+        match (flow.x, flow.y) {
+            (0, -1) => (cx, cz),
+            (0, 1) => (cx, H - 1 - cz),
+            (-1, 0) => (cz, cx),
+            _ => (H - 1 - cz, cx),
+        }
+    }
+
+    /// The canonical dam's footprint, turned with the river.
+    fn dam_tiles_running(flow: IVec2) -> Vec<IVec2> {
+        (0..VW)
+            .map(|cx| {
+                let (x, z) = rotate(flow, cx, DAM_Z as u32);
+                IVec2::new(x as i32, z as i32)
+            })
+            .collect()
+    }
+
+    /// One canonical valley ([`valleys`]) turned so its river runs `flow`, dammed the same way.
+    fn valley_running(flow: IVec2, crest_h: f32) -> SurfaceWaterField {
+        let mut canon = SurfaceWaterField::default();
+        {
+            // The canonical bed, without its dam.
+            let v = valleys(1, 0.0, 0);
+            canon.allocate(0, 0, v.width, v.height, v.bed_m.clone(), 0.0);
+        }
+        let (w, h) = if flow.x != 0 { (H, VW) } else { (VW, H) };
+        let mut bed = vec![0.0_f32; (w * h) as usize];
+        for cz in 0..H {
+            for cx in 0..VW {
+                let (x, z) = rotate(flow, cx, cz);
+                bed[(z * w + x) as usize] = canon.bed_m[canon.idx(cx, cz)];
+            }
+        }
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, w, h, bed, 0.0);
+        f.hydraulics.min_release_m3s = 0.0;
+        f.install_barrier_tiles_for(&dam_tiles_running(flow), crest_h, Some(owner(0)));
+        f
+    }
+
+    fn canon_cells(zs: std::ops::Range<u32>, xs: std::ops::Range<u32>) -> Vec<(u32, u32)> {
+        zs.flat_map(|z| xs.clone().map(move |x| (x, z))).collect()
+    }
+
+    fn fill_running(f: &mut SurfaceWaterField, flow: IVec2, surface_m: f32) {
+        for (cx, cz) in canon_cells(DAM_Z as u32 + 1..H - 6, 2..VW - 2) {
+            let (x, z) = rotate(flow, cx, cz);
+            let i = f.idx(x, z);
+            f.depth_m[i] = (surface_m - f.bed_m[i]).max(0.0);
+        }
+        f.recompute_mass();
+        f.wake_all_tiles();
+    }
+
+    fn volume_running(f: &SurfaceWaterField, flow: IVec2, zs: std::ops::Range<u32>) -> f64 {
+        let a = f64::from(f.dx_m * f.dx_m);
+        canon_cells(zs, 0..VW)
+            .into_iter()
+            .map(|(cx, cz)| {
+                let (x, z) = rotate(flow, cx, cz);
+                f64::from(f.depth_m[f.idx(x, z)]) * a
+            })
+            .sum()
+    }
+
+    const FLOWS: [IVec2; 4] = [IVec2::NEG_Y, IVec2::Y, IVec2::NEG_X, IVec2::X];
+
+    /// The dam reads its river's direction from the ground, and the reservoir side, the outlet
+    /// faces and the river below follow it: the same valley releases the same way whichever
+    /// way the river runs across the map.
+    #[test]
+    fn a_dam_works_the_same_on_a_river_running_any_direction() {
+        let mut outlet = Vec::new();
+        for flow in FLOWS {
+            let mut f = valley_running(flow, 40.0);
+            assert_eq!(f.dams[0].axis.downstream, flow, "downstream read from the ground");
+            for (cx, cz) in canon_cells(0..H, 0..VW) {
+                let (x, z) = rotate(flow, cx, cz);
+                assert_eq!(f.is_upstream(x, z), cz > DAM_Z as u32, "{flow}: cell ({cx},{cz}) side");
+            }
+            fill_running(&mut f, flow, 30.0);
+            let v0 = volume_running(&f, flow, DAM_Z as u32 + 1..H);
+            f.set_dam_ops(|_| DamOps { outlet_open01: 0.4, ..DamOps::default() });
+            for _ in 0..20 {
+                f.advance(1.0);
+            }
+            let fl = f.dam_flows_of(owner(0)).unwrap();
+            assert!(fl.outlet_m3s > 10.0, "{flow}: the outlet passes water ({})", fl.outlet_m3s);
+            assert_eq!(fl.overtop_m3s, 0.0, "{flow}: nothing over the crest");
+            assert!(volume_running(&f, flow, DAM_Z as u32 + 1..H) < v0, "{flow}: the reservoir drained");
+            assert!(volume_running(&f, flow, 0..DAM_Z as u32) > 100.0, "{flow}: the river below got it");
+            assert!(f.mass_error_frac < 1e-3, "{flow}: mass kept {}", f.mass_error_frac);
+            outlet.push(fl.outlet_m3s);
+        }
+        let ref_q = outlet[0];
+        assert!(outlet.iter().all(|q| (q - ref_q).abs() < 0.02 * ref_q), "same release every way: {outlet:?}");
+    }
+
+    /// Over the crest and through a breach, the head is taken across the dam along its own
+    /// river: an overtopped dam reports crest flow, and a cleared channel column erodes.
+    #[test]
+    fn overtopping_and_breach_head_follow_the_river_direction() {
+        let mid = VW as usize / 2;
+        for flow in FLOWS {
+            let mut f = valley_running(flow, 10.0);
+            fill_running(&mut f, flow, 25.0);
+            f.set_dam_ops(|_| DamOps::default());
+            // Real-time 2D: the sheet crosses the crest cells themselves.
+            f.mode = SurfaceWaterMode::VirtualPipes;
+            let mut over = 0.0_f32;
+            for _ in 0..10 {
+                f.advance(1.0);
+                over = over.max(f.dam_flows_of(owner(0)).unwrap().overtop_m3s);
+            }
+            assert!(over > 1.0, "{flow}: the overtopping sheet is counted ({over})");
+
+
+            let mut f = valley_running(flow, 40.0);
+            fill_running(&mut f, flow, 30.0);
+            let tiles = dam_tiles_running(flow);
+            let gap = f.idx(tiles[mid].x as u32, tiles[mid].y as u32);
+            f.hydraulics.barrier_crest_m[gap] = 0.0;
+            let v = crate::construction::dam_face_velocities_m_s(&f, &tiles);
+            let want = 0.6 * (2.0 * 9.81 * 30.0_f32).sqrt();
+            assert!((v[mid] - want).abs() < 0.5, "{flow}: breach velocity {} ~ {want}", v[mid]);
+            assert!(v.iter().enumerate().all(|(k, s)| k == mid || *s == 0.0), "{flow}: only the gap flows {v:?}");
+        }
+    }
+
+    /// Time skip on a river running any direction: the level pool fills the reservoir on the
+    /// upstream side and the full pool passes its inflow at the toe.
+    #[test]
+    fn far_field_pool_fills_upstream_whichever_way_the_river_runs() {
+        for flow in FLOWS {
+            let mut f = valley_running(flow, 40.0);
+            f.inflow_m3s = 100.0;
+            f.set_dam_ops(|_| DamOps::default());
+            f.mode = SurfaceWaterMode::LevelPool;
+            for _ in 0..40 {
+                f.advance(24_000.0);
+            }
+            let fl = f.dam_flows_of(owner(0)).unwrap();
+            assert!((fl.spillway_m3s - 100.0).abs() < 8.0, "{flow}: full pool spills its inflow ({})", fl.spillway_m3s);
+            assert!(volume_running(&f, flow, DAM_Z as u32 + 1..H) > 1.0e4, "{flow}: the reservoir is upstream");
+            assert!(volume_running(&f, flow, 0..DAM_Z as u32) > 10.0, "{flow}: the toe holds the release");
+            assert!(f.mass_error_frac < 1e-3, "{flow}: mass kept {}", f.mass_error_frac);
+        }
+    }
+
+    /// A notch widens along the dam's crest (by tile position), not by footprint order.
+    #[test]
+    fn breach_widens_along_the_span_for_any_river_direction() {
+        // A 2-thick dam spanning z (river along x), listed row by row: index order mixes the
+        // thickness and the span.
+        let tiles: Vec<IVec2> = (0..5).flat_map(|z| (0..2).map(move |x| IVec2::new(x, z))).collect();
+        let mut cols = vec![1.0_f32; tiles.len()];
+        let mut speeds = vec![0.0_f32; tiles.len()];
+        let notch = 4; // tile (0, 2)
+        cols[notch] = 0.2;
+        speeds[notch] = 8.0;
+        let _ = crate::construction::widen_breach_notch_along_span(
+            &mut cols,
+            &speeds,
+            &tiles,
+            IVec2::NEG_X,
+            crate::construction::DamKind::Embankment,
+            20.0,
+        );
+        let chipped: Vec<IVec2> =
+            (0..tiles.len()).filter(|&k| k != notch && cols[k] < 1.0).map(|k| tiles[k]).collect();
+        assert_eq!(chipped, vec![IVec2::new(0, 1), IVec2::new(0, 3)], "neighbours along the span only");
+    }
+
+    // ---- dams of different sizes on different rivers ---------------------------------------
+
+    /// One dam case: a V-shaped valley `2·half + 5` cells across (2-cell bank walls), its river
+    /// falling `slope` m per cell toward `flow`, closed by a dam `thick` cells thick and `crest_h`
+    /// high a dozen cells from the downstream edge. A wall closes the upstream end.
+    #[derive(Clone, Copy, Debug)]
+    struct DamCase {
+        half: u32,
+        thick: u32,
+        slope: f32,
+        crest_h: f32,
+        flow: IVec2,
+    }
+
+    const CASE_LEN: u32 = 56;
+    const CASE_DAM_S: u32 = 12;
+
+    impl DamCase {
+        fn across(&self) -> u32 {
+            2 * self.half + 5
+        }
+        fn centre(&self) -> u32 {
+            self.half + 2
+        }
+        fn dims(&self) -> (u32, u32) {
+            if self.flow.x != 0 { (CASE_LEN, self.across()) } else { (self.across(), CASE_LEN) }
+        }
+        /// Canonical (across, along) — along grows upstream — to a field cell.
+        fn cell(&self, a: u32, s: u32) -> (u32, u32) {
+            match (self.flow.x, self.flow.y) {
+                (0, -1) => (a, s),
+                (0, 1) => (a, CASE_LEN - 1 - s),
+                (-1, 0) => (s, a),
+                _ => (CASE_LEN - 1 - s, a),
+            }
+        }
+        fn bed(&self, a: u32, s: u32) -> f32 {
+            if a < 2 || a + 2 >= self.across() || s + 4 >= CASE_LEN {
+                return 400.0;
+            }
+            let off = (a as i32 - self.centre() as i32).unsigned_abs();
+            let cross = if off == 0 { 0.0 } else { 2.0 + 0.5 * off as f32 };
+            s as f32 * self.slope + cross
+        }
+        fn dam_rows(&self) -> std::ops::Range<u32> {
+            CASE_DAM_S..CASE_DAM_S + self.thick
+        }
+        fn dam_tiles(&self) -> Vec<IVec2> {
+            self.dam_rows()
+                .flat_map(|s| (0..self.across()).map(move |a| (a, s)))
+                .map(|(a, s)| {
+                    let (x, z) = self.cell(a, s);
+                    IVec2::new(x as i32, z as i32)
+                })
+                .collect()
+        }
+        fn invert(&self) -> f32 {
+            CASE_DAM_S as f32 * self.slope
+        }
+        fn field(&self) -> SurfaceWaterField {
+            let (w, h) = self.dims();
+            let mut bed = vec![0.0_f32; (w * h) as usize];
+            for s in 0..CASE_LEN {
+                for a in 0..self.across() {
+                    let (x, z) = self.cell(a, s);
+                    bed[(z * w + x) as usize] = self.bed(a, s);
+                }
+            }
+            let mut f = SurfaceWaterField::default();
+            f.allocate(0, 0, w, h, bed, 0.0);
+            f.hydraulics.min_release_m3s = 0.0;
+            f.install_barrier_tiles_for(&self.dam_tiles(), self.crest_h, Some(owner(0)));
+            f
+        }
+        /// Still water at `surface_m` over every cell upstream of the dam.
+        fn fill(&self, f: &mut SurfaceWaterField, surface_m: f32) {
+            for s in self.dam_rows().end..CASE_LEN {
+                for a in 0..self.across() {
+                    let (x, z) = self.cell(a, s);
+                    let i = f.idx(x, z);
+                    f.depth_m[i] = (surface_m - f.bed_m[i]).max(0.0);
+                }
+            }
+            f.recompute_mass();
+            f.wake_all_tiles();
+        }
+        fn volume(&self, f: &SurfaceWaterField, along: std::ops::Range<u32>) -> f64 {
+            let a_m2 = f64::from(f.dx_m * f.dx_m);
+            along
+                .flat_map(|s| (0..self.across()).map(move |a| (a, s)))
+                .map(|(a, s)| {
+                    let (x, z) = self.cell(a, s);
+                    f64::from(f.depth_m[f.idx(x, z)]) * a_m2
+                })
+                .sum()
+        }
+    }
+
+    const CASES: [DamCase; 5] = [
+        // Small farm weir on a steep creek, flowing west.
+        DamCase { half: 5, thick: 1, slope: 0.03, crest_h: 8.0, flow: IVec2::NEG_X },
+        // Wide, thick embankment on a gentle river, flowing east.
+        DamCase { half: 20, thick: 3, slope: 0.005, crest_h: 30.0, flow: IVec2::X },
+        // Lowland river barely falling (1:2000), flowing north.
+        DamCase { half: 10, thick: 2, slope: 0.0005, crest_h: 12.0, flow: IVec2::Y },
+        // Tall dam in a steep mountain gorge, flowing south.
+        DamCase { half: 7, thick: 2, slope: 0.08, crest_h: 40.0, flow: IVec2::NEG_Y },
+        // Mid-size dam, flowing west, the river falling 1:100.
+        DamCase { half: 12, thick: 2, slope: 0.01, crest_h: 20.0, flow: IVec2::NEG_X },
+    ];
+
+    /// Every case: the dam finds its river's direction from the ground, holds the reservoir on
+    /// the upstream side, passes water through its outlet to the river below, and keeps mass.
+    #[test]
+    fn dams_of_any_size_hold_and_release_on_their_own_river() {
+        for c in CASES {
+            let mut f = c.field();
+            assert_eq!(f.dams[0].axis.downstream, c.flow, "{c:?}: downstream from the ground");
+            for s in 0..CASE_LEN {
+                let (x, z) = c.cell(c.centre(), s);
+                assert_eq!(f.is_upstream(x, z), s >= c.dam_rows().end, "{c:?}: along {s}");
+            }
+            c.fill(&mut f, c.invert() + 0.75 * c.crest_h);
+            let up = c.dam_rows().end..CASE_LEN;
+            let v0 = c.volume(&f, up.clone());
+            assert!(v0 > 0.0, "{c:?}: a reservoir stands");
+            f.mode = SurfaceWaterMode::VirtualPipes;
+            f.set_dam_ops(|_| DamOps { outlet_open01: 0.5, ..DamOps::default() });
+            for _ in 0..20 {
+                f.advance(1.0);
+            }
+            let fl = f.dam_flows_of(owner(0)).unwrap();
+            assert!(fl.outlet_m3s > 1.0, "{c:?}: outlet passes water ({})", fl.outlet_m3s);
+            assert_eq!(fl.overtop_m3s, 0.0, "{c:?}: nothing over the crest");
+            assert!(c.volume(&f, up) < v0, "{c:?}: the reservoir drained");
+            assert!(c.volume(&f, 0..CASE_DAM_S) > 10.0, "{c:?}: the river below got it");
+            assert!(f.mass_error_frac < 1e-3, "{c:?}: mass kept {}", f.mass_error_frac);
+        }
+    }
+
+    /// Every case: water well over the crest is counted as overtopping, and a cleared channel
+    /// column is the only one the river attacks.
+    #[test]
+    fn dams_of_any_size_overtop_and_breach_along_their_river() {
+        for c in CASES {
+            let mut f = c.field();
+            c.fill(&mut f, c.invert() + 1.6 * c.crest_h);
+            f.mode = SurfaceWaterMode::VirtualPipes;
+            f.set_dam_ops(|_| DamOps::default());
+            let mut over = 0.0_f32;
+            for _ in 0..10 {
+                f.advance(1.0);
+                over = over.max(f.dam_flows_of(owner(0)).unwrap().overtop_m3s);
+            }
+            assert!(over > 1.0, "{c:?}: overtopping counted ({over})");
+
+            let mut f = c.field();
+            c.fill(&mut f, c.invert() + 0.75 * c.crest_h);
+            // Clear the channel column through the dam's whole thickness.
+            for s in c.dam_rows() {
+                let (x, z) = c.cell(c.centre(), s);
+                let i = f.idx(x, z);
+                f.hydraulics.barrier_crest_m[i] = 0.0;
+            }
+            let tiles = c.dam_tiles();
+            let v = crate::construction::dam_face_velocities_m_s(&f, &tiles);
+            let (cx, cz) = c.cell(c.centre(), c.dam_rows().end - 1);
+            let face = tiles.iter().position(|t| *t == IVec2::new(cx as i32, cz as i32)).unwrap();
+            assert!(v[face] > 1.0, "{c:?}: the breach's upstream face flows ({})", v[face]);
+            for (k, t) in tiles.iter().enumerate() {
+                let (a, _) = (0..c.across())
+                    .flat_map(|a| c.dam_rows().map(move |s| (a, s)))
+                    .find(|&(a, s)| {
+                        let (x, z) = c.cell(a, s);
+                        IVec2::new(x as i32, z as i32) == *t
+                    })
+                    .unwrap();
+                if a != c.centre() {
+                    assert_eq!(v[k], 0.0, "{c:?}: standing column {t} is not attacked");
+                }
+            }
+        }
+    }
+
+    /// On a dead-flat floodplain the ground cannot tell which way the river runs; the water
+    /// already flowing through the dam site does.
+    #[test]
+    fn on_flat_ground_the_flowing_river_sets_the_direction() {
+        let (w, h) = (40_u32, 30_u32);
+        for (flow, sign) in [(IVec2::X, 1.0_f32), (IVec2::NEG_X, -1.0)] {
+            let mut f = SurfaceWaterField::default();
+            f.allocate(0, 0, w, h, vec![5.0; (w * h) as usize], 0.0);
+            for i in 0..(w * h) as usize {
+                f.depth_m[i] = 1.0;
+                f.qx_m3s[i] = 2.0 * sign;
+            }
+            let tiles: Vec<IVec2> = (0..h as i32).map(|z| IVec2::new(20, z)).collect();
+            f.install_barrier_tiles_for(&tiles, 6.0, Some(owner(0)));
+            assert_eq!(f.dams[0].axis.downstream, flow, "flow sets the direction");
+            assert!(f.is_upstream(if sign > 0.0 { 10 } else { 30 }, 5));
+        }
+        // No ground fall and no flow: the legacy -z.
+        let mut f = SurfaceWaterField::default();
+        f.allocate(0, 0, w, h, vec![5.0; (w * h) as usize], 0.0);
+        let row: Vec<IVec2> = (0..w as i32).map(|x| IVec2::new(x, 15)).collect();
+        f.install_barrier_tiles_for(&row, 6.0, None);
+        assert_eq!(f.dams[0].axis.downstream, IVec2::NEG_Y);
     }
 }

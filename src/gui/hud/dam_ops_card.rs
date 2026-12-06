@@ -268,7 +268,9 @@ fn focused_dam<'a>(
     let Ok((entity, site, body, ctrl)) = dams.get_mut(e) else {
         return None;
     };
-    if site.archetype != SiteArchetype::Dam {
+    // Releases, turbines and repair are for a finished dam; while it is being built the card
+    // shows only the construction report.
+    if site.archetype != SiteArchetype::Dam || !site.phase.is_built() {
         return None;
     }
     Some((entity, body, ctrl))

@@ -19,6 +19,8 @@ Package: `proc_A_dine01`. PowerShell examples below; same commands work in bash 
 | Score an existing dump | `python tools/sim_review/score_dump.py` |
 | Compile check (agents) | `python -m rust_engine_mcp.cli validate-report cargo --compress 3` (from `tools/mcp/python`) |
 
+**Faster dev builds:** add `--features fast_dev` to `cargo run` / `cargo test` / `cargo build` (Bevy linked as a DLL, so a rebuild relinks only this crate). Use the same features for tests and runs, or Cargo builds Bevy twice. Release builds never take it. Windows links with `rust-lld` (`.cargo/config.toml`). Crate split for compile time: [`plan_crate_split_v1.md`](../src/dev/plan_crate_split_v1.md).
+
 Deeper tooling detail: [`tools/sim_review/README.md`](../tools/sim_review/README.md) · validators: [`tools/validators/README.md`](../tools/validators/README.md).
 
 ---

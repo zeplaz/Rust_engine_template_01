@@ -1,32 +1,35 @@
 // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1 — authored valley fixture (topology fixed; seed varies noise only).
+// 640² = 2× prior MediumSmall layout (coordinates ×2) for corridor / reservoir perspective.
 (
     schema_version: 1,
     id: "dam_valley_v1",
-    // World extent hint — harness applies MediumSmall (320²) unless overridden.
-    extent_tiles: 320,
-    // Upstream baseflow (m³/s).
-    river_baseflow_m3s: 220.0,
+    // World extent hint — harness applies Medium (640²) unless overridden.
+    extent_tiles: 640,
+    // Upstream baseflow (m³/s). 0 = the river carries its own channel's baseflow (derived from
+    // the authored cross-section, so it follows the channel width). A fixed 220 was sized for the
+    // old 7-tile channel and ran the 13-tile channel at ~0.8 m instead of its 3.5 m bed depth.
+    river_baseflow_m3s: 0.0,
     // Valley runs +Y (north) → -Y (south): upstream north, dam mid, downstream south.
-    narrows_tile: (160, 160),
-    dam_span_tiles: 12,
+    narrows_tile: (320, 320),
+    dam_span_tiles: 24,
     gauges: [
-        (id: "G1", label: "upstream", tile: (160, 220), cross_section_half_tiles: 4),
-        (id: "G2", label: "dam_site", tile: (160, 160), cross_section_half_tiles: 4),
-        (id: "G3", label: "downstream", tile: (160, 100), cross_section_half_tiles: 4),
+        (id: "G1", label: "upstream", tile: (320, 440), cross_section_half_tiles: 8),
+        (id: "G2", label: "dam_site", tile: (320, 320), cross_section_half_tiles: 8),
+        (id: "G3", label: "downstream", tile: (320, 200), cross_section_half_tiles: 8),
     ],
     // On the east valley terrace (plateau above the reservoir): a town on the floodplain at
-    // (140,200) would sit under 30 m of impounded water.
-    town_origin: (212, 196),
-    nuclear_plant_origin: (180, 140),
-    launch_site_origin: (100, 180),
-    forest_floodplain: (min: (120, 120), max: (200, 200)),
+    // (280,400) would sit under 30 m of impounded water.
+    town_origin: (424, 392),
+    nuclear_plant_origin: (360, 280),
+    launch_site_origin: (200, 360),
+    forest_floodplain: (min: (240, 240), max: (400, 400)),
     // Three forest fire harness plots (same Forest density; moisture bands for spread tuning).
     woodland_fire_plots: [
-        (id: "dry", aabb: (min: (16, 16), max: (68, 68)), moisture: 0.14, strike_tile: (42, 42)),
-        (id: "moderate", aabb: (min: (84, 16), max: (136, 68)), moisture: 0.38, strike_tile: (110, 42)),
-        (id: "moist", aabb: (min: (16, 84), max: (68, 136)), moisture: 0.55, strike_tile: (42, 110)),
+        (id: "dry", aabb: (min: (32, 32), max: (136, 136)), moisture: 0.14, strike_tile: (84, 84)),
+        (id: "moderate", aabb: (min: (168, 32), max: (272, 136)), moisture: 0.38, strike_tile: (220, 84)),
+        (id: "moist", aabb: (min: (32, 168), max: (136, 272)), moisture: 0.55, strike_tile: (84, 220)),
     ],
-    woodland_test_zone: (min: (16, 16), max: (136, 136)),
+    woodland_test_zone: (min: (32, 32), max: (272, 272)),
     // Roads: `dam_flood_df1.scenario.ron` PlaceCorridor / LinkCorridor (fixture roads deleted P3).
     // Player HQ near the narrows with a dam-sized stockpile; the dam is built through logistics.
     faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),

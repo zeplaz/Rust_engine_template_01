@@ -62,12 +62,21 @@ fn nearest_site(
     best.map(|(_, id)| id)
 }
 
+/// Every rail link asked for has failed or been abandoned (none open, building or connected):
+/// no rail leg is coming, so a rail-only haul stops waiting at once.
+fn rail_link_given_up(book: &crate::construction::corridor_link::CorridorLinkBook) -> bool {
+    use crate::construction::corridor_link::{LinkKind, LinkPhase};
+    let mut rail = book.intents.iter().filter(|i| matches!(i.kind, LinkKind::Rail)).peekable();
+    rail.peek().is_some() && rail.all(|i| !i.phase.needs_work() && i.phase != LinkPhase::Connected)
+}
+
 /// Front `StandingHaul` → LogisticsOrderRequest once both ends exist (and rail when required).
 pub fn run_scenario_standing_haul_system(
     mut host: ResMut<EngineScriptHost>,
     snap: Option<Res<LogisticsOrdersSnapshotRes>>,
     rail: Option<Res<SiteRailLegBook>>,
     clock: Option<Res<SimStepClock>>,
+    links: Option<Res<crate::construction::corridor_link::CorridorLinkBook>>,
     mut requests: MessageWriter<LogisticsOrderRequest>,
     mut log: ResMut<StandingHaulLog>,
     mut wait_since: Local<Option<u64>>,
@@ -78,7 +87,6 @@ pub fn run_scenario_standing_haul_system(
         cargo,
         quantity,
         require_rail,
-        stock_source,
         demand_target,
     }) = host.pending_steps.front()
     else {
@@ -110,14 +118,24 @@ pub fn run_scenario_standing_haul_system(
         .is_some_and(|r| r.legs.contains_key(&(source, sink)));
     if *require_rail && !has_rail {
         let start = wait_since.get_or_insert(now);
-        if now.saturating_sub(*start) < RAIL_WAIT_TIMEOUT_STEPS {
+        let hopeless = links.as_deref().is_some_and(rail_link_given_up);
+        if !hopeless && now.saturating_sub(*start) < RAIL_WAIT_TIMEOUT_STEPS {
             // Wait until SiteRailLegBook publishes the yard pair (corridor works supplied).
             return;
         }
         host.execution_log.push(format!(
-            "StandingHaul: rail leg {}→{} missing after {RAIL_WAIT_TIMEOUT_STEPS} steps — skipped",
-            source.0, sink.0
+            "StandingHaul: rail leg {}→{} missing ({}) — skipped",
+            source.0,
+            sink.0,
+            if hopeless { "rail link failed" } else { "wait timed out" }
         ));
+        warn!(
+            target: "scenario::standing_haul",
+            "rail-only haul {}→{} skipped: {}",
+            source.0,
+            sink.0,
+            if hopeless { "rail link failed" } else { "no rail leg after timeout" }
+        );
         host.pending_steps.pop_front();
         host.current_step_index = host.current_step_index.saturating_add(1);
         *wait_since = None;
@@ -126,18 +144,12 @@ pub fn run_scenario_standing_haul_system(
 
     let cargo_s = cargo.clone();
     let qty = *quantity;
-    let stock = *stock_source;
     let demand = *demand_target;
     host.pending_steps.pop_front();
     host.current_step_index = host.current_step_index.saturating_add(1);
 
-    if stock > 0 {
-        requests.write(LogisticsOrderRequest(LogisticsOrderCommand::SetStock {
-            site: source,
-            cargo: CargoKind::new(cargo_s.clone()),
-            on_hand: stock,
-        }));
-    }
+    // No stock is set here: the source ships what it holds (a yard gets its cargo by an earlier
+    // haul, the way a player stocks it). The old `stock_source` SetStock conjured cargo.
     if let Some(target) = demand.filter(|t| *t > 0) {
         requests.write(LogisticsOrderRequest(LogisticsOrderCommand::PublishDemand {
             site: sink,

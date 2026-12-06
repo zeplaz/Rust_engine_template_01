@@ -142,7 +142,7 @@ pub fn publish_air_elevation_profiles_system(
             .map(|f| (f.origin, f.target))
             .unwrap_or((t.pos_m, t.pos_m));
         let mut fan = 0.0_f32;
-        for (radar, xf) in radars.iter() {
+        for (radar, _xf) in radars.iter() {
             if !radar.powered {
                 continue;
             }

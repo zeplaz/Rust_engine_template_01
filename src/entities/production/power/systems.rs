@@ -35,6 +35,12 @@ pub struct PowerRuntimePlugin;
 impl Plugin for PowerRuntimePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GridConnectionRadiusSq>()
+            .init_resource::<super::flow::PowerFlowBook>()
+            .add_systems(
+                Update,
+                super::flow::compute_power_flow_system
+                    .after(crate::infrastructure::publish_power_attach_book_system),
+            )
             .init_resource::<PlantDefinitionRegistry>()
             .init_resource::<crate::entities::production::power::failure_modes::RenewableWeatherFactors>()
             .init_resource::<NuclearScramRequestQueue>()

@@ -26,6 +26,8 @@ python tools/sim_review/playcheck.py --scene dam             # DamFlood benchmar
 
 Unit tests: `cargo test -p proc_A_dine01 --lib` (filter by module, e.g. `construction::`, `dam_flood`).
 
+**Several agent sessions at once:** run every cargo build / check / test and every playcheck / game run through `powershell -NoProfile -File tools/heavy.ps1 <command>` — one heavy job on the machine at a time (16 GB; parallel builds + games crashed it). Run it as a background command and wait for its completion notice; never poll or kill `proc_A_dine01.exe`.
+
 ## Rules that still apply
 
 - **One writer per domain.** Simulation truth is authoritative; rendering and UI read snapshots and never write back.

@@ -1615,3 +1615,41 @@ fn rd7_a_yard_builds_a_train_from_its_stock() {
         assert_eq!(sim.stock.get(SiteId(1), c).on_hand, 5, "{} debited", c.0);
     }
 }
+
+/// Stuck-truck ladder, top rungs: a retimed trip keeps its driven share; a recalled truck drops
+/// its haul back at the source, goes home idle, and the order re-issues the trip and completes.
+#[test]
+fn stuck_truck_retime_keeps_progress_and_recall_releases_the_trip() {
+    let (mut sim, d) = world();
+    let vid = truck(&mut sim, OwnerId::PLAYER, 20);
+    stock(&mut sim, DEPOT, cement(), 50);
+    let id = run(&mut sim, cement(), FRONT, 20);
+    // Load, then start hauling the 200 m (20 tick) leg.
+    let mut hauled = false;
+    for _ in 0..20 {
+        sim.tick(&d);
+        if matches!(sim.vehicles[&vid].phase, VehiclePhase::Hauling(_)) {
+            hauled = true;
+            break;
+        }
+    }
+    assert!(hauled, "truck hauling: {:?}", sim.vehicles[&vid].phase);
+    step(&mut sim, &d, 10);
+    let VehiclePhase::Hauling(l) = sim.vehicles[&vid].phase else { panic!() };
+    let f = l.fraction();
+    assert!(sim.retime_trip(vid, 80));
+    let VehiclePhase::Hauling(l2) = sim.vehicles[&vid].phase else { panic!() };
+    assert_eq!(l2.total, 80);
+    assert!((l2.fraction() - f).abs() < 0.02, "share kept: {f} -> {}", l2.fraction());
+    assert_eq!(sim.stock.get(DEPOT, &cement()).on_hand, 30, "20 on board");
+
+    assert!(sim.recall_vehicle_home(vid));
+    let v = &sim.vehicles[&vid];
+    assert!(v.is_free() && v.at == v.home, "home and idle: {:?} at {:?}", v.phase, v.at);
+    assert_eq!(sim.stock.get(DEPOT, &cement()).on_hand, 50, "cargo back at the source");
+    assert_eq!(sim.stock.get(FRONT, &cement()).inbound, 0);
+    assert!(!sim.recall_vehicle_home(vid), "nothing left to release");
+    // The order is not lost: it re-issues the trip and delivers.
+    run_until_done(&mut sim, &d, id, 200);
+    assert_eq!(sim.stock.get(FRONT, &cement()).on_hand, 20);
+}

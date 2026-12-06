@@ -121,7 +121,9 @@ pub fn grade_new_corridors_system(
                 (*a + d * s).distance(p) < 1.0
             })
         };
-        let skip = |t: IVec2| water.depth_m(t) > WET_M || on_bridge(t);
+        // Channel depth, not live depth: a riverbed that is shallow or not yet reached when the
+        // line is built must not be filled up to the road bed (it dams the river later on).
+        let skip = |t: IVec2| water.channel_depth_m(t) > WET_M || on_bridge(t);
         let cells = grade_cells(&nodes, mode_spec(tool_kind(&seg.kind)).max_cut_m, &ground, &skip);
         if !cells.is_empty() {
             bevy::log::debug!(target: "construction::grading", segment = seg.id, tiles = cells.len(), "line graded");
@@ -135,7 +137,7 @@ pub fn grade_new_corridors_system(
                     stats.fill_m3 += *d;
                 }
             }
-            queue.push(GroundDeformOp::Grade { cells });
+            queue.push(GroundDeformOp::Corridor { cells });
         }
     }
 }

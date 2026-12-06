@@ -65,6 +65,10 @@ pub enum TestScene {
     /// PLAN-DAM-FLOOD-BENCHMARK-v1: authored valley fixture + dam-flood timeline. Stay-open `DemoOpen`.
     /// CLI: `--test dam` / `--test damflood`. DF-1 harness; water solver arrives in DF-2.
     DamFlood,
+    /// Water lab: eight authored rivers (straight, meandering, S-bend, diagonal, L-shaped; N/S/E/W)
+    /// with embankments placed and breached on a timeline ([`crate::scenario::water_lab`]). Stay-open.
+    /// CLI: `--test waterlab`.
+    WaterLab,
     /// WS-0 / PH-0: **1248²** (~400 km² @ 16 m/tile, base tier) stress map. Stay-open. Multi-front content residual.
     /// CLI: `--test bigmap`.
     BigMap,
@@ -89,15 +93,17 @@ impl TestScene {
             Self::SubFx => "Weather + atmosphere",
             Self::PlayQuad => "Play-test quadrant world",
             Self::DamFlood => "Dam-flood benchmark valley",
+            Self::WaterLab => "Water lab rivers + barriers",
             Self::BigMap => "Big-map stress 1248²",
             Self::HugeMap => "Huge-map stress 3424²",
         }
     }
 
-    /// WS-0 stress map tile extent (width = height), when this scene forces one.
+    /// Fixed tile extent (width = height) when this scene forces one: WS-0 stress maps, the water lab.
     #[must_use]
     pub const fn stress_map_tiles(self) -> Option<u32> {
         match self {
+            Self::WaterLab => Some(crate::scenario::water_lab::LAB_SIDE),
             Self::BigMap => Some(1248),
             Self::HugeMap => Some(3424),
             _ => None,
@@ -187,7 +193,7 @@ impl TestScene {
     pub const fn suppresses_town_book_seed(self) -> bool {
         matches!(
             self,
-            Self::Vfx | Self::SubFx | Self::PlayQuad | Self::DamFlood | Self::BigMap | Self::HugeMap
+            Self::Vfx | Self::SubFx | Self::PlayQuad | Self::DamFlood | Self::WaterLab | Self::BigMap | Self::HugeMap
         )
     }
 
@@ -336,6 +342,13 @@ impl EngineLaunchArgs {
                 args.scenario_path =
                     Some("assets/scenarios/tests/dam_flood_df1.scenario.ron".into());
             }
+            // Water lab: eight rivers + barrier timeline (`tools/sim_review/water_lab.py` analyses the headless twin).
+            "waterlab" | "water_lab" | "water" => {
+                args.test_scene = TestScene::WaterLab;
+                args.maneuver = DebugManeuver::DemoOpen;
+                args.visual_auto_exit = false;
+                args.scenario_path = Some("assets/scenarios/tests/water_lab.scenario.ron".into());
+            }
             // WS-0 / PH-0: 1248² (~400 km², base tier) stress map — measure + multi-front content residual.
             "bigmap" | "big_map" => {
                 args.test_scene = TestScene::BigMap;
@@ -454,6 +467,7 @@ impl EngineLaunchArgs {
                 | TestScene::SubFx
                 | TestScene::PlayQuad
                 | TestScene::DamFlood
+                | TestScene::WaterLab
                 | TestScene::BigMap
                 | TestScene::HugeMap
         ) || self.full_capture_active();
@@ -467,6 +481,7 @@ impl EngineLaunchArgs {
             | TestScene::SubFx
             | TestScene::PlayQuad
             | TestScene::DamFlood
+            | TestScene::WaterLab
             | TestScene::BigMap
             | TestScene::HugeMap => 10,
             TestScene::Weather | TestScene::Fire | TestScene::Atmosphere => 15,
@@ -481,6 +496,7 @@ impl EngineLaunchArgs {
                 | TestScene::SubFx
                 | TestScene::PlayQuad
                 | TestScene::DamFlood
+                | TestScene::WaterLab
                 | TestScene::BigMap
                 | TestScene::HugeMap
                 | TestScene::Weather

@@ -147,8 +147,13 @@ pub fn facility_report_lines(
         }
         _ => {
             let progress = stage.map_or(0.0, |s| s.progress);
-            lines.push(format!("{catalog_id} - {:?} {}%", site.phase, pct(progress)));
-            if let Some(m) = manifest {
+            if site.phase.is_built() {
+                // A standing building: its state, not a build percentage.
+                lines.push(format!("{catalog_id} - {}", format!("{:?}", site.phase).to_ascii_lowercase()));
+            } else {
+                lines.push(format!("{catalog_id} - {:?} {}%", site.phase, pct(progress)));
+            }
+            if let Some(m) = manifest.filter(|_| !site.phase.is_built()) {
                 let bill: Vec<String> = [
                     ("Concrete", m.concrete_required, m.delivered_concrete),
                     ("Steel", m.steel_required, m.delivered_steel),

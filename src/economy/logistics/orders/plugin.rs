@@ -406,6 +406,9 @@ impl Plugin for LogisticsOrdersPlugin {
             .init_resource::<super::auto_supply::AutoSupplyPolicy>()
             .init_resource::<super::fleet_growth::FleetGrowthPolicy>()
             .init_resource::<super::weather_haul::HaulWeatherDump>()
+            .init_resource::<super::stuck_watchdog::TruckStuckTuning>()
+            .init_resource::<super::stuck_watchdog::TruckStuckBook>()
+            .init_resource::<super::travel::LegReplanRequests>()
             .init_resource::<crate::systems::navigation::LogisticsCostForecastBook>()
             .add_message::<LogisticsOrderRequest>()
             .add_systems(Startup, super::cargo_registry::load_cargo_kind_registry_on_startup)
@@ -453,7 +456,12 @@ impl Plugin for LogisticsOrdersPlugin {
                         .after(super::weather_haul::sync_haul_weather_mul_system),
                     super::vehicle_blast::apply_order_sim_vehicle_blast_system
                         .after(super::weather_haul::sync_haul_weather_mul_system),
-                    (sync_logistics_order_sites_system, apply_logistics_order_requests_system, step_logistics_orders_system)
+                    (
+                        sync_logistics_order_sites_system,
+                        apply_logistics_order_requests_system,
+                        step_logistics_orders_system,
+                        super::stuck_watchdog::truck_stuck_watchdog_system,
+                    )
                         .chain()
                         .after(super::weather_haul::sync_haul_weather_mul_system)
                         .after(super::haul_amplify::sync_haul_amplify_mul_system)

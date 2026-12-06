@@ -24,13 +24,25 @@ pub struct StandCensus {
     pub burn_rate_dead_over_live: f32,
 }
 
+/// Real seconds between census counts.
+const CENSUS_PERIOD_S: f32 = 0.25;
+
 pub fn publish_stand_census_system(
     stands: Query<(&ChunkCellMatrix, &ChunkCellStand, Option<&ChunkCellFuelMoisture>)>,
     burn_cfg: Res<StandBurnConfig>,
     sim_time: Res<SimTimeMicros>,
     slow_elapsed: Option<Res<SlowDomainElapsedSecs>>,
     mut census: ResMut<StandCensus>,
+    real: Res<Time<Real>>,
+    mut last_count_s: Local<Option<f32>>,
 ) {
+    // Whole-map count (all ~400k cells): a summary for stage latches and the dump, so a few
+    // times a second is enough. It ran every frame.
+    let t = real.elapsed_secs();
+    if last_count_s.is_some_and(|l| t - l < CENSUS_PERIOD_S) {
+        return;
+    }
+    *last_count_s = Some(t);
     let now = ((sim_time.0 as f64 / 1_000_000.0)
         + slow_elapsed.map(|s| s.0).unwrap_or(0.0)) as f32;
     let mut live = 0u32;

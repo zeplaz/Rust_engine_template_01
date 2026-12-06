@@ -314,6 +314,7 @@ pub fn execute_demolish_at_tile(
             layer: planned.layer,
             catalog_id: catalog.map(|c| c.catalog_id.clone()),
             placement: planned.placement.clone(),
+            start_built: false,
         });
         // DESTROY-T2: mark footprint destroyed before despawn (same-frame GPU collapse).
         // VD-0: cancel / undo of an unbuilt site must not stamp DESTROYED (no wreckage).

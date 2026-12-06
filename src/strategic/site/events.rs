@@ -21,4 +21,8 @@ pub struct CommitConstructionSiteEvent {
     pub catalog_id: Option<String>,
     /// Parametric weighted footprint (preview + commit share raster in `crate::construction`).
     pub placement: Option<CommittedPlacementSnapshot>,
+    /// The structure already stands (a map's existing town / plant at scenario start, a loaded
+    /// save): it enters the funnel `Operational` with its bill met, so activation, power, cooling
+    /// and logistics attach exactly as they do when a build finishes. `false` = a new build.
+    pub start_built: bool,
 }

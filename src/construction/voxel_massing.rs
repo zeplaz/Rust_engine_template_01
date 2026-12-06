@@ -852,7 +852,11 @@ mod tests {
     #[test]
     fn sync_ignores_voxel_when_flags_off() {
         let mut app = massing_test_app();
-        app.insert_resource(VoxelOccupationConfig::default());
+        // Both flags default on since OCC-P5; this case is the env force-off path.
+        app.insert_resource(VoxelOccupationConfig {
+            derived_mirror_enabled: false,
+            commit_authority_enabled: false,
+        });
         let mut voxel = VoxelOccupationBook::default();
         voxel.cells.insert(
             IVec2::new(3, 4),

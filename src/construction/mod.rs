@@ -102,6 +102,12 @@ pub use preview_commit_guard::{
     land_building_blocked_on_water, DAM_BANKS_ERROR, DAM_KIND_SITE_ERROR, WATER_FOOTPRINT_ERROR,
 };
 mod dam_barrier;
+pub mod checked_site_commit;
+pub use checked_site_commit::{
+    commit_placement_checked_sites_system, PlacementCheckedCommitBook,
+    PlacementCheckedCommitRequest,
+};
+pub mod site_staging;
 pub mod water_obstacles;
 pub mod rubble;
 pub use dam_barrier::{
@@ -111,7 +117,7 @@ pub use dam_barrier::{
     dam_column_crest_fraction,
     derate_turbines_from_dam_damage_system, dam_kind_site_suitable, dam_spans_banks,
     dam_powerhouse_tiles,
-    erode_dam_columns_by_flow,
+    erode_dam_columns_by_flow, widen_breach_notch_along_span,
     install_barrier_from_operational_dam_system, leak_flow_from_integrity,
     mirror_dam_control_to_barrier_system, DamBody, DamControl, DamControlRequest, DamKind,
 };
@@ -291,7 +297,7 @@ pub use power_lines::{
     PowerWorksStage,
     blocked_links_from_destroyed_nodes, damage_power_node, knockout_power_node,
     knockout_preview_message, nearest_knockout_node, preview_island_offline_from_node_knockout,
-    register_power_nodes_from_graph_system, restore_power_node,
+    register_power_nodes_from_graph_system, restore_power_node, power_node_blast_damage_system,
     sync_power_node_damage_to_presentation_system, PowerNodeDamageBook, PowerNodeHealth,
     PowerNodeKind,
 };
@@ -585,6 +591,8 @@ impl Plugin for BuildPlanningPlugin {
                     power_line_routing_mode_hotkey_system,
                     power_lines::register_power_segments_from_graph_system,
                     power_lines::register_power_nodes_from_graph_system,
+                    power_lines::power_node_blast_damage_system
+                        .after(power_lines::register_power_nodes_from_graph_system),
                     crate::strategic::apply_shot_impacts_to_power_lines_system,
                     power_lines::tick_power_repair_queue_system,
                     power_lines::power_line_demolish_cut_system,
@@ -659,10 +667,21 @@ impl Plugin for BuildPlanningPlugin {
                 crate::gui::hud::context_tray_build_egui::ensure_context_tray_peek_when_build_armed
                     .run_if(in_simulation_or_editor),
             )
+            // Staging areas and access tracks (laydown pad + cleared track to the road).
+            .add_systems(
+                Update,
+                (
+                    site_staging::attach_site_staging_area_system,
+                    site_staging::link_staging_to_roads_system,
+                )
+                    .chain()
+                    .run_if(in_simulation_or_editor),
+            )
             .add_systems(
                 Update,
                 (
                     demolish::clear_destruction_mask_on_site_commit_system,
+                    commit_placement_checked_sites_system,
                     attach_dam_body_on_commit_system,
                     install_barrier_from_operational_dam_system
                         .after(attach_dam_body_on_commit_system),
@@ -709,9 +728,10 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<StructuralCascadeDump>()
             .init_resource::<SiteRepairQueue>()
             .init_resource::<ClearRubbleQueue>()
-            .init_resource::<dam_barrier::LastDamControlRequest>()
             .add_message::<SiteDestroyed>()
             .add_message::<DamControlRequest>()
+            .add_message::<PlacementCheckedCommitRequest>()
+            .init_resource::<PlacementCheckedCommitBook>()
             .register_type::<DamBody>()
             .register_type::<DamControl>()
             .register_type::<DamKind>()

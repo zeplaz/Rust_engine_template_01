@@ -1,4 +1,4 @@
-//! DF-2 / WM-1 — `SurfaceWaterField` sole writer: one map-sized field, 2D virtual pipes solved
+﻿//! DF-2 / WM-1 â€” `SurfaceWaterField` sole writer: one map-sized field, 2D virtual pipes solved
 //! over active tiles only ([`super::tiles`], [`super::step_kernel`]) plus a level pool for the
 //! reservoir window of the primary dam.
 //!
@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::dam_faces::{DamFlows, DamOps, DamSite, FaceFlows};
+use super::dam_faces::{DamAxis, DamFlows, DamOps, DamSite, FaceFlows};
 use super::rain::RainSoil;
 use super::sources::RiverSources;
 use super::step_kernel::{wave_substeps, StepScratch};
@@ -56,7 +56,7 @@ pub const SPILLWAY_FREEBOARD_M: f32 = 3.0;
 /// ~1.5 m freeboard under the crest (0.8 m let the first 2D wave overtop).
 pub const EMERGENCY_SPILLWAY_SHARE: f32 = 2.0;
 
-/// Barrier / outlet / spillway params — player dam, hydro plant, or scenario-fed.
+/// Barrier / outlet / spillway params â€” player dam, hydro plant, or scenario-fed.
 #[derive(Clone, Debug, Default, Reflect, Serialize, Deserialize, PartialEq)]
 pub struct BarrierHydraulics {
     /// Crest elevation along barrier cells (world metres). 0 = no barrier.
@@ -112,7 +112,7 @@ impl BarrierHydraulics {
         self.spillway_c * self.spillway_length_m * EMERGENCY_SPILLWAY_SHARE * h.powf(1.5)
     }
 
-    /// Gated spillway weir: Q = C·L·gate·H^1.5 (`head_m` = stage − sill).
+    /// Gated spillway weir: Q = CÂ·LÂ·gateÂ·H^1.5 (`head_m` = stage âˆ’ sill).
     #[must_use]
     pub fn spillway_flow_m3s(&self, head_m: f32, gate_open01: f32) -> f32 {
         let h = head_m.max(0.0);
@@ -122,7 +122,7 @@ impl BarrierHydraulics {
         self.spillway_c * self.spillway_length_m * gate_open01.clamp(0.0, 1.0) * h.powf(1.5)
     }
 
-    /// Uncontrolled crest overflow when stage exceeds the embankment / freeboard crest —
+    /// Uncontrolled crest overflow when stage exceeds the embankment / freeboard crest â€”
     /// fires even with gates shut (force-close / hack / experiment path).
     #[must_use]
     pub fn overtopping_flow_m3s(&self, head_above_crest_m: f32) -> f32 {
@@ -134,7 +134,7 @@ impl BarrierHydraulics {
         self.spillway_c * 1.05 * self.spillway_length_m * h.powf(1.5)
     }
 
-    /// Orifice / bottom outlet: Q = Cd·A·√(2gh)
+    /// Orifice / bottom outlet: Q = CdÂ·AÂ·âˆš(2gh)
     #[must_use]
     pub fn outlet_flow_m3s(&self, head_m: f32, outlet_open01: f32) -> f32 {
         Self::orifice_flow_m3s(self.orifice_cd, self.outlet_area_m2, head_m, outlet_open01)
@@ -223,6 +223,8 @@ impl PoolCurve {
 }
 
 /// Level-pool window padding around a dam's footprint (cells): the reservoir the pool paints.
+/// `_X` across the river (along the dam), `_Z` along the river; named for the north-south
+/// river they were tuned on and swapped for a river running along x.
 pub const POOL_WINDOW_PAD_X: u32 = 48;
 pub const POOL_WINDOW_PAD_Z: u32 = 64;
 
@@ -242,7 +244,7 @@ pub const FAR_FIELD_2D_DT_CAP_S: f32 = 4.0;
 /// A time-skip step shorter than this is solved in 2D end to end.
 pub const FAR_FIELD_MIN_DT_S: f32 = 30.0;
 
-/// Map-sized surface-water field — sole sim water depth/flux authority (DF-2, WM-1).
+/// Map-sized surface-water field â€” sole sim water depth/flux authority (DF-2, WM-1).
 #[derive(Resource, Clone, Debug, Reflect)]
 #[reflect(Resource)]
 pub struct SurfaceWaterField {
@@ -258,7 +260,7 @@ pub struct SurfaceWaterField {
     pub depth_m: Vec<f32>,
     pub bed_m: Vec<f32>,
     /// DW-4: top (world metres) of a standing structure on the cell; 0 = none. Water passes a
-    /// face only when its stage clears the higher of the two tops, like the dam crest — but kept
+    /// face only when its stage clears the higher of the two tops, like the dam crest â€” but kept
     /// apart from `barrier_crest_m` so a building never becomes the dam's spill crest.
     pub obstacle_top_m: Vec<f32>,
     pub qx_m3s: Vec<f32>,
@@ -284,8 +286,8 @@ pub struct SurfaceWaterField {
     /// Turbine penstock flow that actually left the pool (availability-capped).
     pub turbine_flow_m3s: f32,
     pub breach_flow_m3s: f32,
-    /// Local z of the primary dam's highest row (`None` until install). Upstream = lz > this.
-    pub barrier_lz: Option<u32>,
+    /// Which side of the primary dam is upstream (`None` until install).
+    pub barrier_axis: Option<DamAxis>,
     pub mass_m3: f64,
     pub mass_error_frac: f64,
     pub solver_ms: f32,
@@ -344,7 +346,7 @@ impl Default for SurfaceWaterField {
             overtopping_flow_m3s: 0.0,
             turbine_flow_m3s: 0.0,
             breach_flow_m3s: 0.0,
-            barrier_lz: None,
+            barrier_axis: None,
             mass_m3: 0.0,
             mass_error_frac: 0.0,
             solver_ms: 0.0,
@@ -373,6 +375,21 @@ impl SurfaceWaterField {
         (lz as usize) * (self.width as usize) + (lx as usize)
     }
 
+    /// Centre of the primary dam's cells in world metres (x east, y = z rows), if one is
+    /// installed. Read-only helper for presentation / capture.
+    #[must_use]
+    pub fn primary_dam_centre_m(&self) -> Option<Vec2> {
+        let dam = self.dams.first()?;
+        if dam.cells.is_empty() || self.width == 0 {
+            return None;
+        }
+        let w = self.width as usize;
+        let sum = dam.cells.iter().fold(Vec2::ZERO, |acc, &i| {
+            acc + Vec2::new((self.origin_x + (i % w) as i32) as f32, (self.origin_z + (i / w) as i32) as f32)
+        });
+        Some((sum / dam.cells.len() as f32 + Vec2::splat(0.5)) * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY)
+    }
+
     #[inline]
     #[must_use]
     pub fn contains_world(&self, wx: i32, wz: i32) -> bool {
@@ -382,19 +399,81 @@ impl SurfaceWaterField {
             && wz < self.origin_z + self.height as i32
     }
 
-    /// DW-1: the ground under world tile `(wx, wz)` moved by `delta_m` (crater / rim / rubble).
-    /// Water depth is kept (mass conserved), so the surface follows the bed. Returns false when
-    /// the tile is outside the ROI. Barrier crests stay absolute.
+    /// DW-1: the ground under world tile `(wx, wz)` moved by `delta_m` (crater / rim / rubble /
+    /// fill). Lowered ground keeps its water column (the surface follows the bed down and the
+    /// neighbours flow in). Raised ground takes the place of the water it is laid into: that
+    /// volume is pushed to the lower neighbours (mass conserved) instead of being lifted on top
+    /// of the fill to pour off it. Returns false when the tile is outside the ROI. Barrier
+    /// crests stay absolute.
     pub fn apply_bed_delta(&mut self, wx: i32, wz: i32, delta_m: f32) -> bool {
         if !self.wired || !self.contains_world(wx, wz) || self.bed_m.len() != self.cell_count() {
             return false;
         }
         let i = self.idx((wx - self.origin_x) as u32, (wz - self.origin_z) as u32);
         self.bed_m[i] += delta_m;
+        if delta_m > 0.0 {
+            self.displace_water_from_fill(i, delta_m);
+        }
         self.pool.bed_min_m = self.pool.bed_min_m.min(self.bed_m[i]);
         // The ground moved under (possibly) standing water: wake the tile so the surface re-levels.
         self.tiles.touch_cell(i as u32 % self.width, i as u32 / self.width);
         true
+    }
+
+    /// Fill `raise_m` laid into cell `i`'s water: the displaced volume (up to the depth there)
+    /// goes to the 4-neighbours whose surface lies below this cell's, shared by how far below.
+    /// With no lower neighbour the water stays on the fill. A cell left dry loses its face flux.
+    fn displace_water_from_fill(&mut self, i: usize, raise_m: f32) {
+        let depth = self.depth_m.get(i).copied().unwrap_or(0.0);
+        let moved = depth.min(raise_m);
+        if moved <= 0.0 {
+            return;
+        }
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (x, z) = (i % w, i / w);
+        let here = self.bed_m[i] + depth - moved;
+        let mut sinks = [(0usize, 0.0f32); 4];
+        let mut k = 0;
+        let mut total = 0.0;
+        for (ok, j) in [
+            (x > 0, i.wrapping_sub(1)),
+            (x + 1 < w, i + 1),
+            (z > 0, i.wrapping_sub(w)),
+            (z + 1 < h, i + w),
+        ] {
+            if !ok {
+                continue;
+            }
+            let drop = here - self.surface_at(j);
+            if drop > 0.0 {
+                sinks[k] = (j, drop);
+                k += 1;
+                total += drop;
+            }
+        }
+        if total <= 0.0 {
+            return;
+        }
+        self.depth_m[i] = depth - moved;
+        for &(j, drop) in &sinks[..k] {
+            self.depth_m[j] += moved * drop / total;
+            self.tiles.touch_cell((j % w) as u32, (j / w) as u32);
+        }
+        if self.depth_m[i] <= 0.0 {
+            self.depth_m[i] = 0.0;
+            if let Some(q) = self.qx_m3s.get_mut(i) {
+                *q = 0.0;
+            }
+            if let Some(q) = self.qy_m3s.get_mut(i) {
+                *q = 0.0;
+            }
+            if x > 0 {
+                self.qx_m3s[i - 1] = 0.0;
+            }
+            if z > 0 {
+                self.qy_m3s[i - w] = 0.0;
+            }
+        }
     }
 
     #[inline]
@@ -446,7 +525,7 @@ impl SurfaceWaterField {
         self.overtopping_flow_m3s = 0.0;
         self.mid_outlet_flow_m3s = 0.0;
         self.turbine_flow_m3s = 0.0;
-        self.barrier_lz = None;
+        self.barrier_axis = None;
         self.hydraulics.barrier_crest_m = vec![0.0; n];
         self.obstacle_top_m = vec![0.0; n];
         self.pool.bed_min_m = self
@@ -525,7 +604,6 @@ impl SurfaceWaterField {
         self.reset_rain_soil();
         self.dams.clear();
         self.pool_window = None;
-        let wu = w.max(1) as usize;
         let cells: Vec<usize> = self
             .hydraulics
             .barrier_crest_m
@@ -535,10 +613,11 @@ impl SurfaceWaterField {
             .map(|(i, _)| i)
             .collect();
         if !cells.is_empty() {
-            let lz = cells.iter().map(|i| (i / wu) as u32).max().unwrap_or(0);
+            // The river's direction is read again from the bed (it is not saved).
+            let axis = self.dam_axis_of(&cells);
             let (invert_m, height_m) = (self.hydraulics.barrier_invert_m, self.hydraulics.barrier_height_m);
             let damaged = self.hydraulics.barrier_damaged;
-            self.dams.push(DamSite { damaged, ..DamSite::new(cells, invert_m, height_m, lz, None) });
+            self.dams.push(DamSite { damaged, ..DamSite::new(cells, invert_m, height_m, axis, None) });
             self.adopt_primary_dam();
         }
         self.tiles.touch_wet(&self.depth_m);
@@ -581,12 +660,12 @@ impl SurfaceWaterField {
     }
 
     /// Record a dam (replacing one with the same owner / cells) and adopt the first as primary.
-    fn register_dam(&mut self, cells: Vec<usize>, invert_m: f32, height_m: f32, lz: u32, owner: Option<Entity>) {
+    fn register_dam(&mut self, cells: Vec<usize>, invert_m: f32, height_m: f32, axis: DamAxis, owner: Option<Entity>) {
         let w = self.width.max(1);
         for &i in &cells {
             self.tiles.touch_cell(i as u32 % w, i as u32 / w);
         }
-        let site = DamSite::new(cells, invert_m, height_m, lz, owner);
+        let site = DamSite::new(cells, invert_m, height_m, axis, owner);
         let at = self
             .dams
             .iter()
@@ -623,16 +702,22 @@ impl SurfaceWaterField {
             x1 = x1.max(x);
             z1 = z1.max(z);
         }
+        // Pad more along the river (the reservoir reaches upstream) than across it.
+        let (pad_x, pad_z) = if site.axis.river_along_x() {
+            (POOL_WINDOW_PAD_Z, POOL_WINDOW_PAD_X)
+        } else {
+            (POOL_WINDOW_PAD_X, POOL_WINDOW_PAD_Z)
+        };
         let win = PoolWindow {
-            x0: x0.saturating_sub(POOL_WINDOW_PAD_X),
-            z0: z0.saturating_sub(POOL_WINDOW_PAD_Z),
-            x1: (x1 + POOL_WINDOW_PAD_X + 1).min(w),
-            z1: (z1 + POOL_WINDOW_PAD_Z + 1).min(h),
+            x0: x0.saturating_sub(pad_x),
+            z0: z0.saturating_sub(pad_z),
+            x1: (x1 + pad_x + 1).min(w),
+            z1: (z1 + pad_z + 1).min(h),
         };
         self.hydraulics.barrier_invert_m = site.invert_m;
         self.hydraulics.barrier_height_m = site.height_m;
         self.hydraulics.barrier_damaged = self.dams.iter().any(|d| d.damaged);
-        self.barrier_lz = Some(site.lz);
+        self.barrier_axis = Some(site.axis);
         self.pool_window = Some(win);
         // Stage readouts are measured from the lowest ground of the reservoir window.
         let wu = w as usize;
@@ -686,31 +771,68 @@ impl SurfaceWaterField {
         wet
     }
 
-    /// Level standing water (lake / ocean cells) to the world water line: depth = sea level minus
-    /// the real bed, so seeded still water is at rest instead of a per-cell stamp that would slosh
-    /// the moment the solver runs. Baseline depth follows. Returns cells set.
-    pub fn seed_standing_water(&mut self, standing: &[bool], sea_level_m: f32) -> u32 {
-        if !self.wired || standing.len() != self.depth_m.len() {
+    /// Level standing water at rest, so seeded still water does not slosh the moment the solver
+    /// runs. The sea (any body with an `ocean` cell) sits at `sea_level_m`. A lake sits at its own
+    /// outlet: the lowest water surface on its rim (a dry bank's ground, or the surface of the
+    /// river leaving it, so run [`Self::seed_from_static_depth`] first). An upland lake far above
+    /// the sea is full, not dry. Lake cells whose bed lies above that level stay dry (the DEM
+    /// says the basin is shallower there). Baseline depth follows. Returns cells set.
+    pub fn seed_standing_water(&mut self, standing: &[bool], ocean: &[bool], sea_level_m: f32) -> u32 {
+        let n_cells = self.depth_m.len();
+        if !self.wired || standing.len() != n_cells || ocean.len() != n_cells {
             return 0;
         }
+        let (w, h) = (self.width as i32, self.height as i32);
+        let mut seen = vec![false; n_cells];
+        let mut body: Vec<usize> = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
         let mut n = 0;
-        for i in 0..standing.len() {
-            if !standing[i] {
+        for start in 0..n_cells {
+            if !standing[start] || seen[start] {
                 continue;
             }
-            let d = (sea_level_m - self.bed_m[i]).max(0.0);
-            self.depth_m[i] = d;
-            if let Some(r) = self.ref_depth_m.get_mut(i) {
-                *r = d;
+            // One 4-connected body: its cells, whether it is sea, and its outlet surface.
+            body.clear();
+            stack.push(start);
+            seen[start] = true;
+            let mut sea = false;
+            let mut outlet = f32::INFINITY;
+            while let Some(i) = stack.pop() {
+                body.push(i);
+                sea |= ocean[i];
+                let (x, z) = ((i % w as usize) as i32, (i / w as usize) as i32);
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (nx, nz) = (x + dx, z + dz);
+                    if nx < 0 || nz < 0 || nx >= w || nz >= h {
+                        continue;
+                    }
+                    let j = nz as usize * w as usize + nx as usize;
+                    if standing[j] {
+                        if !seen[j] {
+                            seen[j] = true;
+                            stack.push(j);
+                        }
+                    } else {
+                        outlet = outlet.min(self.bed_m[j] + self.depth_m[j].max(0.0));
+                    }
+                }
             }
-            n += 1;
+            let surface = if sea || !outlet.is_finite() { sea_level_m } else { outlet };
+            for &i in &body {
+                let d = (surface - self.bed_m[i]).max(0.0);
+                self.depth_m[i] = d;
+                if let Some(r) = self.ref_depth_m.get_mut(i) {
+                    *r = d;
+                }
+                n += 1;
+            }
         }
         self.recompute_mass();
         self.tiles.touch_wet(&self.depth_m);
         n
     }
 
-    /// Seed a north→south river corridor with baseflow depth.
+    /// Seed a northâ†’south river corridor with baseflow depth.
     pub fn seed_river_corridor(&mut self, center_x_world: i32, half_width: u32, depth_m: f32) {
         if !self.wired {
             return;
@@ -733,7 +855,7 @@ impl SurfaceWaterField {
     }
 
     /// Spill crest of the primary dam: the LOWEST positive crest cell (water leaves over the
-    /// lowest point — the channel). Cells under the dam's ends keep their bank ground as crest, so
+    /// lowest point â€” the channel). Cells under the dam's ends keep their bank ground as crest, so
     /// the max was bank height and the spillway / overtopping head was never reached. With no
     /// dam recorded, the lowest crest cell anywhere. 0 = none.
     #[must_use]
@@ -783,11 +905,12 @@ impl SurfaceWaterField {
         for &i in &span {
             self.hydraulics.barrier_crest_m[i] = crest_abs.max(self.bed_m[i]);
         }
+        let axis = self.dam_axis_of(&span);
         // A bare row has no column damage model (height 0).
-        self.register_dam(span, invert, 0.0, lz, None);
+        self.register_dam(span, invert, 0.0, axis, None);
     }
 
-    /// Install the barrier on explicit world tiles (a dam's footprint — DF-4.4 crest profile).
+    /// Install the barrier on explicit world tiles (a dam's footprint â€” DF-4.4 crest profile).
     /// Level crest at `crest_height_m` above the lowest footprint bed; never below a cell's bed.
     /// Upstream for the level pool starts above the footprint's highest row.
     pub fn install_barrier_tiles(&mut self, tiles: &[IVec2], crest_height_m: f32) {
@@ -816,41 +939,93 @@ impl SurfaceWaterField {
         for &(i, _) in &cells {
             self.hydraulics.barrier_crest_m[i] = crest_abs.max(self.bed_m[i]);
         }
+        let idxs: Vec<usize> = cells.iter().map(|&(i, _)| i).collect();
+        let axis = self.dam_axis_of(&idxs);
         // The dam body is solid: water standing in its cells moves to the first non-barrier cell
-        // upstream (+z), volume kept. Otherwise the crest traps it and a water column pokes
-        // through the dam forever.
-        let w = self.width as usize;
-        for &(i, lz) in &cells {
+        // upstream (against the river), volume kept. Otherwise the crest traps it and a water
+        // column pokes through the dam forever.
+        let (w, h) = (self.width as i32, self.height as i32);
+        let up = -axis.downstream;
+        for &i in &idxs {
             let d = self.depth_m[i];
             if d <= 0.0 {
                 continue;
             }
-            let mut z = lz as usize + 1;
-            while z < self.height as usize {
-                let j = z * w + i % w;
+            let mut p = IVec2::new(i as i32 % w, i as i32 / w) + up;
+            while p.x >= 0 && p.y >= 0 && p.x < w && p.y < h {
+                let j = (p.y * w + p.x) as usize;
                 if self.hydraulics.barrier_crest_m[j] <= 0.0 {
                     self.depth_m[j] += d;
                     self.depth_m[i] = 0.0;
-                    self.tiles.touch_cell((j % w) as u32, (j / w) as u32);
+                    self.tiles.touch_cell(p.x as u32, p.y as u32);
                     break;
                 }
-                z += 1;
+                p += up;
             }
         }
-        let lz = cells.iter().map(|&(_, lz)| lz).max().unwrap_or(0);
-        let idxs: Vec<usize> = cells.iter().map(|&(i, _)| i).collect();
-        self.register_dam(idxs, invert, crest_height_m.max(0.0), lz, owner);
+        self.register_dam(idxs, invert, crest_height_m.max(0.0), axis, owner);
         self.recompute_mass();
     }
 
-    /// Upstream of the barrier (north / higher z when valley runs +Y → -Y).
+    /// Which way the river crosses the dam on `cells`. First the bed on either side
+    /// ([`crate::terrain::valley_axis::downstream_by_ground`]): the same ground the solver moves
+    /// the river over, so the dam and the water agree on which way is downhill. On ground too
+    /// flat to tell, the way the water is already flowing through the footprint; else -z.
+    fn dam_axis_of(&self, cells: &[usize]) -> DamAxis {
+        use crate::terrain::valley_axis::{downstream_by_ground, span_normal};
+        /// Net discharge (m3/s) across the footprint below which the flow cannot tell either.
+        const FLOW_MIN_M3S: f32 = 0.1;
+        let w = self.width.max(1) as usize;
+        let tiles: Vec<IVec2> = cells.iter().map(|&i| IVec2::new((i % w) as i32, (i / w) as i32)).collect();
+        let by_ground = downstream_by_ground(&tiles, |t| {
+            (t.x >= 0 && t.y >= 0 && (t.x as u32) < self.width && (t.y as u32) < self.height)
+                .then(|| self.bed_m[t.y as usize * w + t.x as usize])
+        });
+        let by_flow = || {
+            let normal = span_normal(&tiles)?;
+            let q: f32 = cells
+                .iter()
+                .map(|&i| {
+                    let qx = self.qx_m3s.get(i).copied().unwrap_or(0.0);
+                    let qy = self.qy_m3s.get(i).copied().unwrap_or(0.0);
+                    qx * normal.x as f32 + qy * normal.y as f32
+                })
+                .sum();
+            (q.abs() > FLOW_MIN_M3S).then(|| if q > 0.0 { normal } else { -normal })
+        };
+        let down = by_ground.or_else(by_flow).unwrap_or(IVec2::NEG_Y);
+        DamAxis::of_cells(cells, w, down)
+    }
+
+    /// Upstream of the primary dam (local cell). With no dam: the upper half in z.
     #[inline]
     #[must_use]
-    pub fn is_upstream_lz(&self, lz: u32) -> bool {
-        match self.barrier_lz {
-            Some(bz) => lz > bz,
+    pub fn is_upstream(&self, lx: u32, lz: u32) -> bool {
+        match self.barrier_axis {
+            Some(a) => a.is_upstream(lx, lz),
             None => lz >= self.height / 2,
         }
+    }
+
+    /// [`Self::is_upstream`] for a cell index.
+    #[inline]
+    #[must_use]
+    pub fn is_upstream_cell(&self, i: usize) -> bool {
+        let w = self.width.max(1) as usize;
+        self.is_upstream((i % w) as u32, (i / w) as u32)
+    }
+
+    /// Downstream direction of the dam standing on `tiles` (world tiles): the dam that owns the
+    /// first footprint cell inside the field, else the primary dam, else -z.
+    #[must_use]
+    pub fn dam_downstream_of_tiles(&self, tiles: &[IVec2]) -> IVec2 {
+        let cell = tiles
+            .iter()
+            .find(|t| self.contains_world(t.x, t.y))
+            .map(|t| self.idx((t.x - self.origin_x) as u32, (t.y - self.origin_z) as u32));
+        cell.and_then(|i| self.dams.iter().find(|d| d.cells.contains(&i)))
+            .or(self.dams.first())
+            .map_or(IVec2::NEG_Y, |d| d.axis.downstream)
     }
 
     /// Wall top on cell `i` for the face flux: dam crest or standing structure, whichever is higher.
@@ -941,7 +1116,7 @@ impl SurfaceWaterField {
         changed
     }
 
-    /// Clear crest and/or arm a breach outflow (destroy cascade → stage falls).
+    /// Clear crest and/or arm a breach outflow (destroy cascade â†’ stage falls).
     /// Sole writer path for crest tear-down; coolers trip via stage, not scene hacks.
     pub fn apply_barrier_breach(&mut self, clear_crest: bool, breach_flow_m3s: f32) {
         self.apply_barrier_breach_for(None, clear_crest, breach_flow_m3s);
@@ -1009,14 +1184,13 @@ impl SurfaceWaterField {
         let (win, w) = (self.window(), self.width.max(1) as usize);
         let mut beds: Vec<f32> = Vec::new();
         for lz in win.z0..win.z1 {
-            if !self.is_upstream_lz(lz) {
-                continue;
-            }
             let row = lz as usize * w;
             beds.extend(
-                (win.x0 as usize..win.x1 as usize)
-                    .filter(|x| self.hydraulics.barrier_crest_m[row + x] <= 0.0)
-                    .map(|x| self.bed_m[row + x]),
+                (win.x0..win.x1)
+                    .filter(|&x| self.is_upstream(x, lz))
+                    .map(|x| row + x as usize)
+                    .filter(|&i| self.hydraulics.barrier_crest_m[i] <= 0.0)
+                    .map(|i| self.bed_m[i]),
             );
         }
         beds.sort_by(f32::total_cmp);
@@ -1027,20 +1201,19 @@ impl SurfaceWaterField {
     /// pool starts from the water the virtual-pipes field really holds when the outlets close
     /// (OP-11: it used to restart at 0 and zeroed the whole reservoir).
     pub fn sync_pool_from_depth(&mut self) {
-        if !self.wired || self.barrier_lz.is_none() {
+        if !self.wired || self.barrier_axis.is_none() {
             return;
         }
         let cell_a = f64::from(self.dx_m) * f64::from(self.dx_m);
         let (win, w) = (self.window(), self.width.max(1) as usize);
         let mut stored = 0.0_f64;
         for lz in win.z0..win.z1 {
-            if !self.is_upstream_lz(lz) {
-                continue;
-            }
             let row = lz as usize * w;
-            stored += (win.x0 as usize..win.x1 as usize)
-                .filter(|x| self.hydraulics.barrier_crest_m[row + x] <= 0.0)
-                .map(|x| f64::from(self.depth_m[row + x]) * cell_a)
+            stored += (win.x0..win.x1)
+                .filter(|&x| self.is_upstream(x, lz))
+                .map(|x| row + x as usize)
+                .filter(|&i| self.hydraulics.barrier_crest_m[i] <= 0.0)
+                .map(|i| f64::from(self.depth_m[i]) * cell_a)
                 .sum::<f64>();
         }
         let curve = PoolCurve::new(self.pool_beds_sorted(), cell_a);
@@ -1085,24 +1258,17 @@ impl SurfaceWaterField {
         let mut curve = PoolCurve::new(self.pool_beds_sorted(), cell_a);
         if curve.is_empty() {
             // No upstream cells (degenerate ROI): spread over the nominal upstream block.
-            let up_rows = self
-                .barrier_lz
-                .map(|bz| self.height.saturating_sub(bz.saturating_add(1)))
-                .unwrap_or_else(|| (self.height / 2).max(1))
-                .max(1);
-            curve = PoolCurve::new(
-                vec![self.pool.bed_min_m; (self.width.max(1) * up_rows) as usize],
-                cell_a,
-            );
+            let up_cells = (0..self.depth_m.len()).filter(|&i| self.is_upstream_cell(i)).count().max(1);
+            curve = PoolCurve::new(vec![self.pool.bed_min_m; up_cells], cell_a);
         }
 
         let crest = self.channel_crest_m();
         let bed_min = self.pool.bed_min_m;
         let (invert, height) = self.dams.first().map_or((bed_min, 0.0), |d| (d.invert_m, d.height_m));
-        let geo = DamSite::new(Vec::new(), invert, height, 0, None).geometry(crest);
+        let geo = DamSite::new(Vec::new(), invert, height, DamAxis::default(), None).geometry(crest);
         let q_breach = self.breach_flow_m3s.max(0.0) as f64;
         // A full pool spills over the sill (crest minus freeboard) through the gated and the
-        // ungated emergency spillway; the embankment only overtops — and erodes — when a flood
+        // ungated emergency spillway; the embankment only overtops â€” and erodes â€” when a flood
         // beats the spillways. (Spilling at the crest itself made every closed-gate fill overtop
         // and wash the earth dam out.)
         // Stability: the weir response dQ/dh over the wet area bounds the explicit step.
@@ -1146,10 +1312,10 @@ impl SurfaceWaterField {
         let w = self.width.max(1) as usize;
         let win = self.window();
         for lz in win.z0..win.z1 {
-            if !self.is_upstream_lz(lz) {
-                continue;
-            }
             for lx in win.x0..win.x1 {
+                if !self.is_upstream(lx, lz) {
+                    continue;
+                }
                 let i = lz as usize * w + lx as usize;
                 if self.hydraulics.barrier_crest_m.get(i).is_some_and(|c| *c > 0.0) {
                     continue;
@@ -1284,7 +1450,7 @@ impl SurfaceWaterField {
         (lo..=hi).map(|lx| self.qy_m3s[self.idx(lx as u32, lz)].abs()).sum()
     }
 
-    /// Cross-section discharge (m³/s) along a world-z row near `wx`.
+    /// Cross-section discharge (mÂ³/s) along a world-z row near `wx`.
     #[must_use]
     pub fn gauge_discharge(&self, wx: i32, wz: i32, half: u32) -> (f32, f32, f32) {
         if !self.wired || !self.contains_world(wx, wz) {
@@ -1317,13 +1483,13 @@ impl SurfaceWaterField {
     }
 }
 
-/// Analytic Ritter dam-break front speed on a flat dry channel: `2·√(g·h₀)`.
+/// Analytic Ritter dam-break front speed on a flat dry channel: `2Â·âˆš(gÂ·hâ‚€)`.
 #[must_use]
 pub fn ritter_front_speed_mps(h0_m: f32) -> f32 {
     2.0 * (G_MPS2 * h0_m.max(0.0)).sqrt()
 }
 
-/// Turbine electrical power [MW]: `P = η·ρ·g·Q·H / 1e6`.
+/// Turbine electrical power [MW]: `P = Î·Â·ÏÂ·gÂ·QÂ·H / 1e6`.
 #[must_use]
 pub fn hydro_power_mw(eta: f32, q_m3s: f32, head_m: f32) -> f32 {
     const RHO: f32 = 1000.0;
@@ -1410,7 +1576,7 @@ mod tests {
         let mut field = SurfaceWaterField::default();
         field.allocate(0, 0, w, h, bed, 100.0);
         field.mode = SurfaceWaterMode::LevelPool;
-        // Seed an initial pool, then run with outlet sized so release ≈ inflow at that head.
+        // Seed an initial pool, then run with outlet sized so release â‰ˆ inflow at that head.
         field.pool.storage_m3 = 200_000.0;
         field.pool.stage_m = 5.0;
         field.hydraulics.outlet_area_m2 = 0.0;
@@ -1445,7 +1611,7 @@ mod tests {
         field.mode = SurfaceWaterMode::LevelPool;
         field.hydraulics.min_release_m3s = 0.0;
         field.hydraulics.outlet_area_m2 = 0.0;
-        // Close outlets fully — only inflow fills.
+        // Close outlets fully â€” only inflow fills.
         let cell_a = (TILE_METRES_GAMEPLAY as f64).powi(2);
         let area = cell_a * (w as f64) * ((h / 2) as f64);
         let target_storage = 50_000.0_f64;
@@ -1547,7 +1713,7 @@ mod tests {
         field.step_level_pool(600.0, 0.0, 0.0, 0.0, 0.0);
         assert!(
             field.pool.storage_m3 > before + 10_000.0,
-            "closed barrier must impound storage {} → {}",
+            "closed barrier must impound storage {} â†’ {}",
             before,
             field.pool.storage_m3
         );
@@ -1565,7 +1731,7 @@ mod tests {
         field.mode = SurfaceWaterMode::LevelPool;
         field.hydraulics.min_release_m3s = 15.0;
         field.hydraulics.outlet_area_m2 = 4.0;
-        // Force pool above crest with valves shut — free overflow must fire.
+        // Force pool above crest with valves shut â€” free overflow must fire.
         // Stage derives from storage over the real bed (900k m3 over ~68k m2 = ~13 m > 10 m crest).
         field.pool.storage_m3 = 900_000.0;
         field.step_level_pool(30.0, 0.0, 0.0, 0.0, 0.0);
@@ -1579,7 +1745,7 @@ mod tests {
         // The level pool paints the reservoir only: whatever it releases reaches the river through
         // the dam's toe in the 2D solve (`advance`), never as a painted sheet.
         let down: f32 = (0..n)
-            .filter(|&i| !field.is_upstream_lz((i / w as usize) as u32))
+            .filter(|&i| !field.is_upstream_cell(i))
             .map(|i| field.depth_m[i])
             .fold(0.0, f32::max);
         assert_eq!(down, 0.0, "nothing is painted below the dam");
@@ -1614,7 +1780,7 @@ mod tests {
             "shut must hold back vs open release"
         );
         let below: f32 = (0..n)
-            .filter(|&i| !field.is_upstream_lz((i / w as usize) as u32))
+            .filter(|&i| !field.is_upstream_cell(i))
             .map(|i| field.depth_m[i])
             .fold(0.0, f32::max);
         assert_eq!(below, 0.0, "no painted depth below the dam, open or shut");
@@ -1640,7 +1806,7 @@ mod tests {
         assert_eq!(field.mode, SurfaceWaterMode::VirtualPipes);
         assert!(
             field.pool.storage_m3 < before * 0.3,
-            "breach must dump most storage {} → {}",
+            "breach must dump most storage {} â†’ {}",
             before,
             field.pool.storage_m3
         );
@@ -1650,7 +1816,7 @@ mod tests {
     #[test]
     fn hydro_power_scales_with_qh() {
         let p = hydro_power_mw(0.9, 40.0, 50.0);
-        // 0.9*1000*9.81*40*50 / 1e6 ≈ 17.658 MW
+        // 0.9*1000*9.81*40*50 / 1e6 â‰ˆ 17.658 MW
         assert!((p - 17.658).abs() < 0.05);
         assert_eq!(hydro_power_mw(0.9, 0.0, 50.0), 0.0);
     }
@@ -1723,7 +1889,7 @@ mod tests {
             f.step_level_pool(24_000.0, 0.0, 0.0, 0.0, 0.0);
             // Painted volume equals storage (no mass lost to a stale area).
             let painted: f64 = (0..f.cell_count())
-                .filter(|i| f.is_upstream_lz((*i / w as usize) as u32))
+                .filter(|i| f.is_upstream_cell(*i))
                 .map(|i| f64::from(f.depth_m[i]) * cell_a)
                 .sum();
             assert!(
@@ -1761,13 +1927,13 @@ mod tests {
         let cell_a = f64::from(f.dx_m) * f64::from(f.dx_m);
         // Virtual-pipes state: 3 m of water on every upstream cell.
         for i in 0..f.cell_count() {
-            if f.is_upstream_lz((i / w as usize) as u32) {
+            if f.is_upstream_cell(i) {
                 f.depth_m[i] = 3.0;
             }
         }
         f.sync_pool_from_depth();
         let held: f64 = (0..f.cell_count())
-            .filter(|i| f.is_upstream_lz((*i / w as usize) as u32))
+            .filter(|i| f.is_upstream_cell(*i))
             .map(|i| f64::from(f.depth_m[i]) * cell_a)
             .sum();
         assert!((f.pool.storage_m3 - held).abs() < 1e-6 * held);
@@ -1776,7 +1942,7 @@ mod tests {
         f.inflow_m3s = 0.0;
         f.step_level_pool(1.0, 0.0, 0.0, 0.0, 0.0);
         let after: f64 = (0..f.cell_count())
-            .filter(|i| f.is_upstream_lz((*i / w as usize) as u32))
+            .filter(|i| f.is_upstream_cell(*i))
             .map(|i| f64::from(f.depth_m[i]) * cell_a)
             .sum();
         assert!((after - held).abs() < 1e-3 * held, "held {held} after {after}");
@@ -1828,5 +1994,24 @@ mod tests {
         g.depth_m.iter_mut().for_each(|d| *d = 2.0);
         g.step_virtual_pipes_sub(0.05);
         assert!(g.depth_m[2] < 2.0);
+    }
+
+    #[test]
+    fn upland_lake_fills_to_its_outlet_and_the_sea_to_sea_level() {
+        // Row of 9: sea (bed -5, -3) | beach 2 | bank 104 | lake floor 100, 98, 101 | river outlet
+        // (bed 102, 1 m deep) | bank 110.
+        let mut f = SurfaceWaterField::default();
+        let bed = vec![-5.0, -3.0, 2.0, 104.0, 100.0, 98.0, 101.0, 102.0, 110.0];
+        f.allocate(0, 0, 9, 1, bed, 0.0);
+        f.depth_m[7] = 1.0;
+        let standing = [true, true, false, false, true, true, true, false, false];
+        let ocean = [true, true, false, false, false, false, false, false, false];
+        assert_eq!(f.seed_standing_water(&standing, &ocean, 0.0), 5);
+        assert!((f.depth_m[0] - 5.0).abs() < 1e-5 && (f.depth_m[1] - 3.0).abs() < 1e-5, "sea at sea level");
+        // Lake surface = river surface at the outlet (103 m), not sea level (that left it dry).
+        assert!((f.depth_m[4] - 3.0).abs() < 1e-5);
+        assert!((f.depth_m[5] - 5.0).abs() < 1e-5);
+        assert!((f.depth_m[6] - 2.0).abs() < 1e-5);
+        assert!((f.ref_depth_m[5] - 5.0).abs() < 1e-5, "baseline follows");
     }
 }

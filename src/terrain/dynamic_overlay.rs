@@ -4,8 +4,6 @@
 //! **PR4-2:** HashMap writes dual-write into [`WorldChunkState::dynamic`](crate::substrate::types::WorldChunkState)
 //! when [`WorldSubstrateRegistry`](crate::substrate::registry::WorldSubstrateRegistry) is present.
 
-use std::collections::HashMap;
-
 use bevy::math::IVec2;
 use bevy::prelude::{Query, Res, ResMut, Resource, Time};
 
@@ -40,6 +38,11 @@ pub const DYNAMIC_OVERLAY_SLICES: usize = 32;
 /// Minimum sim time between runs of one writer pass (~16 Hz): every slice is still revisited every
 /// couple of seconds, which is far below the mud/snow timescale (tens of seconds).
 const SLICE_PASS_INTERVAL_SECS: f32 = 1.0 / 16.0;
+/// Decay runs at half that rate: one full cycle (32 slices) is 4 s, the `slice_acc` cap, and the
+/// decay time constant is ~8 s. Each decay pass still walks whole maps.
+const DECAY_PASS_INTERVAL_SECS: f32 = 1.0 / 8.0;
+/// Writer pass slot of [`decay_dynamic_terrain_overlay`].
+const DECAY_SLOT: usize = 2;
 
 /// Chunk -> slice index (interleaved so neighbouring chunks land on different frames).
 #[inline]
@@ -48,13 +51,17 @@ fn overlay_slice_of(chunk: IVec2) -> usize {
     (chunk.x.rem_euclid(n) + 3 * chunk.y.rem_euclid(n)).rem_euclid(n) as usize
 }
 
+/// One sparse overlay field. Fast fixed hasher: the writer passes do tens of thousands of lookups
+/// per slice and SipHash dominated them.
+pub type OverlayCellMap = bevy::platform::collections::HashMap<ChunkCellKey, f32>;
+
 /// Sparse transient scalars. Hot paths may later use chunk-partitioned `Vec` slabs instead.
 #[derive(Resource, Debug)]
 pub struct DynamicTerrainOverlay {
-    pub mud: HashMap<ChunkCellKey, f32>,
-    pub snow: HashMap<ChunkCellKey, f32>,
-    pub danger: HashMap<ChunkCellKey, f32>,
-    pub congestion: HashMap<ChunkCellKey, f32>,
+    pub mud: OverlayCellMap,
+    pub snow: OverlayCellMap,
+    pub danger: OverlayCellMap,
+    pub congestion: OverlayCellMap,
     /// Bumped whenever a writer pass mutates the maps (lets slab migration skip idle frames).
     pub generation: u64,
     /// Accumulated sim dt per writer pass (`[accumulate, weather, decay]`) and slice.
@@ -68,10 +75,10 @@ pub struct DynamicTerrainOverlay {
 impl Default for DynamicTerrainOverlay {
     fn default() -> Self {
         Self {
-            mud: HashMap::new(),
-            snow: HashMap::new(),
-            danger: HashMap::new(),
-            congestion: HashMap::new(),
+            mud: OverlayCellMap::default(),
+            snow: OverlayCellMap::default(),
+            danger: OverlayCellMap::default(),
+            congestion: OverlayCellMap::default(),
             generation: 0,
             slice_acc: [[0.0; DYNAMIC_OVERLAY_SLICES]; 3],
             // Offset so the three passes do not all hit the same slice on the same frame.
@@ -90,7 +97,8 @@ impl DynamicTerrainOverlay {
             *a = (*a + dt).min(4.0);
         }
         self.pass_clock[slot] += dt;
-        if self.pass_clock[slot] < SLICE_PASS_INTERVAL_SECS {
+        let interval = if slot == DECAY_SLOT { DECAY_PASS_INTERVAL_SECS } else { SLICE_PASS_INTERVAL_SECS };
+        if self.pass_clock[slot] < interval {
             return None;
         }
         self.pass_clock[slot] = 0.0;
@@ -155,36 +163,35 @@ pub fn decay_dynamic_terrain_overlay(
     if dt <= 0.0 {
         return;
     }
-    let Some((slice, dt)) = overlay.begin_slice_pass(2, dt) else {
+    let Some((slice, dt)) = overlay.begin_slice_pass(DECAY_SLOT, dt) else {
         return;
     };
     if dt <= 0.0 {
         return;
     }
     let k = (-0.12 * dt).exp();
-    fn decay_slice(map: &mut HashMap<ChunkCellKey, f32>, k: f32, slice: usize) {
-        for (key, v) in map.iter_mut() {
-            if overlay_slice_of(key.chunk) == slice {
-                *v *= k;
+    let mirror = substrate.is_some();
+    // One walk per map: scale this slice's cells, drop the faded ones, and note the cells to mirror
+    // (a cell faded to nothing is mirrored too, so the slab clears it).
+    let mut keys: Vec<ChunkCellKey> = Vec::new();
+    let mut decay_slice = |map: &mut OverlayCellMap| {
+        map.retain(|key, v| {
+            if overlay_slice_of(key.chunk) != slice {
+                return true;
             }
-        }
-        map.retain(|key, v| overlay_slice_of(key.chunk) != slice || *v > 1e-5);
-    }
-    decay_slice(&mut overlay.mud, k, slice);
-    decay_slice(&mut overlay.snow, k, slice);
-    decay_slice(&mut overlay.danger, k, slice);
-    decay_slice(&mut overlay.congestion, k, slice);
-    if substrate.is_some() {
+            *v *= k;
+            if mirror {
+                keys.push(*key);
+            }
+            *v > 1e-5
+        });
+    };
+    decay_slice(&mut overlay.mud);
+    decay_slice(&mut overlay.snow);
+    decay_slice(&mut overlay.danger);
+    decay_slice(&mut overlay.congestion);
+    if mirror {
         // Mirror each distinct cell of this slice once (a cell commonly lives in several maps).
-        let mut keys: Vec<ChunkCellKey> = overlay
-            .mud
-            .keys()
-            .chain(overlay.snow.keys())
-            .chain(overlay.danger.keys())
-            .chain(overlay.congestion.keys())
-            .filter(|key| overlay_slice_of(key.chunk) == slice)
-            .copied()
-            .collect();
         keys.sort_unstable_by_key(|k| (k.chunk.x, k.chunk.y, k.cell_index));
         keys.dedup();
         for key in keys {
@@ -233,9 +240,12 @@ pub fn stub_accumulate_overlay_from_chunk_fields(
 
                 let snow_add = ((1.0 - matrix.temperature[i]).max(0.0) * matrix.moisture[i] * 0.025 * dt)
                     .min(0.008 * step_scale);
+                let mut moved = false;
                 if snow_add > 1e-7 {
                     let e = overlay.snow.entry(key).or_insert(0.0);
-                    *e = (*e + snow_add).min(2.0);
+                    let v = (*e + snow_add).min(2.0);
+                    moved |= v != *e;
+                    *e = v;
                 }
                 let mud_add =
                     (matrix.moisture[i] * matrix.moisture[i] * (matrix.temperature[i] + 0.15).max(0.0)
@@ -244,9 +254,12 @@ pub fn stub_accumulate_overlay_from_chunk_fields(
                         .min(0.008 * step_scale);
                 if mud_add > 1e-7 {
                     let e = overlay.mud.entry(key).or_insert(0.0);
-                    *e = (*e + mud_add).min(2.0);
+                    let v = (*e + mud_add).min(2.0);
+                    moved |= v != *e;
+                    *e = v;
                 }
-                if substrate.is_some() && (snow_add > 1e-7 || mud_add > 1e-7) {
+                // A cell already at the cap is unchanged: no slab mirror (4 lookups + a slab write).
+                if substrate.is_some() && moved {
                     mirror_cell_to_slab(substrate.as_deref_mut(), key, &overlay);
                 }
             }

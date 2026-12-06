@@ -82,6 +82,9 @@ impl Plugin for AirDefensePlugin {
             .init_resource::<RadarLosCache>()
             .init_resource::<AirCoverageSnapshot>()
             .init_resource::<AirElevationProfileBook>()
+            // The AI planner queues its waves here (the salvo domain drains them); apps without
+            // the scenario runner still need the queue.
+            .init_resource::<crate::scenario::launch_salvo::LaunchSalvoBook>()
             .add_systems(
                 Update,
                 (

@@ -2,6 +2,9 @@
 
 One dump. One matrix. One dashboard.
 
+Playcheck also keeps each run's dump + matrix as `debug_runs/rounds/<time>_<build>_{dump,matrix}.json`
+(the shared files are overwritten by the next run, from any session).
+
 **Operator command catalog (all scenes, DamFlood first):** [`docs/TESTING.md`](../../docs/TESTING.md).
 
 ```powershell

@@ -8,7 +8,7 @@ use bevy::prelude::*;
 
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
-use super::layers::{layer, mix64, p3, pixel_world_on, shade, PATH_LIFT};
+use super::layers::{layer, mix64, p3, pixel_world_on, road_height_at, shade};
 use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
@@ -325,7 +325,7 @@ pub(crate) fn sync_pixel_world_trucks(
         let base = ctx
             .road
             .deck_height_at(*p)
-            .unwrap_or_else(|| ctx.field.surface_max_around(*p) + PATH_LIFT);
+            .unwrap_or_else(|| road_height_at(&ctx.field, *p));
         // Road trucks: longer cab+bed box (closer to iso sheet footprint).
         let half_w = if *c == 0 { 0.22 } else { 0.22 };
         let (f, s) = (*dir * *half_len, Vec2::new(-dir.y, dir.x) * half_w);

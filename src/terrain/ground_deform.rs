@@ -45,8 +45,15 @@ pub enum GroundDeformOp {
     Crater { centre_m: Vec2, radius_m: f32, depth_m: f32 },
     /// Move `depth_m` of loose material from one tile to a neighbour (DW-5 wash; volume kept).
     Transfer { from: IVec2, to: IVec2, depth_m: f32 },
-    /// Per-tile height change in metres (road / rail cut and fill along a graded line).
+    /// Per-tile height change in metres (road / rail cut and fill along a graded line). Raised
+    /// ground is engineered, compacted fill ([`GroundDeltaBook::compacted_m`]).
     Grade { cells: Vec<(IVec2, f32)> },
+    /// Per-tile change of loose material in metres (DW-5 wash: picked up here, settled there).
+    Loose { cells: Vec<(IVec2, f32)> },
+    /// Road / rail bed cut and fill. Fill is engineered like [`Self::Grade`], but a cut never
+    /// takes engineered fill away: a line built across an embankment runs over its crest
+    /// instead of slicing a notch through it (only loose cover and natural ground are cut).
+    Corridor { cells: Vec<(IVec2, f32)> },
 }
 
 /// Pending deformation, drained by [`drain_ground_deform_system`] (the sole consumer).
@@ -80,6 +87,10 @@ pub struct GroundDeltaBook {
     pub width: u32,
     pub height: u32,
     pub delta_m: Vec<f32>,
+    /// Part of a positive `delta_m` that is engineered, compacted fill (graded embankments, road /
+    /// rail fill) rather than loose material (rubble, crater rims, washed sediment). Compacted
+    /// fill lies under any loose cover, so removal takes loose material first. Empty until sized.
+    pub compacted_m: Vec<f32>,
     /// Bumps on every applied op.
     pub revision: u64,
 }
@@ -96,6 +107,33 @@ impl GroundDeltaBook {
             .unwrap_or(0.0)
     }
 
+    /// Compacted fill (m) at tile `(x, y)`; 0 outside the book.
+    #[must_use]
+    pub fn compacted_at(&self, x: i32, y: i32) -> f32 {
+        if x < 0 || y < 0 || x as u32 >= self.width || y as u32 >= self.height {
+            return 0.0;
+        }
+        self.compacted_m
+            .get(y as usize * self.width as usize + x as usize)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// Loose material (m) at tile `(x, y)`: the raised part that is not compacted fill.
+    #[must_use]
+    pub fn loose_at(&self, x: i32, y: i32) -> f32 {
+        (self.delta_at(x, y) - self.compacted_at(x, y)).max(0.0)
+    }
+
+    /// Debris (m) at tile `(x, y)`: loose material heaped on it (> 0) or the hole dug into it
+    /// (< 0). Graded embankments and road fill are not debris: a dam or causeway is not rubble
+    /// for engineers to clear or for routes to avoid.
+    #[must_use]
+    pub fn debris_at(&self, x: i32, y: i32) -> f32 {
+        let d = self.delta_at(x, y);
+        if d > 0.0 { self.loose_at(x, y) } else { d }
+    }
+
     /// Net material moved in or out of the world (m3). ~0 for a conserving crater.
     #[must_use]
     pub fn net_volume_m3(&self) -> f64 {
@@ -107,6 +145,9 @@ impl GroundDeltaBook {
             self.width = w;
             self.height = h;
             self.delta_m = vec![0.0; (w as usize) * (h as usize)];
+        }
+        if self.compacted_m.len() != self.delta_m.len() {
+            self.compacted_m = vec![0.0; self.delta_m.len()];
         }
     }
 }
@@ -240,16 +281,52 @@ fn heap_cells(centre: Vec2, r0: f32, r1: f32, volume_m3: f32, dims: UVec2) -> Ve
     tiles.iter().zip(&weights).map(|(&(t, _), w)| (t, k * w)).collect()
 }
 
+/// Crater against the ground as it stands: the bowl is dug to its profile below the *authored*
+/// ground, and only what lies above that profile is removed (a heap there is dug away first).
+/// Ground already deeper stays as it is, so repeated hits on one aim point widen and churn the
+/// pit instead of stacking a fresh 12 m bowl under the last one (26 hits on the dam had dug a
+/// 150 m shaft the river drained into). The rim takes exactly the spoil actually dug.
+#[must_use]
+pub fn crater_cells_on(
+    centre_m: Vec2,
+    radius_m: f32,
+    depth_m: f32,
+    dims: UVec2,
+    book: &GroundDeltaBook,
+) -> Vec<(IVec2, f32)> {
+    let r = radius_m.max(0.5);
+    let mut cells: Vec<(IVec2, f32)> = bowl_cells(centre_m, r, depth_m.max(0.0), dims)
+        .into_iter()
+        .filter_map(|(t, profile)| {
+            // `profile` is the bowl's (negative) target delta; dig only down to it.
+            let dig = (profile - book.delta_at(t.x, t.y)).min(0.0);
+            (dig < 0.0).then_some((t, dig))
+        })
+        .collect();
+    let dug_m3: f32 = -cells.iter().map(|c| c.1).sum::<f32>() * TILE_AREA_M2;
+    if dug_m3 <= 0.0 {
+        return cells;
+    }
+    let outer = (r * CRATER_RIM_OUTER_FACTOR).max(r + TILE_M);
+    for (t, d) in heap_cells(centre_m, r, outer, dug_m3, dims) {
+        match cells.iter_mut().find(|c| c.0 == t) {
+            Some(c) => c.1 += d,
+            None => cells.push((t, d)),
+        }
+    }
+    cells
+}
+
 /// Per-tile metre deltas of an op on a `dims` grid. Pure; the volume a crater digs is exactly
 /// the volume its rim raises (both sums are over the same in-grid cells).
 #[must_use]
 pub fn op_cells(op: &GroundDeformOp, dims: UVec2) -> Vec<(IVec2, f32)> {
     let inside = |t: IVec2| t.x >= 0 && t.y >= 0 && (t.x as u32) < dims.x && (t.y as u32) < dims.y;
-    if let GroundDeformOp::Grade { cells } = op {
+    if let GroundDeformOp::Grade { cells } | GroundDeformOp::Loose { cells } | GroundDeformOp::Corridor { cells } = op {
         return cells.iter().copied().filter(|(t, d)| inside(*t) && d.is_finite() && *d != 0.0).collect();
     }
     match *op {
-        GroundDeformOp::Grade { .. } => Vec::new(),
+        GroundDeformOp::Grade { .. } | GroundDeformOp::Loose { .. } | GroundDeformOp::Corridor { .. } => Vec::new(),
         GroundDeformOp::Transfer { from, to, depth_m } => {
             if !inside(from) || !inside(to) || depth_m <= 0.0 {
                 return Vec::new();
@@ -287,7 +364,11 @@ fn apply_cells(
     range_m: f32,
     dense: &mut WorldGenDenseTerrainCache,
     book: &mut GroundDeltaBook,
+    engineered: bool,
 ) -> Vec<(IVec2, f32)> {
+    if book.compacted_m.len() != book.delta_m.len() {
+        book.compacted_m = vec![0.0; book.delta_m.len()];
+    }
     let (w, h) = (dense.width as usize, dense.height as usize);
     let mut applied = Vec::with_capacity(cells.len());
     for &(t, d) in cells {
@@ -303,6 +384,11 @@ fn apply_cells(
         }
         dense.elevation[i] = new;
         book.delta_m[i] += actual_m;
+        if engineered && actual_m > 0.0 {
+            book.compacted_m[i] += actual_m;
+        }
+        // Loose cover goes first: compacted fill never exceeds what is raised.
+        book.compacted_m[i] = book.compacted_m[i].clamp(0.0, book.delta_m[i].max(0.0));
         applied.push((t, actual_m));
     }
     applied
@@ -329,6 +415,7 @@ pub fn drain_ground_deform_system(
     if regenerated || book.width != dense.width || book.height != dense.height {
         book.ensure_size(dense.width, dense.height);
         book.delta_m.iter_mut().for_each(|d| *d = 0.0);
+        book.compacted_m.iter_mut().for_each(|d| *d = 0.0);
         journal.cells.clear();
         journal.dropped_through = journal.seq;
         journal.epoch += 1;
@@ -341,8 +428,26 @@ pub fn drain_ground_deform_system(
     let ops = std::mem::take(&mut queue.pending);
     let mut touched: Vec<(IVec2, f32)> = Vec::new();
     for op in &ops {
-        let cells = op_cells(op, dims);
-        let applied = apply_cells(&cells, range_m, dense, &mut book);
+        let cells = match *op {
+            GroundDeformOp::Crater { centre_m, radius_m, depth_m } => {
+                crater_cells_on(centre_m, radius_m, depth_m, dims, &*book)
+            }
+            GroundDeformOp::Corridor { .. } => op_cells(op, dims)
+                .into_iter()
+                .filter_map(|(t, d)| {
+                    let d = if d < 0.0 && book.compacted_at(t.x, t.y) > 0.0 {
+                        d.max(-book.loose_at(t.x, t.y))
+                    } else {
+                        d
+                    };
+                    (d != 0.0).then_some((t, d))
+                })
+                .collect(),
+            _ => op_cells(op, dims),
+        };
+        // Grading builds engineered fill; everything else (rims, heaps, wash) is loose.
+        let engineered = matches!(op, GroundDeformOp::Grade { .. } | GroundDeformOp::Corridor { .. });
+        let applied = apply_cells(&cells, range_m, dense, &mut book, engineered);
         if applied.is_empty() {
             continue;
         }
@@ -472,4 +577,72 @@ mod tests {
         assert!(journal.since(0).unwrap().any(|c| c.tile == at && c.delta_m < 0.0));
         assert!(journal.since(1).unwrap().next().is_none());
     }
+
+    /// Graded fill is compacted, wash / rubble is loose, and a road cut over an embankment only
+    /// takes its loose cover: the line rides the crest, the embankment keeps its height.
+    #[test]
+    fn embankment_fill_is_compacted_and_a_road_cut_rides_over_it() {
+        let mut app = drain_app(16, 16, 0.5);
+        let (a, b) = (IVec2::new(4, 4), IVec2::new(5, 4));
+        let push = |app: &mut App, op| app.world_mut().resource_mut::<GroundDeformQueue>().push(op);
+        push(&mut app, GroundDeformOp::Grade { cells: vec![(a, 6.0), (b, 6.0)] });
+        app.update();
+        push(&mut app, GroundDeformOp::Loose { cells: vec![(a, 1.0)] });
+        app.update();
+        {
+            let book = app.world().resource::<GroundDeltaBook>();
+            assert!((book.compacted_at(4, 4) - 6.0).abs() < 1e-3 && (book.loose_at(4, 4) - 1.0).abs() < 1e-3);
+        }
+        // A road graded down 5 m across the embankment, and 5 m through natural ground beside it.
+        let c = IVec2::new(7, 4);
+        push(&mut app, GroundDeformOp::Corridor { cells: vec![(a, -5.0), (b, -5.0), (c, -5.0)] });
+        app.update();
+        let book = app.world().resource::<GroundDeltaBook>();
+        assert!((book.delta_at(4, 4) - 6.0).abs() < 1e-3, "only the loose metre is cut");
+        assert!((book.delta_at(5, 4) - 6.0).abs() < 1e-3, "fill untouched");
+        assert!((book.delta_at(7, 4) + 5.0).abs() < 1e-3, "natural ground is cut");
+        // Washing the embankment's fill away leaves loose sediment downstream, not new fill.
+        push(&mut app, GroundDeformOp::Loose { cells: vec![(b, -2.0), (IVec2::new(5, 3), 2.0)] });
+        app.update();
+        let book = app.world().resource::<GroundDeltaBook>();
+        assert!((book.compacted_at(5, 4) - 4.0).abs() < 1e-3);
+        assert!(book.compacted_at(5, 3) == 0.0 && (book.loose_at(5, 3) - 2.0).abs() < 1e-3);
+    }
+
+    /// Hits on one aim point do not stack bowls: the second crater finds the ground already at
+    /// its profile and digs nothing more there; a heap in the bowl is dug away to the profile.
+    #[test]
+    fn repeated_craters_on_one_spot_do_not_dig_a_shaft() {
+        let at = IVec2::new(30, 30);
+        let mut book = GroundDeltaBook {
+            width: DIMS.x,
+            height: DIMS.y,
+            delta_m: vec![0.0; (DIMS.x * DIMS.y) as usize],
+            compacted_m: Vec::new(),
+            revision: 0,
+        };
+        let apply = |book: &mut GroundDeltaBook, cells: &[(IVec2, f32)]| {
+            for &(t, d) in cells {
+                book.delta_m[(t.y as u32 * DIMS.x + t.x as u32) as usize] += d;
+            }
+        };
+        let first = crater_cells_on(centre_of(at), 40.0, 6.0, DIMS, &book);
+        apply(&mut book, &first);
+        let deep = book.delta_at(at.x, at.y);
+        assert!((deep + 6.0).abs() < 0.3, "first hit digs the bowl ({deep})");
+        for _ in 0..20 {
+            let again = crater_cells_on(centre_of(at), 40.0, 6.0, DIMS, &book);
+            apply(&mut book, &again);
+        }
+        assert!(book.delta_at(at.x, at.y) > -6.5, "twenty more hits: {}", book.delta_at(at.x, at.y));
+        // A heap in the bowl is dug away to the profile, and its spoil goes to the rim.
+        let mut heaped = GroundDeltaBook { delta_m: vec![0.0; book.delta_m.len()], ..book };
+        heaped.delta_m[(at.y as u32 * DIMS.x + at.x as u32) as usize] = 3.0;
+        let cells = crater_cells_on(centre_of(at), 40.0, 6.0, DIMS, &heaped);
+        let c = cells.iter().find(|c| c.0 == at).unwrap().1;
+        assert!((c + 9.0).abs() < 0.3, "heap + bowl dug ({c})");
+        let net: f32 = cells.iter().map(|c| c.1).sum();
+        assert!(net.abs() < 1e-2, "spoil equals dug volume ({net})");
+    }
+
 }

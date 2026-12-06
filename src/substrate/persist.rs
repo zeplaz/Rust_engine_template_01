@@ -1,6 +1,5 @@
 //! WSS-SLAB-PR-4 — `SubstratePersistBook` flush + `DynamicTerrainOverlay` → slab `dynamic` slice.
 
-use std::collections::HashMap;
 
 use bevy::prelude::*;
 use crate::substrate::registry::{
@@ -168,7 +167,7 @@ pub fn dynamic_overlay_matches_slab(
 ) -> bool {
     fn map_ok(
         registry: &WorldSubstrateRegistry,
-        sparse: &HashMap<ChunkCellKey, f32>,
+        sparse: &crate::terrain::dynamic_overlay::OverlayCellMap,
         read: impl Fn(&DynamicOverlaySlice, usize) -> f32,
     ) -> bool {
         for (cell_key, expected) in sparse {

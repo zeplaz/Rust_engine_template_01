@@ -208,12 +208,24 @@ pub fn bridge_type_preference(carries: BridgeCarries) -> &'static [BridgeType] {
     }
 }
 
-/// Cheapest type that spans `length_m` of water up to `depth_m` deep for this line, if any.
+/// A floating bridge is only built where the current is at most this share of its limit: river
+/// current rises with every flood, and a pontoon fails as soon as it passes the limit.
+pub const FLOATING_CURRENT_MARGIN: f32 = 0.5;
+
+/// `t` can float on water running at `current_mps` (always true for a fixed bridge).
 #[must_use]
-pub fn choose_bridge_type(carries: BridgeCarries, length_m: f32, depth_m: f32) -> Option<BridgeType> {
+pub fn current_allows(t: BridgeType, current_mps: f32) -> bool {
+    let s = t.spec();
+    !s.floating || current_mps <= s.max_current_mps * FLOATING_CURRENT_MARGIN
+}
+
+/// Cheapest type that spans `length_m` of water up to `depth_m` deep running at `current_mps`
+/// (0 when unknown) for this line, if any.
+#[must_use]
+pub fn choose_bridge_type(carries: BridgeCarries, length_m: f32, depth_m: f32, current_mps: f32) -> Option<BridgeType> {
     bridge_type_preference(carries).iter().copied().find(|t| {
         let s = t.spec();
-        length_m <= s.max_length_m && (s.floating || depth_m <= s.max_depth_m)
+        length_m <= s.max_length_m && (s.floating || depth_m <= s.max_depth_m) && current_allows(*t, current_mps)
     })
 }
 
@@ -233,12 +245,18 @@ mod tests {
     #[test]
     fn crossings_get_the_cheapest_type_that_fits() {
         let dirt = BridgeCarries::Road(RoadTier::Dirt);
-        assert_eq!(choose_bridge_type(dirt, 10.0, 1.0), Some(BridgeType::Culvert), "creek: culvert");
-        assert_eq!(choose_bridge_type(dirt, 20.0, 3.5), Some(BridgeType::TimberBeam));
-        assert_eq!(choose_bridge_type(dirt, 120.0, 3.0), Some(BridgeType::TimberTrestle));
-        assert_eq!(choose_bridge_type(dirt, 250.0, 20.0), Some(BridgeType::Pontoon), "wide deep river: float it");
-        assert_eq!(choose_bridge_type(BridgeCarries::Road(RoadTier::Paved), 120.0, 3.0), Some(BridgeType::PrestressedConcrete));
-        assert_eq!(choose_bridge_type(BridgeCarries::Rail, 300.0, 10.0), Some(BridgeType::SteelGirder));
-        assert_eq!(choose_bridge_type(BridgeCarries::Rail, 2000.0, 10.0), None, "nothing spans 2 km");
+        assert_eq!(choose_bridge_type(dirt, 10.0, 1.0, 0.0), Some(BridgeType::Culvert), "creek: culvert");
+        assert_eq!(choose_bridge_type(dirt, 20.0, 3.5, 0.0), Some(BridgeType::TimberBeam));
+        assert_eq!(choose_bridge_type(dirt, 120.0, 3.0, 0.0), Some(BridgeType::TimberTrestle));
+        assert_eq!(choose_bridge_type(dirt, 250.0, 20.0, 0.0), Some(BridgeType::Pontoon), "wide deep river: float it");
+        assert_eq!(choose_bridge_type(BridgeCarries::Road(RoadTier::Paved), 120.0, 3.0, 0.0), Some(BridgeType::PrestressedConcrete));
+        assert_eq!(choose_bridge_type(BridgeCarries::Rail, 300.0, 10.0, 0.0), Some(BridgeType::SteelGirder));
+        assert_eq!(choose_bridge_type(BridgeCarries::Rail, 2000.0, 10.0, 0.0), None, "nothing spans 2 km");
+        // A wide river running fast: no pontoon (it would wash out), the next type that spans it.
+        assert_eq!(
+            choose_bridge_type(BridgeCarries::Road(RoadTier::Gravel), 224.0, 3.5, 1.2),
+            Some(BridgeType::SteelGirder),
+            "fast river: fixed bridge"
+        );
     }
 }

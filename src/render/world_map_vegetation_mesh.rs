@@ -553,6 +553,63 @@ impl Cover {
 /// `step`-tile grid with Halton jitter; per-cell stand codes (water, fire, regrowth) and the row's topology
 /// layout decide which sites hold a plant. Painter order: far rows of sites first.
 pub(crate) fn sample_row_instances(row: &VegExtractRow, chunk: UVec2, step: u32, out: &mut Vec<VegInstance>) {
+    sample_sites(row, chunk, step, |_, _| Some(1.0), |inst, _| out.push(inst));
+}
+
+/// Fraction of the 1-tile candidate sites a zoom keeps (smooth in `px_per_tile`, ~1 / step² of the
+/// old band ladder: 1 at >= [`THIN_PX_FULL`] px, 1/4 at half that, floor 1/64).
+#[must_use]
+pub(crate) fn thin_keep_fraction(px_per_tile: f32) -> f32 {
+    // Runs past 1 so the last-ranked sites have finished growing in by full zoom.
+    let x = px_per_tile.max(0.0) / THIN_PX_FULL;
+    (x * x).clamp(THIN_KEEP_MIN, THIN_KEEP_MAX)
+}
+
+/// Keep fraction at which even the last-ranked site is full size (`1 / (1 - fade band)`).
+pub(crate) const THIN_KEEP_MAX: f32 = 1.0 / (1.0 - THIN_FADE_BAND);
+
+/// Zoom at which every candidate site is kept.
+pub(crate) const THIN_PX_FULL: f32 = 12.0;
+/// Fewest sites kept (the old Wash band's 8-tile grid).
+pub(crate) const THIN_KEEP_MIN: f32 = 1.0 / 64.0;
+/// Share of the kept rank range over which a plant grows in from nothing (no pop at the cut).
+const THIN_FADE_BAND: f32 = 0.3;
+
+/// Size factor of a site with thinning rank `rank` at keep fraction `keep`: 0 (dropped) at or past
+/// the cut, easing to 1 over the last [`THIN_FADE_BAND`] of the kept ranks.
+#[must_use]
+pub(crate) fn thin_fade(rank: f32, keep: f32) -> Option<f32> {
+    if rank >= keep {
+        return None;
+    }
+    let t = ((keep - rank) / (keep * THIN_FADE_BAND).max(1e-6)).clamp(0.0, 1.0);
+    Some(t * t * (3.0 - 2.0 * t))
+}
+
+/// Nested, zoom-continuous sampling: every zoom draws from the SAME 1-tile candidate sites (same
+/// position, species, rand), keeping those whose fixed thinning rank is under
+/// [`thin_keep_fraction`]. Zooming out drops plants one by one (each shrinking to nothing first)
+/// instead of swapping the whole stand for another grid's plants at a band edge. Output pairs each
+/// instance with its fade (size factor in `(0, 1]`).
+pub(crate) fn sample_row_instances_thinned(
+    row: &VegExtractRow,
+    chunk: UVec2,
+    keep: f32,
+    out: &mut Vec<(VegInstance, f32)>,
+) {
+    let coord = row.coord;
+    sample_sites(row, chunk, 1, |ix, iy| thin_fade(site_rand(coord, ix, iy, 7), keep), |inst, fade| out.push((inst, fade)));
+}
+
+/// The site loop shared by both samplers. `admit(ix, iy)` runs first per candidate (cheap
+/// thinning) and returns the site's fade, or `None` to skip it.
+fn sample_sites(
+    row: &VegExtractRow,
+    chunk: UVec2,
+    step: u32,
+    mut admit: impl FnMut(u32, u32) -> Option<f32>,
+    mut emit: impl FnMut(VegInstance, f32),
+) {
     let step = step.max(1);
     let stepf = step as f32;
     let (cover, layout) = classify_row(row);
@@ -566,6 +623,9 @@ pub(crate) fn sample_row_instances(row: &VegExtractRow, chunk: UVec2, step: u32,
     let (nx, ny) = (chunk.x.div_ceil(step), chunk.y.div_ceil(step));
     for iy in (0..ny).rev() {
         for ix in 0..nx {
+            let Some(fade) = admit(ix, iy) else {
+                continue;
+            };
             let (jx, jy) = scatter_jitter_in_cell(row.coord, ix, iy);
             let lx = (ix as f32 + jx) * stepf;
             let ly = (iy as f32 + jy) * stepf;
@@ -600,14 +660,17 @@ pub(crate) fn sample_row_instances(row: &VegExtractRow, chunk: UVec2, step: u32,
                 _ => SPECIES_DEFAULT,
             };
             let rand = site_rand(row.coord, ix, iy, 4);
-            out.push(VegInstance {
-                pos: origin + local,
-                cover: site_cover,
-                species,
-                rand,
-                riparian: layout == Layout::Corridor && structured,
-                burn_phase: burn_phase_for_site(row.frame_index, rand),
-            });
+            emit(
+                VegInstance {
+                    pos: origin + local,
+                    cover: site_cover,
+                    species,
+                    rand,
+                    riparian: layout == Layout::Corridor && structured,
+                    burn_phase: burn_phase_for_site(row.frame_index, rand),
+                },
+                fade,
+            );
         }
     }
 }
@@ -665,6 +728,34 @@ impl Variation {
 const TRUNK_RGB: [f32; 3] = [0.30, 0.20, 0.12];
 const CHAR_RGB: [f32; 3] = [0.10, 0.09, 0.08];
 const BLEACH_RGB: [f32; 3] = [0.62, 0.58, 0.52];
+/// Wet, rotting bark of a freshly drowned trunk (brown), before sun bleaches it grey.
+const DEAD_BARK_RGB: [f32; 3] = [0.40, 0.29, 0.19];
+
+/// Share of flood-killed trees drawn fallen (root plate gave way in soaked ground).
+pub(crate) const DEAD_FALLEN_SHARE: f32 = 0.4;
+
+/// How one flood-killed tree is drawn: fallen or standing, which way it lies, and its bark colour
+/// (brown wet bark through bleached grey). Pure function of the instance `rand`, so the flat and
+/// voxel views agree and a plant keeps its look across remeshes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DeadTreeLook {
+    pub fallen: bool,
+    /// Lying along x (else y); only meaningful when `fallen`.
+    pub along_x: bool,
+    pub bark: [f32; 3],
+}
+
+impl DeadTreeLook {
+    #[must_use]
+    pub(crate) fn of(rand: f32) -> Self {
+        let r = rand.clamp(0.0, 0.999_999);
+        let a = (r * 53.0).fract();
+        let b = (r * 211.0).fract();
+        let w = (r * 733.0).fract();
+        let bark = std::array::from_fn(|k| DEAD_BARK_RGB[k] + (BLEACH_RGB[k] - DEAD_BARK_RGB[k]) * w);
+        Self { fallen: a < DEAD_FALLEN_SHARE, along_x: b < 0.5, bark }
+    }
+}
 
 fn shape_rgba(c: [f32; 3], a: f32, shade: f32) -> [f32; 4] {
     rgba(c[0], c[1], c[2], a, shade)
@@ -753,13 +844,22 @@ fn push_symbol<S: VegQuadSink>(g: &mut S, s: &Site, table: &VegSpeciesTable) {
             bar(g, pos.x, pos.y + 0.55 * r, 0.6 * r, 0.1 * r, c);
         }
         Cover::Dead => {
-            // Bleached trunk with bare arms, distinct from the charred snag.
+            // Flood-killed: bare brown-to-bleached snag, or a fallen log; never a crown.
             let sh = table.resolve_shape(i.species, Maturity::Old, i.rand);
             let r = crown_r(&sh) * 0.65;
-            let c = rgba(BLEACH_RGB[0], BLEACH_RGB[1], BLEACH_RGB[2], 0.92, shade);
-            bar(g, pos.x, pos.y + 0.2 * r, 0.12 * r, 1.0 * r, c);
-            bar(g, pos.x, pos.y + 0.5 * r, 0.7 * r, 0.08 * r, c);
-            bar(g, pos.x + 0.1 * r, pos.y + 0.1 * r, 0.45 * r, 0.07 * r, c);
+            let look = DeadTreeLook::of(i.rand);
+            let c = shape_rgba(look.bark, 0.92, shade);
+            if look.fallen {
+                let (hx, hy) = if look.along_x { (1.0 * r, 0.1 * r) } else { (0.1 * r, 1.0 * r) };
+                bar(g, pos.x, pos.y, hx, hy, c);
+                // Upturned root plate at the butt end.
+                let (rx, ry) = if look.along_x { (pos.x - hx, pos.y) } else { (pos.x, pos.y - hy) };
+                bar(g, rx, ry, 0.22 * r, 0.22 * r, shape_rgba(DEAD_BARK_RGB, 0.9, shade * 0.8));
+            } else {
+                bar(g, pos.x, pos.y + 0.2 * r, 0.12 * r, 1.0 * r, c);
+                bar(g, pos.x, pos.y + 0.5 * r, 0.7 * r, 0.08 * r, c);
+                bar(g, pos.x + 0.1 * r, pos.y + 0.1 * r, 0.45 * r, 0.07 * r, c);
+            }
         }
         Cover::Regrowth => {
             // Bright sapling: stem under a light crown.
@@ -1375,6 +1475,25 @@ mod tests {
     use super::*;
     use crate::gui::WorldPresentationKind;
     use crate::render::extraction::VegExtractModifiers;
+
+    /// Flood-killed trees: about `DEAD_FALLEN_SHARE` lie fallen, both orientations occur, and bark
+    /// spans brown (fresh wet) to bleached grey, never green. Deterministic per `rand`.
+    #[test]
+    fn dead_tree_look_mixes_fallen_and_standing_brown_to_grey() {
+        let n = 1000;
+        let looks: Vec<_> = (0..n).map(|k| DeadTreeLook::of((k as f32 + 0.5) / n as f32)).collect();
+        let fallen = looks.iter().filter(|l| l.fallen).count() as f32 / n as f32;
+        assert!((fallen - DEAD_FALLEN_SHARE).abs() < 0.06, "fallen share {fallen}");
+        assert!(looks.iter().any(|l| l.fallen && l.along_x) && looks.iter().any(|l| l.fallen && !l.along_x));
+        for l in &looks {
+            for k in 0..3 {
+                let (lo, hi) = (DEAD_BARK_RGB[k].min(BLEACH_RGB[k]), DEAD_BARK_RGB[k].max(BLEACH_RGB[k]));
+                assert!(l.bark[k] >= lo - 1e-5 && l.bark[k] <= hi + 1e-5);
+            }
+            assert!(l.bark[1] <= l.bark[0] + 1e-5, "no green cast: {:?}", l.bark);
+        }
+        assert_eq!(DeadTreeLook::of(0.37), DeadTreeLook::of(0.37));
+    }
 
     fn row(
         coord: IVec2,

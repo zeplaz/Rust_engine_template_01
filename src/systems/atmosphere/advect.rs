@@ -19,7 +19,7 @@ use super::frame::AtmosphereFrame;
 
 pub fn advect_atmosphere_field(
     ctrl: Res<SimControlState>,
-    time: Res<Time>,
+    sim_steps: crate::systems::sim_control::FixedSimSteps,
     // Bevy 0.20: missing Res panics — `If` skips this system when weather field absent (minimal test apps).
     If(field): If<Res<WeatherField>>,
     frame: Res<AtmosphereFrame>,
@@ -29,51 +29,50 @@ pub fn advect_atmosphere_field(
     if !ctrl.should_tick() || !field.is_ready() || !frame.is_weather_ready() {
         return;
     }
-    let dt = time.delta_secs() * ctrl.dt_scale();
-    if dt <= 0.0 {
-        return;
-    }
-    diag.advect_runs = diag.advect_runs.wrapping_add(1);
+    // PH-1: one fixed 0.2 s sub-step at a time, not frame time.
+    for (_, dt) in sim_steps.sub_steps() {
+        diag.advect_runs = diag.advect_runs.wrapping_add(1);
 
-    let origin = ATMO_GRID_ORIGIN;
-    let size = ATMO_GRID_SIZE;
-    let frame_ready = frame.is_built();
-    let frame_tiles = frame.tiles();
-    let frame_w = frame.size().x;
+        let origin = ATMO_GRID_ORIGIN;
+        let size = ATMO_GRID_SIZE;
+        let frame_ready = frame.is_built();
+        let frame_tiles = frame.tiles();
+        let frame_w = frame.size().x;
 
-    let mut advected = false;
-    let mut washout = 0.0f32;
-    if let Some(level0) = stack.levels.first_mut() {
-        advect_l0_with_wind_field(level0, dt, |x, y| {
-            if x >= size.x || y >= size.y {
-                return Vec2::ZERO;
-            }
-            let chunk = IVec2::new(origin.x + x as i32, origin.y + y as i32);
-            frame
-                .weather_at_chunk(chunk)
-                .map(|w| w.wind_mps)
-                .unwrap_or(Vec2::ZERO)
-        });
-        // Previous-frame rain (AtmosphereFrame rebuilds after this set).
-        washout = apply_l0_rain_washout(level0, dt, |x, y| {
-            if !frame_ready || frame_w == 0 {
-                return 0.0;
-            }
-            let idx = (y * frame_w + x) as usize;
-            frame_tiles
-                .get(idx)
-                .filter(|tile| tile.weather_valid)
-                .map(|tile| tile.weather.rain_mm_h)
-                .unwrap_or(0.0)
-        });
-        advected = true;
-    }
-    if washout > 0.0 {
-        diag.rain_washout_mass = diag.rain_washout_mass + washout;
-    }
-    if advected {
-        // W1: sole L0 advect writer; the dump reads `l0_advect_writers` from this mask.
-        stack.note_advect_writer(L0_ADVECT_WRITER_WIND_ADVECT);
+        let mut advected = false;
+        let mut washout = 0.0f32;
+        if let Some(level0) = stack.levels.first_mut() {
+            advect_l0_with_wind_field(level0, dt, |x, y| {
+                if x >= size.x || y >= size.y {
+                    return Vec2::ZERO;
+                }
+                let chunk = IVec2::new(origin.x + x as i32, origin.y + y as i32);
+                frame
+                    .weather_at_chunk(chunk)
+                    .map(|w| w.wind_mps)
+                    .unwrap_or(Vec2::ZERO)
+            });
+            // Previous-frame rain (AtmosphereFrame rebuilds after this set).
+            washout = apply_l0_rain_washout(level0, dt, |x, y| {
+                if !frame_ready || frame_w == 0 {
+                    return 0.0;
+                }
+                let idx = (y * frame_w + x) as usize;
+                frame_tiles
+                    .get(idx)
+                    .filter(|tile| tile.weather_valid)
+                    .map(|tile| tile.weather.rain_mm_h)
+                    .unwrap_or(0.0)
+            });
+            advected = true;
+        }
+        if washout > 0.0 {
+            diag.rain_washout_mass = diag.rain_washout_mass + washout;
+        }
+        if advected {
+            // W1: sole L0 advect writer; the dump reads `l0_advect_writers` from this mask.
+            stack.note_advect_writer(L0_ADVECT_WRITER_WIND_ADVECT);
+        }
     }
 }
 

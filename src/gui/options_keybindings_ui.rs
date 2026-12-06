@@ -102,6 +102,7 @@ impl Plugin for KeybindingsOptionsPlugin {
         app.insert_resource(bindings)
             .insert_resource(tuning)
             .init_resource::<KeybindingsUiState>()
+            .add_plugins(super::options_street_lights_ui::StreetLightOptionsPlugin)
             .add_systems(
                 Update,
                 (

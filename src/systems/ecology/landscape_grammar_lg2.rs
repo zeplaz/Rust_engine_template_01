@@ -825,6 +825,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
 
         app.update();
@@ -956,6 +957,7 @@ mod tests {
             layer: LayerType::Surface,
             catalog_id: None,
             placement: None,
+            start_built: false,
         });
         app.update();
         let succ = app.world().get::<SuccessionState>(entity).unwrap();

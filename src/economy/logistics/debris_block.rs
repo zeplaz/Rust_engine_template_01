@@ -1,7 +1,7 @@
-//! DW-1 reader: ground rubble / crater -> logistics route block book (transport domain publishes only).
+﻿//! DW-1 reader: ground rubble / crater -> logistics route block book (transport domain publishes only).
 //!
 //! Terrain owns ground height ([`GroundDeltaBook`] / [`GroundDeltaJournal`]); this module only reads
-//! them. A tile buried under more than [`DEBRIS_ROUTE_RUBBLE_M`] of rubble, or sunk deeper than
+//! them. A tile buried under more than [`DEBRIS_ROUTE_RUBBLE_M`] of loose rubble (graded fill is not debris), or sunk deeper than
 //! [`DEBRIS_ROUTE_CRATER_M`], is impassable for road / rail edges until the delta shrinks again
 //! (a clearing op lowers the rubble -> the tile leaves the book). Same consumer pattern as the flood
 //! book: routes read [`DebrisRouteBlockBook::blocks_key`] and dirty tiles invalidate cached paths.
@@ -67,27 +67,34 @@ pub fn publish_debris_route_blocks_system(
     let incremental = epoch == journal.epoch && journal.since(seq).is_some();
     if incremental {
         let tiles: HashSet<IVec2> = journal.since(seq).into_iter().flatten().map(|c| c.tile).collect();
+        // Read first, write only real changes: every `ResMut` deref marks the book changed, and
+        // readers (the off-road field) re-solve on a change.
         for t in tiles {
             let key = tile_key(t.x, t.y);
-            if tile_debris_impassable(book.delta_at(t.x, t.y)) {
-                if blocks.blocked.insert(key.clone()) {
-                    changed.push(key);
-                }
-            } else if blocks.blocked.remove(&key) {
+            let want = tile_debris_impassable(book.debris_at(t.x, t.y));
+            if want != blocks.blocked.contains(&key) {
                 changed.push(key);
+            }
+        }
+        for key in &changed {
+            if !blocks.blocked.remove(key) {
+                blocks.blocked.insert(key.clone());
             }
         }
     } else {
         // New world or journal overrun: rebuild from the book (the full record).
         let mut next = HashSet::new();
         let w = book.width as usize;
-        for (i, d) in book.delta_m.iter().enumerate() {
-            if tile_debris_impassable(*d) {
-                next.insert(tile_key((i % w.max(1)) as i32, (i / w.max(1)) as i32));
+        for i in 0..book.delta_m.len() {
+            let (x, z) = ((i % w.max(1)) as i32, (i / w.max(1)) as i32);
+            if tile_debris_impassable(book.debris_at(x, z)) {
+                next.insert(tile_key(x, z));
             }
         }
         changed.extend(blocks.blocked.symmetric_difference(&next).cloned());
-        blocks.blocked = next;
+        if !changed.is_empty() {
+            blocks.blocked = next;
+        }
     }
     *cursor = (journal.seq, journal.epoch);
     if changed.is_empty() {
@@ -174,5 +181,24 @@ mod tests {
         });
         app.update();
         assert!(!app.world().resource::<DebrisRouteBlockBook>().blocks_tile(20, 20));
+    }
+
+    #[test]
+    fn graded_embankment_is_not_rubble_but_loose_debris_on_it_is() {
+        let mut app = app_with_ground(64, 64);
+        // A 10 m graded dam across tiles (10..14, 10).
+        let cells: Vec<(IVec2, f32)> = (10..14).map(|x| (IVec2::new(x, 10), 10.0)).collect();
+        app.world_mut().resource_mut::<GroundDeformQueue>().push(GroundDeformOp::Grade { cells });
+        app.update();
+        assert!(!app.world().resource::<DebrisRouteBlockBook>().blocks_tile(11, 10), "a dam crest is not rubble");
+        assert_eq!(app.world().resource::<GroundDeltaBook>().debris_at(11, 10), 0.0);
+        // 2 m of loose material washed onto its crest blocks the crest road.
+        app.world_mut()
+            .resource_mut::<GroundDeformQueue>()
+            .push(GroundDeformOp::Loose { cells: vec![(IVec2::new(11, 10), 2.0)] });
+        app.update();
+        assert!(app.world().resource::<DebrisRouteBlockBook>().blocks_tile(11, 10));
+        let book = app.world().resource::<GroundDeltaBook>();
+        assert!((book.debris_at(11, 10) - 2.0).abs() < 1e-3, "only the loose cover is debris");
     }
 }

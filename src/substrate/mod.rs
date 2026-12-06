@@ -145,7 +145,8 @@ impl Plugin for SubstratePlugin {
                     hydrology_background_tick_system,
                     hydrology_boundary_exchange_system,
                     hydrology_drain_construction_events_system,
-                    sync_hydrology_runtime_witness_system,
+                    // `sync_hydrology_runtime_witness_system` is not scheduled: nothing reads
+                    // `HydrologyRuntimeStats` in play, and the rollup walked every chunk each frame.
                     // W7: slab→L0 smoke seed is FieldFill (`atmosphere_field_seed_slab_smoke`).
                     sync_atmos_clipmap_witness_system,
                     mirror_logistics_pressure_to_slab_system,
@@ -157,7 +158,8 @@ impl Plugin for SubstratePlugin {
             .add_systems(
                 Update,
                 (
-                    sync_post_spine_witness_system,
+                    // `sync_post_spine_witness_system` is not scheduled: `PostSpineStats` has no
+                    // reader in play (per-frame slab + clipmap rollup).
                     ecs_retire_pass_system,
                 )
                     .after(SimControlSystemSet::AdvanceSimTick)

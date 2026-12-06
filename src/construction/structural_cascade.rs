@@ -7,7 +7,7 @@
 use bevy::prelude::*;
 
 use super::structural_role::{SiteStructuralRoles, StructuralRole};
-use crate::render::pixel_world::{DestructionMaskBook, MASK_DESTROYED, MASK_INTACT};
+use crate::render::pixel_world::{DestructionMaskBook, MASK_DESTROYED};
 use crate::strategic::SiteFootprint;
 
 /// From each destroyed Foundation, mark contiguous Column tiles in the footprint destroyed.
@@ -102,6 +102,7 @@ pub fn cascade_mask_from_roles_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::pixel_world::MASK_INTACT;
     use bevy::math::IVec2;
 
     fn line_span() -> (SiteFootprint, SiteStructuralRoles) {

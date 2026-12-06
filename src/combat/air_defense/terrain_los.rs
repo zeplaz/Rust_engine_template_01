@@ -1,7 +1,9 @@
 //! AD-2 residual / §11.6#1 — terrain line-of-sight over the heightfield.
 //!
 //! Coarse cache: (radar entity, coarse cell of target) → clear/blocked.
-//! Invalidated when [`GroundDeltaJournal`] advances (epoch or seq).
+//! Invalidated when the world is regenerated or the ground changes enough to move a sight line
+//! (a tile's accumulated change reaches [`LOS_SIGNIFICANT_M`]: a crater, a cleared hill, an
+//! earthwork). Debris washing downstream or a graded road bed does not re-trace every radar.
 
 use bevy::prelude::*;
 use std::collections::HashMap;
@@ -33,7 +35,12 @@ pub struct RadarLosCache {
     journal_epoch: u64,
     /// `true` = clear LOS, `false` = blocked by terrain.
     cells: HashMap<LosKey, bool>,
+    /// Per-tile |height change| (m) since the cache was last cleared.
+    drift_m: HashMap<IVec2, f32>,
 }
+
+/// Accumulated height change on one tile (m) that re-traces sight lines: the ray clearance.
+pub const LOS_SIGNIFICANT_M: f32 = LOS_CLEARANCE_M;
 
 impl RadarLosCache {
     pub fn clear_all(&mut self) {
@@ -146,10 +153,28 @@ pub fn invalidate_radar_los_cache_system(
     let Some(j) = journal.as_deref() else {
         return;
     };
-    if cache.journal_epoch != j.epoch || cache.journal_seq != j.seq {
+    if cache.journal_epoch == j.epoch && cache.journal_seq == j.seq {
+        return;
+    }
+    let significant = cache.journal_epoch != j.epoch
+        || match j.since(cache.journal_seq) {
+            // The journal no longer reaches back to our cursor: resync from scratch.
+            None => true,
+            Some(cells) => {
+                let mut hit = false;
+                for c in cells {
+                    let d = cache.drift_m.entry(c.tile).or_insert(0.0);
+                    *d += c.delta_m.abs();
+                    hit |= *d >= LOS_SIGNIFICANT_M;
+                }
+                hit
+            }
+        };
+    cache.journal_epoch = j.epoch;
+    cache.journal_seq = j.seq;
+    if significant {
         cache.clear_all();
-        cache.journal_epoch = j.epoch;
-        cache.journal_seq = j.seq;
+        cache.drift_m.clear();
     }
 }
 
@@ -256,4 +281,32 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(cache.len(), 1);
     }
+
+    /// Small ground edits (debris wash, road grading) keep the sight-line cache; a change that
+    /// adds up to the ray clearance on one tile (crater, cleared hill) drops it.
+    #[test]
+    fn los_cache_survives_small_edits_and_drops_on_big_ones() {
+        use crate::terrain::ground_deform::GroundDeltaCell;
+        let mut app = App::new();
+        app.init_resource::<RadarLosCache>()
+            .init_resource::<GroundDeltaJournal>()
+            .add_systems(Update, invalidate_radar_los_cache_system);
+        app.update();
+        let key = LosKey { radar_bits: 1, cell_x: 0, cell_z: 0 };
+        app.world_mut().resource_mut::<RadarLosCache>().cells.insert(key, true);
+        let push = |app: &mut App, tile: IVec2, delta_m: f32| {
+            let mut j = app.world_mut().resource_mut::<GroundDeltaJournal>();
+            j.seq += 1;
+            let seq = j.seq;
+            j.cells.push(GroundDeltaCell { seq, tile, delta_m });
+            app.update();
+        };
+        for _ in 0..10 {
+            push(&mut app, IVec2::new(5, 5), 0.01);
+        }
+        assert_eq!(app.world().resource::<RadarLosCache>().len(), 1, "debris wash keeps the cache");
+        push(&mut app, IVec2::new(9, 9), -3.0);
+        assert_eq!(app.world().resource::<RadarLosCache>().len(), 0, "a crater re-traces sight lines");
+    }
+
 }

@@ -403,24 +403,95 @@ impl ChunkCellStand {
         self.cleared.get(i).copied().unwrap_or(false)
     }
 
-    /// Default upland flood tolerance (~14 days). Species RON can override later.
+    /// Root-zone flood tolerance of grass and brush (~14 days): water round the stems, crown above it.
     pub const FLOOD_TOLERANCE_S: f32 = 14.0 * GAME_DAY_SECS;
+    /// Root-zone tolerance of timber: most upland trees die after 3-5 weeks of standing water.
+    pub const FLOOD_TOLERANCE_TIMBER_S: f32 = 28.0 * GAME_DAY_SECS;
+    /// Whole plant under water (no light, no gas exchange): herbs ~5 days, woody plants ~a week.
+    pub const SUBMERGED_TOLERANCE_GRASS_S: f32 = 5.0 * GAME_DAY_SECS;
+    pub const SUBMERGED_TOLERANCE_WOODY_S: f32 = 7.0 * GAME_DAY_SECS;
 
-    /// DF-5: update submergence clocks from a per-cell wet mask (chunk-local).
-    pub fn apply_flood_submergence(&mut self, wet: &[bool], now: f32) {
-        let n = self.kind.len().min(wet.len()).min(self.submerged_since.len());
+    /// Crown height (m) of a stand kind: water deeper than this covers the whole plant.
+    #[must_use]
+    pub fn crown_height_m(kind: StandKind) -> f32 {
+        match kind {
+            StandKind::Bare => 0.0,
+            StandKind::Grass => 0.5,
+            StandKind::Brush => 2.0,
+            StandKind::Timber => 12.0,
+        }
+    }
+
+    /// How long a stand of `kind` survives standing in `depth_m` of water (sim seconds).
+    #[must_use]
+    pub fn flood_tolerance_s(kind: StandKind, depth_m: f32) -> f32 {
+        let submerged = depth_m >= Self::crown_height_m(kind);
+        match (kind, submerged) {
+            (StandKind::Grass, true) => Self::SUBMERGED_TOLERANCE_GRASS_S,
+            (_, true) => Self::SUBMERGED_TOLERANCE_WOODY_S,
+            (StandKind::Timber, false) => Self::FLOOD_TOLERANCE_TIMBER_S,
+            (_, false) => Self::FLOOD_TOLERANCE_S,
+        }
+    }
+
+    /// Minimum depth (m) and momentum flux `h·v²` (m³/s²) at which flowing water uproots and carries
+    /// off a stand of `kind`. Drag on stems scales with `h·v²`: a dam-break front (5 m at 5 m/s,
+    /// ~125) flattens forest; floodplain overflow (1 m at 1 m/s, ~1) does not. Grass bends flat and
+    /// recovers, so it is never swept.
+    #[must_use]
+    pub fn sweep_threshold(kind: StandKind) -> Option<(f32, f32)> {
+        match kind {
+            StandKind::Brush => Some((0.5, 4.0)),
+            StandKind::Timber => Some((1.0, 15.0)),
+            StandKind::Grass | StandKind::Bare => None,
+        }
+    }
+
+    /// Flow at `depth_m` and `speed_mps` uproots the stand at cell `i`.
+    #[must_use]
+    pub fn swept_by_flow(&self, i: usize, depth_m: f32, speed_mps: f32) -> bool {
+        let Some(kind) = self.kind.get(i).copied() else { return false };
+        Self::sweep_threshold(kind)
+            .is_some_and(|(min_h, flux)| depth_m >= min_h && depth_m * speed_mps * speed_mps >= flux)
+    }
+
+    /// Whether [`Self::apply_flood_submergence`] would change anything (read-only).
+    /// `depth_m` is the per-cell flood depth; 0 means dry.
+    #[must_use]
+    pub fn flood_submergence_would_change(&self, depth_m: &[f32], now: f32) -> bool {
+        let n = self.kind.len().min(depth_m.len()).min(self.submerged_since.len());
+        (0..n).any(|i| {
+            if self.kind[i] == StandKind::Bare {
+                return false;
+            }
+            let since = self.submerged_since[i];
+            if depth_m[i] > 0.0 {
+                since < 0.0
+                    || (now - since >= Self::flood_tolerance_s(self.kind[i], depth_m[i])
+                        && !self.flood_dead.get(i).copied().unwrap_or(false))
+            } else {
+                since >= 0.0
+            }
+        })
+    }
+
+    /// DF-5: update submergence clocks from per-cell flood depth (chunk-local; 0 = dry). The
+    /// tolerance follows the depth now: a crown under water drowns far sooner than wet roots.
+    pub fn apply_flood_submergence(&mut self, depth_m: &[f32], now: f32) {
+        let n = self.kind.len().min(depth_m.len()).min(self.submerged_since.len());
         for i in 0..n {
             if self.kind[i] == StandKind::Bare {
                 continue;
             }
-            if wet[i] {
+            let d = depth_m[i];
+            if d > 0.0 {
                 if self.submerged_since[i] < 0.0 {
                     self.submerged_since[i] = now;
-                } else if now - self.submerged_since[i] >= Self::FLOOD_TOLERANCE_S {
+                } else if now - self.submerged_since[i] >= Self::flood_tolerance_s(self.kind[i], d) {
                     self.flood_dead[i] = true;
                 }
             } else if self.submerged_since[i] >= 0.0 {
-                if now - self.submerged_since[i] >= Self::FLOOD_TOLERANCE_S {
+                if now - self.submerged_since[i] >= Self::flood_tolerance_s(self.kind[i], 0.0) {
                     self.flood_dead[i] = true;
                 }
                 self.submerged_since[i] = -1.0;
@@ -1107,7 +1178,13 @@ mod tests {
         let veg0 = *app.world().get::<VegetationField>(e).unwrap();
         // A ground fire has burned the surface share of every cell fuel and stopped there.
         {
-            let stand = app.world().get::<ChunkCellStand>(e).unwrap().clone();
+            let tick = app.world().resource::<SimTick>().0;
+            let stand = {
+                // The burn was set by hand (no hot phase to wake the stand): due the next refresh.
+                let mut st = app.world_mut().get_mut::<ChunkCellStand>(e).unwrap();
+                st.last_refresh = tick.wrapping_sub(CAPACITY_REFRESH_TICKS);
+                st.clone()
+            };
             let mut ovl = app.world_mut().get_mut::<ChunkFireOverlay>(e).unwrap();
             for i in 0..ovl.fuel.len() {
                 ovl.fuel[i] = stand.fuel_cap[i] * 0.5;

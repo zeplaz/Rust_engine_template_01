@@ -146,11 +146,19 @@ pub fn commit_construction_site_system(
             }
         }
 
+        // A standing structure (map start / load) enters Operational with its bill met; a new
+        // build starts Planned. Everything downstream (activation, power, cooling, logistics)
+        // keys off the phase, so both paths attach the same way.
+        let (start_phase, start_progress) = if ev.start_built {
+            (SiteConstructionPhase::Operational, 1.0)
+        } else {
+            (SiteConstructionPhase::Planned, 0.0)
+        };
         book.by_site.insert(
             id,
             SiteConstructionStatus {
-                phase: SiteConstructionPhase::Planned,
-                progress: 0.0,
+                phase: start_phase,
+                progress: start_progress,
             },
         );
 
@@ -165,6 +173,7 @@ pub fn commit_construction_site_system(
             .map_or_else(SiteResourceManifest::default, |def| {
                 SiteResourceManifest::bill_for_construction_cost(def.construction_cost)
             });
+        let manifest = if ev.start_built { manifest.as_built() } else { manifest };
         let mut entity = commands.spawn((
             PlannedSite {
                 site_id: id,
@@ -179,10 +188,13 @@ pub fn commit_construction_site_system(
                 site_id: id.0,
                 owner: ev.owner,
                 archetype: ev.archetype,
-                phase: SiteConstructionPhase::Planned,
-                operational_readiness: 0.0,
+                phase: start_phase,
+                operational_readiness: start_progress,
             },
-            SiteStageProgress::default(),
+            SiteStageProgress {
+                progress: start_progress,
+                ..Default::default()
+            },
             SiteFootprint {
                 tiles,
                 layer: ev.layer,

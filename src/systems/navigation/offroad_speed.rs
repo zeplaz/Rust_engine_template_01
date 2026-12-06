@@ -28,7 +28,7 @@ use crate::economy::logistics::debris_block::{
     tile_debris_impassable, DebrisRouteBlockBook, DEBRIS_ROUTE_CRATER_M, DEBRIS_ROUTE_RUBBLE_M,
 };
 use crate::infrastructure::road_tier::OffroadTuning;
-use crate::terrain::ground_deform::GroundDeltaBook;
+use crate::terrain::ground_deform::{GroundDeltaBook, GroundDeltaJournal};
 use crate::systems::sim_control::SimStepClock;
 use crate::systems::terrain::material_plugin::TerrainRegistriesHandles;
 use crate::systems::water::WaterTileProbe;
@@ -56,10 +56,25 @@ const SHRUB_COST_MUL: f32 = 2.0;
 /// terrain did not. Sim time only, so the field (and the routes it feeds) is the same on every
 /// machine; 5 sim minutes keeps fast-forward cheap (a rebuild walks every tile).
 pub const REBUILD_EVERY_STEPS: u64 = 300;
+/// Fewest sim steps between rebuilds driven only by ground height edits.
+pub const GROUND_REBUILD_MIN_STEPS: u64 = 30;
 /// Mobility profile trucks use.
 pub const WHEELED_PROFILE: &str = "wheeled_logistics";
 /// Slowest a passable tile gets (keeps times finite).
 pub const MIN_PASSABLE_MUL: f32 = 0.05;
+
+/// Wall revisions whose deltas are kept; a leg older than that re-plans.
+pub const WALL_DELTAS_KEPT: usize = 16;
+
+/// Wall changes of one [`OffroadSpeedField::wall_revision`] bump.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct WallDelta {
+    pub revision: u64,
+    /// Tiles that became walls.
+    pub closed: Vec<IVec2>,
+    /// Tiles that stopped being walls.
+    pub opened: u32,
+}
 
 /// Speed multiplier per tile (row-major `width × height`); empty until terrain is ready.
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
@@ -68,13 +83,42 @@ pub struct OffroadSpeedField {
     pub height: u32,
     pub mul: Vec<f32>,
     pub revision: u64,
+    /// Bumps only when the set of wall tiles changes (reachability). Water depth and soil
+    /// moisture move speeds on every rebuild; routes need re-planning only when walls move.
+    pub wall_revision: u64,
+    /// What the last few wall revisions changed, oldest first (at most [`WALL_DELTAS_KEPT`]).
+    /// Route planners re-plan a leg only when a new wall lands on it, or (unreachable legs) when
+    /// a wall opened somewhere.
+    pub wall_deltas: std::collections::VecDeque<WallDelta>,
     /// Wall tiles (dump).
     pub walls: u32,
-    /// Times the field was recomputed (dump: rebuild cost watch).
+    /// Times the whole map was recomputed (dump: rebuild cost watch).
     pub rebuilds: u32,
+    /// Times only edited tiles were re-solved (ground edits, debris blocks).
+    pub patches: u32,
 }
 
 impl OffroadSpeedField {
+    /// Wall changes since `since` (exclusive): `(tiles that became walls, any wall opened)`, or
+    /// `None` when the kept deltas do not reach back that far.
+    #[must_use]
+    pub fn walls_since(&self, since: u64) -> Option<(Vec<IVec2>, bool)> {
+        if since == self.wall_revision {
+            return Some((Vec::new(), false));
+        }
+        let first = self.wall_deltas.front()?.revision;
+        if since.wrapping_add(1) < first || since > self.wall_revision {
+            return None;
+        }
+        let mut closed = Vec::new();
+        let mut opened = false;
+        for d in self.wall_deltas.iter().filter(|d| d.revision > since) {
+            closed.extend_from_slice(&d.closed);
+            opened |= d.opened > 0;
+        }
+        Some((closed, opened))
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.mul.is_empty()
@@ -228,15 +272,101 @@ fn fallback_profile() -> MobilityProfile {
     }
 }
 
-/// Sole writer of [`OffroadSpeedField`].
+/// Ground-damage inputs of the field (one domain: the ground deformation record and the hard
+/// debris blocks derived from it; read only).
+#[derive(SystemParam)]
+pub struct OffroadGroundReads<'w> {
+    book: Option<Res<'w, GroundDeltaBook>>,
+    journal: Option<Res<'w, GroundDeltaJournal>>,
+    debris: Option<Res<'w, DebrisRouteBlockBook>>,
+}
+
+/// What the field was last built from, so a ground edit re-solves only its own tiles.
+#[derive(Default)]
+pub struct OffroadRebuildState {
+    /// Sim step of the last whole-map rebuild.
+    last_full: Option<u64>,
+    /// Sim step of the last ground patch.
+    last_patch: Option<u64>,
+    /// Ground journal `(seq, epoch)` already folded in.
+    journal: (u64, u64),
+    /// Tiles a ground edit touched (with their 4-neighbours: slope) not yet re-solved.
+    pending: HashSet<IVec2>,
+    /// Hard debris tiles the field was built with.
+    rubble: HashSet<IVec2>,
+}
+
+fn rubble_tiles(debris: Option<&DebrisRouteBlockBook>) -> HashSet<IVec2> {
+    debris
+        .map(|b| {
+            b.blocked
+                .iter()
+                .filter_map(|k| {
+                    let (x, z) = k.strip_prefix('t')?.split_once('_')?;
+                    Some(IVec2::new(x.parse().ok()?, z.parse().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Everything one tile's multiplier reads, resolved once per (re)build.
+struct TileSolver<'a> {
+    elevation: &'a [f32],
+    w: i32,
+    h: i32,
+    range_m: f32,
+    tag_reg: Option<&'a TagRegistry>,
+    profile: MobilityProfile,
+    tuning: &'a OffroadTuning,
+    water: &'a WaterTileProbe<'a>,
+    ground: Option<&'a GroundDeltaBook>,
+    rubble: &'a HashSet<IVec2>,
+}
+
+impl TileSolver<'_> {
+    /// Speed multiplier of tile `t` (0 = wall) from its land tags, stand code and wetness.
+    fn mul(&self, t: IVec2, tags: Option<&TagSet>, stand: u8, wet: (f32, f32)) -> f32 {
+        let grade = tile_grade(self.elevation, self.w, self.h, t.x, t.y, self.range_m);
+        let (mut cost, mut blocked) = match (self.tag_reg, tags) {
+            (Some(reg), Some(ts)) => {
+                let hint = evaluate_tile(&self.profile, ts, grade, 1.0, reg, 1.0);
+                (hint.cost_mul, hint.blocked)
+            }
+            _ => (1.0, grade > self.profile.max_grade),
+        };
+        if stand_blocks_wheeled(stand) {
+            blocked = true;
+        } else if stand == CELL_SHRUB {
+            cost = cost.max(SHRUB_COST_MUL);
+        }
+        let delta = self.ground.map_or(0.0, |g| g.delta_at(t.x, t.y));
+        offroad_cell_mul_with_scar(
+            cost,
+            blocked,
+            self.water.depth_m(t),
+            self.rubble.contains(&t),
+            delta,
+            wet.0,
+            wet.1,
+            self.tuning,
+        )
+    }
+}
+
+/// Sole writer of [`OffroadSpeedField`]. The whole map (409,600 tiles at 640²) is solved for a
+/// new world, cleared works and every [`REBUILD_EVERY_STEPS`] (water, weather); a ground edit or
+/// a debris block change re-solves only the tiles it touched (plus slope neighbours). DamFlood
+/// edits the ground every few frames while the dam fills, and solving the map on each edit cost
+/// ~9-11 ms a frame on average.
 pub fn publish_offroad_speed_field_system(
     terrain: OffroadTerrainReads,
     water: WaterTileProbe,
-    debris: Option<Res<DebrisRouteBlockBook>>,
-    ground: Option<Res<GroundDeltaBook>>,
+    ground: OffroadGroundReads,
     clock: Option<Res<SimStepClock>>,
+    cleared: Option<Res<crate::systems::ecology::stand_works::StandClearingRevision>>,
     mut field: ResMut<OffroadSpeedField>,
-    mut last: Local<Option<u64>>,
+    mut state: Local<OffroadRebuildState>,
 ) {
     let (Some(dense), Some(params)) = (terrain.dense.as_deref(), terrain.params.as_deref()) else {
         return;
@@ -245,18 +375,53 @@ pub fn publish_offroad_speed_field_system(
         return;
     }
     let step = clock.as_ref().map_or(0, |c| c.steps);
-    let terrain_changed = terrain.dense.as_ref().is_some_and(|d| d.is_changed())
-        || debris.as_ref().is_some_and(|d| d.is_changed())
-        || ground.as_ref().is_some_and(|g| g.is_changed());
-    let due = last.is_none_or(|s| step >= s + REBUILD_EVERY_STEPS);
-    if !field.is_empty() && !terrain_changed && !due {
+    let (w, h) = (dense.width as i32, dense.height as i32);
+
+    // Ground edits since the last look: their tiles and slope neighbours wait for a patch.
+    let mut journal_reset = false;
+    if let Some(j) = ground.journal.as_deref() {
+        if (j.seq, j.epoch) != state.journal {
+            let (seq, epoch) = state.journal;
+            match j.since(seq).filter(|_| epoch == j.epoch) {
+                Some(cells) => {
+                    let mut add = Vec::new();
+                    for c in cells {
+                        add.push(c.tile);
+                        for d in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+                            add.push(c.tile + d);
+                        }
+                    }
+                    state.pending.extend(add.into_iter().filter(|t| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h));
+                }
+                None => journal_reset = true,
+            }
+            state.journal = (j.seq, j.epoch);
+        }
+    }
+    // Blocking debris is felt at once (a truck must not drive into a heap); plain ground edits
+    // patch at most every GROUND_REBUILD_MIN_STEPS.
+    let debris_changed = ground.debris.as_ref().is_some_and(|d| d.is_changed());
+    let fresh = (debris_changed || field.is_empty()).then(|| rubble_tiles(ground.debris.as_deref()));
+    let rubble_diff: Vec<IVec2> =
+        fresh.as_ref().map(|r| state.rubble.symmetric_difference(r).copied().collect()).unwrap_or_default();
+    let rubble = fresh.unwrap_or_else(|| std::mem::take(&mut state.rubble));
+
+    let since_full = state.last_full.map_or(u64::MAX, |s| step.saturating_sub(s));
+    let full = field.is_empty()
+        || field.width != dense.width
+        || field.height != dense.height
+        || journal_reset
+        || terrain.dense.as_ref().is_some_and(|d| d.is_changed())
+        // Works cleared the stand under a site / track: trucks can drive there now.
+        || cleared.as_ref().is_some_and(|c| c.is_changed() && !c.is_added())
+        || since_full >= REBUILD_EVERY_STEPS;
+    let since_patch = state.last_patch.map_or(u64::MAX, |s| step.saturating_sub(s));
+    let ground_due = !state.pending.is_empty() && since_patch >= GROUND_REBUILD_MIN_STEPS;
+    if !full && !ground_due && rubble_diff.is_empty() {
+        state.rubble = rubble;
         return;
     }
-    *last = Some(step);
-    field.rebuilds = field.rebuilds.wrapping_add(1);
 
-    let (w, h) = (dense.width as i32, dense.height as i32);
-    let tuning = &crate::infrastructure::road_tier_table().offroad;
     let tag_reg = terrain
         .handles
         .as_deref()
@@ -269,27 +434,62 @@ pub fn publish_offroad_speed_field_system(
         .and_then(|(hd, a)| a.get(&hd.mobility_profiles))
         .and_then(|reg| reg.profiles.iter().find(|p| p.id == WHEELED_PROFILE).cloned())
         .unwrap_or_else(fallback_profile);
-    let rubble: HashSet<IVec2> = debris
-        .as_deref()
-        .map(|b| {
-            b.blocked
-                .iter()
-                .filter_map(|k| {
-                    let (x, z) = k.strip_prefix('t')?.split_once('_')?;
-                    Some(IVec2::new(x.parse().ok()?, z.parse().ok()?))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let solver = TileSolver {
+        elevation: &dense.elevation,
+        w,
+        h,
+        range_m: params.elevation_range_m,
+        tag_reg,
+        profile,
+        tuning: &crate::infrastructure::road_tier_table().offroad,
+        water: &water,
+        ground: ground.book.as_deref(),
+        rubble: &rubble,
+    };
 
-    // Per tile: land rule result (tags), stand cover, and wetness, from the chunk cells.
+    if full {
+        field.rebuilds = field.rebuilds.wrapping_add(1);
+        let mul = solve_whole_map(&solver, &terrain);
+        publish_whole_map(&mut field, mul, dense.width, dense.height);
+        state.last_full = Some(step);
+        state.last_patch = Some(step);
+        state.pending.clear();
+    } else {
+        let mut tiles: Vec<IVec2> = rubble_diff;
+        if ground_due {
+            tiles.extend(state.pending.drain());
+            state.last_patch = Some(step);
+        }
+        tiles.sort_unstable_by_key(|t| (t.y, t.x));
+        tiles.dedup();
+        field.patches = field.patches.wrapping_add(1);
+        let changes = solve_tiles(&solver, &terrain, &tiles);
+        publish_patch(&mut field, &changes);
+    }
+    state.rubble = rubble;
+}
+
+/// Per-chunk tile inputs: land tags, stand code, (soil moisture, snow).
+fn chunk_inputs(
+    matrix: &ChunkCellMatrix,
+    weather: Option<&ChunkWeather>,
+    stand: Option<&ChunkCellStand>,
+    li: usize,
+) -> (Option<TagSet>, u8, (f32, f32)) {
+    let wet = weather.map_or((0.45, 0.0), |c| (c.soil_moisture, c.snow_depth));
+    let code = stand.and_then(|s| s.render.get(li).copied()).unwrap_or(0);
+    (matrix.tags.get(li).copied(), code, wet)
+}
+
+fn solve_whole_map(solver: &TileSolver, terrain: &OffroadTerrainReads) -> Vec<f32> {
+    let (w, h) = (solver.w, solver.h);
     let n = (w * h) as usize;
+    // Per tile: land rule result (tags), stand cover, and wetness, from the chunk cells.
     let mut tags: Vec<Option<TagSet>> = vec![None; n];
     let mut stand: Vec<u8> = vec![0; n];
     let mut wet: Vec<(f32, f32)> = vec![(0.45, 0.0); n];
     for (matrix, chunk, weather, cell_stand) in &terrain.chunks {
         let origin = chunk.coord * CHUNK_TILES_SIM as i32;
-        let (soil, snow) = weather.map_or((0.45, 0.0), |c| (c.soil_moisture, c.snow_depth));
         for ly in 0..matrix.size.y as i32 {
             for lx in 0..matrix.size.x as i32 {
                 let t = origin + IVec2::new(lx, ly);
@@ -298,55 +498,109 @@ pub fn publish_offroad_speed_field_system(
                 }
                 let li = (ly * matrix.size.x as i32 + lx) as usize;
                 let i = (t.y * w + t.x) as usize;
-                tags[i] = matrix.tags.get(li).copied();
-                wet[i] = (soil, snow);
-                if let Some(s) = cell_stand {
-                    stand[i] = s.render.get(li).copied().unwrap_or(0);
-                }
+                (tags[i], stand[i], wet[i]) = chunk_inputs(&matrix, weather, cell_stand, li);
             }
         }
     }
-
     let mut mul = Vec::with_capacity(n);
-    let mut walls = 0;
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) as usize;
-            let grade = tile_grade(&dense.elevation, w, h, x, y, params.elevation_range_m);
-            let (mut cost, mut blocked) = match (tag_reg, tags[i].as_ref()) {
-                (Some(reg), Some(ts)) => {
-                    let hint = evaluate_tile(&profile, ts, grade, 1.0, reg, 1.0);
-                    (hint.cost_mul, hint.blocked)
-                }
-                _ => (1.0, grade > profile.max_grade),
-            };
-            let code = stand[i];
-            if stand_blocks_wheeled(code) {
-                blocked = true;
-            } else if code == CELL_SHRUB {
-                cost = cost.max(SHRUB_COST_MUL);
-            }
-            let t = IVec2::new(x, y);
-            let delta = ground.as_ref().map(|g| g.delta_at(x, y)).unwrap_or(0.0);
-            let m = offroad_cell_mul_with_scar(
-                cost,
-                blocked,
-                water.depth_m(t),
-                rubble.contains(&t),
-                delta,
-                wet[i].0,
-                wet[i].1,
-                tuning,
-            );
-            walls += u32::from(m <= 0.0);
-            mul.push(m);
+            mul.push(solver.mul(IVec2::new(x, y), tags[i].as_ref(), stand[i], wet[i]));
         }
     }
-    if field.width != dense.width || field.height != dense.height || field.mul != mul {
-        field.width = dense.width;
-        field.height = dense.height;
-        field.mul = mul;
-        field.walls = walls;
+    mul
+}
+
+/// New multipliers of `tiles` (in bounds), as `(index, mul)`.
+fn solve_tiles(solver: &TileSolver, terrain: &OffroadTerrainReads, tiles: &[IVec2]) -> Vec<(usize, f32)> {
+    let chunks: std::collections::HashMap<IVec2, _> =
+        terrain.chunks.iter().map(|(m, c, wx, st)| (c.coord, (m, wx, st))).collect();
+    let side = CHUNK_TILES_SIM as i32;
+    tiles
+        .iter()
+        .filter(|t| t.x >= 0 && t.y >= 0 && t.x < solver.w && t.y < solver.h)
+        .map(|&t| {
+            let local = IVec2::new(t.x.rem_euclid(side), t.y.rem_euclid(side));
+            let inputs = chunks.get(&IVec2::new(t.x.div_euclid(side), t.y.div_euclid(side))).and_then(|(m, wx, st)| {
+                (local.x < m.size.x as i32 && local.y < m.size.y as i32).then(|| {
+                    let li = (local.y * m.size.x as i32 + local.x) as usize;
+                    chunk_inputs(m, *wx, *st, li)
+                })
+            });
+            let (tags, stand, wet) = inputs.unwrap_or((None, 0, (0.45, 0.0)));
+            ((t.y * solver.w + t.x) as usize, solver.mul(t, tags.as_ref(), stand, wet))
+        })
+        .collect()
+}
+
+fn push_wall_delta(field: &mut OffroadSpeedField, delta: WallDelta) {
+    if delta.closed.is_empty() && delta.opened == 0 {
+        return;
+    }
+    field.wall_revision = field.wall_revision.wrapping_add(1);
+    let mut delta = delta;
+    delta.revision = field.wall_revision;
+    field.wall_deltas.push_back(delta);
+    while field.wall_deltas.len() > WALL_DELTAS_KEPT {
+        field.wall_deltas.pop_front();
+    }
+}
+
+fn publish_whole_map(field: &mut OffroadSpeedField, mul: Vec<f32>, width: u32, height: u32) {
+    if field.width == width && field.height == height && field.mul == mul {
+        return;
+    }
+    if field.mul.len() != mul.len() {
+        // New extent: everything is new; deltas cannot describe it.
+        field.wall_revision = field.wall_revision.wrapping_add(1);
+        field.wall_deltas.clear();
+    } else {
+        let w = width as i32;
+        let mut delta = WallDelta::default();
+        for (i, (a, b)) in field.mul.iter().zip(&mul).enumerate() {
+            match (*a <= 0.0, *b <= 0.0) {
+                (false, true) => delta.closed.push(IVec2::new(i as i32 % w, i as i32 / w)),
+                (true, false) => delta.opened += 1,
+                _ => {}
+            }
+        }
+        push_wall_delta(field, delta);
+    }
+    field.width = width;
+    field.height = height;
+    field.walls = mul.iter().filter(|m| **m <= 0.0).count() as u32;
+    field.mul = mul;
+    field.revision = field.revision.wrapping_add(1);
+}
+
+fn publish_patch(field: &mut OffroadSpeedField, changes: &[(usize, f32)]) {
+    let w = field.width as i32;
+    let mut delta = WallDelta::default();
+    let mut any = false;
+    for &(i, m) in changes {
+        let Some(old) = field.mul.get(i).copied() else {
+            continue;
+        };
+        if old == m {
+            continue;
+        }
+        any = true;
+        match (old <= 0.0, m <= 0.0) {
+            (false, true) => {
+                delta.closed.push(IVec2::new(i as i32 % w, i as i32 / w));
+                field.walls += 1;
+            }
+            (true, false) => {
+                delta.opened += 1;
+                field.walls = field.walls.saturating_sub(1);
+            }
+            _ => {}
+        }
+        field.mul[i] = m;
+    }
+    if any {
+        push_wall_delta(field, delta);
         field.revision = field.revision.wrapping_add(1);
     }
 }
@@ -354,6 +608,17 @@ pub fn publish_offroad_speed_field_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walls_since_reports_closed_tiles_and_openings_within_the_kept_window() {
+        let mut f = OffroadSpeedField { width: 4, height: 1, mul: vec![1.0; 4], wall_revision: 5, ..Default::default() };
+        f.wall_deltas.push_back(WallDelta { revision: 4, closed: vec![IVec2::new(0, 0)], opened: 0 });
+        f.wall_deltas.push_back(WallDelta { revision: 5, closed: vec![IVec2::new(2, 0)], opened: 1 });
+        assert_eq!(f.walls_since(5), Some((vec![], false)));
+        assert_eq!(f.walls_since(4), Some((vec![IVec2::new(2, 0)], true)));
+        assert_eq!(f.walls_since(3), Some((vec![IVec2::new(0, 0), IVec2::new(2, 0)], true)));
+        assert_eq!(f.walls_since(2), None, "older than the kept deltas");
+    }
 
     fn tuning() -> OffroadTuning {
         OffroadTuning::default()
@@ -464,5 +729,71 @@ mod tests {
         assert_eq!(next_formation_step(IVec2::new(9, 3), IVec2::new(15, 3), Some(&field)), None);
         // At the ford it crosses.
         assert_eq!(next_formation_step(IVec2::new(9, 10), IVec2::new(15, 10), Some(&field)), Some(IVec2::new(10, 10)));
+    }
+
+    /// A ground edit re-solves only its own tiles (no whole-map rebuild), and the patched field
+    /// equals what a whole-map solve of the same ground gives.
+    #[test]
+    fn a_ground_edit_patches_its_tiles_and_matches_a_full_rebuild() {
+        use crate::economy::logistics::debris_block::publish_debris_route_blocks_system;
+        use crate::economy::logistics::LogisticsRouteDirtyTiles;
+        use crate::terrain::ground_deform::{GroundDeformOp, GroundDeformPlugin, GroundDeformQueue, GroundDeformSet};
+        let (w, h) = (48_u32, 48_u32);
+        let n = (w * h) as usize;
+        let mut app = App::new();
+        app.init_resource::<WorldGenParams>()
+            .add_plugins(GroundDeformPlugin)
+            .insert_resource(WorldGenDenseTerrainCache {
+                width: w,
+                height: h,
+                elevation: vec![0.5; n],
+                moisture: vec![0.3; n],
+                temperature: vec![0.3; n],
+                family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; n],
+                region_index: vec![0; n],
+            })
+            .init_resource::<DebrisRouteBlockBook>()
+            .init_resource::<LogisticsRouteDirtyTiles>()
+            .init_resource::<SimStepClock>()
+            .init_resource::<OffroadSpeedField>()
+            .add_systems(
+                Update,
+                (publish_debris_route_blocks_system, publish_offroad_speed_field_system)
+                    .chain()
+                    .after(GroundDeformSet::Drain),
+            );
+        app.update();
+        let flat = app.world().resource::<OffroadSpeedField>().clone();
+        assert_eq!((flat.rebuilds, flat.patches), (1, 0));
+
+        // A tall heap (blocks its centre) and a shallow bowl elsewhere.
+        app.world_mut().resource_mut::<GroundDeformQueue>().push(GroundDeformOp::Heap {
+            centre_m: Vec2::new(20.5 * 16.0, 20.5 * 16.0),
+            inner_radius_m: 0.0,
+            outer_radius_m: 12.0,
+            volume_m3: 16.0 * 16.0 * 3.0,
+        });
+        app.world_mut().resource_mut::<GroundDeformQueue>().push(GroundDeformOp::Bowl {
+            centre_m: Vec2::new(35.5 * 16.0, 10.5 * 16.0),
+            radius_m: 30.0,
+            depth_m: 0.8,
+        });
+        app.world_mut().resource_mut::<SimStepClock>().steps += GROUND_REBUILD_MIN_STEPS;
+        app.update();
+        let patched = app.world().resource::<OffroadSpeedField>().clone();
+        assert_eq!(patched.rebuilds, 1, "no whole-map rebuild for a ground edit");
+        assert!(patched.patches >= 1);
+        assert_ne!(patched.mul, flat.mul, "the edit changed the field");
+        assert!(app.world().resource::<DebrisRouteBlockBook>().blocks_tile(20, 20));
+        let heap = IVec2::new(20, 20);
+        assert!(patched.mul_at(heap) < flat.mul_at(heap), "the heap's rubble slows its tile at once");
+
+        // A whole-map solve of the same ground gives the same field.
+        app.world_mut().resource_mut::<SimStepClock>().steps += REBUILD_EVERY_STEPS;
+        app.update();
+        let full = app.world().resource::<OffroadSpeedField>();
+        assert_eq!(full.rebuilds, 2);
+        assert_eq!(full.mul, patched.mul);
+        assert_eq!(full.walls, patched.walls);
     }
 }

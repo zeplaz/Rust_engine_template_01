@@ -253,6 +253,7 @@ fn make_field_image(w: u32, h: u32, data: Vec<u8>) -> Image {
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.usage |= TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST;
+    image.texture_descriptor.label = Some("surface_water_gpu_field");
     image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
         label: Some("surface_water_gpu_field".into()),
         mag_filter: ImageFilterMode::Linear,

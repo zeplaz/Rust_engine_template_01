@@ -14,7 +14,7 @@ use crate::render::view_runtime::{ViewProjectionAuthority, ViewRuntimeTrace};
 use crate::strategic::{
     ActiveMissions, NarrativeObservationBus, StrategicOverlayDisplayPolicy, WorldFields,
 };
-use crate::systems::sim_control::{SimControlState, SimTick};
+use crate::systems::sim_control::{SimControlState, SimTimeMicros};
 use crate::entities::production::power::failure_modes::RenewableWeatherFactors;
 use crate::systems::weather::{
     format_ops_power_derate_line, format_tactical_wx_line, WeatherPlayerReadFrame,
@@ -155,11 +155,12 @@ fn request_intel_focus(
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OpsStripZoneLinesSet;
 
-/// UI-2 — readable clock line (no `T+` / `v=` codes). Day = 86400 sim-seconds at 1 Hz clock.
+/// UI-2 — readable clock line (no `T+` / `v=` codes) from sim seconds (speed-scaled sim time,
+/// not the per-frame tick: the clock runs x50 faster at x50).
 #[must_use]
-pub fn format_sim_tick_line(tick: u64, paused: bool, speed: f32) -> String {
-    let day = tick / 86_400 + 1;
-    let tod = tick % 86_400;
+pub fn format_sim_tick_line(sim_secs: u64, paused: bool, speed: f32) -> String {
+    let day = sim_secs / 86_400 + 1;
+    let tod = sim_secs % 86_400;
     let hh = tod / 3_600;
     let mm = (tod % 3_600) / 60;
     let run = if paused { "Paused" } else { "Running" };
@@ -181,7 +182,7 @@ struct OpsStripZoneCache {
 }
 
 fn update_ops_strip_zone_lines_system(
-    tick: Res<SimTick>,
+    sim_time: Res<SimTimeMicros>,
     ctrl: Res<SimControlState>,
     policy: Res<StrategicOverlayDisplayPolicy>,
     logistics: Option<Res<crate::strategic::LogisticsAiRuntime>>,
@@ -205,10 +206,12 @@ fn update_ops_strip_zone_lines_system(
 ) {
     // The tick readout only needs ~15 Hz: re-shaping the text every sim tick costs more than
     // everything else on the strip (bevy_ui text layout).
-    let time_fp = (tick.0 / 4, ctrl.paused, (ctrl.speed * 100.0).round() as i32);
+    // The line shows minutes: re-shape it only when the minute (or pause / speed) changes.
+    let sim_secs = sim_time.0 / 1_000_000;
+    let time_fp = (sim_secs / 60, ctrl.paused, (ctrl.speed * 100.0).round() as i32);
     if cache.time_fp != Some(time_fp) {
         cache.time_fp = Some(time_fp);
-        cache.time_line = format_sim_tick_line(tick.0, ctrl.paused, ctrl.speed);
+        cache.time_line = format_sim_tick_line(sim_secs, ctrl.paused, ctrl.speed);
         for mut t in qs.p0().iter_mut() {
             crate::gui::style::widgets::set_text_if_changed(&mut t, cache.time_line.clone());
         }
@@ -375,7 +378,6 @@ fn ops_strip_zone_click_system(
     q: Query<(&DeprecatedInteraction, &OpsStripZone), Changed<DeprecatedInteraction>>,
     mut tray: ResMut<ContextTrayState>,
     mut intel_req: ResMut<OpsStripIntelFocusRequest>,
-    mut ctrl: ResMut<SimControlState>,
     world: Option<Res<WorldRepresentationFrame>>,
     mut minimap: ResMut<crate::gui::MinimapShellState>,
     mut air_lenses: ResMut<super::air_defense_hud::AirLensState>,
@@ -414,11 +416,9 @@ fn ops_strip_zone_click_system(
                 minimap.sync_layout_rects_from_panel_origin();
                 minimap.sync_panel_viewport_suggestion_from_layout();
             }
-            OpsStripZone::Time => {
-                // Clicking the readout resets to 1× run (transport buttons handle ladder/pause).
-                ctrl.reset_speed_1x();
-            }
-            OpsStripZone::Weather | OpsStripZone::Power => {}
+            // The readout is read-only: a stray click on the bar must not drop a x50 run to x1.
+            // Speed changes only through the transport buttons (slower / pause / faster / 1x).
+            OpsStripZone::Time | OpsStripZone::Weather | OpsStripZone::Power => {}
         }
     }
 }

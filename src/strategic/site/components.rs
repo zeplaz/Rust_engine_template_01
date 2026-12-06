@@ -153,6 +153,20 @@ impl SiteResourceManifest {
         self.consumed_machinery = self.consumed_machinery.max(self.machinery_required * p);
     }
 
+    /// The bill as already met and built in (a structure that stands at map start / on load).
+    #[must_use]
+    pub fn as_built(mut self) -> Self {
+        self.delivered_concrete = self.concrete_required;
+        self.delivered_steel = self.steel_required;
+        self.delivered_fuel = self.fuel_required;
+        self.delivered_machinery = self.machinery_required;
+        self.consumed_concrete = self.concrete_required;
+        self.consumed_steel = self.steel_required;
+        self.consumed_fuel = self.fuel_required;
+        self.consumed_machinery = self.machinery_required;
+        self
+    }
+
     /// Bill of materials for a catalog building: whole units scaled from its `construction_cost`
     /// (cost 500 gives 100 concrete, 40 steel, 20 fuel, 10 machinery, the old stub bill).
     #[must_use]

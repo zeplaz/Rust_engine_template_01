@@ -6,7 +6,7 @@
 use bevy::prelude::*;
 
 use crate::combat::fire_mission::{
-    DeployState, FireCapable, FireControlUiState, FireDomain, PackageStatus, StrikePackageBook,
+    FireCapable, FireControlUiState, FireDomain, PackageStatus, StrikePackageBook,
     StrikePackageIntent, StrikePackageIntentQueue,
 };
 use crate::combat::missile_supply::MissilePackage;
@@ -64,7 +64,7 @@ pub fn run_scenario_fire_strike_system(
     book: Option<Res<StrikePackageBook>>,
     mut fire_ui: Option<ResMut<FireControlUiState>>,
     mut log: ResMut<FireStrikeLog>,
-    mut tels: Query<(Entity, &mut FireCapable, Option<&MissilePackage>)>,
+    tels: Query<(Entity, &FireCapable, Option<&MissilePackage>)>,
 ) {
     let Some(ScenarioStep::StrikeOrder {
         target_x,
@@ -120,12 +120,8 @@ pub fn run_scenario_fire_strike_system(
     host.pending_steps.pop_front();
     host.current_step_index = host.current_step_index.saturating_add(1);
 
-    // Scripted pad is already hot — skip 90s deploy so DF-7 impact timing stays on the timeline.
-    if let Ok((_, mut fc, _)) = tels.get_mut(tel) {
-        fc.deploy_state = DeployState::Deployed;
-        fc.deploy_timer_sec = 0.0;
-        fc.move_goal_xz = None;
-    }
+    // The launcher deploys (moves to range, sets up) through the dispatcher like any player
+    // package; the script no longer forces it hot.
 
     let package_id = format!("SP-{:04}", book.next_package_seq.saturating_add(1));
     let target_id = format!("T-{:02}", book.next_target_seq.saturating_add(1));

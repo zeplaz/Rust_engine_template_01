@@ -366,6 +366,31 @@ mod footprint_tests {
 
 
 
+/// J-2: intersection pad at corridor nodes with incident degree ≥ 3, drawn only while a road /
+/// rail tool is active (it tells the builder where existing lines already join). Paved in the
+/// road's own surface colour (3×3 apron) — it used to be the green "valid placement" ghost plus,
+/// always on, which read as a stray editor marker on finished roads.
+fn push_road_junction_pads(
+    roads: &crate::construction::CorridorNetwork,
+    requests: &mut ConstructionVisualRequests,
+) {
+    use crate::construction::road_look::RoadState;
+    let pad = crate::construction::road_look::road_color(
+        crate::infrastructure::RoadTier::Paved,
+        RoadState::default(),
+    );
+    for tile in roads.road_junction_tiles() {
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                requests.zone_tiles.push(ZoneTileRequest {
+                    center: Vec3::new(tile.x as f32 + dx as f32 + 0.5, 0.0, tile.z as f32 + dz as f32 + 0.5),
+                    color: crate::gui::UiRgba { a: pad.a / 2, ..pad },
+                });
+            }
+        }
+    }
+}
+
 pub fn sync_road_visual_requests(
     tool: Res<crate::construction::build_tool_authority::ActiveBuildTool>,
     placement: Res<crate::construction::roads::ActiveRoadPlacement>,
@@ -381,6 +406,7 @@ pub fn sync_road_visual_requests(
     if !matches!(tool.tool, BuildTool::Road(_) | BuildTool::Rail(_) | BuildTool::Firebreak) {
         return;
     }
+    push_road_junction_pads(&roads, &mut requests);
     let kind = if matches!(tool.tool, BuildTool::Rail(_)) { VisualPathKind::Rail } else { VisualPathKind::Road };
     use crate::construction::tile_visual::build_site_tiles_between;
     for seg in &placement.generated_segments {
@@ -546,19 +572,6 @@ fn sync_executed_road_paths(
 ) {
     use crate::construction::road_look::{rail_stretch_lines, road_stretch_lines, RoadState};
     use crate::construction::tile_visual::build_site_tiles_between;
-
-    // J-2: intersection pad at corridor nodes with incident degree ≥ 3 (flat footprint read).
-    for tile in roads.road_junction_tiles() {
-        let base = IVec2::new(tile.x as i32, tile.z as i32);
-        for (dx, dz) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
-            requests.footprint_tiles.push(FootprintTileRequest {
-                tile: IVec2::new(base.x + dx, base.y + dz),
-                color_kind: FootprintTileColorKind::Valid,
-                weight: if dx == 0 && dz == 0 { 0.7 } else { 0.4 },
-                fill_override: None,
-            });
-        }
-    }
 
     // RD-9: each tier at its width and colour, its state over it; zone tiles keep the footprint.
     for (seg, a, b) in roads.road_spans() {

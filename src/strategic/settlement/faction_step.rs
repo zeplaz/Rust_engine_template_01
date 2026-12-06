@@ -1,7 +1,6 @@
 //! One faction growth step. Reads relations, threat, and the town gates.
 //! Writes one `growth:` proposal. Does not write the logistics graph, occupation, or player rows.
 
-use std::collections::HashMap;
 
 use bevy::prelude::*;
 
@@ -9,7 +8,7 @@ use crate::construction::{
     building_may_occupy_water, land_building_blocked_on_water, PowerLineDamageBook,
 };
 use crate::infrastructure::utility::{plant_reaches_consumer, UtilityGraph};
-use crate::strategic::relations::{EngagementPosture, FactionRelationBook};
+use crate::strategic::relations::FactionRelationBook;
 use crate::strategic::{
     haul_crosses_town_flow, sample_overlay_site, ChunkStrategicOverlay, Faction, FrontlineState,
     HaulTrafficClass, LogisticsAiRuntime, SiteSampleLabel, MAX_STRATEGIC_FACTION_SLOTS,
@@ -490,6 +489,14 @@ pub fn publish_faction_growth_sense_system(
     relations: Option<Res<FactionRelationBook>>,
     mut frame: ResMut<FactionGrowthSenseFrame>,
 ) {
+    // The only reader (`faction_growth_step_system`) acts only when paths and stock are ready;
+    // otherwise the whole-map threat scan below is wasted work.
+    if !latch.path_stock_ok {
+        if frame.path_stock_ok {
+            frame.path_stock_ok = false;
+        }
+        return;
+    }
     let mut threat_tiles = Vec::new();
     for overlay in &overlays {
         let sx = overlay.size.x as usize;
@@ -605,6 +612,7 @@ pub fn faction_growth_step_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::strategic::relations::EngagementPosture;
     use crate::entities::MilitaryCivilian;
     use crate::construction::{
         PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind,

@@ -57,6 +57,52 @@ pub fn tile_center_world_m(tile: IVec2) -> Vec2 {
     Vec2::new((tile.x as f32 + 0.5) * m, (tile.y as f32 + 0.5) * m)
 }
 
+/// Radiant sources (cells hot enough to radiate) gathered once per tick: receivers then look at
+/// these few cells instead of every cell of the map. Same peak as [`sample_radiant_flux_kw_m2`].
+#[derive(Default, Debug, Clone)]
+pub struct RadiantSources {
+    /// World xz (m) and overlay heat of each source cell.
+    pub cells: Vec<(Vec2, f32)>,
+}
+
+impl RadiantSources {
+    #[must_use]
+    pub fn from_index(index: &HashMap<IVec2, (UVec2, &[f32], f32)>) -> Self {
+        let mut cells = Vec::new();
+        for (&chunk_coord, &(size, heat_slice, _rain)) in index {
+            let (cw, ch) = (size.x.max(1) as usize, size.y.max(1) as usize);
+            if heat_slice.len() < cw * ch {
+                continue;
+            }
+            let (bx, bz) = (chunk_coord.x * size.x as i32, chunk_coord.y * size.y as i32);
+            for (i, &h) in heat_slice[..cw * ch].iter().enumerate() {
+                if h >= RADIANT_SOURCE_HEAT_MIN {
+                    let t = IVec2::new(bx + (i % cw) as i32, bz + (i / cw) as i32);
+                    cells.push((tile_center_world_m(t), h));
+                }
+            }
+        }
+        Self { cells }
+    }
+
+    /// Peak radiant flux (kW/m²) at `receiver_tile`.
+    #[must_use]
+    pub fn flux_at(&self, receiver_tile: IVec2) -> f32 {
+        if receiver_tile.x < 0 || receiver_tile.y < 0 {
+            return 0.0;
+        }
+        let recv = tile_center_world_m(receiver_tile);
+        let mut peak = 0.0f32;
+        for &(p, h) in &self.cells {
+            let d = recv.distance(p);
+            if d <= RADIANT_CONTRIBUTOR_MAX_M {
+                peak = peak.max(radiant_irradiance_kw_m2(h, d));
+            }
+        }
+        peak
+    }
+}
+
 /// Peak radiant flux (kW/m²) at `receiver_tile` from all overlay heat in `index`.
 #[must_use]
 pub fn sample_radiant_flux_kw_m2(
@@ -323,8 +369,7 @@ pub fn ensure_formation_fire_exposure(
 
 /// Sole writer of [`SiteFireState`] (except despawn on collapse).
 pub fn site_fire_exposure_tick(
-    ctrl: Res<SimControlState>,
-    time: Res<Time>,
+    sim_steps: crate::systems::sim_control::FixedSimSteps,
     mut stats: ResMut<FireEntityExposureStats>,
     mut collapse: ResMut<FireCollapseQueue>,
     chunks: Query<(
@@ -342,14 +387,12 @@ pub fn site_fire_exposure_tick(
     )>,
     mut destruction_mask: Option<ResMut<crate::render::pixel_world::DestructionMaskBook>>,
 ) {
-    if !ctrl.should_tick() {
+    // PH-1: fire advances on whole sim steps (fixed dt), not frame time.
+    let Some((_, dt)) = sim_steps.whole_steps() else {
         return;
-    }
-    let dt = time.delta_secs() * ctrl.dt_scale();
-    if dt <= 0.0 {
-        return;
-    }
+    };
     let index = build_heat_index(chunks.iter());
+    let sources = RadiantSources::from_index(&index);
     stats.sites_threatened = 0;
     stats.sites_disrupted = 0;
     stats.sites_deteriorating = 0;
@@ -362,7 +405,7 @@ pub fn site_fire_exposure_tick(
         let mut tile_flux: Vec<f32> = Vec::with_capacity(footprint.tiles.len());
         for &tile in &footprint.tiles {
             let (_h, rain) = sample_heat_at_tile(&index, tile);
-            let f = sample_radiant_flux_kw_m2(&index, tile);
+            let f = sources.flux_at(tile);
             tile_flux.push(f);
             flux_sum += f;
             rain_max = rain_max.max(rain);
@@ -483,10 +526,11 @@ pub fn stamp_formation_fire_exposure(
         return;
     }
     let index = build_heat_index(chunks.iter());
+    let sources = RadiantSources::from_index(&index);
     stats.formations_exposed = 0;
     stats.formation_heat_sum = 0.0;
     for (f, mut exp) in &mut q {
-        let flux = sample_radiant_flux_kw_m2(&index, f.tile);
+        let flux = sources.flux_at(f.tile);
         let heat = normalized_heat_from_flux_kw_m2(flux);
         exp.flux_kw_m2 = flux;
         exp.heat = heat;
@@ -646,5 +690,25 @@ mod tests {
         let at_clamp = radiant_irradiance_kw_m2(source_heat, RADIANT_NEAR_CLAMP_M);
         let inside = radiant_irradiance_kw_m2(source_heat, RADIANT_NEAR_CLAMP_M * 0.25);
         assert!((at_clamp - inside).abs() < 1e-6, "inside clamp must match clamp distance");
+    }
+}
+
+#[cfg(test)]
+mod radiant_sources_tests {
+    use super::*;
+
+    #[test]
+    fn sources_peak_matches_the_full_scan() {
+        let size = UVec2::new(8, 8);
+        let mut heat = vec![0.0f32; 64];
+        heat[3 * 8 + 4] = 0.9;
+        heat[6 * 8 + 1] = 0.3;
+        let mut index: HashMap<IVec2, (UVec2, &[f32], f32)> = HashMap::new();
+        index.insert(IVec2::new(1, 0), (size, heat.as_slice(), 0.0));
+        let sources = RadiantSources::from_index(&index);
+        assert_eq!(sources.cells.len(), 2);
+        for t in [IVec2::new(12, 3), IVec2::new(9, 6), IVec2::new(30, 30), IVec2::new(0, 0)] {
+            assert_eq!(sources.flux_at(t), sample_radiant_flux_kw_m2(&index, t), "tile {t:?}");
+        }
     }
 }

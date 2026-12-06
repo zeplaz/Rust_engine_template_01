@@ -58,6 +58,10 @@ pub struct ActivePowerLinePlacement {
     /// Last snap labels for the sheet (from / cursor-or-end).
     pub snap_from: String,
     pub snap_to: String,
+    /// Esc-pin / double-click lock: the rubber-band tail stops following the cursor; placed
+    /// control points stay so "Build line" / Enter can commit (same contract as
+    /// `ActiveRoadPlacement::snake_suppressed`). A new map click resumes the tail.
+    pub snake_suppressed: bool,
 }
 
 impl Default for ActivePowerLinePlacement {
@@ -70,6 +74,7 @@ impl Default for ActivePowerLinePlacement {
             voltage: VoltageClass::Medium,
             snap_from: String::new(),
             snap_to: String::new(),
+            snake_suppressed: false,
         }
     }
 }
@@ -80,6 +85,23 @@ impl ActivePowerLinePlacement {
         self.generated_segments.clear();
         self.snap_from.clear();
         self.snap_to.clear();
+        self.snake_suppressed = false;
+    }
+
+    /// Segments through the placed control points only (no cursor tail) — what a commit builds.
+    pub fn regenerate_placed_segments(&mut self) {
+        self.generated_segments = super::routing::regenerate_power_line_segments(
+            &self.control_points,
+            None,
+            self.routing_mode,
+            self.grid_snap,
+        );
+    }
+
+    /// Pin the rubber-band tail off; keep placed points so the path can still be built.
+    pub fn suppress_snake(&mut self) {
+        self.snake_suppressed = true;
+        self.regenerate_placed_segments();
     }
 
     #[must_use]

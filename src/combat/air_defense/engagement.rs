@@ -293,11 +293,14 @@ pub fn step_engagement_system(
             eng.closest_miss_m.min(miss)
         };
         let separation = (ix.pos - th.pos).length();
-        if separation <= eng.kind.lethal_radius_m() * 2.5 || eng.closest_miss_m <= eng.kind.lethal_radius_m()
-        {
+        let lethal = eng.kind.lethal_radius_m();
+        // End-game when currently inside the burst sphere *or* CPA already dipped inside it
+        // (fly-by: separation grows after the miss, but the warhead still had a shot).
+        if separation <= lethal * 2.5 || eng.closest_miss_m <= lethal {
             let pk = base_pk(eng.kind, th.class, th.is_decoy);
             let roll = seeded_pk_roll(eng.interceptor_flight_id, eng.threat_flight_id, now);
-            if roll < pk && separation <= eng.kind.lethal_radius_m() * 3.0 {
+            let in_burst = separation <= lethal * 3.0 || eng.closest_miss_m <= lethal;
+            if roll < pk && in_burst {
                 kills.enqueue(FlightKillRequest {
                     flight_id: eng.threat_flight_id,
                     reason: FlightKillReason::Intercept,
@@ -311,7 +314,7 @@ pub fn step_engagement_system(
                     c.note_intercept(class_id_of(th));
                 }
             } else {
-                let reason = if separation > eng.kind.lethal_radius_m() * 1.5 {
+                let reason = if eng.closest_miss_m > lethal * 1.5 && separation > lethal * 1.5 {
                     AirLeakReason::KinematicMiss
                 } else {
                     AirLeakReason::FuzePk

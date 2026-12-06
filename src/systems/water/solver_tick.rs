@@ -1,5 +1,5 @@
-//! General surface-water schedule: seed the map field → step on the sim clock → project → gauges
-//! → substrate.
+﻿//! General surface-water schedule: seed the map field â†’ step on the sim clock â†’ project â†’ gauges
+//! â†’ substrate.
 //!
 //! WM-1: one field covers the whole map. It is seeded once the world exists (every chunk is
 //! present), from the real chunk elevation and the world's static water; nobody requests a region.
@@ -8,6 +8,7 @@ use bevy::prelude::*;
 
 use crate::systems::sim_control::{SimControlSystemSet, SimStepClock};
 use crate::terrain::family::default_terrain_families;
+use crate::terrain::generation::water_class::WaterClass;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 use crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
@@ -19,12 +20,16 @@ use super::sources::BASELINE_WATER_MIN_M;
 use super::surface_water::{SurfaceWaterField, SurfaceWaterMode, FAR_FIELD_MIN_DT_S};
 use super::{BarrierControlBook, BarrierControlIntent, SlowDomainTimeSkip, WorldStaticWaterDepth};
 
-/// Most solver steps one frame runs; a bigger backlog (high sim speed) is folded into longer
-/// steps so the cost stays bounded.
+/// Most 0.2 s water ticks one frame runs; the rest wait in the backlog for the next frames.
 pub const MAX_WATER_STEPS_PER_FRAME: u32 = 8;
-/// After a hitchy/stally wall frame, only one advance call — avoids stacking `upd_water_solver`
-/// cost on the recovery frame (T-16 / outside_main stalls).
+/// After a hitchy/stally wall frame, only one tick â€” avoids stacking `upd_water_solver` cost on
+/// the recovery frame (T-16 / outside_main stalls). The skipped ticks are carried, not folded.
 pub const MAX_WATER_STEPS_AFTER_HITCH: u32 = 1;
+/// Backlog (ticks) past which water folds the whole backlog into CFL-sized steps (sim speed far
+/// above the frame rate). At or below it every tick is its own `advance(0.2)`, so the water at a
+/// given sim time does not depend on the frame rate or on hitches (PH-1). 4 ticks = 0.8 s of sim
+/// per frame: exact up to ~24x at 30 fps, ~48x at 60 fps (the 1x vs 10x contract with margin).
+pub const WATER_BACKLOG_FOLD_TICKS: u64 = 4;
 /// Real-time water tick (sim microseconds). The sim clock steps whole seconds, so water stepped on
 /// it moved once a second at 1x (clunky); 0.2 s is about the solver's own sub-step at reservoir
 /// depth, so the cost stays the same while water visibly moves 5x as often.
@@ -61,6 +66,8 @@ pub struct SurfaceWaterSeedLatch {
 struct WorldSample {
     bed: Vec<f32>,
     standing: Vec<bool>,
+    /// Sea cells (levelled to the world water line; lakes level to their own outlet).
+    ocean: Vec<bool>,
     soil: Vec<SoilClass>,
     moisture: Vec<f32>,
 }
@@ -100,6 +107,7 @@ fn sample_world_bed(
     let mut sample = WorldSample {
         bed: vec![0.0_f32; n],
         standing: vec![false; n],
+        ocean: vec![false; n],
         soil: vec![SoilClass::default(); n],
         moisture: vec![0.45_f32; n],
     };
@@ -116,6 +124,7 @@ fn sample_world_bed(
                 // Normalized 0..1 -> metres via the world's height range (CLOSE-W3).
                 sample.bed[i] = matrix.elevation[m] * elevation_range_m;
                 sample.standing[i] = matrix.water.get(m).is_some_and(|c| c.is_standing());
+                sample.ocean[i] = matrix.water.get(m).is_some_and(|c| *c == WaterClass::Ocean);
                 if let Some(c) = matrix.family.get(m).and_then(|f| family_soil.get(f.0 as usize)) {
                     sample.soil[i] = *c;
                 }
@@ -135,9 +144,53 @@ fn install_world_sources(field: &mut SurfaceWaterField, sample: &WorldSample, ba
         .map(|i| !sample.standing[i] && field.ref_depth_m.get(i).is_some_and(|d| *d > BASELINE_WATER_MIN_M))
         .collect();
     field.derive_river_sources(&river);
-    field.pin_river_inflow((baseflow.inflow_m3s > 0.0).then_some(baseflow.inflow_m3s));
+    log_river_source_blocks(field);
+    apply_baseflow(field, baseflow);
     field.set_soil(&sample.soil, &sample.moisture);
 }
+
+/// Pin (or release) the river inflow, then size the outlet flow and minimum release from the
+/// inflow the field really gets. Unpinned, each channel carries its own baseflow, and a scene
+/// that sets no minimum release keeps a tenth of the river flowing past a dam.
+fn apply_baseflow(field: &mut SurfaceWaterField, baseflow: &SurfaceWaterBaseflow) {
+    let q = baseflow.inflow_m3s;
+    field.pin_river_inflow((q > 0.0).then_some(q));
+    field.outlet_flow_m3s = field.inflow_m3s;
+    field.hydraulics.min_release_m3s = if baseflow.min_release_m3s > 0.0 {
+        baseflow.min_release_m3s
+    } else {
+        DEFAULT_MIN_RELEASE_FRAC * field.inflow_m3s
+    };
+}
+
+/// Where the derived river sources sit: counts and discharge per 1/8-map block (attribution).
+fn log_river_source_blocks(field: &SurfaceWaterField) {
+    let (w, h) = (field.width.max(1), field.height.max(1));
+    let mut blocks: std::collections::BTreeMap<(u32, u32), (u32, f32)> = Default::default();
+    for s in field.river_sources() {
+        let (x, z) = (s.cell % w, s.cell / w);
+        let e = blocks.entry((x * 8 / w, z * 8 / h)).or_default();
+        e.0 += 1;
+        e.1 += s.derived_m3s;
+    }
+    let total: f32 = field.river_sources().iter().map(|s| s.derived_m3s).sum();
+    let mut rows: Vec<_> = blocks.into_iter().collect();
+    rows.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
+    let top: Vec<String> = rows
+        .iter()
+        .take(12)
+        .map(|((bx, bz), (n, q))| format!("({bx},{bz}) n={n} q={q:.0}"))
+        .collect();
+    info!(
+        target: "water::sources",
+        "river sources: {} cells, derived {total:.0} m3/s; by 1/8-map block (x,z): {}",
+        field.river_sources().len(),
+        top.join(" | ")
+    );
+}
+
+/// Share of the river inflow a dam keeps releasing when the scene sets no minimum.
+const DEFAULT_MIN_RELEASE_FRAC: f32 = 0.1;
 
 /// Allocate the map field once the world exists (and again when the world changes).
 pub fn seed_surface_water_system(
@@ -153,10 +206,7 @@ pub fn seed_surface_water_system(
     if field.wired && latch.seeded && !stale {
         // Config follows the baseflow resource; a loaded field regains its baseline and sources.
         if baseflow.is_changed() {
-            let (q, rel) = (baseflow.inflow_m3s, baseflow.min_release_m3s);
-            field.pin_river_inflow((q > 0.0).then_some(q));
-            field.outlet_flow_m3s = q;
-            field.hydraulics.min_release_m3s = rel;
+            apply_baseflow(&mut field, &baseflow);
         }
         if field.ref_depth_m.len() != field.cell_count() {
             if let Some(st) = st {
@@ -201,14 +251,12 @@ pub fn seed_surface_water_system(
 
     field.allocate(0, 0, width, height, sample.bed.clone(), 0.0);
     field.mode = SurfaceWaterMode::VirtualPipes;
-    field.hydraulics.min_release_m3s = baseflow.min_release_m3s;
-    field.outlet_flow_m3s = baseflow.inflow_m3s;
 
     // CLOSE-W3 one water: start from the world's static water (the river the world drew).
     let static_wet = st.map_or(0, |s| field.seed_from_static_depth(s));
-    // Standing water starts level at the world water line over the real bed (at rest).
+    // Standing water starts at rest: the sea at the world water line, each lake at its outlet.
     let leveled = params.as_deref().map_or(0, |p| {
-        field.seed_standing_water(&sample.standing, p.biome_tuning.shallow_water_height_max * range_m)
+        field.seed_standing_water(&sample.standing, &sample.ocean, p.biome_tuning.shallow_water_height_max * range_m)
     });
     field.recompute_mass();
     install_world_sources(&mut field, &sample, &baseflow);
@@ -271,17 +319,26 @@ pub fn step_surface_water_system(
         water_clock.acc_micros = 0;
         field.advance(skip_dt);
     } else if ticks > 0 {
-        // Real-time water: every water tick that fell in this frame goes into ONE `advance` (the
-        // kernel sub-steps by the wave CFL anyway, so the physics is unchanged); `advance` carries
-        // a fixed per-call cost (tiles, dam faces, sources, rain, mass, dirty flush) that one call
-        // per 0.2 s tick paid 2-10x per frame. Long frames (fast sim) split past
-        // `WATER_MAX_ADVANCE_S` so a single call never spans minutes.
-        water_clock.acc_micros -= ticks * WATER_TICK_MICROS;
-        let sim_secs = (ticks * WATER_TICK_MICROS) as f32 / 1_000_000.0;
-        let n = ((sim_secs / WATER_MAX_ADVANCE_S).ceil() as u32).clamp(1, step_cap);
-        let dt = sim_secs / n as f32;
-        for _ in 0..n {
-            field.advance(dt);
+        // Real-time water, PH-1: while the backlog fits one frame's budget, one `advance` per
+        // 0.2 s tick, in order, so the same sim time gives the same water at any frame rate (a
+        // hitch frame runs `step_cap` of them and carries the rest). A bigger backlog means sim
+        // speed far above the frame rate: per-tick calls would pay `advance`'s fixed cost (tile
+        // refresh, settle, mass, pool sync) per 0.2 s and sub-step below the wave CFL for nothing,
+        // so it folds into calls of at most `WATER_MAX_ADVANCE_S` (the kernel sub-steps by CFL).
+        let tick_s = WATER_TICK_MICROS as f32 / 1_000_000.0;
+        if ticks <= WATER_BACKLOG_FOLD_TICKS {
+            let run = ticks.min(u64::from(step_cap));
+            water_clock.acc_micros -= run * WATER_TICK_MICROS;
+            for _ in 0..run {
+                field.advance(tick_s);
+            }
+        } else {
+            water_clock.acc_micros -= ticks * WATER_TICK_MICROS;
+            let sim_secs = ticks as f32 * tick_s;
+            let n = ((sim_secs / WATER_MAX_ADVANCE_S).ceil() as u32).clamp(1, step_cap);
+            for _ in 0..n {
+                field.advance(sim_secs / n as f32);
+            }
         }
     } else {
         return;
@@ -294,7 +351,7 @@ fn hitch_water_step_cap(hitch: Option<&crate::render::FrameHitchLog>) -> u32 {
     let Some(h) = hitch else {
         return MAX_WATER_STEPS_PER_FRAME;
     };
-    // Prior wall frame was a hitch/stall → bound catch-up cost on this frame.
+    // Prior wall frame was a hitch/stall â†’ bound catch-up cost on this frame.
     if h.this_frame.is_some() || h.last_frame_ms >= crate::render::STALL_MS * 0.5 {
         MAX_WATER_STEPS_AFTER_HITCH
     } else {
@@ -487,5 +544,45 @@ mod tests {
         assert!(moved(&app) > 0.0, "a due sim step runs the solver");
         let t = app.world().resource::<SurfaceWaterField>().tile_stats();
         assert!(t.1 > 0 && t.1 < t.0, "only the river's tiles ran: {t:?}");
+    }
+
+    /// PH-1: the water at a given sim time does not depend on how frames slice it. Fifteen 0.2 s
+    /// frames and six uneven frames up to the 0.8 s budget leave the same field, bit for bit.
+    #[test]
+    fn water_at_a_sim_time_is_the_same_at_any_frame_rate() {
+        let run = |frames: &[u64]| -> Vec<f32> {
+            let mut app = app_64();
+            for y in 0..2 {
+                for x in 0..2 {
+                    chunk(&mut app, x, y, 0.5);
+                }
+            }
+            app.init_resource::<BarrierControlIntent>()
+                .init_resource::<BarrierControlBook>()
+                .init_resource::<SlowDomainTimeSkip>()
+                .init_resource::<SimStepClock>()
+                .init_resource::<crate::systems::sim_control::SimTimeMicros>()
+                .add_systems(Update, step_surface_water_system.after(seed_surface_water_system));
+            app.update(); // seed
+            for &us in frames {
+                app.world_mut().resource_mut::<crate::systems::sim_control::SimTimeMicros>().0 += us;
+                app.update();
+            }
+            app.world().resource::<SurfaceWaterField>().depth_m.clone()
+        };
+        let fine = run(&[200_000; 15]);
+        let coarse = run(&[600_000, 600_000, 800_000, 400_000, 300_000, 300_000]);
+        let seed = {
+            let mut app = app_64();
+            for y in 0..2 {
+                for x in 0..2 {
+                    chunk(&mut app, x, y, 0.5);
+                }
+            }
+            app.update();
+            app.world().resource::<SurfaceWaterField>().depth_m.clone()
+        };
+        assert_ne!(fine, seed, "the water moved");
+        assert_eq!(fine, coarse, "same sim time, same water, whatever the frames");
     }
 }

@@ -2,13 +2,20 @@
 
 mod activation_link;
 mod authoring;
+mod building_attach;
 mod connection;
 pub mod graph;
 
 pub use activation_link::{
     facility_power_connected_from_graph, graph_node_id_at_transform, initial_utility_power_connected,
-    key_is_plant, key_is_voltage_bridge, plant_reaches_consumer, powered_utility_node_ids,
-    reachable_utility_node_ids, sync_utility_connection_power_system,
+    key_is_plant, key_is_voltage_bridge, plant_reaches_consumer, power_blocked_link_ids,
+    powered_utility_node_ids, powered_utility_node_ids_with_buses, reachable_utility_node_ids,
+    reachable_utility_node_ids_with_buses, sync_utility_connection_power_system,
+};
+pub use building_attach::{
+    footprint_attach_rects, power_bus_for_role, publish_power_attach_book_system,
+    utility_node_cell, AttachRect, NodeCellIndex, PowerAttachBook, PowerBus, PowerBusRole,
+    POWER_ATTACH_SNAP_M,
 };
 
 pub use authoring::{UtilityAuthoringMode, UtilityAuthoringTool};

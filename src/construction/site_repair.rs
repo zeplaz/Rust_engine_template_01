@@ -1,4 +1,4 @@
-//! VD-5 — repair damaged sites + clear rubble so pads can be rebuilt.
+﻿//! VD-5 â€” repair damaged sites + clear rubble so pads can be rebuilt.
 //!
 //! Standing sites: restore column integrity / damage stage / dam columns and clear the
 //! destruction mask on the footprint. Rubble pads: grade positive ground deltas back to flat
@@ -111,7 +111,8 @@ pub fn clear_rubble_grade_cells(
                 if !seen.insert(p) {
                     continue;
                 }
-                let d = book.delta_at(p.x, p.y);
+                // Loose heap only: graded fill under the site is its foundation, not rubble.
+                let d = book.loose_at(p.x, p.y);
                 if d > 0.05 {
                     // Negative grade cancels the heap (sole writer still drains via queue).
                     cells.push((p, -d));

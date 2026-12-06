@@ -13,7 +13,6 @@ use crate::sim::effects::{SimEffectEvent, SimEffectKind, SimEffectQueue, SimEffe
 use crate::systems::chunk_environment_persist::{
     ChunkEnvironmentDirty, ChunkEnvironmentPersistHooks,
 };
-use crate::systems::sim_control::{SimControlState, SimTick};
 use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 use crate::terrain::ChunkCellKey;
@@ -92,9 +91,7 @@ pub fn resolve_spot_ignite_cell(
 /// Reads overlay + fuel + weather; enqueues spot jumps through [`SimEffectQueue`] (not a direct
 /// [`EmberSpotIgnitionEvent`] writer — VSS-T3-001).
 pub fn emit_ember_spot_ignition_events(
-    ctrl: Res<SimControlState>,
-    time: Res<Time>,
-    tick: Res<SimTick>,
+    sim_steps: crate::systems::sim_control::FixedSimSteps,
     water_gate: SurfaceWaterFireGate,
     mut queue: ResMut<SimEffectQueue>,
     mut witness: Option<ResMut<FireEcologyStats>>,
@@ -106,13 +103,10 @@ pub fn emit_ember_spot_ignition_events(
         &ChunkFireOverlay,
     )>,
 ) {
-    if !ctrl.should_tick() {
+    // PH-1: fire advances on whole sim steps (fixed dt), not frame time.
+    let Some((step_ix, dt)) = sim_steps.whole_steps() else {
         return;
-    }
-    let dt = time.delta_secs() * ctrl.dt_scale();
-    if dt <= 0.0 {
-        return;
-    }
+    };
 
     const HEAT_MIN: f32 = 0.22;
     const MAX_EMBERS_PER_CHUNK: usize = 96;
@@ -146,11 +140,12 @@ pub fn emit_ember_spot_ignition_events(
             if sent >= MAX_EMBERS_PER_CHUNK {
                 break;
             }
-            if water_gate.cell_has_standing_water(chunk.coord, matrix, i) {
-                continue;
-            }
+            // Cheap heat test first: almost every cell is cold, and the water probe is a lookup.
             let h = heat[i];
             if h < HEAT_MIN {
+                continue;
+            }
+            if water_gate.cell_has_standing_water(chunk.coord, matrix, i) {
                 continue;
             }
             let f = fuel[i];
@@ -158,7 +153,7 @@ pub fn emit_ember_spot_ignition_events(
             if base_p <= 0.0 {
                 continue;
             }
-            let r = hash01(tick.0, chunk.coord, i as u32, SALT_PROB);
+            let r = hash01(step_ix, chunk.coord, i as u32, SALT_PROB);
             if r > base_p.clamp(0.0, 0.85) {
                 continue;
             }
@@ -167,15 +162,15 @@ pub fn emit_ember_spot_ignition_events(
             let lx = i % sx_u;
             // Same ballistic ember model as the visual embers (`ember_physics`): buoyant lofting,
             // drag, wind drift, cooling. An ember that goes dark before landing ignites nothing.
-            let size01 = 0.25 + 0.75 * hash01(tick.0, chunk.coord, i as u32, SALT_SIZE);
+            let size01 = 0.25 + 0.75 * hash01(step_ix, chunk.coord, i as u32, SALT_SIZE);
             let Some(off) = spot_landing_offset_tiles(
                 h,
                 wx.wind_mps,
                 size01,
-                hash01(tick.0, chunk.coord, i as u32, SALT_ANG),
-                hash01(tick.0, chunk.coord, i as u32, SALT_D),
-                hash01(tick.0, chunk.coord, i as u32, SALT_UP),
-                hash01(tick.0, chunk.coord, i as u32, SALT_WIND),
+                hash01(step_ix, chunk.coord, i as u32, SALT_ANG),
+                hash01(step_ix, chunk.coord, i as u32, SALT_D),
+                hash01(step_ix, chunk.coord, i as u32, SALT_UP),
+                hash01(step_ix, chunk.coord, i as u32, SALT_WIND),
             ) else {
                 continue;
             };
@@ -215,7 +210,7 @@ pub fn emit_ember_spot_ignition_events(
     }
     let _ = queue.push(SimEffectEvent {
         source: SimEffectSource::Ecology,
-        cause_id: format!("CAUSE-ember-spot-{}", tick.0),
+        cause_id: format!("CAUSE-ember-spot-{}", step_ix),
         parent_effect_id: None,
         kind: SimEffectKind::IgniteCells { cells },
     });

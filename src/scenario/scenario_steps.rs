@@ -75,6 +75,14 @@ pub enum ScenarioStep {
     WaitUntilSiteOperational {
         catalog_id: String,
     },
+    /// Hold until the dam's reservoir stands at `fraction` of its crest height above the invert
+    /// (filled by the river through the real water solver), or `max_ticks` sim steps have passed
+    /// since the step was reached. Gate: `gate_wait_until_reservoir_full_system`.
+    WaitUntilReservoirFull {
+        fraction: f32,
+        #[serde(default)]
+        max_ticks: Option<u64>,
+    },
     /// DF-1 — commit a construction site through the sole funnel (stub until DF-4 dam archetype).
     CommitSite {
         origin_x: i32,
@@ -152,9 +160,6 @@ pub enum ScenarioStep {
         /// Wait until a rail leg joins the resolved sites (yard shuttle / intermodal proof).
         #[serde(default)]
         require_rail: bool,
-        /// Optional `SetStock` on the source before the order (0 = leave stock alone).
-        #[serde(default)]
-        stock_source: u32,
         /// Optional sink demand for a standing line (`None` / 0 = skip PublishDemand).
         #[serde(default)]
         demand_target: Option<u32>,

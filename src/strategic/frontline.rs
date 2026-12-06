@@ -112,12 +112,28 @@ pub fn derive_frontline_from_control_system(
         balance.front.contest_band,
         balance.tile_size_m(),
     );
-    if derived.segments != front.segments || derived.ownership != front.ownership {
+    // Ownership is presentation (territory tint): publish control in visible steps, so the
+    // relaxation's per-tick drift does not bump `revision` (and re-mesh the overlay) every derive.
+    let mut ownership = derived.ownership;
+    for (_, o) in &mut ownership {
+        o.owner_control = quantize_control(o.owner_control);
+        if let Some((_, v)) = o.rival.as_mut() {
+            *v = quantize_control(*v);
+        }
+    }
+    if derived.segments != front.segments || ownership != front.ownership {
         front.segments = derived.segments;
-        front.ownership = derived.ownership;
+        front.ownership = ownership;
         front.revision = front.revision.wrapping_add(1);
     }
     front.derived_at_tick = now;
+}
+
+/// Published control step for territory ownership (1/32: tint alpha moves < 0.6 % per step).
+const OWNERSHIP_CONTROL_STEP: f32 = 1.0 / 32.0;
+
+fn quantize_control(v: f32) -> f32 {
+    (v / OWNERSHIP_CONTROL_STEP).round() * OWNERSHIP_CONTROL_STEP
 }
 
 #[cfg(test)]

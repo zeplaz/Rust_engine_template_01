@@ -25,6 +25,7 @@ impl Plugin for ScenarioRunnerPlugin {
         // Declare messages so the runner stands alone in minimal test apps.
         app.add_message::<crate::strategic::CommitConstructionSiteEvent>();
         app.add_message::<crate::construction::DamControlRequest>();
+        app.add_message::<crate::construction::PlacementCheckedCommitRequest>();
         app.add_message::<crate::construction::corridor_link::CorridorLinkRequest>();
         app.add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>();
         app.add_message::<super::ScenarioStageMarked>();
@@ -32,6 +33,7 @@ impl Plugin for ScenarioRunnerPlugin {
             Update,
             (
                 super::script_host::gate_wait_until_site_operational_system,
+                super::script_host::gate_wait_until_reservoir_full_system,
                 super::place_corridor::run_place_corridor_step_system,
                 super::place_corridor::run_link_corridor_step_system,
                 super::fire_strike::run_scenario_fire_strike_system,

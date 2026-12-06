@@ -126,6 +126,7 @@ pub fn growth_pending_commit_event(
         layer: entry.layer,
         catalog_id: entry.catalog_id.clone(),
         placement: None,
+        start_built: false,
     })
 }
 

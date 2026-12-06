@@ -239,7 +239,8 @@ pub fn tick_launch_salvo_book_system(
     }
 }
 
-/// Count impacts as leaks for AD-1 (no interceptors yet).
+/// Count attacking flights that reached the ground as leaks (interceptors falling back are not
+/// leaks: counting every impact reported more leaks than launches).
 pub fn sync_air_defense_leak_counters_system(
     flights: Option<Res<crate::combat::ballistics::BallisticFlightBook>>,
     mut counters: Option<ResMut<AirDefenseCounters>>,
@@ -248,11 +249,11 @@ pub fn sync_air_defense_leak_counters_system(
     let (Some(book), Some(counters)) = (flights, counters.as_mut()) else {
         return;
     };
-    if book.impacts <= *last_impacts {
+    if book.threat_impacts <= *last_impacts {
         return;
     }
-    let delta = book.impacts - *last_impacts;
-    *last_impacts = book.impacts;
+    let delta = book.threat_impacts - *last_impacts;
+    *last_impacts = book.threat_impacts;
     // Without per-impact class in the book summary, attribute leaks to cruise_subsonic baseline
     // when unknown; detailed class attribution lands with AD-4 kill path.
     for _ in 0..delta {

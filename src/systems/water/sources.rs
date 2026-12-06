@@ -46,6 +46,64 @@ pub struct RiverSources {
     pub(super) stale: bool,
 }
 
+/// How far (cells, through any baseline water) a headwater must have nothing higher: a gap of
+/// standing cells in a channel or a noise bump on its bed is not the top of a river.
+const HEADWATER_REACH_CELLS: u32 = 8;
+
+impl SurfaceWaterField {
+    /// Is there baseline water (river or standing) within `reach` cells of `i`, walking through
+    /// baseline water, whose surface stands above `s`?
+    fn fed_within(&self, i: usize, s: f32, reach: u32) -> bool {
+        let w = self.width as usize;
+        let n = self.ref_depth_m.len();
+        let wet = |j: usize| self.ref_depth_m[j] > BASELINE_WATER_MIN_M;
+        let mut seen = std::collections::HashSet::from([i]);
+        let mut frontier = vec![i];
+        for _ in 0..reach {
+            let mut next = Vec::new();
+            for c in frontier {
+                let (x, z) = (c % w, c / w);
+                let nb = [
+                    (x > 0).then(|| c - 1),
+                    (x + 1 < w).then(|| c + 1),
+                    (z > 0).then(|| c - w),
+                    (c + w < n).then(|| c + w),
+                ];
+                for j in nb.into_iter().flatten() {
+                    if !wet(j) || !seen.insert(j) {
+                        continue;
+                    }
+                    if self.bed_m[j] + self.ref_depth_m[j] > s + LEVEL_EPS_M {
+                        return true;
+                    }
+                    next.push(j);
+                }
+            }
+            frontier = next;
+        }
+        false
+    }
+
+    /// The river neighbour of `i` with the lowest water surface (its downstream direction).
+    fn lowest_wet_neighbour(&self, i: usize, river: &[bool]) -> Option<usize> {
+        let w = self.width as usize;
+        let n = river.len();
+        let (x, z) = (i % w, i / w);
+        [
+            (x > 0).then(|| i - 1),
+            (x + 1 < w).then(|| i + 1),
+            (z > 0).then(|| i - w),
+            (i + w < n).then(|| i + w),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|&j| river[j])
+        .min_by(|&a, &b| {
+            (self.bed_m[a] + self.ref_depth_m[a]).total_cmp(&(self.bed_m[b] + self.ref_depth_m[b]))
+        })
+    }
+}
+
 impl RiverSources {
     #[must_use]
     pub fn sources(&self) -> &[RiverSource] {
@@ -124,13 +182,28 @@ impl SurfaceWaterField {
                     drop_m = drop_m.max(s - sj);
                 }
             }
-            if !fed && drop_m > 0.0 {
+            if !fed && drop_m > 0.0 && !self.fed_within(i, s, HEADWATER_REACH_CELLS) {
                 let h = self.ref_depth_m[i];
                 let uniform = channel_baseflow_m3s(self.dx_m, h, drop_m);
                 let section = h * self.dx_m * RIVER_MAX_SPEED_MPS;
                 list.push(RiverSource { cell: i as u32, derived_m3s: uniform.min(section) });
             }
         }
+        // A level run of candidates along the flow (two equal top rows) is one cross-section: keep
+        // the most upstream cell of each run, so a channel is fed once, not once per level row.
+        let is_cand: std::collections::HashSet<u32> = list.iter().map(|s| s.cell).collect();
+        list.retain(|src| {
+            let i = src.cell as usize;
+            let Some(down) = self.lowest_wet_neighbour(i, river) else { return true };
+            // The cell opposite the drop direction is upstream; a level candidate there wins.
+            let (x, z, dx, dz) = ((i % w) as i64, (i / w) as i64, (down % w) as i64 - (i % w) as i64, (down / w) as i64 - (i / w) as i64);
+            let (ux, uz) = (x - dx, z - dz);
+            if ux < 0 || uz < 0 || ux >= w as i64 || uz >= h as i64 {
+                return true;
+            }
+            let up = (uz as usize) * w + ux as usize;
+            !(is_cand.contains(&(up as u32)) && surface(up) >= surface(i) - LEVEL_EPS_M)
+        });
         self.river.list = list;
         self.apply_river_rates();
     }
@@ -236,6 +309,27 @@ mod tests {
         assert!(want > 0.0 && want <= 4.0 * 2.0 * f.dx_m * RIVER_MAX_SPEED_MPS + 1e-3, "rate {want} within the cross-section cap");
         assert!((f.inflow_m3s - want).abs() < 1e-3, "inflow {} vs derived {want}", f.inflow_m3s);
         assert!(f.tile_stats().2 > 0, "the source tiles are awake");
+    }
+
+    /// A gap in the channel mask (standing cells mid-river) does not start a new river below it,
+    /// and two level rows at the top are one cross-section, not two.
+    #[test]
+    fn gaps_and_level_top_rows_do_not_add_sources() {
+        let (mut f, mut river) = stream(64, 64, 30, 34, 2.0, 0.05);
+        // Standing (not river) cells across the channel mid-way: still baseline water.
+        for x in 30..34 {
+            river[f.idx(x, 30) as usize] = false;
+        }
+        // The top two rows level.
+        for x in 30..34 {
+            let (a, b) = (f.idx(x, 63), f.idx(x, 62));
+            f.bed_m[a] = f.bed_m[b];
+        }
+        f.derive_river_sources(&river);
+        let cells: Vec<u32> = f.river_sources().iter().map(|s| s.cell).collect();
+        assert_eq!(cells.len(), 4, "one cross-section of sources: {cells:?}");
+        // The level top row has no drop of its own: the first row that drops is the source.
+        assert!(cells.iter().all(|c| *c / 64 >= 62), "sources at the top only: {cells:?}");
     }
 
     /// A flat channel (standing water) is nobody's headwater, and a pin is shared by cross-section.

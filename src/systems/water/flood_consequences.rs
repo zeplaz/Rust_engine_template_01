@@ -19,9 +19,49 @@ pub const FLOOD_ROUTE_SPEED_MPS: f32 = 2.0;
 pub struct FloodRouteBlockBook {
     pub blocked: HashSet<String>,
     pub revision: u64,
+    /// Recent flips, oldest first: `(revision, newly blocked tiles, any tile reopened)`. Lets a
+    /// route planner re-plan only routes a new block lands on (the reservoir and river edges
+    /// flip tiles on most solver steps). Cleared on a full reset, so callers re-plan everything.
+    pub flips: std::collections::VecDeque<(u64, Vec<IVec2>, bool)>,
 }
 
+/// Flip records kept in [`FloodRouteBlockBook::flips`].
+pub const FLOOD_FLIPS_KEPT: usize = 32;
+
 impl FloodRouteBlockBook {
+    /// Tiles newly blocked since `since`, and whether any reopened; `None` when `since` is older
+    /// than the kept flips (re-plan everything).
+    #[must_use]
+    pub fn flips_since(&self, since: u64) -> Option<(Vec<IVec2>, bool)> {
+        if since == self.revision {
+            return Some((Vec::new(), false));
+        }
+        let first = self.flips.front()?.0;
+        if since.wrapping_add(1) < first || since > self.revision {
+            return None;
+        }
+        let mut closed = Vec::new();
+        let mut opened = false;
+        for (_, c, o) in self.flips.iter().filter(|f| f.0 > since) {
+            closed.extend_from_slice(c);
+            opened |= *o;
+        }
+        Some((closed, opened))
+    }
+
+    fn record_flip(&mut self, closed: Vec<IVec2>, opened: bool) {
+        self.revision = self.revision.wrapping_add(1);
+        if self.flips.len() >= FLOOD_FLIPS_KEPT {
+            self.flips.pop_front();
+        }
+        self.flips.push_back((self.revision, closed, opened));
+    }
+
+    fn reset_flips(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.flips.clear();
+    }
+
     #[must_use]
     pub fn blocks_key(&self, key: &str) -> bool {
         self.blocked.contains(key)
@@ -53,6 +93,23 @@ impl FloodSiteReadinessBook {
 #[must_use]
 pub fn tile_flood_impassable(depth_m: f32, speed_mps: f32) -> bool {
     depth_m >= FLOOD_ROUTE_DEPTH_M || speed_mps >= FLOOD_ROUTE_SPEED_MPS
+}
+
+/// Clear-again fraction of the block thresholds: a blocked cell reopens only once depth and speed
+/// both fall below this share of [`FLOOD_ROUTE_DEPTH_M`] / [`FLOOD_ROUTE_SPEED_MPS`].
+pub const FLOOD_ROUTE_REOPEN_FRAC: f32 = 0.75;
+
+/// Block state with hysteresis. River-edge cells whose speed jitters around the threshold flipped
+/// every solver step; each flip bumps [`FloodRouteBlockBook::revision`], which re-plans every
+/// truck leg on the map.
+#[must_use]
+pub fn tile_flood_blocked_next(was_blocked: bool, depth_m: f32, speed_mps: f32) -> bool {
+    if was_blocked {
+        depth_m >= FLOOD_ROUTE_DEPTH_M * FLOOD_ROUTE_REOPEN_FRAC
+            || speed_mps >= FLOOD_ROUTE_SPEED_MPS * FLOOD_ROUTE_REOPEN_FRAC
+    } else {
+        tile_flood_impassable(depth_m, speed_mps)
+    }
 }
 
 /// Depth-averaged speed proxy from cell flux and depth (m/s).
@@ -136,7 +193,7 @@ pub fn publish_flood_consequences_system(
                 blocks.blocked.clear();
             }
             readiness.depth_by_tile.clear();
-            blocks.revision = blocks.revision.wrapping_add(1);
+            blocks.reset_flips();
             readiness.revision = readiness.revision.wrapping_add(1);
         }
         *track = FloodPublishTrack::default();
@@ -152,7 +209,7 @@ pub fn publish_flood_consequences_system(
             }
             blocks.blocked.clear();
             readiness.depth_by_tile.clear();
-            blocks.revision = blocks.revision.wrapping_add(1);
+            blocks.reset_flips();
             readiness.revision = readiness.revision.wrapping_add(1);
         }
         track.reset_for(&field);
@@ -171,7 +228,7 @@ pub fn publish_flood_consequences_system(
 
     let dx = field.dx_m.max(1.0);
     let w = field.width as usize;
-    let mut flipped: Vec<(i32, i32)> = Vec::new();
+    let mut flipped: Vec<(i32, i32, bool)> = Vec::new();
     let mut depth_changed = false;
     let candidates = std::mem::take(&mut track.candidates);
     for &t in &candidates {
@@ -189,7 +246,7 @@ pub fn publish_flood_consequences_system(
                     }
                     let qx = field.qx_m3s.get(i).copied().unwrap_or(0.0);
                     let qy = field.qy_m3s.get(i).copied().unwrap_or(0.0);
-                    want_block = tile_flood_impassable(d, cell_speed_mps(qx, qy, d, dx));
+                    want_block = tile_flood_blocked_next(track.blocked[i], d, cell_speed_mps(qx, qy, d, dx));
                 }
                 let (wx, wz) = (field.origin_x + lx as i32, field.origin_z + lz as i32);
                 if want_depth != track.depth[i] {
@@ -213,7 +270,7 @@ pub fn publish_flood_consequences_system(
                     } else {
                         blocks.blocked.remove(&tile_key(wx, wz));
                     }
-                    flipped.push((wx, wz));
+                    flipped.push((wx, wz, want_block));
                 }
             }
         }
@@ -234,9 +291,11 @@ pub fn publish_flood_consequences_system(
     if flipped.is_empty() {
         return;
     }
-    blocks.revision = blocks.revision.wrapping_add(1);
+    let closed: Vec<IVec2> = flipped.iter().filter(|f| f.2).map(|f| IVec2::new(f.0, f.1)).collect();
+    let opened = flipped.iter().any(|f| !f.2);
+    blocks.record_flip(closed, opened);
     if let Some(ref mut dirty) = dirty {
-        let changed: HashSet<String> = flipped.iter().map(|(x, z)| tile_key(*x, *z)).collect();
+        let changed: HashSet<String> = flipped.iter().map(|(x, z, _)| tile_key(*x, *z)).collect();
         dirty.keys.extend(changed.iter().cloned());
         // Also the far endpoints of edges that touch a changed tile (directory keys).
         if let Some(dir) = directory.as_ref() {
@@ -343,4 +402,33 @@ mod tests {
         assert!(app.world().resource::<FloodRouteBlockBook>().blocked.is_empty());
         assert_eq!(app.world().resource::<FloodSiteReadinessBook>().depth_by_tile.get(&(3, 3)), Some(&0.2));
     }
+
+    #[test]
+    fn flood_block_has_hysteresis() {
+        let s = FLOOD_ROUTE_SPEED_MPS;
+        assert!(!tile_flood_blocked_next(false, 0.2, s * 0.9), "under the threshold stays open");
+        assert!(tile_flood_blocked_next(false, 0.2, s * 1.05), "over it blocks");
+        assert!(tile_flood_blocked_next(true, 0.2, s * 0.9), "jitter just under keeps it blocked");
+        assert!(!tile_flood_blocked_next(true, 0.2, s * 0.5), "well under reopens");
+        assert!(tile_flood_blocked_next(true, FLOOD_ROUTE_DEPTH_M * 0.8, 0.0), "deep enough stays blocked");
+    }
+
+
+    #[test]
+    fn flips_since_reports_new_blocks_and_openings_within_the_kept_window() {
+        let mut b = FloodRouteBlockBook::default();
+        b.record_flip(vec![IVec2::new(1, 1)], false);
+        b.record_flip(vec![IVec2::new(2, 2)], true);
+        let r = b.revision;
+        assert_eq!(b.flips_since(r), Some((vec![], false)));
+        assert_eq!(b.flips_since(r - 1), Some((vec![IVec2::new(2, 2)], true)));
+        assert_eq!(b.flips_since(r - 2), Some((vec![IVec2::new(1, 1), IVec2::new(2, 2)], true)));
+        for _ in 0..FLOOD_FLIPS_KEPT {
+            b.record_flip(vec![], false);
+        }
+        assert_eq!(b.flips_since(r - 2), None, "older than the kept flips");
+        b.reset_flips();
+        assert_eq!(b.flips_since(r + 1), None, "a reset forgets the flips");
+    }
+
 }

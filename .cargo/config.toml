@@ -1,0 +1,4 @@
+# Faster links on Windows: Rust's bundled LLD instead of MSVC link.exe (same output, several
+# times faster on this crate's large binaries). Remove this block to fall back to link.exe.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

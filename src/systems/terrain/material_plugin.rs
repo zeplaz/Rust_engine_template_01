@@ -274,6 +274,11 @@ fn run_passes_from(
                 tag_reg,
                 &params.tag_pool,
                 world_water,
+                // Dense-hydrated chunks keep the dense DEM; only noise-filled ones (pass 0 ran
+                // here, or fields are not dense-authoritative) take the chunk-local erosion.
+                low == 0
+                    || params.field_storage
+                        != crate::terrain::world_map_scale::TerrainFieldStorage::ChunkCellMatrixAuthoritative,
             ),
             4 => apply_agent_overlay(matrix),
             _ => {}
@@ -496,6 +501,7 @@ pub fn materialize_chunks(
             tag_reg,
             &params.tag_pool,
             world_water.as_deref(),
+            !chunk_field_authoritative,
         );
         apply_agent_overlay(&mut matrix);
         apply_agent_overlay_into_book(&matrix, chunk.coord, &mut analysis);

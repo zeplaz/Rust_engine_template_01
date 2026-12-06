@@ -84,12 +84,16 @@ pub fn apply_hydrology_with_params(
     tag_registry: &TagRegistry,
     params: &HydrologyParams,
     tag_pool: &TagSet,
+    persist_eroded_dem: bool,
 ) {
     let w = matrix.size.x;
     let h = matrix.size.y;
     let hydro = compute_hydrology_rect(w, h, &matrix.elevation, params, 0, Some(&matrix.moisture));
-    // PCG-03: persist eroded surface (pre–flood-fill) as chunk elevation authority.
-    if hydro.eroded_dem.len() == matrix.elevation.len() {
+    // PCG-03: a noise-filled chunk keeps its eroded surface (pre–flood-fill) as elevation.
+    // A chunk hydrated from the dense cache does not: the dense DEM is already the finished
+    // world (incl. stamped / authored terrain), and a second chunk-local erosion would slump
+    // its cliffs and channel banks and leave the chunks disagreeing with the dense cache.
+    if persist_eroded_dem && hydro.eroded_dem.len() == matrix.elevation.len() {
         matrix.elevation.clone_from(&hydro.eroded_dem);
     }
 
@@ -148,7 +152,7 @@ pub fn apply_hydrology(matrix: &mut ChunkCellMatrix) {
     let tag_registry =
         TagRegistry::load_from_json(tag_path.to_str().unwrap()).expect("example tag registry");
     let params = HydrologyParams::from_biome_tuning(&tuning);
-    apply_hydrology_with_params(matrix, &tuning, &tag_registry, &params, &TagSet::ALL);
+    apply_hydrology_with_params(matrix, &tuning, &tag_registry, &params, &TagSet::ALL, true);
 }
 
 /// Chunk pipeline entry: uses world tuning + loaded tag registry (same files as material plugin).
@@ -159,10 +163,11 @@ pub fn apply_hydrology_chunk(
     tag_registry: &TagRegistry,
     tag_pool: &TagSet,
     world_water: Option<&WorldWaterGrid>,
+    persist_eroded_dem: bool,
 ) {
     stamp_water_class(matrix, chunk_coord, tuning.shallow_water_height_max, world_water);
     let params = HydrologyParams::from_biome_tuning(tuning);
-    apply_hydrology_with_params(matrix, tuning, tag_registry, &params, tag_pool);
+    apply_hydrology_with_params(matrix, tuning, tag_registry, &params, tag_pool, persist_eroded_dem);
 }
 
 #[cfg(test)]
@@ -208,10 +213,34 @@ mod tests {
             &tag_registry,
             &TagSet::ALL,
             None,
+            true,
         );
         assert!(matrix.tags[matrix.idx(2, 2)].contains(flood_id));
         assert_eq!(matrix.water[matrix.idx(2, 2)], WaterClass::Ocean);
         assert_eq!(matrix.water[matrix.idx(0, 0)], WaterClass::Dry);
         assert!(!matrix.tags[matrix.idx(0, 0)].contains(flood_id));
+    }
+
+    #[test]
+    fn dense_hydrated_chunk_keeps_its_cliffs() {
+        // A 36 m wall above a valley floor (range 1200 m), as a stamped scene authors it: the
+        // hydrology pass may tag it but must not erode a DEM the dense cache already owns.
+        let tuning = BiomeTuning::default();
+        let tag_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("assets/config/terrain/tag_registry.example.json");
+        let tag_registry = TagRegistry::load_from_json(tag_path.to_str().unwrap()).unwrap();
+        let mut matrix = ChunkCellMatrix::new(UVec2::new(16, 16));
+        for y in 0..16u32 {
+            for x in 0..16u32 {
+                let i = matrix.idx(x, y);
+                matrix.elevation[i] = if x < 8 { 0.41 } else { 0.38 };
+                matrix.moisture[i] = 0.5;
+            }
+        }
+        let before = matrix.elevation.clone();
+        apply_hydrology_chunk(&mut matrix, IVec2::ZERO, &tuning, &tag_registry, &TagSet::ALL, None, false);
+        assert_eq!(matrix.elevation, before, "dense-hydrated elevation must come through unchanged");
+        apply_hydrology_chunk(&mut matrix, IVec2::ZERO, &tuning, &tag_registry, &TagSet::ALL, None, true);
+        assert_ne!(matrix.elevation, before, "noise-filled chunks still take the erosion");
     }
 }

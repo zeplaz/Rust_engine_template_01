@@ -28,7 +28,7 @@ ActiveBuildTool + catalog intent
   → weighted_footprint_raster(base FootprintMatrix, params) → WeightedFootprint
   → evaluate_weighted_site_placement → BuildPlacementPreview
   → [optional] StagedGhostBook.push(snapshot)
-  → CommitConstructionSiteEvent { catalog_id, placement_params, weighted_footprint }
+  → CommitConstructionSiteEvent { catalog_id, placement_params, weighted_footprint, start_built: false }
   → commit_construction_site_system → SiteWeightedFootprint + PlannedSite
   → activate_industrial_facilities_system → scaled rates via BuildingScaleParams
 ```

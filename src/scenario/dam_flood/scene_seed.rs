@@ -21,7 +21,6 @@ use super::DamFloodBenchmarkBook;
 #[derive(Resource, Debug, Default)]
 pub struct DamFloodWaterConfigLatch {
     pub enqueued: bool,
-    pub intakes_spawned: bool,
 }
 
 /// One-shot: turn the authored valley fixture into the river baseflow + gauge configuration. The
@@ -64,47 +63,6 @@ pub fn enqueue_dam_flood_water_config_system(
         target: "dam_flood::scene_seed",
         "configured river baseflow + gauges from fixture={} (map water field)",
         fixture.id
-    );
-}
-
-/// Seed general [`CoolingIntake`] + [`DesignThermalMw`] until map plants activate (P4 player path
-/// attaches the same components from plant definitions on Operational).
-pub fn spawn_dam_flood_cooling_intakes_system(
-    scene: Option<Res<ActiveTestScene>>,
-    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
-    mut latch: ResMut<DamFloodWaterConfigLatch>,
-    book: Res<DamFloodBenchmarkBook>,
-    mut commands: Commands,
-) {
-    if latch.intakes_spawned {
-        return;
-    }
-    if !crate::scenario::dam_flood_session_active(launch.as_deref())
-        && !scene.is_some_and(|s| s.0.is_dam_flood())
-        && !book.seeded
-    {
-        return;
-    }
-    if !latch.enqueued {
-        return;
-    }
-    latch.intakes_spawned = true;
-
-    // Same components a player nuclear plant gets from `PlantDefinition.cooling_intake`.
-    commands.spawn((
-        Name::new("DamFloodNuclearCooler"),
-        DesignThermalMw(900.0),
-        CoolingIntake::reservoir(8.0, 3.0, 48.0),
-    ));
-    commands.spawn((
-        Name::new("DamFloodIndustryCooler"),
-        DesignThermalMw(120.0),
-        CoolingIntake::reservoir(6.0, 2.0, 20.0),
-    ));
-
-    info!(
-        target: "dam_flood::scene_seed",
-        "spawned CoolingIntake + DesignThermalMw (nuclear + industry) on general reservoir path"
     );
 }
 

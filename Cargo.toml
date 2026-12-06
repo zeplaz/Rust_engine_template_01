@@ -52,6 +52,12 @@ trace_chrome = ["bevy/trace_chrome"]
 # Lets a release build write the sim review dump (`RUST_ENGINE_SIM_DUMP=1`); used by
 # `playcheck.py --release`. Never in shipped builds: debug builds always have the dump.
 sim_dump = []
+# Dev builds only: link Bevy as a DLL so a rebuild relinks just this crate
+# (`cargo run --features fast_dev`, `cargo test --features fast_dev`). Never in release builds.
+fast_dev = ["bevy/dynamic_linking"]
+# Per-system frame-time attribution in the sim dump (`system_span_ms`) and slow-frame lists:
+# turns on Bevy's per-system tracing spans. Playcheck builds use it; adds a little overhead.
+perf_spans = ["bevy/trace"]
 # `legacy_io_templates` removed 2026-04-26: src/io/templates.rs retired.
 
 [package.metadata.'cargo-features']

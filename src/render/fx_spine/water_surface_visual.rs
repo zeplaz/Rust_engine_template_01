@@ -551,7 +551,7 @@ pub fn sync_water_overlay_draw_frame(
     gpu_field: Option<Res<crate::systems::water::SurfaceWaterGpuFieldMeta>>,
     wet_mask: Option<Res<crate::systems::water::WaterFieldWetMask>>,
     cam_scale: Option<Res<crate::render::pipelines::gpu_particles::FireParticleCameraScale>>,
-    time: Res<Time>,
+    time: Res<crate::systems::sim_control::SimVisualTime>,
     mut frame: ResMut<WaterOverlayDrawFrame>,
 ) {
     // Presentation contract: one fluid -> at most one kind per tile. WM-5: once the map-wide field
@@ -561,7 +561,7 @@ pub fn sync_water_overlay_draw_frame(
     // before the field is seeded, and still-water ripples (lake / ocean anchors) on tiles the
     // field says are wet.
     frame.instances.clear();
-    frame.anim_time_secs = time.elapsed_secs();
+    frame.anim_time_secs = time.secs;
     frame.zoom_alpha = cam_scale
         .as_deref()
         .map(|c| c.zoom_alpha)
@@ -986,6 +986,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         app.init_resource::<Time>();
+        app.init_resource::<crate::systems::sim_control::SimVisualTime>();
         app.init_resource::<WaterOverlayDrawFrame>();
         let mut catalog = WaterSurfaceVisualCatalog::default();
         catalog.river_segments.push(RiverPolylineSegment {

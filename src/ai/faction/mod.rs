@@ -521,6 +521,7 @@ fn run_economy_brain(
         layer: LayerType::Surface,
         catalog_id: Some(want.catalog_id.clone()),
         placement: None,
+        start_built: false,
     });
     reserved.extend(footprint_tiles(origin, fp, 0));
     c.next_build_tick = now.saturating_add(c.build_cooldown_ticks);

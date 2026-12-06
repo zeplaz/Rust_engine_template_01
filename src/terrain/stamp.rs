@@ -128,17 +128,8 @@ pub fn apply_terrain_stamp(
     }
 
     if apply_water_grid {
-        dense.apply_water_grid(params, grid);
-        if let Some(restores) = buffers.restore_channel_beds.as_ref() {
-            let range_m = params.elevation_range_m.max(1.0);
-            for &(x, z, bed_m) in restores {
-                if x >= w || z >= h {
-                    continue;
-                }
-                let i = (z as usize) * (w as usize) + (x as usize);
-                dense.elevation[i] = (bed_m / range_m).clamp(0.02, 0.98);
-            }
-        }
+        // Authored channel beds go in before the bank ramp (see `apply_water_grid_with_beds`).
+        dense.apply_water_grid_with_beds(params, grid, buffers.restore_channel_beds.as_deref());
     }
 
     if sync_chunks {

@@ -48,6 +48,7 @@ pub use world_generator::*;
 pub use bevy_terrain_gen::*;
 pub use world_gen_diagnostics::WorldGenLastDebugReport;
 pub use world_gen_dense_cache::{
+    chunk_dense_elevation_gap,
     hydrate_chunk_matrices_from_dense_terrain, DenseTerrainHydrationGate, WorldGenDenseTerrainCache,
 };
 pub use world_generator_enhanced::*;
