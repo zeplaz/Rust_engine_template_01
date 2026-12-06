@@ -1,0 +1,270 @@
+//! Who lays a grid besides the player's line tool, and how they see the map.
+//!
+//! - [`PowerHookupInputs`] (read only): committed sites with their catalog role (plant / yard /
+//!   load), footprints in metres and whether a line already touches them → a [`HookupView`] per
+//!   owner, for [`plan_power_hookup`].
+//! - [`hookup_commands`]: turns planner actions into the two funnels — a substation
+//!   [`CommitConstructionSiteEvent`] (site commit) and [`PowerLineRequest`]s (line commit).
+//! - **Prebuilt grid layer** ([`PrebuiltInfrastructure::power`], off by default): a map that
+//!   starts with towns (a scenario, later a world-gen option) can ask for their grid to stand at
+//!   start. [`lay_prebuilt_power_grid_system`] wires each owner's map-start plants and loads once
+//!   they have settled: yards and lines stand built (no works bill). A fresh map lays nothing;
+//!   grids there come from players and AI factions as they build (`ai::faction::power`).
+
+use std::collections::{BTreeMap, HashSet};
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+use super::hookup::{plan_power_hookup, GridLoad, GridSite, GridYard, HookupAction, HookupTuning, HookupView};
+use super::request::{PowerLineRequest, PowerLineSource};
+use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole};
+use crate::economy::activation::BuildingDefinitionRef;
+use crate::economy::logistics::orders::FactionSlot;
+use crate::infrastructure::utility::graph::UtilityGraph;
+use crate::infrastructure::{AttachRect, NodeCellIndex, VoltageClass, POWER_ATTACH_SNAP_M};
+use crate::strategic::{
+    BuildSiteTile, CommitConstructionSiteEvent, ConstructionSite, FootprintTiles, LayerType, PlannedSite,
+    SiteArchetype, SiteConstructionPhase, SiteId,
+};
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
+/// Catalog row a builder commits for a new substation.
+pub const SUBSTATION_CATALOG: &str = "grid_substation";
+
+/// Optional map layers that stand at start (a map with existing towns vs a fresh map).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PrebuiltInfrastructure {
+    /// Map-start plants and towns come wired (plant ─HV─ substation ─LV─ loads).
+    pub power: bool,
+}
+
+/// How a committed site takes part in a grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SiteGridRole {
+    Plant,
+    Yard,
+    /// Draws this many MW (catalog `power_consumption` / 100, the runtime's load).
+    Load(f32),
+    Other,
+}
+
+/// Role from the catalog row (dams without a powerhouse and catalog-less sites are `Other`).
+#[must_use]
+pub fn site_grid_role(registry: Option<&BuildingDefinitionRegistry>, catalog_id: Option<&str>, archetype: SiteArchetype) -> SiteGridRole {
+    let Some(def) = catalog_id.and_then(|id| registry?.get(id)) else {
+        return SiteGridRole::Other;
+    };
+    match UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role) {
+        Some(UtilityInfrastructureRole::PowerPlant) => SiteGridRole::Plant,
+        Some(UtilityInfrastructureRole::Substation | UtilityInfrastructureRole::Transformer) => SiteGridRole::Yard,
+        None if def.power_consumption > 0.0 && archetype != SiteArchetype::Dam => {
+            SiteGridRole::Load((def.power_consumption / 100.0).max(0.01))
+        }
+        None => SiteGridRole::Other,
+    }
+}
+
+/// Footprint box in metres for a committed site.
+#[must_use]
+pub fn site_box_m(id: u64, origin: BuildSiteTile, fp: FootprintTiles) -> GridSite {
+    let lo = Vec2::new(origin.x as f32, origin.z as f32) * TILE_METRES_GAMEPLAY;
+    GridSite { id, lo, hi: lo + Vec2::new(fp.width.max(1) as f32, fp.depth.max(1) as f32) * TILE_METRES_GAMEPLAY }
+}
+
+/// Committed sites + catalog + graph (power domain reads only).
+#[derive(SystemParam)]
+pub struct PowerHookupInputs<'w, 's> {
+    sites: Query<'w, 's, (Entity, &'static ConstructionSite, &'static PlannedSite, Option<&'static BuildingDefinitionRef>)>,
+    registry: Option<Res<'w, BuildingDefinitionRegistry>>,
+    graph: Option<Res<'w, UtilityGraph>>,
+    params: Option<Res<'w, crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
+}
+
+impl PowerHookupInputs<'_, '_> {
+    /// `owner`'s plants (operational), yards (any phase) and loads (operational) among the sites
+    /// `include` admits; every other footprint is an obstacle.
+    pub fn view(&self, owner: Entity, include: impl Fn(Entity) -> bool) -> HookupView {
+        let empty = UtilityGraph::default();
+        let graph = self.graph.as_deref().unwrap_or(&empty);
+        let index = NodeCellIndex::build(graph);
+        let attached_ids = |b: &GridSite| index.attach(&[AttachRect { lo: b.lo, hi: b.hi }], POWER_ATTACH_SNAP_M);
+        let mut v = HookupView {
+            map_m: self.params.as_deref().map_or(Vec2::ZERO, |p| Vec2::new(p.width as f32, p.height as f32) * TILE_METRES_GAMEPLAY),
+            ..Default::default()
+        };
+        for (e, site, planned, def) in &self.sites {
+            let b = site_box_m(planned.site_id.0, planned.origin, planned.footprint);
+            let ours = site.owner == owner && include(e);
+            let operational = site.phase == SiteConstructionPhase::Operational;
+            let role = site_grid_role(self.registry.as_deref(), def.map(|d| d.catalog_id.as_str()), planned.archetype);
+            match role {
+                SiteGridRole::Plant if ours && operational => {
+                    if !attached_ids(&b).is_empty() {
+                        v.tied_plants.push(b.id);
+                    }
+                    v.plants.push(b);
+                }
+                SiteGridRole::Yard if ours => {
+                    let ids = attached_ids(&b);
+                    let fed = graph
+                        .power_edges
+                        .iter()
+                        .any(|e| e.voltage == VoltageClass::High && (ids.contains(&e.from) || ids.contains(&e.to)));
+                    v.yards.push(GridYard { site: b, fed });
+                }
+                SiteGridRole::Load(mw) if ours && operational => {
+                    v.loads.push(GridLoad { site: b, mw, attached: !attached_ids(&b).is_empty() });
+                }
+                _ => v.obstacles.push(b),
+            }
+        }
+        v
+    }
+
+    /// Footprint of the substation catalog row (tiles), else the tuning default.
+    #[must_use]
+    pub fn yard_tiles(&self, fallback: UVec2) -> UVec2 {
+        self.footprint_tiles(SUBSTATION_CATALOG, fallback)
+    }
+
+    /// Footprint of a catalog row (tiles), else `fallback`.
+    #[must_use]
+    pub fn footprint_tiles(&self, catalog_id: &str, fallback: UVec2) -> UVec2 {
+        self.registry
+            .as_deref()
+            .and_then(|r| r.get(catalog_id))
+            .map_or(fallback, |d| UVec2::new(d.footprint.width.max(1), d.footprint.depth.max(1)))
+    }
+
+    /// Plants `owner` has committed, in any phase.
+    #[must_use]
+    pub fn plants_owned(&self, owner: Entity) -> usize {
+        self.sites
+            .iter()
+            .filter(|(_, site, planned, def)| {
+                site.owner == owner
+                    && site_grid_role(self.registry.as_deref(), def.map(|d| d.catalog_id.as_str()), planned.archetype)
+                        == SiteGridRole::Plant
+            })
+            .count()
+    }
+
+    #[must_use]
+    pub fn archetype_of(&self, catalog_id: &str) -> SiteArchetype {
+        self.registry.as_deref().and_then(|r| r.get(catalog_id)).map_or(SiteArchetype::PowerPlant, |d| d.site_archetype)
+    }
+
+    /// Distinct owners of the sites `include` admits.
+    pub fn owners(&self, include: impl Fn(Entity) -> bool) -> Vec<Entity> {
+        let mut out: Vec<Entity> = Vec::new();
+        for (e, site, ..) in &self.sites {
+            if include(e) && !out.contains(&site.owner) {
+                out.push(site.owner);
+            }
+        }
+        out.sort_by_key(|e| e.to_bits());
+        out
+    }
+}
+
+/// Planner actions → a substation commit per new yard and a line request per line.
+#[must_use]
+pub fn hookup_commands(
+    actions: &[HookupAction],
+    owner: Entity,
+    owner_slot: u8,
+    source: PowerLineSource,
+    yard_tiles: UVec2,
+    yard_archetype: SiteArchetype,
+) -> (Vec<CommitConstructionSiteEvent>, Vec<PowerLineRequest>) {
+    let mut sites = Vec::new();
+    let mut lines = Vec::new();
+    for a in actions {
+        match a {
+            HookupAction::Yard { origin_tile } => sites.push(CommitConstructionSiteEvent {
+                site_id: SiteId::UNASSIGNED,
+                owner,
+                archetype: yard_archetype,
+                origin: BuildSiteTile { x: origin_tile.x, z: origin_tile.y },
+                footprint: FootprintTiles { width: yard_tiles.x, depth: yard_tiles.y },
+                layer: LayerType::Surface,
+                catalog_id: Some(SUBSTATION_CATALOG.into()),
+                placement: None,
+                start_built: source == PowerLineSource::Prebuilt,
+            }),
+            HookupAction::Line { from, to, voltage } => lines.push(PowerLineRequest {
+                owner_slot,
+                points_m: vec![*from, *to],
+                voltage: *voltage,
+                source,
+            }),
+        }
+    }
+    (sites, lines)
+}
+
+/// Frames with no new map-start site before the prebuilt layer wires them.
+pub const PREBUILT_SETTLE_FRAMES: u32 = 10;
+
+#[derive(Default)]
+pub struct PrebuiltGridState {
+    /// Sites that stood at map start (entered the funnel already Operational).
+    map_start: HashSet<Entity>,
+    quiet: u32,
+    dirty: bool,
+    /// Passes run per owner (a second pass finds nothing left once the first has landed).
+    passes: BTreeMap<u64, u32>,
+}
+
+/// Prebuilt grid layer: once map-start sites settle, wire each owner's plants and loads. Lines
+/// and yards stand built. Runs again when more map-start sites appear (its own yards included,
+/// which a later pass then finds fed and in reach).
+pub fn lay_prebuilt_power_grid_system(
+    layers: Option<Res<PrebuiltInfrastructure>>,
+    added: Query<(Entity, &ConstructionSite), Added<PlannedSite>>,
+    inputs: PowerHookupInputs,
+    slots: Query<&FactionSlot>,
+    mut commits: Option<ResMut<Messages<CommitConstructionSiteEvent>>>,
+    mut lines: Option<ResMut<Messages<PowerLineRequest>>>,
+    mut state: Local<PrebuiltGridState>,
+) {
+    if !layers.is_some_and(|l| l.power) {
+        return;
+    }
+    for (e, site) in &added {
+        if site.phase == SiteConstructionPhase::Operational {
+            state.map_start.insert(e);
+            state.dirty = true;
+            state.quiet = 0;
+        }
+    }
+    if !state.dirty {
+        return;
+    }
+    state.quiet += 1;
+    if state.quiet < PREBUILT_SETTLE_FRAMES {
+        return;
+    }
+    state.dirty = false;
+    let tuning = HookupTuning { yard_tiles: inputs.yard_tiles(HookupTuning::default().yard_tiles), ..Default::default() };
+    let archetype = inputs.archetype_of(SUBSTATION_CATALOG);
+    let map_start = state.map_start.clone();
+    for owner in inputs.owners(|e| map_start.contains(&e)) {
+        let view = inputs.view(owner, |e| map_start.contains(&e));
+        let actions = plan_power_hookup(&view, &tuning);
+        *state.passes.entry(owner.to_bits()).or_default() += 1;
+        if actions.is_empty() {
+            continue;
+        }
+        let slot = slots.get(owner).map_or(0, |s| s.0);
+        let (sites, reqs) = hookup_commands(&actions, owner, slot, PowerLineSource::Prebuilt, tuning.yard_tiles, archetype);
+        info!(target: "power::prebuilt", owner = owner.to_bits(), yards = sites.len(), lines = reqs.len(), "prebuilt grid");
+        if let Some(commits) = commits.as_deref_mut() {
+            commits.write_batch(sites);
+        }
+        if let Some(lines) = lines.as_deref_mut() {
+            lines.write_batch(reqs);
+        }
+    }
+}

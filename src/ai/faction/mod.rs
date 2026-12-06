@@ -17,6 +17,7 @@
 pub mod decide;
 pub mod economy;
 pub mod infrastructure;
+pub mod power;
 pub mod powerhouse_upgrade;
 pub mod log;
 pub mod logistics;
@@ -701,6 +702,7 @@ impl Plugin for FactionAiPlugin {
                     ensure_controller_faction_slot_system,
                     faction_ai_tick_system,
                     infrastructure::ai_infrastructure_system,
+                    power::ai_power_grid_system,
                     powerhouse_upgrade::ai_queue_powerhouse_upgrades_system,
                     research::ai_research_pick_system,
                     engineering::ai_engineering_flow_system,

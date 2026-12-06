@@ -12,6 +12,12 @@
         relations: Some("assets/configs/scenario/relations_default_v1.ron"),
         initial_sites: [
             (origin: (360, 280), width: 6, depth: 6, archetype: "PowerPlant", catalog_id: Some("nuclear_plant_pwr")),
+            // Power test (chain review 12-06): a coal plant beside the nuclear one (which waits on
+            // research) and two oil wells as power-drawing industry. `prebuilt_power_grid` below
+            // wires them at start: plant ─HV─ substation ─LV─ wells, through the line commit.
+            (origin: (368, 292), width: 4, depth: 4, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant")),
+            (origin: (384, 280), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            (origin: (384, 288), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
             (origin: (424, 392), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
             (origin: (200, 360), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: None),
             // VD-1 sacrificial sites (eye pass: each lights one voxel-damage path; no dam / hydro
@@ -50,6 +56,8 @@
             (kind: "Infantry", tile: (202, 362), missiles: None),
         ],
         camera: Some((center: (320, 320), pad_tiles: 72.0)),
+        // Map-start plants and industry come wired (a power test; fresh maps lay no grid).
+        prebuilt_power_grid: true,
     )),
     steps: [
         WaitUntilTick(tick: 30),

@@ -4,12 +4,17 @@ mod commit;
 mod cut_input;
 mod damage;
 mod ghost;
+pub mod grid_builders;
+#[cfg(test)]
+mod grid_e2e_tests;
+pub mod hookup;
 mod input;
 mod look;
 mod node_damage;
 mod placement;
 mod register;
 mod repair;
+mod request;
 mod routing;
 mod snap;
 mod works;
@@ -38,7 +43,20 @@ pub use repair::{
 
 pub use commit::{
     commit_power_line_to_utility_graph, commit_power_line_to_utility_graph_with_works,
-    node_key_for_world,
+    commit_power_segments, node_key_for_world, node_metres_from_key, rehydrate_power_graph,
+};
+pub use hookup::{
+    drop_voltage_for, plan_power_hookup, GridLoad, GridSite, GridYard, HookupAction, HookupTuning,
+    HookupView,
+};
+pub use grid_builders::{
+    hookup_commands, lay_prebuilt_power_grid_system, site_box_m, site_grid_role, PowerHookupInputs,
+    PrebuiltInfrastructure, SiteGridRole, SUBSTATION_CATALOG,
+};
+pub use hookup::place_site_beside;
+pub use request::{
+    apply_power_line_requests_system, segments_for_points_m, PowerGridBuildLog, PowerLineRequest,
+    PowerLineSource,
 };
 pub use register::{
     building_node_key, register_utility_building_on_graph,

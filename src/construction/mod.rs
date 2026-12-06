@@ -280,6 +280,12 @@ pub use hydro_coupling::{
 pub use mock_shapes_menu::draw_mock_shapes_submenu;
 pub use pending_construction::{PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind};
 pub use power_lines::{
+    commit_power_segments, plan_power_hookup, drop_voltage_for, node_metres_from_key, GridLoad, GridSite, GridYard,
+    HookupAction, HookupTuning, HookupView, PowerGridBuildLog, PowerLineRequest, PowerLineSource,
+    hookup_commands, place_site_beside, site_box_m, site_grid_role, PowerHookupInputs, PrebuiltInfrastructure,
+    SiteGridRole, SUBSTATION_CATALOG,
+};
+pub use power_lines::{
     building_node_key, commit_power_line_to_utility_graph, cut_power_line_segment,
     damage_power_line_segment, node_key_for_world, power_line_cut_input_wired,
     power_line_demolish_cut_system, power_line_load_fraction,
@@ -406,6 +412,8 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<crate::construction::PowerLineDamageBook>()
             .init_resource::<crate::construction::PowerNodeDamageBook>()
             .init_resource::<crate::construction::PowerLineWorksBook>()
+            .init_resource::<PowerGridBuildLog>()
+            .add_message::<PowerLineRequest>()
             .init_resource::<crate::construction::PowerRepairQueue>()
             .init_resource::<crate::construction::PowerLineCutToast>()
             .init_resource::<ActiveZonePaint>()
@@ -593,6 +601,8 @@ impl Plugin for BuildPlanningPlugin {
                     sync_power_line_preview_overlay_system.after(sync_power_line_build_preview),
                     power_line_path_input_system.after(sync_power_line_build_preview),
                     power_line_routing_mode_hotkey_system,
+                    power_lines::lay_prebuilt_power_grid_system,
+                    power_lines::apply_power_line_requests_system,
                     power_lines::register_power_segments_from_graph_system,
                     power_lines::register_power_nodes_from_graph_system,
                     power_lines::power_node_blast_damage_system

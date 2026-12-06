@@ -36,6 +36,7 @@ impl Plugin for PowerRuntimePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<super::flow::PowerFlowBook>()
             .init_resource::<super::trips::PowerTripBook>()
+            .init_resource::<super::dispatch::PlantStartBook>()
             .add_message::<super::trips::PowerTripEvent>()
             .add_systems(
                 Update,
@@ -45,6 +46,10 @@ impl Plugin for PowerRuntimePlugin {
                         .before(update_electrical_load_system),
                     super::trips::update_power_trips_system
                         .after(super::flow::compute_power_flow_system)
+                        .run_if(power_simulation_running),
+                    super::dispatch::dispatch_power_plants_system
+                        .after(super::flow::compute_power_flow_system)
+                        .before(update_power_output_system)
                         .run_if(power_simulation_running),
                 ),
             )
@@ -185,7 +190,7 @@ pub(crate) fn resolve_overload_shed_rank(
     overload_shed_rank(supply, utility)
 }
 
-fn update_power_output_system(
+pub fn update_power_output_system(
     defs: Res<PlantDefinitionRegistry>,
     mut query: Query<(&mut PowerPlant, Option<&ElectricalComponent>)>,
 ) {

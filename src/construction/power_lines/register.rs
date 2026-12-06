@@ -4,12 +4,9 @@ use bevy::prelude::*;
 
 use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole};
 use crate::economy::activation::{BuildingDefinitionRef, IndustrialFacilityActivated};
-use crate::infrastructure::utility::graph::{
-    hydrate_utility_graph_from_snapshot, UtilityGraph, UtilityNetworkSnapshotResource,
-};
+use crate::infrastructure::utility::graph::{UtilityGraph, UtilityNetworkSnapshotResource};
 use crate::infrastructure::{UtilityConnection, UtilityNetworkSnapshot};
 
-use super::commit::node_position_from_key;
 
 /// Snapshot node key for a utility building port (footprint tile centre).
 #[must_use]
@@ -38,16 +35,7 @@ pub fn register_utility_building_on_graph(
     if !snap.nodes.iter().any(|n| n == &key) {
         snap.nodes.push(key.clone());
     }
-    *graph = hydrate_utility_graph_from_snapshot(snap);
-    for node in &mut graph.nodes {
-        if node.key.starts_with("pwr_")
-            || node.key.starts_with("plant_")
-            || node.key.starts_with("sub_")
-            || node.key.starts_with("xfmr_")
-        {
-            node.position = node_position_from_key(&node.key);
-        }
-    }
+    super::commit::rehydrate_power_graph(snap, graph);
     key
 }
 
