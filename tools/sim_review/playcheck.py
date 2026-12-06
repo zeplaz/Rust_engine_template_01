@@ -235,13 +235,14 @@ def score(since: float) -> list[str]:
     return out[-71:]
 
 
-def render_charts(dump: Path, label: str) -> list[str]:
+def render_charts(dump: Path, label: str, only: str) -> list[str]:
     """Matplotlib review charts for this run into `charts/<domain>/<label>/` (non-fatal)."""
     if not dump.exists():
         return []
     try:
         r = subprocess.run(
-            [sys.executable, str(Path(__file__).parent / "charts_all.py"), "--dump", str(dump), "--label", label],
+            [sys.executable, str(Path(__file__).parent / "charts_all.py"), "--dump", str(dump), "--label", label]
+            + ([] if only.strip().lower() == "all" else ["--only", only]),
             cwd=_REPO, capture_output=True, text=True, timeout=600,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -373,6 +374,9 @@ def main() -> None:
         help="VFX_CAPTURE_VIEW override (voxel → PixelWorld3D for weather/massing stills)",
     )
     ap.add_argument("--release", action="store_true", help="build/run release with the sim_dump feature")
+    ap.add_argument("--charts", default="", metavar="DOMAINS",
+                    help="also render review charts for this run: all, or perf,dam_flood,logistics,ecology_flood,power "
+                         "(off by default: pick the charts the question needs)")
     ap.add_argument("--exe", help="run this binary instead (implies --no-build)")
     ap.add_argument("--min-secs", type=int, default=None,
                     help="run at least this long (default 360 s: with opt-level 1 both builds reach --ticks in ~1 min, "
@@ -417,7 +421,8 @@ def main() -> None:
         )
         s = summarise_log(lines)
         scored = score(t0)
-        scored += render_charts(_DUMP, f"{a.scene}_{seeds[0]}" + ("_release" if a.release else ""))
+        if a.charts:
+            scored += render_charts(_DUMP, f"{a.scene}_{seeds[0]}" + ("_release" if a.release else ""), a.charts)
 
         md = [
             f"# playcheck  {'release' if a.release else 'debug'} exe={exe.name} seed={seeds[0]} "
@@ -463,7 +468,8 @@ def main() -> None:
             dest = _OUT / f"dump_{seed}.json"
             shutil.copy2(_DUMP, dest)
             say(f"kept {dest}")
-            scored += render_charts(dest, f"{a.scene}_{seed}" + ("_release" if a.release else ""))
+            if a.charts:
+                scored += render_charts(dest, f"{a.scene}_{seed}" + ("_release" if a.release else ""), a.charts)
         summaries.append(f"## seed {seed}")
         summaries.append(f"panics: {len(s['panics'])}")
         summaries += [f"  {l}" for l in scored[-20:]]

@@ -12,7 +12,7 @@ python tools/sim_review/charts_all.py                                   # latest
 python tools/sim_review/charts_all.py --dump debug_runs/sim_review/dump_1234.json --label seed1234
 ```
 
-`playcheck.py` runs it after scoring (label `<scene>_<seed>[_release]`). Agents use the MCP tools
+Not every run: pass `playcheck.py --charts perf,dam_flood` (or `all`) when a run needs charts (label `<scene>_<seed>[_release]`). New chart kinds and the backlog: `src/dev/plan_review_charts_v1.md`. Agents use the MCP tools
 `sim_review_charts` (render) and `sim_review_list_charts` (list) on the `rust-engine-art` server.
 
 | Folder | What | Made by |

@@ -22,7 +22,7 @@ $env:RUST_ENGINE_SIM_DUMP="1"; cargo run -p proc_A_dine01    # debug only -> sim
 python tools/sim_review/score_dump.py                        # -> debug_runs/sim_review/matrix.json + dashboard.html
 python tools/sim_review/playcheck.py                         # build + game + capture + score in one go
 python tools/sim_review/playcheck.py --scene dam             # DamFlood benchmark
-python tools/sim_review/charts_all.py                        # matplotlib charts -> charts/<domain>/<label>/ (also run by playcheck; MCP: sim_review_charts)
+python tools/sim_review/charts_all.py                        # matplotlib charts -> charts/<domain>/<label>/ (opt-in: playcheck --charts; MCP sim_review_charts; plan src/dev/plan_review_charts_v1.md)
 ```
 
 Unit tests: `cargo test -p proc_A_dine01 --lib` (filter by module, e.g. `construction::`, `dam_flood`).
