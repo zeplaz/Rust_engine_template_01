@@ -280,6 +280,7 @@ pub fn dump_economy_section(
             "workforce": inputs.map(|i| i.workforce),
             "power": inputs.map(|i| i.power),
             "power_state": inputs.map(|i| format!("{:?}", i.power_state)),
+            "grid_fed": inputs.map(|i| i.grid_fed),
         }));
         if state.starved {
             starved += 1;

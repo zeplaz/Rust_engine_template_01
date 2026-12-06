@@ -37,6 +37,8 @@ pub fn dump_power_section(
         Option<&SiteFootprint>,
         Option<&BuildingDefinitionRef>,
     )>,
+    build: Option<Res<crate::construction::PowerGridBuildLog>>,
+    starts: Option<Res<crate::entities::production::power::PlantStartBook>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -114,6 +116,16 @@ pub fn dump_power_section(
             "nodes_key_x_z_powered_out": nodes,
             "edges_ax_az_bx_bz_v": edges,
             "buildings": rows,
+            // Who laid the grid (requests through the line commit) and plants brought online.
+            "build": build.as_deref().map(|b| json!({
+                "requests": b.requests,
+                "links_ai": b.links_ai,
+                "links_scenario": b.links_scenario,
+                "links_prebuilt": b.links_prebuilt,
+                "length_m_lv_mv_hv": b.length_m,
+            })),
+            "plants_starting": starts.as_deref().map(|s| s.starting.len()),
+            "plants_started_total": starts.as_deref().map(|s| s.started_total),
         }),
     );
 }

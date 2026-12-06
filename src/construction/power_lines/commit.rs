@@ -1,4 +1,9 @@
 //! Commit validated power line segments → [`UtilityNetworkSnapshot`] + [`UtilityGraph`].
+//!
+//! Units: node **keys** name a 1 m cell (`pwr_<x>_<z>` in metres — what the attach book, blast
+//! damage and dumps read); [`UtilityGraphNode::position`](crate::infrastructure::UtilityGraphNode)
+//! is the map coordinate in 16 m tiles (what the line tool, snap, overlays and renderers read).
+//! Segments arrive in tiles (the tool's frame) and are keyed in metres here.
 
 use bevy::prelude::*;
 
@@ -12,38 +17,48 @@ use crate::infrastructure::utility::{
 use super::placement::ActivePowerLinePlacement;
 use super::works::{register_power_link_works, PowerLineWorksBook};
 
+/// Pole key for a point in **metres** (world XZ in `x` / `z`).
 #[must_use]
 pub fn node_key_for_world(p: Vec3) -> String {
     format!("pwr_{}_{}", p.x.floor() as i32, p.z.floor() as i32)
 }
 
+/// Metre cell centre a key names (`None` for keys without a cell).
 #[must_use]
-pub fn node_position_from_key(key: &str) -> Vec2 {
+pub fn node_metres_from_key(key: &str) -> Option<Vec2> {
     for prefix in ["pwr_", "plant_", "sub_", "xfmr_"] {
         if let Some(rest) = key.strip_prefix(prefix) {
             let mut parts = rest.split('_');
             if let (Some(xs), Some(zs)) = (parts.next(), parts.next()) {
                 if let (Ok(x), Ok(z)) = (xs.parse::<i32>(), zs.parse::<i32>()) {
-                    return Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
+                    return Some(Vec2::new(x as f32 + 0.5, z as f32 + 0.5));
                 }
             }
         }
     }
-    Vec2::ZERO
+    None
 }
 
-/// Prefer an existing facility node (`plant_`/`sub_`/`xfmr_`) at the tile, else `pwr_`.
+/// Map position (16 m tiles) of a node key's metre cell; `Vec2::ZERO` for unkeyed nodes.
+#[must_use]
+pub fn node_position_from_key(key: &str) -> Vec2 {
+    node_metres_from_key(key).map_or(Vec2::ZERO, |m| m / TILE_METRES_GAMEPLAY)
+}
+
+/// Prefer an existing facility node (`plant_`/`sub_`/`xfmr_`) in the metre cell under `p`
+/// (a tool point in **tiles**), else a `pwr_` pole there.
 #[must_use]
 pub fn resolve_endpoint_key_at(snap: &UtilityNetworkSnapshot, p: Vec3) -> String {
-    let x = p.x.floor() as i32;
-    let z = p.z.floor() as i32;
+    let m = p * TILE_METRES_GAMEPLAY;
+    let x = m.x.floor() as i32;
+    let z = m.z.floor() as i32;
     for prefix in ["plant", "sub", "xfmr", "pwr"] {
         let key = format!("{prefix}_{x}_{z}");
         if snap.nodes.iter().any(|n| n == &key) {
             return key;
         }
     }
-    node_key_for_world(p)
+    node_key_for_world(m)
 }
 
 fn next_link_id(snap: &UtilityNetworkSnapshot) -> u64 {
@@ -64,10 +79,9 @@ fn ensure_node(snap: &mut UtilityNetworkSnapshot, key: &str) {
 
 /// PG-1 / J-3: if `key` lands mid-span on an existing power edge, split that edge at the tee.
 fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str) {
-    let at = node_position_from_key(key);
-    if at == Vec2::ZERO && !key.starts_with("pwr_0_0") {
+    let Some(at) = node_metres_from_key(key).map(|m| m / TILE_METRES_GAMEPLAY) else {
         return;
-    }
+    };
     let mut split: Option<(usize, u64, String, String, VoltageClass)> = None;
     for (ei, edge) in snap.edges.iter().enumerate() {
         if !edge.utility_type.eq_ignore_ascii_case("power")
@@ -134,7 +148,7 @@ pub fn commit_power_line_to_utility_graph(
     commit_power_line_to_utility_graph_with_works(placement, snap, graph, None, voltage);
 }
 
-/// Same as [`commit_power_line_to_utility_graph`], optionally charging works.
+/// Same as [`commit_power_line_to_utility_graph`], optionally charging works (player-owned).
 pub fn commit_power_line_to_utility_graph_with_works(
     placement: &mut ActivePowerLinePlacement,
     snap: &mut UtilityNetworkSnapshot,
@@ -162,7 +176,7 @@ pub fn commit_power_line_for_owner(
     placement: &mut ActivePowerLinePlacement,
     snap: &mut UtilityNetworkSnapshot,
     graph: &mut UtilityGraph,
-    mut works: Option<&mut PowerLineWorksBook>,
+    works: Option<&mut PowerLineWorksBook>,
     voltage: VoltageClass,
     who: PowerCommitOwner,
 ) {
@@ -176,10 +190,36 @@ pub fn commit_power_line_for_owner(
     {
         return;
     }
+    // `commit_power_segments` takes tool-frame tiles; metre points (service drops) scale down.
+    let segments: Vec<_> = placement
+        .generated_segments
+        .iter()
+        .cloned()
+        .map(|mut seg| {
+            seg.start *= to_tiles;
+            seg.end *= to_tiles;
+            seg
+        })
+        .collect();
+    if commit_power_segments(&segments, snap, graph, works, voltage, who.owner) > 0 {
+        placement.clear_path();
+    }
+}
 
-    let segments: Vec<_> = placement.generated_segments.clone();
+/// The one power-line commit (player tool, scripted / AI requests, prebuilt grids): each segment
+/// (tool frame, **tiles**) becomes a link keyed in metres; mid-span tees split existing links;
+/// with `works`, each link gets a bill billed to `owner` and conducts only once supplied.
+/// Returns links added; rehydrates [`UtilityGraph`] when any were.
+pub fn commit_power_segments(
+    segments: &[super::placement::PowerLineSegmentPreview],
+    snap: &mut UtilityNetworkSnapshot,
+    graph: &mut UtilityGraph,
+    mut works: Option<&mut PowerLineWorksBook>,
+    voltage: VoltageClass,
+    owner: OwnerId,
+) -> u32 {
     let mut added = 0_u32;
-    for seg in &segments {
+    for seg in segments.iter().filter(|s| s.valid) {
         let head_key = resolve_endpoint_key_at(snap, seg.start);
         let tail_key = resolve_endpoint_key_at(snap, seg.end);
         if head_key == tail_key {
@@ -202,30 +242,28 @@ pub fn commit_power_line_for_owner(
             register_power_link_works(
                 book,
                 link_id,
-                Vec2::new(seg.start.x, seg.start.z) * to_tiles,
-                Vec2::new(seg.end.x, seg.end.z) * to_tiles,
+                Vec2::new(seg.start.x, seg.start.z),
+                Vec2::new(seg.end.x, seg.end.z),
                 voltage,
-                who.owner,
+                owner,
             );
         }
         added = added.saturating_add(1);
     }
-    if added == 0 {
-        return;
+    if added > 0 {
+        rehydrate_power_graph(snap, graph);
     }
+    added
+}
 
+/// Rebuild the live graph from the snapshot with keyed nodes placed at their map tiles.
+pub fn rehydrate_power_graph(snap: &UtilityNetworkSnapshot, graph: &mut UtilityGraph) {
     *graph = hydrate_utility_graph_from_snapshot(snap);
     for node in &mut graph.nodes {
-        if node.key.starts_with("pwr_")
-            || node.key.starts_with("plant_")
-            || node.key.starts_with("sub_")
-            || node.key.starts_with("xfmr_")
-        {
+        if node_metres_from_key(&node.key).is_some() {
             node.position = node_position_from_key(&node.key);
         }
     }
-
-    placement.clear_path();
 }
 
 #[cfg(test)]
@@ -255,6 +293,10 @@ mod tests {
         );
         assert_eq!(snap.edges.len(), before + 1);
         assert!(graph.power_edges.len() > 2);
+        // Tool tiles (1.5, 1.5) → (5.5, 1.5) are keyed in metres; positions stay in tiles.
+        assert!(snap.nodes.iter().any(|n| n == "pwr_24_24") && snap.nodes.iter().any(|n| n == "pwr_88_24"));
+        let pole = graph.nodes.iter().find(|n| n.key == "pwr_88_24").unwrap();
+        assert!((pole.position - Vec2::new(88.5, 24.5) / TILE_METRES_GAMEPLAY).length() < 1e-4);
         assert!(placement.control_points.is_empty());
     }
 
@@ -297,12 +339,13 @@ mod tests {
     #[test]
     fn grid_collapsed_span_keeps_the_draft() {
         let mut placement = ActivePowerLinePlacement::default();
+        // Both ends in the same 1 m cell (tiles 0.20 / 0.24 → 3.2 m / 3.84 m).
         placement.control_points.push(Vec3::new(0.2, 0.0, 0.2));
         placement
             .generated_segments
             .push(super::super::placement::PowerLineSegmentPreview {
                 start: Vec3::new(0.2, 0.0, 0.2),
-                end: Vec3::new(0.8, 0.0, 0.2),
+                end: Vec3::new(0.24, 0.0, 0.2),
                 valid: true,
             });
         let mut snap = fixture_utility_network_snapshot();
@@ -324,11 +367,12 @@ mod tests {
     fn mid_span_tee_splits_existing_edge() {
         let mut snap = UtilityNetworkSnapshot {
             schema_version: crate::infrastructure::UTILITY_NETWORK_SCHEMA_V1,
-            nodes: vec!["plant_0_0".into(), "pwr_10_0".into()],
+            // Keys in metres: a 160 m (10 tile) HV span along z = 0.
+            nodes: vec!["plant_0_0".into(), "pwr_160_0".into()],
             edges: vec![UtilityLink {
                 id: 10,
                 head: "plant_0_0".into(),
-                tail: "pwr_10_0".into(),
+                tail: "pwr_160_0".into(),
                 utility_type: "power".into(),
             }],
             power_lines: vec![PowerLine {
@@ -340,8 +384,9 @@ mod tests {
         let mut placement = ActivePowerLinePlacement::default();
         placement.generated_segments.push(
             super::super::placement::PowerLineSegmentPreview {
-                start: Vec3::new(5.5, 0.0, 0.5),
-                end: Vec3::new(5.5, 0.0, 6.5),
+                // Tool frame (tiles): from mid-span (80 m) out to (80 m, 96 m).
+                start: Vec3::new(5.0, 0.0, 0.03),
+                end: Vec3::new(5.0, 0.0, 6.0),
                 valid: true,
             },
         );
@@ -357,7 +402,7 @@ mod tests {
         assert!(!works.works.is_empty(), "PG-2 works registered");
         assert!(works.works.values().any(|w| !w.supplied()));
         assert!(
-            snap.nodes.iter().any(|n| n == "pwr_5_0"),
+            snap.nodes.iter().any(|n| n == "pwr_80_0"),
             "tee node present: {:?}",
             snap.nodes
         );

@@ -1,5 +1,6 @@
 pub mod capabilities;
 pub mod components;
+pub mod dispatch;
 pub mod failure_modes;
 pub mod flow;
 #[cfg(test)]
@@ -24,6 +25,7 @@ pub use flow::{
     compute_power_flow, compute_power_flow_system, line_rating_mw, merit_rank, BuildingPowerState,
     ElementLoading, FlowLoad, FlowSource, IslandFlow, PowerFlowBook,
 };
+pub use dispatch::{dispatch_power_plants_system, start_up_seconds, PlantStartBook};
 pub use grid_topology::{emit_grid_overload_signals, GridOverloadEvent};
 pub use trips::{update_power_trips_system, GridElement, PowerTripBook, PowerTripEvent};
 pub use plant_definition::{CoolingIntakeSpec, NuclearFailureProfile, PlantDefinition};

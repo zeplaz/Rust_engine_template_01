@@ -87,6 +87,22 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
                 .count() as f64
         }),
     );
+    // Plants a grid has reached (latched) and plants fully served by it this pass.
+    put(
+        "plants_on_grid",
+        plants.map(|p| p.iter().filter(|r| r.get("grid_fed").and_then(Value::as_bool) == Some(true)).count() as f64),
+    );
+    put(
+        "plants_grid_powered",
+        plants.map(|p| {
+            p.iter()
+                .filter(|r| {
+                    r.get("grid_fed").and_then(Value::as_bool) == Some(true)
+                        && r.get("power_state").and_then(Value::as_str) == Some("Connected")
+                })
+                .count() as f64
+        }),
+    );
     put("produced_total", num(dump, "economy", "produced_total"));
     put("depot_stock", num(dump, "economy", "depot_stock_units"));
     // Logistics.

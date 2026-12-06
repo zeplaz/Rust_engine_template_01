@@ -59,6 +59,12 @@ pub struct ScenarioMapV1 {
     pub formations: Vec<ScenarioFormationV1>,
     #[serde(default)]
     pub camera: Option<ScenarioCameraFocusV1>,
+    /// Map-start plants and towns come wired: the prebuilt grid layer
+    /// ([`crate::construction::PrebuiltInfrastructure`]) lays plant ─HV─ substation ─LV─ loads
+    /// through the power-line commit once the initial sites settle. Off: a fresh map, grids
+    /// come from whoever builds them.
+    #[serde(default)]
+    pub prebuilt_power_grid: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, Reflect)]
@@ -220,6 +226,7 @@ pub fn apply_scenario_map_initial_sites(
     commands: &mut Commands,
     commit: &mut MessageWriter<CommitConstructionSiteEvent>,
 ) {
+    commands.insert_resource(crate::construction::PrebuiltInfrastructure { power: map.prebuilt_power_grid });
     if map.initial_sites.is_empty() {
         return;
     }

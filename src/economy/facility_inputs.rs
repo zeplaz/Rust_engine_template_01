@@ -14,14 +14,16 @@
 //!   A connected facility that draws no power (no `ElectricalComponent`) is fully supplied.
 //!
 //! A model that is not loaded does not constrain: no towns in the book means workforce is
-//! unmodelled (ratio 1), and no power graph means power is unmodelled (ratio 1).
+//! unmodelled (ratio 1). Power limits a facility once it is **grid-fed**: the first time its
+//! island carries generation it latches [`FacilityInputs::grid_fed`], and from then on it lives
+//! on the grid (a struck substation or a cut feeder starves it). A facility no grid has reached
+//! runs off-grid (ratio 1), so one faction laying lines never darkens everyone else's buildings.
 
 use bevy::prelude::*;
 
 use crate::construction::BuildingDefinitionRegistry;
 use crate::economy::resource_flow::ResourceFlowNode;
 use crate::entities::production::power::PowerFlowBook;
-use crate::infrastructure::utility::UtilityGraph;
 use crate::infrastructure::{UtilityConnection, UtilityNetworkKind};
 use crate::strategic::{TownBook, TownRecord};
 
@@ -53,6 +55,8 @@ pub struct FacilityInputs {
     /// town within commute range).
     pub town: Option<(String, f32)>,
     pub power_state: PowerState,
+    /// A grid has energised this facility at least once (latched): power now limits it.
+    pub grid_fed: bool,
 }
 
 impl Default for FacilityInputs {
@@ -62,6 +66,7 @@ impl Default for FacilityInputs {
             power: 1.0,
             town: None,
             power_state: PowerState::Unmodelled,
+            grid_fed: false,
         }
     }
 }
@@ -100,15 +105,27 @@ fn nearest_town<'a>(towns: &'a TownBook, at: Option<&Transform>) -> Option<&'a T
         .map(|(town, _)| town)
 }
 
-/// Power share and state for one facility (see module docs).
+/// Does the facility's island carry generation this pass?
+#[must_use]
+pub fn energised_by_grid(flow: Option<&PowerFlowBook>, entity: Entity) -> bool {
+    flow.is_some_and(|f| {
+        f.building(entity)
+            .and_then(|b| b.island)
+            .and_then(|i| f.island(i))
+            .is_some_and(|i| i.supply_total_mw() > f32::EPSILON)
+    })
+}
+
+/// Power share and state for one facility (see module docs). `grid_fed`: latched
+/// [`FacilityInputs::grid_fed`]; an off-grid facility is not limited.
 #[must_use]
 pub fn facility_power(
-    power_modelled: bool,
+    grid_fed: bool,
     conn: Option<&UtilityConnection>,
     flow: Option<&PowerFlowBook>,
     entity: Entity,
 ) -> (f32, PowerState) {
-    if !power_modelled {
+    if !grid_fed {
         return (1.0, PowerState::Unmodelled);
     }
     match conn.filter(|c| c.kind == UtilityNetworkKind::Power) {
@@ -119,7 +136,9 @@ pub fn facility_power(
             Some(b) if b.island.is_none() => (0.0, PowerState::Disconnected),
             Some(b) => {
                 let r = b.served_ratio();
-                if r < 1.0 - 1e-4 {
+                if r <= f32::EPSILON {
+                    (0.0, PowerState::Disconnected)
+                } else if r < 1.0 - 1e-4 {
                     (r, PowerState::Overloaded)
                 } else {
                     (1.0, PowerState::Connected)
@@ -134,7 +153,6 @@ pub fn facility_power(
 pub fn update_facility_inputs_system(
     mut commands: Commands,
     towns: Option<Res<TownBook>>,
-    utility: Option<Res<UtilityGraph>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
     flow: Option<Res<PowerFlowBook>>,
     mut nodes: Query<(
@@ -166,7 +184,6 @@ pub fn update_facility_inputs_system(
             }
         }
     }
-    let power_modelled = utility.as_deref().is_some_and(|u| !u.nodes.is_empty());
 
     for (entity, node, t, conn, current) in &mut nodes {
         let workers = workers_of(&node.catalog_id);
@@ -186,8 +203,9 @@ pub fn update_facility_inputs_system(
                 (town_labour_pool(town.population, town.jobs) / demand).clamp(0.0, 1.0)
             }),
         };
-        let (power, power_state) = facility_power(power_modelled, conn, flow.as_deref(), entity);
-        let next = FacilityInputs { workforce, power, town, power_state };
+        let grid_fed = current.as_ref().is_some_and(|c| c.grid_fed) || energised_by_grid(flow.as_deref(), entity);
+        let (power, power_state) = facility_power(grid_fed, conn, flow.as_deref(), entity);
+        let next = FacilityInputs { workforce, power, town, power_state, grid_fed };
         match current {
             Some(mut c) => {
                 if *c != next {
@@ -221,7 +239,21 @@ mod tests {
         assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (1.0, PowerState::Connected));
         flow.buildings.insert(e, state(0.5));
         assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (0.25, PowerState::Overloaded));
+        flow.buildings.insert(e, state(0.0));
+        assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (0.0, PowerState::Disconnected), "island with nothing to give");
         flow.buildings.insert(e, BuildingPowerState { island: None, demand_mw: 2.0, ..Default::default() });
         assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (0.0, PowerState::Disconnected));
+    }
+
+    #[test]
+    fn grid_fed_latches_on_the_first_energised_pass() {
+        let e = Entity::from_bits(7);
+        let mut flow = PowerFlowBook::default();
+        assert!(!energised_by_grid(Some(&flow), e), "not on any island");
+        flow.buildings.insert(e, BuildingPowerState { island: Some(3), demand_mw: 1.0, ..Default::default() });
+        flow.islands.push(crate::entities::production::power::IslandFlow { id: 3, ..Default::default() });
+        assert!(!energised_by_grid(Some(&flow), e), "island with no generation (lines still under works)");
+        flow.islands[0].supply_mw.insert("Coal".into(), 650.0);
+        assert!(energised_by_grid(Some(&flow), e));
     }
 }
