@@ -1,29 +1,63 @@
-//! PG-9: power flow by source type over the utility graph.
+//! PG-9: power flow by source type over the utility graph — the one supply model.
 //!
-//! Islands are the connected parts of the conducting graph (open links removed, plant / sub /
-//! xfmr yards fused by their [`PowerBus`](crate::infrastructure::PowerBus)). Each island pools
-//! the available output of its plants (`PowerPlant::current_output`, MW) and serves the
-//! demand (`ElectricalComponent::current_load`, MW) of loads whose node is energised
-//! ([`PowerAttachBook::powered`], which applies the voltage rules). Short of supply, every
-//! load on the island gets the same served share.
+//! Islands are the connected parts of the conducting graph (open or tripped links removed,
+//! plant / sub / xfmr yards fused by their [`PowerBus`](crate::infrastructure::PowerBus)). Each
+//! island pools the available output of its plants (`PowerPlant::current_output`, MW) against the
+//! demand (`ElectricalComponent::base_load`, MW) of loads whose node is energised
+//! ([`PowerAttachBook::powered`], which applies the voltage rules).
 //!
-//! Line flows: each served load draws its MW back to the nearest plant along a breadth-first
-//! tree rooted at the island's plants, and every island line carries the island's source mix
-//! (proportional sharing). It is a readable estimate, not an AC load flow.
+//! Short of supply, an island first **sheds** whole loads by priority (the lowest
+//! [`FlowLoad::shed_rank`] first, ties: the newer entity first; unranked loads are never shed),
+//! then rations what is left evenly. Supply is **dispatched in merit order**
+//! ([`merit_rank`]): solar / wind as available, then hydro / nuclear / geothermal base load, then
+//! coal / biomass, then gas / oil peaking.
 //!
-//! [`compute_power_flow_system`] is the one writer of [`PowerFlowBook`]; render / UI / dump
-//! read it (e.g. stand-in building lights read [`PowerFlowBook::building`]).
+//! Line flows: each served load draws its MW back to the nearest *dispatched* plant along a
+//! breadth-first tree rooted at those plants. Every link and every rated sub / xfmr yard on that
+//! path carries it. Each element's MW is published beside its rating ([`line_rating_mw`],
+//! `transfer_capacity_mva` for yards) so protection ([`super::trips`]) can trip what runs over.
+//! It is a readable estimate, not an AC load flow.
+//!
+//! [`compute_power_flow_system`] is the one writer of [`PowerFlowBook`]; facility inputs,
+//! electrical loads, protection, lights, render, UI and the dump read it.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use bevy::prelude::*;
 
+use crate::construction::BuildingDefinitionRegistry;
+use crate::economy::IndustrialSupplyChainMembership;
+use crate::infrastructure::utility::PowerBusRole;
 use crate::infrastructure::{
-    PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind,
+    PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind, VoltageClass,
 };
+use crate::strategic::PlannedSite;
 
 use super::components::{ElectricalComponent, PowerPlant};
 use super::power_states::PowerPlantType;
+
+/// Thermal rating of one line by voltage class (MW). Game loads are `power_consumption / 100`
+/// MW (0.1–2 MW a building), yards 40–120 MVA, plants 3–1100 MW.
+#[must_use]
+pub fn line_rating_mw(voltage: VoltageClass) -> f32 {
+    match voltage {
+        VoltageClass::Low => 20.0,
+        VoltageClass::Medium => 120.0,
+        VoltageClass::High => 1200.0,
+    }
+}
+
+/// Dispatch order: lower runs first. Variable renewables are taken as available, base load
+/// follows, peaking plants fill the rest.
+#[must_use]
+pub fn merit_rank(kind: PowerPlantType) -> u8 {
+    match kind {
+        PowerPlantType::Solar | PowerPlantType::Wind => 0,
+        PowerPlantType::Hydro | PowerPlantType::Nuclear | PowerPlantType::Geothermal => 1,
+        PowerPlantType::Coal | PowerPlantType::Biomass => 2,
+        PowerPlantType::Gas | PowerPlantType::Oil => 3,
+    }
+}
 
 /// One electrically connected part of the grid.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,9 +66,14 @@ pub struct IslandFlow {
     pub node_count: usize,
     /// Available generation by source type (MW), e.g. `"Coal" -> 600.0`.
     pub supply_mw: BTreeMap<String, f32>,
+    /// Generation actually dispatched by source type (MW, merit order); sums to `served_mw`.
+    pub dispatch_mw: BTreeMap<String, f32>,
     /// Demand of every load attached to the island (MW), energised or not.
     pub demand_mw: f32,
     pub served_mw: f32,
+    /// Demand dropped by priority shedding (MW) and how many loads that was.
+    pub shed_mw: f32,
+    pub shed_loads: usize,
     pub plants: usize,
     pub loads: usize,
 }
@@ -54,6 +93,16 @@ impl IslandFlow {
         }
         self.supply_mw.iter().map(|(k, v)| (k.clone(), v / total)).collect()
     }
+
+    /// `served / demand` over the island (1 with no demand).
+    #[must_use]
+    pub fn served_share(&self) -> f32 {
+        if self.demand_mw <= f32::EPSILON {
+            1.0
+        } else {
+            (self.served_mw / self.demand_mw).clamp(0.0, 1.0)
+        }
+    }
 }
 
 /// What a building sees of the grid this pass.
@@ -65,6 +114,10 @@ pub struct BuildingPowerState {
     pub served_mw: f32,
     /// A plant (source) rather than a load.
     pub source: bool,
+    /// Sources: MW this plant is dispatched for (merit order). Loads: 0.
+    pub dispatched_mw: f32,
+    /// Loads: dropped by priority shedding this pass.
+    pub shed: bool,
 }
 
 impl BuildingPowerState {
@@ -81,6 +134,21 @@ impl BuildingPowerState {
     }
 }
 
+/// Loading of a rated element this pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ElementLoading {
+    pub mw: f32,
+    /// 0 = unrated.
+    pub rating_mw: f32,
+}
+
+impl ElementLoading {
+    #[must_use]
+    pub fn overloaded(&self) -> bool {
+        self.rating_mw > f32::EPSILON && self.mw > self.rating_mw
+    }
+}
+
 #[derive(Resource, Debug, Default)]
 pub struct PowerFlowBook {
     /// Islands that hold at least one plant or load, by id.
@@ -88,6 +156,10 @@ pub struct PowerFlowBook {
     pub island_of_node: HashMap<u64, u32>,
     /// MW carried per power link (`UtilityGraphEdge::link_id`), all sources.
     pub link_mw: HashMap<u64, f32>,
+    /// Links carrying flow, with their rating ([`line_rating_mw`]).
+    pub link_loading: HashMap<u64, ElementLoading>,
+    /// Sub / xfmr yards carrying flow, by owning building, with `transfer_capacity_mva`.
+    pub yard_loading: HashMap<Entity, ElementLoading>,
     pub buildings: HashMap<Entity, BuildingPowerState>,
 }
 
@@ -116,10 +188,28 @@ pub struct FlowSource {
 pub struct FlowLoad {
     pub entity: Entity,
     pub demand_mw: f32,
+    /// Shedding priority: lower drops first; `None` is never shed.
+    pub shed_rank: Option<u8>,
 }
 
 fn finite_mw(v: f32) -> f32 {
     if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
+/// A step in the conducting graph: along a line, or across a yard bus.
+#[derive(Clone, Copy, Debug)]
+enum Hop {
+    Link(u64),
+    Bus(usize),
+}
+
+struct LoadAt {
+    entity: Entity,
+    node: u64,
+    island: u32,
+    demand: f32,
+    live: bool,
+    rank: Option<u8>,
 }
 
 /// Pure flow pass (see module docs).
@@ -130,20 +220,22 @@ pub fn compute_power_flow(
     sources: &[FlowSource],
     loads: &[FlowLoad],
 ) -> PowerFlowBook {
-    // Conducting adjacency: open links dropped; yard buses fused (link None).
-    let mut adj: HashMap<u64, Vec<(u64, Option<u64>)>> = HashMap::new();
+    // Conducting adjacency: open links dropped; yard buses fused.
+    let mut adj: HashMap<u64, Vec<(u64, Hop)>> = HashMap::new();
+    let mut voltage_of: HashMap<u64, VoltageClass> = HashMap::new();
     for e in &utility.power_edges {
         if attach.blocked_links.contains(&e.link_id) || e.from == e.to {
             continue;
         }
-        adj.entry(e.from).or_default().push((e.to, Some(e.link_id)));
-        adj.entry(e.to).or_default().push((e.from, Some(e.link_id)));
+        voltage_of.insert(e.link_id, e.voltage);
+        adj.entry(e.from).or_default().push((e.to, Hop::Link(e.link_id)));
+        adj.entry(e.to).or_default().push((e.from, Hop::Link(e.link_id)));
     }
-    for bus in &attach.buses {
+    for (i, bus) in attach.buses.iter().enumerate() {
         if let Some((&first, rest)) = bus.node_ids.split_first() {
             for &n in rest {
-                adj.entry(first).or_default().push((n, None));
-                adj.entry(n).or_default().push((first, None));
+                adj.entry(first).or_default().push((n, Hop::Bus(i)));
+                adj.entry(n).or_default().push((first, Hop::Bus(i)));
             }
         }
     }
@@ -182,13 +274,13 @@ pub fn compute_power_flow(
     };
 
     // Sources: their yard's first node.
-    let mut roots: BTreeMap<u32, Vec<u64>> = BTreeMap::new();
+    let mut source_at: Vec<(FlowSource, u64, u32)> = Vec::new();
     for s in sources {
         let node = attach.attach.get(&s.entity).and_then(|ids| ids.first().copied());
         let island = node.and_then(|n| book.island_of_node.get(&n).copied());
         book.buildings.insert(
             s.entity,
-            BuildingPowerState { island, demand_mw: 0.0, served_mw: 0.0, source: true },
+            BuildingPowerState { island, source: true, ..Default::default() },
         );
         let (Some(node), Some(id)) = (node, island) else {
             continue;
@@ -197,11 +289,11 @@ pub fn compute_power_flow(
         let isl = islands.get_mut(&id).expect("inserted");
         isl.plants += 1;
         *isl.supply_mw.entry(format!("{:?}", s.kind)).or_insert(0.0) += finite_mw(s.available_mw);
-        roots.entry(id).or_default().push(node);
+        source_at.push((*s, node, id));
     }
 
     // Loads: prefer an energised attached node.
-    let mut load_nodes: Vec<(Entity, u64, u32, f32, bool)> = Vec::new();
+    let mut load_at: Vec<LoadAt> = Vec::new();
     for l in loads {
         let ids = attach.attach.get(&l.entity);
         let node = ids.and_then(|ids| {
@@ -211,7 +303,7 @@ pub fn compute_power_flow(
         let island = node.and_then(|n| book.island_of_node.get(&n).copied());
         book.buildings.insert(
             l.entity,
-            BuildingPowerState { island, demand_mw: demand, served_mw: 0.0, source: false },
+            BuildingPowerState { island, demand_mw: demand, ..Default::default() },
         );
         let (Some(node), Some(id)) = (node, island) else {
             continue;
@@ -220,61 +312,130 @@ pub fn compute_power_flow(
         let isl = islands.get_mut(&id).expect("inserted");
         isl.loads += 1;
         isl.demand_mw += demand;
-        load_nodes.push((l.entity, node, id, demand, attach.powered.contains(&node)));
+        load_at.push(LoadAt {
+            entity: l.entity,
+            node,
+            island: id,
+            demand,
+            live: attach.powered.contains(&node),
+            rank: l.shed_rank,
+        });
     }
 
-    // Served share per island: supply over energised demand.
-    let mut live_demand: HashMap<u32, f32> = HashMap::new();
-    for &(_, _, id, demand, live) in &load_nodes {
-        if live {
-            *live_demand.entry(id).or_insert(0.0) += demand;
+    // Per island: shed by rank until supply covers live demand, then ration the rest.
+    let mut shed: HashSet<Entity> = HashSet::new();
+    let mut share: HashMap<u32, f32> = HashMap::new();
+    for isl in islands.values_mut() {
+        let supply = isl.supply_total_mw();
+        let mut live: Vec<&LoadAt> =
+            load_at.iter().filter(|l| l.island == isl.id && l.live && l.demand > 0.0).collect();
+        let mut demand: f32 = live.iter().map(|l| l.demand).sum();
+        if demand > supply {
+            live.sort_by(|a, b| {
+                a.rank.cmp(&b.rank).then(b.entity.index().index().cmp(&a.entity.index().index()))
+            });
+            for l in live.iter().filter(|l| l.rank.is_some()) {
+                if demand <= supply {
+                    break;
+                }
+                shed.insert(l.entity);
+                demand -= l.demand;
+                isl.shed_mw += l.demand;
+                isl.shed_loads += 1;
+            }
+        }
+        let s = if demand <= f32::EPSILON { 0.0 } else { (supply / demand).min(1.0) };
+        share.insert(isl.id, s);
+    }
+
+    // Served MW per load.
+    for l in &load_at {
+        let is_shed = shed.contains(&l.entity);
+        let served = if l.live && !is_shed {
+            l.demand * share.get(&l.island).copied().unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        if let Some(b) = book.buildings.get_mut(&l.entity) {
+            b.served_mw = served;
+            b.shed = is_shed;
+        }
+        if let Some(isl) = islands.get_mut(&l.island) {
+            isl.served_mw += served;
         }
     }
-    let share: HashMap<u32, f32> = islands
-        .values()
-        .map(|i| {
-            let d = live_demand.get(&i.id).copied().unwrap_or(0.0);
-            let s = if d <= f32::EPSILON { 0.0 } else { (i.supply_total_mw() / d).min(1.0) };
-            (i.id, s)
-        })
-        .collect();
 
-    // Breadth-first tree from each island's plants, then draw served MW back along it.
-    let mut parent: HashMap<u64, (u64, Option<u64>)> = HashMap::new();
+    // Merit-order dispatch of each island's served MW.
+    source_at.sort_by(|a, b| {
+        merit_rank(a.0.kind)
+            .cmp(&merit_rank(b.0.kind))
+            .then(a.0.entity.to_bits().cmp(&b.0.entity.to_bits()))
+    });
+    let mut remaining: HashMap<u32, f32> = islands.values().map(|i| (i.id, i.served_mw)).collect();
+    let mut roots: Vec<u64> = Vec::new();
+    for (s, node, id) in &source_at {
+        let left = remaining.entry(*id).or_insert(0.0);
+        let take = finite_mw(s.available_mw).min(*left);
+        *left -= take;
+        if let Some(b) = book.buildings.get_mut(&s.entity) {
+            b.dispatched_mw = take;
+        }
+        if take > 0.0 {
+            let isl = islands.get_mut(id).expect("source island");
+            *isl.dispatch_mw.entry(format!("{:?}", s.kind)).or_insert(0.0) += take;
+            roots.push(*node);
+        }
+    }
+
+    // Breadth-first tree from the dispatched plants, then draw served MW back along it.
+    let mut parent: HashMap<u64, (u64, Hop)> = HashMap::new();
     let mut seen: HashSet<u64> = HashSet::new();
     let mut queue: VecDeque<u64> = VecDeque::new();
-    for nodes in roots.values() {
-        for &n in nodes {
-            if seen.insert(n) {
-                queue.push_back(n);
-            }
+    for &n in &roots {
+        if seen.insert(n) {
+            queue.push_back(n);
         }
     }
     while let Some(n) = queue.pop_front() {
-        for &(m, link) in adj.get(&n).into_iter().flatten() {
+        for &(m, hop) in adj.get(&n).into_iter().flatten() {
             if seen.insert(m) {
-                parent.insert(m, (n, link));
+                parent.insert(m, (n, hop));
                 queue.push_back(m);
             }
         }
     }
-    for &(entity, node, id, demand, live) in &load_nodes {
-        let served = if live { demand * share.get(&id).copied().unwrap_or(0.0) } else { 0.0 };
-        if let Some(b) = book.buildings.get_mut(&entity) {
-            b.served_mw = served;
-        }
-        if let Some(isl) = islands.get_mut(&id) {
-            isl.served_mw += served;
-        }
+    let mut bus_mw: HashMap<usize, f32> = HashMap::new();
+    for l in &load_at {
+        let served = book.buildings.get(&l.entity).map_or(0.0, |b| b.served_mw);
         if served <= 0.0 {
             continue;
         }
-        let mut at = node;
-        while let Some(&(up, link)) = parent.get(&at) {
-            if let Some(link) = link {
-                *book.link_mw.entry(link).or_insert(0.0) += served;
+        let mut at = l.node;
+        let mut last_bus = None;
+        while let Some(&(up, hop)) = parent.get(&at) {
+            match hop {
+                Hop::Link(link) => *book.link_mw.entry(link).or_insert(0.0) += served,
+                Hop::Bus(i) if last_bus != Some(i) => {
+                    *bus_mw.entry(i).or_insert(0.0) += served;
+                    last_bus = Some(i);
+                }
+                Hop::Bus(_) => {}
             }
             at = up;
+        }
+    }
+    book.link_loading = book
+        .link_mw
+        .iter()
+        .map(|(&link, &mw)| {
+            let rating = voltage_of.get(&link).map_or(0.0, |v| line_rating_mw(*v));
+            (link, ElementLoading { mw, rating_mw: rating })
+        })
+        .collect();
+    for (i, mw) in bus_mw {
+        let bus = &attach.buses[i];
+        if let (PowerBusRole::Bridge, Some(owner)) = (bus.role, bus.owner) {
+            book.yard_loading.insert(owner, ElementLoading { mw, rating_mw: bus.rating_mw });
         }
     }
     book.islands = islands.into_values().collect();
@@ -282,11 +443,22 @@ pub fn compute_power_flow(
 }
 
 /// Rebuild [`PowerFlowBook`] from plants, loads and the published attachment.
+#[allow(clippy::type_complexity)]
 pub fn compute_power_flow_system(
     utility: Option<Res<UtilityGraph>>,
     attach: Option<Res<PowerAttachBook>>,
+    registry: Option<Res<BuildingDefinitionRegistry>>,
     plants: Query<(Entity, &PowerPlant)>,
-    loads: Query<(Entity, &ElectricalComponent, &UtilityConnection), Without<PowerPlant>>,
+    loads: Query<
+        (
+            Entity,
+            &ElectricalComponent,
+            &UtilityConnection,
+            Option<&PlannedSite>,
+            Option<&IndustrialSupplyChainMembership>,
+        ),
+        Without<PowerPlant>,
+    >,
     mut book: ResMut<PowerFlowBook>,
 ) {
     let (Some(utility), Some(attach)) = (utility, attach) else {
@@ -303,8 +475,14 @@ pub fn compute_power_flow_system(
         .collect();
     let demand: Vec<FlowLoad> = loads
         .iter()
-        .filter(|(_, _, c)| c.kind == UtilityNetworkKind::Power)
-        .map(|(entity, e, _)| FlowLoad { entity, demand_mw: e.current_load })
+        .filter(|(_, _, c, _, _)| c.kind == UtilityNetworkKind::Power)
+        .map(|(entity, e, _, planned, membership)| FlowLoad {
+            entity,
+            demand_mw: e.base_load,
+            shed_rank: registry.as_deref().and_then(|r| {
+                super::systems::resolve_overload_shed_rank(r, planned, membership)
+            }),
+        })
         .collect();
     *book = compute_power_flow(&utility, &attach, &sources, &demand);
 }
@@ -360,8 +538,8 @@ mod tests {
         attach.attach.insert(town_a, vec![id(&g, "pwr_20_0")]);
         attach.attach.insert(town_b, vec![id(&g, "pwr_10_10")]);
         attach.buses = vec![
-            PowerBus { role: PowerBusRole::Plant, node_ids: vec![id(&g, "pwr_0_0")] },
-            PowerBus { role: PowerBusRole::Plant, node_ids: vec![id(&g, "pwr_30_0")] },
+            PowerBus::new(PowerBusRole::Plant, vec![id(&g, "pwr_0_0")]),
+            PowerBus::new(PowerBusRole::Plant, vec![id(&g, "pwr_30_0")]),
         ];
         attach.blocked_links = blocked.iter().copied().collect();
         attach.powered = powered_utility_node_ids_with_buses(
@@ -379,8 +557,8 @@ mod tests {
             FlowSource { entity: e[1], kind: PowerPlantType::Wind, available_mw: 100.0 },
         ];
         let loads = [
-            FlowLoad { entity: e[2], demand_mw: 150.0 },
-            FlowLoad { entity: e[3], demand_mw: 150.0 },
+            FlowLoad { entity: e[2], demand_mw: 150.0, shed_rank: None },
+            FlowLoad { entity: e[3], demand_mw: 150.0, shed_rank: None },
         ];
         (compute_power_flow(&g, &attach, &sources, &loads), e)
     }
@@ -425,4 +603,74 @@ mod tests {
         let isl = book.island(b.island.unwrap()).unwrap();
         assert_eq!((isl.plants, isl.loads, isl.demand_mw), (0, 1, 150.0));
     }
+
+    #[test]
+    fn short_island_sheds_by_rank_then_rations() {
+        let (g, attach, e) = setup(&[]);
+        // 400 MW of plants against 500 MW of demand on one island.
+        let sources = [
+            FlowSource { entity: e[0], kind: PowerPlantType::Coal, available_mw: 300.0 },
+            FlowSource { entity: e[1], kind: PowerPlantType::Wind, available_mw: 100.0 },
+        ];
+        let loads = [
+            FlowLoad { entity: e[2], demand_mw: 150.0, shed_rank: Some(0) },
+            FlowLoad { entity: e[3], demand_mw: 350.0, shed_rank: None },
+        ];
+        let book = compute_power_flow(&g, &attach, &sources, &loads);
+        let a = book.building(e[2]).unwrap();
+        assert!(a.shed && a.served_mw == 0.0, "the ranked load drops first");
+        assert_eq!(book.building(e[3]).unwrap().served_mw, 350.0, "the rest fits after shedding");
+        assert_eq!((book.islands[0].shed_loads, book.islands[0].shed_mw), (1, 150.0));
+
+        // Unranked loads are never shed: two of them share what there is.
+        let loads = [
+            FlowLoad { entity: e[2], demand_mw: 300.0, shed_rank: None },
+            FlowLoad { entity: e[3], demand_mw: 500.0, shed_rank: None },
+        ];
+        let book = compute_power_flow(&g, &attach, &sources, &loads);
+        assert!((book.building(e[2]).unwrap().served_ratio() - 0.5).abs() < 1e-6);
+        assert!((book.building(e[3]).unwrap().served_ratio() - 0.5).abs() < 1e-6);
+        assert_eq!(book.islands[0].shed_loads, 0);
+    }
+
+    #[test]
+    fn merit_order_takes_wind_first_and_leaves_coal_spare() {
+        let (g, attach, e) = setup(&[]);
+        let sources = [
+            FlowSource { entity: e[0], kind: PowerPlantType::Coal, available_mw: 300.0 },
+            FlowSource { entity: e[1], kind: PowerPlantType::Wind, available_mw: 100.0 },
+        ];
+        let loads = [FlowLoad { entity: e[2], demand_mw: 120.0, shed_rank: None }];
+        let book = compute_power_flow(&g, &attach, &sources, &loads);
+        let isl = &book.islands[0];
+        assert_eq!(isl.dispatch_mw["Wind"], 100.0);
+        assert_eq!(isl.dispatch_mw["Coal"], 20.0);
+        assert_eq!(book.building(e[1]).unwrap().dispatched_mw, 100.0);
+        assert_eq!(book.building(e[0]).unwrap().dispatched_mw, 20.0);
+        assert!(merit_rank(PowerPlantType::Nuclear) < merit_rank(PowerPlantType::Gas));
+        assert!(merit_rank(PowerPlantType::Solar) < merit_rank(PowerPlantType::Hydro));
+    }
+
+    #[test]
+    fn rated_yard_and_lines_publish_their_loading() {
+        let (g, mut attach, e) = setup(&[]);
+        // Town B's node n3 joins n1 through a rated yard (bus over n1 + n3, link 3 open).
+        let yard = Entity::from_bits(99);
+        attach.blocked_links.insert(3);
+        attach.buses.push(
+            PowerBus::new(PowerBusRole::Bridge, vec![id(&g, "pwr_10_0"), id(&g, "pwr_10_10")])
+                .owned(yard, 100.0),
+        );
+        attach.powered = powered_utility_node_ids_with_buses(&g, &attach.blocked_links, &attach.buses);
+        let sources = [FlowSource { entity: e[0], kind: PowerPlantType::Coal, available_mw: 300.0 }];
+        let loads = [FlowLoad { entity: e[3], demand_mw: 110.0, shed_rank: None }];
+        let book = compute_power_flow(&g, &attach, &sources, &loads);
+        let y = book.yard_loading[&yard];
+        assert_eq!((y.mw, y.rating_mw), (110.0, 100.0));
+        assert!(y.overloaded());
+        let l1 = book.link_loading[&1];
+        assert_eq!((l1.mw, l1.rating_mw), (110.0, line_rating_mw(VoltageClass::Medium)));
+        assert!(!l1.overloaded());
+    }
 }
+

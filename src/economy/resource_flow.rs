@@ -524,7 +524,8 @@ impl Plugin for ResourceFlowPlugin {
             .add_systems(
                 Update,
                 (
-                    crate::economy::facility_inputs::update_facility_inputs_system,
+                    crate::economy::facility_inputs::update_facility_inputs_system
+                        .after(crate::entities::production::power::compute_power_flow_system),
                     propagate_resource_flow_system,
                     apply_starvation_to_smelter_system,
                     transformer_thermal_stress_system,

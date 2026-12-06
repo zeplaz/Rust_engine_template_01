@@ -260,7 +260,7 @@ decoys, glide kits), faction variants as data, per-faction research + retooling,
 | AD sites on the grid: `powered` from the site's power connection, 600 s backup generator (`combat/air_defense/site_power.rs`) | coder | **DONE** 12-06 `9cc200c5` |
 | 3D power lines always drawn (dark conductor; overlay = bright), sag pole to pole, edge-on fin | coder | **DONE** 12-06 `91750ba1` — eye check in PixelWorld open |
 | Power tool flags a join onto another voltage without a transformer | coder | **DONE** 12-06 `3fb2ccd9` |
-| Audit 12-06 (roads / connections / power) next slices: auto driveway on building commit · auto LV service drop · 3D road mesh v2 (joined bends, markings, shoulders, junction pads) · one power supply model (`FacilityInputs` from `PowerFlowBook`, port the 3 #69 tests) · line / transformer ratings + overload trips + merit-order dispatch · full-width grading with side slopes · fallback for "no legal assist corridor" · `CorridorLinkBook` HUD dual writer | coder | **OPEN** |
+| Audit 12-06 (roads / connections / power) next slices: auto driveway on building commit · auto LV service drop · 3D road mesh v2 (joined bends, markings, shoulders, junction pads) · ~~one power supply model + ratings / trips / merit order~~ (12-06 PG-10 done, [plan](plan_power_grid_v2.md)) · full-width grading with side slopes · fallback for "no legal assist corridor" · `CorridorLinkBook` HUD dual writer | coder | **OPEN** |
 | Full rubble D-7 repair residual | coder | **OPEN** (deferred) |
 
 ### 5.2 Artist Studio vehicles — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md)

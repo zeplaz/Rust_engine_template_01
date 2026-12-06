@@ -20,6 +20,7 @@ use bevy::prelude::*;
 
 use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole};
 use crate::economy::activation::BuildingDefinitionRef;
+use crate::entities::production::power::PowerTripBook;
 use crate::strategic::SiteFootprint;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -172,6 +173,24 @@ pub enum PowerBusRole {
 pub struct PowerBus {
     pub role: PowerBusRole,
     pub node_ids: Vec<u64>,
+    /// The building whose yard this is (`None` in hand-built test graphs).
+    pub owner: Option<Entity>,
+    /// Yard transfer rating (MW, from `transfer_capacity_mva`); 0 = unrated.
+    pub rating_mw: f32,
+}
+
+impl PowerBus {
+    #[must_use]
+    pub fn new(role: PowerBusRole, node_ids: Vec<u64>) -> Self {
+        Self { role, node_ids, owner: None, rating_mw: 0.0 }
+    }
+
+    #[must_use]
+    pub fn owned(mut self, owner: Entity, rating_mw: f32) -> Self {
+        self.owner = Some(owner);
+        self.rating_mw = if rating_mw.is_finite() { rating_mw.max(0.0) } else { 0.0 };
+        self
+    }
 }
 
 /// Published by [`publish_power_attach_book_system`] (power domain); read-only elsewhere.
@@ -187,6 +206,9 @@ pub struct PowerAttachBook {
     pub blocked_links: HashSet<u64>,
     /// Transformer / substation nodes knocked out (PG-6 / PG-8 strikes).
     pub knocked_out_nodes: HashSet<u64>,
+    /// Lines and yards opened by overload protection ([`PowerTripBook`]).
+    pub tripped_links: HashSet<u64>,
+    pub tripped_yards: HashSet<Entity>,
 }
 
 impl PowerAttachBook {
@@ -210,7 +232,7 @@ pub fn power_bus_for_role(role: UtilityInfrastructureRole, node_ids: Vec<u64>) -
             PowerBusRole::Bridge
         }
     };
-    Some(PowerBus { role, node_ids })
+    Some(PowerBus::new(role, node_ids))
 }
 
 /// Rebuild [`PowerAttachBook`] from the graph and power-attached buildings.
@@ -220,6 +242,7 @@ pub fn publish_power_attach_book_system(
     works: Option<Res<crate::construction::PowerLineWorksBook>>,
     node_damage: Option<Res<crate::construction::PowerNodeDamageBook>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
+    trips: Option<Res<PowerTripBook>>,
     buildings: Query<(
         Entity,
         &Transform,
@@ -234,6 +257,8 @@ pub fn publish_power_attach_book_system(
     book.powered.clear();
     book.blocked_links.clear();
     book.knocked_out_nodes.clear();
+    book.tripped_links.clear();
+    book.tripped_yards.clear();
     let Some(utility) = utility else {
         return;
     };
@@ -248,29 +273,44 @@ pub fn publish_power_attach_book_system(
         }
         let rects = footprint_attach_rects(footprint, tf);
         let ids = index.attach(&rects, POWER_ATTACH_SNAP_M);
-        let role = def_ref.zip(registry.as_deref()).and_then(|(r, reg)| {
-            let def = reg.get(r.catalog_id.as_str())?;
-            UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role)
-        });
+        let def = def_ref.zip(registry.as_deref()).and_then(|(r, reg)| reg.get(r.catalog_id.as_str()));
+        let role = def.and_then(|def| UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role));
+        let bridge = role.is_some_and(|r| r != UtilityInfrastructureRole::PowerPlant);
         // A knocked-out sub/xfmr stops conducting across its yard (PG-6).
-        let knocked_out = ids.iter().any(|id| destroyed.contains(id))
-            && role.is_some_and(|r| r != UtilityInfrastructureRole::PowerPlant);
+        let knocked_out = bridge && ids.iter().any(|id| destroyed.contains(id));
+        // A tripped yard opens its bus and every feeder on its nodes.
+        let tripped = bridge && trips.as_deref().is_some_and(|t| t.yard_tripped(entity));
+        if tripped {
+            book.tripped_yards.insert(entity);
+            book.tripped_links.extend(
+                utility
+                    .power_edges
+                    .iter()
+                    .filter(|e| ids.contains(&e.from) || ids.contains(&e.to))
+                    .map(|e| e.link_id),
+            );
+        }
+        let rating = def.map_or(0.0, |d| d.transfer_capacity_mva);
         if let Some(bus) = role
-            .filter(|_| !knocked_out)
+            .filter(|_| !knocked_out && !tripped)
             .and_then(|r| power_bus_for_role(r, ids.clone()))
         {
-            book.buses.push(bus);
+            book.buses.push(bus.owned(entity, rating));
         }
         if !ids.is_empty() {
             book.attach.insert(entity, ids);
         }
     }
-    let blocked = power_blocked_link_ids(
+    if let Some(t) = trips.as_deref() {
+        book.tripped_links.extend(t.tripped_links());
+    }
+    let mut blocked = power_blocked_link_ids(
         &utility,
         presentation.as_deref(),
         works.as_deref(),
         node_damage.as_deref(),
     );
+    blocked.extend(book.tripped_links.iter().copied());
     let powered = powered_utility_node_ids_with_buses(&utility, &blocked, &book.buses);
     book.powered = powered;
     book.blocked_links = blocked;

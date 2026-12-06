@@ -138,25 +138,36 @@ impl Plugin for SpatialDistrictPlugin {
 }
 
 /// Run grid topology + return dominant load ratio for a smelter layout (tests / diagnostics).
+/// The graph is real: a plant feeds the host's transformer yard over HV, and an LV service line
+/// runs from the yard to every smelter within `feeder_reach_m` of the host (the rest stay off
+/// the grid).
 #[cfg(test)]
 pub fn measure_layout_load_ratio(
     smelter_offsets_m: &[(f32, f32)],
     host_capacity: f32,
-    connection_radius_m: f32,
+    feeder_reach_m: f32,
 ) -> f32 {
     use crate::entities::production::power::grid_topology::{
-        rebuild_electrical_grid_topology,
-        recalculate_grid_totals_from_members, GridConnectionRadiusSq,
+        rebuild_electrical_grid_topology, recalculate_grid_totals_from_members,
     };
     use crate::entities::types::s_flagz::BuildingType;
+    use crate::infrastructure::VoltageClass;
+
+    let keys: Vec<String> = smelter_offsets_m
+        .iter()
+        .filter(|(x, z)| Vec2::new(*x, *z).length() <= feeder_reach_m)
+        .map(|(x, z)| format!("pwr_{}_{}", x.floor() as i32, z.floor() as i32))
+        .collect();
+    let mut lines = vec![("plant_-200_0", "xfmr_0_0", VoltageClass::High)];
+    lines.extend(keys.iter().map(|k| ("xfmr_0_0", k.as_str(), VoltageClass::Low)));
 
     let mut app = App::new();
     app.add_plugins(MinimalPlugins);
-    app.insert_resource(GridConnectionRadiusSq(connection_radius_m * connection_radius_m));
+    app.insert_resource(crate::infrastructure::utility::graph::test_power_graph(&lines));
     app.init_resource::<IndustrialDistrictSnapshot>();
 
     app.world_mut().spawn((
-        Transform::from_translation(Vec3::ZERO),
+        Transform::from_translation(Vec3::new(0.5, 0.0, 0.5)),
         GlobalTransform::default(),
         TransformerComponent {
             input_voltage: 138_000.0,
@@ -176,7 +187,7 @@ pub fn measure_layout_load_ratio(
 
     for (i, &(x, z)) in smelter_offsets_m.iter().enumerate() {
         app.world_mut().spawn((
-            Transform::from_translation(Vec3::new(x, 0.0, z)),
+            Transform::from_translation(Vec3::new(x + 0.5, 0.0, z + 0.5)),
             GlobalTransform::default(),
             Building {
                 building_type: BuildingType::Generic,

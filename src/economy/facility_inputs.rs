@@ -8,9 +8,10 @@
 //!   `workers_required` (catalog) from the nearest town within [`COMMUTE_RANGE_TILES`]; a town's
 //!   industrial labour pool is [`INDUSTRIAL_LABOUR_SHARE`] of its population minus the jobs it
 //!   already has (never below a quarter of the pool). Facilities that share a town share its pool.
-//! - **Power** comes from the utility authority: [`UtilityConnection`] (graph reachability to a
-//!   power plant, written by `sync_utility_connection_power_system`) and the electrical grid the
-//!   facility is a member of (`total_capacity / total_load` when overloaded).
+//! - **Power** comes from the one supply model, [`PowerFlowBook`]: [`UtilityConnection`] says
+//!   whether the facility reaches a plant at all (`sync_utility_connection_power_system`), and the
+//!   flow says what share of its demand its island serves (shed by priority, then rationed).
+//!   A connected facility that draws no power (no `ElectricalComponent`) is fully supplied.
 //!
 //! A model that is not loaded does not constrain: no towns in the book means workforce is
 //! unmodelled (ratio 1), and no power graph means power is unmodelled (ratio 1).
@@ -19,7 +20,7 @@ use bevy::prelude::*;
 
 use crate::construction::BuildingDefinitionRegistry;
 use crate::economy::resource_flow::ResourceFlowNode;
-use crate::entities::production::power::ElectricalGrid;
+use crate::entities::production::power::PowerFlowBook;
 use crate::infrastructure::utility::UtilityGraph;
 use crate::infrastructure::{UtilityConnection, UtilityNetworkKind};
 use crate::strategic::{TownBook, TownRecord};
@@ -36,10 +37,10 @@ pub enum PowerState {
     /// No power graph or no utility connection is modelled: not a constraint.
     #[default]
     Unmodelled,
-    /// Not reachable from any power plant.
+    /// Not reachable from any power plant (or on an island with no graph node).
     Disconnected,
     Connected,
-    /// On a grid whose load exceeds its capacity.
+    /// On an island whose demand exceeds its supply: shed or rationed.
     Overloaded,
 }
 
@@ -99,6 +100,35 @@ fn nearest_town<'a>(towns: &'a TownBook, at: Option<&Transform>) -> Option<&'a T
         .map(|(town, _)| town)
 }
 
+/// Power share and state for one facility (see module docs).
+#[must_use]
+pub fn facility_power(
+    power_modelled: bool,
+    conn: Option<&UtilityConnection>,
+    flow: Option<&PowerFlowBook>,
+    entity: Entity,
+) -> (f32, PowerState) {
+    if !power_modelled {
+        return (1.0, PowerState::Unmodelled);
+    }
+    match conn.filter(|c| c.kind == UtilityNetworkKind::Power) {
+        None => (1.0, PowerState::Unmodelled),
+        Some(c) if !c.connected => (0.0, PowerState::Disconnected),
+        Some(_) => match flow.and_then(|f| f.building(entity)) {
+            None => (1.0, PowerState::Connected),
+            Some(b) if b.island.is_none() => (0.0, PowerState::Disconnected),
+            Some(b) => {
+                let r = b.served_ratio();
+                if r < 1.0 - 1e-4 {
+                    (r, PowerState::Overloaded)
+                } else {
+                    (1.0, PowerState::Connected)
+                }
+            }
+        },
+    }
+}
+
 /// Refresh every flow node's [`FacilityInputs`] from the settlement and utility authorities.
 #[allow(clippy::type_complexity)]
 pub fn update_facility_inputs_system(
@@ -106,7 +136,7 @@ pub fn update_facility_inputs_system(
     towns: Option<Res<TownBook>>,
     utility: Option<Res<UtilityGraph>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
-    grids: Query<&ElectricalGrid>,
+    flow: Option<Res<PowerFlowBook>>,
     mut nodes: Query<(
         Entity,
         &ResourceFlowNode,
@@ -156,22 +186,7 @@ pub fn update_facility_inputs_system(
                 (town_labour_pool(town.population, town.jobs) / demand).clamp(0.0, 1.0)
             }),
         };
-        let (power, power_state) = if !power_modelled {
-            (1.0, PowerState::Unmodelled)
-        } else {
-            match conn.filter(|c| c.kind == UtilityNetworkKind::Power) {
-                None => (1.0, PowerState::Unmodelled),
-                Some(c) if !c.connected => (0.0, PowerState::Disconnected),
-                Some(_) => {
-                    let ratio = grids
-                        .iter()
-                        .filter(|g| g.members.contains(&entity) && g.total_load > f32::EPSILON)
-                        .map(|g| (g.total_capacity / g.total_load).clamp(0.0, 1.0))
-                        .fold(1.0, f32::min);
-                    (ratio, if ratio < 1.0 { PowerState::Overloaded } else { PowerState::Connected })
-                }
-            }
-        };
+        let (power, power_state) = facility_power(power_modelled, conn, flow.as_deref(), entity);
         let next = FacilityInputs { workforce, power, town, power_state };
         match current {
             Some(mut c) => {
@@ -183,5 +198,30 @@ pub fn update_facility_inputs_system(
                 commands.entity(entity).insert(next);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entities::production::power::BuildingPowerState;
+
+    #[test]
+    fn power_share_comes_from_the_flow_book() {
+        let e = Entity::from_bits(42);
+        let conn = UtilityConnection::power(1, 1.0, true);
+        let off = UtilityConnection::power(1, 1.0, false);
+        let mut flow = PowerFlowBook::default();
+        assert_eq!(facility_power(false, Some(&conn), Some(&flow), e), (1.0, PowerState::Unmodelled));
+        assert_eq!(facility_power(true, None, Some(&flow), e), (1.0, PowerState::Unmodelled));
+        assert_eq!(facility_power(true, Some(&off), Some(&flow), e), (0.0, PowerState::Disconnected));
+        assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (1.0, PowerState::Connected), "draws no power");
+        let state = |served| BuildingPowerState { island: Some(0), demand_mw: 2.0, served_mw: served, ..Default::default() };
+        flow.buildings.insert(e, state(2.0));
+        assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (1.0, PowerState::Connected));
+        flow.buildings.insert(e, state(0.5));
+        assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (0.25, PowerState::Overloaded));
+        flow.buildings.insert(e, BuildingPowerState { island: None, demand_mw: 2.0, ..Default::default() });
+        assert_eq!(facility_power(true, Some(&conn), Some(&flow), e), (0.0, PowerState::Disconnected));
     }
 }

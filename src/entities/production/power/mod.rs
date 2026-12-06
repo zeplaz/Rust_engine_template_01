@@ -10,6 +10,7 @@ pub mod plant_profile;
 pub mod plant_registry;
 pub mod power_states;
 pub mod systems;
+pub mod trips;
 
 pub use capabilities::{attach_power_plant_capabilities, ContainmentBuilding, SteamCycle, VariableRenewable};
 pub use components::*;
@@ -20,10 +21,11 @@ pub use failure_modes::{
     NuclearScramRequestQueue, RenewableWeatherFactors, CONTAINMENT_BREACH_RADIATION_SEED,
 };
 pub use flow::{
-    compute_power_flow, compute_power_flow_system, BuildingPowerState, FlowLoad, FlowSource,
-    IslandFlow, PowerFlowBook,
+    compute_power_flow, compute_power_flow_system, line_rating_mw, merit_rank, BuildingPowerState,
+    ElementLoading, FlowLoad, FlowSource, IslandFlow, PowerFlowBook,
 };
-pub use grid_topology::{emit_grid_overload_signals, GridConnectionRadiusSq, GridOverloadEvent};
+pub use grid_topology::{emit_grid_overload_signals, GridOverloadEvent};
+pub use trips::{update_power_trips_system, GridElement, PowerTripBook, PowerTripEvent};
 pub use plant_definition::{CoolingIntakeSpec, NuclearFailureProfile, PlantDefinition};
 pub use plant_profile::PlantArchetype;
 pub use plant_registry::PlantDefinitionRegistry;

@@ -6,7 +6,7 @@ use crate::construction::{
 use crate::economy::IndustrialSupplyChainMembership;
 use crate::entities::production::power::capabilities::attach_power_plant_capabilities;
 use crate::entities::production::power::components::{
-    ElectricalComponent, ElectricalGrid, PowerPlant,
+    ElectricalComponent, PowerPlant,
 };
 use crate::entities::production::power::failure_modes::{
     apply_containment_breach_radiation_hook_system, attach_nuclear_containment_runtime,
@@ -21,7 +21,7 @@ use crate::entities::production::power::failure_modes::{
 use crate::entities::production::power::grid_topology::{
     emit_grid_overload_signals, purge_removed_power_components_from_grids,
     purge_stale_grid_references, rebuild_electrical_grid_topology,
-    recalculate_grid_totals_from_members, GridConnectionRadiusSq, GridOverloadEvent,
+    recalculate_grid_totals_from_members, GridOverloadEvent,
 };
 use crate::entities::production::power::plant_profile::PlantArchetype;
 use crate::entities::production::power::plant_registry::PlantDefinitionRegistry;
@@ -34,12 +34,19 @@ pub struct PowerRuntimePlugin;
 
 impl Plugin for PowerRuntimePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GridConnectionRadiusSq>()
-            .init_resource::<super::flow::PowerFlowBook>()
+        app.init_resource::<super::flow::PowerFlowBook>()
+            .init_resource::<super::trips::PowerTripBook>()
+            .add_message::<super::trips::PowerTripEvent>()
             .add_systems(
                 Update,
-                super::flow::compute_power_flow_system
-                    .after(crate::infrastructure::publish_power_attach_book_system),
+                (
+                    super::flow::compute_power_flow_system
+                        .after(crate::infrastructure::publish_power_attach_book_system)
+                        .before(update_electrical_load_system),
+                    super::trips::update_power_trips_system
+                        .after(super::flow::compute_power_flow_system)
+                        .run_if(power_simulation_running),
+                ),
             )
             .init_resource::<PlantDefinitionRegistry>()
             .init_resource::<crate::entities::production::power::failure_modes::RenewableWeatherFactors>()
@@ -97,27 +104,25 @@ fn power_simulation_running(ctrl: Res<SimControlState>) -> bool {
     ctrl.should_tick()
 }
 
+/// Loads draw what the flow serves them ([`PowerFlowBook`]: shed by rank, rationed when short);
+/// a load the flow does not cover draws its `base_load`. Plants keep their own reading.
 fn update_electrical_load_system(
-    registry: Option<Res<BuildingDefinitionRegistry>>,
-    grids: Query<&ElectricalGrid>,
-    mut loads: Query<(
-        Entity,
-        &mut ElectricalComponent,
-        Option<&PlannedSite>,
-        Option<&IndustrialSupplyChainMembership>,
-    )>,
+    flow: Res<super::flow::PowerFlowBook>,
+    mut loads: Query<(Entity, &mut ElectricalComponent), Without<PowerPlant>>,
 ) {
-    if let Some(registry) = registry.as_deref() {
-        for grid in &grids {
-            if grid.total_load > grid.total_capacity && grid.total_capacity > 0.0 {
-                shed_overloaded_member_loads(registry, grid, &mut loads);
-            }
+    for (entity, mut electrical) in &mut loads {
+        let want = match flow.building(entity) {
+            Some(state) if !state.source => state.served_mw,
+            _ => electrical.base_load,
+        };
+        let next = if want.is_finite() {
+            want.clamp(0.0, electrical.max_transfer.max(f32::EPSILON))
+        } else {
+            0.0
+        };
+        if electrical.current_load != next {
+            electrical.current_load = next;
         }
-    }
-    for (_, mut electrical, _, _) in &mut loads {
-        electrical.current_load = electrical
-            .current_load
-            .clamp(0.0, electrical.max_transfer.max(f32::EPSILON));
     }
 }
 
@@ -155,7 +160,7 @@ fn overload_shed_rank(
     }
 }
 
-fn resolve_overload_shed_rank(
+pub(crate) fn resolve_overload_shed_rank(
     registry: &BuildingDefinitionRegistry,
     planned: Option<&PlannedSite>,
     membership: Option<&IndustrialSupplyChainMembership>,
@@ -178,48 +183,6 @@ fn resolve_overload_shed_rank(
         }
     });
     overload_shed_rank(supply, utility)
-}
-
-fn shed_overloaded_member_loads(
-    registry: &BuildingDefinitionRegistry,
-    grid: &ElectricalGrid,
-    loads: &mut Query<(
-        Entity,
-        &mut ElectricalComponent,
-        Option<&PlannedSite>,
-        Option<&IndustrialSupplyChainMembership>,
-    )>,
-) {
-    let mut ranked: Vec<(u8, u32, Entity)> = Vec::new();
-    for &member in &grid.members {
-        let Ok((entity, electrical, planned, membership)) = loads.get(member) else {
-            continue;
-        };
-        let Some(rank) = resolve_overload_shed_rank(registry, planned, membership) else {
-            continue;
-        };
-        if !(electrical.current_load.is_finite() && electrical.current_load > 0.0) {
-            continue;
-        }
-        ranked.push((rank, entity.index().index(), entity));
-    }
-    ranked.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
-
-    let mut remaining = grid.total_load;
-    for (_, _, entity) in ranked {
-        if !(remaining > grid.total_capacity) {
-            break;
-        }
-        let Ok((_, mut electrical, _, _)) = loads.get_mut(entity) else {
-            continue;
-        };
-        let load = electrical.current_load;
-        if !(load.is_finite() && load > 0.0) {
-            continue;
-        }
-        electrical.current_load = 0.0;
-        remaining -= load;
-    }
 }
 
 fn update_power_output_system(
@@ -290,11 +253,9 @@ fn apply_hydro_generation_to_plants_system(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use super::*;
     use crate::construction::{BuildingDefinition, BuildingFamily, FootprintMatrix};
-    use crate::infrastructure::{UtilityConnection, UtilityNetworkKind};
+    use crate::entities::production::power::flow::PowerFlowBook;
     use crate::strategic::{BuildSiteTile, FootprintTiles, LayerType, SiteArchetype, SiteId};
 
     fn catalog_def(
@@ -305,11 +266,7 @@ mod tests {
         BuildingDefinition {
             id: id.into(),
             display_name: id.into(),
-            footprint: FootprintMatrix {
-                width: 1,
-                depth: 1,
-                cells: vec![1],
-            },
+            footprint: FootprintMatrix { width: 1, depth: 1, cells: vec![1] },
             construction_cost: 1,
             construction_time_ticks: 1,
             power_consumption: 1.0,
@@ -340,67 +297,9 @@ mod tests {
         }
     }
 
-    fn registry() -> BuildingDefinitionRegistry {
-        let mut registry = BuildingDefinitionRegistry::default();
-        let rows = [
-            (
-                "t_fab",
-                Some(IndustrialSupplyChainRole::AluminumFabrication),
-                None,
-            ),
-            (
-                "t_smelter",
-                Some(IndustrialSupplyChainRole::AluminumSmelter),
-                None,
-            ),
-            (
-                "t_mixer",
-                Some(IndustrialSupplyChainRole::ConcreteMixer),
-                None,
-            ),
-            ("t_kiln", Some(IndustrialSupplyChainRole::CementKiln), None),
-            (
-                "t_agg",
-                Some(IndustrialSupplyChainRole::AggregateMine),
-                None,
-            ),
-            (
-                "t_bauxite",
-                Some(IndustrialSupplyChainRole::BauxiteMine),
-                None,
-            ),
-            ("t_plant", None, Some(UtilityInfrastructureRole::PowerPlant)),
-            (
-                "t_alumina",
-                Some(IndustrialSupplyChainRole::AluminaRefinery),
-                None,
-            ),
-            (
-                "t_integrated",
-                Some(IndustrialSupplyChainRole::IntegratedPlant),
-                None,
-            ),
-            (
-                "t_transformer",
-                None,
-                Some(UtilityInfrastructureRole::Transformer),
-            ),
-            (
-                "t_substation",
-                None,
-                Some(UtilityInfrastructureRole::Substation),
-            ),
-        ];
-        for (id, supply, utility) in rows {
-            let def = catalog_def(id, supply, utility);
-            registry.by_id.insert(id.into(), def);
-        }
-        registry
-    }
-
-    fn planned(site_id: u64, catalog_id: &str) -> PlannedSite {
+    fn planned(catalog_id: &str) -> PlannedSite {
         PlannedSite {
-            site_id: SiteId(site_id),
+            site_id: SiteId(1),
             origin: BuildSiteTile { x: 0, z: 0 },
             footprint: FootprintTiles { width: 1, depth: 1 },
             archetype: SiteArchetype::Factory,
@@ -410,215 +309,66 @@ mod tests {
         }
     }
 
-    fn electrical(current: f32, max_transfer: f32) -> ElectricalComponent {
-        ElectricalComponent {
-            base_load: current,
-            current_load: current,
-            max_transfer,
-            capacity: 1.0,
+    #[test]
+    fn shed_ranks_follow_the_supply_chain_order() {
+        use IndustrialSupplyChainRole as R;
+        let mut registry = BuildingDefinitionRegistry::default();
+        let rows = [
+            ("t_fab", Some(R::AluminumFabrication), None, Some(0)),
+            ("t_smelter", Some(R::AluminumSmelter), None, Some(1)),
+            ("t_mixer", Some(R::ConcreteMixer), None, Some(2)),
+            ("t_kiln", Some(R::CementKiln), None, Some(3)),
+            ("t_agg", Some(R::AggregateMine), None, Some(4)),
+            ("t_bauxite", Some(R::BauxiteMine), None, Some(5)),
+            ("t_plant", None, Some(UtilityInfrastructureRole::PowerPlant), Some(6)),
+            ("t_alumina", Some(R::AluminaRefinery), None, None),
+            ("t_xfmr", None, Some(UtilityInfrastructureRole::Transformer), None),
+        ];
+        for (id, supply, utility, _) in rows {
+            registry.by_id.insert(id.into(), catalog_def(id, supply, utility));
         }
-    }
-
-    fn spawn_load(
-        app: &mut App,
-        site_id: u64,
-        catalog_id: &str,
-        current: f32,
-        max_transfer: f32,
-    ) -> Entity {
-        app.world_mut()
-            .spawn((
-                electrical(current, max_transfer),
-                planned(site_id, catalog_id),
-            ))
-            .id()
-    }
-
-    fn spawn_grid(
-        app: &mut App,
-        members: &[Entity],
-        total_load: f32,
-        total_capacity: f32,
-    ) -> Entity {
-        app.world_mut()
-            .spawn(ElectricalGrid {
-                members: members.iter().copied().collect::<HashSet<_>>(),
-                total_load,
-                total_capacity,
-                ..Default::default()
-            })
-            .id()
-    }
-
-    fn current_load(app: &App, entity: Entity) -> f32 {
-        app.world()
-            .get::<ElectricalComponent>(entity)
-            .expect("electrical")
-            .current_load
+        for (id, _, _, rank) in rows {
+            assert_eq!(resolve_overload_shed_rank(&registry, Some(&planned(id)), None), rank, "{id}");
+        }
+        let member = IndustrialSupplyChainMembership {
+            chain_id: "aluminum_primary".into(),
+            role: R::AluminumFabrication,
+        };
+        assert_eq!(resolve_overload_shed_rank(&registry, None, Some(&member)), Some(0));
     }
 
     #[test]
-    fn overload_sheds_fabrication_before_mine() {
+    fn loads_draw_what_the_flow_serves() {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(registry())
+            .init_resource::<PowerFlowBook>()
             .add_systems(Update, update_electrical_load_system);
-
-        let fab_lo = spawn_load(&mut app, 1, "t_fab", 20.0, 100.0);
-        let fab_hi = spawn_load(&mut app, 2, "t_fab", 40.0, 5.0);
-        let smelter = spawn_load(&mut app, 3, "t_smelter", 20.0, 100.0);
-        let mixer = spawn_load(&mut app, 4, "t_mixer", 20.0, 100.0);
-        let kiln = spawn_load(&mut app, 5, "t_kiln", 20.0, 100.0);
-        let aggregate = spawn_load(&mut app, 6, "t_agg", 20.0, 100.0);
-        let bauxite = spawn_load(&mut app, 7, "t_bauxite", 20.0, 100.0);
-        let plant = app
-            .world_mut()
-            .spawn((
-                electrical(20.0, 100.0),
-                planned(8, "t_plant"),
-                UtilityConnection {
-                    network_id: 1,
-                    kind: UtilityNetworkKind::Power,
-                    demand: 1.0,
-                    connected: true,
-                },
-            ))
-            .id();
-        let alumina = spawn_load(&mut app, 9, "t_alumina", 8.0, 3.0);
-        let integrated = spawn_load(&mut app, 10, "t_integrated", 8.0, 8.0);
-        let transformer = spawn_load(&mut app, 11, "t_transformer", 8.0, 8.0);
-        let substation = spawn_load(&mut app, 12, "t_substation", 8.0, 8.0);
-        let order_members = [
-            fab_lo,
-            fab_hi,
-            smelter,
-            mixer,
-            kiln,
-            aggregate,
-            bauxite,
-            plant,
-            alumina,
-            integrated,
-            transformer,
-            substation,
-        ];
-        let order_load: f32 = order_members
-            .iter()
-            .map(|entity| current_load(&app, *entity))
-            .sum();
-        let order_grid = spawn_grid(&mut app, &order_members, order_load, 132.0);
-
-        let tie_early = spawn_load(&mut app, 13, "t_fab", 25.0, 100.0);
-        let tie_late = app
-            .world_mut()
-            .spawn((
-                electrical(25.0, 100.0),
-                IndustrialSupplyChainMembership {
-                    chain_id: "aluminum_primary".into(),
-                    role: IndustrialSupplyChainRole::AluminumFabrication,
-                },
-            ))
-            .id();
-        let tie_grid = spawn_grid(&mut app, &[tie_early, tie_late], 50.0, 30.0);
-
-        let last_fab = spawn_load(&mut app, 14, "t_fab", 10.0, 100.0);
-        let last_smelter = spawn_load(&mut app, 15, "t_smelter", 10.0, 100.0);
-        let last_mixer = spawn_load(&mut app, 16, "t_mixer", 10.0, 100.0);
-        let last_kiln = spawn_load(&mut app, 17, "t_kiln", 10.0, 100.0);
-        let last_aggregate = spawn_load(&mut app, 18, "t_agg", 10.0, 100.0);
-        let last_bauxite = spawn_load(&mut app, 19, "t_bauxite", 10.0, 100.0);
-        let last_plant = spawn_load(&mut app, 20, "t_plant", 30.0, 100.0);
-        let last_alumina = spawn_load(&mut app, 21, "t_alumina", 7.0, 7.0);
-        let last_members = [
-            last_fab,
-            last_smelter,
-            last_mixer,
-            last_kiln,
-            last_aggregate,
-            last_bauxite,
-            last_plant,
-            last_alumina,
-        ];
-        let last_grid = spawn_grid(&mut app, &last_members, 97.0, 30.0);
-
-        let idle = spawn_load(&mut app, 22, "t_fab", 12.0, 100.0);
-        let idle_grid = spawn_grid(&mut app, &[idle], 12.0, 40.0);
-        let zero_cap = spawn_load(&mut app, 23, "t_fab", 15.0, 100.0);
-        let zero_grid = spawn_grid(&mut app, &[zero_cap], 15.0, 0.0);
-
-        assert!(fab_hi.index() > fab_lo.index());
-        assert!(tie_late.index() > tie_early.index());
-        assert!(order_load > 132.0);
-
+        let electrical = |mw: f32| ElectricalComponent {
+            base_load: mw,
+            current_load: mw,
+            max_transfer: mw * 1.25,
+            capacity: 0.0,
+        };
+        let shed = app.world_mut().spawn(electrical(4.0)).id();
+        let rationed = app.world_mut().spawn(electrical(4.0)).id();
+        let uncovered = app.world_mut().spawn(electrical(4.0)).id();
+        {
+            let mut flow = app.world_mut().resource_mut::<PowerFlowBook>();
+            let state = |served| crate::entities::production::power::BuildingPowerState {
+                island: Some(0),
+                demand_mw: 4.0,
+                served_mw: served,
+                ..Default::default()
+            };
+            flow.buildings.insert(shed, state(0.0));
+            flow.buildings.insert(rationed, state(1.0));
+        }
         app.update();
-
-        assert_eq!(current_load(&app, fab_hi), 0.0);
-        assert_eq!(current_load(&app, fab_lo), 0.0);
-        assert_eq!(current_load(&app, smelter), 0.0);
-        assert_eq!(current_load(&app, mixer), 20.0);
-        assert_eq!(current_load(&app, kiln), 20.0);
-        assert_eq!(current_load(&app, aggregate), 20.0);
-        assert_eq!(current_load(&app, bauxite), 20.0);
-        assert_eq!(current_load(&app, plant), 20.0);
-        assert_eq!(current_load(&app, alumina), 3.0);
-        assert_eq!(current_load(&app, integrated), 8.0);
-        assert_eq!(current_load(&app, transformer), 8.0);
-        assert_eq!(current_load(&app, substation), 8.0);
-        assert!(
-            app.world()
-                .get::<UtilityConnection>(plant)
-                .expect("connection")
-                .connected
-        );
-        assert_eq!(
-            app.world()
-                .get::<ElectricalGrid>(order_grid)
-                .expect("grid")
-                .total_load,
-            order_load
-        );
-
-        assert_eq!(current_load(&app, tie_late), 0.0);
-        assert_eq!(current_load(&app, tie_early), 25.0);
-        assert_eq!(
-            app.world()
-                .get::<ElectricalGrid>(tie_grid)
-                .expect("tie grid")
-                .total_load,
-            50.0
-        );
-
-        assert_eq!(current_load(&app, last_fab), 0.0);
-        assert_eq!(current_load(&app, last_smelter), 0.0);
-        assert_eq!(current_load(&app, last_mixer), 0.0);
-        assert_eq!(current_load(&app, last_kiln), 0.0);
-        assert_eq!(current_load(&app, last_aggregate), 0.0);
-        assert_eq!(current_load(&app, last_bauxite), 0.0);
-        assert_eq!(current_load(&app, last_plant), 0.0);
-        assert_eq!(current_load(&app, last_alumina), 7.0);
-        assert_eq!(
-            app.world()
-                .get::<ElectricalGrid>(last_grid)
-                .expect("last grid")
-                .total_load,
-            97.0
-        );
-
-        assert_eq!(current_load(&app, idle), 12.0);
-        assert_eq!(
-            app.world()
-                .get::<ElectricalGrid>(idle_grid)
-                .expect("idle grid")
-                .total_load,
-            12.0
-        );
-        assert_eq!(current_load(&app, zero_cap), 15.0);
-        assert_eq!(
-            app.world()
-                .get::<ElectricalGrid>(zero_grid)
-                .expect("zero grid")
-                .total_capacity,
-            0.0
-        );
+        let load = |e| app.world().get::<ElectricalComponent>(e).unwrap().current_load;
+        assert_eq!((load(shed), load(rationed), load(uncovered)), (0.0, 1.0, 4.0));
+        // Supply back: the shed load returns (shedding is not sticky).
+        app.world_mut().resource_mut::<PowerFlowBook>().buildings.get_mut(&shed).unwrap().served_mw = 4.0;
+        app.update();
+        assert_eq!(app.world().get::<ElectricalComponent>(shed).unwrap().current_load, 4.0);
     }
 }

@@ -124,6 +124,7 @@ pub fn dump_power_flow_section(
     arm: Res<SimDumpArm>,
     utility: Option<Res<UtilityGraph>>,
     flow: Option<Res<PowerFlowBook>>,
+    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
     places: Query<(&Transform, Option<&PowerPlant>)>,
     mut dump: ResMut<SimRunDump>,
 ) {
@@ -147,7 +148,8 @@ pub fn dump_power_flow_section(
         .filter_map(|e| {
             let (a, b) = (pos.get(&e.from)?, pos.get(&e.to)?);
             let mw = flow.link_mw.get(&e.link_id).copied().unwrap_or(0.0);
-            Some(json!([a.x, a.y, b.x, b.y, mw, island(e.from), format!("{:?}", e.voltage)]))
+            let rating = crate::entities::production::power::line_rating_mw(e.voltage);
+            Some(json!([a.x, a.y, b.x, b.y, mw, island(e.from), format!("{:?}", e.voltage), rating]))
         })
         .collect();
     let nodes: Vec<_> = utility
@@ -171,11 +173,12 @@ pub fn dump_power_flow_section(
         match plant {
             Some(p) => plants.push(json!({
                 "x": x, "z": z, "type": format!("{:?}", p.plant_type),
-                "available_mw": p.current_output, "island": state.island,
+                "available_mw": p.current_output, "dispatched_mw": state.dispatched_mw,
+                "island": state.island,
             })),
             None => loads.push(json!({
                 "x": x, "z": z, "demand_mw": state.demand_mw, "served_mw": state.served_mw,
-                "island": state.island,
+                "shed": state.shed, "island": state.island,
             })),
         }
     }
@@ -185,8 +188,8 @@ pub fn dump_power_flow_section(
         for (k, v) in &isl.supply_mw {
             *supply_by_type.entry(k.clone()).or_insert(0.0) += v;
         }
-        for (k, share) in isl.mix() {
-            *dispatched_by_type.entry(k).or_insert(0.0) += share * isl.served_mw;
+        for (k, v) in &isl.dispatch_mw {
+            *dispatched_by_type.entry(k.clone()).or_insert(0.0) += v;
         }
     }
     let islands: Vec<_> = flow
@@ -195,7 +198,8 @@ pub fn dump_power_flow_section(
         .map(|i| {
             json!({
                 "id": i.id, "nodes": i.node_count, "supply_mw": i.supply_mw,
-                "demand_mw": i.demand_mw, "served_mw": i.served_mw,
+                "dispatch_mw": i.dispatch_mw, "demand_mw": i.demand_mw, "served_mw": i.served_mw,
+                "served_share": i.served_share(), "shed_mw": i.shed_mw, "shed_loads": i.shed_loads,
                 "plants": i.plants, "loads": i.loads,
             })
         })
@@ -211,7 +215,11 @@ pub fn dump_power_flow_section(
             "supply_by_type_mw": supply_by_type,
             "dispatched_by_type_mw": dispatched_by_type,
             "islands": islands,
-            "links_ax_az_bx_bz_mw_island_v": links,
+            "overloaded_links": flow.link_loading.values().filter(|l| l.overloaded()).count(),
+            "overloaded_yards": flow.yard_loading.values().filter(|l| l.overloaded()).count(),
+            "tripped": trips.as_deref().map_or(0, |t| t.tripped.len()),
+            "trips_total": trips.as_deref().map_or(0, |t| t.trips_total),
+            "links_ax_az_bx_bz_mw_island_v_rating": links,
             "nodes_key_x_z_island": nodes,
             "plants": plants,
             "loads": loads,

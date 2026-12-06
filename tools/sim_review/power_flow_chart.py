@@ -56,9 +56,9 @@ def island_colour(flow: dict, island) -> str:
 
 
 def draw_map(ax, flow: dict, power: dict | None, title: str) -> None:
-    links = flow.get("links_ax_az_bx_bz_mw_island_v", [])
+    links = flow.get("links_ax_az_bx_bz_mw_island_v_rating") or flow.get("links_ax_az_bx_bz_mw_island_v", [])
     max_mw = max([l[4] for l in links] + [1.0])
-    for ax_, az, bx, bz, mw, isl, _v in links:
+    for ax_, az, bx, bz, mw, isl, *_rest in links:
         col = island_colour(flow, isl)
         ax.plot([ax_, bx], [az, bz], color=col, lw=0.8 + 7.0 * mw / max_mw,
                 alpha=0.9 if mw > 0 else 0.6, solid_capstyle="round", zorder=2)

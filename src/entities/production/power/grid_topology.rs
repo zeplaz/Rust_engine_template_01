@@ -14,16 +14,6 @@ use crate::infrastructure::{
     PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind, POWER_ATTACH_SNAP_M,
 };
 
-/// Legacy radius resource retained for tests/plugins that still insert it (unused by rebuild).
-#[derive(Resource, Clone, Copy, Debug)]
-pub struct GridConnectionRadiusSq(pub f32);
-
-impl Default for GridConnectionRadiusSq {
-    fn default() -> Self {
-        Self(48.0 * 48.0)
-    }
-}
-
 /// Fired when a host bus `ElectricalGrid` exceeds capacity (legacy `check_for_overloads_system` parity).
 #[derive(Message, Debug, Clone)]
 pub struct GridOverloadEvent {

@@ -56,9 +56,17 @@ fn loop_app() -> App {
                 crate::economy::ensure_site_world_transform_system,
                 activate_industrial_facilities_system
                     .after(crate::strategic::site_provisioning_system),
-                crate::infrastructure::sync_utility_connection_power_system,
+                (
+                    crate::infrastructure::publish_power_attach_book_system,
+                    crate::infrastructure::sync_utility_connection_power_system,
+                    crate::entities::production::power::compute_power_flow_system,
+                )
+                    .chain()
+                    .after(activate_industrial_facilities_system),
             ),
-        );
+        )
+        .init_resource::<crate::infrastructure::PowerAttachBook>()
+        .init_resource::<crate::entities::production::power::PowerFlowBook>();
     seed_town_and_grid(&mut app);
     // The player's start comes from the shipped config (HQ moved onto a fixed tile: no territory here).
     let mut start = crate::ai::faction::FactionStartConfig::load_default().expect("shipped start config");
@@ -69,7 +77,8 @@ fn loop_app() -> App {
     app
 }
 
-/// A town near the build area (workforce) and a power graph feeding both build tiles.
+/// A town near the build area (workforce) and a real power graph: a coal plant building on its
+/// own node, MV lines from it to a node on the corner of every build footprint.
 fn seed_town_and_grid(app: &mut App) {
     use crate::infrastructure::utility::{UtilityGraph, UtilityGraphEdge, UtilityGraphNode};
     use crate::strategic::settlement::TownAccessPolicy;
@@ -90,7 +99,7 @@ fn seed_town_and_grid(app: &mut App) {
             required_clearance: 0,
         },
     );
-    let keys = ["power_plant_main", "pwr_160_0", "pwr_0_160", "pwr_160_160", "pwr_320_160", "pwr_0_320"];
+    let keys = ["plant_600_600", "pwr_160_0", "pwr_0_160", "pwr_160_160", "pwr_320_160", "pwr_0_320"];
     let nodes = keys
         .iter()
         .enumerate()
@@ -115,6 +124,18 @@ fn seed_town_and_grid(app: &mut App) {
         power_edges,
         hydrated_from_snapshot: true,
     });
+    app.world_mut().spawn((
+        Transform::from_translation(Vec3::new(600.5, 0.0, 600.5)),
+        crate::infrastructure::UtilityConnection::power(1, 0.0, true),
+        crate::entities::production::power::PowerPlant {
+            definition_id: String::new(),
+            plant_type: crate::entities::production::power::PowerPlantType::Coal,
+            max_output: 500.0,
+            current_output: 500.0,
+            status: crate::entities::types::OperationalStatus::Operational,
+            efficiency: 1.0,
+        },
+    ));
 }
 
 /// One sim second: tick counter and sim clock advance, then one frame.

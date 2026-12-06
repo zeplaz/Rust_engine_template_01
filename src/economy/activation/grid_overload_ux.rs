@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use crate::engine::states::BaseState;
-use crate::entities::production::power::GridOverloadEvent;
+use crate::entities::production::power::{GridElement, GridOverloadEvent, PowerTripEvent};
 use crate::gui::hud::{OpsStripPower, OpsStripZoneLinesSet};
 use crate::systems::sim_control::SimTick;
 
@@ -45,6 +45,34 @@ pub fn ingest_grid_overload_toast_system(
         toast.show_count = toast.show_count.saturating_add(1);
         toast.active_until_tick = tick.0.saturating_add(GRID_OVERLOAD_TOAST_TICKS);
         toast.last_message = GRID_OVERLOAD_TOAST_MESSAGE.into();
+    }
+}
+
+/// Toast copy when overload protection opens a line or yard ([`PowerTripEvent`]).
+#[must_use]
+pub fn power_trip_toast_message(trip: &PowerTripEvent) -> String {
+    let what = match trip.element {
+        GridElement::Line(_) => "line",
+        GridElement::Yard(_) => "transformer yard",
+    };
+    format!(
+        "Overload trip — a {what} opened at {:.0}/{:.0} MW; its load moved to other paths",
+        trip.mw, trip.rating_mw
+    )
+}
+
+pub fn ingest_power_trip_toast_system(
+    mut reader: MessageReader<PowerTripEvent>,
+    mut toast: ResMut<GridOverloadToastState>,
+    tick: Option<Res<SimTick>>,
+) {
+    let Some(tick) = tick else {
+        return;
+    };
+    for trip in reader.read() {
+        toast.show_count = toast.show_count.saturating_add(1);
+        toast.active_until_tick = tick.0.saturating_add(GRID_OVERLOAD_TOAST_TICKS);
+        toast.last_message = power_trip_toast_message(trip);
     }
 }
 
@@ -114,11 +142,16 @@ pub struct GridOverloadUxPlugin;
 impl Plugin for GridOverloadUxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GridOverloadToastState>()
+            .add_message::<PowerTripEvent>()
             .add_systems(
                 Update,
                 (
                     ingest_grid_overload_toast_system,
-                    apply_grid_overload_ops_strip_toast_system.after(OpsStripZoneLinesSet),
+                    ingest_power_trip_toast_system,
+                    apply_grid_overload_ops_strip_toast_system
+                        .after(OpsStripZoneLinesSet)
+                        .after(ingest_grid_overload_toast_system)
+                        .after(ingest_power_trip_toast_system),
                 )
                     .run_if(in_state(BaseState::Simulation)),
             );

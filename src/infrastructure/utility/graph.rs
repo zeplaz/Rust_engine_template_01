@@ -249,6 +249,38 @@ fn hydrate_utility_graph_startup(
 
 
 
+/// Test graph from `(head key, tail key, voltage)` power lines; link ids count from 1.
+#[cfg(test)]
+#[must_use]
+pub fn test_power_graph(lines: &[(&str, &str, VoltageClass)]) -> UtilityGraph {
+    let mut nodes: Vec<String> = Vec::new();
+    for (a, b, _) in lines {
+        for k in [*a, *b] {
+            if !nodes.iter().any(|n| n == k) {
+                nodes.push(k.to_string());
+            }
+        }
+    }
+    let links: Vec<(UtilityLink, PowerLine)> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, (a, b, v))| {
+            let id = i as u64 + 1;
+            (
+                UtilityLink { id, head: (*a).into(), tail: (*b).into(), utility_type: "power".into() },
+                PowerLine { link_id: id, voltage: *v },
+            )
+        })
+        .collect();
+    hydrate_utility_graph_from_snapshot(&UtilityNetworkSnapshot {
+        schema_version: super::UTILITY_NETWORK_SCHEMA_V1,
+        nodes,
+        edges: links.iter().map(|l| l.0.clone()).collect(),
+        power_lines: links.iter().map(|l| l.1.clone()).collect(),
+        water_pipes: vec![],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

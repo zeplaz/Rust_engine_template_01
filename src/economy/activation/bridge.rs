@@ -216,7 +216,7 @@ mod tests {
         AggregateMineRuntime, CementKilnRuntime, ConcreteMixerRuntime,
     };
     use crate::entities::production::power::{
-        ElectricalComponent, ElectricalGrid, GridConnectionRadiusSq, GridOverloadEvent, PowerPlant,
+        ElectricalComponent, ElectricalGrid, GridOverloadEvent, PowerPlant,
         PowerRuntimePlugin, SubstationComponent, TransformerComponent,
     };
     use crate::entities::production::power::grid_topology::{
@@ -469,7 +469,15 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, PowerRuntimePlugin));
         app.insert_resource(SimControlState::default());
-        app.insert_resource(GridConnectionRadiusSq(32.0 * 32.0));
+        // Plant -> HV -> transformer yard at the host -> LV feeder past four smelters.
+        use crate::infrastructure::VoltageClass::{High, Low};
+        app.insert_resource(crate::infrastructure::utility::graph::test_power_graph(&[
+            ("plant_-200_0", "xfmr_0_0", High),
+            ("xfmr_0_0", "pwr_16_0", Low),
+            ("pwr_16_0", "pwr_24_0", Low),
+            ("pwr_24_0", "pwr_32_0", Low),
+            ("pwr_32_0", "pwr_40_0", Low),
+        ]));
 
         let host = app
             .world_mut()
@@ -495,7 +503,7 @@ mod tests {
 
         for i in 0..4 {
             app.world_mut().spawn((
-                Transform::from_translation(Vec3::new(i as f32 * 8.0, 0.0, 0.0)),
+                Transform::from_translation(Vec3::new(16.5 + i as f32 * 8.0, 0.0, 0.5)),
                 GlobalTransform::default(),
                 Building {
                     building_type: crate::entities::types::s_flagz::BuildingType::Generic,
