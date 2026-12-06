@@ -8,6 +8,15 @@ Older closed work: [`2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_
 
 ---
 
+## #11 Map editor brush + scenario Load / Run / Stop **DONE** 12-05
+
+| What | Where |
+|:---|:---|
+| Brush: Terrain tool drag on the editor minimap (`RelativeCursorPosition`, Bresenham between dabs, Shift lowers) sends `MapEditorBrushStroke`; `map_editor_apply_brush_strokes` is the one writer of editor tiles and commits every dab through `emit_editor_tile_commit_for_brush` → `editor_world_commit_to_simulation_system`. Radius / shape / height-biome / next-biome buttons on the palette | `gui/editor/map_editor/brush.rs`, `map_editor/mod.rs` |
+| Map Save / Load buttons send `MapEditorMapSnapshotIoRequest` to the existing `map_editor_map_snapshot_io` reader (`assets/saves/maps/last.ron`) | `gui/editor/map_editor/mod.rs` |
+| Scenario panel (F10): Next file / Load / Run / Stop → `ScenarioScriptPanelRequest` → `scenario_script_panel_apply_requests` drives `EngineScriptHost` (Load parks paused; Run resumes, or re-queues after completion); status line mirrors the host. Empty egui stubs deleted | `gui/editor/scenario_script_panel.rs` |
+| Tests: 12 (stroke → tiles + commit bounds, biome kind, drag dabs, cursor → tile, settings, map-IO button, Load/Run/Stop/error/next-file) — `cargo test -p proc_A_dine01 --lib gui::editor::` 75/75 | |
+
 ## 2026-12-01 session (uncommitted at move time)
 
 | What | Where |

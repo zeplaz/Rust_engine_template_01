@@ -22,7 +22,10 @@ mod brush;
 mod road_markers;
 mod transport_io;
 
-pub use brush::{MapEditorBrushShape, MapEditorTerrainPaint, MapEditorTool, MapEditorToolKind};
+pub use brush::{
+    MapEditorBrushEffect, MapEditorBrushShape, MapEditorBrushStroke, MapEditorTerrainPaint,
+    MapEditorTool, MapEditorToolKind,
+};
 pub use road_markers::{
     MapEditorRoadDragState, MapEditorRoadMarkerV1, MapEditorRoadPlacementSeq,
     MapEditorRoadUndoRequest, MapEditorRoadUndoStack, RoadAuthoringGhostPreview, RoadMarkerUndoFrame,
@@ -41,21 +44,24 @@ use bevy::render::render_resource::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
 };
 use bevy::ui::widget::ImageNode;
-use bevy::ui::FocusPolicy;
+use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 
 use crate::engine::{AppState, BaseState, InGameEditorState};
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::{map_editor_chrome_active, PanelPresence};
 use crate::gui::editor::scenario_script_panel::{
-    toggle_scenario_script_panel_hotkey, ScenarioScriptPanelState,
+    scenario_script_panel_apply_requests, scenario_script_panel_pick_system,
+    sync_scenario_panel_status_from_host, toggle_scenario_script_panel_hotkey,
+    ScenarioScriptPanelPick, ScenarioScriptPanelRequest, ScenarioScriptPanelState,
 };
+use crate::scenario::script_host::EngineScriptHost;
 use crate::systems::terrain::TerrainRegistriesHandles;
 use crate::terrain::generation::world_generator_enhanced::{
     Height, TerrainType, TileMarker, WorldGenParams,
 };
 use crate::terrain::material::{MaterialId, MaterialRegistry};
 
-use brush::sync_tool_to_substate;
+use brush::{map_editor_apply_brush_strokes, map_editor_minimap_brush_input, sync_tool_to_substate};
 use road_markers::{
     map_editor_road_undo, road_authoring_ghost_refresh,
 };
@@ -287,8 +293,9 @@ pub struct MapEditorBevyShell;
 #[derive(Component)]
 struct MapEditorPaletteBody;
 
+/// Minimap image; also the brush canvas (hover + Terrain-tool drag).
 #[derive(Component)]
-struct MapEditorMinimapImage;
+pub(crate) struct MapEditorMinimapImage;
 
 #[derive(Component)]
 struct MapEditorMinimapFallbackText;
@@ -298,6 +305,51 @@ struct MapEditorScenarioBody;
 
 #[derive(Component, Clone, Copy)]
 pub struct MapEditorPalettePick(MapEditorToolKind);
+
+/// Shell button -> [`MapEditorMapSnapshotIoRequest`] (handled by `map_editor_map_snapshot_io`).
+#[derive(Component, Clone, Copy)]
+pub struct MapEditorMapIoPick(MapEditorMapSnapshotIoRequest);
+
+/// Brush settings shown on the palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapEditorBrushSetting {
+    RadiusDown,
+    RadiusUp,
+    NextShape,
+    TogglePaint,
+    NextBiome,
+}
+
+#[derive(Component, Clone, Copy)]
+pub struct MapEditorBrushSettingPick(MapEditorBrushSetting);
+
+/// Brush radius range in tiles.
+const BRUSH_RADIUS_MIN: f32 = 1.0;
+const BRUSH_RADIUS_MAX: f32 = 32.0;
+
+pub(crate) fn apply_brush_setting(tool: &mut MapEditorTool, setting: MapEditorBrushSetting, family_count: usize) {
+    match setting {
+        MapEditorBrushSetting::RadiusDown => {
+            tool.brush_radius = (tool.brush_radius - 1.0).max(BRUSH_RADIUS_MIN);
+        }
+        MapEditorBrushSetting::RadiusUp => {
+            tool.brush_radius = (tool.brush_radius + 1.0).min(BRUSH_RADIUS_MAX);
+        }
+        MapEditorBrushSetting::NextShape => tool.brush_shape = tool.brush_shape.next(),
+        MapEditorBrushSetting::TogglePaint => {
+            tool.terrain_paint = match tool.terrain_paint {
+                MapEditorTerrainPaint::Height => MapEditorTerrainPaint::Biome,
+                MapEditorTerrainPaint::Biome => MapEditorTerrainPaint::Height,
+            };
+        }
+        MapEditorBrushSetting::NextBiome => {
+            if family_count > 0 {
+                let next = (tool.paint_biome.0 as usize + 1) % family_count;
+                tool.paint_biome = crate::terrain::family::TerrainFamilyId(next as u16);
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct MapEditorShellStamp {
@@ -311,7 +363,11 @@ fn map_editor_shell_stamp(
     image_ready: bool,
 ) -> u64 {
     let mut key = 0u64;
-    for b in format!("{:?}", tool.kind).bytes() {
+    let tool_key = format!(
+        "{:?}{}{:?}{:?}{}",
+        tool.kind, tool.brush_radius, tool.brush_shape, tool.terrain_paint, tool.paint_biome.0
+    );
+    for b in tool_key.bytes() {
         key = key.wrapping_mul(31).wrapping_add(b as u64);
     }
     key = key
@@ -368,6 +424,51 @@ fn spawn_palette_button(
                 TextColor(palette.bevy_primary_text()),
             ));
         });
+}
+
+fn spawn_shell_button(
+    parent: &mut ChildSpawnerCommands,
+    palette: &UiPalette,
+    tf: &TextFont,
+    pick: impl Bundle,
+    label: &str,
+) {
+    parent
+        .spawn((
+            pick,
+            Button,
+            Node {
+                padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
+                border: UiRect::all(Val::Px(1.0)),
+                ..default()
+            },
+            BackgroundColor(palette.bevy_hud_panel_fill()),
+            BorderColor::all(palette.bevy_wire_magenta()),
+            FocusPolicy::Block,
+        ))
+        .with_children(|btn| {
+            btn.spawn((
+                Text::new(label.to_string()),
+                tf.clone(),
+                TextColor(palette.bevy_primary_text()),
+            ));
+        });
+}
+
+fn button_row() -> Node {
+    Node {
+        flex_direction: FlexDirection::Row,
+        flex_wrap: FlexWrap::Wrap,
+        column_gap: Val::Px(4.0),
+        row_gap: Val::Px(4.0),
+        ..default()
+    }
+}
+
+fn biome_label(id: crate::terrain::family::TerrainFamilyId) -> String {
+    crate::terrain::default_terrain_families()
+        .def(id)
+        .map_or_else(|| format!("#{}", id.0), |d| d.name.clone())
 }
 
 /// Bevy map-editor chrome (palette + minimap ImageNode/Text + scenario F10).
@@ -443,12 +544,34 @@ pub fn sync_map_editor_bevy_shell(
             }
             root.spawn((
                 Text::new(format!(
-                    "Brush r={:.0}  paint={:?}",
-                    tool.brush_radius, tool.terrain_paint
+                    "Brush r={:.0} {}  paint={:?}  biome={}\nTerrain tool: drag on minimap, Shift lowers",
+                    tool.brush_radius,
+                    tool.brush_shape.label(),
+                    tool.terrain_paint,
+                    biome_label(tool.paint_biome)
                 )),
                 tf.clone(),
                 TextColor(palette.bevy_text_muted()),
             ));
+            root.spawn(button_row()).with_children(|row| {
+                for (setting, label) in [
+                    (MapEditorBrushSetting::RadiusDown, "r-"),
+                    (MapEditorBrushSetting::RadiusUp, "r+"),
+                    (MapEditorBrushSetting::NextShape, "Shape"),
+                    (MapEditorBrushSetting::TogglePaint, "Height/Biome"),
+                    (MapEditorBrushSetting::NextBiome, "Next biome"),
+                ] {
+                    spawn_shell_button(row, &palette, &tf, MapEditorBrushSettingPick(setting), label);
+                }
+            });
+            root.spawn(button_row()).with_children(|row| {
+                for (req, label) in [
+                    (MapEditorMapSnapshotIoRequest::Save, "Save map"),
+                    (MapEditorMapSnapshotIoRequest::Load, "Load map"),
+                ] {
+                    spawn_shell_button(row, &palette, &tf, MapEditorMapIoPick(req), label);
+                }
+            });
 
             root.spawn((
                 Text::new("── Minimap ──"),
@@ -458,6 +581,8 @@ pub fn sync_map_editor_bevy_shell(
             if image_ready {
                 root.spawn((
                     MapEditorMinimapImage,
+                    Button,
+                    RelativeCursorPosition::default(),
                     ImageNode::new(map_tex.texture.clone()),
                     Node {
                         width: Val::Px(256.0),
@@ -483,9 +608,21 @@ pub fn sync_map_editor_bevy_shell(
             root.spawn((
                 MapEditorScenarioBody,
                 Text::new(scenario_text),
-                tf,
+                tf.clone(),
                 TextColor(palette.bevy_primary_text()),
             ));
+            if scenario.window_open {
+                root.spawn(button_row()).with_children(|row| {
+                    for (req, label) in [
+                        (ScenarioScriptPanelRequest::NextFile, "Next file"),
+                        (ScenarioScriptPanelRequest::Load, "Load"),
+                        (ScenarioScriptPanelRequest::Run, "Run"),
+                        (ScenarioScriptPanelRequest::Stop, "Stop"),
+                    ] {
+                        spawn_shell_button(row, &palette, &tf, ScenarioScriptPanelPick(req), label);
+                    }
+                });
+            }
         });
     stamp.key = next;
     presence.map_editor_shell_root = true;
@@ -505,6 +642,29 @@ pub fn map_editor_palette_pick_system(
     }
 }
 
+pub fn map_editor_map_io_pick_system(
+    q: Query<(&DeprecatedInteraction, &MapEditorMapIoPick), (Changed<DeprecatedInteraction>, With<Button>)>,
+    mut requests: MessageWriter<MapEditorMapSnapshotIoRequest>,
+) {
+    for (interaction, pick) in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            requests.write(pick.0);
+        }
+    }
+}
+
+pub fn map_editor_brush_setting_pick_system(
+    q: Query<(&DeprecatedInteraction, &MapEditorBrushSettingPick), (Changed<DeprecatedInteraction>, With<Button>)>,
+    mut tool: ResMut<MapEditorTool>,
+) {
+    let family_count = crate::terrain::default_terrain_families().families.len();
+    for (interaction, pick) in &q {
+        if *interaction == DeprecatedInteraction::Pressed {
+            apply_brush_setting(&mut tool, pick.0, family_count);
+        }
+    }
+}
+
 pub struct MapEditorPlugin;
 
 impl Plugin for MapEditorPlugin {
@@ -517,6 +677,8 @@ impl Plugin for MapEditorPlugin {
             .add_message::<MapEditorLoadHybridWorldDevRequest>()
             .add_message::<MapEditorMapSnapshotIoRequest>()
             .add_message::<MapEditorRoadUndoRequest>()
+            .add_message::<MapEditorBrushStroke>()
+            .add_message::<ScenarioScriptPanelRequest>()
             .init_resource::<MapEditorTool>()
             .init_resource::<MapEditorRoadPlacementSeq>()
             .init_resource::<MapEditorRoadDragState>()
@@ -558,6 +720,28 @@ impl Plugin for MapEditorPlugin {
                     toggle_scenario_script_panel_hotkey,
                     sync_map_editor_bevy_shell,
                     map_editor_palette_pick_system.after(sync_map_editor_bevy_shell),
+                    map_editor_brush_setting_pick_system.after(sync_map_editor_bevy_shell),
+                    map_editor_map_io_pick_system
+                        .after(sync_map_editor_bevy_shell)
+                        .before(map_editor_map_snapshot_io),
+                    scenario_script_panel_pick_system.after(sync_map_editor_bevy_shell),
+                )
+                    .run_if(map_editor_chrome_active),
+            )
+            .add_systems(
+                Update,
+                (map_editor_minimap_brush_input, map_editor_apply_brush_strokes)
+                    .chain()
+                    .before(mark_map_editor_minimap_dirty)
+                    .run_if(map_editor_chrome_active),
+            )
+            .add_systems(
+                Update,
+                (
+                    scenario_script_panel_apply_requests.after(scenario_script_panel_pick_system),
+                    sync_scenario_panel_status_from_host
+                        .after(scenario_script_panel_apply_requests)
+                        .run_if(resource_changed::<EngineScriptHost>),
                 )
                     .run_if(map_editor_chrome_active),
             )
@@ -582,6 +766,45 @@ fn despawn_map_editor_bevy_shell_when_inactive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brush_settings_clamp_and_cycle() {
+        let mut tool = MapEditorTool::default();
+        tool.brush_radius = BRUSH_RADIUS_MIN;
+        apply_brush_setting(&mut tool, MapEditorBrushSetting::RadiusDown, 3);
+        assert_eq!(tool.brush_radius, BRUSH_RADIUS_MIN);
+        tool.brush_radius = BRUSH_RADIUS_MAX;
+        apply_brush_setting(&mut tool, MapEditorBrushSetting::RadiusUp, 3);
+        assert_eq!(tool.brush_radius, BRUSH_RADIUS_MAX);
+
+        apply_brush_setting(&mut tool, MapEditorBrushSetting::TogglePaint, 3);
+        assert_eq!(tool.terrain_paint, MapEditorTerrainPaint::Biome);
+        tool.paint_biome = crate::terrain::family::TerrainFamilyId(2);
+        apply_brush_setting(&mut tool, MapEditorBrushSetting::NextBiome, 3);
+        assert_eq!(tool.paint_biome.0, 0, "biome wraps");
+        let shape = tool.brush_shape;
+        apply_brush_setting(&mut tool, MapEditorBrushSetting::NextShape, 3);
+        assert_ne!(tool.brush_shape, shape);
+    }
+
+    #[test]
+    fn map_io_button_sends_snapshot_request() {
+        let mut app = App::new();
+        app.add_message::<MapEditorMapSnapshotIoRequest>()
+            .add_systems(Update, map_editor_map_io_pick_system);
+        app.world_mut().spawn((
+            Button,
+            DeprecatedInteraction::Pressed,
+            MapEditorMapIoPick(MapEditorMapSnapshotIoRequest::Save),
+        ));
+        app.update();
+        let sent: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<MapEditorMapSnapshotIoRequest>>()
+            .drain()
+            .collect();
+        assert!(matches!(sent.as_slice(), [MapEditorMapSnapshotIoRequest::Save]));
+    }
 
     #[test]
     fn height_y_matches_generator_scale() {

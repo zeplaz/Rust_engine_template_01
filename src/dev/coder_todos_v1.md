@@ -38,7 +38,6 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 | 36 | Voxel damage queue | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **DONE** 12-01 — VD-0…8 + D2/D3; VD-1 parked; vehicle shells → #39; DF-10 re-capture residual |
 | — | Play-review residual (hydro upgrade funnel + glyph + catalog prune) | §2 below | **DONE** 12-02 |
 | 40–46 | New programs (render extras, UI polish, physics, world scale, 3D units, air defence, drones) — lanes + pickup order | §3.0 | **OPEN** — entry slices largely landed 12-02; **next wave** = UI-3→UI-2 · PH-1 · AD-1(+DR-0) · U-2 · truck_view V2 (see § Next wave) |
-| 11 | Map editor brush + scenario Load / Run / Stop | sequence W4 · §6 #4 | **OPEN** — `emit_editor_tile_commit_for_brush` has no callers; nothing sends map save/load; `scenario_script_panel.rs` is empty stubs |
 | 24 | Warnings clean + push | — | **OPEN** — lib test build carries unused-import / noop-clone warnings |
 
 ## 2. Fixes found 2026-12-01 (DamFlood play review)
@@ -279,7 +278,6 @@ Designed, still fit the game, missing or unwired. ✔ = confirmed by hand. (Larg
 
 | # | Feature | In code now | Missing | Size |
 |:---|:---|:---|:---|:---|
-| 4 | Map editor + scenario tooling | ✔ brush fns, map save/load readers | callers, requests, Load/Save/Run/Stop panel (board #11) | M |
 | 5 | Fog of war / recon / EW + force markers on the minimap | compositor FoW/EW buffers; `ew_denial`; `recon_confidence`; **minimap now draws formations / trucks / sites (12-01)** | visible/explored field; recon + logistics-stress tray flags have no renderer | M–L |
 | 6 | ✔ Contamination / radiation consequences | 5-channel `ContaminationState`; breach writes `radiation` | no reader: health / growth / habitability, spread/decay, overlay, meltdown VFX; soil/water/bio never written | M–L |
 | 8 | Blueprint presets in play UI | `blueprint_preset.rs`, `ApplyImportedPreset`, RON load | capture / browse / apply UI | S–M |
