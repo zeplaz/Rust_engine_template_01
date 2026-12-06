@@ -51,6 +51,10 @@ impl Default for FrontSupplyPoints {
     }
 }
 
+/// Priority fronts publish their demand at: above construction (Normal), so trucks feed the
+/// fronts first when every line is starving; a front's draw is small, so it refills and frees them.
+pub const FRONT_DEMAND_PRIORITY: Priority = Priority::High;
+
 /// Kilograms per tonne: balance draw (kg) to logistics cargo (t).
 pub const KG_PER_TONNE: f32 = 1000.0;
 
@@ -230,7 +234,7 @@ pub fn publish_front_supply_demands_system(
                     buffer_target: target,
                     reorder_point: ((target as f32) * balance.supply.reorder_fraction).ceil() as u32,
                     draw_rate_per_min: front_draw_t_per_min(rate),
-                    priority: Priority::Normal,
+                    priority: FRONT_DEMAND_PRIORITY,
                 }));
             }
             points.published.insert(key, targets);

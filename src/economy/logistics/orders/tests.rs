@@ -662,7 +662,7 @@ fn snapshot_rows_show_trip_progress_and_demand_service() {
     let id = run(&mut sim, cement(), SITE, 25);
     demand(&mut sim, FRONT, ammo(), 20, 10, 0, Priority::High);
     demand(&mut sim, SITE, ammo(), 5, 1, 0, Priority::Low);
-    line(&mut sim, ammo(), FRONT, Priority::Normal);
+    let front_line = line(&mut sim, ammo(), FRONT, Priority::Normal);
     step(&mut sim, &d, 3);
     let mut meta = BTreeMap::new();
     meta.insert(
@@ -689,7 +689,10 @@ fn snapshot_rows_show_trip_progress_and_demand_service() {
     assert_eq!(served, vec![SITE], "front demand is served by the line; site demand is not");
     assert_eq!(snap.fleet(OwnerId::PLAYER).total, 1);
     assert_eq!(snap.fleet(OwnerId::PLAYER).busy, 1);
-    assert!(row.next_eta_ticks.is_some());
+    // The line serves the front's High demand, so it outranks the Normal run for the one truck.
+    let line_row = snap.orders.iter().find(|o| o.id == front_line).unwrap();
+    assert!(line_row.next_eta_ticks.is_some(), "{line_row:?}");
+    assert!(row.next_eta_ticks.is_none());
 }
 
 #[test]
@@ -1652,4 +1655,26 @@ fn stuck_truck_retime_keeps_progress_and_recall_releases_the_trip() {
     // The order is not lost: it re-issues the trip and delivers.
     run_until_done(&mut sim, &d, id, 200);
     assert_eq!(sim.stock.get(FRONT, &cement()).on_hand, 20);
+}
+
+/// Seed 1234 chain chart: every starving line aged to the cap, ties went to the lowest order id,
+/// so construction lines made first kept every truck and the front never got one. A standing line
+/// now serves at least its sink's declared demand priority (fronts publish High).
+#[test]
+fn starving_front_line_outranks_older_starving_construction_line() {
+    let (mut sim, d) = world();
+    sim.config.aging_interval_ticks = 1;
+    truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 100_000);
+    stock(&mut sim, DEPOT, ammo(), 1_000);
+    // Construction: huge draw, never filled; its line is created first (lower id).
+    demand(&mut sim, SITE, cement(), 500, 400, 600, Priority::Normal);
+    let build = line(&mut sim, cement(), SITE, Priority::Normal);
+    // Front: small draw, demand declared High, but its line was made at Normal (by hand / before).
+    demand(&mut sim, FRONT, ammo(), 20, 10, 6, Priority::High);
+    let front = line(&mut sim, ammo(), FRONT, Priority::Normal);
+    step(&mut sim, &d, 600);
+    assert!(sim.orders[&front].stats.trips_done > 0, "front got a truck: {:?}", sim.orders[&front]);
+    assert!(sim.stock.get(FRONT, &ammo()).on_hand > 0 || sim.orders[&front].stats.in_flight > 0);
+    assert!(sim.orders[&build].stats.trips_done > 0, "construction still served between front refills");
 }

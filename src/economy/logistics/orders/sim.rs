@@ -1163,11 +1163,16 @@ impl LogisticsOrderSim {
     fn effective_weight(&self, o: &Order) -> u32 {
         let aging = (o.waiting_ticks / self.config.aging_interval_ticks.max(1))
             .min(self.config.aging_cap);
-        let starving = self
-            .demands
-            .get(&(o.sink, o.cargo.clone()))
-            .is_some_and(|d| d.health == DemandHealth::Starving);
-        o.priority.weight() + aging + if starving { self.config.starving_bonus } else { 0 }
+        let demand = self.demands.get(&(o.sink, o.cargo.clone()));
+        let starving = demand.is_some_and(|d| d.health == DemandHealth::Starving);
+        // A standing line serves its sink's demand at least at the priority the sink declared
+        // (fronts publish High): lines made before a demand's priority rose, or by hand at Normal,
+        // must not leave a front behind construction once every starving line has aged to the cap.
+        let base = match (o.kind, demand) {
+            (OrderKind::StandingLine, Some(d)) => o.priority.weight().max(d.priority.weight()),
+            _ => o.priority.weight(),
+        };
+        base + aging + if starving { self.config.starving_bonus } else { 0 }
     }
 
     /// Free vehicles by owner → current site → ids (ascending), plus every `(owner, class)`

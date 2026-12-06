@@ -396,6 +396,16 @@ pub fn dump_logistics_section(
                 ))
                 .collect::<Vec<_>>(),
             "starving_demands": starving,
+            // Why each line / run is (not) moving: the dispatcher's status label per order.
+            "order_rows_owner_src_sink_cargo_priority_status_trips_vehicles_remaining": snap
+                .orders
+                .iter()
+                .take(400)
+                .map(|o| json!([
+                    o.owner.0, o.source.0, o.sink.0, o.cargo, o.priority.label(), o.status_label,
+                    o.trips_done, o.vehicles, o.remaining
+                ]))
+                .collect::<Vec<_>>(),
             "vehicles_total": vehicles_total,
             "vehicles_busy": vehicles_busy,
             "rejected_requests": snap.rejected.len(),

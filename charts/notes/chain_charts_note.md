@@ -26,3 +26,24 @@
 
 Charts: `charts/chain/bench_sample_grid/cascade.png`, `charts/chain/visual_1234/{cascade,supply_map}.png`.
 Not done: X1 Sankey, X5–X10 (plan_review_charts_v1.md). Findings 1–4 are game issues for the board, not fixed here.
+
+## Front supply priority fix (2026-12-06), seed 1234, debug, tick 23438
+- **Cause:** front demands were published at `Normal`, the same as construction. Standing lines kept the priority they
+  were created with, so the fronts queued behind older construction lines that were starving.
+- **Fix:**
+  - `FRONT_DEMAND_PRIORITY = High` (`src/combat/supply.rs`).
+  - A standing line now ranks by the higher of its own priority and its demand's current priority
+    (`orders/sim.rs effective_weight`).
+  - The logistics dump gains `order_rows_…`: owner, source, sink, cargo, priority, status / wait reason, trips,
+    vehicles, remaining.
+- **Result vs baseline:**
+  - Player front: 0 lines → 4 High lines. Fuel, engineering and rations are active; ammo is
+    `waiting: no free vehicles`.
+  - Coverage: player 0 → 21 %, AI 25 → 45 %.
+  - Mean formation supply at the end: 0.36 → 0.43, and rising again (0.405 → 0.437).
+- **Still short (6/7):** front deliveries only start around minute 370.
+  - The fleet is saturated (30/32 trucks busy).
+  - The trunk road runs at v/c 2–3.
+  - The player's supply leg is a long detour.
+  - The next levers are fleet size (or reserving trucks for front lines) and road capacity, not priority.
+- Charts: `charts/chain/visual_1234_front_priority/{cascade,supply_map}.png`.
