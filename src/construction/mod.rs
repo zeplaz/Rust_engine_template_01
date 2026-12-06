@@ -57,6 +57,7 @@ pub use network_junction::{
 };
 pub mod corridor_tool;
 pub mod corridor_link;
+pub mod driveway;
 pub mod bridges;
 pub mod corridor_works;
 pub mod corridor_grading;
@@ -240,7 +241,8 @@ pub use building_definitions::{
 pub use commercial_menu::draw_commercial_submenu;
 pub use corridor_network::{CorridorKind, CorridorNetwork, CorridorSegment};
 pub use corridor_link::{
-    CorridorLinkBook, CorridorLinkIntent, CorridorLinkRequest, LinkGap, LinkKind, LinkPhase,
+    CorridorLinkBook, CorridorLinkCommand, CorridorLinkIntent, CorridorLinkRequest, LinkGap,
+    LinkKind, LinkPhase,
 };
 pub use construction_pipeline::{
     execute_construction_plans_system, sync_junction_books_from_corridor_system,
@@ -454,6 +456,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<CorridorNetwork>()
             .init_resource::<corridor_link::CorridorLinkBook>()
             .add_message::<corridor_link::CorridorLinkRequest>()
+            .add_message::<corridor_link::CorridorLinkCommand>()
             .init_resource::<bridges::BridgeBook>()
             .init_resource::<bridges::BridgeRepairQueue>()
             .init_resource::<corridor_works::CorridorWorksBook>()
@@ -492,6 +495,7 @@ impl Plugin for BuildPlanningPlugin {
                         .after(corridor_works::supply_corridor_works_system),
                     corridor_grading::grade_new_corridors_system.after(bridges::register_bridges_system),
                     (
+                        driveway::queue_driveways_for_new_sites_system,
                         corridor_link::drain_corridor_link_requests_system,
                         corridor_link::rearm_corridor_links_on_loss_system,
                         corridor_link::tick_corridor_link_intents_system,

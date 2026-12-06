@@ -1,0 +1,423 @@
+//! Driveways: a committed building asks for a short Dirt link from its footprint edge to the
+//! nearest road, so trucks arrive on a road instead of driving off-road to the site.
+//!
+//! Reads committed sites (the commit funnel's output) and the road network; writes only a
+//! [`CorridorLinkCommand::Driveway`] request. [`CorridorLinkBook`](super::CorridorLinkBook)'s owner
+//! turns it into an intent and builds it through the plan queue like any other link.
+
+use bevy::prelude::*;
+
+use super::corridor_link::{CorridorLinkCommand, LinkKind};
+use super::corridor_network::CorridorNetwork;
+use crate::economy::logistics::orders::FactionSlot;
+use crate::infrastructure::RoadTier;
+use crate::strategic::{
+    BuildSiteTile, ConstructionSite, FootprintTiles, PlannedSite, SiteArchetype,
+    SiteConstructionPhase,
+};
+
+/// Farthest road (tiles) a driveway is laid to. Matches the trucks' off-road reach; farther
+/// than this the building needs a real road (player / AI decision), not a driveway.
+pub const DRIVEWAY_MAX_TILES: f32 = 48.0;
+/// A road this close to the footprint box (tiles) already touches the building.
+pub const DRIVEWAY_TOUCH_TILES: f32 = 1.0;
+/// Driveway surface.
+pub const DRIVEWAY_TIER: RoadTier = RoadTier::Dirt;
+
+/// What a site needs to reach the road network.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrivewayPlan {
+    /// A road already runs along the footprint.
+    Touching,
+    /// No road within [`DRIVEWAY_MAX_TILES`].
+    NoRoad,
+    /// Lay a driveway from the entrance tile (just outside the footprint edge facing the road)
+    /// to the road tile nearest the building.
+    Route { from: Vec2, to: Vec2 },
+}
+
+/// Distance from `p` to the box `[lo, hi]` (0 inside).
+fn box_distance(p: Vec2, lo: Vec2, hi: Vec2) -> f32 {
+    (lo - p).max(p - hi).max(Vec2::ZERO).length()
+}
+
+fn tile_centre(p: Vec2) -> Vec2 {
+    p.floor() + Vec2::splat(0.5)
+}
+
+/// Footprint box `[lo, hi]` in tile units for a site at `origin`.
+#[must_use]
+pub fn footprint_box(origin: BuildSiteTile, fp: FootprintTiles) -> (Vec2, Vec2) {
+    let lo = Vec2::new(origin.x as f32, origin.z as f32);
+    (lo, lo + Vec2::new(fp.width.max(1) as f32, fp.depth.max(1) as f32))
+}
+
+/// Nearest road point per road line to the box `[lo, hi]`, nearest first: `(distance, point)`.
+/// Roads only (rail and limited-access roads take no driveways).
+#[must_use]
+pub fn nearest_road_points(lo: Vec2, hi: Vec2, network: &CorridorNetwork) -> Vec<(f32, Vec2)> {
+    let centre = |t: BuildSiteTile| Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5);
+    let mut out: Vec<(f32, Vec2)> = Vec::new();
+    for seg in &network.segments {
+        if seg.kind.is_rail() || seg.kind.limited_access() {
+            continue;
+        }
+        let mut best: Option<(f32, Vec2)> = None;
+        for (a, b) in seg.spans() {
+            let (a, b) = (centre(a), centre(b));
+            let n = (a.distance(b) / 0.5).ceil().max(1.0) as u32;
+            for i in 0..=n {
+                let p = a.lerp(b, i as f32 / n as f32);
+                let d = box_distance(p, lo, hi);
+                if best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, p));
+                }
+            }
+        }
+        out.extend(best);
+    }
+    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+    out
+}
+
+/// Entrance tile (just outside the box edge facing `road`) and the road tile.
+#[must_use]
+pub fn driveway_ends(lo: Vec2, hi: Vec2, road: Vec2) -> (Vec2, Vec2) {
+    let edge = road.clamp(lo, hi);
+    let out = (road - edge).normalize_or_zero();
+    (tile_centre(edge + out * 0.5), tile_centre(road))
+}
+
+/// Up to `n` driveways to distinct road tiles within [`DRIVEWAY_MAX_TILES`], nearest first.
+/// A driveway that finds no legal route tries these.
+#[must_use]
+pub fn driveway_alternatives(lo: Vec2, hi: Vec2, network: &CorridorNetwork, n: usize) -> Vec<(Vec2, Vec2)> {
+    let mut out: Vec<(Vec2, Vec2)> = Vec::new();
+    for (d, p) in nearest_road_points(lo, hi, network) {
+        if d > DRIVEWAY_MAX_TILES || out.len() >= n {
+            break;
+        }
+        let ends = driveway_ends(lo, hi, p);
+        if !out.iter().any(|e| e.1.distance(ends.1) < 1.0) {
+            out.push(ends);
+        }
+    }
+    out
+}
+
+/// Plan a driveway for a footprint at `origin` (tile units, `width × depth`).
+///
+/// The target is the nearest point on any road span, so a road passing beside the building is
+/// joined there (the junction becomes a node when the driveway lands). The entrance is the
+/// footprint edge facing that point — the same side the entrance lamp uses.
+#[must_use]
+pub fn plan_driveway(origin: BuildSiteTile, fp: FootprintTiles, network: &CorridorNetwork) -> DrivewayPlan {
+    let (lo, hi) = footprint_box(origin, fp);
+    let Some(&(d, p)) = nearest_road_points(lo, hi, network).first() else {
+        return DrivewayPlan::NoRoad;
+    };
+    if d <= DRIVEWAY_TOUCH_TILES {
+        return DrivewayPlan::Touching;
+    }
+    if d > DRIVEWAY_MAX_TILES {
+        return DrivewayPlan::NoRoad;
+    }
+    let (from, to) = driveway_ends(lo, hi, p);
+    DrivewayPlan::Route { from, to }
+}
+
+/// Sites that get a driveway: buildings, not strip fortifications, deployables or dams.
+#[must_use]
+pub fn archetype_takes_driveway(a: SiteArchetype) -> bool {
+    !matches!(
+        a,
+        SiteArchetype::TrenchLine
+            | SiteArchetype::DefensiveWall
+            | SiteArchetype::DragonTeeth
+            | SiteArchetype::Minefield
+            | SiteArchetype::Dam
+    )
+}
+
+/// On commit (a new `PlannedSite`), queue the site's driveway — player and AI factions alike.
+/// A site committed before any road is within reach (map-start industry, a site far out) waits in
+/// `pending` and is re-checked whenever the road network changes. Structures that stand at map
+/// start (`Operational` on commit) keep the map's own roads.
+pub fn queue_driveways_for_new_sites_system(
+    added: Query<Entity, Added<PlannedSite>>,
+    sites: Query<(&PlannedSite, &ConstructionSite)>,
+    slots: Query<&FactionSlot>,
+    network: Res<CorridorNetwork>,
+    mut out: MessageWriter<CorridorLinkCommand>,
+    mut pending: Local<Vec<Entity>>,
+) {
+    let before = pending.len();
+    for e in &added {
+        let Ok((planned, site)) = sites.get(e) else { continue };
+        if site.phase != SiteConstructionPhase::Operational && archetype_takes_driveway(planned.archetype) {
+            pending.push(e);
+        }
+    }
+    if pending.len() == before && !network.is_changed() {
+        return;
+    }
+    pending.retain(|&e| {
+        let Ok((planned, site)) = sites.get(e) else {
+            return false; // demolished / gone
+        };
+        match plan_driveway(planned.origin, planned.footprint, &network) {
+            DrivewayPlan::NoRoad => true,
+            DrivewayPlan::Touching => false,
+            DrivewayPlan::Route { from, to } => {
+                out.write(CorridorLinkCommand::Driveway {
+                    owner_slot: slots.get(site.owner).map_or(0, |s| s.0),
+                    site_id: planned.site_id.0,
+                    footprint: footprint_box(planned.origin, planned.footprint),
+                    kind: LinkKind::Road(DRIVEWAY_TIER),
+                    from,
+                    to,
+                });
+                false
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::construction::corridor_link::{
+        apply_link_command, attempt_link_commit, corridor_ends_linked, CorridorLinkBook,
+        LinkPhase, DRIVEWAY_END_REACH_TILES, LINK_END_REACH_TILES,
+    };
+    use crate::construction::corridor_network::CorridorKind;
+    use crate::construction::ConstructionPlanQueue;
+
+    fn gravel() -> CorridorKind {
+        CorridorKind::Road { tier: RoadTier::Gravel, lanes: 1 }
+    }
+
+    fn net_with(a: (u32, u32), b: (u32, u32)) -> CorridorNetwork {
+        let mut net = CorridorNetwork::default();
+        net.add_segment(gravel(), BuildSiteTile { x: a.0, z: a.1 }, BuildSiteTile { x: b.0, z: b.1 })
+            .expect("segment");
+        net
+    }
+
+    const FP: FootprintTiles = FootprintTiles { width: 4, depth: 3 };
+    const ORIGIN: BuildSiteTile = BuildSiteTile { x: 50, z: 50 };
+
+    #[test]
+    fn road_beside_the_footprint_needs_no_driveway() {
+        // Road along z = 53 (row just south of the 50..53 footprint).
+        let net = net_with((40, 53), (70, 53));
+        assert_eq!(plan_driveway(ORIGIN, FP, &net), DrivewayPlan::Touching);
+    }
+
+    #[test]
+    fn no_road_or_too_far_gives_no_driveway() {
+        assert_eq!(plan_driveway(ORIGIN, FP, &CorridorNetwork::default()), DrivewayPlan::NoRoad);
+        let far = net_with((40, 120), (70, 120));
+        assert_eq!(plan_driveway(ORIGIN, FP, &far), DrivewayPlan::NoRoad);
+    }
+
+    #[test]
+    fn driveway_leaves_the_edge_facing_the_road_and_ends_on_it() {
+        // Road along z = 62, ~9 tiles south of the footprint's far edge (z = 53).
+        let net = net_with((30, 62), (80, 62));
+        let DrivewayPlan::Route { from, to } = plan_driveway(ORIGIN, FP, &net) else {
+            panic!("expected a driveway");
+        };
+        // Entrance: the tile just outside the south edge, inside the footprint's x span.
+        assert!((50.0..54.0).contains(&from.x), "from={from}");
+        assert!((from.y - 53.5).abs() < 0.01, "from={from}");
+        // Target on the road row, straight across.
+        assert!((to.y - 62.5).abs() < 0.01 && (50.0..54.0).contains(&to.x), "to={to}");
+    }
+
+    #[test]
+    fn rail_does_not_count_as_a_road() {
+        let mut net = CorridorNetwork::default();
+        net.add_segment(
+            CorridorKind::Rail { profile: "rail_standard".into() },
+            BuildSiteTile { x: 40, z: 53 },
+            BuildSiteTile { x: 70, z: 53 },
+        )
+        .expect("rail");
+        assert_eq!(plan_driveway(ORIGIN, FP, &net), DrivewayPlan::NoRoad);
+    }
+
+    #[test]
+    fn fortifications_and_dams_take_no_driveway() {
+        assert!(!archetype_takes_driveway(SiteArchetype::TrenchLine));
+        assert!(!archetype_takes_driveway(SiteArchetype::Dam));
+        assert!(archetype_takes_driveway(SiteArchetype::Factory));
+        assert!(archetype_takes_driveway(SiteArchetype::FuelDepot));
+    }
+
+    #[test]
+    fn driveway_is_connected_only_when_the_road_reaches_the_edge() {
+        let mut net = net_with((30, 62), (80, 62));
+        let DrivewayPlan::Route { from, to } = plan_driveway(ORIGIN, FP, &net) else {
+            panic!("expected a driveway");
+        };
+        // A stub that stops 4 tiles short of the building: the old 14-tile reach called that
+        // linked; a driveway must not.
+        let short = BuildSiteTile { x: from.x as u32, z: from.y as u32 + 4 };
+        net.add_segment(gravel(), BuildSiteTile { x: to.x as u32, z: to.y as u32 }, short)
+            .expect("stub");
+        assert!(corridor_ends_linked(&net, from, to, false, LINK_END_REACH_TILES));
+        assert!(!corridor_ends_linked(&net, from, to, false, DRIVEWAY_END_REACH_TILES));
+        // Finish it to the entrance tile: now connected.
+        net.add_segment(gravel(), short, BuildSiteTile { x: from.x as u32, z: from.y as u32 })
+            .expect("rest");
+        assert!(corridor_ends_linked(&net, from, to, false, DRIVEWAY_END_REACH_TILES));
+    }
+
+    #[test]
+    fn driveway_command_opens_one_intent_per_site_with_edge_reach() {
+        let mut book = CorridorLinkBook::default();
+        let cmd = CorridorLinkCommand::Driveway {
+            owner_slot: 2,
+            site_id: 7,
+            footprint: footprint_box(ORIGIN, FP),
+            kind: LinkKind::Road(DRIVEWAY_TIER),
+            from: Vec2::new(51.5, 53.5),
+            to: Vec2::new(51.5, 62.5),
+        };
+        apply_link_command(&mut book, cmd.clone());
+        apply_link_command(&mut book, cmd);
+        assert_eq!(book.intents.len(), 1);
+        let i = &book.intents[0];
+        assert_eq!(i.owner_slot, 2, "AI driveways keep the faction slot");
+        assert_eq!(i.driveway_site, Some(7));
+        assert!((i.reach_tiles - DRIVEWAY_END_REACH_TILES).abs() < 1e-6);
+        assert_eq!(i.phase, LinkPhase::Open);
+    }
+
+    #[test]
+    fn driveway_on_flat_ground_queues_road_works() {
+        let net = net_with((30, 62), (80, 62));
+        let DrivewayPlan::Route { from, to } = plan_driveway(ORIGIN, FP, &net) else {
+            panic!("expected a driveway");
+        };
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(
+            &mut book,
+            CorridorLinkCommand::Driveway {
+                owner_slot: 0,
+                site_id: 1,
+                footprint: footprint_box(ORIGIN, FP),
+                kind: LinkKind::Road(DRIVEWAY_TIER),
+                from,
+                to,
+            },
+        );
+        let mut queue = ConstructionPlanQueue::default();
+        let flat = |_: Vec2| 100.0;
+        let dry = |_: IVec2| 0.0;
+        let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &flat, &dry, UVec2::new(128, 128));
+        assert!(n > 0, "driveway must queue at least one stretch");
+        assert!(book.intents[0].gaps.is_empty(), "{:?}", book.intents[0].gaps);
+    }
+
+    #[test]
+    fn site_committed_before_any_road_gets_its_driveway_once_a_road_arrives() {
+        use crate::strategic::{LayerType, SiteId};
+        let mut app = App::new();
+        app.add_message::<CorridorLinkCommand>()
+            .init_resource::<CorridorNetwork>()
+            .add_systems(Update, queue_driveways_for_new_sites_system);
+        let owner = app.world_mut().spawn(FactionSlot(1)).id();
+        app.world_mut().spawn((
+            PlannedSite {
+                site_id: SiteId(42),
+                origin: ORIGIN,
+                footprint: FP,
+                archetype: SiteArchetype::Factory,
+                layer: LayerType::Surface,
+                catalog_id: None,
+                placement: None,
+            },
+            ConstructionSite {
+                site_id: 42,
+                owner,
+                archetype: SiteArchetype::Factory,
+                phase: SiteConstructionPhase::Planned,
+                operational_readiness: 0.0,
+            },
+        ));
+        app.update();
+        let sent = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Messages<CorridorLinkCommand>>()
+                .drain()
+                .collect::<Vec<_>>()
+        };
+        assert!(sent(&mut app).is_empty(), "no road yet");
+        app.world_mut()
+            .resource_mut::<CorridorNetwork>()
+            .add_segment(gravel(), BuildSiteTile { x: 30, z: 62 }, BuildSiteTile { x: 80, z: 62 })
+            .expect("road");
+        app.update();
+        let got = sent(&mut app);
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(matches!(
+            got[0],
+            CorridorLinkCommand::Driveway { owner_slot: 1, site_id: 42, .. }
+        ));
+        // Asked once only.
+        app.world_mut()
+            .resource_mut::<CorridorNetwork>()
+            .add_segment(gravel(), BuildSiteTile { x: 30, z: 70 }, BuildSiteTile { x: 80, z: 70 })
+            .expect("road 2");
+        app.update();
+        assert!(sent(&mut app).is_empty());
+    }
+
+    #[test]
+    fn alternatives_list_other_roads_nearest_first() {
+        let mut net = net_with((30, 62), (80, 62)); // 9 tiles south of the far edge
+        net.add_segment(gravel(), BuildSiteTile { x: 40, z: 40 }, BuildSiteTile { x: 70, z: 40 })
+            .expect("north road, ~10 tiles");
+        let (lo, hi) = footprint_box(ORIGIN, FP);
+        let alts = driveway_alternatives(lo, hi, &net, 4);
+        assert_eq!(alts.len(), 2, "{alts:?}");
+        assert!((alts[0].1.y - 62.5).abs() < 0.01, "south road first: {alts:?}");
+        assert!((alts[1].1.y - 40.5).abs() < 0.01, "then north: {alts:?}");
+        assert!((alts[1].0.y - 49.5).abs() < 0.01, "north entrance on the north edge: {alts:?}");
+    }
+
+    #[test]
+    fn blocked_driveway_retargets_to_a_road_it_can_reach() {
+        // South road behind a cliff (any step into z > 56 climbs 300 m); the north road is flat.
+        let mut net = net_with((30, 62), (80, 62));
+        net.add_segment(gravel(), BuildSiteTile { x: 40, z: 40 }, BuildSiteTile { x: 70, z: 40 })
+            .expect("north road");
+        let DrivewayPlan::Route { from, to } = plan_driveway(ORIGIN, FP, &net) else {
+            panic!("expected a driveway");
+        };
+        assert!(to.y > 60.0, "first pick is the south road");
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(
+            &mut book,
+            CorridorLinkCommand::Driveway {
+                owner_slot: 0,
+                site_id: 1,
+                footprint: footprint_box(ORIGIN, FP),
+                kind: LinkKind::Road(DRIVEWAY_TIER),
+                from,
+                to,
+            },
+        );
+        let cliff = |p: Vec2| if p.y > 56.0 { 400.0 } else { 100.0 };
+        let dry = |_: IVec2| 0.0;
+        let mut queue = ConstructionPlanQueue::default();
+        let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &cliff, &dry, UVec2::new(128, 128));
+        let i = &book.intents[0];
+        assert!(n > 0, "retarget must queue works: {:?}", i.gaps);
+        assert!(i.to.y < 45.0, "now heads for the north road: {}", i.to);
+        assert!(i.from.y < 50.0, "entrance moved to the north edge: {}", i.from);
+        assert_eq!(i.route_note.as_deref(), Some("retargeted"));
+    }
+}

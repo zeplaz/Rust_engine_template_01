@@ -20,7 +20,7 @@ use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
 use crate::construction::build_tool_authority::{ActiveBuildTool, BuildTool};
 use crate::construction::construction_pipeline::ConstructionPlanQueue;
-use crate::construction::corridor_link::{note_placement_gaps, CorridorLinkBook, LinkKind};
+use crate::construction::corridor_link::{CorridorLinkCommand, LinkKind};
 use crate::construction::corridor_tool::{
     check_corridor_path, commit_corridor_path, mode_spec, summarize_path, CorridorToolKind, StretchCheck,
 };
@@ -284,28 +284,28 @@ pub fn sync_road_path_build_preview(
 }
 
 /// Commit the placed path's buildable stretches; keep the last point as the next start when the
-/// session draws continuous paths. Partial / blocked finishes register a [`CorridorLinkBook`] intent.
+/// session draws continuous paths. Partial / blocked finishes ask the link book (via its
+/// [`CorridorLinkCommand`] queue) to record an intent.
 pub fn finish_corridor_path(
     placement: &mut ActiveRoadPlacement,
     kind: CorridorToolKind,
     queue: &mut ConstructionPlanQueue,
     session: &mut ActiveToolSession,
-    links: Option<&mut CorridorLinkBook>,
+    links: Option<&mut MessageWriter<CorridorLinkCommand>>,
 ) -> usize {
     let from3 = placement.control_points.first().copied();
     let to3 = placement.control_points.last().copied();
     let checks: Vec<StretchCheck> = std::mem::take(&mut placement.checks);
     let n = commit_corridor_path(&checks, kind, queue);
     if let (Some(links), Some(from3), Some(to3), Some(link_kind)) = (links, from3, to3, link_kind_of(kind)) {
-        note_placement_gaps(
-            links,
-            0,
-            link_kind,
-            Vec2::new(from3.x, from3.z),
-            Vec2::new(to3.x, to3.z),
-            &checks,
-            n as u32,
-        );
+        links.write(CorridorLinkCommand::NotePlacementGaps {
+            owner_slot: 0,
+            kind: link_kind,
+            from: Vec2::new(from3.x, from3.z),
+            to: Vec2::new(to3.x, to3.z),
+            checks: checks.clone(),
+            queued: n as u32,
+        });
     }
     let last = to3;
     placement.clear_path();
@@ -356,7 +356,7 @@ pub fn road_path_input_system(
     mut placement: ResMut<ActiveRoadPlacement>,
     mut queue: ResMut<ConstructionPlanQueue>,
     mut session: ResMut<ActiveToolSession>,
-    mut links: ResMut<CorridorLinkBook>,
+    mut links: MessageWriter<CorridorLinkCommand>,
     pointer_gate: Option<Res<SimulationMapPointerGate>>,
     mut clicks: Local<CorridorClicks>,
 ) {
@@ -473,7 +473,7 @@ pub fn finish_pending_corridor_path(
     mut placement: ResMut<ActiveRoadPlacement>,
     mut queue: ResMut<ConstructionPlanQueue>,
     mut session: ResMut<ActiveToolSession>,
-    mut links: ResMut<CorridorLinkBook>,
+    mut links: MessageWriter<CorridorLinkCommand>,
 ) {
     if !placement.finish_requested {
         return;

@@ -11,7 +11,7 @@ use crate::construction::{
     commit_power_line_to_utility_graph_with_works, corridor_tool_kind, finish_corridor_path,
     enqueue_road_upgrade, ActiveBuildTool, ActivePowerLinePlacement, ActiveRoadPlacement,
     ActiveToolSession, BuildStripState, BuildTool, ConstructionPlanQueue, CorridorLinkBook,
-    CorridorLinkRequest, CorridorNetwork, LinkPhase, PowerLineRoutingMode, RailType,
+    CorridorLinkCommand, CorridorNetwork, PowerLineRoutingMode, RailType,
     RoadSnapSettings, RoadToolPopupState, ToolContext,
 };
 use crate::engine::states::BaseState;
@@ -621,8 +621,7 @@ pub fn sim_road_sheet_actions(
     mut session: ResMut<ActiveToolSession>,
     mut popup: ResMut<RoadToolPopupState>,
     mut snap: ResMut<RoadSnapSettings>,
-    mut links: ResMut<CorridorLinkBook>,
-    mut link_reqs: MessageWriter<CorridorLinkRequest>,
+    mut links: MessageWriter<CorridorLinkCommand>,
     roads: Res<CorridorNetwork>,
     params: Res<WorldGenParams>,
     tool: Res<ActiveBuildTool>,
@@ -635,28 +634,15 @@ pub fn sim_road_sheet_actions(
                     kind,
                     queue.as_mut(),
                     session.as_mut(),
-                    Some(links.as_mut()),
+                    Some(&mut links),
                 );
             }
         }
     }
     for (i, b) in &retry_q {
         if ui_button_fired(i, b) {
-            for intent in links.intents.iter_mut().filter(|i| {
-                i.owner_slot == 0 && matches!(i.phase, LinkPhase::Open | LinkPhase::Failed | LinkPhase::Building)
-            }) {
-                intent.phase = LinkPhase::Open;
-                intent.attempts = 0;
-                link_reqs.write(CorridorLinkRequest {
-                    owner_slot: intent.owner_slot,
-                    kind: intent.kind,
-                    from: intent.from,
-                    to: intent.to,
-                });
-            }
-            links.revision = links.revision.wrapping_add(1);
-            // Force an immediate retry pass on the next tick.
-            links.last_retry_step = 0;
+            // The link book's owner re-opens the player's intents and retries next tick.
+            links.write(CorridorLinkCommand::Retry { owner_slot: 0 });
         }
     }
     for (i, b) in &cancel_q {

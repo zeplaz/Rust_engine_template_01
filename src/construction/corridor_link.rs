@@ -10,8 +10,8 @@ use bevy::prelude::*;
 use super::bridges::BridgeBook;
 use super::corridor_network::CorridorNetwork;
 use super::corridor_tool::{
-    assist_route, check_corridor_path, commit_corridor_path_for, CorridorToolKind, StretchCheck,
-    StretchVerdict,
+    assist_route, check_corridor_path, commit_corridor_path_for, mode_spec, CorridorToolKind,
+    StretchCheck, StretchVerdict,
 };
 use super::terrain_conform::{live_height_grid_ready, sample_height_norm};
 use super::ConstructionPlanQueue;
@@ -114,6 +114,17 @@ pub struct CorridorLinkIntent {
     pub pending_spans: Vec<(u32, u32, u32, u32)>,
     /// Retry ticks spent waiting on the same pending spans (escape if they never land).
     pub pending_stalls: u32,
+    /// Tile reach when matching network nodes to the ends ([`LINK_END_REACH_TILES`] for
+    /// HQ↔site links, [`DRIVEWAY_END_REACH_TILES`] for a driveway: the road must reach the edge).
+    pub reach_tiles: f32,
+    /// Site id when this intent is a building's driveway (one per site).
+    pub driveway_site: Option<u64>,
+    /// Driveway site footprint box `(lo, hi)` (tiles): lets a blocked driveway retarget to another
+    /// road from the right edge.
+    pub driveway_box: Option<(Vec2, Vec2)>,
+    /// How the last queued route was found when the intent's own tier had none
+    /// (e.g. "Dirt road", "switchback"). `None` = own tier, direct or lateral via.
+    pub route_note: Option<String>,
 }
 
 /// Player / AI / scenario ask for a continuous corridor between two points.
@@ -123,6 +134,36 @@ pub struct CorridorLinkRequest {
     pub kind: LinkKind,
     pub from: Vec2,
     pub to: Vec2,
+}
+
+/// Tile reach for driveway ends: the road must come to the tile just outside the footprint edge.
+pub const DRIVEWAY_END_REACH_TILES: f32 = 1.5;
+
+/// Requests from outside the owner (HUD, road tool, scenario, site commit). Drained by
+/// [`drain_corridor_link_requests_system`] — nobody else mutates [`CorridorLinkBook`].
+#[derive(Message, Clone, Debug)]
+pub enum CorridorLinkCommand {
+    /// Re-open every unfinished intent of `owner_slot` and retry on the next tick.
+    Retry { owner_slot: u8 },
+    /// A freehand path finished with blocked stretches: record them as an intent.
+    NotePlacementGaps {
+        owner_slot: u8,
+        kind: LinkKind,
+        from: Vec2,
+        to: Vec2,
+        checks: Vec<StretchCheck>,
+        queued: u32,
+    },
+    /// A committed building's driveway: footprint edge → nearest road.
+    Driveway {
+        owner_slot: u8,
+        site_id: u64,
+        /// Footprint box `(lo, hi)` in tiles.
+        footprint: (Vec2, Vec2),
+        kind: LinkKind,
+        from: Vec2,
+        to: Vec2,
+    },
 }
 
 /// Sole writer: [`drain_corridor_link_requests_system`] + [`tick_corridor_link_intents_system`] +
@@ -297,11 +338,11 @@ fn dedupe_path_points(path: &mut Vec<Vec2>) {
     *path = out;
 }
 
-/// Build a candidate path: optional start override, optional via, then assist to `to`.
+/// Build a candidate path: start, then each via in order, then assist to `to`.
 fn build_link_path(
     start: Vec2,
     to: Vec2,
-    via: Option<Vec2>,
+    vias: &[Vec2],
     kind: CorridorToolKind,
     ground_m: &dyn Fn(Vec2) -> f32,
     water_m: &dyn Fn(IVec2) -> f32,
@@ -309,10 +350,11 @@ fn build_link_path(
     map_tiles: UVec2,
 ) -> Option<Vec<Vec2>> {
     let mut path = vec![start];
-    let stages: Vec<Vec2> = match via {
-        Some(v) => vec![clamp_via(v, map_tiles), to],
-        None => vec![to],
-    };
+    let stages: Vec<Vec2> = vias
+        .iter()
+        .map(|&v| clamp_via(v, map_tiles))
+        .chain(std::iter::once(to))
+        .collect();
     let mut cursor = start;
     for goal in stages {
         match assist_route(cursor, goal, kind, ground_m, water_m, network, map_tiles) {
@@ -330,6 +372,112 @@ fn build_link_path(
     Some(path)
 }
 
+/// Road tiers below `tier` whose build limits differ from every tier already tried
+/// (Track and Dirt share one spec, so only the first of them is tried).
+#[must_use]
+pub fn lower_tier_fallbacks(tier: RoadTier) -> Vec<RoadTier> {
+    // Build limits only (speed cap differs per tier but does not change what can be laid).
+    let limits = |t: RoadTier| {
+        let m = mode_spec(CorridorToolKind::Road(t));
+        [m.max_grade, m.max_cut_m, m.min_radius_m, m.max_bridge_m]
+    };
+    let mut seen = vec![limits(tier)];
+    let mut out = Vec::new();
+    let rank = RoadTier::ALL.iter().position(|&t| t == tier).unwrap_or(0);
+    for &t in RoadTier::ALL[..rank].iter().rev() {
+        let spec = limits(t);
+        if seen.iter().any(|s| *s == spec) {
+            continue;
+        }
+        seen.push(spec);
+        out.push(t);
+    }
+    out
+}
+
+/// Switchback vias: a zig-zag across the `from→to` axis (two turns on opposite sides) at a
+/// wider swing than the lateral vias. The swing grows and flips side with `attempt`.
+fn switchback_vias(from: Vec2, to: Vec2, attempt: u32) -> Vec<Vec2> {
+    let delta = to - from;
+    let len = delta.length();
+    if len < 2.0 {
+        return Vec::new();
+    }
+    let dir = delta / len;
+    let perp = Vec2::new(-dir.y, dir.x);
+    let swings = [1.0_f32, -1.0, 1.6, -1.6, 2.4, -2.4];
+    let k = swings[(attempt as usize) % swings.len()];
+    // Swing ~ the run length (a short climb needs a zig-zag as wide as it is long), ≥ 6 tiles.
+    let o = (len * 0.6).max(6.0) * k;
+    vec![from + delta * 0.25 + perp * o, from + delta * 0.6 - perp * o]
+}
+
+/// Own tier direct, then lateral vias; then lower tiers (direct + one rotating via); then a
+/// switchback on the lowest tier. Returns the path, the tool kind to build it with, and a note
+/// when a fallback was needed.
+#[allow(clippy::too_many_arguments)]
+fn find_link_route(
+    start: Vec2,
+    to: Vec2,
+    kind: LinkKind,
+    attempt: u32,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    network: &CorridorNetwork,
+    map_tiles: UVec2,
+) -> Option<(Vec<Vec2>, CorridorToolKind, Option<String>)> {
+    route_ladder(start, to, kind, attempt, &mut |vias, k| {
+        build_link_path(start, to, vias, k, ground_m, water_m, network, map_tiles)
+    })
+}
+
+/// The fallback order of [`find_link_route`]; `try_path(vias, kind)` builds one candidate.
+fn route_ladder(
+    start: Vec2,
+    to: Vec2,
+    kind: LinkKind,
+    attempt: u32,
+    try_path: &mut dyn FnMut(&[Vec2], CorridorToolKind) -> Option<Vec<Vec2>>,
+) -> Option<(Vec<Vec2>, CorridorToolKind, Option<String>)> {
+    let own = kind.tool();
+    if let Some(p) = try_path(&[], own) {
+        return Some((p, own, None));
+    }
+    for via in link_via_points(start, to, attempt) {
+        if let Some(p) = try_path(&[via], own) {
+            return Some((p, own, None));
+        }
+    }
+    let lower: Vec<RoadTier> = match kind {
+        LinkKind::Road(t) => lower_tier_fallbacks(t),
+        LinkKind::Rail => Vec::new(),
+    };
+    let rotating_via = link_via_points(start, to, attempt.max(2)).into_iter().next();
+    for &t in &lower {
+        let k = CorridorToolKind::Road(t);
+        if let Some(p) = try_path(&[], k) {
+            return Some((p, k, Some(t.label().to_string())));
+        }
+        if let Some(via) = rotating_via {
+            if let Some(p) = try_path(&[via], k) {
+                return Some((p, k, Some(t.label().to_string())));
+            }
+        }
+    }
+    let lowest = lower.last().map_or(own, |&t| CorridorToolKind::Road(t));
+    let sb = switchback_vias(start, to, attempt);
+    if !sb.is_empty() {
+        if let Some(p) = try_path(&sb, lowest) {
+            let note = match lowest {
+                CorridorToolKind::Road(t) if lowest != own => format!("{} switchback", t.label()),
+                _ => "switchback".to_string(),
+            };
+            return Some((p, lowest, Some(note)));
+        }
+    }
+    None
+}
+
 /// One assist → check → commit for an intent. Returns queued stretch count.
 pub fn attempt_link_commit(
     intent: &mut CorridorLinkIntent,
@@ -339,10 +487,10 @@ pub fn attempt_link_commit(
     water_m: &dyn Fn(IVec2) -> f32,
     map_tiles: UVec2,
 ) -> u32 {
-    let kind = intent.kind.tool();
+    let reach = intent.reach_tiles;
     // Use prior attempt count (tick increments only on no-progress passes).
     let start = if intent.attempts > 0 || intent.last_queued > 0 {
-        farthest_linked_toward(network, intent.from, intent.to, intent.kind.is_rail())
+        farthest_linked_toward(network, intent.from, intent.to, intent.kind.is_rail(), reach)
             .unwrap_or(intent.from)
     } else {
         intent.from
@@ -350,14 +498,8 @@ pub fn attempt_link_commit(
 
     // Near the goal only skips assist when the network already joins the ends. A tip that sits
     // inside reach without a graph path (or on a parallel spur) must keep laying / reporting gaps.
-    if start.distance(intent.to) <= LINK_END_REACH_TILES
-        && corridor_ends_linked(
-            network,
-            intent.from,
-            intent.to,
-            intent.kind.is_rail(),
-            LINK_END_REACH_TILES,
-        )
+    if start.distance(intent.to) <= reach
+        && corridor_ends_linked(network, intent.from, intent.to, intent.kind.is_rail(), reach)
     {
         intent.gaps.clear();
         intent.last_queued = 0;
@@ -365,36 +507,48 @@ pub fn attempt_link_commit(
         return 0;
     }
 
-    // Prefer a legal assist path (direct, then lateral vias). Never fall back to a bare
-    // straight line — that always cliffs on the dam terrace and burned the attempt budget.
-    let mut path = build_link_path(
+    // Prefer a legal assist path: own tier (direct, lateral vias), then a lower tier, then a
+    // switchback. Never fall back to a bare straight line — that always cliffs on the dam
+    // terrace and burned the attempt budget.
+    let mut route = find_link_route(
         start,
         intent.to,
-        None,
-        kind,
+        intent.kind,
+        intent.attempts,
         ground_m,
         water_m,
         network,
         map_tiles,
     );
-    if path.is_none() {
-        for via in link_via_points(start, intent.to, intent.attempts) {
-            path = build_link_path(
-                start,
-                intent.to,
-                Some(via),
-                kind,
-                ground_m,
-                water_m,
-                network,
-                map_tiles,
-            );
-            if path.is_some() {
-                break;
+    // A blocked driveway may head for another road instead (one laid since commit, or one on this
+    // side of the river / terrace), leaving from the edge that faces it.
+    let mut start = start;
+    if route.is_none() {
+        if let Some((lo, hi)) = intent.driveway_box {
+            for (from, to) in super::driveway::driveway_alternatives(lo, hi, network, 4) {
+                if to.distance(intent.to) < 1.0 {
+                    continue;
+                }
+                if let Some((p, k, _)) = find_link_route(
+                    from,
+                    to,
+                    intent.kind,
+                    intent.attempts,
+                    ground_m,
+                    water_m,
+                    network,
+                    map_tiles,
+                ) {
+                    intent.from = from;
+                    intent.to = to;
+                    start = from;
+                    route = Some((p, k, Some("retargeted".to_string())));
+                    break;
+                }
             }
         }
     }
-    let Some(path) = path else {
+    let Some((path, kind, note)) = route else {
         intent.gaps = vec![LinkGap {
             reason: "no legal assist corridor (grade/cut/water)".into(),
             a: [start.x, start.y],
@@ -404,6 +558,7 @@ pub fn attempt_link_commit(
         intent.pending_spans.clear();
         return 0;
     };
+    intent.route_note = note;
     let checks = check_corridor_path(&path, kind, ground_m, water_m, network, map_tiles);
     intent.gaps = gaps_from_checks(&checks)
         .into_iter()
@@ -436,7 +591,13 @@ fn tile_xz(p: Vec2) -> (u32, u32) {
 ///
 /// Must shrink the remaining gap and stay near the `from→to` axis — otherwise a parallel spur
 /// (DamFlood east terrace) can sit nearer the dam in Euclidean distance and steal the tip.
-fn farthest_linked_toward(network: &CorridorNetwork, from: Vec2, to: Vec2, rail: bool) -> Option<Vec2> {
+fn farthest_linked_toward(
+    network: &CorridorNetwork,
+    from: Vec2,
+    to: Vec2,
+    rail: bool,
+    reach: f32,
+) -> Option<Vec2> {
     let mut adj: HashMap<(i32, i32), Vec<(i32, i32)>> = HashMap::new();
     let key = |t: crate::strategic::BuildSiteTile| (t.x as i32, t.z as i32);
     for seg in &network.segments {
@@ -452,7 +613,6 @@ fn farthest_linked_toward(network: &CorridorNetwork, from: Vec2, to: Vec2, rail:
     if adj.is_empty() {
         return None;
     }
-    let reach = LINK_END_REACH_TILES;
     let starts: Vec<(i32, i32)> = adj
         .keys()
         .copied()
@@ -517,7 +677,7 @@ fn refresh_intent_connection(intent: &mut CorridorLinkIntent, network: &Corridor
         intent.from,
         intent.to,
         intent.kind.is_rail(),
-        LINK_END_REACH_TILES,
+        intent.reach_tiles,
     );
     let bridge_ok = intent.segment_ids.iter().all(|&id| {
         bridges
@@ -619,10 +779,70 @@ pub fn enqueue_link_request(book: &mut CorridorLinkBook, req: CorridorLinkReques
         segment_ids: Vec::new(),
         pending_spans: Vec::new(),
         pending_stalls: 0,
+        reach_tiles: LINK_END_REACH_TILES,
+        driveway_site: None,
+        driveway_box: None,
+        route_note: None,
     });
     book.bump();
     id
 }
+
+/// Enqueue a building's driveway (one per site; a repeat request re-opens a failed one).
+pub fn enqueue_driveway(
+    book: &mut CorridorLinkBook,
+    owner_slot: u8,
+    site_id: u64,
+    footprint: (Vec2, Vec2),
+    kind: LinkKind,
+    from: Vec2,
+    to: Vec2,
+) -> u64 {
+    if let Some(existing) = book.intents.iter_mut().find(|i| i.driveway_site == Some(site_id)) {
+        if existing.phase == LinkPhase::Failed {
+            existing.phase = LinkPhase::Open;
+            existing.attempts = 0;
+            existing.gaps.clear();
+        }
+        let id = existing.id;
+        book.bump();
+        return id;
+    }
+    let id = enqueue_link_request(book, CorridorLinkRequest { owner_slot, kind, from, to });
+    if let Some(i) = book.intents.iter_mut().find(|i| i.id == id) {
+        i.reach_tiles = DRIVEWAY_END_REACH_TILES;
+        i.driveway_site = Some(site_id);
+        i.driveway_box = Some(footprint);
+    }
+    id
+}
+
+/// Re-open every unfinished intent of `owner_slot` and force a retry pass next tick.
+pub fn retry_owner_links(book: &mut CorridorLinkBook, owner_slot: u8) {
+    for intent in book.intents.iter_mut().filter(|i| {
+        i.owner_slot == owner_slot
+            && matches!(i.phase, LinkPhase::Open | LinkPhase::Failed | LinkPhase::Building)
+    }) {
+        intent.phase = LinkPhase::Open;
+        intent.attempts = 0;
+    }
+    book.last_retry_step = 0;
+    book.bump();
+}
+
+/// Apply one queued command (owner side).
+pub fn apply_link_command(book: &mut CorridorLinkBook, cmd: CorridorLinkCommand) {
+    match cmd {
+        CorridorLinkCommand::Retry { owner_slot } => retry_owner_links(book, owner_slot),
+        CorridorLinkCommand::NotePlacementGaps { owner_slot, kind, from, to, checks, queued } => {
+            note_placement_gaps(book, owner_slot, kind, from, to, &checks, queued);
+        }
+        CorridorLinkCommand::Driveway { owner_slot, site_id, footprint, kind, from, to } => {
+            enqueue_driveway(book, owner_slot, site_id, footprint, kind, from, to);
+        }
+    }
+}
+
 
 /// Record gaps from a freehand finish (player line tool) as an intent when anything was blocked.
 pub fn note_placement_gaps(
@@ -675,9 +895,13 @@ pub fn note_placement_gaps(
 pub fn drain_corridor_link_requests_system(
     mut book: ResMut<CorridorLinkBook>,
     mut requests: MessageReader<CorridorLinkRequest>,
+    mut commands: MessageReader<CorridorLinkCommand>,
 ) {
     for req in requests.read() {
         enqueue_link_request(&mut book, req.clone());
+    }
+    for cmd in commands.read() {
+        apply_link_command(&mut book, cmd.clone());
     }
 }
 
@@ -907,6 +1131,10 @@ mod tests {
             segment_ids: Vec::new(),
             pending_spans: vec![(140, 168, 150, 164)],
             pending_stalls: 0,
+            reach_tiles: LINK_END_REACH_TILES,
+            driveway_site: None,
+            driveway_box: None,
+            route_note: None,
         };
         refresh_intent_connection(&mut intent, &CorridorNetwork::default(), None);
         assert_eq!(intent.phase, LinkPhase::Building, "must not fail while works pending");
@@ -929,7 +1157,7 @@ mod tests {
         net.add_segment(gravel, hq, east).expect("east terrace");
         let from = Vec2::new(140.5, 168.5);
         let to = Vec2::new(160.5, 160.5);
-        let tip = farthest_linked_toward(&net, from, to, false).expect("tip");
+        let tip = farthest_linked_toward(&net, from, to, false, LINK_END_REACH_TILES).expect("tip");
         assert!(
             tip.distance(Vec2::new(150.5, 164.5)) < 3.0,
             "tip must sit on the dam approach, not the east spur (tip={tip})"
@@ -938,5 +1166,89 @@ mod tests {
             tip.distance(to) < from.distance(to),
             "tip must shrink the remaining gap"
         );
+    }
+
+    #[test]
+    fn lower_tiers_skip_same_spec_duplicates() {
+        assert_eq!(lower_tier_fallbacks(RoadTier::Gravel), vec![RoadTier::Dirt]);
+        assert_eq!(lower_tier_fallbacks(RoadTier::Paved), vec![RoadTier::Gravel, RoadTier::Dirt]);
+        assert!(lower_tier_fallbacks(RoadTier::Dirt).is_empty(), "Track = Dirt spec");
+        assert!(lower_tier_fallbacks(RoadTier::Track).is_empty());
+    }
+
+    #[test]
+    fn ladder_falls_back_to_a_lower_tier_before_giving_up() {
+        let (from, to) = (Vec2::new(10.5, 10.5), Vec2::new(40.5, 10.5));
+        let mut tried = Vec::new();
+        let got = route_ladder(from, to, LinkKind::Road(RoadTier::Gravel), 1, &mut |vias, k| {
+            tried.push((vias.len(), k));
+            (k == CorridorToolKind::Road(RoadTier::Dirt)).then(|| vec![from, to])
+        });
+        let (_, kind, note) = got.expect("dirt route");
+        assert_eq!(kind, CorridorToolKind::Road(RoadTier::Dirt));
+        assert_eq!(note.as_deref(), Some(RoadTier::Dirt.label()));
+        assert_eq!(tried[0], (0, CorridorToolKind::Road(RoadTier::Gravel)), "own tier first");
+    }
+
+    #[test]
+    fn ladder_tries_a_switchback_last() {
+        let (from, to) = (Vec2::new(10.5, 10.5), Vec2::new(40.5, 10.5));
+        let got = route_ladder(from, to, LinkKind::Road(RoadTier::Gravel), 0, &mut |vias, k| {
+            (vias.len() == 2).then(|| {
+                let mut p = vec![from];
+                p.extend_from_slice(vias);
+                p.push(to);
+                let _ = k;
+                p
+            })
+        });
+        let (path, kind, note) = got.expect("switchback route");
+        assert_eq!(kind, CorridorToolKind::Road(RoadTier::Dirt), "on the lowest tier");
+        assert_eq!(note, Some(format!("{} switchback", RoadTier::Dirt.label())));
+        // The two turns sit on opposite sides of the axis.
+        assert!((path[1].y - 10.5) * (path[2].y - 10.5) < 0.0, "{path:?}");
+        assert!(route_ladder(from, to, LinkKind::Rail, 0, &mut |_, _| None).is_none());
+    }
+
+    #[test]
+    fn hud_retry_goes_through_the_command_queue() {
+        let mut book = CorridorLinkBook::default();
+        let req = CorridorLinkRequest {
+            owner_slot: 0,
+            kind: LinkKind::Road(RoadTier::Gravel),
+            from: Vec2::new(1.0, 1.0),
+            to: Vec2::new(30.0, 1.0),
+        };
+        enqueue_link_request(&mut book, req.clone());
+        enqueue_link_request(&mut book, CorridorLinkRequest { owner_slot: 1, ..req });
+        for i in &mut book.intents {
+            i.phase = LinkPhase::Failed;
+            i.attempts = LINK_MAX_ATTEMPTS;
+        }
+        book.last_retry_step = 500;
+        apply_link_command(&mut book, CorridorLinkCommand::Retry { owner_slot: 0 });
+        assert_eq!(book.intents[0].phase, LinkPhase::Open);
+        assert_eq!(book.intents[0].attempts, 0);
+        assert_eq!(book.intents[1].phase, LinkPhase::Failed, "other factions untouched");
+        assert_eq!(book.last_retry_step, 0, "retry runs on the next tick");
+    }
+
+    #[test]
+    fn retry_command_is_drained_by_the_owner_system() {
+        let mut app = App::new();
+        app.add_message::<CorridorLinkRequest>()
+            .add_message::<CorridorLinkCommand>()
+            .init_resource::<CorridorLinkBook>()
+            .add_systems(Update, drain_corridor_link_requests_system);
+        app.world_mut().write_message(CorridorLinkCommand::NotePlacementGaps {
+            owner_slot: 0,
+            kind: LinkKind::Road(RoadTier::Gravel),
+            from: Vec2::new(140.5, 168.5),
+            to: Vec2::new(160.5, 160.5),
+            checks: vec![blocked(Vec2::new(140.5, 168.5), Vec2::new(160.5, 160.5), "climb 17%")],
+            queued: 0,
+        });
+        app.update();
+        assert_eq!(app.world().resource::<CorridorLinkBook>().intents.len(), 1);
     }
 }

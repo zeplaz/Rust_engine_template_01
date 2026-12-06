@@ -52,7 +52,7 @@ pub fn run_place_corridor_step_system(
     water: WaterTileProbe,
     roads: Option<Res<CorridorNetwork>>,
     queue: Option<ResMut<ConstructionPlanQueue>>,
-    mut links: Option<ResMut<crate::construction::CorridorLinkBook>>,
+    mut links: MessageWriter<crate::construction::CorridorLinkCommand>,
     mut log: ResMut<CorridorPlacementLog>,
 ) {
     let Some(ScenarioStep::PlaceCorridor { kind, points, assist }) = host.pending_steps.front() else {
@@ -99,16 +99,21 @@ pub fn run_place_corridor_step_system(
     let checks = check_corridor_path(&path, kind, &ground, &wet, roads.as_ref(), UVec2::new(params.width, params.height));
     let check_us = started.elapsed().as_micros();
     let queued = commit_corridor_path(&checks, kind, &mut queue);
-    if let (Some(links), Some(first), Some(last)) = (links.as_deref_mut(), path.first(), path.last()) {
+    if let (Some(first), Some(last)) = (path.first(), path.last()) {
         let link_kind = match kind {
             CorridorToolKind::Road(t) => Some(LinkKind::Road(t)),
             CorridorToolKind::Rail => Some(LinkKind::Rail),
             CorridorToolKind::Firebreak => None,
         };
         if let Some(lk) = link_kind {
-            crate::construction::corridor_link::note_placement_gaps(
-                links, 0, lk, *first, *last, &checks, queued as u32,
-            );
+            links.write(crate::construction::CorridorLinkCommand::NotePlacementGaps {
+                owner_slot: 0,
+                kind: lk,
+                from: *first,
+                to: *last,
+                checks: checks.clone(),
+                queued: queued as u32,
+            });
         }
     }
     let summary = summarize_path(&checks, kind);

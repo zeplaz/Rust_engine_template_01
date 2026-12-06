@@ -27,6 +27,7 @@ impl Plugin for ScenarioRunnerPlugin {
         app.add_message::<crate::construction::DamControlRequest>();
         app.add_message::<crate::construction::PlacementCheckedCommitRequest>();
         app.add_message::<crate::construction::corridor_link::CorridorLinkRequest>();
+        app.add_message::<crate::construction::corridor_link::CorridorLinkCommand>();
         app.add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>();
         app.add_message::<super::ScenarioStageMarked>();
         app.add_systems(

@@ -182,6 +182,15 @@ pub fn dump_corridor_links_section(
             "open": book.intents.iter().filter(|i| i.phase.needs_work()).count(),
             "connected": book.intents.iter().filter(|i| i.connected).count(),
             "failed": book.intents.iter().filter(|i| i.phase == crate::construction::LinkPhase::Failed).count(),
+            "driveways": {
+                "total": book.intents.iter().filter(|i| i.driveway_site.is_some()).count(),
+                "connected": book.intents.iter().filter(|i| i.driveway_site.is_some() && i.connected).count(),
+                "open": book.intents.iter().filter(|i| i.driveway_site.is_some() && i.phase.needs_work()).count(),
+                "failed": book.intents.iter()
+                    .filter(|i| i.driveway_site.is_some() && i.phase == crate::construction::LinkPhase::Failed)
+                    .count(),
+            },
+            "fallback_routes": book.intents.iter().filter(|i| i.route_note.is_some()).count(),
             "rows": book.intents.iter().take(12).map(|i| json!({
                 "id": i.id,
                 "owner": i.owner_slot,
@@ -192,6 +201,8 @@ pub fn dump_corridor_links_section(
                 "connected": i.connected,
                 "attempts": i.attempts,
                 "queued": i.last_queued,
+                "driveway_site": i.driveway_site,
+                "route_note": i.route_note,
                 "gaps": i.gaps.iter().map(|g| json!({
                     "reason": g.reason, "a": g.a, "b": g.b,
                 })).collect::<Vec<_>>(),
