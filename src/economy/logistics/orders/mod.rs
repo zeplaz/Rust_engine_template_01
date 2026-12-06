@@ -40,7 +40,7 @@ pub use cargo_registry::{
     cargo_tag_known, load_cargo_kind_registry, CargoKindRegistry, RegisteredCargoKind, CARGO_KINDS_RON,
 };
 pub use fleet_growth::{
-    grow_depot_fleets_system, recipe_costs_in_registry, saturated_recipe, FleetGrowthPolicy,
+    demand_vehicle_deficit, grow_depot_fleets_system, recipe_costs_in_registry, saturated_recipe, FleetGrowthPolicy,
     VehicleRecipe,
 };
 pub use advisor::{best_source_for, suggest_lines_for_unserved, AdvisorGap, SupplyAdvice};

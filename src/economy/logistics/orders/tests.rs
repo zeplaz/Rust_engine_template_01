@@ -1716,3 +1716,42 @@ fn reserve_off_lets_construction_take_every_truck() {
     step(&mut sim, &d, 3);
     assert_eq!(sim.vehicles_on(build), 3, "reserve off: construction may take every truck");
 }
+
+// ── Fleet growth toward demand ──────────────────────────────────────────────────
+
+#[test]
+fn fleet_grows_for_a_short_line_that_needs_more_trucks_than_it_has() {
+    let (mut sim, d) = world();
+    truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, ammo(), 1_000);
+    // 30 t/min over a 44-tick round trip needs 3 ten-tonne trucks; the line runs on 1.
+    demand(&mut sim, FRONT, ammo(), 60, 10, 30, Priority::High);
+    line(&mut sim, ammo(), FRONT, Priority::High);
+    step(&mut sim, &d, 1);
+    let snap = build_snapshot(&sim, &BTreeMap::new(), &d);
+    assert!(
+        snap.orders.iter().all(|o| !matches!(o.status, OrderStatus::Waiting(WaitReason::NoVehicles))),
+        "no order waits, so the old wait-count rule would build nothing"
+    );
+    let deficit = demand_vehicle_deficit(&snap, OwnerId::PLAYER, None);
+    assert_eq!(deficit.values().map(|(all, _)| all).sum::<u32>(), 2, "{deficit:?}");
+    assert_eq!(deficit.values().map(|(_, high)| high).sum::<u32>(), 2, "front demand counts as High");
+    let policy = FleetGrowthPolicy::default();
+    let recipe = saturated_recipe(&policy, &snap, OwnerId::PLAYER, None).expect("builds a truck");
+    assert!(recipe.class_mask.accepts(ammo().class()));
+}
+
+#[test]
+fn no_fleet_growth_when_the_short_line_already_has_its_trucks() {
+    let (mut sim, d) = world();
+    for _ in 0..3 {
+        truck(&mut sim, OwnerId::PLAYER, 10);
+    }
+    stock(&mut sim, DEPOT, ammo(), 1_000);
+    demand(&mut sim, FRONT, ammo(), 60, 10, 30, Priority::High);
+    line(&mut sim, ammo(), FRONT, Priority::High);
+    step(&mut sim, &d, 1);
+    let snap = build_snapshot(&sim, &BTreeMap::new(), &d);
+    assert!(demand_vehicle_deficit(&snap, OwnerId::PLAYER, None).is_empty());
+    assert!(saturated_recipe(&FleetGrowthPolicy::default(), &snap, OwnerId::PLAYER, None).is_none());
+}

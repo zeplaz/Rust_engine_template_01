@@ -391,8 +391,11 @@ pub fn dump_logistics_section(
                 .iter()
                 .filter(|d| d.draw_rate_per_min > 0)
                 .map(|d| format!(
-                    "owner {} {} site {} {} draw {}/min on_hand {} served_by {}",
-                    d.owner.0, d.consumer.label(), d.site.0, d.cargo, d.draw_rate_per_min, d.on_hand, d.served_by
+                    "owner {} {} site {} {} draw {}/min on_hand {} served_by {} health {:?} round_trip_ticks {} trucks_needed {}",
+                    d.owner.0, d.consumer.label(), d.site.0, d.cargo, d.draw_rate_per_min, d.on_hand, d.served_by,
+                    d.health,
+                    d.round_trip_ticks.map_or(-1, i64::from),
+                    d.trucks_needed.map_or(-1, i64::from)
                 ))
                 .collect::<Vec<_>>(),
             "starving_demands": starving,
@@ -404,6 +407,16 @@ pub fn dump_logistics_section(
                 .map(|o| json!([
                     o.owner.0, o.source.0, o.sink.0, o.cargo, o.priority.label(), o.status_label,
                     o.trips_done, o.vehicles, o.remaining
+                ]))
+                .collect::<Vec<_>>(),
+            // Where each vehicle is: owner, class mask, phase, order, cargo, load, from, to, fraction.
+            "vehicle_rows_owner_mask_phase_order_cargo_load_from_to_frac": snap
+                .vehicles
+                .iter()
+                .take(400)
+                .map(|v| json!([
+                    v.owner.0, v.class_mask.0, v.phase, v.order.map(|o| o.0), v.cargo, v.load,
+                    v.from.0, v.to.0, v.fraction
                 ]))
                 .collect::<Vec<_>>(),
             "vehicles_total": vehicles_total,

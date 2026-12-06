@@ -16,7 +16,7 @@ use bevy::prelude::*;
 
 use super::auto_supply::AutoSupplyPolicy;
 use super::cargo_registry::CargoKindRegistry;
-use super::model::{CargoClassMask, CargoKind, OrderStatus, OwnerId, WaitReason};
+use super::model::{CargoClassMask, CargoKind, DemandHealth, OrderStatus, OwnerId, Priority, WaitReason};
 use super::plugin::{LogisticsOrderRequest, LogisticsOrdersSnapshotRes};
 use super::sim::LogisticsOrderCommand;
 use super::snapshot::{LogisticsOrdersSnapshot, SiteRole};
@@ -103,8 +103,43 @@ fn cargo_class_bit(reg: Option<&CargoKindRegistry>, tag: &str) -> u8 {
     CargoClassMask::of(class).0
 }
 
-/// The recipe to build for `owner`, if one of its classes is saturated: the class with the most
-/// orders waiting for a vehicle, among classes whose fleet is at least `busy_fraction` busy.
+/// Vehicles `owner` is short, per cargo class bit: for each of its short demands (Low / Starving)
+/// that a standing line serves, the trucks that line needs running ([`DemandRow::trucks_needed`],
+/// 1 when unknown) minus the vehicles already on its lines. `(all, high)`: `high` counts only
+/// demands at `High`+ (fronts), which are built for first.
+///
+/// [`DemandRow::trucks_needed`]: super::snapshot::DemandRow::trucks_needed
+#[must_use]
+pub fn demand_vehicle_deficit(
+    snap: &LogisticsOrdersSnapshot,
+    owner: OwnerId,
+    registry: Option<&CargoKindRegistry>,
+) -> BTreeMap<u8, (u32, u32)> {
+    let mut on_lines: BTreeMap<(super::model::SiteId, &str), u32> = BTreeMap::new();
+    for o in snap.orders.iter().filter(|o| o.owner == owner && o.standing) {
+        *on_lines.entry((o.sink, o.cargo.as_str())).or_default() += o.vehicles;
+    }
+    let mut out: BTreeMap<u8, (u32, u32)> = BTreeMap::new();
+    for d in snap.demands.iter().filter(|d| {
+        d.owner == owner && d.served_by > 0 && d.draw_rate_per_min > 0 && d.health != DemandHealth::Satisfied
+    }) {
+        let have = on_lines.get(&(d.site, d.cargo.as_str())).copied().unwrap_or(0);
+        let short = d.trucks_needed.unwrap_or(1).max(1).saturating_sub(have);
+        if short == 0 {
+            continue;
+        }
+        let e = out.entry(cargo_class_bit(registry, &d.cargo)).or_default();
+        e.0 += short;
+        if d.priority >= Priority::High {
+            e.1 += short;
+        }
+    }
+    out
+}
+
+/// The recipe to build for `owner`, among classes whose fleet is at least `busy_fraction` busy:
+/// one with orders waiting for a vehicle (at least `min_waiting_orders`) or short demands that
+/// lack trucks ([`demand_vehicle_deficit`]). Front (`High`+) shortage first, then most wanted.
 #[must_use]
 pub fn saturated_recipe<'a>(
     policy: &'a FleetGrowthPolicy,
@@ -120,16 +155,20 @@ pub fn saturated_recipe<'a>(
                 .or_default() += 1;
         }
     }
+    let deficit = demand_vehicle_deficit(snap, owner, registry);
+    let sum = |m: &BTreeMap<u8, u32>, mask: CargoClassMask| -> u32 {
+        m.iter().filter(|(bit, _)| mask.0 & **bit != 0).map(|(_, n)| *n).sum()
+    };
     policy
         .recipes
         .iter()
         .filter_map(|r| {
-            let wait: u32 = waiting
+            let wait = sum(&waiting, r.class_mask);
+            let (short, short_high) = deficit
                 .iter()
-                .filter(|(mask, _)| r.class_mask.0 & **mask != 0)
-                .map(|(_, n)| *n)
-                .sum();
-            if wait < policy.min_waiting_orders.max(1) {
+                .filter(|(bit, _)| r.class_mask.0 & **bit != 0)
+                .fold((0, 0), |(a, h), (_, (s, sh))| (a + s, h + sh));
+            if wait < policy.min_waiting_orders.max(1) && short == 0 {
                 return None;
             }
             let (total, busy) = snap
@@ -138,10 +177,20 @@ pub fn saturated_recipe<'a>(
                 .filter(|v| v.owner == owner && v.class_mask == r.class_mask)
                 .fold((0u32, 0u32), |(t, b), v| (t + 1, b + u32::from(v.order.is_some())));
             let saturated = total == 0 || busy as f32 >= policy.busy_fraction * total as f32;
-            saturated.then_some((wait, r))
+            saturated.then_some(((short_high, wait + short), r))
         })
-        .max_by_key(|(wait, _)| *wait)
+        .max_by_key(|(key, _)| *key)
         .map(|(_, r)| r)
+}
+
+/// Units of `tag` the owner's demands still want: buffer target minus on hand and inbound.
+#[must_use]
+pub fn open_need(snap: &LogisticsOrdersSnapshot, owner: OwnerId, tag: &str) -> u32 {
+    snap.demands
+        .iter()
+        .filter(|d| d.owner == owner && d.cargo == tag)
+        .map(|d| d.buffer_target.saturating_sub(d.on_hand + d.inbound))
+        .sum()
 }
 
 /// Build one vehicle per saturated faction per `interval_ticks`, at its depot that holds the
@@ -180,12 +229,13 @@ pub fn grow_depot_fleets_system(
         if recipe.cost.iter().any(|(tag, _)| !registry.contains(tag)) {
             continue;
         }
+        // Trucks are built from stock the owner's open demands do not still need (a truck must
+        // not eat the steel of the dam it is meant to supply).
         let depot = snap.sites_of(owner, SiteRole::Depot).find(|d| {
             recipe.cost.iter().all(|(tag, n)| {
-                d.stock
-                    .iter()
-                    .find(|r| r.cargo == *tag)
-                    .is_some_and(|r| r.on_hand.saturating_sub(r.reserved_out) >= *n)
+                d.stock.iter().find(|r| r.cargo == *tag).is_some_and(|r| {
+                    r.on_hand.saturating_sub(r.reserved_out) >= n + open_need(snap, owner, tag)
+                })
             })
         });
         let Some(depot) = depot else { continue };
