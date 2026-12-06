@@ -123,7 +123,7 @@ pub(crate) fn publish_pixel_world_road_surface(
             if (b - a).length_squared() < 1e-6 {
                 continue;
             }
-            let half_width = crate::render::world_map_network_mesh::world_ribbon_width(p.width) * 0.5;
+            let half_width = super::road_mesh::drawn_half_width(p);
             // Same deck span the path layer draws (road either side of it); a failed bridge has
             // no deck to stand on.
             let fallen = bridges.as_deref().and_then(|bk| bk.on_stretch(a, b)).is_some_and(|r| r.fallen_sections() > 0);

@@ -35,6 +35,7 @@ mod fire;
 mod power;
 pub mod power_lights;
 mod rain;
+mod road_mesh;
 mod roads;
 mod selection_halo;
 mod terrain;

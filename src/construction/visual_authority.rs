@@ -32,6 +32,16 @@ pub struct PathLook {
     pub offset: f32,
     /// A detail line drawn over a base line (rails, sleepers, median): no bridge deck of its own.
     pub overlay: bool,
+    /// Committed road base line: its tier and lanes, so the 3D view can draw the tier's
+    /// cross-section (shoulders, edge and centre lines, motorway median). `None` elsewhere.
+    pub road: Option<RoadProfile>,
+}
+
+/// Tier and lane count of a committed road line (presentation read only).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RoadProfile {
+    pub tier: crate::infrastructure::RoadTier,
+    pub lanes: u8,
 }
 
 #[derive(Clone, Debug)]

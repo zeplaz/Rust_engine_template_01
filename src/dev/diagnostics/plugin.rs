@@ -14,5 +14,7 @@ impl Plugin for DevDiagnosticsPlugin {
         app.add_plugins(super::air_event_capture::AirEventCapturePlugin);
         // Self-gates on FLOOD_ECO_CAPTURE.
         app.add_plugins(super::flood_ecology_capture::FloodEcologyCapturePlugin);
+        // Self-gates on ROADS_CAPTURE.
+        app.add_plugins(super::roads_capture::RoadsCapturePlugin);
     }
 }

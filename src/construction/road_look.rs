@@ -12,6 +12,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
+pub use super::visual_authority::RoadProfile;
 use super::visual_authority::{PathLineRequest, PathLook, VisualPathKind, ZoneTileRequest};
 use crate::gui::UiRgba;
 use crate::infrastructure::RoadTier;
@@ -96,7 +97,7 @@ pub fn road_stretch_lines(a: BuildSiteTile, b: BuildSiteTile, tier: RoadTier, la
         pa,
         pb,
         tier_width(tier, lanes),
-        PathLook { color: Some(road_color(tier, state)), ..default() },
+        PathLook { color: Some(road_color(tier, state)), road: Some(RoadProfile { tier, lanes }), ..default() },
     )];
     if tier == RoadTier::Motorway {
         // Median strip between the two carriageways.
@@ -143,10 +144,165 @@ pub fn rail_stretch_lines(a: BuildSiteTile, b: BuildSiteTile, state: RoadState) 
         }
     }
     for side in [-RAIL_OFFSET, RAIL_OFFSET] {
-        out.push(line(VisualPathKind::Rail, pa, pb, 0.5, PathLook { color: Some(RAIL), offset: side, overlay: true }));
+        out.push(line(VisualPathKind::Rail, pa, pb, 0.5, PathLook { color: Some(RAIL), offset: side, overlay: true, ..default() }));
     }
     out
 }
+
+/// What one band of a road cross-section is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoadBandKind {
+    /// The carriageway (takes the stretch's state tint).
+    Surface,
+    /// Hard or soft shoulder outside the carriageway.
+    Shoulder,
+    /// Kerb / verge edge on paved tiers.
+    Kerb,
+    /// Motorway central reserve.
+    Median,
+    /// Crash barrier down the middle of the median.
+    Barrier,
+    /// Solid edge line along the carriageway.
+    EdgeLine,
+    /// Centre line (solid where two lanes or more run each way, dashed below).
+    CentreLine,
+    /// Dashed line between lanes running the same way.
+    LaneLine,
+}
+
+impl RoadBandKind {
+    /// Painted on top of the surface (drawn a little above it).
+    #[must_use]
+    pub fn is_marking(self) -> bool {
+        matches!(self, Self::Barrier | Self::EdgeLine | Self::CentreLine | Self::LaneLine)
+    }
+}
+
+/// One band across a road: from `lo_m` to `hi_m` metres left of the centre line (negative =
+/// right). `dash` is `(paint, period)` metres along the road for dashed lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoadBand {
+    pub lo_m: f32,
+    pub hi_m: f32,
+    pub kind: RoadBandKind,
+    pub dash: Option<(f32, f32)>,
+}
+
+/// Painted line width (metres). Wider than real paint (0.15 m) so it reads at map zoom on a
+/// 16 m tile.
+pub const MARKING_M: f32 = 0.45;
+/// Dashed lines: 3 m of paint every 8 m.
+pub const DASH_M: (f32, f32) = (3.0, 8.0);
+
+/// Shoulder width (metres, each side) inside the tier's [`tier_width`].
+fn shoulder_m(tier: RoadTier) -> f32 {
+    match tier {
+        RoadTier::Track => 0.3,
+        RoadTier::Dirt => 0.4,
+        RoadTier::Gravel => 0.5,
+        RoadTier::Paved | RoadTier::Concrete => 0.6,
+        RoadTier::Motorway => 1.2,
+    }
+}
+
+fn paved(tier: RoadTier) -> bool {
+    matches!(tier, RoadTier::Paved | RoadTier::Concrete | RoadTier::Motorway)
+}
+
+/// The tier's cross-section, spanning exactly [`tier_width`]: surface, shoulders and (paved tiers)
+/// kerbs first, then the markings over them. Gravel or better with 2+ lanes gets a centre line;
+/// paved tiers get edge lines; a motorway is two carriageways either side of a median with a
+/// barrier, lane lines between same-way lanes.
+#[must_use]
+pub fn road_cross_section(tier: RoadTier, lanes: u8) -> Vec<RoadBand> {
+    let lanes = lanes.max(1);
+    let half = tier_width(tier, lanes) * 0.5;
+    let sh = shoulder_m(tier);
+    let kerb = if paved(tier) { 0.3 } else { 0.0 };
+    // Carriageway edge, measured from the centre line.
+    let edge = half - sh - kerb;
+    let band = |a: f32, b: f32, kind| RoadBand { lo_m: a.min(b), hi_m: a.max(b), kind, dash: None };
+    let line = |at: f32, kind, dash| RoadBand { lo_m: at - MARKING_M * 0.5, hi_m: at + MARKING_M * 0.5, kind, dash };
+    let mut out = Vec::new();
+    for s in [-1.0_f32, 1.0] {
+        out.push(band(s * edge, s * (edge + sh), RoadBandKind::Shoulder));
+        if kerb > 0.0 {
+            out.push(band(s * (half - kerb), s * half, RoadBandKind::Kerb));
+        }
+    }
+    if tier == RoadTier::Motorway {
+        let med = 1.0;
+        out.push(band(-med, med, RoadBandKind::Median));
+        out.push(band(med, edge, RoadBandKind::Surface));
+        out.push(band(-edge, -med, RoadBandKind::Surface));
+        out.push(line(0.0, RoadBandKind::Barrier, None));
+        let per_side = (lanes / 2).max(1);
+        let lane_w = (edge - med) / f32::from(per_side);
+        for s in [-1.0_f32, 1.0] {
+            out.push(line(s * (med + MARKING_M * 0.5), RoadBandKind::EdgeLine, None));
+            out.push(line(s * (edge - MARKING_M * 0.5), RoadBandKind::EdgeLine, None));
+            for k in 1..per_side {
+                out.push(line(s * (med + lane_w * f32::from(k)), RoadBandKind::LaneLine, Some(DASH_M)));
+            }
+        }
+        return out;
+    }
+    out.push(band(-edge, edge, RoadBandKind::Surface));
+    if paved(tier) {
+        for s in [-1.0_f32, 1.0] {
+            out.push(line(s * (edge - MARKING_M * 0.5), RoadBandKind::EdgeLine, None));
+        }
+    }
+    if lanes >= 2 && !matches!(tier, RoadTier::Track | RoadTier::Dirt) {
+        let lane_w = 2.0 * edge / f32::from(lanes);
+        for k in 1..lanes {
+            let at = -edge + lane_w * f32::from(k);
+            if at.abs() < 1e-3 {
+                let dash = if lanes >= 4 { None } else { Some(DASH_M) };
+                out.push(line(at, RoadBandKind::CentreLine, dash));
+            } else {
+                out.push(line(at, RoadBandKind::LaneLine, Some(DASH_M)));
+            }
+        }
+    }
+    out
+}
+
+/// Colour of one band. `surface` is the stretch's carriageway colour ([`road_color`]): shoulders,
+/// kerbs and median are shaded from it, and markings fade into it when the stretch carries a
+/// state tint (flooded, blocked, congested, damaged, muddy), so the tint reads across the road.
+#[must_use]
+pub fn road_band_color(tier: RoadTier, kind: RoadBandKind, surface: UiRgba) -> UiRgba {
+    let rgb = |r, g, b| UiRgba::from_rgba_unmultiplied(r, g, b, 255);
+    let tinted = surface != tier_color(tier);
+    let paint = if paved(tier) { rgb(232, 232, 222) } else { rgb(206, 200, 184) };
+    let c = match kind {
+        RoadBandKind::Surface => return surface,
+        RoadBandKind::Shoulder if paved(tier) => mix(surface, rgb(128, 126, 120), 0.4),
+        RoadBandKind::Shoulder => mix(surface, rgb(96, 82, 58), 0.4),
+        RoadBandKind::Kerb => mix(surface, rgb(186, 184, 176), 0.75),
+        RoadBandKind::Median => mix(surface, rgb(74, 108, 60), 0.85),
+        RoadBandKind::Barrier => rgb(176, 176, 170),
+        RoadBandKind::EdgeLine | RoadBandKind::CentreLine | RoadBandKind::LaneLine if tinted => mix(paint, surface, 0.6),
+        RoadBandKind::EdgeLine | RoadBandKind::CentreLine | RoadBandKind::LaneLine => paint,
+    };
+    UiRgba { a: surface.a.max(215), ..c }
+}
+
+/// 3D rail cross-section (metres from the centre line): ballast bed bottom / top half widths and
+/// height; sleeper half length, thickness along the track and spacing; rail half gauge and head
+/// width. Gauge and head are wider than real (0.72 m, 0.07 m) so they read on a 16 m tile.
+pub const RAIL_BALLAST_BOTTOM_M: f32 = 3.2;
+pub const RAIL_BALLAST_TOP_M: f32 = 2.0;
+pub const RAIL_BALLAST_HEIGHT_M: f32 = 0.45;
+pub const RAIL_SLEEPER_HALF_M: f32 = 1.5;
+pub const RAIL_SLEEPER_ALONG_M: f32 = 0.5;
+pub const RAIL_SLEEPER_EVERY_M: f32 = 1.6;
+pub const RAIL_HALF_GAUGE_M: f32 = 0.85;
+pub const RAIL_HEAD_M: f32 = 0.28;
+/// 3D sleeper and rail colours.
+pub const RAIL_SLEEPER_COLOR: UiRgba = SLEEPER;
+pub const RAIL_STEEL_COLOR: UiRgba = UiRgba { r: 128, g: 124, b: 120, a: 255 };
 
 /// Worn ground (RD-5) as a tint on its tiles, stronger the closer it is to becoming a track.
 #[must_use]

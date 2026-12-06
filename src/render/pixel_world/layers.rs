@@ -2356,6 +2356,9 @@ pub(crate) fn sync_pixel_world_paths(
             key = mix64(key ^ u64::from(c.r) << 8 ^ u64::from(c.g) << 16 ^ u64::from(c.b) << 24 ^ u64::from(c.a) << 32);
         }
         key = mix64(key ^ q(p.look.offset) << 5 ^ u64::from(p.look.overlay) << 60 ^ q(p.width) << 44);
+        if let Some(r) = p.look.road {
+            key = mix64(key ^ (r.tier as u64) << 7 ^ u64::from(r.lanes) << 23);
+        }
     }
     let water_moved = state.water_under_roads_moved(field.as_ref());
     if state.key == Some(key) && !water_moved {
@@ -2363,19 +2366,27 @@ pub(crate) fn sync_pixel_world_paths(
     }
     state.key = Some(key);
     state.water_seen = field.water_revision;
-    let (mut positions, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    let mut flat = super::road_mesh::FlatTris::default();
     let mut decks = MeshBuf::default();
-    for p in &req.paths {
+    let xy = crate::gui::tactical::map_camera::map_plane_horizontal_xy;
+    // Audit 12-06: committed roads / rails draw as cross-sections, mitred at bends, with a pad
+    // on every junction node; their detail lines (rails, sleepers, median) are in the section.
+    let joins = super::road_mesh::joins(&req.paths, xy);
+    for (i, p) in req.paths.iter().enumerate() {
+        if super::road_mesh::drawn_by_section(p) {
+            continue;
+        }
         let (start, end) = crate::render::world_map_network_mesh::offset_ends(p);
-        let a = crate::gui::tactical::map_camera::map_plane_horizontal_xy(start);
-        let b = crate::gui::tactical::map_camera::map_plane_horizontal_xy(end);
+        let a = xy(start);
+        let b = xy(end);
         let d = b - a;
         if d.length_squared() < 1e-6 {
             continue;
         }
-        let n = Vec2::new(-d.y, d.x).normalize() * (crate::render::world_map_network_mesh::world_ribbon_width(p.width) * 0.5);
+        let n = Vec2::new(-d.y, d.x).normalize() * super::road_mesh::drawn_half_width(p);
         let c = LinearRgba::from(crate::render::world_map_network_mesh::path_draw_color(p));
         let col = [c.red, c.green, c.blue, c.alpha.max(0.85)];
+        let section = joins.ends[i];
         // OP-7: a path that crosses water is a bridge — a straight deck between its bank ends,
         // not a ribbon draped down the banks and across the riverbed. Built bridges get the
         // placeholder model (concrete deck, piers, railings) in their sim condition.
@@ -2387,12 +2398,16 @@ pub(crate) fn sync_pixel_world_paths(
             if (e - s).length_squared() < 1e-4 {
                 return;
             }
-            let base = positions.len() as u32;
-            for v in [s - n, s + n, e + n, e - n] {
-                positions.push([v.x, v.y, 1.0]);
-                colors.push(col);
+            if let Some(j) = section {
+                super::road_mesh::push_section(&mut flat, p, (a, b), (s, e), j);
+                return;
             }
-            indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+            let base = flat.positions.len() as u32;
+            for v in [s - n, s + n, e + n, e - n] {
+                flat.positions.push([v.x, v.y, 1.0]);
+                flat.colors.push(col);
+            }
+            flat.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         };
         let deck = if p.committed {
             committed_deck_span(field.as_ref(), bridges.as_deref(), a, b)
@@ -2415,8 +2430,9 @@ pub(crate) fn sync_pixel_world_paths(
             push_deck_range(&mut decks, span.a, span.b, n, &span.profile, 0.0, 1.0, col);
         }
     }
+    super::road_mesh::push_pads(&mut flat, &joins.pads);
     let mut heights = RoadHeights::new(field.as_ref(), true);
-    let mut buf = drape(&positions, &colors, &indices, |p| heights.at(p));
+    let mut buf = drape(&flat.positions, &flat.colors, &flat.indices, |p| heights.at(p));
     let probed = heights.into_probed();
     state.water_probe = probed.into_iter().map(|i| (i, field.water[i as usize])).collect();
     buf.append(decks);

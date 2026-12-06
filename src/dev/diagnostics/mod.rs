@@ -6,6 +6,7 @@
 pub mod air_event_capture;
 pub mod flood_ecology_capture;
 pub mod plugin;
+pub mod roads_capture;
 pub mod visual_capture_probe;
 
 pub use plugin::DevDiagnosticsPlugin;
