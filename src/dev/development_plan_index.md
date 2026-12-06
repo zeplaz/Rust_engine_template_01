@@ -25,6 +25,7 @@ Bevy 0.20, Bevy UI only.
 | **Corridor link intent** · [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) | **ADOPTED L0–L4** | Live dam gravel+rail `connected` (11-30); residual rides DF-10 long playcheck |
 | Artist Studio · vehicles + refine · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN** (after link L0–L1) | V1 Studio specs → V2 bind → S1–S2 Studio refine |
 | Roads + rail · [`plan_roads_v1.md`](plan_roads_v1.md) | **OPEN** | **P0 = link intent**; then operator line-tool; congestion dump; interchange look |
+| Rail v2 · [`plan_rail_v2.md`](plan_rail_v2.md) | **PROPOSED** 12-05 | RL-1…RL-10: block signals, double track, loops, junction interlocking, yard capacity, train dynamics, electrification, look, AI, time–distance chart |
 | Fire mission control · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | **SHIPPED 0–7 A–F** | residual: F7/F8 playcheck; D-7 labour; interchange look |
 | Cursor-wave cleanup · [`plan_cleanup_cursor_wave_v1.md`](plan_cleanup_cursor_wave_v1.md) | **CLOSED** 11-24 (70/70) | — |
 | Ref-books residual · [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md) | **OPEN** (residual) | RND-02, RND-12 PARTIAL; 9 DEFER on triggers |

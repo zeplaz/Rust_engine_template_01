@@ -76,8 +76,10 @@ pub struct SimConfig {
 impl Default for SimConfig {
     fn default() -> Self {
         Self {
-            load_ticks: 10,
-            unload_ticks: 10,
+            // 20 s each way per stop (gameplay-compressed; a real dump truck takes minutes):
+            // enough that a stop costs something, so bigger loads and rail pay off.
+            load_ticks: 20,
+            unload_ticks: 20,
             ticks_per_minute: 60,
             aging_interval_ticks: 30,
             aging_cap: 150,

@@ -28,6 +28,23 @@ const PLAN_EVERY_STEPS: u64 = 10;
 const TRUCK_REF_MPS: f32 = 12.0;
 const ROAD_DETOUR: f32 = 1.25;
 
+/// What the planner weighs a rail haul with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RailChoice {
+    pub rail_mps: f32,
+    /// Hauls shorter than this (tiles, straight line) stay on the road.
+    pub min_tiles: f32,
+    /// Truck <-> train transfer at each yard the haul changes mode at (s).
+    pub transfer_s: f32,
+}
+
+impl RailChoice {
+    #[must_use]
+    pub fn from_tuning(t: &crate::infrastructure::road_tier::RailTuning) -> Self {
+        Self { rail_mps: t.speed_mps(), min_tiles: t.intermodal_min_tiles, transfer_s: t.transfer_s }
+    }
+}
+
 /// One order split into rail legs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntermodalChain {
@@ -60,12 +77,11 @@ pub fn pick_rail_yards(
     owner: OwnerId,
     source: SiteId,
     sink: SiteId,
-    rail_mps: f32,
-    min_tiles: f32,
+    choice: RailChoice,
 ) -> Option<(SiteId, SiteId)> {
     let pos = |id: SiteId| snap.site(id).map(|s| Vec2::from(s.world_xz));
     let (ps, pk) = (pos(source)?, pos(sink)?);
-    if ps.distance(pk) / TILE_METRES_GAMEPLAY < min_tiles {
+    if ps.distance(pk) / TILE_METRES_GAMEPLAY < choice.min_tiles {
         return None;
     }
     let road_s = |a: Vec2, b: Vec2| a.distance(b) * ROAD_DETOUR / TRUCK_REF_MPS;
@@ -89,7 +105,9 @@ pub fn pick_rail_yards(
             let Some(leg) = rail.legs.get(&(ya, yb)) else {
                 continue;
             };
-            let t = road_s(ps, pa) + leg.route.time_s(rail_mps) + road_s(pb, pk);
+            // A transfer at each end that is not itself the yard (truck -> train, train -> truck).
+            let transfers = [(source, ya), (sink, yb)].iter().filter(|(end, y)| end != y).count() as f32;
+            let t = road_s(ps, pa) + leg.route.time_s(choice.rail_mps) + road_s(pb, pk) + transfers * choice.transfer_s;
             if t < direct && best.is_none_or(|(bt, _, _)| t < bt) {
                 best = Some((t, ya, yb));
             }
@@ -142,8 +160,7 @@ pub fn plan_intermodal(
     snap: &LogisticsOrdersSnapshot,
     rail: &SiteRailLegBook,
     book: &mut IntermodalBook,
-    rail_mps: f32,
-    min_tiles: f32,
+    choice: RailChoice,
 ) -> Vec<LogisticsOrderCommand> {
     let mut out = Vec::new();
     // Revert: the rail leg between the chain's yards is gone.
@@ -193,7 +210,7 @@ pub fn plan_intermodal(
         if quantity == Some(0) {
             continue;
         }
-        let Some(yards) = pick_rail_yards(snap, rail, o.owner, o.source, o.sink, rail_mps, min_tiles) else {
+        let Some(yards) = pick_rail_yards(snap, rail, o.owner, o.source, o.sink, choice) else {
             continue;
         };
         let transit_target = snap.demands.iter().find(|d| d.site == o.sink && d.cargo == o.cargo).map_or(0, |d| d.buffer_target);
@@ -252,7 +269,7 @@ pub fn plan_intermodal_system(
     }
     *last = clock.steps;
     let tuning = &crate::infrastructure::road_tier_table().rail;
-    for cmd in plan_intermodal(&snapshot.0, &rail, &mut book, tuning.speed_mps(), tuning.intermodal_min_tiles) {
+    for cmd in plan_intermodal(&snapshot.0, &rail, &mut book, RailChoice::from_tuning(tuning)) {
         requests.write(LogisticsOrderRequest(cmd));
     }
 }
@@ -298,8 +315,28 @@ mod tests {
             ..Default::default()
         };
         let rail = rail_between(2, 3, 5.0, 295.0);
-        let pick = pick_rail_yards(&snap, &rail, OwnerId::PLAYER, SiteId(1), SiteId(4), 22.0, 60.0);
+        let pick = pick_rail_yards(&snap, &rail, OwnerId::PLAYER, SiteId(1), SiteId(4), RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s: 0.0 });
         assert_eq!(pick, Some((SiteId(2), SiteId(3))));
+    }
+
+    #[test]
+    fn yard_transfers_keep_a_medium_haul_on_the_road() {
+        // 300 tiles (4.8 km): direct truck ~500 s, rail chain ~228 s + two transfers.
+        let snap = LogisticsOrdersSnapshot {
+            sites: vec![
+                site(1, SiteRole::Plant, 0.0),
+                site(2, SiteRole::Yard, 5.0),
+                site(3, SiteRole::Yard, 295.0),
+                site(4, SiteRole::Construction, 300.0),
+            ],
+            ..Default::default()
+        };
+        let rail = rail_between(2, 3, 5.0, 295.0);
+        let pick = |transfer_s| {
+            pick_rail_yards(&snap, &rail, OwnerId::PLAYER, SiteId(1), SiteId(4), RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s })
+        };
+        assert_eq!(pick(90.0), Some((SiteId(2), SiteId(3))), "two 90 s transfers: rail still quicker");
+        assert_eq!(pick(150.0), None, "two 150 s transfers eat the rail's lead");
     }
 
     #[test]
@@ -314,9 +351,9 @@ mod tests {
             ..Default::default()
         };
         let rail = rail_between(2, 3, 5.0, 45.0);
-        assert_eq!(pick_rail_yards(&snap, &rail, OwnerId::PLAYER, SiteId(1), SiteId(4), 22.0, 60.0), None, "50 tiles: too short");
+        assert_eq!(pick_rail_yards(&snap, &rail, OwnerId::PLAYER, SiteId(1), SiteId(4), RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s: 0.0 }), None, "50 tiles: too short");
         assert_eq!(
-            pick_rail_yards(&snap, &SiteRailLegBook::default(), OwnerId::PLAYER, SiteId(1), SiteId(4), 22.0, 10.0),
+            pick_rail_yards(&snap, &SiteRailLegBook::default(), OwnerId::PLAYER, SiteId(1), SiteId(4), RailChoice { rail_mps: 22.0, min_tiles: 10.0, transfer_s: 0.0 }),
             None,
             "no rail leg"
         );
@@ -372,7 +409,7 @@ mod tests {
         let mut snap = long_haul_world();
         let rail = rail_between(2, 3, 5.0, 295.0);
         let mut book = IntermodalBook::default();
-        let cmds = plan_intermodal(&snap, &rail, &mut book, 22.0, 60.0);
+        let cmds = plan_intermodal(&snap, &rail, &mut book, RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s: 0.0 });
         let runs: Vec<(u32, u32, u32)> = cmds
             .iter()
             .filter_map(|c| match c {
@@ -384,9 +421,9 @@ mod tests {
         assert_eq!(runs, vec![(1, 2, 900), (2, 3, 900), (3, 4, 900)]);
         // Next pass: the legs exist (ids 11..13), nothing is split again.
         snap.orders = vec![order(11, 1, 2, 900), order(12, 2, 3, 900), order(13, 3, 4, 600)];
-        assert!(plan_intermodal(&snap, &rail, &mut book, 22.0, 60.0).is_empty(), "legs are left alone");
+        assert!(plan_intermodal(&snap, &rail, &mut book, RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s: 0.0 }).is_empty(), "legs are left alone");
         // The line is cut: cancel the legs, send what has not arrived (600) by road.
-        let cmds = plan_intermodal(&snap, &SiteRailLegBook::default(), &mut book, 22.0, 60.0);
+        let cmds = plan_intermodal(&snap, &SiteRailLegBook::default(), &mut book, RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s: 0.0 });
         let cancelled = cmds.iter().filter(|c| matches!(c, LogisticsOrderCommand::Cancel { .. })).count();
         assert_eq!(cancelled, 3);
         assert!(cmds.iter().any(|c| matches!(c, LogisticsOrderCommand::CreateOneOffRun { source: SiteId(1), sink: SiteId(4), quantity: 600, .. })), "{cmds:?}");
@@ -399,7 +436,7 @@ mod tests {
         let mut snap = long_haul_world();
         snap.orders = vec![order(20, 2, 4, 500)];
         let rail = rail_between(2, 3, 5.0, 295.0);
-        let cmds = plan_intermodal(&snap, &rail, &mut IntermodalBook::default(), 22.0, 60.0);
+        let cmds = plan_intermodal(&snap, &rail, &mut IntermodalBook::default(), RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s: 0.0 });
         let runs: Vec<(u32, u32)> = cmds
             .iter()
             .filter_map(|c| match c {
@@ -423,6 +460,6 @@ mod tests {
             ..Default::default()
         };
         let rail = rail_between(2, 3, -200.0, 500.0);
-        assert_eq!(pick_rail_yards(&snap, &rail, OwnerId::PLAYER, SiteId(1), SiteId(4), 22.0, 60.0), None);
+        assert_eq!(pick_rail_yards(&snap, &rail, OwnerId::PLAYER, SiteId(1), SiteId(4), RailChoice { rail_mps: 22.0, min_tiles: 60.0, transfer_s: 0.0 }), None);
     }
 }

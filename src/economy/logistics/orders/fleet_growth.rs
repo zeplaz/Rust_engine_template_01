@@ -60,6 +60,14 @@ impl Default for FleetGrowthPolicy {
                     speed_mps: 12.0,
                     cost: vec![("Steel", 6), ("Machinery", 2)],
                 },
+                // 25 t bulk hauler (bulk only, slower; ~30 % more tonnes moved per tonne of steel than
+                // the box truck, so it wins gravel / cement / coal runs).
+                VehicleRecipe {
+                    class_mask: CargoClassMask::BULK,
+                    capacity_units: 25,
+                    speed_mps: 10.0,
+                    cost: vec![("Steel", 10), ("Machinery", 3)],
+                },
                 // 20 m3 tanker.
                 VehicleRecipe {
                     class_mask: CargoClassMask::TANKER,

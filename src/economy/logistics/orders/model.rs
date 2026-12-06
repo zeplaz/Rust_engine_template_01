@@ -132,6 +132,8 @@ impl CargoClassMask {
     pub const ALL: Self = Self(0x1f);
     /// Flatbed / box truck: bulk, munitions, deployables.
     pub const FREIGHT: Self = Self(1 | 4 | 16);
+    /// Bulk hauler (dump / hopper truck): bulk only.
+    pub const BULK: Self = Self(1);
     pub const TANKER: Self = Self(2);
     pub const TROOP: Self = Self(8);
 

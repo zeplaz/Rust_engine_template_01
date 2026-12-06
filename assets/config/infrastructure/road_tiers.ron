@@ -43,6 +43,9 @@
         // Level crossings: a truck's wait at the barrier, plus this per train running the line.
         crossing_base_s: 12.0,
         crossing_per_train_s: 25.0,
+        // Truck <-> train transfer at a yard (s per load); paid at both yards, so rail wins only
+        // where the line is long enough to earn it back (see charts/logistics_modes/).
+        transfer_s: 90.0,
     ),
     // RD-8 AI factions: one infrastructure decision per `interval_s` sim seconds. Clear rubble
     // near their sites, upgrade roads at v/c >= `upgrade_vc`, pave legs mostly off-road, and
@@ -68,9 +71,9 @@
     // Railway bill per metre: ballast, rails, sleepers + local Labour (not trucked).
     rail_materials_per_m: [("Gravel", 1.0), ("Steel", 0.25), ("Timber", 0.3), ("Labour", 0.15)],
     tiers: [
-        (tier: Track,    speed_kmh: 25.0,  lanes_default: 1, capacity_veh_h_lane: 40.0,  wet_speed_mul: 0.4,  flood_close_m: 0.3,
+        (tier: Track,    speed_kmh: 25.0,  lanes_default: 1, capacity_veh_h_lane: 60.0,  wet_speed_mul: 0.4,  flood_close_m: 0.3,
          materials_per_m: [("Labour", 0.05)]),
-        (tier: Dirt,     speed_kmh: 35.0,  lanes_default: 1, capacity_veh_h_lane: 60.0,  wet_speed_mul: 0.5,  flood_close_m: 0.3,
+        (tier: Dirt,     speed_kmh: 35.0,  lanes_default: 1, capacity_veh_h_lane: 90.0,  wet_speed_mul: 0.5,  flood_close_m: 0.3,
          materials_per_m: [("Fuel", 0.02), ("Labour", 0.08)]),
         (tier: Gravel,   speed_kmh: 55.0,  lanes_default: 2, capacity_veh_h_lane: 120.0, wet_speed_mul: 0.85, flood_close_m: 0.5,
          materials_per_m: [("Gravel", 0.6), ("Fuel", 0.03), ("Labour", 0.12)]),

@@ -179,6 +179,9 @@ pub struct RailTuning {
     /// Level crossing: seconds a truck waits at the barrier, plus this per train running the line.
     pub crossing_base_s: f32,
     pub crossing_per_train_s: f32,
+    /// Seconds to move one load between a truck and a train at a yard (crane, shunting). Paid
+    /// at each yard of a road -> rail -> road haul, so short hauls stay on the road.
+    pub transfer_s: f32,
 }
 
 impl Default for RailTuning {
@@ -195,6 +198,7 @@ impl Default for RailTuning {
             build_interval_s: 600,
             crossing_base_s: 12.0,
             crossing_per_train_s: 25.0,
+            transfer_s: 90.0,
         }
     }
 }
@@ -354,8 +358,8 @@ fn default_table() -> &'static RoadTierTable {
         condition: ConditionTuning::default(),
         rail_materials_per_m: default_rail_materials(),
         tiers: vec![
-            row(RoadTier::Track, 25.0, 1, 40.0, 0.4, 0.3),
-            row(RoadTier::Dirt, 35.0, 1, 60.0, 0.5, 0.3),
+            row(RoadTier::Track, 25.0, 1, 60.0, 0.4, 0.3),
+            row(RoadTier::Dirt, 35.0, 1, 90.0, 0.5, 0.3),
             row(RoadTier::Gravel, 55.0, 2, 120.0, 0.85, 0.5),
             row(RoadTier::Paved, 80.0, 2, 300.0, 1.0, 0.5),
             row(RoadTier::Concrete, 90.0, 2, 400.0, 1.0, 0.6),

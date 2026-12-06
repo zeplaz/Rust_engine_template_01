@@ -254,6 +254,9 @@ decoys, glide kits), faction variants as data, per-faction research + retooling,
 | Hands-on check of the line tool (RMB vs pan, curves, G assist, T bridge type, ghosts, cursor, type list, panel drag, 2D bridge marks, materials row) | operator | **OPEN** |
 | Capture congestion + grading (`road_flow.peak_vc`, grading volume) in a dam dump; narrow road with many trucks | coder | **OPEN** |
 | See RD-8 / RD-9 / RD-10 in a real run (AI faction, storm, blasts) | coder | **OPEN** (done in code) |
+| Mode balance (12-05): load / unload 20 s, yard transfer 90 s in the rail choice, 25 t bulk hauler, track / dirt capacity 60 / 90 veh/h; chart `tools/sim_review/chart_modes.py` → `charts/logistics_modes/` | coder | **DONE** 12-05 — rail beats trucks on latency from ~7.6 km, on steel from ~1 km |
+| Rail v2: block signals, double track, passing loops, junction interlocking, yard capacity, electrification, look — [`plan_rail_v2.md`](plan_rail_v2.md) | coder / designer | **PROPOSED** — start RL-10 dump → RL-2 blocks |
+| Shipping / barges / ports (waterways on `SurfaceWaterField` depth) | planner | **OPEN** — needs its own plan |
 | Full rubble D-7 repair residual | coder | **OPEN** (deferred) |
 
 ### 5.2 Artist Studio vehicles — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md)
