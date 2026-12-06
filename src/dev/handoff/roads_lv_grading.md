@@ -1,6 +1,6 @@
 # Handoff: auto LV service drop + full-width road grading
 
-Branch `claude/funny-bardeen-eed38a` (not pushed, not merged to `master`). Board row:
+Merged to master (12-06) with the worldgen power-grid lane. Both building service drops and AI-built lines go through `commit_power_segments`. Board row:
 `Audit 12-06 (roads / connections / power)` in `src/dev/coder_todos_v1.md` (§5.1).
 
 ## Goal
@@ -34,9 +34,9 @@ Branch `claude/funny-bardeen-eed38a` (not pushed, not merged to `master`). Board
    (create the folder; name e.g. `dam_grading_full_width.png`).
 3. Update the board row in `src/dev/coder_todos_v1.md`: strike "auto LV service drop" and
    "full-width grading with side slopes" with commit ids and the dump numbers.
-4. Merge into `master` (the board says all work merges there). `road_look.rs`,
-   `visual_authority.rs` and `render/pixel_world/road_mesh.rs` belong to the 3D road mesh v2
-   work: do not edit them; `corridor_grading.rs` only *reads* `road_look::tier_width`.
+   Already on master. `road_look.rs`, `visual_authority.rs` and `render/pixel_world/road_mesh.rs`
+   belong to the 3D road mesh v2 work: do not edit them; `corridor_grading.rs` only *reads*
+   `road_look::tier_width`.
 
 ## Commands (one heavy job at a time on this 16 GB PC; run in the background)
 
@@ -55,8 +55,8 @@ Never poll or kill `proc_A_dine01.exe`. `playcheck.py --help` needs `PYTHONIOENC
   node keys as metres. Service drops use metres (what decides "powered"), so drops will not join
   lines a player draws until the tool is moved to metres. The works bill took tile points; drops
   convert to tiles via `PowerCommitOwner::metres_per_unit`.
-- No world builds transformers or LV lines yet, so in playchecks drops stay pending; only the
-  tests exercise them until the world-gen power grid lands.
+- Fresh maps still start with no grid. AI factions build their own lines (worldgen lane); a drop
+  stays pending until an LV source exists. Prebuilt grids are opt-in (DamFlood).
 - Grading resolution is the 16 m terrain tile: slopes are stepped per tile. Two segments that
   share a junction and are graded in the same frame can both grade the slope tiles near it
   (both read pre-grade ground); deltas there are small because the bed meets the node ground.

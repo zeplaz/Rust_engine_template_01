@@ -33,7 +33,7 @@ Each lane note has the state, numbered next steps, files and commands.
 | Roads: auto LV service drop, full-width grading | master (merged 12-06) | [roads_lv_grading.md](roads_lv_grading.md) | every building powered and connected; real road earthworks |
 | Rail v2 (RL-10 dump done or in progress → RL-2 blocks → RL-1 double track → RL-3 loops) | master (merged 12-06) | [rail_v2.md](rail_v2.md) + [`plan_rail_v2.md`](../plan_rail_v2.md) | signalled, double-track rail |
 
-All lanes are merged into master (12-06). The worldgen lane is WIP: one lib test fails (`prebuilt_grid_powers_map_start_industry_on_seeded_layouts`), see its note. `src/economy/logistics/orders/front_roads.rs` is an unhooked draft (not in the module tree), see the chain_supply note.
+All lanes are merged into master (12-06). The roads and worldgen branches both wrote the power-line commit; both building service drops and AI-built lines now go through `commit_power_segments`. The worldgen lane is WIP: one lib test fails (`prebuilt_grid_powers_map_start_industry_on_seeded_layouts`), and fresh maps still start with no grid. `src/economy/logistics/orders/front_roads.rs` is committed but not wired (not in the module tree), see the chain_supply note.
 
 ## Open, not started (pick from the board)
 
@@ -41,7 +41,7 @@ The board is [`src/dev/coder_todos_v1.md`](../coder_todos_v1.md). Highest value 
 
 1. **AI extends the power grid as it builds.** Generator, line, substation and LV link go through the construction funnel, in
    procedural worlds without any toggle. Follows the worldgen power grid lane.
-2. **Shipping / barges / ports plan** (`src/dev/plan_shipping_v1.md`, to write). Waterways run on `SurfaceWaterField` depth,
+2. **Shipping / barges / ports** ([`plan_shipping_v1.md`](../plan_shipping_v1.md), written, not started). Waterways run on `SurfaceWaterField` depth,
    ports work as yards, and the balance is set against rail and trucks with `tools/sim_review/chart_modes.py`.
 3. **Rail v2 RL-4..RL-9** (junctions, yards, look, dynamics, electrification, AI), after RL-3.
 4. **Warnings cleanup (#24).** 24 dead items: classify before deleting (`src/dev/` cleanup rules).

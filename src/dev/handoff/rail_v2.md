@@ -1,6 +1,6 @@
 # Handoff: PLAN-RAIL-v2 (rail signalling, double track, loops)
 
-Plan: [`../plan_rail_v2.md`](../plan_rail_v2.md). Branch `claude/blissful-fermi-8d6bbb`. Read `AGENTS.md` first (≤ 8 params,
+Plan: [`../plan_rail_v2.md`](../plan_rail_v2.md). Merged to master (12-06). RL-2 is not started. Shipping is a separate plan, written and not started: [`../plan_shipping_v1.md`](../plan_shipping_v1.md). Read `AGENTS.md` first (≤ 8 params,
 one domain per system, sim owns signals, look reads frames only, one heavy job at a time).
 
 ## Done

@@ -11,7 +11,9 @@ Power should limit production in real games. Today no world has power lines, so 
 - **Same funnel for everything:** every line goes through the power-line commit, and every substation or plant through the site-commit funnel.
 - **Grid-fed latch:** a building is power-limited once a grid has energised it. After that, a strike on its substation starves it.
 
-## Done (branch `claude/relaxed-poitras-174d32`, commit: see `git log -1 -- src/dev/handoff/worldgen_power_grid.md`)
+## Done (merged to master 12-06, WIP)
+
+The roads lane and this lane both wrote the power-line commit. Resolved: building service drops (`commit_power_line_for_owner`) and AI / request lines (`apply_power_line_requests_system`) both call `commit_power_segments`. Lib tests passed apart from the one failure below.
 
 | Piece | File |
 |---|---|
