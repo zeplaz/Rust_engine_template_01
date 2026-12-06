@@ -17,7 +17,7 @@ from typing import Any
 
 from rust_engine_mcp import paths
 
-DOMAINS = ("perf", "dam_flood", "logistics", "ecology_flood", "power")
+DOMAINS = ("perf", "dam_flood", "logistics", "ecology_flood", "power", "overview", "network", "economy")
 
 
 def _python() -> str:

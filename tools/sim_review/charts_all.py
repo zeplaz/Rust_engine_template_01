@@ -10,6 +10,9 @@ Domains run only when their dump section is present (others are listed as skippe
   logistics     truck legs (chart_legs.py) and truck timelines (chart_trucks.py)
   ecology_flood flooded stand counts / maps (ecology_flood_chart.py)
   power         power graph attach + power lights (power_graph_chart.py, power_lights_chart.py)
+  overview      run timeline: sites, deliveries, produced, battle, fire, frame ms   -> charts/overview/
+  network       road edges by v/c, works lines, bridges, corridor link intents   -> charts/network/
+  economy       produced by tag, plant states, AI orders per faction             -> charts/economy/
 
 Prints one JSON line per domain (`{"domain", "status", "charts": [...]}`) so agents and the MCP
 tool `sim_review_charts` can read the result. Raw dumps stay in `debug_runs/`.
@@ -29,6 +32,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 from chart_out import REPO, charts_dir, save  # noqa: E402
+from chart_run import KINDS as RUN_KINDS  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 FRAME_BUDGET_MS = 1000.0 / 30.0
@@ -155,6 +159,8 @@ def main() -> None:
             if "power_lights" in d else [],
         ) and []),
     ]
+    for dom, (sections, kind_fn) in RUN_KINDS.items():
+        plan.append((dom, sections, lambda kind_fn=kind_fn: kind_fn(d, label)))
     for dom, sections, fn in plan:
         if only and dom not in only:
             continue

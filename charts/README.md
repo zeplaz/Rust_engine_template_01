@@ -25,6 +25,9 @@ Not every run: pass `playcheck.py --charts perf,dam_flood` (or `all`) when a run
 | `ecology_flood/` | Flooded stands: counts and state maps over time, history, stills flooded → drowned → after | ecology_flood dump section + session chart script |
 | `perf/` | Frame time per sample window against the 33.3 ms (30 fps) line, and ms per frame per system (top 18, with the unattributed rest of p50) | `charts_all.py` (`perf`, `system_ms` dump sections) |
 | `water/` | DamFlood timeline: pool stage vs crest, upstream/downstream storage, inundated / floodplain-wet cells and breach discharge, live / drowned / dead stands, stage markers | `charts_all.py` (`dam_flood_history` dump section) |
+| `overview/` | Run timeline from the dump `history` rows: sites operational, deliveries, produced units, engaged formations, fire cells, frame ms vs 30 fps | `chart_run.py` via `charts_all.py --only overview` |
+| `network/` | Road graph edges coloured by v/c (busiest), works lines, bridges, corridor link intents (connected / open / failed), network counters | `chart_run.py` via `charts_all.py --only network` |
+| `economy/` | Produced by tag, plant states, depot stock, AI orders per faction | `chart_run.py` via `charts_all.py --only economy` |
 | `notes/` | The sessions' write-ups (cause → fix → checks) for water visuals, logistics legs, power attach, power lights, flood trees | — |
 
 Large raw data (`derived.npz`, sim dumps, run logs) is not copied; it stays in `debug_runs/` and the notes folders.
