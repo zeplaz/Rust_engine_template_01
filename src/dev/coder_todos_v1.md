@@ -257,6 +257,10 @@ decoys, glide kits), faction variants as data, per-faction research + retooling,
 | Mode balance (12-05): load / unload 20 s, yard transfer 90 s in the rail choice, 25 t bulk hauler, track / dirt capacity 60 / 90 veh/h; chart `tools/sim_review/chart_modes.py` → `charts/logistics_modes/` | coder | **DONE** 12-05 — rail beats trucks on latency from ~7.6 km, on steel from ~1 km |
 | Rail v2: block signals, double track, passing loops, junction interlocking, yard capacity, electrification, look — [`plan_rail_v2.md`](plan_rail_v2.md) | coder / designer | **PROPOSED** — start RL-10 dump → RL-2 blocks |
 | Shipping / barges / ports (waterways on `SurfaceWaterField` depth) | planner | **OPEN** — needs its own plan |
+| AD sites on the grid: `powered` from the site's power connection, 600 s backup generator (`combat/air_defense/site_power.rs`) | coder | **DONE** 12-06 `9cc200c5` |
+| 3D power lines always drawn (dark conductor; overlay = bright), sag pole to pole, edge-on fin | coder | **DONE** 12-06 `91750ba1` — eye check in PixelWorld open |
+| Power tool flags a join onto another voltage without a transformer | coder | **DONE** 12-06 `3fb2ccd9` |
+| Audit 12-06 (roads / connections / power) next slices: auto driveway on building commit · auto LV service drop · 3D road mesh v2 (joined bends, markings, shoulders, junction pads) · one power supply model (`FacilityInputs` from `PowerFlowBook`, port the 3 #69 tests) · line / transformer ratings + overload trips + merit-order dispatch · full-width grading with side slopes · fallback for "no legal assist corridor" · `CorridorLinkBook` HUD dual writer | coder | **OPEN** |
 | Full rubble D-7 repair residual | coder | **OPEN** (deferred) |
 
 ### 5.2 Artist Studio vehicles — [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md)
