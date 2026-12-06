@@ -157,6 +157,8 @@ pub fn dump_roads_section(
                 "tiles_fill": g.tiles_fill,
                 "cut_m3": g.cut_m3,
                 "fill_m3": g.fill_m3,
+                "formation_tiles": g.formation_tiles,
+                "slope_tiles": g.slope_tiles,
             })),
         }),
     );

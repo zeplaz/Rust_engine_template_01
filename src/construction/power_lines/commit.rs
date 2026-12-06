@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 
 use crate::economy::logistics::orders::model::OwnerId;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 use crate::infrastructure::utility::{
     hydrate_utility_graph_from_snapshot, PowerLine, UtilityGraph, UtilityLink,
     UtilityNetworkSnapshot, VoltageClass,
@@ -138,9 +139,35 @@ pub fn commit_power_line_to_utility_graph_with_works(
     placement: &mut ActivePowerLinePlacement,
     snap: &mut UtilityNetworkSnapshot,
     graph: &mut UtilityGraph,
-    mut works: Option<&mut PowerLineWorksBook>,
+    works: Option<&mut PowerLineWorksBook>,
     voltage: VoltageClass,
 ) {
+    let who = PowerCommitOwner { owner: OwnerId::PLAYER, metres_per_unit: TILE_METRES_GAMEPLAY };
+    commit_power_line_for_owner(placement, snap, graph, works, voltage, who);
+}
+
+/// Who pays for a committed line, and the unit its segment points are in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PowerCommitOwner {
+    /// Faction charged for the works bill.
+    pub owner: OwnerId,
+    /// Metres per segment-point unit: the draw tool's map tiles ([`TILE_METRES_GAMEPLAY`]) or
+    /// 1.0 for metre points (service drops, which use the attach book's metre keys).
+    pub metres_per_unit: f32,
+}
+
+/// The power-line commit funnel: every line (player draw tool, service drop) enters the
+/// snapshot, graph and works book here.
+pub fn commit_power_line_for_owner(
+    placement: &mut ActivePowerLinePlacement,
+    snap: &mut UtilityNetworkSnapshot,
+    graph: &mut UtilityGraph,
+    mut works: Option<&mut PowerLineWorksBook>,
+    voltage: VoltageClass,
+    who: PowerCommitOwner,
+) {
+    // Works bills take map-tile points.
+    let to_tiles = who.metres_per_unit / TILE_METRES_GAMEPLAY;
     if placement.generated_segments.is_empty()
         || placement
             .generated_segments
@@ -175,10 +202,10 @@ pub fn commit_power_line_to_utility_graph_with_works(
             register_power_link_works(
                 book,
                 link_id,
-                Vec2::new(seg.start.x, seg.start.z),
-                Vec2::new(seg.end.x, seg.end.z),
+                Vec2::new(seg.start.x, seg.start.z) * to_tiles,
+                Vec2::new(seg.end.x, seg.end.z) * to_tiles,
                 voltage,
-                OwnerId::PLAYER,
+                who.owner,
             );
         }
         added = added.saturating_add(1);

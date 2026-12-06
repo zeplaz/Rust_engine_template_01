@@ -11,6 +11,7 @@ mod placement;
 mod register;
 mod repair;
 mod routing;
+mod service_drop;
 mod snap;
 mod works;
 
@@ -37,8 +38,12 @@ pub use repair::{
 };
 
 pub use commit::{
-    commit_power_line_to_utility_graph, commit_power_line_to_utility_graph_with_works,
-    node_key_for_world,
+    commit_power_line_for_owner, commit_power_line_to_utility_graph,
+    commit_power_line_to_utility_graph_with_works, node_key_for_world, PowerCommitOwner,
+};
+pub use service_drop::{
+    drain_power_service_drops_system, plan_service_drop, queue_service_drops_for_new_sites_system,
+    PowerServiceDropCommand, ServiceDropPlan, ServiceDropSource, SERVICE_DROP_MAX_M,
 };
 pub use register::{
     building_node_key, register_utility_building_on_graph,

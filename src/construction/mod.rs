@@ -457,6 +457,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<corridor_link::CorridorLinkBook>()
             .add_message::<corridor_link::CorridorLinkRequest>()
             .add_message::<corridor_link::CorridorLinkCommand>()
+            .add_message::<power_lines::PowerServiceDropCommand>()
             .init_resource::<bridges::BridgeBook>()
             .init_resource::<bridges::BridgeRepairQueue>()
             .init_resource::<corridor_works::CorridorWorksBook>()
@@ -499,6 +500,12 @@ impl Plugin for BuildPlanningPlugin {
                         corridor_link::drain_corridor_link_requests_system,
                         corridor_link::rearm_corridor_links_on_loss_system,
                         corridor_link::tick_corridor_link_intents_system,
+                    )
+                        .chain()
+                        .after(execute_construction_plans_system),
+                    (
+                        power_lines::queue_service_drops_for_new_sites_system,
+                        power_lines::drain_power_service_drops_system,
                     )
                         .chain()
                         .after(execute_construction_plans_system),
