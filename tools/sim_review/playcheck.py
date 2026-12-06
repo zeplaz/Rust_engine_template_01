@@ -375,7 +375,7 @@ def main() -> None:
     )
     ap.add_argument("--release", action="store_true", help="build/run release with the sim_dump feature")
     ap.add_argument("--charts", default="", metavar="DOMAINS",
-                    help="also render review charts for this run: all, or perf,dam_flood,logistics,ecology_flood,power,overview,network,economy "
+                    help="also render review charts for this run: all, or perf,dam_flood,logistics,ecology_flood,power,overview,network,economy,chain "
                          "(off by default: pick the charts the question needs)")
     ap.add_argument("--exe", help="run this binary instead (implies --no-build)")
     ap.add_argument("--min-secs", type=int, default=None,

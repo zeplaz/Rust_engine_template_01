@@ -377,6 +377,7 @@ impl Plugin for SimRunDumpPlugin {
         app.init_resource::<SimRunDumpState>()
             .init_resource::<SimRunDump>()
             .init_resource::<SimDumpArm>()
+            .init_resource::<super::sim_run_dump_chain::ChainHistory>()
             .add_systems(
                 Last,
                 (
@@ -428,6 +429,20 @@ impl Plugin for SimRunDumpPlugin {
                     super::sim_run_dump_power_lights::dump_power_lights_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
+                    super::sim_run_dump_front::dump_front_supply_section
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
+                    // Chain timeline reads the sections above (collected dump only).
+                    super::sim_run_dump_chain::dump_chain_history_section
+                        .in_set(SimDumpSet)
+                        .after(super::sim_run_dump_front::dump_front_supply_section)
+                        .after(super::sim_run_dump_power::dump_power_section)
+                        .after(super::sim_run_dump_power::dump_power_flow_section)
+                        .after(super::sim_run_dump_traffic::dump_road_flow_section)
+                        .after(super::sim_run_dump_rubble::dump_rubble_section)
+                        .after(r::dump_economy_section)
+                        .after(r::dump_logistics_section)
+                        .after(r::dump_combat_section),
                     // Lane M measure (DX-1 / PH-0).
                     (
                         r::dump_pixel_world_measure_section,

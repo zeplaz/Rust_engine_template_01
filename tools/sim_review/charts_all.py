@@ -158,6 +158,12 @@ def main() -> None:
             run_script("power_lights_chart.py", [dump, "-o", str(domain_dir("power") / "power_lights.png")])
             if "power_lights" in d else [],
         ) and []),
+        ("chain", ["chain_history", "front_supply"], lambda: (
+            run_script("chain_charts.py", ["cascade", dump, "--label", label])
+            if "chain_history" in d else [],
+            run_script("chain_charts.py", ["supply", dump, "--label", label])
+            if "road_graph" in d or "front_supply" in d else [],
+        ) and []),
     ]
     for dom, (sections, kind_fn) in RUN_KINDS.items():
         plan.append((dom, sections, lambda kind_fn=kind_fn: kind_fn(d, label)))

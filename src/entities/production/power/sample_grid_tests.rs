@@ -278,3 +278,93 @@ fn sample_grid_flows_by_source_then_islands_under_strikes() {
         }
     }
 }
+
+/// Strike cascade timeline (chain chart X2): the same grid stepped one sim tick per update, strike
+/// stages at fixed ticks, then a repair crew queues every knocked-out yard through the production
+/// repair queue. `chain_history` (the dump's chain timeline, reading only dump sections) records it.
+/// `RUST_ENGINE_POWER_GRID_OUT=<dir>` keeps `cascade_timeline.json` for
+/// `tools/sim_review/chain_charts.py cascade`.
+#[test]
+fn sample_grid_strike_cascade_timeline_drops_then_recovers() {
+    use crate::construction::{PowerLineDamageBook, PowerRepairQueue};
+    use crate::dev::sim_run_dump_chain::{dump_chain_history_section, ChainHistory};
+
+    const STRIKE_TICKS: [(u64, &str); 2] = [(200, "transformers_hit"), (400, "east_substation_hit")];
+    const CREW_TICK: u64 = 520;
+    const END_TICK: u64 = 900;
+    const DUMP_EVERY: u64 = 10;
+
+    let grid = load_grid();
+    let mut run = build(&grid);
+    run.app
+        .init_resource::<ChainHistory>()
+        .init_resource::<PowerLineDamageBook>()
+        .init_resource::<PowerRepairQueue>()
+        .init_resource::<crate::systems::sim_control::SimControlState>()
+        .add_systems(
+            Update,
+            (
+                crate::construction::tick_power_repair_queue_system
+                    .before(crate::construction::power_node_blast_damage_system),
+                dump_chain_history_section.after(crate::dev::sim_run_dump_power::dump_power_flow_section),
+            ),
+        );
+    let mut events = Vec::new();
+    for tick in 1..=END_TICK {
+        for (at, stage) in STRIKE_TICKS {
+            if tick == at {
+                for s in grid.strikes.iter().filter(|s| s.stage == stage) {
+                    strike(&mut run, s);
+                }
+                events.push(serde_json::json!({ "tick": tick, "kind": "strike", "label": stage }));
+            }
+        }
+        if tick == CREW_TICK {
+            let world = run.app.world_mut();
+            let knocked: Vec<_> = world
+                .resource::<crate::construction::PowerNodeDamageBook>()
+                .nodes
+                .values()
+                .filter(|n| n.circuit_open())
+                .cloned()
+                .collect();
+            let mut queue = world.resource_mut::<PowerRepairQueue>();
+            for n in &knocked {
+                queue.enqueue_knocked_node(n, 4);
+            }
+            events.push(serde_json::json!({ "tick": tick, "kind": "repair", "label": format!("crew: {} yards queued", knocked.len()) }));
+        }
+        {
+            let mut arm = run.app.world_mut().resource_mut::<SimDumpArm>();
+            arm.tick = tick;
+            arm.due = tick % DUMP_EVERY == 0;
+        }
+        run.app.update();
+    }
+    let rows = run.app.world().resource::<ChainHistory>().rows.clone();
+    let served_at = |t: u64| {
+        rows.iter()
+            .find(|r| r["tick"] == t)
+            .and_then(|r| r["mw_served"].as_f64())
+            .unwrap_or(-1.0)
+    };
+    assert!((served_at(190) - 2100.0).abs() < 1e-3, "intact before the first strike");
+    assert!((served_at(300) - 1000.0).abs() < 1e-3, "two transformers out");
+    assert!((served_at(500) - 300.0).abs() < 1e-3, "east substation out too");
+    assert!((served_at(END_TICK) - 2100.0).abs() < 1e-3, "crew restored every yard");
+    let knocked_peak = rows.iter().filter_map(|r| r["nodes_knocked_out"].as_f64()).fold(0.0, f64::max);
+    assert!(knocked_peak >= 3.0, "three yards knocked out at the worst point");
+
+    if let Ok(dir) = std::env::var("RUST_ENGINE_POWER_GRID_OUT") {
+        let dump = run.app.world().resource::<SimRunDump>();
+        let out = serde_json::json!({
+            "scene": "power_grid_sample_v1 (bench: power + repair only)",
+            "events": events,
+            "chain_history": { "rows": rows },
+            "power": dump.get("power"),
+            "power_flow": dump.get("power_flow"),
+        });
+        let path = std::path::Path::new(&dir).join("cascade_timeline.json");
+        std::fs::write(path, serde_json::to_string_pretty(&out).unwrap()).unwrap();
+    }
+}
