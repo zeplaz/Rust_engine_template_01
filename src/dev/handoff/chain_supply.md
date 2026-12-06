@@ -38,12 +38,7 @@
    - Look at the leg's last stretch: is it walled off by the front line or a blocked tile?
    - Check `stuck_watchdog.rs`, the `PlannedLeg` end (`to_tile`) against the front point, which moves (`combat/supply.rs side_position_m`), and `orders/travel.rs`.
    - **Done when** `deliveries_completed` to sites 7 and 8 rises and `front_mean_supply` climbs.
-2. **Hook in the road to the front.** `src/economy/logistics/orders/front_roads.rs` is committed and has a unit test, but it is not wired in and not compiled (not in the module tree).
-   - Add `pub mod front_roads;` to `orders/mod.rs`.
-   - Add `super::front_roads::request_front_roads_system` after `grow_yard_trains_system` in `orders/plugin.rs` (Update, `LogisticsOrdersSet::Snapshot`).
-   - What it does: it asks for a gravel `CorridorLinkRequest` along any standing line's leg into a `SiteRole::Front` site that runs mostly off-road. Thresholds are the AI pave rule (`road_tiers.ron ai`).
-   - It runs for every owner with auto-supply on, including the player by default, and re-asks only when the front moves 8 tiles.
-   - Check that the player is billed and has the materials.
+2. **Road to the front is wired.** `request_front_roads_system` runs after `grow_yard_trains_system` in `LogisticsOrdersSet::Snapshot`. It asks for a gravel `CorridorLinkRequest` along any standing line into a `SiteRole::Front` that is mostly off-road, for every owner with auto-supply on, and again when the front moves 8 tiles. Unit test `off_road_front_leg_wants_a_road_and_a_road_leg_or_a_site_leg_does_not` passed. Still to eye-check: the player is billed and has the materials.
 3. **Personnel.** Either produce personnel at the HQ/depot or drop it from the front demand targets (`combat/supply.rs draw_by_tag`).
 4. **Construction starvation (22 demands).**
    - Construction draws are scheduled rates (about 117 t/min of concrete per site), far beyond any fleet.

@@ -11,6 +11,7 @@ pub mod auto_supply;
 pub mod cargo_registry;
 pub mod construction_demand;
 pub mod fleet_growth;
+pub mod front_roads;
 pub mod model;
 pub mod persistence;
 pub mod plant_demand;

@@ -481,6 +481,7 @@ impl Plugin for LogisticsOrdersPlugin {
                     super::auto_supply::auto_supply_unserved_system,
                     super::fleet_growth::grow_depot_fleets_system,
                     super::fleet_growth::grow_yard_trains_system,
+                    super::front_roads::request_front_roads_system,
                 )
                     .chain()
                     .in_set(LogisticsOrdersSet::Snapshot),
