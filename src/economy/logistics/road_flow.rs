@@ -32,6 +32,14 @@ pub fn bpr_time_mul(vc: f32) -> f32 {
     (1.0 + BPR_ALPHA * vc.max(0.0).powi(BPR_BETA)).min(1.0 / MIN_SPEED_SHARE)
 }
 
+/// Passes per hour one truck makes over each edge of its leg: one each way per cycle, where the
+/// cycle is the drive there and back plus loading and unloading (`dwell_s`).
+#[must_use]
+pub fn truck_pass_rate_veh_h(one_way_drive_s: f32, dwell_s: f32) -> f32 {
+    let cycle = (2.0 * one_way_drive_s.max(0.0) + dwell_s.max(0.0)).max(MIN_ROUND_TRIP_S);
+    3600.0 / cycle * 2.0
+}
+
 /// Traffic on one road edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct EdgeFlow {
@@ -137,6 +145,9 @@ pub fn publish_road_flow_system(
             index.by_pair.insert(pair(a, b), (*id, cap));
         }
     }
+    // A truck's cycle is the drive both ways plus loading and unloading, when it is off the road.
+    let cfg = &sim.sim.config;
+    let secs_per_tick = 60.0 / cfg.ticks_per_minute.max(1) as f32;
     let mut by_edge: HashMap<TransportEdgeId, EdgeFlow> = HashMap::new();
     for v in sim.sim.vehicles.values() {
         let Some(key) = crate::systems::navigation::vehicle_leg_pair(v) else {
@@ -145,8 +156,8 @@ pub fn publish_road_flow_system(
         let Some(leg) = legs.legs.get(&key) else {
             continue;
         };
-        let round_trip = (2.0 * leg.route.time_s(12.0)).max(MIN_ROUND_TRIP_S);
-        let rate = 3600.0 / round_trip * 2.0; // a pass each way per round trip
+        let dwell_s = (cfg.load_ticks + cfg.unload_ticks) as f32 * v.mode.handling_mul() as f32 * secs_per_tick;
+        let rate = truck_pass_rate_veh_h(leg.route.time_s(12.0), dwell_s);
         for w in leg.route.points.windows(2) {
             let (a, b) = (w[0].floor().as_ivec2(), w[1].floor().as_ivec2());
             if let Some(&(id, cap)) = index.by_pair.get(&pair(a, b)) {
@@ -261,5 +272,15 @@ mod tests {
         assert!((bpr_time_mul(1.0) - 1.15).abs() < 1e-4, "at capacity: +15%");
         assert!(bpr_time_mul(2.0) > 3.0, "twice over: a crawl");
         assert!(bpr_time_mul(10.0) <= 1.0 / MIN_SPEED_SHARE + 1e-4, "jammed still moves");
+    }
+
+    #[test]
+    fn loading_and_unloading_time_lowers_a_trucks_pass_rate() {
+        // 2 min each way, no handling: one pass each way per 4 min = 30 veh/h.
+        assert!((truck_pass_rate_veh_h(120.0, 0.0) - 30.0).abs() < 1e-3);
+        // Same drive with 4 min of loading + unloading: cycle 8 min = 15 veh/h.
+        assert!((truck_pass_rate_veh_h(120.0, 240.0) - 15.0).abs() < 1e-3);
+        // A very short shuttle is still finite.
+        assert!(truck_pass_rate_veh_h(0.0, 0.0) <= 3600.0 / MIN_ROUND_TRIP_S * 2.0 + 1e-3);
     }
 }
