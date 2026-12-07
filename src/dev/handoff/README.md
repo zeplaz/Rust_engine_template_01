@@ -33,7 +33,7 @@ Each lane note has the state, numbered next steps, files and commands.
 | Roads: auto LV service drop, full-width grading | master (merged 12-06) | [roads_lv_grading.md](roads_lv_grading.md) | every building powered and connected; real road earthworks |
 | Rail v2 (RL-10 dump done or in progress → RL-2 blocks → RL-1 double track → RL-3 loops) | master (merged 12-06) | [rail_v2.md](rail_v2.md) + [`plan_rail_v2.md`](../plan_rail_v2.md) | signalled, double-track rail |
 
-All lanes are merged into master (12-06). The roads and worldgen branches both wrote the power-line commit; both building service drops and AI-built lines now go through `commit_power_segments`. The worldgen lane is WIP: one lib test fails (`prebuilt_grid_powers_map_start_industry_on_seeded_layouts`), and fresh maps still start with no grid. `src/economy/logistics/orders/front_roads.rs` is wired into the logistics snapshot set, see the chain_supply note.
+All lanes are merged into master (12-06). The roads and worldgen branches both wrote the power-line commit; both building service drops and AI-built lines now go through `commit_power_segments`. The worldgen lane's seeded prebuilt-grid test is green. Fresh maps still start with no grid. `src/economy/logistics/orders/front_roads.rs` is wired into the logistics snapshot set, see the chain_supply note.
 
 ## Open, not started (pick from the board)
 

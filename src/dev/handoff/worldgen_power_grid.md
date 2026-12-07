@@ -13,7 +13,7 @@ Power should limit production in real games. Today no world has power lines, so 
 
 ## Done (merged to master 12-06, WIP)
 
-The roads lane and this lane both wrote the power-line commit. Resolved: building service drops (`commit_power_line_for_owner`) and AI / request lines (`apply_power_line_requests_system`) both call `commit_power_segments`. Lib tests passed apart from the one failure below.
+The roads lane and this lane both wrote the power-line commit. Resolved: building service drops (`commit_power_line_for_owner`) and AI / request lines (`apply_power_line_requests_system`) both call `commit_power_segments`. `prebuilt_grid_powers_map_start_industry_on_seeded_layouts` is green (seeds 1, 1234, 14046650793).
 
 | Piece | File |
 |---|---|
@@ -31,22 +31,13 @@ The roads lane and this lane both wrote the power-line commit. Resolved: buildin
 
 ## Left (in order)
 
-1. **Make it green.** Last run (`-- power building_attach facility_inputs scenario_map`): **132 passed, 1 failed**.
-   - Failing: `construction::power_lines::grid_e2e_tests::prebuilt_grid_powers_map_start_industry_on_seeded_layouts`.
-   - It fails at `grid_e2e_tests.rs:152`: fewer prebuilt links than loads + 1. Rerun it alone to read the `PowerGridBuildLog` it prints.
-   - Likely causes:
-     - Two drops land on the same 1 m cells, so the commit skips the duplicate.
-     - The second prebuilt pass runs before the first pass's lines are drained.
-     - A town's loads fall outside `lv_reach_m` of the planned yard.
-   - Check the seeds one at a time (1, 1234, 14046650793). Loosen the assertion only if the grid is still fully served.
-   - Not yet run: `ai::faction::power` tests (they are in the WIP commit and compile).
-2. **Dam playcheck** (one release run), charts into `charts/power/`. Check `power.build.links_prebuilt > 0`, `power_flow.served_mw > 0`, and that `chain_history` `plants_grid_powered` rises.
+1. **Dam playcheck** (one release run), charts into `charts/power/`. Check `power.build.links_prebuilt > 0`, `power_flow.served_mw > 0`, and that `chain_history` `plants_grid_powered` rises.
    - Copy the PNGs from `debug_runs/.../charts/power` and `.../chain` into `charts/power/dam_prebuilt/`.
-3. **Procedural seed playcheck** (seed 1234, `--charts chain,power`). Check that AI factions lay lines: `power.build.links_ai > 0` and `ai::power` log lines.
+2. **Procedural seed playcheck** (seed 1234, `--charts chain,power`). Check that AI factions lay lines: `power.build.links_ai > 0` and `ai::power` log lines.
    - AI lines carry works bills. If AI construction is starved (board: 22 unserved demands), lines stay at Poles/Cable and the grid never energises. That is expected, not a bug in this slice.
-4. **Board:** update the `Chain review 12-06` row in `src/dev/coder_todos_v1.md` with item (1) and the numbers from steps 2–3, and add a PG-11 row to `src/dev/plan_power_grid_v2.md`.
-5. **Hover-card units:** `src/gui/hud/power_node_hover.rs::footprint_center_world` still mixes tiles and metres. The fix is to key the hover lookup with `building_node_key` on the site transform (metres).
-6. **Player plant/substation auto-connect** (PG-1 residual) can now reuse `plan_power_hookup` for the ghost's "auto-connect" offer.
+3. **Board:** update the `Chain review 12-06` row in `src/dev/coder_todos_v1.md` with item (1) and the numbers from steps 2–3, and add a PG-11 row to `src/dev/plan_power_grid_v2.md`.
+4. **Hover-card units:** `src/gui/hud/power_node_hover.rs::footprint_center_world` still mixes tiles and metres. The fix is to key the hover lookup with `building_node_key` on the site transform (metres).
+5. **Player plant/substation auto-connect** (PG-1 residual) can now reuse `plan_power_hookup` for the ghost's "auto-connect" offer.
 
 ## Commands (always through the heavy lock, one at a time)
 

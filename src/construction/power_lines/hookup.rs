@@ -142,29 +142,36 @@ pub fn place_site_beside(
     let size = size_tiles.as_vec2() * TILE_METRES_GAMEPLAY;
     let ahead = (toward - anchor.centre()).normalize_or(Vec2::X);
     let dirs = [ahead, ahead.perp(), -ahead.perp(), -ahead];
-    for d in dirs {
-        let half = (anchor.hi - anchor.lo) * 0.5;
-        let edge = anchor.centre() + d * (half * d.abs()).length();
-        let centre = edge + d * (gap_m + size.max_element() * 0.5);
-        let origin = ((centre - size * 0.5) / TILE_METRES_GAMEPLAY).round();
-        if origin.x < 1.0 || origin.y < 1.0 {
-            continue;
-        }
-        let lo = origin * TILE_METRES_GAMEPLAY;
-        let site = GridSite { id: 0, lo, hi: lo + size };
-        if view.map_m != Vec2::ZERO && (site.hi.x >= view.map_m.x - TILE_METRES_GAMEPLAY || site.hi.y >= view.map_m.y - TILE_METRES_GAMEPLAY) {
-            continue;
-        }
-        let blocked = view
-            .plants
-            .iter()
-            .chain(view.loads.iter().map(|l| &l.site))
-            .chain(view.yards.iter().map(|y| &y.site))
-            .chain(planned.iter())
-            .chain(view.obstacles.iter())
-            .any(|s| site.overlaps(s, gap_m * 0.5));
-        if !blocked {
-            return Some((origin.as_uvec2(), site));
+    // A town is several footprints a few tiles apart. The first ring can overlap a neighbour,
+    // so try the same four sides again one and two yard-widths farther out.
+    for step in 1..=3 {
+        for d in dirs {
+            let half = (anchor.hi - anchor.lo) * 0.5;
+            let edge = anchor.centre() + d * (half * d.abs()).length();
+            let centre = edge + d * (gap_m + size.max_element() * (0.5 * step as f32));
+            let origin = ((centre - size * 0.5) / TILE_METRES_GAMEPLAY).round();
+            if origin.x < 1.0 || origin.y < 1.0 {
+                continue;
+            }
+            let lo = origin * TILE_METRES_GAMEPLAY;
+            let site = GridSite { id: 0, lo, hi: lo + size };
+            if view.map_m != Vec2::ZERO
+                && (site.hi.x >= view.map_m.x - TILE_METRES_GAMEPLAY
+                    || site.hi.y >= view.map_m.y - TILE_METRES_GAMEPLAY)
+            {
+                continue;
+            }
+            let blocked = view
+                .plants
+                .iter()
+                .chain(view.loads.iter().map(|l| &l.site))
+                .chain(view.yards.iter().map(|y| &y.site))
+                .chain(planned.iter())
+                .chain(view.obstacles.iter())
+                .any(|s| site.overlaps(s, gap_m * 0.5));
+            if !blocked {
+                return Some((origin.as_uvec2(), site));
+            }
         }
     }
     None
@@ -275,6 +282,18 @@ mod tests {
         // The yard sits between the cluster and the plant (west of the loads), clear of them.
         let HookupAction::Yard { origin_tile } = a[0] else { panic!("yard first: {a:?}") };
         assert!(origin_tile.x < 60 && origin_tile.x > 14, "{origin_tile:?}");
+    }
+
+    #[test]
+    fn a_tight_pair_away_from_the_plant_still_gets_a_drop_each() {
+        let v = HookupView {
+            plants: vec![site(1, 10.0, 10.0, 4.0, 4.0)],
+            loads: vec![load(2, 120.0, 40.0), load(3, 126.0, 46.0)],
+            ..Default::default()
+        };
+        let a = plan_power_hookup(&v, &HookupTuning::default());
+        let lv = a.iter().filter(|x| matches!(x, HookupAction::Line { voltage: VoltageClass::Low, .. })).count();
+        assert_eq!(lv, 2, "{a:?}");
     }
 
     #[test]
