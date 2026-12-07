@@ -28,6 +28,9 @@ Charts: `python tools/sim_review/charts_all.py [--dump D] [--label L] [--only pe
 every matplotlib chart the dump supports into `charts/<domain>/<label>/` (kept in git; see `charts/README.md`).
 Playcheck runs it only with `--charts <domains|all>`; what to chart and when: `src/dev/plan_review_charts_v1.md`. Scripts save through `chart_out.py`; MCP tools `sim_review_charts` /
 `sim_review_list_charts` wrap it for agents.
+Layout shared through `chart_style.py`: map left, ranked bars worst-first right, one status palette,
+summary header. `air_defense_chart.py` (dump `air_defense`) and `construction_chart.py`
+(dump `construction_sites` + `logistics_legs`) follow it.
 
 Multi-seed verdict: a change is real only if `|mean_after − mean_before| > 2 × max(stderr_before, stderr_after)`.
 

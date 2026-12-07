@@ -167,6 +167,8 @@ def main() -> None:
             run_script("chain_charts.py", ["supply", dump, "--label", label])
             if "road_graph" in d or "front_supply" in d else [],
         ) and []),
+        ("air_defense", ["air_defense"], lambda: run_script("air_defense_chart.py", [dump, "--label", label])),
+        ("construction", ["construction_sites"], lambda: run_script("construction_chart.py", [dump, "--label", label])),
     ]
     plan.append(("rail", ["rail_track"], lambda: rail_charts(d, label)))
     for dom, (sections, kind_fn) in RUN_KINDS.items():

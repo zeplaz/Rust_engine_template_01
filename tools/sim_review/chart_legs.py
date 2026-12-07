@@ -26,6 +26,7 @@ from matplotlib.colors import ListedColormap  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
+from chart_style import world_inset  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[2]
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN, VIOLET, RED = (
@@ -79,6 +80,37 @@ def draw_network(ax, graph: dict) -> None:
         ax.plot([b["a"][0], b["b"][0]], [b["a"][1], b["b"][1]], color=MAGENTA, lw=4, zorder=5)
 
 
+FAIL_TAG = {"from_land_wall": "FROM_WALL", "from_water_wall": "FROM_WATER", "to_land_wall": "TO_WALL",
+            "to_water_wall": "TO_WATER", "disconnected": "NO_PATH", "no_field": "?"}
+SLOWEST_LEGS = 3
+
+
+def _speed_at(field: dict | None, x: float, z: float) -> int | None:
+    """Raster code at a tile (2+ = speed), None outside the raster."""
+    if not field:
+        return None
+    s = field["stride"]
+    i, j = int((z - field["origin"][1]) // s), int((x - field["origin"][0]) // s)
+    if not (0 <= i < field["height"] and 0 <= j < field["width"]):
+        return None
+    return int(field["data"][2 * (i * field["width"] + j):2 * (i * field["width"] + j) + 2], 16)
+
+
+def draw_slowest(ax, legs: dict, field: dict | None) -> None:
+    """Midpoint distance / time on the slowest reachable legs; slowest sampled tile in amber."""
+    rows = [r for r in legs.get("rows", []) if r["reachable"] and r.get("time_s_12mps") and len(r["route"]) >= 2]
+    for r in sorted(rows, key=lambda r: -r["time_s_12mps"])[:SLOWEST_LEGS]:
+        p = np.array(r["route"])
+        dist_t = float(np.sum(np.hypot(*np.diff(p, axis=0).T)))
+        mid = p[len(p) // 2]
+        ax.text(mid[0], mid[1], f"{r['from']}→{r['to']}: {dist_t * 16 / 1000:.1f} km / {r['time_s_12mps'] / 60:.1f} min",
+                fontsize=6.5, color=INK, zorder=9, bbox=dict(fc="#fefcbf", ec=YELLOW, lw=.6, pad=1))
+        codes = [(c, pt) for pt in p if (c := _speed_at(field, pt[0], pt[1])) is not None and c >= 2]
+        if codes:
+            _, (sx, sz) = min(codes, key=lambda cp: cp[0])
+            ax.plot([sx], [sz], "D", ms=8, mfc=ORANGE, mec=INK, mew=.8, zorder=9)
+
+
 def draw_legs(ax, legs: dict, label_sites: bool, bounds=None) -> None:
     for r in legs.get("rows", []):
         if r["reachable"] and len(r["route"]) >= 2:
@@ -91,8 +123,9 @@ def draw_legs(ax, legs: dict, label_sites: bool, bounds=None) -> None:
         ax.annotate("", xy=(tx, tz), xytext=(fx, fz), zorder=7,
                     arrowprops=dict(arrowstyle="-|>", color=RED, lw=1.6, ls="--"))
         ax.plot([tx], [tz], "o", ms=8, mfc="white", mec=RED, mew=2, zorder=8)
-        ax.text(tx + 1.5, tz + 1.5, f"{r['from']}→{r['to']} ×{r['failed_plans']}", fontsize=7,
-                color=INK, zorder=9, bbox=dict(fc="white", ec="none", alpha=.75, pad=1))
+        hint = FAIL_TAG.get(r.get("fail_hint") or "", "")
+        ax.text(tx + 1.5, tz + 1.5, f"{r['from']}→{r['to']} ×{r['failed_plans']}" + (f" [{hint}]" if hint else ""),
+                fontsize=7, color=INK, zorder=9, bbox=dict(fc="white", ec="none", alpha=.75, pad=1))
     for s in legs.get("sites", []):
         x, z = s["tile"]
         if bounds and not (bounds[0] <= x <= bounds[1] and bounds[2] <= z <= bounds[3]):
@@ -112,7 +145,8 @@ def legend(ax) -> None:
         Line2D([], [], color=ORANGE, lw=2, ls="--", label="line with open works"),
         Line2D([], [], color=MAGENTA, lw=4, label="bridge"),
         Line2D([], [], color=AQUA, lw=1.2, label="planned leg route"),
-        Line2D([], [], color=RED, lw=1.6, ls="--", label="unreachable leg (×failed plans)"),
+        Line2D([], [], color=RED, lw=1.6, ls="--", label="unreachable leg (×failed plans [end-tile hint])"),
+        Line2D([], [], marker="D", ls="", mfc=ORANGE, mec=INK, label="slowest tile on a slowest leg"),
         Line2D([], [], marker="s", ls="", mfc=YELLOW, mec=INK, label="order site"),
     ], loc="upper left", fontsize=7, framealpha=.9)
 
@@ -133,8 +167,14 @@ def chart_maps(dump: dict, out: Path, tag: str) -> list[Path]:
         s = r["stride"]
         b = (r["origin"][0], r["origin"][0] + r["width"] * s, r["origin"][1], r["origin"][1] + r["height"] * s)
         draw_legs(ax, legs, label_sites=kind == "detail", bounds=b)
+        draw_slowest(ax, legs, field.get("detail") or field.get("overview"))
         ax.set_xlim(b[0], b[1])
         ax.set_ylim(b[2], b[3])
+        if kind == "detail" and field.get("overview"):
+            o = field["overview"]
+            world = (o["origin"][0], o["origin"][0] + o["width"] * o["stride"],
+                     o["origin"][1], o["origin"][1] + o["height"] * o["stride"])
+            world_inset(ax, world, b)
         ax.set_xlabel("tile x (16 m)")
         ax.set_ylabel("tile z (16 m)")
         ax.set_title(title + ("" if kind == "overview" else " (detail)"), fontsize=10)
