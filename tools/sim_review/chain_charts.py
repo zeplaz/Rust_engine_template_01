@@ -494,7 +494,9 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
         ax.add_patch(plt.Rectangle((bx0, bz0), bx1 - bx0, bz1 - bz0, fill=False, lw=1.4, zorder=5,
                                    ec="#d69e2e" if b.get("connected") else "#718096", ls="-" if b.get("connected") else ":"))
 
-    draw_depot_glyphs(ax, legs, logi, power, section(d, "power_flow") or {})
+    pflow = section(d, "power_flow") or {}
+    on_grid = sum(1 for l in pflow.get("loads", []) or [] if l.get("island") is not None and not l.get("shed"))
+    draw_depot_glyphs(ax, legs, logi, power, pflow)
 
     # Front lines, formations, supply points.
     for pl in front.get("polylines_tile_corners", []) or []:
@@ -530,7 +532,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
     ax.set_title(
         f"supply map @ tick {tick}: {len(frows)} formations, mean supply {'—' if ms_ is None else f'{ms_:.2f}'}, "
         f"{front.get('formations_short', 0)} short; {starving} starving demand(s); peak v/c {flow.get('peak_vc', 0):.1f}; "
-        f"power bldgs {power.get('buildings_connected', 0)}/{power.get('building_count', 0)} on grid",
+        f"power loads {on_grid}/{len(pflow.get('loads', []) or [])} on grid",
         fontsize=9)
     handles = [
         Line2D([], [], color=plt.get_cmap("YlOrRd")(0.8), lw=4, label="road, colour/width = v/c"),
