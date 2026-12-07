@@ -317,6 +317,114 @@ def supply_colour(s: float):
     return plt.get_cmap("RdYlGn")(max(0.0, min(1.0, s)))
 
 
+MINI_CARGO = ["Concrete", "Steel", "Fuel"]
+MINI_CAP_MIN = 30.0        # depot bars saturate at this many minutes of stock
+CALLOUT_TILES = 3.0        # front supply points closer than this share one callout
+GRID_NEAR_TILES = 3.0      # an endpoint is "on" a power building within this distance
+OFF_GRID = "#dd6b20"
+
+
+def pct(v) -> str:
+    return "—" if v is None else f"{v:.0%}"
+
+
+def draw_demand_totals(logistics: dict) -> dict[str, int]:
+    """Units per minute drawn per cargo, summed over every consumer (depot cover denominator)."""
+    tot: dict[str, int] = {}
+    for row in logistics.get("draw_demand_rows", []) or []:
+        m = DEMAND_RE.search(row)
+        if m:
+            tot[m.group(4)] = tot.get(m.group(4), 0) + int(m.group(5))
+    return tot
+
+
+def draw_depot_glyphs(ax, legs: dict, logi: dict, power: dict) -> None:
+    """Depot inventory mini-bars (minutes of stock at total draw) and an amber ring on any endpoint
+    whose nearby power buildings are all off the grid."""
+    totals = draw_demand_totals(logi)
+    for row in logi.get("site_stock", []) or []:
+        if row.get("role") != "depot" or not row.get("tile"):
+            continue
+        x, z = row["tile"]
+        stock = {c: n for c, n in row.get("stock", []) or []}
+        for i, cargo in enumerate(MINI_CARGO):
+            n, draw = stock.get(cargo, 0), totals.get(cargo, 0)
+            mins = n / draw if draw > 0 else MINI_CAP_MIN
+            h = 3.0 * min(mins, MINI_CAP_MIN) / MINI_CAP_MIN
+            x0 = x + 1.2 + i * 0.9
+            ax.add_patch(plt.Rectangle((x0, z - 0.6), 0.7, max(h, 0.12), zorder=8,
+                                       color=cover_colour(mins) if draw > 0 else "#a0aec0", ec="black", lw=0.4))
+            ax.text(x0 + 0.35, z - 1.1, cargo[0], ha="center", va="top", fontsize=5, zorder=8)
+        ax.annotate(f"{row.get('name', '')}: " + " / ".join(
+            f"{c[0]} {stock.get(c, 0)}" for c in MINI_CARGO), (x, z), xytext=(-4, -18), textcoords="offset points",
+            fontsize=5.5, zorder=9, color="#1a202c")
+    centres = []
+    for b in power.get("buildings", []) or []:
+        box = b.get("box_m")
+        if box:
+            centres.append(((box[0] + box[2]) / 2 / TILE_M, (box[1] + box[3]) / 2 / TILE_M, bool(b.get("connected"))))
+    if not centres:
+        return
+    for s in legs.get("sites", []) or []:
+        if s.get("role") not in ("depot", "plant", "construction"):
+            continue
+        x, z = s["tile"]
+        near = [c for cx, cz, c in centres if ((cx - x) ** 2 + (cz - z) ** 2) ** 0.5 <= GRID_NEAR_TILES]
+        if near and not any(near):
+            ax.add_patch(plt.Circle((x, z), 1.9, fill=False, ec=OFF_GRID, lw=1.6, ls="--", zorder=9))
+            ax.annotate("off grid", (x, z), xytext=(-8, 10), textcoords="offset points", fontsize=6,
+                        color=OFF_GRID, zorder=9)
+
+
+FRONT_SITE_RE = re.compile(r"Front (\d+) / slot (\d+)")
+
+
+def front_callout_points(front: dict, legs: dict) -> list[dict]:
+    """Supply points plus the front-site endpoints ("Front T / slot S"), one entry per (theater, side).
+    Coverage comes from the supply point with the same (theater, side); a site with none shows '—'."""
+    cov = {(p["theater"], p["side"]): p for p in front.get("supply_points", []) or []}
+    out = list(front.get("supply_points", []) or [])
+    seen = set(cov)
+    for s in legs.get("sites", []) or []:
+        m = FRONT_SITE_RE.search(s.get("name", ""))
+        if s.get("role") != "front" or not m:
+            continue
+        key = (int(m.group(1)), int(m.group(2)))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"x_m": s["tile"][0] * TILE_M, "z_m": s["tile"][1] * TILE_M,
+                    "theater": key[0], "side": key[1], "coverage": None})
+    return out
+
+
+def grouped_front_callouts(ax, points: list[dict]) -> None:
+    """Front supply points within CALLOUT_TILES of each other share one box, one line per theater."""
+    groups: list[list] = []
+    for p in points:
+        x, z = p["x_m"] / TILE_M, p["z_m"] / TILE_M
+        for g in groups:
+            if any(((x - gx) ** 2 + (z - gz) ** 2) ** 0.5 <= CALLOUT_TILES for gx, gz, _ in g):
+                g.append((x, z, p))
+                break
+        else:
+            groups.append([(x, z, p)])
+    for g in groups:
+        ax_x = sum(x for x, _, _ in g) / len(g)
+        ax_z = sum(z for _, z, _ in g) / len(g)
+        by_theater: dict = {}
+        for _, _, p in g:
+            by_theater.setdefault(p["theater"], []).append(p)
+        lines = []
+        for th in sorted(by_theater, key=str):
+            parts = " · ".join(f"side {p['side']} [{pct(p.get('coverage'))}]"
+                               for p in sorted(by_theater[th], key=lambda q: str(q["side"])))
+            lines.append(f"front {th}: {parts}")
+        ax.annotate("\n".join(lines), (ax_x, ax_z), xytext=(14, -14), textcoords="offset points", fontsize=6.5,
+                    zorder=10, bbox=dict(fc="white", ec="#4a5568", lw=0.6, alpha=0.92, pad=2),
+                    arrowprops=dict(arrowstyle="-", color="#4a5568", lw=0.6))
+
+
 def chart_supply(path: Path, label: str, out: Path | None) -> Path:
     d = load(path)
     graph = section(d, "road_graph") or {}
@@ -375,7 +483,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
         c = cover.get(s["id"])
         col = cover_colour(min(cv for _, cv, _, _ in c)) if c else "#e2e8f0"
         ax.plot(x, z, mk, ms=ms, color=col, mec=SLOT_COLOURS[s.get("owner", 0) % len(SLOT_COLOURS)], mew=1.6, zorder=7)
-        if s.get("role") in ("depot", "front"):
+        if s.get("role") == "depot":
             ax.annotate(s["name"], (x, z), xytext=(6, 6), textcoords="offset points", fontsize=7, zorder=8)
 
     # Power buildings (metres -> tiles).
@@ -383,6 +491,8 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
         bx0, bz0, bx1, bz1 = (v / TILE_M for v in b.get("box_m", [b["x"], b["z"], b["x"], b["z"]]))
         ax.add_patch(plt.Rectangle((bx0, bz0), bx1 - bx0, bz1 - bz0, fill=False, lw=1.4, zorder=5,
                                    ec="#d69e2e" if b.get("connected") else "#718096", ls="-" if b.get("connected") else ":"))
+
+    draw_depot_glyphs(ax, legs, logi, power)
 
     # Front lines, formations, supply points.
     for pl in front.get("polylines_tile_corners", []) or []:
@@ -398,8 +508,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
         cov = p.get("coverage")
         ax.plot(p["x_m"] / TILE_M, p["z_m"] / TILE_M, "^", ms=14, zorder=9,
                 color=supply_colour(cov if cov is not None else 0.0), mec="black", mew=1.2)
-        ax.annotate(f"front pt {p['theater']}/{p['side']}: {'—' if cov is None else f'{cov:.0%}'}",
-                    (p["x_m"] / TILE_M, p["z_m"] / TILE_M), xytext=(8, -10), textcoords="offset points", fontsize=7, zorder=9)
+    grouped_front_callouts(ax, front_callout_points(front, legs))
 
     pts = [p for e in graph.get("edge_rows", []) or [] for p in (e["head"], e["tail"])]
     pts += [s["tile"] for s in legs.get("sites", []) or []]
@@ -435,6 +544,8 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
         Line2D([], [], color="black", lw=2.2, label="front line"),
         Patch(fill=False, ec="#d69e2e", label="power bldg on grid"),
         Patch(fill=False, ec="#718096", ls=":", label="power bldg off grid"),
+        Patch(fill=False, ec=OFF_GRID, ls="--", label="endpoint off the power grid"),
+        Patch(fc="#38a169", label="depot bar: stock cover (min at total draw; cap 30)"),
     ] + [Line2D([], [], marker="o", ls="", color=c, label=f"site cover {t}") for t, c in
          (("< 2 min", "#c53030"), ("< 10 min", "#dd6b20"), ("< 30 min", "#d69e2e"), ("≥ 30 min", "#38a169"))]
     ax.legend(handles=handles, loc="upper left", fontsize=6.5, ncol=2, framealpha=0.85)

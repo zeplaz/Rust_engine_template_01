@@ -400,6 +400,16 @@ pub fn dump_logistics_section(
                 ))
                 .collect::<Vec<_>>(),
             "starving_demands": starving,
+            // Per-endpoint stock by cargo (on hand, units): depot inventory vs outbound demand.
+            "site_stock": snap
+                .sites
+                .iter()
+                .map(|s| json!({
+                    "id": s.id.0, "name": s.name, "owner": s.owner.0, "role": s.role.label(),
+                    "tile": s.tile,
+                    "stock": s.stock.iter().map(|r| json!([r.cargo, r.on_hand])).collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>(),
             // Why each line / run is (not) moving: the dispatcher's status label per order.
             "order_rows_owner_src_sink_cargo_priority_status_trips_vehicles_remaining": snap
                 .orders
