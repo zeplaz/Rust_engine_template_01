@@ -5,8 +5,9 @@ use std::collections::HashSet;
 use bevy::prelude::*;
 
 use crate::construction::{
-    node_key_for_world, BuildingDefinitionRegistry, UtilityInfrastructureRole,
+    building_node_key, BuildingDefinitionRegistry, UtilityInfrastructureRole,
 };
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::infrastructure::utility::{
     facility_power_connected_from_graph, UtilityGraph, UtilityNetworkSnapshot,
@@ -98,7 +99,8 @@ pub fn footprint_contains_tile(footprint: &SiteFootprint, tile: IVec2) -> bool {
 #[must_use]
 pub fn footprint_center_world(footprint: &SiteFootprint) -> Vec3 {
     if let Some(tile) = footprint.tiles.first() {
-        Vec3::new(tile.x as f32 + 0.5, 0.0, tile.y as f32 + 0.5)
+        let m = TILE_METRES_GAMEPLAY;
+        Vec3::new((tile.x as f32 + 0.5) * m, 0.0, (tile.y as f32 + 0.5) * m)
     } else {
         Vec3::ZERO
     }
@@ -233,12 +235,13 @@ pub fn node_incident_damaged(
 pub fn build_hover_card(
     entity: Entity,
     planned: &PlannedSite,
-    footprint: &SiteFootprint,
+    _footprint: &SiteFootprint,
     stats: &SiteOperationalStats,
     registry: &BuildingDefinitionRegistry,
     graph: Option<&UtilityGraph>,
     snap: Option<&UtilityNetworkSnapshot>,
     presentation: Option<&PowerMapOverlayPresentation>,
+    port_m: Vec2,
 ) -> Option<PowerNodeHoverCard> {
     let catalog_id = planned.catalog_id.as_deref()?;
     let def = registry.get(catalog_id)?;
@@ -256,8 +259,8 @@ pub fn build_hover_card(
         UtilityInfrastructureRole::PowerPlant => def.display_name.clone(),
     };
 
-    let center = footprint_center_world(footprint);
-    let key = node_key_for_world(center);
+    let center = Vec3::new(port_m.x, 0.0, port_m.y);
+    let key = building_node_key(role, port_m);
     let node_id = graph.and_then(|g| g.nodes.iter().find(|n| n.key == key).map(|n| n.id));
 
     let (lines, upstream) = node_id
@@ -359,6 +362,7 @@ pub fn sync_power_node_hover_pick(
         &SiteFootprint,
         &SiteOperationalStats,
         Option<&BuildingDefinitionRef>,
+        Option<&Transform>,
     )>,
     mut hover: ResMut<PowerNodeHoverState>,
 ) {
@@ -396,7 +400,7 @@ pub fn sync_power_node_hover_pick(
     let tile = world_xy_to_map_tile(world);
 
     let pick = pick_utility_hover_site_at_tile(
-        sites.iter().map(|(e, p, f, _, _)| (e, p, f)),
+        sites.iter().map(|(e, p, f, _, _, _)| (e, p, f)),
         registry.as_ref(),
         tile,
     );
@@ -411,10 +415,18 @@ pub fn sync_power_node_hover_pick(
                 hover.dwell_secs = 0.0;
             }
             if hover.dwell_secs >= HOVER_DWELL_SECS {
-                let stats = sites
+                let (stats, port_m) = sites
                     .get(entity)
-                    .map(|(_, _, _, stats, _)| stats.clone())
-                    .unwrap_or_default();
+                    .map(|(_, _, fp, stats, _, tf)| {
+                        let port = tf
+                            .map(|t| Vec2::new(t.translation.x, t.translation.z))
+                            .unwrap_or_else(|| {
+                                let c = footprint_center_world(fp);
+                                Vec2::new(c.x, c.z)
+                            });
+                        (stats.clone(), port)
+                    })
+                    .unwrap_or_else(|_| (SiteOperationalStats::default(), Vec2::ZERO));
                 hover.card = build_hover_card(
                     entity,
                     planned,
@@ -424,6 +436,7 @@ pub fn sync_power_node_hover_pick(
                     graph.as_deref(),
                     snap.as_deref().map(|r| &r.0),
                     presentation.as_deref(),
+                    port_m,
                 );
                 hover.card_visible = hover.card.is_some();
             }
@@ -447,6 +460,20 @@ pub fn sync_power_node_hover_pick(
 
 #[cfg(test)]
 mod tests {
-    
+    use super::*;
 
+    #[test]
+    fn hover_key_uses_the_building_port_in_metres() {
+        let port = Vec2::new(160.2, 80.4);
+        assert_eq!(
+            building_node_key(UtilityInfrastructureRole::Substation, port),
+            "sub_160_80"
+        );
+        let fallback = footprint_center_world(&SiteFootprint {
+            tiles: vec![IVec2::new(10, 5)],
+            layer: crate::strategic::LayerType::Surface,
+        });
+        assert!((fallback.x - (10.5 * TILE_METRES_GAMEPLAY)).abs() < 1e-3);
+        assert!((fallback.z - (5.5 * TILE_METRES_GAMEPLAY)).abs() < 1e-3);
+    }
 }

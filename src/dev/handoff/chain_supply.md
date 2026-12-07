@@ -31,15 +31,12 @@
 - Yet the vehicle rows show 5 AI trucks hauling to front site 8, all frozen at the same route fraction, 0.939.
 - A player truck to site 7 sits at 0.80.
 - So trucks stall just short of the front supply point. This is the next thing to fix. Truck count and priority are no longer the limit.
-- Personnel has no source anywhere (`served_by 0`, advisor gap `NoSourceWithStock`).
+- Personnel had no source (`served_by 0`, advisor gap `NoSourceWithStock`). Depots now start with a pool and refill it (item 3).
 
 ## Left (numbered)
-1. **Stalled front trucks.** Find why hauling trucks freeze near the front point.
-   - Look at the leg's last stretch: is it walled off by the front line or a blocked tile?
-   - Check `stuck_watchdog.rs`, the `PlannedLeg` end (`to_tile`) against the front point, which moves (`combat/supply.rs side_position_m`), and `orders/travel.rs`.
-   - **Done when** `deliveries_completed` to sites 7 and 8 rises and `front_mean_supply` climbs.
+1. **Stalled front trucks — mild heat no longer pins the leg.** `apply_vehicle_fire_hits` used to add at least 1 tick of delay on any heat over the threshold. The order step runs next and subtracts 1, so a truck in mild front-line heat never moved (the shared 0.939 fraction). Delay now applies only when exposure ≥ 1/3, and it stretches `remaining` and `total` together. Unit test `mild_heat_does_not_pin_the_leg`. Hot fire still stretches the leg and can destroy the truck. **Still to eye-check:** a seed 1234 playcheck where `deliveries_completed` to the front sites rises and `front_mean_supply` climbs.
 2. **Road to the front is wired.** `request_front_roads_system` runs after `grow_yard_trains_system` in `LogisticsOrdersSet::Snapshot`. It asks for a gravel `CorridorLinkRequest` along any standing line into a `SiteRole::Front` that is mostly off-road, for every owner with auto-supply on, and again when the front moves 8 tiles. Unit test `off_road_front_leg_wants_a_road_and_a_road_leg_or_a_site_leg_does_not` passed. Still to eye-check: the player is billed and has the materials.
-3. **Personnel.** Either produce personnel at the HQ/depot or drop it from the front demand targets (`combat/supply.rs draw_by_tag`).
+3. **Personnel has a depot source.** The demand is the TOE tag from `combat/toe_demand.rs` (not `draw_by_tag`). Each HQ stockpile starts with 48 personnel (`faction_start_v1.ron`). `replenish_depot_personnel_system` adds 6 per depot per simulated minute up to 120. Unit test `drip_fills_toward_the_cap_and_then_stops`.
 4. **Construction starvation (22 demands).**
    - Construction draws are scheduled rates (about 117 t/min of concrete per site), far beyond any fleet.
    - Decide whether starving construction is fine (it just builds slower) or whether draws should scale to the fleet (`construction_demand.rs construction_draw_per_min`).

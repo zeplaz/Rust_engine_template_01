@@ -317,9 +317,17 @@ impl LogisticsOrderSim {
                 continue;
             }
             if let VehiclePhase::ToPickup(leg) | VehiclePhase::Hauling(leg) = &mut v.phase {
-                let add = 1u32.saturating_add((exposure * 3.0) as u32);
-                leg.remaining = leg.remaining.saturating_add(add);
-                self.fire_delayed_trips = self.fire_delayed_trips.saturating_add(1);
+                // The order step runs after this and subtracts 1 from `remaining`. A
+                // guaranteed +1 cancelled that step, so a truck in mild front-line heat
+                // sat at one route fraction and never delivered. Only real heat
+                // (exposure ≥ 1/3) stretches the leg, and the stretch is on both
+                // counters so the fraction does not run backwards.
+                let add = (exposure * 3.0) as u32;
+                if add > 0 {
+                    leg.remaining = leg.remaining.saturating_add(add);
+                    leg.total = leg.total.saturating_add(add);
+                    self.fire_delayed_trips = self.fire_delayed_trips.saturating_add(1);
+                }
             }
             let dump_asg = if exposure >= 0.28 && hauling {
                 v.assignment.clone()

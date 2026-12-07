@@ -28,6 +28,7 @@ The roads lane and this lane both wrote the power-line commit. Resolved: buildin
 | Scenario field `prebuilt_power_grid`; DamFlood map adds a coal plant + 2 oil wells and turns it on | `src/scenario/scenario_map.rs`, `assets/scenarios/tests/dam_flood_df1.scenario.ron` |
 | Dump: `power.build` (links by source, metres by voltage), `plants_starting/started_total`; economy rows `grid_fed`; chain rows `plants_on_grid`, `plants_grid_powered` | `src/dev/sim_run_dump_power.rs`, `sim_run_dump_reporters.rs`, `sim_run_dump_chain.rs` |
 | Tests: e2e seeded layouts (prebuilt powers all loads on one island; substation strike starves its town only), fresh map lays nothing, AI grows plant + yard + 3 lines; unit tests for planner / request / dispatch / latch / AI step | `power_lines/grid_e2e_tests.rs` + module tests |
+| Hover card keys the graph node with `building_node_key` on the site transform (metres). A missing transform falls back to the footprint centre scaled by `TILE_METRES_GAMEPLAY`. | `src/gui/hud/power_node_hover.rs` |
 
 ## Left (in order)
 
@@ -36,8 +37,7 @@ The roads lane and this lane both wrote the power-line commit. Resolved: buildin
 2. **Procedural seed playcheck** (seed 1234, `--charts chain,power`). Check that AI factions lay lines: `power.build.links_ai > 0` and `ai::power` log lines.
    - AI lines carry works bills. If AI construction is starved (board: 22 unserved demands), lines stay at Poles/Cable and the grid never energises. That is expected, not a bug in this slice.
 3. **Board:** update the `Chain review 12-06` row in `src/dev/coder_todos_v1.md` with item (1) and the numbers from steps 2–3, and add a PG-11 row to `src/dev/plan_power_grid_v2.md`.
-4. **Hover-card units:** `src/gui/hud/power_node_hover.rs::footprint_center_world` still mixes tiles and metres. The fix is to key the hover lookup with `building_node_key` on the site transform (metres).
-5. **Player plant/substation auto-connect** (PG-1 residual) can now reuse `plan_power_hookup` for the ghost's "auto-connect" offer.
+4. **Player plant/substation auto-connect** (PG-1 residual) can now reuse `plan_power_hookup` for the ghost's "auto-connect" offer.
 
 ## Commands (always through the heavy lock, one at a time)
 

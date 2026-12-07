@@ -143,7 +143,7 @@ pub(crate) fn world_ribbon_width(request_width: f32) -> f32 {
     }
 }
 
-fn ribbon_transform(start: Vec3, end: Vec3, width: f32) -> Transform {
+fn ribbon_span(start: Vec3, end: Vec3, width_tiles: f32) -> Transform {
     let a = map_plane_horizontal_xy(start);
     let b = map_plane_horizontal_xy(end);
     let delta = b - a;
@@ -153,8 +153,12 @@ fn ribbon_transform(start: Vec3, end: Vec3, width: f32) -> Transform {
     Transform {
         translation: Vec3::new(mid.x, mid.y, PLANE_Z),
         rotation: Quat::from_rotation_z(angle),
-        scale: Vec3::new(len, world_ribbon_width(width), 1.0),
+        scale: Vec3::new(len, width_tiles.max(0.04), 1.0),
     }
+}
+
+fn ribbon_transform(start: Vec3, end: Vec3, width: f32) -> Transform {
+    ribbon_span(start, end, world_ribbon_width(width))
 }
 
 fn unit_mesh(meshes: &mut Assets<Mesh>, slot: &mut Option<Handle<Mesh>>) -> Handle<Mesh> {
@@ -324,7 +328,8 @@ pub(crate) fn sync_world_map_path_meshes(
         let color = path_draw_color(path);
         let mat = material_for(&mut mat_cache, &mut materials, color);
         let (start, end) = offset_ends(path);
-        let mut e = commands.spawn((Mesh2d(unit.clone()), MeshMaterial2d(mat), ribbon_transform(start, end, path.width)));
+        let width_tiles = crate::render::pixel_world::drawn_half_width(path) * 2.0;
+        let mut e = commands.spawn((Mesh2d(unit.clone()), MeshMaterial2d(mat), ribbon_span(start, end, width_tiles)));
         match path.kind {
             VisualPathKind::Road => e.insert(WorldMapRoadSeg),
             VisualPathKind::Rail => e.insert(WorldMapRailSeg),

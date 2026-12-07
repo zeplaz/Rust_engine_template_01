@@ -482,6 +482,7 @@ impl Plugin for LogisticsOrdersPlugin {
                     super::fleet_growth::grow_depot_fleets_system,
                     super::fleet_growth::grow_yard_trains_system,
                     super::front_roads::request_front_roads_system,
+                    super::personnel_source::replenish_depot_personnel_system,
                 )
                     .chain()
                     .in_set(LogisticsOrdersSet::Snapshot),

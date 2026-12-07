@@ -14,6 +14,7 @@ pub mod fleet_growth;
 pub mod front_roads;
 pub mod model;
 pub mod persistence;
+pub mod personnel_source;
 pub mod plant_demand;
 pub mod plugin;
 pub mod sim;

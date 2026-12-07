@@ -36,6 +36,7 @@ mod power;
 pub mod power_lights;
 mod rain;
 mod road_mesh;
+pub(crate) use road_mesh::drawn_half_width;
 mod roads;
 mod selection_halo;
 mod terrain;

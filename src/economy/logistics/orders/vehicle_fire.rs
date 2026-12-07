@@ -124,4 +124,43 @@ mod tests {
             "vehicle should be delayed and eventually lost under sustained heat"
         );
     }
+
+    #[test]
+    fn mild_heat_does_not_pin_the_leg() {
+        let mut sim = LogisticsOrderSim::new(SimConfig::default());
+        let owner = OwnerId::PLAYER;
+        let home = SiteId(1);
+        let sink = SiteId(2);
+        sim.sites.insert(home, "a".into());
+        sim.sites.insert(sink, "b".into());
+        let vid = match sim.apply(crate::economy::logistics::orders::sim::LogisticsOrderCommand::AddVehicle {
+            owner,
+            home,
+            class_mask: CargoClassMask::FREIGHT,
+            capacity_units: 10,
+            speed_mps: 20.0,
+        }) {
+            crate::economy::logistics::orders::sim::CommandOutcome::CreatedVehicle(id) => id,
+            other => panic!("{other:?}"),
+        };
+        {
+            let v = sim.vehicles.get_mut(&vid).unwrap();
+            v.phase = VehiclePhase::Hauling(Leg::new(40));
+            v.assignment = Some(Assignment {
+                order: OrderId(1),
+                source: home,
+                sink,
+                cargo: CargoKind::new("ammo"),
+                load: 5,
+            });
+        }
+        // exposure 0.10: under 1/3, so the following tick's -1 still moves the truck.
+        sim.apply_vehicle_fire_hits(&[(vid, 0.2)], 0.5);
+        let leg = match sim.vehicles.get(&vid).unwrap().phase {
+            VehiclePhase::Hauling(l) => l,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(leg.remaining, 40);
+        assert_eq!(sim.fire_delayed_trips, 0);
+    }
 }

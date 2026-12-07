@@ -431,4 +431,18 @@ mod tests {
         assert!(!sectioned(&preview));
         assert!((drawn_half_width(&lines[0]) - lines[0].width * M * 0.5).abs() < 1e-6);
     }
+
+    #[test]
+    fn a_committed_road_is_wider_on_the_map_than_the_flat_ribbon() {
+        let lines = road_stretch_lines(
+            BuildSiteTile { x: 0, z: 0 },
+            BuildSiteTile { x: 4, z: 0 },
+            RoadTier::Motorway,
+            4,
+            RoadState::default(),
+        );
+        let full = drawn_half_width(&lines[0]) * 2.0;
+        let flat = crate::render::world_map_network_mesh::world_ribbon_width(lines[0].width);
+        assert!(full > flat, "tier ribbon {full} vs flat {flat}");
+    }
 }

@@ -8,6 +8,7 @@ Files:
 - `src/construction/visual_authority.rs`: `PathLook.road: Option<RoadProfile>`.
 - `src/render/pixel_world/layers.rs`: `sync_pixel_world_paths` draws committed lines through `road_mesh`. Overlay detail lines are skipped in 3D because the section draws them. Previews keep the old flat ribbon.
 - `src/render/pixel_world/roads.rs`: the published surface half width now uses `road_mesh::drawn_half_width` (the real tier width).
+- `src/render/world_map_network_mesh.rs`: committed path ribbons use that same half width (×2) instead of the flat 0.22-tile stamp. Previews, power cables and order lines still go through `world_ribbon_width`.
 - `src/render/pixel_world/mod.rs`: module registration.
 - `src/dev/diagnostics/roads_capture.rs` (+ `mod.rs`, `plugin.rs`): env-gated `ROADS_CAPTURE=1` stills. The camera zooms onto the widest junction, a bend and a rail stretch, and waits for daylight.
 - `charts/roads_look/`: before stills, plus one before/after junction zoom from the first after-run (taken before the tee-pad fix).
@@ -27,9 +28,8 @@ Files:
 ## Left to do
 1. Retake the after stills with the game window visible. Copy `debug_runs/captures/roads_{junction,bend,overview}.png` to `charts/roads_look/after_*.png` and make side-by-side composites with `before_*.png`. Check the tee pad: it should take the paved through road's colour, not the dirt side road's.
 2. Rail was not seen live because DamFlood has no committed rail, so `roads_rail.png` was skipped. Check it on a procedural world with rail (`--seed`, no `--scene`).
-3. The 2D map still uses the old `world_ribbon_width` (0.22 tile for every tier) in `src/render/world_map_network_mesh.rs`. It could switch to the tier width via `road_mesh::drawn_half_width` for parity.
-4. Optional: add stop lines at pads, and give level crossings (rail over road) their own pad (`road_mesh.rs::joins` keeps the two networks apart).
-5. Update the board row in `src/dev/coder_todos_v1.md` §5.1 ("3D road mesh v2"): DONE apart from steps 1–2.
+3. Optional: add stop lines at pads, and give level crossings (rail over road) their own pad (`road_mesh.rs::joins` keeps the two networks apart).
+4. Update the board row in `src/dev/coder_todos_v1.md` §5.1 ("3D road mesh v2"): DONE apart from steps 1–2.
 
 ## Commands (always through heavy.ps1, one at a time)
 ```powershell
