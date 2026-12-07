@@ -30,6 +30,8 @@ pub mod sim_run_dump_trucks;
 pub mod sim_run_dump_rail;
 pub mod sim_run_dump_front;
 pub mod sim_run_dump_chain;
+pub mod sim_run_dump_air_defense;
+pub mod sim_run_dump_construction;
 pub mod sim_run_dump_reporters;
 pub mod orchestrator_health;
 pub mod city_faction_progress;

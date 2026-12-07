@@ -366,6 +366,7 @@ mod tests {
             track_or_flight_id: 2,
             site: Some(site),
             reason: AirLeakReason::WeaponsHold,
+            pos_m: None,
         });
         let body = format_ad_site_card_section(site, &snap, &leaks);
         assert!(body.contains("HOLD"));

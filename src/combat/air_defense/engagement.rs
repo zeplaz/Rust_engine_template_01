@@ -325,6 +325,7 @@ pub fn step_engagement_system(
                         track_or_flight_id: eng.threat_flight_id,
                         site: Some(eng.site),
                         reason,
+                        pos_m: Some(th.pos),
                     });
                 }
                 if separation < eng.kind.lethal_radius_m() * 0.5 {

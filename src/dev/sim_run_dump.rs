@@ -428,6 +428,12 @@ impl Plugin for SimRunDumpPlugin {
                     super::sim_run_dump_ecology_flood::dump_ecology_flood_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
+                    (
+                        super::sim_run_dump_construction::dump_construction_sites_section,
+                        super::sim_run_dump_air_defense::dump_air_defense_section,
+                    )
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
                     super::sim_run_dump_power_lights::dump_power_lights_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),

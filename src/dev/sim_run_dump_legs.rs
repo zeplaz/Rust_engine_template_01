@@ -59,6 +59,23 @@ fn raster(field: &OffroadSpeedField, water: &WaterTileProbe, min: IVec2, max: IV
     })
 }
 
+/// Why an unreachable leg failed, read from its aim tiles: an end on a land wall or a water wall
+/// (deeper than a ford), else the ends are open and no path joins them (`disconnected`).
+/// The router does not record its own reason; this is the endpoint check only.
+fn fail_hint(field: Option<&OffroadSpeedField>, water: &WaterTileProbe, from: Vec2, to: Vec2, ford_max_m: f32) -> &'static str {
+    let Some(f) = field else {
+        return "no_field";
+    };
+    let code = |t: Vec2| raster_code(f, water, t.floor().as_ivec2(), ford_max_m);
+    match (code(from), code(to)) {
+        (0, _) => "from_land_wall",
+        (1, _) => "from_water_wall",
+        (_, 0) => "to_land_wall",
+        (_, 1) => "to_water_wall",
+        _ => "disconnected",
+    }
+}
+
 fn thin(points: &[Vec2]) -> Vec<[f32; 2]> {
     if points.len() <= ROUTE_POINTS_KEPT {
         return points.iter().map(|p| [p.x, p.y]).collect();
@@ -83,6 +100,8 @@ pub fn dump_logistics_legs_section(
         return;
     };
     let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let ford = crate::infrastructure::road_tier_table().offroad.ford_max_m;
+    let field_ref = field.as_deref().filter(|f| !f.is_empty());
     let sites: Vec<_> = registry
         .as_deref()
         .map(|r| {
@@ -108,6 +127,7 @@ pub fn dump_logistics_legs_section(
                 "planned_tick": l.planned_tick,
                 "last_used_tick": l.last_used_tick,
                 "time_s_12mps": l.is_reachable().then(|| l.route.time_s(12.0)),
+                "fail_hint": (!l.is_reachable()).then(|| fail_hint(field_ref, &water, l.from_tile, l.to_tile, ford)),
                 "route": thin(&l.route.points),
             })
         })

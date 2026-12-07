@@ -1,7 +1,7 @@
 //! AD-8 — why a threat leaked / was not engaged (read by site card + Air tray).
 
 use bevy::prelude::*;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::engagement::EngagementBook;
 use super::sites::{InterceptorSite, SiteMagazine};
@@ -23,6 +23,21 @@ pub enum AirLeakReason {
 }
 
 impl AirLeakReason {
+    /// Stable machine key (dump / charts).
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::OutOfEnvelope => "OutOfEnvelope",
+            Self::ChannelsFull => "ChannelsFull",
+            Self::NoRounds => "NoRounds",
+            Self::WeaponsHold => "WeaponsHold",
+            Self::NoSite => "NoSite",
+            Self::KinematicMiss => "KinematicMiss",
+            Self::FuzePk => "FuzePk",
+            Self::ImpactLeak => "ImpactLeak",
+        }
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -59,15 +74,21 @@ pub struct AirLeakEvent {
     pub track_or_flight_id: u64,
     pub site: Option<Entity>,
     pub reason: AirLeakReason,
+    /// Threat position (world metres XZ) when the reason was logged; `None` when unknown.
+    pub pos_m: Option<Vec2>,
 }
 
 #[derive(Resource, Debug, Default)]
 pub struct AirLeakEventLog {
     pub events: VecDeque<AirLeakEvent>,
+    /// Every push since start, by [`AirLeakReason::code`]. Unengaged tracks are logged once per
+    /// sim step they stay unengaged, so these are track-steps, not distinct threats.
+    pub pushed_by_reason: BTreeMap<&'static str, u64>,
 }
 
 impl AirLeakEventLog {
     pub fn push(&mut self, ev: AirLeakEvent) {
+        *self.pushed_by_reason.entry(ev.reason.code()).or_default() += 1;
         if self.events.len() >= LEAK_LOG_CAP {
             self.events.pop_front();
         }
@@ -105,6 +126,7 @@ pub fn record_impact_leaks_system(
             track_or_flight_id: 0,
             site: None,
             reason: AirLeakReason::ImpactLeak,
+            pos_m: None,
         });
     }
 }
@@ -134,6 +156,7 @@ pub fn diagnose_unengaged_tracks_system(
             track_or_flight_id: t.flight_id,
             site: reason.1,
             reason: reason.0,
+            pos_m: Some(t.pos_m),
         });
     }
 }
@@ -219,9 +242,11 @@ mod tests {
                 track_or_flight_id: i,
                 site: Some(site),
                 reason: AirLeakReason::NoRounds,
+                pos_m: None,
             });
         }
         assert!(log.events.len() <= LEAK_LOG_CAP);
+        assert_eq!(log.pushed_by_reason.get("NoRounds"), Some(&60));
         assert_eq!(log.recent_for_site(site, 3).len(), 3);
     }
 
