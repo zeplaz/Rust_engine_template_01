@@ -338,9 +338,9 @@ def draw_demand_totals(logistics: dict) -> dict[str, int]:
     return tot
 
 
-def draw_depot_glyphs(ax, legs: dict, logi: dict, power: dict) -> None:
+def draw_depot_glyphs(ax, legs: dict, logi: dict, power: dict, pflow: dict) -> None:
     """Depot inventory mini-bars (minutes of stock at total draw) and an amber ring on any endpoint
-    whose nearby power buildings are all off the grid."""
+    whose nearby power loads (power_flow.loads, island None = off grid) are all off the grid."""
     totals = draw_demand_totals(logi)
     for row in logi.get("site_stock", []) or []:
         if row.get("role") != "depot" or not row.get("tile"):
@@ -358,7 +358,9 @@ def draw_depot_glyphs(ax, legs: dict, logi: dict, power: dict) -> None:
         ax.annotate(f"{row.get('name', '')}: " + " / ".join(
             f"{c[0]} {stock.get(c, 0)}" for c in MINI_CARGO), (x, z), xytext=(-4, -18), textcoords="offset points",
             fontsize=5.5, zorder=9, color="#1a202c")
-    centres = []
+    # Loads carry every powered consumer with its position and island (None = not on any grid).
+    centres = [(l["x"] / TILE_M, l["z"] / TILE_M, l.get("island") is not None and not l.get("shed"))
+               for l in pflow.get("loads", []) or []]
     for b in power.get("buildings", []) or []:
         box = b.get("box_m")
         if box:
@@ -492,7 +494,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
         ax.add_patch(plt.Rectangle((bx0, bz0), bx1 - bx0, bz1 - bz0, fill=False, lw=1.4, zorder=5,
                                    ec="#d69e2e" if b.get("connected") else "#718096", ls="-" if b.get("connected") else ":"))
 
-    draw_depot_glyphs(ax, legs, logi, power)
+    draw_depot_glyphs(ax, legs, logi, power, section(d, "power_flow") or {})
 
     # Front lines, formations, supply points.
     for pl in front.get("polylines_tile_corners", []) or []:
