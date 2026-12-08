@@ -258,8 +258,19 @@ fn try_assign_task(
                 *row_status = RowStatus::OutOfRange;
                 return;
             }
-            fc.deploy_state = DeployState::MovingToRange;
-            fc.deploy_timer_sec = 20.0;
+            // Same goal math as the Pending kick: crawl inside max range, then deploy.
+            // Do not reset an in-progress move/setup every dispatch tick (that froze Waiting).
+            if !matches!(
+                fc.deploy_state,
+                DeployState::MovingToRange | DeployState::Deploying | DeployState::Displacing
+            ) {
+                let dir = (pos - origin).normalize_or_zero();
+                let goal =
+                    pos - dir * (fc.max_range_m * 0.85).min(origin.distance(pos).max(1.0));
+                fc.move_goal_xz = Some(goal);
+                fc.deploy_state = DeployState::MovingToRange;
+                fc.deploy_timer_sec = (origin.distance(goal) / 12.0).clamp(5.0, 120.0);
+            }
             fc.enqueue(LocalMissionRef {
                 package_id: package_id.to_string(),
                 target_id: target_id.to_string(),
@@ -270,8 +281,11 @@ fn try_assign_task(
         if !matches!(fc.deploy_state, DeployState::Deployed)
             && !matches!(fc.mobility, PlatformMobility::Fixed)
         {
-            fc.deploy_state = DeployState::Deploying;
-            fc.deploy_timer_sec = fc.setup_duration_sec;
+            // Keep an in-progress setup timer; resetting it every tick never reached Deployed.
+            if !matches!(fc.deploy_state, DeployState::Deploying) {
+                fc.deploy_state = DeployState::Deploying;
+                fc.deploy_timer_sec = fc.setup_duration_sec;
+            }
             fc.enqueue(LocalMissionRef {
                 package_id: package_id.to_string(),
                 target_id: target_id.to_string(),
@@ -450,10 +464,9 @@ pub fn tick_fire_platform_timers_system(
         .collect();
     let max_busy = busy_priorities.iter().copied().max();
     for p in book.packages.iter_mut() {
-        if matches!(p.status, PackageStatus::Queued) {
-            if max_busy.is_none_or(|m| p.queue_priority >= m) {
+        if matches!(p.status, PackageStatus::Queued)
+            && max_busy.is_none_or(|m| p.queue_priority >= m) {
                 p.status = PackageStatus::Active;
             }
-        }
     }
 }
