@@ -1,6 +1,7 @@
 pub mod capabilities;
 pub mod components;
 pub mod dispatch;
+pub mod events;
 pub mod failure_modes;
 pub mod flow;
 #[cfg(test)]
@@ -29,6 +30,10 @@ pub use flow::{
 pub use dispatch::{dispatch_power_plants_system, start_up_seconds, PlantStartBook};
 pub use grid_topology::{
     emit_grid_overload_from_flow_system, emit_grid_overload_signals, GridOverloadEvent,
+};
+pub use events::{
+    record_power_island_events_system, record_power_strike_events_system, PowerEvent,
+    PowerEventBook, PowerEventKind,
 };
 pub use switches::{
     apply_power_switch_requests_system, sync_trips_into_switch_book_system, PowerSwitch,

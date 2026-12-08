@@ -9,8 +9,10 @@ use crate::economy::logistics::orders::{
 };
 use crate::entities::components::Waypoints;
 use crate::presentation::vehicle_atlas::{
-    VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
+    apply_vehicle_sprite as apply_atlas_sprite, sprite_size_for_family, VehicleAtlasCatalog,
+    VehicleLightingKey, VehicleLoadKey,
 };
+use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::systems::navigation::{
     point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
@@ -19,15 +21,20 @@ use crate::systems::navigation::{
 /// Sideways distance (metres) of a moving truck from its route centre line: right-hand lane.
 const TRUCK_LANE_OFFSET_M: f32 = 2.8;
 
-/// World-space sprite size for a road truck cell (metres).
-const TRUCK_SPRITE_M: Vec2 = Vec2::new(10.0, 10.0);
-
 /// Marks a presentation proxy for one order-sim vehicle.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TruckPresentation {
     pub vehicle_id: VehicleId,
     /// Wagons behind the engine for a train (RD-7); 0 for a truck.
     pub wagons: u8,
+}
+
+/// U-2: PixelWorld voxel-instance identity for this truck (family × mesh state).
+/// Kept beside [`TruckPresentation`] so the presentation marker stays `Copy`.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct TruckVoxelDraw {
+    pub family_id: String,
+    pub state: super::VehicleMeshState,
 }
 
 #[derive(Resource, Default)]
@@ -100,31 +107,29 @@ fn load_key(phase: &VehiclePhase) -> VehicleLoadKey {
     }
 }
 
-fn apply_vehicle_sprite(
-    sprite: &mut Sprite,
-    catalog: &VehicleAtlasCatalog,
-    family: &str,
-    load: VehicleLoadKey,
-    lighting: VehicleLightingKey,
-    facing: u8,
-) {
-    let Some(sheet) = catalog.sheet(family, load, lighting) else {
-        return;
-    };
-    let facings = catalog
-        .by_id
-        .get(family)
-        .or_else(|| catalog.by_id.get(&catalog.default_family))
-        .map(|f| f.facings.max(1))
-        .unwrap_or(8);
-    let index = (facing as usize) % (facings as usize);
-    sprite.image = sheet.image.clone();
-    sprite.texture_atlas = Some(TextureAtlas {
-        layout: sheet.layout.clone(),
-        index,
-    });
-    sprite.custom_size = Some(TRUCK_SPRITE_M);
-    sprite.color = Color::WHITE;
+fn voxel_mesh_state(load: VehicleLoadKey, lighting: VehicleLightingKey) -> super::VehicleMeshState {
+    match lighting {
+        VehicleLightingKey::Night => super::VehicleMeshState::Night,
+        VehicleLightingKey::Midday => match load {
+            VehicleLoadKey::Full => super::VehicleMeshState::Full,
+            VehicleLoadKey::Empty => super::VehicleMeshState::Empty,
+        },
+    }
+}
+
+fn voxel_family_id(
+    is_rail: bool,
+    prefer_bus: bool,
+    prefer_ural: bool,
+    atlas: &VehicleAtlasCatalog,
+) -> String {
+    if is_rail {
+        return "train_engine_01".into();
+    }
+    if prefer_ural {
+        return "ural_01".into();
+    }
+    atlas.family_for_mode(false, prefer_bus).to_string()
 }
 
 /// Sync presentation proxies from order-sim (sole writer of truck entities).
@@ -133,6 +138,7 @@ pub fn sync_truck_presentation(
     sim: Option<Res<LogisticsOrderSimRes>>,
     registry: Option<Res<LogisticsSiteRegistry>>,
     atlas: Res<VehicleAtlasCatalog>,
+    grammar: Res<VehicleGrammarRegistryRes>,
     sim_time: Option<Res<crate::systems::sim_control::SimTimeMicros>>,
     mut index: ResMut<TruckPresentationIndex>,
     mut q: Query<(
@@ -196,8 +202,14 @@ pub fn sync_truck_presentation(
             atlas.family_for_mode(is_rail, prefer_bus).to_string()
         };
         let load = load_key(&v.phase);
+        let voxel = TruckVoxelDraw {
+            family_id: voxel_family_id(is_rail, prefer_bus, prefer_ural, &atlas),
+            state: voxel_mesh_state(load, lighting),
+        };
+        let sprite_size = sprite_size_for_family(&family, &grammar.registry);
 
         if let Some(&e) = index.by_vehicle.get(id) {
+            commands.entity(e).insert(voxel.clone());
             if let Ok((_, mut tf, mut vis, mut sprite, wp, leg)) = q.get_mut(e) {
                 let driven = nav_driven
                     .then(|| {
@@ -236,8 +248,21 @@ pub fn sync_truck_presentation(
                     facing_from_motion(v, &registry)
                 };
                 vis.set_phase(phase);
-                if atlas.ready && !is_rail {
-                    apply_vehicle_sprite(&mut sprite, &atlas, &family, load, lighting, vis.facing);
+                if atlas.ready && !is_rail && atlas.has_own_art(&family) {
+                    apply_atlas_sprite(
+                        &mut sprite,
+                        &atlas,
+                        &family,
+                        load,
+                        lighting,
+                        vis.facing,
+                        sprite_size,
+                    );
+                    sprite.color = Color::WHITE;
+                } else {
+                    sprite.image = Handle::default();
+                    sprite.texture_atlas = None;
+                    sprite.custom_size = Some(sprite_size);
                 }
             }
         } else {
@@ -256,7 +281,7 @@ pub fn sync_truck_presentation(
                     format!("train:{}", id.0),
                 ),
                 crate::economy::logistics::orders::model::VehicleMode::Road => {
-                    (TRUCK_SPRITE_M, format!("truck:{}", id.0))
+                    (sprite_size, format!("truck:{}", id.0))
                 }
             };
             let mut sprite = Sprite {
@@ -264,8 +289,9 @@ pub fn sync_truck_presentation(
                 custom_size: Some(size),
                 ..default()
             };
-            if atlas.ready && !is_rail {
-                apply_vehicle_sprite(&mut sprite, &atlas, &family, load, lighting, facing);
+            if atlas.ready && !is_rail && atlas.has_own_art(&family) {
+                apply_atlas_sprite(&mut sprite, &atlas, &family, load, lighting, facing, size);
+                sprite.color = Color::WHITE;
             }
             let e = commands
                 .spawn((
@@ -278,6 +304,7 @@ pub fn sync_truck_presentation(
                             crate::economy::logistics::orders::model::VehicleMode::Road => 0,
                         },
                     },
+                    voxel,
                     Transform::from_xyz(xz.x, xz.y, 2.0),
                     sprite,
                     VisualActionState {

@@ -102,22 +102,35 @@ pub enum PowerSwitchRequest {
 pub fn apply_power_switch_requests_system(
     mut requests: MessageReader<PowerSwitchRequest>,
     mut book: ResMut<PowerSwitchBook>,
+    mut events: ResMut<super::events::PowerEventBook>,
 ) {
     for req in requests.read() {
         match *req {
             PowerSwitchRequest::Open { link_id } => {
                 book.set_state(link_id, PowerSwitchState::Open);
+                events.push(
+                    super::events::PowerEventKind::SwitchOpen,
+                    format!("link {link_id}"),
+                );
             }
             PowerSwitchRequest::Close { link_id } => {
                 let sw = book.ensure(link_id, false);
                 if sw.state != PowerSwitchState::LockedOut {
                     sw.state = PowerSwitchState::Closed;
+                    events.push(
+                        super::events::PowerEventKind::SwitchClose,
+                        format!("link {link_id}"),
+                    );
                 }
             }
             PowerSwitchRequest::EnsureNormallyOpen { link_id } => {
                 let sw = book.ensure(link_id, true);
                 sw.normally_open = true;
                 sw.state = PowerSwitchState::Open;
+                events.push(
+                    super::events::PowerEventKind::SwitchNormallyOpen,
+                    format!("link {link_id}"),
+                );
             }
         }
     }
@@ -128,11 +141,15 @@ pub fn apply_power_switch_requests_system(
 pub fn sync_trips_into_switch_book_system(
     trips: Res<PowerTripBook>,
     mut switches: ResMut<PowerSwitchBook>,
+    mut events: ResMut<super::events::PowerEventBook>,
 ) {
     let tripped: std::collections::HashSet<u64> = trips.tripped_links().collect();
     for &id in &tripped {
         let sw = switches.ensure(id, false);
-        if sw.state != PowerSwitchState::LockedOut {
+        if sw.state != PowerSwitchState::LockedOut && sw.state != PowerSwitchState::Tripped {
+            sw.state = PowerSwitchState::Tripped;
+            events.push(super::events::PowerEventKind::Trip, format!("link {id}"));
+        } else if sw.state != PowerSwitchState::LockedOut {
             sw.state = PowerSwitchState::Tripped;
         }
     }
@@ -144,6 +161,7 @@ pub fn sync_trips_into_switch_book_system(
                 PowerSwitchState::Closed
             };
             sw.reclose_attempts = sw.reclose_attempts.saturating_add(1);
+            events.push(super::events::PowerEventKind::Reclose, format!("link {id}"));
         }
     }
 }

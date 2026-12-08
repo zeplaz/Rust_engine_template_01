@@ -68,7 +68,10 @@ pub fn dispatch_power_plants_system(
     let dt = time.delta_secs();
     for (e, mut plant) in &mut plants {
         match plant.status {
-            OperationalStatus::Standby if plant_has_demand(&flow, e) => {
+            // PG-16 — dry thermal stays Standby; fuel_cover is written by update_power_output_system.
+            OperationalStatus::Standby
+                if plant_has_demand(&flow, e) && plant.fuel_cover > f32::EPSILON =>
+            {
                 plant.status = OperationalStatus::StartingUp;
                 book.starting.insert(e, start_up_seconds(&defs, &plant.definition_id));
             }
@@ -101,6 +104,7 @@ mod tests {
             current_output: 0.0,
             status: OperationalStatus::Standby,
             efficiency: 1.0,
+            fuel_cover: 1.0,
         }
     }
 

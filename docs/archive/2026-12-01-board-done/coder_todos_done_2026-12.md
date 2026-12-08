@@ -255,3 +255,17 @@ Commit context: power-grid R1–R4 landed (`b67f0aa7`). Detail for older rows st
 | §3g DR | DR-0, DR-1, DR-2 |
 | §5.1 Roads | mode balance · AD site power · 3D power lines · voltage join flag |
 
+
+### Formation lib tests **DONE** 12-08
+
+`cargo test -p proc_A_dine01 --lib combat::formation::` — 3/3 ok (move, fortify dig-in + construction rows, three-to-one). Earlier fail was compile-only (`PowerBus` re-export); not a theater harness bug.
+
+### U-2 instanced vehicle layer + look pass **DONE** 12-08
+
+| What | Where |
+|:---|:---|
+| Cull + U-1 voxel stamp (prior) | `pixel_world/instance_cull.rs`, `roads.rs`, `vehicle_voxel_mesher` |
+| Grammar-driven sprite size (not fixed 10×10) | `vehicle_atlas::sprite_size_for_family`, `truck_view`, `formation_view` |
+| Honest family map: no ural-as-tank; `own_art` / `has_own_art` | `vehicle_atlas`, `family_for_unit_kind` → `Option` |
+| PixelWorld: skip Lego/greybox stamp when atlas has own art (rail still stamps) | `pixel_world/roads.rs` `PixelWorldTruckCtx` |
+| Lib: 13/13 — `vehicle_atlas` / `formation_view` / `truck_view` / `roads` / `vehicle_voxel_mesher` | |

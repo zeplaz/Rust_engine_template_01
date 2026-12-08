@@ -33,8 +33,8 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 | **PG-11** test town | **PARTIAL** | Orphan plant island (~3600) keeps live≥2; overload stage → PG-18 |
 | **PG-13** switching | **PARTIAL** | Same orphan-island proof; switch glyphs already on chart |
 | **PG-14** owners | **PARTIAL** | Owner ring colour on map markers (dump has `owners[]` + `interconnect_mw`) |
-| **PG-19** dump + charts | **PARTIAL** | `power_events` ring + island split/merge strip |
-| **PG-15** one model | **PARTIAL** | Delete rebuild/recalc from plugin; migrate `spatial_district` + activation e2e off `ElectricalGrid` |
+| **PG-19** dump + charts | **PARTIAL** | Fuel empty≠dry fix; served~4.75; strip splits readable. Blocked: town `StrikeOrder` stuck `Waiting` (completed=0) so no `strike` events / P2–P3 no-ops |
+| **PG-15** one model | **PARTIAL** | Rebuild/recalc off plugin; districts on flow (tests green). Left: activation e2e off `ElectricalGrid` |
 | **PG-16** fuel gates MW | **OPEN** | Thermal plants scale by fuel cover; dump `fuel_cover` |
 | **PG-17** lights / ops | **OPEN** | Night/ops/toast read served share |
 | **PG-18** ratings + overload | **OPEN** | Catalog MW + `power_ratings.ron` + overload stage in town |
@@ -46,8 +46,8 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 
 | Round | Focus | Exit |
 |:---|:---|:---|
-| **R4** | Finish PG-19: `power_events` + split/merge strip; re-playcheck after switch dump | Operator can name each split from charts alone |
-| **R5** | PG-15: retire `ElectricalGrid` writers from `PowerRuntimePlugin` | No radius-era rebuild/recalc/emit in plugin; overload UX from flow only |
+| **R4** | Finish PG-19: `power_events` + split/merge strip; re-playcheck (full scenario path) | **IN PROGRESS** — dump/charts/served ok; unblock scripted strike `Waiting` so P2/P3 land + `strike` ring fills |
+| **R5** | PG-15: plugin writers retired; e2e still uses helpers | Activation bridge e2e off `ElectricalGrid`; then delete helpers |
 | **R6** | PG-16 → PG-17 → PG-18 | Cut coal haul → gas peaks; night shed; overload trips from RON |
 | **R7** | PG-20 + final town playcheck + chart pack; move closed PG rows to done log | AI faction served > 0.8 after strike repair |
 
@@ -60,14 +60,14 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 | **P0 — play UI** | **UI-7** eye pass (1280/1920/2560, day+night) | **OPEN** | `gui/hud`, `gui/style` |
 | **A — scale** | **PH-1** finish (1x vs 10x dump compare; fire fold above speed=fps) | **PARTIAL** | fire / water / nav / atmosphere |
 | **A — scale** | **PH-3** awake-only fire/sediment/off-road | **OPEN** | same |
-| **B — render** | **DX-3** GPU trees (after U-2 owns shared cull) **or** **DX-4** debris | **OPEN** | `render/pixel_world` |
-| **D — units** | **U-2** instanced vehicle layer | **OPEN** | `presentation/`, pixel_world |
+| **B — render** | **DX-3** GPU trees (U-2 cull shared) **or** **DX-4** debris | **OPEN** | `render/pixel_world` |
+| **D — units** | **U-3** military bodies per `FormationMember` **or** **U-5** targeted 2D bakes | **OPEN** | `presentation/`, combat |
 | **E — air** | AD-9 3-seed capture; PixelWorld coverage paint | **PARTIAL** | `combat/air_defense/` |
 | **F — drones** | **DR-3** production retooling by catalog id | **OPEN** | `combat/`, economy plants |
 | **APS** | **S1/S2** promote gates + Studio vehicle refine (V2 engine bind already in `vehicle_atlas` / `truck_view`) | **PARTIAL** | APS Studio; `presentation/truck_view` |
 | **Ops** | Dam `perf.debug.*` baseline compare; bridge/powerhouse eye | **OPEN** | playcheck |
 
-**Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-2/U-5).
+**Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-5).
 
 ---
 
@@ -85,7 +85,6 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 | Forest fire dial retune | `systems/fire/cell_spread.rs` | **OPEN** — after live dam eye |
 | World-gen shore ramp eye-check | — | **OPEN** |
 | Water lab: lake fill + moat cells | `scenario/water_lab/` | **PARTIAL** — confirm lake fill; moats beside procedural rivers; `compacted_m` not in saves |
-| Lib tests: `combat::formation` fortify / three-to-one | `cargo test --lib` | **PARTIAL** — other 12-04 failures fixed; these still need a theater from the test front |
 | Plant LOD / selection halo eye-check | vegetation mesh; `selection_halo.rs` | **OPEN** — code landed 12-04; confirm in play |
 
 ---
@@ -137,7 +136,6 @@ Lanes must not share files. Filtered lib test + dam playcheck for sim changes.
 
 | Id | Slice | Status |
 |:---|:---|:---|
-| U-2 | Instanced vehicle layer | **OPEN** |
 | U-3 | Military bodies per `FormationMember` | **OPEN** |
 | U-4 | Socket states (cargo/lights/damage/wreck) | **OPEN** |
 | U-5 | Targeted 2D bakes | **OPEN** |

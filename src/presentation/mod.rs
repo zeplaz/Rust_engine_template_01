@@ -26,9 +26,10 @@ use crate::systems::fire::{SiteFireStage, SiteFireState};
 pub use formation_view::{
     FormationMemberPresentation, FormationWreck, FORMATION_VEHICLE_PX_MIN,
 };
-pub use truck_view::TruckPresentation;
+pub use truck_view::{TruckPresentation, TruckVoxelDraw};
 pub use vehicle_atlas::{
-    family_for_unit_kind, VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
+    family_for_unit_kind, sprite_size_for_family, VehicleAtlasCatalog, VehicleLightingKey,
+    VehicleLoadKey,
 };
 pub use vehicle_grammar::{
     VehicleGrammar, VehicleGrammarRegistry, VehicleGrammarRegistryRes, VehicleMeshState,

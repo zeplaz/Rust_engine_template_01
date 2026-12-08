@@ -19,9 +19,7 @@ use crate::entities::production::power::failure_modes::{
     NuclearScramRequestQueue,
 };
 use crate::entities::production::power::grid_topology::{
-    emit_grid_overload_from_flow_system, purge_removed_power_components_from_grids,
-    purge_stale_grid_references, rebuild_electrical_grid_topology,
-    recalculate_grid_totals_from_members, GridOverloadEvent,
+    emit_grid_overload_from_flow_system, GridOverloadEvent,
 };
 use crate::entities::production::power::plant_profile::PlantArchetype;
 use crate::entities::production::power::plant_registry::PlantDefinitionRegistry;
@@ -37,6 +35,7 @@ impl Plugin for PowerRuntimePlugin {
         app.init_resource::<super::flow::PowerFlowBook>()
             .init_resource::<super::trips::PowerTripBook>()
             .init_resource::<super::switches::PowerSwitchBook>()
+            .init_resource::<super::events::PowerEventBook>()
             .init_resource::<super::dispatch::PlantStartBook>()
             .add_message::<super::trips::PowerTripEvent>()
             .add_message::<super::switches::PowerSwitchRequest>()
@@ -48,6 +47,12 @@ impl Plugin for PowerRuntimePlugin {
                     super::flow::compute_power_flow_system
                         .after(crate::infrastructure::publish_power_attach_book_system)
                         .before(update_electrical_load_system),
+                    super::events::record_power_island_events_system
+                        .after(super::flow::compute_power_flow_system)
+                        .run_if(power_simulation_running),
+                    super::events::record_power_strike_events_system
+                        .after(crate::construction::power_node_blast_damage_system)
+                        .run_if(power_simulation_running),
                     super::trips::update_power_trips_system
                         .after(super::flow::compute_power_flow_system)
                         .run_if(power_simulation_running),
@@ -76,13 +81,9 @@ impl Plugin for PowerRuntimePlugin {
                 (
                     attach_power_plant_capabilities,
                     attach_nuclear_containment_runtime,
-                    // PG-15: topology rebuild kept for transitional consumers
-                    // (spatial_district / activation e2e). Overload UX reads
-                    // emit_grid_overload_from_flow_system only — do not dual-emit.
-                    rebuild_electrical_grid_topology,
-                    purge_removed_power_components_from_grids,
-                    purge_stale_grid_references,
-                    recalculate_grid_totals_from_members,
+                    // PG-15: ElectricalGrid rebuild/recalc/purge retired from the
+                    // production plugin. Overload UX + districts read PowerFlowBook.
+                    // Legacy helpers remain in grid_topology.rs for activation e2e.
                     update_electrical_load_system,
                     update_power_output_system,
                     apply_hydro_generation_to_plants_system,
@@ -202,11 +203,74 @@ pub(crate) fn resolve_overload_shed_rank(
     overload_shed_rank(supply, utility)
 }
 
+/// Thermal plants scale by fuel when a tank or a **stocked** haul buffer is present.
+/// Empty map-start inventories (catalog lists Coal/Gas, no haul yet) stay at full cover —
+/// PG-16 exit is "cut coal haul drops MW", which needs stock that then runs dry, not a cold empty.
+#[must_use]
+pub fn thermal_fuel_cover(
+    plant_type: PowerPlantType,
+    fuel: Option<&super::components::Fuel>,
+    node: Option<&crate::economy::resource_flow::ResourceFlowNode>,
+) -> f32 {
+    use PowerPlantType::*;
+    if !matches!(plant_type, Coal | Oil | Gas | Biomass) {
+        return 1.0;
+    }
+    if let Some(f) = fuel {
+        if f.max_fuel > f32::EPSILON {
+            return (f.current_fuel / f.max_fuel).clamp(0.0, 1.0);
+        }
+    }
+    let Some(node) = node else {
+        return 1.0; // unmodelled supply chain
+    };
+    let tags: &[&str] = match plant_type {
+        Coal => &["Coal"],
+        Oil => &["Oil", "Fuel", "Diesel"],
+        Gas => &["Fuel", "Gas", "NaturalGas"],
+        Biomass => &["Wood", "Biomass"],
+        _ => return 1.0,
+    };
+    let need: f32 = node
+        .consumption
+        .iter()
+        .filter(|r| tags.iter().any(|t| r.tag.eq_ignore_ascii_case(t)))
+        .map(|r| r.rate_per_tick.max(0.0))
+        .sum();
+    let stock: f32 = tags
+        .iter()
+        .map(|tag| {
+            let typed = crate::economy::resource_flow::resource_type_from_tag(tag)
+                .and_then(|rt| node.inventory.get(&rt).copied())
+                .unwrap_or(0.0);
+            let tagged: f32 = node
+                .buffer_by_tag
+                .iter()
+                .filter(|(k, _)| k.eq_ignore_ascii_case(tag))
+                .map(|(_, v)| *v)
+                .sum();
+            typed + tagged
+        })
+        .sum();
+    if stock <= f32::EPSILON {
+        // No deliveries yet → not dry; R6 haul-cut proof seeds stock then drains it.
+        return 1.0;
+    }
+    if need <= f32::EPSILON {
+        return 1.0;
+    }
+    (stock / need).clamp(0.0, 1.0)
+}
+
 pub fn update_power_output_system(
     defs: Res<PlantDefinitionRegistry>,
-    mut query: Query<&mut PowerPlant>,
+    mut query: Query<(
+        &mut PowerPlant,
+        Option<&super::components::Fuel>,
+        Option<&crate::economy::resource_flow::ResourceFlowNode>,
+    )>,
 ) {
-    for mut plant in &mut query {
+    for (mut plant, fuel, node) in &mut query {
         // PG-15: dropped the inverted `(1 - load_ratio * 0.5)` derate — available MW must not
         // shrink as the island asks for more; dispatch / trips own loading.
         let arch = PlantArchetype::for_type(plant.plant_type);
@@ -232,7 +296,9 @@ pub fn update_power_output_system(
             0.0
         };
 
-        let effective = def_eff * plant.efficiency.clamp(0.0, 1.0) * status_cap;
+        let cover = thermal_fuel_cover(plant.plant_type, fuel, node);
+        plant.fuel_cover = cover;
+        let effective = def_eff * plant.efficiency.clamp(0.0, 1.0) * status_cap * cover;
         plant.current_output = (plant.max_output * effective).clamp(0.0, plant.max_output);
     }
 }
@@ -378,5 +444,30 @@ mod tests {
         app.world_mut().resource_mut::<PowerFlowBook>().buildings.get_mut(&shed).unwrap().served_mw = 4.0;
         app.update();
         assert_eq!(app.world().get::<ElectricalComponent>(shed).unwrap().current_load, 4.0);
+    }
+
+    #[test]
+    fn thermal_fuel_cover_gates_coal_and_spares_renewables() {
+        use crate::entities::production::power::components::Fuel;
+        use crate::entities::production::power::PowerPlantType;
+        use crate::entities::production::power::power_states::ResourceMechanism;
+        let full = Fuel {
+            name: "coal".into(),
+            current_fuel: 80.0,
+            max_fuel: 100.0,
+            property: ResourceMechanism::Storable,
+        };
+        let dry = Fuel {
+            name: "coal".into(),
+            current_fuel: 0.0,
+            max_fuel: 100.0,
+            property: ResourceMechanism::Storable,
+        };
+        assert!((thermal_fuel_cover(PowerPlantType::Coal, Some(&full), None) - 0.8).abs() < 1e-4);
+        assert_eq!(thermal_fuel_cover(PowerPlantType::Coal, Some(&dry), None), 0.0);
+        assert_eq!(thermal_fuel_cover(PowerPlantType::Solar, Some(&dry), None), 1.0);
+        assert_eq!(thermal_fuel_cover(PowerPlantType::Hydro, None, None), 1.0);
+        // Empty haul buffer (map-start) is not dry — only a Fuel tank or a drained stock gates.
+        assert_eq!(thermal_fuel_cover(PowerPlantType::Coal, None, None), 1.0);
     }
 }

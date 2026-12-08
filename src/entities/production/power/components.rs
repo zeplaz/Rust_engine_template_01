@@ -51,6 +51,8 @@ pub struct PowerPlant {
     pub current_output: f32,
     pub status: OperationalStatus,
     pub efficiency: f32, // only relevant for some types
+    /// PG-16 — thermal fuel cover `0..=1` (1 = unmodelled / not thermal). Gates `current_output`.
+    pub fuel_cover: f32,
 }
 
 //ElectricalGrid  needs TransformerComponent, PowerLineComponent, and ElectricalLoad

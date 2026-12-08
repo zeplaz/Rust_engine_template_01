@@ -72,6 +72,8 @@ pub struct VehicleFamilyAtlas {
     pub id: String,
     pub kind: String,
     pub facings: u8,
+    /// False when sheet paths belong to another family (e.g. mbt → ural stand-in).
+    pub own_art: bool,
     pub sheets: std::collections::HashMap<(VehicleLoadKey, VehicleLightingKey), VehicleSheetHandles>,
 }
 
@@ -120,26 +122,53 @@ impl VehicleAtlasCatalog {
             self.default_family.as_str()
         }
     }
+
+    /// True when this family's sheets live under its own texture folder (not a stand-in).
+    #[must_use]
+    pub fn has_own_art(&self, family: &str) -> bool {
+        self.by_id.get(family).is_some_and(|f| f.own_art)
+    }
+}
+
+/// World sprite size (metres) from grammar proportions. Sheet cells are square with padding.
+#[must_use]
+pub fn sprite_size_for_family(
+    family: &str,
+    grammar: &crate::presentation::vehicle_grammar::VehicleGrammarRegistry,
+) -> Vec2 {
+    const PAD: f32 = 1.2;
+    if let Some(g) = grammar.get(family) {
+        let s = g.proportions.length_m.max(g.proportions.width_m) * PAD;
+        return Vec2::splat(s.clamp(5.0, 16.0));
+    }
+    Vec2::splat(8.0)
 }
 
 /// MP-5/6: map combat unit kinds onto atlas families.
-/// Dedicated MBT/IFV/SPG sheets are **UNWIRED** until MCP bake — fall back to `ural_01` / default.
+/// Returns `None` when dedicated art is missing — callers use a faction-tint box, not a fake ural tank.
 #[must_use]
-pub fn family_for_unit_kind(kind: crate::combat::UnitKind, catalog: &VehicleAtlasCatalog) -> &str {
+pub fn family_for_unit_kind(
+    kind: crate::combat::UnitKind,
+    catalog: &VehicleAtlasCatalog,
+) -> Option<&str> {
     use crate::combat::UnitKind;
+    let pick = |id: &'static str| catalog.has_own_art(id).then_some(id);
     match kind {
-        UnitKind::Armor if catalog.by_id.contains_key("mbt_01") => "mbt_01",
-        UnitKind::Mechanized if catalog.by_id.contains_key("ifv_01") => "ifv_01",
-        UnitKind::Artillery if catalog.by_id.contains_key("spg_01") => "spg_01",
-        UnitKind::AirDefense if catalog.by_id.contains_key("aa_01") => "aa_01",
-        UnitKind::Recon if catalog.by_id.contains_key("recon_01") => "recon_01",
-        UnitKind::Armor
-        | UnitKind::Mechanized
-        | UnitKind::Artillery
-        | UnitKind::AirDefense
-        | UnitKind::Recon
-        | UnitKind::Engineer
-        | UnitKind::Infantry => catalog.prefer("ural_01"),
+        UnitKind::Armor => pick("mbt_01"),
+        UnitKind::Mechanized => pick("ifv_01"),
+        UnitKind::Artillery => pick("spg_01"),
+        UnitKind::AirDefense => pick("aa_01"),
+        UnitKind::Recon => pick("recon_01"),
+        UnitKind::Engineer => {
+            if catalog.has_own_art("ural_01") {
+                Some("ural_01")
+            } else if catalog.has_own_art(catalog.default_family.as_str()) {
+                Some(catalog.default_family.as_str())
+            } else {
+                None
+            }
+        }
+        UnitKind::Infantry => None,
     }
 }
 
@@ -220,6 +249,12 @@ pub fn load_vehicle_atlas_catalog_system(
             None,
             None,
         ));
+        // Own art = every sheet path names this family (stand-ins point at another folder).
+        let own_art = !fam.sheets.is_empty()
+            && fam
+                .sheets
+                .iter()
+                .all(|s| s.path.contains(&fam.id));
         let mut sheets = std::collections::HashMap::new();
         for s in fam.sheets {
             sheets.insert(
@@ -236,6 +271,7 @@ pub fn load_vehicle_atlas_catalog_system(
                 id: fam.id,
                 kind: fam.kind,
                 facings: fam.facings.min(8) as u8,
+                own_art,
                 sheets,
             },
         );
@@ -260,11 +296,30 @@ mod tests {
         assert_eq!(file.schema_version, 1);
         assert_eq!(file.default_family, "civ_truck_01");
         assert!(file.families.len() >= 3);
-        assert!(file.families.iter().any(|f| f.id == "mbt_01"), "MP-6 military family ids");
         let civ = file.families.iter().find(|f| f.id == "civ_truck_01").unwrap();
         assert_eq!(civ.columns, 3);
         assert_eq!(civ.rows, 3);
         assert_eq!(civ.tile_px, 512);
         assert_eq!(civ.sheets.len(), 4);
+        assert!(
+            civ.sheets.iter().all(|s| s.path.contains("civ_truck_01")),
+            "civ sheets must be own-art paths"
+        );
+        if let Some(mbt) = file.families.iter().find(|f| f.id == "mbt_01") {
+            assert!(
+                mbt.sheets.iter().any(|s| !s.path.contains("mbt_01")),
+                "mbt stand-in paths should not claim own art"
+            );
+        }
+    }
+
+    #[test]
+    fn sprite_size_follows_grammar_length() {
+        let reg = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
+        let civ = sprite_size_for_family("civ_truck_01", &reg);
+        let bus = sprite_size_for_family("bus_01", &reg);
+        assert!(civ.x < 10.0, "civ was 10×10 square; expect ~7.7 from 6.4m, got {civ:?}");
+        assert!(bus.x > civ.x, "bus longer than civ truck");
+        assert!((civ.x - 6.4 * 1.2).abs() < 0.05);
     }
 }

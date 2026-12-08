@@ -8,11 +8,15 @@ use bevy::prelude::*;
 
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
+use super::instance_cull::GroundCullRect;
 use super::layers::{layer, mix64, p3, pixel_world_on, road_height_at, shade};
 use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
-use crate::presentation::TruckPresentation;
+use crate::presentation::{
+    TruckPresentation, TruckVoxelDraw, VehicleAtlasCatalog, VehicleMeshState, VehicleVoxelMesh,
+    VehicleVoxelMeshCatalog,
+};
 use crate::systems::navigation::RoadVehicleKinematics;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -23,6 +27,9 @@ pub(crate) struct PixelWorldTruckCtx<'w> {
     cam: Res<'w, PixelWorldCameraFrame>,
     field: Res<'w, PixelWorldTerrainField>,
     road: Res<'w, PixelWorldRoadSurface>,
+    catalog: Res<'w, VehicleVoxelMeshCatalog>,
+    /// When a family has atlas own-art, skip Lego voxel / greybox stamps (2D billboards own the look).
+    atlas: Res<'w, VehicleAtlasCatalog>,
 }
 
 /// One drawn committed road segment (tactical tile XY).
@@ -149,11 +156,21 @@ pub(crate) fn publish_pixel_world_road_surface(
 pub struct PixelWorldTruckLayer;
 
 #[derive(Default)]
-pub(crate) struct TruckLayerState {
+struct TruckBucketGpu {
     key: Option<u64>,
-    material: Option<Handle<StandardMaterial>>,
     mesh: Option<Handle<Mesh>>,
     entity: Option<Entity>,
+}
+
+#[derive(Default)]
+pub(crate) struct TruckLayerState {
+    /// One draw entity per family × mesh state (U-2).
+    buckets: std::collections::HashMap<(String, VehicleMeshState), TruckBucketGpu>,
+    material: Option<Handle<StandardMaterial>>,
+    /// Legacy single greybox entity (fallback when a family mesh is missing).
+    greybox_key: Option<u64>,
+    greybox_mesh: Option<Handle<Mesh>>,
+    greybox_entity: Option<Entity>,
 }
 
 /// Heading for a voxel truck/train box: the route stretch the vehicle is on (follows bends);
@@ -245,120 +262,93 @@ pub fn trail_along(points: &[Vec2], pos: Vec2, dir: Vec2, back: &[f32]) -> Vec<(
         .collect()
 }
 
-/// Order-sim trucks as boxes on the road surface (deck height on a bridge); trains as an engine
-/// with wagons trailing the track (RD-7).
-///
-/// Atlas billboards in `presentation/truck_view` own the **2D map** read. Voxel view always draws
-/// these greyboxes — when the atlas is ready the 2D sprites still do not appear in PixelWorld3D,
-/// so suppressing boxes here made DamFlood hauls invisible.
-pub(crate) fn sync_pixel_world_trucks(
-    mut commands: Commands,
-    ctx: PixelWorldTruckCtx,
-    trucks: Query<(
-        &Transform,
-        &TruckPresentation,
-        Option<&crate::entities::components::Waypoints>,
-        Option<&RoadVehicleKinematics>,
-    )>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut state: Local<TruckLayerState>,
+/// Stamp one U-1 voxel mesh into `buf` at a tactical tile pose (PLAN-3D-UNITS **U-2**).
+fn stamp_vehicle_voxel(
+    buf: &mut MeshBuf,
+    mesh: &VehicleVoxelMesh,
+    tile_xz: Vec2,
+    heading: Vec2,
+    base_h: f32,
+    tm: f32,
 ) {
-    if !pixel_world_on(&ctx.mode, &ctx.cam, &ctx.field) {
-        if let Some(e) = state.entity {
-            commands.entity(e).try_insert(Visibility::Hidden);
-        }
-        state.key = None;
-        return;
-    }
-    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
-    // (position, heading, half length, colour index): trucks 1 box; trains an engine + wagons.
-    const CAR_GAP: f32 = 0.95;
-    let mut placed: Vec<(Vec2, Vec2, f32, u8)> = Vec::new();
-    for (t, tp, wp, kin) in &trucks {
-        let pos = t.translation.truncate() / tm;
-        let route: Vec<Vec2> = wp
-            .map(|w| w.points.iter().map(|p| *p / tm).collect())
-            .unwrap_or_default();
-        // `truck_view` keeps Quat::IDENTITY for iso sheets — never trust Transform.rotation here.
-        let dir = vehicle_draw_heading(kin, &route, pos, tp.wagons > 0);
-        if tp.wagons == 0 {
-            placed.push((pos, dir, 0.42, 0));
-            continue;
-        }
-        // Idle at the yard with no rail route yet: engine only (full consist popping in looks janky).
-        let wagons = if route.len() >= 2 {
-            tp.wagons
+    let inv = 1.0 / tm.max(1e-3);
+    let forward = heading.normalize_or_zero();
+    let right = Vec2::new(forward.y, -forward.x);
+    let base = buf.positions.len() as u32;
+    for (i, pos) in mesh.positions.iter().enumerate() {
+        let lx = pos[0];
+        let ly = pos[1];
+        let lz = pos[2];
+        let tile = tile_xz + forward * (lx * inv) + right * (lz * inv);
+        let h = base_h + (ly - mesh.ground_contact_y);
+        buf.positions.push(p3(tile.x, tile.y, h).to_array());
+        let n = mesh.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
+        // Rotate Y-up local normal into world (x right-handed with z = -tile_y).
+        let n_tile = forward * (n[0] * inv) + right * (n[2] * inv);
+        let n_w = Vec3::new(n_tile.x, n[1], -n_tile.y).normalize_or_zero();
+        buf.normals.push(if n_w.length_squared() > 1e-8 {
+            n_w.to_array()
         } else {
-            0
-        };
-        placed.push((pos, dir, 0.48, 1));
-        if wagons > 0 {
-            let backs: Vec<f32> = (1..=wagons).map(|k| CAR_GAP * f32::from(k)).collect();
-            for (p, h) in trail_along(&route, pos, dir, &backs) {
-                placed.push((p, h, 0.42, 2));
-            }
-        }
+            [0.0, 1.0, 0.0]
+        });
+        buf.uvs.push([0.0, 0.0]);
+        buf.colors
+            .push(mesh.colors.get(i).copied().unwrap_or([0.7, 0.55, 0.25, 1.0]));
     }
-    let q = |v: f32| (v * 16.0).round() as i64 as u64;
-    let mut key = mix64(
-        ctx.field.revision ^ (ctx.road.0.len() as u64) << 24 ^ (placed.len() as u64) << 40,
+    buf.indices
+        .extend(mesh.indices.iter().map(|i| base + *i));
+}
+
+fn push_greybox_box(buf: &mut MeshBuf, p: Vec2, dir: Vec2, half_len: f32, base: f32, tall: f32, top: [f32; 4], side: [f32; 4]) {
+    let half_w = 0.22;
+    let (f, s) = (dir * half_len, Vec2::new(-dir.y, dir.x) * half_w);
+    let (lo, hi) = (base + 0.02, base + tall);
+    let c = [p - f - s, p + f - s, p + f + s, p - f + s];
+    buf.quad(
+        [p3(c[0].x, c[0].y, hi), p3(c[1].x, c[1].y, hi), p3(c[2].x, c[2].y, hi), p3(c[3].x, c[3].y, hi)],
+        Vec3::Y,
+        [Vec2::ZERO; 4],
+        top,
     );
-    for (p, d, _, _) in &placed {
-        key = mix64(key ^ q(p.x) ^ q(p.y) << 20 ^ q(d.x) << 40 ^ q(d.y) << 52);
+    for k in 0..4 {
+        let (u, v) = (c[k], c[(k + 1) % 4]);
+        let n = Vec2::new(v.y - u.y, u.x - v.x).normalize_or_zero();
+        buf.quad(
+            [p3(u.x, u.y, lo), p3(v.x, v.y, lo), p3(v.x, v.y, hi), p3(u.x, u.y, hi)],
+            Vec3::new(n.x, 0.0, -n.y),
+            [Vec2::ZERO; 4],
+            side,
+        );
     }
-    if state.key == Some(key) {
+}
+
+fn upload_truck_bucket(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    material: Handle<StandardMaterial>,
+    bucket: &mut TruckBucketGpu,
+    buf: MeshBuf,
+) {
+    let q = |v: f32| (v * 16.0).round() as i64 as u64;
+    let mut key = mix64(buf.positions.len() as u64);
+    for p in buf.positions.iter().step_by(8.max(1)) {
+        key = mix64(key ^ q(p[0]) ^ q(p[1]) << 20 ^ q(p[2]) << 40);
+    }
+    if bucket.key == Some(key) {
         return;
     }
-    state.key = Some(key);
-
-    let mut buf = MeshBuf::default();
-    // Palette nudged toward civ_truck_01 cab/bed read; road trucks omitted when atlas ready (V3).
-    let colours = [
-        (shade([0.78, 0.58, 0.22], 1.0, 1.0), shade([0.42, 0.32, 0.14], 1.0, 1.0)), // truck
-        (shade([0.62, 0.16, 0.12], 1.0, 1.0), shade([0.42, 0.10, 0.08], 1.0, 1.0)), // engine
-        (shade([0.45, 0.40, 0.34], 1.0, 1.0), shade([0.30, 0.27, 0.23], 1.0, 1.0)), // wagon
-    ];
-    for (p, dir, half_len, c) in &placed {
-        let (top, side) = colours[usize::from(*c)];
-        // Sit on the road: the deck over water, else the same draped height the ribbon uses.
-        let base = ctx
-            .road
-            .deck_height_at(*p)
-            .unwrap_or_else(|| road_height_at(&ctx.field, *p));
-        // Road trucks: longer cab+bed box (closer to iso sheet footprint).
-        let half_w = if *c == 0 { 0.22 } else { 0.22 };
-        let (f, s) = (*dir * *half_len, Vec2::new(-dir.y, dir.x) * half_w);
-        let (lo, hi) = (
-            base + 0.02,
-            // Tall enough to read against terrace/road at DamFlood camera distances.
-            base + if *c == 0 { 0.55 } else { 0.42 },
-        );
-        let c = [p - f - s, p + f - s, p + f + s, p - f + s];
-        buf.quad([p3(c[0].x, c[0].y, hi), p3(c[1].x, c[1].y, hi), p3(c[2].x, c[2].y, hi), p3(c[3].x, c[3].y, hi)], Vec3::Y, [Vec2::ZERO; 4], top);
-        for k in 0..4 {
-            let (u, v) = (c[k], c[(k + 1) % 4]);
-            let n = Vec2::new(v.y - u.y, u.x - v.x).normalize_or_zero();
-            buf.quad(
-                [p3(u.x, u.y, lo), p3(v.x, v.y, lo), p3(v.x, v.y, hi), p3(u.x, u.y, hi)],
-                Vec3::new(n.x, 0.0, -n.y),
-                [Vec2::ZERO; 4],
-                side,
-            );
-        }
-    }
-
-    let material = state
-        .material
-        .get_or_insert_with(|| materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, double_sided: true, cull_mode: None, ..default() }))
-        .clone();
-    let before = state.mesh.as_ref().map(Handle::id);
-    let drawable = !buf.is_empty() && crate::render::upload_layer_mesh(&mut meshes, &mut state.mesh, buf.into_mesh());
-    let vis = if drawable { Visibility::Inherited } else { Visibility::Hidden };
-    let Some(mesh) = state.mesh.clone() else {
+    bucket.key = Some(key);
+    let before = bucket.mesh.as_ref().map(Handle::id);
+    let drawable = !buf.is_empty() && crate::render::upload_layer_mesh(meshes, &mut bucket.mesh, buf.into_mesh());
+    let vis = if drawable {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    let Some(mesh) = bucket.mesh.clone() else {
         return;
     };
-    match state.entity {
+    match bucket.entity {
         Some(e) => {
             if before != Some(mesh.id()) {
                 commands.entity(e).try_insert((Mesh3d(mesh), vis));
@@ -367,11 +357,207 @@ pub(crate) fn sync_pixel_world_trucks(
             }
         }
         None => {
-            state.entity = Some(
+            bucket.entity = Some(
                 commands
-                    .spawn((PixelWorldTruckLayer, Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, vis, layer(), Pickable::IGNORE))
+                    .spawn((
+                        PixelWorldTruckLayer,
+                        Mesh3d(mesh),
+                        MeshMaterial3d(material),
+                        Transform::IDENTITY,
+                        vis,
+                        layer(),
+                        Pickable::IGNORE,
+                    ))
                     .id(),
             );
+        }
+    }
+}
+
+/// Order-sim trucks in PixelWorld (PLAN-3D-UNITS **U-2**): stamp U-1 voxel meshes, one draw
+/// per family × mesh state. When the atlas has **own art** for a road family, skip Lego /
+/// greybox stamps — 2D billboards already carry the look. Greybox remains only as a last resort
+/// when neither atlas art nor a voxel mesh exists (rail always stamps).
+///
+/// Atlas billboards in `presentation/truck_view` own the **2D map** read.
+pub(crate) fn sync_pixel_world_trucks(
+    mut commands: Commands,
+    ctx: PixelWorldTruckCtx,
+    trucks: Query<(
+        &Transform,
+        &TruckPresentation,
+        Option<&TruckVoxelDraw>,
+        Option<&crate::entities::components::Waypoints>,
+        Option<&RoadVehicleKinematics>,
+    )>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut state: Local<TruckLayerState>,
+) {
+    if !pixel_world_on(&ctx.mode, &ctx.cam, &ctx.field) {
+        for b in state.buckets.values_mut() {
+            if let Some(e) = b.entity {
+                commands.entity(e).try_insert(Visibility::Hidden);
+            }
+            b.key = None;
+        }
+        if let Some(e) = state.greybox_entity {
+            commands.entity(e).try_insert(Visibility::Hidden);
+        }
+        state.greybox_key = None;
+        return;
+    }
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let cull = GroundCullRect::from_camera(&ctx.cam, 4.0);
+    const CAR_GAP: f32 = 0.95;
+
+    // family × state → stamped mesh; greybox leftovers when catalog miss.
+    let mut buckets: std::collections::HashMap<(String, VehicleMeshState), MeshBuf> =
+        std::collections::HashMap::new();
+    let mut greybox = MeshBuf::default();
+    let colours = [
+        (shade([0.78, 0.58, 0.22], 1.0, 1.0), shade([0.42, 0.32, 0.14], 1.0, 1.0)),
+        (shade([0.62, 0.16, 0.12], 1.0, 1.0), shade([0.42, 0.10, 0.08], 1.0, 1.0)),
+        (shade([0.45, 0.40, 0.34], 1.0, 1.0), shade([0.30, 0.27, 0.23], 1.0, 1.0)),
+    ];
+
+    for (t, tp, voxel, wp, kin) in &trucks {
+        let pos = t.translation.truncate() / tm;
+        if !cull.contains_point(pos) {
+            continue;
+        }
+        let route: Vec<Vec2> = wp
+            .map(|w| w.points.iter().map(|p| *p / tm).collect())
+            .unwrap_or_default();
+        let dir = vehicle_draw_heading(kin, &route, pos, tp.wagons > 0);
+        let family = voxel
+            .map(|v| v.family_id.as_str())
+            .unwrap_or("civ_truck_01");
+        let mesh_state = voxel.map(|v| v.state).unwrap_or(VehicleMeshState::Empty);
+        let is_rail = tp.wagons > 0;
+        // Prefer atlas billboards over Lego voxels when the family has dedicated sheet art.
+        if !is_rail && ctx.atlas.ready && ctx.atlas.has_own_art(family) {
+            continue;
+        }
+
+        let mut place = |family: &str, state: VehicleMeshState, p: Vec2, heading: Vec2, grey_idx: u8, half_len: f32, tall: f32| {
+            let base_h = ctx
+                .road
+                .deck_height_at(p)
+                .unwrap_or_else(|| road_height_at(&ctx.field, p));
+            if let Some(mesh) = ctx.catalog.get(family, state) {
+                stamp_vehicle_voxel(
+                    buckets.entry((family.to_string(), state)).or_default(),
+                    mesh,
+                    p,
+                    heading,
+                    base_h,
+                    tm,
+                );
+            } else {
+                let (top, side) = colours[usize::from(grey_idx)];
+                push_greybox_box(&mut greybox, p, heading, half_len, base_h, tall, top, side);
+            }
+        };
+
+        if tp.wagons == 0 {
+            place(family, mesh_state, pos, dir, 0, 0.42, 0.55);
+            continue;
+        }
+        let wagons = if route.len() >= 2 { tp.wagons } else { 0 };
+        place(
+            voxel.map(|v| v.family_id.as_str()).unwrap_or("train_engine_01"),
+            mesh_state,
+            pos,
+            dir,
+            1,
+            0.48,
+            0.42,
+        );
+        if wagons > 0 {
+            let backs: Vec<f32> = (1..=wagons).map(|k| CAR_GAP * f32::from(k)).collect();
+            for (p, h) in trail_along(&route, pos, dir, &backs) {
+                place("train_wagon_01", mesh_state, p, h, 2, 0.42, 0.42);
+            }
+        }
+    }
+
+    let material = state
+        .material
+        .get_or_insert_with(|| {
+            materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                unlit: true,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })
+        })
+        .clone();
+
+    // Drop empty buckets' GPU entities.
+    let live: std::collections::HashSet<(String, VehicleMeshState)> =
+        buckets.keys().cloned().collect();
+    let stale: Vec<_> = state
+        .buckets
+        .keys()
+        .filter(|k| !live.contains(k))
+        .cloned()
+        .collect();
+    for k in stale {
+        if let Some(mut b) = state.buckets.remove(&k) {
+            if let Some(e) = b.entity.take() {
+                commands.entity(e).despawn();
+            }
+        }
+    }
+
+    for (key, buf) in buckets {
+        let bucket = state.buckets.entry(key).or_default();
+        upload_truck_bucket(&mut commands, &mut meshes, material.clone(), bucket, buf);
+    }
+
+    // Greybox fallback bucket.
+    let q = |v: f32| (v * 16.0).round() as i64 as u64;
+    let mut gkey = mix64(greybox.positions.len() as u64);
+    for p in greybox.positions.iter().step_by(12.max(1)) {
+        gkey = mix64(gkey ^ q(p[0]) ^ q(p[1]) << 20);
+    }
+    if state.greybox_key != Some(gkey) {
+        state.greybox_key = Some(gkey);
+        let before = state.greybox_mesh.as_ref().map(Handle::id);
+        let drawable = !greybox.is_empty()
+            && crate::render::upload_layer_mesh(&mut meshes, &mut state.greybox_mesh, greybox.into_mesh());
+        let vis = if drawable {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if let Some(mesh) = state.greybox_mesh.clone() {
+            match state.greybox_entity {
+                Some(e) => {
+                    if before != Some(mesh.id()) {
+                        commands.entity(e).try_insert((Mesh3d(mesh), vis));
+                    } else {
+                        commands.entity(e).try_insert(vis);
+                    }
+                }
+                None => {
+                    state.greybox_entity = Some(
+                        commands
+                            .spawn((
+                                PixelWorldTruckLayer,
+                                Mesh3d(mesh),
+                                MeshMaterial3d(material),
+                                Transform::IDENTITY,
+                                vis,
+                                layer(),
+                                Pickable::IGNORE,
+                            ))
+                            .id(),
+                    );
+                }
+            }
         }
     }
 }
@@ -414,5 +600,27 @@ mod tests {
         let route = [Vec2::ZERO, Vec2::new(5.0, 0.0), Vec2::new(5.0, 5.0)];
         let h = vehicle_draw_heading(Some(&kin), &route, Vec2::new(5.1, 3.0), false);
         assert!((h - Vec2::Y).length() < 1e-4, "{h:?}");
+    }
+
+    #[test]
+    fn stamp_vehicle_voxel_places_ground_contact_on_base() {
+        let mesh = VehicleVoxelMesh {
+            family_id: "t".into(),
+            state: VehicleMeshState::Empty,
+            seed: 1,
+            positions: vec![[0.0, 1.0, 0.0], [2.0, 1.0, 0.0], [2.0, 1.0, 2.0]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            colors: vec![[1.0, 0.0, 0.0, 1.0]; 3],
+            indices: vec![0, 1, 2],
+            sockets: vec![],
+            ground_contact_y: 1.0,
+            mesh_hash: 0,
+        };
+        let mut buf = MeshBuf::default();
+        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::new(10.0, 20.0), Vec2::X, 5.0, 16.0);
+        assert_eq!(buf.indices, vec![0, 1, 2]);
+        // Ground contact y → height 5.0; +2 m along heading → +2/16 tiles in x.
+        assert!((buf.positions[0][1] - 5.0).abs() < 1e-4);
+        assert!((buf.positions[1][0] - (10.0 + 2.0 / 16.0)).abs() < 1e-4);
     }
 }

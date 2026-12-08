@@ -1,11 +1,12 @@
 //! MP-5 — formation member vehicle / squad proxies (presentation only).
 //!
 //! Reads [`Formation`] + [`FormationMember`]; never writes sim. Near zoom uses vehicle atlas
-//! sheets (military kinds → `ural_01` until dedicated MBT/IFV art lands); far zoom defers to
+//! sheets only when the family has **own art** (no ural-as-tank stand-in); far zoom defers to
 //! APP-6 symbols on the front overlay. Wrecks linger after [`FormationDestroyed`].
 
 use std::collections::HashMap;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::combat::{Formation, FormationDestroyed, FormationMember, UnitKind};
@@ -14,16 +15,16 @@ use crate::combat::{Formation, FormationDestroyed, FormationMember, UnitKind};
 pub const FORMATION_VEHICLE_PX_MIN: f32 = 8.0;
 use crate::gui::{MainWorldCameraOrthoTrace, WorldPresentationMode};
 use crate::presentation::vehicle_atlas::{
-    apply_vehicle_sprite, facing_from_dir, family_for_unit_kind, VehicleAtlasCatalog,
-    VehicleLightingKey, VehicleLoadKey,
+    apply_vehicle_sprite, facing_from_dir, family_for_unit_kind, sprite_size_for_family,
+    VehicleAtlasCatalog, VehicleLightingKey, VehicleLoadKey,
 };
+use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::render::pixel_world::PixelWorldCameraFrame;
 use crate::systems::sim_control::SimTimeMicros;
 
-/// World-space sprite size for a formation vehicle cell (metres / tiles).
-const MEMBER_SPRITE_M: Vec2 = Vec2::new(8.0, 8.0);
 const INFANTRY_SPRITE_M: Vec2 = Vec2::new(4.5, 4.5);
+const FALLBACK_MEMBER_SPRITE_M: Vec2 = Vec2::new(8.0, 8.0);
 /// How long wreck sprites linger after destroy (real seconds).
 const WRECK_HOLD_SECS: f32 = 8.0;
 
@@ -45,6 +46,17 @@ pub struct FormationWreck {
 #[derive(Resource, Default)]
 pub struct FormationPresentationIndex {
     pub by_member: HashMap<Entity, Entity>,
+}
+
+/// Zoom + atlas + grammar for formation member sprites (keeps the sync system ≤8 params).
+#[derive(SystemParam)]
+pub(crate) struct FormationPresentCtx<'w> {
+    atlas: Res<'w, VehicleAtlasCatalog>,
+    grammar: Res<'w, VehicleGrammarRegistryRes>,
+    sim_time: Option<Res<'w, SimTimeMicros>>,
+    mode: Option<Res<'w, WorldPresentationMode>>,
+    trace: Option<Res<'w, MainWorldCameraOrthoTrace>>,
+    pixel: Option<Res<'w, PixelWorldCameraFrame>>,
 }
 
 fn px_per_tile(
@@ -108,14 +120,9 @@ fn faction_tint(slot: u8) -> Color {
 }
 
 /// Sync member vehicle/squad sprites near zoom; despawn when zoomed out or member gone.
-#[allow(clippy::too_many_arguments)]
 pub fn sync_formation_presentation(
     mut commands: Commands,
-    atlas: Res<VehicleAtlasCatalog>,
-    sim_time: Option<Res<SimTimeMicros>>,
-    mode: Option<Res<WorldPresentationMode>>,
-    trace: Option<Res<MainWorldCameraOrthoTrace>>,
-    pixel: Option<Res<PixelWorldCameraFrame>>,
+    ctx: FormationPresentCtx,
     formations: Query<&Formation>,
     members: Query<(Entity, &FormationMember)>,
     mut index: ResMut<FormationPresentationIndex>,
@@ -126,9 +133,9 @@ pub fn sync_formation_presentation(
         &mut Sprite,
     )>,
 ) {
-    let px = px_per_tile(mode.as_deref(), trace.as_deref(), pixel.as_deref());
+    let px = px_per_tile(ctx.mode.as_deref(), ctx.trace.as_deref(), ctx.pixel.as_deref());
     let show_vehicles = px >= FORMATION_VEHICLE_PX_MIN;
-    let lighting = match sim_time.as_ref() {
+    let lighting = match ctx.sim_time.as_ref() {
         Some(t)
             if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t.0) < 0.35 =>
         {
@@ -160,9 +167,17 @@ pub fn sync_formation_presentation(
         let xz = member.tile.as_vec2() + Vec2::splat(0.5);
         let facing = member_facing(formation, member);
         let phase = phase_for(formation);
-        let family = family_for_unit_kind(formation.kind, &atlas).to_string();
+        let family = family_for_unit_kind(formation.kind, &ctx.atlas);
         let load = load_for(formation);
         let infantry = formation.kind == UnitKind::Infantry;
+        let use_atlas = ctx.atlas.ready && family.is_some_and(|f| ctx.atlas.has_own_art(f));
+        let size = if infantry {
+            INFANTRY_SPRITE_M
+        } else if let Some(f) = family {
+            sprite_size_for_family(f, &ctx.grammar.registry)
+        } else {
+            FALLBACK_MEMBER_SPRITE_M
+        };
 
         if let Some(&e) = index.by_member.get(&member_e) {
             if let Ok((_, mut tf, mut vis, mut sprite)) = q.get_mut(e) {
@@ -171,47 +186,41 @@ pub fn sync_formation_presentation(
                 tf.rotation = Quat::IDENTITY;
                 vis.facing = facing;
                 vis.set_phase(phase);
-                if infantry || !atlas.ready {
+                if !use_atlas {
                     sprite.image = Handle::default();
                     sprite.texture_atlas = None;
-                    sprite.custom_size = Some(if infantry {
-                        INFANTRY_SPRITE_M
-                    } else {
-                        MEMBER_SPRITE_M
-                    });
+                    sprite.custom_size = Some(size);
                     sprite.color = faction_tint(formation.faction_slot);
-                } else {
+                } else if let Some(f) = family {
                     apply_vehicle_sprite(
                         &mut sprite,
-                        &atlas,
-                        &family,
+                        &ctx.atlas,
+                        f,
                         load,
                         lighting,
                         facing,
-                        MEMBER_SPRITE_M,
+                        size,
                     );
                 }
             }
         } else {
             let mut sprite = Sprite {
                 color: faction_tint(formation.faction_slot),
-                custom_size: Some(if infantry {
-                    INFANTRY_SPRITE_M
-                } else {
-                    MEMBER_SPRITE_M
-                }),
+                custom_size: Some(size),
                 ..default()
             };
-            if !infantry && atlas.ready {
-                apply_vehicle_sprite(
-                    &mut sprite,
-                    &atlas,
-                    &family,
-                    load,
-                    lighting,
-                    facing,
-                    MEMBER_SPRITE_M,
-                );
+            if use_atlas {
+                if let Some(f) = family {
+                    apply_vehicle_sprite(
+                        &mut sprite,
+                        &ctx.atlas,
+                        f,
+                        load,
+                        lighting,
+                        facing,
+                        size,
+                    );
+                }
             }
             let e = commands
                 .spawn((
@@ -251,21 +260,22 @@ pub fn spawn_formation_wrecks_system(
     };
     for ev in destroyed.read() {
         let xz = ev.tile.as_vec2() + Vec2::splat(0.5);
-        let family = family_for_unit_kind(ev.kind, &atlas).to_string();
+        let family = family_for_unit_kind(ev.kind, &atlas)
+            .filter(|id| atlas.ready && atlas.has_own_art(id));
         let mut sprite = Sprite {
             color: Color::srgba(0.35, 0.32, 0.28, 0.85),
-            custom_size: Some(MEMBER_SPRITE_M),
+            custom_size: Some(FALLBACK_MEMBER_SPRITE_M),
             ..default()
         };
-        if atlas.ready && ev.kind != UnitKind::Infantry {
+        if let Some(family) = family {
             apply_vehicle_sprite(
                 &mut sprite,
                 &atlas,
-                &family,
+                family,
                 VehicleLoadKey::Empty,
                 lighting,
                 0,
-                MEMBER_SPRITE_M,
+                FALLBACK_MEMBER_SPRITE_M,
             );
             sprite.color = Color::srgba(0.45, 0.4, 0.35, 0.75);
         }
@@ -313,6 +323,7 @@ mod tests {
                 id: "mbt_01".into(),
                 kind: "armor".into(),
                 facings: 8,
+                own_art: true,
                 sheets: Default::default(),
             },
         );
@@ -322,11 +333,12 @@ mod tests {
                 id: "ural_01".into(),
                 kind: "truck".into(),
                 facings: 8,
+                own_art: true,
                 sheets: Default::default(),
             },
         );
-        assert_eq!(family_for_unit_kind(UnitKind::Armor, &atlas), "mbt_01");
-        assert_eq!(family_for_unit_kind(UnitKind::Infantry, &atlas), "ural_01");
+        assert_eq!(family_for_unit_kind(UnitKind::Armor, &atlas), Some("mbt_01"));
+        assert_eq!(family_for_unit_kind(UnitKind::Infantry, &atlas), None);
     }
 
     #[test]
