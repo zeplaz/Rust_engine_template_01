@@ -1,8 +1,8 @@
-# Open work board — done log (through 2026-12-01)
+# Open work board — done log (2026-12)
 
-Finished rows moved off [`src/dev/coder_todos_v1.md`](../../../src/dev/coder_todos_v1.md) on 2026-12-01 so the board lists
-only open / partial work. Text is as it stood on the board (dates are 2026). Any **residual** a row carried was
-kept on the board as its own open item. Do not re-pick these.
+Finished rows moved off [`src/dev/coder_todos_v1.md`](../../../src/dev/coder_todos_v1.md) so the board lists
+only open / partial / parked / next work. First sweep 2026-12-01; cleanup sweep 2026-12-08.
+Any **residual** a closed row carried stays on the board as its own open item. Do not re-pick these.
 
 Older closed work: [`2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_todos_v1_2026-07.md`](../2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_todos_v1_2026-07.md).
 
@@ -153,3 +153,105 @@ relocation, face search, overtop tally (`flux_x` too), column-erosion head
 (`widen_breach_notch_along_span`). Rubble washout uses the same helper. Tests: four-direction valley
 (release, overtop, breach, level pool), five dam cases of different size/slope/direction, flat-ground
 flow case.
+
+## Moved off board 2026-12-08 (board cleanup)
+
+Finished / closed rows swept from `src/dev/coder_todos_v1.md` so the board is open / partial / parked / next only. Residuals stayed on the board as their own rows.
+
+**Audit 2026-12-08:** re-checked against code / commits / latest `debug_runs/sim_run_dump.json` + plans.
+
+| Claim | Verdict | Evidence |
+|:---|:---|:---|
+| PG-12 | **VERIFIED** | dump xfmr×4 sub×2; Low/Med/High lengths > 0; `charts/power/power_town/` |
+| Play-review truck / minimap / Diag / speed / concrete / hydro | **VERIFIED** | `PlannedLeg::unreachable`, `site_world_centre`, `PixelWorldCameraFrame`, no `Diag` tray tab, ladder to 50, concrete 14000, no `hydro_plant_v1` refs |
+| DX-2 / DX-5 / PH-2 / PH-8a / U-1 | **VERIFIED** | `PIXEL_WORLD_CULL`, `heat_shimmer.rs`, `mover_grid.rs`, `FIRE_TILE_METERS = TILE_METRES_GAMEPLAY`, `vehicle_grammar/` |
+| AD-0…11 / AD-9 core | **VERIFIED** (residuals stay open) | plan PARTIAL with core DONE; board keeps 3-seed + PW coverage paint |
+| DR-0/1/2 | **VERIFIED** | `air_vehicles_v1.ron`, `DroneSortieLaunchQueue` path, `ResearchCommandQueue` |
+| EQ-0…5 | **VERIFIED** | plan ADOPTED; `engineering_console.rs` |
+| Warnings Round 3 | **VERIFIED** | `plan_compile_warnings_v4.md` CLOSED; ≤14 residual restored to board §4 |
+| Commits `9cc200c5` / `91750ba1` / `3fb2ccd9` / `7c587002` / `93f8442b` | **VERIFIED** | git show matches claimed work |
+| APS V2 `truck_view` bind | **WAS UNDER-CREDITED on board** | bind already in `vehicle_atlas.rs` / `truck_view.rs` (older done log was right); board now only keeps S1/S2 |
+
+Corrections applied: warnings residual → board §4; AD residual wording; 3D power-line eye on §2; APS V2 demoted from open bind work. No false DONE needed undoing.
+
+### Power PG-12 **DONE** 12-07 — verified dump
+
+Latest dump: `xfmr`×4, `sub`×2, link voltages Low×351 / Medium×8 / High×8 (>0). Charts in `charts/power/power_town/` (P0…P3 network+grids, stage_grid). R1 close on real valley.
+
+### #36 Voxel damage queue **DONE** 12-01
+
+VD-3…VD-8, VD-D2, VD-D3 closed (VD-1 eye pass remains **PARKED** on board). Vehicle shells → #39 / #44; DF-10 re-capture residual stays with DamFlood rows.
+
+### Play-review fixes **DONE** 12-02 / 12-04
+
+| What | Result |
+|:---|:---|
+| Truck unreachable hold / sideways jump / step motion / footprint centres | **DONE** 12-02 |
+| Minimap ground footprint + geographic heat specks | **DONE** 12-02 |
+| Diag tab removed from play tray | **DONE** 12-02 |
+| `cpu_minimap_raster_skipped_on_main_sim_gpu_path` | **DONE** 12-02 |
+| Speed ladder x50 + clock/water honour sim speed | **DONE** 12-04 |
+| Dam concrete headroom (11000 → 14000) | **DONE** 12-04 |
+| Plant LOD nested thinning + selection halo | **DONE** 12-04 (eye-check residual on board) |
+| Hydro catalog prune + upgrade funnel + world-map glyph | **DONE** 12-02 |
+
+### Warnings clean (#24) **DONE**
+
+rustc 0/0 · clippy auto 1099→920 · Round 3 TMA 302→259 (no 15+ arity). Residual ≤14 deferred on board §4.
+
+### Lane slices closed 12-01 / 12-02 / 12-05
+
+| Id | Result |
+|:---|:---|
+| DX-1 / DX-2 / DX-5 | measure · default cull · heat shimmer |
+| UI-0…UI-6 | FC resize · tokens · strip · tray · rail · map chrome · window chrome |
+| PH-0 / PH-8a / PH-2 | system_ms + bigmap · fire tile metres · mover spatial grid + NavTileIndex |
+| WS-0 | bigmap / hugemap stress scenes |
+| U-1 | vehicle_grammar_v1 + voxel mesher |
+| AD-0…AD-11 / AD-9 | flights → catalog → radar → SAM → PN → hard threats → present → preview → card → Air UI → scoring |
+| DR-0 / DR-1 / DR-2 | air_vehicles catalog · drones as flights · research v2 unlocks |
+| EQ-0…5 | PLAN-ENGINEERING-QUALITY-FLOWS **ADOPTED** 12-02 |
+
+### Roads / power audit closed 12-05 / 12-06
+
+| What | Result |
+|:---|:---|
+| Mode balance (load/unload, yard, capacities, chart) | **DONE** 12-05 |
+| AD site power + 600 s backup | **DONE** 12-06 `9cc200c5` |
+| 3D power lines always drawn (sag, fin) | **DONE** 12-06 `91750ba1` (eye residual on board) |
+| Power tool flags cross-voltage without transformer | **DONE** 12-06 `3fb2ccd9` |
+| Auto driveway / corridor HUD dual writer / PG-10 one supply model | **DONE** 12-06 |
+
+### APS V2 engine bind (confirmed 2026-12-08 audit)
+
+`VehicleAtlasCatalog` loads promoted PNGs under `assets/textures/vehicles/`; `truck_view` applies facing/load via `apply_vehicle_sprite` (civ_truck_01 / ural_01). S1/S2 Studio promote-gate polish remains on the open board.
+
+
+## Done log append — 2026-12-08 board cleanup
+
+Moved off `src/dev/coder_todos_v1.md` so the board keeps **OPEN / PARTIAL / BLOCKED / PARKED** only.
+Commit context: power-grid R1–R4 landed (`b67f0aa7`). Detail for older rows stays in prior sections of this file.
+
+### Power grid (PG) closed on board
+
+| Phase | Result |
+|:---|:---|
+| **PG-12** distribution | **DONE** 12-08 — valley xfmr×4 + sub×2; LV/MV/HV > 0; stage charts; 1 m route + corner compress |
+| R1 / R2 / R3 rounds | **DONE** — town playchecks + switch book + `owner_slot` dump; charts multi-page |
+
+### Moved DONE program slices (were still listed on the open board)
+
+| Area | Closed ids (summary) |
+|:---|:---|
+| §1 Up next | #36 voxel queue · play-review residual · #24 warnings Round 3 |
+| §2 DamFlood play review | trucks jump/sideways/steps · site centres · minimap frame/heat · Diag tab · speed ladder · HUD clock/water · dam concrete headroom · plant LOD · selection halo · hydro catalog/glyph |
+| §3 Voxel damage | VD-3…VD-8, VD-D2/D3 (VD-1 stays PARKED on board) |
+| §3a DX | DX-1, DX-2, DX-5 |
+| §3b UI | UI-0…UI-6 |
+| §3c PH | PH-0, PH-8a, PH-2 |
+| §3d WS | WS-0 |
+| §3e U | U-1 |
+| §3f AD | AD-0…AD-8, AD-11, AD-9 code (3-seed capture residual stays PARTIAL) |
+| §3g DR | DR-0, DR-1, DR-2 |
+| §5.1 Roads | mode balance · AD site power · 3D power lines · voltage join flag |
+
