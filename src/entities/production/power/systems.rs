@@ -19,7 +19,7 @@ use crate::entities::production::power::failure_modes::{
     NuclearScramRequestQueue,
 };
 use crate::entities::production::power::grid_topology::{
-    emit_grid_overload_signals, purge_removed_power_components_from_grids,
+    emit_grid_overload_from_flow_system, purge_removed_power_components_from_grids,
     purge_stale_grid_references, rebuild_electrical_grid_topology,
     recalculate_grid_totals_from_members, GridOverloadEvent,
 };
@@ -36,15 +36,25 @@ impl Plugin for PowerRuntimePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<super::flow::PowerFlowBook>()
             .init_resource::<super::trips::PowerTripBook>()
+            .init_resource::<super::switches::PowerSwitchBook>()
             .init_resource::<super::dispatch::PlantStartBook>()
             .add_message::<super::trips::PowerTripEvent>()
+            .add_message::<super::switches::PowerSwitchRequest>()
             .add_systems(
                 Update,
                 (
+                    super::switches::apply_power_switch_requests_system
+                        .before(crate::infrastructure::publish_power_attach_book_system),
                     super::flow::compute_power_flow_system
                         .after(crate::infrastructure::publish_power_attach_book_system)
                         .before(update_electrical_load_system),
                     super::trips::update_power_trips_system
+                        .after(super::flow::compute_power_flow_system)
+                        .run_if(power_simulation_running),
+                    super::switches::sync_trips_into_switch_book_system
+                        .after(super::trips::update_power_trips_system)
+                        .run_if(power_simulation_running),
+                    emit_grid_overload_from_flow_system
                         .after(super::flow::compute_power_flow_system)
                         .run_if(power_simulation_running),
                     super::dispatch::dispatch_power_plants_system
@@ -66,11 +76,13 @@ impl Plugin for PowerRuntimePlugin {
                 (
                     attach_power_plant_capabilities,
                     attach_nuclear_containment_runtime,
+                    // PG-15: topology rebuild kept for transitional consumers
+                    // (spatial_district / activation e2e). Overload UX reads
+                    // emit_grid_overload_from_flow_system only — do not dual-emit.
                     rebuild_electrical_grid_topology,
                     purge_removed_power_components_from_grids,
                     purge_stale_grid_references,
                     recalculate_grid_totals_from_members,
-                    emit_grid_overload_signals,
                     update_electrical_load_system,
                     update_power_output_system,
                     apply_hydro_generation_to_plants_system,
@@ -192,19 +204,11 @@ pub(crate) fn resolve_overload_shed_rank(
 
 pub fn update_power_output_system(
     defs: Res<PlantDefinitionRegistry>,
-    mut query: Query<(&mut PowerPlant, Option<&ElectricalComponent>)>,
+    mut query: Query<&mut PowerPlant>,
 ) {
-    for (mut plant, electrical) in &mut query {
-        let load_ratio = electrical
-            .map(|e| {
-                if e.max_transfer <= f32::EPSILON {
-                    0.0
-                } else {
-                    (e.current_load / e.max_transfer).clamp(0.0, 1.0)
-                }
-            })
-            .unwrap_or(0.0);
-
+    for mut plant in &mut query {
+        // PG-15: dropped the inverted `(1 - load_ratio * 0.5)` derate — available MW must not
+        // shrink as the island asks for more; dispatch / trips own loading.
         let arch = PlantArchetype::for_type(plant.plant_type);
         let type_modifier = arch.efficiency_factor;
         let def_eff = if plant.definition_id.is_empty() {
@@ -228,8 +232,7 @@ pub fn update_power_output_system(
             0.0
         };
 
-        let effective =
-            (1.0 - load_ratio * 0.5) * def_eff * plant.efficiency.clamp(0.0, 1.0) * status_cap;
+        let effective = def_eff * plant.efficiency.clamp(0.0, 1.0) * status_cap;
         plant.current_output = (plant.max_output * effective).clamp(0.0, plant.max_output);
     }
 }

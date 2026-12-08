@@ -19,7 +19,6 @@ use crate::construction::{
     default_buildings_dir, load_building_definitions_from_dir, BlastCraterBook, PowerGridBuildLog,
     PowerLineRequest, PowerLineWorksBook, PowerNodeDamageBook, PrebuiltInfrastructure,
 };
-use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
 use crate::entities::production::power::{PlantDefinitionRegistry, PlantStartBook, PowerFlowBook, PowerPlant};
 use crate::entities::types::OperationalStatus;
@@ -145,12 +144,14 @@ fn prebuilt_grid_on_seed(seed: u64) {
         app.update();
     }
     let loads = sites_with(&mut app, is_load);
-    let yards = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::SUBSTATION_CATALOG));
+    let subs = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::SUBSTATION_CATALOG));
+    let yards = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::TRANSFORMER_CATALOG));
     let plant = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some("utilities_coal_plant"))[0];
     let log = app.world().resource::<PowerGridBuildLog>().clone();
-    assert!(!yards.is_empty() && yards.len() <= 2, "seed {seed}: one substation per town: {}", yards.len());
-    assert!(log.links_prebuilt as usize >= loads.len() + 1, "seed {seed}: HV feeder(s) + a drop per load: {log:?}");
-    assert!(log.length_m[2] > 0.0 && log.length_m[0] > 0.0, "HV and LV laid: {log:?}");
+    assert!(!subs.is_empty() && subs.len() <= 2, "seed {seed}: substations: {}", subs.len());
+    assert!(!yards.is_empty() && yards.len() <= 2, "seed {seed}: one transformer per town: {}", yards.len());
+    assert!(log.links_prebuilt as usize >= loads.len() + 2, "seed {seed}: HV + MV feeders + a drop per load: {log:?}");
+    assert!(log.length_m.iter().all(|m| *m > 0.0), "LV, MV and HV laid: {log:?}");
     assert_eq!(app.world().resource::<PowerLineWorksBook>().works.len(), 0, "prebuilt lines carry no bill");
 
     // Plant dispatched and generating; every load on its island, fully served and grid-fed.
@@ -173,7 +174,7 @@ fn prebuilt_grid_on_seed(seed: u64) {
     }
     assert!(fed > 0, "seed {seed}: production sees the grid");
 
-    // Strike a substation: its town goes dark (and its production stops), the rest stays lit.
+    // Strike a town's transformer: that town goes dark (and its production stops), the rest stays lit.
     let yard = yards[0];
     let centre = app.world().get::<Transform>(yard).map(|t| Vec2::new(t.translation.x, t.translation.z)).unwrap();
     {
@@ -196,10 +197,10 @@ fn prebuilt_grid_on_seed(seed: u64) {
     for &l in &loads {
         let lp = app.world().get::<PlannedSite>(l).unwrap();
         let c = super::grid_builders::site_box_m(0, lp.origin, lp.footprint).centre();
-        // A load hangs off its nearest substation (how the planner assigns drops).
+        // A load hangs off its nearest transformer (how the planner assigns drops).
         let own = (0..boxes.len()).min_by(|&i, &j| boxes[i].distance(c).total_cmp(&boxes[j].distance(c))).unwrap();
         if own == 0 {
-            assert_eq!(served(&app, l), 0.0, "seed {seed}: behind the struck substation");
+            assert_eq!(served(&app, l), 0.0, "seed {seed}: behind the struck transformer");
             if let Some(i) = app.world().get::<FacilityInputs>(l) {
                 assert_eq!(i.power, 0.0, "seed {seed}: production starves: {i:?}");
             }
@@ -279,17 +280,22 @@ fn ai_faction_grows_its_grid_as_it_builds() {
         sites_with(&mut app, is_load)
     };
     assert_eq!(loads.len(), 2);
-    // A decision every 3 updates (120 steps); plant, yard, HV, two drops, then start-up.
-    for _ in 0..60 {
+    // A decision every 3 updates (120 steps): plant, transformer, substation, HV, MV, two drops,
+    // then start-up.
+    for _ in 0..100 {
         app.update();
     }
     let plants = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(crate::ai::faction::power::AI_PLANT_CATALOG));
-    let yards = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::SUBSTATION_CATALOG));
-    assert_eq!((plants.len(), yards.len()), (1, 1), "one plant and one substation, built once");
+    let subs = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::SUBSTATION_CATALOG));
+    let xfmrs = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::TRANSFORMER_CATALOG));
+    assert_eq!((plants.len(), subs.len(), xfmrs.len()), (1, 1, 1), "one plant, substation and transformer, built once");
     let log = app.world().resource::<PowerGridBuildLog>().clone();
-    assert_eq!(log.links_ai, 3, "HV feeder + two LV drops: {log:?}");
-    assert_eq!(app.world().resource::<PowerLineWorksBook>().works.len(), 3, "AI lines are billed");
-    assert!(app.world().resource::<PowerLineWorksBook>().works.values().all(|w| w.owner.0 == 1));
+    // Detours around footprints split one request into several graph edges / works bills.
+    assert_eq!(log.requests, 4, "HV + MV feeders + two LV drops: {log:?}");
+    assert!(log.links_ai >= 4, "routed feeders/drops may tee into more edges: {log:?}");
+    let works = app.world().resource::<PowerLineWorksBook>();
+    assert_eq!(works.works.len(), log.links_ai as usize, "each AI edge is billed: {log:?}");
+    assert!(works.works.values().all(|w| w.owner.0 == 1));
     let site_owner = app.world().get::<ConstructionSite>(plants[0]).unwrap().owner;
     assert_eq!(site_owner, ai);
     for l in loads {
@@ -300,4 +306,191 @@ fn ai_faction_grows_its_grid_as_it_builds() {
         }
     }
     let _ = TILE_METRES_GAMEPLAY;
+}
+
+fn blast(app: &mut App, centre: Vec2, radius_m: f32) {
+    let mut craters = app.world_mut().resource_mut::<BlastCraterBook>();
+    craters.blasts_applied += 1;
+    let seq = craters.blasts_applied;
+    craters.recent.push((seq, centre, radius_m, 500.0));
+}
+
+fn site_centre(app: &App, e: Entity) -> Vec2 {
+    let p = app.world().get::<PlannedSite>(e).unwrap();
+    super::grid_builders::site_box_m(0, p.origin, p.footprint).centre()
+}
+
+fn island_of(app: &App, e: Entity) -> Option<u32> {
+    app.world().resource::<PowerFlowBook>().building(e).and_then(|b| b.island)
+}
+
+/// PG-11: the town scenario file itself (two factions, a town each, wired at map start), its
+/// stages replayed on the grid systems: separate grids → interconnector → AI plant lost (its town
+/// rides the tie) → player town transformers lost (that town drops out, the AI town stays lit).
+#[test]
+fn power_town_scenario_two_factions_islands_follow_tie_and_strikes() {
+    use bevy::ecs::system::RunSystemOnce;
+    use crate::ai::faction::{FactionAiController, FactionDoctrine, LocalPlayerOwner};
+    use crate::scenario::scenario_map::{apply_scenario_map_initial_sites, commit_scenario_faction_sites_system};
+    use crate::scenario::scenario_steps::ScenarioStep;
+    use crate::scenario::script_host::EngineScriptHost;
+
+    let text = std::fs::read_to_string("assets/scenarios/tests/dam_valley_power_town.scenario.ron").expect("town scenario");
+    let file: crate::scenario::ScenarioFileV1 = ron::from_str(&text).expect("town scenario parses");
+    let map = file.map.expect("map block");
+    assert!(map.prebuilt_power_grid);
+
+    let mut app = app(true);
+    app.init_resource::<EngineScriptHost>().add_systems(
+        Update,
+        (
+            commit_scenario_faction_sites_system.before(crate::strategic::commit_construction_site_system),
+            crate::scenario::tie_grids::run_tie_grids_step_system.before(super::request::apply_power_line_requests_system),
+            finish_builds.after(crate::strategic::commit_construction_site_system),
+        ),
+    );
+    let ai = app
+        .world_mut()
+        .spawn((FactionAiController::new(1, FactionDoctrine::default()), crate::economy::logistics::orders::FactionSlot(1)))
+        .id();
+    app.world_mut()
+        .run_system_once(move |mut c: Commands, mut w: MessageWriter<CommitConstructionSiteEvent>| {
+            apply_scenario_map_initial_sites(&map, &mut c, &mut w);
+        })
+        .expect("apply map");
+    let player = app.world().resource::<LocalPlayerOwner>().0.expect("player owner");
+    for _ in 0..60 {
+        app.update();
+    }
+
+    let owned = |app: &mut App, owner: Entity, catalog: &str| -> Vec<Entity> {
+        let mut q = app.world_mut().query::<(Entity, &PlannedSite, &ConstructionSite)>();
+        q.iter(app.world())
+            .filter(|(_, p, s)| s.owner == owner && p.catalog_id.as_deref() == Some(catalog))
+            .map(|(e, ..)| e)
+            .collect()
+    };
+    let registry = load_building_definitions_from_dir(default_buildings_dir());
+    let loads_of = |app: &mut App, owner: Entity| -> Vec<Entity> {
+        let mut q = app.world_mut().query::<(Entity, &PlannedSite, &ConstructionSite)>();
+        q.iter(app.world())
+            .filter(|(_, p, s)| {
+                s.owner == owner
+                    && matches!(
+                        super::grid_builders::site_grid_role(Some(&registry), p.catalog_id.as_deref(), p.archetype),
+                        super::grid_builders::SiteGridRole::Load(_)
+                    )
+            })
+            .map(|(e, ..)| e)
+            .collect()
+    };
+    let (sub, xfmr) = (super::grid_builders::SUBSTATION_CATALOG, super::grid_builders::TRANSFORMER_CATALOG);
+    let player_loads = loads_of(&mut app, player);
+    let ai_loads = loads_of(&mut app, ai);
+    assert!(player_loads.len() >= 12 && ai_loads.len() >= 12, "two mid-size towns: {} / {}", player_loads.len(), ai_loads.len());
+    for (who, owner) in [("player", player), ("ai", ai)] {
+        assert!(!owned(&mut app, owner, sub).is_empty(), "{who}: a substation");
+        assert!(!owned(&mut app, owner, xfmr).is_empty(), "{who}: a distribution transformer");
+    }
+    let log = app.world().resource::<PowerGridBuildLog>().clone();
+    assert!(log.length_m.iter().all(|m| *m > 0.0), "LV, MV and HV laid: {log:?}");
+
+    // P0: one island per faction, every building fully served.
+    let player_plant = owned(&mut app, player, "utilities_coal_plant")[0];
+    let ai_plant = owned(&mut app, ai, "utilities_coal_plant")[0];
+    let (pi, ai_i) = (island_of(&app, player_plant).expect("player plant on a grid"), island_of(&app, ai_plant).expect("ai plant on a grid"));
+    assert_ne!(pi, ai_i, "P0: separate grids");
+    let gas_plant = owned(&mut app, player, "gas_turbine_cc")[0];
+    assert_eq!(island_of(&app, gas_plant), Some(pi), "P0: every plant of a faction is tied into its grid");
+    let unserved: Vec<String> = player_loads
+        .iter()
+        .chain(&ai_loads)
+        .filter(|&&l| served(&app, l) < 1.0)
+        .map(|&l| {
+            let p = app.world().get::<PlannedSite>(l).unwrap();
+            let b = app.world().resource::<PowerFlowBook>().building(l).cloned();
+            format!("{:?} @({},{}) flow={b:?}", p.catalog_id, p.origin.x, p.origin.z)
+        })
+        .collect();
+    assert!(unserved.is_empty(), "P0: every building served: {unserved:#?}");
+
+    // P1: interconnector → one island.
+    let prebuilt_before = app.world().resource::<PowerGridBuildLog>().links_prebuilt;
+    app.world_mut()
+        .resource_mut::<EngineScriptHost>()
+        .pending_steps
+        .push_back(ScenarioStep::TieGrids {
+            slot_a: 0,
+            slot_b: 1,
+            stand_built: true,
+            normally_open: false,
+        });
+    for _ in 0..10 {
+        app.update();
+    }
+    assert!(app.world().resource::<EngineScriptHost>().pending_steps.is_empty(), "tie requested");
+    assert!(
+        app.world().resource::<PowerGridBuildLog>().links_prebuilt > prebuilt_before,
+        "stand-built tie adds a prebuilt link",
+    );
+    let why = {
+        let gas = owned(&mut app, player, "gas_turbine_cc")[0];
+        let all_subs: Vec<Entity> = [player, ai].into_iter().flat_map(|o| owned(&mut app, o, sub)).collect();
+        let mut subs = Vec::new();
+        for owner in [player, ai] {
+            for s in owned(&mut app, owner, sub) {
+                let c = site_centre(&app, s);
+                let p = app.world().get::<PlannedSite>(s).unwrap();
+                let g = app.world().resource::<crate::infrastructure::utility::graph::UtilityGraph>();
+                let ids = app.world().resource::<PowerAttachBook>().attach.get(&s).cloned().unwrap_or_default();
+                let keys: Vec<_> = ids.iter().filter_map(|id| g.nodes.iter().find(|n| n.id == *id).map(|n| n.key.clone())).collect();
+                let fp = app.world().get::<crate::strategic::SiteFootprint>(s).map(|f| (f.tiles.first().copied(), f.tiles.last().copied()));
+                subs.push(format!(
+                    "{owner:?} sub {s:?} @({},{}) {}x{} centre {c} attach={keys:?} fp={fp:?}",
+                    p.origin.x, p.origin.z, p.footprint.width, p.footprint.depth
+                ));
+            }
+        }
+        let g = app.world().resource::<crate::infrastructure::utility::graph::UtilityGraph>();
+        let key = |id: u64| g.nodes.iter().find(|n| n.id == id).map(|n| n.key.clone());
+        let tie: Vec<_> = g.power_edges.iter().rev().take(3).map(|e| (e.link_id, e.voltage, key(e.from), key(e.to))).collect();
+        let attach = app.world().resource::<PowerAttachBook>();
+        let buses: Vec<_> = attach.buses.iter().map(|b| (b.owner, b.node_ids.len())).collect();
+        let flow = app.world().resource::<PowerFlowBook>();
+        let isl = |e: Entity| attach.attach.get(&e).map(|ids| ids.iter().map(|i| flow.island_of_node.get(i).copied()).collect::<Vec<_>>());
+        let islands = format!(
+            "coal={:?} gas={:?} ai_plant={:?} subs={:?}",
+            isl(player_plant),
+            isl(gas),
+            isl(ai_plant),
+            all_subs.iter().map(|&s| isl(s)).collect::<Vec<_>>()
+        );
+        format!("tie={tie:?}\nsubs={subs:#?}\nbuses={buses:?}\nblocked={:?}\n{islands}", attach.blocked_links)
+    };
+    assert_eq!(island_of(&app, player_plant), island_of(&app, ai_plant), "P1: tied into one grid\n{why}");
+
+    // P2: the AI plant is lost (stand-in for the strike demolishing its site; demolition is not
+    // in this app). Its town rides the tie on the player's plants.
+    app.world_mut().despawn(ai_plant);
+    for _ in 0..5 {
+        app.update();
+    }
+    for &l in &ai_loads {
+        assert_eq!(served(&app, l), 1.0, "P2: AI town fed over the tie: {l:?}");
+        assert_eq!(island_of(&app, l), island_of(&app, player_plant), "P2: AI town on the player's grid");
+    }
+
+    // P3: the player town's transformers are struck; that town drops out, the AI town stays lit.
+    for x in owned(&mut app, player, xfmr) {
+        let c = site_centre(&app, x);
+        blast(&mut app, c, 25.0);
+    }
+    for _ in 0..5 {
+        app.update();
+    }
+    let dark = player_loads.iter().filter(|&&l| served(&app, l) == 0.0).count();
+    assert!(dark >= 10, "P3: the player town is dark: {dark}/{}", player_loads.len());
+    for &l in &ai_loads {
+        assert_eq!(served(&app, l), 1.0, "P3: AI town still lit: {l:?}");
+    }
 }

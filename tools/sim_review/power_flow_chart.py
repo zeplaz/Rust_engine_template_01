@@ -31,6 +31,7 @@ SOURCE_COLOURS = {
     "Gas": "#dd6b20", "Wind": "#38b2ac", "Oil": "#742a2a", "Geothermal": "#c05621",
     "Biomass": "#2f855a",
 }
+VOLTAGE_COLOURS = {"Low": "#38a169", "Medium": "#d69e2e", "High": "#6b46c1"}
 ISLAND_COLOURS = ["#3182ce", "#d53f8c", "#38a169", "#d69e2e", "#805ad5", "#e53e3e", "#319795", "#975a16"]
 DEAD = "#cbd5e0"
 
@@ -55,15 +56,41 @@ def island_colour(flow: dict, island) -> str:
     return ISLAND_COLOURS[order.index(island) % len(ISLAND_COLOURS)]
 
 
+def _voltage(link: list) -> str:
+    return link[6] if len(link) > 6 and isinstance(link[6], str) else ""
+
+
+def _rating(link: list) -> float:
+    if len(link) > 7 and isinstance(link[7], (int, float)) and link[7] > 0:
+        return float(link[7])
+    return 1.0
+
+
+def _node_kind(key: str) -> str:
+    if key.startswith("plant_") or key.startswith("pwr_plant"):
+        return "plant"
+    if key.startswith("sub_"):
+        return "sub"
+    if key.startswith("xfmr_"):
+        return "xfmr"
+    return ""
+
+
 def draw_map(ax, flow: dict, power: dict | None, title: str) -> None:
     links = flow.get("links_ax_az_bx_bz_mw_island_v_rating") or flow.get("links_ax_az_bx_bz_mw_island_v", [])
-    max_mw = max([l[4] for l in links] + [1.0])
-    for ax_, az, bx, bz, mw, isl, *_rest in links:
-        col = island_colour(flow, isl)
-        ax.plot([ax_, bx], [az, bz], color=col, lw=0.8 + 7.0 * mw / max_mw,
-                alpha=0.9 if mw > 0 else 0.6, solid_capstyle="round", zorder=2)
-        if mw >= 0.15 * max_mw:
-            ax.annotate(f"{mw:.0f}", ((ax_ + bx) / 2, (az + bz) / 2), fontsize=6, color="#1a202c",
+    xs: list[float] = []
+    zs: list[float] = []
+    for link in links:
+        ax_, az, bx, bz, mw = link[0], link[1], link[2], link[3], link[4]
+        xs += [ax_, bx]
+        zs += [az, bz]
+        rating = _rating(link)
+        load = max(0.0, float(mw)) / rating
+        col = VOLTAGE_COLOURS.get(_voltage(link), DEAD)
+        ax.plot([ax_, bx], [az, bz], color=col, lw=0.7 + 6.0 * min(load, 1.5),
+                alpha=0.95 if mw > 0 else 0.45, solid_capstyle="round", zorder=2)
+        if load >= 0.5:
+            ax.annotate(f"{load:.0%}", ((ax_ + bx) / 2, (az + bz) / 2), fontsize=6, color="#1a202c",
                         ha="center", va="bottom", zorder=6)
     for ld in flow.get("loads", []):
         ratio = ld["served_mw"] / ld["demand_mw"] if ld["demand_mw"] > 0 else 0.0
@@ -77,20 +104,57 @@ def draw_map(ax, flow: dict, power: dict | None, title: str) -> None:
                 mec="black", mew=0.6, zorder=5)
         ax.annotate(p["type"], (p["x"], p["z"]), xytext=(0, 11), textcoords="offset points",
                     fontsize=6, ha="center", zorder=6)
+        xs.append(p["x"])
+        zs.append(p["z"])
+    for ld in flow.get("loads", []):
+        xs.append(ld["x"])
+        zs.append(ld["z"])
+    for node in flow.get("nodes_key_x_z_island") or []:
+        key, x, z = str(node[0]), node[1], node[2]
+        xs.append(x)
+        zs.append(z)
+        kind = _node_kind(key)
+        if kind == "sub":
+            ax.plot(x, z, "s", ms=8, color="#2b6cb0", mec="black", mew=0.5, zorder=6)
+        elif kind == "xfmr":
+            ax.plot(x, z, "D", ms=7, color="#805ad5", mec="black", mew=0.5, zorder=6)
+        elif kind == "plant":
+            ax.plot(x, z, "o", ms=9, mfc="none", mec="#1a202c", mew=1.3, zorder=6)
     if power:
         nodes = power.get("nodes_key_x_z_powered_out", [])
         for key, x, z, _powered, out in nodes:
+            xs.append(x)
+            zs.append(z)
             if out:
                 ax.plot(x, z, "x", ms=13, mew=2.5, color="#c53030", zorder=7)
+        for b in power.get("buildings") or []:
+            xs.append(b.get("x", 0.0))
+            zs.append(b.get("z", 0.0))
     ax.set_aspect("equal")
     ax.set_xlabel("x (m)")
     ax.set_ylabel("z (m)")
+    if xs:
+        x0, x1 = min(xs), max(xs)
+        z0, z1 = min(zs), max(zs)
+        if x1 - x0 < 800:
+            mid = (x0 + x1) / 2
+            x0, x1 = mid - 400, mid + 400
+        if z1 - z0 < 800:
+            mid = (z0 + z1) / 2
+            z0, z1 = mid - 400, mid + 400
+        ax.set_xlim(x0 - 200, x1 + 200)
+        ax.set_ylim(z0 - 200, z1 + 200)
+    else:
+        ax.set_xlim(-400, 400)
+        ax.set_ylim(-400, 400)
+        ax.text(0.5, 0.5, "no committed lines", transform=ax.transAxes, ha="center", va="center", fontsize=11)
     live = sum(1 for i in flow.get("islands", []) if i.get("plants", 0) > 0)
-    ax.set_title(
-        f"{title}: served {flow.get('served_mw', 0):.0f} / {flow.get('demand_mw', 0):.0f} MW, "
-        f"{live} live island(s), {flow.get('island_count', 0)} total",
-        fontsize=9,
+    headline = "no committed lines" if not links else (
+        f"served {flow.get('served_mw', 0):.0f} / {flow.get('demand_mw', 0):.0f} MW, "
+        f"{live} live island(s), {flow.get('island_count', 0)} total, "
+        f"{flow.get('tripped', 0)} tripped"
     )
+    ax.set_title(f"{title}: {headline}", fontsize=9)
     ax.grid(True, lw=0.3, alpha=0.4)
 
 
@@ -131,7 +195,10 @@ def main() -> None:
     for row, (label, flow, power) in zip(axes, runs):
         draw_map(row[0], flow, power, label)
         draw_islands(row[1], flow)
-    handles = [Line2D([], [], marker="o", ls="", color=c, mec="black", label=k)
+    handles = [Line2D([], [], color=c, lw=2, label=f"{k} voltage") for k, c in VOLTAGE_COLOURS.items()]
+    handles += [Line2D([], [], marker="s", ls="", color="#2b6cb0", mec="black", label="substation"),
+                Line2D([], [], marker="D", ls="", color="#805ad5", mec="black", label="transformer")]
+    handles += [Line2D([], [], marker="o", ls="", color=c, mec="black", label=k)
                for k, c in SOURCE_COLOURS.items()
                if any(p["type"] == k for _, fl, _ in runs for p in fl.get("plants", []))]
     handles += [Line2D([], [], marker="x", ls="", color="#c53030", mew=2, label="struck node"),

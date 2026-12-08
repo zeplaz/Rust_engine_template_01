@@ -230,19 +230,25 @@ pub fn drain_power_service_drops_system(
     mut commands: MessageReader<PowerServiceDropCommand>,
     snap: Option<ResMut<UtilityNetworkSnapshotResource>>,
     graph: Option<ResMut<UtilityGraph>>,
+    blockers: Option<Res<super::routing::PowerLineBlockers>>,
     mut works: Option<ResMut<PowerLineWorksBook>>,
 ) {
     let (Some(mut snap), Some(mut graph)) = (snap, graph) else {
         commands.clear();
         return;
     };
+    let empty = Vec::new();
+    let blocked = blockers.as_ref().map(|b| b.metres.as_slice()).unwrap_or(&empty);
     for cmd in commands.read() {
+        let points = super::routing::route_power_xz(cmd.from_m, cmd.to_m, blocked, 1.0);
         let mut placement = ActivePowerLinePlacement::default();
-        placement.generated_segments.push(PowerLineSegmentPreview {
-            start: Vec3::new(cmd.from_m.x, 0.0, cmd.from_m.y),
-            end: Vec3::new(cmd.to_m.x, 0.0, cmd.to_m.y),
-            valid: true,
-        });
+        for w in points.windows(2) {
+            placement.generated_segments.push(PowerLineSegmentPreview {
+                start: Vec3::new(w[0].x, 0.0, w[0].y),
+                end: Vec3::new(w[1].x, 0.0, w[1].y),
+                valid: true,
+            });
+        }
         let who = PowerCommitOwner { owner: OwnerId(cmd.owner_slot), metres_per_unit: 1.0 };
         commit_power_line_for_owner(
             &mut placement,
@@ -282,7 +288,7 @@ mod tests {
             }
             let id = 100 + i as u64;
             s.edges.push(UtilityLink { id, head: (*a).into(), tail: (*b).into(), utility_type: "power".into() });
-            s.power_lines.push(PowerLine { link_id: id, voltage: *v });
+            s.power_lines.push(PowerLine { link_id: id, voltage: *v, owner_slot: 0 });
         }
         s
     }

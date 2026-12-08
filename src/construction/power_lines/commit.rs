@@ -122,8 +122,7 @@ fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str) {
     });
     snap.power_lines.push(PowerLine {
         link_id: id_a,
-        voltage,
-    });
+        voltage, owner_slot: 0 });
     let id_b = next_link_id(snap);
     snap.edges.push(UtilityLink {
         id: id_b,
@@ -133,8 +132,7 @@ fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str) {
     });
     snap.power_lines.push(PowerLine {
         link_id: id_b,
-        voltage,
-    });
+        voltage, owner_slot: 0 });
 }
 
 /// Enqueue graph edges for each valid preview segment; rehydrates [`UtilityGraph`].
@@ -237,7 +235,11 @@ pub fn commit_power_segments(
             tail: tail_key.clone(),
             utility_type: "power".into(),
         });
-        snap.power_lines.push(PowerLine { link_id, voltage });
+        snap.power_lines.push(PowerLine {
+            link_id,
+            voltage,
+            owner_slot: owner.0,
+        });
         if let Some(book) = works.as_mut() {
             register_power_link_works(
                 book,
@@ -377,8 +379,7 @@ mod tests {
             }],
             power_lines: vec![PowerLine {
                 link_id: 10,
-                voltage: VoltageClass::High,
-            }],
+                voltage: VoltageClass::High, owner_slot: 0 }],
             water_pipes: vec![],
         };
         let mut placement = ActivePowerLinePlacement::default();

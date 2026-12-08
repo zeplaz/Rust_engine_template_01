@@ -3,6 +3,7 @@
 //! Esc follows the line-tool cascade in `build_mode::apply_build_escape_cancel`: Esc1 pins the
 //! tail, Esc2 clears the path, Esc3 drops the tool.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -24,7 +25,7 @@ use crate::construction::roads::cursor_world_on_map;
 
 use super::commit::commit_power_line_to_utility_graph_with_works;
 use super::placement::{ActivePowerLinePlacement, PowerLineRoutingMode};
-use super::routing::regenerate_power_line_segments;
+use super::routing::{regenerate_power_line_segments_avoiding, PowerLineBlockers};
 use super::snap::{snap_label_for_voltage, snap_power_endpoint, PowerSnapTarget};
 use super::works::PowerLineWorksBook;
 
@@ -115,11 +116,12 @@ pub fn power_line_routing_mode_hotkey_system(
             placement.routing_mode.cycle()
         };
         placement.grid_snap = placement.routing_mode == PowerLineRoutingMode::Orthogonal90;
-        placement.generated_segments = regenerate_power_line_segments(
+        placement.generated_segments = regenerate_power_line_segments_avoiding(
             &placement.control_points,
             None,
             placement.routing_mode,
             placement.grid_snap,
+            &placement.blockers_tiles,
         );
     }
 }
@@ -132,9 +134,13 @@ pub fn update_power_line_path_preview_system(
     map_vp: Res<SimulationMapViewport>,
     params: Res<WorldGenParams>,
     graph: Option<Res<UtilityGraph>>,
+    blockers: Option<Res<PowerLineBlockers>>,
     mut placement: ResMut<ActivePowerLinePlacement>,
     pointer_gate: Option<Res<SimulationMapPointerGate>>,
 ) {
+    if let Some(b) = blockers.as_deref() {
+        placement.set_blockers_metres(&b.metres);
+    }
     if !power_line_tool_active(tool.tool) {
         placement.generated_segments.clear();
         return;
@@ -156,7 +162,7 @@ pub fn update_power_line_path_preview_system(
     };
     // PG-1: live rubber-band always (no Ctrl).
     let cursor = cursor_world_on_map(
-        &window,
+        window,
         pointer_gate.as_deref(),
         authority.as_deref(),
         desired.as_ref(),
@@ -182,11 +188,12 @@ pub fn update_power_line_path_preview_system(
             );
         }
     }
-    placement.generated_segments = regenerate_power_line_segments(
+    placement.generated_segments = regenerate_power_line_segments_avoiding(
         &placement.control_points,
         cursor,
         placement.routing_mode,
         placement.grid_snap,
+        &placement.blockers_tiles,
     );
 }
 
@@ -338,23 +345,63 @@ pub(crate) fn apply_power_line_click(
     }
 }
 
+/// Pointer / keyboard / tool inputs for power-line pathing.
+#[derive(SystemParam)]
+pub struct PowerLinePathDevices<'w, 's> {
+    tool: Res<'w, ActiveBuildTool>,
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    time: Res<'w, Time<Real>>,
+    win: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    pointer_gate: Option<Res<'w, SimulationMapPointerGate>>,
+    clicks: Local<'s, PowerClicks>,
+}
+
+/// Camera / map projection reads for power-line pathing.
+#[derive(SystemParam)]
+pub struct PowerLinePathMapReads<'w> {
+    authority: Option<Res<'w, ViewProjectionAuthority>>,
+    desired: Res<'w, MapCameraDesiredRes>,
+    map_vp: Res<'w, SimulationMapViewport>,
+    params: Res<'w, WorldGenParams>,
+}
+
+/// Placement / graph / works writers for power-line pathing.
+#[derive(SystemParam)]
+pub struct PowerLinePathWriters<'w> {
+    placement: ResMut<'w, ActivePowerLinePlacement>,
+    snap_res: ResMut<'w, UtilityNetworkSnapshotResource>,
+    graph: ResMut<'w, UtilityGraph>,
+    works: ResMut<'w, PowerLineWorksBook>,
+}
+
 pub fn power_line_path_input_system(
-    tool: Res<ActiveBuildTool>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time<Real>>,
-    win: Query<&Window, With<PrimaryWindow>>,
-    authority: Option<Res<ViewProjectionAuthority>>,
-    desired: Res<MapCameraDesiredRes>,
-    map_vp: Res<SimulationMapViewport>,
-    params: Res<WorldGenParams>,
-    mut placement: ResMut<ActivePowerLinePlacement>,
-    mut snap_res: ResMut<UtilityNetworkSnapshotResource>,
-    mut graph: ResMut<UtilityGraph>,
-    mut works: ResMut<PowerLineWorksBook>,
-    pointer_gate: Option<Res<SimulationMapPointerGate>>,
-    mut clicks: Local<PowerClicks>,
+    devices: PowerLinePathDevices,
+    map: PowerLinePathMapReads,
+    writers: PowerLinePathWriters,
 ) {
+    let PowerLinePathDevices {
+        tool,
+        buttons,
+        keys,
+        time,
+        win,
+        pointer_gate,
+        mut clicks,
+    } = devices;
+    let PowerLinePathMapReads {
+        authority,
+        desired,
+        map_vp,
+        params,
+    } = map;
+    let PowerLinePathWriters {
+        mut placement,
+        mut snap_res,
+        mut graph,
+        mut works,
+    } = writers;
+
     if !power_line_tool_active(tool.tool) {
         return;
     }
@@ -377,11 +424,12 @@ pub fn power_line_path_input_system(
         if placement.control_points.is_empty() {
             placement.snap_from.clear();
         }
-        placement.generated_segments = regenerate_power_line_segments(
+        placement.generated_segments = regenerate_power_line_segments_avoiding(
             &placement.control_points,
             None,
             placement.routing_mode,
             placement.grid_snap,
+            &placement.blockers_tiles,
         );
         return;
     }
@@ -393,7 +441,7 @@ pub fn power_line_path_input_system(
         return;
     };
     let Some(raw) = cursor_world_on_map(
-        &window,
+        window,
         pointer_gate.as_deref(),
         authority.as_deref(),
         desired.as_ref(),
@@ -437,11 +485,12 @@ pub fn power_line_path_input_system(
             placement.snap_from.clear();
             placement.snap_to.clear();
         }
-        placement.generated_segments = regenerate_power_line_segments(
+        placement.generated_segments = regenerate_power_line_segments_avoiding(
             &placement.control_points,
             None,
             placement.routing_mode,
             placement.grid_snap,
+            &placement.blockers_tiles,
         );
     }
 }
@@ -538,11 +587,12 @@ mod power_line_tool_state_tests {
         let (mut placement, _) = placed_path(&[p(2.5, 2.5), p(10.5, 2.5)]);
         let placed = placement.generated_segments.len();
         // Live tail out to the cursor.
-        placement.generated_segments = regenerate_power_line_segments(
+        placement.generated_segments = regenerate_power_line_segments_avoiding(
             &placement.control_points,
             Some(p(10.5, 20.5)),
             placement.routing_mode,
             placement.grid_snap,
+            &placement.blockers_tiles,
         );
         assert!(placement.generated_segments.len() > placed);
         placement.regenerate_placed_segments();

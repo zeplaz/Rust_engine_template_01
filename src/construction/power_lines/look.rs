@@ -156,5 +156,7 @@ mod tests {
     fn poles_stage_hides_cable() {
         assert!(!draw_cable_for_stage(Some(PowerWorksStage::Poles)));
         assert!(draw_cable_for_stage(Some(PowerWorksStage::Live)));
+        assert!(draw_poles_for_stage(Some(PowerWorksStage::Poles)));
+        assert!(draw_poles_for_stage(None));
     }
 }

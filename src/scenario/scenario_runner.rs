@@ -41,11 +41,15 @@ impl Plugin for ScenarioRunnerPlugin {
                 super::standing_haul::run_scenario_standing_haul_system,
                 super::unlock_research::run_unlock_research_step_system,
                 super::launch_salvo::run_launch_salvo_step_system,
+                super::tie_grids::run_tie_grids_step_system,
+                super::operate_switch::run_operate_switch_step_system,
+                super::operate_switch::resolve_pending_normally_open_tie_system,
                 drain_script_steps,
             )
                 .chain()
                 .in_set(ScenarioScriptSystemSet::DrainScenarioSteps),
         );
+        app.init_resource::<super::operate_switch::PendingNormallyOpenTie>();
         app.add_systems(
             Update,
             (

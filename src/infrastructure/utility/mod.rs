@@ -52,6 +52,20 @@ pub struct UtilityLink {
 pub struct PowerLine {
     pub link_id: u64,
     pub voltage: VoltageClass,
+    /// Faction that committed the line (PG-14). Missing in old snaps → 0.
+    #[serde(default)]
+    pub owner_slot: u8,
+}
+
+impl PowerLine {
+    #[must_use]
+    pub fn new(link_id: u64, voltage: VoltageClass) -> Self {
+        Self {
+            link_id,
+            voltage,
+            owner_slot: 0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -95,8 +109,7 @@ mod tests {
             }],
             power_lines: vec![PowerLine {
                 link_id: 1,
-                voltage: VoltageClass::Medium,
-            }],
+                voltage: VoltageClass::Medium, owner_slot: 0 }],
             water_pipes: vec![],
         };
         let ron = ron::ser::to_string(&snap).unwrap();

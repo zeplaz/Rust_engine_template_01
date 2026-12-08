@@ -300,17 +300,23 @@ fn apply_fire_actions(
             }
             FireAction::RequestWxOverride {
                 package_id,
-                enabled: _,
+                enabled,
             } => {
-                ui.wx_override_pending = Some(package_id.clone());
+                ui.wx_override_pending = Some((package_id.clone(), *enabled));
             }
             FireAction::ConfirmWxOverride {
                 package_id,
                 enabled,
             } => {
+                let enabled = ui
+                    .wx_override_pending
+                    .as_ref()
+                    .filter(|(id, _)| id == package_id)
+                    .map(|(_, e)| *e)
+                    .unwrap_or(*enabled);
                 intents.push(StrikePackageIntent::OverrideWeatherHold {
                     package_id: package_id.clone(),
-                    enabled: *enabled,
+                    enabled,
                 });
                 ui.wx_override_pending = None;
             }
@@ -1369,7 +1375,7 @@ fn build_editor(
             }
         });
 
-        if ui.wx_override_pending.as_deref() == Some(pid.as_str()) {
+        if ui.wx_override_pending.as_ref().is_some_and(|(id, _)| id.as_str() == pid) {
             let cost = crate::combat::fire_mission::WeatherConsequence::from_severity(
                 pkg.domain_type,
                 pkg.weather_severity,
@@ -1403,6 +1409,11 @@ fn build_editor(
                     look.bevy_primary_text(),
                     pt,
                 );
+                let confirm_enabled = ui
+                    .wx_override_pending
+                    .as_ref()
+                    .map(|(_, e)| *e)
+                    .unwrap_or(true);
                 chip(
                     bar,
                     look,
@@ -1410,7 +1421,7 @@ fn build_editor(
                     "CONFIRM",
                     FireAction::ConfirmWxOverride {
                         package_id: pid.clone(),
-                        enabled: true,
+                        enabled: confirm_enabled,
                     },
                 );
                 chip(bar, look, font, "CANCEL", FireAction::CancelWxOverride);
@@ -1480,7 +1491,7 @@ fn build_editor(
         .with_children(|grid| {
             let cols = grid_columns(pkg.domain_type);
             spawn_sheet_row(grid, look, pt, true, |row| {
-                for (i, col) in cols.iter().enumerate() {
+                for col in cols.iter() {
                     sheet_cell(
                         row,
                         look,
@@ -1489,11 +1500,11 @@ fn build_editor(
                         col.flex,
                         col.label,
                         look.bevy_text_muted(),
-                        i + 1 < cols.len(),
+                        true,
                         true,
                     );
                 }
-                sheet_cell(row, look, font, pt, 1.8, "", look.bevy_text_muted(), false, true);
+                sheet_cell(row, look, font, pt, SHEET_ACTIONS_FLEX, "", look.bevy_text_muted(), false, true);
             });
             for t in &pkg.targets {
                 let lock = if t.row_status.is_locked() { "L" } else { "" };
@@ -1513,7 +1524,7 @@ fn build_editor(
                 let continuous = t.continuous;
                 let locked = t.row_status.is_locked();
                 spawn_sheet_row(grid, look, pt, false, |row| {
-                    for (i, (col, text)) in cols.iter().zip(cells.iter()).enumerate() {
+                    for (col, text) in cols.iter().zip(cells.iter()) {
                         sheet_cell(
                             row,
                             look,
@@ -1522,22 +1533,28 @@ fn build_editor(
                             col.flex,
                             text,
                             look.bevy_primary_text(),
-                            i + 1 < cols.len(),
+                            true,
                             false,
                         );
                     }
-                    row.spawn(Node {
-                        flex_grow: 1.8,
-                        flex_basis: Val::Px(0.0),
-                        flex_direction: FlexDirection::Row,
-                        column_gap: Val::Px(3.0),
-                        align_items: AlignItems::Center,
-                        justify_content: JustifyContent::FlexEnd,
-                        padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
-                        min_height: Val::Px(pt + 10.0),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    })
+                    // Same flex box as `sheet_cell` so Ord/Target/… rules line up with the header;
+                    // chips live inside and must not widen this column.
+                    row.spawn((
+                        Node {
+                            flex_grow: SHEET_ACTIONS_FLEX,
+                            flex_shrink: 1.0,
+                            flex_basis: Val::Px(0.0),
+                            min_width: Val::Px(22.0),
+                            flex_direction: FlexDirection::Row,
+                            column_gap: Val::Px(3.0),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::FlexEnd,
+                            padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
+                            overflow: Overflow::clip(),
+                            ..default()
+                        },
+                        BorderColor::all(sheet_rule(look)),
+                    ))
                     .with_children(|actions| {
                         if !locked {
                             chip(
@@ -1593,6 +1610,9 @@ struct SheetCol {
     label: &'static str,
     flex: f32,
 }
+
+/// Trailing actions column — must match header `sheet_cell` flex so rules stay vertical.
+const SHEET_ACTIONS_FLEX: f32 = 1.8;
 
 fn grid_columns(d: FireDomain) -> &'static [SheetCol] {
     match d {

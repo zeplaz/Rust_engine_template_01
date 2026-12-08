@@ -196,6 +196,32 @@ pub enum ScenarioStep {
         #[serde(default)]
         warhead: Option<String>,
     },
+    /// PG-11 — interconnector: an HV line between the closest operational substations of two
+    /// faction slots, through the power-line request funnel. Waits until both slots have one.
+    /// Applied by `tie_grids::run_tie_grids_step_system`.
+    TieGrids {
+        slot_a: u8,
+        slot_b: u8,
+        /// When true (default for the town proof), the line stands built with no works bill
+        /// (`PowerLineSource::Prebuilt`). When false, it is billed to `slot_a` like a player line.
+        #[serde(default = "default_tie_stand_built")]
+        stand_built: bool,
+        /// When true, the new HV link is registered as a normally-open switch (islands stay
+        /// separate until [`ScenarioStep::OperateSwitch`] closes it).
+        #[serde(default)]
+        normally_open: bool,
+    },
+    /// PG-13 — close or open the HV interconnect between two faction slots' substations.
+    OperateSwitch {
+        slot_a: u8,
+        slot_b: u8,
+        /// true = close (conduct), false = open.
+        close: bool,
+    },
+}
+
+fn default_tie_stand_built() -> bool {
+    true
 }
 
 fn default_attacker_faction() -> u8 {

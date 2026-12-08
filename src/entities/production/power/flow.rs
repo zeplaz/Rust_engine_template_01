@@ -497,7 +497,7 @@ mod tests {
     fn line(id: u64, a: &str, b: &str) -> (UtilityLink, PowerLine) {
         (
             UtilityLink { id, head: a.into(), tail: b.into(), utility_type: "power".into() },
-            PowerLine { link_id: id, voltage: VoltageClass::Medium },
+            PowerLine { link_id: id, voltage: VoltageClass::Medium, owner_slot: 0 },
         )
     }
 

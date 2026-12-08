@@ -2,6 +2,7 @@
 
 use bevy::prelude::*;
 
+use super::routing::PowerBlockRect;
 use crate::infrastructure::VoltageClass;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -62,6 +63,8 @@ pub struct ActivePowerLinePlacement {
     /// control points stay so "Build line" / Enter can commit (same contract as
     /// `ActiveRoadPlacement::snake_suppressed`). A new map click resumes the tail.
     pub snake_suppressed: bool,
+    /// Building footprints in the line tool's tile frame (refreshed from [`super::routing::PowerLineBlockers`]).
+    pub blockers_tiles: Vec<PowerBlockRect>,
 }
 
 impl Default for ActivePowerLinePlacement {
@@ -75,6 +78,7 @@ impl Default for ActivePowerLinePlacement {
             snap_from: String::new(),
             snap_to: String::new(),
             snake_suppressed: false,
+            blockers_tiles: Vec::new(),
         }
     }
 }
@@ -88,13 +92,23 @@ impl ActivePowerLinePlacement {
         self.snake_suppressed = false;
     }
 
+    /// Copy metre blockers into the tool's tile frame.
+    pub fn set_blockers_metres(&mut self, metres: &[PowerBlockRect]) {
+        let t = TILE_METRES_GAMEPLAY;
+        self.blockers_tiles = metres
+            .iter()
+            .map(|b| PowerBlockRect::from_box(b.lo / t, b.hi / t))
+            .collect();
+    }
+
     /// Segments through the placed control points only (no cursor tail) — what a commit builds.
     pub fn regenerate_placed_segments(&mut self) {
-        self.generated_segments = super::routing::regenerate_power_line_segments(
+        self.generated_segments = super::routing::regenerate_power_line_segments_avoiding(
             &self.control_points,
             None,
             self.routing_mode,
             self.grid_snap,
+            &self.blockers_tiles,
         );
     }
 

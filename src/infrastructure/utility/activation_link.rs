@@ -297,8 +297,7 @@ mod tests {
             // Real gate: HV feeder into an LV-only spur without a bridge.
             power_lines: vec![PowerLine {
                 link_id: 1,
-                voltage: VoltageClass::High,
-            }],
+                voltage: VoltageClass::High, owner_slot: 0 }],
             water_pipes: vec![],
         };
         let graph = hydrate_utility_graph_from_snapshot(&snap);
@@ -331,12 +330,10 @@ mod tests {
             power_lines: vec![
                 PowerLine {
                     link_id: 1,
-                    voltage: VoltageClass::High,
-                },
+                    voltage: VoltageClass::High, owner_slot: 0 },
                 PowerLine {
                     link_id: 2,
-                    voltage: VoltageClass::Low,
-                },
+                    voltage: VoltageClass::Low, owner_slot: 0 },
             ],
             water_pipes: vec![],
         };
@@ -377,12 +374,10 @@ mod tests {
             power_lines: vec![
                 PowerLine {
                     link_id: 1,
-                    voltage: VoltageClass::High,
-                },
+                    voltage: VoltageClass::High, owner_slot: 0 },
                 PowerLine {
                     link_id: 2,
-                    voltage: VoltageClass::Low,
-                },
+                    voltage: VoltageClass::Low, owner_slot: 0 },
             ],
             water_pipes: vec![],
         };
@@ -420,12 +415,10 @@ mod tests {
             power_lines: vec![
                 PowerLine {
                     link_id: 1,
-                    voltage: VoltageClass::High,
-                },
+                    voltage: VoltageClass::High, owner_slot: 0 },
                 PowerLine {
                     link_id: 2,
-                    voltage: VoltageClass::Low,
-                },
+                    voltage: VoltageClass::Low, owner_slot: 0 },
             ],
             water_pipes: vec![],
         };
@@ -461,8 +454,7 @@ mod tests {
                 to: 1,
                 link_id: 9,
                 throughput: 1.0,
-                voltage: VoltageClass::Medium,
-            }],
+                voltage: VoltageClass::Medium, owner_slot: 0 }],
             hydrated_from_snapshot: true,
         };
         assert!(powered_utility_node_ids(&graph, &HashSet::new()).is_empty());

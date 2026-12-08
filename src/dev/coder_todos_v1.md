@@ -1,6 +1,6 @@
 # Open work board
 
-**Updated:** 2026-12-02 · **Branch:** `master` · **Bevy 0.20**.
+**Updated:** 2026-12-07 · **Branch:** `master` · **Bevy 0.20**.
 
 Only work still **to do** or **partly done** lives here. Each row links the plan that owns the detail.
 When a row is finished, move it (with date / commit) to the done log:
@@ -10,6 +10,53 @@ When a row is finished, move it (with date / commit) to the done log:
 - How to check a run: [`AGENTS.md`](../../AGENTS.md) "Review path" (`sim_run_dump.json` → `tools/sim_review/score_dump.py`).
 
 Status words: **OPEN** not started · **PARTIAL** some of it shipped (what is left is written) · **BLOCKED** needs something outside the code · **PARKED** waiting on a decision.
+
+### Top priority (12-07) — power to feature completion
+
+**Pick this first.** Plan: [`plan_power_grid_v2.md`](plan_power_grid_v2.md) §2b, phases PG-11 … PG-20.
+Scenario on disk: `assets/scenarios/tests/dam_valley_power_town.scenario.ron`.
+**Close rule:** town playcheck numbers close a phase, never a lib test alone. Charts land in `charts/power/power_town/`.
+
+#### Honest status (12-07 late)
+
+| Phase | Status | Landed | Still open |
+|:---|:---|:---|:---|
+| **PG-12** distribution | **DONE** | Valley dumps xfmr×4 + sub×2; LV/MV/HV > 0; stage charts; 1 m route + corner compress | — |
+| **PG-11** test town | **PARTIAL** | Playchecks `210532`/`221326`/`001844`; chart readability pass (grid-0 card) | Overload stage (PG-18); orphan plant island |
+| **PG-13** switching | **PARTIAL** | Book + OperateSwitch; dump `switches` + chart glyphs | Orphan plant island (3600) keeps live≥2 |
+| **PG-14** owners | **PARTIAL** | `owner_slot` stamped; island `owners[]` + `interconnect_mw` in dump/chart title | Owner ring colour on map markers |
+| **PG-19** dump + charts | **PARTIAL** | Network + `_grids` page + primary zoom; switches/owners | `power_events` ring + split/merge strip |
+| **PG-15** one model | **PARTIAL** | Flow overload emit only in plugin; legacy `emit_grid_overload_signals` removed from chain | Delete rebuild/recalc; migrate spatial_district + e2e |
+| **PG-16…18, PG-20** | **OPEN** | — | As in plan §2b |
+
+#### Work loop (every round — do not wait for a check-in)
+
+```text
+code  →  playtest (heavy.ps1 playcheck / dump)  →  update board + reports
+      →  iterate charts + fixes from evidence  →  only then next round
+```
+
+#### Next rounds (do in order)
+
+```text
+R1  Close PG-11/12 on the real valley     ✓
+R2  PG-13 switching (normally-open tie)   ✓ code; glyphs in chart
+R3  PG-14 owners + interconnect report    ✓ dump owners + interconnect_mw
+R4  PG-19 dump + stage/event charts       ← switches/owners landed; events strip next
+R5  PG-15 one model                       ← legacy emit off; rebuild still transitional
+R6  PG-16 fuel → PG-17 lights → PG-18 scale
+R7  PG-20 AI grid keeping + final playcheck
+```
+
+| Round | Work | Exit (town playcheck / charts) |
+|:---|:---|:---|
+| **R1** | (a) `playcheck` / sim dump on `dam_valley_power_town` — fix dry spots / settle / TieGrids billing if they fail. (b) Stage dumps → `power_network` panels into `charts/power/power_town/` (P0…P3). (c) One-line cards name MV + xfmr; yard loading bars. (d) Board: mark PG-12 DONE only when dump shows xfmr > 0 and LV/MV/HV lengths > 0; PG-11 stays PARTIAL until R2/R6 fill the missing stages. | `charts/power/power_town/p0…p3_network.png`; dump islands ≥ 2 at P0, 1 after tie; served > 0 both owners |
+| **R2** | `PowerSwitchBook` (Closed/Open/Tripped/LockedOut, normally-open); `PowerSwitchRequest`; trips write the same book; scenario `OperateSwitch`; attach book opens non-Closed; rewrite town timeline: open tie at start → close at P1 → open after strike. Chart: switch glyphs. | Opening the tie splits islands in one pass; dump `switches`; chart shows open/closed |
+| **R3** | Stamp `owner_slot` on edges + yard nodes at commit; islands list owners; interconnect MW across mixed-owner link. Chart: owner ring (field stays connectivity). | Dump two owners; post-tie island lists both; interconnect callout on chart |
+| **R4** | Dump: link ids, node kinds, yard loading, tripped, switches, owners, `power_events` ring. Charts: stage grid from R1 dumps; island split/merge strip. | Operator can name each split from the chart alone |
+| **R5** | Classify legacy `ElectricalGrid` chain (cleanup skill); move thermal / `GridOverloadEvent` onto flow loading; fix or justify load-ratio derate; delete radius-era systems. | No `ElectricalGrid` system in `PowerRuntimePlugin`; overload UX from flow |
+| **R6** | PG-16 fuel cover gates thermal MW → PG-17 night/ops/toast read served share → PG-18 catalog MW + `power_ratings.ron` + overload stage in town. | Cut coal haul → gas peaks; shed load dark at night; overload trips from RON ratings |
+| **R7** | PG-20 AI adds plant when short, repairs yards first, operates switches; full town playcheck + chart pack; move closed rows to done log. | AI faction served > 0.8 after strike repair; board rows closed |
 
 ### Next wave (12-02 evening) — parallel lanes, no shared files
 
@@ -25,7 +72,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 | **B — render** | **DX-3** GPU trees **after** U-2 lands the shared cull, **or** **DX-4** debris if U-2 owns the kernel | DX-2/5 done | `render/pixel_world` |
 | **APS side** | **V2** bind civ_truck atlas → `truck_view` · close S1 promote gates | Studio Vehicles tab exists; engine still proxies | `presentation/truck_view`, registry |
 | **Research / eng** | **PLAN-ENGINEERING-QUALITY-FLOWS** EQ-0…5 **ADOPTED** 12-02 | Hybrid DP flows + doctrine + Eng window/tray | `research/engineering.rs`, `gui/hud/engineering_console.rs` |
-| **Ops residual** | dam `perf.debug.*` baseline compare · bridge/powerhouse eye · #24 warnings | cheap, operator-gated | playcheck / lib warnings |
+| **Ops residual** | dam `perf.debug.*` baseline compare · bridge/powerhouse eye | cheap, operator-gated | playcheck |
 
 **Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-2/U-5). DR-1 flights + DR-0 catalog landed.
 
@@ -38,7 +85,7 @@ Entry slices closed earlier today: play-review trucks/minimap/Diag · site_upgra
 | 36 | Voxel damage queue | [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) · §3 | **DONE** 12-01 — VD-0…8 + D2/D3; VD-1 parked; vehicle shells → #39; DF-10 re-capture residual |
 | — | Play-review residual (hydro upgrade funnel + glyph + catalog prune) | §2 below | **DONE** 12-02 |
 | 40–46 | New programs (render extras, UI polish, physics, world scale, 3D units, air defence, drones) — lanes + pickup order | §3.0 | **OPEN** — entry slices largely landed 12-02; **next wave** = UI-3→UI-2 · PH-1 · AD-1(+DR-0) · U-2 · truck_view V2 (see § Next wave) |
-| 24 | Warnings clean + push | — | **PARTIAL** 12-04 — 59 → 35: unused imports / mut / attr / must-use fixed. Left: 24 dead fns / consts / fields (classify before delete), 3 glam projection deprecations, 1 deprecated FoW seed call, 1 visibility, 1 noop clone in a routes test |
+| 24 | Warnings clean + push | [`plan_compile_warnings_v2.md`](plan_compile_warnings_v2.md) · v3 · [`plan_compile_warnings_v4.md`](plan_compile_warnings_v4.md) | **DONE** rustc 0/0 · clippy auto **1099→920** · **Round 3 CLOSED** TMA **302→259** (no 15+ arity left; worst now 14). Residual ≤14 deferred |
 
 ## 2. Fixes found 2026-12-01 (DamFlood play review)
 

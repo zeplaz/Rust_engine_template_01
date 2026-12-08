@@ -5,6 +5,7 @@ mod cut_input;
 mod damage;
 mod ghost;
 pub mod grid_builders;
+pub mod player_hookup;
 #[cfg(test)]
 mod grid_e2e_tests;
 pub mod hookup;
@@ -43,27 +44,26 @@ pub use repair::{
 };
 
 pub use commit::{
-    commit_power_line_for_owner, commit_power_line_to_utility_graph,
-    commit_power_line_to_utility_graph_with_works, commit_power_segments, node_key_for_world,
-    node_metres_from_key, rehydrate_power_graph, PowerCommitOwner,
+    commit_power_line_to_utility_graph, commit_power_line_to_utility_graph_with_works,
+    commit_power_segments, node_key_for_world, node_metres_from_key,
 };
 pub use service_drop::{
-    drain_power_service_drops_system, plan_service_drop, queue_service_drops_for_new_sites_system,
-    PowerServiceDropCommand, ServiceDropPlan, ServiceDropSource, SERVICE_DROP_MAX_M,
+    drain_power_service_drops_system, queue_service_drops_for_new_sites_system,
+    PowerServiceDropCommand,
 };
 pub use hookup::{
     drop_voltage_for, plan_power_hookup, GridLoad, GridSite, GridYard, HookupAction, HookupTuning,
-    HookupView,
+    HookupView, YardKind,
 };
 pub use grid_builders::{
     hookup_commands, lay_prebuilt_power_grid_system, site_box_m, site_grid_role, PowerHookupInputs,
-    PrebuiltInfrastructure, SiteGridRole, SUBSTATION_CATALOG,
+    PrebuiltInfrastructure, SiteGridRole, SUBSTATION_CATALOG, TRANSFORMER_CATALOG,
 };
 pub use hookup::place_site_beside;
 pub use request::{
-    apply_power_line_requests_system, segments_for_points_m, PowerGridBuildLog, PowerLineRequest,
-    PowerLineSource,
+    apply_power_line_requests_system, PowerGridBuildLog, PowerLineRequest, PowerLineSource,
 };
+pub use routing::{route_power_xz, PowerBlockRect, PowerLineBlockers};
 pub use register::{
     building_node_key, register_utility_building_on_graph,
     register_utility_buildings_on_graph_system,
@@ -80,8 +80,9 @@ pub use input::{
     sync_power_line_preview_overlay_system, update_power_line_path_preview_system,
 };
 pub use look::{
-    draw_cable_for_stage, intermediate_pole_tiles, pole_height_3d, pole_mark_size,
-    sag_amount_2d, sag_amount_3d, sag_polyline_2d, sag_polyline_3d, CABLE_SAG_SAMPLES,
+    draw_cable_for_stage, draw_poles_for_stage, intermediate_pole_tiles, pole_height_3d,
+    pole_mark_size, sag_amount_2d, sag_amount_3d, sag_polyline_2d, sag_polyline_3d,
+    CABLE_SAG_SAMPLES,
 };
 pub use placement::{ActivePowerLinePlacement, PowerLineRoutingMode, PowerPathSummary};
 

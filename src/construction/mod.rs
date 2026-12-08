@@ -5,7 +5,6 @@
 
 mod blueprint_preset;
 mod build_commit;
-mod build_footprint_overlay;
 mod build_ghost;
 mod build_interaction;
 mod build_mode;
@@ -116,8 +115,8 @@ pub use dam_barrier::{
     centred_span_footprint, dam_integrity_progress_system,
     release_barrier_of_removed_dams_system, publish_dam_column_crests_system, dam_face_velocities_m_s,
     dam_column_crest_fraction,
-    derate_turbines_from_dam_damage_system, dam_kind_site_suitable, dam_spans_banks,
-    dam_powerhouse_tiles,
+    derate_turbines_from_dam_damage_system, flood_damage_dam_powerhouse_system,
+    dam_kind_site_suitable, dam_spans_banks, dam_powerhouse_tiles,
     erode_dam_columns_by_flow, widen_breach_notch_along_span,
     install_barrier_from_operational_dam_system, leak_flow_from_integrity,
     mirror_dam_control_to_barrier_system, DamBody, DamControl, DamControlRequest, DamKind,
@@ -281,9 +280,10 @@ pub use mock_shapes_menu::draw_mock_shapes_submenu;
 pub use pending_construction::{PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind};
 pub use power_lines::{
     commit_power_segments, plan_power_hookup, drop_voltage_for, node_metres_from_key, GridLoad, GridSite, GridYard,
-    HookupAction, HookupTuning, HookupView, PowerGridBuildLog, PowerLineRequest, PowerLineSource,
-    hookup_commands, place_site_beside, site_box_m, site_grid_role, PowerHookupInputs, PrebuiltInfrastructure,
-    SiteGridRole, SUBSTATION_CATALOG,
+    HookupAction, HookupTuning, HookupView, PowerBlockRect, PowerGridBuildLog, PowerLineBlockers,
+    PowerLineRequest, PowerLineSource, hookup_commands, place_site_beside, route_power_xz, site_box_m,
+    site_grid_role, PowerHookupInputs, PrebuiltInfrastructure, SiteGridRole, YardKind, SUBSTATION_CATALOG,
+    TRANSFORMER_CATALOG,
 };
 pub use power_lines::{
     building_node_key, commit_power_line_to_utility_graph, cut_power_line_segment,
@@ -300,7 +300,7 @@ pub use power_lines::{
     commit_power_line_to_utility_graph_with_works, power_line_conduct_fraction,
     supply_power_works_system, sync_power_works_sites_system,
     PowerRepairQueue, POWER_REPAIR_PARTS_PER_SEGMENT, POWER_REPAIR_TICKS_PER_JOB,
-    draw_cable_for_stage, intermediate_pole_tiles, pole_height_3d, pole_mark_size,
+    draw_cable_for_stage, draw_poles_for_stage, intermediate_pole_tiles, pole_height_3d, pole_mark_size,
     sag_amount_2d, sag_amount_3d, sag_polyline_2d, sag_polyline_3d, CABLE_SAG_SAMPLES,
     PowerWorksStage,
     blocked_links_from_destroyed_nodes, damage_power_node, knockout_power_node,
@@ -409,6 +409,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<ActiveRoadPlacement>()
             .init_resource::<ActiveRailPlacement>()
             .init_resource::<ActivePowerLinePlacement>()
+            .init_resource::<crate::construction::PowerLineBlockers>()
             .init_resource::<crate::construction::PowerLineDamageBook>()
             .init_resource::<crate::construction::PowerNodeDamageBook>()
             .init_resource::<crate::construction::PowerLineWorksBook>()
@@ -603,13 +604,17 @@ impl Plugin for BuildPlanningPlugin {
                 Update,
                 (
                     sync_power_line_from_build_tool,
-                    update_power_line_path_preview_system,
+                    power_lines::grid_builders::refresh_power_line_blockers_system,
+                    update_power_line_path_preview_system
+                        .after(power_lines::grid_builders::refresh_power_line_blockers_system),
                     sync_power_line_build_preview.after(update_power_line_path_preview_system),
                     sync_power_line_preview_overlay_system.after(sync_power_line_build_preview),
                     power_line_path_input_system.after(sync_power_line_build_preview),
                     power_line_routing_mode_hotkey_system,
                     power_lines::lay_prebuilt_power_grid_system,
-                    power_lines::apply_power_line_requests_system,
+                    power_lines::player_hookup::player_power_hookup_system,
+                    power_lines::apply_power_line_requests_system
+                        .after(power_lines::grid_builders::refresh_power_line_blockers_system),
                     power_lines::register_power_segments_from_graph_system,
                     power_lines::register_power_nodes_from_graph_system,
                     power_lines::power_node_blast_damage_system
@@ -708,13 +713,24 @@ impl Plugin for BuildPlanningPlugin {
                         .after(attach_dam_body_on_commit_system),
                     dam_integrity_progress_system
                         .after(install_barrier_from_operational_dam_system),
+                    flood_damage_dam_powerhouse_system
+                        .after(dam_integrity_progress_system)
+                        .after(attach_dam_body_on_commit_system),
                     derate_turbines_from_dam_damage_system
+                        .after(flood_damage_dam_powerhouse_system)
                         .after(dam_integrity_progress_system)
                         .after(attach_dam_body_on_commit_system),
                     apply_dam_control_requests_system
                         .before(mirror_dam_control_to_barrier_system),
                     mirror_dam_control_to_barrier_system
                         .after(derate_turbines_from_dam_damage_system),
+                    publish_dam_column_crests_system.after(dam_integrity_progress_system),
+                )
+                    .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                (
                     structural_role::ensure_default_structural_roles_system
                         .before(flood_foundation_integrity_proxy_system),
                     flood_foundation_integrity_proxy_system,
@@ -722,7 +738,6 @@ impl Plugin for BuildPlanningPlugin {
                         .after(flood_foundation_integrity_proxy_system),
                     release_barrier_of_removed_dams_system
                         .after(apply_structural_collapse_demolish),
-                    publish_dam_column_crests_system.after(dam_integrity_progress_system),
                     water_obstacles::publish_water_obstacles_system
                         .after(apply_structural_collapse_demolish),
                     destruction::drain_collapse_pending_system

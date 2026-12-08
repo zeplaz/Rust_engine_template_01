@@ -10,6 +10,7 @@ pub mod plant_definition;
 pub mod plant_profile;
 pub mod plant_registry;
 pub mod power_states;
+pub mod switches;
 pub mod systems;
 pub mod trips;
 
@@ -26,7 +27,13 @@ pub use flow::{
     ElementLoading, FlowLoad, FlowSource, IslandFlow, PowerFlowBook,
 };
 pub use dispatch::{dispatch_power_plants_system, start_up_seconds, PlantStartBook};
-pub use grid_topology::{emit_grid_overload_signals, GridOverloadEvent};
+pub use grid_topology::{
+    emit_grid_overload_from_flow_system, emit_grid_overload_signals, GridOverloadEvent,
+};
+pub use switches::{
+    apply_power_switch_requests_system, sync_trips_into_switch_book_system, PowerSwitch,
+    PowerSwitchBook, PowerSwitchRequest, PowerSwitchState,
+};
 pub use trips::{update_power_trips_system, GridElement, PowerTripBook, PowerTripEvent};
 pub use plant_definition::{CoolingIntakeSpec, NuclearFailureProfile, PlantDefinition};
 pub use plant_profile::PlantArchetype;

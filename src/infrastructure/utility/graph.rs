@@ -33,6 +33,8 @@ pub struct UtilityGraphEdge {
     pub throughput: f32,
     /// Line voltage (PG-0); cross-class hops only at sub/xfmr nodes.
     pub voltage: VoltageClass,
+    /// Faction that committed the line (PG-14).
+    pub owner_slot: u8,
 }
 
 const UTILITY_NODE_ID_BASE: u64 = 900_000;
@@ -81,6 +83,12 @@ pub fn hydrate_utility_graph_from_snapshot(snap: &UtilityNetworkSnapshot) -> Uti
         let Some(&to) = name_to_id.get(&edge.tail) else {
             continue;
         };
+        let owner_slot = snap
+            .power_lines
+            .iter()
+            .find(|p| p.link_id == edge.id)
+            .map(|p| p.owner_slot)
+            .unwrap_or(0);
         graph.power_edges.push(UtilityGraphEdge {
             from,
             to,
@@ -90,6 +98,7 @@ pub fn hydrate_utility_graph_from_snapshot(snap: &UtilityNetworkSnapshot) -> Uti
                 .get(&edge.id)
                 .copied()
                 .unwrap_or(VoltageClass::Medium),
+            owner_slot,
         });
     }
 
@@ -119,12 +128,10 @@ pub fn fixture_utility_network_snapshot() -> UtilityNetworkSnapshot {
         power_lines: vec![
             PowerLine {
                 link_id: 10,
-                voltage: VoltageClass::Medium,
-            },
+                voltage: VoltageClass::Medium, owner_slot: 0 },
             PowerLine {
                 link_id: 11,
-                voltage: VoltageClass::Medium,
-            },
+                voltage: VoltageClass::Medium, owner_slot: 0 },
         ],
         water_pipes: vec![],
     }
@@ -268,7 +275,7 @@ pub fn test_power_graph(lines: &[(&str, &str, VoltageClass)]) -> UtilityGraph {
             let id = i as u64 + 1;
             (
                 UtilityLink { id, head: (*a).into(), tail: (*b).into(), utility_type: "power".into() },
-                PowerLine { link_id: id, voltage: *v },
+                PowerLine { link_id: id, voltage: *v, owner_slot: 0 },
             )
         })
         .collect();

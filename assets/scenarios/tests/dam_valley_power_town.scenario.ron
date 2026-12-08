@@ -1,0 +1,83 @@
+(
+    schema_version: 2,
+    metadata: (
+        id: "dam_valley_power_town",
+        display_name: "Power town PG-11",
+        author: Some("PLAN-POWER-GRID-v2"),
+        description: Some("Two factions, a mid-size town each, wired at map start (plant ─HV─ substation ─MV─ transformer ─LV─ buildings). Stages: separate grids, interconnector, strike on the AI plant (its town rides the tie), strike on the player town (its island goes dark)."),
+    ),
+    // The `dam_valley` path loads the DamFlood valley (640 tiles, river along x≈320). East
+    // terrace and plant area are the player's (known dry from DF-1); the AI builds round its HQ.
+    map: Some((
+        faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
+        relations: Some("assets/configs/scenario/relations_default_v1.ron"),
+        initial_sites: [
+            // ── Slot 0 (player): coal + gas plants, an industrial edge, a terrace town.
+            (origin: (360, 280), width: 6, depth: 5, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant")),
+            (origin: (368, 290), width: 5, depth: 4, archetype: "PowerPlant", catalog_id: Some("gas_turbine_cc")),
+            (origin: (384, 280), width: 4, depth: 3, archetype: "Factory", catalog_id: Some("industrial_steel_mill")),
+            (origin: (384, 288), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            (origin: (388, 288), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            (origin: (404, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story")),
+            (origin: (410, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story")),
+            (origin: (416, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story")),
+            (origin: (422, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex")),
+            (origin: (428, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story")),
+            (origin: (404, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:highrise")),
+            (origin: (410, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story")),
+            (origin: (416, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:duplex")),
+            (origin: (422, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story")),
+            (origin: (428, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex")),
+            (origin: (438, 384), width: 5, depth: 4, archetype: "Factory", catalog_id: Some("logistics_storage_warehouse")),
+            (origin: (446, 390), width: 3, depth: 3, archetype: "Factory", catalog_id: Some("industrial_machinery_works")),
+            (origin: (438, 392), width: 3, depth: 2, archetype: "Factory", catalog_id: Some("concrete_mixer_plant")),
+            // ── Slot 1 (AI): one coal plant and a town by its HQ (208, 208).
+            (origin: (222, 222), width: 6, depth: 5, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant"), owner_slot: 1),
+            (origin: (176, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story"), owner_slot: 1),
+            (origin: (182, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story"), owner_slot: 1),
+            (origin: (188, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex"), owner_slot: 1),
+            (origin: (194, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story"), owner_slot: 1),
+            (origin: (200, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story"), owner_slot: 1),
+            (origin: (176, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:highrise"), owner_slot: 1),
+            (origin: (182, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:duplex"), owner_slot: 1),
+            (origin: (188, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story"), owner_slot: 1),
+            (origin: (194, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex"), owner_slot: 1),
+            (origin: (200, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story"), owner_slot: 1),
+            (origin: (176, 197), width: 5, depth: 4, archetype: "Factory", catalog_id: Some("logistics_storage_warehouse"), owner_slot: 1),
+            (origin: (184, 197), width: 4, depth: 3, archetype: "Factory", catalog_id: Some("industrial_steel_mill"), owner_slot: 1),
+            (origin: (191, 197), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well"), owner_slot: 1),
+            (origin: (195, 197), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well"), owner_slot: 1),
+        ],
+        // Player fire unit for the strike stages (same pad as DF-1).
+        formations: [
+            (kind: "AirDefense", tile: (180, 360), missiles: Some(6)),
+        ],
+        camera: Some((center: (300, 290), pad_tiles: 150.0)),
+        prebuilt_power_grid: true,
+    )),
+    steps: [
+        WaitUntilTick(tick: 30),
+        SetSimSpeed(speed: 10.0),
+        // Lay the HV tie early as normally-open so P0 still shows separate islands.
+        TieGrids(slot_a: 0, slot_b: 1, stand_built: true, normally_open: true),
+        SimAdvance(ticks: 60),
+        // P0: two separate grids (tie present but open).
+        MarkStage(name: "P0Separate"),
+        SimAdvance(ticks: 180),
+        // P1: close the interconnect switch → one island (snap after it conducts).
+        OperateSwitch(slot_a: 0, slot_b: 1, close: true),
+        SetSimSpeed(speed: 30.0),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "P1Tie"),
+        SimAdvance(ticks: 780),
+        // P2: strike the AI plant. With the tie live its town rides the player's plants.
+        MarkStage(name: "P2StrikeAiPlant"),
+        StrikeOrder(target_x: 225, target_z: 224, warhead: "medium"),
+        SimAdvance(ticks: 300),
+        // P3: strike the player town's centre: its transformer and drops go, the town drops out.
+        MarkStage(name: "P3StrikeTown"),
+        StrikeOrder(target_x: 416, target_z: 387, warhead: "medium"),
+        SimAdvance(ticks: 300),
+        Log(message: "PG-11 power town timeline complete"),
+    ],
+)

@@ -56,7 +56,7 @@ pub fn power_line_demolish_cut_system(
         return;
     };
     let Some(cursor) = cursor_world_on_map(
-        &window,
+        window,
         pointer_gate.as_deref(),
         authority.as_deref(),
         desired.as_ref(),
@@ -106,11 +106,10 @@ pub fn power_line_demolish_cut_system(
             continue;
         };
         let dist = dist_point_to_segment(cursor2, *from, *to);
-        if dist <= CUT_PICK_RADIUS_M {
-            if best.map(|(_, d)| dist < d).unwrap_or(true) {
+        if dist <= CUT_PICK_RADIUS_M
+            && best.map(|(_, d)| dist < d).unwrap_or(true) {
                 best = Some((edge.link_id, dist));
             }
-        }
     }
     let Some((link_id, _)) = best else {
         toast.last_message = "○ No power target here".into();

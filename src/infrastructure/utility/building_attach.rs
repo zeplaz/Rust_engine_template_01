@@ -20,7 +20,9 @@ use bevy::prelude::*;
 
 use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole};
 use crate::economy::activation::BuildingDefinitionRef;
-use crate::entities::production::power::PowerTripBook;
+use bevy::ecs::system::SystemParam;
+
+use crate::entities::production::power::{PowerSwitchBook, PowerTripBook};
 use crate::strategic::SiteFootprint;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -235,6 +237,13 @@ pub fn power_bus_for_role(role: UtilityInfrastructureRole, node_ids: Vec<u64>) -
     Some(PowerBus::new(role, node_ids))
 }
 
+/// Protection + intentional opens (same power domain — one SystemParam).
+#[derive(SystemParam)]
+pub struct PowerOpenSources<'w> {
+    pub trips: Option<Res<'w, PowerTripBook>>,
+    pub switches: Option<Res<'w, PowerSwitchBook>>,
+}
+
 /// Rebuild [`PowerAttachBook`] from the graph and power-attached buildings.
 pub fn publish_power_attach_book_system(
     utility: Option<Res<UtilityGraph>>,
@@ -242,7 +251,7 @@ pub fn publish_power_attach_book_system(
     works: Option<Res<crate::construction::PowerLineWorksBook>>,
     node_damage: Option<Res<crate::construction::PowerNodeDamageBook>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
-    trips: Option<Res<PowerTripBook>>,
+    open: PowerOpenSources,
     buildings: Query<(
         Entity,
         &Transform,
@@ -267,6 +276,12 @@ pub fn publish_power_attach_book_system(
         .as_deref()
         .map(crate::construction::PowerNodeDamageBook::destroyed_node_ids)
         .unwrap_or_default();
+    if let Some(sw) = open.switches.as_deref() {
+        book.tripped_links.extend(sw.open_link_ids());
+    }
+    if let Some(t) = open.trips.as_deref() {
+        book.tripped_links.extend(t.tripped_links());
+    }
     for (entity, tf, conn, footprint, def_ref) in &buildings {
         if conn.kind != UtilityNetworkKind::Power {
             continue;
@@ -278,8 +293,7 @@ pub fn publish_power_attach_book_system(
         let bridge = role.is_some_and(|r| r != UtilityInfrastructureRole::PowerPlant);
         // A knocked-out sub/xfmr stops conducting across its yard (PG-6).
         let knocked_out = bridge && ids.iter().any(|id| destroyed.contains(id));
-        // A tripped yard opens its bus and every feeder on its nodes.
-        let tripped = bridge && trips.as_deref().is_some_and(|t| t.yard_tripped(entity));
+        let tripped = bridge && open.trips.as_deref().is_some_and(|t| t.yard_tripped(entity));
         if tripped {
             book.tripped_yards.insert(entity);
             book.tripped_links.extend(
@@ -300,9 +314,6 @@ pub fn publish_power_attach_book_system(
         if !ids.is_empty() {
             book.attach.insert(entity, ids);
         }
-    }
-    if let Some(t) = trips.as_deref() {
-        book.tripped_links.extend(t.tripped_links());
     }
     let mut blocked = power_blocked_link_ids(
         &utility,
@@ -345,7 +356,7 @@ mod tests {
                     utility_type: "power".into(),
                 })
                 .collect(),
-            power_lines: links.iter().map(|(id, _, _, v)| PowerLine { link_id: *id, voltage: *v }).collect(),
+            power_lines: links.iter().map(|(id, _, _, v)| PowerLine { link_id: *id, voltage: *v, owner_slot: 0 }).collect(),
             water_pipes: vec![],
         })
     }

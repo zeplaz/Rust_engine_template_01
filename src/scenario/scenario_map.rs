@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use bevy::math::IVec2;
 
-use crate::ai::faction::{FactionStartConfig, LocalPlayerOwner};
+use crate::ai::faction::{FactionAiController, FactionStartConfig, LocalPlayerOwner};
+use crate::economy::logistics::orders::FactionSlot;
 use crate::combat::balance::{FrontBalance, UnitKind};
 use crate::strategic::{
     BuildSiteTile, CommitConstructionSiteEvent, FootprintTiles, LayerType, SiteArchetype, SiteId,
@@ -110,7 +111,22 @@ pub struct ScenarioInitialSiteV1 {
     /// Already standing when the map starts (default). `false` = a build order the map opens with.
     #[serde(default = "default_initial_site_built")]
     pub start_built: bool,
+    /// Faction that owns the site: 0 = the local player (default); another slot's sites belong
+    /// to that slot's AI controller, or to a plain slot owner when the slot has no AI.
+    #[serde(default)]
+    pub owner_slot: u8,
 }
+
+/// Initial sites of slots > 0, committed once the slot's owner entity is known
+/// ([`commit_scenario_faction_sites_system`]).
+#[derive(Resource, Debug, Default)]
+pub struct ScenarioFactionSites {
+    sites: Vec<(u8, CommitConstructionSiteEvent)>,
+    waited: u32,
+}
+
+/// Frames to wait for a slot's AI controller before the sites get a plain slot owner.
+pub const SCENARIO_OWNER_WAIT_FRAMES: u32 = 30;
 
 fn default_initial_site_built() -> bool {
     true
@@ -232,6 +248,7 @@ pub fn apply_scenario_map_initial_sites(
     }
     let owner = commands.spawn(Name::new("ScenarioMapPlayer")).id();
     commands.insert_resource(LocalPlayerOwner(Some(owner)));
+    let mut faction_sites = Vec::new();
     for site in &map.initial_sites {
         let Some(archetype) = parse_site_archetype(&site.archetype) else {
             warn!(
@@ -242,7 +259,7 @@ pub fn apply_scenario_map_initial_sites(
             continue;
         };
         let (ox, oz) = site.origin;
-        commit.write(CommitConstructionSiteEvent {
+        let event = CommitConstructionSiteEvent {
             site_id: SiteId::UNASSIGNED,
             owner,
             archetype,
@@ -260,7 +277,50 @@ pub fn apply_scenario_map_initial_sites(
             // A map's initial sites are its existing buildings (town, plant, base), not build
             // orders: they used to start Planned and pull the player's concrete off the dam.
             start_built: site.start_built,
-        });
+        };
+        if site.owner_slot == 0 {
+            commit.write(event);
+        } else {
+            faction_sites.push((site.owner_slot, event));
+        }
+    }
+    if !faction_sites.is_empty() {
+        commands.insert_resource(ScenarioFactionSites { sites: faction_sites, waited: 0 });
+    }
+}
+
+/// Commit [`ScenarioFactionSites`] under each slot's owner: its AI controller (the entity an AI
+/// faction commits as), else after [`SCENARIO_OWNER_WAIT_FRAMES`] a plain owner with that
+/// [`FactionSlot`].
+pub fn commit_scenario_faction_sites_system(
+    mut commands: Commands,
+    pending: Option<ResMut<ScenarioFactionSites>>,
+    controllers: Query<(Entity, &FactionAiController)>,
+    commits: Option<ResMut<Messages<CommitConstructionSiteEvent>>>,
+) {
+    let (Some(mut pending), Some(mut commits)) = (pending, commits) else {
+        return;
+    };
+    pending.waited += 1;
+    let give_up = pending.waited >= SCENARIO_OWNER_WAIT_FRAMES;
+    let mut slots: Vec<u8> = pending.sites.iter().map(|(s, _)| *s).collect();
+    slots.sort_unstable();
+    slots.dedup();
+    for slot in slots {
+        let owner = match controllers.iter().find(|(_, c)| c.slot == slot) {
+            Some((e, _)) => e,
+            None if give_up => commands.spawn((Name::new(format!("Scenario faction {slot}")), FactionSlot(slot))).id(),
+            None => continue,
+        };
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut pending.sites).into_iter().partition(|(s, _)| *s == slot);
+        pending.sites = rest;
+        commits.write_batch(mine.into_iter().map(|(_, mut e)| {
+            e.owner = owner;
+            e
+        }));
+    }
+    if pending.sites.is_empty() {
+        commands.remove_resource::<ScenarioFactionSites>();
     }
 }
 
@@ -308,6 +368,7 @@ pub fn apply_scenario_map_formations(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     #[test]
     fn parses_power_and_dam_archetypes() {
@@ -337,6 +398,7 @@ mod tests {
                 archetype: "Dam".into(),
                 catalog_id: Some("dam_embankment_hydro_v1".into()),
                 start_built: false,
+                owner_slot: 0,
             }],
             ..Default::default()
         };
@@ -347,5 +409,50 @@ mod tests {
             back.initial_sites[0].catalog_id.as_deref(),
             Some("dam_embankment_hydro_v1")
         );
+    }
+
+    #[derive(Resource, Default)]
+    struct Seen(Vec<(Entity, u32)>);
+
+    fn record(mut r: MessageReader<CommitConstructionSiteEvent>, mut seen: ResMut<Seen>) {
+        seen.0.extend(r.read().map(|e| (e.owner, e.origin.x)));
+    }
+
+    #[test]
+    fn faction_sites_go_to_the_slot_controller_or_a_slot_owner() {
+        let site = |x: i32, owner_slot: u8| ScenarioInitialSiteV1 {
+            origin: (x, 10),
+            width: 2,
+            depth: 2,
+            archetype: "CivilHousing".into(),
+            catalog_id: None,
+            start_built: true,
+            owner_slot,
+        };
+        let map = ScenarioMapV1 { initial_sites: vec![site(1, 0), site(2, 1), site(3, 2)], ..Default::default() };
+        let mut app = App::new();
+        app.add_message::<CommitConstructionSiteEvent>()
+            .init_resource::<Seen>()
+            .add_systems(Update, (commit_scenario_faction_sites_system, record).chain());
+        let ai = app
+            .world_mut()
+            .spawn(FactionAiController::new(1, crate::ai::faction::FactionDoctrine::default()))
+            .id();
+        app.world_mut()
+            .run_system_once(move |mut c: Commands, mut w: MessageWriter<CommitConstructionSiteEvent>| {
+                apply_scenario_map_initial_sites(&map, &mut c, &mut w);
+            })
+            .expect("apply");
+        let player = app.world().resource::<LocalPlayerOwner>().0.expect("player owner");
+        for _ in 0..SCENARIO_OWNER_WAIT_FRAMES + 2 {
+            app.update();
+        }
+        let seen = &app.world().resource::<Seen>().0;
+        let owner_of = |x: u32| seen.iter().find(|(_, ox)| *ox == x).map(|(e, _)| *e);
+        assert_eq!(owner_of(1), Some(player));
+        assert_eq!(owner_of(2), Some(ai), "slot 1 belongs to its AI controller");
+        let slot2 = owner_of(3).expect("slot 2 committed after the wait");
+        assert_eq!(app.world().get::<FactionSlot>(slot2).map(|s| s.0), Some(2));
+        assert!(!app.world().contains_resource::<ScenarioFactionSites>());
     }
 }

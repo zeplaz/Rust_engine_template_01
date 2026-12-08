@@ -357,12 +357,10 @@ mod tests {
             power_lines: vec![
                 PowerLine {
                     link_id: 1,
-                    voltage: VoltageClass::High,
-                },
+                    voltage: VoltageClass::High, owner_slot: 0 },
                 PowerLine {
                     link_id: 2,
-                    voltage: VoltageClass::Low,
-                },
+                    voltage: VoltageClass::Low, owner_slot: 0 },
             ],
             water_pipes: vec![],
         };

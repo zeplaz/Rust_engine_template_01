@@ -169,7 +169,7 @@ mod tests {
         let node = |k: &str| g.nodes.iter().find(|n| n.key == k).unwrap().id;
         let (plant, load) = (Entity::from_bits(1), Entity::from_bits(2));
         let mut trips = PowerTripBook::default();
-        let mut pass = |trips: &mut PowerTripBook| {
+        let pass = |trips: &mut PowerTripBook| {
             let mut attach = PowerAttachBook::default();
             attach.attach.insert(plant, vec![node("plant_0_0")]);
             attach.attach.insert(load, vec![node("pwr_20_0")]);

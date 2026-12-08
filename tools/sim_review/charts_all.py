@@ -9,7 +9,7 @@ Domains run only when their dump section is present (others are listed as skippe
   dam_flood     DamFlood timeline: pool stage, storage, wet cells, stands    -> charts/water/
   logistics     truck legs (chart_legs.py) and truck timelines (chart_trucks.py)
   ecology_flood flooded stand counts / maps (ecology_flood_chart.py)
-  power         power graph attach + power lights (power_graph_chart.py, power_lights_chart.py)
+  power         network blended with each grid's one-line diagram (power_network_chart.py) + night lights
   overview      run timeline: sites, deliveries, produced, battle, fire, frame ms   -> charts/overview/
   network       road edges by v/c, works lines, bridges, corridor link intents   -> charts/network/
   economy       produced by tag, plant states, AI orders per faction             -> charts/economy/
@@ -155,11 +155,13 @@ def main() -> None:
         ) and []),
         ("ecology_flood", ["ecology_flood"], lambda: run_script(
             "ecology_flood_chart.py", [dump, "--out", str(domain_dir("ecology_flood")), "--tag", f"{label}_"])),
-        ("power", ["power", "power_lights"], lambda: (
-            run_script("power_graph_chart.py", [dump, "-o", str(domain_dir("power") / "power_graph.png")])
-            if "power" in d else [],
+        ("power", ["power_flow", "power_lights", "power_stages"], lambda: (
+            run_script("power_network_chart.py", [dump, "--label", label, "-o", str(domain_dir("power") / "power_network.png")])
+            if "power_flow" in d else [],
             run_script("power_lights_chart.py", [dump, "-o", str(domain_dir("power") / "power_lights.png")])
             if "power_lights" in d else [],
+            run_script("power_town_stages_chart.py", [dump, "--label", "power_town", "-o", str(charts_dir("power", "power_town"))])
+            if "power_stages" in d else [],
         ) and []),
         ("chain", ["chain_history", "front_supply"], lambda: (
             run_script("chain_charts.py", ["cascade", dump, "--label", label])

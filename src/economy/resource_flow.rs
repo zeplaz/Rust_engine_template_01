@@ -480,17 +480,25 @@ pub fn collect_grid_overload_witness_system(
 
 pub fn transformer_thermal_stress_system(
     clock: Res<SimStepClock>,
+    flow: Option<Res<crate::entities::production::power::PowerFlowBook>>,
     mut q: Query<
         (
-            &crate::entities::production::power::ElectricalGrid,
+            Entity,
             &mut crate::entities::production::power::ThermalComponent,
         ),
         With<crate::entities::production::power::TransformerComponent>,
     >,
 ) {
     let steps = clock.due as f32;
-    for (grid, mut thermal) in &mut q {
-        let ratio = grid.total_load / grid.total_capacity.max(f32::EPSILON);
+    let Some(flow) = flow else {
+        return;
+    };
+    for (entity, mut thermal) in &mut q {
+        let ratio = flow
+            .yard_loading
+            .get(&entity)
+            .map(|l| l.mw / l.rating_mw.max(f32::EPSILON))
+            .unwrap_or(0.0);
         if ratio > 1.0 {
             thermal.current_temperature = (thermal.current_temperature + (ratio - 1.0) * 2.5 * steps)
                 .min(thermal.max_temperature);
@@ -538,7 +546,7 @@ impl Plugin for ResourceFlowPlugin {
             .add_systems(
                 Update,
                 collect_grid_overload_witness_system
-                    .after(crate::entities::production::power::grid_topology::emit_grid_overload_signals)
+                    .after(crate::entities::production::power::grid_topology::emit_grid_overload_from_flow_system)
                     .run_if(economy_sim_running),
             );
     }
@@ -722,7 +730,7 @@ mod tests {
             consumption: vec![],
         };
         let mut to = flow_node_from_definition(
-            &load_building_definitions_from_dir(default_buildings_dir())
+            load_building_definitions_from_dir(default_buildings_dir())
                 .get("aluminum_alumina_refinery")
                 .expect("def"),
         );

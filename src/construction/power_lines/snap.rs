@@ -187,8 +187,7 @@ mod tests {
                 to: 2,
                 link_id: 42,
                 throughput: 1.0,
-                voltage: VoltageClass::Medium,
-            }],
+                voltage: VoltageClass::Medium, owner_slot: 0 }],
             hydrated_from_snapshot: true,
         }
     }

@@ -11,6 +11,7 @@ use crate::infrastructure::VoltageClass;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 use super::commit::commit_power_segments;
+use super::routing::{route_power_xz, PowerLineBlockers};
 use super::placement::PowerLineSegmentPreview;
 use super::works::PowerLineWorksBook;
 
@@ -23,6 +24,8 @@ pub enum PowerLineSource {
     Scenario,
     /// The prebuilt-grid layer: a map-start town's existing grid (stands built, no bill).
     Prebuilt,
+    /// The player's own plant, wired by the same planner the AI uses (billed, built by its trucks).
+    Player,
 }
 
 /// Lay one line along `points_m` (metres, world XZ).
@@ -43,6 +46,7 @@ pub struct PowerGridBuildLog {
     pub links_ai: u32,
     pub links_scenario: u32,
     pub links_prebuilt: u32,
+    pub links_player: u32,
     /// Metres of line laid, by voltage (LV, MV, HV).
     pub length_m: [f32; 3],
 }
@@ -63,6 +67,7 @@ pub fn apply_power_line_requests_system(
     mut requests: MessageReader<PowerLineRequest>,
     snap: Option<ResMut<UtilityNetworkSnapshotResource>>,
     graph: Option<ResMut<UtilityGraph>>,
+    blockers: Option<Res<PowerLineBlockers>>,
     mut works: Option<ResMut<PowerLineWorksBook>>,
     mut log: ResMut<PowerGridBuildLog>,
 ) {
@@ -70,9 +75,19 @@ pub fn apply_power_line_requests_system(
         requests.clear();
         return;
     };
+    let empty = Vec::new();
+    let blocked = blockers.as_ref().map(|b| b.metres.as_slice()).unwrap_or(&empty);
     for req in requests.read() {
         log.requests = log.requests.saturating_add(1);
-        let segments = segments_for_points_m(&req.points_m);
+        // Two-point requests (service drops, TieGrids) still bend around buildings; multi-point
+        // polylines from the hookup planner are already routed.
+        let points = if req.points_m.len() == 2 {
+            // Same 1 m grain as hookup `routed_line` / utility node keys.
+            route_power_xz(req.points_m[0], req.points_m[1], blocked, 1.0)
+        } else {
+            req.points_m.clone()
+        };
+        let segments = segments_for_points_m(&points);
         let book = match req.source {
             PowerLineSource::Prebuilt => None,
             _ => works.as_deref_mut(),
@@ -86,8 +101,9 @@ pub fn apply_power_line_requests_system(
             PowerLineSource::Ai => log.links_ai = log.links_ai.saturating_add(added),
             PowerLineSource::Scenario => log.links_scenario = log.links_scenario.saturating_add(added),
             PowerLineSource::Prebuilt => log.links_prebuilt = log.links_prebuilt.saturating_add(added),
+            PowerLineSource::Player => log.links_player = log.links_player.saturating_add(added),
         }
-        let len: f32 = req.points_m.windows(2).map(|w| w[0].distance(w[1])).sum();
+        let len: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
         let i = match req.voltage {
             VoltageClass::Low => 0,
             VoltageClass::Medium => 1,

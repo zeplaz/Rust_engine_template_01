@@ -131,3 +131,22 @@ pub fn emit_grid_overload_signals(
         }
     }
 }
+
+/// PG-15 — fire the same [`GridOverloadEvent`] from flow yard loading (authority) so UX /
+/// embers / thermal can leave the radius-era [`ElectricalGrid`] totals.
+pub fn emit_grid_overload_from_flow_system(
+    flow: Res<super::flow::PowerFlowBook>,
+    mut writer: MessageWriter<GridOverloadEvent>,
+) {
+    let mut yards: Vec<_> = flow.yard_loading.iter().collect();
+    yards.sort_by_key(|(e, _)| e.to_bits());
+    for (entity, loading) in yards {
+        if loading.overloaded() {
+            writer.write(GridOverloadEvent {
+                grid_entity: *entity,
+                total_load: loading.mw,
+                total_capacity: loading.rating_mw,
+            });
+        }
+    }
+}

@@ -119,11 +119,10 @@ impl PowerRepairQueue {
     pub fn queue_all_damaged(&mut self, book: &PowerLineDamageBook, parts_have: u32) -> u32 {
         let mut added = 0_u32;
         for seg in book.segments.values() {
-            if seg.destroyed || seg.hp < seg.max_hp {
-                if self.enqueue_damaged_segment(seg, parts_have).is_some() {
+            if (seg.destroyed || seg.hp < seg.max_hp)
+                && self.enqueue_damaged_segment(seg, parts_have).is_some() {
                     added = added.saturating_add(1);
                 }
-            }
         }
         added
     }
@@ -258,8 +257,7 @@ mod tests {
                 to: 2,
                 link_id,
                 throughput: 1.0,
-                voltage: crate::infrastructure::VoltageClass::Medium,
-            }],
+                voltage: crate::infrastructure::VoltageClass::Medium, owner_slot: 0 }],
             hydrated_from_snapshot: true,
         }
     }

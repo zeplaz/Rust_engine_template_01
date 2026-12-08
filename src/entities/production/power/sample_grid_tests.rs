@@ -103,7 +103,7 @@ fn snapshot(grid: &SampleGrid) -> UtilityNetworkSnapshot {
         }
         let id = 1 + i as u64;
         edges.push(UtilityLink { id, head: key(l.from), tail: key(l.to), utility_type: "power".into() });
-        power_lines.push(PowerLine { link_id: id, voltage: l.voltage });
+        power_lines.push(PowerLine { link_id: id, voltage: l.voltage, owner_slot: 0 });
     }
     UtilityNetworkSnapshot {
         schema_version: crate::infrastructure::UTILITY_NETWORK_SCHEMA_V1,

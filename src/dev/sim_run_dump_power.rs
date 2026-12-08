@@ -1,20 +1,32 @@
 //! Power-grid dump (data only — no verdicts): utility graph nodes / edges with world XZ (m)
 //! and every power-attached building with its footprint box and graph attachment.
-//! One narrow reader, one section (`power`). Chart: `tools/sim_review/power_graph_chart.py`.
+//! One narrow reader per section (`power`, `power_flow`, `power_stages`). Charts:
+//! `tools/sim_review/power_network_chart.py`, `power_town_stages_chart.py`.
 
 use bevy::prelude::*;
-use serde_json::json;
+use serde_json::{json, Value};
 
+use crate::construction::{SUBSTATION_CATALOG, TRANSFORMER_CATALOG};
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::entities::production::power::{PowerFlowBook, PowerPlant};
 use crate::infrastructure::{
-    footprint_attach_rects, PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind,
+    footprint_attach_rects, PowerAttachBook, PowerBusRole, UtilityConnection, UtilityGraph,
+    UtilityNetworkKind,
 };
+use crate::scenario::ScenarioStageMarked;
 use crate::strategic::SiteFootprint;
 
 /// Most buildings / nodes / edges written (keeps a big procedural world's dump small).
 const POWER_DUMP_CAP: usize = 4000;
+/// Named scenario stages kept for the town stage-grid chart (oldest dropped).
+const POWER_STAGE_CAP: usize = 12;
+
+/// Compact `power_flow` snapshots taken on each [`ScenarioStageMarked`] (PG-11 / R1).
+#[derive(Resource, Debug, Default)]
+pub struct PowerStageSnapBook {
+    pub stages: Vec<Value>,
+}
 
 /// `<kind>_<x>_<z>` keys carry their 1 m cell; other keys keep the graph position.
 fn node_xz(key: &str, fallback: Vec2) -> Vec2 {
@@ -122,6 +134,7 @@ pub fn dump_power_section(
                 "links_ai": b.links_ai,
                 "links_scenario": b.links_scenario,
                 "links_prebuilt": b.links_prebuilt,
+                "links_player": b.links_player,
                 "length_m_lv_mv_hv": b.length_m,
             })),
             "plants_starting": starts.as_deref().map(|s| s.starting.len()),
@@ -130,29 +143,34 @@ pub fn dump_power_section(
     );
 }
 
-/// Writes the `power_flow` section (PG-9): islands with supply by source type, line MW, plants
-/// and loads with their served share. Reads only [`PowerFlowBook`] plus positions.
-pub fn dump_power_flow_section(
-    arm: Res<SimDumpArm>,
-    utility: Option<Res<UtilityGraph>>,
-    flow: Option<Res<PowerFlowBook>>,
-    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
-    places: Query<(&Transform, Option<&PowerPlant>)>,
-    mut dump: ResMut<SimRunDump>,
-) {
-    if !arm.due {
-        return;
+fn yard_kind(catalog: &str) -> &'static str {
+    if catalog == TRANSFORMER_CATALOG || catalog.contains("transformer") {
+        "xfmr"
+    } else if catalog == SUBSTATION_CATALOG || catalog.contains("substation") {
+        "sub"
+    } else {
+        "yard"
     }
-    let (Some(utility), Some(flow)) = (utility, flow) else {
-        dump.put_value("power_flow", json!({ "present": false }));
-        return;
-    };
+}
+
+/// Compact `power_flow` value shared by the end dump and stage snaps (PG-11 / R1).
+#[must_use]
+pub fn power_flow_value(
+    utility: &UtilityGraph,
+    flow: &PowerFlowBook,
+    attach: &PowerAttachBook,
+    trips: Option<&crate::entities::production::power::PowerTripBook>,
+    switches: Option<&crate::entities::production::power::PowerSwitchBook>,
+    places: &Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
+) -> Value {
     let pos: std::collections::HashMap<u64, Vec2> = utility
         .nodes
         .iter()
         .map(|n| (n.id, node_xz(&n.key, n.position)))
         .collect();
     let island = |id: u64| flow.island_of_node.get(&id).copied();
+    let mut island_owners: std::collections::BTreeMap<u32, std::collections::BTreeSet<u8>> =
+        Default::default();
     let links: Vec<_> = utility
         .power_edges
         .iter()
@@ -161,9 +179,59 @@ pub fn dump_power_flow_section(
             let (a, b) = (pos.get(&e.from)?, pos.get(&e.to)?);
             let mw = flow.link_mw.get(&e.link_id).copied().unwrap_or(0.0);
             let rating = crate::entities::production::power::line_rating_mw(e.voltage);
-            Some(json!([a.x, a.y, b.x, b.y, mw, island(e.from), format!("{:?}", e.voltage), rating]))
+            if let Some(isl) = island(e.from) {
+                island_owners.entry(isl).or_default().insert(e.owner_slot);
+            }
+            if let Some(isl) = island(e.to) {
+                island_owners.entry(isl).or_default().insert(e.owner_slot);
+            }
+            Some(json!([
+                a.x, a.y, b.x, b.y, mw, island(e.from), format!("{:?}", e.voltage), rating, e.owner_slot
+            ]))
         })
         .collect();
+    // Switch midpoints for chart glyphs (open / tripped / locked / NO).
+    let mut switch_rows = Vec::new();
+    if let Some(book) = switches {
+        for e in utility.power_edges.iter().take(POWER_DUMP_CAP) {
+            let Some(sw) = book.by_link.get(&e.link_id) else {
+                continue;
+            };
+            let (Some(a), Some(b)) = (pos.get(&e.from), pos.get(&e.to)) else {
+                continue;
+            };
+            switch_rows.push(json!({
+                "link_id": e.link_id,
+                "x": (a.x + b.x) * 0.5,
+                "z": (a.y + b.y) * 0.5,
+                "state": format!("{:?}", sw.state),
+                "normally_open": sw.normally_open,
+                "island": island(e.from),
+                "voltage": format!("{:?}", e.voltage),
+                "owner_slot": e.owner_slot,
+            }));
+            if switch_rows.len() >= POWER_DUMP_CAP {
+                break;
+            }
+        }
+    }
+    // Mixed-owner HV carrying MW = interconnect across factions on one island.
+    let mut interconnect_mw = 0.0_f32;
+    for e in &utility.power_edges {
+        let Some(isl_a) = island(e.from) else { continue };
+        let Some(isl_b) = island(e.to) else { continue };
+        if isl_a != isl_b {
+            continue;
+        }
+        let owners = island_owners.get(&isl_a);
+        if owners.map_or(true, |o| o.len() < 2) {
+            continue;
+        }
+        if format!("{:?}", e.voltage) != "High" {
+            continue;
+        }
+        interconnect_mw += flow.link_mw.get(&e.link_id).copied().unwrap_or(0.0).abs();
+    }
     let nodes: Vec<_> = utility
         .nodes
         .iter()
@@ -178,7 +246,7 @@ pub fn dump_power_flow_section(
     let mut entities: Vec<_> = flow.buildings.iter().collect();
     entities.sort_by_key(|(e, _)| e.to_bits());
     for (entity, state) in entities.into_iter().take(POWER_DUMP_CAP) {
-        let Ok((tf, plant)) = places.get(*entity) else {
+        let Ok((_, tf, plant, _)) = places.get(*entity) else {
             continue;
         };
         let (x, z) = (tf.translation.x, tf.translation.z);
@@ -192,6 +260,33 @@ pub fn dump_power_flow_section(
                 "x": x, "z": z, "demand_mw": state.demand_mw, "served_mw": state.served_mw,
                 "shed": state.shed, "island": state.island,
             })),
+        }
+    }
+    let mut yards = Vec::new();
+    for bus in &attach.buses {
+        if bus.role != PowerBusRole::Bridge {
+            continue;
+        }
+        let Some(owner) = bus.owner else {
+            continue;
+        };
+        let Ok((_, tf, _, def)) = places.get(owner) else {
+            continue;
+        };
+        let catalog = def.map(|d| d.catalog_id.as_str()).unwrap_or("");
+        let loading = flow.yard_loading.get(&owner);
+        let node_island = bus.node_ids.first().and_then(|id| island(*id));
+        yards.push(json!({
+            "x": tf.translation.x,
+            "z": tf.translation.z,
+            "kind": yard_kind(catalog),
+            "catalog": catalog,
+            "mw": loading.map(|l| l.mw).unwrap_or(0.0),
+            "rating_mw": loading.map(|l| l.rating_mw).unwrap_or(bus.rating_mw),
+            "island": node_island,
+        }));
+        if yards.len() >= POWER_DUMP_CAP {
+            break;
         }
     }
     let mut supply_by_type: std::collections::BTreeMap<String, f32> = Default::default();
@@ -208,33 +303,124 @@ pub fn dump_power_flow_section(
         .islands
         .iter()
         .map(|i| {
+            let owners: Vec<u8> = island_owners
+                .get(&i.id)
+                .map(|s| s.iter().copied().collect())
+                .unwrap_or_default();
             json!({
                 "id": i.id, "nodes": i.node_count, "supply_mw": i.supply_mw,
                 "dispatch_mw": i.dispatch_mw, "demand_mw": i.demand_mw, "served_mw": i.served_mw,
                 "served_share": i.served_share(), "shed_mw": i.shed_mw, "shed_loads": i.shed_loads,
-                "plants": i.plants, "loads": i.loads,
+                "plants": i.plants, "loads": i.loads, "owners": owners,
             })
         })
         .collect();
+    json!({
+        "present": true,
+        "island_count": flow.islands.len(),
+        "live_islands": flow.islands.iter().filter(|i| i.plants > 0).count(),
+        "demand_mw": flow.islands.iter().map(|i| i.demand_mw).sum::<f32>(),
+        "served_mw": flow.islands.iter().map(|i| i.served_mw).sum::<f32>(),
+        "supply_by_type_mw": supply_by_type,
+        "dispatched_by_type_mw": dispatched_by_type,
+        "islands": islands,
+        "overloaded_links": flow.link_loading.values().filter(|l| l.overloaded()).count(),
+        "overloaded_yards": flow.yard_loading.values().filter(|l| l.overloaded()).count(),
+        "tripped": trips.map_or(0, |t| t.tripped.len()),
+        "trips_total": trips.map_or(0, |t| t.trips_total),
+        "switches": switch_rows,
+        "switches_open": switch_rows.iter().filter(|s| {
+            matches!(s.get("state").and_then(|v| v.as_str()), Some("Open" | "Tripped" | "LockedOut"))
+        }).count(),
+        "interconnect_mw": interconnect_mw,
+        "links_ax_az_bx_bz_mw_island_v_rating": links,
+        "nodes_key_x_z_island": nodes,
+        "plants": plants,
+        "loads": loads,
+        "yards": yards,
+    })
+}
+
+/// Writes the `power_flow` section (PG-9 / R1 yards): islands, line MW, plants, loads, yard loading.
+pub fn dump_power_flow_section(
+    arm: Res<SimDumpArm>,
+    utility: Option<Res<UtilityGraph>>,
+    flow: Option<Res<PowerFlowBook>>,
+    attach: Option<Res<PowerAttachBook>>,
+    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
+    switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
+    places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let (Some(utility), Some(flow), Some(attach)) = (utility, flow, attach) else {
+        dump.put_value("power_flow", json!({ "present": false }));
+        return;
+    };
     dump.put_value(
         "power_flow",
+        power_flow_value(
+            &utility,
+            &flow,
+            &attach,
+            trips.as_deref(),
+            switches.as_deref(),
+            &places,
+        ),
+    );
+}
+
+/// On each scenario `MarkStage`, keep a compact `power_flow` snap for the stage-grid chart.
+pub fn snap_power_stages_on_mark_system(
+    mut marks: MessageReader<ScenarioStageMarked>,
+    utility: Option<Res<UtilityGraph>>,
+    flow: Option<Res<PowerFlowBook>>,
+    attach: Option<Res<PowerAttachBook>>,
+    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
+    switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
+    places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
+    mut book: ResMut<PowerStageSnapBook>,
+) {
+    let (Some(utility), Some(flow), Some(attach)) = (utility, flow, attach) else {
+        return;
+    };
+    for mark in marks.read() {
+        let mut snap = power_flow_value(
+            &utility,
+            &flow,
+            &attach,
+            trips.as_deref(),
+            switches.as_deref(),
+            &places,
+        );
+        if let Some(obj) = snap.as_object_mut() {
+            obj.insert("stage".into(), json!(mark.name));
+            obj.insert("tick".into(), json!(mark.tick));
+        }
+        book.stages.push(snap);
+        if book.stages.len() > POWER_STAGE_CAP {
+            book.stages.remove(0);
+        }
+    }
+}
+
+/// Writes the `power_stages` section (named snaps collected during the run).
+pub fn dump_power_stages_section(
+    arm: Res<SimDumpArm>,
+    book: Res<PowerStageSnapBook>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    dump.put_value(
+        "power_stages",
         json!({
             "present": true,
-            "island_count": flow.islands.len(),
-            "live_islands": flow.islands.iter().filter(|i| i.plants > 0).count(),
-            "demand_mw": flow.islands.iter().map(|i| i.demand_mw).sum::<f32>(),
-            "served_mw": flow.islands.iter().map(|i| i.served_mw).sum::<f32>(),
-            "supply_by_type_mw": supply_by_type,
-            "dispatched_by_type_mw": dispatched_by_type,
-            "islands": islands,
-            "overloaded_links": flow.link_loading.values().filter(|l| l.overloaded()).count(),
-            "overloaded_yards": flow.yard_loading.values().filter(|l| l.overloaded()).count(),
-            "tripped": trips.as_deref().map_or(0, |t| t.tripped.len()),
-            "trips_total": trips.as_deref().map_or(0, |t| t.trips_total),
-            "links_ax_az_bx_bz_mw_island_v_rating": links,
-            "nodes_key_x_z_island": nodes,
-            "plants": plants,
-            "loads": loads,
+            "count": book.stages.len(),
+            "stages": book.stages,
         }),
     );
 }
@@ -299,7 +485,7 @@ mod tests {
                 .collect(),
             power_lines: links
                 .iter()
-                .map(|(id, _, _, v)| PowerLine { link_id: *id, voltage: *v })
+                .map(|(id, _, _, v)| PowerLine { link_id: *id, voltage: *v, owner_slot: 0 })
                 .collect(),
             water_pipes: vec![],
         }

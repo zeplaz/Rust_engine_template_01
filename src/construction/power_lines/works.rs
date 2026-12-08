@@ -100,7 +100,7 @@ impl PowerLineWorksBook {
     pub fn link_conducts(&self, link_id: u64) -> bool {
         self.works
             .get(&link_id)
-            .map_or(true, |w| w.closed || w.supplied())
+            .is_none_or(|w| w.closed || w.supplied())
     }
 }
 

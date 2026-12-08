@@ -8,7 +8,7 @@ use super::objectives::{
 use super::scenario_runner::ScenarioRunnerPlugin;
 use super::scenario_steps::{ScenarioIgniteCell, ScenarioStep, ScenarioWorldTile};
 use super::scenario_map::{
-    apply_scenario_map_faction_start_system, LoadedScenarioMap, ScenarioMapV1,
+    apply_scenario_map_faction_start_system, commit_scenario_faction_sites_system, LoadedScenarioMap, ScenarioMapV1,
 };
 use super::scenario_types::{ScenarioFileV1, ScenarioMetadata};
 use super::script_host::{EngineScriptHost, ScenarioExecutionState};
@@ -36,6 +36,7 @@ impl Plugin for ScenarioScriptingPlugin {
             .register_type::<ScenarioValidationReport>()
             .add_message::<super::ScenarioStageMarked>()
             .add_systems(PreStartup, apply_scenario_map_faction_start_system)
+            .add_systems(Update, commit_scenario_faction_sites_system)
             .add_plugins(ScenarioRunnerPlugin);
     }
 }

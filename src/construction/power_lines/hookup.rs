@@ -3,18 +3,28 @@
 //! site commit (the site funnel) and [`PowerLineRequest`](super::request::PowerLineRequest)s (the
 //! power-line commit funnel).
 //!
-//! Shape of a grid it lays: plant ─HV─ substation ─LV─ each load. A load joins the nearest
-//! substation within [`HookupTuning::lv_reach_m`]; with none in reach, a new substation is placed
-//! beside it on the side facing the nearest plant and fed by one HV line from that plant. The
-//! substation's yard bus is where the voltage changes (PG-0). LV drops are sized to the load: a
-//! load above the LV rating gets an MV drop. Every plant no line touches is then tied by HV to the
-//! nearest substation, so all of a builder's plants feed its grid (and a plant that cannot run
-//! yet — research, start-up — never leaves a town on a dead feeder).
+//! Shape of a grid it lays (PG-12, [`HookupTuning::distribution`]):
+//! plant ─HV─ substation ─MV─ distribution transformer ─LV─ each load.
+//! - A load joins the nearest transformer within [`HookupTuning::xfmr_reach_m`] that still has
+//!   room ([`HookupTuning::xfmr_mva`]); otherwise a new transformer stands beside it, on the side
+//!   facing the nearest plant.
+//! - A transformer is fed by MV from the nearest substation within [`HookupTuning::mv_reach_m`];
+//!   otherwise a new substation stands beside the transformer.
+//! - A substation is fed by HV from the nearest plant.
+//! - A load too big for an LV drop takes an MV feeder straight from a substation.
+//! - Yard buses are where the voltage changes (PG-0).
+//! - Every plant no line touches is then tied by HV to the nearest substation, so all of a
+//!   builder's plants feed its grid (a plant that cannot run yet never leaves a town on a dead
+//!   feeder).
+//!
+//! With `distribution` off (the pre-PG-12 shape) loads take LV drops straight from a substation
+//! within [`HookupTuning::lv_reach_m`].
 //!
 //! Units: metres (world XZ); footprints are boxes `[lo, hi]` in metres.
 
 use bevy::prelude::*;
 
+use super::routing::{route_power_xz, PowerBlockRect};
 use crate::entities::production::power::line_rating_mw;
 use crate::infrastructure::VoltageClass;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -67,12 +77,20 @@ pub struct GridLoad {
     pub attached: bool,
 }
 
+/// Which yard: a substation (HV in, MV / LV out) or a distribution transformer (MV in, LV out).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YardKind {
+    Substation,
+    Transformer,
+}
+
 /// A substation / transformer yard the builder owns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GridYard {
     pub site: GridSite,
-    /// An HV feeder already touches it.
+    /// Its feeder already touches it (HV for a substation, MV or HV for a transformer).
     pub fed: bool,
+    pub kind: YardKind,
 }
 
 /// What the builder owns and where.
@@ -91,27 +109,74 @@ pub struct HookupView {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HookupTuning {
-    /// Farthest a load is from its substation (box to box) before it gets its own.
+    /// Without a distribution level: farthest a load is from its substation (box to box).
     pub lv_reach_m: f32,
     /// New substation footprint (tiles).
     pub yard_tiles: UVec2,
-    /// Clear gap between a new substation and anything else (metres).
+    /// Clear gap between a new yard and anything else (metres).
     pub yard_gap_m: f32,
+    /// Lay the transformer level (PG-12). Off: LV drops straight from substations.
+    pub distribution: bool,
+    /// New transformer footprint (tiles).
+    pub xfmr_tiles: UVec2,
+    /// Farthest a load is from its transformer (box to box) before it gets its own.
+    pub xfmr_reach_m: f32,
+    /// Transformer rating (MVA); a planner fills it to 80 %.
+    pub xfmr_mva: f32,
+    /// Farthest a transformer is from the substation that feeds it.
+    pub mv_reach_m: f32,
 }
 
 impl Default for HookupTuning {
     fn default() -> Self {
-        Self { lv_reach_m: 1600.0, yard_tiles: UVec2::new(2, 2), yard_gap_m: 16.0 }
+        Self {
+            lv_reach_m: 1600.0,
+            yard_tiles: UVec2::new(2, 2),
+            yard_gap_m: 16.0,
+            distribution: true,
+            xfmr_tiles: UVec2::new(2, 2),
+            xfmr_reach_m: 640.0,
+            xfmr_mva: 40.0,
+            mv_reach_m: 4000.0,
+        }
     }
 }
 
 /// One step of laying the grid.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HookupAction {
-    /// Commit a substation site with its origin tile (footprint = `HookupTuning::yard_tiles`).
-    Yard { origin_tile: UVec2 },
-    /// Lay a line between two points (metres).
-    Line { from: Vec2, to: Vec2, voltage: VoltageClass },
+    /// Commit a yard site with its origin tile and footprint.
+    Yard { origin_tile: UVec2, kind: YardKind, tiles: UVec2 },
+    /// Lay a line along `points` (metres). The polyline already bends around buildings.
+    Line { points: Vec<Vec2>, voltage: VoltageClass },
+}
+
+/// Orthogonal line from `from` to `to` that goes around `sites` (and the view's obstacles /
+/// plants / loads / yards). Footprints that cover an end stay open so the line can land.
+#[must_use]
+pub fn routed_line(
+    view: &HookupView,
+    from: Vec2,
+    to: Vec2,
+    voltage: VoltageClass,
+    extra: &[GridSite],
+) -> HookupAction {
+    let end_ok = |s: &GridSite| s.distance(from) < 1.0 || s.distance(to) < 1.0;
+    let blocked: Vec<PowerBlockRect> = view
+        .plants
+        .iter()
+        .chain(view.yards.iter().map(|y| &y.site))
+        .chain(view.loads.iter().map(|l| &l.site))
+        .chain(view.obstacles.iter())
+        .chain(extra.iter())
+        .filter(|s| !end_ok(s))
+        .map(|s| PowerBlockRect::from_box(s.lo, s.hi))
+        .collect();
+    HookupAction::Line {
+        // 1 m grain matches graph node keys / attach snap; 16 m tile grain misses footprints.
+        points: route_power_xz(from, to, &blocked, 1.0),
+        voltage,
+    }
 }
 
 /// Lowest voltage whose line rating carries `mw` with 25 % headroom.
@@ -185,11 +250,151 @@ pub fn plan_power_hookup(view: &HookupView, t: &HookupTuning) -> Vec<HookupActio
     if view.plants.is_empty() {
         return Vec::new();
     }
+    if t.distribution {
+        return Distribution::new(view).plan(view, t);
+    }
+    plan_direct(view, t)
+}
+
+/// Loads, nearest a plant first (ties by id): the order every planner wires them in.
+fn unattached_by_plant_distance(view: &HookupView) -> Vec<&GridLoad> {
+    let plant_dist = |l: &GridLoad| nearest(view.plants.iter(), l.site.centre()).map_or(f32::MAX, |p| p.distance(l.site.centre()));
+    let mut loads: Vec<&GridLoad> = view.loads.iter().filter(|l| !l.attached).collect();
+    loads.sort_by(|a, b| plant_dist(a).total_cmp(&plant_dist(b)).then(a.site.id.cmp(&b.site.id)));
+    loads
+}
+
+/// Working state of a distribution plan: yards (existing then planned), MW each transformer
+/// takes in this plan, and the actions so far.
+struct Distribution {
+    yards: Vec<GridYard>,
+    used_mw: Vec<f32>,
+    planned: Vec<GridSite>,
+    tied: Vec<u64>,
+    out: Vec<HookupAction>,
+}
+
+impl Distribution {
+    fn new(view: &HookupView) -> Self {
+        Self {
+            yards: view.yards.clone(),
+            used_mw: vec![0.0; view.yards.len()],
+            planned: Vec::new(),
+            tied: view.tied_plants.clone(),
+            out: Vec::new(),
+        }
+    }
+
+    fn closest_yard(&self, kind: YardKind, p: Vec2, reach: f32, fits: impl Fn(usize) -> bool) -> Option<usize> {
+        self.yards
+            .iter()
+            .enumerate()
+            .filter(|(i, y)| y.kind == kind && y.site.distance(p) <= reach && fits(*i))
+            .min_by(|(_, a), (_, b)| a.site.distance(p).total_cmp(&b.site.distance(p)))
+            .map(|(i, _)| i)
+    }
+
+    fn add_yard(&mut self, view: &HookupView, beside: &GridSite, kind: YardKind, tiles: UVec2, gap_m: f32) -> Option<usize> {
+        let plant = nearest(view.plants.iter(), beside.centre())?;
+        let (origin_tile, site) = place_site_beside(beside, plant.centre(), tiles, gap_m, view, &self.planned)?;
+        self.out.push(HookupAction::Yard { origin_tile, kind, tiles });
+        self.planned.push(site);
+        self.yards.push(GridYard { site, fed: false, kind });
+        self.used_mw.push(0.0);
+        Some(self.yards.len() - 1)
+    }
+
+    /// The substation that serves `near`: one in MV reach, else a new one beside it.
+    fn substation_for(&mut self, view: &HookupView, t: &HookupTuning, near: &GridSite) -> Option<usize> {
+        let reach = t.mv_reach_m;
+        self.closest_yard(YardKind::Substation, near.centre(), reach, |_| true)
+            .or_else(|| self.add_yard(view, near, YardKind::Substation, t.yard_tiles, t.yard_gap_m))
+    }
+
+    fn feed_substation(&mut self, view: &HookupView, i: usize) {
+        if self.yards[i].fed {
+            return;
+        }
+        let yard = self.yards[i].site;
+        if let Some(plant) = nearest(view.plants.iter(), yard.centre()) {
+            let extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
+            self.out.push(routed_line(
+                view,
+                plant.edge_point(yard.centre()),
+                yard.edge_point(plant.centre()),
+                VoltageClass::High,
+                &extra,
+            ));
+            self.yards[i].fed = true;
+            self.tied.push(plant.id);
+        }
+    }
+
+    fn plan(mut self, view: &HookupView, t: &HookupTuning) -> Vec<HookupAction> {
+        // A standing substation without its HV feeder serves nothing: feed it before anything else.
+        for i in 0..self.yards.len() {
+            if self.yards[i].kind == YardKind::Substation {
+                self.feed_substation(view, i);
+            }
+        }
+        for load in unattached_by_plant_distance(view) {
+            let c = load.site.centre();
+            let reach_pad = (load.site.hi - load.site.lo).max_element() * 0.5;
+            let voltage = drop_voltage_for(load.mw);
+            let feeder = if voltage == VoltageClass::Low {
+                let room = t.xfmr_mva * 0.8;
+                let used = self.used_mw.clone();
+                let found = self.closest_yard(YardKind::Transformer, c, t.xfmr_reach_m + reach_pad, |i| used[i] + load.mw <= room);
+                let Some(x) = found.or_else(|| self.add_yard(view, &load.site, YardKind::Transformer, t.xfmr_tiles, t.yard_gap_m)) else {
+                    continue;
+                };
+                if !self.yards[x].fed {
+                    let xfmr = self.yards[x].site;
+                    let Some(s) = self.substation_for(view, t, &xfmr) else { continue };
+                    let sub = self.yards[s].site;
+                    let extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
+                    self.out.push(routed_line(
+                        view,
+                        sub.edge_point(xfmr.centre()),
+                        xfmr.edge_point(sub.centre()),
+                        VoltageClass::Medium,
+                        &extra,
+                    ));
+                    self.yards[x].fed = true;
+                    self.feed_substation(view, s);
+                }
+                x
+            } else {
+                let Some(s) = self.substation_for(view, t, &load.site) else { continue };
+                self.feed_substation(view, s);
+                s
+            };
+            self.used_mw[feeder] += load.mw;
+            let yard = self.yards[feeder].site;
+            let extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
+            self.out.push(routed_line(view, yard.edge_point(c), load.site.edge_point(yard.centre()), voltage, &extra));
+        }
+        for plant in view.plants.iter().filter(|p| !self.tied.contains(&p.id)) {
+            let subs = self.yards.iter().filter(|y| y.kind == YardKind::Substation).map(|y| &y.site);
+            let Some(yard) = nearest(subs, plant.centre()) else { break };
+            let extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
+            self.out.push(routed_line(
+                view,
+                plant.edge_point(yard.centre()),
+                yard.edge_point(plant.centre()),
+                VoltageClass::High,
+                &extra,
+            ));
+        }
+        self.out
+    }
+}
+
+/// Pre-PG-12 shape: plant ─HV─ substation ─LV─ load.
+fn plan_direct(view: &HookupView, t: &HookupTuning) -> Vec<HookupAction> {
     let mut yards = view.yards.clone();
     let mut new_yards: Vec<GridYard> = Vec::new();
-    let mut loads: Vec<&GridLoad> = view.loads.iter().filter(|l| !l.attached).collect();
-    let plant_dist = |l: &GridLoad| nearest(view.plants.iter(), l.site.centre()).map_or(f32::MAX, |p| p.distance(l.site.centre()));
-    loads.sort_by(|a, b| plant_dist(a).total_cmp(&plant_dist(b)).then(a.site.id.cmp(&b.site.id)));
+    let loads = unattached_by_plant_distance(view);
     let mut out = Vec::new();
     let mut tied: Vec<u64> = view.tied_plants.clone();
     for load in loads {
@@ -209,41 +414,49 @@ pub fn plan_power_hookup(view: &HookupView, t: &HookupTuning) -> Vec<HookupActio
                 let Some((origin_tile, site)) = place_site_beside(&load.site, plant.centre(), t.yard_tiles, t.yard_gap_m, view, &planned) else {
                     continue;
                 };
-                out.push(HookupAction::Yard { origin_tile });
-                let y = GridYard { site, fed: false };
+                out.push(HookupAction::Yard { origin_tile, kind: YardKind::Substation, tiles: t.yard_tiles });
+                let y = GridYard { site, fed: false, kind: YardKind::Substation };
                 new_yards.push(y);
                 yards.push(y);
                 yards.len() - 1
             }
         };
         let yard = yards[idx].site;
+        let extra: Vec<_> = yards.iter().map(|y| y.site).collect();
         if !yards[idx].fed {
             if let Some(plant) = nearest(view.plants.iter(), yard.centre()) {
-                out.push(HookupAction::Line {
-                    from: plant.edge_point(yard.centre()),
-                    to: yard.edge_point(plant.centre()),
-                    voltage: VoltageClass::High,
-                });
+                out.push(routed_line(
+                    view,
+                    plant.edge_point(yard.centre()),
+                    yard.edge_point(plant.centre()),
+                    VoltageClass::High,
+                    &extra,
+                ));
                 yards[idx].fed = true;
                 tied.push(plant.id);
             }
         }
-        out.push(HookupAction::Line {
-            from: yard.edge_point(c),
-            to: load.site.edge_point(yard.centre()),
-            voltage: drop_voltage_for(load.mw),
-        });
+        out.push(routed_line(
+            view,
+            yard.edge_point(c),
+            load.site.edge_point(yard.centre()),
+            drop_voltage_for(load.mw),
+            &extra,
+        ));
     }
     // Tie every remaining plant into the nearest substation.
     for plant in view.plants.iter().filter(|p| !tied.contains(&p.id)) {
         let Some(yard) = nearest(yards.iter().map(|y| &y.site), plant.centre()) else {
             break;
         };
-        out.push(HookupAction::Line {
-            from: plant.edge_point(yard.centre()),
-            to: yard.edge_point(plant.centre()),
-            voltage: VoltageClass::High,
-        });
+        let extra: Vec<_> = yards.iter().map(|y| y.site).collect();
+        out.push(routed_line(
+            view,
+            plant.edge_point(yard.centre()),
+            yard.edge_point(plant.centre()),
+            VoltageClass::High,
+            &extra,
+        ));
     }
     out
 }
@@ -261,9 +474,94 @@ mod tests {
         GridLoad { site: site(id, tx, tz, 3.0, 3.0), mw: 0.7, attached: false }
     }
 
+    fn direct() -> HookupTuning {
+        HookupTuning { distribution: false, ..Default::default() }
+    }
+
+    fn count(a: &[HookupAction], kind: Option<YardKind>, voltage: Option<VoltageClass>) -> usize {
+        a.iter()
+            .filter(|x| match x {
+                HookupAction::Yard { kind: k, .. } => kind == Some(*k),
+                HookupAction::Line { voltage: v, .. } => voltage == Some(*v),
+            })
+            .count()
+    }
+
     #[test]
     fn no_plant_no_grid() {
         let v = HookupView { loads: vec![load(1, 10.0, 10.0)], ..Default::default() };
+        assert!(plan_power_hookup(&v, &HookupTuning::default()).is_empty());
+    }
+
+    #[test]
+    fn a_town_gets_substation_mv_transformer_and_a_drop_each() {
+        let v = HookupView {
+            plants: vec![site(1, 10.0, 10.0, 4.0, 4.0)],
+            loads: vec![load(2, 60.0, 10.0), load(3, 66.0, 10.0), load(4, 60.0, 16.0)],
+            ..Default::default()
+        };
+        let a = plan_power_hookup(&v, &HookupTuning::default());
+        let shape = (
+            count(&a, Some(YardKind::Substation), None),
+            count(&a, Some(YardKind::Transformer), None),
+            count(&a, None, Some(VoltageClass::High)),
+            count(&a, None, Some(VoltageClass::Medium)),
+            count(&a, None, Some(VoltageClass::Low)),
+        );
+        assert_eq!(shape, (1, 1, 1, 1, 3), "{a:?}");
+        let HookupAction::Yard { kind: YardKind::Transformer, origin_tile, .. } = a[0] else { panic!("transformer first: {a:?}") };
+        assert!(origin_tile.x < 60 && origin_tile.x > 14, "beside the town, toward the plant: {origin_tile:?}");
+    }
+
+    #[test]
+    fn a_full_transformer_makes_the_next_loads_take_another() {
+        let heavy = |id, tx| GridLoad { site: site(id, tx, 10.0, 3.0, 3.0), mw: 12.0, attached: false };
+        let v = HookupView {
+            plants: vec![site(1, 10.0, 10.0, 4.0, 4.0)],
+            loads: vec![heavy(2, 60.0), heavy(3, 64.0), heavy(4, 68.0), heavy(5, 72.0)],
+            ..Default::default()
+        };
+        let a = plan_power_hookup(&v, &HookupTuning::default());
+        assert_eq!(count(&a, Some(YardKind::Transformer), None), 2, "32 MVA usable per transformer: {a:?}");
+        assert_eq!(count(&a, Some(YardKind::Substation), None), 1, "both fed from one substation");
+        assert_eq!(count(&a, None, Some(VoltageClass::Medium)), 2);
+    }
+
+    #[test]
+    fn a_big_load_takes_mv_straight_from_the_substation() {
+        let v = HookupView {
+            plants: vec![site(1, 10.0, 10.0, 4.0, 4.0)],
+            loads: vec![GridLoad { site: site(2, 80.0, 10.0, 6.0, 6.0), mw: 60.0, attached: false }],
+            ..Default::default()
+        };
+        let a = plan_power_hookup(&v, &HookupTuning::default());
+        assert_eq!(count(&a, Some(YardKind::Transformer), None), 0, "{a:?}");
+        assert_eq!(count(&a, Some(YardKind::Substation), None), 1);
+        assert_eq!(count(&a, None, Some(VoltageClass::Medium)), 1);
+    }
+
+    #[test]
+    fn a_second_town_reuses_the_substation_in_mv_reach() {
+        let mut v = HookupView {
+            plants: vec![site(1, 10.0, 10.0, 4.0, 4.0)],
+            loads: vec![load(2, 60.0, 10.0), load(3, 160.0, 10.0)],
+            ..Default::default()
+        };
+        let a = plan_power_hookup(&v, &HookupTuning::default());
+        assert_eq!(count(&a, Some(YardKind::Substation), None), 1, "{a:?}");
+        assert_eq!(count(&a, Some(YardKind::Transformer), None), 2, "one per town");
+        // Built, fed and attached: nothing left to do.
+        for act in &a {
+            if let HookupAction::Yard { origin_tile, kind, tiles } = act {
+                let lo = origin_tile.as_vec2() * TILE_METRES_GAMEPLAY;
+                let site = GridSite { id: 9, lo, hi: lo + tiles.as_vec2() * TILE_METRES_GAMEPLAY };
+                v.yards.push(GridYard { site, fed: true, kind: *kind });
+            }
+        }
+        v.tied_plants = vec![1];
+        for l in &mut v.loads {
+            l.attached = true;
+        }
         assert!(plan_power_hookup(&v, &HookupTuning::default()).is_empty());
     }
 
@@ -274,13 +572,13 @@ mod tests {
             loads: vec![load(2, 60.0, 10.0), load(3, 66.0, 10.0), load(4, 60.0, 16.0)],
             ..Default::default()
         };
-        let a = plan_power_hookup(&v, &HookupTuning::default());
+        let a = plan_power_hookup(&v, &direct());
         let yards = a.iter().filter(|x| matches!(x, HookupAction::Yard { .. })).count();
         let hv = a.iter().filter(|x| matches!(x, HookupAction::Line { voltage: VoltageClass::High, .. })).count();
         let lv = a.iter().filter(|x| matches!(x, HookupAction::Line { voltage: VoltageClass::Low, .. })).count();
         assert_eq!((yards, hv, lv), (1, 1, 3), "{a:?}");
         // The yard sits between the cluster and the plant (west of the loads), clear of them.
-        let HookupAction::Yard { origin_tile } = a[0] else { panic!("yard first: {a:?}") };
+        let HookupAction::Yard { origin_tile, .. } = a[0] else { panic!("yard first: {a:?}") };
         assert!(origin_tile.x < 60 && origin_tile.x > 14, "{origin_tile:?}");
     }
 
@@ -291,9 +589,11 @@ mod tests {
             loads: vec![load(2, 120.0, 40.0), load(3, 126.0, 46.0)],
             ..Default::default()
         };
-        let a = plan_power_hookup(&v, &HookupTuning::default());
-        let lv = a.iter().filter(|x| matches!(x, HookupAction::Line { voltage: VoltageClass::Low, .. })).count();
-        assert_eq!(lv, 2, "{a:?}");
+        for t in [direct(), HookupTuning::default()] {
+            let a = plan_power_hookup(&v, &t);
+            let lv = a.iter().filter(|x| matches!(x, HookupAction::Line { voltage: VoltageClass::Low, .. })).count();
+            assert_eq!(lv, 2, "{a:?}");
+        }
     }
 
     #[test]
@@ -301,10 +601,11 @@ mod tests {
         let plant = site(1, 10.0, 10.0, 4.0, 4.0);
         let v = HookupView { plants: vec![plant], loads: vec![load(2, 80.0, 40.0)], ..Default::default() };
         for a in plan_power_hookup(&v, &HookupTuning::default()) {
-            if let HookupAction::Line { from, to, .. } = a {
-                assert!(from != to);
+            if let HookupAction::Line { ref points, .. } = a {
+                assert!(points.len() >= 2, "{a:?}");
+                assert!(points.first() != points.last());
+                let from = points[0];
                 assert!((from.fract() - Vec2::splat(0.5)).length() < 1e-4, "1 m cell centre");
-                let _ = to;
             }
         }
         let p = plant.edge_point(Vec2::new(5000.0, 5000.0));
@@ -319,14 +620,14 @@ mod tests {
             loads: vec![load(2, 60.0, 10.0), load(3, 300.0, 10.0)],
             ..Default::default()
         };
-        let a = plan_power_hookup(&v, &HookupTuning::default());
+        let a = plan_power_hookup(&v, &direct());
         assert_eq!(a.iter().filter(|x| matches!(x, HookupAction::Yard { .. })).count(), 2);
         // With the near yard built and fed, and load 2 attached, only load 3's work is left.
-        let HookupAction::Yard { origin_tile } = a[0] else { panic!() };
+        let HookupAction::Yard { origin_tile, .. } = a[0] else { panic!() };
         let lo = origin_tile.as_vec2() * TILE_METRES_GAMEPLAY;
-        v.yards = vec![GridYard { site: GridSite { id: 9, lo, hi: lo + Vec2::splat(32.0) }, fed: true }];
+        v.yards = vec![GridYard { site: GridSite { id: 9, lo, hi: lo + Vec2::splat(32.0) }, fed: true, kind: YardKind::Substation }];
         v.loads[0].attached = true;
-        let b = plan_power_hookup(&v, &HookupTuning::default());
+        let b = plan_power_hookup(&v, &direct());
         assert_eq!(b.iter().filter(|x| matches!(x, HookupAction::Yard { .. })).count(), 1);
         assert_eq!(b.iter().filter(|x| matches!(x, HookupAction::Line { .. })).count(), 2, "{b:?}");
     }
@@ -338,9 +639,11 @@ mod tests {
             loads: vec![load(2, 60.0, 10.0)],
             ..Default::default()
         };
-        let a = plan_power_hookup(&v, &HookupTuning::default());
-        let hv = a.iter().filter(|x| matches!(x, HookupAction::Line { voltage: VoltageClass::High, .. })).count();
-        assert_eq!(hv, 2, "feeder from the nearest plant + a tie from the other: {a:?}");
+        for t in [direct(), HookupTuning::default()] {
+            let a = plan_power_hookup(&v, &t);
+            let hv = a.iter().filter(|x| matches!(x, HookupAction::Line { voltage: VoltageClass::High, .. })).count();
+            assert_eq!(hv, 2, "feeder from the nearest plant + a tie from the other: {a:?}");
+        }
         v.tied_plants = vec![1, 5];
         v.loads[0].attached = true;
         assert!(plan_power_hookup(&v, &HookupTuning::default()).is_empty());

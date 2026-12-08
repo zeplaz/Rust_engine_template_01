@@ -16,7 +16,8 @@ use std::collections::{BTreeMap, HashSet};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use super::hookup::{plan_power_hookup, GridLoad, GridSite, GridYard, HookupAction, HookupTuning, HookupView};
+use super::hookup::{plan_power_hookup, GridLoad, GridSite, GridYard, HookupAction, HookupTuning, HookupView, YardKind};
+use super::routing::{PowerBlockRect, PowerLineBlockers};
 use super::request::{PowerLineRequest, PowerLineSource};
 use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole};
 use crate::economy::activation::BuildingDefinitionRef;
@@ -31,6 +32,16 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Catalog row a builder commits for a new substation.
 pub const SUBSTATION_CATALOG: &str = "grid_substation";
+/// Catalog row a builder commits for a new distribution transformer.
+pub const TRANSFORMER_CATALOG: &str = "grid_distribution_transformer";
+
+#[must_use]
+pub fn yard_catalog(kind: YardKind) -> &'static str {
+    match kind {
+        YardKind::Substation => SUBSTATION_CATALOG,
+        YardKind::Transformer => TRANSFORMER_CATALOG,
+    }
+}
 
 /// Optional map layers that stand at start (a map with existing towns vs a fresh map).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,7 +54,7 @@ pub struct PrebuiltInfrastructure {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SiteGridRole {
     Plant,
-    Yard,
+    Yard(YardKind),
     /// Draws this many MW (catalog `power_consumption` / 100, the runtime's load).
     Load(f32),
     Other,
@@ -57,7 +68,8 @@ pub fn site_grid_role(registry: Option<&BuildingDefinitionRegistry>, catalog_id:
     };
     match UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role) {
         Some(UtilityInfrastructureRole::PowerPlant) => SiteGridRole::Plant,
-        Some(UtilityInfrastructureRole::Substation | UtilityInfrastructureRole::Transformer) => SiteGridRole::Yard,
+        Some(UtilityInfrastructureRole::Substation) => SiteGridRole::Yard(YardKind::Substation),
+        Some(UtilityInfrastructureRole::Transformer) => SiteGridRole::Yard(YardKind::Transformer),
         None if def.power_consumption > 0.0 && archetype != SiteArchetype::Dam => {
             SiteGridRole::Load((def.power_consumption / 100.0).max(0.01))
         }
@@ -89,6 +101,11 @@ impl PowerHookupInputs<'_, '_> {
         let graph = self.graph.as_deref().unwrap_or(&empty);
         let index = NodeCellIndex::build(graph);
         let attached_ids = |b: &GridSite| index.attach(&[AttachRect { lo: b.lo, hi: b.hi }], POWER_ATTACH_SNAP_M);
+        // A utility site's own role node sits in its footprint: only a line end makes it wired.
+        let wired = |b: &GridSite| {
+            let ids = attached_ids(b);
+            graph.power_edges.iter().any(|e| ids.contains(&e.from) || ids.contains(&e.to))
+        };
         let mut v = HookupView {
             map_m: self.params.as_deref().map_or(Vec2::ZERO, |p| Vec2::new(p.width as f32, p.height as f32) * TILE_METRES_GAMEPLAY),
             ..Default::default()
@@ -100,21 +117,25 @@ impl PowerHookupInputs<'_, '_> {
             let role = site_grid_role(self.registry.as_deref(), def.map(|d| d.catalog_id.as_str()), planned.archetype);
             match role {
                 SiteGridRole::Plant if ours && operational => {
-                    if !attached_ids(&b).is_empty() {
+                    if wired(&b) {
                         v.tied_plants.push(b.id);
                     }
                     v.plants.push(b);
                 }
-                SiteGridRole::Yard if ours => {
+                SiteGridRole::Yard(kind) if ours => {
                     let ids = attached_ids(&b);
+                    let feeder = |volt: VoltageClass| match kind {
+                        YardKind::Substation => volt == VoltageClass::High,
+                        YardKind::Transformer => volt != VoltageClass::Low,
+                    };
                     let fed = graph
                         .power_edges
                         .iter()
-                        .any(|e| e.voltage == VoltageClass::High && (ids.contains(&e.from) || ids.contains(&e.to)));
-                    v.yards.push(GridYard { site: b, fed });
+                        .any(|e| feeder(e.voltage) && (ids.contains(&e.from) || ids.contains(&e.to)));
+                    v.yards.push(GridYard { site: b, fed, kind });
                 }
                 SiteGridRole::Load(mw) if ours && operational => {
-                    v.loads.push(GridLoad { site: b, mw, attached: !attached_ids(&b).is_empty() });
+                    v.loads.push(GridLoad { site: b, mw, attached: wired(&b) });
                 }
                 _ => v.obstacles.push(b),
             }
@@ -122,10 +143,23 @@ impl PowerHookupInputs<'_, '_> {
         v
     }
 
-    /// Footprint of the substation catalog row (tiles), else the tuning default.
+    /// Planner tuning with yard footprints and the transformer rating from the catalog.
     #[must_use]
-    pub fn yard_tiles(&self, fallback: UVec2) -> UVec2 {
-        self.footprint_tiles(SUBSTATION_CATALOG, fallback)
+    pub fn tuning(&self) -> HookupTuning {
+        let d = HookupTuning::default();
+        let xfmr_mva = self
+            .registry
+            .as_deref()
+            .and_then(|r| r.get(TRANSFORMER_CATALOG))
+            .map(|def| def.transfer_capacity_mva)
+            .filter(|mva| *mva > 0.0)
+            .unwrap_or(d.xfmr_mva);
+        HookupTuning {
+            yard_tiles: self.footprint_tiles(SUBSTATION_CATALOG, d.yard_tiles),
+            xfmr_tiles: self.footprint_tiles(TRANSFORMER_CATALOG, d.xfmr_tiles),
+            xfmr_mva,
+            ..d
+        }
     }
 
     /// Footprint of a catalog row (tiles), else `fallback`.
@@ -168,40 +202,55 @@ impl PowerHookupInputs<'_, '_> {
     }
 }
 
-/// Planner actions → a substation commit per new yard and a line request per line.
+/// Planner actions → a yard site commit per new substation / transformer and a line request
+/// per line. `archetype` maps a yard catalog id to its site archetype.
 #[must_use]
 pub fn hookup_commands(
     actions: &[HookupAction],
     owner: Entity,
     owner_slot: u8,
     source: PowerLineSource,
-    yard_tiles: UVec2,
-    yard_archetype: SiteArchetype,
+    archetype: impl Fn(&str) -> SiteArchetype,
 ) -> (Vec<CommitConstructionSiteEvent>, Vec<PowerLineRequest>) {
     let mut sites = Vec::new();
     let mut lines = Vec::new();
     for a in actions {
         match a {
-            HookupAction::Yard { origin_tile } => sites.push(CommitConstructionSiteEvent {
+            HookupAction::Yard { origin_tile, kind, tiles } => sites.push(CommitConstructionSiteEvent {
                 site_id: SiteId::UNASSIGNED,
                 owner,
-                archetype: yard_archetype,
+                archetype: archetype(yard_catalog(*kind)),
                 origin: BuildSiteTile { x: origin_tile.x, z: origin_tile.y },
-                footprint: FootprintTiles { width: yard_tiles.x, depth: yard_tiles.y },
+                footprint: FootprintTiles { width: tiles.x, depth: tiles.y },
                 layer: LayerType::Surface,
-                catalog_id: Some(SUBSTATION_CATALOG.into()),
+                catalog_id: Some(yard_catalog(*kind).into()),
                 placement: None,
                 start_built: source == PowerLineSource::Prebuilt,
             }),
-            HookupAction::Line { from, to, voltage } => lines.push(PowerLineRequest {
+            HookupAction::Line { points, voltage } => lines.push(PowerLineRequest {
                 owner_slot,
-                points_m: vec![*from, *to],
+                points_m: points.clone(),
                 voltage: *voltage,
                 source,
             }),
         }
     }
     (sites, lines)
+}
+
+/// Publish operational site footprints so the line tool and request funnel route around them.
+pub fn refresh_power_line_blockers_system(
+    sites: Query<(&PlannedSite, &ConstructionSite)>,
+    mut blockers: ResMut<PowerLineBlockers>,
+) {
+    blockers.metres.clear();
+    for (planned, site) in &sites {
+        if site.phase == SiteConstructionPhase::Planned {
+            continue;
+        }
+        let b = site_box_m(planned.site_id.0, planned.origin, planned.footprint);
+        blockers.metres.push(PowerBlockRect::from_box(b.lo, b.hi));
+    }
 }
 
 /// Frames with no new map-start site before the prebuilt layer wires them.
@@ -247,8 +296,7 @@ pub fn lay_prebuilt_power_grid_system(
         return;
     }
     state.dirty = false;
-    let tuning = HookupTuning { yard_tiles: inputs.yard_tiles(HookupTuning::default().yard_tiles), ..Default::default() };
-    let archetype = inputs.archetype_of(SUBSTATION_CATALOG);
+    let tuning = inputs.tuning();
     let map_start = state.map_start.clone();
     for owner in inputs.owners(|e| map_start.contains(&e)) {
         let view = inputs.view(owner, |e| map_start.contains(&e));
@@ -258,7 +306,7 @@ pub fn lay_prebuilt_power_grid_system(
             continue;
         }
         let slot = slots.get(owner).map_or(0, |s| s.0);
-        let (sites, reqs) = hookup_commands(&actions, owner, slot, PowerLineSource::Prebuilt, tuning.yard_tiles, archetype);
+        let (sites, reqs) = hookup_commands(&actions, owner, slot, PowerLineSource::Prebuilt, |c| inputs.archetype_of(c));
         info!(target: "power::prebuilt", owner = owner.to_bits(), yards = sites.len(), lines = reqs.len(), "prebuilt grid");
         if let Some(commits) = commits.as_deref_mut() {
             commits.write_batch(sites);
