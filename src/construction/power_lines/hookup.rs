@@ -344,7 +344,11 @@ impl Distribution {
             let feeder = if voltage == VoltageClass::Low {
                 let room = t.xfmr_mva * 0.8;
                 let used = self.used_mw.clone();
-                let found = self.closest_yard(YardKind::Transformer, c, t.xfmr_reach_m + reach_pad, |i| used[i] + load.mw <= room);
+                // An empty transformer takes any LV load: a load bigger than one transformer's room
+                // (10 MVA yards vs a steel mill) must not stand a new yard on every planning pass.
+                let found = self.closest_yard(YardKind::Transformer, c, t.xfmr_reach_m + reach_pad, |i| {
+                    used[i] <= f32::EPSILON || used[i] + load.mw <= room
+                });
                 let Some(x) = found.or_else(|| self.add_yard(view, &load.site, YardKind::Transformer, t.xfmr_tiles, t.yard_gap_m)) else {
                     continue;
                 };

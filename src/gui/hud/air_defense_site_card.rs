@@ -9,6 +9,7 @@ use crate::combat::{
     InterceptorSite, RadarSite,
 };
 use crate::construction::DamBody;
+use crate::entities::production::power::PowerPlant;
 use crate::gui::DeprecatedInteraction;
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
@@ -176,10 +177,11 @@ fn sync_ad_site_card_section_system(
         }
         let hold = ix.map(|s| s.weapons_hold).unwrap_or(false);
         let label = if hold { "Weapons: HOLD" } else { "Weapons: FREE" };
+        // Kind (dam / plant) is filled by `sync_ad_site_priority_label_system` the same frame.
         let prio_label = if ix.and_then(|s| s.priority_asset).is_some() {
-            "Priority: dam"
+            "Priority: set"
         } else {
-            "Priority: none"
+            priority_label(None)
         };
         let child = commands
             .spawn((
@@ -276,34 +278,77 @@ fn sync_ad_site_hold_label_system(
     }
 }
 
+/// AD-8 picker: how many nearest power plants join the dams as priority candidates.
+const PRIORITY_PLANT_CANDIDATES: usize = 6;
+
+/// AD-8 picker candidates: every dam (stable order), then the nearest power plants to the site.
+#[must_use]
+pub fn priority_candidates(
+    site_xz: Vec2,
+    dams: &[(Entity, Vec2)],
+    plants: &[(Entity, Vec2)],
+) -> Vec<Entity> {
+    let mut d: Vec<(Entity, Vec2)> = dams.to_vec();
+    d.sort_by_key(|(e, _)| e.to_bits());
+    let mut p: Vec<(Entity, Vec2)> = plants.to_vec();
+    p.sort_by(|(ea, a), (eb, b)| {
+        a.distance_squared(site_xz)
+            .total_cmp(&b.distance_squared(site_xz))
+            .then_with(|| ea.to_bits().cmp(&eb.to_bits()))
+    });
+    d.into_iter()
+        .chain(p.into_iter().take(PRIORITY_PLANT_CANDIDATES))
+        .map(|(e, _)| e)
+        .collect()
+}
+
+/// Next pick in the cycle none → c0 → c1 → … → none. A current asset no longer listed restarts at c0.
+#[must_use]
+pub fn next_priority(current: Option<Entity>, candidates: &[Entity]) -> Option<Entity> {
+    match current {
+        None => candidates.first().copied(),
+        Some(cur) => match candidates.iter().position(|e| *e == cur) {
+            Some(i) => candidates.get(i + 1).copied(),
+            None => candidates.first().copied(),
+        },
+    }
+}
+
+/// `None` = no priority; `Some(true)` = a dam; `Some(false)` = a power plant.
+#[must_use]
+pub fn priority_label(asset_is_dam: Option<bool>) -> &'static str {
+    match asset_is_dam {
+        None => "Priority: none",
+        Some(true) => "Priority: dam",
+        Some(false) => "Priority: power plant",
+    }
+}
+
+fn xz(t: &Transform) -> Vec2 {
+    Vec2::new(t.translation.x, t.translation.z)
+}
+
 fn ad_site_priority_button_click_system(
     q: Query<(&DeprecatedInteraction, &AdSitePriorityButton), Changed<DeprecatedInteraction>>,
-    sites: Query<&InterceptorSite>,
-    dams: Query<Entity, With<DamBody>>,
+    sites: Query<(&InterceptorSite, Option<&Transform>)>,
+    dams: Query<(Entity, &Transform), With<DamBody>>,
+    plants: Query<(Entity, &Transform), With<PowerPlant>>,
     mut cmds: ResMut<AirDefenseSiteCommandQueue>,
 ) {
     for (interaction, btn) in &q {
         if *interaction != DeprecatedInteraction::Pressed {
             continue;
         }
-        let current = sites.get(btn.site).ok().and_then(|s| s.priority_asset);
-        let mut dam_ids: Vec<Entity> = dams.iter().collect();
-        dam_ids.sort_by_key(|e| e.to_bits());
-        let next = match (current, dam_ids.is_empty()) {
-            (_, true) => None,
-            (None, false) => Some(dam_ids[0]),
-            (Some(cur), false) => {
-                let idx = dam_ids.iter().position(|e| *e == cur).unwrap_or(usize::MAX);
-                if idx.wrapping_add(1) >= dam_ids.len() {
-                    None // wrap to clear
-                } else {
-                    Some(dam_ids[idx + 1])
-                }
-            }
+        let Ok((site, site_t)) = sites.get(btn.site) else {
+            continue;
         };
+        let site_xz = site_t.map(xz).unwrap_or(Vec2::ZERO);
+        let dam_rows: Vec<(Entity, Vec2)> = dams.iter().map(|(e, t)| (e, xz(t))).collect();
+        let plant_rows: Vec<(Entity, Vec2)> = plants.iter().map(|(e, t)| (e, xz(t))).collect();
+        let candidates = priority_candidates(site_xz, &dam_rows, &plant_rows);
         cmds.enqueue(AirDefenseSiteCommand::SetPriorityAsset {
             site: btn.site,
-            asset: next,
+            asset: next_priority(site.priority_asset, &candidates),
         });
     }
 }
@@ -311,6 +356,7 @@ fn ad_site_priority_button_click_system(
 fn sync_ad_site_priority_label_system(
     sites: Query<&InterceptorSite>,
     buttons: Query<&AdSitePriorityButton>,
+    dams: Query<(), With<DamBody>>,
     mut labels: Query<(&ChildOf, &mut Text), With<AdSitePriorityLabel>>,
 ) {
     for (parent, mut text) in &mut labels {
@@ -320,11 +366,7 @@ fn sync_ad_site_priority_label_system(
         let Ok(site) = sites.get(btn.site) else {
             continue;
         };
-        let want = if site.priority_asset.is_some() {
-            "Priority: dam"
-        } else {
-            "Priority: none"
-        };
+        let want = priority_label(site.priority_asset.map(|a| dams.contains(a)));
         crate::gui::style::widgets::set_text_if_changed(&mut text, want);
     }
 }
@@ -333,6 +375,37 @@ fn sync_ad_site_priority_label_system(
 mod tests {
     use super::*;
     use crate::combat::{AirLeakEvent, AirLeakReason, AirPictureSiteRow, AirPictureSummary};
+
+    #[test]
+    fn priority_picker_cycles_dams_then_nearest_plants_then_none() {
+        let dam = Entity::from_bits(50);
+        let near = Entity::from_bits(60);
+        let far = Entity::from_bits(61);
+        let c = priority_candidates(
+            Vec2::ZERO,
+            &[(dam, Vec2::new(9_000.0, 0.0))],
+            &[(far, Vec2::new(5_000.0, 0.0)), (near, Vec2::new(100.0, 0.0))],
+        );
+        assert_eq!(c, vec![dam, near, far]);
+        assert_eq!(next_priority(None, &c), Some(dam));
+        assert_eq!(next_priority(Some(dam), &c), Some(near));
+        assert_eq!(next_priority(Some(near), &c), Some(far));
+        assert_eq!(next_priority(Some(far), &c), None);
+        // A stale pick (asset gone) restarts the cycle.
+        assert_eq!(next_priority(Some(Entity::from_bits(99)), &c), Some(dam));
+        assert_eq!(next_priority(None, &[]), None);
+        assert_eq!(priority_label(Some(false)), "Priority: power plant");
+    }
+
+    #[test]
+    fn priority_picker_caps_plant_candidates() {
+        let plants: Vec<(Entity, Vec2)> = (0..10)
+            .map(|i| (Entity::from_bits(100 + i), Vec2::new(i as f32 * 10.0, 0.0)))
+            .collect();
+        let c = priority_candidates(Vec2::ZERO, &[], &plants);
+        assert_eq!(c.len(), PRIORITY_PLANT_CANDIDATES);
+        assert_eq!(c[0], Entity::from_bits(100));
+    }
 
     #[test]
     fn ad_section_lists_hold_and_leaks() {

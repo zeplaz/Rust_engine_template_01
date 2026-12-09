@@ -150,7 +150,8 @@ fn prebuilt_grid_on_seed(seed: u64) {
     let plant = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some("utilities_coal_plant"))[0];
     let log = app.world().resource::<PowerGridBuildLog>().clone();
     assert!(!subs.is_empty() && subs.len() <= 2, "seed {seed}: substations: {}", subs.len());
-    assert!(!yards.is_empty() && yards.len() <= 2, "seed {seed}: one transformer per town: {}", yards.len());
+    // 10 MVA transformers (PG-18): a town needs one per ~8 MW of LV load, never more than one per load.
+    assert!(!yards.is_empty() && yards.len() <= loads.len(), "seed {seed}: transformers {} for {} loads", yards.len(), loads.len());
     assert!(log.links_prebuilt as usize >= loads.len() + 2, "seed {seed}: HV + MV feeders + a drop per load: {log:?}");
     assert!(log.length_m.iter().all(|m| *m > 0.0), "LV, MV and HV laid: {log:?}");
     assert_eq!(app.world().resource::<PowerLineWorksBook>().works.len(), 0, "prebuilt lines carry no bill");
@@ -289,10 +290,13 @@ fn ai_faction_grows_its_grid_as_it_builds() {
     let plants = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(crate::ai::faction::power::AI_PLANT_CATALOG));
     let subs = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::SUBSTATION_CATALOG));
     let xfmrs = sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::TRANSFORMER_CATALOG));
-    assert_eq!((plants.len(), subs.len(), xfmrs.len()), (1, 1, 1), "one plant, substation and transformer, built once");
+    // 10 MVA transformers (PG-18): the steel mill alone fills one, so the oil well may get its own —
+    // but never more than one per load, and no extra yard on later planning passes.
+    assert_eq!((plants.len(), subs.len()), (1, 1), "one plant and substation, built once");
+    assert!((1..=2).contains(&xfmrs.len()), "transformers built once, at most one per load: {}", xfmrs.len());
     let log = app.world().resource::<PowerGridBuildLog>().clone();
     // Detours around footprints split one request into several graph edges / works bills.
-    assert_eq!(log.requests, 4, "HV + MV feeders + two LV drops: {log:?}");
+    assert_eq!(log.requests as usize, 3 + xfmrs.len(), "HV + an MV feeder per transformer + two LV drops: {log:?}");
     assert!(log.links_ai >= 4, "routed feeders/drops may tee into more edges: {log:?}");
     let works = app.world().resource::<PowerLineWorksBook>();
     assert_eq!(works.works.len(), log.links_ai as usize, "each AI edge is billed: {log:?}");

@@ -265,6 +265,34 @@ impl AirVehicleCatalog {
         self.magazine_slots.keys().copied()
     }
 
+    /// DR-3: newest-generation catalog id in `stock` that flies `role` (same family as the
+    /// role's bound entry, base ids only). Ties break by id so the pick is deterministic.
+    #[must_use]
+    pub fn newest_stocked_for_role<'a>(
+        &self,
+        role: DroneRole,
+        stock: &'a std::collections::BTreeMap<String, u32>,
+    ) -> Option<&'a str> {
+        let family = self.slot_def(role)?.family.as_str();
+        stock
+            .iter()
+            .filter(|(_, &n)| n > 0)
+            .filter_map(|(id, _)| self.get(id).map(|d| (id.as_str(), d)))
+            .filter(|(_, d)| d.family == family && d.faction_variant_of.is_none())
+            .max_by(|(ia, a), (ib, b)| a.generation.cmp(&b.generation).then_with(|| ib.cmp(ia)))
+            .map(|(id, _)| id)
+    }
+
+    /// DR-3 + DR-4: the id a faction actually flies for a stocked base id — the faction's
+    /// variant of that base when it has one, else the base id itself.
+    #[must_use]
+    pub fn faction_flown_id<'a>(&'a self, faction_slot: u8, role: DroneRole, base_id: &'a str) -> &'a str {
+        match self.preferred_drone_id(faction_slot, role) {
+            Some(p) if self.get(p).and_then(|d| d.faction_variant_of.as_deref()) == Some(base_id) => p,
+            _ => base_id,
+        }
+    }
+
     /// DR-4: faction-preferred drone catalog id, else the global `drone_role` bind.
     #[must_use]
     pub fn preferred_drone_id(&self, faction_slot: u8, role: DroneRole) -> Option<&str> {

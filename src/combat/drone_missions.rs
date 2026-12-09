@@ -163,6 +163,24 @@ impl DronePackage {
         got
     }
 
+    /// DR-3: spend one airframe of `role`'s newest stocked generation from [`Self::by_catalog`].
+    /// Returns the catalog id spent; `None` when the package holds no catalog stock for the role
+    /// (legacy role-only stock still flies the role's bound id).
+    pub fn take_newest_catalog(
+        &mut self,
+        role: DroneRole,
+        catalog: &super::air_vehicle_catalog::AirVehicleCatalog,
+    ) -> Option<String> {
+        let id = catalog.newest_stocked_for_role(role, &self.by_catalog)?.to_string();
+        if let Some(n) = self.by_catalog.get_mut(&id) {
+            *n -= 1;
+            if *n == 0 {
+                self.by_catalog.remove(&id);
+            }
+        }
+        Some(id)
+    }
+
     /// Credit catalog stock without changing role slots (plant → package transfer).
     pub fn credit_catalog(&mut self, catalog_id: impl Into<String>, n: u32) {
         if n == 0 {
@@ -440,6 +458,9 @@ fn effective_sensor(pkg: &DronePackage, research: &ResearchCapabilityBook) -> Se
 
 /// Pulse sorties for all active drone AOs (pure-ish core for tests + system).
 /// Returns physical flight launches (DR-1) for successful sorties.
+/// Uses the embedded air-vehicle catalog; the system passes the loaded one via
+/// [`pulse_drone_sorties_with_catalog`].
+#[allow(clippy::too_many_arguments)]
 pub fn pulse_drone_sorties(
     book: &mut MissionBook,
     mods: &mut DroneCombatModifiers,
@@ -450,6 +471,34 @@ pub fn pulse_drone_sorties(
     doctrine: &FactionDroneDoctrine,
     smoke_by_chunk: Option<&HashMap<IVec2, f32>>,
     faction_allowed: &dyn Fn(u8) -> bool,
+) -> Vec<DroneSortieLaunch> {
+    pulse_drone_sorties_with_catalog(
+        book,
+        mods,
+        packages,
+        tuning,
+        stations,
+        research,
+        doctrine,
+        smoke_by_chunk,
+        faction_allowed,
+        super::air_vehicle_catalog::AirVehicleCatalog::embedded(),
+    )
+}
+
+/// [`pulse_drone_sorties`] with an explicit catalog (DR-3 generation pick).
+#[allow(clippy::too_many_arguments)]
+pub fn pulse_drone_sorties_with_catalog(
+    book: &mut MissionBook,
+    mods: &mut DroneCombatModifiers,
+    packages: &mut [(Entity, &Formation, &mut DronePackage)],
+    tuning: &AirOpsTuning,
+    stations: Option<&WeatherPollingStations>,
+    research: &ResearchCapabilityBook,
+    doctrine: &FactionDroneDoctrine,
+    smoke_by_chunk: Option<&HashMap<IVec2, f32>>,
+    faction_allowed: &dyn Fn(u8) -> bool,
+    catalog: &super::air_vehicle_catalog::AirVehicleCatalog,
 ) -> Vec<DroneSortieLaunch> {
     *mods = DroneCombatModifiers::default();
     book.presentation_hints.clear();
@@ -554,6 +603,12 @@ pub fn pulse_drone_sorties(
         if expend && pkg.take(ao.role, 1) == 0 {
             continue;
         }
+        // DR-3: the spent airframe comes off the newest stocked generation.
+        let catalog_id = if expend {
+            pkg.take_newest_catalog(ao.role, catalog)
+        } else {
+            catalog.newest_stocked_for_role(ao.role, &pkg.by_catalog).map(str::to_string)
+        };
 
         book.sorties_ok = book.sorties_ok.wrapping_add(1);
         match ao.role {
@@ -583,6 +638,7 @@ pub fn pulse_drone_sorties(
                 role: ao.role,
                 wind: wind_opt,
                 launcher_id: Some(launcher_e.to_bits()),
+                catalog_id,
             });
         }
     }
@@ -637,6 +693,8 @@ pub struct DroneSortieLaunch {
     pub role: DroneRole,
     pub wind: Option<MissileBallisticWind>,
     pub launcher_id: Option<u64>,
+    /// DR-3: stocked base catalog id spent for this sortie (`None` → role / faction default).
+    pub catalog_id: Option<String>,
 }
 
 /// Drained by [`apply_drone_sortie_launches_system`] into [`FlightLaunchQueue`].
@@ -731,6 +789,7 @@ pub struct MissionStepReads<'w> {
     pub research: Res<'w, ResearchCapabilityBook>,
     pub doctrine: Res<'w, FactionDroneDoctrine>,
     pub sense: Res<'w, MissionSenseFrame>,
+    pub catalog: Option<Res<'w, super::air_vehicle_catalog::AirVehicleCatalog>>,
 }
 
 #[derive(SystemParam)]
@@ -776,7 +835,11 @@ pub fn step_drone_missions_system(
             .iter_mut()
             .map(|(e, f, p)| (*e, &*f, p))
             .collect();
-        let drone_launches = pulse_drone_sorties(
+        let catalog = r
+            .catalog
+            .as_deref()
+            .unwrap_or_else(|| super::air_vehicle_catalog::AirVehicleCatalog::embedded());
+        let drone_launches = pulse_drone_sorties_with_catalog(
             &mut w.book,
             &mut w.mods,
             &mut refs,
@@ -786,6 +849,7 @@ pub fn step_drone_missions_system(
             &r.doctrine,
             Some(smoke_by_chunk),
             &allow,
+            catalog,
         );
         w.drone_launch_q.pending.extend(drone_launches);
     }
@@ -857,10 +921,18 @@ pub fn apply_drone_sortie_launches_system(
                 launch.origin_xz,
             );
         }
-        // DR-4: each faction flies its preferred variant (falls back to the global role bind).
-        let stats = match catalog.preferred_drone_id(launch.faction_slot, launch.role) {
-            Some(id) => catalog.flight_stats(id),
-            None => catalog.slot_stats(launch.role),
+        // DR-3: fly the stocked generation; DR-4: as this faction's variant of it when one exists.
+        // No catalog stock → the faction's preferred id, else the global role bind.
+        let stats = match launch.catalog_id.as_deref() {
+            Some(base) => catalog.flight_stats(catalog.faction_flown_id(
+                launch.faction_slot,
+                launch.role,
+                base,
+            )),
+            None => match catalog.preferred_drone_id(launch.faction_slot, launch.role) {
+                Some(id) => catalog.flight_stats(id),
+                None => catalog.slot_stats(launch.role),
+            },
         };
         let blast = stats.blast.unwrap_or(super::air_vehicle_catalog::AirVehicleBlast {
             radius_m: 0.5,
@@ -1154,6 +1226,61 @@ mod tests {
         assert_eq!(launches[0].launcher_id, Some(42));
     }
 
+    /// DR-3: a mixed G1/G2 package spends the newest generation first, then falls back.
+    #[test]
+    fn dr3_sortie_spends_newest_generation_first() {
+        let mut book = MissionBook::default();
+        book.drone_aos.insert(1, ao(1, DroneRole::AttritCruise));
+        let f = Formation::new(0, UnitKind::Infantry, IVec2::new(0, 0));
+        let mut pkg = DronePackage::with_catalog("owa_prop_g1", DroneRole::AttritCruise, 1);
+        pkg.counts[DroneRole::AttritCruise.index()] = 2;
+        pkg.credit_catalog("owa_prop_g2", 1);
+        let mut research = ResearchCapabilityBook::default();
+        research.unlock(crate::research::ids::MANUF_CRUISE_LINE);
+        let mut spent = Vec::new();
+        for _ in 0..2 {
+            let mut mods = DroneCombatModifiers::default();
+            let mut rows = vec![(Entity::from_bits(5), &f, &mut pkg)];
+            let launches = pulse_drone_sorties(
+                &mut book,
+                &mut mods,
+                &mut rows,
+                &AirOpsTuning::default(),
+                None,
+                &research,
+                &FactionDroneDoctrine::default(),
+                None,
+                &|_| true,
+            );
+            assert_eq!(launches.len(), 1);
+            spent.push(launches[0].catalog_id.clone());
+        }
+        assert_eq!(
+            spent,
+            vec![Some("owa_prop_g2".to_string()), Some("owa_prop_g1".to_string())]
+        );
+        assert_eq!(pkg.count(DroneRole::AttritCruise), 0);
+        assert!(pkg.by_catalog.is_empty());
+    }
+
+    /// DR-3 + DR-4: stocked G1 flies as faction 1's mass variant; G2 has no variant and flies as G2.
+    #[test]
+    fn dr3_faction_flown_id_maps_base_to_variant() {
+        let cat = crate::combat::AirVehicleCatalog::embedded();
+        assert_eq!(
+            cat.faction_flown_id(1, DroneRole::AttritCruise, "owa_prop_g1"),
+            "owa_prop_mass_f1"
+        );
+        assert_eq!(
+            cat.faction_flown_id(0, DroneRole::AttritCruise, "owa_prop_g1"),
+            "owa_prop_g1"
+        );
+        assert_eq!(
+            cat.faction_flown_id(1, DroneRole::AttritCruise, "owa_prop_g2"),
+            "owa_prop_g2"
+        );
+    }
+
     #[test]
     fn apply_drone_sortie_launches_fills_ballistics() {
         use crate::audio::AudioOneShotQueue;
@@ -1188,6 +1315,7 @@ mod tests {
                 role: DroneRole::FpvStrike,
                 wind: None,
                 launcher_id: Some(7),
+                catalog_id: None,
             });
         app.update();
         assert!(app
@@ -1236,6 +1364,7 @@ mod tests {
                     role: DroneRole::AttritCruise,
                     wind: None,
                     launcher_id: None,
+                    catalog_id: None,
                 });
         }
         app.update();

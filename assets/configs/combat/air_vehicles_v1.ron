@@ -212,6 +212,7 @@
             id: "owa_prop_g2",
             label: "OWA drone (prop G2)",
             family: "owa",
+            generation: 2,
             role: "strike",
             profile: "cruise",
             propulsion: "piston",
