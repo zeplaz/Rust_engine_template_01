@@ -857,7 +857,11 @@ pub fn apply_drone_sortie_launches_system(
                 launch.origin_xz,
             );
         }
-        let stats = catalog.slot_stats(launch.role);
+        // DR-4: each faction flies its preferred variant (falls back to the global role bind).
+        let stats = match catalog.preferred_drone_id(launch.faction_slot, launch.role) {
+            Some(id) => catalog.flight_stats(id),
+            None => catalog.slot_stats(launch.role),
+        };
         let blast = stats.blast.unwrap_or(super::air_vehicle_catalog::AirVehicleBlast {
             radius_m: 0.5,
             peak_damage: 0.0,
@@ -1196,6 +1200,56 @@ mod tests {
         assert_eq!(book.flights[0].class, FlightClass::DroneOneway);
         assert!((book.flights[0].speed_m_per_step - 64.0).abs() < 1e-3);
         assert_eq!(book.flights[0].faction_slot, 1);
+    }
+
+    /// DR-4: two factions launching the same role fly different catalog variants.
+    #[test]
+    fn dr4_sortie_launch_uses_faction_preferred_variant() {
+        use crate::combat::ballistics::{
+            apply_flight_queues_system, BallisticFlightBook, FlightGuideQueue, FlightKillQueue,
+            FlightLaunchQueue,
+        };
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<DroneSortieLaunchQueue>()
+            .init_resource::<FlightLaunchQueue>()
+            .init_resource::<FlightKillQueue>()
+            .init_resource::<FlightGuideQueue>()
+            .init_resource::<BallisticFlightBook>()
+            .add_systems(
+                Update,
+                (
+                    apply_drone_sortie_launches_system,
+                    apply_flight_queues_system,
+                )
+                    .chain(),
+            );
+        for slot in [0u8, 1u8] {
+            app.world_mut()
+                .resource_mut::<DroneSortieLaunchQueue>()
+                .pending
+                .push(DroneSortieLaunch {
+                    faction_slot: slot,
+                    origin_xz: Vec2::new(2.0, 3.0),
+                    target_xz: Vec2::new(400.0, 500.0),
+                    role: DroneRole::AttritCruise,
+                    wind: None,
+                    launcher_id: None,
+                });
+        }
+        app.update();
+        let book = app.world().resource::<BallisticFlightBook>();
+        assert_eq!(book.flights.len(), 2);
+        let dmg = |slot: u8| {
+            book.flights
+                .iter()
+                .find(|f| f.faction_slot == slot)
+                .map(|f| f.peak_damage)
+                .expect("flight for slot")
+        };
+        // Faction 1 flies `owa_prop_mass_f1` (heavier warhead) vs faction 0 `owa_prop_g1`.
+        assert!(dmg(1) > dmg(0), "slot1 {} vs slot0 {}", dmg(1), dmg(0));
     }
 
     #[test]

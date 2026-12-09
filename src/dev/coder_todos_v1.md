@@ -7,6 +7,7 @@ Finished rows go to [`docs/archive/2026-12-01-board-done/coder_todos_done_2026-1
 
 - Sequence: [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md)
 - Review path: [`AGENTS.md`](../../AGENTS.md) (`sim_run_dump` → `tools/sim_review/`)
+- **Closing partials + the round loop:** [`plan_close_partials_v1.md`](plan_close_partials_v1.md) — ≤5 changes → 1 playcheck → score → decide; **3 rounds max per row**, then PARK
 
 Status: **OPEN** not started · **PARTIAL** some shipped (left column says what’s left) · **BLOCKED** needs outside input · **PARKED** waiting on a decision.
 
@@ -21,12 +22,14 @@ Charts: `charts/power/power_town/` (`*_network.png` overview + `*_grids.png` det
 
 **2-agent rule (12-09):** **one** chat owns §0 power (`entities/production/power/**`, attach/trips, town scenario, R6/R7 batch). The **other** stays on §1 parallel only — no shared files with power.
 
-### Loop (every round)
+### Loop (every round) — full rules in [`plan_close_partials_v1.md`](plan_close_partials_v1.md) §1
 
 ```text
-code → playtest (heavy.ps1 playcheck / dump) → update board
-     → improve charts (bigger page / new page if crushed) → next round
+code (1–5 changes, lib test each) → ONE playcheck → score + only the charts the checks need
+  → fill batch table (pass/fail+number) → per row: DONE | FIX (next round) | CHART GAP (re-render same dump) | PARK
 ```
+
+No code change → no playtest. Max **3 rounds** per row, then PARK with the number. Eye-only parts → operator list, never looped.
 
 ### Open / partial phases
 
@@ -77,7 +80,7 @@ One `playcheck --scene dam --scenario …/dam_valley_power_town.scenario.ron --c
 | **B — render** | **DX-3** GPU trees (U-2 cull shared) **or** **DX-4** debris | **OPEN** | `render/pixel_world` |
 | **D — units** | **U-3** military bodies per `FormationMember` **or** **U-5** targeted 2D bakes | **OPEN** | `presentation/`, combat |
 | **E — air** | AD-9/11 CODE READY (batch eye) | **CODE READY** | `render/pixel_world/ballistics`, sim_review |
-| **F — drones** | **DR-4** faction variants (DR-3 CODE READY) | **OPEN** | `combat/air_vehicle_catalog`, doctrine |
+| **F — drones** | **DR-3** pool generation pick (DR-4 CODE READY) → then **DR-7** | **PARTIAL** | `combat/drone_missions`, `front_stock_pool` |
 | **APS** | **S1/S2** promote gates + Studio vehicle refine (V2 engine bind already in `vehicle_atlas` / `truck_view`) | **PARTIAL** | APS Studio; `presentation/truck_view` |
 | **Ops** | Dam `perf.debug.*` baseline compare; bridge/powerhouse eye | **OPEN** | playcheck (read-only vs power charts) |
 
@@ -190,7 +193,7 @@ Core AD-0…AD-11 landed. **Code / capture queue (priority order):**
 | Pri | Id | Slice | Status |
 |:---|:---|:---|:---|
 | 1 | DR-3 | Production lines + retooling by catalog id | **CODE READY** — plant retool + mix; scenario `drones:`; TOE stamps catalog; pool gen-select residual |
-| 2 | DR-4 | Faction variants + catalogs | **PARTIAL** — `faction_variant_of` + prefs; doctrine/sortie wire residual |
+| 2 | DR-4 | Faction variants + catalogs | **CODE READY** 12-09 — sortie launches fly `preferred_drone_id(faction, role)`; test `dr4_sortie_launch_uses_faction_preferred_variant`. Close on X-1 batch dump |
 | 3 | DR-7 | Interceptor drones via AD kernel | **OPEN** |
 | 4 | DR-5 | EW (GNSS drift, link loss) | **OPEN** |
 | 5 | DR-8 | Bodies + FC picker | **OPEN** |

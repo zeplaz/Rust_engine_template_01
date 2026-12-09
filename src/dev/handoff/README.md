@@ -21,6 +21,13 @@ This is the starting point for any agent, Claude or not, picking up open work. R
   Charts are opt-in per question. The catalogue is in `src/dev/plan_review_charts_v1.md`.
 - Commit by path on master (or on the lane branch). Don't push.
 
+## How a round works
+
+Follow [`plan_close_partials_v1.md`](../plan_close_partials_v1.md) §1: 1–5 code changes with lib tests, then **one**
+playcheck, score it, render only the charts the open checks need, fill the board batch table, and decide each row
+(DONE / FIX / CHART GAP / PARK). No code change means no playtest. A row gets 3 rounds at most, then it is PARKED with
+its last number. Eye-only checks go to the operator list once.
+
 ## Lanes in flight
 
 Each lane note has the state, numbered next steps, files and commands.

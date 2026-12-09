@@ -25,6 +25,8 @@ python tools/sim_review/playcheck.py --scene dam             # DamFlood benchmar
 python tools/sim_review/charts_all.py                        # matplotlib charts -> charts/<domain>/<label>/ (opt-in: playcheck --charts; MCP sim_review_charts; plan src/dev/plan_review_charts_v1.md)
 ```
 
+**Round loop (bounded):** 1–5 code changes → one playcheck → score + only needed charts → fill the board batch table → DONE / FIX / CHART GAP / PARK. No code change, no playtest; 3 rounds max per row. Rules: [`src/dev/plan_close_partials_v1.md`](src/dev/plan_close_partials_v1.md).
+
 Unit tests: `cargo test -p proc_A_dine01 --lib` (filter by module, e.g. `construction::`, `dam_flood`).
 
 **Several agent sessions at once:** run every cargo build / check / test and every playcheck / game run through `powershell -NoProfile -File tools/heavy.ps1 <command>` — one heavy job on the machine at a time (16 GB; parallel builds + games crashed it). Run it as a background command and wait for its completion notice; never poll or kill `proc_A_dine01.exe`.

@@ -350,6 +350,22 @@ pub fn power_flow_value(
                 .collect()
         })
         .unwrap_or_default();
+    let demand_total: f32 = flow.islands.iter().map(|i| i.demand_mw).sum();
+    let served_total: f32 = flow.islands.iter().map(|i| i.served_mw).sum();
+    let served_share = if demand_total > f32::EPSILON {
+        (served_total / demand_total).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let switches_open = switch_rows
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.get("state").and_then(|v| v.as_str()),
+                Some("Open" | "Tripped" | "LockedOut")
+            )
+        })
+        .count();
     json!({
         "present": true,
         "island_count": flow.islands.len(),
@@ -366,15 +382,7 @@ pub fn power_flow_value(
             .count(),
         "demand_mw": flow.islands.iter().map(|i| i.demand_mw).sum::<f32>(),
         "served_mw": flow.islands.iter().map(|i| i.served_mw).sum::<f32>(),
-        "served_share": {
-            let demand: f32 = flow.islands.iter().map(|i| i.demand_mw).sum();
-            let served: f32 = flow.islands.iter().map(|i| i.served_mw).sum();
-            if demand > f32::EPSILON {
-                (served / demand).clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        },
+        "served_share": served_share,
         "supply_by_type_mw": supply_by_type,
         "dispatched_by_type_mw": dispatched_by_type,
         "islands": islands,
@@ -384,9 +392,7 @@ pub fn power_flow_value(
         "trips_total": trips_total,
         "yards_tripped": yards_tripped,
         "switches": switch_rows,
-        "switches_open": switch_rows.iter().filter(|s| {
-            matches!(s.get("state").and_then(|v| v.as_str()), Some("Open" | "Tripped" | "LockedOut"))
-        }).count(),
+        "switches_open": switches_open,
         "interconnect_mw": interconnect_mw,
         "power_events": event_rows,
         "links_ax_az_bx_bz_mw_island_v_rating": links,
