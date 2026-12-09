@@ -16,7 +16,7 @@ pub struct ActiveZonePaint {
 
 impl ActiveZonePaint {
     pub fn contains(&self, tile: BuildSiteTile) -> bool {
-        self.painted.iter().any(|t| *t == tile)
+        self.painted.contains(&tile)
     }
 
     pub fn push_unique(&mut self, tile: BuildSiteTile) {

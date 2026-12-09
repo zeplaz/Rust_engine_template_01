@@ -48,6 +48,7 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
             row.insert(k.into(), json!(v));
         }
     };
+    let mut dispatched_by_type = None;
     // Power.
     if dump.get("power_flow").and_then(|p| p.get("present")).and_then(Value::as_bool) == Some(true) {
         let by_type = dump.get("power_flow").and_then(|p| p.get("supply_by_type_mw")).and_then(Value::as_object);
@@ -67,6 +68,22 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
                     })
                     .count() as f64
             }),
+        );
+        put("trips", num(dump, "power_flow", "trips_total"));
+        put("overloaded_links", num(dump, "power_flow", "overloaded_links"));
+        dispatched_by_type = dump
+            .get("power_flow")
+            .and_then(|p| p.get("dispatched_by_type_mw"))
+            .and_then(Value::as_object)
+            .cloned();
+        put(
+            "mw_dispatched",
+            dispatched_by_type.as_ref().map(|m| m.values().filter_map(Value::as_f64).sum()),
+        );
+        let islands = dump.get("power_flow").and_then(|p| p.get("islands")).and_then(Value::as_array);
+        put(
+            "shed_mw",
+            islands.map(|is| is.iter().filter_map(|i| i.get("shed_mw").and_then(Value::as_f64)).sum()),
         );
     }
     let nodes = dump.get("power").and_then(|p| p.get("nodes_key_x_z_powered_out")).and_then(Value::as_array);
@@ -123,6 +140,9 @@ pub fn chain_row(dump: &SimRunDump, tick: u64) -> Value {
     put("territory_change", num(dump, "combat", "territory_change_cells"));
     // Damage.
     put("debris_blocked_tiles", num(dump, "ground_delta", "debris_blocked_tiles"));
+    if let Some(map) = dispatched_by_type {
+        row.insert("dispatched_by_type_mw".into(), Value::Object(map));
+    }
     if let Some(t) = dump.get("combat").and_then(|c| c.get("territory_cells_by_slot")) {
         row.insert("territory".into(), t.clone());
     }

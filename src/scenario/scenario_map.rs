@@ -139,6 +139,9 @@ pub struct ScenarioFormationV1 {
     pub tile: (i32, i32),
     #[serde(default)]
     pub missiles: Option<u32>,
+    /// DR-3: seed AttritCruise / `owa_prop_g1` magazine (mirrors `missiles`).
+    #[serde(default)]
+    pub drones: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Reflect)]
@@ -361,6 +364,13 @@ pub fn apply_scenario_map_formations(
                     n,
                 ),
             );
+        }
+        if let Some(n) = f.drones.filter(|n| *n > 0) {
+            commands.entity(entity).insert(crate::combat::DronePackage::with_catalog(
+                crate::entities::production::core::UAS_DEFAULT_PRODUCT_ID,
+                crate::combat::DroneRole::AttritCruise,
+                n,
+            ));
         }
     }
 }

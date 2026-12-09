@@ -188,7 +188,7 @@ pub fn trace_camera_focus_line(
     let tile = focus.focus_chunk;
     let tile_changed = *last_tile != Some(tile);
     let fire_changed = fire_active != *last_fire;
-    if tile_changed || fire_changed || *tick % 90 == 0 {
+    if tile_changed || fire_changed || (*tick).is_multiple_of(90) {
         info!(
             "FOCUS: tile={:?} region={:?} lod={:?} fire_active={} world_xy={:?}",
             tile,

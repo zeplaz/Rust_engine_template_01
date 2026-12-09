@@ -55,7 +55,7 @@ pub struct PrebuiltInfrastructure {
 pub enum SiteGridRole {
     Plant,
     Yard(YardKind),
-    /// Draws this many MW (catalog `power_consumption` / 100, the runtime's load).
+    /// Draws this many MW (catalog `power_consumption` via PG-18 [`catalog_load_mw`]).
     Load(f32),
     Other,
 }
@@ -71,7 +71,9 @@ pub fn site_grid_role(registry: Option<&BuildingDefinitionRegistry>, catalog_id:
         Some(UtilityInfrastructureRole::Substation) => SiteGridRole::Yard(YardKind::Substation),
         Some(UtilityInfrastructureRole::Transformer) => SiteGridRole::Yard(YardKind::Transformer),
         None if def.power_consumption > 0.0 && archetype != SiteArchetype::Dam => {
-            SiteGridRole::Load((def.power_consumption / 100.0).max(0.01))
+            SiteGridRole::Load(crate::entities::production::power::catalog_load_mw(
+                def.power_consumption,
+            ))
         }
         None => SiteGridRole::Other,
     }

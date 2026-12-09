@@ -96,7 +96,7 @@ fn generated_world_has_no_canopy_on_lake_river_or_ocean_cells() {
     let (_params, chunks) = generated_world_chunks();
     let open = |m: &ChunkCellMatrix| m.water.iter().filter(|c| c.is_open_water()).count();
     assert!(
-        chunks.iter().any(|(_, m)| m.water.iter().any(|c| *c == WaterClass::Lake)),
+        chunks.iter().any(|(_, m)| m.water.contains(&WaterClass::Lake)),
         "fixture world must contain a lake"
     );
     assert!(chunks.iter().any(|(_, m)| open(m) > 0 && open(m) < m.water.len()));

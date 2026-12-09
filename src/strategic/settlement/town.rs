@@ -286,7 +286,7 @@ fn settle_centers_onto_dry(book: &mut TownBook, is_water: &dyn Fn(IVec2) -> bool
         return;
     }
     let mut ids: Vec<_> = book.towns.keys().cloned().collect();
-    ids.sort_by_key(|id| town_generation_index(id));
+    ids.sort_by_key(town_generation_index);
     let mut placed = Vec::new();
     let mut drop_ids = Vec::new();
     for id in ids {
@@ -316,7 +316,7 @@ fn settle_centers_onto_dry(book: &mut TownBook, is_water: &dyn Fn(IVec2) -> bool
     }
     if book.default_town.is_none() {
         let mut keys: Vec<_> = book.towns.keys().cloned().collect();
-        keys.sort_by_key(|id| town_generation_index(id));
+        keys.sort_by_key(town_generation_index);
         book.default_town = keys.into_iter().next();
     }
 }
@@ -457,7 +457,7 @@ pub fn found_settlement(
 
 fn spread_generated_centers(towns: &mut TownBook) {
     let mut ids: Vec<_> = towns.towns.keys().cloned().collect();
-    ids.sort_by_key(|id| town_generation_index(id));
+    ids.sort_by_key(town_generation_index);
     let mut placed = Vec::new();
     for id in ids {
         let Some(town) = towns.towns.get_mut(&id) else {

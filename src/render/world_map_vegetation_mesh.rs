@@ -257,7 +257,7 @@ fn mix64(mut x: u64) -> u64 {
 #[must_use]
 pub(crate) fn chunk_halton_seed(coord: IVec2) -> u32 {
     mix64(
-        (coord.x as i32 as u64).wrapping_add((coord.y as i32 as u64) << 32) ^ 0x4A98_9B4C_D3E2_F107,
+        (coord.x as u64).wrapping_add((coord.y as u64) << 32) ^ 0x4A98_9B4C_D3E2_F107,
     ) as u32
 }
 
@@ -1949,7 +1949,8 @@ mod tests {
     }
 
     fn ortho_view_proj(x0: f32, x1: f32) -> Mat4 {
-        Mat4::orthographic_rh_gl(x0, x1, 0.0, 64.0, -100.0, 100.0)
+        // Frustum tests only care about X extent (was Mat4::orthographic_rh_gl).
+        bevy::math::proj::orthographic(x0, x1, 0.0, 64.0, -100.0, 100.0)
     }
 
     fn set_view_proj(app: &mut App, vp: Mat4) {

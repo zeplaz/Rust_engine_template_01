@@ -4,6 +4,7 @@
 //! toggle state, selection and Build enablement never respawn the panel. Sheet heights stay
 //! inside `ROAD_TOOL_SHEET_BLOCK_H_PX` / `POWER_TOOL_SHEET_BLOCK_H_PX` (pointer-gate rects).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
 
@@ -609,23 +610,93 @@ pub fn sync_sim_power_sheet_bevy(
     }
 }
 
+/// Sheet button interaction queries for the sim road sheet.
+#[derive(SystemParam)]
+pub struct SimRoadSheetButtonQueries<'w, 's> {
+    build_q: Query<
+        'w,
+        's,
+        (&'static DeprecatedInteraction, &'static UiButton),
+        (Changed<DeprecatedInteraction>, With<SimRoadSheetBuild>),
+    >,
+    cancel_q: Query<
+        'w,
+        's,
+        (&'static DeprecatedInteraction, &'static UiButton),
+        (Changed<DeprecatedInteraction>, With<SimRoadSheetCancel>),
+    >,
+    upgrade_q: Query<
+        'w,
+        's,
+        (&'static DeprecatedInteraction, &'static UiButton),
+        (Changed<DeprecatedInteraction>, With<SimRoadSheetUpgrade>),
+    >,
+    retry_q: Query<
+        'w,
+        's,
+        (&'static DeprecatedInteraction, &'static UiButton),
+        (Changed<DeprecatedInteraction>, With<SimRoadSheetRetryLink>),
+    >,
+    grid_q: Query<
+        'w,
+        's,
+        (&'static DeprecatedInteraction, &'static UiButton),
+        (Changed<DeprecatedInteraction>, With<SimRoadSheetToggleGrid>),
+    >,
+    node_q: Query<
+        'w,
+        's,
+        (&'static DeprecatedInteraction, &'static UiButton),
+        (Changed<DeprecatedInteraction>, With<SimRoadSheetToggleNode>),
+    >,
+}
+
+/// Placement / session / snap writers for sim road sheet actions.
+#[derive(SystemParam)]
+pub struct SimRoadSheetActionWriters<'w> {
+    placement: ResMut<'w, ActiveRoadPlacement>,
+    queue: ResMut<'w, ConstructionPlanQueue>,
+    session: ResMut<'w, ActiveToolSession>,
+    popup: ResMut<'w, RoadToolPopupState>,
+    snap: ResMut<'w, RoadSnapSettings>,
+    links: MessageWriter<'w, CorridorLinkCommand>,
+}
+
+/// Road network / params / tool reads for sim road sheet actions.
+#[derive(SystemParam)]
+pub struct SimRoadSheetActionReads<'w> {
+    roads: Res<'w, CorridorNetwork>,
+    params: Res<'w, WorldGenParams>,
+    tool: Res<'w, ActiveBuildTool>,
+}
+
 pub fn sim_road_sheet_actions(
-    build_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetBuild>)>,
-    cancel_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetCancel>)>,
-    upgrade_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetUpgrade>)>,
-    retry_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetRetryLink>)>,
-    grid_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetToggleGrid>)>,
-    node_q: Query<(&DeprecatedInteraction, &UiButton), (Changed<DeprecatedInteraction>, With<SimRoadSheetToggleNode>)>,
-    mut placement: ResMut<ActiveRoadPlacement>,
-    mut queue: ResMut<ConstructionPlanQueue>,
-    mut session: ResMut<ActiveToolSession>,
-    mut popup: ResMut<RoadToolPopupState>,
-    mut snap: ResMut<RoadSnapSettings>,
-    mut links: MessageWriter<CorridorLinkCommand>,
-    roads: Res<CorridorNetwork>,
-    params: Res<WorldGenParams>,
-    tool: Res<ActiveBuildTool>,
+    buttons: SimRoadSheetButtonQueries,
+    writers: SimRoadSheetActionWriters,
+    reads: SimRoadSheetActionReads,
 ) {
+    let SimRoadSheetButtonQueries {
+        build_q,
+        cancel_q,
+        upgrade_q,
+        retry_q,
+        grid_q,
+        node_q,
+    } = buttons;
+    let SimRoadSheetActionWriters {
+        mut placement,
+        mut queue,
+        mut session,
+        mut popup,
+        mut snap,
+        mut links,
+    } = writers;
+    let SimRoadSheetActionReads {
+        roads,
+        params,
+        tool,
+    } = reads;
+
     for (i, b) in &build_q {
         if ui_button_fired(i, b) {
             if let Some(kind) = corridor_tool_kind(tool.tool) {

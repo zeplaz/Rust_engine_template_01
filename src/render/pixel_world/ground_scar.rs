@@ -46,6 +46,7 @@ pub fn pack_scar_u8(delta_m: f32) -> u8 {
 
 /// Inverse of [`pack_scar_u8`] for tests / CPU consumers.
 #[must_use]
+#[cfg(test)]
 pub fn unpack_scar_m(v: u8) -> f32 {
     (v as f32 - 128.0) / 127.0 * GROUND_SCAR_FULL_M
 }

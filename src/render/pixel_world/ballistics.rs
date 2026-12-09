@@ -1,7 +1,8 @@
-//! PixelWorld3D ballistic bodies + altitude trails (AD-6 residual).
+//! PixelWorld3D ballistic bodies + altitude trails (AD-6) + coverage rings (AD-11).
 //!
-//! Reads [`BallisticPresentFrame`] only — never sim books. Bodies sit at
-//! `ground + alt_m * units_per_metre` so cruise / ballistic arcs read in 3D.
+//! Reads [`BallisticPresentFrame`] (+ UI [`AirLensState`] for the coverage lens) — never sim
+//! books. Bodies sit at `ground + alt_m * units_per_metre` so cruise / ballistic arcs read in 3D.
+//! Coverage rings drape at the selected altitude band when the air coverage lens is on.
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -12,6 +13,7 @@ use super::field::PixelWorldTerrainField;
 use super::terrain::MeshBuf;
 use super::{tile_to_world3, PIXEL_WORLD_RENDER_LAYER};
 use crate::combat::ballistic_present::{BallisticPresentFrame, BallisticTrailRole};
+use crate::gui::hud::AirLensState;
 use crate::gui::WorldPresentationMode;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -42,11 +44,69 @@ fn body_half_extent(role: BallisticTrailRole) -> f32 {
     }
 }
 
-/// Build elevated bodies + short 3D trail stubs from the present frame.
+fn coverage_ring_color(ew: bool) -> [f32; 4] {
+    if ew {
+        [0.20, 0.70, 0.95, 0.55]
+    } else {
+        [0.30, 0.95, 0.40, 0.55]
+    }
+}
+
+/// AD-11: horizontal envelope rings at the selected altitude band (lens-gated by caller).
+fn push_coverage_rings(buf: &mut MeshBuf, frame: &BallisticPresentFrame, field: &PixelWorldTerrainField, band_alt_m: f32) {
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let upm = field.units_per_metre.max(1e-4);
+    const SEGMENTS: usize = 32;
+    let bead = 0.07_f32;
+    for ring in &frame.coverage_rings {
+        let c_tile = ring.center_m / tm;
+        let r_tiles = (ring.radius_m / tm).clamp(0.5, 120.0);
+        let col = coverage_ring_color(ring.ew);
+        for i in 0..SEGMENTS {
+            let a = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
+            let tile = c_tile + Vec2::new(a.cos(), a.sin()) * r_tiles;
+            let Some(ground) = field.surface_at(tile) else {
+                continue;
+            };
+            let h = ground + band_alt_m.max(0.0) * upm;
+            let p = tile_to_world3(tile, h);
+            buf.open_box(
+                Vec3::new(p.x - bead, p.y - bead * 0.4, p.z - bead),
+                Vec3::new(p.x + bead, p.y + bead * 0.4, p.z + bead),
+                col,
+                col,
+            );
+        }
+        // Faint radial spoke so empty rings still read as a disc at distance.
+        for k in 0..4 {
+            let a = (k as f32 / 4.0) * std::f32::consts::TAU;
+            for t in 1..5 {
+                let frac = t as f32 / 5.0;
+                let tile = c_tile + Vec2::new(a.cos(), a.sin()) * (r_tiles * frac);
+                let Some(ground) = field.surface_at(tile) else {
+                    continue;
+                };
+                let h = ground + band_alt_m.max(0.0) * upm;
+                let p = tile_to_world3(tile, h);
+                let thin = bead * 0.55;
+                let spoke = [col[0], col[1], col[2], col[3] * 0.45];
+                buf.open_box(
+                    Vec3::new(p.x - thin, p.y - thin * 0.35, p.z - thin),
+                    Vec3::new(p.x + thin, p.y + thin * 0.35, p.z + thin),
+                    spoke,
+                    spoke,
+                );
+            }
+        }
+    }
+}
+
+/// Build elevated bodies + short 3D trail stubs (+ optional coverage rings) from the present frame.
 #[must_use]
 pub(crate) fn build_ballistic_mesh(
     frame: &BallisticPresentFrame,
     field: &PixelWorldTerrainField,
+    coverage_band_alt_m: Option<f32>,
 ) -> MeshBuf {
     let mut buf = MeshBuf::default();
     let tm = TILE_METRES_GAMEPLAY.max(1e-3);
@@ -95,6 +155,12 @@ pub(crate) fn build_ballistic_mesh(
             );
         }
     }
+
+    if let Some(band_alt) = coverage_band_alt_m {
+        if !frame.coverage_rings.is_empty() {
+            push_coverage_rings(&mut buf, frame, field, band_alt);
+        }
+    }
     buf
 }
 
@@ -104,6 +170,7 @@ pub(crate) fn sync_pixel_world_ballistics(
     cam: Res<PixelWorldCameraFrame>,
     field: Res<PixelWorldTerrainField>,
     frame: Option<Res<BallisticPresentFrame>>,
+    lenses: Option<Res<AirLensState>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<BallisticLayerState>,
@@ -116,24 +183,36 @@ pub(crate) fn sync_pixel_world_ballistics(
         state.key = None;
         return;
     };
-    if !on || (frame.bodies.is_empty() && frame.trails.is_empty()) {
+    let coverage_on = lenses.as_deref().is_some_and(|l| l.coverage);
+    let band_alt = lenses
+        .as_deref()
+        .map(|l| l.altitude_band.metres())
+        .unwrap_or(50.0);
+    let paint_coverage = coverage_on && !frame.coverage_rings.is_empty();
+    let has_flight = !frame.bodies.is_empty() || !frame.trails.is_empty();
+    if !on || (!has_flight && !paint_coverage) {
         if let Some(e) = state.entity {
             commands.entity(e).try_insert(Visibility::Hidden);
         }
         state.key = None;
         return;
     }
+    let band_bits = band_alt.to_bits() as u64;
     let key = frame
         .revision
         .wrapping_mul(0x9E37_79B9)
         ^ (frame.bodies.len() as u64)
         ^ ((frame.trails.len() as u64) << 8)
+        ^ ((frame.coverage_rings.len() as u64) << 16)
+        ^ ((paint_coverage as u64) << 24)
+        ^ band_bits.wrapping_mul(0x85EB_CA6B)
         ^ field.revision.wrapping_mul(0xC2B2_AE3D);
     if state.key == Some(key) {
         return;
     }
     state.key = Some(key);
-    let buf = build_ballistic_mesh(frame, field.as_ref());
+    let coverage_band = paint_coverage.then_some(band_alt);
+    let buf = build_ballistic_mesh(frame, field.as_ref(), coverage_band);
     let material = state
         .material
         .get_or_insert_with(|| {
@@ -218,7 +297,7 @@ mod tests {
             revision: 1,
             ..Default::default()
         };
-        let buf = build_ballistic_mesh(&frame, &field);
+        let buf = build_ballistic_mesh(&frame, &field, None);
         assert!(!buf.positions.is_empty());
         let min_y = buf.positions.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
         // ground 2.0 + 80m * (1/16) = 2 + 5 = 7
@@ -239,7 +318,29 @@ mod tests {
             revision: 2,
             ..Default::default()
         };
-        let buf = build_ballistic_mesh(&frame, &field);
+        let buf = build_ballistic_mesh(&frame, &field, None);
         assert!(!buf.positions.is_empty());
+    }
+
+    #[test]
+    fn coverage_rings_paint_when_band_set() {
+        use crate::combat::ballistic_present::CoverageRingPresent;
+        let field = flat_field();
+        let frame = BallisticPresentFrame {
+            coverage_rings: vec![CoverageRingPresent {
+                center_m: Vec2::new(8.0 * TILE_METRES_GAMEPLAY, 8.0 * TILE_METRES_GAMEPLAY),
+                radius_m: 4.0 * TILE_METRES_GAMEPLAY,
+                ew: false,
+            }],
+            revision: 3,
+            ..Default::default()
+        };
+        let without = build_ballistic_mesh(&frame, &field, None);
+        assert!(without.positions.is_empty());
+        let with = build_ballistic_mesh(&frame, &field, Some(50.0));
+        assert!(!with.positions.is_empty());
+        let min_y = with.positions.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+        // ground 2 + 50*(1/16) ≈ 5.125
+        assert!(min_y > 3.5, "min_y={min_y}");
     }
 }

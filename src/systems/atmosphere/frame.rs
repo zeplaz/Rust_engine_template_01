@@ -400,7 +400,7 @@ impl AtmosphereFrame {
         );
         let mut stack = AtmosphereClipmapStack::default();
         let l0 = &mut stack.levels[0];
-        let i = (0 * l0.resolution.x + 0) as usize;
+        let i = (0 * l0.resolution.x) as usize;
         l0.smoke_density[i] = smoke;
         stack.bump_revision();
         let _ = self.rebuild(Some(&field), &stack, 0, &tuning);

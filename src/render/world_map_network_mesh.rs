@@ -14,9 +14,10 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::construction::{
-    draw_cable_for_stage, intermediate_pole_tiles, pole_mark_size, sag_amount_2d,
-    sag_polyline_2d, world_map_tile_center, CorridorPhaseDrawKind, ConstructionVisualRequests,
-    PowerLineWorksBook, PowerWorksStage, VisualPathKind, CABLE_SAG_SAMPLES,
+    draw_cable_for_stage, draw_poles_for_stage, intermediate_pole_tiles, pole_mark_size,
+    sag_amount_2d, sag_polyline_2d, world_map_tile_center, CorridorPhaseDrawKind,
+    ConstructionVisualRequests, PowerLineWorksBook, PowerWorksStage, VisualPathKind,
+    CABLE_SAG_SAMPLES,
 };
 use crate::infrastructure::VoltageClass;
 use crate::economy::logistics::intent_draw::LogisticsIntentDrawFrameRes;
@@ -616,7 +617,7 @@ pub(crate) fn sync_world_map_power_meshes(
         if !power_glyph_site(planned) {
             continue;
         }
-        mix(&mut key, planned.site_id.0 as u64);
+        mix(&mut key, planned.site_id.0);
         mix(&mut key, fp.tiles.len() as u64);
         if let Some(id) = planned.catalog_id.as_deref() {
             mix(&mut key, id.len() as u64);
@@ -662,10 +663,12 @@ pub(crate) fn sync_world_map_power_meshes(
                 );
             }
             // Poles at ends + intermediate spans (size by voltage).
-            spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), a, voltage);
-            spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), b, voltage);
-            for p in intermediate_pole_tiles(a, b, voltage) {
-                spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), p, voltage);
+            if draw_poles_for_stage(stage) {
+                spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), a, voltage);
+                spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), b, voltage);
+                for p in intermediate_pole_tiles(a, b, voltage) {
+                    spawn_power_pole_mark(&mut commands, &mut meshes, pole_mat.clone(), p, voltage);
+                }
             }
             if matches!(
                 edge.line_state,

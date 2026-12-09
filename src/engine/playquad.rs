@@ -139,7 +139,7 @@ pub fn rank_land_chunks<K: Copy>(
     let mut ranked: Vec<(f32, K)> = chunks
         .into_iter()
         .filter(|(_, center, land)| {
-            *land >= min_land && region.map_or(true, |r| r.contains(*center))
+            *land >= min_land && region.is_none_or(|r| r.contains(*center))
         })
         .map(|(key, center, _)| (anchor.distance_squared(center), key))
         .collect();

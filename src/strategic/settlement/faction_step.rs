@@ -991,8 +991,7 @@ mod tests {
                     to: 1,
                     link_id: 1,
                     throughput: 3.0,
-                    voltage: crate::infrastructure::VoltageClass::Medium,
-                }],
+                    voltage: crate::infrastructure::VoltageClass::Medium, owner_slot: 0 }],
                 hydrated_from_snapshot: false,
             })
             .init_resource::<PerceptionCommitTally>()

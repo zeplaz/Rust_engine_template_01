@@ -161,6 +161,7 @@ pub fn power_flow_value(
     attach: &PowerAttachBook,
     switches: Option<&crate::entities::production::power::PowerSwitchBook>,
     power_events: Option<&crate::entities::production::power::PowerEventBook>,
+    trips: Option<&crate::entities::production::power::PowerTripBook>,
     places: &Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
 ) -> Value {
     use crate::entities::production::power::PowerSwitchState;
@@ -317,7 +318,7 @@ pub fn power_flow_value(
             })
         })
         .collect();
-    let tripped = switches.map_or(0, |b| {
+    let switches_tripped = switches.map_or(0, |b| {
         b.by_link
             .values()
             .filter(|s| {
@@ -328,6 +329,17 @@ pub fn power_flow_value(
             })
             .count()
     });
+    let trips_total = trips.map(|t| t.trips_total).unwrap_or(0);
+    let yards_tripped = trips
+        .map(|t| {
+            t.tripped
+                .keys()
+                .filter(|e| matches!(e, crate::entities::production::power::GridElement::Yard(_)))
+                .count()
+        })
+        .unwrap_or(0);
+    // Prefer protection book (yards + lines); fall back to switch Tripped glyphs.
+    let tripped = (trips_total as usize).max(switches_tripped).max(yards_tripped);
     let event_rows: Vec<_> = power_events
         .map(|book| {
             book.events
@@ -341,15 +353,36 @@ pub fn power_flow_value(
     json!({
         "present": true,
         "island_count": flow.islands.len(),
-        "live_islands": flow.islands.iter().filter(|i| i.plants > 0).count(),
+        // Serving islands (loads or served MW). Plant-only orphans inflate a separate counter.
+        "live_islands": flow
+            .islands
+            .iter()
+            .filter(|i| i.loads > 0 || i.served_mw > f32::EPSILON)
+            .count(),
+        "plant_only_islands": flow
+            .islands
+            .iter()
+            .filter(|i| i.plants > 0 && i.loads == 0 && i.served_mw <= f32::EPSILON)
+            .count(),
         "demand_mw": flow.islands.iter().map(|i| i.demand_mw).sum::<f32>(),
         "served_mw": flow.islands.iter().map(|i| i.served_mw).sum::<f32>(),
+        "served_share": {
+            let demand: f32 = flow.islands.iter().map(|i| i.demand_mw).sum();
+            let served: f32 = flow.islands.iter().map(|i| i.served_mw).sum();
+            if demand > f32::EPSILON {
+                (served / demand).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        },
         "supply_by_type_mw": supply_by_type,
         "dispatched_by_type_mw": dispatched_by_type,
         "islands": islands,
         "overloaded_links": flow.link_loading.values().filter(|l| l.overloaded()).count(),
         "overloaded_yards": flow.yard_loading.values().filter(|l| l.overloaded()).count(),
         "tripped": tripped,
+        "trips_total": trips_total,
+        "yards_tripped": yards_tripped,
         "switches": switch_rows,
         "switches_open": switch_rows.iter().filter(|s| {
             matches!(s.get("state").and_then(|v| v.as_str()), Some("Open" | "Tripped" | "LockedOut"))
@@ -372,6 +405,7 @@ pub fn dump_power_flow_section(
     attach: Option<Res<PowerAttachBook>>,
     switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
     power_events: Option<Res<crate::entities::production::power::PowerEventBook>>,
+    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
     places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
     mut dump: ResMut<SimRunDump>,
 ) {
@@ -390,6 +424,7 @@ pub fn dump_power_flow_section(
             &attach,
             switches.as_deref(),
             power_events.as_deref(),
+            trips.as_deref(),
             &places,
         ),
     );
@@ -403,6 +438,7 @@ pub fn snap_power_stages_on_mark_system(
     attach: Option<Res<PowerAttachBook>>,
     switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
     power_events: Option<Res<crate::entities::production::power::PowerEventBook>>,
+    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
     places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
     mut book: ResMut<PowerStageSnapBook>,
 ) {
@@ -416,6 +452,7 @@ pub fn snap_power_stages_on_mark_system(
             &attach,
             switches.as_deref(),
             power_events.as_deref(),
+            trips.as_deref(),
             &places,
         );
         if let Some(obj) = snap.as_object_mut() {

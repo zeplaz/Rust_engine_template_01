@@ -1,5 +1,6 @@
 //! Authoritative world-preview readiness — explicit lifecycle state + one boolean gate for GPU/CPU.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::preview_render_contract::{PreviewAuthoritativeSurface, PreviewPathAuthority};
@@ -193,23 +194,63 @@ pub fn prime_world_preview_editor_camera(
     views.world_preview.reset_camera_for_map(tex_w, tex_h);
 }
 
+/// World-gen / camera / view reads for preview readiness.
+#[derive(SystemParam)]
+pub struct PreviewReadyWorldInputs<'w> {
+    flow: Res<'w, State<WorldGenFlowState>>,
+    job_slot: Res<'w, WorldGenJobSlot>,
+    params: Res<'w, WorldGenParams>,
+    views: Res<'w, MapViewInstances>,
+    resolved: Res<'w, ResolvedViewports>,
+}
+
+/// Texture / RT / swap reads for preview readiness.
+#[derive(SystemParam)]
+pub struct PreviewReadyTextureInputs<'w, 's> {
+    path: Res<'w, PreviewPathAuthority>,
+    preview_tex: Res<'w, WorldPreviewTexture>,
+    registry: Res<'w, WorldPreviewRenderTargetRegistry>,
+    images: Res<'w, Assets<Image>>,
+    swap: Res<'w, SwapImageBuffers>,
+    chunks: Query<'w, 's, &'static crate::terrain::generation::Chunk>,
+}
+
+/// Ready / diagnostics / preview-state writers.
+#[derive(SystemParam)]
+pub struct PreviewReadyWriters<'w, 's> {
+    ready: ResMut<'w, WorldPreviewReady>,
+    diagnostics: ResMut<'w, WorldPreviewReadinessDiagnostics>,
+    preview_state: ResMut<'w, WorldPreviewState>,
+    last_logged: Local<'s, Option<(PreviewState, bool, bool, bool, bool)>>,
+}
+
 pub fn sync_world_preview_ready(
-    flow: Res<State<WorldGenFlowState>>,
-    job_slot: Res<WorldGenJobSlot>,
-    params: Res<WorldGenParams>,
-    views: Res<MapViewInstances>,
-    path: Res<PreviewPathAuthority>,
-    preview_tex: Res<WorldPreviewTexture>,
-    registry: Res<WorldPreviewRenderTargetRegistry>,
-    images: Res<Assets<Image>>,
-    swap: Res<SwapImageBuffers>,
-    resolved: Res<ResolvedViewports>,
-    chunks: Query<&crate::terrain::generation::Chunk>,
-    mut ready: ResMut<WorldPreviewReady>,
-    mut diagnostics: ResMut<WorldPreviewReadinessDiagnostics>,
-    mut preview_state: ResMut<WorldPreviewState>,
-    mut last_logged: Local<Option<(PreviewState, bool, bool, bool, bool)>>,
+    world: PreviewReadyWorldInputs,
+    textures: PreviewReadyTextureInputs,
+    writers: PreviewReadyWriters,
 ) {
+    let PreviewReadyWorldInputs {
+        flow,
+        job_slot,
+        params,
+        views,
+        resolved,
+    } = world;
+    let PreviewReadyTextureInputs {
+        path,
+        preview_tex,
+        registry,
+        images,
+        swap,
+        chunks,
+    } = textures;
+    let PreviewReadyWriters {
+        mut ready,
+        mut diagnostics,
+        mut preview_state,
+        mut last_logged,
+    } = writers;
+
     let world_ready = world_generation_complete(*flow.get(), job_slot.is_busy());
     let camera_ready = preview_camera_initialized(&views.world_preview, &params);
     let texture_ready =

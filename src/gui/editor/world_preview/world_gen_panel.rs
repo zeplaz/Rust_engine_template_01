@@ -1075,23 +1075,57 @@ struct PanelSyncRes<'w> {
     mobility: Option<Res<'w, Assets<crate::terrain::mobility::MobilityProfileRegistry>>>,
 }
 
+/// Text / button / section UI queries for world-gen panel sync.
+#[derive(bevy::ecs::system::SystemParam)]
+struct PanelSyncUiQueries<'w, 's> {
+    texts: Query<'w, 's, (&'static WgText, &'static mut Text), Without<UiButtonLabel>>,
+    labels: Query<'w, 's, &'static mut Text, With<UiButtonLabel>>,
+    buttons: Query<
+        'w,
+        's,
+        (&'static WgAct, &'static mut UiButton, &'static Children),
+        Without<WgSectionToggle>,
+    >,
+    section_btns: Query<'w, 's, (&'static WgSectionToggle, &'static Children), Without<WgAct>>,
+    section_bodies:
+        Query<'w, 's, (&'static WgSectionBody, &'static mut Node), Without<WgProgressFill>>,
+    fill: Query<'w, 's, &'static mut Node, (With<WgProgressFill>, Without<WgSectionBody>)>,
+}
+
+/// Slider / toggle / tag list queries for world-gen panel sync.
+#[derive(bevy::ecs::system::SystemParam)]
+struct PanelSyncControlQueries<'w, 's> {
+    sliders: Query<'w, 's, (&'static WgKnobSlider, &'static mut UiSlider)>,
+    island: Query<'w, 's, (&'static WgAct, &'static mut ToggleState), Without<WgTag>>,
+    tag_toggles: Query<'w, 's, (&'static WgTag, &'static mut ToggleState), Without<WgAct>>,
+    tag_list: Query<'w, 's, Entity, With<WgTagList>>,
+    built_tags: Local<'s, usize>,
+}
+
 fn sync_world_gen_panel(
     mut commands: Commands,
     res: PanelSyncRes,
     palette: Res<UiPalette>,
     mono: Res<CmdUiMonoFont>,
-    mut texts: Query<(&WgText, &mut Text), Without<UiButtonLabel>>,
-    mut labels: Query<&mut Text, With<UiButtonLabel>>,
-    mut buttons: Query<(&WgAct, &mut UiButton, &Children), Without<WgSectionToggle>>,
-    mut section_btns: Query<(&WgSectionToggle, &Children), Without<WgAct>>,
-    mut section_bodies: Query<(&WgSectionBody, &mut Node), Without<WgProgressFill>>,
-    mut fill: Query<&mut Node, (With<WgProgressFill>, Without<WgSectionBody>)>,
-    mut sliders: Query<(&WgKnobSlider, &mut UiSlider)>,
-    mut island: Query<(&WgAct, &mut ToggleState), Without<WgTag>>,
-    mut tag_toggles: Query<(&WgTag, &mut ToggleState), Without<WgAct>>,
-    tag_list: Query<Entity, With<WgTagList>>,
-    mut built_tags: Local<usize>,
+    ui: PanelSyncUiQueries,
+    controls: PanelSyncControlQueries,
 ) {
+    let PanelSyncUiQueries {
+        mut texts,
+        mut labels,
+        mut buttons,
+        mut section_btns,
+        mut section_bodies,
+        mut fill,
+    } = ui;
+    let PanelSyncControlQueries {
+        mut sliders,
+        mut island,
+        mut tag_toggles,
+        tag_list,
+        mut built_tags,
+    } = controls;
+
     let p = &*res.params;
     let flow = *res.flow.get();
     let is_busy = busy(&res.progress, &res.job);

@@ -382,7 +382,8 @@ fn infer_stylepack_visible(tier: DevelopmentTier, file: bool) -> bool {
     !tier.is_smoke() && (file || true)
 }
 
-fn normalize_entry(
+/// Draft fields for [`normalize_entry`] (index ingest helper — not a system).
+struct ModuleEntryDraft {
     module_id: String,
     job_id: String,
     category: String,
@@ -401,54 +402,56 @@ fn normalize_entry(
     palette_family: String,
     palette_variation_count: u8,
     default_variation_id: String,
-) -> ProceduralModuleEntry {
-    let tier = DevelopmentTier::parse(&development_tier, &batch_id);
-    let glb_asset = glb_to_asset_path(&glb_path);
+}
+
+fn normalize_entry(draft: ModuleEntryDraft) -> ProceduralModuleEntry {
+    let tier = DevelopmentTier::parse(&draft.development_tier, &draft.batch_id);
+    let glb_asset = glb_to_asset_path(&draft.glb_path);
     ProceduralModuleEntry {
-        module_id,
-        job_id,
-        category,
-        glb_path,
+        module_id: draft.module_id,
+        job_id: draft.job_id,
+        category: draft.category,
+        glb_path: draft.glb_path,
         glb_asset,
-        grid_units,
-        style_tags,
-        batch_id,
+        grid_units: draft.grid_units,
+        style_tags: draft.style_tags,
+        batch_id: draft.batch_id,
         development_tier: tier,
-        pbr_status,
-        stylepack_visible: infer_stylepack_visible(tier, stylepack_visible),
-        replaced_by,
-        archetype,
-        style_pack,
-        snap,
-        material_profile,
-        palette_family,
-        palette_variation_count,
-        default_variation_id,
+        pbr_status: draft.pbr_status,
+        stylepack_visible: infer_stylepack_visible(tier, draft.stylepack_visible),
+        replaced_by: draft.replaced_by,
+        archetype: draft.archetype,
+        style_pack: draft.style_pack,
+        snap: draft.snap,
+        material_profile: draft.material_profile,
+        palette_family: draft.palette_family,
+        palette_variation_count: draft.palette_variation_count,
+        default_variation_id: draft.default_variation_id,
     }
 }
 
 fn entry_from_ron(raw: ModuleIndexEntryRon) -> ProceduralModuleEntry {
     let glb_path = raw.glb.replace('\\', "/");
-    normalize_entry(
-        raw.module_id,
-        raw.job_id,
-        raw.category,
+    normalize_entry(ModuleEntryDraft {
+        module_id: raw.module_id,
+        job_id: raw.job_id,
+        category: raw.category,
         glb_path,
-        raw.grid_units,
-        raw.style_tags,
-        raw.batch_id,
-        raw.development_tier,
-        raw.pbr_status,
-        raw.stylepack_visible,
-        raw.replaced_by,
-        raw.archetype,
-        raw.style_pack,
-        raw.snap,
-        raw.material_profile,
-        raw.palette_family,
-        raw.palette_variation_count,
-        raw.default_variation_id,
-    )
+        grid_units: raw.grid_units,
+        style_tags: raw.style_tags,
+        batch_id: raw.batch_id,
+        development_tier: raw.development_tier,
+        pbr_status: raw.pbr_status,
+        stylepack_visible: raw.stylepack_visible,
+        replaced_by: raw.replaced_by,
+        archetype: raw.archetype,
+        style_pack: raw.style_pack,
+        snap: raw.snap,
+        material_profile: raw.material_profile,
+        palette_family: raw.palette_family,
+        palette_variation_count: raw.palette_variation_count,
+        default_variation_id: raw.default_variation_id,
+    })
 }
 
 fn entry_from_json(raw: ModuleIndexEntryJson) -> ProceduralModuleEntry {
@@ -461,26 +464,26 @@ fn entry_from_json(raw: ModuleIndexEntryJson) -> ProceduralModuleEntry {
         raw.grid_units.first().copied().unwrap_or(1),
         raw.grid_units.get(1).copied().unwrap_or(1),
     );
-    normalize_entry(
-        raw.module_id,
-        raw.job_id,
-        raw.category,
+    normalize_entry(ModuleEntryDraft {
+        module_id: raw.module_id,
+        job_id: raw.job_id,
+        category: raw.category,
         glb_path,
-        grid,
-        raw.style_tags,
-        raw.batch_id,
-        raw.development_tier,
-        raw.pbr_status,
-        raw.stylepack_visible,
-        raw.replaced_by,
-        raw.archetype,
-        raw.style_pack,
-        raw.snap,
-        raw.material_profile,
-        raw.palette_family,
-        raw.palette_variation_count,
-        raw.default_variation_id,
-    )
+        grid_units: grid,
+        style_tags: raw.style_tags,
+        batch_id: raw.batch_id,
+        development_tier: raw.development_tier,
+        pbr_status: raw.pbr_status,
+        stylepack_visible: raw.stylepack_visible,
+        replaced_by: raw.replaced_by,
+        archetype: raw.archetype,
+        style_pack: raw.style_pack,
+        snap: raw.snap,
+        material_profile: raw.material_profile,
+        palette_family: raw.palette_family,
+        palette_variation_count: raw.palette_variation_count,
+        default_variation_id: raw.default_variation_id,
+    })
 }
 
 fn ingest_entries(
@@ -728,26 +731,26 @@ mod tests {
     }
 
     fn stylepack_fixture(job_id: &str, tier: &str, style_pack: &str) -> ProceduralModuleEntry {
-        normalize_entry(
-            "wall_brick_1u".into(),
-            job_id.into(),
-            "wall".into(),
-            format!("assets/models/modules/{job_id}/model.glb"),
-            (1, 1),
-            Vec::new(),
-            "kit_test".into(),
-            tier.into(),
-            "shipped".into(),
-            true,
-            None,
-            "module_wall".into(),
-            style_pack.into(),
-            "floor_edge".into(),
-            "brick_red_01".into(),
-            "palette_test".into(),
-            1,
-            "v0".into(),
-        )
+        normalize_entry(ModuleEntryDraft {
+            module_id: "wall_brick_1u".into(),
+            job_id: job_id.into(),
+            category: "wall".into(),
+            glb_path: format!("assets/models/modules/{job_id}/model.glb"),
+            grid_units: (1, 1),
+            style_tags: Vec::new(),
+            batch_id: "kit_test".into(),
+            development_tier: tier.into(),
+            pbr_status: "shipped".into(),
+            stylepack_visible: true,
+            replaced_by: None,
+            archetype: "module_wall".into(),
+            style_pack: style_pack.into(),
+            snap: "floor_edge".into(),
+            material_profile: "brick_red_01".into(),
+            palette_family: "palette_test".into(),
+            palette_variation_count: 1,
+            default_variation_id: "v0".into(),
+        })
     }
 
     #[test]

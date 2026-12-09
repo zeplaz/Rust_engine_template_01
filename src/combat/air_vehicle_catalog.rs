@@ -1,4 +1,4 @@
-//! DR-0 / AD-1 — unified air-vehicle catalog (`assets/configs/combat/air_vehicles_v1.ron`).
+//! DR-0 / AD-1 / DR-4 — unified air-vehicle catalog (`assets/configs/combat/air_vehicles_v1.ron`).
 //!
 //! One data catalog for everything that flies: threat classes (scenario `LaunchSalvo` ids),
 //! drone package slots, missile magazine slots, interceptors and glide bodies
@@ -7,6 +7,8 @@
 //! **One kernel, typed adapters:** [`AirVehicleCatalog::flight_stats`] resolves any catalog id to
 //! [`AirVehicleFlightStats`]; [`AirVehicleSlot`] adapters ([`DroneRole`], [`MissileClass`]) only
 //! map a package slot to the catalog id bound to it in data (`drone_role:` / `magazine:`).
+//! DR-4: `faction_variant_of` + `faction_slot` yield per-faction preferred ids via
+//! [`AirVehicleCatalog::preferred_drone_id`].
 //! Combat readers (drone sorties, missile sorties, scenario salvos, AI planner) never carry their
 //! own speed / blast tables.
 //!
@@ -81,6 +83,22 @@ struct AirVehicleRow {
     drone_role: Option<String>,
     #[serde(default)]
     magazine: Option<String>,
+    /// DR-4: clone this base id then apply optional delta_* overlays.
+    #[serde(default)]
+    faction_variant_of: Option<String>,
+    /// When set with a drone_role on the base (not on the variant), prefer this id for the slot.
+    #[serde(default)]
+    faction_slot: Option<u8>,
+    #[serde(default)]
+    delta_cruise_mps: Option<f32>,
+    #[serde(default)]
+    delta_range_m: Option<f32>,
+    #[serde(default)]
+    delta_rcs_m2: Option<f32>,
+    #[serde(default)]
+    delta_ir: Option<f32>,
+    #[serde(default)]
+    delta_peak_damage: Option<f32>,
 }
 
 fn default_generation() -> u8 {
@@ -127,6 +145,9 @@ pub struct AirVehicleDef {
     pub air_ops_profile: Option<AirOpsProfileId>,
     pub drone_role: Option<DroneRole>,
     pub magazine: Option<MissileClass>,
+    /// Base id when this entry is a DR-4 faction variant.
+    pub faction_variant_of: Option<String>,
+    pub faction_slot: Option<u8>,
 }
 
 impl AirVehicleDef {
@@ -155,6 +176,8 @@ pub struct AirVehicleCatalog {
     pub by_id: BTreeMap<String, AirVehicleDef>,
     drone_slots: BTreeMap<DroneRole, String>,
     magazine_slots: BTreeMap<MissileClass, String>,
+    /// DR-4: `(faction_slot, role) → catalog id` preferred over the global drone_role bind.
+    faction_drone_prefs: BTreeMap<(u8, DroneRole), String>,
     pub schema_version: u32,
     pub catalog_id: String,
 }
@@ -241,6 +264,15 @@ impl AirVehicleCatalog {
     pub fn magazine_classes(&self) -> impl Iterator<Item = MissileClass> + '_ {
         self.magazine_slots.keys().copied()
     }
+
+    /// DR-4: faction-preferred drone catalog id, else the global `drone_role` bind.
+    #[must_use]
+    pub fn preferred_drone_id(&self, faction_slot: u8, role: DroneRole) -> Option<&str> {
+        self.faction_drone_prefs
+            .get(&(faction_slot, role))
+            .map(|s| s.as_str())
+            .or_else(|| self.slot_id(role))
+    }
 }
 
 /// Typed adapter: a package slot kind bound to one catalog id in data.
@@ -321,63 +353,145 @@ fn class_from_row(id: &str, profile: &str, explicit: Option<&str>) -> FlightClas
     }
 }
 
+fn row_to_def(r: &AirVehicleRow) -> Result<AirVehicleDef, String> {
+    let drone_role = match r.drone_role.as_deref() {
+        Some(s) => Some(DroneRole::parse(s).ok_or_else(|| format!("{}: drone_role {s}", r.id))?),
+        None => None,
+    };
+    let magazine = match r.magazine.as_deref() {
+        Some(s) => Some(MissileClass::parse(s).ok_or_else(|| format!("{}: magazine {s}", r.id))?),
+        None => None,
+    };
+    let blast = r.blast_radius_m.map(|radius_m| AirVehicleBlast {
+        radius_m,
+        peak_damage: r.peak_damage.unwrap_or(0.0).max(0.0),
+        penetration_m: r.penetration_m.unwrap_or(0.0).max(0.0),
+    });
+    Ok(AirVehicleDef {
+        class: class_from_row(&r.id, &r.profile, r.flight_class.as_deref()),
+        label: r.label.clone(),
+        family: r.family.clone(),
+        generation: r.generation,
+        role: r.role.clone(),
+        profile: r.profile.clone(),
+        propulsion: r.propulsion.clone(),
+        cruise_mps: r.cruise_mps.max(1.0),
+        range_m: r.range_m.max(0.0),
+        warhead: if r.warhead.is_empty() {
+            "medium".into()
+        } else {
+            r.warhead.clone()
+        },
+        rcs_m2: r.rcs_m2.max(0.01),
+        ir: r.ir.max(0.0),
+        legacy_speed_m_per_step: r.legacy_speed_m_per_step,
+        blast,
+        decoy: r.decoy,
+        air_ops_profile: r.air_ops_profile,
+        drone_role,
+        magazine,
+        faction_variant_of: r.faction_variant_of.clone(),
+        faction_slot: r.faction_slot,
+        id: r.id.clone(),
+    })
+}
+
+fn apply_variant_deltas(base: &AirVehicleDef, r: &AirVehicleRow) -> AirVehicleDef {
+    let mut def = base.clone();
+    def.id = r.id.clone();
+    if !r.label.is_empty() {
+        def.label = r.label.clone();
+    }
+    def.faction_variant_of = r.faction_variant_of.clone();
+    def.faction_slot = r.faction_slot;
+    // Variants do not re-bind global drone_role / magazine slots.
+    def.drone_role = None;
+    def.magazine = None;
+    if let Some(v) = r.delta_cruise_mps {
+        def.cruise_mps = v.max(1.0);
+        def.legacy_speed_m_per_step = Some(v.max(1.0));
+    }
+    if let Some(v) = r.delta_range_m {
+        def.range_m = v.max(0.0);
+    }
+    if let Some(v) = r.delta_rcs_m2 {
+        def.rcs_m2 = v.max(0.01);
+    }
+    if let Some(v) = r.delta_ir {
+        def.ir = v.max(0.0);
+    }
+    if let Some(v) = r.delta_peak_damage {
+        if let Some(b) = def.blast.as_mut() {
+            b.peak_damage = v.max(0.0);
+        } else {
+            def.blast = Some(AirVehicleBlast {
+                radius_m: r.blast_radius_m.unwrap_or(24.0),
+                peak_damage: v.max(0.0),
+                penetration_m: r.penetration_m.unwrap_or(1.5),
+            });
+        }
+    }
+    def
+}
+
 fn build_catalog(file: AirVehiclesFile) -> Result<AirVehicleCatalog, String> {
     let mut by_id = BTreeMap::new();
     let mut drone_slots = BTreeMap::new();
     let mut magazine_slots = BTreeMap::new();
-    for r in file.vehicles {
-        let drone_role = match r.drone_role.as_deref() {
-            Some(s) => Some(DroneRole::parse(s).ok_or_else(|| format!("{}: drone_role {s}", r.id))?),
-            None => None,
-        };
-        let magazine = match r.magazine.as_deref() {
-            Some(s) => Some(MissileClass::parse(s).ok_or_else(|| format!("{}: magazine {s}", r.id))?),
-            None => None,
-        };
-        if let Some(role) = drone_role {
+    let mut faction_drone_prefs = BTreeMap::new();
+
+    let (bases, variants): (Vec<_>, Vec<_>) = file
+        .vehicles
+        .into_iter()
+        .partition(|r| r.faction_variant_of.is_none());
+
+    for r in bases {
+        let def = row_to_def(&r)?;
+        if let Some(role) = def.drone_role {
             if let Some(prev) = drone_slots.insert(role, r.id.clone()) {
                 return Err(format!("drone_role {role:?} bound twice ({prev}, {})", r.id));
             }
         }
-        if let Some(class) = magazine {
+        if let Some(class) = def.magazine {
             if let Some(prev) = magazine_slots.insert(class, r.id.clone()) {
                 return Err(format!("magazine {class:?} bound twice ({prev}, {})", r.id));
             }
         }
-        let blast = r.blast_radius_m.map(|radius_m| AirVehicleBlast {
-            radius_m,
-            peak_damage: r.peak_damage.unwrap_or(0.0).max(0.0),
-            penetration_m: r.penetration_m.unwrap_or(0.0).max(0.0),
-        });
-        let def = AirVehicleDef {
-            class: class_from_row(&r.id, &r.profile, r.flight_class.as_deref()),
-            label: r.label,
-            family: r.family,
-            generation: r.generation,
-            role: r.role,
-            profile: r.profile,
-            propulsion: r.propulsion,
-            cruise_mps: r.cruise_mps.max(1.0),
-            range_m: r.range_m.max(0.0),
-            warhead: if r.warhead.is_empty() {
-                "medium".into()
-            } else {
-                r.warhead
-            },
-            rcs_m2: r.rcs_m2.max(0.01),
-            ir: r.ir.max(0.0),
-            legacy_speed_m_per_step: r.legacy_speed_m_per_step,
-            blast,
-            decoy: r.decoy,
-            air_ops_profile: r.air_ops_profile,
-            drone_role,
-            magazine,
-            id: r.id.clone(),
-        };
         if by_id.insert(r.id.clone(), def).is_some() {
             return Err(format!("duplicate id {}", r.id));
         }
     }
+
+    for r in variants {
+        let base_id = r
+            .faction_variant_of
+            .as_deref()
+            .ok_or_else(|| format!("{}: missing faction_variant_of", r.id))?;
+        let base = by_id
+            .get(base_id)
+            .ok_or_else(|| format!("{}: unknown base {base_id}", r.id))?
+            .clone();
+        let Some(role) = base.drone_role else {
+            return Err(format!(
+                "{}: base {base_id} has no drone_role for faction pref",
+                r.id
+            ));
+        };
+        let Some(slot) = r.faction_slot else {
+            return Err(format!("{}: faction variant needs faction_slot", r.id));
+        };
+        let def = apply_variant_deltas(&base, &r);
+        if let Some(prev) = faction_drone_prefs.insert((slot, role), r.id.clone()) {
+            return Err(format!(
+                "faction {slot} role {role:?} pref twice ({prev}, {})",
+                r.id
+            ));
+        }
+        if by_id.insert(r.id.clone(), def).is_some() {
+            return Err(format!("duplicate id {}", r.id));
+        }
+    }
+
     if by_id.is_empty() {
         return Err("no vehicles".into());
     }
@@ -385,6 +499,7 @@ fn build_catalog(file: AirVehiclesFile) -> Result<AirVehicleCatalog, String> {
         by_id,
         drone_slots,
         magazine_slots,
+        faction_drone_prefs,
         schema_version: file.schema_version,
         catalog_id: file.catalog_id,
     })
@@ -565,5 +680,28 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("bound twice"), "{err}");
+    }
+
+    #[test]
+    fn dr4_faction_variant_prefers_mass_owa_for_slot_1() {
+        let cat = AirVehicleCatalog::embedded();
+        assert_eq!(
+            cat.preferred_drone_id(0, DroneRole::AttritCruise),
+            Some("owa_prop_g1")
+        );
+        assert_eq!(
+            cat.preferred_drone_id(1, DroneRole::AttritCruise),
+            Some("owa_prop_mass_f1")
+        );
+        let mass = cat.get("owa_prop_mass_f1").expect("mass variant");
+        assert_eq!(mass.faction_variant_of.as_deref(), Some("owa_prop_g1"));
+        assert_eq!(mass.faction_slot, Some(1));
+        assert!((mass.cruise_mps - 70.0).abs() < 1e-3);
+        assert!(mass.blast.expect("blast").peak_damage >= 90.0);
+        // Two factions resolve different ids in one catalog.
+        assert_ne!(
+            cat.preferred_drone_id(0, DroneRole::AttritCruise),
+            cat.preferred_drone_id(1, DroneRole::AttritCruise)
+        );
     }
 }

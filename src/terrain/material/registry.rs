@@ -230,35 +230,35 @@ impl MaterialDef {
 
     pub fn sim_f32(&self, key: &str) -> Option<f32> {
         self.properties
-            .get(&Self::dotted("sim", key))
+            .get(Self::dotted("sim", key))
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
     }
 
     pub fn build_f32(&self, key: &str) -> Option<f32> {
         self.properties
-            .get(&Self::dotted("build", key))
+            .get(Self::dotted("build", key))
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
     }
 
     pub fn warfare_f32(&self, key: &str) -> Option<f32> {
         self.properties
-            .get(&Self::dotted("warfare", key))
+            .get(Self::dotted("warfare", key))
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
     }
 
     pub fn facts_str(&self, key: &str) -> Option<String> {
         self.properties
-            .get(&Self::dotted("facts", key))
+            .get(Self::dotted("facts", key))
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
     }
 
     pub fn facts_f32(&self, key: &str) -> Option<f32> {
         self.properties
-            .get(&Self::dotted("facts", key))
+            .get(Self::dotted("facts", key))
             .and_then(|v| v.as_f64())
             .map(|v| v as f32)
     }
@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn material_registry_loader_extension() {
-        let loader = MaterialRegistryLoader::default();
+        let loader = MaterialRegistryLoader;
         assert!(loader.extensions().contains(&"material_registry.json"));
         assert!(loader.extensions().contains(&"material_registry.ron"));
     }

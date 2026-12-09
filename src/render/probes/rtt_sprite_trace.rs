@@ -55,7 +55,7 @@ fn log_rtt_sprite_trace(
     gpu_images: Option<Res<RenderAssets<GpuImage>>>,
     phases: Option<Res<ViewSortedRenderPhases<Transparent2d>>>,
 ) {
-    if target.frame % 60 != 0 {
+    if !target.frame.is_multiple_of(60) {
         return;
     }
     let Some(id) = target.image else {

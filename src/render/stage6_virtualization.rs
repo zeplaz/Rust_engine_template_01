@@ -62,21 +62,18 @@ pub fn atlas_slots_from_gpu_path(
     if gpu.upload_bytes > 0 || gpu.active_allocations > 0 {
         slots.push(RuntimeAtlasSlot::TerrainChunk);
     }
-    if gpu.instance_rows > 0 || gpu.particle_rows > 0 {
-        if !slots.contains(&RuntimeAtlasSlot::OverlayField) {
+    if (gpu.instance_rows > 0 || gpu.particle_rows > 0)
+        && !slots.contains(&RuntimeAtlasSlot::OverlayField) {
             slots.push(RuntimeAtlasSlot::OverlayField);
         }
-    }
-    if overlay.is_some_and(|o| !o.chunk_fire_heat.is_empty()) {
-        if !slots.contains(&RuntimeAtlasSlot::OverlayField) {
+    if overlay.is_some_and(|o| !o.chunk_fire_heat.is_empty())
+        && !slots.contains(&RuntimeAtlasSlot::OverlayField) {
             slots.push(RuntimeAtlasSlot::OverlayField);
         }
-    }
-    if gpu.active_allocations > 1 || gpu.dispatch_count > 0 {
-        if !slots.contains(&RuntimeAtlasSlot::UtilityMask) {
+    if (gpu.active_allocations > 1 || gpu.dispatch_count > 0)
+        && !slots.contains(&RuntimeAtlasSlot::UtilityMask) {
             slots.push(RuntimeAtlasSlot::UtilityMask);
         }
-    }
     slots
 }
 

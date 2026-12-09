@@ -20,6 +20,28 @@ use crate::terrain::{DynamicTerrainOverlay, TerrainFamilyRegistry};
 use bevy::math::{IVec2, UVec2};
 use std::collections::HashMap;
 
+/// Packed inputs for [`PreviewLayers::base_rgba_for_tile`] (narrow-systems helper packaging).
+pub struct PreviewBaseSample<'a> {
+    pub tx: u32,
+    pub ty: u32,
+    pub width: u32,
+    pub height: u32,
+    pub tile_height: f32,
+    pub moisture: f32,
+    pub temperature: f32,
+    pub terrain_family: TerrainFamilyId,
+    pub region_ix: Option<TileRegionIndex>,
+    pub macro_raster: Option<&'a MacroRegionRaster>,
+    pub elev_slices: &'a [(IVec2, UVec2, &'a [f32])],
+    pub moist_slices: &'a [(IVec2, UVec2, &'a [f32])],
+    pub temp_slices: &'a [(IVec2, UVec2, &'a [f32])],
+    pub family_slices: &'a [(IVec2, UVec2, &'a [TerrainFamilyId])],
+    pub mat_slices: &'a [(IVec2, UVec2, &'a [MaterialId])],
+    pub reg_opt: Option<&'a MaterialRegistry>,
+    pub fam_opt: Option<&'a TerrainFamilyRegistry>,
+    pub ecology_slices: &'a [EcologyRasterChunkRow],
+}
+
 bitflags::bitflags! {
     /// Composable preview: at most one **base** tint (priority: Regions > Ecology > Biome > Height > Moisture > Temperature)
     /// plus optional overlays (tag / slope / mobility).
@@ -60,27 +82,7 @@ impl PreviewLayers {
         *self = (*self & !Self::BASE_MASK) | (base & Self::BASE_MASK);
     }
 
-    fn base_rgba_for_tile(
-        self,
-        tx: u32,
-        ty: u32,
-        width: u32,
-        height: u32,
-        tile_height: f32,
-        moisture: f32,
-        temperature: f32,
-        terrain_family: TerrainFamilyId,
-        region_ix: Option<TileRegionIndex>,
-        macro_raster: Option<&MacroRegionRaster>,
-        elev_slices: &[(IVec2, UVec2, &[f32])],
-        moist_slices: &[(IVec2, UVec2, &[f32])],
-        temp_slices: &[(IVec2, UVec2, &[f32])],
-        family_slices: &[(IVec2, UVec2, &[TerrainFamilyId])],
-        mat_slices: &[(IVec2, UVec2, &[MaterialId])],
-        reg_opt: Option<&MaterialRegistry>,
-        fam_opt: Option<&TerrainFamilyRegistry>,
-        ecology_slices: &[EcologyRasterChunkRow],
-    ) -> [u8; 4] {
+    fn base_rgba_for_tile(self, s: &PreviewBaseSample<'_>) -> [u8; 4] {
         use super::color_presets::{preview_biome_rgba_for_tile, terrain_family_preview_rgba};
 
         let base_bits = self & Self::BASE_MASK;
@@ -89,43 +91,45 @@ impl PreviewLayers {
         }
 
         if base_bits.contains(PreviewLayers::REGIONS) {
-            let from_raster = macro_raster
-                .filter(|r| r.width == width && r.height == height)
-                .and_then(|r| r.region_at(tx, ty));
+            let from_raster = s
+                .macro_raster
+                .filter(|r| r.width == s.width && r.height == s.height)
+                .and_then(|r| r.region_at(s.tx, s.ty));
             let ri = from_raster
-                .or_else(|| region_ix.map(|r| r.0))
+                .or_else(|| s.region_ix.map(|r| r.0))
                 .unwrap_or(0);
             return voronoi_region_preview_rgba(ri);
         }
         if base_bits.contains(PreviewLayers::ECOLOGY) {
-            let s = ecology_sample_for_world_tile(tx, ty, ecology_slices);
-            return ecology_preview_rgba(&s);
+            let sample = ecology_sample_for_world_tile(s.tx, s.ty, s.ecology_slices);
+            return ecology_preview_rgba(&sample);
         }
         if base_bits.contains(PreviewLayers::BIOME) {
-            let terrain_family = chunk_cell_layer_at_world_tile(tx, ty, family_slices)
-                .unwrap_or(terrain_family);
-            return match reg_opt {
+            let terrain_family = chunk_cell_layer_at_world_tile(s.tx, s.ty, s.family_slices)
+                .unwrap_or(s.terrain_family);
+            return match s.reg_opt {
                 Some(reg) => preview_biome_rgba_for_tile(
-                    tx,
-                    ty,
+                    s.tx,
+                    s.ty,
                     terrain_family,
-                    mat_slices,
+                    s.mat_slices,
                     reg,
-                    fam_opt,
+                    s.fam_opt,
                 ),
-                None => terrain_family_preview_rgba(fam_opt, terrain_family),
+                None => terrain_family_preview_rgba(s.fam_opt, terrain_family),
             };
         }
         if base_bits.contains(PreviewLayers::HEIGHT) {
-            let h = chunk_cell_layer_at_world_tile(tx, ty, elev_slices).unwrap_or(tile_height);
+            let h = chunk_cell_layer_at_world_tile(s.tx, s.ty, s.elev_slices).unwrap_or(s.tile_height);
             return height_to_color(h);
         }
         if base_bits.contains(PreviewLayers::MOISTURE) {
-            let m = chunk_cell_layer_at_world_tile(tx, ty, moist_slices).unwrap_or(moisture);
+            let m = chunk_cell_layer_at_world_tile(s.tx, s.ty, s.moist_slices).unwrap_or(s.moisture);
             return moisture_to_color(m);
         }
         if base_bits.contains(PreviewLayers::TEMPERATURE) {
-            let t = chunk_cell_layer_at_world_tile(tx, ty, temp_slices).unwrap_or(temperature);
+            let t =
+                chunk_cell_layer_at_world_tile(s.tx, s.ty, s.temp_slices).unwrap_or(s.temperature);
             return temperature_to_color(t);
         }
         [0, 0, 0, 0]
@@ -166,7 +170,7 @@ impl PreviewLayers {
         use super::color_presets::material_traction_mod_for_world_tile;
         use super::overlays::tag_overlay_rgba_pool;
 
-        let mut rgba = self.base_rgba_for_tile(
+        let mut rgba = self.base_rgba_for_tile(&PreviewBaseSample {
             tx,
             ty,
             width,
@@ -185,7 +189,7 @@ impl PreviewLayers {
             reg_opt,
             fam_opt,
             ecology_slices,
-        );
+        });
 
         if !self.contains(PreviewLayers::REGIONS) {
             let h0 = chunk_cell_layer_at_world_tile(tx, ty, elev_slices).unwrap_or(tile_height);

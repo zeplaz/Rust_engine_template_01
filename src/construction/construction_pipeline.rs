@@ -212,24 +212,60 @@ pub struct ExecuteSideEffects<'w> {
     voxel_cfg: Option<Res<'w, crate::strategic::VoxelOccupationConfig>>,
 }
 
+/// Corridor network + transport topology writers for plan execute.
+#[derive(SystemParam)]
+pub struct ExecuteTransportWriters<'w> {
+    roads: ResMut<'w, CorridorNetwork>,
+    revision: ResMut<'w, ConstructionWorldRevision>,
+    topology: ResMut<'w, TransportTopology>,
+    fields: ResMut<'w, TransportFieldStore>,
+    directory: ResMut<'w, TransportEdgeDirectory>,
+    corridor_book: ResMut<'w, CorridorConstructionBook>,
+}
+
+/// History / intersection / overlay writers for plan execute.
+#[derive(SystemParam)]
+pub struct ExecuteHistoryWriters<'w, 's> {
+    overlays: Query<'w, 's, &'static mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
+    history: ResMut<'w, super::history::ConstructionHistory>,
+    intersections: ResMut<'w, super::roads::IntersectionRegistry>,
+}
+
+/// Rail / raster / terrain reads for plan execute.
+#[derive(SystemParam)]
+pub struct ExecutePlanReads<'w> {
+    terrain: ConstructionTerrainConform<'w>,
+    rail: Res<'w, super::rail::ActiveRailPlacement>,
+    raster_cfg: Option<Res<'w, crate::strategic::StrategicRasterConfig>>,
+}
+
 pub fn execute_construction_plans_system(
     mut commands: Commands,
     mut queue: ResMut<ConstructionPlanQueue>,
-    mut roads: ResMut<CorridorNetwork>,
-    mut revision: ResMut<ConstructionWorldRevision>,
-    mut topology: ResMut<TransportTopology>,
-    mut fields: ResMut<TransportFieldStore>,
-    mut directory: ResMut<TransportEdgeDirectory>,
-    mut corridor_book: ResMut<CorridorConstructionBook>,
-    mut overlays: Query<&mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
-    mut history: ResMut<super::history::ConstructionHistory>,
-    mut intersections: ResMut<super::roads::IntersectionRegistry>,
-    terrain: ConstructionTerrainConform,
-    rail: Res<super::rail::ActiveRailPlacement>,
-    raster_cfg: Option<Res<crate::strategic::StrategicRasterConfig>>,
+    transport: ExecuteTransportWriters,
+    history_w: ExecuteHistoryWriters,
+    reads: ExecutePlanReads,
     mut hydro: ExecuteHydroOpt,
     mut side: ExecuteSideEffects,
 ) {
+    let ExecuteTransportWriters {
+        mut roads,
+        mut revision,
+        mut topology,
+        mut fields,
+        mut directory,
+        mut corridor_book,
+    } = transport;
+    let ExecuteHistoryWriters {
+        mut overlays,
+        mut history,
+        mut intersections,
+    } = history_w;
+    let ExecutePlanReads {
+        terrain,
+        rail,
+        raster_cfg,
+    } = reads;
     let mut executed = false;
     let cells_per_chunk = raster_cfg
         .as_deref()

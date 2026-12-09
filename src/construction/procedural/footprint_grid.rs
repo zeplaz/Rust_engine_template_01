@@ -459,7 +459,7 @@ mod tests {
             "long_hall",
             "linear_center",
         );
-        assert!(col >= 1 && col <= 2);
+        assert!((1..=2).contains(&col));
         let grid = FootprintGrid::from_rect_with_door(4, 2, 1, Some(col));
         let door = grid
             .cells

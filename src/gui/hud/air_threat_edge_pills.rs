@@ -111,7 +111,7 @@ fn sync_air_threat_edge_pills_system(
     snap: Option<Res<AirPictureSnapshot>>,
     desired: Option<Res<MapCameraDesiredRes>>,
     roots: Query<Entity, With<AirThreatEdgePillRoot>>,
-    mut existing: Query<(Entity, &mut AirThreatEdgePill)>,
+    mut existing: Query<(Entity, &mut AirThreatEdgePill, &mut Node)>,
     mut labels: Query<(&ChildOf, &mut Text), With<AirThreatEdgePillLabel>>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>),
 ) {
@@ -122,7 +122,7 @@ fn sync_air_threat_edge_pills_system(
         return;
     };
     let Some(snap) = snap.as_deref() else {
-        for (e, _) in &existing {
+        for (e, _, _) in &existing {
             commands.entity(e).try_despawn();
         }
         return;
@@ -166,8 +166,8 @@ fn sync_air_threat_edge_pills_system(
 
     let stale: Vec<Entity> = existing
         .iter()
-        .filter(|(_, pill)| !wanted.iter().any(|(id, _, _, _)| *id == pill.track_id))
-        .map(|(e, _)| e)
+        .filter(|(_, pill, _)| !wanted.iter().any(|(id, _, _, _)| *id == pill.track_id))
+        .map(|(e, _, _)| e)
         .collect();
     for e in stale {
         commands.entity(e).try_despawn();
@@ -176,11 +176,14 @@ fn sync_air_threat_edge_pills_system(
     for (id, tile, edge, label) in &wanted {
         let existing_e = existing
             .iter()
-            .find(|(_, p)| p.track_id == *id)
-            .map(|(e, _)| e);
+            .find(|(_, p, _)| p.track_id == *id)
+            .map(|(e, _, _)| e);
         if let Some(e) = existing_e {
-            if let Ok((_, mut pill)) = existing.get_mut(e) {
+            if let Ok((_, mut pill, mut node)) = existing.get_mut(e) {
                 pill.tile = *tile;
+                let (left, top) = edge_anchor(*edge);
+                node.left = left;
+                node.top = top;
             }
             for (parent, mut text) in &mut labels {
                 if parent.parent() == e {

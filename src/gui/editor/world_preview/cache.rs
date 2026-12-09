@@ -70,10 +70,10 @@ mod tests {
         let tex_w = 4usize;
         let tex_h = 4usize;
         let mut data = vec![0u8; 4 * tex_w * tex_h];
-        data[4 * (1 * tex_w + 1)] = 200;
-        data[4 * (1 * tex_w + 1) + 1] = 10;
-        data[4 * (1 * tex_w + 1) + 2] = 20;
-        data[4 * (1 * tex_w + 1) + 3] = 255;
+        data[4 * (tex_w + 1)] = 200;
+        data[4 * (tex_w + 1) + 1] = 10;
+        data[4 * (tex_w + 1) + 2] = 20;
+        data[4 * (tex_w + 1) + 3] = 255;
 
         let mut caches = WorldPreviewChunkCaches::default();
         sync_chunk_preview_cache(
@@ -87,7 +87,7 @@ mod tests {
         );
         let entry = caches.chunks.get(&IVec2::ZERO).expect("chunk cache");
         assert_eq!(entry.version, 7);
-        let o = 4 * (1 * 2 + 1);
+        let o = 4 * (2 + 1);
         assert_eq!(&entry.image[o..o + 4], &[200, 10, 20, 255]);
     }
 }

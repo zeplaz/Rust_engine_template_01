@@ -831,22 +831,62 @@ fn sync_tile_fallback_sprite_after_raster(
     sprite.image = display;
 }
 
+/// GPU asset writers for spawning the fallback sprite / mesh.
+#[derive(SystemParam)]
+struct TileFallbackSpawnerAssets<'w> {
+    images: ResMut<'w, Assets<Image>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<ColorMaterial>>,
+}
+
+/// Presence probes that decide whether the fallback sprite is active.
+#[derive(SystemParam)]
+struct TileFallbackSpawnerPresence<'w, 's> {
+    params: Res<'w, WorldGenParams>,
+    rtt_diag: Option<Res<'w, crate::gui::RttDiagCameraConfig>>,
+    _authority: Res<'w, TerrainRenderAuthority>,
+    tiles: Query<'w, 's, (), With<TileMarker>>,
+    terrain_chunks: Query<'w, 's, (), With<ChunkCellMatrix>>,
+    dense_cache: Option<Res<'w, WorldGenDenseTerrainCache>>,
+    #[cfg(feature = "bevy_tilemap_adapter")]
+    chunk_maps: Query<'w, 's, (), With<crate::render::ChunkTilemaps>>,
+}
+
+/// State + dirty writers owned by the fallback spawner.
+#[derive(SystemParam)]
+struct TileFallbackSpawnerWriters<'w> {
+    state: ResMut<'w, TileWorldFallbackState>,
+    raster_dirty: ResMut<'w, TileWorldFallbackRasterDirty>,
+    raster_ctrl: ResMut<'w, TileWorldFallbackRasterCtrl>,
+}
+
 fn tile_world_fallback_sync_spawner(
     mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-    params: Res<WorldGenParams>,
-    rtt_diag: Option<Res<crate::gui::RttDiagCameraConfig>>,
-    _authority: Res<TerrainRenderAuthority>,
-    tiles: Query<(), With<TileMarker>>,
-    terrain_chunks: Query<(), With<ChunkCellMatrix>>,
-    dense_cache: Option<Res<WorldGenDenseTerrainCache>>,
-    #[cfg(feature = "bevy_tilemap_adapter")] chunk_maps: Query<(), With<crate::render::ChunkTilemaps>>,
-    mut state: ResMut<TileWorldFallbackState>,
-    mut raster_dirty: ResMut<TileWorldFallbackRasterDirty>,
-    mut raster_ctrl: ResMut<TileWorldFallbackRasterCtrl>,
+    assets: TileFallbackSpawnerAssets,
+    presence: TileFallbackSpawnerPresence,
+    writers: TileFallbackSpawnerWriters,
 ) {
+    let TileFallbackSpawnerAssets {
+        mut images,
+        mut meshes,
+        mut materials,
+    } = assets;
+    let TileFallbackSpawnerPresence {
+        params,
+        rtt_diag,
+        _authority,
+        tiles,
+        terrain_chunks,
+        dense_cache,
+        #[cfg(feature = "bevy_tilemap_adapter")]
+        chunk_maps,
+    } = presence;
+    let TileFallbackSpawnerWriters {
+        mut state,
+        mut raster_dirty,
+        mut raster_ctrl,
+    } = writers;
+
     let has_terrain = !tiles.is_empty()
         || dense_cache.is_some()
         || !terrain_chunks.is_empty();
@@ -974,29 +1014,69 @@ fn mark_tile_world_fallback_dirty_on_map_overlay_controls(
     }
 }
 
+/// Minimap / spike / budget surfaces for raster policy sync.
+#[derive(SystemParam)]
+struct TileFallbackPolicyBudgetInputs<'w> {
+    minimap_shell: Option<Res<'w, MinimapShellState>>,
+    minimap_registry: Option<Res<'w, MinimapRenderTargetRegistry>>,
+    fallback: Res<'w, TileWorldFallbackState>,
+    spike_guard: Option<Res<'w, crate::engine::UxFrameSpikeGuard>>,
+    raster_spike_feedback: Option<Res<'w, crate::render::TileRasterSpikeFeedback>>,
+    raster_budget: ResMut<'w, crate::render::TileRasterBudget>,
+    asset_server: Res<'w, AssetServer>,
+}
+
+/// Site / overlay reads that feed atlas stamp policy.
+#[derive(SystemParam)]
+struct TileFallbackPolicySiteInputs<'w, 's> {
+    sites: Query<
+        'w,
+        's,
+        (
+            &'static crate::strategic::PlannedSite,
+            &'static crate::strategic::ConstructionSite,
+            &'static crate::strategic::SiteFootprint,
+            Option<&'static crate::strategic::ProceduralBuildingSpec>,
+            Option<&'static crate::systems::fire::SiteFireState>,
+            Option<&'static crate::construction::DestructibleDamage>,
+        ),
+    >,
+    sim_tick: Option<Res<'w, crate::systems::sim_control::SimTick>>,
+    overlay: Option<Res<'w, crate::render::SharedOverlayFieldBuffers>>,
+}
+
+/// Policy + raster-ctrl writers for stamp queue sync.
+#[derive(SystemParam)]
+struct TileFallbackPolicyWriters<'w> {
+    policy: ResMut<'w, TileFallbackRasterPolicy>,
+    raster_ctrl: ResMut<'w, TileWorldFallbackRasterCtrl>,
+}
+
 fn sync_tile_fallback_raster_policy(
-    minimap_shell: Option<Res<MinimapShellState>>,
-    minimap_registry: Option<Res<MinimapRenderTargetRegistry>>,
-    fallback: Res<TileWorldFallbackState>,
-    spike_guard: Option<Res<crate::engine::UxFrameSpikeGuard>>,
-    raster_spike_feedback: Option<Res<crate::render::TileRasterSpikeFeedback>>,
-    mut raster_budget: ResMut<crate::render::TileRasterBudget>,
-    asset_server: Res<AssetServer>,
+    budget: TileFallbackPolicyBudgetInputs,
     dual_view: TileFallbackDualViewAtlasInputs,
-    sites: Query<(
-        &crate::strategic::PlannedSite,
-        &crate::strategic::ConstructionSite,
-        &crate::strategic::SiteFootprint,
-        Option<&crate::strategic::ProceduralBuildingSpec>,
-        Option<&crate::systems::fire::SiteFireState>,
-        Option<&crate::construction::DestructibleDamage>,
-    )>,
-    sim_tick: Option<Res<crate::systems::sim_control::SimTick>>,
-    overlay: Option<Res<crate::render::SharedOverlayFieldBuffers>>,
-    mut policy: ResMut<TileFallbackRasterPolicy>,
-    mut raster_ctrl: ResMut<TileWorldFallbackRasterCtrl>,
+    site_inputs: TileFallbackPolicySiteInputs,
+    writers: TileFallbackPolicyWriters,
     mut gpu_stamp_inputs: TileFallbackGpuStampInputs,
 ) {
+    let TileFallbackPolicyBudgetInputs {
+        minimap_shell,
+        minimap_registry,
+        fallback,
+        spike_guard,
+        raster_spike_feedback,
+        mut raster_budget,
+        asset_server,
+    } = budget;
+    let TileFallbackPolicySiteInputs {
+        sites,
+        sim_tick,
+        overlay,
+    } = site_inputs;
+    let TileFallbackPolicyWriters {
+        mut policy,
+        mut raster_ctrl,
+    } = writers;
     let TileFallbackDualViewAtlasInputs {
         world_mode,
         mut consume,
@@ -1079,24 +1159,66 @@ fn sync_tile_fallback_raster_policy(
     }
 }
 
+/// Terrain / road / site change queries that bump fallback raster dirty.
+#[derive(SystemParam)]
+struct TileFallbackDirtyChangeQueries<'w, 's> {
+    added_tiles: Query<'w, 's, &'static Transform, Added<TileMarker>>,
+    added_site_footprints:
+        Query<'w, 's, &'static crate::strategic::SiteFootprint, Added<crate::strategic::SiteFootprint>>,
+    changed_terrain: Query<'w, 's, &'static Transform, (With<TileMarker>, Changed<TerrainType>)>,
+    added_roads: Query<'w, 's, &'static MapEditorRoadMarkerV1, Added<MapEditorRoadMarkerV1>>,
+    changed_roads: Query<'w, 's, &'static MapEditorRoadMarkerV1, Changed<MapEditorRoadMarkerV1>>,
+    added_chunks: Query<'w, 's, (&'static Chunk, &'static ChunkCellMatrix), Added<ChunkCellMatrix>>,
+    sites: Query<'w, 's, &'static crate::strategic::SiteFootprint>,
+}
+
+/// Policy + presentation reads for overlay fire-heat dirty marks.
+#[derive(SystemParam)]
+struct TileFallbackDirtyOverlayInputs<'w> {
+    frame: Res<'w, FrameCount>,
+    raster_policy: Res<'w, TileFallbackRasterPolicy>,
+    handles: Res<'w, TerrainRegistriesHandles>,
+    overlay: Res<'w, SharedOverlayFieldBuffers>,
+    presentation: Res<'w, MapViewPresentationStates>,
+    map_views: Res<'w, MapViewInstances>,
+}
+
+/// Dirty flag + chunk-grid writers for the fallback raster.
+#[derive(SystemParam)]
+struct TileFallbackDirtyWriters<'w, 's> {
+    dirty: ResMut<'w, TileWorldFallbackRasterDirty>,
+    raster_ctrl: ResMut<'w, TileWorldFallbackRasterCtrl>,
+    last_overlay_revision: Local<'s, u64>,
+}
+
 fn mark_tile_world_fallback_dirty_on_changes(
-    frame: Res<FrameCount>,
-    raster_policy: Res<TileFallbackRasterPolicy>,
-    mut dirty: ResMut<TileWorldFallbackRasterDirty>,
-    mut raster_ctrl: ResMut<TileWorldFallbackRasterCtrl>,
-    added_tiles: Query<&Transform, Added<TileMarker>>,
-    added_site_footprints: Query<&crate::strategic::SiteFootprint, Added<crate::strategic::SiteFootprint>>,
-    changed_terrain: Query<&Transform, (With<TileMarker>, Changed<TerrainType>)>,
-    added_roads: Query<&MapEditorRoadMarkerV1, Added<MapEditorRoadMarkerV1>>,
-    changed_roads: Query<&MapEditorRoadMarkerV1, Changed<MapEditorRoadMarkerV1>>,
-    added_chunks: Query<(&Chunk, &ChunkCellMatrix), Added<ChunkCellMatrix>>,
-    handles: Res<TerrainRegistriesHandles>,
-    overlay: Res<SharedOverlayFieldBuffers>,
-    presentation: Res<MapViewPresentationStates>,
-    map_views: Res<MapViewInstances>,
-    sites: Query<&crate::strategic::SiteFootprint>,
-    mut last_overlay_revision: Local<u64>,
+    changes: TileFallbackDirtyChangeQueries,
+    overlay_inputs: TileFallbackDirtyOverlayInputs,
+    writers: TileFallbackDirtyWriters,
 ) {
+    let TileFallbackDirtyChangeQueries {
+        added_tiles,
+        added_site_footprints,
+        changed_terrain,
+        added_roads,
+        changed_roads,
+        added_chunks,
+        sites,
+    } = changes;
+    let TileFallbackDirtyOverlayInputs {
+        frame,
+        raster_policy,
+        handles,
+        overlay,
+        presentation,
+        map_views,
+    } = overlay_inputs;
+    let TileFallbackDirtyWriters {
+        mut dirty,
+        mut raster_ctrl,
+        mut last_overlay_revision,
+    } = writers;
+
     let mut structural_bump = false;
     for tf in added_tiles.iter().chain(changed_terrain.iter()) {
         let tx = tf.translation.x.round().max(0.0) as u32;
@@ -1145,8 +1267,8 @@ fn mark_tile_world_fallback_dirty_on_changes(
                 raster_ctrl.last_fire_overlay_mark_frame = frame.0;
                 let chunk_tiles = RASTER_CHUNK_TILES as i32;
                 for chunk_coord in overlay.chunk_fire_heat.keys() {
-                    let tx = chunk_coord.x.saturating_mul(chunk_tiles as i32).max(0) as u32;
-                    let tz = chunk_coord.y.saturating_mul(chunk_tiles as i32).max(0) as u32;
+                    let tx = chunk_coord.x.saturating_mul(chunk_tiles).max(0) as u32;
+                    let tz = chunk_coord.y.saturating_mul(chunk_tiles).max(0) as u32;
                     raster_ctrl.chunk_grid.mark_tile(tx, tz);
                 }
                 // PT-5-003 — refresh building iso stamp footprints when fire band changes.
@@ -1182,9 +1304,10 @@ pub fn ground_display_family_for_raster(
     }
 }
 
-fn raster_tile_fallback_subregion(
-    images: &mut Assets<Image>,
-    handle: &Handle<Image>,
+/// Packed raster context for [`raster_tile_fallback_subregion`] (iterators stay separate).
+struct RasterTileFallbackCtx<'a> {
+    images: &'a mut Assets<Image>,
+    handle: &'a Handle<Image>,
     tex_w: usize,
     tex_h: usize,
     x0: usize,
@@ -1194,115 +1317,118 @@ fn raster_tile_fallback_subregion(
     layers: PreviewLayers,
     fire_heat_overlay: bool,
     suppress_land_scorch: bool,
-    tile_iter: impl Iterator<Item = (usize, usize, crate::terrain::family::TerrainFamilyId, f32, f32, f32)>,
-    road_iter: impl Iterator<Item = (usize, usize)>,
-    mat_slices: &[(bevy::math::IVec2, bevy::math::UVec2, &[crate::terrain::material::MaterialId])],
-    reg_opt: Option<&MaterialRegistry>,
-    fam_opt: Option<&crate::terrain::TerrainFamilyRegistry>,
-    _chunk_geom: &[(bevy::math::IVec2, bevy::math::UVec2)],
-    cell_fire_heat: &[(bevy::math::IVec2, bevy::math::UVec2, &[f32])],
-    _overlay: &SharedOverlayFieldBuffers,
+    mat_slices: &'a [(bevy::math::IVec2, bevy::math::UVec2, &'a [crate::terrain::material::MaterialId])],
+    reg_opt: Option<&'a MaterialRegistry>,
+    fam_opt: Option<&'a crate::terrain::TerrainFamilyRegistry>,
+    _chunk_geom: &'a [(bevy::math::IVec2, bevy::math::UVec2)],
+    cell_fire_heat: &'a [(bevy::math::IVec2, bevy::math::UVec2, &'a [f32])],
+    _overlay: &'a SharedOverlayFieldBuffers,
     fire_heat_visibility_boost: f32,
-    water_mask: Option<&crate::systems::water::WaterFieldWetMask>,
+    water_mask: Option<&'a crate::systems::water::WaterFieldWetMask>,
     time_secs: f32,
     zoom_alpha: f32,
-    tracer_cells: &[(i32, i32)],
-    impact_cells: &[(i32, i32)],
-    // Play sprite (`state.image`) leaves town marks to `WorldMapTownLabel`.
-    // The CPU minimap image stamps centers when this is true.
+    tracer_cells: &'a [(i32, i32)],
+    impact_cells: &'a [(i32, i32)],
+    /// Play sprite leaves town marks to `WorldMapTownLabel`; CPU minimap stamps when true.
     stamp_town_centers: bool,
-    town_cells: &[(i32, i32)],
-    growth_cells: &[(i32, i32)],
+    town_cells: &'a [(i32, i32)],
+    growth_cells: &'a [(i32, i32)],
+}
+
+fn raster_tile_fallback_subregion(
+    ctx: RasterTileFallbackCtx<'_>,
+    tile_iter: impl Iterator<Item = (usize, usize, crate::terrain::family::TerrainFamilyId, f32, f32, f32)>,
+    road_iter: impl Iterator<Item = (usize, usize)>,
 ) {
-    let Some(mut image) = images.get_mut(handle) else {
+    let Some(mut image) = ctx.images.get_mut(ctx.handle) else {
         return;
     };
     let Some(data) = image.data.as_mut() else {
         return;
     };
     let tile_iter = tile_iter.map(|(x, y, fam, h, m, t)| {
-        (x, y, ground_display_family_for_raster(fam_opt, fam), h, m, t)
+        (x, y, ground_display_family_for_raster(ctx.fam_opt, fam), h, m, t)
     });
     crate::gui::map_tile_raster::raster_sim_minimap_layered_to_subregion(
         data,
-        tex_w,
-        tex_h,
-        x0,
-        y0,
-        x1,
-        y1,
+        ctx.tex_w,
+        ctx.tex_h,
+        ctx.x0,
+        ctx.y0,
+        ctx.x1,
+        ctx.y1,
         tile_iter,
         road_iter,
-        layers,
-        mat_slices,
-        reg_opt,
-        fam_opt,
+        ctx.layers,
+        ctx.mat_slices,
+        ctx.reg_opt,
+        ctx.fam_opt,
     );
     // GPU-B: companion TerrainScorchField owns scorch — skip CPU land tint when ready.
-    if fire_heat_overlay && !suppress_land_scorch && !cell_fire_heat.is_empty() {
+    if ctx.fire_heat_overlay && !ctx.suppress_land_scorch && !ctx.cell_fire_heat.is_empty() {
         crate::gui::map_tile_raster::apply_cell_fire_heat_to_rgba_subregion(
             data.as_mut_slice(),
-            tex_w,
-            x0,
-            y0,
-            x1,
-            y1,
-            cell_fire_heat,
-            fire_heat_visibility_boost,
+            ctx.tex_w,
+            ctx.x0,
+            ctx.y0,
+            ctx.x1,
+            ctx.y1,
+            ctx.cell_fire_heat,
+            ctx.fire_heat_visibility_boost,
         );
     }
     // PLAN-FINAL-GPU-PRESENTATION-v1: water *motion* is GPU-only (`water_field` / `water_overlay`
     // Core2d passes). The map raster only shows where the live field has water (WM-5), so floods and
     // reservoirs appear on the strategic views; it never carries ripples.
-    if let Some(mask) = water_mask {
+    if let Some(mask) = ctx.water_mask {
         crate::gui::map_tile_raster::apply_water_wet_mask_to_rgba_subregion(
             data.as_mut_slice(),
-            tex_w,
-            x0,
-            y0,
-            x1,
-            y1,
+            ctx.tex_w,
+            ctx.x0,
+            ctx.y0,
+            ctx.x1,
+            ctx.y1,
             mask,
         );
     }
-    let _ = (time_secs, zoom_alpha);
+    let _ = (ctx.time_secs, ctx.zoom_alpha);
     crate::gui::map_tile_raster::stamp_tracer_cells_subregion(
         data.as_mut_slice(),
-        tex_w,
-        x0,
-        y0,
-        x1,
-        y1,
-        tracer_cells.iter().copied(),
+        ctx.tex_w,
+        ctx.x0,
+        ctx.y0,
+        ctx.x1,
+        ctx.y1,
+        ctx.tracer_cells.iter().copied(),
     );
     crate::gui::map_tile_raster::stamp_impact_cells_subregion(
         data.as_mut_slice(),
-        tex_w,
-        x0,
-        y0,
-        x1,
-        y1,
-        impact_cells.iter().copied(),
+        ctx.tex_w,
+        ctx.x0,
+        ctx.y0,
+        ctx.x1,
+        ctx.y1,
+        ctx.impact_cells.iter().copied(),
     );
-    if stamp_town_centers {
+    if ctx.stamp_town_centers {
         crate::gui::map_tile_raster::stamp_town_centers_subregion(
             data.as_mut_slice(),
-            tex_w,
-            x0,
-            y0,
-            x1,
-            y1,
-            town_cells.iter().copied(),
+            ctx.tex_w,
+            ctx.x0,
+            ctx.y0,
+            ctx.x1,
+            ctx.y1,
+            ctx.town_cells.iter().copied(),
         );
     }
     crate::gui::map_tile_raster::stamp_growth_origins_subregion(
         data.as_mut_slice(),
-        tex_w,
-        x0,
-        y0,
-        x1,
-        y1,
-        growth_cells.iter().copied(),
+        ctx.tex_w,
+        ctx.x0,
+        ctx.y0,
+        ctx.x1,
+        ctx.y1,
+        ctx.growth_cells.iter().copied(),
     );
 }
 
@@ -1359,15 +1485,45 @@ struct TileFallbackRasterSources<'w> {
     strategic: TileFallbackStrategicRasterReads<'w>,
 }
 
+/// Image asset + fallback sprite state for the CPU raster path.
+#[derive(SystemParam)]
+struct TileFallbackRasterImageState<'w> {
+    images: ResMut<'w, Assets<Image>>,
+    state: Res<'w, TileWorldFallbackState>,
+}
+
+/// View / presentation / camera / overlay reads for raster layer masks.
+#[derive(SystemParam)]
+struct TileFallbackRasterViewInputs<'w> {
+    map_views: Res<'w, MapViewInstances>,
+    presentation: Res<'w, MapViewPresentationStates>,
+    overlay: Res<'w, SharedOverlayFieldBuffers>,
+    camera: Res<'w, MapCameraDesiredRes>,
+}
+
+/// Dirty gate + cadence writers for the fallback raster.
+#[derive(SystemParam)]
+struct TileFallbackRasterCtrlInputs<'w> {
+    raster_dirty: Res<'w, TileWorldFallbackRasterDirty>,
+    raster_ctrl: ResMut<'w, TileWorldFallbackRasterCtrl>,
+    time: Res<'w, Time>,
+    raster_policy: ResMut<'w, TileFallbackRasterPolicy>,
+    atlas_cache: Res<'w, crate::gui::map_tile_atlas_stamp::TileAtlasGpuCache>,
+}
+
+/// Terrain registry handles for materialize during CPU land paint.
+#[derive(SystemParam)]
+struct TileFallbackRasterTerrainAssets<'w> {
+    handles: Res<'w, TerrainRegistriesHandles>,
+    materials: Res<'w, Assets<MaterialRegistry>>,
+}
+
 // GS-02 — skip CPU land paint when GPU bake consumers are ready (plan_gpu_stubs_kill_v1).
 fn tile_world_fallback_rasterize(
     authority: Res<TerrainRenderAuthority>,
-    mut images: ResMut<Assets<Image>>,
-    state: Res<TileWorldFallbackState>,
-    handles: Res<TerrainRegistriesHandles>,
-    materials: Res<Assets<MaterialRegistry>>,
-    map_views: Res<MapViewInstances>,
-    presentation: Res<MapViewPresentationStates>,
+    image_state: TileFallbackRasterImageState,
+    terrain_assets: TileFallbackRasterTerrainAssets,
+    view: TileFallbackRasterViewInputs,
     sources: TileFallbackRasterSources,
     mut queries: ParamSet<(
         Query<(
@@ -1380,14 +1536,30 @@ fn tile_world_fallback_rasterize(
         Query<&MapEditorRoadMarkerV1>,
         Query<(&Chunk, &ChunkCellMatrix, Option<&crate::systems::fire::ChunkFireOverlay>)>,
     )>,
-    overlay: Res<SharedOverlayFieldBuffers>,
-    camera: Res<MapCameraDesiredRes>,
-    raster_dirty: Res<TileWorldFallbackRasterDirty>,
-    mut raster_ctrl: ResMut<TileWorldFallbackRasterCtrl>,
-    time: Res<Time>,
-    mut raster_policy: ResMut<TileFallbackRasterPolicy>,
-    atlas_cache: Res<crate::gui::map_tile_atlas_stamp::TileAtlasGpuCache>,
+    ctrl: TileFallbackRasterCtrlInputs,
 ) {
+    let TileFallbackRasterImageState {
+        mut images,
+        state,
+    } = image_state;
+    let TileFallbackRasterTerrainAssets {
+        handles,
+        materials,
+    } = terrain_assets;
+    let TileFallbackRasterViewInputs {
+        map_views,
+        presentation,
+        overlay,
+        camera,
+    } = view;
+    let TileFallbackRasterCtrlInputs {
+        raster_dirty,
+        mut raster_ctrl,
+        time,
+        mut raster_policy,
+        atlas_cache,
+    } = ctrl;
+
     let TileFallbackTerrainRasterReads {
         dense_cache,
         water_mask,
@@ -1661,34 +1833,36 @@ fn tile_world_fallback_rasterize(
                 .copied()
                 .filter(|(x, y)| *x >= x0 && *x < x1 && *y >= y0 && *y < y1);
             raster_tile_fallback_subregion(
-                images.as_mut(),
-                &state.image,
-                tex_w,
-                tex_h,
-                x0,
-                y0,
-                x1,
-                y1,
-                sim_layers,
-                sim.overlays.fire_heat,
-                suppress_land_scorch,
+                RasterTileFallbackCtx {
+                    images: images.as_mut(),
+                    handle: &state.image,
+                    tex_w,
+                    tex_h,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    layers: sim_layers,
+                    fire_heat_overlay: sim.overlays.fire_heat,
+                    suppress_land_scorch,
+                    mat_slices: &mat_slices,
+                    reg_opt,
+                    fam_opt,
+                    _chunk_geom: &chunk_geom,
+                    cell_fire_heat: &cell_fire_heat,
+                    _overlay: overlay.as_ref(),
+                    fire_heat_visibility_boost: fire_boost_main,
+                    water_mask,
+                    time_secs,
+                    zoom_alpha,
+                    tracer_cells: &tracer_cells,
+                    impact_cells: &impact_cells,
+                    stamp_town_centers: false,
+                    town_cells: &town_cells,
+                    growth_cells: &growth_cells,
+                },
                 main_tiles,
                 main_roads,
-                &mat_slices,
-                reg_opt,
-                fam_opt,
-                &chunk_geom,
-                &cell_fire_heat,
-                overlay.as_ref(),
-                fire_boost_main,
-                water_mask,
-                time_secs,
-                zoom_alpha,
-                &tracer_cells,
-                &impact_cells,
-                false,
-                &town_cells,
-                &growth_cells,
             );
 
             if !atlas_slices.is_empty()
@@ -1735,34 +1909,36 @@ fn tile_world_fallback_rasterize(
 
         if raster_policy.cpu_minimap_pass && !spike_active {
             raster_tile_fallback_subregion(
-                images.as_mut(),
-                &state.minimap_image,
-                tex_w,
-                tex_h,
-                x0,
-                y0,
-                x1,
-                y1,
-                minimap.layers,
-                minimap.overlays.fire_heat,
-                suppress_land_scorch,
+                RasterTileFallbackCtx {
+                    images: images.as_mut(),
+                    handle: &state.minimap_image,
+                    tex_w,
+                    tex_h,
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    layers: minimap.layers,
+                    fire_heat_overlay: minimap.overlays.fire_heat,
+                    suppress_land_scorch,
+                    mat_slices: &mat_slices,
+                    reg_opt,
+                    fam_opt,
+                    _chunk_geom: &chunk_geom,
+                    cell_fire_heat: &cell_fire_heat,
+                    _overlay: overlay.as_ref(),
+                    fire_heat_visibility_boost: fire_boost_minimap,
+                    water_mask,
+                    time_secs,
+                    zoom_alpha,
+                    tracer_cells: &tracer_cells,
+                    impact_cells: &impact_cells,
+                    stamp_town_centers: true,
+                    town_cells: &town_cells,
+                    growth_cells: &growth_cells,
+                },
                 tile_iter,
                 road_iter,
-                &mat_slices,
-                reg_opt,
-                fam_opt,
-                &chunk_geom,
-                &cell_fire_heat,
-                overlay.as_ref(),
-                fire_boost_minimap,
-                water_mask,
-                time_secs,
-                zoom_alpha,
-                &tracer_cells,
-                &impact_cells,
-                true,
-                &town_cells,
-                &growth_cells,
             );
         }
     }
@@ -1918,34 +2094,36 @@ mod chunk_grid_tests {
         let towns = [(1i32, 1i32)];
         let paint = |images: &mut Assets<Image>, handle: &Handle<Image>, stamp_towns: bool| {
             raster_tile_fallback_subregion(
-                images,
-                handle,
-                4,
-                4,
-                0,
-                0,
-                4,
-                4,
-                PreviewLayers::empty(),
-                false,
-                false,
+                RasterTileFallbackCtx {
+                    images,
+                    handle,
+                    tex_w: 4,
+                    tex_h: 4,
+                    x0: 0,
+                    y0: 0,
+                    x1: 4,
+                    y1: 4,
+                    layers: PreviewLayers::empty(),
+                    fire_heat_overlay: false,
+                    suppress_land_scorch: false,
+                    mat_slices: &[],
+                    reg_opt: None,
+                    fam_opt: None,
+                    _chunk_geom: &[],
+                    cell_fire_heat: &[],
+                    _overlay: &overlay,
+                    fire_heat_visibility_boost: 0.0,
+                    water_mask: None,
+                    time_secs: 0.0,
+                    zoom_alpha: 1.0,
+                    tracer_cells: &[],
+                    impact_cells: &[],
+                    stamp_town_centers: stamp_towns,
+                    town_cells: &towns,
+                    growth_cells: &[],
+                },
                 std::iter::empty(),
                 std::iter::empty(),
-                &[],
-                None,
-                None,
-                &[],
-                &[],
-                &overlay,
-                0.0,
-                None,
-                0.0,
-                1.0,
-                &[],
-                &[],
-                stamp_towns,
-                &towns,
-                &[],
             );
         };
         paint(&mut images, &play, false);

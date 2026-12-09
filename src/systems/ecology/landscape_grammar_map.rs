@@ -488,7 +488,7 @@ mod tests {
             let dy = y as f32 - 3.1;
             (dx * dx + dy * dy).sqrt() / 5.0
         };
-        let valley = derived_for(|x, y| centre(x, y));
+        let valley = derived_for(centre);
         let ridge = derived_for(|x, y| 1.0 - centre(x, y));
 
         let v = lambda_inputs_from_live_fields_with_terrain(&ecology, &veg, &weather, None, Some(&valley));

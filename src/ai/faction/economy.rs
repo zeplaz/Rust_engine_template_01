@@ -278,7 +278,7 @@ pub fn choose_origin(
                 let jitter = rng.next_f32() * 1e-3;
                 let Some(base) = score(origin) else { continue };
                 let s = base - 0.02 * (r as f32) + jitter;
-                if best.map_or(true, |(_, b)| s > b) {
+                if best.is_none_or(|(_, b)| s > b) {
                     best = Some((origin, s));
                 }
             }

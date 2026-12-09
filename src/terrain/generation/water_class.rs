@@ -163,7 +163,7 @@ impl WorldWaterGrid {
             (x0 * w as f32, y0 * h as f32, x1 * w as f32, y1 * h as f32)
         });
         let in_region = |x: i32, y: i32| {
-            region.map_or(true, |(x0, y0, x1, y1)| {
+            region.is_none_or(|(x0, y0, x1, y1)| {
                 (x as f32) >= x0 && (x as f32) < x1 && (y as f32) >= y0 && (y as f32) < y1
             })
         };

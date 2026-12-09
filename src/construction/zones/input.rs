@@ -1,5 +1,6 @@
 //! Zone paint input: LMB paint, Alt+LMB drag, RMB undo, Shift+LMB commit to pending queue.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -58,24 +59,65 @@ pub fn sync_active_zone_from_tool(tool: Res<ActiveBuildTool>, mut paint: ResMut<
     }
 }
 
+/// Pointer / keyboard / tool session inputs for zone paint.
+#[derive(SystemParam)]
+pub struct ZonePaintInputDevices<'w, 's> {
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    tool: Res<'w, ActiveBuildTool>,
+    win: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    session: Res<'w, ActiveToolSession>,
+    pointer_gate: Option<Res<'w, SimulationMapPointerGate>>,
+    admin: Option<Res<'w, AdminZoneDrag>>,
+}
+
+/// Camera / map / raster reads for zone paint projection.
+#[derive(SystemParam)]
+pub struct ZonePaintMapReads<'w, 's> {
+    authority: Option<Res<'w, crate::render::view_runtime::ViewProjectionAuthority>>,
+    desired: Res<'w, MapCameraDesiredRes>,
+    map_vp: Res<'w, SimulationMapViewport>,
+    params: Res<'w, WorldGenParams>,
+    config: Option<Res<'w, StrategicRasterConfig>>,
+    overlay: Query<'w, 's, &'static crate::strategic::ChunkStrategicOverlay>,
+}
+
+/// Paint / pending writers for zone paint.
+#[derive(SystemParam)]
+pub struct ZonePaintWriters<'w, 's> {
+    paint: ResMut<'w, ActiveZonePaint>,
+    pending: ResMut<'w, PendingConstructionQueue>,
+    last_tile: Local<'s, Option<BuildSiteTile>>,
+}
+
 pub fn zone_paint_input_system(
-    buttons: Res<ButtonInput<MouseButton>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    tool: Res<ActiveBuildTool>,
-    win: Query<&Window, With<PrimaryWindow>>,
-    authority: Option<Res<crate::render::view_runtime::ViewProjectionAuthority>>,
-    desired: Res<MapCameraDesiredRes>,
-    map_vp: Res<SimulationMapViewport>,
-    params: Res<WorldGenParams>,
-    config: Option<Res<StrategicRasterConfig>>,
-    overlay: Query<&crate::strategic::ChunkStrategicOverlay>,
-    mut paint: ResMut<ActiveZonePaint>,
-    mut pending: ResMut<PendingConstructionQueue>,
-    session: Res<ActiveToolSession>,
-    pointer_gate: Option<Res<SimulationMapPointerGate>>,
-    mut last_tile: Local<Option<BuildSiteTile>>,
-    admin: Option<Res<AdminZoneDrag>>,
+    devices: ZonePaintInputDevices,
+    map: ZonePaintMapReads,
+    writers: ZonePaintWriters,
 ) {
+    let ZonePaintInputDevices {
+        buttons,
+        keys,
+        tool,
+        win,
+        session,
+        pointer_gate,
+        admin,
+    } = devices;
+    let ZonePaintMapReads {
+        authority,
+        desired,
+        map_vp,
+        params,
+        config,
+        overlay,
+    } = map;
+    let ZonePaintWriters {
+        mut paint,
+        mut pending,
+        mut last_tile,
+    } = writers;
+
     if admin.as_ref().is_some_and(|drag| drag.armed) {
         return;
     }
@@ -92,7 +134,7 @@ pub fn zone_paint_input_system(
         return;
     };
     let Some(world) = cursor_world_on_map(
-        &window,
+        window,
         pointer_gate.as_deref(),
         authority.as_deref(),
         desired.as_ref(),
@@ -287,7 +329,7 @@ pub fn admin_zone_drag_input_system(
         return;
     };
     let Some(world) = cursor_world_on_map(
-        &window,
+        window,
         pointer_gate.as_deref(),
         authority.as_deref(),
         desired.as_ref(),

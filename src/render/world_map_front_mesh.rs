@@ -424,7 +424,7 @@ pub(crate) fn build_territory_tints(geo: &mut Geo, ownership: &[(IVec2, CellOwne
 /// Warm ochre / olive control tint — distinct from faction blue and open water.
 fn zoc_tint(slot: u8, a: f32) -> Rgba {
     // Player lean: amber. Rival lean: olive. Never water-blue.
-    let (r, g, b) = if slot % 2 == 0 {
+    let (r, g, b) = if slot.is_multiple_of(2) {
         (0.82, 0.55, 0.14)
     } else {
         (0.62, 0.68, 0.22)
@@ -1100,7 +1100,7 @@ impl FrontOverlaySources<'_, '_> {
             key = mix64(key ^ m.id ^ state << 40 ^ ((m.age_s * 5.0) as u64) << 44 ^ ((m.target.x * 4.0) as i64 as u64) << 8);
         }
         if let Some(book) = self.missions.as_deref() {
-            key = mix64(key ^ book.drone_aos.len() as u64 ^ book.sorties_ok as u64);
+            key = mix64(key ^ book.drone_aos.len() as u64 ^ book.sorties_ok);
             for ao in book.drone_aos.values() {
                 key = mix64(
                     key ^ ao.id

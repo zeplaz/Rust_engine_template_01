@@ -97,7 +97,7 @@ pub struct ActiveMissions {
 pub fn active_missions_expire_system(mut active: ResMut<ActiveMissions>) {
     active.missions.retain(|m| {
         m.duration_ticks
-            .map_or(true, |d| m.ticks_elapsed < d)
+            .is_none_or(|d| m.ticks_elapsed < d)
     });
 }
 

@@ -194,10 +194,6 @@ impl InteractionHarness {
         self.app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(k);
     }
 
-    pub fn release_key(&mut self, k: KeyCode) {
-        self.app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(k);
-    }
-
     /// One frame: run `Update`, then clear `just_*` like `InputPlugin` does next `PreUpdate`.
     pub fn step(&mut self) {
         self.app.update();

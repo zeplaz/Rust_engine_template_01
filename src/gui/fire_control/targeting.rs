@@ -59,9 +59,9 @@ impl Plugin for FireControlTargetingPlugin {
                 Update,
                 (
                     toggle_targeting_mode_system,
-                    sync_targeting_map_pill,
                     fire_control_map_click_system,
                     publish_fire_control_map_chrome_system,
+                    sync_targeting_map_pill,
                 )
                     .chain()
                     .run_if(in_simulation_or_editor),
@@ -73,6 +73,7 @@ fn sync_targeting_map_pill(
     mut commands: Commands,
     ui: Res<FireControlUiState>,
     snap: Res<FireControlSnapshotRes>,
+    chrome: Res<FireControlMapChrome>,
     palette: Res<UiPalette>,
     mono: Option<Res<CmdUiMonoFont>>,
     pills: Query<Entity, With<TargetingMapPill>>,
@@ -93,6 +94,38 @@ fn sync_targeting_map_pill(
         format!("{}…", &pkg[..8])
     } else {
         pkg.to_string()
+    };
+    // Read published map chrome (pins / spline / rings) into the targeting pill.
+    let pin_bit = chrome.pins.first().map(|p| {
+        format!(
+            "{}@({:.0},{:.0}){}",
+            p.label,
+            p.pos_xz_m.x,
+            p.pos_xz_m.y,
+            if p.status_hex.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", p.status_hex)
+            }
+        )
+    });
+    let ring_bit = chrome.range_rings.first().map(|r| {
+        format!(
+            "R{:.0}@({:.0},{:.0}){}",
+            r.radius_m,
+            r.center_xz_m.x,
+            r.center_xz_m.y,
+            if r.dashed_move { "…" } else { "" }
+        )
+    });
+    let spline_n = chrome.spline.len();
+    let short = match (pin_bit, ring_bit, spline_n) {
+        (None, None, 0) => short,
+        (p, r, n) => format!(
+            "{short} · {}/{} · {n}pts",
+            p.unwrap_or_else(|| format!("{}p", chrome.pins.len())),
+            r.unwrap_or_else(|| format!("{}r", chrome.range_rings.len())),
+        ),
     };
     let look = palette.clone();
     let font = mono.map(|m| m.0.clone());

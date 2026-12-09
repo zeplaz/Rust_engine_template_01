@@ -333,7 +333,7 @@ mod tests {
         for _ in 0..4 {
             app.update();
         }
-        app.world().resource::<SimEffectQueue>().pushed_total as u64
+        app.world().resource::<SimEffectQueue>().pushed_total
     }
 
     #[test]

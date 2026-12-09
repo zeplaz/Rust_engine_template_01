@@ -975,9 +975,7 @@ mod tests {
         use bevy::math::UVec2;
 
         let mut matrix = ChunkCellMatrix::new(UVec2::new(8, 8));
-        for elev in &mut matrix.elevation {
-            *elev = 0.4;
-        }
+        matrix.elevation.fill(0.4);
         matrix.water[0] = WaterClass::Lake;
         matrix.water[1] = WaterClass::River;
         let mut derived = ChunkDerivedMetrics::from_chunk_matrix(&matrix);

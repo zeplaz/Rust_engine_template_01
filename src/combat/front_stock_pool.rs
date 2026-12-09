@@ -197,6 +197,17 @@ pub fn split_side_tag_demand_across_sites(
         .collect()
 }
 
+/// Persons kept as the front's standing personnel order. The restock book still
+/// records the full deficit; this is only the pad a troop truck fills.
+pub const PERSONNEL_FRONT_PAD: u32 = 24;
+
+/// Stock target published for one front site's share of a TOE tag.
+#[must_use]
+pub fn standing_buffer(tag: &str, share: u32) -> u32 {
+    let raw = if tag == "personnel" { share.min(PERSONNEL_FRONT_PAD) } else { share };
+    raw.max(1)
+}
+
 /// Publish `(side, tag)` demand split per front site for that side (CQ-08).
 pub fn publish_side_tag_demands(
     points: &FrontSupplyPoints,
@@ -230,7 +241,10 @@ pub fn publish_side_tag_demands(
             continue;
         };
         for (site, share) in split_side_tag_demand_across_sites(side_sites, *qty) {
-            let buffer_target = share.max(1);
+            // Personnel is pulled into replacement credits as soon as it arrives, so a buffer
+            // of the whole TOE deficit (hundreds of people) stays starving forever and holds a
+            // truck. The pad is a few truckloads; the deficit still lives on the restock book.
+            let buffer_target = standing_buffer(tag, share);
             let reorder_point = ((buffer_target as f32) * reorder).ceil() as u32;
             requests.write(LogisticsOrderRequest(LogisticsOrderCommand::PublishDemand {
                 site,
@@ -250,6 +264,13 @@ mod tests {
     use super::*;
     use super::super::capability_toe::ToeLine;
     use crate::economy::logistics::orders::SiteId;
+
+    #[test]
+    fn personnel_buffer_is_a_pad_not_the_whole_deficit() {
+        assert_eq!(standing_buffer("personnel", 760), PERSONNEL_FRONT_PAD);
+        assert_eq!(standing_buffer("personnel", 8), 8);
+        assert_eq!(standing_buffer("ammo", 760), 760);
+    }
 
     #[test]
     fn cq08_split_does_not_inflate_total() {

@@ -221,6 +221,7 @@ pub fn begin_presentation_upload_frame(mut ring: ResMut<PresentationUploadRing>)
 
 /// Inclusive dirty AABB cell count.
 #[must_use]
+#[cfg(test)]
 pub fn dirty_rect_cell_count(dirty: (UVec2, UVec2)) -> u32 {
     let (lo, hi) = dirty;
     let w = hi.x.saturating_sub(lo.x).saturating_add(1);

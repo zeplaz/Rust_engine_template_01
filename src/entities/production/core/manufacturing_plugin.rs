@@ -212,7 +212,10 @@ impl Plugin for ManufacturingCorePlugin {
             .add_systems(
                 Update,
                 (
-                    tick_manufacturing_nodes.after(SimControlSystemSet::AdvanceSimTick),
+                    super::uas_line::tick_uas_assembly_retool_system
+                        .after(SimControlSystemSet::AdvanceSimTick),
+                    tick_manufacturing_nodes
+                        .after(super::uas_line::tick_uas_assembly_retool_system),
                     operational_maintenance_timer_tick,
                 ),
             );
@@ -230,7 +233,11 @@ pub fn tick_manufacturing_nodes(
     attention: Option<Res<crate::systems::sim_attention::SimAttentionFrame>>,
     research: Option<Res<crate::research::ResearchCapabilityBook>>,
     mut design_points: Option<ResMut<crate::research::DesignPointBook>>,
-    mut nodes: Query<(&mut ManufacturingNode, Option<&mut ManufacturingOutputBuffers>)>,
+    mut nodes: Query<(
+        &mut ManufacturingNode,
+        Option<&mut ManufacturingOutputBuffers>,
+        Option<&super::uas_line::UasAssemblyLine>,
+    )>,
 ) {
     let mut scale = clock.due as f32;
     if scale <= 0.0 {
@@ -250,7 +257,12 @@ pub fn tick_manufacturing_nodes(
         .map(|b| b.yield_mul(crate::research::ids::MANUF_UAS_ASSEMBLY))
         .unwrap_or(1.0);
     let sim_step = clock.steps;
-    for (mut node, buffers) in nodes.iter_mut() {
+    for (mut node, buffers, uas_line) in nodes.iter_mut() {
+        // DR-3: retool pauses output (line still exists; active id switches after countdown).
+        if uas_line.is_some_and(|l| l.is_retooling()) {
+            node.current_throughput = 0.0;
+            continue;
+        }
         let bp = blueprints.get(node.blueprint_id.as_str());
         let target = bp.map(|b| b.throughput_target).unwrap_or(1.0);
         let stream =
@@ -282,6 +294,12 @@ pub fn tick_manufacturing_nodes(
         // Fail bias bleeds a fraction of credit (parts/quality loss).
         let kept = credit * (1.0 - recipe.failure_rate * 0.35).clamp(0.2, 1.0);
         buffers.credit(tag, kept);
+        // DR-3: also credit the active air-vehicle catalog id so generations mix in plant stock.
+        if let Some(line) = uas_line {
+            if !line.active_catalog_id.is_empty() {
+                buffers.credit(&line.active_catalog_id, kept);
+            }
+        }
         // Learning curve: stamp a batch when at least one whole unit is credited.
         let units = kept.floor() as u32;
         if units >= 1 {
@@ -325,12 +343,11 @@ fn operational_maintenance_timer_tick(
     }
     for (mut op, mut mt) in &mut q {
         mt.check.tick(std::time::Duration::from_secs_f32(dt));
-        if mt.check.just_finished() {
-            if op.emergencies.is_empty() && op.malfunctions.is_empty() {
+        if mt.check.just_finished()
+            && op.emergencies.is_empty() && op.malfunctions.is_empty() {
                 op.maintenance_level =
                     (op.maintenance_level + 0.04 * (1.0 - op.maintenance_level)).min(1.0);
             }
-        }
     }
 }
 
@@ -347,7 +364,13 @@ mod tests {
             .init_resource::<ManufacturingBlueprintRegistry>()
             .add_systems(
                 Update,
-                tick_manufacturing_nodes.after(SimControlSystemSet::AdvanceSimTick),
+                (
+                    crate::entities::production::core::tick_uas_assembly_retool_system
+                        .after(SimControlSystemSet::AdvanceSimTick),
+                    tick_manufacturing_nodes.after(
+                        crate::entities::production::core::tick_uas_assembly_retool_system,
+                    ),
+                ),
             );
         app.update();
         app
@@ -476,5 +499,74 @@ mod tests {
         );
         // Light throughput should credit more per tick at equal efficiency.
         assert!(mines.get(BUFFER_TAG_MINE_UNIT) > teeth.get(BUFFER_TAG_DRAGON_TEETH_UNIT));
+    }
+
+    #[test]
+    fn dr3_uas_line_retool_mixes_catalog_generations() {
+        use crate::entities::production::core::{
+            UasAssemblyLine, UAS_DEFAULT_PRODUCT_ID, UAS_G2_PRODUCT_ID,
+        };
+
+        let mut app = step_app();
+        let (node, buffers) = manufacturing_bundle_for_catalog(
+            "uas_final_assembly",
+            &ManufacturingBlueprintRegistry::default(),
+        )
+        .expect("uas bundle");
+        let e = app
+            .world_mut()
+            .spawn((
+                node,
+                buffers.expect("buffers"),
+                UasAssemblyLine::new(UAS_DEFAULT_PRODUCT_ID),
+            ))
+            .id();
+
+        step(&mut app);
+        let g1_after = {
+            let buf = app.world().get::<ManufacturingOutputBuffers>(e).unwrap();
+            assert!(buf.get("drone_airframe") > 0.0);
+            let g1 = buf.get(UAS_DEFAULT_PRODUCT_ID);
+            assert!(g1 > 0.0, "g1 catalog stock credited");
+            g1
+        };
+
+        {
+            let mut line = app.world_mut().get_mut::<UasAssemblyLine>(e).unwrap();
+            assert!(line.request_retool(UAS_G2_PRODUCT_ID, 2));
+        }
+        step(&mut app); // still retooling — no catalog credit
+        {
+            let line = app.world().get::<UasAssemblyLine>(e).unwrap();
+            assert!(line.is_retooling());
+            let buf = app.world().get::<ManufacturingOutputBuffers>(e).unwrap();
+            assert!(
+                (buf.get(UAS_DEFAULT_PRODUCT_ID) - g1_after).abs() < 1e-4,
+                "g1 stock frozen during retool"
+            );
+            assert_eq!(buf.get(UAS_G2_PRODUCT_ID), 0.0);
+        }
+        step(&mut app); // retool commits, then manufacturing may credit g2 same tick
+        {
+            let line = app.world().get::<UasAssemblyLine>(e).unwrap();
+            assert_eq!(line.active_catalog_id, UAS_G2_PRODUCT_ID);
+            assert!(!line.is_retooling());
+        }
+        // Ensure at least one produce tick on g2 if commit tick was empty.
+        if app
+            .world()
+            .get::<ManufacturingOutputBuffers>(e)
+            .unwrap()
+            .get(UAS_G2_PRODUCT_ID)
+            <= 0.0
+        {
+            step(&mut app);
+        }
+        let buf = app.world().get::<ManufacturingOutputBuffers>(e).unwrap();
+        assert!(buf.get(UAS_G2_PRODUCT_ID) > 0.0, "g2 stock after retool");
+        assert!(
+            buf.get(UAS_DEFAULT_PRODUCT_ID) > 0.0 && buf.get(UAS_G2_PRODUCT_ID) > 0.0,
+            "plant stock mixes generations"
+        );
     }
 }

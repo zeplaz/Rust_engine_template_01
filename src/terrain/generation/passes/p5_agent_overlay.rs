@@ -42,6 +42,6 @@ mod tests {
         matrix.elevation[peak] = 0.95;
         let mut book = TerrainAnalysisBook::default();
         apply_agent_overlay_into_book(&matrix, IVec2::new(1, 0), &mut book);
-        assert!(book.defensibility_at(IVec2::new(1 * 4 + 2, 2)) > 0.0);
+        assert!(book.defensibility_at(IVec2::new(4 + 2, 2)) > 0.0);
     }
 }

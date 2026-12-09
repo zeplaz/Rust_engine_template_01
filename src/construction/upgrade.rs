@@ -26,7 +26,7 @@ pub fn nearest_executed_segment(
             b.x as f32 + 0.5,
             b.z as f32 + 0.5,
         );
-        if best.map_or(true, |(bd, ..)| d2 < bd) {
+        if best.is_none_or(|(bd, ..)| d2 < bd) {
             best = Some((d2, seg.head(), seg.tail(), seg.kind.road_tier().unwrap_or_default()));
         }
     }

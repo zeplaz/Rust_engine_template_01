@@ -170,4 +170,4 @@ pub use layout_store::{
     HudLayoutCollectionR8, HudLayoutStore, HudWidgetFrame, HudWidgetLayoutEntryR8, HudWidgetRectR8,
 };
 pub use pending_hud_layout_commit::PendingHudLayoutCommit;
-pub use live_data::{sync_hud_info_live_data, HudInfoLiveData, HudLiveDataPlugin};
+pub use live_data::{HudInfoLiveData, HudLiveDataPlugin};

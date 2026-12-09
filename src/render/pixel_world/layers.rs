@@ -181,7 +181,7 @@ fn push_tree(buf: &mut MeshBuf, table: &VegSpeciesTable, inst: &VegInstance, bas
         Cover::Burning => {
             let sh = fire_shape();
             let hs = sh.height / 1.6;
-            let flick = if inst.burn_phase % 2 == 0 { 1.0 } else { 0.85 };
+            let flick = if inst.burn_phase.is_multiple_of(2) { 1.0 } else { 0.85 };
             let tw = sh.trunk_width * kj;
             p.bx(buf, (0.0, 0.0), tw, tw, 0.0, 0.4 * kj * hs, [0.12, 0.09, 0.07], false);
             let off = lean(sh.crown_width, 0.6);
@@ -1186,7 +1186,7 @@ fn build_site(
         .iter()
         .copied()
         .filter(|t| {
-            mask.map_or(true, |m| m.cell(t.x, t.y) < super::MASK_DESTROYED)
+            mask.is_none_or(|m| m.cell(t.x, t.y) < super::MASK_DESTROYED)
         })
         .collect();
     if tiles.is_empty() {

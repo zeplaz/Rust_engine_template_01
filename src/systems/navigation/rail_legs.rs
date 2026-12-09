@@ -9,6 +9,7 @@ use bevy::prelude::*;
 use crate::economy::logistics::orders::model::SiteId;
 use crate::economy::logistics::orders::snapshot::SiteRole;
 use crate::economy::logistics::orders::{LogisticsSiteRegistry, PlannedLeg, SiteRailLegBook};
+use crate::economy::logistics::rail_dispatch::RailPath;
 use crate::economy::logistics::routes::{TruckRoadNetwork, TruckRoute};
 use crate::systems::sim_control::SimStepClock;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -46,7 +47,9 @@ pub fn plan_rail_legs_system(
         .filter(|(_, m)| m.role == SiteRole::Yard)
         .map(|(id, m)| (*id, m.owner, Vec2::from(m.world_xz) / TILE_METRES_GAMEPLAY))
         .collect();
+    let block_m = crate::infrastructure::road_tier_table().rail.block_m;
     let mut legs = std::collections::BTreeMap::new();
+    let mut paths = std::collections::BTreeMap::new();
     for (i, (a, owner_a, pa)) in yards.iter().enumerate() {
         for (b, owner_b, pb) in &yards[i + 1..] {
             if owner_a != owner_b {
@@ -58,6 +61,7 @@ pub fn plan_rail_legs_system(
             let back = reversed(&route);
             for ((from, to), r) in [((*a, *b), route), ((*b, *a), back)] {
                 let version = book.legs.get(&(from, to)).map_or(1, |l| if l.route == r { l.version } else { l.version + 1 });
+                paths.insert((from, to), RailPath::from_points(&r.points, TILE_METRES_GAMEPLAY, block_m, &|_, _| 1));
                 legs.insert(
                     (from, to),
                     PlannedLeg { route: r, version, network_stamp: stamp.0, last_used_tick: tick, planned_tick: tick, ..Default::default() },
@@ -65,10 +69,37 @@ pub fn plan_rail_legs_system(
             }
         }
     }
-    if book.legs != legs {
+    if book.legs != legs || book.paths != paths {
         book.legs = legs;
+        book.paths = paths;
         book.revision = book.revision.wrapping_add(1);
         bevy::log::debug!(target: "logistics::rail", pairs = book.legs.len(), "rail legs planned");
+    }
+}
+
+/// Signal aspects for the map. Reads the order sim's board and the planned blocks.
+pub fn publish_rail_signal_frame_system(
+    sim: Option<Res<crate::economy::logistics::orders::LogisticsOrderSimRes>>,
+    book: Res<SiteRailLegBook>,
+    mut frame: ResMut<crate::economy::logistics::rail_dispatch::RailSignalFrame>,
+) {
+    let Some(sim) = sim else {
+        return;
+    };
+    let pairs: Vec<_> = book.paths.keys().copied().collect();
+    let legs = pairs.iter().filter_map(|pair| {
+        let path = book.paths.get(pair)?;
+        let points = book.legs.get(pair).map(|l| l.route.points.as_slice())?;
+        Some((path, points))
+    });
+    let next = crate::economy::logistics::rail_dispatch::signal_frame(
+        &sim.sim.rail_board,
+        legs,
+        TILE_METRES_GAMEPLAY,
+        book.revision,
+    );
+    if next.revision != frame.revision || next.signals.len() != frame.signals.len() {
+        *frame = next;
     }
 }
 

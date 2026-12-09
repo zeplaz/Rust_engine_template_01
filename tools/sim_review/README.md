@@ -21,6 +21,7 @@ python tools/sim_review/playcheck.py --release  # release built with `--features
 python tools/sim_review/playcheck.py --seeds 3  # T6: build once, N seeds → dump_<seed>.json (prefer N=3)
 python tools/sim_review/score_dump.py --multi tools/sim_review/fixtures
 # → matrix_multi.json (mean/stdev/min/max/n/stderr) + dashboard_multi.html
+python tools/sim_review/capture_ad_bands.py --seeds 3   # AD-9: good+bad dam_flood_ad → score_ad_bands
 python tools/sim_review/tune.py --dry-run       # T7: FrontBalance whitelist + planned perturbations
 ```
 

@@ -244,9 +244,9 @@ pub fn dam_kind_site_suitable(
         }
         DamKind::Weir => {
             // Low diversion — short/low spans OK.
-            span >= 2 && span <= 14
+            (2..=14).contains(&span)
         }
-        DamKind::Coffer => span >= 2 && span <= 20,
+        DamKind::Coffer => (2..=20).contains(&span),
         DamKind::Embankment | DamKind::Gravity | DamKind::Buttress => span >= 3,
     }
 }

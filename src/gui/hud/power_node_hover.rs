@@ -93,7 +93,7 @@ pub fn world_xy_to_map_tile(world: Vec2) -> IVec2 {
 
 #[must_use]
 pub fn footprint_contains_tile(footprint: &SiteFootprint, tile: IVec2) -> bool {
-    footprint.tiles.iter().any(|t| *t == tile)
+    footprint.tiles.contains(&tile)
 }
 
 #[must_use]

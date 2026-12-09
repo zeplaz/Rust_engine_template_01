@@ -726,22 +726,40 @@ pub struct FireExtractOverlayInputs<'w> {
     hitch: Option<Res<'w, crate::render::FrameHitchLog>>,
 }
 
+/// Sim clock + extract cadence / diagnostics (one timing domain).
+#[derive(SystemParam)]
+pub struct FireExtractTiming<'w> {
+    tick: Res<'w, crate::systems::sim_control::SimTick>,
+    sim_time: Res<'w, crate::systems::sim_control::SimTimeMicros>,
+    time: Res<'w, Time>,
+    cadence: Res<'w, crate::render::FireExtractCadence>,
+    clock: ResMut<'w, crate::render::FireExtractClock>,
+    extract_diag: ResMut<'w, crate::render::FireExtractDiagnostics>,
+}
+
+/// Snapshot + chunk runtime writers for the fire extract path.
+#[derive(SystemParam)]
+pub struct FireExtractState<'w> {
+    sim: ResMut<'w, FireSimulationSnapshot>,
+    runtime: ResMut<'w, FireChunkRuntime>,
+    index: Res<'w, crate::render::ChunkFireEntityIndex>,
+}
+
+/// Optional world presence / spike gates for extract scan scope.
+#[derive(SystemParam)]
+pub struct FireExtractPresence<'w> {
+    launch: Option<Res<'w, crate::engine::EngineLaunchArgs>>,
+    ecs_retire: Option<Res<'w, crate::substrate::EcsRetireState>>,
+    substrate: Option<Res<'w, crate::substrate::WorldSubstrateRegistry>>,
+    residency: Option<Res<'w, crate::io::streaming::ChunkResidencyTable>>,
+    spike_guard: Option<Res<'w, crate::engine::UxFrameSpikeGuard>>,
+}
+
 pub fn extract_fire_simulation_snapshot(
-    tick: Res<crate::systems::sim_control::SimTick>,
-    sim_time: Res<crate::systems::sim_control::SimTimeMicros>,
-    time: Res<Time>,
-    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
-    cadence: Res<crate::render::FireExtractCadence>,
-    mut clock: ResMut<crate::render::FireExtractClock>,
-    mut extract_diag: ResMut<crate::render::FireExtractDiagnostics>,
-    mut sim: ResMut<FireSimulationSnapshot>,
-    mut runtime: ResMut<FireChunkRuntime>,
-    index: Res<crate::render::ChunkFireEntityIndex>,
+    timing: FireExtractTiming,
+    state: FireExtractState,
     overlay_inputs: FireExtractOverlayInputs,
-    ecs_retire: Option<Res<crate::substrate::EcsRetireState>>,
-    substrate: Option<Res<crate::substrate::WorldSubstrateRegistry>>,
-    residency: Option<Res<crate::io::streaming::ChunkResidencyTable>>,
-    spike_guard: Option<Res<crate::engine::UxFrameSpikeGuard>>,
+    presence: FireExtractPresence,
     q: Query<(
         &Chunk,
         &ChunkCellMatrix,
@@ -758,6 +776,27 @@ pub fn extract_fire_simulation_snapshot(
         Option<&MaterializedChunk>,
     )>,
 ) {
+    let FireExtractTiming {
+        tick,
+        sim_time,
+        time,
+        cadence,
+        mut clock,
+        mut extract_diag,
+    } = timing;
+    let FireExtractState {
+        mut sim,
+        mut runtime,
+        index,
+    } = state;
+    let FireExtractPresence {
+        launch,
+        ecs_retire,
+        substrate,
+        residency,
+        spike_guard,
+    } = presence;
+
     let extract_started = std::time::Instant::now();
     let mut report = crate::render::FireExtractFrameReport {
         min_interval_secs: cadence.min_interval_secs,

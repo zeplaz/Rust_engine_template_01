@@ -1,8 +1,12 @@
 # Compile warnings registry
 
-**Scan:** `cargo check -p proc_A_dine01` (2026-05-23)  
+**Current plans:** [`plan_compile_warnings_v2.md`](plan_compile_warnings_v2.md) · [`plan_compile_warnings_v3.md`](plan_compile_warnings_v3.md) · [`plan_compile_warnings_v4.md`](plan_compile_warnings_v4.md)  
+**Latest rustc:** 2026-12-07 — **0 errors / 0 warnings**.  
+**Latest clippy:** Round 2 **1099 → 920**; **Round 3 CLOSED** TMA **302 → 259** (cleared all ≥15-arg; worst arity now **14**, 11 sites). Residual ≤14 = follow-on.
+
+**Historical:** `cargo check -p proc_A_dine01` (2026-05-23)  
 **Log:** [`debug_runs/compile_warnings.log`](../../debug_runs/compile_warnings.log)  
-**Before fixes:** 32 warnings (2026-05-23 regression batch) → **After:** 0 warnings (lib)
+**Before fixes:** 32 warnings (2026-05-23 regression batch) → **After:** 0 warnings (lib) — regressed again as power/fire/UI lanes landed
 
 ### 2026-05-23 batch (all CLEANUP)
 

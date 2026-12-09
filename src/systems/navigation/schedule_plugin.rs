@@ -26,6 +26,7 @@ impl Plugin for NavigationSchedulePlugin {
             .init_resource::<crate::systems::navigation::offroad_speed::OffroadSpeedField>()
             .init_resource::<crate::economy::logistics::track_wear::TrackWearBook>()
             .init_resource::<crate::economy::logistics::orders::SiteRailLegBook>()
+            .init_resource::<crate::economy::logistics::rail_dispatch::RailSignalFrame>()
             .init_resource::<crate::economy::logistics::intermodal::IntermodalBook>()
             .init_resource::<crate::economy::logistics::level_crossings::LevelCrossingBook>()
             .init_resource::<crate::economy::logistics::road_condition::RoadConditionBook>()
@@ -56,6 +57,8 @@ impl Plugin for NavigationSchedulePlugin {
                     // RD-7: rail routes between freight yards (train trip times + drawing).
                     crate::systems::navigation::rail_legs::plan_rail_legs_system
                         .before(crate::systems::navigation::sync_truck_motion_waypoints_system),
+                    crate::systems::navigation::rail_legs::publish_rail_signal_frame_system
+                        .after(crate::systems::navigation::rail_legs::plan_rail_legs_system),
                     // RD-7: long hauls with yards at both ends go by rail (and back on loss).
                     crate::economy::logistics::intermodal::plan_intermodal_system
                         .after(crate::systems::navigation::rail_legs::plan_rail_legs_system),

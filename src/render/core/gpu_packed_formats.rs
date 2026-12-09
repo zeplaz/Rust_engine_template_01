@@ -161,7 +161,7 @@ pub const GPU_ROW_ALIGN: u32 = 16;
 /// `true` when `stride` is a legal packed-row stride: non-zero and a whole number of `vec4` lanes.
 #[must_use]
 pub const fn is_aligned_row_stride(stride: u32) -> bool {
-    stride != 0 && stride % GPU_ROW_ALIGN == 0
+    stride != 0 && stride.is_multiple_of(GPU_ROW_ALIGN)
 }
 
 /// Every packed format the buffer registry allocates (single table; stride/id authority).

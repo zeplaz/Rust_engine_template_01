@@ -138,6 +138,8 @@ pub fn apply_power_switch_requests_system(
 
 /// Mirror trip lockouts into switch states (Tripped while lockout > 0; clear Tripped when gone
 /// unless the switch is normally-open, which returns to Open).
+/// Trip / reclose ring rows are written by [`super::trips::update_power_trips_system`] (yards +
+/// lines) so dump KPIs see yard trips too — this sync only owns switch state.
 pub fn sync_trips_into_switch_book_system(
     trips: Res<PowerTripBook>,
     mut switches: ResMut<PowerSwitchBook>,
@@ -146,10 +148,7 @@ pub fn sync_trips_into_switch_book_system(
     let tripped: std::collections::HashSet<u64> = trips.tripped_links().collect();
     for &id in &tripped {
         let sw = switches.ensure(id, false);
-        if sw.state != PowerSwitchState::LockedOut && sw.state != PowerSwitchState::Tripped {
-            sw.state = PowerSwitchState::Tripped;
-            events.push(super::events::PowerEventKind::Trip, format!("link {id}"));
-        } else if sw.state != PowerSwitchState::LockedOut {
+        if sw.state != PowerSwitchState::LockedOut {
             sw.state = PowerSwitchState::Tripped;
         }
     }

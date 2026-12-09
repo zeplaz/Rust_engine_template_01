@@ -317,7 +317,7 @@ pub fn haul_marker_cell(edge_id: u32, traffic: f32, haul: f32, width: u32, heigh
     if traffic <= 0.0 || haul <= 0.0 {
         return (x, y);
     }
-    let span = if edge_id % 2 == 0 { ww } else { hh };
+    let span = if edge_id.is_multiple_of(2) { ww } else { hh };
     if span <= 1 {
         return (x, y);
     }
@@ -327,7 +327,7 @@ pub fn haul_marker_cell(edge_id: u32, traffic: f32, haul: f32, width: u32, heigh
     if edge_id % 2 == 1 {
         shift = (shift / 2).max(1).min(span - 1);
     }
-    if edge_id % 2 == 0 {
+    if edge_id.is_multiple_of(2) {
         let nx = x.saturating_add(shift).min(ww - 1);
         (nx, y)
     } else {

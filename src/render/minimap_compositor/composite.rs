@@ -531,23 +531,28 @@ fn fill_weather_wash_from_overlay_frame(
     rows
 }
 
+/// Optional overlay + view inputs for [`upload_minimap_heat_textures`] (helper, not a system).
+pub struct MinimapHeatUploadSources<'a> {
+    pub overlay: Option<&'a SharedOverlayFieldBuffers>,
+    pub logistics: Option<&'a LogisticsVisualSnapshot>,
+    pub construction_book: Option<&'a CorridorConstructionBook>,
+    pub edge_directory: Option<&'a TransportEdgeDirectory>,
+    pub ecology: Option<&'a EcologyVisualSnapshot>,
+    pub operational: Option<&'a MinimapOperationalSnapshot>,
+    pub construction_channel: Option<&'a ConstructionPhaseGpuChannel>,
+    pub replay: Option<&'a CommittedSimReplayRing>,
+    pub veg_extract: Option<&'a VegetationExtractFrame>,
+    pub weather_frame: Option<&'a crate::gui::OverlayFieldFrame>,
+    pub map_views: &'a MapViewInstances,
+    pub fallback: &'a TileWorldFallbackState,
+    pub extent: UVec2,
+}
+
 /// Upload fire + logistics heat R8 into storage textures (no terrain composite on CPU).
 pub fn upload_minimap_heat_textures(
     images: &mut Assets<Image>,
     heat: &mut MinimapCompositeHeatTextures,
-    overlay: Option<&SharedOverlayFieldBuffers>,
-    logistics: Option<&LogisticsVisualSnapshot>,
-    construction_book: Option<&CorridorConstructionBook>,
-    edge_directory: Option<&TransportEdgeDirectory>,
-    ecology: Option<&EcologyVisualSnapshot>,
-    operational: Option<&MinimapOperationalSnapshot>,
-    construction_channel: Option<&ConstructionPhaseGpuChannel>,
-    replay: Option<&CommittedSimReplayRing>,
-    veg_extract: Option<&VegetationExtractFrame>,
-    weather_frame: Option<&crate::gui::OverlayFieldFrame>,
-    map_views: &MapViewInstances,
-    fallback: &TileWorldFallbackState,
-    extent: UVec2,
+    sources: &MinimapHeatUploadSources<'_>,
 ) -> (
     bool,
     u32,
@@ -559,6 +564,20 @@ pub fn upload_minimap_heat_textures(
     bool,
     VegEcologyBurnMerge,
 ) {
+    let extent = sources.extent;
+    let map_views = sources.map_views;
+    let fallback = sources.fallback;
+    let overlay = sources.overlay;
+    let logistics = sources.logistics;
+    let construction_book = sources.construction_book;
+    let edge_directory = sources.edge_directory;
+    let ecology = sources.ecology;
+    let operational = sources.operational;
+    let construction_channel = sources.construction_channel;
+    let replay = sources.replay;
+    let veg_extract = sources.veg_extract;
+    let weather_frame = sources.weather_frame;
+
     ensure_heat_textures(images, heat, extent);
     let w = extent.x;
     let h = extent.y;
@@ -807,19 +826,21 @@ mod tests {
         let (ok, _, _, _, _, _, _, _, _) = upload_minimap_heat_textures(
             &mut images,
             &mut heat,
-            None,
-            Some(&logistics),
-            None,
-            Some(&dir),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            &map_views,
-            &fallback,
-            UVec2::new(32, 32),
+            &MinimapHeatUploadSources {
+                overlay: None,
+                logistics: Some(&logistics),
+                construction_book: None,
+                edge_directory: Some(&dir),
+                ecology: None,
+                operational: None,
+                construction_channel: None,
+                replay: None,
+                veg_extract: None,
+                weather_frame: None,
+                map_views: &map_views,
+                fallback: &fallback,
+                extent: UVec2::new(32, 32),
+            },
         );
         assert!(ok);
         let img = images.get(&heat.logistics).expect("logistics texture");
@@ -982,19 +1003,21 @@ mod tests {
             upload_minimap_heat_textures(
                 &mut images,
                 &mut heat,
-                None,
-                None,
-                Some(&book),
-                Some(&dir),
-                Some(&ecology),
-                Some(&operational),
-                None,
-                None,
-                None,
-                None,
-                &map_views,
-                &fallback,
-                UVec2::new(32, 32),
+                &MinimapHeatUploadSources {
+                    overlay: None,
+                    logistics: None,
+                    construction_book: Some(&book),
+                    edge_directory: Some(&dir),
+                    ecology: Some(&ecology),
+                    operational: Some(&operational),
+                    construction_channel: None,
+                    replay: None,
+                    veg_extract: None,
+                    weather_frame: None,
+                    map_views: &map_views,
+                    fallback: &fallback,
+                    extent: UVec2::new(32, 32),
+                },
             );
         let _ = veg_merge;
         assert!(unit_rows > 0);

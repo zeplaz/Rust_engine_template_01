@@ -5,6 +5,7 @@
 //!
 //! GPU **wgpu** buffer writes stay in the render schedule; they read **extracted** [`RenderProjectionGraph`].
 
+use bevy::ecs::system::SystemParam;
 use bevy::math::IVec2;
 use bevy::prelude::*;
 use bevy::render::RenderApp;
@@ -609,24 +610,64 @@ pub fn f2_tactical_fire_projection_fixture() -> RenderProjectionGraph {
     graph
 }
 
+/// LOD / representation policy reads for the projection graph.
+#[derive(SystemParam)]
+pub struct ProjectionGraphPolicyInputs<'w> {
+    policy: Res<'w, RepresentationResult>,
+    lod: Res<'w, WorldRepresentationFrame>,
+    lod_map: Res<'w, WorldLodMap>,
+    per_view_policy: Res<'w, PerViewRepresentationPolicy>,
+}
+
+/// Fire / smoke / atmosphere / logistics / ecology snapshot reads.
+#[derive(SystemParam)]
+pub struct ProjectionGraphDomainSnapshots<'w> {
+    fire_by_view: Res<'w, FireVisualFramesByView>,
+    manager: Option<Res<'w, ViewManager>>,
+    smoke: Option<Res<'w, SimChunkSmokeVisualExtract>>,
+    atmosphere: Option<Res<'w, AtmosphereFrame>>,
+    logistics: Res<'w, LogisticsVisualSnapshot>,
+    ecology: Res<'w, EcologyVisualSnapshot>,
+    fence: Res<'w, crate::render::CommittedVisualSnapshotFence>,
+}
+
+/// Graph / coherence / perf writers for the projection evaluate step.
+#[derive(SystemParam)]
+pub struct ProjectionGraphOutputs<'w, 's> {
+    graph: ResMut<'w, RenderProjectionGraph>,
+    coherence: ResMut<'w, ProjectionGraphFrameCoherence>,
+    perf: Option<ResMut<'w, crate::render::FramePerf>>,
+    last_fingerprint: Local<'s, Option<ProjectionGraphInputFingerprint>>,
+}
+
 /// Single **Update** entry point: builds [`RenderProjectionContext`] and runs the graph (no per-domain projection systems).
 pub fn run_render_projection_graph(
-    policy: Res<RepresentationResult>,
-    lod: Res<WorldRepresentationFrame>,
-    lod_map: Res<WorldLodMap>,
-    fire_by_view: Res<FireVisualFramesByView>,
-    manager: Option<Res<ViewManager>>,
-    per_view_policy: Res<PerViewRepresentationPolicy>,
-    smoke: Option<Res<SimChunkSmokeVisualExtract>>,
-    atmosphere: Option<Res<AtmosphereFrame>>,
-    logistics: Res<LogisticsVisualSnapshot>,
-    ecology: Res<EcologyVisualSnapshot>,
-    fence: Res<crate::render::CommittedVisualSnapshotFence>,
-    mut graph: ResMut<RenderProjectionGraph>,
-    mut coherence: ResMut<ProjectionGraphFrameCoherence>,
-    mut perf: Option<ResMut<crate::render::FramePerf>>,
-    mut last_fingerprint: Local<Option<ProjectionGraphInputFingerprint>>,
+    policy_inputs: ProjectionGraphPolicyInputs,
+    domains: ProjectionGraphDomainSnapshots,
+    out: ProjectionGraphOutputs,
 ) {
+    let ProjectionGraphPolicyInputs {
+        policy,
+        lod,
+        lod_map,
+        per_view_policy,
+    } = policy_inputs;
+    let ProjectionGraphDomainSnapshots {
+        fire_by_view,
+        manager,
+        smoke,
+        atmosphere,
+        logistics,
+        ecology,
+        fence,
+    } = domains;
+    let ProjectionGraphOutputs {
+        mut graph,
+        mut coherence,
+        mut perf,
+        mut last_fingerprint,
+    } = out;
+
     coherence.evaluate_skipped = false;
     let per_view = per_view_policy.as_ref();
     let fire = fire_frame_for_projection_graph(

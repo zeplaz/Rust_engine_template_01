@@ -55,6 +55,10 @@ impl TopUpPackage for DronePackage {
     fn bump(&mut self, kind: DroneRole) {
         let i = kind.index();
         self.counts[i] = self.counts[i].saturating_add(1);
+        // DR-3: stamp the role's bound catalog id so packages track generation mix.
+        if let Some(id) = super::air_vehicle_catalog::AirVehicleCatalog::embedded().slot_id(kind) {
+            self.credit_catalog(id, 1);
+        }
     }
 }
 

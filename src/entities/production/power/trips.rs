@@ -98,19 +98,31 @@ impl PowerTripBook {
     }
 }
 
-/// Step protection on this pass's flow (sim seconds from virtual time).
+/// Step protection on this pass's flow (sim seconds = wall Δt × sim speed).
 pub fn update_power_trips_system(
     time: Res<Time>,
+    ctrl: Res<crate::systems::sim_control::SimControlState>,
     flow: Res<PowerFlowBook>,
     mut book: ResMut<PowerTripBook>,
     mut writer: MessageWriter<PowerTripEvent>,
+    mut events: ResMut<super::events::PowerEventBook>,
 ) {
+    let dt = time.delta_secs().max(0.0) * ctrl.dt_scale();
     let loadings = flow
         .link_loading
         .iter()
         .map(|(&id, &l)| (GridElement::Line(id), l))
         .chain(flow.yard_loading.iter().map(|(&e, &l)| (GridElement::Yard(e), l)));
-    for trip in book.step(time.delta_secs(), loadings) {
+    for trip in book.step(dt, loadings) {
+        let detail = match trip.element {
+            GridElement::Line(id) => {
+                format!("link {id} {:.1}/{:.1} MW", trip.mw, trip.rating_mw)
+            }
+            GridElement::Yard(e) => {
+                format!("yard {:?} {:.1}/{:.1} MW", e, trip.mw, trip.rating_mw)
+            }
+        };
+        events.push(super::events::PowerEventKind::Trip, detail);
         writer.write(trip);
     }
 }

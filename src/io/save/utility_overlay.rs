@@ -202,8 +202,7 @@ mod tests {
         });
         snap.power_lines.push(PowerLine {
             link_id: 77,
-            voltage: VoltageClass::High,
-        });
+            voltage: VoltageClass::High, owner_slot: 0 });
         let dir = temp_bundle("rt");
         write_utility_overlay_to_bundle(&dir, &snap).expect("write overlay");
         let manifest = build_save_world_manifest(7, Vec::new(), Vec::new(), build_utility_overlay_refs());

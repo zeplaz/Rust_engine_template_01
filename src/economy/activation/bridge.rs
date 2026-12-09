@@ -196,6 +196,12 @@ pub fn activate_industrial_facilities_system(
                 if let Some(buf) = buffers {
                     entity_cmds.insert(buf);
                 }
+                // DR-3: final-assembly plants start on owa_prop_g1 until retool.
+                if let Some(line) = crate::entities::production::core::uas_assembly_line_for_catalog(
+                    def_ref.catalog_id.as_str(),
+                ) {
+                    entity_cmds.insert(line);
+                }
             }
         }
     }

@@ -8,8 +8,9 @@ use super::field::PixelWorldTerrainField;
 use super::layers::{layer, mix64, p3, pixel_world_on, shade};
 use super::terrain::MeshBuf;
 use crate::construction::{
-    draw_cable_for_stage, intermediate_pole_tiles, pole_height_3d, pole_mark_size,
-    sag_amount_3d, sag_polyline_3d, PowerLineWorksBook, PowerWorksStage, CABLE_SAG_SAMPLES,
+    draw_cable_for_stage, draw_poles_for_stage, intermediate_pole_tiles, pole_height_3d,
+    pole_mark_size, sag_amount_3d, sag_polyline_3d, PowerLineWorksBook, PowerWorksStage,
+    CABLE_SAG_SAMPLES,
 };
 use crate::gui::WorldPresentationMode;
 use crate::infrastructure::VoltageClass;
@@ -173,8 +174,10 @@ pub(crate) fn sync_pixel_world_power(
             let a = Vec2::new(edge.head.x, edge.head.y);
             let b = Vec2::new(edge.tail.x, edge.tail.y);
             let run = pole_run(a, b, voltage);
-            for &p in &run {
-                push_pole(&mut buf, field.as_ref(), p, voltage);
+            if draw_poles_for_stage(stage) {
+                for &p in &run {
+                    push_pole(&mut buf, field.as_ref(), p, voltage);
+                }
             }
             if !draw_cable_for_stage(stage) {
                 continue;

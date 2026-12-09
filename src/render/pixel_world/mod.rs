@@ -37,6 +37,7 @@ pub mod power_lights;
 mod rain;
 mod road_mesh;
 pub(crate) use road_mesh::drawn_half_width;
+mod instance_cull;
 mod roads;
 mod selection_halo;
 mod terrain;
@@ -61,6 +62,7 @@ pub use field::PixelWorldTerrainField;
 #[cfg(test)]
 pub(crate) use field::sync_pixel_world_terrain_field;
 pub use layers::{ray_hit_site_boxes, DeckProfile, PixelWorldSitePickBoxes, SitePickBox};
+pub use instance_cull::GroundCullRect;
 pub use roads::{ray_hit_road_decks, PixelWorldRoadSurface, RoadSurfaceSeg};
 
 /// Render layer of every voxel-view entity (camera, sun, meshes).

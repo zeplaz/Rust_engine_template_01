@@ -107,7 +107,7 @@ pub use map_presentation_fit::{
 };
 pub use map_view::{
     clear_active_map_view_input_before_map_widgets, map_toolbar, map_toolbar_minimap_zoom,
-    map_toolbar_preview_zoom, MapToolbarConfig, ActiveMapViewInput, MapDisplayTransform, MapFitValidation,
+    MapToolbarConfig, ActiveMapViewInput, MapDisplayTransform, MapFitValidation,
     MapFitValidationLog, MapShellPointerGate,
     MapViewInstanceId, MapViewInstances, MapViewInteractionByView, MapViewPlugin, MapViewState,
     resolve_minimap_texture_source, resolve_world_preview_texture_source,

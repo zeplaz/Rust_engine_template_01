@@ -161,7 +161,7 @@ fn downsample_grid(grid: &[f32], w: u32, h: u32, out_w: u32, out_h: u32) -> Heig
         }
         rows.push(row);
     }
-    let stride_guess_x = (w + ow - 1) / ow;
+    let stride_guess_x = w.div_ceil(ow);
     HeightSampleGrid {
         stride: stride_guess_x,
         width: ow,
@@ -187,71 +187,77 @@ fn summarize_hydro(h: &HydrologyResult) -> HydroSummary {
     }
 }
 
+/// Inputs for [`write_world_gen_debug_report`] (helper — not a system).
+pub struct WorldGenDebugReportArgs<'a> {
+    pub phase: &'a str,
+    pub seed: u64,
+    pub num_regions: u32,
+    pub region_method: &'a str,
+    pub noise_scale: f32,
+    pub noise_octaves: u32,
+    pub height_noise_profile: &'a str,
+    pub island_mode: bool,
+    pub island_falloff: f32,
+    pub river_count: u32,
+    pub lake_count: u32,
+    pub width: u32,
+    pub height: u32,
+    pub map_scale: &'a crate::terrain::WorldMapScale,
+    pub timing: &'a WorldGenRunTiming,
+    pub height_grid: &'a [f32],
+    pub biome_counts: &'a HashMap<String, u64>,
+    pub hydro: Option<&'a HydrologyResult>,
+}
+
 /// Writes `debug_runs/world_gen_<unix>_<phase>.json` under the crate root.
 pub fn write_world_gen_debug_report(
-    phase: &str,
-    seed: u64,
-    num_regions: u32,
-    region_method: &str,
-    noise_scale: f32,
-    noise_octaves: u32,
-    height_noise_profile: &str,
-    island_mode: bool,
-    island_falloff: f32,
-    river_count: u32,
-    lake_count: u32,
-    width: u32,
-    height: u32,
-    map_scale: &crate::terrain::WorldMapScale,
-    timing: &WorldGenRunTiming,
-    height_grid: &[f32],
-    biome_counts: &HashMap<String, u64>,
-    hydro: Option<&HydrologyResult>,
+    args: &WorldGenDebugReportArgs<'_>,
 ) -> std::io::Result<(PathBuf, WorldGenDebugReport)> {
     let unix_time_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
 
-    let total_wall = timing.wall_start.elapsed().as_secs_f64() * 1000.0;
+    let total_wall = args.timing.wall_start.elapsed().as_secs_f64() * 1000.0;
 
     let report = WorldGenDebugReport {
         schema_version: 1,
         unix_time_secs,
-        phase: phase.to_string(),
-        width,
-        height,
-        seed,
-        num_regions,
-        region_method: region_method.to_string(),
-        noise_scale,
-        noise_octaves,
-        height_noise_profile: height_noise_profile.to_string(),
-        island_mode,
-        island_falloff,
-        river_count,
-        lake_count,
-        meters_per_tile: map_scale.meters_per_tile,
-        extent_km_w: map_scale.extent_km(width),
-        extent_km_h: map_scale.extent_km(height),
-        area_km2: map_scale.area_km2(width, height),
+        phase: args.phase.to_string(),
+        width: args.width,
+        height: args.height,
+        seed: args.seed,
+        num_regions: args.num_regions,
+        region_method: args.region_method.to_string(),
+        noise_scale: args.noise_scale,
+        noise_octaves: args.noise_octaves,
+        height_noise_profile: args.height_noise_profile.to_string(),
+        island_mode: args.island_mode,
+        island_falloff: args.island_falloff,
+        river_count: args.river_count,
+        lake_count: args.lake_count,
+        meters_per_tile: args.map_scale.meters_per_tile,
+        extent_km_w: args.map_scale.extent_km(args.width),
+        extent_km_h: args.map_scale.extent_km(args.height),
+        area_km2: args.map_scale.area_km2(args.width, args.height),
         timings_ms: TimingsMs {
-            regions: timing.regions_ms,
-            tiling: timing.tiling_ms,
-            hydrology_compute: timing.hydrology_compute_ms,
+            regions: args.timing.regions_ms,
+            tiling: args.timing.tiling_ms,
+            hydrology_compute: args.timing.hydrology_compute_ms,
             total_wall,
         },
-        height_field: height_stats(height_grid),
-        biomes: biome_counts.clone(),
-        hydrology: hydro.map(summarize_hydro),
-        height_sample: downsample_grid(height_grid, width, height, 48, 48),
+        height_field: height_stats(args.height_grid),
+        biomes: args.biome_counts.clone(),
+        hydrology: args.hydro.map(summarize_hydro),
+        height_sample: downsample_grid(args.height_grid, args.width, args.height, 48, 48),
         notes_for_iteration: DEBUG_NOTES,
     };
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let dir = root.join("debug_runs");
     std::fs::create_dir_all(&dir)?;
-    let safe_phase: String = phase
+    let safe_phase: String = args
+        .phase
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '_')
         .collect();

@@ -43,7 +43,7 @@ pub fn fill_logistics_snapshot(
             let edge_id = edge
                 .transport_edge
                 .map(|t| t.0 as u32)
-                .unwrap_or_else(|| (edge.from.0 ^ edge.to.0) as u32);
+                .unwrap_or_else(|| edge.from.0 ^ edge.to.0);
             let cap = edge.capacity.max(1e-6);
             snapshot
                 .edge_rows
@@ -63,7 +63,7 @@ pub fn fill_logistics_snapshot(
         }
     }
 
-    snapshot.corridor_revision = graph.map(|g| g.revision as u64).unwrap_or(0);
+    snapshot.corridor_revision = graph.map(|g| g.revision).unwrap_or(0);
     snapshot.active_overlay_rows = snapshot.edge_rows.len() as u32;
     let tick = fire.stamp.tick;
     snapshot.haul_marker_t = snapshot
@@ -149,34 +149,6 @@ pub struct MinimapOperationalSnapshot {
     pub chunk_samples: Vec<(i32, i32, f32, f32)>,
     /// Chunk coords for unit aggregation markers (**UI-P3-M3-UNITS-001**, cap 8 in compositor).
     pub unit_markers: Vec<(u32, u32)>,
-}
-
-/// **Deprecated** — fake 8×8 FoW/EW lattice removed from play / OnEnter (W2 #7).
-/// Lib proofs that still need a filled snapshot may call this explicitly.
-#[deprecated(note = "removed from OnEnter(Simulation); do not reintroduce fake play FoW seeds")]
-pub fn seed_minimap_m3_fow_ew_witness(snapshot: &mut MinimapOperationalSnapshot) {
-    if !snapshot.chunk_samples.is_empty() {
-        return;
-    }
-    for i in 0..64 {
-        let cx = (i % 8) as i32;
-        let cy = (i / 8) as i32;
-        let fow_veil = if i % 3 == 0 {
-            0.82
-        } else if i % 5 == 0 {
-            0.45
-        } else {
-            0.0
-        };
-        let ew = if i % 4 == 0 {
-            0.72
-        } else if i % 7 == 0 {
-            0.38
-        } else {
-            0.0
-        };
-        snapshot.chunk_samples.push((cx, cy, fow_veil, ew));
-    }
 }
 
 fn parse_transport_tile_key(key: &str) -> Option<(u32, u32)> {

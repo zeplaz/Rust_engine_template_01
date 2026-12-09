@@ -386,7 +386,7 @@ pub fn lower_tier_fallbacks(tier: RoadTier) -> Vec<RoadTier> {
     let rank = RoadTier::ALL.iter().position(|&t| t == tier).unwrap_or(0);
     for &t in RoadTier::ALL[..rank].iter().rev() {
         let spec = limits(t);
-        if seen.iter().any(|s| *s == spec) {
+        if seen.contains(&spec) {
             continue;
         }
         seen.push(spec);

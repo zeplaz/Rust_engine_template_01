@@ -147,9 +147,10 @@ pub use play_session::{
     PlayHydrateResetRequested, PlayLoadPending, DEFAULT_PLAY_SAVE_BUNDLE_DIR,
 };
 pub use construction_sites_overlay::{
-    try_hydrate_construction_sites_on_bundle_dir, write_construction_sites_overlay_on_save_flush,
-    ConstructionSitesHydrateState, ConstructionSitesOverlaySnapshot,
-    CONSTRUCTION_SITES_OVERLAY_NAME, CONSTRUCTION_SITES_OVERLAY_REL_PATH,
+    build_construction_sites_overlay_refs, try_hydrate_construction_sites_on_bundle_dir,
+    write_construction_sites_overlay_on_save_flush, ConstructionSitesHydrateState,
+    ConstructionSitesOverlaySnapshot, CONSTRUCTION_SITES_OVERLAY_NAME,
+    CONSTRUCTION_SITES_OVERLAY_REL_PATH,
 };
 pub use destruction_overlay::{
     build_destruction_overlay_refs, default_destruction_overlay_ref,
@@ -162,9 +163,9 @@ pub use destruction_overlay::{
     DESTRUCTION_OVERLAY_NAME, DESTRUCTION_OVERLAY_REL_PATH,
 };
 pub use facility_buffers_overlay::{
-    try_hydrate_facility_buffers_on_bundle_dir, write_facility_buffers_overlay_on_save_flush,
-    FacilityBuffersHydrateState, FacilityBuffersOverlaySnapshot, FACILITY_BUFFERS_OVERLAY_NAME,
-    FACILITY_BUFFERS_OVERLAY_REL_PATH,
+    build_facility_buffers_overlay_refs, try_hydrate_facility_buffers_on_bundle_dir,
+    write_facility_buffers_overlay_on_save_flush, FacilityBuffersHydrateState,
+    FacilityBuffersOverlaySnapshot, FACILITY_BUFFERS_OVERLAY_NAME, FACILITY_BUFFERS_OVERLAY_REL_PATH,
 };
 
 pub use wire_format::{

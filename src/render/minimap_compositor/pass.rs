@@ -183,23 +183,61 @@ pub fn sync_minimap_presentation_source(
     };
 }
 
+/// Cadence / time / world-gen gates for the minimap compositor pass.
+#[derive(SystemParam)]
+pub struct MinimapPassClock<'w, 's> {
+    cadence: Local<'s, f32>,
+    time: Res<'w, Time>,
+    visual_cadence: Res<'w, crate::gui::VisualCadence>,
+    world_gen: Option<Res<'w, crate::terrain::generation::world_generator_enhanced::WorldGenProgress>>,
+}
+
+/// Mutable compositor / shell / image writers for the pass.
+#[derive(SystemParam)]
+pub struct MinimapPassWriters<'w> {
+    compositor: ResMut<'w, MinimapCompositorState>,
+    diagnostics: ResMut<'w, MinimapGpuCompositorDiagnostics>,
+    dispatch: ResMut<'w, MinimapCompositeDispatch>,
+    heat: ResMut<'w, MinimapCompositeHeatTextures>,
+    shell: ResMut<'w, MinimapShellState>,
+    images: ResMut<'w, Assets<Image>>,
+}
+
+/// View / registry reads for compositor dispatch.
+#[derive(SystemParam)]
+pub struct MinimapPassViewReads<'w> {
+    registry: Res<'w, MinimapRenderTargetRegistry>,
+    map_views: Res<'w, MapViewInstances>,
+    resolved: Res<'w, ResolvedViewports>,
+}
+
 pub fn run_minimap_compositor_pass(
-    mut cadence: Local<f32>,
-    time: Res<Time>,
-    mut compositor: ResMut<MinimapCompositorState>,
-    mut diagnostics: ResMut<MinimapGpuCompositorDiagnostics>,
-    registry: Res<MinimapRenderTargetRegistry>,
+    clock: MinimapPassClock,
+    writers: MinimapPassWriters,
+    views: MinimapPassViewReads,
     terrain_feed: MinimapCompositorTerrainFeed,
     heat_sources: MinimapCompositorHeatSources,
-    map_views: Res<MapViewInstances>,
-    resolved: Res<ResolvedViewports>,
-    mut dispatch: ResMut<MinimapCompositeDispatch>,
-    mut heat: ResMut<MinimapCompositeHeatTextures>,
-    mut shell: ResMut<MinimapShellState>,
-    mut images: ResMut<Assets<Image>>,
-    visual_cadence: Res<crate::gui::VisualCadence>,
-    world_gen: Option<Res<crate::terrain::generation::world_generator_enhanced::WorldGenProgress>>,
 ) {
+    let MinimapPassClock {
+        mut cadence,
+        time,
+        visual_cadence,
+        world_gen,
+    } = clock;
+    let MinimapPassWriters {
+        mut compositor,
+        mut diagnostics,
+        mut dispatch,
+        mut heat,
+        mut shell,
+        mut images,
+    } = writers;
+    let MinimapPassViewReads {
+        registry,
+        map_views,
+        resolved,
+    } = views;
+
     let now_secs = time.elapsed_secs_f64();
     diagnostics.refresh_budget_verdict(now_secs, visual_cadence.minimap_hz);
 
@@ -417,19 +455,21 @@ pub fn run_minimap_compositor_pass(
     ) = upload_minimap_heat_textures(
         &mut images,
         &mut heat,
-        heat_sources.overlay.as_deref(),
-        heat_sources.logistics.as_deref(),
-        heat_sources.construction_book.as_deref(),
-        heat_sources.edge_directory.as_deref(),
-        heat_sources.ecology.as_deref(),
-        heat_sources.operational.as_deref(),
-        heat_sources.construction_channel.as_deref(),
-        heat_sources.replay.as_deref(),
-        heat_sources.veg_extract.as_deref(),
-        heat_sources.weather_frame.as_deref(),
-        &map_views,
-        &terrain_feed.fallback,
-        extent,
+        &super::composite::MinimapHeatUploadSources {
+            overlay: heat_sources.overlay.as_deref(),
+            logistics: heat_sources.logistics.as_deref(),
+            construction_book: heat_sources.construction_book.as_deref(),
+            edge_directory: heat_sources.edge_directory.as_deref(),
+            ecology: heat_sources.ecology.as_deref(),
+            operational: heat_sources.operational.as_deref(),
+            construction_channel: heat_sources.construction_channel.as_deref(),
+            replay: heat_sources.replay.as_deref(),
+            veg_extract: heat_sources.veg_extract.as_deref(),
+            weather_frame: heat_sources.weather_frame.as_deref(),
+            map_views: &map_views,
+            fallback: &terrain_feed.fallback,
+            extent,
+        },
     );
     if !upload_ok {
         dispatch.commit_stamp = 0;

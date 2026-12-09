@@ -342,7 +342,7 @@ pub fn choose_goal_with_frag(
     let scores = score_goals(p, d, current, frag);
     let mut best: Option<&GoalScore> = None;
     for s in &scores {
-        if best.map_or(true, |b| s.total() > b.total()) {
+        if best.is_none_or(|b| s.total() > b.total()) {
             best = Some(s);
         }
     }

@@ -164,7 +164,7 @@ pub fn consume_concrete_on_wall_commit(
         return Ok(false);
     }
     let need = in_situ_defense_concrete_need(footprint);
-    let available: f32 = nodes.iter().map(|n| concrete_units_on_node(n)).sum();
+    let available: f32 = nodes.iter().map(concrete_units_on_node).sum();
     if available + 1e-4 < need {
         note_blocked_no_stock();
         return Err(());

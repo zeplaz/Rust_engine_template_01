@@ -44,7 +44,6 @@ pub mod gpu_tile_debug_buffer;
 pub mod gpu_weather_fire_field;
 pub mod heat_shimmer;
 pub mod overlay_field_buffers;
-pub mod power_map_overlay_draw;
 pub mod domain_overlay_gpu;
 pub mod atmosphere_partial_gpu;
 pub mod gpu_particles;

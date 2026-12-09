@@ -76,7 +76,7 @@ fn refresh_nav_from_world(app: &mut App) {
     let cache = app.world().resource::<TransportCostCache>();
     let dir = app.world().resource::<TransportEdgeDirectory>();
     let mut nav = TransportNavExport::default();
-    refresh_transport_nav_export(&top, &cache, &dir, &mut nav);
+    refresh_transport_nav_export(top, cache, dir, &mut nav);
     app.insert_resource(nav);
 }
 
@@ -370,14 +370,14 @@ fn log_a_04_cut_road_sets_path_open_false_after_refresh() {
         let cells = app.world().resource::<StrategicRasterConfig>();
         let book = app.world().resource::<CorridorConstructionBook>();
         let cons = app.world().resource::<ConstructionWorldRevision>().revision;
-        let sig = crate::strategic::transport_directory_edge_signature(&dir);
+        let sig = crate::strategic::transport_directory_edge_signature(dir);
         let topology_revision = sig ^ cons.rotate_left(17);
         let graph = rebuild_logistics_graph_from_transport(
-            &dir,
-            &fields,
-            &weights,
-            &cells,
-            &book,
+            dir,
+            fields,
+            weights,
+            cells,
+            book,
             topology_revision,
         );
         app.insert_resource(graph);

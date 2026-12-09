@@ -294,7 +294,7 @@ fn reset_simulation_map_fill_on_left_stack_toggle(
     mut last: Local<Option<bool>>,
 ) {
     let collapsed = state.collapsed;
-    let _ = last.map_or(false, |p| p != collapsed);
+    let _ = last.is_some_and(|p| p != collapsed);
     *last = Some(collapsed);
 }
 

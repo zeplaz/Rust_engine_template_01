@@ -108,7 +108,7 @@ pub fn apply_pending_site_staging_debits_system(
     if pending.queue.is_empty() {
         return;
     }
-    let drained: Vec<_> = pending.queue.drain(..).collect();
+    let drained: Vec<_> = std::mem::take(&mut pending.queue);
     for req in drained {
         let _ok = staging.try_debit(&req.buffer_tag, req.amount);
         debug_assert!(

@@ -63,7 +63,7 @@ fn construction_ai_pick_candidate_system(
         return;
     }
     candidate.frame = candidate.frame.wrapping_add(1);
-    if candidate.frame % cfg.frames_between_probes.max(1) != 0 {
+    if !candidate.frame.is_multiple_of(cfg.frames_between_probes.max(1)) {
         return;
     }
 
@@ -114,7 +114,7 @@ fn construction_ai_pick_candidate_system(
                 continue;
             }
             let score = report.terrain_score + report.logistics_score + report.strategic_score;
-            if best.as_ref().map_or(true, |(_, s)| score > *s) {
+            if best.as_ref().is_none_or(|(_, s)| score > *s) {
                 best = Some((origin, score));
             }
         }

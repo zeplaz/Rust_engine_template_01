@@ -141,7 +141,7 @@ pub fn apply_saved_body_to_materialized_chunk(
         mat_chunk.materials = applied.materials;
     } else {
         let width = mat_chunk.size.x.max(1);
-        let height = (cell_count + width - 1) / width;
+        let height = cell_count.div_ceil(width);
         mat_chunk.size = UVec2::new(width, height.max(1));
         mat_chunk.materials = applied.materials;
     }

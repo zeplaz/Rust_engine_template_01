@@ -33,7 +33,7 @@ pub fn ai_engineering_flow_system(
         let slot = c.slot;
         let due = last
             .get(&slot)
-            .map_or(true, |s| clock.steps >= s.saturating_add(AI_ENGINEERING_INTERVAL_STEPS));
+            .is_none_or(|s| clock.steps >= s.saturating_add(AI_ENGINEERING_INTERVAL_STEPS));
         if !due {
             continue;
         }

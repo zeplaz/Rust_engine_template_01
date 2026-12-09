@@ -1076,7 +1076,7 @@ pub fn dump_pixel_world_measure_section(
 /// Water sheet render chain (debug attribution): field texture -> bed texture -> sheet entity,
 /// and whether the sheet's bed matches the drawn ground (see `probe_water_sheet`).
 #[allow(clippy::too_many_arguments)]
-pub fn dump_water_render_section(
+pub(crate) fn dump_water_render_section(
     arm: Res<SimDumpArm>,
     field: Option<Res<crate::render::pixel_world::PixelWorldTerrainField>>,
     gpu: Option<Res<crate::systems::water::SurfaceWaterGpuField>>,

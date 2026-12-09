@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::model::SiteId;
 use super::sim::TravelModel;
+use crate::economy::logistics::rail_dispatch::RailPath;
 
 /// Straight-line distance between site positions × a road detour factor.
 ///
@@ -136,6 +137,8 @@ pub struct LegReplanRequests(pub Vec<(SiteId, SiteId)>);
 #[derive(bevy::prelude::Resource, Clone, Debug, Default)]
 pub struct SiteRailLegBook {
     pub legs: BTreeMap<(SiteId, SiteId), PlannedLeg>,
+    /// Blocks of each leg (RL-2). Filled with the legs; the order sim gates trains on them.
+    pub paths: BTreeMap<(SiteId, SiteId), RailPath>,
     pub revision: u64,
 }
 
@@ -190,6 +193,10 @@ impl TravelModel for RoutedTravel<'_> {
             }
         };
         Some((secs / self.base.seconds_per_tick.max(1e-3)).ceil().max(1.0) as u32)
+    }
+
+    fn rail_path(&self, from: SiteId, to: SiteId) -> Option<&RailPath> {
+        self.rail.paths.get(&(from, to))
     }
 
     fn rail_conflict(&self, a: (SiteId, SiteId), b: (SiteId, SiteId)) -> Option<bool> {

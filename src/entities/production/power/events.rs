@@ -13,7 +13,7 @@ use crate::entities::types::OperationalStatus;
 use super::components::PowerPlant;
 use super::flow::PowerFlowBook;
 
-const POWER_EVENT_CAP: usize = 64;
+const POWER_EVENT_CAP: usize = 96;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerEventKind {
@@ -57,12 +57,24 @@ pub struct PowerEventBook {
 
 impl PowerEventBook {
     pub fn push(&mut self, kind: PowerEventKind, detail: impl Into<String>) {
-        self.events.push(PowerEvent {
-            kind,
-            detail: detail.into(),
-        });
+        let detail = detail.into();
+        // Trip/reclose chatter at high sim speed — keep one consecutive copy.
+        if matches!(kind, PowerEventKind::Trip | PowerEventKind::Reclose) {
+            if let Some(last) = self.events.last() {
+                if last.kind == kind && last.detail == detail {
+                    return;
+                }
+            }
+        }
+        self.events.push(PowerEvent { kind, detail });
         while self.events.len() > POWER_EVENT_CAP {
-            self.events.remove(0);
+            // Prefer dropping aged trip/reclose noise before strike / switch / island rows.
+            let drop_at = self
+                .events
+                .iter()
+                .position(|e| matches!(e.kind, PowerEventKind::Trip | PowerEventKind::Reclose))
+                .unwrap_or(0);
+            self.events.remove(drop_at);
         }
     }
 }

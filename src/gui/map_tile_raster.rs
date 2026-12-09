@@ -635,7 +635,7 @@ mod tests {
             None,
             None,
         );
-        let hollow = data[4 * (1 * 3 + 1) + 1];
+        let hollow = data[4 * (3 + 1) + 1];
         let ridge = data[4 * (2 * 3 + 2) + 1];
         assert!(ridge > hollow, "ridge {ridge} hollow {hollow}");
     }
@@ -644,8 +644,8 @@ mod tests {
     fn play_map_tracer_cell_is_brighter_than_untouched() {
         let mut data = vec![0u8; 4 * 4 * 4];
         stamp_tracer_cells_subregion(&mut data, 4, 0, 0, 4, 4, std::iter::once((2, 1)));
-        let hit = data[4 * (1 * 4 + 2)];
-        let miss = data[4 * (3 * 4 + 0)];
+        let hit = data[4 * (4 + 2)];
+        let miss = data[4 * (3 * 4)];
         assert!(hit > miss);
     }
 
@@ -683,7 +683,7 @@ mod tests {
     fn play_map_flood_basin_is_darker_than_peak() {
         let data = five_by_five(0.05, 0.95);
         let pit = data[4 * (2 * 5 + 2)] as u16 + data[4 * (2 * 5 + 2) + 1] as u16;
-        let peak = data[4 * (0 * 5 + 0)] as u16 + data[4 * (0 * 5 + 0) + 1] as u16;
+        let peak = data[4 * 0] as u16 + data[1] as u16;
         assert!(pit < peak, "basin {pit} peak {peak}");
     }
 
@@ -717,7 +717,7 @@ mod tests {
     #[test]
     fn play_map_steep_support_is_dimmer_than_flat() {
         let data = five_by_five(0.55, 0.95);
-        let steep = data[4 * (0 * 5 + 0)];
+        let steep = data[4 * 0];
         let flat = data[4 * (4 * 5 + 4)];
         assert!(steep < flat, "steep red {steep} flat red {flat}");
     }
@@ -749,14 +749,14 @@ mod tests {
     fn play_map_concealed_pit_is_less_green_than_peak() {
         let data = five_by_five(0.05, 0.95);
         let pit = data[4 * (2 * 5 + 2) + 1];
-        let peak = data[4 * (0 * 5 + 0) + 1];
+        let peak = data[1];
         assert!(pit < peak, "pit green {pit} peak green {peak}");
     }
 
     #[test]
     fn play_map_eroded_peak_is_less_green_than_flat() {
         let data = five_by_five(0.55, 0.95);
-        let steep = data[4 * (0 * 5 + 0) + 1];
+        let steep = data[1];
         let flat = data[4 * (4 * 5 + 4) + 1];
         assert_ne!(steep, flat, "eroded {steep} flat {flat}");
     }

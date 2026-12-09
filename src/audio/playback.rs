@@ -67,7 +67,7 @@ pub fn apply_audio_mix_playback(
 
     // Drop continuum voices no longer requested. Leave fire-and-forget oneshots alone.
     for (e, voice) in &existing {
-        if voice.continuum && !continuum_wanted.iter().any(|t| *t == voice.tag) {
+        if voice.continuum && !continuum_wanted.contains(&voice.tag) {
             commands.entity(e).despawn();
         }
     }
@@ -87,7 +87,7 @@ pub fn apply_audio_mix_playback(
         );
 
         if is_continuum {
-            if !continuum_wanted.iter().any(|t| *t == play_tag) {
+            if !continuum_wanted.contains(&play_tag) {
                 continue;
             }
             let already = existing

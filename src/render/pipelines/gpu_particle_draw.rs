@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::storage::GpuShaderBuffer;
@@ -350,23 +351,71 @@ fn prepare_world_fire_particle_draw_uniforms(
     uniforms.spark_sim_enabled = if fire_spark_compute_enabled() { 1.0 } else { 0.0 };
 }
 
+/// Buffer / bind-group registries for the particle draw prepare path.
+#[derive(SystemParam)]
+struct FireParticleDrawRegistries<'w> {
+    registry: ResMut<'w, GPUBufferRegistry>,
+    bind_registry: ResMut<'w, GPUBindGroupRegistry>,
+    metrics: ResMut<'w, GpuRepresentationMetrics>,
+}
+
+/// Uniform / dense-heat GPU writers for particle draw.
+#[derive(SystemParam)]
+struct FireParticleDrawUniformState<'w> {
+    uniform_gpu: ResMut<'w, WorldFireParticleDrawUniformGpu>,
+    dense_uniform: ResMut<'w, DenseHeatVfxUniformGpu>,
+    dense_bg: ResMut<'w, WorldFireParticleDenseBindGroup>,
+    uniforms: Res<'w, WorldFireParticleDrawUniforms>,
+}
+
+/// Render device / queue / pipeline cache for bind-group builds.
+#[derive(SystemParam)]
+struct FireParticleDrawGpuDevice<'w> {
+    pipeline: Res<'w, WorldFireParticleDrawPipeline>,
+    render_device: Res<'w, RenderDevice>,
+    pipeline_cache: Res<'w, PipelineCache>,
+    queue: Res<'w, RenderQueue>,
+    gpu_shader_buffers: Res<'w, RenderAssets<GpuShaderBuffer>>,
+}
+
+/// Optional dense-heat + particle storage inputs.
+#[derive(SystemParam)]
+struct FireParticleDrawStorageInputs<'w> {
+    storage: Option<Res<'w, WorldFireParticleGpuStorage>>,
+    dense_handles: Option<Res<'w, crate::compute::DenseHeatGpuHandles>>,
+    dense_job: Option<Res<'w, crate::compute::DenseHeatGpuJob>>,
+}
+
 fn prepare_world_fire_particle_draw_bind_group(
-    pipeline: Res<WorldFireParticleDrawPipeline>,
-    mut registry: ResMut<GPUBufferRegistry>,
-    mut bind_registry: ResMut<GPUBindGroupRegistry>,
-    mut uniform_gpu: ResMut<WorldFireParticleDrawUniformGpu>,
-    mut dense_uniform: ResMut<DenseHeatVfxUniformGpu>,
-    mut dense_bg: ResMut<WorldFireParticleDenseBindGroup>,
-    mut metrics: ResMut<GpuRepresentationMetrics>,
-    render_device: Res<RenderDevice>,
-    pipeline_cache: Res<PipelineCache>,
-    queue: Res<RenderQueue>,
-    uniforms: Res<WorldFireParticleDrawUniforms>,
-    storage: Option<Res<WorldFireParticleGpuStorage>>,
-    gpu_shader_buffers: Res<RenderAssets<GpuShaderBuffer>>,
-    dense_handles: Option<Res<crate::compute::DenseHeatGpuHandles>>,
-    dense_job: Option<Res<crate::compute::DenseHeatGpuJob>>,
+    device: FireParticleDrawGpuDevice,
+    registries: FireParticleDrawRegistries,
+    uniform_state: FireParticleDrawUniformState,
+    storage_inputs: FireParticleDrawStorageInputs,
 ) {
+    let FireParticleDrawGpuDevice {
+        pipeline,
+        render_device,
+        pipeline_cache,
+        queue,
+        gpu_shader_buffers,
+    } = device;
+    let FireParticleDrawRegistries {
+        mut registry,
+        mut bind_registry,
+        mut metrics,
+    } = registries;
+    let FireParticleDrawUniformState {
+        mut uniform_gpu,
+        mut dense_uniform,
+        mut dense_bg,
+        uniforms,
+    } = uniform_state;
+    let FireParticleDrawStorageInputs {
+        storage,
+        dense_handles,
+        dense_job,
+    } = storage_inputs;
+
     let Some(storage) = storage else {
         return;
     };

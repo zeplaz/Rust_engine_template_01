@@ -329,6 +329,35 @@ def default_capture_frame(scene: str, cli_frame: int) -> int:
     return cli_frame
 
 
+def ad_placement_from_scenario(scenario: str | None) -> str | None:
+    """AD-9: detect dam_flood_ad_good / _bad so playcheck can call score_ad_bands."""
+    if not scenario:
+        return None
+    s = scenario.replace("\\", "/").lower()
+    if "dam_flood_ad_good" in s:
+        return "good"
+    if "dam_flood_ad_bad" in s:
+        return "bad"
+    return None
+
+
+def score_ad_bands(dump_or_dir: Path, placement: str, *, multi: bool) -> list[str]:
+    """Append AD band score lines; empty on missing script / no samples."""
+    script = Path(__file__).parent / "score_ad_bands.py"
+    if not script.is_file():
+        return [f"ad_bands: missing {script}"]
+    cmd = [sys.executable, str(script), "--placement", placement]
+    if multi:
+        cmd += ["--multi", str(dump_or_dir)]
+    else:
+        cmd.append(str(dump_or_dir))
+    r = subprocess.run(cmd, cwd=_REPO, capture_output=True, text=True)
+    out = (r.stdout or "").strip().splitlines()
+    err = (r.stderr or "").strip().splitlines()
+    head = [f"ad_bands placement={placement} exit={r.returncode}"]
+    return head + out + err
+
+
 def run_one(
     exe: Path,
     seed: str,
@@ -444,6 +473,10 @@ def main() -> None:
             md += [f"  {n:>5}x {k}" for k, n in items[:8]]
         md.append("score:")
         md += [f"  {l}" for l in scored]
+        placement = ad_placement_from_scenario(a.scenario)
+        if placement and _DUMP.is_file():
+            md.append("ad_bands:")
+            md += [f"  {l}" for l in score_ad_bands(_DUMP, placement, multi=False)]
         md.append("captures (VFX_CAPTURE):")
         md += capture_notes()
         text = "\n".join(md)
@@ -480,6 +513,10 @@ def main() -> None:
     )
     summaries.append("## multi score")
     summaries += (r.stdout + r.stderr).strip().splitlines()
+    placement = ad_placement_from_scenario(a.scenario)
+    if placement:
+        summaries.append("## ad_bands multi")
+        summaries += score_ad_bands(_OUT, placement, multi=True)
     text = "\n".join(summaries)
     (_OUT / "playcheck_summary.md").write_text(text, encoding="utf-8")
     print(text)

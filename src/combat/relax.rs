@@ -96,11 +96,6 @@ fn slot_live(c: f32, presence: f32, nb_c: f32) -> bool {
     !(c <= 0.0 && presence <= 0.0 && nb_c <= 0.0)
 }
 
-#[cfg(test)]
-fn step_once(grid: &mut RelaxGrid, hostility: &Hostility, p: &RelaxParams, dt: f32) {
-    step_once_lanes::<true>(grid, hostility, p, dt);
-}
-
 /// `SKIP_DEAD = true` is the production early-out; `false` evaluates every lane and selects by
 /// [`slot_live`] (the SIMD-shaped form, used by the equivalence tripwire).
 /// Dense, double-buffered view of a [`RelaxGrid`] over its bounding box (`None` = no tile).

@@ -353,7 +353,7 @@ pub fn perceive_faction<'a>(
                 out.cells_held += 1;
                 threat_held += threat;
                 logi_held += logistics;
-                let better = rear.map_or(true, |(best, t)| {
+                let better = rear.is_none_or(|(best, t)| {
                     logistics > best || (logistics == best && (tile.y, tile.x) < (t.y, t.x))
                 });
                 if better {

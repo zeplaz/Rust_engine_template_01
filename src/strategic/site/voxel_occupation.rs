@@ -63,32 +63,13 @@ impl VoxelOccupationConfig {
     }
 }
 
-/// Legacy opt-in helper (pre-OCC-P5). Prefer [`env_flag_force_off`] after Default-on.
-#[must_use]
-pub fn env_flag_default_off(key: &str) -> bool {
-    match std::env::var(key) {
-        Ok(v) if matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes") => true,
-        _ => false,
-    }
-}
-
-/// Explicit kill-switch after a future Default-on flip.
+/// Explicit kill-switch after Default-on (mirror / commit authority).
 #[must_use]
 pub fn env_flag_force_off(key: &str) -> bool {
     match std::env::var(key) {
         Ok(v) if matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no") => true,
         _ => false,
     }
-}
-
-#[must_use]
-pub fn env_mirror_enabled() -> bool {
-    env_flag_default_off(VOXEL_OCCUPATION_MIRROR_ENV)
-}
-
-#[must_use]
-pub fn env_commit_enabled() -> bool {
-    env_flag_default_off(VOXEL_OCCUPATION_COMMIT_ENV)
 }
 
 /// Stacked occupancy at a world XY column (Z layers capped per product rule at P1+).

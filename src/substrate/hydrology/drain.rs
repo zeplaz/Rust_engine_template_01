@@ -14,7 +14,7 @@ pub fn drain_construction_hydro_events(
     registry: &mut WorldSubstrateRegistry,
 ) {
     queue.last_drain_count = 0;
-    let events: Vec<_> = queue.pending.drain(..).collect();
+    let events: Vec<_> = std::mem::take(&mut queue.pending);
     for event in events {
         if matches!(
             event.reason,

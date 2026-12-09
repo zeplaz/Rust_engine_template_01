@@ -190,6 +190,8 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_utility_overlay_refs());
             overlays.extend(crate::io::save::build_weather_overlay_refs());
             overlays.extend(crate::io::save::build_destruction_overlay_refs());
+            overlays.extend(crate::io::save::build_construction_sites_overlay_refs());
+            overlays.extend(crate::io::save::build_facility_buffers_overlay_refs());
             overlays
         },
 

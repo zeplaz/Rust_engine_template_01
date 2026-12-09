@@ -41,7 +41,6 @@ enum PauseMenuButtonAction {
 enum PauseMenuButtonTier {
     Primary,
     Normal,
-    Stub,
     Destructive,
 }
 
@@ -238,7 +237,7 @@ fn pause_button_idle_colors(
             BackgroundColor(palette.bevy_button_idle()),
             BorderColor::all(palette.bevy_wire_magenta()),
         ),
-        PauseMenuButtonTier::Stub | PauseMenuButtonTier::Normal => (
+        PauseMenuButtonTier::Normal => (
             BackgroundColor(palette.bevy_button_idle()),
             BorderColor::all(palette.bevy_border_subtle()),
         ),
@@ -255,10 +254,7 @@ fn spawn_pause_button(
     tier: PauseMenuButtonTier,
 ) {
     let (bg, border) = pause_button_idle_colors(palette, tier);
-    let text_color = match tier {
-        PauseMenuButtonTier::Stub => palette.bevy_text_muted(),
-        _ => palette.bevy_primary_text(),
-    };
+    let text_color = palette.bevy_primary_text();
     parent
         .spawn((
             Button,
@@ -302,9 +298,7 @@ fn pause_menu_button_border_color(
             bottom: palette.bevy_wire_magenta(),
         },
         PauseMenuButtonTier::Destructive => BorderColor::all(palette.bevy_wire_magenta()),
-        PauseMenuButtonTier::Stub | PauseMenuButtonTier::Normal => {
-            BorderColor::all(palette.bevy_border_subtle())
-        }
+        PauseMenuButtonTier::Normal => BorderColor::all(palette.bevy_border_subtle()),
     }
 }
 
@@ -336,13 +330,13 @@ fn sync_pause_menu_button_chrome_system(
         };
     }
     for (parent, mut text_color) in &mut labels {
-        let Ok((_, tier, interaction)) = parents.get(parent.parent()) else {
+        let Ok((_, _tier, interaction)) = parents.get(parent.parent()) else {
             continue;
         };
-        *text_color = match tier {
-            PauseMenuButtonTier::Stub => TextColor(palette.bevy_text_muted()),
-            _ if *interaction == DeprecatedInteraction::Hovered => TextColor(palette.bevy_accent_hot()),
-            _ => TextColor(palette.bevy_primary_text()),
+        *text_color = if *interaction == DeprecatedInteraction::Hovered {
+            TextColor(palette.bevy_accent_hot())
+        } else {
+            TextColor(palette.bevy_primary_text())
         };
     }
 }

@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use serde_json::json;
 
 use crate::combat::formation::Formation;
+use crate::combat::personnel_supply::PersonnelRestockBook;
 use crate::combat::supply::{FrontSupplyCoverage, FrontSupplyPoint};
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::strategic::FrontlineState;
@@ -23,6 +24,7 @@ pub fn dump_front_supply_section(
     frontline: Option<Res<FrontlineState>>,
     points: Query<(&FrontSupplyPoint, &Transform)>,
     coverage: Option<Res<FrontSupplyCoverage>>,
+    personnel: Option<Res<PersonnelRestockBook>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -88,6 +90,8 @@ pub fn dump_front_supply_section(
             "formation_rows_slot_kind_tx_tz_supply_strength_engaged": rows,
             "polylines_tile_corners": polylines,
             "supply_points": point_rows,
+            "personnel_credits": personnel.as_ref().map(|b| b.by_side.values().copied().sum::<u32>()),
+            "personnel_deficit": personnel.as_ref().map(|b| b.published_deficit.values().copied().sum::<u32>()),
         }),
     );
 }

@@ -279,7 +279,7 @@ fn ensure_screen_heat_mask_size(
 
 fn view_proj_from_frame(frame: &PixelWorldCameraFrame) -> Mat4 {
     let fov_y = 2.0 * frame.tan_half_fov.atan();
-    let proj = Mat4::perspective_rh(fov_y, frame.aspect.max(0.05), 0.5, 8000.0);
+    let proj = bevy::math::proj::perspective(fov_y, frame.aspect.max(0.05), 0.5, 8000.0);
     let rot = Mat4::from_quat(frame.rotation);
     let view = rot.transpose().mul_mat4(&Mat4::from_translation(-frame.eye));
     proj * view
@@ -291,7 +291,7 @@ fn view_proj_from_ortho(ortho: &MainWorldCameraOrthoTrace) -> Mat4 {
     let hh = (ortho.fixed_height * 0.5).max(1.0);
     let c = ortho.camera_center;
     // Map plane is Z=0 looking −Z; splat shader uses world (x, y_height, −tile_y).
-    let proj = Mat4::orthographic_rh(-hw, hw, -hh, hh, -500.0, 500.0);
+    let proj = bevy::math::proj::orthographic(-hw, hw, -hh, hh, -500.0, 500.0);
     let view = Mat4::from_translation(Vec3::new(-c.x, 0.0, c.y));
     proj * view
 }

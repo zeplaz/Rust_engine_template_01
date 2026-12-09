@@ -598,7 +598,7 @@ fn test_world_bootstrap(
         *stall = (harness.phase, 0);
     } else {
         stall.1 = stall.1.saturating_add(1);
-        if stall.1 > 0 && stall.1 % 180 == 0 {
+        if stall.1 > 0 && stall.1.is_multiple_of(180) {
             info!(
                 target: "test_harness::bootstrap",
                 phase = harness.phase,
@@ -899,8 +899,8 @@ fn spawn_test_scene_chunk_slabs_once(
     const SLAB: u32 = crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
     let slab_x = SLAB.min(params.width.max(1));
     let slab_y = SLAB.min(params.height.max(1));
-    let nx = (params.width + slab_x - 1) / slab_x;
-    let ny = (params.height + slab_y - 1) / slab_y;
+    let nx = params.width.div_ceil(slab_x);
+    let ny = params.height.div_ceil(slab_y);
 
     for cy in 0i32..ny as i32 {
         for cx in 0i32..nx as i32 {
@@ -1205,24 +1205,46 @@ fn apply_visual_logistics_minimap_defaults(
     }
 }
 
+/// Transport optionals for CLI visual logistics seed (startup path).
+#[derive(SystemParam)]
+struct VisualLogisticsSeedTransport<'w> {
+    launch: Option<Res<'w, EngineLaunchArgs>>,
+    topology: Option<ResMut<'w, TransportTopology>>,
+    fields: Option<ResMut<'w, TransportFieldStore>>,
+    directory: Option<ResMut<'w, TransportEdgeDirectory>>,
+    weights: Option<Res<'w, TransportCostWeights>>,
+    cells: Option<Res<'w, StrategicRasterConfig>>,
+    book: Option<ResMut<'w, CorridorConstructionBook>>,
+}
+
 /// Immediate seed for `--test visual` so projection graph has `log_rows > 0` even before enter-world.
 fn startup_seed_visual_logistics_when_cli_visual(
-    launch: Option<Res<EngineLaunchArgs>>,
-    topology: Option<ResMut<TransportTopology>>,
-    fields: Option<ResMut<TransportFieldStore>>,
-    directory: Option<ResMut<TransportEdgeDirectory>>,
-    weights: Option<Res<TransportCostWeights>>,
-    cells: Option<Res<StrategicRasterConfig>>,
-    book: Option<ResMut<CorridorConstructionBook>>,
-    graph: Option<ResMut<LogisticsGraph>>,
-    solver: Option<ResMut<ThroughputSolverState>>,
-    fire: Option<Res<crate::render::FireSimulationSnapshot>>,
-    mut logistics_snap: Option<ResMut<crate::render::LogisticsVisualSnapshot>>,
-    mut policy: Option<ResMut<crate::gui::RepresentationResult>>,
-    mut map_views: Option<ResMut<crate::gui::MapViewInstances>>,
-    mut overlay_tray: Option<ResMut<crate::gui::hud::HudOverlayTrayState>>,
-    mut harness: ResMut<TestWorldHarness>,
+    transport: VisualLogisticsSeedTransport,
+    runtime: VisualLogisticsProofRuntime,
+    presentation: VisualLogisticsProofPresentation,
 ) {
+    let VisualLogisticsSeedTransport {
+        launch,
+        topology,
+        fields,
+        directory,
+        weights,
+        cells,
+        book,
+    } = transport;
+    let VisualLogisticsProofRuntime {
+        graph,
+        solver,
+        mut harness,
+        fire,
+        mut logistics_snap,
+    } = runtime;
+    let VisualLogisticsProofPresentation {
+        mut overlay_tray,
+        mut policy,
+        mut map_views,
+    } = presentation;
+
     let Some(launch) = launch.as_ref() else {
         return;
     };
@@ -1260,12 +1282,12 @@ fn startup_seed_visual_logistics_when_cli_visual(
         book.plan_edge(crate::systems::transport::TransportEdgeId(1));
     }
     let mut overlay_rows = 0u32;
-    if let (Some(fire), Some(mut logistics_snap)) = (fire, logistics_snap.as_mut()) {
+    if let (Some(fire), Some(logistics_snap)) = (fire, logistics_snap.as_mut()) {
         overlay_rows = fill_visual_logistics_snapshot_from_seed(
             &fire,
             &graph,
             &solver,
-            &mut logistics_snap,
+            logistics_snap,
         );
     }
     apply_visual_logistics_minimap_defaults(
@@ -1284,24 +1306,64 @@ fn startup_seed_visual_logistics_when_cli_visual(
     );
 }
 
+/// Transport topology optionals for logistics proof pending.
+#[derive(SystemParam)]
+struct VisualLogisticsProofTransport<'w> {
+    pending: Option<Res<'w, VisualLogisticsProofPending>>,
+    topology: Option<ResMut<'w, TransportTopology>>,
+    fields: Option<ResMut<'w, TransportFieldStore>>,
+    directory: Option<ResMut<'w, TransportEdgeDirectory>>,
+    weights: Option<Res<'w, TransportCostWeights>>,
+    cells: Option<Res<'w, StrategicRasterConfig>>,
+    book: Option<Res<'w, CorridorConstructionBook>>,
+}
+
+/// Graph / solver / harness writers for logistics proof pending.
+#[derive(SystemParam)]
+struct VisualLogisticsProofRuntime<'w> {
+    graph: Option<ResMut<'w, LogisticsGraph>>,
+    solver: Option<ResMut<'w, ThroughputSolverState>>,
+    harness: ResMut<'w, TestWorldHarness>,
+    fire: Option<Res<'w, crate::render::FireSimulationSnapshot>>,
+    logistics_snap: Option<ResMut<'w, crate::render::LogisticsVisualSnapshot>>,
+}
+
+/// Overlay / policy / map-view writers for logistics proof pending.
+#[derive(SystemParam)]
+struct VisualLogisticsProofPresentation<'w> {
+    overlay_tray: Option<ResMut<'w, crate::gui::hud::HudOverlayTrayState>>,
+    policy: Option<ResMut<'w, crate::gui::RepresentationResult>>,
+    map_views: Option<ResMut<'w, crate::gui::MapViewInstances>>,
+}
+
 fn apply_visual_logistics_proof_pending(
-    pending: Option<Res<VisualLogisticsProofPending>>,
-    topology: Option<ResMut<TransportTopology>>,
-    fields: Option<ResMut<TransportFieldStore>>,
-    directory: Option<ResMut<TransportEdgeDirectory>>,
-    weights: Option<Res<TransportCostWeights>>,
-    cells: Option<Res<StrategicRasterConfig>>,
-    book: Option<Res<CorridorConstructionBook>>,
-    graph: Option<ResMut<LogisticsGraph>>,
-    solver: Option<ResMut<ThroughputSolverState>>,
-    mut harness: ResMut<TestWorldHarness>,
-    mut overlay_tray: Option<ResMut<crate::gui::hud::HudOverlayTrayState>>,
-    fire: Option<Res<crate::render::FireSimulationSnapshot>>,
-    mut logistics_snap: Option<ResMut<crate::render::LogisticsVisualSnapshot>>,
-    mut policy: Option<ResMut<crate::gui::RepresentationResult>>,
-    mut map_views: Option<ResMut<crate::gui::MapViewInstances>>,
+    transport: VisualLogisticsProofTransport,
+    runtime: VisualLogisticsProofRuntime,
+    presentation: VisualLogisticsProofPresentation,
     mut commands: Commands,
 ) {
+    let VisualLogisticsProofTransport {
+        pending,
+        topology,
+        fields,
+        directory,
+        weights,
+        cells,
+        book,
+    } = transport;
+    let VisualLogisticsProofRuntime {
+        graph,
+        solver,
+        mut harness,
+        fire,
+        mut logistics_snap,
+    } = runtime;
+    let VisualLogisticsProofPresentation {
+        mut overlay_tray,
+        mut policy,
+        mut map_views,
+    } = presentation;
+
     if pending.is_none() {
         return;
     }
@@ -1333,10 +1395,10 @@ fn apply_visual_logistics_proof_pending(
         None,
     );
     harness.logistics_visual_seeded = true;
-    let overlay_rows = if let (Some(fire), Some(mut logistics_snap)) =
+    let overlay_rows = if let (Some(fire), Some(logistics_snap)) =
         (fire.as_deref(), logistics_snap.as_mut())
     {
-        fill_visual_logistics_snapshot_from_seed(fire, &graph, &solver, &mut logistics_snap)
+        fill_visual_logistics_snapshot_from_seed(fire, &graph, &solver, logistics_snap)
     } else {
         0
     };
@@ -1356,24 +1418,46 @@ fn apply_visual_logistics_proof_pending(
     commands.remove_resource::<VisualLogisticsProofPending>();
 }
 
+/// Corridor book as shared read for fallback logistics seed.
+#[derive(SystemParam)]
+struct VisualLogisticsSeedFallbackTransport<'w> {
+    launch: Option<Res<'w, EngineLaunchArgs>>,
+    topology: Option<ResMut<'w, TransportTopology>>,
+    fields: Option<ResMut<'w, TransportFieldStore>>,
+    directory: Option<ResMut<'w, TransportEdgeDirectory>>,
+    weights: Option<Res<'w, TransportCostWeights>>,
+    cells: Option<Res<'w, StrategicRasterConfig>>,
+    book: Option<Res<'w, CorridorConstructionBook>>,
+}
+
 /// Fallback seed when pending resource missed (LOG-E01 / VIS-08).
 fn seed_visual_test_logistics_proof(
-    launch: Option<Res<EngineLaunchArgs>>,
-    mut harness: ResMut<TestWorldHarness>,
-    topology: Option<ResMut<TransportTopology>>,
-    fields: Option<ResMut<TransportFieldStore>>,
-    directory: Option<ResMut<TransportEdgeDirectory>>,
-    weights: Option<Res<TransportCostWeights>>,
-    cells: Option<Res<StrategicRasterConfig>>,
-    book: Option<Res<CorridorConstructionBook>>,
-    graph: Option<ResMut<LogisticsGraph>>,
-    solver: Option<ResMut<ThroughputSolverState>>,
-    mut overlay_tray: Option<ResMut<crate::gui::hud::HudOverlayTrayState>>,
-    fire: Option<Res<crate::render::FireSimulationSnapshot>>,
-    mut logistics_snap: Option<ResMut<crate::render::LogisticsVisualSnapshot>>,
-    mut policy: Option<ResMut<crate::gui::RepresentationResult>>,
-    mut map_views: Option<ResMut<crate::gui::MapViewInstances>>,
+    transport: VisualLogisticsSeedFallbackTransport,
+    runtime: VisualLogisticsProofRuntime,
+    presentation: VisualLogisticsProofPresentation,
 ) {
+    let VisualLogisticsSeedFallbackTransport {
+        launch,
+        topology,
+        fields,
+        directory,
+        weights,
+        cells,
+        book,
+    } = transport;
+    let VisualLogisticsProofRuntime {
+        graph,
+        solver,
+        mut harness,
+        fire,
+        mut logistics_snap,
+    } = runtime;
+    let VisualLogisticsProofPresentation {
+        mut overlay_tray,
+        mut policy,
+        mut map_views,
+    } = presentation;
+
     let Some(launch) = launch.as_ref() else {
         return;
     };
@@ -1419,10 +1503,10 @@ fn seed_visual_test_logistics_proof(
         None,
     );
     harness.logistics_visual_seeded = !graph.edges.is_empty();
-    let overlay_rows = if let (Some(fire), Some(mut logistics_snap)) =
+    let overlay_rows = if let (Some(fire), Some(logistics_snap)) =
         (fire.as_deref(), logistics_snap.as_mut())
     {
-        fill_visual_logistics_snapshot_from_seed(fire, &graph, &solver, &mut logistics_snap)
+        fill_visual_logistics_snapshot_from_seed(fire, &graph, &solver, logistics_snap)
     } else {
         0
     };
@@ -1496,9 +1580,7 @@ fn seed_visual_concrete_chain_e2e(
             let committed = portland_sites
                 .iter()
                 .filter(|r| {
-                    crate::economy::activation::CONCRETE_PORTLAND_STEPS
-                        .iter()
-                        .any(|id| *id == r.catalog_id.as_str())
+                    crate::economy::activation::CONCRETE_PORTLAND_STEPS.contains(&r.catalog_id.as_str())
                 })
                 .count();
             if committed < 3 {

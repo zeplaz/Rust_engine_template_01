@@ -171,7 +171,7 @@ fn collect_active_lights(
 
     let mut scored: Vec<(f32, LightData)> = Vec::new();
     for r in reader.read() {
-        let s = score_request(&r, camera_pos);
+        let s = score_request(r, camera_pos);
         scored.push((
             s,
             LightData {

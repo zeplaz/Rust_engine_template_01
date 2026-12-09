@@ -197,7 +197,7 @@ fn gameplay_capture_grab_frame(
     }
 
     recorder.stride_counter = recorder.stride_counter.wrapping_add(1);
-    if recorder.frame_stride > 1 && recorder.stride_counter % recorder.frame_stride != 0 {
+    if recorder.frame_stride > 1 && !recorder.stride_counter.is_multiple_of(recorder.frame_stride) {
         return;
     }
 

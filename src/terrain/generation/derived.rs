@@ -502,9 +502,7 @@ mod tests {
     fn flat_chunk_zero_slope() {
         let size = UVec2::new(8, 8);
         let mut m = ChunkCellMatrix::new(size);
-        for v in &mut m.elevation {
-            *v = 0.42;
-        }
+        m.elevation.fill(0.42);
         let d = ChunkDerivedMetrics::from_chunk_matrix(&m);
         assert!(d.slope_grade.iter().all(|&s| s < 1e-6));
         assert!(d.profile_curvature.iter().all(|&c| c.abs() < 1e-6));
@@ -514,9 +512,7 @@ mod tests {
     fn bowl_is_positive_curvature_ridge_is_negative() {
         let size = UVec2::new(5, 5);
         let mut bowl = ChunkCellMatrix::new(size);
-        for v in &mut bowl.elevation {
-            *v = 0.6;
-        }
+        bowl.elevation.fill(0.6);
         let i = bowl.idx(2, 2);
         bowl.elevation[i] = 0.2;
         let hollow = ChunkDerivedMetrics::from_chunk_matrix(&bowl);
@@ -527,9 +523,7 @@ mod tests {
         );
 
         let mut ridge = ChunkCellMatrix::new(size);
-        for v in &mut ridge.elevation {
-            *v = 0.2;
-        }
+        ridge.elevation.fill(0.2);
         ridge.elevation[i] = 0.8;
         let crest = ChunkDerivedMetrics::from_chunk_matrix(&ridge);
         assert!(
@@ -564,13 +558,9 @@ mod tests {
     fn stitch_two_chunks_vertical_edge() {
         let size = UVec2::new(4, 4);
         let mut left = ChunkCellMatrix::new(size);
-        for v in &mut left.elevation {
-            *v = 0.0;
-        }
+        left.elevation.fill(0.0);
         let mut right = ChunkCellMatrix::new(size);
-        for v in &mut right.elevation {
-            *v = 1.0;
-        }
+        right.elevation.fill(1.0);
         let mut world = HashMap::new();
         world.insert(IVec2::ZERO, (size, left.elevation.clone()));
         world.insert(IVec2::new(1, 0), (size, right.elevation.clone()));
@@ -612,9 +602,7 @@ mod tests {
     fn same_chunk_hollow_holds_more_cover_than_ridge() {
         let size = UVec2::new(7, 7);
         let mut m = ChunkCellMatrix::new(size);
-        for v in &mut m.elevation {
-            *v = 0.4;
-        }
+        m.elevation.fill(0.4);
         let hollow = m.idx(1, 1);
         let ridge = m.idx(5, 5);
         m.elevation[hollow] = 0.05;
@@ -632,9 +620,7 @@ mod tests {
     fn valley_drains_and_hides_more_than_a_peak_and_erosion_stays_zero() {
         let size = UVec2::new(5, 5);
         let mut m = ChunkCellMatrix::new(size);
-        for v in &mut m.elevation {
-            *v = 0.55;
-        }
+        m.elevation.fill(0.55);
         let pit = m.idx(2, 2);
         let peak = m.idx(0, 0);
         m.elevation[pit] = 0.05;
@@ -673,9 +659,7 @@ mod tests {
     fn neighbor_chunk_adds_drainage_on_the_shared_edge() {
         let size = UVec2::new(4, 4);
         let mut right = ChunkCellMatrix::new(size);
-        for v in &mut right.elevation {
-            *v = 0.2;
-        }
+        right.elevation.fill(0.2);
         let mut left_elev = vec![0.2f32; 16];
         for y in 0..4u32 {
             left_elev[(y * 4 + 3) as usize] = 0.9;

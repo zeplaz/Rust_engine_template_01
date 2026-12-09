@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use bevy::ecs::system::SystemParam;
 use bevy::math::{IVec2, UVec2, Vec2, Vec4};
 use bevy::prelude::*;
 
@@ -235,23 +236,70 @@ fn lod_level_target(band: FireLodBand) -> f32 {
     }
 }
 
+/// Projection / LOD / camera reads for world fire particle emit.
+#[derive(SystemParam)]
+pub struct FireParticleEmitProjection<'w> {
+    time: Res<'w, Time>,
+    cfg: Option<Res<'w, DebugRenderTraceConfig>>,
+    graph: Res<'w, RenderProjectionGraph>,
+    chunk_lod: Res<'w, FireChunkLodState>,
+    cam: Res<'w, ExtractedCameraMetrics>,
+    view_manager: Option<Res<'w, crate::gui::ViewManager>>,
+}
+
+/// Smoke / overlay / climate / consumable surfaces for particle emit.
+#[derive(SystemParam)]
+pub struct FireParticleEmitEnvironment<'w, 's> {
+    smoke_extract: Option<Res<'w, SimChunkSmokeVisualExtract>>,
+    overlay: Option<Res<'w, crate::render::SharedOverlayFieldBuffers>>,
+    registry: Option<Res<'w, crate::render::fire_vfx::EffectConsumableRegistry>>,
+    climate: Option<Res<'w, ClimateVisualAggregate>>,
+    wx: Query<
+        'w,
+        's,
+        (
+            &'static crate::terrain::generation::Chunk,
+            &'static crate::systems::weather::ChunkWeather,
+        ),
+    >,
+    consumables: Query<'w, 's, &'static crate::render::fire_vfx::EffectConsumable>,
+}
+
+/// Particle frame + emitter memory writers.
+#[derive(SystemParam)]
+pub struct FireParticleEmitOutputs<'w, 's> {
+    frame: ResMut<'w, WorldFireParticleFrame>,
+    memory: Local<'s, FireEmitterMemory>,
+    last_trace: Local<'s, u64>,
+}
+
 pub fn emit_world_fire_particles_from_projection(
-    time: Res<Time>,
-    cfg: Option<Res<DebugRenderTraceConfig>>,
-    graph: Res<RenderProjectionGraph>,
-    chunk_lod: Res<FireChunkLodState>,
-    cam: Res<ExtractedCameraMetrics>,
-    smoke_extract: Option<Res<SimChunkSmokeVisualExtract>>,
-    view_manager: Option<Res<crate::gui::ViewManager>>,
-    overlay: Option<Res<crate::render::SharedOverlayFieldBuffers>>,
-    registry: Option<Res<crate::render::fire_vfx::EffectConsumableRegistry>>,
-    climate: Option<Res<ClimateVisualAggregate>>,
-    wx: Query<(&crate::terrain::generation::Chunk, &crate::systems::weather::ChunkWeather)>,
-    consumables: Query<&crate::render::fire_vfx::EffectConsumable>,
-    mut frame: ResMut<WorldFireParticleFrame>,
-    mut memory: Local<FireEmitterMemory>,
-    mut last_trace: Local<u64>,
+    proj: FireParticleEmitProjection,
+    env: FireParticleEmitEnvironment,
+    out: FireParticleEmitOutputs,
 ) {
+    let FireParticleEmitProjection {
+        time,
+        cfg,
+        graph,
+        chunk_lod,
+        cam,
+        view_manager,
+    } = proj;
+    let FireParticleEmitEnvironment {
+        smoke_extract,
+        overlay,
+        registry,
+        climate,
+        wx,
+        consumables,
+    } = env;
+    let FireParticleEmitOutputs {
+        mut frame,
+        mut memory,
+        mut last_trace,
+    } = out;
+
     // Particles are a function of wall-clock time, so they are rebuilt every frame even when
     // the projection graph itself was not re-evaluated (coherence skip).
     let anim = FireAnim {
@@ -290,7 +338,7 @@ pub fn emit_world_fire_particles_from_projection(
     if let Some(cfg) = cfg.as_deref() {
         if cfg.particle_routing_trace {
             *last_trace = last_trace.wrapping_add(1);
-            if *last_trace % 30 == 0 {
+            if (*last_trace).is_multiple_of(30) {
                 trace_particle_routing(
                     cfg,
                     &format!(

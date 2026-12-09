@@ -9,6 +9,7 @@
 #[allow(dead_code)] // HUD-A-003 witness greps this const; schedule uses product_shell_active
 pub const PLACEMENT_DEBUG_WINDOW_IN_SIM: bool = false;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
@@ -96,23 +97,54 @@ pub struct ConstructionPlacementDebugProbe {
     pub projection_visible_wh: Option<Vec2>,
 }
 
+/// Camera / pointer / map reads for placement debug probe.
+#[derive(SystemParam)]
+pub struct PlacementDebugMapReads<'w, 's> {
+    win: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    authority: Option<Res<'w, ViewProjectionAuthority>>,
+    desired: Res<'w, MapCameraDesiredRes>,
+    map_vp: Res<'w, SimulationMapViewport>,
+    pointer_gate: Res<'w, SimulationMapPointerGate>,
+    params: Res<'w, WorldGenParams>,
+    ortho: Res<'w, MainWorldCameraOrthoTrace>,
+    cam_q: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<MainWorldCamera>>,
+}
+
+/// Ghost / tool / registry reads for placement debug probe.
+#[derive(SystemParam)]
+pub struct PlacementDebugToolReads<'w> {
+    ghost: Res<'w, BuildGhostState>,
+    globals: Option<Res<'w, TileDebugDrawGlobals>>,
+    footprint: Option<Res<'w, FootprintTileStats>>,
+    site_stub: Option<Res<'w, super::site_stub_overlay::SiteStubOverlayState>>,
+    tool: Res<'w, ActiveBuildTool>,
+    registry: Res<'w, BuildingDefinitionRegistry>,
+}
+
 pub fn sync_construction_placement_debug_probe(
-    win: Query<&Window, With<PrimaryWindow>>,
-    authority: Option<Res<ViewProjectionAuthority>>,
-    desired: Res<MapCameraDesiredRes>,
-    map_vp: Res<SimulationMapViewport>,
-    pointer_gate: Res<SimulationMapPointerGate>,
-    params: Res<WorldGenParams>,
-    ghost: Res<BuildGhostState>,
-    ortho: Res<MainWorldCameraOrthoTrace>,
-    globals: Option<Res<TileDebugDrawGlobals>>,
-    footprint: Option<Res<FootprintTileStats>>,
-    site_stub: Option<Res<super::site_stub_overlay::SiteStubOverlayState>>,
-    tool: Res<ActiveBuildTool>,
-    registry: Res<BuildingDefinitionRegistry>,
-    cam_q: Query<(&Camera, &GlobalTransform), With<MainWorldCamera>>,
+    map: PlacementDebugMapReads,
+    tools: PlacementDebugToolReads,
     mut probe: ResMut<ConstructionPlacementDebugProbe>,
 ) {
+    let PlacementDebugMapReads {
+        win,
+        authority,
+        desired,
+        map_vp,
+        pointer_gate,
+        params,
+        ortho,
+        cam_q,
+    } = map;
+    let PlacementDebugToolReads {
+        ghost,
+        globals,
+        footprint,
+        site_stub,
+        tool,
+        registry,
+    } = tools;
+
     *probe = ConstructionPlacementDebugProbe::default();
 
     let Ok(window) = win.single() else {

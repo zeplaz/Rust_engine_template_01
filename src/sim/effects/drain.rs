@@ -32,7 +32,7 @@ pub fn drain_sim_effect_queue_system(
     let start = Instant::now();
     queue.last_drain_count = 0;
 
-    let events: Vec<SimEffectEvent> = queue.pending.drain(..).collect();
+    let events: Vec<SimEffectEvent> = std::mem::take(&mut queue.pending);
     let mut drained: Vec<(SimEffectEvent, u64, bool)> = Vec::with_capacity(events.len());
     for event in events {
         let ok = dispatch_one(

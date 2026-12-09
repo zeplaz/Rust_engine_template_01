@@ -248,7 +248,7 @@ mod tests {
         // W7: tactical visibility is smoke-driven on L0; weather fog is AtmosphereFrame.
         let visibility = (1.0 - smoke_gen * 0.7).clamp(0.05, 1.0);
         assert!(smoke_gen > 0.0 && smoke_gen <= 1.0);
-        assert!(visibility <= 1.0 && visibility >= 0.05);
+        assert!((0.05..=1.0).contains(&visibility));
         let _ = wx.fog_density;
     }
 }

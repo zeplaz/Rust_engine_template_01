@@ -740,9 +740,7 @@ mod tests {
         };
         let size = bevy::math::UVec2::new(8, 8);
         let mut flat = ChunkCellMatrix::new(size);
-        for v in &mut flat.elevation {
-            *v = 0.4;
-        }
+        flat.elevation.fill(0.4);
         let mut ramp = ChunkCellMatrix::new(size);
         for y in 0..size.y {
             for x in 0..size.x {
@@ -769,9 +767,7 @@ mod tests {
         use crate::terrain::generation::{cell_canopy_scale, cell_canopy_scales, ChunkCellMatrix};
         let size = bevy::math::UVec2::new(7, 7);
         let mut m = ChunkCellMatrix::new(size);
-        for v in &mut m.elevation {
-            *v = 0.4;
-        }
+        m.elevation.fill(0.4);
         let hollow = m.idx(1, 1);
         let ridge = m.idx(5, 5);
         m.elevation[hollow] = 0.05;

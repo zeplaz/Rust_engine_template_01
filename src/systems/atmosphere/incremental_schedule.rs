@@ -443,7 +443,7 @@ pub fn apply_partial_field_updates_tick(
     if queue.regions.is_empty() {
         return;
     }
-    let regions: Vec<AtmosphereDirtyRegion> = queue.regions.drain(..).collect();
+    let regions: Vec<AtmosphereDirtyRegion> = std::mem::take(&mut queue.regions);
     for region in regions {
         if let Some(fence) = fence.as_deref() {
             if fence.fire.tick > 0 && region.stamp != fence.fire {
@@ -523,7 +523,7 @@ mod tests {
             mean_heat: 0.6,
         };
         let touched = apply_partial_field_writes(region, &mut field);
-        assert!(touched.iter().any(|c| *c == IVec2::ONE));
+        assert!(touched.contains(&IVec2::ONE));
         assert_eq!(field.cells.get(&IVec2::new(20, 20)), Some(&0.25));
     }
 
@@ -687,11 +687,12 @@ mod tests {
             })
             .collect();
         let mut cursor = AtmosphereIncrementalCursor::default();
-        let a = take_budgeted_dirty_regions(&regions, &mut cursor, 2);
+        assert!(ATMOSPHERE_PARTIAL_REGION_BUDGET >= 2);
+        let a = take_budgeted_dirty_regions(&regions, &mut cursor, 2.min(ATMOSPHERE_PARTIAL_REGION_BUDGET));
         assert_eq!(a.len(), 2);
         assert_eq!(a[0].min.x, 0);
         assert_eq!(a[1].min.x, 1);
-        let b = take_budgeted_dirty_regions(&regions, &mut cursor, 2);
+        let b = take_budgeted_dirty_regions(&regions, &mut cursor, 2.min(ATMOSPHERE_PARTIAL_REGION_BUDGET));
         assert_eq!(b[0].min.x, 2);
         assert_eq!(b[1].min.x, 3);
         assert_eq!(cursor.next_index, 4);

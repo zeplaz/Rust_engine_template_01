@@ -7,7 +7,8 @@ use bevy::prelude::*;
 
 use crate::gui::ViewAuthoritySystemSet;
 use crate::render::extraction::FireVisualFrameSet;
-use crate::render::vegetation_species::VegSpeciesTable;
+use crate::io::save::WorldSaveSeed;
+use crate::render::vegetation_species::{species_noise_seed, VegSpeciesTable};
 use crate::systems::ecology::{
     extract_glyph_for_burn, planning_glyph_for_burn, variant_key_for_burn_row, ActiveBurn,
     ChunkCellStand, ChunkVegetationSuitability, LandscapeProgramOnChunk, SuccessionState, SuccessionTopologyStage, VegetationPopulation,
@@ -359,6 +360,19 @@ pub fn build_harness_topo_extract_frame(world: &mut World) -> VegetationExtractF
 
 
 
+/// Fold the map seed into the species-table salt once it is known. Reading the table
+/// does not mark it changed; the assignment runs only when the salt actually moves.
+pub fn bind_species_noise_to_world_seed(seed: Option<Res<WorldSaveSeed>>, mut table: ResMut<VegSpeciesTable>) {
+    let Some(seed) = seed else {
+        return;
+    };
+    let next = species_noise_seed(table.authoring_seed, seed.0);
+    if table.seed == next {
+        return;
+    }
+    table.seed = next;
+}
+
 pub struct VegetationVisualExtractPlugin;
 
 impl Plugin for VegetationVisualExtractPlugin {
@@ -373,7 +387,12 @@ impl Plugin for VegetationVisualExtractPlugin {
             )
             .add_systems(
                 Update,
-                build_vegetation_extract_frame.in_set(VegetationExtractFrameSet::BuildProfiles),
+                (
+                    bind_species_noise_to_world_seed,
+                    build_vegetation_extract_frame,
+                )
+                    .chain()
+                    .in_set(VegetationExtractFrameSet::BuildProfiles),
             );
     }
 }

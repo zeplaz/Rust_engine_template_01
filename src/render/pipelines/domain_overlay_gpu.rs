@@ -159,6 +159,9 @@ mod tests {
         let cold = blend_domain_overlay_scalar_linear(0.0, 1.0, 0.0);
         let hot = blend_domain_overlay_scalar_linear(0.0, 1.0, 1.0);
         assert!(cold.to_srgba().red < hot.to_srgba().red);
+        let cold_rgb = scalar_to_domain_overlay_rgb(0.0);
+        let hot_rgb = scalar_to_domain_overlay_rgb(1.0);
+        assert!(cold_rgb.x < hot_rgb.x);
     }
 
     #[test]

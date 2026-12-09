@@ -45,10 +45,6 @@ pub use validation::{
     validate_terrain_for_site, PlacementWorldContext, SitePlacementValidation, MAX_SITE_GRADE,
     ROAD_ACCESS_TILES,
 };
-// Honesty helpers — available to callers; not referenced inside this barrel yet.
-#[allow(unused_imports)]
-pub use validation::{site_network_gate_is_stub, site_terrain_gate_is_stub};
-
 /// Schedule buckets for site systems live on [`crate::strategic::InfrastructureSiteSet`](super::plugin::InfrastructureSiteSet).
 
 #[cfg(test)]

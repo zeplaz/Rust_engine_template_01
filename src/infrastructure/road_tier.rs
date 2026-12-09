@@ -182,6 +182,13 @@ pub struct RailTuning {
     /// Seconds to move one load between a truck and a train at a yard (crane, shunting). Paid
     /// at each yard of a road -> rail -> road haul, so short hauls stay on the road.
     pub transfer_s: f32,
+    /// Block length (m) for rail signals. A train enters the next block only when it is clear.
+    #[serde(default = "default_block_m")]
+    pub block_m: f32,
+}
+
+fn default_block_m() -> f32 {
+    1500.0
 }
 
 impl Default for RailTuning {
@@ -199,6 +206,7 @@ impl Default for RailTuning {
             crossing_base_s: 12.0,
             crossing_per_train_s: 25.0,
             transfer_s: 90.0,
+            block_m: default_block_m(),
         }
     }
 }

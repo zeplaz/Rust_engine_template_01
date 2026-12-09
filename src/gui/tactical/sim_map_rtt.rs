@@ -610,7 +610,7 @@ mod tests {
     fn rtt_image_data_matches_descriptor_extent() {
         let img = simulation_map_rtt_image(1920, 1080);
         let bytes = img.data.as_ref().expect("target texture data");
-        assert_eq!(bytes.len(), 4 * 1920 as usize * 1080 as usize);
+        assert_eq!(bytes.len(), 4 * 1920_usize * 1080_usize);
         assert_eq!(img.width(), 1920);
         assert_eq!(img.height(), 1080);
     }

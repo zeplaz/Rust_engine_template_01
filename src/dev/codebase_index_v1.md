@@ -124,7 +124,7 @@ RN-TRA | src/render/ (terrain_render_authority 387, terrain_material_atlas 408, 
 RN-GPU | src/render/ (gpu_buffer_registry 365, gpu_bind_group_registry 303, gpu_packed_formats, gpu_indirect_draw 336, gpu_surface_teardown) | 1460 | GPU buffer/bindgroup/indirect infra | ←RN-PRT,RN-WPT
 RN-VRT | src/render/view_runtime/ (ids, surface, layers, passes, input_routing, authority 219, bridge, commit, per_view_policy, witness_state, trace, view_fire_isolation, plugin, isolation_tests) | 1990 | multiview isolation runtime [K17][K01] | →GU-VWA
 RN-VPP | src/render/viewport_pipeline.rs | 452 | viewport contract resolution | →GU-VWA
-RN-OVL | src/render/ (overlay_field_buffers, domain_overlay_gpu, infrastructure_overlay 834, power_map_overlay_draw, tactical_vector_overlay, domain_projection_frame) | 2380 | shared overlays: fire heat, logistics, ecology, power/roads | ←STR, ←SIM-ECO
+RN-OVL | src/render/ (overlay_field_buffers, domain_overlay_gpu, infrastructure_overlay 834, tactical_vector_overlay, domain_projection_frame) | 2380 | shared overlays: fire heat, logistics, ecology, power/roads | ←STR, ←SIM-ECO
 RN-VIS | src/render/ (visual_agreement 504, visual_domain_snapshots 508, visual_snapshot_commit, logistics/ecology_visual_snapshot, visual_perf_budget) | 1710 | visual snapshot publish + agreement hashes | ←RN-EXT
 RN-MMC | src/render/minimap_compositor/ (composite 775, pass 543, render_target, gpu_compute, diagnostics, witness_collectors, plugin) | 2560 | GPU minimap compositor M1-M4 [K20] | →GU-MAP (R6)
 RN-S5 | src/render/ (stage5_full_app_harness 2508!, stage5_readiness 981, stage5_closure_witnesses, phase_f_lod_proof) | 3930 | stage5 readiness proofs [K05] | →DV (S5,D3)
@@ -188,7 +188,7 @@ IF-AUT | src/infrastructure/authoring/mod.rs | 96 | corridor authoring session |
 CB-GRM | src/construction/procedural/building_grammar.rs | 965 | GOD FILE: building grammar T1 [K16] | →CB-PRC (S1c,S11)
 CB-PRC | src/construction/procedural/ (tile_variant_resolver 731, module_index 572, assembly_snapshot 561, tile_atlas_index 537, arch_v0 legacy 499, load, types, variant_recipe, footprint_grid, tile_visual_state, tests cfg-test) | 4600 | procedural build pipeline | →RN-EXT
 CB-TOOL| src/construction/ (build_interaction 653, build_tool_authority, build_toolbox, build_mode, build_state, snap, sessions, menus×5, tool_hints) | 2400 | build tool input + toolbox + menus | →GU-HUD
-CB-GHO | src/construction/ (build_ghost, ghost_visual, staged_ghost_panel 730, build_footprint_overlay, phase_visual, site_stub_overlay) | 1280 | ghost preview + staged panel [K21] | →RN (S4d)
+CB-GHO | src/construction/ (build_ghost, ghost_visual, staged_ghost_panel 730, phase_visual, site_stub_overlay) | 1280 | ghost preview + staged panel [K21] | →RN (S4d)
 CB-PIPE| src/construction/ (construction_pipeline 520, queue_intent 359, pending_construction + panel, site_stage_tick 300, site_stage*, history 408, demolish, upgrade, build_commit) | 2400 | build queue→site stage lifecycle | →STR-SIT
 CB-CAT | src/construction/ (building_definitions 689, building_catalog, building_set, blueprint_preset 377, pilot_catalog 447) | 1830 | building catalogs + defs loaders | →IO-SER
 CB-LANE| src/construction/ (roads/, rail/, power_lines/, zones/ — input/ghost/commit/placement/pathing per lane) | 2800 | per-lane construction tools | →IF-TRG

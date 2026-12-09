@@ -247,9 +247,9 @@ pub fn minimap_bevy_pointer_system(
 
     if mouse.just_released(MouseButton::Left) {
         let moved = (cursor - pointer.press_origin).length_squared();
-        if pointer.click_pending && moved < 64.0 {
-            if point_in_rect(pointer.press_origin, map_rect) {
-                if moved < 9.0 {
+        if pointer.click_pending && moved < 64.0
+            && point_in_rect(pointer.press_origin, map_rect)
+                && moved < 9.0 {
                     if let Some(image_rect) = map_rect {
                         let tex_w = params.width.max(1) as f32;
                         let tex_h = params.height.max(1) as f32;
@@ -282,8 +282,6 @@ pub fn minimap_bevy_pointer_system(
                         );
                     }
                 }
-            }
-        }
         pointer.panel_drag = false;
         pointer.map_pan = false;
         pointer.resize_drag = false;

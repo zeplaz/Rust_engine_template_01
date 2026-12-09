@@ -655,8 +655,8 @@ mod tests {
 
     #[test]
     fn straight_path_open_grid() {
-        let mut g = constant_grid(5, 5, LogisticsTile::default());
-        let r = grid_path(5, 5, (0, 0), (4, 0), |x, y| g(x, y), crate::systems::navigation::LogisticsPathConcern::DEFAULT, None, 0).unwrap();
+        let g = constant_grid(5, 5, LogisticsTile::default());
+        let r = grid_path(5, 5, (0, 0), (4, 0), g, crate::systems::navigation::LogisticsPathConcern::DEFAULT, None, 0).unwrap();
         assert_eq!(r.path.len(), 5);
         assert!((r.total_cost - 4.0).abs() < 0.01, "cost {}", r.total_cost);
         assert!(r.max_env_risk < 0.01);

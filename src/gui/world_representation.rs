@@ -3,6 +3,7 @@
 //!
 //! Spine: `prompts/guides/base_visual_world_representation_v1.md`.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::representation_policy::{
@@ -826,24 +827,65 @@ fn digest_bubbles(bubbles: &[TacticalLodBubble]) -> u64 {
     h
 }
 
+/// Camera + sim clock inputs for the world representation frame.
+#[derive(SystemParam)]
+pub struct WorldReprClockCam<'w> {
+    time: Res<'w, Time>,
+    desired: Res<'w, MapCameraDesiredRes>,
+    sim: Res<'w, SimTick>,
+    sim_time: Res<'w, SimTimeMicros>,
+}
+
+/// LOD / fire / agent read surfaces for representation policy.
+#[derive(SystemParam)]
+pub struct WorldReprLodInputs<'w> {
+    layout: Res<'w, WorldChunkLayoutCache>,
+    fire_sim: Res<'w, FireSimulationSnapshot>,
+    agents: Res<'w, AgentFrame>,
+    tactical: Res<'w, TacticalLodBubbleRegistry>,
+    global: Res<'w, GlobalLodState>,
+    zones: Res<'w, LodZoneRegistry>,
+    resolver: Res<'w, WorldRepresentationResolver>,
+}
+
+/// Frame / LOD map writers for the representation compute step.
+#[derive(SystemParam)]
+pub struct WorldReprOutputs<'w, 's> {
+    engine: ResMut<'w, WorldLodPolicyEngine>,
+    frame: ResMut<'w, WorldRepresentationFrame>,
+    lod_map: ResMut<'w, WorldLodMap>,
+    perf: Option<ResMut<'w, crate::render::FramePerf>>,
+    last_fingerprint: Local<'s, Option<WorldReprInputFingerprint>>,
+}
+
 pub fn compute_world_representation_frame(
-    time: Res<Time>,
-    desired: Res<MapCameraDesiredRes>,
-    sim: Res<SimTick>,
-    sim_time: Res<SimTimeMicros>,
-    layout: Res<WorldChunkLayoutCache>,
-    fire_sim: Res<FireSimulationSnapshot>,
-    agents: Res<AgentFrame>,
-    tactical: Res<TacticalLodBubbleRegistry>,
-    global: Res<GlobalLodState>,
-    zones: Res<LodZoneRegistry>,
-    resolver: Res<WorldRepresentationResolver>,
-    mut engine: ResMut<WorldLodPolicyEngine>,
-    mut frame: ResMut<WorldRepresentationFrame>,
-    mut lod_map: ResMut<WorldLodMap>,
-    mut perf: Option<ResMut<crate::render::FramePerf>>,
-    mut last_fingerprint: Local<Option<WorldReprInputFingerprint>>,
+    clock: WorldReprClockCam,
+    lod: WorldReprLodInputs,
+    out: WorldReprOutputs,
 ) {
+    let WorldReprClockCam {
+        time,
+        desired,
+        sim,
+        sim_time,
+    } = clock;
+    let WorldReprLodInputs {
+        layout,
+        fire_sim,
+        agents,
+        tactical,
+        global,
+        zones,
+        resolver,
+    } = lod;
+    let WorldReprOutputs {
+        mut engine,
+        mut frame,
+        mut lod_map,
+        mut perf,
+        mut last_fingerprint,
+    } = out;
+
     let _perf = crate::render::PerfScope::new("upd_world_repr_frame");
     let t0 = std::time::Instant::now();
     let zoom = desired.scale.x;
@@ -1009,19 +1051,47 @@ pub fn sync_procedural_tile_primary_active(
     }
 }
 
+/// Sim / LOD / camera / budget reads for representation result apply.
+#[derive(SystemParam)]
+pub struct ApplyReprCoreInputs<'w> {
+    sim: Res<'w, SimTick>,
+    sim_time: Res<'w, SimTimeMicros>,
+    frame: Res<'w, WorldRepresentationFrame>,
+    zones: Res<'w, LodZoneRegistry>,
+    camera: Res<'w, CameraVisualState>,
+    budgets: Res<'w, VisualBudgetSettings>,
+    cadence: Res<'w, VisualCadence>,
+}
+
+/// Optional overlay / procedural flags that gate representation policy.
+#[derive(SystemParam)]
+pub struct ApplyReprOptionalFlags<'w> {
+    construction_phase:
+        Option<Res<'w, crate::construction::site_phase_tile_instances::ConstructionPhaseGpuChannel>>,
+    graph: Option<Res<'w, crate::strategic::LogisticsGraph>>,
+    tile_primary: Option<Res<'w, crate::construction::procedural::ProceduralTilePrimaryActive>>,
+}
+
 pub fn apply_representation_result(
-    sim: Res<SimTick>,
-    sim_time: Res<SimTimeMicros>,
-    frame: Res<WorldRepresentationFrame>,
-    zones: Res<LodZoneRegistry>,
-    camera: Res<CameraVisualState>,
-    budgets: Res<VisualBudgetSettings>,
-    cadence: Res<VisualCadence>,
-    construction_phase: Option<Res<crate::construction::site_phase_tile_instances::ConstructionPhaseGpuChannel>>,
-    graph: Option<Res<crate::strategic::LogisticsGraph>>,
-    tile_primary: Option<Res<crate::construction::procedural::ProceduralTilePrimaryActive>>,
+    core: ApplyReprCoreInputs,
+    flags: ApplyReprOptionalFlags,
     mut policy: ResMut<RepresentationResult>,
 ) {
+    let ApplyReprCoreInputs {
+        sim,
+        sim_time,
+        frame,
+        zones,
+        camera,
+        budgets,
+        cadence,
+    } = core;
+    let ApplyReprOptionalFlags {
+        construction_phase,
+        graph,
+        tile_primary,
+    } = flags;
+
     let stamp = SimStepStamp::from_tick(*sim, *sim_time);
     let mut inputs = build_representation_inputs(&camera, &zones, &budgets, &cadence, stamp);
     inputs.overlay_policy.construction_phase = construction_phase

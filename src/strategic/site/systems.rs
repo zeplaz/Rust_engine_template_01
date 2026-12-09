@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::components::{
@@ -54,28 +55,68 @@ pub fn footprint_affected_chunk_coords(origin: BuildSiteTile, fp: FootprintTiles
     seen.into_iter().collect()
 }
 
+/// Site book / occupation writers for site commit.
+#[derive(SystemParam)]
+pub struct SiteCommitBooks<'w> {
+    book: ResMut<'w, SiteConstructionBook>,
+    issuer: ResMut<'w, SiteIdIssuer>,
+    occupation_book: Option<ResMut<'w, TileOccupationBook>>,
+    voxel_occupation: Option<ResMut<'w, super::voxel_occupation::VoxelOccupationBook>>,
+    voxel_occupation_cfg: Option<Res<'w, super::voxel_occupation::VoxelOccupationConfig>>,
+    cfg: Option<Res<'w, StrategicRasterConfig>>,
+}
+
+/// Overlay / preview / hydro writers for site commit.
+#[derive(SystemParam)]
+pub struct SiteCommitSideEffects<'w, 's> {
+    overlays: Query<'w, 's, (&'static ChunkStrategicOverlay, &'static mut NetworkDirtyMask)>,
+    preview_state: Option<ResMut<'w, WorldPreviewState>>,
+    hydro_queue: Option<ResMut<'w, crate::substrate::hydrology::HydrologyEventQueue>>,
+    hydro_coupling:
+        Option<ResMut<'w, crate::substrate::hydrology::HydrologyConstructionCouplingStats>>,
+}
+
+/// Settlement / building / water reads for site commit.
+#[derive(SystemParam)]
+pub struct SiteCommitSettlement<'w> {
+    district_book: Option<Res<'w, super::super::settlement::DistrictBook>>,
+    block_book: Option<ResMut<'w, super::super::settlement::BlockBook>>,
+    buildings: Option<Res<'w, crate::construction::building_definitions::BuildingDefinitionRegistry>>,
+    water: crate::systems::water::WaterTileProbe<'w>,
+}
+
 pub fn commit_construction_site_system(
     mut commands: Commands,
     mut reader: MessageReader<CommitConstructionSiteEvent>,
-    mut book: ResMut<SiteConstructionBook>,
-    mut issuer: ResMut<SiteIdIssuer>,
-    mut occupation_book: Option<ResMut<TileOccupationBook>>,
-    mut voxel_occupation: Option<ResMut<super::voxel_occupation::VoxelOccupationBook>>,
-    voxel_occupation_cfg: Option<Res<super::voxel_occupation::VoxelOccupationConfig>>,
-    cfg: Option<Res<StrategicRasterConfig>>,
-    mut overlays: Query<(&ChunkStrategicOverlay, &mut NetworkDirtyMask)>,
-    mut preview_state: Option<ResMut<WorldPreviewState>>,
-    mut hydro_queue: Option<ResMut<crate::substrate::hydrology::HydrologyEventQueue>>,
-    mut hydro_coupling: Option<ResMut<crate::substrate::hydrology::HydrologyConstructionCouplingStats>>,
-    district_book: Option<Res<super::super::settlement::DistrictBook>>,
-    mut block_book: Option<ResMut<super::super::settlement::BlockBook>>,
-    buildings: Option<Res<crate::construction::building_definitions::BuildingDefinitionRegistry>>,
-    water: crate::systems::water::WaterTileProbe,
+    books: SiteCommitBooks,
+    side: SiteCommitSideEffects,
+    settlement: SiteCommitSettlement,
 ) {
+    let SiteCommitBooks {
+        mut book,
+        mut issuer,
+        mut occupation_book,
+        mut voxel_occupation,
+        voxel_occupation_cfg,
+        cfg,
+    } = books;
+    let SiteCommitSideEffects {
+        mut overlays,
+        mut preview_state,
+        mut hydro_queue,
+        mut hydro_coupling,
+    } = side;
+    let SiteCommitSettlement {
+        district_book,
+        mut block_book,
+        buildings,
+        water,
+    } = settlement;
+
     for ev in reader.read() {
         let tiles = footprint_tiles(ev.origin, ev.footprint);
-        if water.available() {
-            if crate::construction::land_building_blocked_on_water(
+        if water.available()
+            && crate::construction::land_building_blocked_on_water(
                 ev.catalog_id.as_deref(),
                 &tiles,
                 |x, z| water.is_water(x, z),
@@ -86,7 +127,6 @@ pub fn commit_construction_site_system(
                 );
                 continue;
             }
-        }
         let commit_auth = voxel_occupation_cfg
             .as_ref()
             .is_some_and(|c| c.commit_authority_enabled);
@@ -242,10 +282,10 @@ pub fn commit_construction_site_system(
                     }
                 }
             }
-            if let Some(mut preview) = preview_state.as_mut() {
+            if let Some(preview) = preview_state.as_mut() {
                 invalidate_world(
                     InvalidationReason::StrategicInfrastructure,
-                    &mut preview,
+                    preview,
                     coords.into_iter(),
                 );
             }

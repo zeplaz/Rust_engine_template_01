@@ -318,7 +318,7 @@ pub fn advance_block_rollout_staging_system(
     mut assembled: MessageWriter<BlockAssembled>,
     mut committed: MessageWriter<BlockCommitted>,
 ) {
-    let drained: Vec<_> = staging.active.drain(..).collect();
+    let drained: Vec<_> = std::mem::take(&mut staging.active);
     let mut next_active = Vec::new();
     for mut state in drained {
         match state.phase {

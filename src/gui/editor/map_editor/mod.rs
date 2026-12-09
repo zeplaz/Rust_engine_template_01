@@ -191,11 +191,10 @@ fn map_editor_sync_map_texture_size(
     mut map_tex: ResMut<MapEditorMapTexture>,
     mut raster_dirty: ResMut<MapEditorMinimapRasterDirty>,
 ) {
-    if map_tex.width == params.width && map_tex.height == params.height {
-        if images.get(&map_tex.texture).is_some() {
+    if map_tex.width == params.width && map_tex.height == params.height
+        && images.get(&map_tex.texture).is_some() {
             return;
         }
-    }
 
     let w = params.width;
     let h = params.height;

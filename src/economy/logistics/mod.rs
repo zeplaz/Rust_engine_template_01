@@ -4,6 +4,7 @@ pub mod async_district;
 pub mod district_scope;
 pub mod intent_draw;
 pub mod orders;
+pub mod rail_dispatch;
 pub mod portals;
 pub mod propagation;
 pub mod debris_block;

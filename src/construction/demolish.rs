@@ -229,7 +229,7 @@ pub fn demolish_pick_queue_system(
         return;
     };
     let Some(world) = cursor_world_on_map(
-        &window,
+        window,
         pointer_gate.as_deref(),
         authority.as_deref(),
         desired.as_ref(),
@@ -302,7 +302,7 @@ pub fn execute_demolish_at_tile(
     let mut n = 0u32;
     let mut restored = Vec::new();
     for (entity, site, planned, footprint, catalog) in sites.iter() {
-        if !footprint.tiles.iter().any(|t| *t == target) {
+        if !footprint.tiles.contains(&target) {
             continue;
         }
         restored.push(CommitConstructionSiteEvent {

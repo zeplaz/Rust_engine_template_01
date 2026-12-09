@@ -595,7 +595,7 @@ fn record_frame_csv(real_delta_secs: f32, frame_index: u64) {
     };
     if let Ok(mut w) = sink.lock() {
         let _ = writeln!(w, "{frame_index},{:.3}", real_delta_secs * 1000.0);
-        if frame_index % 120 == 0 {
+        if frame_index.is_multiple_of(120) {
             let _ = w.flush();
         }
     }

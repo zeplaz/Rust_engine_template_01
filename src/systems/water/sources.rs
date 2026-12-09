@@ -318,7 +318,7 @@ mod tests {
         let (mut f, mut river) = stream(64, 64, 30, 34, 2.0, 0.05);
         // Standing (not river) cells across the channel mid-way: still baseline water.
         for x in 30..34 {
-            river[f.idx(x, 30) as usize] = false;
+            river[f.idx(x, 30)] = false;
         }
         // The top two rows level.
         for x in 30..34 {

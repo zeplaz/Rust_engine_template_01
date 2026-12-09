@@ -1148,9 +1148,7 @@ impl SurfaceWaterField {
                     }
                 }
                 None => {
-                    for c in &mut self.hydraulics.barrier_crest_m {
-                        *c = 0.0;
-                    }
+                    self.hydraulics.barrier_crest_m.fill(0.0);
                     self.dams.clear();
                     // Immediate storage dump so reservoir-pool intakes see stage collapse.
                     let pulse = (breach_flow_m3s.max(0.0) as f64) * 120.0;
@@ -1533,9 +1531,7 @@ pub fn measure_dam_break_front_distance(h0_m: f32, duration_s: f32) -> (f32, f32
         }
     }
     field.recompute_mass();
-    for v in &mut field.hydraulics.barrier_crest_m {
-        *v = 0.0;
-    }
+    field.hydraulics.barrier_crest_m.fill(0.0);
     // The solver's own sub-step: the wave-CFL split `run_2d` uses for water `h0_m` deep.
     let steps = wave_substeps(dx, h0_m, duration_s);
     let dt = duration_s / steps as f32;

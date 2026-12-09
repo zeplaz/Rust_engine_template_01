@@ -72,20 +72,6 @@ pub fn validate_network_access_for_site(
     road_access_ok(origin, footprint, ctx).unwrap_or(true)
 }
 
-/// Honesty: terrain gate is live (no longer a stub always-pass).
-#[inline]
-#[must_use]
-pub fn site_terrain_gate_is_stub() -> bool {
-    false
-}
-
-/// Honesty: network gate is live (no longer a stub always-pass).
-#[inline]
-#[must_use]
-pub fn site_network_gate_is_stub() -> bool {
-    false
-}
-
 /// Legacy combined bool; prefer [`evaluate_site_placement_stubs`] for scores + warnings.
 #[inline]
 pub fn validate_site_placement_stubs() -> bool {

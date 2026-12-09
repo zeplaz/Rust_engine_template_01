@@ -76,6 +76,13 @@ pub fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rai
     {
         return Some(InfraAction::Upgrade { a: *a, b: *b, to: crate::construction::next_road_tier(*tier) });
     }
+    // A faction that has no yard yet spends its step on the railway once a haul is long and
+    // heavy enough. Paving every off-road spur first meant the yard was never committed.
+    if v.yards.is_empty() {
+        if let Some(action) = rail_link(v, t, rail_reach, rail_min_tiles) {
+            return Some(action);
+        }
+    }
     if let Some((from, to, _, _)) = v
         .legs
         .iter()
@@ -84,16 +91,17 @@ pub fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rai
     {
         return Some(InfraAction::PaveLeg { from: *from, to: *to });
     }
+    rail_link(v, t, rail_reach, rail_min_tiles)
+}
+
+fn rail_link(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rail_min_tiles: f32) -> Option<InfraAction> {
     let near_yard = |p: Vec2| v.yards.iter().any(|y| y.distance(p) <= rail_reach * 3.0);
-    if let Some((from, to, _)) = v
+    let (from, to, _) = v
         .hauls
         .iter()
         .filter(|(a, b, uh)| *uh >= t.rail_min_units_h && a.distance(*b) >= rail_min_tiles && !(near_yard(*a) && near_yard(*b)))
-        .max_by(|x, y| x.2.total_cmp(&y.2))
-    {
-        return Some(InfraAction::RailLink { from: *from, to: *to });
-    }
-    None
+        .max_by(|x, y| x.2.total_cmp(&y.2))?;
+    Some(InfraAction::RailLink { from: *from, to: *to })
 }
 
 /// Everything the brain reads (one domain: the faction's network use; read only).
@@ -113,8 +121,6 @@ pub struct InfraInputs<'w> {
 #[derive(SystemParam)]
 pub struct InfraTerrain<'w> {
     params: Option<Res<'w, crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
-    dense: Option<Res<'w, crate::terrain::generation::WorldGenDenseTerrainCache>>,
-    water: crate::systems::water::WaterTileProbe<'w>,
 }
 
 /// Where the brain's actions go (request queues of their owners).
@@ -354,5 +360,12 @@ mod tests {
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::RailLink { from: Vec2::ZERO, to: Vec2::new(200.0, 0.0) }), "the short haul stays on the road");
         v.yards = vec![Vec2::new(2.0, 0.0), Vec2::new(198.0, 0.0)];
         assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), None, "yards already serve it");
+        v.yards.clear();
+        v.legs = vec![(Vec2::ZERO, Vec2::new(80.0, 0.0), 100.0, 1200.0)];
+        assert_eq!(
+            plan_infrastructure(&v, &t(), 10.0, 60.0),
+            Some(InfraAction::RailLink { from: Vec2::ZERO, to: Vec2::new(200.0, 0.0) }),
+            "the first yard comes before another gravel spur"
+        );
     }
 }

@@ -185,26 +185,6 @@ pub fn best_source_brute_force(snap: &LogisticsOrdersSnapshot, demand: &DemandRo
 #[cfg(test)]
 mod unit {
     use super::*;
-    use crate::economy::logistics::orders::model::OwnerId;
-    use crate::economy::logistics::orders::snapshot::{SiteRow, StockRow};
-
-    fn row(id: u32, role: SiteRole, x: f32, stock: u32) -> SiteRow {
-        SiteRow {
-            id: SiteId(id),
-            name: format!("s{id}"),
-            owner: OwnerId::PLAYER,
-            role,
-            world_xz: [x, 0.0],
-            tile: [0, 0],
-            stock: vec![StockRow {
-                cargo: "ammo".into(),
-                unit: "t",
-                on_hand: stock,
-                reserved_out: 0,
-                inbound: 0,
-            }],
-        }
-    }
 
     #[test]
     fn dijkstra_matches_line_graph() {

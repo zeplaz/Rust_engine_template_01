@@ -230,7 +230,7 @@ pub fn mirror_stands_into_dam_book_system(
             .max(census.burn_rate_dead_over_live);
     }
     if book.stage == DamFloodStage::S2Impound && census.drowned > 0 {
-        let tick = (sim_time.0 / 1_000_000) as u64;
+        let tick = sim_time.0 / 1_000_000;
         book.enter_stage(DamFloodStage::S3Drown, tick);
     }
 }

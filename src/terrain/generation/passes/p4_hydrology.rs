@@ -121,12 +121,12 @@ pub fn apply_hydrology_with_params(
                     max_slope.max((matrix.elevation[i] - matrix.elevation[j]).abs());
             }
 
-            let eroded = hydro.river_mask[i as usize]
+            let eroded = hydro.river_mask[i]
                 && max_slope >= params.erosion_slope_threshold;
 
             let silty = max_slope < params.erosion_slope_threshold * 0.5
                 && matrix.moisture[i] >= params.silt_moisture_threshold
-                && (hydro.river_mask[i as usize] || matrix.moisture[i] >= tuning.wetland_moist_threshold);
+                && (hydro.river_mask[i] || matrix.moisture[i] >= tuning.wetland_moist_threshold);
 
             insert_tag_if(&mut tags, tag_registry, "flooded", flooded, tag_pool);
             insert_tag_if(&mut tags, tag_registry, "eroded", eroded, tag_pool);

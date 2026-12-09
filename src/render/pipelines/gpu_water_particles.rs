@@ -360,7 +360,7 @@ fn emit_lake_glint_at(
     cam: FireParticleCameraScale,
 ) -> bool {
     let h = hash_u32(tx, ty, 17);
-    if h % 5 != 0 {
+    if !h.is_multiple_of(5) {
         return false;
     }
     let half = water_particle_half_world(WaterParticleProfile::LakeGlint, cam.zoom_alpha, cam.zoom_level);

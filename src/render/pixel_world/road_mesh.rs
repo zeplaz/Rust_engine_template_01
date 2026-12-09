@@ -413,7 +413,7 @@ mod tests {
         let mut out = FlatTris::default();
         push_section(&mut out, &p, (a, b), (a, b), (n, n));
         let lifts: Vec<f32> = out.positions.iter().map(|v| (v[2] - 1.0) * 4.0).collect();
-        assert!(lifts.iter().any(|l| *l == 0.0) && lifts.iter().any(|l| (*l - LIFT_MARKING).abs() < 1e-6));
+        assert!(lifts.contains(&0.0) && lifts.iter().any(|l| (*l - LIFT_MARKING).abs() < 1e-6));
         let rail = crate::construction::road_look::rail_stretch_lines(BuildSiteTile { x: 0, z: 0 }, BuildSiteTile { x: 4, z: 0 }, RoadState::default()).remove(0);
         let mut out = FlatTris::default();
         push_section(&mut out, &rail, (a, b), (a, b), (n, n));

@@ -378,6 +378,7 @@ impl Plugin for SimRunDumpPlugin {
         app.init_resource::<SimRunDumpState>()
             .init_resource::<SimRunDump>()
             .init_resource::<SimDumpArm>()
+            .init_resource::<super::sim_run_dump_power::PowerStageSnapBook>()
             .init_resource::<super::sim_run_dump_chain::ChainHistory>()
             .add_systems(
                 Last,
@@ -422,9 +423,11 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_rail::dump_rail_track_section,
                         super::sim_run_dump_power::dump_power_section,
                         super::sim_run_dump_power::dump_power_flow_section,
+                        super::sim_run_dump_power::dump_power_stages_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
+                    super::sim_run_dump_power::snap_power_stages_on_mark_system,
                     super::sim_run_dump_ecology_flood::dump_ecology_flood_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),

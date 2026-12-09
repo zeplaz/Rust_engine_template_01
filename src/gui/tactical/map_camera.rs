@@ -9,6 +9,7 @@
 //! (component + [`MapCameraDesiredRes`] — compatibility mirror only). Schedule:
 //! **ApplyInput → DeriveDesired → Smooth**.
 
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{AccumulatedMouseScroll, MouseWheel};
 use crate::gui::DeprecatedInteraction;
 use bevy::diagnostic::FrameCount;
@@ -487,29 +488,79 @@ fn map_camera_pose_seed_from_authority(
     }
 }
 
+/// Keyboard / mouse / window input for map camera (one domain).
+#[derive(SystemParam)]
+struct MapCamInputDevices<'w, 's> {
+    time: Res<'w, Time>,
+    bindings: Res<'w, InputBindings>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse_btn: Res<'w, ButtonInput<MouseButton>>,
+    input_frame: Res<'w, InputFrame>,
+    windows: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+}
+
+/// Viewport / RTT / world size surface the camera reads.
+#[derive(SystemParam)]
+struct MapCamViewportSurface<'w, 's> {
+    fill: Res<'w, SimulationMapViewport>,
+    tex: Res<'w, SimulationMapTexture>,
+    images: Res<'w, Assets<Image>>,
+    map_fill_interaction: Query<'w, 's, &'static DeprecatedInteraction, With<SimulationMapViewportFill>>,
+    params: Res<'w, WorldGenParams>,
+}
+
+/// Camera pose writers + apply-input locals.
+#[derive(SystemParam)]
+struct MapCamWrite<'w, 's> {
+    settings: ResMut<'w, MapCameraSettings>,
+    authority: ResMut<'w, ViewProjectionAuthority>,
+    q_cam: Query<'w, 's, &'static mut Transform, With<MainWorldCamera>>,
+    locals: Local<'s, MapCameraInputLocals>,
+}
+
+/// Presentation path (active map surface / pixel-world / input routing).
+#[derive(SystemParam)]
+struct MapCamPresentationPath<'w> {
+    active_map_surface: Res<'w, ActiveMapViewInput>,
+    world_mode: Option<Res<'w, crate::gui::WorldPresentationMode>>,
+    pixel_rig: Option<Res<'w, crate::render::pixel_world::PixelWorldCameraRig>>,
+    input_routing: Option<Res<'w, crate::render::view_runtime::ViewInputRoutingState>>,
+}
+
 fn map_camera_apply_input(
-    time: Res<Time>,
-    bindings: Res<InputBindings>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse_btn: Res<ButtonInput<MouseButton>>,
-    input_frame: Res<InputFrame>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    fill: Res<SimulationMapViewport>,
-    tex: Res<SimulationMapTexture>,
-    images: Res<Assets<Image>>,
-    map_fill_interaction: Query<&DeprecatedInteraction, With<SimulationMapViewportFill>>,
-    params: Res<WorldGenParams>,
-    mut settings: ResMut<MapCameraSettings>,
-    mut authority: ResMut<ViewProjectionAuthority>,
-    mut q_cam: Query<&mut Transform, With<MainWorldCamera>>,
-    mut locals: Local<MapCameraInputLocals>,
-    (active_map_surface, world_mode, pixel_rig, input_routing): (
-        Res<ActiveMapViewInput>,
-        Option<Res<crate::gui::WorldPresentationMode>>,
-        Option<Res<crate::render::pixel_world::PixelWorldCameraRig>>,
-        Option<Res<crate::render::view_runtime::ViewInputRoutingState>>,
-    ),
+    devices: MapCamInputDevices,
+    viewport: MapCamViewportSurface,
+    write: MapCamWrite,
+    path: MapCamPresentationPath,
 ) {
+    let MapCamInputDevices {
+        time,
+        bindings,
+        keys,
+        mouse_btn,
+        input_frame,
+        windows,
+    } = devices;
+    let MapCamViewportSurface {
+        fill,
+        tex,
+        images,
+        map_fill_interaction,
+        params,
+    } = viewport;
+    let MapCamWrite {
+        mut settings,
+        mut authority,
+        mut q_cam,
+        mut locals,
+    } = write;
+    let MapCamPresentationPath {
+        active_map_surface,
+        world_mode,
+        pixel_rig,
+        input_routing,
+    } = path;
+
     // PERF-INSTR-VFX-001: name this system inside the `map_cam` wall bracket (STALL/PERF only).
     let _perf = crate::render::PerfScope::new("upd_map_camera_apply_input");
     locals.before_apply = None;
@@ -800,24 +851,64 @@ fn resolve_tactical_map_wheel_scroll(
     sum
 }
 
+/// Gate + viewport surface reads for tactical wheel zoom.
+#[derive(SystemParam)]
+struct MapCamWheelGate<'w, 's> {
+    state: Res<'w, State<BaseState>>,
+    active_map_surface: Res<'w, ActiveMapViewInput>,
+    params: Res<'w, WorldGenParams>,
+    fill: Res<'w, SimulationMapViewport>,
+    tex: Res<'w, SimulationMapTexture>,
+    images: Res<'w, Assets<Image>>,
+    map_fill_interaction: Query<'w, 's, &'static DeprecatedInteraction, With<SimulationMapViewportFill>>,
+}
+
+/// Scroll / key / mode inputs for tactical wheel zoom.
+#[derive(SystemParam)]
+struct MapCamWheelInput<'w, 's> {
+    scroll_acc: Res<'w, AccumulatedMouseScroll>,
+    input_frame: Res<'w, InputFrame>,
+    wheel_events: MessageReader<'w, 's, MouseWheel>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    ghost: Option<Res<'w, crate::construction::BuildGhostState>>,
+    world_mode: Option<Res<'w, crate::gui::WorldPresentationMode>>,
+}
+
+/// Authority + camera writers for wheel zoom commits.
+#[derive(SystemParam)]
+struct MapCamWheelWrite<'w, 's> {
+    authority: ResMut<'w, ViewProjectionAuthority>,
+    q_cam: Query<'w, 's, &'static mut Transform, With<MainWorldCamera>>,
+}
+
 /// Sole tactical map wheel zoom — runs in Update after pan/keys, before derive.
 fn map_camera_wheel_zoom_system(
-    state: Res<State<BaseState>>,
-    active_map_surface: Res<ActiveMapViewInput>,
-    params: Res<WorldGenParams>,
-    fill: Res<SimulationMapViewport>,
-    tex: Res<SimulationMapTexture>,
-    images: Res<Assets<Image>>,
-    map_fill_interaction: Query<&DeprecatedInteraction, With<SimulationMapViewportFill>>,
-    scroll_acc: Res<AccumulatedMouseScroll>,
-    input_frame: Res<InputFrame>,
-    mut wheel_events: MessageReader<MouseWheel>,
-    mut authority: ResMut<ViewProjectionAuthority>,
-    mut q_cam: Query<&mut Transform, With<MainWorldCamera>>,
-    keys: Res<ButtonInput<KeyCode>>,
-    ghost: Option<Res<crate::construction::BuildGhostState>>,
-    world_mode: Option<Res<crate::gui::WorldPresentationMode>>,
+    gate: MapCamWheelGate,
+    input: MapCamWheelInput,
+    write: MapCamWheelWrite,
 ) {
+    let MapCamWheelGate {
+        state,
+        active_map_surface,
+        params,
+        fill,
+        tex,
+        images,
+        map_fill_interaction,
+    } = gate;
+    let MapCamWheelInput {
+        scroll_acc,
+        input_frame,
+        mut wheel_events,
+        keys,
+        ghost,
+        world_mode,
+    } = input;
+    let MapCamWheelWrite {
+        mut authority,
+        mut q_cam,
+    } = write;
+
     let _perf = crate::render::PerfScope::new("map_camera_wheel");
     if !matches!(state.get(), BaseState::Simulation | BaseState::Editor) {
         return;
@@ -1204,7 +1295,7 @@ fn map_camera_smooth_toward_desired(
     }
     if cfg.camera_sync_trace {
         *last_trace = last_trace.wrapping_add(1);
-        if *last_trace % 30 == 0 {
+        if (*last_trace).is_multiple_of(30) {
             let win = format!(
                 "{:.0}x{:.0}",
                 fill.window_logical.x,

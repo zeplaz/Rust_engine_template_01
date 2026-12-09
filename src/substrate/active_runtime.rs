@@ -253,9 +253,7 @@ mod tests {
         for &key in keys {
             let mut state = WorldChunkState::new_empty(key, 4);
             if heat > 0.0 {
-                for h in &mut state.thermal.surface_heat {
-                    *h = heat;
-                }
+                state.thermal.surface_heat.fill(heat);
             }
             reg.chunks.insert(key, state);
             reg.chunks.set_resident(key, true);

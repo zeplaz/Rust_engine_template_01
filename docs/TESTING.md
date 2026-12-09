@@ -209,6 +209,22 @@ Shipped release binaries do **not** write dumps unless built with `--features si
 
 ---
 
+## 5b. Air defence bands (AD-9)
+
+Good vs bad placement kill-rate bands (`tools/sim_review/expected/ad_bands_v1.json`):
+
+```powershell
+# Documented capture path (prefer batching with parallel §1 five-check):
+python tools/sim_review/capture_ad_bands.py --dry-run
+python tools/sim_review/capture_ad_bands.py --seeds 3
+
+# Or one placement via playcheck (auto-runs score_ad_bands when scenario matches):
+python tools/sim_review/playcheck.py --scene dam --scenario assets/scenarios/tests/dam_flood_ad_good.scenario.ron --seeds 3 --frame 600 --ticks 800 --min-secs 60
+python tools/sim_review/score_ad_bands.py --placement good --multi debug_runs/sim_review
+```
+
+---
+
 ## 6. playcheck flags (all scenes)
 
 ```powershell
@@ -232,6 +248,19 @@ python tools/sim_review/playcheck.py --help
 Always sets `RUST_ENGINE_SIM_DUMP=1` and `VFX_CAPTURE=1`.
 
 Multi-seed rule: a change is real only if `|mean_after − mean_before| > 2 × max(stderr_before, stderr_after)`.
+
+### AD-9 bands (good / bad placement)
+
+```powershell
+# Preferred: both placements × 3 seeds → score_ad_bands mean vs ad_bands_v1.json
+python tools/sim_review/capture_ad_bands.py
+
+# Or one placement via playcheck (auto-scores when scenario path contains dam_flood_ad_good|_bad)
+python tools/sim_review/playcheck.py --scene dam --scenario assets/scenarios/tests/dam_flood_ad_good.scenario.ron --seeds 3 --frame 600 --ticks 800 --min-secs 60
+python tools/sim_review/score_ad_bands.py --placement good --multi debug_runs/sim_review
+```
+
+Bands live in [`tools/sim_review/expected/ad_bands_v1.json`](../tools/sim_review/expected/ad_bands_v1.json). Batch with other parallel playtests (board §5.0b); do not treat a single debug seed as band lock.
 
 ---
 

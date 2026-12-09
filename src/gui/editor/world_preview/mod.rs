@@ -14,7 +14,6 @@ mod ecology_preview;
 mod gpu_preview;
 mod interaction;
 pub mod layers;
-mod minimap;
 mod overlays;
 mod plugin;
 mod preview_lifecycle;

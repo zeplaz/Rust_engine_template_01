@@ -47,9 +47,7 @@ pub fn sync_chunk_weather_to_slab(local: &mut ChunkWeatherLocal, wx: &ChunkWeath
 #[inline]
 pub fn sync_surface_fire_to_thermal(thermal: &mut ThermalState, fire: &ChunkSurfaceFire) {
     let heat = fire.heat;
-    for h in &mut thermal.surface_heat {
-        *h = heat;
-    }
+    thermal.surface_heat.fill(heat);
     let fuel_proxy = fire.fuel;
     for f in &mut thermal.ash_cover {
         *f = f.max(fuel_proxy * 0.01);

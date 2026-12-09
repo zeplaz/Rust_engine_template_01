@@ -12,10 +12,10 @@ one domain per system, sim owns signals, look reads frames only, one heavy job a
 **Not done for RL-10:** no chart from a real dam dump in `charts/rail/` yet (only a synthetic smoke run, not kept). Run the
 dam playcheck below once and commit `charts/rail/dam/`.
 
-Also on the branch: `src/dev/handoff/rail_dispatch_draft.rs` — a **draft, not compiled, not tested** dispatcher kernel
-for RL-2/1/3 (`BlockId`, `TrackKey`, `RailPath::from_points`, `RailBoard::{begin_tick, claim, release, check_enter, hold}`,
-`HoldCause`, `RailSignalFrame`, `signal_frame`, 3 unit tests). Move it to `src/economy/logistics/rail_dispatch.rs` and
-add `pub mod rail_dispatch;` to `src/economy/logistics/mod.rs` to start RL-2.
+The kernel lives in `src/economy/logistics/rail_dispatch.rs` (`BlockId`, `TrackKey`, `RailPath`, `RailBoard`,
+`RailSignalFrame`). The order sim claims trains each tick and holds them on `check_enter`. Planned yard legs
+carry `SiteRailLegBook::paths` (1500 m blocks). A pair with no path is still one whole-line block. RL-1 track
+count and RL-3 loops are not started: every planned leg is single track.
 
 ## Current rail model (what you replace)
 

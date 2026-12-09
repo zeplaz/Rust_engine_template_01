@@ -25,6 +25,12 @@ pub trait TravelModel {
 
     /// Do two rail trips share track? `Some(true)` same direction, `Some(false)` head-on, `None`
     /// no shared track. Default: the same pair, or the same pair reversed.
+    /// Planned blocks for a yard pair. `None` means the sim treats the pair as one whole-line block.
+    fn rail_path(&self, from: SiteId, to: SiteId) -> Option<&crate::economy::logistics::rail_dispatch::RailPath> {
+        let _ = (from, to);
+        None
+    }
+
     fn rail_conflict(&self, a: (SiteId, SiteId), b: (SiteId, SiteId)) -> Option<bool> {
         if a == b {
             Some(true)
@@ -269,6 +275,9 @@ pub struct LogisticsOrderSim {
     /// HAUL-AMPLIFY-1: per-owner capacity scale from formations (1.0 default). Not persisted.
     #[serde(skip)]
     pub haul_capacity_mul_by_owner: BTreeMap<OwnerId, f32>,
+    /// RL-2: block occupancy, rebuilt each tick from where the trains are. Not persisted.
+    #[serde(skip)]
+    pub rail_board: crate::economy::logistics::rail_dispatch::RailBoard,
     next_order: u32,
     next_vehicle: u32,
 }
@@ -905,6 +914,7 @@ impl LogisticsOrderSim {
     }
 
     fn advance_vehicles(&mut self, travel: &dyn TravelModel) {
+        self.claim_rail_positions(travel);
         let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
         for vid in ids {
             // Zero-length legs chain within the same tick (bounded: four phases).
@@ -915,22 +925,45 @@ impl LogisticsOrderSim {
                 if steps > 5 {
                     break;
                 }
-                let v = self.vehicles.get_mut(&vid).expect("listed");
-                let leg = match &mut v.phase {
-                    VehiclePhase::Idle => break,
-                    VehiclePhase::ToPickup(l)
-                    | VehiclePhase::Loading(l)
-                    | VehiclePhase::Hauling(l)
-                    | VehiclePhase::Unloading(l) => l,
+                let (idle, remaining, rail_travel) = {
+                    let v = self.vehicles.get(&vid).expect("listed");
+                    let remaining = match &v.phase {
+                        VehiclePhase::Idle => None,
+                        VehiclePhase::ToPickup(l)
+                        | VehiclePhase::Loading(l)
+                        | VehiclePhase::Hauling(l)
+                        | VehiclePhase::Unloading(l) => Some(l.remaining),
+                    };
+                    let rail_travel = v.mode.is_rail()
+                        && matches!(v.phase, VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_));
+                    (remaining.is_none(), remaining.unwrap_or(0), rail_travel)
                 };
-                if leg.remaining > 0 {
+                if idle {
+                    break;
+                }
+                if remaining > 0 {
                     if counted {
                         break;
                     }
-                    leg.remaining -= 1;
-                    counted = true;
-                    if leg.remaining > 0 {
+                    if rail_travel && !self.rail_may_step(vid, travel) {
+                        self.vehicles.get_mut(&vid).expect("listed").signal_hold = true;
                         break;
+                    }
+                    if rail_travel {
+                        self.rail_commit_step(vid, travel);
+                        self.vehicles.get_mut(&vid).expect("listed").signal_hold = false;
+                    }
+                    let v = self.vehicles.get_mut(&vid).expect("listed");
+                    if let VehiclePhase::ToPickup(l)
+                    | VehiclePhase::Loading(l)
+                    | VehiclePhase::Hauling(l)
+                    | VehiclePhase::Unloading(l) = &mut v.phase
+                    {
+                        l.remaining -= 1;
+                        counted = true;
+                        if l.remaining > 0 {
+                            break;
+                        }
                     }
                 }
                 self.finish_leg(vid, travel);
@@ -938,9 +971,128 @@ impl LogisticsOrderSim {
         }
     }
 
+    fn rail_path_of(&self, from: SiteId, to: SiteId, travel: &dyn TravelModel) -> crate::economy::logistics::rail_dispatch::RailPath {
+        use crate::economy::logistics::rail_dispatch::RailPath;
+        travel.rail_path(from, to).cloned().unwrap_or_else(|| RailPath::whole_line(from.0, to.0, 1.0))
+    }
+
+    fn rail_trip(&self, vid: VehicleId) -> Option<((SiteId, SiteId), f32, u32, u32)> {
+        let v = self.vehicles.get(&vid)?;
+        if !v.mode.is_rail() {
+            return None;
+        }
+        let a = v.assignment.as_ref()?;
+        match &v.phase {
+            VehiclePhase::ToPickup(l) => Some(((v.at, a.source), l.fraction(), l.remaining, l.total)),
+            VehiclePhase::Hauling(l) => Some(((a.source, a.sink), l.fraction(), l.remaining, l.total)),
+            _ => None,
+        }
+    }
+
+    /// Record every rail train already on a trip, before anyone moves this tick.
+    fn claim_rail_positions(&mut self, travel: &dyn TravelModel) {
+        self.rail_board.begin_tick();
+        let ids: Vec<VehicleId> = self.vehicles.keys().copied().collect();
+        for vid in ids {
+            let Some((pair, frac, _, _)) = self.rail_trip(vid) else {
+                continue;
+            };
+            let path = self.rail_path_of(pair.0, pair.1, travel);
+            self.rail_board.claim(vid, &path, frac * path.length_m());
+        }
+    }
+
+    /// The block(s) one tick of travel would enter. `false` holds the train where it is.
+    fn rail_may_step(&mut self, vid: VehicleId, travel: &dyn TravelModel) -> bool {
+        let Some((pair, frac, remaining, total)) = self.rail_trip(vid) else {
+            return true;
+        };
+        let path = self.rail_path_of(pair.0, pair.1, travel);
+        let len = path.length_m().max(1e-3);
+        let from_m = frac * len;
+        let total = total.max(1);
+        let next = 1.0 - (remaining.saturating_sub(1) as f32 / total as f32);
+        let to_m = next.clamp(0.0, 1.0) * len;
+        if let Some(i) = path.span_at(from_m) {
+            if let Err(h) = self.rail_board.check_enter(vid, &path, i) {
+                self.rail_board.hold(vid, h);
+                return false;
+            }
+        }
+        let start = path.span_at(from_m).map(|i| i as i32).unwrap_or(-1);
+        let Some(end) = path.span_at(to_m) else {
+            return true;
+        };
+        for i in (start + 1) as usize..=end {
+            if let Err(h) = self.rail_board.check_enter(vid, &path, i) {
+                self.rail_board.hold(vid, h);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn rail_commit_step(&mut self, vid: VehicleId, travel: &dyn TravelModel) {
+        let Some((pair, frac, remaining, total)) = self.rail_trip(vid) else {
+            return;
+        };
+        let path = self.rail_path_of(pair.0, pair.1, travel);
+        let len = path.length_m().max(1e-3);
+        let total = total.max(1);
+        let next = 1.0 - (remaining.saturating_sub(1) as f32 / total as f32);
+        let _ = frac;
+        self.rail_board.release(vid);
+        self.rail_board.claim(vid, &path, next.clamp(0.0, 1.0) * len);
+    }
+
+    fn rail_span_clear(&self, vid: VehicleId, pair: (SiteId, SiteId), travel: &dyn TravelModel, span: usize) -> bool {
+        let path = self.rail_path_of(pair.0, pair.1, travel);
+        self.rail_board.check_enter(vid, &path, span).is_ok()
+    }
+
+    /// May this train leave the yard onto the first block?
+    fn rail_departure_clear(&mut self, vid: VehicleId, pair: (SiteId, SiteId), travel: &dyn TravelModel) -> bool {
+        let path = self.rail_path_of(pair.0, pair.1, travel);
+        match self.rail_board.check_enter(vid, &path, 0) {
+            Ok(()) => {
+                // Take the block before the next train in this tick is considered. The step
+                // that follows may not claim until a later iteration, and two departures
+                // would otherwise both see an empty board.
+                let pos = path.spans.first().map(|s| s.start_m + (s.end_m - s.start_m) * 0.5).unwrap_or(0.5);
+                self.rail_board.claim(vid, &path, pos);
+                true
+            }
+            Err(h) => {
+                self.rail_board.hold(vid, h);
+                false
+            }
+        }
+    }
+
+    /// Why a train is held this tick, if the board stopped it.
+    #[must_use]
+    pub fn rail_hold(&self, vid: VehicleId) -> Option<crate::economy::logistics::rail_dispatch::RailHold> {
+        self.rail_board.hold_of(vid)
+    }
+
     /// Transition a vehicle whose current leg reached zero.
     fn finish_leg(&mut self, vid: VehicleId, travel: &dyn TravelModel) {
         let (load_ticks, unload_ticks) = (self.config.load_ticks, self.config.unload_ticks);
+        let (loading_rail, pair) = {
+            let v = self.vehicles.get(&vid).expect("caller checked");
+            let pair = v.assignment.as_ref().map(|a| (a.source, a.sink));
+            (matches!(v.phase, VehiclePhase::Loading(_)) && v.mode.is_rail(), pair)
+        };
+        if loading_rail {
+            if let Some(pair) = pair {
+                if !self.rail_departure_clear(vid, pair, travel) {
+                    let v = self.vehicles.get_mut(&vid).expect("listed");
+                    v.phase = VehiclePhase::Loading(Leg::new(1));
+                    v.signal_hold = true;
+                    return;
+                }
+            }
+        }
         let v = self.vehicles.get_mut(&vid).expect("caller checked");
         let mode = v.mode;
         let handling = mode.handling_mul();
@@ -954,13 +1106,7 @@ impl LogisticsOrderSim {
                 v.phase = VehiclePhase::Loading(Leg::new(load_ticks * handling));
             }
             VehiclePhase::Loading(_) => {
-                // RD-7 signals: a loaded train leaves only onto clear track.
-                if mode.is_rail() && self.rail_blocked(vid, (a.source, a.sink), travel) {
-                    let v = self.vehicles.get_mut(&vid).expect("listed");
-                    v.phase = VehiclePhase::Loading(Leg::new(1));
-                    v.signal_hold = true;
-                    return;
-                }
+                // A loaded train already cleared the first block above, or it is a truck.
                 let v = self.vehicles.get_mut(&vid).expect("listed");
                 v.signal_hold = false;
                 // No way to the sink right now (leg planned unreachable, route washed out): stay
@@ -1298,7 +1444,7 @@ impl LogisticsOrderSim {
                 ) else {
                     continue;
                 };
-                if dead > 0 && self.rail_blocked(vid, (at, source), travel) {
+                if dead > 0 && !self.rail_span_clear(vid, (at, source), travel, 0) {
                     continue;
                 }
                 let per_unit = (u64::from(dead) + u64::from(trip)) * 1000 / u64::from(v.capacity_units.max(1));
@@ -1316,25 +1462,6 @@ impl LogisticsOrderSim {
             (Some((rail_pu, vid, at, dead)), road) if road.is_none_or(|r| rail_pu < r) => Some((at, vid, dead)),
             _ => best.map(|(dead, vid, at)| (at, vid, dead)),
         }
-    }
-
-    /// RD-7 signals: may train `vid` start the rail trip `pair` now? Blocked by any other train on
-    /// shared track coming the other way, or going the same way less than a headway ahead.
-    /// Yards are where trains pass each other.
-    fn rail_blocked(&self, vid: VehicleId, pair: (SiteId, SiteId), travel: &dyn TravelModel) -> bool {
-        let headway = self.config.rail_headway_ticks;
-        self.vehicles.values().filter(|o| o.id != vid && o.mode.is_rail()).any(|o| {
-            let (other, leg) = match (&o.phase, &o.assignment) {
-                (VehiclePhase::Hauling(l), Some(a)) => ((a.source, a.sink), l),
-                (VehiclePhase::ToPickup(l), Some(a)) => ((o.at, a.source), l),
-                _ => return false,
-            };
-            match travel.rail_conflict(pair, other) {
-                Some(false) => true,
-                Some(true) => leg.total.saturating_sub(leg.remaining) < headway,
-                None => false,
-            }
-        })
     }
 
     fn allocate(&mut self, travel: &dyn TravelModel) {

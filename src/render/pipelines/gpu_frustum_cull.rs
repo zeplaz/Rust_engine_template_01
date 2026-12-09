@@ -105,7 +105,7 @@ pub(crate) struct FireFrustumCullPipeline {
 }
 
 #[derive(Resource, Default)]
-struct FireFrustumCullBindGpu {
+pub(crate) struct FireFrustumCullBindGpu {
     params: UniformBuffer<CullParamsGpu>,
     bind_group: Option<BindGroup>,
 }

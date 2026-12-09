@@ -16,6 +16,7 @@
 //! [`super::blast_casualties::BlastCasualtyQueue`] and are applied to the combatants here, before the
 //! exchange.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::balance::{FortificationProfile, FrontBalance, UnitKind};
@@ -190,7 +191,7 @@ pub fn resolve_step(
 
 /// Direction a broken formation falls back: away from the enemy that hit it.
 fn retreat_target(from: IVec2, threat: Option<IVec2>, slot: u8, tiles: f32) -> IVec2 {
-    let d = threat.map_or(IVec2::new(if slot % 2 == 0 { -1 } else { 1 }, 0), |t| from - t);
+    let d = threat.map_or(IVec2::new(if slot.is_multiple_of(2) { -1 } else { 1 }, 0), |t| from - t);
     let step = if d == IVec2::ZERO {
         IVec2::new(-1, 0)
     } else if d.x.abs() >= d.y.abs() {
@@ -209,24 +210,64 @@ fn visibility_scale_at_tile(tile: IVec2, stations: &WeatherPollingStations) -> f
     engagement_visibility_scale((s.visibility_m / 10_000.0).clamp(0.05, 1.0), s.fog)
 }
 
+/// Balance / relation / weather / fortification reads for combat resolve.
+#[derive(SystemParam)]
+pub struct CombatResolveContext<'w> {
+    clock: ResMut<'w, CombatClock>,
+    balance: Res<'w, FrontBalance>,
+    relations: Option<Res<'w, FactionRelationBook>>,
+    forts: Option<Res<'w, FortificationIndex>>,
+    stations: Res<'w, WeatherPollingStations>,
+    drone_mods: Option<Res<'w, DroneCombatModifiers>>,
+    ground: Option<Res<'w, crate::terrain::ground_deform::GroundDeltaBook>>,
+}
+
+/// Formation / drone / fire exposure queries for combat resolve.
+#[derive(SystemParam)]
+pub struct CombatResolveQueries<'w, 's> {
+    packages: Query<'w, 's, &'static DronePackage>,
+    fire_exp: Query<'w, 's, &'static crate::systems::fire::FormationFireExposure>,
+    formations: Query<'w, 's, (Entity, &'static mut Formation)>,
+}
+
+/// Casualty / frag / event writers for combat resolve.
+#[derive(SystemParam)]
+pub struct CombatResolveWriters<'w> {
+    personnel: Option<ResMut<'w, PersonnelRestockBook>>,
+    frag: Option<ResMut<'w, TacticalFragMap>>,
+    blasts: Option<ResMut<'w, BlastCasualtyQueue>>,
+    combat_events: MessageWriter<'w, CombatEvent>,
+    destroyed_events: MessageWriter<'w, FormationDestroyed>,
+}
+
 pub fn combat_resolve_system(
     mut commands: Commands,
-    mut clock: ResMut<CombatClock>,
-    balance: Res<FrontBalance>,
-    relations: Option<Res<FactionRelationBook>>,
-    forts: Option<Res<FortificationIndex>>,
-    stations: Res<WeatherPollingStations>,
-    drone_mods: Option<Res<DroneCombatModifiers>>,
-    mut personnel: Option<ResMut<PersonnelRestockBook>>,
-    packages: Query<&DronePackage>,
-    fire_exp: Query<&crate::systems::fire::FormationFireExposure>,
-    mut formations: Query<(Entity, &mut Formation)>,
-    mut frag: Option<ResMut<TacticalFragMap>>,
-    mut blasts: Option<ResMut<BlastCasualtyQueue>>,
-    ground: Option<Res<crate::terrain::ground_deform::GroundDeltaBook>>,
-    mut combat_events: MessageWriter<CombatEvent>,
-    mut destroyed_events: MessageWriter<FormationDestroyed>,
+    ctx: CombatResolveContext,
+    queries: CombatResolveQueries,
+    writers: CombatResolveWriters,
 ) {
+    let CombatResolveContext {
+        mut clock,
+        balance,
+        relations,
+        forts,
+        stations,
+        drone_mods,
+        ground,
+    } = ctx;
+    let CombatResolveQueries {
+        packages,
+        fire_exp,
+        mut formations,
+    } = queries;
+    let CombatResolveWriters {
+        mut personnel,
+        mut frag,
+        mut blasts,
+        mut combat_events,
+        mut destroyed_events,
+    } = writers;
+
     if clock.resolve_acc_s < balance.combat.step_s {
         return;
     }

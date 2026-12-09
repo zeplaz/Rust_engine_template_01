@@ -45,7 +45,7 @@ pub fn building_may_occupy_water(catalog_id: Option<&str>) -> bool {
         .collect();
     tokens.iter().any(|token| token_is_port(token))
         || tokens.windows(2).any(|pair| pair == ["oil", "rig"])
-        || tokens.iter().any(|token| *token == "oilrig")
+        || tokens.contains(&"oilrig")
         || tokens.iter().any(|token| {
             matches!(
                 *token,

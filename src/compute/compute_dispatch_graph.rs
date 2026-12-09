@@ -9,6 +9,7 @@
 //! dependency graph; width is sized by critical path ([`compute_parallel_width_for_cores`]), never
 //! by core count alone.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::gui::{RepresentationResult, WorldLodBand, WorldLodMap, WorldRepresentationFrame};
@@ -230,25 +231,66 @@ pub struct ComputeDispatchCadence {
     pub accumulator_secs: f32,
 }
 
+/// LOD / fire / atmosphere / attention reads for compute dispatch.
+#[derive(SystemParam)]
+pub struct ComputeDispatchPolicyInputs<'w> {
+    time: Res<'w, Time>,
+    policy: Res<'w, RepresentationResult>,
+    lod: Res<'w, WorldRepresentationFrame>,
+    lod_map: Res<'w, WorldLodMap>,
+    fire: Res<'w, FireSimulationSnapshot>,
+    atmosphere: Option<Res<'w, crate::systems::atmosphere::AtmosphereFrame>>,
+    attention: Option<Res<'w, crate::systems::sim_attention::SimAttentionFrame>>,
+}
+
+/// Agent / nav / cadence / graph writers for compute dispatch.
+#[derive(SystemParam)]
+pub struct ComputeDispatchGraphWriters<'w> {
+    agents: ResMut<'w, AgentFrame>,
+    navigation: ResMut<'w, NavFieldFrame>,
+    cadence: ResMut<'w, ComputeDispatchCadence>,
+    graph: ResMut<'w, ComputeDispatchGraph>,
+}
+
+/// Heat diffusion / dense-heat GPU writers for compute dispatch.
+#[derive(SystemParam)]
+pub struct ComputeDispatchHeatOutputs<'w> {
+    heat_field: ResMut<'w, HeatDiffusionFieldBuffers>,
+    dense_play: ResMut<'w, super::DenseHeatPlayField>,
+    dense_job: ResMut<'w, super::DenseHeatGpuJob>,
+    gpu_primary: Res<'w, super::DenseHeatGpuPrimary>,
+    heat_cfg: Res<'w, super::HeatDiffusionConfig>,
+}
+
 /// Single **Update** entry: build [`ComputeContext`] and run the graph (no per-domain compute systems).
 pub fn run_compute_dispatch_graph(
-    time: Res<Time>,
-    policy: Res<RepresentationResult>,
-    lod: Res<WorldRepresentationFrame>,
-    lod_map: Res<WorldLodMap>,
-    fire: Res<FireSimulationSnapshot>,
-    atmosphere: Option<Res<crate::systems::atmosphere::AtmosphereFrame>>,
-    attention: Option<Res<crate::systems::sim_attention::SimAttentionFrame>>,
-    mut agents: ResMut<AgentFrame>,
-    mut navigation: ResMut<NavFieldFrame>,
-    mut cadence: ResMut<ComputeDispatchCadence>,
-    mut graph: ResMut<ComputeDispatchGraph>,
-    mut heat_field: ResMut<HeatDiffusionFieldBuffers>,
-    mut dense_play: ResMut<super::DenseHeatPlayField>,
-    mut dense_job: ResMut<super::DenseHeatGpuJob>,
-    gpu_primary: Res<super::DenseHeatGpuPrimary>,
-    heat_cfg: Res<super::HeatDiffusionConfig>,
+    policy_inputs: ComputeDispatchPolicyInputs,
+    writers: ComputeDispatchGraphWriters,
+    heat: ComputeDispatchHeatOutputs,
 ) {
+    let ComputeDispatchPolicyInputs {
+        time,
+        policy,
+        lod,
+        lod_map,
+        fire,
+        atmosphere,
+        attention,
+    } = policy_inputs;
+    let ComputeDispatchGraphWriters {
+        mut agents,
+        mut navigation,
+        mut cadence,
+        mut graph,
+    } = writers;
+    let ComputeDispatchHeatOutputs {
+        mut heat_field,
+        mut dense_play,
+        mut dense_job,
+        gpu_primary,
+        heat_cfg,
+    } = heat;
+
     cadence.accumulator_secs += time.delta_secs();
     let min_interval = 1.0 / policy.compute_budget.dispatch_hz.max(1e-3);
     if cadence.accumulator_secs < min_interval {

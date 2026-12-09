@@ -28,13 +28,15 @@ pub(crate) fn load_fire_smoke_shader_handles(mut commands: Commands, assets: Res
 
 #[cfg(test)]
 mod tests {
+    use super::SMOKE_VOLUME_WGSL;
+
     #[test]
     fn gs08_fire_smoke_wgsl_assets_on_disk() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         for rel in [
             "assets/shaders/fire/fire_particle.wgsl",
             "assets/shaders/fire/fire_spark_compute.wgsl",
-            "assets/shaders/fire/smoke_volume.wgsl",
+            &format!("assets/{SMOKE_VOLUME_WGSL}"),
         ] {
             let s = std::fs::read_to_string(root.join(rel)).expect(rel);
             assert!(s.contains("@compute"), "{rel}");
@@ -58,7 +60,8 @@ mod tests {
         let load_call = format!("assets.load({})", "SMOKE_VOLUME_WGSL");
         assert!(!src.contains(&load_call));
         assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("assets/shaders/fire/smoke_volume.wgsl")
+            .join("assets")
+            .join(SMOKE_VOLUME_WGSL)
             .is_file());
     }
 

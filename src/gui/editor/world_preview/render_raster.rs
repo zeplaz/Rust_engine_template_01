@@ -91,6 +91,28 @@ pub(crate) struct PreviewRasterGovernance<'w> {
     pub(crate) preview_render: ResMut<'w, super::preview_render_state::PreviewRenderState>,
 }
 
+/// Preview / world-gen UI + params that gate and size the raster.
+#[derive(SystemParam)]
+pub(crate) struct PreviewRasterUiInputs<'w> {
+    world_preview_ui: Res<'w, super::WorldPreviewUiState>,
+    map_views: Res<'w, MapViewInstances>,
+    world_gen_ui_state: Res<'w, crate::gui::editor::world_gen_ui::WorldGenUiState>,
+    world_gen_params: Res<'w, WorldGenParams>,
+    preview_state: ResMut<'w, WorldPreviewState>,
+    macro_region_raster: Option<Res<'w, MacroRegionRaster>>,
+    time: Res<'w, Time>,
+}
+
+/// Terrain registry asset handles used by the preview materialize path.
+#[derive(SystemParam)]
+pub(crate) struct PreviewRasterTerrainAssets<'w> {
+    handles: Res<'w, TerrainRegistriesHandles>,
+    materials: Res<'w, Assets<MaterialRegistry>>,
+    family_assets: Res<'w, Assets<crate::terrain::TerrainFamilyRegistry>>,
+    tag_assets: Res<'w, Assets<TagRegistry>>,
+    mobility_assets: Res<'w, Assets<MobilityProfileRegistry>>,
+}
+
 #[derive(Default)]
 pub(crate) struct PreviewRasterRuntime {
     pub scratch: PreviewRasterScratch,
@@ -129,22 +151,29 @@ fn world_preview_partial_min_interval_secs(preview_budget: &super::PreviewRender
 
 pub fn update_world_preview_texture(
     mut targets: WorldPreviewRasterImageTargets,
-    world_preview_ui: Res<super::WorldPreviewUiState>,
-    map_views: Res<MapViewInstances>,
-    world_gen_ui_state: Res<crate::gui::editor::world_gen_ui::WorldGenUiState>,
-    world_gen_params: Res<WorldGenParams>,
-    mut preview_state: ResMut<WorldPreviewState>,
-    macro_region_raster: Option<Res<MacroRegionRaster>>,
-    handles: Res<TerrainRegistriesHandles>,
-    materials: Res<Assets<MaterialRegistry>>,
-    family_assets: Res<Assets<crate::terrain::TerrainFamilyRegistry>>,
-    tag_assets: Res<Assets<TagRegistry>>,
-    mobility_assets: Res<Assets<MobilityProfileRegistry>>,
+    ui: PreviewRasterUiInputs,
+    terrain_assets: PreviewRasterTerrainAssets,
     queries: WorldPreviewTileChunkQueries,
-    time: Res<Time>,
     mut runtime: Local<PreviewRasterRuntime>,
     mut governance: PreviewRasterGovernance,
 ) {
+    let PreviewRasterUiInputs {
+        world_preview_ui,
+        map_views,
+        world_gen_ui_state,
+        world_gen_params,
+        mut preview_state,
+        macro_region_raster,
+        time,
+    } = ui;
+    let PreviewRasterTerrainAssets {
+        handles,
+        materials,
+        family_assets,
+        tag_assets,
+        mobility_assets,
+    } = terrain_assets;
+
     if !world_preview_ui.window_open && !world_gen_ui_state.visible {
         return;
     }

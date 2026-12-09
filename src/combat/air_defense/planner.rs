@@ -228,22 +228,22 @@ pub fn tick_air_attack_planner_system(
             FlightClass::CruiseSupersonic => 40.0,
             _ => 0.0,
         };
-        book.schedule_ex(
-            planner.faction_slot,
-            planner.origin_m,
-            target,
-            line.class_id,
+        book.schedule_ex(crate::scenario::launch_salvo::SalvoScheduleArgs {
+            faction_slot: planner.faction_slot,
+            origin_m: planner.origin_m,
+            target_m: target,
+            class_id: line.class_id.to_string(),
             class,
-            speed,
-            blast,
-            peak,
-            pen,
-            line.count,
-            line.interval_s,
-            step,
-            line.is_decoy,
-            manoeuvre,
-        );
+            speed_m_per_step: speed,
+            blast_radius_m: blast,
+            peak_damage: peak,
+            penetration_m: pen,
+            count: line.count,
+            interval_s: line.interval_s,
+            now_step: step,
+            is_decoy: line.is_decoy,
+            manoeuvre_amp_m: manoeuvre,
+        });
     }
     planner.last_wave_step = step;
     planner.next_wave = planner.next_wave.saturating_add(1);

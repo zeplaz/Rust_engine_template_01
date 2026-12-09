@@ -96,6 +96,9 @@ pub enum DroneMissionKind {
 }
 
 /// Formation-local stock of drones by role (not airframe entities).
+///
+/// DR-3: [`Self::by_catalog`] tracks air-vehicle catalog generations alongside role slots
+/// so G1/G2 stock can mix without a second package type.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct DronePackage {
     pub counts: [u32; 6],
@@ -103,6 +106,8 @@ pub struct DronePackage {
     pub sensor: SensorKind,
     /// D2: 0 = remote only, 1–3 autonomy (capped by research).
     pub autonomy_level: u8,
+    /// Counts keyed by `air_vehicles_v1` catalog id (e.g. `owa_prop_g1`).
+    pub by_catalog: std::collections::BTreeMap<String, u32>,
 }
 
 impl Default for DronePackage {
@@ -112,6 +117,7 @@ impl Default for DronePackage {
             modality: LinkModality::Radio,
             sensor: SensorKind::Eo,
             autonomy_level: 0,
+            by_catalog: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -124,9 +130,24 @@ impl DronePackage {
         p
     }
 
+    /// DR-3: seed package with a catalog generation (also bumps the role slot).
+    #[must_use]
+    pub fn with_catalog(catalog_id: impl Into<String>, role: DroneRole, n: u32) -> Self {
+        let mut p = Self::with_count(role, n);
+        if n > 0 {
+            p.by_catalog.insert(catalog_id.into(), n);
+        }
+        p
+    }
+
     #[must_use]
     pub fn count(&self, role: DroneRole) -> u32 {
         self.counts[role.index()]
+    }
+
+    #[must_use]
+    pub fn count_catalog(&self, catalog_id: &str) -> u32 {
+        self.by_catalog.get(catalog_id).copied().unwrap_or(0)
     }
 
     #[must_use]
@@ -140,6 +161,16 @@ impl DronePackage {
         let got = self.counts[i].min(n);
         self.counts[i] -= got;
         got
+    }
+
+    /// Credit catalog stock without changing role slots (plant → package transfer).
+    pub fn credit_catalog(&mut self, catalog_id: impl Into<String>, n: u32) {
+        if n == 0 {
+            return;
+        }
+        let id = catalog_id.into();
+        let entry = self.by_catalog.entry(id).or_insert(0);
+        *entry = entry.saturating_add(n);
     }
 }
 

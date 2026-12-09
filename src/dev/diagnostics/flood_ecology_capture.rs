@@ -129,7 +129,7 @@ pub fn plan_flood_ecology_capture_system(
     mut cue: ResMut<FloodEcoCaptureCue>,
 ) {
     *frame = frame.wrapping_add(1);
-    let counts = (*frame % COUNT_EVERY_FRAMES == 0).then(|| {
+    let counts = (*frame).is_multiple_of(COUNT_EVERY_FRAMES).then(|| {
         let now = (sim_time.0 as f64 / 1_000_000.0 + slow_elapsed.map(|s| s.0).unwrap_or(0.0)) as f32;
         let mut tiles: [Vec<Vec2>; 3] = Default::default();
         for (chunk, m, stand) in &stands {

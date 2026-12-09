@@ -62,8 +62,8 @@ pub fn scale_bake_dirty_rect_to_next_mip(
     let dst_h = (src_h / 2).max(1);
     let dx0 = (x0 / 2).min(dst_w.saturating_sub(1));
     let dy0 = (y0 / 2).min(dst_h.saturating_sub(1));
-    let dx1 = ((x1 + 1) / 2).clamp(dx0.saturating_add(1), dst_w);
-    let dy1 = ((y1 + 1) / 2).clamp(dy0.saturating_add(1), dst_h);
+    let dx1 = x1.div_ceil(2).clamp(dx0.saturating_add(1), dst_w);
+    let dy1 = y1.div_ceil(2).clamp(dy0.saturating_add(1), dst_h);
     (dx0, dy0, dx1, dy1)
 }
 

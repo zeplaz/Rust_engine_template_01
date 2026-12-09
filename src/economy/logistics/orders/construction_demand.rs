@@ -19,7 +19,7 @@ use crate::construction::BuildingDefinitionRegistry;
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::strategic::{ConstructionSite, SiteConstructionPhase, SiteResourceManifest};
 
-use super::model::{CargoKind, ConsumerKind, OwnerId, Priority, SiteId};
+use super::model::{CargoClass, CargoKind, ConsumerKind, OwnerId, Priority, SiteId};
 use super::plugin::{LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId};
 use super::sim::LogisticsOrderCommand;
 use super::snapshot::{LogisticsOrdersSnapshot, SiteRole};
@@ -95,7 +95,7 @@ fn on_hand(snap: &LogisticsOrdersSnapshot, site: SiteId, tag: &str) -> u32 {
 }
 
 /// Scheduled draw of `required` units over a build of `build_ticks` sim ticks, per simulated
-/// minute. `None` when the site has no catalog build time (unknown schedule: target level only).
+/// minute. `0` when the site has no catalog build time (unknown schedule: target level only).
 #[must_use]
 pub fn construction_draw_per_min(required: u32, build_ticks: Option<u32>, ticks_per_minute: u32) -> u32 {
     match build_ticks {
@@ -104,6 +104,63 @@ pub fn construction_draw_per_min(required: u32, build_ticks: Option<u32>, ticks_
         }
         _ => 0,
     }
+}
+
+/// Minutes a construction haul is assumed to take when sizing the draw to the fleet.
+pub const CONSTRUCTION_HAUL_MINUTES: u32 = 4;
+/// Draw kept when the owner has no bulk trucks yet (one 10 t truck a minute).
+pub const CONSTRUCTION_DRAW_FLOOR_PER_MIN: u32 = 10;
+
+/// Bulk tonnes the owner's road trucks can carry at once.
+#[must_use]
+pub fn fleet_bulk_tonnes(snap: &LogisticsOrdersSnapshot, owner: OwnerId) -> u32 {
+    snap.vehicles
+        .iter()
+        .filter(|v| v.owner == owner && !v.rail && v.class_mask.accepts(CargoClass::Bulk))
+        .map(|v| v.capacity_units)
+        .fold(0u32, u32::saturating_add)
+}
+
+/// Cap one schedule at what those trucks can deliver. A dam's raw schedule is over a
+/// hundred tonnes a minute; the fleet cannot move that.
+#[must_use]
+pub fn scale_construction_draw(scheduled: u32, fleet_tonnes: u32) -> u32 {
+    if scheduled == 0 {
+        return 0;
+    }
+    share_construction_draws(&[scheduled], fleet_tonnes)[0]
+}
+
+/// Tonnes per minute the fleet can keep moving. No trucks yet still allows the floor,
+/// once, for the whole owner — not once per material line.
+#[must_use]
+pub fn construction_haul_cap(fleet_tonnes: u32) -> u32 {
+    let haul = fleet_tonnes / CONSTRUCTION_HAUL_MINUTES;
+    if fleet_tonnes == 0 { CONSTRUCTION_DRAW_FLOOR_PER_MIN } else { haul }
+}
+
+/// Hand the fleet's haul cap to construction lines in order. The first site's materials
+/// are filled up to their schedules; later sites get nothing until that cap is free.
+/// Giving every line the full cap made four factories ask for ~300 t/min from a fleet
+/// that can move a few dozen.
+#[must_use]
+pub fn share_construction_draws(scheduled: &[u32], fleet_tonnes: u32) -> Vec<u32> {
+    let mut left = construction_haul_cap(fleet_tonnes);
+    scheduled
+        .iter()
+        .map(|&s| {
+            let give = s.min(left);
+            left -= give;
+            give
+        })
+        .collect()
+}
+
+struct PendingSite {
+    id: SiteId,
+    owner: OwnerId,
+    still: Vec<(&'static str, u32)>,
+    scheduled: Vec<u32>,
 }
 
 /// Make sites that still need materials logistics endpoints.
@@ -133,9 +190,10 @@ pub fn tag_construction_sites_as_order_sites(
 }
 
 /// What this system last published per site, so it only sends changes.
+/// Each row is `(cargo, units still to come, draw per minute)`.
 #[derive(Resource, Debug, Default)]
 pub struct ConstructionDemandBook {
-    pub published: BTreeMap<SiteId, Vec<(&'static str, u32)>>,
+    pub published: BTreeMap<SiteId, Vec<(&'static str, u32, u32)>>,
     /// Units already removed from each site's stock as built-in material.
     pub consumed_applied: BTreeMap<(SiteId, &'static str), u32>,
 }
@@ -157,6 +215,7 @@ pub fn sync_construction_site_demands_system(
     let snap = &snapshot.0;
     let ticks_per_minute = sim.as_ref().map_or(60, |s| s.sim.config.ticks_per_minute.max(1));
     let mut live: Vec<SiteId> = Vec::new();
+    let mut pending: Vec<PendingSite> = Vec::new();
     for (sid, site, mut manifest, def_ref) in &mut sites {
         let id = sid.0;
         if !site_accepts_materials(site.phase) {
@@ -194,24 +253,55 @@ pub fn sync_construction_site_demands_system(
                 (tag, required.saturating_sub(applied))
             })
             .collect();
-        if book.published.get(&id) != Some(&still_to_come) {
-            let build_ticks = def_ref
-                .zip(catalog.as_deref())
-                .and_then(|(d, reg)| reg.get(d.catalog_id.as_str()))
-                .map(|def| def.construction_time_ticks);
-            for (&(tag, required), &(_, left)) in targets.iter().zip(&still_to_come) {
-                requests.write(LogisticsOrderRequest(LogisticsOrderCommand::PublishDemand {
-                    site: id,
-                    cargo: CargoKind::new(tag),
-                    consumer: ConsumerKind::Construction,
-                    buffer_target: left,
-                    reorder_point: left,
-                    draw_rate_per_min: construction_draw_per_min(required, build_ticks, ticks_per_minute),
-                    priority: Priority::Normal,
-                }));
+        let build_ticks = def_ref
+            .zip(catalog.as_deref())
+            .and_then(|(d, reg)| reg.get(d.catalog_id.as_str()))
+            .map(|def| def.construction_time_ticks);
+        let owner = snap.site(id).map(|s| s.owner).unwrap_or(OwnerId::PLAYER);
+        let scheduled: Vec<u32> = targets
+            .iter()
+            .map(|&(_, required)| construction_draw_per_min(required, build_ticks, ticks_per_minute))
+            .collect();
+        pending.push(PendingSite { id, owner, still: still_to_come, scheduled });
+    }
+    let mut by_owner: BTreeMap<OwnerId, Vec<usize>> = BTreeMap::new();
+    for (i, p) in pending.iter().enumerate() {
+        by_owner.entry(p.owner).or_default().push(i);
+    }
+    let mut draws: Vec<Vec<u32>> = pending.iter().map(|p| vec![0; p.scheduled.len()]).collect();
+    for group in by_owner.values_mut() {
+        group.sort_by_key(|&i| pending[i].id);
+        let mut slots: Vec<(usize, usize)> = Vec::new();
+        let mut scheduled = Vec::new();
+        for &i in group.iter() {
+            for (m, &s) in pending[i].scheduled.iter().enumerate() {
+                slots.push((i, m));
+                scheduled.push(s);
             }
-            book.published.insert(id, still_to_come);
         }
+        let owner = pending[group[0]].owner;
+        for ((i, m), give) in slots.into_iter().zip(share_construction_draws(&scheduled, fleet_bulk_tonnes(snap, owner))) {
+            draws[i][m] = give;
+        }
+    }
+    for (p, draw) in pending.iter().zip(&draws) {
+        let record: Vec<(&'static str, u32, u32)> =
+            p.still.iter().zip(draw).map(|(&(tag, left), &d)| (tag, left, d)).collect();
+        if book.published.get(&p.id) == Some(&record) {
+            continue;
+        }
+        for &(tag, left, rate) in &record {
+            requests.write(LogisticsOrderRequest(LogisticsOrderCommand::PublishDemand {
+                site: p.id,
+                cargo: CargoKind::new(tag),
+                consumer: ConsumerKind::Construction,
+                buffer_target: left,
+                reorder_point: left,
+                draw_rate_per_min: rate,
+                priority: Priority::Normal,
+            }));
+        }
+        book.published.insert(p.id, record);
     }
     // Sites that finished building (or vanished): retract and consume the materials.
     let done: Vec<SiteId> = book
@@ -230,7 +320,7 @@ pub fn sync_construction_site_demands_system(
         for o in snap.orders.iter().filter(|o| o.sink == id && !o.status.is_terminal()) {
             requests.write(LogisticsOrderRequest(LogisticsOrderCommand::Cancel { order: o.id }));
         }
-        for (tag, _) in targets {
+        for (tag, _, _) in targets {
             requests.write(LogisticsOrderRequest(LogisticsOrderCommand::RetractDemand {
                 site: id,
                 cargo: CargoKind::new(tag),
@@ -241,5 +331,29 @@ pub fn sync_construction_site_demands_system(
                 on_hand: 0,
             }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dam_schedule_is_capped_at_what_the_trucks_can_haul() {
+        let scheduled = construction_draw_per_min(7_000, Some(3_600), 60);
+        assert!(scheduled > 100, "raw schedule {scheduled} t/min");
+        assert_eq!(scale_construction_draw(scheduled, 0), CONSTRUCTION_DRAW_FLOOR_PER_MIN);
+        // 12 trucks × 10 t, a 4 minute round trip → 30 t/min.
+        assert_eq!(scale_construction_draw(scheduled, 120), 30);
+        assert_eq!(scale_construction_draw(4, 120), 4, "a small bill stays on its schedule");
+    }
+
+    #[test]
+    fn the_fleet_cap_is_shared_so_later_sites_wait() {
+        // 12 trucks × 10 t / 4 min → 30 t/min for the whole owner.
+        let draws = share_construction_draws(&[33, 25, 24, 25, 33, 24], 120);
+        assert_eq!(draws, vec![30, 0, 0, 0, 0, 0]);
+        assert_eq!(share_construction_draws(&[4, 4, 4], 120), vec![4, 4, 4]);
+        assert_eq!(share_construction_draws(&[40, 40], 0), vec![10, 0]);
     }
 }

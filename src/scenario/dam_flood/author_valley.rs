@@ -62,8 +62,6 @@ pub const ABUTMENT_FULL_ROWS: f32 = 8.0;
 pub const ABUTMENT_FADE_UPSTREAM_ROWS: f32 = 18.0;
 /// Downstream fade (construction approach): long enough for gravel ≤12% HQ→dam pad.
 pub const ABUTMENT_FADE_DOWNSTREAM_ROWS: f32 = 64.0;
-/// Legacy alias — tests / callers that want the tight (upstream) fade length.
-pub const ABUTMENT_FADE_ROWS: f32 = ABUTMENT_FADE_UPSTREAM_ROWS;
 /// The valley head closes (hills across the floodplain) this many rows upstream of the dam.
 pub const HEAD_START_ROWS: i32 = 88;
 pub const HEAD_RISE_ROWS: i32 = 32;
@@ -410,7 +408,7 @@ mod tests {
                 }
                 let above = p.above_channel_m(x, z);
                 assert!(
-                    above >= 0.0 && above < CREST_M - 10.0,
+                    (0.0..CREST_M - 10.0).contains(&above),
                     "({x},{z}) is {above} m above the bed, a {CREST_M} m dam cannot flood it"
                 );
             }

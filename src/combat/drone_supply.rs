@@ -57,4 +57,16 @@ mod tests {
         let _ = Formation::new(0, UnitKind::Infantry, IVec2::ZERO);
         assert_eq!(p.count(DroneRole::FpvStrike), 1);
     }
+
+    #[test]
+    fn toe_bump_stamps_catalog_id() {
+        use crate::combat::toe_refill::TopUpPackage;
+        let mut p = DronePackage::default();
+        p.bump(DroneRole::AttritCruise);
+        let id = crate::combat::AirVehicleCatalog::embedded()
+            .slot_id(DroneRole::AttritCruise)
+            .expect("owa slot");
+        assert_eq!(p.count(DroneRole::AttritCruise), 1);
+        assert_eq!(p.count_catalog(id), 1);
+    }
 }

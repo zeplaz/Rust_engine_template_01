@@ -94,6 +94,32 @@ def _island_colour(live_ids: list, island) -> str:
     return ISLAND_COLOURS[live_ids.index(island) % len(ISLAND_COLOURS)]
 
 
+# PG-14 — faction slot ring on plant/load markers (island fill stays island-coloured).
+OWNER_COLOURS = {
+    0: "#2b6cb0",  # player
+    1: "#c05621",  # AI
+    2: "#6b46c1",
+    3: "#276749",
+}
+
+
+def _owner_colour(owners) -> str:
+    if not owners:
+        return "#718096"
+    try:
+        slot = int(owners[0])
+    except (TypeError, ValueError):
+        return "#718096"
+    return OWNER_COLOURS.get(slot, "#718096")
+
+
+def _island_owners(islands: list, island_id) -> list:
+    for isl in islands:
+        if isl.get("id") == island_id:
+            return list(isl.get("owners") or [])
+    return []
+
+
 def _nearest(x: float, z: float, nodes: list[dict], tol: float = 80.0) -> dict | None:
     best, dist = None, tol * tol
     for n in nodes:
@@ -351,8 +377,10 @@ def _draw_map(ax, flow, power, nodes, islands, live_ids) -> None:
         avail, disp = float(p.get("available_mw") or 0), float(p.get("dispatched_mw") or 0)
         frac = 0.0 if avail <= 0 else max(0.0, min(1.0, disp / avail))
         r = 9 + 16 * (avail / max_p) ** 0.5
-        ring = _island_colour(live_ids, p.get("island"))
-        ax.add_patch(Circle((p["x"], p["z"]), r, facecolor="#edf2f7", edgecolor=ring, lw=1.7, zorder=5))
+        # Outer ring = faction owner (PG-14); island colour remains the fill cue via wedge/field.
+        own = _owner_colour(_island_owners(islands, p.get("island")))
+        ax.add_patch(Circle((p["x"], p["z"]), r + 2.2, facecolor="none", edgecolor=own, lw=2.2, zorder=4))
+        ax.add_patch(Circle((p["x"], p["z"]), r, facecolor="#edf2f7", edgecolor=_island_colour(live_ids, p.get("island")), lw=1.2, zorder=5))
         if frac > 0:
             ax.add_patch(Wedge(
                 (p["x"], p["z"]), r * 0.76, 90, 90 - 360 * frac,
@@ -363,9 +391,10 @@ def _draw_map(ax, flow, power, nodes, islands, live_ids) -> None:
     for i, ld in enumerate(flow.get("loads") or []):
         demand, served = float(ld.get("demand_mw") or 0), float(ld.get("served_mw") or 0)
         ratio = served / demand if demand > 0 else 0.0
+        own = _owner_colour(_island_owners(islands, ld.get("island")))
         ax.plot(
             ld["x"], ld["z"], "s", ms=8, color=served_colour(ratio), zorder=5,
-            mec=_island_colour(live_ids, ld.get("island")), mew=1.1,
+            mec=own, mew=1.4,
         )
         # Only call out problems — served loads clutter the east terrace into mush.
         if demand > 0 and served <= 0:
@@ -456,6 +485,8 @@ def _draw_map(ax, flow, power, nodes, islands, live_ids) -> None:
         Line2D([], [], marker="D", ls="", mfc="white", mec="#c53030", label="switch open / NO"),
         Line2D([], [], marker="o", ls="", mfc="none", mec="#2f855a", label="tie closed"),
         Line2D([], [], marker="o", ls="", color="#718096", label="plant, wedge = dispatched"),
+        Line2D([], [], marker="o", ls="", mfc="none", mec=OWNER_COLOURS[0], mew=2, label="owner 0 ring"),
+        Line2D([], [], marker="o", ls="", mfc="none", mec=OWNER_COLOURS[1], mew=2, label="owner 1 ring"),
         Line2D([], [], marker="s", ls="", color="#2b6cb0", label="substation"),
         Line2D([], [], marker="D", ls="", color="#805ad5", label="transformer"),
         Line2D([], [], marker="s", ls="", color=served_colour(1), label="load served"),

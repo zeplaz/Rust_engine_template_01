@@ -1077,9 +1077,7 @@ mod tests {
 
         // A fully involved fire: every cell of both chunks alight.
         for &e in &chunks {
-            for h in &mut app.world_mut().get_mut::<ChunkFireOverlay>(e).unwrap().heat {
-                *h = 1.0;
-            }
+            app.world_mut().get_mut::<ChunkFireOverlay>(e).unwrap().heat.fill(1.0);
         }
 
         let fresh = Track {

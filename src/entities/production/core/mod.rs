@@ -3,6 +3,7 @@ mod building_core;
 mod logistics_site;
 mod resources;
 mod manufacturing;
+mod uas_line;
 mod manufacturing_plugin;
 mod production_care;
 mod production_utils;
@@ -22,6 +23,10 @@ pub use manufacturing_plugin::{
     manufacturing_deployable_bundle,
     manufacturing_node_for_catalog, tick_manufacturing_nodes, ManufacturingBlueprintRegistry,
     ManufacturingCorePlugin,
+};
+pub use uas_line::{
+    tick_uas_assembly_retool_system, uas_assembly_line_for_catalog, UasAssemblyLine,
+    UAS_DEFAULT_PRODUCT_ID, UAS_DEFAULT_RETOOL_TICKS, UAS_G2_PRODUCT_ID,
 };
 pub use production_care::*;
 pub use production_utils::{

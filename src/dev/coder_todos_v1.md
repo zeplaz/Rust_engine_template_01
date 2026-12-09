@@ -1,6 +1,6 @@
 # Open work board
 
-**Updated:** 2026-12-08 · **Branch:** `master` · **Bevy 0.20**.
+**Updated:** 2026-12-09 · **Branch:** `master` · **Bevy 0.20**.
 
 Only **OPEN** / **PARTIAL** / **BLOCKED** / **PARKED** work lives here.
 Finished rows go to [`docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md`](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
@@ -19,6 +19,8 @@ Scenario: `assets/scenarios/tests/dam_valley_power_town.scenario.ron`.
 Charts: `charts/power/power_town/` (`*_network.png` overview + `*_grids.png` detail + primary zoom).
 **Close rule:** town playcheck numbers close a phase — not a lib test alone.
 
+**2-agent rule (12-09):** **one** chat owns §0 power (`entities/production/power/**`, attach/trips, town scenario, R6/R7 batch). The **other** stays on §1 parallel only — no shared files with power.
+
 ### Loop (every round)
 
 ```text
@@ -32,10 +34,10 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 |:---|:---|:---|
 | **PG-11** test town | **PARTIAL** | Orphan plant island (~3600) keeps live≥2; overload stage → PG-18 |
 | **PG-13** switching | **PARTIAL** | Same orphan-island proof; switch glyphs already on chart |
-| **PG-14** owners | **PARTIAL** | Owner ring colour on map markers (dump has `owners[]` + `interconnect_mw`) |
-| **PG-16** fuel gates MW | **PARTIAL** | `fuel_cover` gates MW + dump + dry dispatch; need cut-coal playcheck |
+| **PG-14** owners | **PARTIAL** | Owner ring on plant/load markers in `power_network_chart` (slot 0 blue / 1 orange). Confirm on next playcheck pack |
+| **PG-16** fuel gates MW | **PARTIAL** | Batch `20261209_182041`: `P1cCutCoal` coal `fuel_cover=0` / avail 0, gas disp~89. Close after event-ring fix + one more playcheck |
 | **PG-17** lights / ops | **PARTIAL** | Lights + ops strip read flow served/shed; need night town eye |
-| **PG-18** ratings + overload | **PARTIAL** | Code: xfmr **10 MVA** + attach uses RON yard ratings. Prior playcheck `tripped=0` (18 MVA / peak~11.5 MW). **Batch verify** |
+| **PG-18** ratings + overload | **PARTIAL** | Batch: `trips_total`≫0, yards trip at ~10.9/10 MVA. Ring was trip-flooded — dedupe/evict fix in flight |
 | **PG-20** AI grid keeping | **PARTIAL** | Repair-first + reclose + short→plant; need served>0.8 after strike |
 
 *(PG-12 + **PG-19 / R4** + **PG-15 / R5 DONE** 12-08 → done log.)*
@@ -44,18 +46,18 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 
 | Round | Focus | Exit |
 |:---|:---|:---|
-| **R6** | PG-16 → PG-17 → PG-18 | **CODE READY** — hold playtests; one batch below |
+| **R6** | PG-16 → PG-17 → PG-18 | **IN CODE** — sim-dt trips + yard trip dump/events; `SetPlantFuel` + `P1cCutCoal`; playtest every **5** code iters |
 | **R7** | PG-20 + final town playcheck + chart pack | **PARTIAL** — AI code in; fold into same batch if R6 green |
 
-### Playtest batch (run once when ready)
+### Playtest batch (every 5 code changes, not each tweak)
 
 One `playcheck --scene dam --scenario …/dam_valley_power_town.scenario.ron --charts power`:
 
 | Check | Pass if |
 |:---|:---|
-| **PG-18** `P1bOverload` | `tripped > 0` or overloaded yard/link in stage snap; xfmr `rating_mw=10` |
+| **PG-18** `P1bOverload` | `trips_total > 0` / trip events; xfmr `rating_mw=10` |
 | **PG-19** (regression) | `fire_strike.completed ≥ 2`; P2/P3 served drop; strip has `strike` |
-| **PG-16** | plants show `fuel_cover`; dry-path still lib-only until cut-coal step exists |
+| **PG-16** `P1cCutCoal` | coal `fuel_cover→0`; gas dispatch rises / coal available drops |
 | **PG-17** | night/ops still eye — optional same run dump `power_lights` if present |
 | **PG-20** | after strikes, AI repair/reclose evidence or honest residual |
 
@@ -65,6 +67,8 @@ One `playcheck --scene dam --scenario …/dam_valley_power_town.scenario.ron --c
 
 ## 1. Parallel next slices (no shared files)
 
+**Parallel agent picks one row; power agent does not touch these files.**
+
 | Lane | Next slice | Status | Owner files |
 |:---|:---|:---|:---|
 | **P0 — play UI** | **UI-7** eye pass (1280/1920/2560, day+night) | **OPEN** | `gui/hud`, `gui/style` |
@@ -72,12 +76,30 @@ One `playcheck --scene dam --scenario …/dam_valley_power_town.scenario.ron --c
 | **A — scale** | **PH-3** awake-only fire/sediment/off-road | **OPEN** | same |
 | **B — render** | **DX-3** GPU trees (U-2 cull shared) **or** **DX-4** debris | **OPEN** | `render/pixel_world` |
 | **D — units** | **U-3** military bodies per `FormationMember` **or** **U-5** targeted 2D bakes | **OPEN** | `presentation/`, combat |
-| **E — air** | AD-9 3-seed capture; PixelWorld coverage paint | **PARTIAL** | `combat/air_defense/` |
-| **F — drones** | **DR-3** production retooling by catalog id | **OPEN** | `combat/`, economy plants |
+| **E — air** | AD-9/11 CODE READY (batch eye) | **CODE READY** | `render/pixel_world/ballistics`, sim_review |
+| **F — drones** | **DR-4** faction variants (DR-3 CODE READY) | **OPEN** | `combat/air_vehicle_catalog`, doctrine |
 | **APS** | **S1/S2** promote gates + Studio vehicle refine (V2 engine bind already in `vehicle_atlas` / `truck_view`) | **PARTIAL** | APS Studio; `presentation/truck_view` |
-| **Ops** | Dam `perf.debug.*` baseline compare; bridge/powerhouse eye | **OPEN** | playcheck |
+| **Ops** | Dam `perf.debug.*` baseline compare; bridge/powerhouse eye | **OPEN** | playcheck (read-only vs power charts) |
 
 **Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-5).
+
+**Parallel code order:** see **§5.0** (AD → DR-3 → RL-10 → chain → DX/U…).
+
+### Parallel playtest batch (5) — one dam run, then review
+
+Not power’s town batch. Run when a parallel code slice asks for eye proof (or weekly):
+
+`playcheck --scene dam` (or seed 1234 chain scene) → score dump → check **all five**:
+
+| # | Check | Pass if |
+|:---|:---|:---|
+| 1 | **AD-9** bands | `capture_ad_bands.py` / playcheck `--scenario dam_flood_ad_{good,bad} --seeds 3` → score in band |
+| 2 | **AD-11** coverage | PixelWorld coverage rings + edge pills readable when AIR lens on |
+| 3 | **RD-8/9/10** | AI / storm / blast road behaviour in dump or stills |
+| 4 | **Congestion + grading** | dam dump shows congestion/grading fields non-empty or gap logged |
+| 5 | **Chain supply** | front deliveries move / `front_mean_supply` rises vs stall baseline ([handoff/chain_supply.md](handoff/chain_supply.md)) |
+
+Rule: **≤1 playcheck per parallel review**; always fill the table of five (pass / fail / skipped+why). Power agent uses §0 batch separately.
 
 ---
 
@@ -151,34 +173,36 @@ Lanes must not share files. Filtered lib test + dam playcheck for sim changes.
 | U-5 | Targeted 2D bakes | **OPEN** |
 | U-6 | Blender `module_vehicle` | **OPEN** |
 
-### 3f. #45 Air defence — residuals
+### 3f. #45 Air defence — [`plan_air_defense_v1.md`](plan_air_defense_v1.md)
 
-Core AD-0…AD-11 / AD-9 landed (plan). Still open:
+Core AD-0…AD-11 landed. **Code / capture queue (priority order):**
 
-| Item | Status |
-|:---|:---|
-| AD-9 3-seed good/bad scenario capture | **PARTIAL** |
-| PixelWorld coverage paint / off-screen edge pills (AD-11 residual) | **PARTIAL** |
-| Click-to-pan on air bodies; priority-asset picker (AD-6/8 residuals) | **PARTIAL** |
+| Pri | Id | Work | Status |
+|:---|:---|:---|:---|
+| 1 | AD-9 | 3-seed good/bad scenario capture → `ad_bands` | **CODE READY** — playcheck auto-scores; `capture_ad_bands.py`; batch verify in §1 table |
+| 2 | AD-11 | PixelWorld coverage paint + off-screen edge pills | **CODE READY** — PW rings via AirLensState; edge pills re-anchor; batch eye in §1 |
+| 3 | AD-6/8 | Click-to-pan on air bodies; priority-asset picker | **PARTIAL** |
 
 ### 3g. #46 Drones — [`plan_drone_families_v1.md`](plan_drone_families_v1.md)
 
-| Id | Slice | Status |
+**Code queue (plan order):** DR-3 → DR-4 → DR-7 → DR-5 → DR-8 → DR-6 → DR-9.
+
+| Pri | Id | Slice | Status |
+|:---|:---|:---|:---|
+| 1 | DR-3 | Production lines + retooling by catalog id | **CODE READY** — plant retool + mix; scenario `drones:`; TOE stamps catalog; pool gen-select residual |
+| 2 | DR-4 | Faction variants + catalogs | **PARTIAL** — `faction_variant_of` + prefs; doctrine/sortie wire residual |
+| 3 | DR-7 | Interceptor drones via AD kernel | **OPEN** |
+| 4 | DR-5 | EW (GNSS drift, link loss) | **OPEN** |
+| 5 | DR-8 | Bodies + FC picker | **OPEN** |
+| 6 | DR-6 | Glide munitions + aircraft release | **OPEN** |
+| 7 | DR-9 | AI arms race scoring | **OPEN** |
+
+### 3h. Voxel damage — [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md)
+
+| Id | Status | Route |
 |:---|:---|:---|
-| DR-3 | Production lines + retooling by catalog id | **OPEN** |
-| DR-4 | Faction variants + catalogs | **OPEN** |
-| DR-5 | EW (GNSS drift, link loss) | **OPEN** |
-| DR-6 | Glide munitions + aircraft release | **OPEN** |
-| DR-7 | Interceptor drones via AD kernel | **OPEN** |
-| DR-8 | Bodies + FC picker | **OPEN** |
-| DR-9 | AI arms race scoring | **OPEN** |
-
-### 3h. Voxel damage residual — [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md)
-
-| Id | Status |
-|:---|:---|
-| VD-1 eye pass (stills of every damage path) | **PARKED** (operator) |
-| Full rubble D-7 repair | **OPEN** (deferred) |
+| VD-1 eye pass | **PARKED** | Operator stills — not a code slice |
+| Full rubble D-7 repair | **DEFER** | Needs plan addendum before coding |
 
 ---
 
@@ -200,26 +224,53 @@ Core AD-0…AD-11 / AD-9 landed (plan). Still open:
 
 ## 5. Other open programs
 
-### 5.1 Roads / rail / chain
+### 5.0 Parallel code priority (non-power) — pick in order
 
-| Item | Status |
-|:---|:---|
-| Hands-on line tool check (operator) | **OPEN** |
-| Congestion + grading in dam dump | **OPEN** |
-| RD-8/9/10 in a real run (AI / storm / blasts) | **OPEN** (code done) |
-| Rail v2 — [`plan_rail_v2.md`](plan_rail_v2.md) | **OPEN** — start RL-10 dump → RL-2 blocks |
-| Shipping / barges / ports | **OPEN** — needs plan |
-| 3D road mesh v2 (bends, markings, shoulders, pads) | **PARTIAL** |
-| Auto LV service drop; full-width grading with side slopes | **OPEN** |
-| Chain supply: stalled trucks near front; wire `front_roads.rs`; personnel source — [handoff/chain_supply.md](handoff/chain_supply.md) | **OPEN** |
-| PC freeze watch (`tools/heavy.ps1` / `heavy_jobs.log`) | **WATCH** |
+Has a plan → code. No plan / PROPOSED only → §5.0b planning.
+
+| Pri | Slice | Plan | Next code step | Files |
+|:---|:---|:---|:---|:---|
+| 1 | **AD-9** capture | [`plan_air_defense_v1.md`](plan_air_defense_v1.md) | 3-seed good/bad → `score_ad_bands` (batch) | `tools/sim_review/capture_ad_bands.py` |
+| 2 | **AD-11** coverage | same | PixelWorld paint + edge pills | `render/pixel_world/ballistics.rs`, HUD pills |
+| 3 | **DR-3** retooling | [`plan_drone_families_v1.md`](plan_drone_families_v1.md) | Production lines by catalog id | `combat/`, economy plants |
+| 4 | **RL-10** rail dump | [`plan_rail_v2.md`](plan_rail_v2.md) / [handoff/rail_v2.md](handoff/rail_v2.md) | Dump section → then RL-2 blocks | `systems/navigation/`, dump |
+| 5 | **Chain supply** stall | [handoff/chain_supply.md](handoff/chain_supply.md) | Eye front deliveries; finish stall/road residuals | `economy/logistics/`, `front_roads` |
+| 6 | **DX-3** / **DX-4** | [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) | GPU trees or debris | `render/pixel_world` |
+| 7 | **U-3** / **U-5** | [`plan_3d_units_v1.md`](plan_3d_units_v1.md) | Military bodies or 2D bakes | `presentation/` |
+| 8 | **Road mesh v2** | [`plan_roads_v1.md`](plan_roads_v1.md) | Bends / markings / shoulders | `render/pixel_world/road*` |
+| 9 | **AD-6/8** UI | plan_air_defense | Click-to-pan + priority picker | `gui/`, AD |
+| 10 | **APS S1/S2** | [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | Promote gates + Studio tab; U-5 for sheets | APS / `presentation/` |
+
+### 5.0b Planning stage (do not code until adopted)
+
+| Item | Why | Next |
+|:---|:---|:---|
+| Shipping / barges / ports | [`plan_shipping_v1.md`](plan_shipping_v1.md) is **PROPOSED** — adopt + first slice card | `@planner` adopt → then code |
+| Auto LV service drop + full-width grading | Scattered residual; needs one roads slice card | Attach to `plan_roads_v1` or new short plan |
+| Full rubble D-7 repair | Deferred in voxel plan | Plan addendum |
+| Hands-on line tool check | Operator-only | Park until human session |
+| VD-1 eye pass | Operator stills | Parked |
+| PC freeze watch | Ops WATCH | Keep log; not a feature slice |
+
+### 5.1 Roads / rail / chain — status map
+
+| Item | Route | Status |
+|:---|:---|:---|
+| Congestion + grading in dam dump | **Playtest batch** | **OPEN** |
+| RD-8/9/10 in a real run | **Playtest batch** (code done) | **OPEN** |
+| Rail v2 RL-10 → RL-2 | **Code pri 4** | **OPEN** |
+| 3D road mesh v2 | **Code pri 8** | **PARTIAL** |
+| Chain supply stall / front roads | **Code pri 5** + batch eye | **OPEN** — handoff; mild-heat fix landed |
+| Hands-on line tool | **Planning / operator** | **OPEN** |
+| Shipping | **Planning 5.0b** | PROPOSED plan exists |
+| Auto LV + grading slopes | **Planning 5.0b** | **OPEN** |
 
 ### 5.2 Artist Studio vehicles
 
-| Phase | Status |
-|:---|:---|
-| V1 vehicle family | **PARTIAL** — ural/bus sheets → #44 U-5; civ `night_e16` off-catalog |
-| S1–S2 refine | **PARTIAL** — promote gates + Studio vehicle tab polish (V2 engine bind → done log) |
+| Phase | Route | Status |
+|:---|:---|:---|
+| V1 family sheets | → **U-5** (code pri 7) | **PARTIAL** — ural/bus in; civ `night_e16` off-catalog |
+| S1–S2 refine | **Code pri 10** | **PARTIAL** — promote gates + Studio polish |
 
 ### 5.3 Ref-books — [`plan_ref_books_defer_unlock_v1.md`](plan_ref_books_defer_unlock_v1.md)
 

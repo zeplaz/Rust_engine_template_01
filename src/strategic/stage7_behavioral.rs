@@ -91,18 +91,6 @@ impl Plugin for Stage7BehavioralPlugin {
     }
 }
 
-/// Retired production seed — fake PLACEHOLDER beliefs + scripted corridor commands.
-/// Lib / acceptance proofs use [`seed_stage7_behavioral_m2_lib_proof`] instead.
-#[deprecated(note = "removed from OnEnter(Simulation); do not reintroduce fake play seeds")]
-pub fn seed_stage7_behavioral_sim_session(
-    queue: ResMut<StrategicCommandQueue>,
-    _beliefs: ResMut<Stage7BeliefState>,
-    mut witness: ResMut<Stage7BehavioralState>,
-) {
-    // Keep witness rollup if real orders already exist; never invent beliefs or commands.
-    ensure_stage7_m4_play_witness_fields(&queue, &mut witness);
-}
-
 /// Witness-only M4 play rollup — sync wired flag when strategic queue has pending dispatches.
 pub fn ensure_stage7_m4_play_witness_fields(
     queue: &StrategicCommandQueue,

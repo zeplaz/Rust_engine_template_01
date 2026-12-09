@@ -40,7 +40,8 @@ use crate::terrain::generation::hydrology::{
 };
 use crate::render::{TileWorldFallbackRasterDirty, WaterSurfaceVisualCatalog, ChunkFireEntityIndex};
 use crate::terrain::generation::world_gen_diagnostics::{
-    summary_line, write_world_gen_debug_report, WorldGenLastDebugReport, WorldGenRunTiming,
+    summary_line, write_world_gen_debug_report, WorldGenDebugReportArgs, WorldGenLastDebugReport,
+    WorldGenRunTiming,
 };
 use crate::terrain::material::TagSet;
 use crate::terrain::world_map_scale::{
@@ -683,26 +684,26 @@ fn finalize_world_gen_job(
     let profile_str = format!("{:?}", p.height_noise_profile);
     let region_str = format!("{:?}", p.region_method);
 
-    match write_world_gen_debug_report(
-        &phase_str,
-        p.seed,
-        p.num_regions,
-        &region_str,
-        p.noise_scale,
-        p.noise_octaves,
-        &profile_str,
-        p.island_mode,
-        p.island_falloff,
-        p.river_count,
-        p.lake_count,
-        p.width,
-        p.height,
-        &p.map_scale,
-        &job.timing,
-        &job.height_grid,
-        &job.biome_counts,
+    match write_world_gen_debug_report(&WorldGenDebugReportArgs {
+        phase: &phase_str,
+        seed: p.seed,
+        num_regions: p.num_regions,
+        region_method: &region_str,
+        noise_scale: p.noise_scale,
+        noise_octaves: p.noise_octaves,
+        height_noise_profile: &profile_str,
+        island_mode: p.island_mode,
+        island_falloff: p.island_falloff,
+        river_count: p.river_count,
+        lake_count: p.lake_count,
+        width: p.width,
+        height: p.height,
+        map_scale: &p.map_scale,
+        timing: &job.timing,
+        height_grid: &job.height_grid,
+        biome_counts: &job.biome_counts,
         hydro,
-    ) {
+    }) {
         Ok((path, report)) => {
             last_debug.path = Some(path.clone());
             last_debug.summary_one_line = summary_line(&path, &report);

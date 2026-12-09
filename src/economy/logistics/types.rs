@@ -262,12 +262,8 @@ impl ThroughputSolverState {
     }
 
     pub fn clear_tick(&mut self) {
-        for v in &mut self.load {
-            *v = 0.0;
-        }
-        for v in &mut self.reserved {
-            *v = 0.0;
-        }
+        self.load.fill(0.0);
+        self.reserved.fill(0.0);
     }
 }
 

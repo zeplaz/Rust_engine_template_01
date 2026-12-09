@@ -59,15 +59,14 @@ pub fn wash_moves(field: &SurfaceWaterField, delta: &GroundDeltaBook, dt_s: f32)
             }
             // Loose cover first; compacted fill below it only under faster water, and slower.
             let mut take = ((v - WASH_THRESHOLD_M_S) * WASH_RATE_M_PER_S * dt_s).min(loose);
-            if take < loose || loose <= 0.01 {
-                if v > COMPACTED_WASH_THRESHOLD_M_S && compacted > 0.0 {
+            if (take < loose || loose <= 0.01)
+                && v > COMPACTED_WASH_THRESHOLD_M_S && compacted > 0.0 {
                     let core = (v - COMPACTED_WASH_THRESHOLD_M_S)
                         * WASH_RATE_M_PER_S
                         * COMPACTED_WASH_RATE_FACTOR
                         * dt_s;
                     take += core.min(compacted);
                 }
-            }
             let take = take.min(WASH_MAX_PER_TICK_M);
             if take <= 1e-4 {
                 continue;
@@ -133,7 +132,7 @@ mod tests {
         let mut f = SurfaceWaterField::default();
         f.allocate(0, 0, 4, 4, vec![100.0; 16], 0.0);
         let mut book = GroundDeltaBook { width: 4, height: 4, delta_m: vec![0.0; 16], compacted_m: vec![0.0; 16], revision: 0 };
-        book.delta_m[1 * 4 + 1] = 2.0; // rubble heap at (1,1)
+        book.delta_m[4 + 1] = 2.0; // rubble heap at (1,1)
         let i = f.idx(1, 1);
         f.depth_m[i] = 1.0;
         // Strong flow toward -z (downstream): north-face fluxes negative.
@@ -156,7 +155,7 @@ mod tests {
         let mut f = SurfaceWaterField::default();
         f.allocate(0, 0, 4, 4, vec![100.0; 16], 0.0);
         let mut book = GroundDeltaBook { width: 4, height: 4, delta_m: vec![0.0; 16], compacted_m: vec![0.0; 16], revision: 0 };
-        let c = 1 * 4 + 1;
+        let c = 4 + 1;
         book.delta_m[c] = 6.0;
         book.compacted_m[c] = 6.0; // embankment, no loose cover
         let i = f.idx(1, 1);

@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn rule_set_loader_extensions() {
-        let loader = RuleSetLoader::default();
+        let loader = RuleSetLoader;
         assert!(loader.extensions().contains(&"material_rules.ron"));
     }
 }

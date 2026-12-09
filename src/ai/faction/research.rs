@@ -35,7 +35,7 @@ pub fn ai_research_pick_system(
         let slot = c.slot;
         let due = last_pick
             .get(&slot)
-            .map_or(true, |s| clock.steps >= s.saturating_add(AI_RESEARCH_PICK_INTERVAL_STEPS));
+            .is_none_or(|s| clock.steps >= s.saturating_add(AI_RESEARCH_PICK_INTERVAL_STEPS));
         if !due {
             continue;
         }

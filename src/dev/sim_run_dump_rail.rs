@@ -78,7 +78,9 @@ impl RailTrackSeries {
             };
             let len = if from == to { 0.0 } else { leg_m(from, to).unwrap_or(0.0) };
             // RD-7: one token per line; the hold is at the leg's yard signal.
-            let held = v.signal_hold.then(|| (format!("{}-{}", from.0, to.0), "line_token"));
+            let held = sim.rail_hold(v.id).map(|h| (h.at.label(), h.cause.label())).or_else(|| {
+                v.signal_hold.then(|| (format!("{}-{}", from.0, to.0), "line_token"))
+            });
             if let Some((at, cause)) = &held {
                 *self.holds.entry((at.clone(), (*cause).to_string())).or_default() += 1;
                 if f <= 0.0 {
@@ -92,6 +94,8 @@ impl RailTrackSeries {
         }
         push(&mut self.yard_queue, json!([tick, queue]));
         push(&mut self.mode_share, json!([tick, share]));
+        let blocks: Vec<_> = sim.rail_board.occupied().map(|(k, t)| json!([k.label(), t.0])).collect();
+        push(&mut self.blocks, json!([tick, blocks]));
     }
 
     /// The `rail_track` dump section.

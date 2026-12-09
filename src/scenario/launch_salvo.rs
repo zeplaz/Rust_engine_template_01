@@ -31,6 +31,24 @@ struct ActiveSalvo {
     manoeuvre_amp_m: f32,
 }
 
+/// Inputs for [`LaunchSalvoBook::schedule_ex`] (helper — not a system).
+pub struct SalvoScheduleArgs {
+    pub faction_slot: u8,
+    pub origin_m: Vec2,
+    pub target_m: Vec2,
+    pub class_id: String,
+    pub class: FlightClass,
+    pub speed_m_per_step: f32,
+    pub blast_radius_m: f32,
+    pub peak_damage: f32,
+    pub penetration_m: f32,
+    pub count: u32,
+    pub interval_s: u32,
+    pub now_step: u64,
+    pub is_decoy: bool,
+    pub manoeuvre_amp_m: f32,
+}
+
 /// Pending scripted / AI salvos drained one round at a time on [`SimStepClock`].
 #[derive(Resource, Default, Debug)]
 pub struct LaunchSalvoBook {
@@ -54,11 +72,11 @@ impl LaunchSalvoBook {
         interval_s: u32,
         now_step: u64,
     ) {
-        self.schedule_ex(
+        self.schedule_ex(SalvoScheduleArgs {
             faction_slot,
             origin_m,
             target_m,
-            class_id,
+            class_id: class_id.into(),
             class,
             speed_m_per_step,
             blast_radius_m,
@@ -67,45 +85,28 @@ impl LaunchSalvoBook {
             count,
             interval_s,
             now_step,
-            false,
-            0.0,
-        );
+            is_decoy: false,
+            manoeuvre_amp_m: 0.0,
+        });
     }
 
     /// Schedule with AD-5 decoy / manoeuvre flags.
-    pub fn schedule_ex(
-        &mut self,
-        faction_slot: u8,
-        origin_m: Vec2,
-        target_m: Vec2,
-        class_id: impl Into<String>,
-        class: FlightClass,
-        speed_m_per_step: f32,
-        blast_radius_m: f32,
-        peak_damage: f32,
-        penetration_m: f32,
-        count: u32,
-        interval_s: u32,
-        now_step: u64,
-        is_decoy: bool,
-        manoeuvre_amp_m: f32,
-    ) {
-        let class_id = class_id.into();
+    pub fn schedule_ex(&mut self, args: SalvoScheduleArgs) {
         self.active.push(ActiveSalvo {
-            faction_slot,
-            origin_m,
-            target_m,
-            class_id,
-            class,
-            speed_m_per_step: speed_m_per_step.max(1.0),
-            blast_radius_m,
-            peak_damage,
-            penetration_m,
-            remaining: count.max(1),
-            interval_s: interval_s.max(1),
-            next_fire_step: now_step,
-            is_decoy,
-            manoeuvre_amp_m: manoeuvre_amp_m.max(0.0),
+            faction_slot: args.faction_slot,
+            origin_m: args.origin_m,
+            target_m: args.target_m,
+            class_id: args.class_id,
+            class: args.class,
+            speed_m_per_step: args.speed_m_per_step.max(1.0),
+            blast_radius_m: args.blast_radius_m,
+            peak_damage: args.peak_damage,
+            penetration_m: args.penetration_m,
+            remaining: args.count.max(1),
+            interval_s: args.interval_s.max(1),
+            next_fire_step: args.now_step,
+            is_decoy: args.is_decoy,
+            manoeuvre_amp_m: args.manoeuvre_amp_m.max(0.0),
         });
     }
 

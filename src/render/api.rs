@@ -16,8 +16,6 @@ pub use super::pipelines::power_night::{
     night_read_active, point_near_any, site_night_dim, window_glow_alpha,
     PowerNightDistrictPresentation,
 };
-pub use super::pipelines::power_map_overlay_draw::{
-    paint_stroke_line, };
 pub use super::core::terrain_render_authority::{
     resolve_sim_default_authority, terrain_cpu_fallback_env_forced, TerrainRenderAuthority,
     TerrainRenderAuthorityPlugin,
@@ -172,8 +170,7 @@ pub use super::extraction::visual_domain_snapshots::{
     fill_logistics_snapshot, fill_minimap_unit_markers_from_formations,
     fill_minimap_unit_markers_from_logistics, publish_ecology_visual_snapshot,
     publish_logistics_visual_snapshot, publish_minimap_operational_unit_markers_system,
-    seed_minimap_m2_logistics_construction_witness,
-    seed_minimap_m2_overlay_witness, seed_minimap_m3_fow_ew_witness,
+    seed_minimap_m2_logistics_construction_witness, seed_minimap_m2_overlay_witness,
     MinimapOperationalSnapshot, MINIMAP_UNIT_MARKER_SNAPSHOT_CAP,
 };
 

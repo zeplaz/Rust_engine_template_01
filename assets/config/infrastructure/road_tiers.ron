@@ -46,6 +46,7 @@
         // Truck <-> train transfer at a yard (s per load); paid at both yards, so rail wins only
         // where the line is long enough to earn it back (see charts/logistics_modes/).
         transfer_s: 90.0,
+        block_m: 1500.0,
     ),
     // RD-8 AI factions: one infrastructure decision per `interval_s` sim seconds. Clear rubble
     // near their sites, upgrade roads at v/c >= `upgrade_vc`, pave legs mostly off-road, and

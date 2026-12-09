@@ -218,6 +218,15 @@ pub enum ScenarioStep {
         /// true = close (conduct), false = open.
         close: bool,
     },
+    /// PG-16 — stamp thermal [`crate::entities::production::power::components::Fuel`] cover on
+    /// plants of `owner_slot` (haul-cut proof). `plant_type`: `Coal` / `Gas` / …; omit = all thermal.
+    /// `cover` 1.0 = full tank, 0.0 = dry (dispatch skips / MW gates).
+    SetPlantFuel {
+        owner_slot: u8,
+        #[serde(default)]
+        plant_type: Option<String>,
+        cover: f32,
+    },
 }
 
 fn default_tie_stand_built() -> bool {

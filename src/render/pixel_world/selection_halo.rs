@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(outer, RING_SEGMENTS * 2);
         for p in &buf.positions {
             let r = Vec2::new(p[0] - 10.0, -p[2] - 10.0).length();
-            assert!(r >= RING_MID - 1e-3 && r <= RING_OUT + 1e-3);
+            assert!((RING_MID - 1e-3..=RING_OUT + 1e-3).contains(&r));
             assert!((p[1] - 2.0).abs() < 1e-6);
         }
     }

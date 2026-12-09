@@ -648,11 +648,10 @@ pub fn chunk_fire_overlay_tick(
                     - h * wx.snow_depth * 0.08 * dt_e)
                     .clamp(0.0, 1.0);
                 // Combustion: a cell that is lit (past the spread threshold) with fuel left holds a steady burn.
-                if nh >= SPREAD_HEAT_MIN && !exhausted {
-                    if nh < target {
+                if nh >= SPREAD_HEAT_MIN && !exhausted
+                    && nh < target {
                         nh = (nh + (target - nh) * BURN_HEAT_RISE * dt_e).min(target);
                     }
-                }
                 // Dust floor only: deposits and diffusion are per-second rates, so a cell being heated gains a few
                 // thousandths per tick and must be allowed to accumulate toward the spread threshold.
                 if nh < 0.001 {
@@ -1184,9 +1183,7 @@ mod link_tests {
 
     fn grid() -> (ChunkCellMatrix, ChunkFireOverlay) {
         let mut matrix = ChunkCellMatrix::new(UVec2::new(3, 3));
-        for elev in &mut matrix.elevation {
-            *elev = 1.0;
-        }
+        matrix.elevation.fill(1.0);
         let n = 9usize;
         let overlay = ChunkFireOverlay {
             heat: vec![0.0; n],
@@ -1321,9 +1318,7 @@ mod link_tests {
         let n = 64usize;
         let mk = || {
             let mut matrix = ChunkCellMatrix::new(size);
-            for e in &mut matrix.elevation {
-                *e = 1.0;
-            }
+            matrix.elevation.fill(1.0);
             let overlay = ChunkFireOverlay {
                 heat: vec![0.0; n],
                 fuel: vec![0.4; n],

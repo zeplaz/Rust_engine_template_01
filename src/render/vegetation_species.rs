@@ -9,9 +9,10 @@
 //!        └─ PixelWorld3D    `pixel_world::layers`        : stacked voxel tiers
 //! ```
 //!
-//! This module owns **no sim state** and writes nothing: species is a pure function of cell data and the
-//! authoring table (`assets/configs/ecology/veg_species_v1.ron`), so it needs no second writer and stays
-//! deterministic. It is not part of `VoxelMassing` (`massing_columns`); flora never enters that surface.
+//! This module owns **no sim state**. Species is a pure function of cell data, the authoring table
+//! (`assets/configs/ecology/veg_species_v1.ron`), and the world seed mixed into that table's salt
+//! by `bind_species_noise_to_world_seed` (the one runtime writer of the salt). It is not part of
+//! `VoxelMassing` (`massing_columns`); flora never enters that surface.
 //! New species and shapes are RON rows, not code.
 
 use std::path::PathBuf;
@@ -154,10 +155,24 @@ struct VegSpeciesRon {
 /// The authoring table. Inserted once by the extract plugin; every consumer reads it.
 #[derive(Resource, Clone, Debug)]
 pub struct VegSpeciesTable {
+    /// Live noise salt. Equals [`Self::authoring_seed`] until a world seed is mixed in.
     pub seed: u32,
+    /// Salt from the species table. Never rewritten, so a world rebind does not stack.
+    pub authoring_seed: u32,
     pub patch_tiles: f32,
     pub maturity: MaturityScales,
     pub species: Vec<SpeciesDef>,
+}
+
+/// Noise salt for one world. `world == 0` keeps the authoring salt (tests, unset saves).
+#[must_use]
+pub fn species_noise_seed(authoring: u32, world: u64) -> u32 {
+    if world == 0 {
+        return authoring;
+    }
+    let lo = world as u32;
+    let hi = (world >> 32) as u32;
+    authoring ^ mix32(lo) ^ mix32(hi.wrapping_mul(0x9E37_79B1))
 }
 
 fn mix32(mut x: u32) -> u32 {
@@ -202,6 +217,7 @@ impl VegSpeciesTable {
         let ron: VegSpeciesRon = ron::from_str(text).map_err(|e| format!("veg species RON parse: {e}"))?;
         let table = Self {
             seed: ron.seed,
+            authoring_seed: ron.seed,
             patch_tiles: ron.patch_tiles,
             maturity: ron.maturity,
             species: ron.species,
@@ -411,6 +427,26 @@ mod tests {
         assert!(VegSpeciesTable::from_ron(&ok.replace("tiers: 3,", "tiers: 9,")).is_err());
         assert!(VegSpeciesTable::from_ron(&ok.replace("id: \"birch\"", "id: \"oak\"")).is_err());
         assert!(VegSpeciesTable::from_ron("(").is_err());
+    }
+
+    #[test]
+    fn species_noise_follows_the_world_seed() {
+        let authoring = VegSpeciesTable::default().authoring_seed;
+        let a = species_noise_seed(authoring, 1234);
+        let b = species_noise_seed(authoring, 77);
+        assert_ne!(a, authoring);
+        assert_ne!(a, b);
+        assert_eq!(species_noise_seed(authoring, 0), authoring);
+        let mut left = VegSpeciesTable::default();
+        let mut right = VegSpeciesTable::default();
+        left.seed = a;
+        right.seed = b;
+        let w = weights(|w| w.temperate = 1.0);
+        let differ = (0..48).any(|i| {
+            left.species_for_cell(IVec2::new(i, 3), &w, 0.5, 0.5)
+                != right.species_for_cell(IVec2::new(i, 3), &w, 0.5, 0.5)
+        });
+        assert!(differ, "two world seeds must not paint the same stand");
     }
 
     #[test]

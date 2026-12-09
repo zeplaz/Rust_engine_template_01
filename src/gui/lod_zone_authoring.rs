@@ -276,7 +276,7 @@ pub fn refresh_lod_zone_registry(
     {
         return;
     }
-    *last_refresh_frame = frame.0 as u32;
+    *last_refresh_frame = frame.0;
     let chunk_tiles = tiles_per_chunk(&chunks);
     let settlement_rows: Vec<SettlementSite> = settlements.iter().cloned().collect();
     let objective_rows: Vec<ScenarioObjectiveMarker> = objectives.iter().cloned().collect();

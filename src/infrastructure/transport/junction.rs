@@ -83,7 +83,7 @@ pub fn rebuild_junction_metadata(graph: &mut TransportGraph) {
             1 => JunctionKind::Endpoint,
             2 => JunctionKind::PassThrough,
             d => JunctionKind::Junction {
-                degree: d.min(u8::MAX as u8),
+                degree: d.min(u8::MAX),
             },
         };
         graph.nodes.insert(

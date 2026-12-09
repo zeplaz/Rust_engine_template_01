@@ -1,5 +1,6 @@
 //! Construction undo stack (Round 2 — Wave C).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::economy::activation::BuildingDefinitionRef;
@@ -115,7 +116,7 @@ pub fn finalize_site_history_records(
     if history.pending_sites.is_empty() {
         return;
     }
-    let pending: Vec<_> = history.pending_sites.drain(..).collect();
+    let pending: Vec<_> = std::mem::take(&mut history.pending_sites);
     for p in pending {
         for (entity, planned) in sites.iter() {
             if planned.origin == p.origin {
@@ -132,24 +133,63 @@ pub fn finalize_site_history_records(
     }
 }
 
+/// Transport topology writers for construction undo.
+#[derive(SystemParam)]
+pub struct UndoTransportWriters<'w> {
+    roads: ResMut<'w, CorridorNetwork>,
+    topology: ResMut<'w, TransportTopology>,
+    fields: ResMut<'w, TransportFieldStore>,
+    directory: ResMut<'w, TransportEdgeDirectory>,
+    corridor_book: ResMut<'w, CorridorConstructionBook>,
+}
+
+/// Site / zone / marker entity queries for undo despawn.
+#[derive(SystemParam)]
+pub struct UndoEntityQueries<'w, 's> {
+    overlays: Query<'w, 's, &'static mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
+    road_markers: Query<'w, 's, Entity, With<SimRoadSegmentMarker>>,
+    rail_markers: Query<'w, 's, Entity, With<SimRailSegmentMarker>>,
+    sites: Query<'w, 's, Entity, With<ConstructionSite>>,
+    zones: Query<'w, 's, Entity, With<Zone>>,
+}
+
+/// History + site book + commit events for undo.
+#[derive(SystemParam)]
+pub struct UndoHistoryState<'w> {
+    history: ResMut<'w, ConstructionHistory>,
+    site_events: MessageWriter<'w, CommitConstructionSiteEvent>,
+    book: ResMut<'w, SiteConstructionBook>,
+    params: Res<'w, WorldGenParams>,
+}
+
 pub fn construction_undo_input_system(
     keyboard: Res<ButtonInput<KeyCode>>,
-    mut history: ResMut<ConstructionHistory>,
-    mut site_events: MessageWriter<CommitConstructionSiteEvent>,
     mut commands: Commands,
-    mut roads: ResMut<CorridorNetwork>,
-    mut book: ResMut<SiteConstructionBook>,
-    mut topology: ResMut<TransportTopology>,
-    mut fields: ResMut<TransportFieldStore>,
-    mut directory: ResMut<TransportEdgeDirectory>,
-    mut corridor_book: ResMut<CorridorConstructionBook>,
-    mut overlays: Query<&mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
-    params: Res<WorldGenParams>,
-    road_markers: Query<Entity, With<SimRoadSegmentMarker>>,
-    rail_markers: Query<Entity, With<SimRailSegmentMarker>>,
-    sites: Query<Entity, With<ConstructionSite>>,
-    zones: Query<Entity, With<Zone>>,
+    hist: UndoHistoryState,
+    transport: UndoTransportWriters,
+    entities: UndoEntityQueries,
 ) {
+    let UndoHistoryState {
+        mut history,
+        mut site_events,
+        mut book,
+        params,
+    } = hist;
+    let UndoTransportWriters {
+        mut roads,
+        mut topology,
+        mut fields,
+        mut directory,
+        mut corridor_book,
+    } = transport;
+    let UndoEntityQueries {
+        mut overlays,
+        road_markers,
+        rail_markers,
+        sites,
+        zones,
+    } = entities;
+
     let ctrl = keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
     if !ctrl || !keyboard.just_pressed(KeyCode::KeyZ) {
         return;
@@ -201,29 +241,53 @@ pub fn construction_undo_input_system(
     }
 }
 
+/// Redo-specific site query + history writers.
+#[derive(SystemParam)]
+pub struct RedoHistoryState<'w, 's> {
+    history: ResMut<'w, ConstructionHistory>,
+    _site_events: MessageWriter<'w, CommitConstructionSiteEvent>,
+    params: Res<'w, WorldGenParams>,
+    road_markers: Query<'w, 's, Entity, With<super::construction_pipeline::SimRoadSegmentMarker>>,
+    rail_markers: Query<'w, 's, Entity, With<super::construction_pipeline::SimRailSegmentMarker>>,
+    sites: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static ConstructionSite,
+            &'static PlannedSite,
+            &'static SiteFootprint,
+            Option<&'static BuildingDefinitionRef>,
+        ),
+    >,
+    _zones: Query<'w, 's, Entity, With<Zone>>,
+    overlays: Query<'w, 's, &'static mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
+}
+
 pub fn construction_redo_input_system(
     keyboard: Res<ButtonInput<KeyCode>>,
-    mut history: ResMut<ConstructionHistory>,
     mut commands: Commands,
-    mut roads: ResMut<CorridorNetwork>,
-    mut topology: ResMut<TransportTopology>,
-    mut fields: ResMut<TransportFieldStore>,
-    mut directory: ResMut<TransportEdgeDirectory>,
-    mut corridor_book: ResMut<CorridorConstructionBook>,
-    mut overlays: Query<&mut NetworkDirtyMask, With<ChunkStrategicOverlay>>,
-    _site_events: MessageWriter<CommitConstructionSiteEvent>,
-    params: Res<WorldGenParams>,
-    road_markers: Query<Entity, With<super::construction_pipeline::SimRoadSegmentMarker>>,
-    rail_markers: Query<Entity, With<super::construction_pipeline::SimRailSegmentMarker>>,
-    sites: Query<(
-        Entity,
-        &ConstructionSite,
-        &PlannedSite,
-        &SiteFootprint,
-        Option<&BuildingDefinitionRef>,
-    )>,
-    _zones: Query<Entity, With<Zone>>,
+    transport: UndoTransportWriters,
+    hist: RedoHistoryState,
 ) {
+    let UndoTransportWriters {
+        mut roads,
+        mut topology,
+        mut fields,
+        mut directory,
+        mut corridor_book,
+    } = transport;
+    let RedoHistoryState {
+        mut history,
+        _site_events,
+        params,
+        road_markers,
+        rail_markers,
+        sites,
+        _zones,
+        mut overlays,
+    } = hist;
+
     let ctrl = keyboard.pressed(KeyCode::ControlLeft) || keyboard.pressed(KeyCode::ControlRight);
     if !ctrl || !keyboard.just_pressed(KeyCode::KeyY) {
         return;

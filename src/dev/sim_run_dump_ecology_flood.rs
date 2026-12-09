@@ -135,7 +135,7 @@ pub fn dump_ecology_flood_section(
     }
     // Thinned history: every `stride`-th sample; halve (and double the stride) when full.
     state.stride = state.stride.max(1);
-    if state.samples % state.stride == 0 {
+    if state.samples.is_multiple_of(state.stride) {
         state.history.push(snap.clone());
         if state.history.len() > HISTORY_MAPS_CAP {
             let kept: Vec<Value> = state.history.iter().step_by(2).cloned().collect();

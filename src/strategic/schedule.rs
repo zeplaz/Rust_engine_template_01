@@ -33,7 +33,7 @@ impl StrategicOverlayCouplingScratch {
     #[inline]
     pub fn dormant_global_refresh(&self) -> bool {
         self.dormant_refresh_interval > 0
-            && self.frame_counter % self.dormant_refresh_interval == 0
+            && self.frame_counter.is_multiple_of(self.dormant_refresh_interval)
     }
 }
 

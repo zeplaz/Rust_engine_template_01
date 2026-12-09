@@ -969,24 +969,55 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
 }
 
 
+/// Graph / nav / directory reads for route refresh.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct RouteRefreshNavReads<'w> {
+    graph: Option<Res<'w, LogisticsGraph>>,
+    nav: Res<'w, TransportNavExport>,
+    directory: Res<'w, TransportEdgeDirectory>,
+    cost_cache: Option<Res<'w, TransportCostCache>>,
+    construction_rev: Option<Res<'w, ConstructionWorldRevision>>,
+    forecast: Option<Res<'w, LogisticsCostForecastBook>>,
+    nav_field: Option<Res<'w, crate::compute::NavFieldFrame>>,
+    clock: Option<Res<'w, crate::systems::sim_control::SimStepClock>>,
+}
+
+/// Route cache / path / flow / diagnostics writers for refresh.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct RouteRefreshWriters<'w> {
+    dirty_tiles: ResMut<'w, LogisticsRouteDirtyTiles>,
+    route_cache: ResMut<'w, RouteCache>,
+    path_store: ResMut<'w, RoutePathStore>,
+    flow: ResMut<'w, crate::economy::resource_flow::ResourceFlowRegistry>,
+    diagnostics: ResMut<'w, super::types::LogisticsDiagnostics>,
+    runtime: Option<ResMut<'w, super::types::LogisticsThroughputStats>>,
+}
+
 pub fn refresh_resource_flow_routes_system(
-    graph: Option<Res<LogisticsGraph>>,
-    nav: Res<TransportNavExport>,
-    directory: Res<TransportEdgeDirectory>,
-    cost_cache: Option<Res<TransportCostCache>>,
-    construction_rev: Option<Res<ConstructionWorldRevision>>,
-    mut dirty_tiles: ResMut<LogisticsRouteDirtyTiles>,
-    forecast: Option<Res<LogisticsCostForecastBook>>,
-    nav_field: Option<Res<crate::compute::NavFieldFrame>>,
+    nav_reads: RouteRefreshNavReads,
     blocks: RouteHardBlocks,
-    clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
-    mut route_cache: ResMut<RouteCache>,
-    mut path_store: ResMut<RoutePathStore>,
-    mut flow: ResMut<crate::economy::resource_flow::ResourceFlowRegistry>,
-    mut diagnostics: ResMut<super::types::LogisticsDiagnostics>,
-    mut runtime: Option<ResMut<super::types::LogisticsThroughputStats>>,
+    writers: RouteRefreshWriters,
     portals: Query<(Entity, &FacilityPortal, &PlannedSite)>,
 ) {
+    let RouteRefreshNavReads {
+        graph,
+        nav,
+        directory,
+        cost_cache,
+        construction_rev,
+        forecast,
+        nav_field,
+        clock,
+    } = nav_reads;
+    let RouteRefreshWriters {
+        mut dirty_tiles,
+        mut route_cache,
+        mut path_store,
+        mut flow,
+        mut diagnostics,
+        mut runtime,
+    } = writers;
+
     let graph_rev = graph.as_ref().map(|g| g.revision).unwrap_or(0);
     let topo = topology_revision_u32(graph_rev, construction_rev.map(|r| r.revision).unwrap_or(0));
     let topo_changed = route_cache.topology_revision != topo;
@@ -1333,12 +1364,17 @@ mod nav10_tests {
         app.init_resource::<LogisticsDiagnostics>();
 
         refresh_routes(app.world_mut());
-        let path_store = app.world().resource::<RoutePathStore>().clone();
-        let cache = app.world().resource::<RouteCache>();
-        let path_a_before = cache.routes.get(&(from_a, to_a)).unwrap().path;
-        let path_b_before = cache.routes.get(&(from_b, to_b)).unwrap().path;
-        let slice_a_before: Vec<_> = path_store.edge_slice(path_a_before).to_vec();
-        let slice_b_before: Vec<_> = path_store.edge_slice(path_b_before).to_vec();
+        let (slice_a_before, slice_b_before, path_b_before) = {
+            let path_store = app.world().resource::<RoutePathStore>();
+            let cache = app.world().resource::<RouteCache>();
+            let path_a_before = cache.routes.get(&(from_a, to_a)).unwrap().path;
+            let path_b_before = cache.routes.get(&(from_b, to_b)).unwrap().path;
+            (
+                path_store.edge_slice(path_a_before).to_vec(),
+                path_store.edge_slice(path_b_before).to_vec(),
+                path_b_before,
+            )
+        };
         assert_eq!(slice_a_before, vec![TransportEdgeId(1)]);
         assert_eq!(slice_b_before, vec![TransportEdgeId(4)]);
 

@@ -44,6 +44,7 @@ impl Plugin for ScenarioRunnerPlugin {
                 super::tie_grids::run_tie_grids_step_system,
                 super::operate_switch::run_operate_switch_step_system,
                 super::operate_switch::resolve_pending_normally_open_tie_system,
+                super::set_plant_fuel::run_set_plant_fuel_step_system,
                 drain_script_steps,
             )
                 .chain()

@@ -690,41 +690,47 @@ pub fn build_adjust_modifiers_system(
     }
 }
 
-/// Commit active building ghost through the single [`CommitConstructionSiteEvent`] funnel.
-/// Returns true when a commit message was queued.
-fn try_commit_active_building_ghost(
-    tool: &ActiveBuildTool,
-    strip: &BuildStripState,
-    ghost: &mut BuildGhostState,
-    preview: &BuildPlacementPreview,
-    registry: &BuildingDefinitionRegistry,
-    session: &mut ActiveToolSession,
-    history: &mut ConstructionHistory,
-    events: &mut MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
+/// Tool / ghost / session context for [`try_commit_active_building_ghost`].
+struct CommitBuildingGhostCtx<'a> {
+    tool: &'a ActiveBuildTool,
+    strip: &'a BuildStripState,
+    ghost: &'a mut BuildGhostState,
+    preview: &'a BuildPlacementPreview,
+    registry: &'a BuildingDefinitionRegistry,
+    session: &'a mut ActiveToolSession,
+    history: &'a mut ConstructionHistory,
     actor: Entity,
     staging_enabled: bool,
     from_lmb: bool,
-    pulse: &mut PlaceFeedbackPulse,
+    pulse: &'a mut PlaceFeedbackPulse,
+}
+
+/// Commit active building ghost through the single [`CommitConstructionSiteEvent`] funnel.
+/// Returns true when a commit message was queued.
+fn try_commit_active_building_ghost(
+    ctx: &mut CommitBuildingGhostCtx<'_>,
+    events: &mut MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
     concrete_nodes: &mut Query<&mut ResourceFlowNode>,
     staging_stock: Option<&SiteStagingStock>,
     pending_staging: Option<&mut PendingSiteStagingDebits>,
 ) -> bool {
-    if staging_enabled {
+    if ctx.staging_enabled {
         return false;
     }
-    if !tool.tool.uses_two_click_place() {
+    if !ctx.tool.tool.uses_two_click_place() {
         return false;
     }
-    let Some(origin) = ghost.origin else {
+    let Some(origin) = ctx.ghost.origin else {
         return false;
     };
-    if !preview.report.allows_commit {
-        if preview.report.errors.iter().any(|e| {
+    if !ctx.preview.report.allows_commit
+        && ctx.preview.report.errors.iter().any(|e| {
             e == INSUFFICIENT_CONCRETE_ERROR
                 || e == INSUFFICIENT_STAGED_ERROR
                 || e == STOCK_IN_TRANSIT_ERROR
         }) {
-            if preview
+            if ctx
+                .preview
                 .report
                 .errors
                 .iter()
@@ -735,42 +741,49 @@ fn try_commit_active_building_ghost(
                 super::defense_staging_stock::note_blocked_no_stock();
             }
         }
-    }
-    let occupied = super::preview_commit_guard::report_is_footprint_occupied(&preview.report);
+    let occupied = super::preview_commit_guard::report_is_footprint_occupied(&ctx.preview.report);
     if !super::preview_commit_guard::may_queue_commit(
-        ghost.footprint.width,
-        ghost.footprint.depth,
-        preview.report.allows_commit,
+        ctx.ghost.footprint.width,
+        ctx.ghost.footprint.depth,
+        ctx.preview.report.allows_commit,
         occupied,
     ) {
         return false;
     }
 
     // Debit concrete on in-situ defense (wall/trench/bunker) before sole commit funnel.
-    if consume_concrete_on_wall_commit(tool.tool, ghost.footprint, concrete_nodes).is_err() {
+    if consume_concrete_on_wall_commit(ctx.tool.tool, ctx.ghost.footprint, concrete_nodes).is_err()
+    {
         return false;
     }
 
     // Deployable: enqueue staging debit (FreightDispatch applies try_debit) — never UI ResMut.
     if let (Some(stock), Some(pending)) = (staging_stock, pending_staging) {
-        if enqueue_deployable_staging_debit_on_commit(tool.tool, ghost.footprint, stock, pending)
-            .is_err()
+        if enqueue_deployable_staging_debit_on_commit(
+            ctx.tool.tool,
+            ctx.ghost.footprint,
+            stock,
+            pending,
+        )
+        .is_err()
         {
             return false;
         }
     } else if matches!(
-        tool.tool,
+        ctx.tool.tool,
         BuildTool::Defense(DefenseKind::DragonTeeth | DefenseKind::Minefield)
     ) {
         super::defense_staging_stock::note_blocked_no_stock();
         return false;
     }
 
-    let catalog_id = tool
+    let catalog_id = ctx
+        .tool
         .building_intent
         .as_ref()
         .and_then(|i| i.catalog_id.clone());
-    let placement = placement_snapshot_for_building(tool, registry, ghost, origin);
+    let placement =
+        placement_snapshot_for_building(ctx.tool, ctx.registry, ctx.ghost, origin);
     let pulse_tiles: Vec<(IVec2, f32)> = if let Some(ref snap) = placement {
         snap.weights
             .iter()
@@ -781,12 +794,17 @@ fn try_commit_active_building_ghost(
         use super::building_catalog::FootprintMatrix;
         let ox = origin.x as i32;
         let oz = origin.z as i32;
-        let matrix = tool
+        let matrix = ctx
+            .tool
             .building_intent
             .as_ref()
             .map(|i| i.footprint.clone())
             .unwrap_or_else(|| {
-                FootprintMatrix::from_size(ghost.footprint.width, ghost.footprint.depth, true)
+                FootprintMatrix::from_size(
+                    ctx.ghost.footprint.width,
+                    ctx.ghost.footprint.depth,
+                    true,
+                )
             });
         matrix
             .occupied_local_offsets()
@@ -794,33 +812,33 @@ fn try_commit_active_building_ghost(
             .map(|(dx, dz)| (IVec2::new(ox + dx as i32, oz + dz as i32), 1.0))
             .collect()
     };
-    let mut footprint = ghost.footprint;
+    let mut footprint = ctx.ghost.footprint;
     if let Some((w, d)) = super::preview_commit_guard::oriented_footprint(
         footprint.width,
         footprint.depth,
-        ghost.rotation_quarter_turns,
+        ctx.ghost.rotation_quarter_turns,
     ) {
         footprint.width = w;
         footprint.depth = d;
     }
     queue_commit_construction_site(
         events,
-        actor,
-        resolve_site_archetype(tool, registry, strip),
+        ctx.actor,
+        resolve_site_archetype(ctx.tool, ctx.registry, ctx.strip),
         origin,
         footprint,
         LayerType::Surface,
         catalog_id,
         placement,
     );
-    session.record_commit();
-    history.queue_site(origin);
-    if from_lmb {
+    ctx.session.record_commit();
+    ctx.history.queue_site(origin);
+    if ctx.from_lmb {
         note_lmb_commit();
     }
     // Disposable settle — after successful queue, before FSM unlock (charter DES-P3-PLACE-ANIM).
-    pulse.arm(pulse_tiles);
-    ghost.unlock_to_preview();
+    ctx.pulse.arm(pulse_tiles);
+    ctx.ghost.unlock_to_preview();
     true
 }
 
@@ -872,18 +890,20 @@ pub fn build_place_on_second_lmb_system(
     }
 
     let _ = try_commit_active_building_ghost(
-        commit.tool.as_ref(),
-        commit.strip.as_ref(),
-        commit.ghost.as_mut(),
-        commit.preview.as_ref(),
-        commit.registry.as_ref(),
-        commit.session.as_mut(),
-        commit.history.as_mut(),
+        &mut CommitBuildingGhostCtx {
+            tool: commit.tool.as_ref(),
+            strip: commit.strip.as_ref(),
+            ghost: commit.ghost.as_mut(),
+            preview: commit.preview.as_ref(),
+            registry: commit.registry.as_ref(),
+            session: commit.session.as_mut(),
+            history: commit.history.as_mut(),
+            actor: commit.actor.0,
+            staging_enabled: commit.staging.enabled,
+            from_lmb: true,
+            pulse: commit.pulse.as_mut(),
+        },
         &mut events,
-        commit.actor.0,
-        commit.staging.enabled,
-        true,
-        commit.pulse.as_mut(),
         &mut concrete_nodes,
         staging_stock.as_deref(),
         pending_staging.as_deref_mut(),
@@ -1017,18 +1037,20 @@ pub fn build_confirm_site_system(
     }
 
     let _ = try_commit_active_building_ghost(
-        commit.tool.as_ref(),
-        commit.strip.as_ref(),
-        commit.ghost.as_mut(),
-        commit.preview.as_ref(),
-        commit.registry.as_ref(),
-        commit.session.as_mut(),
-        commit.history.as_mut(),
+        &mut CommitBuildingGhostCtx {
+            tool: commit.tool.as_ref(),
+            strip: commit.strip.as_ref(),
+            ghost: commit.ghost.as_mut(),
+            preview: commit.preview.as_ref(),
+            registry: commit.registry.as_ref(),
+            session: commit.session.as_mut(),
+            history: commit.history.as_mut(),
+            actor: commit.actor.0,
+            staging_enabled: commit.staging.enabled,
+            from_lmb: false,
+            pulse: commit.pulse.as_mut(),
+        },
         &mut events,
-        commit.actor.0,
-        commit.staging.enabled,
-        false,
-        commit.pulse.as_mut(),
         &mut queries.p0(),
         staging_stock.as_deref(),
         pending_staging.as_deref_mut(),

@@ -1,3 +1,4 @@
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::collections::VecDeque;
 
@@ -186,24 +187,64 @@ pub fn gate_wait_until_reservoir_full_system(
     }
 }
 
+/// Sim control / clock / weather reads for script drain.
+#[derive(SystemParam)]
+pub struct ScriptDrainSimInputs<'w> {
+    host: ResMut<'w, EngineScriptHost>,
+    sim_control: ResMut<'w, SimControlState>,
+    sim_effect_queue: ResMut<'w, SimEffectQueue>,
+    clock: Option<Res<'w, SimStepClock>>,
+    stations: Option<Res<'w, WeatherPollingStations>>,
+    raster: Option<Res<'w, StrategicRasterConfig>>,
+    time_skip: Option<ResMut<'w, SlowDomainTimeSkip>>,
+}
+
+/// Player / catalog / barrier writers for script drain.
+#[derive(SystemParam)]
+pub struct ScriptDrainWorldActions<'w, 's> {
+    objective_entities: Query<'w, 's, Entity, With<ScenarioObjectiveMarker>>,
+    player_owner: Option<Res<'w, LocalPlayerOwner>>,
+    catalog: Option<Res<'w, BuildingDefinitionRegistry>>,
+    barrier_install: Option<ResMut<'w, BarrierInstallRequest>>,
+    barrier_breach: Option<ResMut<'w, BarrierBreachRequest>>,
+}
+
+/// Commit / dam / stage message writers for script drain.
+#[derive(SystemParam)]
+pub struct ScriptDrainMessages<'w> {
+    commit: MessageWriter<'w, crate::construction::PlacementCheckedCommitRequest>,
+    dam_control_req: MessageWriter<'w, DamControlRequest>,
+    stage_marks: MessageWriter<'w, super::ScenarioStageMarked>,
+}
+
 pub fn drain_script_steps(
     mut commands: Commands,
-    mut host: ResMut<EngineScriptHost>,
-    mut sim_control: ResMut<SimControlState>,
-    mut sim_effect_queue: ResMut<SimEffectQueue>,
-    clock: Option<Res<SimStepClock>>,
-    stations: Option<Res<WeatherPollingStations>>,
-    raster: Option<Res<StrategicRasterConfig>>,
-    objective_entities: Query<Entity, With<ScenarioObjectiveMarker>>,
-    mut time_skip: Option<ResMut<SlowDomainTimeSkip>>,
-    player_owner: Option<Res<LocalPlayerOwner>>,
-    catalog: Option<Res<BuildingDefinitionRegistry>>,
-    mut barrier_install: Option<ResMut<BarrierInstallRequest>>,
-    mut barrier_breach: Option<ResMut<BarrierBreachRequest>>,
-    mut commit: MessageWriter<crate::construction::PlacementCheckedCommitRequest>,
-    mut dam_control_req: MessageWriter<DamControlRequest>,
-    mut stage_marks: MessageWriter<super::ScenarioStageMarked>,
+    sim: ScriptDrainSimInputs,
+    world: ScriptDrainWorldActions,
+    messages: ScriptDrainMessages,
 ) {
+    let ScriptDrainSimInputs {
+        mut host,
+        mut sim_control,
+        mut sim_effect_queue,
+        clock,
+        stations,
+        raster,
+        mut time_skip,
+    } = sim;
+    let ScriptDrainWorldActions {
+        objective_entities,
+        player_owner,
+        catalog,
+        mut barrier_install,
+        mut barrier_breach,
+    } = world;
+    let ScriptDrainMessages {
+        mut commit,
+        mut dam_control_req,
+        mut stage_marks,
+    } = messages;
+
     if !host.running {
         return;
     }
@@ -272,6 +313,16 @@ pub fn drain_script_steps(
     if matches!(host.pending_steps.front(), Some(ScenarioStep::LaunchSalvo { .. })) {
         return;
     }
+    // Grid interconnectors run in `tie_grids` (power-line request funnel).
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::TieGrids { .. })) {
+        return;
+    }
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::OperateSwitch { .. })) {
+        return;
+    }
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::SetPlantFuel { .. })) {
+        return;
+    }
 
     let Some(step) = host.pending_steps.pop_front() else {
         host.execution_log.push("Scenario complete".into());
@@ -290,7 +341,10 @@ pub fn drain_script_steps(
         | ScenarioStep::StrikeOrder { .. }
         | ScenarioStep::StandingHaul { .. }
         | ScenarioStep::UnlockResearch { .. }
-        | ScenarioStep::LaunchSalvo { .. } => {}
+        | ScenarioStep::LaunchSalvo { .. }
+        | ScenarioStep::TieGrids { .. }
+        | ScenarioStep::OperateSwitch { .. }
+        | ScenarioStep::SetPlantFuel { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);
             host.execution_log.push(format!("SetSimSpeed: {:.1}x", sim_control.speed));

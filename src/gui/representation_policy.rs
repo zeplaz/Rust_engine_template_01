@@ -293,7 +293,7 @@ impl RepresentationResult {
         let gpu_budget = gpu_budget_from(&resolution, &extract_plan);
         let compute_budget = compute_budget_from(&resolution, &visibility, &inputs.compute_budget);
         let overlay_matrix = overlay_matrix_from(&overlay_policy, &inputs.overlay_policy);
-        let preview_policy = preview_policy_from(active_band, &inputs);
+        let preview_policy = preview_policy_from(active_band, inputs);
         let particle_policy = particle_policy_from(&gpu_budget, active_band);
         Self {
             stamp: sim_stamp,

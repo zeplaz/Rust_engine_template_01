@@ -106,11 +106,10 @@ pub fn nearest_road_node(
         let dx = world.x - tile.x as f32 - 0.5;
         let dz = world.z - tile.z as f32 - 0.5;
         let d2 = dx * dx + dz * dz;
-        if d2 <= radius * radius {
-            if best.map_or(true, |(bd, _)| d2 < bd) {
+        if d2 <= radius * radius
+            && best.is_none_or(|(bd, _)| d2 < bd) {
                 best = Some((d2, tile));
             }
-        }
     }
     best.map(|(_, t)| t)
 }

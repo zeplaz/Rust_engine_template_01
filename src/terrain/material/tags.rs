@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn tag_registry_loader_extensions() {
-        let loader = TagRegistryLoader::default();
+        let loader = TagRegistryLoader;
         assert!(loader.extensions().contains(&"tag_registry.json"));
         assert!(loader.extensions().contains(&"tag_registry.ron"));
     }

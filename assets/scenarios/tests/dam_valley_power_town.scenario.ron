@@ -69,7 +69,19 @@
         SetSimSpeed(speed: 30.0),
         SimAdvance(ticks: 120),
         MarkStage(name: "P1Tie"),
-        SimAdvance(ticks: 780),
+        // PG-18: load scale (/4) pushes mid-town demand over 40 MVA xfmrs — wait for the
+        // sustained-overload trip, then snap.
+        SimAdvance(ticks: 360),
+        MarkStage(name: "P1bOverload"),
+        SimAdvance(ticks: 180),
+        // PG-16: seed coal tanks full, then dry the player's coal — gas should pick up merit order.
+        SetPlantFuel(owner_slot: 0, plant_type: Some("Coal"), cover: 1.0),
+        SetPlantFuel(owner_slot: 1, plant_type: Some("Coal"), cover: 1.0),
+        SimAdvance(ticks: 60),
+        SetPlantFuel(owner_slot: 0, plant_type: Some("Coal"), cover: 0.0),
+        SimAdvance(ticks: 180),
+        MarkStage(name: "P1cCutCoal"),
+        SimAdvance(ticks: 120),
         // P2: knock the AI distribution transformer (plant nodes are not KO targets; large
         // blast is ~64 m — aim the yard, not the plant pad). Snap AFTER impact so charts
         // show the KO. Town then rides the closed tie.
@@ -80,6 +92,10 @@
         StrikeOrder(target_x: 404, target_z: 382, warhead: "large"),
         SimAdvance(ticks: 300),
         MarkStage(name: "P3StrikeTown"),
+        // PG-20: give AI repair / reclose / short→plant time before the final snap.
+        SetSimSpeed(speed: 40.0),
+        SimAdvance(ticks: 480),
+        MarkStage(name: "P4AiRecover"),
         Log(message: "PG-11 power town timeline complete"),
     ],
 )

@@ -13,7 +13,4 @@ pub struct MapToolbarConfig {
 
 pub fn map_toolbar() {}
 
-#[allow(dead_code)] // Called only from the retired world-preview egui toolbar.
-pub fn map_toolbar_preview_zoom() {}
-
 pub fn map_toolbar_minimap_zoom() {}

@@ -76,7 +76,7 @@ pub fn chunk_sim_lod_refresh(
             || wx.lightning_risk > 0.35
             || wx.wind_speed > 0.78;
         let active_fire = fire.heat > 0.12;
-        let calm_surface = mean_m.map_or(true, |m| m > 0.28);
+        let calm_surface = mean_m.is_none_or(|m| m > 0.28);
 
         *lod = if active_fire || intense_weather {
             ChunkSimLod::Active
