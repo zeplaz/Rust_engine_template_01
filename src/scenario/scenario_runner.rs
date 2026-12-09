@@ -59,5 +59,12 @@ impl Plugin for ScenarioRunnerPlugin {
                 .chain()
                 .after(SimControlSystemSet::AdvanceSimTick),
         );
+        // Latch Completed the same frame status flips; Delete applies next frame.
+        app.add_systems(
+            Update,
+            super::fire_strike::tally_scripted_strike_completions_system
+                .after(crate::combat::fire_mission::dispatch_strike_packages_system)
+                .before(crate::combat::fire_mission::gc::gc_one_shot_strike_packages_system),
+        );
     }
 }

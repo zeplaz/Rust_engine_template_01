@@ -3,6 +3,8 @@
 //! Same intent queue the fire panels write: Create → AddTarget → AssignAsset → Stage → Execute.
 //! Emit lands on [`StrikeOrderQueue`] via `emit_fire_mission_launches_system`.
 
+use std::collections::HashSet;
+
 use bevy::prelude::*;
 
 use crate::combat::fire_mission::{
@@ -24,7 +26,7 @@ fn scripted_strike_in_flight(
     intents: &StrikePackageIntentQueue,
     log: &FireStrikeLog,
 ) -> bool {
-    let Some(last) = log.0.last() else {
+    let Some(last) = log.rows.last() else {
         return false;
     };
     if !intents.intents.is_empty() {
@@ -55,7 +57,18 @@ pub struct FireStrikeRecord {
 
 /// Scripted fire strikes this run (dump / review).
 #[derive(Resource, Clone, Debug, Default)]
-pub struct FireStrikeLog(pub Vec<FireStrikeRecord>);
+pub struct FireStrikeLog {
+    pub rows: Vec<FireStrikeRecord>,
+    /// Packages that reached Completed before GC wiped the book (PG-19 dump honesty).
+    pub completed: u32,
+}
+
+impl FireStrikeLog {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+}
 
 /// Front `StrikeOrder` → StrikePackageIntentQueue on a ready missile TEL.
 pub fn run_scenario_fire_strike_system(
@@ -168,13 +181,35 @@ pub fn run_scenario_fire_strike_system(
     host.execution_log.push(format!(
         "StrikeOrder FIRE-CTRL: {package_id} → ({tx},{tz}) warhead={wh} via {callsign} (panel open)"
     ));
-    log.0.push(FireStrikeRecord {
+    log.rows.push(FireStrikeRecord {
         package_id,
         target_tile: (tx, tz),
         warhead: wh,
         asset_bits: asset,
         callsign,
     });
+}
+
+/// Count scripted packages that reach Completed (before GC deletes them).
+pub fn tally_scripted_strike_completions_system(
+    book: Option<Res<StrikePackageBook>>,
+    mut log: ResMut<FireStrikeLog>,
+    mut seen: Local<HashSet<String>>,
+) {
+    let Some(book) = book else {
+        return;
+    };
+    for pkg in &book.packages {
+        if !matches!(pkg.status, PackageStatus::Completed) {
+            continue;
+        }
+        if !log.rows.iter().any(|r| r.package_id == pkg.package_id) {
+            continue;
+        }
+        if seen.insert(pkg.package_id.clone()) {
+            log.completed = log.completed.saturating_add(1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -209,13 +244,16 @@ mod tests {
         let log = FireStrikeLog::default();
         assert!(!scripted_strike_in_flight(&book, &intents, &log));
 
-        let log = FireStrikeLog(vec![FireStrikeRecord {
-            package_id: "SP-0001".into(),
-            target_tile: (0, 0),
-            warhead: "medium".into(),
-            asset_bits: 0,
-            callsign: "TEL".into(),
-        }]);
+        let log = FireStrikeLog {
+            rows: vec![FireStrikeRecord {
+                package_id: "SP-0001".into(),
+                target_tile: (0, 0),
+                warhead: "medium".into(),
+                asset_bits: 0,
+                callsign: "TEL".into(),
+            }],
+            completed: 0,
+        };
         // Intents still draining → hold.
         let mut intents = StrikePackageIntentQueue::default();
         intents.push(StrikePackageIntent::Select { package_id: None });

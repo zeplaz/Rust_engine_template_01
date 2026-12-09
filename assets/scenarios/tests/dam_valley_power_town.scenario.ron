@@ -70,14 +70,16 @@
         SimAdvance(ticks: 120),
         MarkStage(name: "P1Tie"),
         SimAdvance(ticks: 780),
-        // P2: strike the AI plant. With the tie live its town rides the player's plants.
+        // P2: knock the AI distribution transformer (plant nodes are not KO targets; large
+        // blast is ~64 m — aim the yard, not the plant pad). Snap AFTER impact so charts
+        // show the KO. Town then rides the closed tie.
+        StrikeOrder(target_x: 199, target_z: 201, warhead: "large"),
+        SimAdvance(ticks: 300),
         MarkStage(name: "P2StrikeAiPlant"),
-        StrikeOrder(target_x: 225, target_z: 224, warhead: "medium"),
+        // P3: knock the player town xfmr (tile ≈ 404,382) so LV drops go dark.
+        StrikeOrder(target_x: 404, target_z: 382, warhead: "large"),
         SimAdvance(ticks: 300),
-        // P3: strike the player town's centre: its transformer and drops go, the town drops out.
         MarkStage(name: "P3StrikeTown"),
-        StrikeOrder(target_x: 416, target_z: 387, warhead: "medium"),
-        SimAdvance(ticks: 300),
         Log(message: "PG-11 power town timeline complete"),
     ],
 )
