@@ -22,7 +22,7 @@ use crate::construction::{BuildingDefinitionRegistry, UtilityInfrastructureRole}
 use crate::economy::activation::BuildingDefinitionRef;
 use bevy::ecs::system::SystemParam;
 
-use crate::entities::production::power::{PowerSwitchBook, PowerTripBook};
+use crate::entities::production::power::{PowerRatings, PowerSwitchBook, PowerTripBook};
 use crate::strategic::SiteFootprint;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -244,13 +244,20 @@ pub struct PowerOpenSources<'w> {
     pub switches: Option<Res<'w, PowerSwitchBook>>,
 }
 
+/// Building defs + PG-18 ratings (keeps publish ≤8 params).
+#[derive(SystemParam)]
+pub struct PowerAttachDefs<'w> {
+    pub registry: Option<Res<'w, BuildingDefinitionRegistry>>,
+    pub ratings: Option<Res<'w, PowerRatings>>,
+}
+
 /// Rebuild [`PowerAttachBook`] from the graph and power-attached buildings.
 pub fn publish_power_attach_book_system(
     utility: Option<Res<UtilityGraph>>,
     presentation: Option<Res<crate::render::PowerMapOverlayPresentation>>,
     works: Option<Res<crate::construction::PowerLineWorksBook>>,
     node_damage: Option<Res<crate::construction::PowerNodeDamageBook>>,
-    registry: Option<Res<BuildingDefinitionRegistry>>,
+    defs: PowerAttachDefs,
     open: PowerOpenSources,
     buildings: Query<(
         Entity,
@@ -288,7 +295,9 @@ pub fn publish_power_attach_book_system(
         }
         let rects = footprint_attach_rects(footprint, tf);
         let ids = index.attach(&rects, POWER_ATTACH_SNAP_M);
-        let def = def_ref.zip(registry.as_deref()).and_then(|(r, reg)| reg.get(r.catalog_id.as_str()));
+        let def = def_ref
+            .zip(defs.registry.as_deref())
+            .and_then(|(r, reg)| reg.get(r.catalog_id.as_str()));
         let role = def.and_then(|def| UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role));
         let bridge = role.is_some_and(|r| r != UtilityInfrastructureRole::PowerPlant);
         // A knocked-out sub/xfmr stops conducting across its yard (PG-6).
@@ -304,7 +313,13 @@ pub fn publish_power_attach_book_system(
                     .map(|e| e.link_id),
             );
         }
-        let rating = def.map_or(0.0, |d| d.transfer_capacity_mva);
+        // PG-18: RON yard ratings win when present; else catalog transfer_capacity_mva.
+        let catalog_rating = def.map_or(0.0, |d| d.transfer_capacity_mva);
+        let rating = match (role, defs.ratings.as_deref()) {
+            (Some(UtilityInfrastructureRole::Transformer), Some(r)) => r.yard_mva.transformer,
+            (Some(UtilityInfrastructureRole::Substation), Some(r)) => r.yard_mva.substation,
+            _ => catalog_rating,
+        };
         if let Some(bus) = role
             .filter(|_| !knocked_out && !tripped)
             .and_then(|r| power_bus_for_role(r, ids.clone()))

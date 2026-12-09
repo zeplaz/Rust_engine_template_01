@@ -20,11 +20,18 @@ pub struct YardRatingsMva {
     pub substation: f32,
 }
 
+fn default_consumption_units_per_mw() -> f32 {
+    4.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PowerRatingsFile {
     pub schema_version: u32,
     pub line_mw: LineRatingsMw,
     pub yard_mva: YardRatingsMva,
+    /// Catalog `power_consumption` ÷ this = MW demand.
+    #[serde(default = "default_consumption_units_per_mw")]
+    pub consumption_units_per_mw: f32,
 }
 
 /// Sole runtime ratings table (embedded RON; defaults if parse fails).
@@ -32,6 +39,7 @@ pub struct PowerRatingsFile {
 pub struct PowerRatings {
     pub line_mw: LineRatingsMw,
     pub yard_mva: YardRatingsMva,
+    pub consumption_units_per_mw: f32,
 }
 
 impl Default for PowerRatings {
@@ -52,18 +60,27 @@ impl PowerRatings {
                     high: 1200.0,
                 },
                 yard_mva: YardRatingsMva {
-                    transformer: 40.0,
+                    transformer: 10.0,
                     substation: 120.0,
                 },
+                consumption_units_per_mw: default_consumption_units_per_mw(),
             }
         })
     }
 
     pub fn from_ron_str(s: &str) -> Result<Self, ron::error::SpannedError> {
         let file: PowerRatingsFile = ron::from_str(s)?;
+        let units = if file.consumption_units_per_mw.is_finite()
+            && file.consumption_units_per_mw > f32::EPSILON
+        {
+            file.consumption_units_per_mw
+        } else {
+            default_consumption_units_per_mw()
+        };
         Ok(Self {
             line_mw: file.line_mw,
             yard_mva: file.yard_mva,
+            consumption_units_per_mw: units,
         })
     }
 
@@ -75,6 +92,21 @@ impl PowerRatings {
             VoltageClass::High => self.line_mw.high,
         }
     }
+
+    /// Catalog `power_consumption` → MW (PG-18 load scale).
+    #[must_use]
+    pub fn catalog_load_mw(&self, power_consumption: f32) -> f32 {
+        if !power_consumption.is_finite() || power_consumption <= 0.0 {
+            return 0.01;
+        }
+        (power_consumption / self.consumption_units_per_mw).max(0.01)
+    }
+}
+
+/// Catalog `power_consumption` → MW using embedded ratings (hookup sites without the resource).
+#[must_use]
+pub fn catalog_load_mw(power_consumption: f32) -> f32 {
+    PowerRatings::default().catalog_load_mw(power_consumption)
 }
 
 /// MW rating for a voltage class (reads embedded defaults; same numbers as [`PowerRatings::default`]).
@@ -93,8 +125,12 @@ mod tests {
         assert_eq!(r.line_mw(VoltageClass::Low), 20.0);
         assert_eq!(r.line_mw(VoltageClass::Medium), 120.0);
         assert_eq!(r.line_mw(VoltageClass::High), 1200.0);
-        assert_eq!(r.yard_mva.transformer, 40.0);
+        assert_eq!(r.yard_mva.transformer, 10.0);
         assert_eq!(r.yard_mva.substation, 120.0);
+        assert_eq!(r.consumption_units_per_mw, 4.0);
         assert_eq!(line_rating_mw(VoltageClass::Medium), 120.0);
+        // Housing 12 → 3 MW; steel 60 → 15 MW (PG-18 bands).
+        assert!((catalog_load_mw(12.0) - 3.0).abs() < 1e-5);
+        assert!((catalog_load_mw(60.0) - 15.0).abs() < 1e-5);
     }
 }

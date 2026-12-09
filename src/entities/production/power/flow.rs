@@ -450,7 +450,7 @@ pub fn compute_power_flow_system(
     utility: Option<Res<UtilityGraph>>,
     attach: Option<Res<PowerAttachBook>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
-    ratings: Res<PowerRatings>,
+    ratings: Option<Res<PowerRatings>>,
     plants: Query<(Entity, &PowerPlant)>,
     loads: Query<
         (
@@ -468,6 +468,10 @@ pub fn compute_power_flow_system(
         *book = PowerFlowBook::default();
         return;
     };
+    let ratings = ratings
+        .as_deref()
+        .cloned()
+        .unwrap_or_else(PowerRatings::default);
     let sources: Vec<FlowSource> = plants
         .iter()
         .map(|(entity, p)| FlowSource {

@@ -57,6 +57,7 @@ fn app(prebuilt: bool) -> App {
         .init_resource::<BlastCraterBook>()
         .init_resource::<PowerAttachBook>()
         .init_resource::<PowerFlowBook>()
+        .init_resource::<crate::entities::production::power::PowerRatings>()
         .init_resource::<PlantStartBook>()
         .add_message::<CommitConstructionSiteEvent>()
         .add_message::<PowerLineRequest>()

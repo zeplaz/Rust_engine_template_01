@@ -8,9 +8,15 @@
         medium: 120.0,
         high: 1200.0,
     ),
-    // Default yard transfer when a catalog row has no transfer_capacity_mva.
+    // Default yard transfer (PG-18 authority via PowerAttach when RON is loaded).
+    // Town feeders peak ~11–12 MW with current /4 load scale + multi-xfmr split; 10 MVA
+    // trips the hot feeder through the real sustained-overload path.
     yard_mva: (
-        transformer: 40.0,
+        transformer: 10.0,
         substation: 120.0,
     ),
+    // Catalog `power_consumption` → MW (was hard-coded /100, which kept towns at ~0.1–2 MW
+    // and never tripped ratings). /4 lands housing ~3 MW and industry ~10–20 MW so a mid
+    // town can overload a distribution xfmr through the real trip path.
+    consumption_units_per_mw: 4.0,
 )

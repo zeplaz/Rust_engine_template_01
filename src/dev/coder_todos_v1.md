@@ -33,23 +33,33 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 | **PG-11** test town | **PARTIAL** | Orphan plant island (~3600) keeps live≥2; overload stage → PG-18 |
 | **PG-13** switching | **PARTIAL** | Same orphan-island proof; switch glyphs already on chart |
 | **PG-14** owners | **PARTIAL** | Owner ring colour on map markers (dump has `owners[]` + `interconnect_mw`) |
-| **PG-15** one model | **PARTIAL** | ElectricalGrid chain gone; `grid_topology` = flow overload emit only. Board “helpers” note was stale — close after rename/doc sweep |
 | **PG-16** fuel gates MW | **PARTIAL** | `fuel_cover` gates MW + dump + dry dispatch; need cut-coal playcheck |
 | **PG-17** lights / ops | **PARTIAL** | Lights + ops strip read flow served/shed; need night town eye |
-| **PG-18** ratings + overload | **PARTIAL** | Ratings RON + load scale `/4` + `P1bOverload` stage; need playcheck trips>0 |
+| **PG-18** ratings + overload | **PARTIAL** | Code: xfmr **10 MVA** + attach uses RON yard ratings. Prior playcheck `tripped=0` (18 MVA / peak~11.5 MW). **Batch verify** |
 | **PG-20** AI grid keeping | **PARTIAL** | Repair-first + reclose + short→plant; need served>0.8 after strike |
 
-*(PG-12 + **PG-19 / R4 DONE** 12-08 → done log.)*
+*(PG-12 + **PG-19 / R4** + **PG-15 / R5 DONE** 12-08 → done log.)*
 
 ### Next rounds (do in order)
 
 | Round | Focus | Exit |
 |:---|:---|:---|
-| **R5** | PG-15: e2e on flow; retire stale helper note | **DONE** — live path is `emit_grid_overload_from_flow_system` only |
-| **R6** | PG-16 → PG-17 → PG-18 | **PARTIAL** — fuel/lights/ops/ratings code in; need town playcheck |
-| **R7** | PG-20 + final town playcheck + chart pack | **PARTIAL** — AI repair/reclose/short-plant code in; need playcheck |
+| **R6** | PG-16 → PG-17 → PG-18 | **CODE READY** — hold playtests; one batch below |
+| **R7** | PG-20 + final town playcheck + chart pack | **PARTIAL** — AI code in; fold into same batch if R6 green |
 
-*(**R4 / PG-19 DONE** 12-08 → done log.)*
+### Playtest batch (run once when ready)
+
+One `playcheck --scene dam --scenario …/dam_valley_power_town.scenario.ron --charts power`:
+
+| Check | Pass if |
+|:---|:---|
+| **PG-18** `P1bOverload` | `tripped > 0` or overloaded yard/link in stage snap; xfmr `rating_mw=10` |
+| **PG-19** (regression) | `fire_strike.completed ≥ 2`; P2/P3 served drop; strip has `strike` |
+| **PG-16** | plants show `fuel_cover`; dry-path still lib-only until cut-coal step exists |
+| **PG-17** | night/ops still eye — optional same run dump `power_lights` if present |
+| **PG-20** | after strikes, AI repair/reclose evidence or honest residual |
+
+*(**R4 / PG-19** + **R5 / PG-15 DONE** 12-08 → done log.)*
 
 ---
 

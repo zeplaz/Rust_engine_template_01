@@ -12,7 +12,7 @@
     "construction_cost": 800,
     "power_consumption": 4,
     "power_generation": 0,
-    "transfer_capacity_mva": 40,
+    "transfer_capacity_mva": 10,
     "version": "1.0.0",
     "procedural_module_id": "prop_transformer_production_run001",
     "model_glb": "assets/models/modules/prop_transformer_production_run001/model.glb"
