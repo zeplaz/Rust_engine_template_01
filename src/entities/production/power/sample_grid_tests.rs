@@ -173,6 +173,7 @@ fn build(grid: &SampleGrid) -> Run {
             current_output: p.mw,
             status: crate::entities::types::OperationalStatus::Operational,
             efficiency: 1.0,
+            fuel_cover: 1.0,
         });
     }
     for y in &grid.yards {

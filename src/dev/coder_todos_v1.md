@@ -34,11 +34,11 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 | **PG-13** switching | **PARTIAL** | Same orphan-island proof; switch glyphs already on chart |
 | **PG-14** owners | **PARTIAL** | Owner ring colour on map markers (dump has `owners[]` + `interconnect_mw`) |
 | **PG-19** dump + charts | **PARTIAL** | Fuel empty≠dry fix; served~4.75; strip splits readable. Blocked: town `StrikeOrder` stuck `Waiting` (completed=0) so no `strike` events / P2–P3 no-ops |
-| **PG-15** one model | **PARTIAL** | Rebuild/recalc off plugin; districts on flow (tests green). Left: activation e2e off `ElectricalGrid` |
-| **PG-16** fuel gates MW | **OPEN** | Thermal plants scale by fuel cover; dump `fuel_cover` |
-| **PG-17** lights / ops | **OPEN** | Night/ops/toast read served share |
-| **PG-18** ratings + overload | **OPEN** | Catalog MW + `power_ratings.ron` + overload stage in town |
-| **PG-20** AI grid keeping | **OPEN** | AI adds plant when short, repairs yards first, operates switches |
+| **PG-15** one model | **PARTIAL** | Rebuild/recalc off plugin; districts + bridge e2e on flow. Left: delete `grid_topology` helpers |
+| **PG-16** fuel gates MW | **PARTIAL** | `fuel_cover` gates MW + dump + dry dispatch; need cut-coal playcheck |
+| **PG-17** lights / ops | **PARTIAL** | Lights + ops strip read flow served/shed; need night town eye |
+| **PG-18** ratings + overload | **PARTIAL** | `power_ratings.ron` + `PowerRatings` in flow; town overload stage still open |
+| **PG-20** AI grid keeping | **PARTIAL** | Repair-first + reclose + short→plant; need served>0.8 after strike |
 
 *(PG-12 distribution **DONE** 12-08 → done log.)*
 
@@ -46,10 +46,10 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 
 | Round | Focus | Exit |
 |:---|:---|:---|
-| **R4** | Finish PG-19: `power_events` + split/merge strip; re-playcheck (full scenario path) | **IN PROGRESS** — dump/charts/served ok; unblock scripted strike `Waiting` so P2/P3 land + `strike` ring fills |
-| **R5** | PG-15: plugin writers retired; e2e still uses helpers | Activation bridge e2e off `ElectricalGrid`; then delete helpers |
-| **R6** | PG-16 → PG-17 → PG-18 | Cut coal haul → gas peaks; night shed; overload trips from RON |
-| **R7** | PG-20 + final town playcheck + chart pack; move closed PG rows to done log | AI faction served > 0.8 after strike repair |
+| **R4** | Finish PG-19: events + strip + playcheck | **PARTIAL** — charts/served ok; unblock town `StrikeOrder` Waiting |
+| **R5** | PG-15: e2e on flow | **PARTIAL** — bridge + IND-E03 off ElectricalGrid; helpers remain |
+| **R6** | PG-16 → PG-17 → PG-18 | **PARTIAL** — fuel/lights/ops/ratings code in; need town playcheck |
+| **R7** | PG-20 + final town playcheck + chart pack | **PARTIAL** — AI repair/reclose/short-plant code in; need playcheck |
 
 ---
 

@@ -7,7 +7,7 @@
 //! Presentation only — reads the power domain's published state, never writes it:
 //!
 //! ```text
-//! UtilityConnection + FacilityInputs (power domain) ──▶ BuildingPowerLights   (publish_building_power_lights)
+//! PowerFlowBook (served/shed) + UtilityConnection fallback ──▶ BuildingPowerLights
 //! PixelWorldRoadSurface + UtilityGraph + PowerAttachBook
 //!   + BuildingPowerLights + StreetLightSettings       ──▶ StreetPowerLights     (publish_street_power_lights)
 //! BuildingPowerLights + StreetPowerLights             ──▶ posts / bulbs / glow / warning meshes
@@ -42,6 +42,7 @@ use crate::construction::SiteStageProgress;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
 use crate::gui::{StreetLightSettings, WorldPresentationMode};
 use crate::infrastructure::utility::utility_node_cell;
+use crate::entities::production::power::flow::{BuildingPowerState, PowerFlowBook};
 use crate::infrastructure::{PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
@@ -102,6 +103,32 @@ pub fn building_light_state(connected: bool, supply: Option<(PowerState, f32)>) 
         Some((PowerState::Overloaded, ratio)) if ratio < SHORT_SUPPLY_RATIO => PowerLightState::Short,
         _ => PowerLightState::Powered,
     }
+}
+
+/// PG-17 — lamp from [`PowerFlowBook`] served share (shed / dark / rationed).
+#[must_use]
+pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState {
+    if state.source {
+        return if state.island.is_some() {
+            PowerLightState::Powered
+        } else {
+            PowerLightState::Unpowered
+        };
+    }
+    if state.demand_mw <= f32::EPSILON {
+        return if state.island.is_some() {
+            PowerLightState::Powered
+        } else {
+            PowerLightState::Dark
+        };
+    }
+    if state.shed || state.served_mw <= f32::EPSILON {
+        return PowerLightState::Unpowered;
+    }
+    if state.served_ratio() < SHORT_SUPPLY_RATIO {
+        return PowerLightState::Short;
+    }
+    PowerLightState::Powered
 }
 
 /// Lamp state for a street light from its nearest grid point `(distance m, energised)`.
@@ -286,6 +313,7 @@ pub(crate) fn publish_building_power_lights(
         Option<&FacilityInputs>,
         Option<&SiteStageProgress>,
     )>,
+    flow: Option<Res<PowerFlowBook>>,
     mut out: ResMut<BuildingPowerLights>,
 ) {
     let mut lights = Vec::new();
@@ -302,7 +330,14 @@ pub(crate) fn publish_building_power_lights(
         for t in &fp.tiles {
             acc += t.as_vec2() + Vec2::splat(0.5);
         }
-        let state = building_light_state(conn.connected, inputs.map(|i| (i.power_state, i.power)));
+        // Prefer flow served/shed (PG-17); fall back to UtilityConnection + FacilityInputs.
+        let state = flow
+            .as_ref()
+            .and_then(|f| f.buildings.get(&entity))
+            .map(building_light_from_flow)
+            .unwrap_or_else(|| {
+                building_light_state(conn.connected, inputs.map(|i| (i.power_state, i.power)))
+            });
         let built = stage.map_or(0, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
         lights.push(BuildingPowerLight {
             entity,
@@ -774,7 +809,7 @@ pub(crate) fn sync_power_lamp_point_lights(
     // By day the sun drowns the lamps: no lights, no cluster or shadow cost.
     let on = cam.active && night_k > 0.4 && !anchors.lit.is_empty();
     picked.0 = picked.0.wrapping_add(1);
-    if on && (picked.0 % 10 == 0 || picked.1.is_empty() || anchors.is_changed()) {
+    if on && (picked.0.is_multiple_of(10) || picked.1.is_empty() || anchors.is_changed()) {
         let focus = p3(cam.focus.x, cam.focus.y, cam.focus_height);
         picked.1 = nearest_lit_lamps(&anchors.lit, focus, LAMP_LIGHT_POOL);
     }
@@ -867,6 +902,25 @@ mod tests {
         assert_eq!(building_light_state(false, Some((PowerState::Connected, 1.0))), Unpowered);
         assert_eq!(Short.colour(), Unpowered.colour(), "short and unpowered both read red");
         assert_ne!(Powered.colour(), Unpowered.colour());
+    }
+
+    #[test]
+    fn building_light_follows_flow_served_share() {
+        use PowerLightState::*;
+        let mut s = BuildingPowerState {
+            island: Some(0),
+            demand_mw: 2.0,
+            served_mw: 2.0,
+            ..Default::default()
+        };
+        assert_eq!(building_light_from_flow(&s), Powered);
+        s.served_mw = 1.0;
+        assert_eq!(building_light_from_flow(&s), Short);
+        s.served_mw = 0.0;
+        assert_eq!(building_light_from_flow(&s), Unpowered);
+        s.shed = true;
+        s.served_mw = 0.5;
+        assert_eq!(building_light_from_flow(&s), Unpowered);
     }
 
     #[test]

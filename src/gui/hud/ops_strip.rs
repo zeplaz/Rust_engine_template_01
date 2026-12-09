@@ -1,6 +1,7 @@
 //! Ops strip (top bar): time + speed controls, alerts badge, intel focus, weather and power read-outs,
 //! Fire Control button and the zone-shade filter toggle.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
 use bevy::ui_widgets::Button;
@@ -16,6 +17,7 @@ use crate::strategic::{
 };
 use crate::systems::sim_control::{SimControlState, SimTimeMicros};
 use crate::entities::production::power::failure_modes::RenewableWeatherFactors;
+use crate::entities::production::power::PowerFlowBook;
 use crate::systems::weather::{
     format_ops_power_derate_line, format_tactical_wx_line, WeatherPlayerReadFrame,
     WeatherPrecipVisualSample,
@@ -181,29 +183,76 @@ struct OpsStripZoneCache {
     power_line: String,
 }
 
+/// Sim clock / control / overlay policy for ops strip lines.
+#[derive(SystemParam)]
+pub struct OpsStripSimInputs<'w> {
+    sim_time: Res<'w, SimTimeMicros>,
+    ctrl: Res<'w, SimControlState>,
+    policy: Res<'w, StrategicOverlayDisplayPolicy>,
+}
+
+/// Optional intel / weather / power surfaces for ops strip lines.
+#[derive(SystemParam)]
+pub struct OpsStripDomainReads<'w> {
+    logistics: Option<Res<'w, crate::strategic::LogisticsAiRuntime>>,
+    missions: Option<Res<'w, ActiveMissions>>,
+    narrative: Option<Res<'w, NarrativeObservationBus>>,
+    player_log: Option<Res<'w, crate::sim::effects::PlayerEventLog>>,
+    weather: Option<Res<'w, WeatherPrecipVisualSample>>,
+    wx_read: Option<Res<'w, WeatherPlayerReadFrame>>,
+    renewables: Option<Res<'w, RenewableWeatherFactors>>,
+    world_fields: Option<Res<'w, WorldFields>>,
+    night_district: Option<Res<'w, crate::render::PowerNightDistrictPresentation>>,
+    /// PG-17 — served share when the flow book is live.
+    power_flow: Option<Res<'w, PowerFlowBook>>,
+}
+
+/// Window + text queries + cache for ops strip zone lines.
+#[derive(SystemParam)]
+pub struct OpsStripUiOutputs<'w, 's> {
+    window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    qs: ParamSet<
+        'w,
+        's,
+        (
+            Query<'w, 's, &'static mut Text, With<OpsStripTime>>,
+            Query<'w, 's, &'static mut Text, With<OpsStripAlerts>>,
+            Query<'w, 's, &'static mut Text, With<OpsStripIntel>>,
+            Query<'w, 's, &'static mut Text, With<OpsStripWeather>>,
+            Query<'w, 's, &'static mut Text, With<OpsStripPower>>,
+        ),
+    >,
+    cache: Local<'s, OpsStripZoneCache>,
+}
+
 fn update_ops_strip_zone_lines_system(
-    sim_time: Res<SimTimeMicros>,
-    ctrl: Res<SimControlState>,
-    policy: Res<StrategicOverlayDisplayPolicy>,
-    logistics: Option<Res<crate::strategic::LogisticsAiRuntime>>,
-    missions: Option<Res<ActiveMissions>>,
-    narrative: Option<Res<NarrativeObservationBus>>,
-    player_log: Option<Res<crate::sim::effects::PlayerEventLog>>,
-    weather: Option<Res<WeatherPrecipVisualSample>>,
-    wx_read: Option<Res<WeatherPlayerReadFrame>>,
-    renewables: Option<Res<RenewableWeatherFactors>>,
-    world_fields: Option<Res<WorldFields>>,
-    night_district: Option<Res<crate::render::PowerNightDistrictPresentation>>,
-    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut qs: ParamSet<(
-        Query<&mut Text, With<OpsStripTime>>,
-        Query<&mut Text, With<OpsStripAlerts>>,
-        Query<&mut Text, With<OpsStripIntel>>,
-        Query<&mut Text, With<OpsStripWeather>>,
-        Query<&mut Text, With<OpsStripPower>>,
-    )>,
-    mut cache: Local<OpsStripZoneCache>,
+    sim: OpsStripSimInputs,
+    domains: OpsStripDomainReads,
+    ui: OpsStripUiOutputs,
 ) {
+    let OpsStripSimInputs {
+        sim_time,
+        ctrl,
+        policy,
+    } = sim;
+    let OpsStripDomainReads {
+        logistics,
+        missions,
+        narrative,
+        player_log,
+        weather,
+        wx_read,
+        renewables,
+        world_fields,
+        night_district,
+        power_flow,
+    } = domains;
+    let OpsStripUiOutputs {
+        window,
+        mut qs,
+        mut cache,
+    } = ui;
+
     // The tick readout only needs ~15 Hz: re-shaping the text every sim tick costs more than
     // everything else on the strip (bevy_ui text layout).
     // The line shows minutes: re-shape it only when the minute (or pause / speed) changes.
@@ -317,8 +366,24 @@ fn update_ops_strip_zone_lines_system(
         }
     }
 
-    let scarcity = world_fields.as_deref().map(|f| f.resource_scarcity).unwrap_or(0.5);
-    let power_proxy = (1.0 - scarcity).clamp(0.0, 1.0);
+    // Prefer live grid served share (PG-17); fall back to world-field scarcity proxy.
+    let power_proxy = power_flow
+        .as_ref()
+        .and_then(|f| {
+            let demand: f32 = f.islands.iter().map(|i| i.demand_mw).sum();
+            let served: f32 = f.islands.iter().map(|i| i.served_mw).sum();
+            if demand > f32::EPSILON {
+                Some((served / demand).clamp(0.0, 1.0))
+            } else if !f.islands.is_empty() {
+                Some(1.0)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| {
+            let scarcity = world_fields.as_deref().map(|f| f.resource_scarcity).unwrap_or(0.5);
+            (1.0 - scarcity).clamp(0.0, 1.0)
+        });
     let wind_f = renewables
         .as_ref()
         .filter(|r| r.wind_n > 0)

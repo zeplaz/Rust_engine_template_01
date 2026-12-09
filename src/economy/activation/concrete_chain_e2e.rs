@@ -275,9 +275,7 @@ pub fn fast_forward_portland_chain_sites_to_operational(
         return;
     }
     for (def_ref, mut site, mut stats, planned) in &mut sites {
-        if !CONCRETE_PORTLAND_STEPS
-            .iter()
-            .any(|id| *id == def_ref.catalog_id.as_str())
+        if !CONCRETE_PORTLAND_STEPS.contains(&def_ref.catalog_id.as_str())
         {
             continue;
         }
@@ -444,9 +442,7 @@ pub fn seed_ind_e02_default_play_once(
         return;
     }
     let has_portland = sites.iter().any(|d| {
-        CONCRETE_PORTLAND_STEPS
-            .iter()
-            .any(|id| *id == d.catalog_id.as_str())
+        CONCRETE_PORTLAND_STEPS.contains(&d.catalog_id.as_str())
     });
     if has_portland && witness.placed_via_construction {
         return;
@@ -533,14 +529,12 @@ fn ind_e03_grid_seed_enabled(launch: Option<&crate::engine::launch_args::EngineL
     launch.is_some_and(|l| l.full_capture_active())
 }
 
-/// Spawns transformer host + high-load members (mirrors `bridge` overload integration test).
+/// Spawns transformer host + high-load members for IND-E03 visual seed.
 ///
-/// Load members carry [`UtilityConnection::power`] with `connected: true` so
-/// [`rebuild_electrical_grid_topology`] can admit them (INFRA-E4 power gate).
+/// PG-15: no [`ElectricalGrid`] — overload UX reads [`PowerFlowBook`] yard loading.
+/// Load members carry [`UtilityConnection::power`] with `connected: true` for attach.
 pub fn spawn_ind_e03_grid_overload_cluster(commands: &mut Commands, origin: BuildSiteTile) {
-    use crate::entities::production::power::{
-        ElectricalComponent, ElectricalGrid, TransformerComponent,
-    };
+    use crate::entities::production::power::{ElectricalComponent, TransformerComponent};
     use crate::entities::structure::components::Building;
     use crate::entities::types::s_flagz::BuildingType;
     use crate::infrastructure::UtilityConnection;
@@ -553,7 +547,6 @@ pub fn spawn_ind_e03_grid_overload_cluster(commands: &mut Commands, origin: Buil
             input_voltage: 138_000.0,
             output_voltage: 13_800.0,
         },
-        ElectricalGrid::default(),
         ElectricalComponent {
             base_load: 0.1,
             current_load: 0.1,

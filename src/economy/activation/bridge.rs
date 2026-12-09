@@ -166,7 +166,11 @@ pub fn activate_industrial_facilities_system(
             connected,
         };
         if def_ref.catalog_id.is_empty() || def_ref.catalog_id.starts_with("builtin:") {
-            // P7: never attach ManufacturingNode without a real catalog_id.
+            // P7: never attach ManufacturingNode without a real catalog_id. Builtin housing
+            // still draws its power, so it gets the runtime (its electrical load) without one.
+            if !def_ref.catalog_id.is_empty() {
+                insert_supply_chain_runtime_for_catalog(&mut commands, entity, def_ref.catalog_id.as_str(), registry.as_ref());
+            }
             commands
                 .entity(entity)
                 .insert((IndustrialFacilityActivated, utility));
@@ -216,16 +220,10 @@ mod tests {
         AggregateMineRuntime, CementKilnRuntime, ConcreteMixerRuntime,
     };
     use crate::entities::production::power::{
-        ElectricalComponent, ElectricalGrid, GridOverloadEvent, PowerPlant,
-        PowerRuntimePlugin, SubstationComponent, TransformerComponent,
+        ElectricalComponent, GridOverloadEvent, PowerPlant, SubstationComponent,
+        TransformerComponent,
     };
-    use crate::entities::production::power::grid_topology::{
-        emit_grid_overload_signals, rebuild_electrical_grid_topology,
-        recalculate_grid_totals_from_members,
-    };
-    use crate::entities::structure::components::Building;
     use crate::strategic::{ConstructionSite, SiteArchetype, SiteConstructionPhase};
-    use crate::systems::sim_control::SimControlState;
 
     fn run_activation(app: &mut App, catalog_id: &str) -> Entity {
         let e = app
@@ -465,58 +463,24 @@ mod tests {
     }
 
     #[test]
-    fn transformer_bus_emits_overload_when_smelters_cluster() {
+    fn flow_yard_overload_emits_grid_overload_event() {
+        // PG-15 — overload UX reads PowerFlowBook yard loading, not ElectricalGrid totals.
+        use crate::entities::production::power::flow::{ElementLoading, PowerFlowBook};
+        use crate::entities::production::power::grid_topology::emit_grid_overload_from_flow_system;
+
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, PowerRuntimePlugin));
-        app.insert_resource(SimControlState::default());
-        // Plant -> HV -> transformer yard at the host -> LV feeder past four smelters.
-        use crate::infrastructure::VoltageClass::{High, Low};
-        app.insert_resource(crate::infrastructure::utility::graph::test_power_graph(&[
-            ("plant_-200_0", "xfmr_0_0", High),
-            ("xfmr_0_0", "pwr_16_0", Low),
-            ("pwr_16_0", "pwr_24_0", Low),
-            ("pwr_24_0", "pwr_32_0", Low),
-            ("pwr_32_0", "pwr_40_0", Low),
-        ]));
-
-        let host = app
-            .world_mut()
-            .spawn((
-                Transform::from_translation(Vec3::ZERO),
-                GlobalTransform::default(),
-                TransformerComponent {
-                    input_voltage: 138_000.0,
-                    output_voltage: 13_800.0,
-                },
-                ElectricalGrid::default(),
-                ElectricalComponent {
-                    base_load: 0.1,
-                    current_load: 0.1,
-                    max_transfer: 2.0,
-                    capacity: 2.0,
-                },
-                Building {
-                    building_type: crate::entities::types::s_flagz::BuildingType::Generic,
-                },
-            ))
-            .id();
-
-        for i in 0..4 {
-            app.world_mut().spawn((
-                Transform::from_translation(Vec3::new(16.5 + i as f32 * 8.0, 0.0, 0.5)),
-                GlobalTransform::default(),
-                Building {
-                    building_type: crate::entities::types::s_flagz::BuildingType::Generic,
-                },
-                ElectricalComponent {
-                    base_load: 2.0,
-                    current_load: 2.0,
-                    max_transfer: 2.0,
-                    capacity: 0.0,
-                },
-                crate::infrastructure::UtilityConnection::power(i as u64 + 1, 1.0, true),
-            ));
-        }
+        app.add_plugins(MinimalPlugins);
+        app.add_message::<GridOverloadEvent>();
+        let host = app.world_mut().spawn_empty().id();
+        let mut flow = PowerFlowBook::default();
+        flow.yard_loading.insert(
+            host,
+            ElementLoading {
+                mw: 8.0,
+                rating_mw: 2.0,
+            },
+        );
+        app.insert_resource(flow);
 
         fn count_overloads(
             mut reader: MessageReader<GridOverloadEvent>,
@@ -530,21 +494,20 @@ mod tests {
         app.init_resource::<OverloadCount>();
         app.add_systems(
             Update,
-            (
-                rebuild_electrical_grid_topology,
-                recalculate_grid_totals_from_members,
-                emit_grid_overload_signals,
-                count_overloads,
-            )
-                .chain(),
+            (emit_grid_overload_from_flow_system, count_overloads).chain(),
         );
 
         app.update();
         assert!(
             app.world().resource::<OverloadCount>().0 > 0,
-            "expected GridOverloadEvent when smelter cluster exceeds transformer capacity"
+            "expected GridOverloadEvent when a flow yard is over rating"
         );
-        let grid = app.world().get::<ElectricalGrid>(host).expect("host grid");
-        assert!(grid.total_load > grid.total_capacity);
+        let evt_load = app
+            .world()
+            .resource::<PowerFlowBook>()
+            .yard_loading
+            .get(&host)
+            .expect("yard");
+        assert!(evt_load.mw > evt_load.rating_mw);
     }
 }

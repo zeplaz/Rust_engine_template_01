@@ -69,6 +69,7 @@ impl Plugin for PowerRuntimePlugin {
                 ),
             )
             .init_resource::<PlantDefinitionRegistry>()
+            .init_resource::<super::ratings::PowerRatings>()
             .init_resource::<crate::entities::production::power::failure_modes::RenewableWeatherFactors>()
             .init_resource::<NuclearScramRequestQueue>()
             .add_message::<GridOverloadEvent>()

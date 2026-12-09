@@ -11,6 +11,7 @@ pub mod plant_definition;
 pub mod plant_profile;
 pub mod plant_registry;
 pub mod power_states;
+pub mod ratings;
 pub mod switches;
 pub mod systems;
 pub mod trips;
@@ -24,9 +25,10 @@ pub use failure_modes::{
     NuclearScramRequestQueue, RenewableWeatherFactors, CONTAINMENT_BREACH_RADIATION_SEED,
 };
 pub use flow::{
-    compute_power_flow, compute_power_flow_system, line_rating_mw, merit_rank, BuildingPowerState,
-    ElementLoading, FlowLoad, FlowSource, IslandFlow, PowerFlowBook,
+    compute_power_flow, compute_power_flow_system, merit_rank, BuildingPowerState, ElementLoading,
+    FlowLoad, FlowSource, IslandFlow, PowerFlowBook,
 };
+pub use ratings::{line_rating_mw, PowerRatings};
 pub use dispatch::{dispatch_power_plants_system, start_up_seconds, PlantStartBook};
 pub use grid_topology::{
     emit_grid_overload_from_flow_system, emit_grid_overload_signals, GridOverloadEvent,

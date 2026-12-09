@@ -159,10 +159,11 @@ pub fn power_flow_value(
     utility: &UtilityGraph,
     flow: &PowerFlowBook,
     attach: &PowerAttachBook,
-    trips: Option<&crate::entities::production::power::PowerTripBook>,
     switches: Option<&crate::entities::production::power::PowerSwitchBook>,
+    power_events: Option<&crate::entities::production::power::PowerEventBook>,
     places: &Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
 ) -> Value {
+    use crate::entities::production::power::PowerSwitchState;
     let pos: std::collections::HashMap<u64, Vec2> = utility
         .nodes
         .iter()
@@ -254,6 +255,7 @@ pub fn power_flow_value(
             Some(p) => plants.push(json!({
                 "x": x, "z": z, "type": format!("{:?}", p.plant_type),
                 "available_mw": p.current_output, "dispatched_mw": state.dispatched_mw,
+                "fuel_cover": p.fuel_cover,
                 "island": state.island,
             })),
             None => loads.push(json!({
@@ -315,6 +317,27 @@ pub fn power_flow_value(
             })
         })
         .collect();
+    let tripped = switches.map_or(0, |b| {
+        b.by_link
+            .values()
+            .filter(|s| {
+                matches!(
+                    s.state,
+                    PowerSwitchState::Tripped | PowerSwitchState::LockedOut
+                )
+            })
+            .count()
+    });
+    let event_rows: Vec<_> = power_events
+        .map(|book| {
+            book.events
+                .iter()
+                .rev()
+                .take(32)
+                .map(|e| json!({ "kind": e.kind.as_str(), "detail": e.detail }))
+                .collect()
+        })
+        .unwrap_or_default();
     json!({
         "present": true,
         "island_count": flow.islands.len(),
@@ -326,13 +349,13 @@ pub fn power_flow_value(
         "islands": islands,
         "overloaded_links": flow.link_loading.values().filter(|l| l.overloaded()).count(),
         "overloaded_yards": flow.yard_loading.values().filter(|l| l.overloaded()).count(),
-        "tripped": trips.map_or(0, |t| t.tripped.len()),
-        "trips_total": trips.map_or(0, |t| t.trips_total),
+        "tripped": tripped,
         "switches": switch_rows,
         "switches_open": switch_rows.iter().filter(|s| {
             matches!(s.get("state").and_then(|v| v.as_str()), Some("Open" | "Tripped" | "LockedOut"))
         }).count(),
         "interconnect_mw": interconnect_mw,
+        "power_events": event_rows,
         "links_ax_az_bx_bz_mw_island_v_rating": links,
         "nodes_key_x_z_island": nodes,
         "plants": plants,
@@ -347,8 +370,8 @@ pub fn dump_power_flow_section(
     utility: Option<Res<UtilityGraph>>,
     flow: Option<Res<PowerFlowBook>>,
     attach: Option<Res<PowerAttachBook>>,
-    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
     switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
+    power_events: Option<Res<crate::entities::production::power::PowerEventBook>>,
     places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
     mut dump: ResMut<SimRunDump>,
 ) {
@@ -365,8 +388,8 @@ pub fn dump_power_flow_section(
             &utility,
             &flow,
             &attach,
-            trips.as_deref(),
             switches.as_deref(),
+            power_events.as_deref(),
             &places,
         ),
     );
@@ -378,8 +401,8 @@ pub fn snap_power_stages_on_mark_system(
     utility: Option<Res<UtilityGraph>>,
     flow: Option<Res<PowerFlowBook>>,
     attach: Option<Res<PowerAttachBook>>,
-    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
     switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
+    power_events: Option<Res<crate::entities::production::power::PowerEventBook>>,
     places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
     mut book: ResMut<PowerStageSnapBook>,
 ) {
@@ -391,8 +414,8 @@ pub fn snap_power_stages_on_mark_system(
             &utility,
             &flow,
             &attach,
-            trips.as_deref(),
             switches.as_deref(),
+            power_events.as_deref(),
             &places,
         );
         if let Some(obj) = snap.as_object_mut() {

@@ -53,10 +53,10 @@ MAX_ADJUST_LABELS = 40
 MAX_YARD_MAP_LABELS = 6
 # Right-hand cards: grid 0 with dozens of LV drops used to barcode itself.
 MAX_LINE_ROWS = 5
-MAX_SCHEMATIC_LOADS = 3
-MAX_SCHEMATIC_EDGES = 5
-MAX_SCHEMATIC_SUBS = 2
-MAX_SCHEMATIC_XFMRS = 2
+MAX_SCHEMATIC_LOADS = 8
+MAX_SCHEMATIC_EDGES = 8
+MAX_SCHEMATIC_SUBS = 3
+MAX_SCHEMATIC_XFMRS = 3
 VOLT_RANK = {"High": 0, "Medium": 1, "Low": 2}
 
 
@@ -176,8 +176,8 @@ def _toward_load(flow: dict, x0: float, z0: float, x1: float, z1: float) -> tupl
     return x1, z1, x0, z0
 
 
-def _end_name(flow: dict, x: float, z: float, short: bool = False) -> str:
-    best, dist = "open end", 160.0 ** 2
+def _end_name(flow: dict, x: float, z: float, short: bool = False, tol: float = 220.0) -> str:
+    best, dist = "open end", tol * tol
     for p in flow.get("plants") or []:
         d = (float(p["x"]) - x) ** 2 + (float(p["z"]) - z) ** 2
         if d < dist:
@@ -200,12 +200,18 @@ def _end_name(flow: dict, x: float, z: float, short: bool = False) -> str:
     for raw in flow.get("nodes_key_x_z_island") or []:
         d = (float(raw[1]) - x) ** 2 + (float(raw[2]) - z) ** 2
         if d < dist:
-            kind = _kind(str(raw[0]))
-            best, dist = {
-                "sub": "sub" if short else "substation",
-                "xfmr": "xfmr" if short else "transformer",
-                "plant": "plant",
-            }.get(kind, "node"), d
+            key = str(raw[0])
+            kind = _kind(key)
+            if kind == "sub":
+                best = key.replace("sub_", "sub") if short else f"substation {key}"
+            elif kind == "xfmr":
+                best = key.replace("xfmr_", "xfmr") if short else f"transformer {key}"
+            elif kind == "plant":
+                best = "plant"
+            else:
+                # Keep a short pole/bus token so trunks aren't raw xz pairs.
+                best = key.split("_")[-1][:10] if short else key[:18]
+            dist = d
     return best
 
 
@@ -982,8 +988,226 @@ def _draw_grids_page(flow: dict, title: str, out: Path,
     print(f"wrote {out}")
 
 
+_STATUS_ROW_COLOUR = {
+    "DARK": "#fed7d7",
+    "shed": "#feebc8",
+    "rationed": "#fefcbf",
+    "OVER": "#fed7d7",
+    "hot": "#feebc8",
+    "open": "#e2e8f0",
+}
+
+
+def _draw_table(ax, headers: list[str], rows: list[list[str]], title: str,
+                col_widths: list[float] | None = None,
+                status_col: int | None = None) -> None:
+    ax.set_axis_off()
+    ax.set_title(title, fontsize=10, fontweight="bold", loc="left", pad=6)
+    if not rows:
+        ax.text(0.02, 0.5, "(empty)", fontsize=9, color="#718096", va="center")
+        return
+    table = ax.table(
+        cellText=rows,
+        colLabels=headers,
+        loc="upper left",
+        cellLoc="left",
+        colWidths=col_widths,
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(7.4)
+    table.scale(1.0, 1.28)
+    for (r, c), cell in table.get_celld().items():
+        cell.set_edgecolor("#e2e8f0")
+        if r == 0:
+            cell.set_facecolor("#edf2f7")
+            cell.set_text_props(fontweight="bold")
+            continue
+        status = rows[r - 1][status_col] if status_col is not None else None
+        tint = _STATUS_ROW_COLOUR.get(status or "")
+        if tint:
+            cell.set_facecolor(tint)
+        elif r % 2 == 0:
+            cell.set_facecolor("#f7fafc")
+
+
+def _draw_roster_page(flow: dict, title: str, out: Path, islands: list[dict], live_ids: list) -> None:
+    """Page 3 — every load, yard and HV/MV trunk as readable tables (the detail pack)."""
+    fig = plt.figure(figsize=(22.0, 16.5))
+    fig.suptitle(
+        f"{title} — roster detail    {_title_bits(flow, islands, live_ids)}",
+        fontsize=11, fontweight="bold", x=0.03, ha="left",
+    )
+
+    # --- Island KPI strip ---
+    kpi = fig.add_axes([0.03, 0.88, 0.94, 0.08])
+    kpi.set_axis_off()
+    cards = []
+    for isl in islands:
+        iid = isl["id"]
+        served = float(isl.get("served_mw") or 0)
+        demand = float(isl.get("demand_mw") or 0)
+        share = served / demand if demand else 0.0
+        owners = isl.get("owners") or []
+        state = "LIVE" if iid in live_ids else "DEAD"
+        supply = isl.get("supply_mw") or {}
+        mix = "  ".join(f"{k} {float(v):.0f}" for k, v in sorted(supply.items()))
+        cards.append(
+            f"grid {iid} [{state}]  {served:.1f}/{demand:.1f} MW ({share:.0%})  "
+            f"plants {isl.get('plants', 0)}  loads {isl.get('loads', 0)}  "
+            f"shed {float(isl.get('shed_mw') or 0):.1f}  "
+            f"own {owners or '—'}  supply {mix or '—'}"
+        )
+    kpi.text(0.0, 0.55, "\n".join(cards[:6]), fontsize=8.6, family="monospace", va="center",
+             transform=kpi.transAxes, color="#1a202c")
+
+    # --- Load roster (all loads, ranked) ---
+    loads = list(flow.get("loads") or [])
+    loads_sorted = sorted(
+        enumerate(loads),
+        key=lambda t: (
+            0 if float(t[1].get("demand_mw") or 0) > 0 and float(t[1].get("served_mw") or 0) <= 0 else 1,
+            0 if t[1].get("shed") else 1,
+            -float(t[1].get("demand_mw") or 0),
+        ),
+    )
+    load_rows = []
+    for i, ld in loads_sorted:
+        dem = float(ld.get("demand_mw") or 0)
+        srv = float(ld.get("served_mw") or 0)
+        ratio = srv / dem if dem else 0.0
+        if dem <= 0 and srv <= 0:
+            status = "idle"
+        elif srv <= 0:
+            status = "DARK"
+        elif ld.get("shed"):
+            status = "shed"
+        elif ratio < 0.99:
+            status = "rationed"
+        else:
+            status = "ok"
+        load_rows.append([
+            f"L{i + 1}",
+            str(ld.get("island", "?")),
+            f"{dem:.2f}",
+            f"{srv:.2f}",
+            f"{ratio:.0%}",
+            status,
+            f"({float(ld.get('x') or 0):.0f},{float(ld.get('z') or 0):.0f})",
+        ])
+    n_load_show = min(len(load_rows), 32)
+    _draw_table(
+        fig.add_axes([0.03, 0.38, 0.46, 0.48]),
+        ["load", "grid", "demand", "served", "%", "status", "xz"],
+        load_rows[:n_load_show],
+        f"loads ({len(loads)} total, showing {n_load_show}"
+        + (f", +{len(loads) - n_load_show} more" if len(loads) > n_load_show else "")
+        + ") — dark/shed first",
+        col_widths=[0.08, 0.08, 0.12, 0.12, 0.08, 0.14, 0.22],
+        status_col=5,
+    )
+
+    # --- Yard table (hottest first) ---
+    yards = list(flow.get("yards") or [])
+
+    def _yard_ratio(y: dict) -> float:
+        rating = float(y.get("rating_mw") or 0)
+        return float(y.get("mw") or 0) / rating if rating else 0.0
+
+    yard_rows = []
+    for orig_i, y in sorted(
+        enumerate(yards),
+        key=lambda t: (-(1 if _yard_ratio(t[1]) > 1 else 0), -_yard_ratio(t[1])),
+    ):
+        mw = float(y.get("mw") or 0)
+        rating = float(y.get("rating_mw") or 0)
+        ratio = _yard_ratio(y)
+        state = "OVER" if ratio > 1.0 else ("hot" if ratio >= 0.8 else "ok")
+        yard_rows.append([
+            f"{y.get('kind') or 'yard'}{orig_i + 1}",
+            str(y.get("island", "?")),
+            f"{mw:.2f}",
+            f"{rating:.0f}",
+            f"{ratio:.0%}",
+            state,
+            f"({float(y.get('x') or 0):.0f},{float(y.get('z') or 0):.0f})",
+        ])
+    _draw_table(
+        fig.add_axes([0.52, 0.62, 0.45, 0.24]),
+        ["yard", "grid", "MW", "rating", "%", "state", "xz"],
+        yard_rows[:12],
+        f"yards ({len(yards)}) — hottest first",
+        col_widths=[0.14, 0.08, 0.12, 0.12, 0.08, 0.12, 0.22],
+        status_col=5,
+    )
+
+    # --- Plant table ---
+    plants = list(flow.get("plants") or [])
+    plant_rows = []
+    for p in sorted(plants, key=lambda p: -float(p.get("dispatched_mw") or 0)):
+        avail = float(p.get("available_mw") or 0)
+        disp = float(p.get("dispatched_mw") or 0)
+        fuel = p.get("fuel_cover")
+        plant_rows.append([
+            f"{p.get('type') or 'plant'}",
+            str(p.get("island", "?")),
+            f"{disp:.1f}",
+            f"{avail:.1f}",
+            f"{(disp / avail if avail else 0):.0%}",
+            f"{float(fuel):.0%}" if fuel is not None else "—",
+            f"({float(p.get('x') or 0):.0f},{float(p.get('z') or 0):.0f})",
+        ])
+    _draw_table(
+        fig.add_axes([0.52, 0.38, 0.45, 0.22]),
+        ["plant", "grid", "disp", "avail", "duty", "fuel", "xz"],
+        plant_rows,
+        f"plants ({len(plants)}) — duty = dispatched/available",
+        col_widths=[0.14, 0.08, 0.12, 0.12, 0.10, 0.10, 0.22],
+    )
+
+    # --- HV/MV trunks ---
+    trunk_rows = []
+    for link in sorted(_links(flow), key=_rank_link):
+        volt = _voltage(link)
+        if volt == "Low":
+            continue
+        mw, rating = float(link[4]), _rating(link)
+        load = mw / rating if rating else 0.0
+        a = _end_name(flow, float(link[0]), float(link[1]), short=True)
+        b = _end_name(flow, float(link[2]), float(link[3]), short=True)
+        if a in ("node", "open end") and b in ("node", "open end"):
+            a = f"({float(link[0]):.0f},{float(link[1]):.0f})"
+            b = f"({float(link[2]):.0f},{float(link[3]):.0f})"
+        owner = link[8] if len(link) > 8 else "?"
+        isl = link[5] if len(link) > 5 else "?"
+        trunk_rows.append([
+            VOLT_SHORT.get(volt, volt[:2]),
+            f"{a} → {b}",
+            f"{mw:.1f}",
+            f"{rating:.0f}",
+            f"{load:.0%}",
+            "open" if mw <= 0 else ("OVER" if load > 1 else "live"),
+            str(isl),
+            str(owner),
+        ])
+        if len(trunk_rows) >= 18:
+            break
+    _draw_table(
+        fig.add_axes([0.03, 0.04, 0.94, 0.32]),
+        ["V", "trunk", "MW", "rating", "%", "state", "grid", "own"],
+        trunk_rows,
+        f"HV/MV trunks (top {len(trunk_rows)} by hot/live/voltage — LV drops omitted)",
+        col_widths=[0.05, 0.42, 0.08, 0.08, 0.07, 0.08, 0.07, 0.07],
+        status_col=5,
+    )
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=140)
+    plt.close(fig)
+    print(f"wrote {out}")
+
+
 def draw(flow: dict, title: str, out: Path, power: dict | None = None) -> None:
-    """Write the overview page, and a grids detail page when more than one island."""
+    """Overview + grids page + roster detail page."""
     nodes, edges, islands = _prepare(flow)
     live_ids = [i["id"] for i in islands if i.get("plants")]
     _draw_overview(flow, title, out, power, nodes, edges, islands, live_ids)
@@ -992,6 +1216,10 @@ def draw(flow: dict, title: str, out: Path, power: dict | None = None) -> None:
         if grids_out == out:
             grids_out = out.with_name(out.stem + "_grids.png")
         _draw_grids_page(flow, title, grids_out, nodes, edges, islands, live_ids)
+    roster_out = out.with_name(out.stem.replace("_network", "") + "_roster.png")
+    if roster_out == out:
+        roster_out = out.with_name(out.stem + "_roster.png")
+    _draw_roster_page(flow, title, roster_out, islands, live_ids)
 
 
 def main() -> None:

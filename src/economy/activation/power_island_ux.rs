@@ -126,7 +126,7 @@ mod tests {
 
         let world = app.world_mut();
         let mut q = world.query_filtered::<&Text, With<OpsStripPower>>();
-        let text_line = q.single(&world).expect("pwr strip").0.clone();
+        let text_line = q.single(world).expect("pwr strip").0.clone();
         assert!(text_line.contains("Island"));
         assert!(text_line.contains("offline"));
         assert!(text_line.contains('3'));

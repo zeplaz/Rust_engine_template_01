@@ -35,17 +35,7 @@ use crate::strategic::PlannedSite;
 
 use super::components::{ElectricalComponent, PowerPlant};
 use super::power_states::PowerPlantType;
-
-/// Thermal rating of one line by voltage class (MW). Game loads are `power_consumption / 100`
-/// MW (0.1–2 MW a building), yards 40–120 MVA, plants 3–1100 MW.
-#[must_use]
-pub fn line_rating_mw(voltage: VoltageClass) -> f32 {
-    match voltage {
-        VoltageClass::Low => 20.0,
-        VoltageClass::Medium => 120.0,
-        VoltageClass::High => 1200.0,
-    }
-}
+use super::ratings::PowerRatings;
 
 /// Dispatch order: lower runs first. Variable renewables are taken as available, base load
 /// follows, peaking plants fill the rest.
@@ -219,6 +209,18 @@ pub fn compute_power_flow(
     attach: &PowerAttachBook,
     sources: &[FlowSource],
     loads: &[FlowLoad],
+) -> PowerFlowBook {
+    compute_power_flow_with_ratings(utility, attach, sources, loads, &PowerRatings::default())
+}
+
+/// Pure flow pass with explicit [`PowerRatings`] (PG-18).
+#[must_use]
+pub fn compute_power_flow_with_ratings(
+    utility: &UtilityGraph,
+    attach: &PowerAttachBook,
+    sources: &[FlowSource],
+    loads: &[FlowLoad],
+    ratings: &PowerRatings,
 ) -> PowerFlowBook {
     // Conducting adjacency: open links dropped; yard buses fused.
     let mut adj: HashMap<u64, Vec<(u64, Hop)>> = HashMap::new();
@@ -428,7 +430,7 @@ pub fn compute_power_flow(
         .link_mw
         .iter()
         .map(|(&link, &mw)| {
-            let rating = voltage_of.get(&link).map_or(0.0, |v| line_rating_mw(*v));
+            let rating = voltage_of.get(&link).map_or(0.0, |v| ratings.line_mw(*v));
             (link, ElementLoading { mw, rating_mw: rating })
         })
         .collect();
@@ -448,6 +450,7 @@ pub fn compute_power_flow_system(
     utility: Option<Res<UtilityGraph>>,
     attach: Option<Res<PowerAttachBook>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
+    ratings: Res<PowerRatings>,
     plants: Query<(Entity, &PowerPlant)>,
     loads: Query<
         (
@@ -484,7 +487,7 @@ pub fn compute_power_flow_system(
             }),
         })
         .collect();
-    *book = compute_power_flow(&utility, &attach, &sources, &demand);
+    *book = compute_power_flow_with_ratings(&utility, &attach, &sources, &demand, &ratings);
 }
 
 #[cfg(test)]
@@ -493,6 +496,7 @@ mod tests {
     use crate::infrastructure::utility::hydrate_utility_graph_from_snapshot;
     use crate::infrastructure::utility::{powered_utility_node_ids_with_buses, PowerBus, PowerBusRole};
     use crate::infrastructure::{PowerLine, UtilityLink, UtilityNetworkSnapshot, VoltageClass};
+    use crate::entities::production::power::line_rating_mw;
 
     fn line(id: u64, a: &str, b: &str) -> (UtilityLink, PowerLine) {
         (

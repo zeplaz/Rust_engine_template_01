@@ -133,6 +133,7 @@ fn insert_utility_runtime(commands: &mut Commands, entity: Entity, def: &Buildin
                         })
                         .map(|m| m.efficiency_multiplier)
                         .unwrap_or(1.0),
+                    fuel_cover: 1.0,
                 },
                 building,
                 electrical,

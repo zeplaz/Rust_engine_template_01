@@ -871,6 +871,7 @@ mod tests {
                     current_output: 800.0,
                     status: OperationalStatus::Operational,
                     efficiency: 1.0,
+                    fuel_cover: 1.0,
                 },
                 UtilityConnection::power(1, 0.1, false),
             ))
@@ -885,6 +886,7 @@ mod tests {
                 current_output: 400.0,
                 status: OperationalStatus::Operational,
                 efficiency: 1.0,
+                fuel_cover: 1.0,
             })
             .id();
 
@@ -937,6 +939,7 @@ mod tests {
                     current_output: 800.0,
                     status: OperationalStatus::Operational,
                     efficiency: 1.0,
+                    fuel_cover: 1.0,
                 },
                 UtilityConnection::power(1, 0.1, false),
             ))
@@ -999,6 +1002,7 @@ mod tests {
                     current_output: 800.0,
                     status: OperationalStatus::Operational,
                     efficiency: 1.0,
+                    fuel_cover: 1.0,
                 },
                 UtilityConnection::power(1, 0.1, false),
                 Transform::from_xyz(4.0, 0.0, 4.0),
@@ -1070,6 +1074,7 @@ mod tests {
                     current_output: 800.0,
                     status: OperationalStatus::Operational,
                     efficiency: 1.0,
+                    fuel_cover: 1.0,
                 },
                 UtilityConnection::power(1, 0.1, false),
             ))
@@ -1132,6 +1137,7 @@ mod tests {
                     current_output: 800.0,
                     status: OperationalStatus::Operational,
                     efficiency: 1.0,
+                    fuel_cover: 1.0,
                 },
                 // Connected offsite — without intake this would keep cooling_ok.
                 UtilityConnection::power(1, 0.1, true),

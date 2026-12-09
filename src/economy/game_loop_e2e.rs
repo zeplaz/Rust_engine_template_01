@@ -116,8 +116,7 @@ fn seed_town_and_grid(app: &mut App) {
             to,
             link_id: 100 + to,
             throughput: 1.0,
-            voltage: crate::infrastructure::VoltageClass::Medium,
-        })
+            voltage: crate::infrastructure::VoltageClass::Medium, owner_slot: 0 })
         .collect();
     app.insert_resource(UtilityGraph {
         nodes,
@@ -134,6 +133,7 @@ fn seed_town_and_grid(app: &mut App) {
             current_output: 500.0,
             status: crate::entities::types::OperationalStatus::Operational,
             efficiency: 1.0,
+            fuel_cover: 1.0,
         },
     ));
 }
