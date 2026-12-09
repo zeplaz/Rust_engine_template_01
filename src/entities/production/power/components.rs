@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::entities::production::power::power_states::{
     OperationMechanism, PowerDistributionType, PowerPlantType, ResourceMechanism,
@@ -53,16 +53,6 @@ pub struct PowerPlant {
     pub efficiency: f32, // only relevant for some types
     /// PG-16 — thermal fuel cover `0..=1` (1 = unmodelled / not thermal). Gates `current_output`.
     pub fuel_cover: f32,
-}
-
-//ElectricalGrid  needs TransformerComponent, PowerLineComponent, and ElectricalLoad
-#[derive(Component, Default)]
-pub struct ElectricalGrid {
-    pub members: HashSet<Entity>,
-    pub connected_grids: HashSet<Entity>,
-    pub total_load: f32,
-    pub total_capacity: f32,
-    // Note: total_capacity can be computed by summing the Capacity components of all members
 }
 
 // PowerLineComponent now only has specific properties

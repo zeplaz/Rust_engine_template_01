@@ -14,7 +14,7 @@ use crate::entities::production::concrete::{
     AggregateMineRuntime, CementKilnRuntime, ConcreteMixerRuntime,
 };
 use crate::entities::production::power::{
-    ElectricalComponent, ElectricalGrid, PowerPlant, SubstationComponent, ThermalComponent,
+    catalog_load_mw, ElectricalComponent, PowerPlant, SubstationComponent, ThermalComponent,
     TransformerComponent,
 };
 use crate::entities::production::power::plant_registry::PlantDefinitionRegistry;
@@ -32,7 +32,7 @@ pub struct IndustrialSupplyChainMembership {
 
 #[must_use]
 pub fn electrical_from_power_units(power_consumption: f32) -> ElectricalComponent {
-    let load = (power_consumption / 100.0).max(0.01);
+    let load = catalog_load_mw(power_consumption);
     ElectricalComponent {
         base_load: load,
         current_load: load,
@@ -62,9 +62,10 @@ fn insert_utility_runtime(commands: &mut Commands, entity: Entity, def: &Buildin
         building_type: BuildingType::Generic,
     };
     let mva = def.transfer_capacity_mva.max(1.0);
+    let load = catalog_load_mw(def.power_consumption);
     let electrical = ElectricalComponent {
-        base_load: (def.power_consumption / 100.0).max(0.01),
-        current_load: (def.power_consumption / 100.0).max(0.01),
+        base_load: load,
+        current_load: load,
         max_transfer: mva,
         capacity: mva * 0.85,
     };
@@ -80,7 +81,6 @@ fn insert_utility_runtime(commands: &mut Commands, entity: Entity, def: &Buildin
                     current_temperature: 25.0,
                     max_temperature: 120.0,
                 },
-                ElectricalGrid::default(),
                 building,
                 electrical,
             ));
@@ -100,7 +100,6 @@ fn insert_utility_runtime(commands: &mut Commands, entity: Entity, def: &Buildin
                     current_temperature: 25.0,
                     max_temperature: 150.0,
                 },
-                ElectricalGrid::default(),
                 building,
                 electrical,
             ));

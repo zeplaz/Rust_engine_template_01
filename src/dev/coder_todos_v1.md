@@ -33,23 +33,23 @@ code → playtest (heavy.ps1 playcheck / dump) → update board
 | **PG-11** test town | **PARTIAL** | Orphan plant island (~3600) keeps live≥2; overload stage → PG-18 |
 | **PG-13** switching | **PARTIAL** | Same orphan-island proof; switch glyphs already on chart |
 | **PG-14** owners | **PARTIAL** | Owner ring colour on map markers (dump has `owners[]` + `interconnect_mw`) |
-| **PG-19** dump + charts | **PARTIAL** | Fuel empty≠dry fix; served~4.75; strip splits readable. Blocked: town `StrikeOrder` stuck `Waiting` (completed=0) so no `strike` events / P2–P3 no-ops |
-| **PG-15** one model | **PARTIAL** | Rebuild/recalc off plugin; districts + bridge e2e on flow. Left: delete `grid_topology` helpers |
+| **PG-15** one model | **PARTIAL** | ElectricalGrid chain gone; `grid_topology` = flow overload emit only. Board “helpers” note was stale — close after rename/doc sweep |
 | **PG-16** fuel gates MW | **PARTIAL** | `fuel_cover` gates MW + dump + dry dispatch; need cut-coal playcheck |
 | **PG-17** lights / ops | **PARTIAL** | Lights + ops strip read flow served/shed; need night town eye |
-| **PG-18** ratings + overload | **PARTIAL** | `power_ratings.ron` + `PowerRatings` in flow; town overload stage still open |
+| **PG-18** ratings + overload | **PARTIAL** | Ratings RON + load scale `/4` + `P1bOverload` stage; need playcheck trips>0 |
 | **PG-20** AI grid keeping | **PARTIAL** | Repair-first + reclose + short→plant; need served>0.8 after strike |
 
-*(PG-12 distribution **DONE** 12-08 → done log.)*
+*(PG-12 + **PG-19 / R4 DONE** 12-08 → done log.)*
 
 ### Next rounds (do in order)
 
 | Round | Focus | Exit |
 |:---|:---|:---|
-| **R4** | Finish PG-19: events + strip + playcheck | **PARTIAL** — charts/served ok; unblock town `StrikeOrder` Waiting |
-| **R5** | PG-15: e2e on flow | **PARTIAL** — bridge + IND-E03 off ElectricalGrid; helpers remain |
+| **R5** | PG-15: e2e on flow; retire stale helper note | **DONE** — live path is `emit_grid_overload_from_flow_system` only |
 | **R6** | PG-16 → PG-17 → PG-18 | **PARTIAL** — fuel/lights/ops/ratings code in; need town playcheck |
 | **R7** | PG-20 + final town playcheck + chart pack | **PARTIAL** — AI repair/reclose/short-plant code in; need playcheck |
+
+*(**R4 / PG-19 DONE** 12-08 → done log.)*
 
 ---
 

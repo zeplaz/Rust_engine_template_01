@@ -28,11 +28,9 @@ pub use flow::{
     compute_power_flow, compute_power_flow_system, merit_rank, BuildingPowerState, ElementLoading,
     FlowLoad, FlowSource, IslandFlow, PowerFlowBook,
 };
-pub use ratings::{line_rating_mw, PowerRatings};
+pub use ratings::{catalog_load_mw, line_rating_mw, PowerRatings};
 pub use dispatch::{dispatch_power_plants_system, start_up_seconds, PlantStartBook};
-pub use grid_topology::{
-    emit_grid_overload_from_flow_system, emit_grid_overload_signals, GridOverloadEvent,
-};
+pub use grid_topology::{emit_grid_overload_from_flow_system, GridOverloadEvent};
 pub use events::{
     record_power_island_events_system, record_power_strike_events_system, PowerEvent,
     PowerEventBook, PowerEventKind,

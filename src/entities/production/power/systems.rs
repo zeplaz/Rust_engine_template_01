@@ -82,9 +82,8 @@ impl Plugin for PowerRuntimePlugin {
                 (
                     attach_power_plant_capabilities,
                     attach_nuclear_containment_runtime,
-                    // PG-15: ElectricalGrid rebuild/recalc/purge retired from the
-                    // production plugin. Overload UX + districts read PowerFlowBook.
-                    // Legacy helpers remain in grid_topology.rs for activation e2e.
+                    // PG-15: ElectricalGrid chain deleted — overload UX + districts
+                    // read PowerFlowBook; emit_grid_overload_from_flow_system is the signal.
                     update_electrical_load_system,
                     update_power_output_system,
                     apply_hydro_generation_to_plants_system,

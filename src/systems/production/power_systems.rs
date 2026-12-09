@@ -9,8 +9,7 @@
 //   - `plant_profile.rs` — `PlantArchetype` per `PowerPlantType` (fallback when `definition_id` is empty).
 //   - `capabilities.rs` — marker components (`SteamCycle`, `ContainmentBuilding`, `VariableRenewable`) +
 //     `attach_power_plant_capabilities` on `Added<PowerPlant>`. Failures are **scoped** to markers, not every fuel type.
-//   - `grid_topology.rs` — `rebuild_electrical_grid_topology`, `recalculate_grid_totals_from_members`,
-//     `purge_removed_power_components_from_grids`, `purge_stale_grid_references`, `emit_grid_overload_signals`
+//   - `grid_topology.rs` — `emit_grid_overload_from_flow_system` + `GridOverloadEvent`
 //     (`GridOverloadEvent` message for overload parity).
 //   - `failure_modes.rs` — placeholders for steam / nuclear / renewable derates (queries use `With<SteamCycle>` etc.).
 //   - `systems.rs` — `PowerRuntimePlugin` chains the above with electrical clamp + power output; `run_if` uses

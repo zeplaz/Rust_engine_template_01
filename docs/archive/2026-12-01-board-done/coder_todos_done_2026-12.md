@@ -269,3 +269,21 @@ Commit context: power-grid R1–R4 landed (`b67f0aa7`). Detail for older rows st
 | Honest family map: no ural-as-tank; `own_art` / `has_own_art` | `vehicle_atlas`, `family_for_unit_kind` → `Option` |
 | PixelWorld: skip Lego/greybox stamp when atlas has own art (rail still stamps) | `pixel_world/roads.rs` `PixelWorldTruckCtx` |
 | Lib: 13/13 — `vehicle_atlas` / `formation_view` / `truck_view` / `roads` / `vehicle_voxel_mesher` | |
+
+### R4 / PG-19 dump + charts **DONE** 12-08
+
+| What | Where |
+|:---|:---|
+| `power_events` ring (split/merge/trip/reclose/switch/strike) | `entities/production/power/events.rs` |
+| Empty fuel buffer ≠ dry (map-start plants stay up) | `thermal_fuel_cover` in `power/systems.rs` |
+| Fire-mission assign no longer resets deploy timers | `combat/fire_mission/dispatcher.rs` |
+| Town scenario: strike xfmr yards, MarkStage after impact | `dam_valley_power_town.scenario.ron` |
+| Playcheck: `fire_strike.completed=2`; P2/P3 served drop; strip shows split+strike | `charts/power/power_town/event_strip.png` · dump `20261208_211232` |
+
+### R5 / PG-15 one model **DONE** 12-08
+
+| What | Where |
+|:---|:---|
+| Deleted obsolete `ElectricalGrid` rebuild/recalc/purge/host-emit helpers | `grid_topology.rs` now only `emit_grid_overload_from_flow_system` |
+| Removed `ElectricalGrid` component + supply_chain inserts | `components.rs`, `supply_chain.rs` |
+| Lib: overload UX / bridge / spatial_district / thermal_fuel 7/7 | |
