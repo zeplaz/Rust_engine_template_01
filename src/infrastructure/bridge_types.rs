@@ -225,11 +225,30 @@ pub fn current_allows(t: BridgeType, current_mps: f32) -> bool {
 /// Cheapest type that spans `length_m` of water up to `depth_m` deep running at `current_mps`
 /// (0 when unknown) for this line, if any.
 #[must_use]
+///
+/// Fixed structures come first: a floating bridge is the last resort, only where no fixed type
+/// stands in the water (deep lakes), as real engineers do. The current read at commit is a
+/// snapshot (a river still settling, a dam not yet operated); a pontoon picked on a calm reading
+/// washed out on the 12-09 dam valley runs twice.
 pub fn choose_bridge_type(carries: BridgeCarries, length_m: f32, depth_m: f32, current_mps: f32) -> Option<BridgeType> {
-    bridge_type_preference(carries).iter().copied().find(|t| {
+    let fits = |t: &BridgeType| {
         let s = t.spec();
         length_m <= s.max_length_m && (s.floating || depth_m <= s.max_depth_m) && current_allows(*t, current_mps)
-    })
+    };
+    let pref = bridge_type_preference(carries);
+    pref.iter().copied().filter(|t| !t.spec().floating).find(fits)
+        .or_else(|| pref.iter().copied().filter(|t| t.spec().floating).find(fits))
+}
+
+/// `t` is the type [`choose_bridge_type`] would allow here (a floating type only where no fixed
+/// type fits).
+#[must_use]
+pub fn floating_is_last_resort(carries: BridgeCarries, t: BridgeType, length_m: f32, depth_m: f32) -> bool {
+    !t.spec().floating
+        || !bridge_type_preference(carries).iter().any(|f| {
+            let s = f.spec();
+            !s.floating && length_m <= s.max_length_m && depth_m <= s.max_depth_m
+        })
 }
 
 #[cfg(test)]
@@ -251,7 +270,8 @@ mod tests {
         assert_eq!(choose_bridge_type(dirt, 10.0, 1.0, 0.0), Some(BridgeType::Culvert), "creek: culvert");
         assert_eq!(choose_bridge_type(dirt, 20.0, 3.5, 0.0), Some(BridgeType::TimberBeam));
         assert_eq!(choose_bridge_type(dirt, 120.0, 3.0, 0.0), Some(BridgeType::TimberTrestle));
-        assert_eq!(choose_bridge_type(dirt, 250.0, 20.0, 0.0), Some(BridgeType::Pontoon), "wide deep river: float it");
+        assert_eq!(choose_bridge_type(dirt, 250.0, 60.0, 0.0), Some(BridgeType::Pontoon), "deep lake: nothing stands, float it");
+        assert_ne!(choose_bridge_type(BridgeCarries::Road(RoadTier::Gravel), 208.0, 6.0, 0.0), Some(BridgeType::Pontoon), "gravel road over a river a fixed bridge spans: fixed");
         assert_eq!(choose_bridge_type(BridgeCarries::Road(RoadTier::Paved), 120.0, 3.0, 0.0), Some(BridgeType::PrestressedConcrete));
         assert_eq!(choose_bridge_type(BridgeCarries::Rail, 300.0, 10.0, 0.0), Some(BridgeType::SteelGirder));
         assert_eq!(choose_bridge_type(BridgeCarries::Rail, 2000.0, 10.0, 0.0), None, "nothing spans 2 km");

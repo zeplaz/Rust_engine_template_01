@@ -111,9 +111,12 @@
         OperateSwitch(slot_a: 0, slot_b: 1, close: true),
         SimAdvance(ticks: 120),
         MarkStage(name: "P1Tie"),
-        // PG-18: sustained transformer overload trips.
+        // PG-18: an evening demand peak (+60 %) on the player's town overloads its transformers
+        // (sized to 80 %): sustained overload trips them. Then the peak passes.
+        ScaleLoadDemand(owner_slot: 0, factor: 1.6),
         SimAdvance(ticks: 360),
         MarkStage(name: "P1bOverload"),
+        ScaleLoadDemand(owner_slot: 0, factor: 0.625),
         SimAdvance(ticks: 180),
         // PG-16: dry the player's coal — gas + hydro pick up merit order.
         SetPlantFuel(owner_slot: 0, plant_type: Some("Coal"), cover: 1.0),

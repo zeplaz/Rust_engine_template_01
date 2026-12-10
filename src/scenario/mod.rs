@@ -19,6 +19,7 @@ pub mod standing_haul;
 pub mod trigger_registry;
 pub mod trigger_spec;
 pub mod operate_switch;
+pub mod scale_load_demand;
 pub mod set_plant_fuel;
 pub mod hookup_grid;
 pub mod tie_grids;

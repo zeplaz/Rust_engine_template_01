@@ -53,6 +53,10 @@ fn mode_travel_ticks(travel: &dyn TravelModel, mode: VehicleMode, from: SiteId, 
 
 /// Ticks a loaded vehicle waits at its source before re-checking a leg with no route.
 const UNREACHABLE_RETRY_TICKS: u32 = 30;
+/// Failed route checks (x [`UNREACHABLE_RETRY_TICKS`]) before a loaded vehicle gives up: the
+/// load goes back into the source's stock and the vehicle is free again. Without it a washed-out
+/// bridge parks every truck of a class at its source for good and starves reachable orders.
+pub const NO_ROUTE_GIVE_UP: u16 = 10;
 
 /// Tunables. Defaults assume one sim tick per simulated second.
 fn default_rail_headway_ticks() -> u32 {
@@ -539,6 +543,7 @@ impl LogisticsOrderSim {
                         assignment: None,
                         mode: VehicleMode::Road,
                         signal_hold: false,
+                        no_route_retries: 0,
                     },
                 );
                 CommandOutcome::CreatedVehicle(id)
@@ -1113,9 +1118,27 @@ impl LogisticsOrderSim {
                 // loading at the source and retry, instead of departing on a one-tick
                 // straight-line "teleport" across whatever lies between.
                 if mode_travel_ticks(travel, mode, a.source, a.sink, v.speed_mps).is_none() {
-                    v.phase = VehiclePhase::Loading(Leg::new(UNREACHABLE_RETRY_TICKS));
+                    v.no_route_retries = v.no_route_retries.saturating_add(1);
+                    if v.no_route_retries < NO_ROUTE_GIVE_UP {
+                        v.phase = VehiclePhase::Loading(Leg::new(UNREACHABLE_RETRY_TICKS));
+                        return;
+                    }
+                    // Give up the trip: nothing left the source yet (stock is taken at departure),
+                    // so only the reservation and the sink's inbound / order in-flight go back.
+                    v.no_route_retries = 0;
+                    v.assignment = None;
+                    v.phase = VehiclePhase::Idle;
+                    let src = self.stock.entry_mut(a.source, &a.cargo);
+                    src.reserved_out = src.reserved_out.saturating_sub(a.load);
+                    let dst = self.stock.entry_mut(a.sink, &a.cargo);
+                    dst.inbound = dst.inbound.saturating_sub(a.load);
+                    if let Some(o) = self.orders.get_mut(&a.order) {
+                        o.stats.in_flight = o.stats.in_flight.saturating_sub(a.load);
+                        o.stats.trips_in_flight = o.stats.trips_in_flight.saturating_sub(1);
+                    }
                     return;
                 }
+                v.no_route_retries = 0;
                 let mul = if self.weather_haul_mul <= 0.0 {
                     1.0
                 } else {

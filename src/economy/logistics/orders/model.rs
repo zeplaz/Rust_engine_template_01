@@ -333,6 +333,11 @@ pub struct Vehicle {
     /// the one ahead not a headway clear yet).
     #[serde(default)]
     pub signal_hold: bool,
+    /// Route checks a loaded vehicle has failed at its source in a row (the road to the sink
+    /// broke after loading). Past [`super::sim::NO_ROUTE_GIVE_UP`] it puts
+    /// the load back and frees itself for orders it can reach.
+    #[serde(default)]
+    pub no_route_retries: u16,
 }
 
 impl Vehicle {

@@ -1755,3 +1755,28 @@ fn no_fleet_growth_when_the_short_line_already_has_its_trucks() {
     assert!(demand_vehicle_deficit(&snap, OwnerId::PLAYER, None).is_empty());
     assert!(saturated_recipe(&FleetGrowthPolicy::default(), &snap, OwnerId::PLAYER, None).is_none());
 }
+
+/// The road to the sink washes out while the truck loads: after the retry budget the truck puts
+/// the load back, frees itself and serves an order it can still reach.
+#[test]
+fn loaded_truck_gives_up_a_trip_whose_road_broke_and_serves_a_reachable_order() {
+    let (mut sim, d) = world();
+    let t = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 30);
+    let cut = run(&mut sim, cement(), FRONT, 10);
+    sim.tick(&d);
+    assert!(matches!(sim.vehicles[&t].phase, VehiclePhase::Loading(_) | VehiclePhase::ToPickup(_)));
+    // Bridge to the front gone: depot <-> site still open.
+    let broken = Distances::default().with(1, 2, 100.0);
+    for _ in 0..(u32::from(super::sim::NO_ROUTE_GIVE_UP) + 2) * 31 {
+        sim.tick(&broken);
+    }
+    assert_eq!(sim.orders[&cut].stats.in_flight, 0, "trip released");
+    assert_eq!(sim.stock.get(DEPOT, &cement()).on_hand, 30, "load stayed home");
+    assert_eq!(sim.stock.get(FRONT, &cement()).inbound, 0);
+    let reachable = run(&mut sim, cement(), SITE, 10);
+    for _ in 0..60 {
+        sim.tick(&broken);
+    }
+    assert_eq!(sim.orders[&reachable].stats.delivered, 10, "freed truck works the open road");
+}

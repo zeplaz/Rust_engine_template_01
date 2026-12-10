@@ -239,6 +239,12 @@ pub enum ScenarioStep {
         plant_type: Option<String>,
         cover: f32,
     },
+    /// Demand peak: multiply one faction's load demand by `factor` (restore with 1/factor).
+    /// Gate: `run_scale_load_demand_step_system`.
+    ScaleLoadDemand {
+        owner_slot: u8,
+        factor: f32,
+    },
 }
 
 fn default_tie_stand_built() -> bool {

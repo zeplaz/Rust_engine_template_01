@@ -174,6 +174,7 @@ mod tests {
             assignment: Some(Assignment { order: OrderId(3), source: SiteId(1), sink: SiteId(2), cargo: CargoKind::new("Gravel"), load: 40 }),
             mode: Default::default(),
             signal_hold: false,
+            no_route_retries: 0,
         };
         let name = |id: u32| if id == 1 { "HQ".to_string() } else { "Works 2".to_string() };
         let text = vehicle_card_lines(&v, &name, 3, Some(TripMotion { speed_mps: 0.0, stuck: None })).join("\n");

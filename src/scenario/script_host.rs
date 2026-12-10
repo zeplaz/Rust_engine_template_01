@@ -333,7 +333,10 @@ pub fn drain_script_steps(
     if matches!(host.pending_steps.front(), Some(ScenarioStep::OperateSwitch { .. })) {
         return;
     }
-    if matches!(host.pending_steps.front(), Some(ScenarioStep::SetPlantFuel { .. })) {
+    if matches!(
+        host.pending_steps.front(),
+        Some(ScenarioStep::SetPlantFuel { .. } | ScenarioStep::ScaleLoadDemand { .. })
+    ) {
         return;
     }
     if matches!(host.pending_steps.front(), Some(ScenarioStep::HookupGrid { .. })) {
@@ -361,6 +364,7 @@ pub fn drain_script_steps(
         | ScenarioStep::TieGrids { .. }
         | ScenarioStep::OperateSwitch { .. }
         | ScenarioStep::SetPlantFuel { .. }
+        | ScenarioStep::ScaleLoadDemand { .. }
         | ScenarioStep::HookupGrid { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);

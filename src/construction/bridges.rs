@@ -296,6 +296,7 @@ pub fn bridge_for_run(segment_id: u32, kind: &CorridorKind, run: WetRun, bank_gr
             && length_m <= s.max_length_m * 1.1
             && (s.floating || run.depth_m <= s.max_depth_m * 1.1)
             && crate::infrastructure::bridge_types::current_allows(*t, run.current_mps)
+            && crate::infrastructure::bridge_types::floating_is_last_resort(carries, *t, length_m, run.depth_m)
     };
     let bridge_type = pref
         .filter(fits)
