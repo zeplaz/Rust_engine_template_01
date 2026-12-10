@@ -104,9 +104,12 @@
         SetTimeSkip(enabled: true, dt_slow_secs: 24000),
         SimAdvance(ticks: 64),
         SetTimeSkip(enabled: false, dt_slow_secs: 600),
-        // S4: operate — turbine flow makes hydro MW on the player grid.
+        // S4: operate — turbine flow makes hydro MW on the player grid. Turbines only (gates and
+        // low outlets shut), as a hydro dam runs: the release must not drain the head before the
+        // strike (12-09 run: struck with the pool still low, the notch stood above the water and
+        // never opened into a breach).
         MarkStage(name: "S4Operate"),
-        SetDamControl(gate_open01: 0.2, outlet_open01: 0.35, turbine_flow_setpoint_m3s: 40.0),
+        SetDamControl(gate_open01: 0.0, outlet_open01: 0.0, turbine_flow_setpoint_m3s: 40.0),
         SimAdvance(ticks: 120),
         MarkStage(name: "PHydro"),
         // P1: close the interconnect -> one island, hydro shared with the AI town.
@@ -127,10 +130,13 @@
         SetPlantFuel(owner_slot: 0, plant_type: Some("Coal"), cover: 0.0),
         SimAdvance(ticks: 180),
         MarkStage(name: "P1cCutCoal"),
-        // S5: missile on the dam crest -> breach, flood wave, hydro lost.
+        // S5: missile on the dam crest -> breach, flood wave, hydro lost. A breach needs a full
+        // pool behind the notch: hold until the reservoir stands at 85 % of the crest.
+        WaitUntilReservoirFull(fraction: 0.85, max_ticks: Some(2400)),
         Log(message: "FULL: S5 missile strike on dam crest"),
         MarkStage(name: "S5Strike"),
-        StrikeOrder(target_x: 320, target_z: 320, warhead: "medium"),
+        // Aim over the river channel (x 314..327), inside the dam (x 320..343, z 320..323).
+        StrikeOrder(target_x: 322, target_z: 321, warhead: "medium"),
         SimAdvance(ticks: 200),
         MarkStage(name: "PDamStrike"),
         Log(message: "FULL: flood wave / stage drain"),

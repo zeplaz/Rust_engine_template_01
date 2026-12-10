@@ -401,7 +401,8 @@ pub(crate) fn publish_street_power_lights(
             feeds.push(l.centre, l.state == PowerLightState::Powered);
         }
         let spacing_tiles = settings.spacing_m.max(1.0) / TILE_METRES_GAMEPLAY;
-        'roads: for line in chain_road_segments(&road.0) {
+        let lit: Vec<RoadSurfaceSeg> = road.0.iter().filter(|s| s.lit).cloned().collect();
+        'roads: for line in chain_road_segments(&lit) {
             for (p, _) in points_along_polyline(&line, spacing_tiles) {
                 if lights.len() >= STREET_LIGHT_CAP {
                     break 'roads;
@@ -981,7 +982,7 @@ mod tests {
 
     #[test]
     fn road_segments_chain_where_they_meet() {
-        let seg = |a: Vec2, b: Vec2| RoadSurfaceSeg { a, b, half_width: 0.2, deck: None };
+        let seg = |a: Vec2, b: Vec2| RoadSurfaceSeg { a, b, half_width: 0.2, deck: None, lit: true };
         let segs = [
             seg(Vec2::ZERO, Vec2::X),
             seg(Vec2::X, Vec2::new(2.0, 0.0)),

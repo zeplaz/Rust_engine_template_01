@@ -14,7 +14,7 @@ use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
 use crate::presentation::{
-    TruckPresentation, TruckVoxelDraw, VehicleAtlasCatalog, VehicleMeshState, VehicleVoxelMesh,
+    TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleVoxelMesh,
     VehicleVoxelMeshCatalog,
 };
 use crate::systems::navigation::RoadVehicleKinematics;
@@ -28,8 +28,6 @@ pub(crate) struct PixelWorldTruckCtx<'w> {
     field: Res<'w, PixelWorldTerrainField>,
     road: Res<'w, PixelWorldRoadSurface>,
     catalog: Res<'w, VehicleVoxelMeshCatalog>,
-    /// When a family has atlas own-art, skip Lego voxel / greybox stamps (2D billboards own the look).
-    atlas: Res<'w, VehicleAtlasCatalog>,
 }
 
 /// One drawn committed road segment (tactical tile XY).
@@ -40,6 +38,10 @@ pub struct RoadSurfaceSeg {
     pub half_width: f32,
     /// Deck height profile along `a → b` when the segment is a bridge deck (incl. its ramps).
     pub deck: Option<super::layers::DeckProfile>,
+    /// Gets street lights: a built road of gravel tier or better. Worn tracks and dirt roads are
+    /// unlit (lamps along every worn track read as a street grid in the woods), and so are rails
+    /// and detail overlay lines.
+    pub lit: bool,
 }
 
 /// Committed roads as drawn in the voxel view (the path layer publishes, others read).
@@ -131,6 +133,10 @@ pub(crate) fn publish_pixel_world_road_surface(
                 continue;
             }
             let half_width = super::road_mesh::drawn_half_width(p);
+            let lit = !p.look.overlay
+                && p.look.road.is_some_and(|r| {
+                    !matches!(r.tier, crate::infrastructure::RoadTier::Track | crate::infrastructure::RoadTier::Dirt)
+                });
             // Same deck span the path layer draws (road either side of it); a failed bridge has
             // no deck to stand on.
             let fallen = bridges.as_deref().and_then(|bk| bk.on_stretch(a, b)).is_some_and(|r| r.fallen_sections() > 0);
@@ -138,12 +144,12 @@ pub(crate) fn publish_pixel_world_road_surface(
                 Some(span) => {
                     for (s, e) in [(a, span.a), (span.b, b)] {
                         if (e - s).length_squared() >= 1e-4 {
-                            segs.push(RoadSurfaceSeg { a: s, b: e, half_width, deck: None });
+                            segs.push(RoadSurfaceSeg { a: s, b: e, half_width, deck: None, lit });
                         }
                     }
-                    segs.push(RoadSurfaceSeg { a: span.a, b: span.b, half_width, deck: (!fallen).then_some(span.profile) });
+                    segs.push(RoadSurfaceSeg { a: span.a, b: span.b, half_width, deck: (!fallen).then_some(span.profile), lit });
                 }
-                None => segs.push(RoadSurfaceSeg { a, b, half_width, deck: None }),
+                None => segs.push(RoadSurfaceSeg { a, b, half_width, deck: None, lit }),
             }
         }
     }
@@ -375,11 +381,11 @@ fn upload_truck_bucket(
 }
 
 /// Order-sim trucks in PixelWorld (PLAN-3D-UNITS **U-2**): stamp U-1 voxel meshes, one draw
-/// per family × mesh state. When the atlas has **own art** for a road family, skip Lego /
-/// greybox stamps — 2D billboards already carry the look. Greybox remains only as a last resort
-/// when neither atlas art nor a voxel mesh exists (rail always stamps).
+/// per family × mesh state; greybox only when a family has no voxel mesh.
 ///
-/// Atlas billboards in `presentation/truck_view` own the **2D map** read.
+/// Atlas billboards in `presentation/truck_view` are the **2D map** read only: they are not
+/// drawn in the 3D view, so every truck is stamped here whatever its atlas art (12-08 skipped
+/// own-art families "because billboards carry the look" and no truck showed in 3D at all).
 pub(crate) fn sync_pixel_world_trucks(
     mut commands: Commands,
     ctx: PixelWorldTruckCtx,
@@ -434,11 +440,6 @@ pub(crate) fn sync_pixel_world_trucks(
             .map(|v| v.family_id.as_str())
             .unwrap_or("civ_truck_01");
         let mesh_state = voxel.map(|v| v.state).unwrap_or(VehicleMeshState::Empty);
-        let is_rail = tp.wagons > 0;
-        // Prefer atlas billboards over Lego voxels when the family has dedicated sheet art.
-        if !is_rail && ctx.atlas.ready && ctx.atlas.has_own_art(family) {
-            continue;
-        }
 
         let mut place = |family: &str, state: VehicleMeshState, p: Vec2, heading: Vec2, grey_idx: u8, half_len: f32, tall: f32| {
             let base_h = ctx

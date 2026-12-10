@@ -142,6 +142,70 @@ pub fn accumulate_track_wear_system(
     }
 }
 
+/// Straight pieces a track takes along a tile chain: the chain's 1-tile staircase is pulled
+/// straight (Douglas–Peucker, every tile within [`TRACK_STRAIGHTEN_TILES`] of its piece), so a
+/// worn track reads as a few straight runs and bends, not a comb of 1-tile steps with a junction
+/// at each.
+#[must_use]
+pub fn chain_to_straight_pieces(chain: &[IVec2]) -> Vec<(IVec2, IVec2)> {
+    if chain.len() < 2 {
+        return Vec::new();
+    }
+    let mut keep = vec![false; chain.len()];
+    keep[0] = true;
+    keep[chain.len() - 1] = true;
+    let mut stack = vec![(0usize, chain.len() - 1)];
+    while let Some((i, j)) = stack.pop() {
+        let (a, b) = (chain[i].as_vec2(), chain[j].as_vec2());
+        let d = b - a;
+        let len = d.length().max(1e-6);
+        let (mut far, mut at) = (0.0f32, i);
+        for (k, t) in chain.iter().enumerate().take(j).skip(i + 1) {
+            let off = (t.as_vec2() - a).perp_dot(d).abs() / len;
+            if off > far {
+                far = off;
+                at = k;
+            }
+        }
+        if far > TRACK_STRAIGHTEN_TILES {
+            keep[at] = true;
+            stack.push((i, at));
+            stack.push((at, j));
+        }
+    }
+    let kept: Vec<IVec2> = chain.iter().zip(&keep).filter(|(_, k)| **k).map(|(t, _)| *t).collect();
+    kept.windows(2).map(|w| (w[0], w[1])).collect()
+}
+
+/// Most a straightened track strays from the tiles that wore it (tiles).
+pub const TRACK_STRAIGHTEN_TILES: f32 = 1.0;
+/// A worn run this close (tiles) to a road or track for most of its length runs beside it: it
+/// is the trucks' path along a road still being built, not a new way, so no track forms there.
+pub const TRACK_BESIDE_ROAD_TILES: i32 = 2;
+
+/// Tiles within [`TRACK_BESIDE_ROAD_TILES`] of any corridor line (built or being built).
+#[must_use]
+pub fn tiles_beside_lines(network: &crate::construction::CorridorNetwork) -> HashSet<IVec2> {
+    let r = TRACK_BESIDE_ROAD_TILES;
+    let mut near = HashSet::new();
+    for seg in &network.segments {
+        for w in seg.nodes.windows(2) {
+            let (a, b) = (Vec2::new(w[0].x as f32, w[0].z as f32), Vec2::new(w[1].x as f32, w[1].z as f32));
+            let n = (a.distance(b) * 2.0).ceil().max(1.0) as usize;
+            for k in 0..=n {
+                let p = a.lerp(b, k as f32 / n as f32);
+                let c = IVec2::new(p.x.round() as i32, p.y.round() as i32);
+                for dx in -r..=r {
+                    for dy in -r..=r {
+                        near.insert(c + IVec2::new(dx, dy));
+                    }
+                }
+            }
+        }
+    }
+    near
+}
+
 /// Straight pieces covering a tile chain: a new piece starts where the chain turns.
 #[must_use]
 pub fn chain_to_pieces(chain: &[IVec2]) -> Vec<(IVec2, IVec2)> {
@@ -191,9 +255,11 @@ pub fn worn_sub_runs(run: &[IVec2], book: &TrackWearBook, t: &WornTrackTuning) -
 pub fn form_worn_tracks_system(
     clock: Option<Res<SimStepClock>>,
     legs: Option<Res<SiteLegRouteBook>>,
+    network: Option<Res<crate::construction::CorridorNetwork>>,
     mut book: ResMut<TrackWearBook>,
     mut queue: ResMut<ConstructionPlanQueue>,
     mut last: Local<u64>,
+    mut beside: Local<(u64, HashSet<IVec2>)>,
 ) {
     let (Some(clock), Some(legs)) = (clock, legs) else {
         return;
@@ -202,13 +268,26 @@ pub fn form_worn_tracks_system(
         return;
     }
     *last = clock.steps;
+    if let Some(net) = network.as_deref() {
+        if beside.0 != net.revision.wrapping_add(1) {
+            *beside = (net.revision.wrapping_add(1), tiles_beside_lines(net));
+        }
+    }
     let table = crate::infrastructure::road_tier_table();
     let offroad = table.offroad_speed_mps();
     let mut formed = 0;
     for leg in legs.legs.values() {
         for run in offroad_tile_runs(&leg.route, offroad) {
             for sub in worn_sub_runs(&run, &book, &table.worn_tracks) {
-                for (a, b) in chain_to_pieces(&sub) {
+                let along = sub.iter().filter(|t| beside.1.contains(t)).count();
+                if along * 2 > sub.len() {
+                    // Trucks driving beside a road (being built): mark it so it is not re-tried.
+                    for tile in &sub {
+                        book.formed.insert(*tile);
+                    }
+                    continue;
+                }
+                for (a, b) in chain_to_straight_pieces(&sub) {
                     if a.x < 0 || a.y < 0 || b.x < 0 || b.y < 0 {
                         continue;
                     }
@@ -288,5 +367,20 @@ mod tests {
         assert!(formation_wear_per_s(UnitKind::Armor, &t) > formation_wear_per_s(UnitKind::Infantry, &t));
         let chain = [IVec2::new(0, 0), IVec2::new(1, 0), IVec2::new(2, 0), IVec2::new(2, 1), IVec2::new(2, 2)];
         assert_eq!(chain_to_pieces(&chain), vec![(IVec2::new(0, 0), IVec2::new(2, 0)), (IVec2::new(2, 0), IVec2::new(2, 2))]);
+    }
+
+    /// A staircase (diagonal drive on the tile grid) becomes one straight track, not 1-tile steps.
+    #[test]
+    fn worn_staircase_becomes_one_straight_track() {
+        let mut chain = vec![IVec2::ZERO];
+        for k in 0..12 {
+            let last = *chain.last().unwrap();
+            chain.push(last + if k % 2 == 0 { IVec2::X } else { IVec2::Y });
+        }
+        assert_eq!(chain_to_pieces(&chain).len(), 12, "the old split: a piece per step");
+        assert_eq!(chain_to_straight_pieces(&chain), vec![(IVec2::ZERO, IVec2::new(6, 6))]);
+        // A real bend stays a bend.
+        let l = [IVec2::new(0, 0), IVec2::new(1, 0), IVec2::new(2, 0), IVec2::new(3, 0), IVec2::new(3, 1), IVec2::new(3, 2), IVec2::new(3, 3)];
+        assert_eq!(chain_to_straight_pieces(&l).len(), 2);
     }
 }
