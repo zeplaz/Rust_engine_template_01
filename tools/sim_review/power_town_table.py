@@ -81,8 +81,14 @@ def rows(d: dict) -> list[tuple[str, str, str, str]]:
         gas_before = sum(p.get("dispatched_mw") or 0 for p in p1.get("plants", []) if p.get("type") == "Gas")
         gas_after = sum(p.get("dispatched_mw") or 0 for p in cut.get("plants", []) if p.get("type") == "Gas")
         dry = [p for p in cut.get("plants", []) if p.get("type") == "Coal" and (p.get("fuel_cover") or 0) < 0.01]
-        add("PG-16", "a coal plant fuel_cover 0, gas dispatch rises", bool(dry) and gas_after > gas_before + 1.0,
-            f"dry_coal={len(dry)} gas {gas_before:.0f}->{gas_after:.0f}MW")
+        # Board: "gas dispatch rises / coal available drops". With every plant at full rating one
+        # coal plant may carry the island alone, so gas need not rise: the dried plant must offer
+        # 0 MW and the rest of the grid must pick its load up (served MW holds).
+        dry_off = bool(dry) and all((p.get("available_mw") or 0) < 0.01 for p in dry)
+        served_before, served_after = p1.get("served_mw") or 0, cut.get("served_mw") or 0
+        picked_up = gas_after > gas_before + 1.0 or served_after >= served_before - 1.0
+        add("PG-16", "a coal plant runs dry (0 MW offered) and the grid picks its load up", dry_off and picked_up,
+            f"dry_coal={len(dry)} gas {gas_before:.0f}->{gas_after:.0f}MW served {served_before:.0f}->{served_after:.0f}MW")
     # Dam-valley full run only (dam_valley_full): hydro powerhouse on the player grid, lost at the strike.
     hydro_mw = lambda st_: sum(p.get("dispatched_mw") or 0 for p in (st_ or {}).get("plants", []) if p.get("type") == "Hydro")
     ph, pds = stage(st, "PHydro"), stage(st, "PDamStrike")

@@ -79,6 +79,67 @@ pub fn site_grid_role(registry: Option<&BuildingDefinitionRegistry>, catalog_id:
     }
 }
 
+/// MW of the loads a transformer's low-voltage circuit reaches from its yard nodes `start`
+/// (`loads`: MW and attach nodes of each load), whether or not the circuit conducts yet.
+#[must_use]
+pub fn lv_circuit_load_mw(graph: &UtilityGraph, start: &[u64], loads: &[(f32, Vec<u64>)]) -> f32 {
+    let seen = lv_circuit_nodes(graph, start, &HashSet::new());
+    loads.iter().filter(|(_, ids)| ids.iter().any(|i| seen.contains(i))).map(|(mw, _)| *mw).sum()
+}
+
+/// Nodes a transformer's low-voltage circuit reaches from its yard nodes `start`.
+#[must_use]
+pub fn lv_circuit_nodes(graph: &UtilityGraph, start: &[u64], open: &HashSet<u64>) -> HashSet<u64> {
+    let mut seen: HashSet<u64> = start.iter().copied().collect();
+    let mut stack: Vec<u64> = start.to_vec();
+    while let Some(n) = stack.pop() {
+        for e in graph.power_edges.iter().filter(|e| e.voltage == VoltageClass::Low && !open.contains(&e.link_id)) {
+            let next = if e.from == n {
+                e.to
+            } else if e.to == n {
+                e.from
+            } else {
+                continue;
+            };
+            if seen.insert(next) {
+                stack.push(next);
+            }
+        }
+    }
+    seen
+}
+
+/// Links to open to shed the biggest load from a transformer whose LV circuit carries more
+/// than `rating_mw` (`yards`: each transformer's attach nodes; `loads`: MW + attach nodes). The
+/// links are the LV spans touching that load's attach nodes. `None` when no circuit is over.
+#[must_use]
+pub fn lv_overload_shed_links(
+    graph: &UtilityGraph,
+    yards: &[Vec<u64>],
+    loads: &[(f32, Vec<u64>)],
+    rating_mw: f32,
+    open: &HashSet<u64>,
+) -> Option<Vec<u64>> {
+    for start in yards {
+        let reach = lv_circuit_nodes(graph, start, open);
+        let on: Vec<&(f32, Vec<u64>)> = loads.iter().filter(|(_, ids)| ids.iter().any(|i| reach.contains(i))).collect();
+        if on.iter().map(|(mw, _)| *mw).sum::<f32>() <= rating_mw {
+            continue;
+        }
+        let (_, ids) = on.iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let links: Vec<u64> = graph
+            .power_edges
+            .iter()
+            .filter(|e| e.voltage == VoltageClass::Low && !open.contains(&e.link_id) && (ids.contains(&e.from) || ids.contains(&e.to)))
+            .map(|e| e.link_id)
+            .collect();
+        if !links.is_empty() {
+            return Some(links);
+        }
+    }
+    None
+}
+
 /// Footprint box in metres for a committed site.
 #[must_use]
 pub fn site_box_m(id: u64, origin: BuildSiteTile, fp: FootprintTiles) -> GridSite {
@@ -108,6 +169,10 @@ impl PowerHookupInputs<'_, '_> {
             let ids = attached_ids(b);
             graph.power_edges.iter().any(|e| ids.contains(&e.from) || ids.contains(&e.to))
         };
+        // Yard attach nodes / load (MW, attach nodes): each transformer's load is what its LV
+        // circuit already reaches, so a planner never counts a wired yard as empty.
+        let mut yard_nodes: Vec<(usize, Vec<u64>)> = Vec::new();
+        let mut load_nodes: Vec<(f32, Vec<u64>)> = Vec::new();
         let mut v = HookupView {
             map_m: self.params.as_deref().map_or(Vec2::ZERO, |p| Vec2::new(p.width as f32, p.height as f32) * TILE_METRES_GAMEPLAY),
             ..Default::default()
@@ -134,15 +199,43 @@ impl PowerHookupInputs<'_, '_> {
                         .power_edges
                         .iter()
                         .any(|e| feeder(e.voltage) && (ids.contains(&e.from) || ids.contains(&e.to)));
-                    v.yards.push(GridYard { site: b, fed, kind });
+                    yard_nodes.push((v.yards.len(), ids));
+                    v.yards.push(GridYard { site: b, fed, kind, load_mw: 0.0 });
                 }
                 SiteGridRole::Load(mw) if ours && operational => {
+                    load_nodes.push((mw, attached_ids(&b)));
                     v.loads.push(GridLoad { site: b, mw, attached: wired(&b) });
                 }
                 _ => v.obstacles.push(b),
             }
         }
+        for (k, ids) in yard_nodes {
+            if v.yards[k].kind == YardKind::Transformer {
+                v.yards[k].load_mw = lv_circuit_load_mw(graph, &ids, &load_nodes);
+            }
+        }
         v
+    }
+
+    /// Links `owner` should open to shed the biggest load off a transformer whose wired LV
+    /// circuit is over the transformer rating (see [`lv_overload_shed_links`]).
+    pub fn lv_overload_shed(&self, owner: Entity, open: &HashSet<u64>) -> Option<Vec<u64>> {
+        let graph = self.graph.as_deref()?;
+        let index = NodeCellIndex::build(graph);
+        let ids = |b: &GridSite| index.attach(&[AttachRect { lo: b.lo, hi: b.hi }], POWER_ATTACH_SNAP_M);
+        let (mut yards, mut loads) = (Vec::new(), Vec::new());
+        for (_, site, planned, def) in &self.sites {
+            if site.owner != owner || site.phase != SiteConstructionPhase::Operational {
+                continue;
+            }
+            let b = site_box_m(planned.site_id.0, planned.origin, planned.footprint);
+            match site_grid_role(self.registry.as_deref(), def.map(|d| d.catalog_id.as_str()), planned.archetype) {
+                SiteGridRole::Yard(YardKind::Transformer) => yards.push(ids(&b)),
+                SiteGridRole::Load(mw) => loads.push((mw, ids(&b))),
+                _ => {}
+            }
+        }
+        lv_overload_shed_links(graph, &yards, &loads, self.tuning().xfmr_mva, open)
     }
 
     /// Planner tuning with yard footprints and the transformer rating from the catalog.
@@ -316,5 +409,34 @@ pub fn lay_prebuilt_power_grid_system(
         if let Some(lines) = lines.as_deref_mut() {
             lines.write_batch(reqs);
         }
+    }
+}
+
+#[cfg(test)]
+mod lv_load_tests {
+    use super::*;
+
+    #[test]
+    fn a_transformer_counts_the_loads_its_lv_circuit_reaches() {
+        use crate::infrastructure::utility::graph::UtilityGraphEdge;
+        let edge = |from, to, voltage| UtilityGraphEdge { from, to, link_id: from * 10 + to, throughput: 0.0, voltage, owner_slot: 1 };
+        let mut g = UtilityGraph::default();
+        // yard node 1 -LV- 2 -LV- 3 ; 1 -MV- 9 (feeder, not the yard's circuit)
+        g.power_edges = vec![edge(1, 2, VoltageClass::Low), edge(2, 3, VoltageClass::Low), edge(1, 9, VoltageClass::Medium)];
+        let loads = vec![(17.5, vec![3]), (5.0, vec![2]), (40.0, vec![9]), (3.0, vec![77])];
+        assert!((lv_circuit_load_mw(&g, &[1], &loads) - 22.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn an_overloaded_circuit_sheds_its_biggest_load() {
+        use crate::infrastructure::utility::graph::UtilityGraphEdge;
+        let edge = |from, to| UtilityGraphEdge { from, to, link_id: from * 10 + to, throughput: 0.0, voltage: VoltageClass::Low, owner_slot: 1 };
+        let mut g = UtilityGraph::default();
+        g.power_edges = vec![edge(1, 2), edge(2, 3), edge(2, 4)];
+        let loads = vec![(17.5, vec![3]), (5.0, vec![4]), (1.0, vec![2])];
+        let none = HashSet::new();
+        assert_eq!(lv_overload_shed_links(&g, &[vec![1]], &loads, 10.0, &none), Some(vec![23]), "the terminal's span");
+        let shed: HashSet<u64> = [23].into_iter().collect();
+        assert_eq!(lv_overload_shed_links(&g, &[vec![1]], &loads, 10.0, &shed), None, "with it shed, 6 MW fits");
     }
 }

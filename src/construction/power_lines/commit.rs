@@ -238,6 +238,15 @@ pub fn commit_power_segments(
         if head_key == tail_key {
             continue;
         }
+        // A span already strung between the same two poles is not strung again: a re-planned
+        // hookup stacked 46 copies of one drop (each with its own works bill).
+        let same = |l: &UtilityLink| {
+            l.utility_type == "power"
+                && ((l.head == head_key && l.tail == tail_key) || (l.head == tail_key && l.tail == head_key))
+        };
+        if snap.edges.iter().any(same) {
+            continue;
+        }
         ensure_node(snap, &head_key);
         ensure_node(snap, &tail_key);
         // Mid-span tees: split any existing edge under the new endpoints first.
@@ -315,6 +324,24 @@ mod tests {
         let pole = graph.nodes.iter().find(|n| n.key == "pwr_88_24").unwrap();
         assert!((pole.position - Vec2::new(88.5, 24.5) / TILE_METRES_GAMEPLAY).length() < 1e-4);
         assert!(placement.control_points.is_empty());
+    }
+
+    #[test]
+    fn a_span_already_strung_is_not_strung_again() {
+        let seg = super::super::placement::PowerLineSegmentPreview {
+            start: Vec3::new(1.5, 0.0, 1.5),
+            end: Vec3::new(5.5, 0.0, 1.5),
+            valid: true,
+        };
+        let mut snap = fixture_utility_network_snapshot();
+        let mut graph = hydrate_utility_graph_from_snapshot(&snap);
+        let mut works = PowerLineWorksBook::default();
+        let first = commit_power_segments(&[seg.clone()], &mut snap, &mut graph, Some(&mut works), VoltageClass::Low, OwnerId(1));
+        let edges = snap.edges.len();
+        let again = commit_power_segments(&[seg], &mut snap, &mut graph, Some(&mut works), VoltageClass::Low, OwnerId(1));
+        assert_eq!((first, again), (1, 0));
+        assert_eq!(snap.edges.len(), edges, "no duplicate edge");
+        assert_eq!(works.works.len(), 1, "one works bill");
     }
 
     #[test]

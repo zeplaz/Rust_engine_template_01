@@ -91,6 +91,9 @@ pub struct GridYard {
     /// Its feeder already touches it (HV for a substation, MV or HV for a transformer).
     pub fed: bool,
     pub kind: YardKind,
+    /// MW it already carries (last solved flow). A planner fills the rest of its room: counting
+    /// existing yards as empty piled a 17.5 MW terminal onto a loaded 10 MVA transformer.
+    pub load_mw: f32,
 }
 
 /// What the builder owns and where.
@@ -331,7 +334,7 @@ impl Distribution {
     fn new(view: &HookupView) -> Self {
         Self {
             yards: view.yards.clone(),
-            used_mw: vec![0.0; view.yards.len()],
+            used_mw: view.yards.iter().map(|y| y.load_mw.max(0.0)).collect(),
             planned: Vec::new(),
             tied: view.tied_plants.clone(),
             out: Vec::new(),
@@ -355,7 +358,7 @@ impl Distribution {
         let (origin_tile, site) = place_site_beside(beside, plant.centre(), tiles, gap_m, view, &self.planned)?;
         self.out.push(HookupAction::Yard { origin_tile, kind, tiles });
         self.planned.push(site);
-        self.yards.push(GridYard { site, fed: false, kind });
+        self.yards.push(GridYard { site, fed: false, kind, load_mw: 0.0 });
         self.used_mw.push(0.0);
         Some(self.yards.len() - 1)
     }
@@ -527,7 +530,7 @@ fn plan_direct(view: &HookupView, t: &HookupTuning) -> Vec<HookupAction> {
                     continue;
                 };
                 out.push(HookupAction::Yard { origin_tile, kind: YardKind::Substation, tiles: t.yard_tiles });
-                let y = GridYard { site, fed: false, kind: YardKind::Substation };
+                let y = GridYard { site, fed: false, kind: YardKind::Substation, load_mw: 0.0 };
                 new_yards.push(y);
                 yards.push(y);
                 yards.len() - 1
@@ -608,7 +611,7 @@ mod tests {
         let big = |id, tx, tz| GridLoad { site: site(id, tx, tz, 3.0, 3.0), mw: 7.0, attached: false };
         let v = HookupView {
             plants: vec![site(1, 10.0, 10.0, 4.0, 4.0)],
-            yards: vec![GridYard { site: site(9, 16.0, 10.0, 2.0, 2.0), fed: true, kind: YardKind::Substation }],
+            yards: vec![GridYard { site: site(9, 16.0, 10.0, 2.0, 2.0), fed: true, kind: YardKind::Substation, load_mw: 0.0 }],
             loads: vec![big(2, 20.0, 110.0), big(3, 40.0, 110.0), big(4, 60.0, 110.0), big(5, 80.0, 110.0)],
             ..Default::default()
         };
@@ -711,7 +714,7 @@ mod tests {
             if let HookupAction::Yard { origin_tile, kind, tiles } = act {
                 let lo = origin_tile.as_vec2() * TILE_METRES_GAMEPLAY;
                 let site = GridSite { id: 9, lo, hi: lo + tiles.as_vec2() * TILE_METRES_GAMEPLAY };
-                v.yards.push(GridYard { site, fed: true, kind: *kind });
+                v.yards.push(GridYard { site, fed: true, kind: *kind, load_mw: 0.0 });
             }
         }
         v.tied_plants = vec![1];
@@ -781,7 +784,7 @@ mod tests {
         // With the near yard built and fed, and load 2 attached, only load 3's work is left.
         let HookupAction::Yard { origin_tile, .. } = a[0] else { panic!() };
         let lo = origin_tile.as_vec2() * TILE_METRES_GAMEPLAY;
-        v.yards = vec![GridYard { site: GridSite { id: 9, lo, hi: lo + Vec2::splat(32.0) }, fed: true, kind: YardKind::Substation }];
+        v.yards = vec![GridYard { site: GridSite { id: 9, lo, hi: lo + Vec2::splat(32.0) }, fed: true, kind: YardKind::Substation, load_mw: 0.0 }];
         v.loads[0].attached = true;
         let b = plan_power_hookup(&v, &direct());
         assert_eq!(b.iter().filter(|x| matches!(x, HookupAction::Yard { .. })).count(), 1);

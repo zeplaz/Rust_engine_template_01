@@ -39,6 +39,10 @@ pub const AI_PLANT_CATALOG: &str = "utilities_coal_plant";
 pub const AI_PLANT_MIN_LOADS: usize = 1;
 /// PG-20 — add generation when owned islands fall below this served share.
 pub const AI_SERVED_TARGET: f32 = 0.8;
+/// Reclose attempts the AI makes on one feeder before it stays locked out (feeder protection
+/// recloses a shot or two, then locks out). Without it a yard overloaded 29.5 / 10 MW was
+/// reclosed 72 times in one run and blacked its town out on every trip (12-10 run).
+pub const AI_RECLOSE_SHOTS: u8 = 2;
 
 /// One power decision.
 #[derive(Clone, Debug, PartialEq)]
@@ -148,6 +152,8 @@ pub fn ai_power_grid_system(
     inputs: PowerHookupInputs,
     mut ctx: AiPowerCtx,
     mut last: Local<BTreeMap<u8, u64>>,
+    mut idle_said: Local<BTreeMap<u8, usize>>,
+    mut reclosed: Local<BTreeMap<u64, u8>>,
 ) {
     let Some(clock) = clock else {
         return;
@@ -184,6 +190,25 @@ pub fn ai_power_grid_system(
             }
         }
 
+        // PG-20 priority 1b — a transformer wired past its rating trips for good: shed its
+        // biggest load (the drop goes normally-open, so the reclose step leaves it) and let the
+        // rest of the circuit back on. 12-10 run: a 17.5 MW terminal glued onto a 10 MVA town
+        // transformer kept the whole AI town dark.
+        let open: std::collections::HashSet<u64> = ctx
+            .switches
+            .as_ref()
+            .map(|b| b.by_link.iter().filter(|(_, sw)| sw.normally_open).map(|(&id, _)| id).collect())
+            .unwrap_or_default();
+        if let (Some(opened), Some(reqs)) = (inputs.lv_overload_shed(owner, &open), ctx.switch_reqs.as_deref_mut()) {
+            {
+                for &link_id in &opened {
+                    reqs.write(PowerSwitchRequest::EnsureNormallyOpen { link_id });
+                }
+                info!(target: "ai::power", slot = c.slot, links = ?opened, "AI power shed overloaded transformer load");
+                continue;
+            }
+        }
+
         // PG-20 priority 2 — reclose own tripped feeders (leave normally-open ties alone).
         if let (Some(book), Some(reqs), Some(graph)) =
             (ctx.switches.as_ref(), ctx.switch_reqs.as_deref_mut(), ctx.graph.as_deref())
@@ -195,11 +220,13 @@ pub fn ai_power_grid_system(
                     !sw.normally_open
                         && matches!(sw.state, PowerSwitchState::Tripped | PowerSwitchState::Open)
                         && link_owned_by(graph, id, c.slot)
+                        && reclosed.get(&id).copied().unwrap_or(0) < AI_RECLOSE_SHOTS
                 })
                 .map(|(&id, _)| id)
                 .collect();
             candidates.sort_unstable();
             if let Some(&link_id) = candidates.first() {
+                *reclosed.entry(link_id).or_insert(0) += 1;
                 reqs.write(PowerSwitchRequest::Close { link_id });
                 info!(target: "ai::power", slot = c.slot, link_id, "AI power close switch");
                 continue;
@@ -219,6 +246,21 @@ pub fn ai_power_grid_system(
             &tuning,
             short,
         ) else {
+            // Own loads left unwired with nothing planned: say which (once per change), so a
+            // stranded town is traceable to placement / routing instead of silent.
+            let unwired: Vec<Vec2> = view.loads.iter().filter(|l| !l.attached).map(|l| l.site.centre()).collect();
+            if idle_said.insert(c.slot, unwired.len()) != Some(unwired.len()) && !unwired.is_empty() {
+                info!(
+                    target: "ai::power",
+                    slot = c.slot,
+                    plants = view.plants.len(),
+                    yards = view.yards.len(),
+                    short,
+                    "AI power idle: {} own loads unwired, no hookup planned; first at {:?}",
+                    unwired.len(),
+                    unwired.first()
+                );
+            }
             continue;
         };
         info!(target: "ai::power", slot = c.slot, ?step, "AI power step");

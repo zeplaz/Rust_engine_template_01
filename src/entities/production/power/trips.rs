@@ -18,6 +18,17 @@ use super::flow::{ElementLoading, PowerFlowBook};
 pub const TRIP_AFTER_S: f32 = 5.0;
 /// Lockout before an automatic reclose attempt.
 pub const RECLOSE_S: f32 = 30.0;
+/// Each repeat trip doubles the lockout, up to `RECLOSE_S * 2^RECLOSE_BACKOFF_MAX` (16 min):
+/// a permanently overloaded yard re-tripped every 30 s all game (783 trips in one run).
+pub const RECLOSE_BACKOFF_MAX: u32 = 5;
+/// Seconds without a trip after which an element's repeat count resets.
+pub const RECLOSE_RESET_S: f32 = 600.0;
+
+/// Lockout (s) for an element's `shot`-th trip in a row (1 = first).
+#[must_use]
+pub fn reclose_lockout_s(shot: u32) -> f32 {
+    RECLOSE_S * (1u32 << shot.saturating_sub(1).min(RECLOSE_BACKOFF_MAX)) as f32
+}
 
 /// A protected grid element.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -43,6 +54,8 @@ pub struct PowerTripBook {
     /// Open elements and the lockout seconds left before they reclose.
     pub tripped: HashMap<GridElement, f32>,
     pub trips_total: u32,
+    /// Trips in a row per element and seconds since its last one (backoff state).
+    pub repeats: HashMap<GridElement, (u32, f32)>,
 }
 
 impl PowerTripBook {
@@ -69,6 +82,10 @@ impl PowerTripBook {
             *left -= dt;
             *left > 0.0
         });
+        self.repeats.retain(|_, (_, since)| {
+            *since += dt;
+            *since < RECLOSE_RESET_S
+        });
         let mut over: HashMap<GridElement, ElementLoading> = HashMap::new();
         for (element, loading) in loadings {
             if loading.overloaded() && !self.tripped.contains_key(&element) {
@@ -85,7 +102,9 @@ impl PowerTripBook {
             if *s >= TRIP_AFTER_S {
                 let loading = over[&element];
                 self.overload_s.remove(&element);
-                self.tripped.insert(element, RECLOSE_S);
+                let shot = self.repeats.get(&element).map_or(1, |(n, _)| n + 1);
+                self.repeats.insert(element, (shot, 0.0));
+                self.tripped.insert(element, reclose_lockout_s(shot));
                 self.trips_total = self.trips_total.saturating_add(1);
                 trips.push(PowerTripEvent {
                     element,
@@ -133,6 +152,25 @@ mod tests {
 
     fn over() -> ElementLoading {
         ElementLoading { mw: 30.0, rating_mw: 20.0 }
+    }
+
+    #[test]
+    fn repeat_trips_back_off_then_reset() {
+        assert_eq!(reclose_lockout_s(1), RECLOSE_S);
+        assert_eq!(reclose_lockout_s(2), 2.0 * RECLOSE_S);
+        assert_eq!(reclose_lockout_s(50), RECLOSE_S * 32.0, "capped");
+        let mut book = PowerTripBook::default();
+        let e = GridElement::Line(9);
+        let hot = ElementLoading { mw: 30.0, rating_mw: 10.0 };
+        book.step(TRIP_AFTER_S, [(e, hot)]);
+        assert!((book.tripped[&e] - RECLOSE_S).abs() < 1e-3);
+        book.step(RECLOSE_S, []);
+        assert!(!book.tripped.contains_key(&e), "recloses");
+        book.step(TRIP_AFTER_S, [(e, hot)]);
+        assert!((book.tripped[&e] - 2.0 * RECLOSE_S).abs() < 1e-3, "second trip locks out twice as long");
+        book.step(RECLOSE_RESET_S, []);
+        book.step(TRIP_AFTER_S, [(e, hot)]);
+        assert!((book.tripped[&e] - RECLOSE_S).abs() < 1e-3, "quiet spell resets the count");
     }
 
     #[test]

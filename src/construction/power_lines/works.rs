@@ -54,7 +54,7 @@ impl PowerLineWorks {
         self.delivered_ratio() >= 1.0 - 1e-4
     }
 
-    /// Poles = Steel/Concrete delivered; cable = Cable; live = all.
+    /// Poles = Steel/Concrete delivered; cable = conductor metal; live = all.
     #[must_use]
     pub fn stage(&self) -> PowerWorksStage {
         if self.supplied() {
@@ -104,7 +104,12 @@ impl PowerLineWorksBook {
     }
 }
 
-/// Steel / concrete / cable / labour per metre by voltage (PG-2).
+/// Cargo the conductor (cable) is strung from: drawn metal. No building makes a "Cable" cargo,
+/// so a bill asking for it never closed and no billed line — AI or player — ever conducted
+/// (12-10 run: the AI town's lines got poles, never cable; PG-20).
+pub const CONDUCTOR_CARGO: &str = "Metal";
+
+/// Steel / concrete / conductor metal / labour per metre by voltage (PG-2).
 #[must_use]
 pub fn power_line_materials_per_m(voltage: VoltageClass) -> Vec<(String, f32)> {
     // Poles (steel+concrete) then cable — Labour local.
@@ -112,19 +117,19 @@ pub fn power_line_materials_per_m(voltage: VoltageClass) -> Vec<(String, f32)> {
         VoltageClass::Low => vec![
             ("Steel".into(), 0.15),
             ("Concrete".into(), 0.25),
-            ("Cable".into(), 0.4),
+            (CONDUCTOR_CARGO.into(), 0.4),
             ("Labour".into(), 0.2),
         ],
         VoltageClass::Medium => vec![
             ("Steel".into(), 0.35),
             ("Concrete".into(), 0.45),
-            ("Cable".into(), 0.7),
+            (CONDUCTOR_CARGO.into(), 0.7),
             ("Labour".into(), 0.3),
         ],
         VoltageClass::High => vec![
             ("Steel".into(), 0.8),
             ("Concrete".into(), 1.0),
-            ("Cable".into(), 1.2),
+            (CONDUCTOR_CARGO.into(), 1.2),
             ("Labour".into(), 0.5),
         ],
     }
@@ -257,7 +262,7 @@ mod tests {
         let per_m = power_line_materials_per_m(VoltageClass::Medium);
         assert!(per_m.iter().any(|(c, _)| c == "Steel"));
         assert!(per_m.iter().any(|(c, _)| c == "Concrete"));
-        assert!(per_m.iter().any(|(c, _)| c == "Cable"));
+        assert!(per_m.iter().any(|(c, _)| c == CONDUCTOR_CARGO));
         assert!(per_m.iter().any(|(c, _)| c == "Labour"));
     }
 
@@ -299,7 +304,7 @@ mod tests {
         let w = book.works.get_mut(&3).unwrap();
         assert_eq!(w.stage(), PowerWorksStage::Poles);
         for m in &mut w.bill {
-            if m.cargo.eq_ignore_ascii_case("Cable") {
+            if m.cargo.eq_ignore_ascii_case(CONDUCTOR_CARGO) {
                 continue;
             }
             m.delivered = m.needed;
