@@ -56,6 +56,17 @@ pub struct InfraView {
     pub hauls: Vec<(Vec2, Vec2, f32)>,
     /// Its freight yards.
     pub yards: Vec<Vec2>,
+    /// Its legs with no truck route at all (a site cut off from the depot): ends (open tiles).
+    pub stranded: Vec<(Vec2, Vec2)>,
+    /// Ends of the links it already asked for (building, done or given up). Asking again
+    /// re-opens a failed link with fresh attempts: the AI re-asked one leg ~419 times a run.
+    pub asked: Vec<(Vec2, Vec2)>,
+}
+
+impl InfraView {
+    fn already_asked(&self, from: Vec2, to: Vec2) -> bool {
+        self.asked.iter().any(|(a, b)| a.distance(from) < 1.0 && b.distance(to) < 1.0)
+    }
 }
 
 /// The faction's next infrastructure action, most urgent first.
@@ -67,6 +78,11 @@ pub fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rai
     // RD-10: a washed-out or blast-broken road is rebuilt by an upgrade order (repair is D-7).
     if let Some((a, b, tier)) = v.damaged.first() {
         return Some(InfraAction::Upgrade { a: *a, b: *b, to: crate::construction::next_road_tier(*tier) });
+    }
+    // A site no truck can reach starves (12-10: an AI coal plant across a ridge from its HQ had
+    // coal and water orders "waiting: no route" all game): ask for a road to it, once.
+    if let Some((from, to)) = v.stranded.iter().find(|(a, b)| !v.already_asked(*a, *b)) {
+        return Some(InfraAction::PaveLeg { from: *from, to: *to });
     }
     if let Some((a, b, tier, _)) = v
         .roads
@@ -86,7 +102,9 @@ pub fn plan_infrastructure(v: &InfraView, t: &AiRoadTuning, rail_reach: f32, rai
     if let Some((from, to, _, _)) = v
         .legs
         .iter()
-        .filter(|(_, _, road, off)| *off >= t.pave_min_offroad_m && *road / (*road + *off).max(1.0) <= t.pave_max_road_share)
+        .filter(|(a, b, road, off)| {
+            *off >= t.pave_min_offroad_m && *road / (*road + *off).max(1.0) <= t.pave_max_road_share && !v.already_asked(*a, *b)
+        })
         .max_by(|x, y| x.3.total_cmp(&y.3))
     {
         return Some(InfraAction::PaveLeg { from: *from, to: *to });
@@ -115,6 +133,7 @@ pub struct InfraInputs<'w> {
     debris: Option<Res<'w, crate::economy::logistics::debris_block::DebrisRouteBlockBook>>,
     condition: Option<Res<'w, crate::economy::logistics::road_condition::RoadConditionBook>>,
     delta: Option<Res<'w, crate::terrain::ground_deform::GroundDeltaBook>>,
+    links: Option<Res<'w, crate::construction::corridor_link::CorridorLinkBook>>,
 }
 
 /// Ground the corridor checks and route assist read.
@@ -196,7 +215,7 @@ impl InfraInputs<'_> {
             .map(|book| {
                 book.legs
                     .iter()
-                    .filter(|((a, _), _)| snap.site(*a).is_some_and(|s| s.owner == owner))
+                    .filter(|((a, _), leg)| leg.is_reachable() && snap.site(*a).is_some_and(|s| s.owner == owner))
                     .filter_map(|((a, b), leg)| {
                         let (road, off) = leg.route.road_offroad_m(offroad);
                         Some((pos(*a)?, pos(*b)?, road, off))
@@ -216,7 +235,34 @@ impl InfraInputs<'_> {
             .filter(|s| s.owner == owner && s.role == SiteRole::Yard)
             .map(|s| Vec2::from(s.world_xz) / TILE_METRES_GAMEPLAY)
             .collect();
-        Some(InfraView { sites, roads, damaged, blocked, legs, hauls, yards })
+        let stranded = self
+            .legs
+            .as_deref()
+            .map(|book| {
+                book.legs
+                    .iter()
+                    .filter(|((a, b), leg)| {
+                        !leg.is_reachable()
+                            && leg.failed_plans > 0
+                            && snap.site(*a).is_some_and(|s| s.owner == owner)
+                            && snap.site(*b).is_some_and(|s| s.owner == owner)
+                    })
+                    .map(|(_, leg)| (leg.from_tile, leg.to_tile))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let asked = self
+            .links
+            .as_deref()
+            .map(|book| {
+                book.intents
+                    .iter()
+                    .filter(|i| i.owner_slot == slot && i.phase != crate::construction::corridor_link::LinkPhase::Abandoned)
+                    .map(|i| (i.from, i.to))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(InfraView { sites, roads, damaged, blocked, legs, hauls, yards, stranded, asked })
     }
 }
 
@@ -367,5 +413,25 @@ mod tests {
             Some(InfraAction::RailLink { from: Vec2::ZERO, to: Vec2::new(200.0, 0.0) }),
             "the first yard comes before another gravel spur"
         );
+    }
+
+    #[test]
+    fn a_link_already_asked_for_is_not_asked_again_and_a_cut_off_site_comes_first() {
+        let mut v = InfraView { sites: vec![Vec2::ZERO], ..Default::default() };
+        let far = (Vec2::ZERO, Vec2::new(80.0, 0.0), 100.0, 1200.0);
+        let next = (Vec2::ZERO, Vec2::new(0.0, 60.0), 50.0, 900.0);
+        v.legs = vec![far, next];
+        v.asked = vec![(far.0, far.1)];
+        assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), Some(InfraAction::PaveLeg { from: next.0, to: next.1 }), "moves on to the next leg");
+        v.asked.push((next.0, next.1));
+        assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), None, "nothing new to ask");
+        v.stranded = vec![(Vec2::new(1.0, 1.0), Vec2::new(20.0, 13.0))];
+        assert_eq!(
+            plan_infrastructure(&v, &t(), 10.0, 60.0),
+            Some(InfraAction::PaveLeg { from: Vec2::new(1.0, 1.0), to: Vec2::new(20.0, 13.0) }),
+            "a site trucks cannot reach gets its road"
+        );
+        v.asked.push((Vec2::new(1.0, 1.0), Vec2::new(20.0, 13.0)));
+        assert_eq!(plan_infrastructure(&v, &t(), 10.0, 60.0), None, "and only once");
     }
 }

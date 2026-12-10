@@ -384,6 +384,12 @@ pub fn repair_bridge_record(b: &mut BridgeRecord) -> u32 {
     n
 }
 
+/// A water bridge on `segment_id` is still under the flood: its repair waits.
+#[must_use]
+pub fn repair_waits_for_water(book: &BridgeBook, segment_id: u32) -> bool {
+    book.bridges.iter().any(|b| b.segment_id == segment_id && !b.is_overpass && b.overtopped)
+}
+
 /// Segment ids waiting for a bridge rebuild (UI / AI / upgrade).
 #[derive(Resource, Debug, Default, Clone)]
 pub struct BridgeRepairQueue {
@@ -414,7 +420,7 @@ pub fn enqueue_bridge_repair_on_corridor_revision_system(
         return; // skip first observe
     }
     for b in &book.bridges {
-        if !b.is_overpass && b.fallen_sections() > 0 {
+        if !b.is_overpass && b.fallen_sections() > 0 && !b.overtopped {
             queue.enqueue(b.segment_id);
         }
     }
@@ -445,6 +451,11 @@ pub fn apply_bridge_repairs_system(
                     continue;
                 }
             }
+        }
+        // Crews do not rebuild into the flood that dropped the spans: wait for the water.
+        if repair_waits_for_water(&book, id) {
+            deferred.push(id);
+            continue;
         }
         for b in book.bridges.iter_mut().filter(|b| b.segment_id == id) {
             if repair_bridge_record(b) > 0 {
@@ -663,9 +674,14 @@ pub fn bridge_flood_damage_system(
         let mut over_any = false;
         let mut peak = rec.peak_load;
         let mut sections = rec.sections.clone();
-        for s in sections.iter_mut().filter(|s| !s.fallen) {
+        for s in sections.iter_mut() {
             let (load, over, v) = section_water_load(&rec, s.t0, s.t1, &depth, &surface, &flow);
+            // Fallen spans count too: a washed-out bridge stays "overtopped" until the water
+            // drops, so its repair waits for that instead of re-building into the flood.
             over_any |= over;
+            if s.fallen {
+                continue;
+            }
             peak = peak.max(load);
             let after = flood_integrity_after(rec.bridge_type, s.integrity, load, v, dt_s);
             s.flood_loss += s.integrity - after;
@@ -1050,5 +1066,19 @@ mod tests {
         assert_eq!(b.sections[0].integrity, 1.0);
         assert!(b.sections[0].dropped_by.is_none());
         assert!(!b.closed());
+    }
+
+    #[test]
+    fn a_washed_out_bridge_is_not_rebuilt_while_still_overtopped() {
+        let mut book = BridgeBook::default();
+        let mut b = bridge(BridgeType::Bailey, 10.0);
+        b.sections[0].fallen = true;
+        b.sections[0].integrity = 0.0;
+        b.overtopped = true;
+        book.bridges.push(b.clone());
+        let seg = b.segment_id;
+        assert!(repair_waits_for_water(&book, seg), "flood still over the deck");
+        book.bridges[0].overtopped = false;
+        assert!(!repair_waits_for_water(&book, seg), "water gone: crews may rebuild");
     }
 }

@@ -46,7 +46,7 @@ No code change → no playtest. Max **3 rounds** per row, then PARK with the num
 
 *(PG-12 + **PG-19 / R4** + **PG-15 / R5 DONE** 12-08 → done log.)*
 
-*Also seen 12-10 (not fixed): AI coal plant coal/water "waiting: no route"; AI infrastructure repeats `PaveLeg (208.5,211)→(186,198.5)` ~419×; bridge segment 12 "repaired" every ~3 s without sticking. 12-10 laptop crash = Windows 0x133 after GPU swap-chain timeouts (driver, not sim); playtests on hold until drivers updated.*
+*12-10 loose ends, fixed in code (game-wide, not scenario; **unverified in game**, playtests on hold): (1) AI infra re-asked the same `PaveLeg` ~419× — `enqueue_link_request` re-opens a failed/connected link with fresh attempts, so the AI now skips links it already asked for; (2) AI coal plant "no route" — the site sits across a land wall from AI HQ (leg disconnected, never re-tried); the AI now asks once for a road to any own site trucks cannot reach; (3) bridge segment 12 "repaired" every ~3 s — every network revision queued a free instant repair of flood-dropped spans; repair now waits until the bridge is no longer overtopped (fallen spans count toward overtopping). Residual: bridge repair is still free when no works bill exists (D-7). 12-10 laptop crash = Windows 0x133 after GPU swap-chain timeouts (driver, not sim).*
 
 ### Next rounds (do in order)
 
