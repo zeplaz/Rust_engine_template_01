@@ -38,12 +38,15 @@ No code change → no playtest. Max **3 rounds** per row, then PARK with the num
 | **PG-11** test town | **PARTIAL** | Orphan plant island (~3600) keeps live≥2; overload stage → PG-18 |
 | **PG-13** switching | **PARTIAL** | Same orphan-island proof; switch glyphs already on chart |
 | **PG-14** owners | **PARTIAL** | Owner ring on plant/load markers in `power_network_chart` (slot 0 blue / 1 orange). Confirm on next playcheck pack |
-| **PG-16** fuel gates MW | **PARTIAL** | Batch `20261209_182041`: `P1cCutCoal` coal `fuel_cover=0` / avail 0, gas disp~89. Close after event-ring fix + one more playcheck |
+| **PG-16** fuel gates MW | **PARTIAL → close next run** | Dam runs `20261210_051344` / `_055355` pass (dry coal 0 MW offered, served holds 101 MW; scorer now matches board "gas rises / coal available drops"). Plants now reach full rating (start-up on sim time) so gas need not rise |
 | **PG-17** lights / ops | **PARTIAL** | Lights + ops strip read flow served/shed; need night town eye |
-| **PG-18** ratings + overload | **PARTIAL** | Batch: `trips_total`≫0, yards trip at ~10.9/10 MVA. Ring was trip-flooded — dedupe/evict fix in flight |
-| **PG-20** AI grid keeping | **PARTIAL** | Repair-first + reclose + short→plant; need served>0.8 after strike |
+| **PG-18** ratings + overload | **PARTIAL → close next run** | fcd022e6: reclose backoff (30 s doubling to 16 min, reset after 10 min quiet) cut a 783-trip storm to ~90; AI recloses ≤2 per feeder. Passes in `20261210_055355` |
+| **PG-20** AI grid keeping | **PARTIAL** | Share 0.76. Cause: AI town transformer wired 29.5 MW on 10 MVA (17.5 MW import terminal + 5 MW mine + houses; terminal likely attached by the 1 m snap to a passing drop). fcd022e6 adds planner LV-load accounting + AI shed of the biggest load on an over-wired transformer — **unverified in game** (machine crash 12-10, playtest on hold). Next: AI rewires the shed load via its own transformer; stop pass-by snap attach |
+| **PG-19** strike regression | **REOPENED** | `20261210_055355`: P2/P3 share flat 0.76 because the AI town was already dark from the over-wired transformer before the strikes. Should clear with the shed step; confirm next run |
 
 *(PG-12 + **PG-19 / R4** + **PG-15 / R5 DONE** 12-08 → done log.)*
+
+*Also seen 12-10 (not fixed): AI coal plant coal/water "waiting: no route"; AI infrastructure repeats `PaveLeg (208.5,211)→(186,198.5)` ~419×; bridge segment 12 "repaired" every ~3 s without sticking. 12-10 laptop crash = Windows 0x133 after GPU swap-chain timeouts (driver, not sim); playtests on hold until drivers updated.*
 
 ### Next rounds (do in order)
 
