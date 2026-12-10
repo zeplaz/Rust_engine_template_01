@@ -36,7 +36,7 @@ pub fn format_power_island_ops_suffix(offline: u32) -> String {
     if offline == 0 {
         String::new()
     } else {
-        format!("  ⚠ Island · {offline} offline")
+        format!("  ▲ Island · {offline} offline")
     }
 }
 

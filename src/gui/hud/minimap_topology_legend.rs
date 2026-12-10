@@ -65,7 +65,7 @@ pub const FIRE_LEGEND_ENTRIES: [TopologyLegendEntry; 3] = [
 
 #[must_use]
 pub fn minimap_topology_legend_collapsed_label() -> String {
-    format!("▶ {} kinds", TOPOLOGY_LEGEND_ENTRIES.len())
+    format!("► {} kinds", TOPOLOGY_LEGEND_ENTRIES.len())
 }
 
 #[must_use]

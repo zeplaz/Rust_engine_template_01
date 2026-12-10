@@ -157,13 +157,13 @@ fn dam_status_text(
         .unwrap_or_default();
 
     let hazard = if q_over > 0.5 {
-        "⚠ OVERTOPPING — crest sheet eroding structure; open releases or lose the dam\n"
+        "▲ OVERTOPPING — crest sheet eroding structure; open releases or lose the dam\n"
             .to_string()
     } else if crest > 0.0 && freeboard < 2.0 && held_back > 1.0 {
-        format!("⚠ Freeboard only {freeboard:.1} m — rain/inflow filling; release soon\n")
+        format!("▲ Freeboard only {freeboard:.1} m — rain/inflow filling; release soon\n")
     } else if lost_turb > 1.0 {
         format!(
-            "⚠ Turbine loss {} — augment with mid/low outlets (preset 5)\n",
+            "▲ Turbine loss {} — augment with mid/low outlets (preset 5)\n",
             fmt_m3s(lost_turb)
         )
     } else {

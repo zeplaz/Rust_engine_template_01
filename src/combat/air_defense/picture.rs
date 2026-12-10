@@ -322,10 +322,8 @@ pub fn publish_air_picture_system(
 /// Ops-strip AIR pill line.
 #[must_use]
 pub fn format_air_pill_line(s: &AirPictureSummary) -> String {
-    format!(
-        "Air · in {} · tracks {} · ready {}",
-        s.inbound, s.tracked, s.ready_interceptors
-    )
+    // Fixed width (counts padded): ready interceptors live in the Air tray the chip opens.
+    format!("AIR in {:>2} trk {:>2}", s.inbound.min(99), s.tracked.min(99))
 }
 
 /// Bottom-tray Air tab body (peek/expanded).
@@ -429,7 +427,7 @@ mod tests {
             ready_interceptors: 5,
             ..Default::default()
         };
-        assert_eq!(format_air_pill_line(&s), "Air · in 3 · tracks 2 · ready 5");
+        assert_eq!(format_air_pill_line(&s), "AIR in  3 trk  2");
     }
 
     #[test]

@@ -1096,7 +1096,7 @@ fn status_jewel(
         PackageStatus::Pending | PackageStatus::Draft => ("○PND", JewelKind::Warn, false),
         PackageStatus::Paused => ("○PND", JewelKind::Warn, false),
         PackageStatus::Completed => ("■C", JewelKind::Idle, false),
-        PackageStatus::Aborted => ("✕X", JewelKind::Hot, false),
+        PackageStatus::Aborted => ("×X", JewelKind::Hot, false),
     }
 }
 

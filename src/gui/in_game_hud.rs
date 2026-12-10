@@ -27,7 +27,7 @@ use crate::gui::hud::{
     MapViewportFrameInset,
     MinimapChromeRoot, MinimapChromeTitleBar,
     MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
-    OpsStripAlerts, OpsStripIntel, OpsStripMinimapToggleLabel, OpsStripPower, OpsStripTime,
+    OpsStripAlerts, OpsStripMinimapToggleLabel, OpsStripPower, OpsStripTime,
     OpsStripWeather, OpsStripZone, OpsStripTimeAction, OpsStripFireControlButton,
     ObjectivesTrayButton, BUILD_RAIL_W_PX,
     COMMAND_LEFT_STACK_COLUMN_GAP_PX, LEFT_CONTEXT_STACK_BODY_W_PX,
@@ -426,8 +426,8 @@ fn spawn_simulation_command_shell(
                         column_gap: Val::Px(14.0),
                         border: UiRect::bottom(Val::Px(1.0)),
                         border_radius: BorderRadius::ZERO,
-                        // P1: horizontal scroll when SHADE/HEIGHT/FIRE fight alerts on narrow widths.
-                        overflow: Overflow::scroll_x(),
+                        // Narrow windows scroll sideways; nothing ever draws below the border.
+                        overflow: Overflow { x: OverflowAxis::Scroll, y: OverflowAxis::Clip },
                         ..default()
                     },
                     BackgroundColor(palette.bevy_paper_fill()),
@@ -453,7 +453,7 @@ fn spawn_simulation_command_shell(
                         .with_children(|time_row| {
                             for (label, action) in [
                                 ("−", OpsStripTimeAction::Slower),
-                                ("❚❚", OpsStripTimeAction::TogglePause),
+                                ("▌▌", OpsStripTimeAction::TogglePause),
                                 ("+", OpsStripTimeAction::Faster),
                             ] {
                                 time_row
@@ -489,10 +489,11 @@ fn spawn_simulation_command_shell(
                                 ))
                                 .with_children(|z| {
                                     z.spawn((
-                                        Text::new("Day 1 · 00:00 · ×1 · Running"),
+                                        Text::new("Day 1 00:00 ×1         "),
                                         TextFont::from_font_size(fs).with_font(font.clone()),
                                         TextColor(palette.bevy_fg_data()),
                                         OpsStripTime,
+                                        TextLayout::new(Justify::Left, LineBreak::NoWrap),
                                     ));
                                 });
                         });
@@ -521,6 +522,7 @@ fn spawn_simulation_command_shell(
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_text_muted()),
                                 JewelLabel,
+                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
                             ));
                         });
                     parent
@@ -528,7 +530,9 @@ fn spawn_simulation_command_shell(
                             Button,
                             Node {
                                 flex_grow: 1.0,
+                                flex_shrink: 1.0,
                                 min_width: Val::Px(100.0),
+                                overflow: Overflow::clip(),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
                                 column_gap: Val::Px(crate::gui::style::UiSpacing::SPACE_SM),
@@ -573,10 +577,11 @@ fn spawn_simulation_command_shell(
                                 ));
                             });
                             c.spawn((
-                                Text::new("Alerts · 0"),
+                                Text::new("No alerts"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_fg_data()),
                                 OpsStripAlerts,
+                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
                             ));
                         });
                     parent
@@ -587,30 +592,8 @@ fn spawn_simulation_command_shell(
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                 ),
-                                min_width: ops_zone_min_width(30.0),
-                                ..default()
-                            },
-                            BackgroundColor(Color::NONE),
-                            BorderColor::all(Color::NONE),
-                            OpsStripZone::Intel,
-                        ))
-                        .with_children(|z| {
-                            z.spawn((
-                                Text::new("Intel · —"),
-                                TextFont::from_font_size(fs).with_font(font.clone()),
-                                TextColor(palette.bevy_fg_data()),
-                                OpsStripIntel,
-                            ));
-                        });
-                    parent
-                        .spawn((
-                            Button,
-                            Node {
-                                padding: UiRect::axes(
-                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
-                                    Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
-                                ),
-                                min_width: ops_zone_min_width(34.0),
+                                min_width: ops_zone_min_width(11.0),
+                                flex_shrink: 0.0,
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -619,10 +602,11 @@ fn spawn_simulation_command_shell(
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("Weather · —"),
+                                Text::new("WX   —     "),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_fg_data()),
                                 OpsStripWeather,
+                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
                             ));
                         });
                     parent
@@ -633,7 +617,8 @@ fn spawn_simulation_command_shell(
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                 ),
-                                min_width: ops_zone_min_width(43.0),
+                                min_width: ops_zone_min_width(10.0),
+                                flex_shrink: 0.0,
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -642,10 +627,11 @@ fn spawn_simulation_command_shell(
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("Power · —"),
+                                Text::new("PWR   —   "),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_secondary_text()),
                                 OpsStripPower,
+                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
                             ));
                         });
                     parent
@@ -662,7 +648,8 @@ fn spawn_simulation_command_shell(
                                 border_radius: BorderRadius::all(Val::Px(
                                     crate::gui::style::UiSpacing::FRAME_RADIUS,
                                 )),
-                                min_width: ops_zone_min_width(34.0),
+                                min_width: ops_zone_min_width(16.0),
+                                flex_shrink: 0.0,
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -672,10 +659,11 @@ fn spawn_simulation_command_shell(
                         ))
                         .with_children(|z| {
                             z.spawn((
-                                Text::new("Air · in 0 · tracks 0 · ready 0"),
+                                Text::new("AIR in  0 trk  0"),
                                 TextFont::from_font_size(fs).with_font(font.clone()),
                                 TextColor(palette.bevy_fg_data()),
                                 crate::gui::hud::ops_strip::OpsStripAir,
+                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
                             ));
                         });
                     // SHADE / HEIGHT retired from the ops strip (narrow-width overlap). Keep
@@ -707,6 +695,7 @@ fn spawn_simulation_command_shell(
                                 .with_font(font.clone()),
                                 TextColor(palette.bevy_accent_terminal()),
                                 OpsStripMinimapToggleLabel,
+                                TextLayout::new(Justify::Left, LineBreak::NoWrap),
                             ));
                         });
                 });
@@ -934,7 +923,7 @@ fn spawn_simulation_command_shell(
                                     ))
                                     .with_children(|b| {
                                         b.spawn((
-                                            Text::new("✕"),
+                                            Text::new("×"),
                                             TextFont::from_font_size(11.0).with_font(font.clone()),
                                             TextColor(palette.bevy_text_muted()),
                                         ));
@@ -1124,7 +1113,7 @@ fn spawn_simulation_command_shell(
                             })
                             .with_children(|row| {
                                 for (button, label) in [
-                                    (crate::gui::hud::MinimapTitleButton::Fit, "⤢"),
+                                    (crate::gui::hud::MinimapTitleButton::Fit, "↗"),
                                     (crate::gui::hud::MinimapTitleButton::Minimize, "–"),
                                     (crate::gui::hud::MinimapTitleButton::Close, "×"),
                                 ] {

@@ -7,12 +7,12 @@ pub mod power_island_ux;
 pub mod scale;
 
 pub use grid_overload_ux::{
-    apply_grid_overload_ops_strip_toast_system, ingest_grid_overload_toast_system,
+    ingest_grid_overload_toast_system,
     s7p_grid_ux_toast_ui_wired, GridOverloadToastState,
     GridOverloadUxPlugin, GRID_OVERLOAD_TOAST_MESSAGE, GRID_OVERLOAD_TOAST_TICKS,
 };
 pub use power_island_ux::{
-    apply_power_island_ops_strip_toast_system, ingest_power_island_toast_system,
+    ingest_power_island_toast_system,
     power_island_toast_message, power_island_ux_toast_ui_wired,
     PowerIslandToastState, PowerIslandUxPlugin, POWER_ISLAND_TOAST_TICKS,
 };

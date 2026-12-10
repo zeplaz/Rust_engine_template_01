@@ -43,6 +43,7 @@ pub mod air_threat_edge_pills;
 pub mod engineering_console;
 pub mod layout;
 pub mod ops_strip;
+pub mod ops_strip_chips;
 pub mod sim_hud_copy;
 pub mod sim_build_picker_sheet;
 pub mod panel_drag;
@@ -98,7 +99,7 @@ pub use layout::{
 };
 pub use ops_strip::{
     format_sim_tick_line, OpsStripAlertBadge, OpsStripAlertBadgeText, OpsStripAlerts, OpsStripAir,
-    OpsStripAirZone, OpsStripFireControlButton, OpsStripIntel, OpsStripPlugin, OpsStripPower,
+    OpsStripAirZone, OpsStripFireControlButton, OpsStripPlugin, OpsStripPower,
     OpsStripTime, OpsStripMinimapToggleLabel, OpsStripTimeAction, OpsStripWeather, OpsStripZone,
     OpsStripZoneLinesSet, OPS_STRIP_TOP_OFFSET_PX,
 };

@@ -30,8 +30,8 @@ pub const PICKER_INDUSTRY_OTHER: &str = "Other industry";
 pub const PICKER_GENERIC_FACTORY: &str = "Generic factory";
 pub const PICKER_GENERIC_DEPOT: &str = "Generic depot";
 pub const PICKER_EMPTY_CATEGORY: &str = "○ No tools in this category";
-pub const PICKER_LOADING: &str = "⟳ Loading build catalog…";
-pub const PICKER_ERROR_CATALOG: &str = "✗ Catalog unavailable";
+pub const PICKER_LOADING: &str = "• Loading build catalog…";
+pub const PICKER_ERROR_CATALOG: &str = "× Catalog unavailable";
 
 pub const PICKER_DEFENSE_LEAD: &str =
     "Poured walls or staged deployables — demolish is separate.";
@@ -66,10 +66,10 @@ pub const HINT_DEFENSIVE_WALL: &str = "Defensive wall — poured concrete on pla
 pub const HINT_DRAGON_TEETH: &str = "Dragon's teeth — needs staged heavy units";
 pub const HINT_MINEFIELD: &str = "Minefield — needs staged mine units";
 
-pub const POWER_LIGHT: &str = "⚡ light";
-pub const POWER_MEDIUM: &str = "⚡ medium";
-pub const POWER_HEAVY: &str = "⚡ heavy";
-pub const POWER_GRID: &str = "⊞ grid";
+pub const POWER_LIGHT: &str = "ϟ light";
+pub const POWER_MEDIUM: &str = "ϟ medium";
+pub const POWER_HEAVY: &str = "ϟ heavy";
+pub const POWER_GRID: &str = "■ grid";
 
 pub const TRAY_BUILD_TAB: &str = "Build";
 pub const TRAY_LEGEND_TITLE: &str = "Site stub";

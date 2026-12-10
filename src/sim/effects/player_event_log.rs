@@ -248,6 +248,16 @@ pub fn format_ops_strip_alerts_line(n_missions: usize, log: &PlayerEventLog) -> 
     format!("Alerts · {n}")
 }
 
+/// The ops strip's alert line: the latest critical (else warning) alert's own words, or
+/// "No alerts". The count is the badge beside it, not repeated here.
+#[must_use]
+pub fn format_ops_strip_alert_text(log: &PlayerEventLog) -> String {
+    let latest = |sev: PlayerEventSeverity| log.rows.iter().rev().find(|r| r.severity == sev && r.dispatch_ok);
+    let (p0, _) = ops_strip_alert_tier_counts(log);
+    let row = if p0 > 0 { latest(PlayerEventSeverity::Crit) } else { None }.or_else(|| latest(PlayerEventSeverity::Warn));
+    row.map_or_else(|| "No alerts".to_owned(), |r| short_label(&r.label, 40))
+}
+
 pub fn clear_player_event_crit_unread(log: &mut PlayerEventLog) {
     log.unread_crit = 0;
 }

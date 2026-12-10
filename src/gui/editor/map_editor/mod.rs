@@ -394,7 +394,7 @@ fn spawn_palette_button(
     active: bool,
 ) {
     let label = if active {
-        format!("▶ {}", kind.label())
+        format!("► {}", kind.label())
     } else {
         kind.label().to_string()
     };

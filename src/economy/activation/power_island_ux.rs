@@ -3,7 +3,6 @@
 use bevy::prelude::*;
 
 use crate::engine::states::BaseState;
-use crate::gui::hud::{OpsStripPower, OpsStripZoneLinesSet};
 use crate::render::PowerMapOverlayPresentation;
 use crate::systems::sim_control::SimTick;
 
@@ -53,27 +52,6 @@ pub fn ingest_power_island_toast_system(
     *was_active = active;
 }
 
-pub fn apply_power_island_ops_strip_toast_system(
-    base: Res<State<BaseState>>,
-    tick: Option<Res<SimTick>>,
-    toast: Res<PowerIslandToastState>,
-    mut power: Query<&mut Text, With<OpsStripPower>>,
-) {
-    if *base.get() != BaseState::Simulation {
-        return;
-    }
-    let Some(tick) = tick else {
-        return;
-    };
-    if !toast.active_at(tick.0) {
-        return;
-    }
-    let line = format!("PWR  ○ Island — {} offline", toast.offline_buildings);
-    for mut t in power.iter_mut() {
-        crate::gui::style::widgets::set_text_if_changed(&mut t, line.clone());
-    }
-}
-
 pub struct PowerIslandUxPlugin;
 
 impl Plugin for PowerIslandUxPlugin {
@@ -83,9 +61,6 @@ impl Plugin for PowerIslandUxPlugin {
                 Update,
                 (
                     ingest_power_island_toast_system,
-                    apply_power_island_ops_strip_toast_system
-                        .after(OpsStripZoneLinesSet)
-                        .after(super::grid_overload_ux::apply_grid_overload_ops_strip_toast_system),
                 )
                     .run_if(in_state(BaseState::Simulation)),
             );
@@ -96,7 +71,6 @@ impl Plugin for PowerIslandUxPlugin {
 mod tests {
     use super::*;
     use crate::engine::states::BaseState;
-    use crate::gui::hud::OpsStripPower;
     use crate::render::PowerMapOverlayPresentation;
     use crate::systems::sim_control::SimTick;
 
@@ -110,7 +84,6 @@ mod tests {
             .init_resource::<PowerIslandToastState>()
             .init_resource::<PowerMapOverlayPresentation>();
         app.add_plugins(PowerIslandUxPlugin);
-        app.world_mut().spawn((OpsStripPower, Text::new("PWR")));
 
         {
             let mut presentation = app.world_mut().resource_mut::<PowerMapOverlayPresentation>();
@@ -123,12 +96,5 @@ mod tests {
         assert!(toast.show_count >= 1);
         assert!(toast.last_message.contains("Power island"));
         assert!(toast.last_message.contains('3'));
-
-        let world = app.world_mut();
-        let mut q = world.query_filtered::<&Text, With<OpsStripPower>>();
-        let text_line = q.single(world).expect("pwr strip").0.clone();
-        assert!(text_line.contains("Island"));
-        assert!(text_line.contains("offline"));
-        assert!(text_line.contains('3'));
     }
 }

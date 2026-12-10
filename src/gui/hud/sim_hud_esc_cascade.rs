@@ -125,7 +125,7 @@ pub fn sim_hud_esc_cascade_ready_for_pause(
 /// Truncate build-read lines per DES-BUILD-READ-HUD-002.
 #[must_use]
 pub fn truncate_build_read_line(line: &str) -> String {
-    // The limit is in displayed characters, not UTF-8 bytes (lines contain `·`, `✗`, `…`).
+    // The limit is in displayed characters, not UTF-8 bytes (lines contain `·`, `×`, `…`).
     if line.chars().count() <= MAX_BUILD_READ_LINE {
         return line.to_string();
     }
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn truncate_build_read_line_at_48() {
-        let long = "BUILD  ·  Blocked ✗ · reason that is way too long for one strip line";
+        let long = "BUILD  ·  Blocked × · reason that is way too long for one strip line";
         let t = truncate_build_read_line(long);
         assert!(t.chars().count() <= MAX_BUILD_READ_LINE);
         assert!(t.ends_with('…'));

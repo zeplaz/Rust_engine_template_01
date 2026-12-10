@@ -7,7 +7,7 @@ pub const POWER_HOVER_STATUS_ONLINE: &str = "● Online";
 pub const POWER_HOVER_STATUS_OFFLINE: &str = "○ Offline";
 pub const POWER_HOVER_STATUS_DAMAGED: &str = "◆ Damaged";
 pub const POWER_HOVER_STATUS_DESTROYED: &str = "× Destroyed";
-pub const POWER_HOVER_STATUS_OVERLOAD: &str = "⟳ Overload";
+pub const POWER_HOVER_STATUS_OVERLOAD: &str = "▲ Overload";
 
 pub const POWER_HOVER_LOAD: &str = "Load";
 pub const POWER_HOVER_CAPACITY: &str = "Capacity";

@@ -4,7 +4,6 @@ use bevy::prelude::*;
 
 use crate::engine::states::BaseState;
 use crate::entities::production::power::{GridElement, GridOverloadEvent, PowerTripEvent};
-use crate::gui::hud::{OpsStripPower, OpsStripZoneLinesSet};
 use crate::systems::sim_control::SimTick;
 
 /// Tray/toast copy when [`GridOverloadEvent`] fires ([`s7p_grid_overload_ux_note_v1.md`](../../dev/s7p_grid_overload_ux_note_v1.md)).
@@ -76,36 +75,14 @@ pub fn ingest_power_trip_toast_system(
     }
 }
 
-/// Flash **PWR** ops-strip zone with overload copy while toast is active.
-pub fn apply_grid_overload_ops_strip_toast_system(
-    base: Res<State<BaseState>>,
-    tick: Option<Res<SimTick>>,
-    toast: Res<GridOverloadToastState>,
-    mut power: Query<&mut Text, With<OpsStripPower>>,
-) {
-    if *base.get() != BaseState::Simulation {
-        return;
-    }
-    let Some(tick) = tick else {
-        return;
-    };
-    if !toast.active_at(tick.0) {
-        return;
-    }
-    let line = format!("PWR  ⚠ {}", toast.last_message);
-    for mut t in power.iter_mut() {
-        crate::gui::style::widgets::set_text_if_changed(&mut t, line.clone());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::states::BaseState;
     use crate::entities::production::power::GridOverloadEvent;
-    use crate::gui::hud::OpsStripPower;
     use crate::systems::sim_control::SimTick;
 
+    /// The toast state the power chip reads (the chip turns red and its card leads with the trip).
     #[test]
     fn s7p_grid_ux_ui_001_pwr_strip_toast_after_overload_event() {
         let mut app = App::new();
@@ -116,8 +93,6 @@ mod tests {
             .init_resource::<GridOverloadToastState>();
         app.add_message::<GridOverloadEvent>();
         app.add_plugins(GridOverloadUxPlugin);
-        app.world_mut().spawn((OpsStripPower, Text::new("PWR")));
-
         app.world_mut().write_message(GridOverloadEvent {
             grid_entity: Entity::PLACEHOLDER,
             total_load: 120.0,
@@ -129,11 +104,8 @@ mod tests {
         assert!(toast.show_count >= 1);
         assert_eq!(toast.last_message, GRID_OVERLOAD_TOAST_MESSAGE);
         assert!(s7p_grid_ux_toast_ui_wired());
-
-        let world = app.world_mut();
-        let mut q = world.query_filtered::<&Text, With<OpsStripPower>>();
-        let text_line = q.single(world).expect("pwr strip").0.clone();
-        assert!(text_line.contains("Grid overload"));
+        let tick = app.world().resource::<SimTick>().0;
+        assert!(toast.active_at(tick));
     }
 }
 
@@ -148,10 +120,6 @@ impl Plugin for GridOverloadUxPlugin {
                 (
                     ingest_grid_overload_toast_system,
                     ingest_power_trip_toast_system,
-                    apply_grid_overload_ops_strip_toast_system
-                        .after(OpsStripZoneLinesSet)
-                        .after(ingest_grid_overload_toast_system)
-                        .after(ingest_power_trip_toast_system),
                 )
                     .run_if(in_state(BaseState::Simulation)),
             );
