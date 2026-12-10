@@ -109,6 +109,15 @@ impl Default for CommandLeftStackState {
 }
 const OPS_STRIP_H_PX: f32 = UiSpacing::BAR_OPS_STRIP;
 const OPS_STRIP_MONO_PT: f32 = UiSpacing::TYPE_BODY;
+
+/// Fixed floor width (in mono characters) per live ops-strip zone, so text that changes every few
+/// ticks (power served %, the island-offline suffix, air counts) cannot resize its zone and slide
+/// the whole strip sideways. Sized for the longest usual line of each zone; expressed in `vw`
+/// against a 1920 px reference so narrow windows keep their fit.
+fn ops_zone_min_width(chars: f32) -> Val {
+    const MONO_ADVANCE_EM: f32 = 0.6;
+    Val::Vw(chars * OPS_STRIP_MONO_PT * MONO_ADVANCE_EM / 1920.0 * 100.0)
+}
 const TRAY_BODY_MONO_PT: f32 = UiSpacing::TYPE_SMALL;
 const HUD_MONO_PT: f32 = UiSpacing::TYPE_TITLE;
 
@@ -574,6 +583,7 @@ fn spawn_simulation_command_shell(
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                 ),
+                                min_width: ops_zone_min_width(30.0),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -596,6 +606,7 @@ fn spawn_simulation_command_shell(
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                 ),
+                                min_width: ops_zone_min_width(34.0),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -618,6 +629,7 @@ fn spawn_simulation_command_shell(
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                     Val::Px(crate::gui::style::UiSpacing::SPACE_XS),
                                 ),
+                                min_width: ops_zone_min_width(43.0),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),
@@ -646,6 +658,7 @@ fn spawn_simulation_command_shell(
                                 border_radius: BorderRadius::all(Val::Px(
                                     crate::gui::style::UiSpacing::FRAME_RADIUS,
                                 )),
+                                min_width: ops_zone_min_width(34.0),
                                 ..default()
                             },
                             BackgroundColor(Color::NONE),

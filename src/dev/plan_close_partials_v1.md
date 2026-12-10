@@ -71,15 +71,38 @@ Two chats at most (board 2-agent rule): **Power** owns §0; **Parallel** owns ev
 | **AD-6/8** click-to-pan + priority picker | Parallel | UI wiring + input regression test; look → operator list |
 | Compile fix 12-09 | — | ✅ `sim_run_dump_power` `json!` block hoisted |
 
-### Phase B — Power batch P-1 (one playcheck, power chat)
+### Phase B — Power + dam batch (one playcheck)
 
-`playcheck --scene dam --scenario assets/scenarios/tests/dam_valley_power_town.scenario.ron --charts power`
+**Scenario:** `assets/scenarios/tests/dam_valley_full.scenario.ron` (12-09) — towns + prebuilt grids + the DF-1
+dam built by logistics, impounded, operated, its hydro tied in (`HookupGrid`), then tie / overload / coal cut /
+crest strike + flood / AI yard strike / town strike / AI recovery. One run checks power **and** dam together.
+`dam_valley_power_town` stays for a quick power-only round.
 
-Rides along in the **same** run: PG-11, PG-13 (use `live_islands` / `plant_only_islands` from the dump, not
-`island_count`), PG-14 (owner ring visible on `*_network.png`), PG-16 (`P1cCutCoal`), PG-18 (trip events survive
-the ring dedupe/evict), PG-19 regression, PG-20 (served after strikes).
-Expected after one round: PG-11/13/14/16/18 DONE. PG-17 code part (lights read served share) DONE, night eye →
-operator. PG-20 likely FIX → rounds 2–3 max, then PARK with the served number.
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --scenario assets/scenarios/tests/dam_valley_full.scenario.ron --ticks 99999 --secs 1000 --min-secs 960 --charts power,dam_flood --frame 1800
+python tools/sim_review/power_town_table.py debug_runs/rounds/<id>_debug_dump.json   # the batch table, same every round
+```
+
+Playcheck now logs memory every poll to `debug_runs/game_mem.log` (fsync'd) and stops **its own** game below
+1.5 GB free / above 8 GB game commit (`PLAYCHECK_MIN_FREE_GB`, `PLAYCHECK_MAX_GAME_GB`) — the PC hard-froze
+5 min into the 12-09 town run (Kernel-Power 41, no resource-exhaustion event; dump zero-filled).
+
+#### Round 1 — batch `20261209_182041` (town scenario, before this round's fixes)
+
+| Row | Result | Number | Decide |
+|:---|:---|:---|:---|
+| PG-11 | FAIL | P0 grids=1, 258 MW over the "open" tie, AI coal idle on its own island | **FIX** — tie switch landed on the AI plant feeder (fixed: `operate_switch::tie_link`) |
+| PG-11b | FAIL | 4 loads / 32 MW stranded: 15 MW mills on 10 MVA xfmrs tripped at P0 | **FIX** — `drop_voltage_for_load`: loads > xfmr room take an MV drop |
+| PG-13 | pass* | one grid at P1 — but only because the tie conducted from P0 | re-check |
+| PG-14 | pass | owners [0,1] in dump; ring = eye | DONE on next run's chart |
+| PG-16 | pass | dry coal 1, gas 60→89 MW | **DONE** (confirm in round 2) |
+| PG-17 | pass | lights dump present | code DONE; night look → operator |
+| PG-18 | pass | trips_total 40, xfmr rating 10 | **DONE** (confirm trips still come from town load, not mills) |
+| PG-19 | FAIL | P3 share 0.56 vs 0.55 before | re-check with the tie fix (AI was repairing the player town) |
+| PG-20 | skip | run ended before P4 | **FIX** — AI repaired / reclosed **other factions'** yards and switches (fixed: owner filter); longer run |
+
+Round 2 code (≤5): tie switch pick · MV drop for big loads · AI owner filter · `HookupGrid` + full scenario ·
+ops-strip zone widths (UI jank). Round 2 run: **not yet** (user: code first; PC froze on the attempt).
 
 ### Phase C — Parallel batch X-1 (one playcheck + the AD capture, parallel chat)
 

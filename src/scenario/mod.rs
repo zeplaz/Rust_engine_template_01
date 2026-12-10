@@ -20,6 +20,7 @@ pub mod trigger_registry;
 pub mod trigger_spec;
 pub mod operate_switch;
 pub mod set_plant_fuel;
+pub mod hookup_grid;
 pub mod tie_grids;
 pub mod unlock_research;
 pub mod launch_salvo;

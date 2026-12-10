@@ -1,0 +1,145 @@
+(
+    schema_version: 2,
+    metadata: (
+        id: "dam_valley_full",
+        display_name: "Dam valley full: towns + grid + hydro dam + flood + strikes",
+        author: Some("PLAN-CLOSE-PARTIALS-v1"),
+        description: Some("One run over all the power and dam work: two faction towns wired at start, the DF-1 dam built by logistics, impounded and operated, its hydro powerhouse tied into the player grid, then interconnect, overload, coal cut, dam-crest strike + flood wave, AI yard strike, player town strike, AI recovery. Short power-only rounds use dam_valley_power_town."),
+    ),
+    // Same towns, plants and fire unit as dam_valley_power_town; the dam comes from the DF-1
+    // timeline (dam_flood_df1). DF-1's rail link is left out: it runs through the AI plant here.
+    map: Some((
+        faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
+        relations: Some("assets/configs/scenario/relations_default_v1.ron"),
+        initial_sites: [
+            // ── Slot 0 (player): coal + gas plants, an industrial edge, a terrace town.
+            (origin: (360, 280), width: 6, depth: 5, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant")),
+            (origin: (368, 290), width: 5, depth: 4, archetype: "PowerPlant", catalog_id: Some("gas_turbine_cc")),
+            (origin: (384, 280), width: 4, depth: 3, archetype: "Factory", catalog_id: Some("industrial_steel_mill")),
+            (origin: (384, 288), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            (origin: (388, 288), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            (origin: (404, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story")),
+            (origin: (410, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story")),
+            (origin: (416, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story")),
+            (origin: (422, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex")),
+            (origin: (428, 384), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story")),
+            (origin: (404, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:highrise")),
+            (origin: (410, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story")),
+            (origin: (416, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:duplex")),
+            (origin: (422, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story")),
+            (origin: (428, 390), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex")),
+            (origin: (438, 384), width: 5, depth: 4, archetype: "Factory", catalog_id: Some("logistics_storage_warehouse")),
+            (origin: (446, 390), width: 3, depth: 3, archetype: "Factory", catalog_id: Some("industrial_machinery_works")),
+            (origin: (438, 392), width: 3, depth: 2, archetype: "Factory", catalog_id: Some("concrete_mixer_plant")),
+            // ── Slot 1 (AI): one coal plant and a town by its HQ (208, 208).
+            (origin: (222, 222), width: 6, depth: 5, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant"), owner_slot: 1),
+            (origin: (176, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story"), owner_slot: 1),
+            (origin: (182, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story"), owner_slot: 1),
+            (origin: (188, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex"), owner_slot: 1),
+            (origin: (194, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story"), owner_slot: 1),
+            (origin: (200, 184), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story"), owner_slot: 1),
+            (origin: (176, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:highrise"), owner_slot: 1),
+            (origin: (182, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:duplex"), owner_slot: 1),
+            (origin: (188, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:3story"), owner_slot: 1),
+            (origin: (194, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:quadplex"), owner_slot: 1),
+            (origin: (200, 190), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: Some("builtin:5story"), owner_slot: 1),
+            (origin: (176, 197), width: 5, depth: 4, archetype: "Factory", catalog_id: Some("logistics_storage_warehouse"), owner_slot: 1),
+            (origin: (184, 197), width: 4, depth: 3, archetype: "Factory", catalog_id: Some("industrial_steel_mill"), owner_slot: 1),
+            (origin: (191, 197), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well"), owner_slot: 1),
+            (origin: (195, 197), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well"), owner_slot: 1),
+        ],
+        // Player fire unit for the strike stages (same pad as DF-1).
+        // Player fire unit: dam crest + AI yard + player town strikes (3) with abort headroom.
+        formations: [
+            (kind: "AirDefense", tile: (180, 360), missiles: Some(6)),
+        ],
+        camera: Some((center: (310, 300), pad_tiles: 160.0)),
+        prebuilt_power_grid: true,
+    )),
+    steps: [
+        WaitUntilTick(tick: 30),
+        SetSimSpeed(speed: 10.0),
+        // Interconnector laid early as normally-open: P0 shows two separate grids.
+        TieGrids(slot_a: 0, slot_b: 1, stand_built: true, normally_open: true),
+        // DF-1 roads: paved river cross (bridge) + gravel HQ -> west dam foot so trucks can haul
+        // the dam bill; join the paved road to the HQ network.
+        PlaceCorridor(kind: "paved", points: [(tile_x: 240, tile_z: 236), (tile_x: 296, tile_z: 236), (tile_x: 344, tile_z: 236), (tile_x: 392, tile_z: 236)]),
+        PlaceCorridor(kind: "gravel", points: [
+            (tile_x: 280, tile_z: 280), (tile_x: 280, tile_z: 288), (tile_x: 280, tile_z: 296),
+            (tile_x: 280, tile_z: 304), (tile_x: 288, tile_z: 312), (tile_x: 296, tile_z: 316),
+            (tile_x: 304, tile_z: 320), (tile_x: 308, tile_z: 320),
+        ]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 280, tile_z: 280), (tile_x: 296, tile_z: 260), (tile_x: 376, tile_z: 260)], assist: true),
+        LinkCorridor(kind: "gravel", from: (tile_x: 296, tile_z: 260), to: (tile_x: 296, tile_z: 236)),
+        SimAdvance(ticks: 60),
+        // P0: two separate grids, thermal plants only.
+        MarkStage(name: "P0Separate"),
+        // Let the road works land before the dam bill takes the truck pool (DF-1 timing).
+        WaitUntilTick(tick: 280),
+        // S1: commit the hydro dam through the construction funnel; logistics hauls the bill.
+        Log(message: "FULL: S1 commit dam_embankment_hydro_v1 across the narrows"),
+        MarkStage(name: "S1Build"),
+        CommitSite(origin_x: 320, origin_z: 320, width: 24, depth: 4, catalog_id: Some("dam_embankment_hydro_v1")),
+        SetSimSpeed(speed: 6.0),
+        SimAdvance(ticks: 420),
+        SetSimSpeed(speed: 36.0),
+        WaitUntilSiteOperational(catalog_id: "dam_embankment_hydro_v1"),
+        // River keeps passing through the low outlets until impound.
+        SetDamControl(gate_open01: 0.0, outlet_open01: 1.0, turbine_flow_setpoint_m3s: 0.0),
+        // Tie the powerhouse into the player's grid (HV to the nearest player substation).
+        HookupGrid(owner_slot: 0, stand_built: true),
+        SetSimSpeed(speed: 30.0),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "PDamBuilt"),
+        // S2: close everything, fill the reservoir (time skip runs the drown clock).
+        MarkStage(name: "S2Impound"),
+        SetDamControl(gate_open01: 0.0, outlet_open01: 0.0, turbine_flow_setpoint_m3s: 0.0),
+        SimAdvance(ticks: 600),
+        SetTimeSkip(enabled: true, dt_slow_secs: 240),
+        SimAdvance(ticks: 600),
+        SetTimeSkip(enabled: true, dt_slow_secs: 24000),
+        SimAdvance(ticks: 64),
+        SetTimeSkip(enabled: false, dt_slow_secs: 600),
+        // S4: operate — turbine flow makes hydro MW on the player grid.
+        MarkStage(name: "S4Operate"),
+        SetDamControl(gate_open01: 0.2, outlet_open01: 0.35, turbine_flow_setpoint_m3s: 40.0),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "PHydro"),
+        // P1: close the interconnect -> one island, hydro shared with the AI town.
+        OperateSwitch(slot_a: 0, slot_b: 1, close: true),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "P1Tie"),
+        // PG-18: sustained transformer overload trips.
+        SimAdvance(ticks: 360),
+        MarkStage(name: "P1bOverload"),
+        SimAdvance(ticks: 180),
+        // PG-16: dry the player's coal — gas + hydro pick up merit order.
+        SetPlantFuel(owner_slot: 0, plant_type: Some("Coal"), cover: 1.0),
+        SetPlantFuel(owner_slot: 1, plant_type: Some("Coal"), cover: 1.0),
+        SimAdvance(ticks: 60),
+        SetPlantFuel(owner_slot: 0, plant_type: Some("Coal"), cover: 0.0),
+        SimAdvance(ticks: 180),
+        MarkStage(name: "P1cCutCoal"),
+        // S5: missile on the dam crest -> breach, flood wave, hydro lost.
+        Log(message: "FULL: S5 missile strike on dam crest"),
+        MarkStage(name: "S5Strike"),
+        StrikeOrder(target_x: 320, target_z: 320, warhead: "medium"),
+        SimAdvance(ticks: 200),
+        MarkStage(name: "PDamStrike"),
+        Log(message: "FULL: flood wave / stage drain"),
+        SimAdvance(ticks: 80),
+        // P2: knock the AI distribution transformer; its town rides the tie.
+        StrikeOrder(target_x: 199, target_z: 201, warhead: "large"),
+        SimAdvance(ticks: 300),
+        MarkStage(name: "P2StrikeAiPlant"),
+        // P3: knock the player town transformer.
+        StrikeOrder(target_x: 404, target_z: 382, warhead: "large"),
+        SimAdvance(ticks: 300),
+        MarkStage(name: "P3StrikeTown"),
+        // PG-20: AI repair / reclose time.
+        SetSimSpeed(speed: 40.0),
+        SimAdvance(ticks: 480),
+        MarkStage(name: "P4AiRecover"),
+        Log(message: "FULL: dam valley timeline complete"),
+    ],
+)

@@ -195,10 +195,26 @@ fn prebuilt_grid_on_seed(seed: u64) {
             super::grid_builders::site_box_m(0, p.origin, p.footprint)
         })
         .collect();
+    let registry = load_building_definitions_from_dir(default_buildings_dir());
+    let xfmr_mva = registry
+        .get(super::grid_builders::TRANSFORMER_CATALOG)
+        .map(|d| d.transfer_capacity_mva)
+        .filter(|m| *m > 0.0)
+        .unwrap_or(10.0);
     let mut dark = 0;
     for &l in &loads {
         let lp = app.world().get::<PlannedSite>(l).unwrap();
         let c = super::grid_builders::site_box_m(0, lp.origin, lp.footprint).centre();
+        // Loads too big for a transformer take an MV drop from the substation: a struck
+        // transformer does not reach them.
+        if let super::grid_builders::SiteGridRole::Load(mw) =
+            super::grid_builders::site_grid_role(Some(&registry), lp.catalog_id.as_deref(), lp.archetype)
+        {
+            if super::hookup::drop_voltage_for_load(mw, xfmr_mva) != crate::infrastructure::VoltageClass::Low {
+                assert_eq!(served(&app, l), 1.0, "seed {seed}: MV-fed load stays lit");
+                continue;
+            }
+        }
         // A load hangs off its nearest transformer (how the planner assigns drops).
         let own = (0..boxes.len()).min_by(|&i, &j| boxes[i].distance(c).total_cmp(&boxes[j].distance(c))).unwrap();
         if own == 0 {
@@ -418,6 +434,16 @@ fn power_town_scenario_two_factions_islands_follow_tie_and_strikes() {
         })
         .collect();
     assert!(unserved.is_empty(), "P0: every building served: {unserved:#?}");
+    // P0 at map-start load: no yard over its rating (a big mill on a 10 MVA transformer tripped it).
+    let over: Vec<_> = app
+        .world()
+        .resource::<PowerFlowBook>()
+        .yard_loading
+        .iter()
+        .filter(|(_, l)| l.overloaded())
+        .map(|(e, l)| format!("{e:?} {l:?}"))
+        .collect();
+    assert!(over.is_empty(), "P0: no overloaded yard: {over:#?}");
 
     // P1: interconnector → one island.
     let prebuilt_before = app.world().resource::<PowerGridBuildLog>().links_prebuilt;

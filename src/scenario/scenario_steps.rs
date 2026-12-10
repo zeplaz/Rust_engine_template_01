@@ -218,6 +218,14 @@ pub enum ScenarioStep {
         /// true = close (conduct), false = open.
         close: bool,
     },
+    /// Wire a faction's untied plants (e.g. a dam's hydro powerhouse built mid-run) into its grid:
+    /// one hookup-planner pass for `owner_slot`, through the yard + line funnels. Waits (bounded)
+    /// for an operational untied plant. Applied by `hookup_grid::run_hookup_grid_step_system`.
+    HookupGrid {
+        owner_slot: u8,
+        #[serde(default = "default_tie_stand_built")]
+        stand_built: bool,
+    },
     /// PG-16 — stamp thermal [`crate::entities::production::power::components::Fuel`] cover on
     /// plants of `owner_slot` (haul-cut proof). `plant_type`: `Coal` / `Gas` / …; omit = all thermal.
     /// `cover` 1.0 = full tank, 0.0 = dry (dispatch skips / MW gates).

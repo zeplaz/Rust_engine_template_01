@@ -75,6 +75,21 @@ pub fn islands_short(flow: &PowerFlowBook, graph: &UtilityGraph, owner_slot: u8)
     })
 }
 
+/// True when a line laid by `owner_slot` ends at `node_id` — the faction's own yard / node.
+#[must_use]
+pub fn node_owned_by(graph: &UtilityGraph, node_id: u64, owner_slot: u8) -> bool {
+    graph
+        .power_edges
+        .iter()
+        .any(|e| e.owner_slot == owner_slot && (e.from == node_id || e.to == node_id))
+}
+
+/// True when `link_id` is a line laid by `owner_slot`.
+#[must_use]
+pub fn link_owned_by(graph: &UtilityGraph, link_id: u64, owner_slot: u8) -> bool {
+    graph.power_edges.iter().any(|e| e.link_id == link_id && e.owner_slot == owner_slot)
+}
+
 /// The faction's next power step, if any.
 #[must_use]
 pub fn plan_power_step(
@@ -151,11 +166,14 @@ pub fn ai_power_grid_system(
         }
         last.insert(c.slot, clock.steps);
 
-        // PG-20 priority 1 — repair knocked yards before building more.
-        if let (Some(nodes), Some(repair)) = (ctx.nodes.as_ref(), ctx.repair.as_deref_mut()) {
+        // PG-20 priority 1 — repair the faction's own knocked yards before building more
+        // (never another faction's: the AI was restoring the player's struck town for free).
+        if let (Some(nodes), Some(repair), Some(graph)) =
+            (ctx.nodes.as_ref(), ctx.repair.as_deref_mut(), ctx.graph.as_deref())
+        {
             let before = repair.jobs.len();
             for node in nodes.nodes.values() {
-                if node.circuit_open() {
+                if node.circuit_open() && node_owned_by(graph, node.node_id, c.slot) {
                     let _ = repair.enqueue_knocked_node(node, 99);
                 }
             }
@@ -167,13 +185,16 @@ pub fn ai_power_grid_system(
         }
 
         // PG-20 priority 2 — reclose own tripped feeders (leave normally-open ties alone).
-        if let (Some(book), Some(reqs)) = (ctx.switches.as_ref(), ctx.switch_reqs.as_deref_mut()) {
+        if let (Some(book), Some(reqs), Some(graph)) =
+            (ctx.switches.as_ref(), ctx.switch_reqs.as_deref_mut(), ctx.graph.as_deref())
+        {
             let mut candidates: Vec<u64> = book
                 .by_link
                 .iter()
-                .filter(|(_, sw)| {
+                .filter(|(&id, sw)| {
                     !sw.normally_open
                         && matches!(sw.state, PowerSwitchState::Tripped | PowerSwitchState::Open)
+                        && link_owned_by(graph, id, c.slot)
                 })
                 .map(|(&id, _)| id)
                 .collect();
@@ -277,6 +298,27 @@ mod tests {
             plan_power_step(&v, 1, UVec2::new(4, 4), &t, true),
             Some(PowerStep::BuildPlant { .. })
         ));
+    }
+
+    #[test]
+    fn grid_keeping_only_touches_own_nodes_and_links() {
+        use crate::infrastructure::utility::graph::UtilityGraphEdge;
+        use crate::infrastructure::VoltageClass;
+        let mut graph = UtilityGraph::default();
+        for (from, to, link_id, owner_slot) in [(1, 2, 10, 0), (3, 4, 20, 1)] {
+            graph.power_edges.push(UtilityGraphEdge {
+                from,
+                to,
+                link_id,
+                throughput: 1.0,
+                voltage: VoltageClass::Medium,
+                owner_slot,
+            });
+        }
+        assert!(node_owned_by(&graph, 4, 1));
+        assert!(!node_owned_by(&graph, 2, 1), "the player's yard is not the AI's to repair");
+        assert!(link_owned_by(&graph, 20, 1));
+        assert!(!link_owned_by(&graph, 10, 1), "the player's switch is not the AI's to reclose");
     }
 
     #[test]

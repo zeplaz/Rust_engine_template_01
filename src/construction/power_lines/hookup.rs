@@ -188,6 +188,18 @@ pub fn drop_voltage_for(mw: f32) -> VoltageClass {
         .unwrap_or(VoltageClass::High)
 }
 
+/// Drop voltage for a load in a distribution plan: LV through a transformer only when the load
+/// fits one transformer's room (80 % of its MVA); bigger customers (a 15 MW steel mill vs 10 MVA
+/// yards) take an MV drop straight from the substation. Fed LV, they overloaded and tripped their
+/// transformer at map start (12-09 power-town batch) and re-planned a new yard every AI pass.
+#[must_use]
+pub fn drop_voltage_for_load(mw: f32, xfmr_mva: f32) -> VoltageClass {
+    match drop_voltage_for(mw) {
+        VoltageClass::Low if mw > xfmr_mva * 0.8 => VoltageClass::Medium,
+        v => v,
+    }
+}
+
 fn nearest<'a>(sites: impl Iterator<Item = &'a GridSite>, p: Vec2) -> Option<&'a GridSite> {
     sites.min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
 }
@@ -340,15 +352,11 @@ impl Distribution {
         for load in unattached_by_plant_distance(view) {
             let c = load.site.centre();
             let reach_pad = (load.site.hi - load.site.lo).max_element() * 0.5;
-            let voltage = drop_voltage_for(load.mw);
+            let voltage = drop_voltage_for_load(load.mw, t.xfmr_mva);
             let feeder = if voltage == VoltageClass::Low {
                 let room = t.xfmr_mva * 0.8;
                 let used = self.used_mw.clone();
-                // An empty transformer takes any LV load: a load bigger than one transformer's room
-                // (10 MVA yards vs a steel mill) must not stand a new yard on every planning pass.
-                let found = self.closest_yard(YardKind::Transformer, c, t.xfmr_reach_m + reach_pad, |i| {
-                    used[i] <= f32::EPSILON || used[i] + load.mw <= room
-                });
+                let found = self.closest_yard(YardKind::Transformer, c, t.xfmr_reach_m + reach_pad, |i| used[i] + load.mw <= room);
                 let Some(x) = found.or_else(|| self.add_yard(view, &load.site, YardKind::Transformer, t.xfmr_tiles, t.yard_gap_m)) else {
                     continue;
                 };
@@ -658,5 +666,9 @@ mod tests {
         assert_eq!(drop_voltage_for(0.7), VoltageClass::Low);
         assert_eq!(drop_voltage_for(60.0), VoltageClass::Medium);
         assert_eq!(drop_voltage_for(500.0), VoltageClass::High);
+        // Distribution plan: a 15 MW mill exceeds a 10 MVA transformer's 8 MW room → MV drop.
+        assert_eq!(drop_voltage_for_load(15.0, 10.0), VoltageClass::Medium);
+        assert_eq!(drop_voltage_for_load(4.0, 10.0), VoltageClass::Low);
+        assert_eq!(drop_voltage_for_load(15.0, 40.0), VoltageClass::Low);
     }
 }

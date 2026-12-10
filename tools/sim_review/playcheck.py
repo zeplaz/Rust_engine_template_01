@@ -104,6 +104,39 @@ def dump_tick(since: float) -> int:
         return 0
 
 
+# Freeze guard (12-05, 12-06, 12-09: the 16 GB PC hard-froze during game runs, no crash dump).
+# Every poll appends one fsync'd line to debug_runs/game_mem.log so the next freeze shows what
+# memory looked like right before it; the game playcheck started (only that pid) is stopped when
+# free RAM or its own commit crosses these lines. Override with PLAYCHECK_MIN_FREE_GB /
+# PLAYCHECK_MAX_GAME_GB.
+_MEM_LOG = _REPO / "debug_runs" / "game_mem.log"
+_MIN_FREE_GB = float(os.environ.get("PLAYCHECK_MIN_FREE_GB", "1.5"))
+_MAX_GAME_GB = float(os.environ.get("PLAYCHECK_MAX_GAME_GB", "8.0"))
+
+
+def _mem_sample(pid: int) -> tuple[float, float, float] | None:
+    """(free GB, game working set GB, game private commit GB), or None without psutil."""
+    try:
+        import psutil  # optional: playcheck still runs without it
+        vm = psutil.virtual_memory()
+        mi = psutil.Process(pid).memory_info()
+        private = getattr(mi, "private", mi.rss)
+        return vm.available / 2**30, mi.rss / 2**30, private / 2**30
+    except Exception:
+        return None
+
+
+def _mem_log(line: str) -> None:
+    try:
+        _MEM_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(_MEM_LOG, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        pass
+
+
 def run_game(
     exe: Path,
     seed: str,
@@ -160,9 +193,20 @@ def run_game(
             stdout=log, stderr=subprocess.STDOUT,
         )
         say(f"game started pid={proc.pid}; waiting for capture (limit {secs}s), log {log_path}")
+        _mem_log(f"{time.strftime('%Y-%m-%d %H:%M:%S')} start pid={proc.pid} scene={scene} scenario={scenario}")
         last_note = started
         try:
             while time.time() - started < secs:
+                m = _mem_sample(proc.pid)
+                if m is not None:
+                    free, ws, priv = m
+                    _mem_log(f"{time.strftime('%H:%M:%S')} t={int(time.time() - started)}s free={free:.2f}GB "
+                             f"game_ws={ws:.2f}GB game_private={priv:.2f}GB dump_tick={dump_tick(started)}")
+                    if free < _MIN_FREE_GB or priv > _MAX_GAME_GB:
+                        why = f"free={free:.2f}GB < {_MIN_FREE_GB}" if free < _MIN_FREE_GB else f"game_private={priv:.2f}GB > {_MAX_GAME_GB}"
+                        say(f"MEMORY GUARD: stopping game pid={proc.pid} ({why})")
+                        _mem_log(f"{time.strftime('%H:%M:%S')} GUARD STOP pid={proc.pid} {why}")
+                        break
                 if time.time() - last_note > 30:
                     last_note = time.time()
                     say(f"  {int(time.time() - started)}s, log {log_path.stat().st_size // 1024} KiB")

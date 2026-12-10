@@ -287,3 +287,13 @@ Commit context: power-grid R1–R4 landed (`b67f0aa7`). Detail for older rows st
 | Deleted obsolete `ElectricalGrid` rebuild/recalc/purge/host-emit helpers | `grid_topology.rs` now only `emit_grid_overload_from_flow_system` |
 | Removed `ElectricalGrid` component + supply_chain inserts | `components.rs`, `supply_chain.rs` |
 | Lib: overload UX / bridge / spatial_district / thermal_fuel 7/7 | |
+
+## 2026-12-09 — close-partials round 1/2
+
+| What | Where |
+|:---|:---|
+| Power attach e2e tests already on a real graph (row was stale) | `game_loop_e2e`, `activation::bridge`, `spatial_district` (ported in `e90ae7d6`) |
+| DR-4 sortie launches fly the faction variant | `drone_missions::apply_drone_sortie_launches_system` |
+| Tie switch picks the tie, not the AI plant feeder | `scenario/operate_switch.rs::tie_link` |
+| Big loads take MV drops (no 15 MW mill on a 10 MVA xfmr) | `hookup.rs::drop_voltage_for_load` |
+| AI grid keeping repairs / recloses only its own yards and lines | `ai/faction/power.rs` |

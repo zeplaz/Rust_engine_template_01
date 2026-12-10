@@ -85,11 +85,15 @@ pub fn resolve_pending_normally_open_tie_system(
     sites: Query<(&ConstructionSite, &PlannedSite)>,
     slots: Query<&FactionSlot>,
     graph: Option<Res<UtilityGraph>>,
-    mut requests: MessageWriter<PowerSwitchRequest>,
+    requests: Option<ResMut<Messages<PowerSwitchRequest>>>,
 ) {
     if !pending.active {
         return;
     }
+    // Apps without the power switch domain (scenario unit tests) skip the tie switch.
+    let Some(mut requests) = requests else {
+        return;
+    };
     let Some(graph) = graph else {
         return;
     };
@@ -109,7 +113,7 @@ pub fn run_operate_switch_step_system(
     sites: Query<(&ConstructionSite, &PlannedSite)>,
     slots: Query<&FactionSlot>,
     graph: Option<Res<UtilityGraph>>,
-    mut requests: MessageWriter<PowerSwitchRequest>,
+    requests: Option<ResMut<Messages<PowerSwitchRequest>>>,
 ) {
     let Some(ScenarioStep::OperateSwitch {
         slot_a,
@@ -120,6 +124,9 @@ pub fn run_operate_switch_step_system(
         return;
     };
     let (slot_a, slot_b, close) = (*slot_a, *slot_b, *close);
+    let Some(mut requests) = requests else {
+        return;
+    };
     let Some(graph) = graph else {
         return;
     };

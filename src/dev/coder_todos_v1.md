@@ -54,7 +54,7 @@ No code change → no playtest. Max **3 rounds** per row, then PARK with the num
 
 ### Playtest batch (every 5 code changes, not each tweak)
 
-One `playcheck --scene dam --scenario …/dam_valley_power_town.scenario.ron --charts power`:
+One `playcheck --scene dam --scenario …/dam_valley_full.scenario.ron --charts power,dam_flood` (towns + hydro dam + flood + strikes), then `python tools/sim_review/power_town_table.py <dump>`. Round history: [`plan_close_partials_v1.md`](plan_close_partials_v1.md) Phase B.
 
 | Check | Pass if |
 |:---|:---|
@@ -80,7 +80,7 @@ One `playcheck --scene dam --scenario …/dam_valley_power_town.scenario.ron --c
 | **B — render** | **DX-3** GPU trees (U-2 cull shared) **or** **DX-4** debris | **OPEN** | `render/pixel_world` |
 | **D — units** | **U-3** military bodies per `FormationMember` **or** **U-5** targeted 2D bakes | **OPEN** | `presentation/`, combat |
 | **E — air** | AD-9/11 CODE READY (batch eye) | **CODE READY** | `render/pixel_world/ballistics`, sim_review |
-| **F — drones** | **DR-3** pool generation pick (DR-4 CODE READY) → then **DR-7** | **PARTIAL** | `combat/drone_missions`, `front_stock_pool` |
+| **F — drones** | **DR-7** interceptor drones via AD kernel (DR-3/DR-4 CODE READY) | **OPEN** | `combat/drone_missions`, AD kernel |
 | **APS** | **S1/S2** promote gates + Studio vehicle refine (V2 engine bind already in `vehicle_atlas` / `truck_view`) | **PARTIAL** | APS Studio; `presentation/truck_view` |
 | **Ops** | Dam `perf.debug.*` baseline compare; bridge/powerhouse eye | **OPEN** | playcheck (read-only vs power charts) |
 
@@ -114,7 +114,6 @@ Rule: **≤1 playcheck per parallel review**; always fill the table of five (pas
 | Air stills: intercept before/during | `dev/diagnostics/air_event_capture.rs` | **PARTIAL** — missile + pre-impact good; re-run for intercept stills |
 | DamFlood river fill / breach / drain verify | water solver + scene | **PARTIAL** — model fixes landed; confirm release run |
 | DamFlood AD flood stays in channel | `dam_flood_ad*` | **OPEN** — judge reservoir vs floodplain before tuning |
-| Power attach e2e tests still radius-era | `game_loop_e2e`, `activation::bridge`, `spatial_district` | **PARTIAL** — attach book shipped; port three tests to build a real graph |
 | Power sample grid not playable in-world | `power_grid_sample_v1.ron` | **PARTIAL** — flow+strike tests green; need playable scene + repair |
 | Eye-check paved bridge + powerhouse at dam toe; 3D power-line sag/fin in PixelWorld | `--test dam` | **OPEN** |
 | Forest fire dial retune | `systems/fire/cell_spread.rs` | **OPEN** — after live dam eye |
@@ -184,7 +183,7 @@ Core AD-0…AD-11 landed. **Code / capture queue (priority order):**
 |:---|:---|:---|:---|
 | 1 | AD-9 | 3-seed good/bad scenario capture → `ad_bands` | **CODE READY** — playcheck auto-scores; `capture_ad_bands.py`; batch verify in §1 table |
 | 2 | AD-11 | PixelWorld coverage paint + off-screen edge pills | **CODE READY** — PW rings via AirLensState; edge pills re-anchor; batch eye in §1 |
-| 3 | AD-6/8 | Click-to-pan on air bodies; priority-asset picker | **PARTIAL** |
+| 3 | AD-6/8 | Click-to-pan on air bodies; priority-asset picker | **CODE READY** 12-09 — picker cycles dams → 6 nearest power plants → none; track pan ships via AD-11 edge pills; leak-row pan folds into feature #13. Feel → operator |
 
 ### 3g. #46 Drones — [`plan_drone_families_v1.md`](plan_drone_families_v1.md)
 
@@ -192,7 +191,7 @@ Core AD-0…AD-11 landed. **Code / capture queue (priority order):**
 
 | Pri | Id | Slice | Status |
 |:---|:---|:---|:---|
-| 1 | DR-3 | Production lines + retooling by catalog id | **CODE READY** — plant retool + mix; scenario `drones:`; TOE stamps catalog; pool gen-select residual |
+| 1 | DR-3 | Production lines + retooling by catalog id | **CODE READY** 12-09 — sorties spend the newest stocked generation (`take_newest_catalog`), fly it as the faction variant; `owa_prop_g2` generation 2. Close on next dam dump |
 | 2 | DR-4 | Faction variants + catalogs | **CODE READY** 12-09 — sortie launches fly `preferred_drone_id(faction, role)`; test `dr4_sortie_launch_uses_faction_preferred_variant`. Close on X-1 batch dump |
 | 3 | DR-7 | Interceptor drones via AD kernel | **OPEN** |
 | 4 | DR-5 | EW (GNSS drift, link loss) | **OPEN** |

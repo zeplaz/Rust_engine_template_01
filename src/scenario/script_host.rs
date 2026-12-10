@@ -323,6 +323,9 @@ pub fn drain_script_steps(
     if matches!(host.pending_steps.front(), Some(ScenarioStep::SetPlantFuel { .. })) {
         return;
     }
+    if matches!(host.pending_steps.front(), Some(ScenarioStep::HookupGrid { .. })) {
+        return;
+    }
 
     let Some(step) = host.pending_steps.pop_front() else {
         host.execution_log.push("Scenario complete".into());
@@ -344,7 +347,8 @@ pub fn drain_script_steps(
         | ScenarioStep::LaunchSalvo { .. }
         | ScenarioStep::TieGrids { .. }
         | ScenarioStep::OperateSwitch { .. }
-        | ScenarioStep::SetPlantFuel { .. } => {}
+        | ScenarioStep::SetPlantFuel { .. }
+        | ScenarioStep::HookupGrid { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);
             host.execution_log.push(format!("SetSimSpeed: {:.1}x", sim_control.speed));
