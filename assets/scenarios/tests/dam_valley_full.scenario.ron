@@ -104,12 +104,14 @@
         SetTimeSkip(enabled: true, dt_slow_secs: 24000),
         SimAdvance(ticks: 64),
         SetTimeSkip(enabled: false, dt_slow_secs: 600),
-        // S4: operate — turbine flow makes hydro MW on the player grid. Turbines only (gates and
-        // low outlets shut), as a hydro dam runs: the release must not drain the head before the
-        // strike (12-09 run: struck with the pool still low, the notch stood above the water and
-        // never opened into a breach).
+        // S4: operate — turbine flow makes hydro MW on the player grid. Low outlets stay shut so
+        // the release never drains the head before the strike (12-09 run: struck with a low pool,
+        // the notch stood above the water and never opened into a breach). The spillway gates
+        // open: the river brings ~1100 m3/s, more than the ungated bay passes, and with them
+        // shut the pool stood 0.3 m under the crest and overtopped the earth dam into a breach
+        // before the strike (12-10 runs). Gated spill holds the pool at the sill (~92 % full).
         MarkStage(name: "S4Operate"),
-        SetDamControl(gate_open01: 0.0, outlet_open01: 0.0, turbine_flow_setpoint_m3s: 40.0),
+        SetDamControl(gate_open01: 1.0, outlet_open01: 0.0, turbine_flow_setpoint_m3s: 40.0),
         SimAdvance(ticks: 120),
         MarkStage(name: "PHydro"),
         // P1: close the interconnect -> one island, hydro shared with the AI town.

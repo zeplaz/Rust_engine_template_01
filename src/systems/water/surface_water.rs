@@ -55,6 +55,10 @@ pub const SPILLWAY_FREEBOARD_M: f32 = 3.0;
 /// Sized so the design inflow passes with ~1.5 m head over the sill: a full pool keeps
 /// ~1.5 m freeboard under the crest (0.8 m let the first 2D wave overtop).
 pub const EMERGENCY_SPILLWAY_SHARE: f32 = 2.0;
+/// Design flood for spillway sizing, as a multiple of the river's inflow at the dam.
+pub const SPILLWAY_DESIGN_FLOOD_FACTOR: f32 = 1.25;
+/// Head over the sill (m) at which the emergency bay alone passes the design flood.
+pub const SPILLWAY_DESIGN_HEAD_M: f32 = 2.0;
 
 /// Barrier / outlet / spillway params â€” player dam, hydro plant, or scenario-fed.
 #[derive(Clone, Debug, Default, Reflect, Serialize, Deserialize, PartialEq)]
@@ -97,6 +101,20 @@ impl BarrierHydraulics {
             barrier_invert_m: 0.0,
             barrier_height_m: 0.0,
             barrier_damaged: false,
+        }
+    }
+
+    /// Size the spillways to the river a dam is built on: the ungated emergency bay alone passes
+    /// the design flood ([`SPILLWAY_DESIGN_FLOOD_FACTOR`] x the river's inflow) at
+    /// [`SPILLWAY_DESIGN_HEAD_M`] over the sill, so a full pool behind shut gates keeps freeboard
+    /// under the crest. Never shrinks below the stock length. A fixed 40 m spillway on a
+    /// ~1100 m3/s river needed ~4 m over a 3 m-freeboard sill: every impound overtopped and
+    /// washed the earth dam out before it ran (12-10 runs).
+    pub fn size_spillways_for_inflow(&mut self, inflow_m3s: f32) {
+        let q = inflow_m3s.max(0.0) * SPILLWAY_DESIGN_FLOOD_FACTOR;
+        let per_m = self.spillway_c * EMERGENCY_SPILLWAY_SHARE * SPILLWAY_DESIGN_HEAD_M.powf(1.5);
+        if per_m > 0.0 {
+            self.spillway_length_m = self.spillway_length_m.max(q / per_m);
         }
     }
 
@@ -1812,6 +1830,18 @@ mod tests {
             field.pool.storage_m3
         );
         assert!(field.pool.stage_m < 3.0);
+    }
+
+    #[test]
+    fn spillways_are_sized_to_the_river() {
+        let mut h = BarrierHydraulics::default_earth_fill(40.0);
+        let stock = h.spillway_length_m;
+        h.size_spillways_for_inflow(10.0);
+        assert_eq!(h.spillway_length_m, stock, "a creek keeps the stock spillway");
+        h.size_spillways_for_inflow(1100.0);
+        let shut = h.emergency_spillway_flow_m3s(SPILLWAY_DESIGN_HEAD_M);
+        assert!(shut >= 1100.0 * SPILLWAY_DESIGN_FLOOD_FACTOR * 0.99, "shut gates pass the design flood: {shut}");
+        assert!(SPILLWAY_DESIGN_HEAD_M < SPILLWAY_FREEBOARD_M, "with freeboard to spare");
     }
 
     #[test]

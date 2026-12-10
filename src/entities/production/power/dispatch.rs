@@ -57,15 +57,25 @@ pub fn plant_has_demand(flow: &PowerFlowBook, plant: Entity) -> bool {
         .is_some_and(|i| i.demand_mw > f32::EPSILON)
 }
 
-/// Advance start-ups by `dt` (sim seconds).
+/// Sim seconds this frame from the sim step clock (steps due x step length); the frame clock only
+/// where no sim clock runs.
+#[must_use]
+pub fn start_up_dt_s(clock: Option<&crate::systems::sim_control::SimStepClock>, frame_dt_s: f32) -> f32 {
+    clock.map_or(frame_dt_s, |c| c.step_secs() * c.due as f32)
+}
+
+/// Advance start-ups by `dt` (sim seconds). Start-up hints are sim time: on the frame clock a
+/// 900 s hydro sync took 15 wall minutes at x30 speed, so a dam finished late in a run never
+/// reached the grid (12-10 run: water made 15 MW, the plant stayed at 0).
 pub fn dispatch_power_plants_system(
     time: Res<Time>,
+    clock: Option<Res<crate::systems::sim_control::SimStepClock>>,
     defs: Res<PlantDefinitionRegistry>,
     flow: Res<PowerFlowBook>,
     mut plants: Query<(Entity, &mut PowerPlant)>,
     mut book: ResMut<PlantStartBook>,
 ) {
-    let dt = time.delta_secs();
+    let dt = start_up_dt_s(clock.as_deref(), time.delta_secs());
     for (e, mut plant) in &mut plants {
         match plant.status {
             // PG-16 — dry thermal stays Standby; fuel_cover is written by update_power_output_system.
@@ -106,6 +116,13 @@ mod tests {
             efficiency: 1.0,
             fuel_cover: 1.0,
         }
+    }
+
+    #[test]
+    fn start_up_counts_sim_seconds_when_the_sim_clock_runs() {
+        let clock = crate::systems::sim_control::SimStepClock { step_micros: 200_000, due: 30, ..Default::default() };
+        assert!((start_up_dt_s(Some(&clock), 0.016) - 6.0).abs() < 1e-4, "30 steps of 0.2 s");
+        assert_eq!(start_up_dt_s(None, 0.016), 0.016);
     }
 
     #[test]

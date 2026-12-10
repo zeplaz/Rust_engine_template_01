@@ -173,6 +173,9 @@ pub fn apply_barrier_install_request_system(
     if spec.crest_m <= 0.0 {
         return;
     }
+    // Spillways sized to this river before the pool can fill against them.
+    let inflow = field.inflow_m3s;
+    field.hydraulics.size_spillways_for_inflow(inflow);
     if spec.tiles.is_empty() {
         field.install_barrier_row(
             spec.world_z,
@@ -185,10 +188,12 @@ pub fn apply_barrier_install_request_system(
     }
     info!(
         target: "water::barrier",
-        "installed barrier crest_m={} at z={} half_span={}",
+        "installed barrier crest_m={} at z={} half_span={} spillway_m={:.0} inflow_m3s={:.0}",
         spec.crest_m,
         spec.world_z,
-        spec.half_span
+        spec.half_span,
+        field.hydraulics.spillway_length_m,
+        inflow
     );
 }
 
