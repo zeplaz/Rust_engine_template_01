@@ -104,6 +104,20 @@ Playcheck now logs memory every poll to `debug_runs/game_mem.log` (fsync'd) and 
 Round 2 code (≤5): tie switch pick · MV drop for big loads · AI owner filter · `HookupGrid` + full scenario ·
 ops-strip zone widths (UI jank). Round 2 run: **not yet** (user: code first; PC froze on the attempt).
 
+#### Round 2 — batch `20261209_212732` (dam_valley_full, no freeze, memory stable)
+
+| Seen | Cause | Round 3 code (12-09) |
+|:---|:---|:---|
+| Dam never left S1Build | dam crew out of fuel, gravel ran out | `faction_start_dam_valley_full_v1.ron` (gravel 5000, 8 tankers); `WaitUntilSiteOperational max_ticks` so a stall times out into the dump |
+| Pontoon washed out | floating margin too thin | `FLOATING_CURRENT_MARGIN = 0.2` + test |
+| MV "comb" of parallel feeders; odd wire lumps | one feeder per transformer; 1 m staircase A* | radial MV trunk with taps, new feeder only when the trunk is full; turn cost in A*; 4 m route clearance |
+| 10 MVA yards at 11–33 MW (P0) | LV drops of different yards shared 1 m cells; taps on yard edges | separate LV circuits; taps clear of footprints; voltage-matched tees only |
+| PG-11 grids=2 but 126 MW interconnect | — | re-check on round 3 |
+| Lines not clickable | — | power line card (voltage, owner, island, flow/rating, switch, condition) |
+| Top bar text under the border | wrap + y overflow | fixed-width chips, no-wrap, y clip; Power / Weather cards; Intel zone dropped (tray tab) |
+
+Round 3 run: the Phase B command above.
+
 ### Phase C — Parallel batch X-1 (one playcheck + the AD capture, parallel chat)
 
 The §1 five-check plus the dam-scene rows that only need a run:

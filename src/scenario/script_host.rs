@@ -137,20 +137,33 @@ impl EngineScriptHost {
 pub fn gate_wait_until_site_operational_system(
     mut host: ResMut<EngineScriptHost>,
     sites: Query<(&crate::strategic::ConstructionSite, &crate::strategic::PlannedSite)>,
+    clock: Option<Res<SimStepClock>>,
+    mut started: Local<Option<u64>>,
 ) {
-    let Some(ScenarioStep::WaitUntilSiteOperational { catalog_id }) = host.pending_steps.front()
+    let Some(ScenarioStep::WaitUntilSiteOperational { catalog_id, max_ticks }) =
+        host.pending_steps.front()
     else {
+        *started = None;
         return;
     };
-    let want = catalog_id.clone();
-    let done = sites.iter().any(|(site, planned)| {
-        planned.catalog_id.as_deref() == Some(want.as_str())
-            && site.phase == crate::strategic::SiteConstructionPhase::Operational
-    });
-    if done {
+    let (want, max_ticks) = (catalog_id.clone(), *max_ticks);
+    let tick = clock.map_or(0, |c| c.steps);
+    let since = tick.saturating_sub(*started.get_or_insert(tick));
+    let phase = sites
+        .iter()
+        .find(|(_, planned)| planned.catalog_id.as_deref() == Some(want.as_str()))
+        .map(|(site, _)| site.phase);
+    let done = phase == Some(crate::strategic::SiteConstructionPhase::Operational);
+    let timed_out = max_ticks.is_some_and(|m| since >= m);
+    if done || timed_out {
         host.pending_steps.pop_front();
         host.current_step_index = host.current_step_index.saturating_add(1);
-        host.execution_log.push(format!("WaitUntilSiteOperational reached: {want}"));
+        host.execution_log.push(if done {
+            format!("WaitUntilSiteOperational reached: {want} after {since} ticks")
+        } else {
+            format!("WaitUntilSiteOperational timed out: {want} phase={phase:?} after {since} ticks")
+        });
+        *started = None;
     }
 }
 

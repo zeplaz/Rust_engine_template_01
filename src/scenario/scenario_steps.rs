@@ -71,9 +71,13 @@ pub enum ScenarioStep {
         speed: f32,
     },
     /// Block the script until a committed site with this catalog id is Operational (built through
-    /// the real construction + logistics path). Gate: `gate_wait_until_site_operational_system`.
+    /// the real construction + logistics path), or `max_ticks` sim steps have passed since the
+    /// step was reached (a stalled build then shows in the dump instead of hanging the run).
+    /// Gate: `gate_wait_until_site_operational_system`.
     WaitUntilSiteOperational {
         catalog_id: String,
+        #[serde(default)]
+        max_ticks: Option<u64>,
     },
     /// Hold until the dam's reservoir stands at `fraction` of its crest height above the invert
     /// (filled by the river through the real water solver), or `max_ticks` sim steps have passed

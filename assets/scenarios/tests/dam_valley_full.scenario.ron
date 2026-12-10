@@ -83,7 +83,9 @@
         SetSimSpeed(speed: 6.0),
         SimAdvance(ticks: 420),
         SetSimSpeed(speed: 36.0),
-        WaitUntilSiteOperational(catalog_id: "dam_embankment_hydro_v1"),
+        // Budget: a stalled build (fuel / gravel / washed-out access) shows as "timed out" in the
+        // execution log and the dump's dam_site phase instead of hanging the whole run.
+        WaitUntilSiteOperational(catalog_id: "dam_embankment_hydro_v1", max_ticks: Some(6000)),
         // River keeps passing through the low outlets until impound.
         SetDamControl(gate_open01: 0.0, outlet_open01: 1.0, turbine_flow_setpoint_m3s: 0.0),
         // Tie the powerhouse into the player's grid (HV to the nearest player substation).
