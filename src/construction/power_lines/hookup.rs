@@ -151,6 +151,12 @@ pub enum HookupAction {
     Line { points: Vec<Vec2>, voltage: VoltageClass },
 }
 
+/// How far a routed line keeps off footprints it does not land on. With none, lines graze yard
+/// edges: a pole on a transformer's boundary attaches to it, and power for the next row of the
+/// town ran through that transformer (12-09 town test: 33 MW on a 10 MVA yard), and 1 m
+/// staircases squeezed between box corners.
+const ROUTE_CLEARANCE_M: f32 = 4.0;
+
 /// Orthogonal line from `from` to `to` that goes around `sites` (and the view's obstacles /
 /// plants / loads / yards). Footprints that cover an end stay open so the line can land.
 #[must_use]
@@ -170,7 +176,7 @@ pub fn routed_line(
         .chain(view.obstacles.iter())
         .chain(extra.iter())
         .filter(|s| !end_ok(s))
-        .map(|s| PowerBlockRect::from_box(s.lo, s.hi))
+        .map(|s| PowerBlockRect::from_box(s.lo - Vec2::splat(ROUTE_CLEARANCE_M), s.hi + Vec2::splat(ROUTE_CLEARANCE_M)))
         .collect();
     HookupAction::Line {
         // 1 m grain matches graph node keys / attach snap; 16 m tile grain misses footprints.
@@ -284,6 +290,41 @@ struct Distribution {
     planned: Vec<GridSite>,
     tied: Vec<u64>,
     out: Vec<HookupAction>,
+    /// MV lines laid in this plan: (substation yard index, feeder, index of the line in `out`).
+    mv_lines: Vec<(usize, usize, usize)>,
+    /// MW reserved on each feeder (one transformer's room per tap).
+    feeder_mw: Vec<f32>,
+    /// LV drops laid in this plan: (yard index, index of the line in `out`).
+    lv_lines: Vec<(usize, usize)>,
+}
+
+/// Tap candidates on the orthogonal polyline `pts`, kept on its metre grain: every tile along
+/// each segment plus the foot of `p` on it, as (segment index, point). Points within a tile of the
+/// far end (the transformer it already feeds) or of any footprint in `clear` are left out: a pole
+/// there attaches to that yard / building, and the tap would run through it.
+fn tap_points(pts: &[Vec2], p: Vec2, clear: &[GridSite]) -> Vec<(usize, Vec2)> {
+    let Some(&last) = pts.last() else {
+        return Vec::new();
+    };
+    let ok = |q: Vec2| q.distance(last) > TILE_METRES_GAMEPLAY && !clear.iter().any(|s| s.distance(q) < TILE_METRES_GAMEPLAY);
+    let mut out = Vec::new();
+    for (k, w) in pts.windows(2).enumerate() {
+        let (a, b) = (w[0], w[1]);
+        let len = a.distance(b);
+        if len < 1.0 {
+            continue;
+        }
+        let dir = (b - a) / len;
+        let foot = (p - a).dot(dir).clamp(0.0, len).round();
+        let steps = (len / TILE_METRES_GAMEPLAY).floor() as i32;
+        for t in (0..=steps).map(|i| i as f32 * TILE_METRES_GAMEPLAY).chain(std::iter::once(foot)) {
+            let q = a + dir * t.round();
+            if ok(q) {
+                out.push((k, q));
+            }
+        }
+    }
+    out
 }
 
 impl Distribution {
@@ -294,6 +335,9 @@ impl Distribution {
             planned: Vec::new(),
             tied: view.tied_plants.clone(),
             out: Vec::new(),
+            mv_lines: Vec::new(),
+            feeder_mw: Vec::new(),
+            lv_lines: Vec::new(),
         }
     }
 
@@ -342,6 +386,55 @@ impl Distribution {
         }
     }
 
+    /// MV line to transformer `x` from substation `s`, laid like a real radial distribution
+    /// feeder: a tap on the nearest feeder this plan already runs from `s` (one trunk down to a
+    /// town with laterals, not a comb of parallel lines back to the yard). A new feeder leaves
+    /// the substation only when no feeder in reach has room for one more transformer (80 % of
+    /// the MV line rating), so parallel lines appear only where the load needs them.
+    fn feed_transformer(&mut self, view: &HookupView, t: &HookupTuning, s: usize, x: usize) {
+        let (sub, xfmr) = (self.yards[s].site, self.yards[x].site);
+        let target = xfmr.centre();
+        let from_sub = sub.edge_point(target);
+        let reserve = t.xfmr_mva * 0.8;
+        let feeder_room = line_rating_mw(VoltageClass::Medium) * 0.8;
+        let clear: Vec<GridSite> = view
+            .plants
+            .iter()
+            .chain(view.loads.iter().map(|l| &l.site))
+            .chain(self.yards.iter().map(|y| &y.site))
+            .copied()
+            .collect();
+        let tap = self
+            .mv_lines
+            .iter()
+            .filter(|(fs, f, _)| *fs == s && self.feeder_mw[*f] + reserve <= feeder_room)
+            .flat_map(|&(_, f, li)| match &self.out[li] {
+                HookupAction::Line { points, .. } => {
+                    tap_points(points, target, &clear).into_iter().map(|(k, q)| (f, li, k, q)).collect()
+                }
+                HookupAction::Yard { .. } => Vec::new(),
+            })
+            .min_by(|a, b| a.3.distance(target).total_cmp(&b.3.distance(target)));
+        let (from, feeder) = match tap {
+            Some((f, li, k, q)) if q.distance(target) < from_sub.distance(target) - TILE_METRES_GAMEPLAY => {
+                if let HookupAction::Line { points, .. } = &mut self.out[li] {
+                    if points[k].distance(q) > 0.5 && points[k + 1].distance(q) > 0.5 {
+                        points.insert(k + 1, q);
+                    }
+                }
+                (q, f)
+            }
+            _ => {
+                self.feeder_mw.push(0.0);
+                (from_sub, self.feeder_mw.len() - 1)
+            }
+        };
+        self.feeder_mw[feeder] += reserve;
+        let extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
+        self.out.push(routed_line(view, from, xfmr.edge_point(sub.centre()), VoltageClass::Medium, &extra));
+        self.mv_lines.push((s, feeder, self.out.len() - 1));
+    }
+
     fn plan(mut self, view: &HookupView, t: &HookupTuning) -> Vec<HookupAction> {
         // A standing substation without its HV feeder serves nothing: feed it before anything else.
         for i in 0..self.yards.len() {
@@ -363,15 +456,7 @@ impl Distribution {
                 if !self.yards[x].fed {
                     let xfmr = self.yards[x].site;
                     let Some(s) = self.substation_for(view, t, &xfmr) else { continue };
-                    let sub = self.yards[s].site;
-                    let extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
-                    self.out.push(routed_line(
-                        view,
-                        sub.edge_point(xfmr.centre()),
-                        xfmr.edge_point(sub.centre()),
-                        VoltageClass::Medium,
-                        &extra,
-                    ));
+                    self.feed_transformer(view, t, s, x);
                     self.yards[x].fed = true;
                     self.feed_substation(view, s);
                 }
@@ -383,8 +468,23 @@ impl Distribution {
             };
             self.used_mw[feeder] += load.mw;
             let yard = self.yards[feeder].site;
-            let extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
+            let mut extra: Vec<_> = self.yards.iter().map(|y| y.site).collect();
+            if voltage == VoltageClass::Low {
+                // Each transformer's LV circuit stays its own: graph nodes are 1 m cells, so a
+                // drop sharing a cell with a neighbour's drop would join the two circuits and
+                // feed one town block through the wrong transformer.
+                extra.extend(self.lv_lines.iter().filter(|(y, _)| *y != feeder).flat_map(|&(_, li)| match &self.out[li] {
+                    HookupAction::Line { points, .. } => points
+                        .windows(2)
+                        .map(|w| GridSite { id: 0, lo: w[0].min(w[1]), hi: w[0].max(w[1]) })
+                        .collect::<Vec<_>>(),
+                    HookupAction::Yard { .. } => Vec::new(),
+                }));
+            }
             self.out.push(routed_line(view, yard.edge_point(c), load.site.edge_point(yard.centre()), voltage, &extra));
+            if voltage == VoltageClass::Low {
+                self.lv_lines.push((feeder, self.out.len() - 1));
+            }
         }
         for plant in view.plants.iter().filter(|p| !self.tied.contains(&p.id)) {
             let subs = self.yards.iter().filter(|y| y.kind == YardKind::Substation).map(|y| &y.site);
@@ -497,6 +597,50 @@ mod tests {
                 HookupAction::Line { voltage: v, .. } => voltage == Some(*v),
             })
             .count()
+    }
+
+    /// A far town needing several transformers gets one MV trunk with taps, not a comb of
+    /// parallel lines back to the substation (12-09 dam valley run: 5 x 1.5 km parallel feeders).
+    #[test]
+    fn far_town_transformers_tap_one_mv_trunk() {
+        // A substation already stands by the plant; four 7 MW loads 100 tiles away each need
+        // their own 10 MVA transformer (80 % room = 8 MW).
+        let big = |id, tx, tz| GridLoad { site: site(id, tx, tz, 3.0, 3.0), mw: 7.0, attached: false };
+        let v = HookupView {
+            plants: vec![site(1, 10.0, 10.0, 4.0, 4.0)],
+            yards: vec![GridYard { site: site(9, 16.0, 10.0, 2.0, 2.0), fed: true, kind: YardKind::Substation }],
+            loads: vec![big(2, 20.0, 110.0), big(3, 40.0, 110.0), big(4, 60.0, 110.0), big(5, 80.0, 110.0)],
+            ..Default::default()
+        };
+        let a = plan_power_hookup(&v, &HookupTuning { xfmr_mva: 10.0, ..Default::default() });
+        assert_eq!(count(&a, Some(YardKind::Substation), None), 0, "uses the standing substation: {a:?}");
+        let xfmrs = count(&a, Some(YardKind::Transformer), None);
+        assert_eq!(xfmrs, 4, "{a:?}");
+        let mv_m: f32 = a
+            .iter()
+            .filter_map(|x| match x {
+                HookupAction::Line { points, voltage: VoltageClass::Medium } => {
+                    Some(points.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>())
+                }
+                _ => None,
+            })
+            .sum();
+        // One substation-to-town run (~100 tiles) plus short taps, not one run per transformer.
+        let run_m = 100.0 * TILE_METRES_GAMEPLAY;
+        assert!(mv_m < run_m * 2.0, "MV {mv_m:.0} m for {xfmrs} transformers: {a:?}");
+        // Every tap lands on a vertex of an earlier MV line (shared graph node).
+        let mv: Vec<&Vec<Vec2>> = a
+            .iter()
+            .filter_map(|x| match x {
+                HookupAction::Line { points, voltage: VoltageClass::Medium } => Some(points),
+                _ => None,
+            })
+            .collect();
+        for (i, l) in mv.iter().enumerate().skip(1) {
+            let start = l[0];
+            let on_earlier = mv[..i].iter().any(|e| e.iter().any(|p| p.distance(start) < 0.01));
+            assert!(on_earlier, "tap {i} starts off the trunk: {start:?}");
+        }
     }
 
     #[test]

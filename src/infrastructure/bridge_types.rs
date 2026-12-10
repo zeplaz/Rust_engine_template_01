@@ -209,8 +209,11 @@ pub fn bridge_type_preference(carries: BridgeCarries) -> &'static [BridgeType] {
 }
 
 /// A floating bridge is only built where the current is at most this share of its limit: river
-/// current rises with every flood, and a pontoon fails as soon as it passes the limit.
-pub const FLOATING_CURRENT_MARGIN: f32 = 0.5;
+/// current rises with every flood, and a pontoon fails as soon as it passes the limit. The
+/// current is read at commit, often while the river is still low or settling; on the 12-09 dam
+/// valley run a pontoon built under half its limit washed out with no flood at all, so a pontoon
+/// now needs near-still water (reservoirs, slack backwaters), not a running river.
+pub const FLOATING_CURRENT_MARGIN: f32 = 0.2;
 
 /// `t` can float on water running at `current_mps` (always true for a fixed bridge).
 #[must_use]
@@ -252,6 +255,8 @@ mod tests {
         assert_eq!(choose_bridge_type(BridgeCarries::Road(RoadTier::Paved), 120.0, 3.0, 0.0), Some(BridgeType::PrestressedConcrete));
         assert_eq!(choose_bridge_type(BridgeCarries::Rail, 300.0, 10.0, 0.0), Some(BridgeType::SteelGirder));
         assert_eq!(choose_bridge_type(BridgeCarries::Rail, 2000.0, 10.0, 0.0), None, "nothing spans 2 km");
+        // A slow river (0.5 m/s at commit) can spate past a pontoon's limit: fixed bridge.
+        assert_ne!(choose_bridge_type(dirt, 250.0, 20.0, 0.5), Some(BridgeType::Pontoon));
         // A wide river running fast: no pontoon (it would wash out), the next type that spans it.
         assert_eq!(
             choose_bridge_type(BridgeCarries::Road(RoadTier::Gravel), 224.0, 3.5, 1.2),

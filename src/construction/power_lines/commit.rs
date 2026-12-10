@@ -77,12 +77,22 @@ fn ensure_node(snap: &mut UtilityNetworkSnapshot, key: &str) {
     }
 }
 
-/// PG-1 / J-3: if `key` lands mid-span on an existing power edge, split that edge at the tee.
-fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str) {
+/// How close (tiles) a new endpoint must be to an existing span to tee into it at commit: on the
+/// span, give or take the 1 m key cell. The draw tool already snaps a click within
+/// [`crate::construction::JOIN_SNAP_TILES`] onto the span in preview, so an intended tee arrives
+/// here on the line. With the wide snap here too, every planner drop passing 12 m from a
+/// neighbour's line teed into it and meshed separate transformers' LV networks (12-09 town test).
+const TEE_ON_SPAN_TILES: f32 = 0.1;
+
+/// PG-1 / J-3: if `key` lands mid-span on an existing power edge **of the same voltage**, split
+/// that edge at the tee. Lines of different voltage cross without joining: only a substation or
+/// transformer changes voltage (an LV pole 12 m from an MV feeder teed into it and bypassed the
+/// transformer in the 12-09 town test).
+fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str, voltage_of_new: VoltageClass) {
     let Some(at) = node_metres_from_key(key).map(|m| m / TILE_METRES_GAMEPLAY) else {
         return;
     };
-    let mut split: Option<(usize, u64, String, String, VoltageClass)> = None;
+    let mut split: Option<(usize, u64, String, String, VoltageClass, u8)> = None;
     for (ei, edge) in snap.edges.iter().enumerate() {
         if !edge.utility_type.eq_ignore_ascii_case("power")
             && !snap.power_lines.iter().any(|p| p.link_id == edge.id)
@@ -95,19 +105,24 @@ fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str) {
         let a = node_position_from_key(&edge.head);
         let b = node_position_from_key(&edge.tail);
         let (t, dist) = crate::construction::network_junction::project(at, a, b);
-        if !(0.05..=0.95).contains(&t) || dist > crate::construction::JOIN_SNAP_TILES {
+        if !(0.05..=0.95).contains(&t) || dist > TEE_ON_SPAN_TILES {
             continue;
         }
-        let voltage = snap
+        // Both halves keep the split line's voltage and owner (PG-14: a tee on an AI line
+        // must not hand it to the player).
+        let (voltage, owner_slot) = snap
             .power_lines
             .iter()
             .find(|p| p.link_id == edge.id)
-            .map(|p| p.voltage)
-            .unwrap_or(VoltageClass::Medium);
-        split = Some((ei, edge.id, edge.head.clone(), edge.tail.clone(), voltage));
+            .map(|p| (p.voltage, p.owner_slot))
+            .unwrap_or((VoltageClass::Medium, 0));
+        if voltage != voltage_of_new {
+            continue;
+        }
+        split = Some((ei, edge.id, edge.head.clone(), edge.tail.clone(), voltage, owner_slot));
         break;
     }
-    let Some((ei, old_id, head, tail, voltage)) = split else {
+    let Some((ei, old_id, head, tail, voltage, owner_slot)) = split else {
         return;
     };
     snap.edges.remove(ei);
@@ -122,7 +137,7 @@ fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str) {
     });
     snap.power_lines.push(PowerLine {
         link_id: id_a,
-        voltage, owner_slot: 0 });
+        voltage, owner_slot });
     let id_b = next_link_id(snap);
     snap.edges.push(UtilityLink {
         id: id_b,
@@ -132,7 +147,7 @@ fn split_power_edge_at_tee(snap: &mut UtilityNetworkSnapshot, key: &str) {
     });
     snap.power_lines.push(PowerLine {
         link_id: id_b,
-        voltage, owner_slot: 0 });
+        voltage, owner_slot });
 }
 
 /// Enqueue graph edges for each valid preview segment; rehydrates [`UtilityGraph`].
@@ -226,8 +241,8 @@ pub fn commit_power_segments(
         ensure_node(snap, &head_key);
         ensure_node(snap, &tail_key);
         // Mid-span tees: split any existing edge under the new endpoints first.
-        split_power_edge_at_tee(snap, &head_key);
-        split_power_edge_at_tee(snap, &tail_key);
+        split_power_edge_at_tee(snap, &head_key, voltage);
+        split_power_edge_at_tee(snap, &tail_key, voltage);
         let link_id = next_link_id(snap);
         snap.edges.push(UtilityLink {
             id: link_id,
@@ -365,6 +380,23 @@ mod tests {
         assert_eq!(placement.generated_segments.len(), 1);
     }
 
+    /// Lines of different voltage cross without joining: an LV pole beside an HV span leaves it whole.
+    #[test]
+    fn tee_never_joins_a_different_voltage() {
+        let mut snap = UtilityNetworkSnapshot {
+            schema_version: crate::infrastructure::UTILITY_NETWORK_SCHEMA_V1,
+            nodes: vec!["plant_0_0".into(), "pwr_160_0".into()],
+            edges: vec![UtilityLink { id: 10, head: "plant_0_0".into(), tail: "pwr_160_0".into(), utility_type: "power".into() }],
+            power_lines: vec![PowerLine { link_id: 10, voltage: VoltageClass::High, owner_slot: 1 }],
+            water_pipes: vec![],
+        };
+        split_power_edge_at_tee(&mut snap, "pwr_80_0", VoltageClass::Low);
+        assert!(snap.edges.iter().any(|e| e.id == 10), "HV span untouched by an LV pole");
+        split_power_edge_at_tee(&mut snap, "pwr_80_0", VoltageClass::High);
+        assert!(!snap.edges.iter().any(|e| e.id == 10), "same voltage tees");
+        assert!(snap.power_lines.iter().all(|p| p.owner_slot == 1), "halves keep the owner: {:?}", snap.power_lines);
+    }
+
     #[test]
     fn mid_span_tee_splits_existing_edge() {
         let mut snap = UtilityNetworkSnapshot {
@@ -398,7 +430,7 @@ mod tests {
             &mut snap,
             &mut graph,
             Some(&mut works),
-            VoltageClass::Medium,
+            VoltageClass::High,
         );
         assert!(!works.works.is_empty(), "PG-2 works registered");
         assert!(works.works.values().any(|w| !w.supplied()));

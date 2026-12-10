@@ -137,6 +137,8 @@ struct Node {
     f: i32,
     g: i32,
     pos: IVec2,
+    /// Index into [`DIRS`] of the step that reached `pos` (4 = start).
+    dir: u8,
 }
 
 impl Ord for Node {
@@ -151,47 +153,55 @@ impl PartialOrd for Node {
     }
 }
 
+const DIRS: [IVec2; 4] = [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y];
+
+/// Extra cost (cells) of a bend. Lines are strung pole to pole in straight runs; without it every
+/// equal-length staircase ties with the clean L and A* walked diagonals in 1 m steps (12-09 dam
+/// valley: ~50 one-metre links on one service drop).
+const TURN_COST: i32 = 24;
+
 fn astar(start: IVec2, goal: IVec2, blocked: &HashSet<IVec2>, pad: i32) -> Option<Vec<IVec2>> {
     let min = start.min(goal) - IVec2::splat(pad);
     let max = start.max(goal) + IVec2::splat(pad);
     let h = |p: IVec2| (p.x - goal.x).abs() + (p.y - goal.y).abs();
     let mut open = BinaryHeap::new();
-    let mut came: HashMap<IVec2, IVec2> = HashMap::new();
-    let mut g_score: HashMap<IVec2, i32> = HashMap::from([(start, 0)]);
-    open.push(Node { f: h(start), g: 0, pos: start });
+    let mut came: HashMap<(IVec2, u8), (IVec2, u8)> = HashMap::new();
+    let mut g_score: HashMap<(IVec2, u8), i32> = HashMap::from([((start, 4), 0)]);
+    open.push(Node { f: h(start), g: 0, pos: start, dir: 4 });
     let mut steps = 0;
-    const STEP_CAP: i32 = 32_000;
-    while let Some(Node { g, pos, .. }) = open.pop() {
+    const STEP_CAP: i32 = 64_000;
+    while let Some(Node { g, pos, dir, .. }) = open.pop() {
         steps += 1;
         if steps > STEP_CAP {
             return None;
         }
         if pos == goal {
             let mut path = vec![pos];
-            let mut cur = pos;
+            let mut cur = (pos, dir);
             while let Some(&prev) = came.get(&cur) {
-                path.push(prev);
+                path.push(prev.0);
                 cur = prev;
             }
             path.reverse();
             return Some(path);
         }
-        if g > *g_score.get(&pos).unwrap_or(&i32::MAX) {
+        if g > *g_score.get(&(pos, dir)).unwrap_or(&i32::MAX) {
             continue;
         }
-        for d in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
-            let n = pos + d;
+        for (k, d) in DIRS.iter().enumerate() {
+            let n = pos + *d;
             if n.x < min.x || n.y < min.y || n.x > max.x || n.y > max.y {
                 continue;
             }
             if blocked.contains(&n) && n != goal {
                 continue;
             }
-            let tg = g + 1;
-            if tg < *g_score.get(&n).unwrap_or(&i32::MAX) {
-                came.insert(n, pos);
-                g_score.insert(n, tg);
-                open.push(Node { f: tg + h(n), g: tg, pos: n });
+            let k = k as u8;
+            let tg = g + 1 + if dir != 4 && dir != k { TURN_COST } else { 0 };
+            if tg < *g_score.get(&(n, k)).unwrap_or(&i32::MAX) {
+                came.insert((n, k), (pos, dir));
+                g_score.insert((n, k), tg);
+                open.push(Node { f: tg + h(n), g: tg, pos: n, dir: k });
             }
         }
     }

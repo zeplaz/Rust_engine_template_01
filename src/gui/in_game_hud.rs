@@ -225,6 +225,10 @@ impl Plugin for InGameHudPlugin {
                     crate::gui::hud::road_info_card::sync_road_report_system,
                     crate::gui::hud::road_info_card::sync_road_info_card_system
                         .after(crate::gui::hud::road_info_card::sync_road_report_system),
+                    crate::gui::hud::power_line_card::sync_power_line_report_system,
+                    crate::gui::hud::power_line_card::sync_power_line_card_system
+                        .after(crate::gui::hud::power_line_card::sync_power_line_report_system),
+                    crate::gui::hud::power_line_card::power_line_card_switch_button_system,
                 )
                     .run_if(in_simulation_or_editor),
             )

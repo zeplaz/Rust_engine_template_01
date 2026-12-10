@@ -16,6 +16,7 @@ pub mod shell_framework;
 pub mod plant_info_card;
 pub mod site_map_pick;
 pub mod road_info_card;
+pub mod power_line_card;
 pub mod vehicle_info_card;
 pub mod yard_card_section;
 pub mod sim_hud_esc_cascade;

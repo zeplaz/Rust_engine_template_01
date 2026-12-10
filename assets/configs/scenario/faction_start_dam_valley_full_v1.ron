@@ -1,0 +1,100 @@
+// Dam valley FULL scene start (dam_valley_full.scenario.ron): faction_start_dam_valley_v1 plus
+// what the towns + gas plant cost the dam build. On the 12-09 run the gas plant's water draw held
+// both tankers, the dam starved for fuel at 63 % and the timeline never left S1; the road works
+// ran the HQ out of gravel (~800 t short). Player: more tankers + gravel; everything else unchanged.
+// DamFlood scene start (dam_valley_v1.ron `faction_start`). Same schema as faction_start_v1.ron.
+// Player HQ on the west bank downstream of the abutment ridge (280,280) with a stockpile sized
+// for the hydro dam bill + a fleet that can haul it. Scenario commits the dam at S1; logistics builds.
+// No formations: the default config's contact line (~64,64) started a war that set the valley
+// on fire within ~15 game-minutes. Scene units (launch site, props) come from the harness.
+// Units: cargo in its own unit (t for bulk goods, m3 for liquids); capacity in t (m3 tanker, seats
+// troop); speed in m/s; tiles are 16 m.
+// HQs sit on fixed tiles in each faction's rear. Formations start on a shared contact line around
+// tile (64, 64): the front pairs are ~11 tiles apart (inside infantry range, overlapping control
+// radius) so control is contested and a front forms; reserves stand back for the AI to deploy.
+// Front supply points draw `ammo` / `Fuel` / `rations` / `engineering` from the HQ depot.
+(
+    schema_version: 1,
+    territory_wait_frames: 300,
+    factions: [
+        (
+            slot: 0,
+            name: "Player HQ",
+            ai: None,
+            // Scripted scene: nobody at the orders panel, so the player runs auto-supply.
+            auto_supply: Some(true),
+            // Downstream of the abutment ridge (z < narrows) so HQ→dam gravel climbs the
+            // long downstream face instead of fighting the steep upstream skirt.
+            hq: Tile(x: 280, z: 280),
+            // Sites are built through the same bill: the hydro dam (dam_embankment_hydro_v1, dam +
+            // powerhouse) is 46000 -> 9200 concrete, 3680 steel, 1840 fuel, 920 machinery. Stock
+            // covers it + the VD-1 sacrificial houses with headroom (7000/3300/1600/800 starved it).
+            // Concrete also pays the HQ-side road works: from (280,280) the haul road crosses the
+            // river on a 248 m bridge (1984 concrete) plus a 672-concrete segment. 11000 left the
+            // dam 856 short at 91% (12-04); 9200 + 2656 + houses + ~15% headroom = 14000.
+            stockpile: [
+                (cargo: "Concrete", amount: 14000),
+                (cargo: "Steel", amount: 5000),
+                (cargo: "Fuel", amount: 2800),
+                (cargo: "Machinery", amount: 1400),
+                (cargo: "Cement", amount: 500),
+                // Roads and the railway built in the scene draw on these (works bills).
+                (cargo: "Gravel", amount: 5000),
+                (cargo: "Timber", amount: 500),
+                (cargo: "Limestone", amount: 500),
+                (cargo: "Coal", amount: 300),
+                (cargo: "Water", amount: 400),
+                (cargo: "Chemicals", amount: 150),
+                (cargo: "ammo", amount: 300),
+                (cargo: "rations", amount: 300),
+                (cargo: "engineering", amount: 150),
+            ],
+            fleet: [
+                (class: Freight, count: 40, capacity: 20, speed_mps: 12.0),
+                (class: Tanker, count: 8, capacity: 20, speed_mps: 11.0),
+                (class: Troop, count: 1, capacity: 12, speed_mps: 15.0),
+            ],
+            formations: [],
+            // RD-7: freight yards at both ends of the west-bank rail line (scene PlaceCorridor rail
+            // (112,96) → (114,140); further south the bank is too steep for rail); the south
+            // yard holds the train.
+            yards: [
+                (name: "North yard", tile: (232, 196)),
+                (name: "South yard", tile: (236, 280), trains: 1, wagons: 12),
+            ],
+        ),
+        (
+            slot: 1,
+            name: "AI HQ",
+            ai: Some((
+                aggression: 0.5,
+                caution: 0.5,
+                logistics_focus: 0.5,
+                development_focus: 0.5,
+                commitment: 0.1,
+            )),
+            hq: Tile(x: 208, z: 208),
+            stockpile: [
+                (cargo: "Concrete", amount: 1000),
+                (cargo: "Steel", amount: 400),
+                (cargo: "Fuel", amount: 300),
+                (cargo: "Machinery", amount: 80),
+                (cargo: "Cement", amount: 500),
+                (cargo: "Gravel", amount: 700),
+                (cargo: "Limestone", amount: 500),
+                (cargo: "Coal", amount: 300),
+                (cargo: "Water", amount: 400),
+                (cargo: "Chemicals", amount: 150),
+                (cargo: "ammo", amount: 300),
+                (cargo: "rations", amount: 300),
+                (cargo: "engineering", amount: 150),
+            ],
+            fleet: [
+                (class: Freight, count: 10, capacity: 10, speed_mps: 12.0),
+                (class: Tanker, count: 2, capacity: 20, speed_mps: 11.0),
+                (class: Troop, count: 1, capacity: 12, speed_mps: 15.0),
+            ],
+            formations: [],
+        ),
+    ],
+)

@@ -441,8 +441,33 @@ fn power_town_scenario_two_factions_islands_follow_tie_and_strikes() {
         .yard_loading
         .iter()
         .filter(|(_, l)| l.overloaded())
-        .map(|(e, l)| format!("{e:?} {l:?}"))
+        .map(|(e, l)| {
+            let p = app.world().get::<PlannedSite>(*e);
+            let at = p.map(|p| (p.catalog_id.clone(), p.origin.x, p.origin.z));
+            format!("{e:?} {at:?} {l:?}")
+        })
         .collect();
+    if !over.is_empty() {
+        let keys: std::collections::HashMap<u64, String> = app
+            .world()
+            .resource::<crate::infrastructure::utility::UtilityGraph>()
+            .nodes
+            .iter()
+            .map(|n| (n.id, n.key.clone()))
+            .collect();
+        let key = |id: u64| keys.get(&id).cloned().unwrap_or_default();
+        for e in &app.world().resource::<crate::infrastructure::utility::UtilityGraph>().power_edges {
+            eprintln!("edge {:?} link {} {} -> {}", e.voltage, e.link_id, key(e.from), key(e.to));
+        }
+        let attach_map = app.world().resource::<PowerAttachBook>().attach.clone();
+        let flow_b = app.world().resource::<PowerFlowBook>().buildings.clone();
+        let mut q = app.world_mut().query::<(Entity, &PlannedSite)>();
+        for (e, p) in q.iter(app.world()) {
+            let nodes: Vec<String> = attach_map.get(&e).into_iter().flatten().map(|id| key(*id)).collect();
+            let mw = flow_b.get(&e).map(|b| (b.demand_mw, b.served_mw));
+            eprintln!("site {e:?} {:?} ({},{}) attach {nodes:?} mw {mw:?}", p.catalog_id, p.origin.x, p.origin.z);
+        }
+    }
     assert!(over.is_empty(), "P0: no overloaded yard: {over:#?}");
 
     // P1: interconnector → one island.

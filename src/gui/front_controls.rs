@@ -832,7 +832,9 @@ impl Plugin for FrontControlsPlugin {
             .init_resource::<ActiveBuildTool>()
             .init_resource::<crate::gui::logistics_focus::HudLogisticsFocus>()
             .init_resource::<crate::gui::logistics_focus::HudRoadFocus>()
-            .init_resource::<crate::gui::logistics_focus::HudRoadReport>();
+            .init_resource::<crate::gui::logistics_focus::HudRoadReport>()
+            .init_resource::<crate::gui::hud::power_line_card::HudPowerLineFocus>()
+            .init_resource::<crate::gui::hud::power_line_card::HudPowerLineReport>();
         crate::gui::drone_mission_chrome::register_drone_mission_chrome(app);
         app.add_systems(
                 Update,
@@ -849,6 +851,7 @@ impl Plugin for FrontControlsPlugin {
                     crate::gui::hud::site_map_pick::map_pick_site_focus_system,
                     crate::gui::selection_filter::click_pick_yard_system,
                     crate::gui::hud::road_info_card::map_pick_road_focus_system,
+                    crate::gui::hud::power_line_card::map_pick_power_line_focus_system,
                     front_key_commands_system,
                     crate::gui::drone_mission_chrome::drone_mission_hotkey_system,
                     front_panel_buttons_system,

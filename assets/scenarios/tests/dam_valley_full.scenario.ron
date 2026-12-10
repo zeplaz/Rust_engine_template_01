@@ -9,7 +9,7 @@
     // Same towns, plants and fire unit as dam_valley_power_town; the dam comes from the DF-1
     // timeline (dam_flood_df1). DF-1's rail link is left out: it runs through the AI plant here.
     map: Some((
-        faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
+        faction_start: Some("assets/configs/scenario/faction_start_dam_valley_full_v1.ron"),
         relations: Some("assets/configs/scenario/relations_default_v1.ron"),
         initial_sites: [
             // ── Slot 0 (player): coal + gas plants, an industrial edge, a terrace town.
