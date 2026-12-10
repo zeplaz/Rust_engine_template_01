@@ -13,7 +13,9 @@
         relations: Some("assets/configs/scenario/relations_default_v1.ron"),
         initial_sites: [
             // ── Slot 0 (player): coal + gas plants, an industrial edge, a terrace town.
-            (origin: (360, 280), width: 6, depth: 5, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant")),
+            // (374, 280): (360, 280) sits on a bank the river sometimes wets at start ("land
+            // building on water rejected" on the 12-09 round-4 run -> no player coal plant).
+            (origin: (374, 280), width: 6, depth: 5, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant")),
             (origin: (368, 290), width: 5, depth: 4, archetype: "PowerPlant", catalog_id: Some("gas_turbine_cc")),
             (origin: (384, 280), width: 4, depth: 3, archetype: "Factory", catalog_id: Some("industrial_steel_mill")),
             (origin: (384, 288), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
@@ -83,9 +85,9 @@
         SetSimSpeed(speed: 6.0),
         SimAdvance(ticks: 420),
         SetSimSpeed(speed: 36.0),
-        // Budget: a stalled build (fuel / gravel / washed-out access) shows as "timed out" in the
+        // Budget (the dam takes ~7000 ticks here): a stalled build (fuel / gravel / washed-out access) shows as "timed out" in the
         // execution log and the dump's dam_site phase instead of hanging the whole run.
-        WaitUntilSiteOperational(catalog_id: "dam_embankment_hydro_v1", max_ticks: Some(6000)),
+        WaitUntilSiteOperational(catalog_id: "dam_embankment_hydro_v1", max_ticks: Some(12000)),
         // River keeps passing through the low outlets until impound.
         SetDamControl(gate_open01: 0.0, outlet_open01: 1.0, turbine_flow_setpoint_m3s: 0.0),
         // Tie the powerhouse into the player's grid (HV to the nearest player substation).

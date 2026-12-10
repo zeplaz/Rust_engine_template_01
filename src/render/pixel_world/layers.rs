@@ -1219,7 +1219,12 @@ fn build_site(
         col_frac.get(t).map_or(hi, |f| (lo + (hi - lo) * f.clamp(0.0, 1.0)).max(stub))
     };
     for t in &tiles {
-        let (x0, y0, x1, y1) = (t.x as f32, t.y as f32, (t.x + 1) as f32, (t.y + 1) as f32);
+        // Outer faces stand a hair outside the tile edge: the terrain's step walls sit exactly on
+        // tile edges, and a building wall in the same plane z-fought them (ground blocks flickered
+        // through the base of buildings on terraces).
+        let out = |d: IVec2| if tiles.contains(&(*t + d)) { 0.0 } else { SITE_WALL_OUTSET };
+        let (x0, y0) = (t.x as f32 - out(IVec2::new(-1, 0)), t.y as f32 - out(IVec2::new(0, -1)));
+        let (x1, y1) = ((t.x + 1) as f32 + out(IVec2::new(1, 0)), (t.y + 1) as f32 + out(IVec2::new(0, 1)));
         let h = top_of(t);
         let broken = col_frac.get(t).is_some_and(|f| *f < 0.999);
         // Top: intact cap, or broken rubble face.
@@ -1657,9 +1662,10 @@ pub(crate) struct FrontLayerState {
     entity: Option<Entity>,
 }
 
-/// Longest edge (tiles) a draped triangle may keep; longer ones are bisected so they follow the
-/// columns instead of cutting through hills.
+/// Widest span (tiles) of a draped piece: [`drape`] cuts overlays on the 1-tile grid.
 const DRAPE_MAX_EDGE: f32 = 1.0;
+/// Building outer walls sit this far (tiles, ~16 cm) outside the footprint edge.
+const SITE_WALL_OUTSET: f32 = 0.01;
 /// Overlay lift above the surface (world units); the 2D layer's z order adds a little more.
 const DRAPE_LIFT: f32 = 0.35;
 /// Slowest re-drape of the front overlay for water motion alone (seconds).
@@ -2132,51 +2138,88 @@ fn push_bridge_model(
     }
 }
 
-/// Drape 2D overlay triangles (tactical XY, `z` = stacking order) on `height(xy)`, bisecting
-/// edges longer than [`DRAPE_MAX_EDGE`] so the ribbon follows the columns.
+/// Drape 2D overlay triangles (tactical XY, `z` = stacking order) on `height(xy)`.
+///
+/// Every triangle is cut along the tile grid first, so each piece lies over one flat column: its
+/// inside points stand on that column and its edge points on the higher of the two columns the
+/// edge splits ([`PixelWorldTerrainField::surface_max_around`]). A piece can then never slope
+/// down through a higher neighbour's top. (Bisecting to a 1-tile edge let a triangle with corners
+/// on two terraces cut through the step: roads flickered against the ground on stepped hills.)
 fn drape(positions: &[[f32; 3]], colors: &[[f32; 4]], indices: &[u32], mut height: impl FnMut(Vec2) -> f32) -> MeshBuf {
     let mut buf = MeshBuf::default();
-    let mut stack: Vec<([Vec3; 3], [[f32; 4]; 3])> = Vec::new();
+    let mut poly: Vec<(Vec3, Vec4)> = Vec::with_capacity(8);
+    let mut tmp: Vec<(Vec3, Vec4)> = Vec::with_capacity(8);
     for tri in indices.chunks_exact(3) {
-        let v = |k: usize| Vec3::from_array(positions[tri[k] as usize]);
-        let c = |k: usize| colors[tri[k] as usize];
-        stack.push(([v(0), v(1), v(2)], [c(0), c(1), c(2)]));
-        let mut guard = 0u32;
-        while let Some((p, c)) = stack.pop() {
-            guard += 1;
-            let edges = [(p[0] - p[1]).truncate().length(), (p[1] - p[2]).truncate().length(), (p[2] - p[0]).truncate().length()];
-            let (mut longest, mut e) = (0usize, edges[0]);
-            for (k, len) in edges.iter().enumerate() {
-                if *len > e {
-                    e = *len;
-                    longest = k;
+        let v = |k: usize| (Vec3::from_array(positions[tri[k] as usize]), Vec4::from_array(colors[tri[k] as usize]));
+        let corners = [v(0), v(1), v(2)];
+        let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+        for (p, _) in &corners {
+            lo = lo.min(p.truncate());
+            hi = hi.max(p.truncate());
+        }
+        let (cx0, cy0) = (lo.x.floor() as i32, lo.y.floor() as i32);
+        let (cx1, cy1) = ((hi.x.ceil() as i32 - 1).max(cx0), (hi.y.ceil() as i32 - 1).max(cy0));
+        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > DRAPE_MAX_CELLS {
+            continue;
+        }
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                poly.clear();
+                poly.extend_from_slice(&corners);
+                // Clip to the cell: x >= cx, x <= cx+1, y >= cy, y <= cy+1.
+                for (axis, bound, keep_above) in [
+                    (0usize, cx as f32, true),
+                    (0, (cx + 1) as f32, false),
+                    (1, cy as f32, true),
+                    (1, (cy + 1) as f32, false),
+                ] {
+                    if poly.len() < 3 {
+                        break;
+                    }
+                    clip_half_plane(&poly, &mut tmp, axis, bound, keep_above);
+                    std::mem::swap(&mut poly, &mut tmp);
+                }
+                if poly.len() < 3 {
+                    continue;
+                }
+                let base = buf.positions.len() as u32;
+                for (p, c) in &poly {
+                    let h = height(p.truncate()) + (p.z - 1.0).max(0.0) * 4.0;
+                    buf.positions.push([p.x, h, -p.y]);
+                    buf.normals.push([0.0, 1.0, 0.0]);
+                    buf.uvs.push([0.0, 0.0]);
+                    buf.colors.push(c.to_array());
+                }
+                for k in 1..poly.len() as u32 - 1 {
+                    buf.indices.extend([base, base + k, base + k + 1]);
                 }
             }
-            if e > DRAPE_MAX_EDGE && guard < 4096 {
-                let (a, b, o) = (longest, (longest + 1) % 3, (longest + 2) % 3);
-                let m = (p[a] + p[b]) * 0.5;
-                let mc = [
-                    (c[a][0] + c[b][0]) * 0.5,
-                    (c[a][1] + c[b][1]) * 0.5,
-                    (c[a][2] + c[b][2]) * 0.5,
-                    (c[a][3] + c[b][3]) * 0.5,
-                ];
-                stack.push(([p[a], m, p[o]], [c[a], mc, c[o]]));
-                stack.push(([m, p[b], p[o]], [mc, c[b], c[o]]));
-                continue;
-            }
-            let base = buf.positions.len() as u32;
-            for k in 0..3 {
-                let h = height(p[k].truncate()) + (p[k].z - 1.0).max(0.0) * 4.0;
-                buf.positions.push([p[k].x, h, -p[k].y]);
-                buf.normals.push([0.0, 1.0, 0.0]);
-                buf.uvs.push([0.0, 0.0]);
-                buf.colors.push(c[k]);
-            }
-            buf.indices.extend([base, base + 1, base + 2]);
         }
     }
     buf
+}
+
+/// Most grid cells one overlay triangle may cover (a runaway triangle is dropped, not draped).
+const DRAPE_MAX_CELLS: i32 = 16_384;
+
+/// Sutherland–Hodgman step: keep the part of `poly` on one side of `p[axis] = bound`.
+fn clip_half_plane(poly: &[(Vec3, Vec4)], out: &mut Vec<(Vec3, Vec4)>, axis: usize, bound: f32, keep_above: bool) {
+    out.clear();
+    let inside = |p: &Vec3| if keep_above { p[axis] >= bound } else { p[axis] <= bound };
+    for k in 0..poly.len() {
+        let (a, ca) = poly[k];
+        let (b, cb) = poly[(k + 1) % poly.len()];
+        let (ia, ib) = (inside(&a), inside(&b));
+        if ia {
+            out.push((a, ca));
+        }
+        if ia != ib {
+            let t = (bound - a[axis]) / (b[axis] - a[axis]);
+            let mut p = a.lerp(b, t);
+            p[axis] = bound; // exactly on the grid line: reads both columns
+            out.push((p, ca.lerp(cb, t)));
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3015,6 +3058,35 @@ mod road_over_water_tests {
                 if let Some(top) = sheet_ceiling(&f, xy) {
                     assert!(p.y > top, "ribbon {} under sheet {top} at {xy}", p.y);
                 }
+            }
+        }
+    }
+
+    /// A ribbon crossing terraces diagonally never dips under the top of any column it passes
+    /// over (the z-fighting road on stepped hills): pieces are cut on the grid.
+    #[test]
+    fn draped_ribbon_over_terraces_never_cuts_a_step() {
+        let w = 16u32;
+        let n = (w * w) as usize;
+        let mut f = PixelWorldTerrainField::default();
+        f.width = w;
+        f.height = w;
+        f.units_per_metre = 1.0 / 16.0;
+        f.ground = (0..n).map(|i| ((i as u32 % w) / 2 + (i as u32 / w) / 3) as f32 * 0.3).collect();
+        f.water = vec![f32::NEG_INFINITY; n];
+        f.class = vec![Default::default(); n];
+        f.min_h = 0.0;
+        f.max_h = 4.0;
+        let (a, b, n) = (Vec2::new(2.3, 1.7), Vec2::new(13.6, 11.2), Vec2::new(-0.25, 0.3));
+        let positions: Vec<[f32; 3]> = [a - n, a + n, b + n, b - n].iter().map(|v| [v.x, v.y, 1.0]).collect();
+        let buf = drape(&positions, &[[1.0; 4]; 4], &[0, 1, 2, 0, 2, 3], |p| f.surface_max_around(p));
+        assert!(!buf.indices.is_empty());
+        for tri in buf.indices.chunks_exact(3) {
+            let v: Vec<Vec3> = tri.iter().map(|&i| Vec3::from_array(buf.positions[i as usize])).collect();
+            for (wa, wb, wc) in [(0.34, 0.33, 0.33), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5), (0.5, 0.0, 0.5), (0.8, 0.1, 0.1)] {
+                let p = v[0] * wa + v[1] * wb + v[2] * wc;
+                let top = f.surface_at_cell(p.x.floor() as i32, (-p.z).floor() as i32).unwrap_or(0.0);
+                assert!(p.y >= top - 1e-4, "ribbon {} under column top {top} at ({}, {})", p.y, p.x, -p.z);
             }
         }
     }
