@@ -23,6 +23,7 @@
 use bevy::prelude::*;
 
 mod ballistics;
+mod dam_look;
 mod camera;
 mod destruction_mask;
 mod field;
@@ -216,6 +217,7 @@ impl Plugin for PixelWorldViewPlugin {
                         .chain(),
                     layers::sync_pixel_world_trees,
                     layers::sync_pixel_world_sites,
+                    dam_look::sync_pixel_world_dam_jets,
                     layers::publish_pixel_world_site_pick_boxes,
                     layers::sync_pixel_world_units,
                     layers::sync_pixel_world_ghost,

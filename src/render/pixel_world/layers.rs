@@ -1294,7 +1294,7 @@ fn build_site(
 /// Downstream-toe powerhouse of a hydro dam (`dam_powerhouse_tiles`, the same cells flood damage
 /// reads): a long low hall, its back against the dam's downstream face, on the toe ground. A
 /// battered hall stands lower and darker; a wrecked one is a rubble stub.
-fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorldTerrainField, dim: f32, integrity: f32) {
+fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorldTerrainField, dim: f32, integrity: f32, dam_top: f32) {
     let tiles = crate::construction::dam_powerhouse_tiles(dam_tiles);
     let (Some(first), Some(last)) = (tiles.first(), tiles.last()) else {
         return;
@@ -1317,14 +1317,9 @@ fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorl
     let c = 0.55 + 0.45 * k;
     let hall = [0.58 * c, 0.62 * c, 0.66 * c];
     column(buf, x0, y0, x1, y1, ground, top, shade(hall, dim, 1.0), shade(hall, dim * 0.88, 1.0));
-    if k > 0.5 {
-        // Penstock blocks from the dam face down onto the hall roof (one per turbine unit).
-        let pen = [0.40, 0.42, 0.44];
-        let w = x1 - x0;
-        for n in 0..3 {
-            let x = x0 + w * (0.2 + 0.3 * n as f32);
-            column(buf, x - 0.15, y1 - 0.35, x + 0.15, y1, top, top + 0.35, shade(pen, dim, 1.0), shade(pen, dim * 0.85, 1.0));
-        }
+    // Round penstocks from the dam face into the hall, outlet mouths on its downstream wall.
+    if let Some(f) = super::dam_look::powerhouse_frame(dam_tiles, field, k) {
+        super::dam_look::push_powerhouse_pipes(buf, &f, dam_top, dim, k);
     }
 }
 
@@ -1435,7 +1430,8 @@ pub(crate) fn sync_pixel_world_sites(
             if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
                 let dim = dim * crate::render::site_night_dim(night_factor, powered);
                 let integrity = dam.map_or(1.0, |d| d.powerhouse_integrity_01);
-                push_dam_powerhouse(&mut buf, &fp.tiles, field.as_ref(), dim, integrity);
+                let dam_top = site_vertical_extent(planned, site, progress, fp.tiles.iter(), field.as_ref()).map_or(0.0, |e| e.1);
+                push_dam_powerhouse(&mut buf, &fp.tiles, field.as_ref(), dim, integrity, dam_top);
             }
         }
     }

@@ -514,6 +514,20 @@ pub fn derate_turbines_from_dam_damage_system(mut dams: Query<(&DamBody, &mut Da
     }
 }
 
+/// Seconds of erosion this step: the water the dam sees runs on the 2D flow's clock
+/// (`flow_elapsed_s`), so erosion does too. A slow-domain time skip moves sim time by hours per
+/// step while the 2D flow advances its capped step; on the sim clock a few seconds of spill through the spillway bay scoured a column
+/// by the per-step cap each tick and washed the dam out during an impound skip (12-10 run).
+/// Falls back to the sim step only when there is no water field.
+#[must_use]
+pub fn dam_erosion_dt_s(water_elapsed_s: Option<f64>, last: &mut Option<f64>, sim_step_s: f32) -> f32 {
+    let Some(now) = water_elapsed_s else {
+        return sim_step_s.max(0.0);
+    };
+    let prev = last.replace(now);
+    prev.map_or(0.0, |p| (now - p).max(0.0) as f32)
+}
+
 /// Progress dam leaks / erosion / collapse → water breach + hydrology DamBreach.
 /// Construction domain; water owns crest via [`BarrierBreachRequest`].
 pub fn dam_integrity_progress_system(
@@ -531,9 +545,15 @@ pub fn dam_integrity_progress_system(
         ResMut<crate::substrate::hydrology::HydrologyConstructionCouplingStats>,
     >,
     mut destruction_mask: Option<ResMut<crate::render::pixel_world::DestructionMaskBook>>,
-    mut collapsed: Local<std::collections::HashSet<u64>>,
+    // (dams already collapsed, water clock at the last step)
+    mut memo: Local<(std::collections::HashSet<u64>, Option<f64>)>,
 ) {
-    let dt = clock.step_secs() * clock.due.max(1) as f32;
+    let (collapsed, water_s) = &mut *memo;
+    let dt = dam_erosion_dt_s(
+        field.as_deref().map(|f| f.flow_elapsed_s),
+        water_s,
+        clock.step_secs() * clock.due.max(1) as f32,
+    );
     if dt <= 0.0 {
         return;
     }
@@ -886,6 +906,17 @@ pub fn dam_kind_from_catalog_id(catalog_id: Option<&str>) -> DamKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Erosion runs on water time: a time skip that moves the sim clock by hours while the
+    /// solver advances seconds erodes for seconds.
+    #[test]
+    fn dam_erosion_counts_water_seconds_not_skipped_sim_time() {
+        let mut last = None;
+        assert_eq!(dam_erosion_dt_s(Some(100.0), &mut last, 24_000.0), 0.0, "first look only arms the clock");
+        assert_eq!(dam_erosion_dt_s(Some(102.0), &mut last, 24_000.0), 2.0);
+        assert_eq!(dam_erosion_dt_s(Some(101.0), &mut last, 24_000.0), 0.0, "a reset never erodes backwards");
+        assert_eq!(dam_erosion_dt_s(None, &mut last, 1.5), 1.5, "no water field: sim step");
+    }
 
     /// A dam despawned by any path (demolish funnel) releases its crest in the water field.
     #[test]

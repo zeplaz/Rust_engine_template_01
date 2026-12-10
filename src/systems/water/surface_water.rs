@@ -278,6 +278,9 @@ pub struct SurfaceWaterField {
     pub rain_runoff_m3s: f32,
     /// Seconds of sim time the field has been advanced (the solver's own clock).
     pub elapsed_s: f64,
+    /// Seconds the 2D flow has actually run: equal to `elapsed_s` in real time, but a time skip
+    /// adds only its capped 2D step. Processes driven by the flow (dam scour) count these.
+    pub flow_elapsed_s: f64,
     pub outlet_flow_m3s: f32,
     pub mid_outlet_flow_m3s: f32,
     pub spillway_flow_m3s: f32,
@@ -340,6 +343,7 @@ impl Default for SurfaceWaterField {
             inflow_m3s: 0.0,
             rain_runoff_m3s: 0.0,
             elapsed_s: 0.0,
+            flow_elapsed_s: 0.0,
             outlet_flow_m3s: 0.0,
             mid_outlet_flow_m3s: 0.0,
             spillway_flow_m3s: 0.0,
@@ -1378,6 +1382,7 @@ impl SurfaceWaterField {
             && dt_s >= FAR_FIELD_MIN_DT_S
             && self.far_field_eligible();
         let expected_net;
+        self.flow_elapsed_s += f64::from(if far { dt_s.min(FAR_FIELD_2D_DT_CAP_S) } else { dt_s });
         if far {
             let dt_2d = dt_s.min(FAR_FIELD_2D_DT_CAP_S);
             self.sync_pool_from_depth();
