@@ -1,0 +1,67 @@
+{
+ "chart": "dam_77_stuck.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "dam_77: stuck-truck watchdog rungs (31 events)",
+   "xlabel": "sim tick (1 tick = 1 sim s)",
+   "xlim": [
+    111.05,
+    14981.95
+   ],
+   "ylim": [
+    13.65,
+    -0.65
+   ],
+   "legend": [
+    "replan",
+    "reseat",
+    "recall"
+   ],
+   "categories": [
+    "truck #8",
+    "truck #22",
+    "truck #41",
+    "truck #42",
+    "truck #59",
+    "truck #60",
+    "truck #62",
+    "truck #63",
+    "truck #64",
+    "truck #65",
+    "truck #66",
+    "truck #68",
+    "truck #70",
+    "truck #75"
+   ]
+  },
+  {
+   "title": "totals",
+   "xlim": [
+    0.0,
+    18.9
+   ],
+   "ylim": [
+    3.59,
+    -0.59
+   ],
+   "text": [
+    "18",
+    "0",
+    "13",
+    "13"
+   ],
+   "categories": [
+    "replans",
+    "reseats",
+    "reseat_failed",
+    "recalls"
+   ]
+  }
+ ]
+}

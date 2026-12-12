@@ -1,0 +1,62 @@
+{
+ "chart": "event_strip.png",
+ "title": "",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "legend 'legend' covers 1 plotted point(s)"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "power_town — island split / merge",
+   "ylabel": "grids",
+   "xlim": [
+    -0.503,
+    4.503
+   ],
+   "ylim": [
+    0.0,
+    3.2
+   ],
+   "legend": [
+    "islands",
+    "live"
+   ],
+   "text": [
+    "split"
+   ]
+  },
+  {
+   "ylabel": "MW",
+   "xlim": [
+    -0.503,
+    4.503
+   ],
+   "ylim": [
+    0.0,
+    9.45
+   ],
+   "legend": [
+    "demand MW",
+    "served MW"
+   ]
+  },
+  {
+   "ylabel": "count",
+   "xlim": [
+    -0.503,
+    4.503
+   ],
+   "ylim": [
+    0.0,
+    1.05
+   ],
+   "legend": [
+    "dark loads",
+    "switches open"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+ "chart": "dam_77_legs_map.png",
+ "title": "",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label '33→7: 2.9 km / 14.0 min' x label '22→1: 1.5 km / 13.9 min'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "dam_77: truck legs at tick 14367 — 62 reachable, 3 unreachable, 10 failed plans total",
+   "xlabel": "tile x (16 m)",
+   "ylabel": "tile z (16 m)",
+   "xlim": [
+    0.0,
+    640.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ],
+   "legend": [
+    "wall (land: forest / slope)",
+    "wall (water deeper than ford)",
+    "road edge (router)",
+    "rail edge",
+    "closed edge",
+    "line with open works",
+    "bridge",
+    "planned leg route",
+    "unreachable leg (×failed plans [end-tile hint])",
+    "slowest tile on a slowest leg",
+    "order site"
+   ],
+   "text": [
+    "1→6 ×2 [NO_PATH]",
+    "1→7 ×2 [NO_PATH]",
+    "7→1 ×2 [NO_PATH]",
+    "33→7: 2.9 km / 14.0 min",
+    "22→1: 1.5 km / 13.9 min",
+    "1→4: 2.5 km / 9.8 min"
+   ]
+  }
+ ]
+}

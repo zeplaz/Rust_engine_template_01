@@ -1,0 +1,201 @@
+{
+ "chart": "dam_77_trucks.png",
+ "title": "",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "axes overlap: 'axes' x 'axes'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "truck #1: 0 samples still on a bridge (of 0 on a bridge); last pos (305.4, 319.0) phase idle",
+   "ylabel": "truck #1\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ]
+  },
+  {
+   "title": "truck #2: 0 samples still on a bridge (of 0 on a bridge); last pos (305.8, 319.0) phase idle",
+   "ylabel": "truck #2\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ]
+  },
+  {
+   "title": "truck #3: 0 samples still on a bridge (of 0 on a bridge); last pos (306.2, 319.0) phase idle",
+   "ylabel": "truck #3\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ]
+  },
+  {
+   "title": "truck #4: 0 samples still on a bridge (of 0 on a bridge); last pos (306.6, 319.0) phase idle",
+   "ylabel": "truck #4\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ]
+  },
+  {
+   "title": "truck #5: 0 samples still on a bridge (of 0 on a bridge); last pos (305.4, 318.3) phase idle",
+   "ylabel": "truck #5\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ]
+  },
+  {
+   "title": "truck #6: 0 samples still on a bridge (of 0 on a bridge); last pos (305.8, 318.3) phase idle",
+   "ylabel": "truck #6\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ]
+  },
+  {
+   "title": "truck #7: 0 samples still on a bridge (of 0 on a bridge); last pos (306.2, 318.3) phase idle",
+   "ylabel": "truck #7\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ]
+  },
+  {
+   "title": "truck #8: 0 samples still on a bridge (of 0 on a bridge); last pos (306.6, 318.3) phase idle",
+   "xlabel": "sim tick (1 tick = 1 sim s)",
+   "ylabel": "truck #8\nkm/h",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ],
+   "text": [
+    "replan"
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    347.3,
+    15256.7
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  }
+ ]
+}

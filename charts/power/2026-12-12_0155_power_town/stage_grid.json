@@ -1,0 +1,120 @@
+{
+ "chart": "stage_grid.png",
+ "title": "power_town — power town stages (detail map)",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "text": [
+    "S1Build @ tick 930",
+    "1 grid(s) · 1 live served 9/9 MW shed 0 dark loads 1/5 plants 1 yards 2 xfmr 1 live lines HV 1 MV 1 LV 3 trip 0 sw-open…",
+    "HV=H MV=M LV=L"
+   ]
+  },
+  {
+   "title": "HV/MV skeleton + loads",
+   "xlim": [
+    3161.92,
+    6382.08
+   ],
+   "ylim": [
+    2642.38,
+    5373.62
+   ],
+   "text": [
+    "Coal 9"
+   ]
+  },
+  {
+   "text": [
+    "S5Strike @ tick 9864",
+    "2 grid(s) · 2 live served 9/9 MW shed 0 dark loads 1/5 plants 2 yards 2 xfmr 1 live lines HV 1 MV 1 LV 3 trip 0 sw-open…",
+    "HV=H MV=M LV=L"
+   ]
+  },
+  {
+   "title": "HV/MV skeleton + loads",
+   "xlim": [
+    3161.92,
+    6382.08
+   ],
+   "ylim": [
+    2850.38,
+    5581.62
+   ],
+   "text": [
+    "Coal 9",
+    "Hydro 0"
+   ]
+  },
+  {
+   "text": [
+    "S2Impound @ tick 10850",
+    "2 grid(s) · 2 live served 9/9 MW shed 0 dark loads 1/5 plants 2 yards 2 xfmr 1 live lines HV 1 MV 1 LV 3 trip 0 sw-open…",
+    "HV=H MV=M LV=L"
+   ]
+  },
+  {
+   "title": "HV/MV skeleton + loads",
+   "xlim": [
+    3161.92,
+    6382.08
+   ],
+   "ylim": [
+    2850.38,
+    5581.62
+   ],
+   "text": [
+    "Coal 9",
+    "Hydro 0"
+   ]
+  },
+  {
+   "text": [
+    "S4Operate @ tick 13638",
+    "2 grid(s) · 2 live served 9/9 MW shed 0 dark loads 1/5 plants 2 yards 2 xfmr 1 live lines HV 1 MV 1 LV 3 trip 0 sw-open…",
+    "HV=H MV=M LV=L"
+   ]
+  },
+  {
+   "title": "HV/MV skeleton + loads",
+   "xlim": [
+    3161.92,
+    6382.08
+   ],
+   "ylim": [
+    2850.38,
+    5581.62
+   ],
+   "text": [
+    "Coal 9",
+    "Hydro 0"
+   ]
+  },
+  {
+   "text": [
+    "S5Strike @ tick 13698",
+    "2 grid(s) · 2 live served 9/9 MW shed 0 dark loads 1/5 plants 2 yards 2 xfmr 1 live lines HV 1 MV 1 LV 3 trip 0 sw-open…",
+    "HV=H MV=M LV=L"
+   ]
+  },
+  {
+   "title": "HV/MV skeleton + loads",
+   "xlim": [
+    3161.92,
+    6382.08
+   ],
+   "ylim": [
+    2850.38,
+    5581.62
+   ],
+   "text": [
+    "Coal 9",
+    "Hydro 0"
+   ]
+  }
+ ]
+}

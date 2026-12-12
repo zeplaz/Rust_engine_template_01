@@ -1,0 +1,64 @@
+{
+ "chart": "dam_77__ecology_flood_counts.png",
+ "title": "",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label 'S5Strike' x label 'S6Leak'",
+   "text overlap: label 'S4Operate' x label 'S7Collapse'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "Flood-affected stands per dump sample",
+   "ylabel": "cells",
+   "xlim": [
+    1274.55,
+    14990.45
+   ],
+   "ylim": [
+    -1377.3,
+    28923.3
+   ],
+   "legend": [
+    "flooded (alive)",
+    "drowned (submerged dead)",
+    "dead, exposed",
+    "swept / cleared"
+   ]
+  },
+  {
+   "xlabel": "sim tick",
+   "ylabel": "live cells",
+   "xlim": [
+    1274.55,
+    14990.45
+   ],
+   "ylim": [
+    363066.55,
+    389608.45
+   ],
+   "text": [
+    "S0River",
+    "S1Build",
+    "S5Strike",
+    "S6Leak",
+    "S2Impound",
+    "S4Operate",
+    "S7Collapse"
+   ]
+  },
+  {
+   "ylabel": "ecology time (days, dashed)",
+   "xlim": [
+    1274.55,
+    14990.45
+   ],
+   "ylim": [
+    -1.216,
+    25.543
+   ]
+  }
+ ]
+}

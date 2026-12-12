@@ -1,0 +1,114 @@
+{
+ "chart": "supply_map.png",
+ "title": "supply chain map — DamFlood seed 77 (dam_77)",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label 'AI HQ' x label 'off grid'",
+   "axes overlap: 'supply map @ tick 14367: 4 formations, …' x 'axes'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "supply map @ tick 14367: 4 formations, mean supply 0.00, 4 short; 4 starving demand(s); peak v/c 19.2; power loads 4/5 on grid",
+   "xlabel": "tile x (16 m)",
+   "ylabel": "tile z (16 m)",
+   "xlim": [
+    166.32,
+    421.68
+   ],
+   "ylim": [
+    182.82,
+    405.68
+   ],
+   "legend": [
+    "road, colour/width = v/c",
+    "road (quiet)",
+    "closed edge",
+    "planned truck leg",
+    "unreachable leg",
+    "depot",
+    "site",
+    "front supply point (coverage)",
+    "formation (fill = supply)",
+    "engaged formation",
+    "front line",
+    "power bldg on grid",
+    "power bldg off grid",
+    "endpoint off the power grid",
+    "depot bar: stock cover (min at total draw; cap 30)",
+    "site cover < 2 min",
+    "site cover < 10 min",
+    "site cover < 30 min",
+    "site cover ≥ 30 min"
+   ],
+   "text": [
+    "Player HQ",
+    "AI HQ",
+    "C",
+    "S",
+    "F",
+    "Player HQ: C 2448 / S 400 / F 740",
+    "C",
+    "S",
+    "F",
+    "AI HQ: C 0 / S 1992 / F 1982",
+    "off grid"
+   ]
+  },
+  {
+   "title": "stock cover, worst first",
+   "xlabel": "minutes of stock at current draw (capped 60)",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    3.59,
+    -0.59
+   ],
+   "text": [
+    "0.0 min",
+    "0.0 min",
+    "0.0 min",
+    "0.8 min"
+   ],
+   "categories": [
+    "site 6 Coal (0/60 per min)",
+    "site 6 Water (0/60 per min)",
+    "site 27 Concrete (0/105 per min)",
+    "site 33 Water (48/60 per min)"
+   ]
+  },
+  {
+   "title": "front: formation supply per side",
+   "xlabel": "formation supply (0..1); red line = short",
+   "xlim": [
+    0.0,
+    1.05
+   ],
+   "ylim": [
+    0.5,
+    1.5
+   ],
+   "categories": [
+    "slot 0 (n=4)"
+   ]
+  },
+  {
+   "title": "busiest roads vs capacity",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    1.0
+   ],
+   "text": [
+    "no data in this run — no road traffic"
+   ]
+  }
+ ]
+}

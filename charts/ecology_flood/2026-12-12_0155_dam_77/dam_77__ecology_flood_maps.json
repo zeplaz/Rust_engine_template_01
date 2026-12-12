@@ -1,0 +1,50 @@
+{
+ "chart": "dam_77__ecology_flood_maps.png",
+ "title": "Stand state under flood (4x4-tile blocks, majority state)",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "before (first sample)\ntick 1898, eco 0.0 d, S0River",
+   "xlabel": "tile x",
+   "ylabel": "tile y",
+   "xlim": [
+    56.0,
+    480.0
+   ],
+   "ylim": [
+    56.0,
+    452.0
+   ]
+  },
+  {
+   "title": "peak flood\ntick 13988, eco 1.7 d, S2Impound",
+   "xlabel": "tile x",
+   "ylabel": "tile y",
+   "xlim": [
+    56.0,
+    480.0
+   ],
+   "ylim": [
+    56.0,
+    452.0
+   ]
+  },
+  {
+   "title": "after (latest)\ntick 14367, eco 24.3 d, S7Collapse",
+   "xlabel": "tile x",
+   "ylabel": "tile y",
+   "xlim": [
+    56.0,
+    480.0
+   ],
+   "ylim": [
+    56.0,
+    452.0
+   ]
+  }
+ ]
+}

@@ -1,0 +1,79 @@
+{
+ "chart": "air_defense.png",
+ "title": "air defence — DamFlood tick 14367 — 0 launchers, 0 radars, 0 inbound now  |  killed 0/6 (0%), top reason ImpactLeak",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "xlabel": "tile x (16 m)",
+   "ylabel": "tile z (16 m)",
+   "xlim": [
+    0.0,
+    640.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ],
+   "legend": [
+    "radar range",
+    "launcher envelope (dotted: min range)",
+    "site on hold / unpowered",
+    "live track (size = altitude)",
+    "leak / miss position"
+   ]
+  },
+  {
+   "title": "leak / skip reasons (track-steps; impacts are events)",
+   "xlim": [
+    0.0,
+    7.8
+   ],
+   "ylim": [
+    -0.358,
+    0.358
+   ],
+   "text": [
+    "6"
+   ],
+   "categories": [
+    "ImpactLeak"
+   ]
+  },
+  {
+   "title": "site saturation — peak channels / total, lowest magazine / capacity",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    1.0
+   ],
+   "text": [
+    "no launchers in dump"
+   ]
+  },
+  {
+   "title": "kill rate by class vs 'good' band",
+   "xlabel": "intercepted / (intercepted + leaked); dashed = band low, dotted = band high",
+   "xlim": [
+    0.0,
+    1.3
+   ],
+   "ylim": [
+    -0.33,
+    0.33
+   ],
+   "text": [
+    "0/6 (0%)"
+   ],
+   "categories": [
+    "impact"
+   ]
+  }
+ ]
+}

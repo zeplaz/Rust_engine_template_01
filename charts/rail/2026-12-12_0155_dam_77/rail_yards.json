@@ -1,0 +1,36 @@
+{
+ "chart": "rail_yards.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "Yard queue",
+   "xlabel": "sim tick (s)",
+   "ylabel": "trains held at the yard signal",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    1.0
+   ]
+  },
+  {
+   "title": "Holds by signal and cause",
+   "xlabel": "train-seconds held (sampled)",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    1.0
+   ]
+  }
+ ]
+}

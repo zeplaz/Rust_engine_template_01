@@ -1,0 +1,263 @@
+{
+ "chart": "cascade.png",
+ "title": "strike cascade — DamFlood (dam_77)",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label '+112 tiles blocked' x label '+2 tiles blocked'",
+   "text overlap: label '+41 tiles blocked' x label '+40 tiles blocked'",
+   "text overlap: label '+41 tiles blocked' x label '+41 tiles blocked'",
+   "text overlap: label '+41 tiles blocked' x label '+1 tiles blocked'",
+   "text overlap: label '+40 tiles blocked' x label '+41 tiles blocked'",
+   "text overlap: label '+40 tiles blocked' x label '+1 tiles blocked'",
+   "text overlap: label '+1 tiles blocked' x label '+41 tiles blocked'",
+   "text overlap: label '+1 tiles blocked' x label '+1 tiles blocked'",
+   "text overlap: label '+1 tiles blocked' x label '+9 tiles blocked'",
+   "text overlap: label '+41 tiles blocked' x label '+9 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+370 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+102 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+74 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+59 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+112 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+98 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+139 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+60 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+102 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+74 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+59 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+112 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+98 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+139 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+370 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+74 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+59 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+112 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+98 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+139 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+102 tiles blocked' x tick '2'",
+   "text overlap: label '+74 tiles blocked' x label '+59 tiles blocked'",
+   "text overlap: label '+74 tiles blocked' x label '+112 tiles blocked'",
+   "text overlap: label '+74 tiles blocked' x label '+98 tiles blocked'",
+   "text overlap: label '+74 tiles blocked' x label '+139 tiles blocked'",
+   "text overlap: label '+74 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+74 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+74 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+59 tiles blocked' x label '+112 tiles blocked'",
+   "text overlap: label '+59 tiles blocked' x label '+98 tiles blocked'",
+   "text overlap: label '+59 tiles blocked' x label '+139 tiles blocked'",
+   "text overlap: label '+59 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+59 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+59 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+59 tiles blocked' x tick '2'",
+   "text overlap: label '+112 tiles blocked' x label '+98 tiles blocked'",
+   "text overlap: label '+112 tiles blocked' x label '+139 tiles blocked'",
+   "text overlap: label '+112 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+112 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+112 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+112 tiles blocked' x tick '2'",
+   "text overlap: label '+98 tiles blocked' x label '+139 tiles blocked'",
+   "text overlap: label '+98 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+98 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+98 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+98 tiles blocked' x tick '2'",
+   "text overlap: label '+139 tiles blocked' x label '+116 tiles blocked'",
+   "text overlap: label '+139 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+139 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+139 tiles blocked' x tick '2'",
+   "text overlap: label '+116 tiles blocked' x label '+78 tiles blocked'",
+   "text overlap: label '+116 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+116 tiles blocked' x tick '2'",
+   "text overlap: label '+78 tiles blocked' x label '+62 tiles blocked'",
+   "text overlap: label '+78 tiles blocked' x tick '2'",
+   "text overlap: label '+62 tiles blocked' x tick '2'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "power: served vs demand, islands",
+   "ylabel": "MW",
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    -13.975,
+    293.475
+   ],
+   "legend": [
+    "MW available",
+    "MW demand",
+    "MW served"
+   ],
+   "text": [
+    "+50 tiles blocked",
+    "+112 tiles blocked",
+    "+2 tiles blocked",
+    "+41 tiles blocked",
+    "+40 tiles blocked",
+    "+41 tiles blocked",
+    "+1 tiles blocked",
+    "+41 tiles blocked",
+    "+1 tiles blocked",
+    "+1 tiles blocked",
+    "+9 tiles blocked",
+    "+60 tiles blocked",
+    "+370 tiles blocked",
+    "+102 tiles blocked",
+    "+74 tiles blocked",
+    "+59 tiles blocked",
+    "+112 tiles blocked",
+    "+98 tiles blocked",
+    "+139 tiles blocked",
+    "+116 tiles blocked",
+    "+78 tiles blocked",
+    "+62 tiles blocked"
+   ]
+  },
+  {
+   "title": "damage: struck yards, dark loads, blocked roads",
+   "ylabel": "count",
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    -76.45,
+    1605.45
+   ],
+   "legend": [
+    "yards knocked out",
+    "loads dark",
+    "road tiles blocked by debris"
+   ]
+  },
+  {
+   "title": "production: plant states",
+   "ylabel": "plants",
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    0.0,
+    7.35
+   ],
+   "legend": [
+    "operational",
+    "idle",
+    "starved",
+    "not on a live grid"
+   ]
+  },
+  {
+   "title": "logistics: delivery rate, fleet, starving demands",
+   "ylabel": "per min",
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    -1.65,
+    34.65
+   ],
+   "legend": [
+    "deliveries / min"
+   ]
+  },
+  {
+   "title": "roads: congestion (v/c 1 = at capacity)",
+   "ylabel": "v/c",
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    -0.918,
+    19.271
+   ],
+   "legend": [
+    "max v/c"
+   ]
+  },
+  {
+   "title": "front: formation supply, territory",
+   "xlabel": "sim time (min)",
+   "ylabel": "supply 0..1",
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    0.0,
+    1.05
+   ],
+   "legend": [
+    "mean formation supply",
+    "share of formations short of supply"
+   ]
+  },
+  {
+   "ylabel": "islands",
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    -0.1,
+    2.1
+   ],
+   "legend": [
+    "islands",
+    "live islands"
+   ]
+  },
+  {
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    -4.25,
+    89.25
+   ],
+   "legend": [
+    "trucks busy",
+    "demands starving"
+   ]
+  },
+  {
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    -2.3,
+    48.3
+   ],
+   "legend": [
+    "edges with traffic"
+   ]
+  },
+  {
+   "xlim": [
+    -11.833,
+    251.416
+   ],
+   "ylim": [
+    60.8,
+    2529.2
+   ],
+   "legend": [
+    "territory slot 0"
+   ]
+  }
+ ]
+}

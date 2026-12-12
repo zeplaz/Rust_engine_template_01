@@ -1,0 +1,201 @@
+{
+ "chart": "layers_t0010208.png",
+ "title": "water layers per tile, tick 10208 (red squares = dam footprint)",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "axes overlap: 'minimap depth (m), wet 8292' x 'axes'",
+   "axes overlap: 'ground: cut 247 cells (max 6.0 m)' x 'axes'",
+   "axes overlap: 'flow speed: 0 cells > 3 m/s (scour), ma…' x 'axes'",
+   "axes overlap: 'ground change, bank scale: 36 cells cut…' x 'axes'"
+  ]
+ },
+ "facts": {
+  "tick": 10208,
+  "wet_cells_sim": 8321,
+  "wet_cells_3D drawn": 8321,
+  "wet_cells_GPU texture": 8321,
+  "wet_cells_minimap": 8292,
+  "sim_wet_not_3D drawn": 0,
+  "3D drawn_wet_not_sim": 0,
+  "sim_wet_not_GPU texture": 0,
+  "GPU texture_wet_not_sim": 0,
+  "sim_wet_not_minimap": 1960,
+  "minimap_wet_not_sim": 1931,
+  "ground_cut_cells": 247,
+  "ground_cut_max_m": 6.000030040740967,
+  "ground_fill_cells": 178,
+  "fast_cells_over_3_m_s": 0,
+  "speed_max_m_s": 2.1535165309906006,
+  "ground_cut_over_4m_cells": 36,
+  "sim_wall_cells": 0,
+  "sim_wall_max_over_bed_m": 0.0
+ },
+ "axes": [
+  {
+   "title": "sim depth (m), wet 8321",
+   "xlabel": "tile x",
+   "ylabel": "tile y (north up)",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "3D drawn depth (m), wet 8321",
+   "xlabel": "tile x",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "GPU texture depth (m), wet 8321",
+   "xlabel": "tile x",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "minimap depth (m), wet 8292",
+   "xlabel": "tile x",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: 3D drawn misses 0 (red), extra 0 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: GPU texture misses 0 (red), extra 0 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: minimap misses 1960 (red), extra 1931 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "ground: cut 247 cells (max 6.0 m)",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "flow speed: 0 cells > 3 m/s (scour), max 2.2",
+   "xlabel": "tile x",
+   "ylabel": "tile y (north up)",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "ground change, bank scale: 36 cells cut > 4 m",
+   "xlabel": "tile x",
+   "xlim": [
+    194.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "ylabel": "depth m",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    2.815
+   ]
+  },
+  {
+   "ylabel": "ground change m (cut < 0, fill > 0)",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    -6.0,
+    6.0
+   ]
+  },
+  {
+   "ylabel": "flow speed m/s",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    8.0
+   ]
+  },
+  {
+   "ylabel": "ground change m (bank scale)",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    -24.0,
+    24.0
+   ]
+  }
+ ]
+}
