@@ -1,0 +1,146 @@
+{
+ "chart": "layers_t0024608.png",
+ "title": "water layers per tile, tick 24608 (red squares = dam footprint)",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {
+  "tick": 24608,
+  "wet_cells_sim": 39733,
+  "wet_cells_3D drawn": 39733,
+  "wet_cells_GPU texture": 39606,
+  "wet_cells_minimap": 41230,
+  "sim_wet_not_3D drawn": 0,
+  "3D drawn_wet_not_sim": 0,
+  "sim_wet_not_GPU texture": 127,
+  "GPU texture_wet_not_sim": 0,
+  "sim_wet_not_minimap": 1114,
+  "minimap_wet_not_sim": 2611,
+  "ground_cut_cells": 1557,
+  "ground_cut_max_m": 6.368815898895264,
+  "ground_fill_cells": 2181,
+  "sim_wall_cells": 0,
+  "sim_wall_max_over_bed_m": 0.0
+ },
+ "axes": [
+  {
+   "title": "sim depth (m), wet 39733",
+   "xlabel": "tile x",
+   "ylabel": "tile y (north up)",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "3D drawn depth (m), wet 39733",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "GPU texture depth (m), wet 39606",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "minimap depth (m), wet 41230",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: 3D drawn misses 0 (red), extra 0 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: GPU texture misses 127 (red), extra 0 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: minimap misses 1114 (red), extra 2611 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "ground: cut 1557 cells (max 6.4 m)",
+   "xlim": [
+    70.0,
+    465.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "ylabel": "depth m",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    14.619
+   ]
+  },
+  {
+   "ylabel": "ground change m (cut < 0, fill > 0)",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    -6.0,
+    6.0
+   ]
+  }
+ ]
+}

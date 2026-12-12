@@ -16,12 +16,11 @@
   "mcp": {
     "rust-engine-art": {
       "type": "local",
-      "command": ["cmd", "/d", "/c", "C:\\dev_world\\gitstuff\\Rust_engine_template_01\\tools\\mcp\\scripts\\run_rust_engine_mcp.cmd"],
+      "command": ["cmd", "/d", "/c", "tools\\mcp\\scripts\\run_rust_engine_mcp.cmd"],
       "environment": {
         "PYTHONUTF8": "1",
         "PYTHONIOENCODING": "utf-8",
-        "PYTHONUNBUFFERED": "1",
-        "RUST_ENGINE_REPO": "C:\\dev_world\\gitstuff\\Rust_engine_template_01"
+        "PYTHONUNBUFFERED": "1"
       },
       "enabled": true
     }

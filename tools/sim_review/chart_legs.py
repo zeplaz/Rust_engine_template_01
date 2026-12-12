@@ -25,7 +25,7 @@ import numpy as np  # noqa: E402
 from matplotlib.colors import ListedColormap  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
-from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
+from chart_out import charts_dir, savefig  # noqa: E402  (charts/<domain>/, kept in git)
 from chart_style import world_inset  # noqa: E402
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -181,7 +181,7 @@ def chart_maps(dump: dict, out: Path, tag: str) -> list[Path]:
         legend(ax)
         p = out / f"{tag}_legs_{'map' if kind == 'overview' else 'detail'}.png"
         fig.tight_layout()
-        fig.savefig(p, dpi=110)
+        savefig(fig, p, close=False, dpi=110)
         plt.close(fig)
         paths.append(p)
     return paths
@@ -237,7 +237,7 @@ def chart_retries(dump: dict, log: Path | None, out: Path, tag: str) -> Path | N
         a.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
     p = out / f"{tag}_legs_retries.png"
-    fig.savefig(p, dpi=110)
+    savefig(fig, p, close=False, dpi=110)
     plt.close(fig)
     return p
 

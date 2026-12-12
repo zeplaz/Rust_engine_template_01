@@ -1,0 +1,178 @@
+{
+ "chart": "drain.png",
+ "title": "drain and erosion over time",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {
+  "ticks": [
+   1808,
+   2408,
+   3008,
+   3608,
+   4208,
+   4808,
+   5408,
+   6008,
+   6608,
+   7208,
+   7808,
+   8408,
+   9008,
+   9608,
+   10208,
+   10808,
+   11408,
+   12008,
+   12608,
+   13208,
+   13808
+  ],
+  "vol_up_m3": [
+   7439199.5,
+   7407556.0,
+   7317376.5,
+   7196848.5,
+   3365415.0,
+   3298593.75,
+   3238203.75,
+   3185499.5,
+   2956984.0,
+   2881704.0,
+   2861279.5,
+   2855792.0,
+   2854323.5,
+   2853945.5,
+   2853871.0,
+   2853869.5,
+   2946336.5,
+   3383301.75,
+   122568928.0,
+   113096848.0,
+   103014864.0
+  ],
+  "vol_down_m3": [
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   3703283.75,
+   3703400.0,
+   3695217.5,
+   3679428.75,
+   3396891.5,
+   3104629.25,
+   2951810.25,
+   2886706.75,
+   2855336.5,
+   2845875.5,
+   2846176.0,
+   2847924.0,
+   2771779.0,
+   2335512.0,
+   2931876.25,
+   12369340.0,
+   22491062.0
+  ],
+  "last": {
+   "tick": 13808,
+   "wet_cells_sim": 33148,
+   "wet_cells_3D drawn": 33148,
+   "wet_cells_GPU texture": 33140,
+   "wet_cells_minimap": 34458,
+   "sim_wet_not_3D drawn": 0,
+   "3D drawn_wet_not_sim": 0,
+   "sim_wet_not_GPU texture": 8,
+   "GPU texture_wet_not_sim": 0,
+   "sim_wet_not_minimap": 1480,
+   "minimap_wet_not_sim": 2790,
+   "ground_cut_cells": 2526,
+   "ground_cut_max_m": 13.895023345947266,
+   "ground_fill_cells": 4673,
+   "fast_cells_over_3_m_s": 13303,
+   "speed_max_m_s": 234.22061157226562,
+   "ground_cut_over_4m_cells": 224,
+   "sim_wall_cells": 0,
+   "sim_wall_max_over_bed_m": 0.0,
+   "vol_up_m3": 103014864.0,
+   "vol_down_m3": 22491062.0
+  }
+ },
+ "axes": [
+  {
+   "title": "wet cells per layer",
+   "xlabel": "tick",
+   "ylabel": "cells",
+   "xlim": [
+    1208.0,
+    14408.0
+   ],
+   "ylim": [
+    6857.7,
+    35772.3
+   ],
+   "legend": [
+    "sim",
+    "3D drawn",
+    "GPU texture",
+    "minimap"
+   ]
+  },
+  {
+   "title": "sim water volume (million m3)",
+   "xlabel": "tick",
+   "xlim": [
+    1208.0,
+    14408.0
+   ],
+   "ylim": [
+    -6.128,
+    128.697
+   ],
+   "legend": [
+    "upstream of dam",
+    "downstream"
+   ]
+  },
+  {
+   "title": "cells whose wet / dry differs from the sim",
+   "xlabel": "tick",
+   "xlim": [
+    1208.0,
+    14408.0
+   ],
+   "ylim": [
+    -226.55,
+    4757.55
+   ],
+   "legend": [
+    "3D drawn",
+    "GPU texture",
+    "minimap"
+   ]
+  },
+  {
+   "title": "ground cut (cells, left) and deepest cut (m, right, red)",
+   "xlabel": "tick",
+   "xlim": [
+    1208.0,
+    14408.0
+   ],
+   "ylim": [
+    133.05,
+    2639.95
+   ]
+  },
+  {
+   "xlim": [
+    1208.0,
+    14408.0
+   ],
+   "ylim": [
+    5.605,
+    14.29
+   ]
+  }
+ ]
+}

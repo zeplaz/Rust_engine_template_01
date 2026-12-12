@@ -1215,10 +1215,19 @@ fn build_site(
     let cap = shade(roof, dim, 1.0);
     let rubble = shade([0.42, 0.38, 0.33], dim, 1.0);
     let stub = (lo + 0.6).min(hi);
+    // A column worn to nothing is gone (its rubble lies in the ground); neighbours face down to
+    // the ground there.
+    let gone = |t: &IVec2| col_frac.get(t).is_some_and(|f| *f <= BROKEN_COLUMN_GONE_FRAC);
     let top_of = |t: &IVec2| -> f32 {
+        if gone(t) {
+            return lo;
+        }
         col_frac.get(t).map_or(hi, |f| (lo + (hi - lo) * f.clamp(0.0, 1.0)).max(stub))
     };
     for t in &tiles {
+        if gone(t) {
+            continue;
+        }
         // Outer faces stand a hair outside the tile edge: the terrain's step walls sit exactly on
         // tile edges, and a building wall in the same plane z-fought them (ground blocks flickered
         // through the base of buildings on terraces).
@@ -1227,8 +1236,16 @@ fn build_site(
         let (x1, y1) = ((t.x + 1) as f32 + out(IVec2::new(1, 0)), (t.y + 1) as f32 + out(IVec2::new(0, 1)));
         let h = top_of(t);
         let broken = col_frac.get(t).is_some_and(|f| *f < 0.999);
-        // Top: intact cap, or broken rubble face.
-        buf.quad([p3(x0, y0, h), p3(x1, y0, h), p3(x1, y1, h), p3(x0, y1, h)], Vec3::Y, [Vec2::ZERO; 4], if broken { rubble } else { cap });
+        if broken {
+            // Broken masonry: four blocks of uneven height, not one flat-topped stub.
+            for (k, (bx0, by0, bx1, by1)) in broken_column_blocks(x0, y0, x1, y1).into_iter().enumerate() {
+                let bh = broken_block_top(*t, k, lo, h);
+                column(buf, bx0, by0, bx1, by1, lo, bh, rubble, shade([0.42, 0.38, 0.33], dim * 0.8, 1.0));
+            }
+            continue;
+        }
+        // Top: intact cap.
+        buf.quad([p3(x0, y0, h), p3(x1, y0, h), p3(x1, y1, h), p3(x0, y1, h)], Vec3::Y, [Vec2::ZERO; 4], cap);
         // Walls: outer faces, plus the face down to a lower (broken) neighbour column.
         for (d, n, a, b) in [
             (IVec2::new(0, -1), Vec3::Z, Vec2::new(x0, y0), Vec2::new(x1, y0)),
@@ -1241,7 +1258,7 @@ fn build_site(
             if base >= h {
                 continue;
             }
-            buf.quad([p3(a.x, a.y, base), p3(b.x, b.y, base), p3(b.x, b.y, h), p3(a.x, a.y, h)], n, [Vec2::ZERO; 4], if broken { rubble } else { side });
+            buf.quad([p3(a.x, a.y, base), p3(b.x, b.y, base), p3(b.x, b.y, h), p3(a.x, a.y, h)], n, [Vec2::ZERO; 4], side);
         }
     }
     // Masts / stacks / power props read the archetype at a glance once the shell stands.
@@ -1289,6 +1306,23 @@ fn build_site(
             );
         }
     }
+}
+
+/// A dam column worn below this crest fraction is drawn gone.
+const BROKEN_COLUMN_GONE_FRAC: f32 = 0.02;
+
+/// The four quarter blocks of a broken column's tile.
+fn broken_column_blocks(x0: f32, y0: f32, x1: f32, y1: f32) -> [(f32, f32, f32, f32); 4] {
+    let (mx, my) = ((x0 + x1) * 0.5, (y0 + y1) * 0.5);
+    [(x0, y0, mx, my), (mx, y0, x1, my), (x0, my, mx, y1), (mx, my, x1, y1)]
+}
+
+/// Top of quarter block `k` of broken column `t` standing `lo..h`: the column's height less a
+/// fixed per-block share (up to 60 % of it), so the break is jagged and stays the same each remesh.
+fn broken_block_top(t: IVec2, k: usize, lo: f32, h: f32) -> f32 {
+    let seed = (t.x as u32).wrapping_mul(73_856_093) ^ (t.y as u32).wrapping_mul(19_349_663) ^ (k as u32).wrapping_mul(83_492_791);
+    let r = (seed.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
+    lo + (h - lo) * (1.0 - 0.6 * r)
 }
 
 /// Downstream-toe powerhouse of a hydro dam (`dam_powerhouse_tiles`, the same cells flood damage
@@ -1724,6 +1758,15 @@ impl<'a> RoadHeights<'a> {
             return ground;
         }
         let cell = (p.x.floor() as i32, p.y.floor() as i32);
+        // Under real water (a flooded road, a river ford) the road stays on its bed and the sheet
+        // covers it: lifting it onto the surface drew every flooded road as a bridge. Only a
+        // shoreline film is cleared, so the road does not flicker through the sheet's edge.
+        if let Some(i) = self.field.index(cell.0, cell.1) {
+            let depth = self.field.water[i] - self.field.ground[i];
+            if depth.is_finite() && depth > ROAD_SUBMERGED_M * self.field.units_per_metre {
+                return ground;
+            }
+        }
         let clear = match self.clear.get(&cell) {
             Some(c) => *c,
             None => {
@@ -1782,6 +1825,9 @@ impl<'a> RoadHeights<'a> {
         self.probed
     }
 }
+/// Water (m) over a road's own tile past which the road is drawn under the flood, not on it.
+pub(crate) const ROAD_SUBMERGED_M: f32 = 1.0;
+
 /// Provisional deck above CPU water surface (display units, 1 unit = 16 m). Water shader also
 /// lifts dry shoreline verts to the wet surface (`water_field_3d.wesl`) — keep decks clear so
 /// camera orbits do not z-fight the sheet through the deck.
@@ -1995,6 +2041,16 @@ fn push_bridge_model(
     if bt1 < 0.99 {
         push_deck_range(buf, a, b, n, prof, bt1, 1.0, deck_col);
     }
+    // An end span that fell leaves its abutment standing: a solid block under the ramp's end
+    // down to the ground, so the ramp ends on something instead of in the air.
+    for (end_t, sec, back) in [(bt0, rec.sections.first(), -1.0_f32), (bt1, rec.sections.last(), 1.0)] {
+        if sec.is_some_and(|s| s.fallen) {
+            // On the bank side of the span end, not out over the river.
+            let p = a + d * end_t + along * (0.35 * back);
+            let top = prof.height(end_t);
+            push_box(buf, p, Vec2::new(0.35, width), along, bed_at(p).min(top - 0.1), top - 0.02, side_col);
+        }
+    }
     let sec_t = |s: f32| bt0 + (bt1 - bt0) * s;
     let thick = match kind {
         T::SteelGirder | T::PrestressedConcrete => 1.6 * upm,
@@ -2016,9 +2072,18 @@ fn push_bridge_model(
             if k + 1 < rec.sections.len() && !rec.sections[k + 1].fallen {
                 push_bridge_deck(buf, p1 - (p1 - p0) * stub, p1, n, h1 - hang, h1, side_col);
             }
-            let mid = (p0 + p1) * 0.5;
-            let rubble = water_at(mid).unwrap_or(bed_at(mid) + 0.2);
-            push_box(buf, mid, Vec2::new((p1 - p0).length() * 0.3, width * 0.8), along, bed_at(mid), rubble + 0.15, side_col);
+            // The span lies broken on the riverbed: two slab pieces a few deck-thicknesses high,
+            // kept under the water (a wreck the river runs over, not a wall up to its surface).
+            let sec_len = (p1 - p0).length();
+            for (j, (f0, f1)) in [(0.08_f32, 0.46_f32), (0.54, 0.92)].into_iter().enumerate() {
+                let c = p0 + (p1 - p0) * ((f0 + f1) * 0.5) + side_dir * width * if (k + j) % 2 == 0 { 0.25 } else { -0.25 };
+                let bed = bed_at(c);
+                let mut top = bed + thick * (1.5 + 0.8 * ((k + 2 * j) % 3) as f32);
+                if let Some(w) = water_at(c) {
+                    top = top.min(w - 0.5 * upm).max(bed + 0.05);
+                }
+                push_box(buf, c, Vec2::new(sec_len * (f1 - f0) * 0.5, width * 0.7), along, bed, top, side_col);
+            }
             continue;
         }
         let hurt = sec.integrity < 0.75;
@@ -2141,7 +2206,7 @@ fn push_bridge_model(
 /// edge splits ([`PixelWorldTerrainField::surface_max_around`]). A piece can then never slope
 /// down through a higher neighbour's top. (Bisecting to a 1-tile edge let a triangle with corners
 /// on two terraces cut through the step: roads flickered against the ground on stepped hills.)
-fn drape(positions: &[[f32; 3]], colors: &[[f32; 4]], indices: &[u32], mut height: impl FnMut(Vec2) -> f32) -> MeshBuf {
+pub(super) fn drape(positions: &[[f32; 3]], colors: &[[f32; 4]], indices: &[u32], mut height: impl FnMut(Vec2) -> f32) -> MeshBuf {
     let mut buf = MeshBuf::default();
     let mut poly: Vec<(Vec3, Vec4)> = Vec::with_capacity(8);
     let mut tmp: Vec<(Vec3, Vec4)> = Vec::with_capacity(8);
@@ -2338,8 +2403,8 @@ impl PathLayerState {
 /// Mesh + material assets a voxel layer uploads to (render domain).
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct LayerAssets<'w> {
-    meshes: ResMut<'w, Assets<Mesh>>,
-    materials: ResMut<'w, Assets<StandardMaterial>>,
+    pub(super) meshes: ResMut<'w, Assets<Mesh>>,
+    pub(super) materials: ResMut<'w, Assets<StandardMaterial>>,
 }
 
 /// Deck top (display units) of a committed stretch `a → b` that crosses water: the bridge's built
@@ -2856,6 +2921,46 @@ mod op7_bridge_tests {
         assert!(bridge_deck_span(&f, Vec2::new(0.5, 1.5), Vec2::new(4.5, 1.5)).is_none(), "dry road drapes");
     }
 
+    /// A bridge the flood brought down lies broken on the riverbed under the water: no wreck
+    /// stands up to the surface across the river (that drew a pale wall over a drowned crossing).
+    #[test]
+    fn a_fallen_bridge_lies_under_the_flood_not_up_to_its_surface() {
+        use crate::construction::bridges::{bridge_sections, BridgeRecord};
+        use crate::infrastructure::bridge_types::BridgeType;
+        let mut f = canyon();
+        let (a, b) = (Vec2::new(1.5, 1.5), Vec2::new(14.5, 1.5));
+        let span = bridge_deck_span(&f, a, b).expect("crosses water");
+        // The flood rises over the deck (banks 30, deck ~30, water 40).
+        f.water = (0..64).map(|i| if (6..=9).contains(&(i % 16)) { 40.0 } else { f32::NEG_INFINITY }).collect();
+        let len_m = span.a.distance(span.b) * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        let mut sections = bridge_sections(BridgeType::PrestressedConcrete, len_m);
+        for s in &mut sections {
+            s.fallen = true;
+            s.integrity = 0.0;
+        }
+        let rec = BridgeRecord {
+            segment_id: 1,
+            a: span.a,
+            b: span.b,
+            bridge_type: BridgeType::PrestressedConcrete,
+            deck_m: 30.0,
+            sections,
+            overtopped: true,
+            peak_load: 0.0,
+            rail: false,
+            is_overpass: false,
+        };
+        let mut buf = super::MeshBuf::default();
+        super::push_bridge_model(&mut buf, &f, span.a, span.b, Vec2::new(0.0, 0.3), &span.profile, Some(&rec));
+        assert!(!buf.positions.is_empty(), "the wreck is drawn");
+        // Over the river cells (x 6..10): everything under the water surface (y = height).
+        let over_river: Vec<f32> = buf.positions.iter().filter(|p| p[0] > 6.2 && p[0] < 9.8).map(|p| p[1]).collect();
+        assert!(!over_river.is_empty(), "wreck pieces lie in the river");
+        let top = over_river.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(top < 40.0 - 0.01, "wreck top {top} stays under the water at 40");
+        assert!(top < 5.0 + 3.0, "wreck lies low on the bed (5): {top}");
+    }
+
     /// Road and deck meet: each deck end sits at the draped road height at that point (no step).
     #[test]
     fn deck_ends_meet_the_draped_road() {
@@ -2930,19 +3035,26 @@ mod dw3_dam_column_tests {
                 .map(|p| p[1])
                 .fold(f32::NEG_INFINITY, f32::max)
         };
-        let fracs = [1.0, 1.0, 0.0, 1.0, 1.0, 1.0];
         let intact = top_over(None, 2.0);
-        let mut buf = MeshBuf::default();
-        build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, Some(&fracs), 0.0, true);
-        // Top quad of column x=2 (all four corners inside [2,3]) sits below the intact top.
-        let notch_top = buf
-            .positions
-            .chunks(4)
-            .zip(buf.normals.chunks(4))
-            .filter(|(q, n)| n[0][1] > 0.9 && q.iter().all(|p| p[0] >= 2.0 - 1e-4 && p[0] <= 3.0 + 1e-4))
-            .map(|(q, _)| q[0][1])
-            .fold(f32::INFINITY, f32::min);
-        assert!(notch_top < intact - 0.5, "notch {notch_top} vs intact {intact}");
+        // Up-facing tops wholly inside column x=2.
+        let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
+            let mut buf = MeshBuf::default();
+            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, true);
+            buf.positions
+                .chunks(4)
+                .zip(buf.normals.chunks(4))
+                .filter(|(q, n)| n[0][1] > 0.9 && q.iter().all(|p| p[0] >= 2.0 - 1e-4 && p[0] <= 3.0 + 1e-4))
+                .map(|(q, _)| q[0][1])
+                .collect()
+        };
+        // Broken: jagged blocks, all below the intact top, not one flat height.
+        let broken = tops_in_2(&[1.0, 1.0, 0.3, 1.0, 1.0, 1.0]);
+        assert!(broken.len() >= 4, "four broken blocks: {broken:?}");
+        assert!(broken.iter().all(|h| *h < intact - 0.5), "notch {broken:?} vs intact {intact}");
+        let (lo_b, hi_b) = broken.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), h| (a.min(*h), b.max(*h)));
+        assert!(hi_b - lo_b > 0.05, "jagged, not flat: {broken:?}");
+        // Gone: nothing stands on the column.
+        assert!(tops_in_2(&[1.0, 1.0, 0.0, 1.0, 1.0, 1.0]).is_empty(), "a gone column draws nothing");
     }
 
     #[test]
@@ -3015,17 +3127,26 @@ mod road_over_water_tests {
         max_in(b.visible).is_finite().then(|| max_in(b.reach) + b.over)
     }
 
-    /// Road surface is never under the drawn water: across the river, its banks and the flood
-    /// plain, every point clears the sheet ceiling by the road clearance (no z-fight, no sinking).
+    /// Under real water the road lies on its bed, covered by the sheet (a flooded road is not a
+    /// bridge); on the banks and the flood plain next to it, every point clears the sheet ceiling
+    /// by the road clearance (no z-fight with the sheet's edge).
     #[test]
     fn road_height_clears_the_drawn_water_sheet() {
         let f = valley();
         let mut fords = 0;
+        let deep = |p: Vec2| {
+            f.index(p.x.floor() as i32, p.y.floor() as i32)
+                .is_some_and(|i| f.water[i] - f.ground[i] > super::ROAD_SUBMERGED_M * f.units_per_metre)
+        };
         for xi in 0..=80 {
             for y in [2.0_f32, 5.5, 6.0, 9.25] {
                 let p = Vec2::new(xi as f32 * 0.5, y);
                 let road = road_height_at(&f, p);
                 assert!(road >= f.surface_max_around(p) + PATH_LIFT - 1e-5, "road under ground at {p}");
+                if deep(p) {
+                    assert!((road - (f.surface_max_around(p) + PATH_LIFT)).abs() < 1e-5, "flooded road on its bed at {p}");
+                    continue;
+                }
                 if let Some(top) = sheet_ceiling(&f, p) {
                     fords += 1;
                     assert!(road >= top + ROAD_OVER_SHEET - 1e-5, "road {road} under sheet {top} at {p}");
@@ -3039,7 +3160,8 @@ mod road_over_water_tests {
         assert!((road_height_at(&f, dry) - (2.0 + PATH_LIFT)).abs() < 1e-5);
     }
 
-    /// A ribbon draped across the river (between drape vertices too) stays above the sheet.
+    /// A ribbon draped across the river stays above the sheet on the dry ground either side (it
+    /// goes under where the water is deep: a flooded road, not a bridge).
     #[test]
     fn draped_ribbon_over_water_stays_above_the_sheet() {
         let f = valley();
@@ -3051,6 +3173,11 @@ mod road_over_water_tests {
             for (wa, wb, wc) in [(1.0, 0.0, 0.0), (0.34, 0.33, 0.33), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5)] {
                 let p = v[0] * wa + v[1] * wb + v[2] * wc;
                 let xy = Vec2::new(p.x, -p.z);
+                let (cx, cy) = (xy.x.floor() as i32, xy.y.floor() as i32);
+                let dry_round = (cx - 1..=cx + 1).all(|x| f.index(x, cy).is_none_or(|i| !f.water[i].is_finite()));
+                if !dry_round {
+                    continue;
+                }
                 if let Some(top) = sheet_ceiling(&f, xy) {
                     assert!(p.y > top, "ribbon {} under sheet {top} at {xy}", p.y);
                 }

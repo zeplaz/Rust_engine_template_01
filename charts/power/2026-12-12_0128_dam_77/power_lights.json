@@ -1,0 +1,51 @@
+{
+ "chart": "power_lights.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {
+  "lamps": {
+   "building powered": 2,
+   "building unpowered": 1,
+   "entrance powered": 2,
+   "entrance unpowered": 1,
+   "street dark": 199,
+   "street unpowered": 22
+  },
+  "settings": {
+   "at_entrances": true,
+   "enabled": true,
+   "spacing_m": 30.0
+  }
+ },
+ "axes": [
+  {
+   "title": "Power lights by state — street spacing 30 m, roads on, entrances on",
+   "xlabel": "world x (m)",
+   "ylabel": "world z (m)",
+   "xlim": [
+    3189.65,
+    6409.35
+   ],
+   "ylim": [
+    3201.25,
+    5219.75
+   ],
+   "legend": [
+    "powered",
+    "unpowered",
+    "short",
+    "dark",
+    "building lamp",
+    "street lamp",
+    "entrance lamp",
+    "power line"
+   ],
+   "text": [
+    "building powered: 2 building unpowered: 1 entrance powered: 2 entrance unpowered: 1 street dark: 199 street unpowered: …"
+   ]
+  }
+ ]
+}

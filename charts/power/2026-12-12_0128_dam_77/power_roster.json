@@ -1,0 +1,16 @@
+{
+ "chart": "power_roster.png",
+ "title": "dam_77 — roster detail    2 grid(s), 2 live    served 9 / 9 MW    lines 56    xfmr 1    tripped 0    switches open 0    interconnect 0 MW",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "text": [
+    "grid 0 [LIVE] 9.0/9.0 MW (100%) plants 1 loads 4 shed 0.0 own [0] supply Coal 280 grid 1 [LIVE] 0.0/0.0 MW (0%) plants …"
+   ]
+  }
+ ]
+}

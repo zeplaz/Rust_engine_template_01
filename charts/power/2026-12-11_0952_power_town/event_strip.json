@@ -1,0 +1,57 @@
+{
+ "chart": "event_strip.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "power_town — island split / merge",
+   "ylabel": "grids",
+   "xlim": [
+    -0.303,
+    0.303
+   ],
+   "ylim": [
+    0.0,
+    2.2
+   ],
+   "legend": [
+    "islands",
+    "live"
+   ]
+  },
+  {
+   "ylabel": "MW",
+   "xlim": [
+    -0.303,
+    0.303
+   ],
+   "ylim": [
+    0.0,
+    9.45
+   ],
+   "legend": [
+    "demand MW",
+    "served MW"
+   ]
+  },
+  {
+   "ylabel": "count",
+   "xlim": [
+    -0.303,
+    0.303
+   ],
+   "ylim": [
+    0.0,
+    1.05
+   ],
+   "legend": [
+    "dark loads",
+    "switches open"
+   ]
+  }
+ ]
+}

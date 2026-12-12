@@ -1,0 +1,178 @@
+{
+ "chart": "S4Operate_network.png",
+ "title": "power_town · S4Operate    2 grid(s), 2 live    served 9 / 9 MW    lines 56    xfmr 1    tripped 0    switches open 0    interconnect 0 MW",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "xlabel": "x (m)",
+   "ylabel": "z (m)",
+   "xlim": [
+    3050.88,
+    6493.12
+   ],
+   "ylim": [
+    2978.88,
+    5453.62
+   ],
+   "legend": [
+    "Low",
+    "Medium",
+    "High",
+    "flow toward the load",
+    "open / carrying nothing",
+    "switch open / NO",
+    "tie closed",
+    "plant, wedge = dispatched",
+    "owner 0 ring",
+    "owner 1 ring",
+    "substation",
+    "transformer",
+    "load served",
+    "load dark",
+    "grid field"
+   ],
+   "text": [
+    "Hydro 0/0",
+    "L1 dark",
+    "grid 0 9/9 MW own 0",
+    "grid 1 0/0 MW",
+    "labels in zoom below"
+   ]
+  },
+  {
+   "title": "zoom: densest cluster (dashed box above)",
+   "xlabel": "x (m)",
+   "ylabel": "z (m)",
+   "xlim": [
+    2639.228,
+    6901.772
+   ],
+   "ylim": [
+    3425.2,
+    5039.8
+   ],
+   "text": [
+    "HV 9/1200 · 1%",
+    "xfmr 7/10",
+    "sub 9/120",
+    "Coal 9/280",
+    "grid 0 9/9 MW own 0"
+   ]
+  },
+  {
+   "title": "grid 0 · live · 9/9 MW (100%) · own 0  (+1 lines)",
+   "xlim": [
+    -0.45,
+    4.05
+   ],
+   "ylim": [
+    -1.15,
+    7.6
+   ],
+   "text": [
+    "Coal 9/280",
+    "sub1 9/120",
+    "xfmr1 7/10",
+    "L1 3/3",
+    "L2 3/3",
+    "L3 2/2",
+    "L4 1/1",
+    "HV 9",
+    "HV 0"
+   ]
+  },
+  {
+   "text": [
+    "HV 1 live · 3 open · 4 total Σ 9 MW",
+    "MV 1 live · 1 open · 2 total Σ 7 MW",
+    "LV 3 live · 1 open · 4 total Σ 9 MW"
+   ]
+  },
+  {
+   "title": "demand 9   served 9   shed 0 MW",
+   "xlabel": "MW",
+   "xlim": [
+    0.0,
+    413.66
+   ],
+   "ylim": [
+    -0.303,
+    0.303
+   ],
+   "text": [
+    "280 MW available"
+   ],
+   "categories": [
+    "Coal"
+   ]
+  },
+  {
+   "title": "unserved MW",
+   "xlabel": "MW not served",
+   "xlim": [
+    0.0,
+    24.15
+   ],
+   "ylim": [
+    -0.319,
+    0.319
+   ],
+   "text": [
+    "18 MW dark"
+   ],
+   "categories": [
+    "L1  no grid"
+   ]
+  },
+  {
+   "title": "line loading",
+   "xlabel": "MW / rating",
+   "xlim": [
+    0.0,
+    1.42
+   ],
+   "ylim": [
+    -0.519,
+    4.519
+   ],
+   "text": [
+    "1% 9/1200",
+    "6% 7/120",
+    "15% 3/20",
+    "15% 3/20",
+    "15% 3/20"
+   ],
+   "categories": [
+    "HV 4672→4672",
+    "MV 4640→4640",
+    "LV 4511→4511",
+    "LV 4624→4511",
+    "LV 4624→4624"
+   ]
+  },
+  {
+   "title": "yard loading",
+   "xlabel": "MW / rating",
+   "xlim": [
+    0.0,
+    1.42
+   ],
+   "ylim": [
+    -0.369,
+    1.369
+   ],
+   "text": [
+    "8% 9/120",
+    "70% 7/10"
+   ],
+   "categories": [
+    "sub1  g0",
+    "xfmr2  g0"
+   ]
+  }
+ ]
+}

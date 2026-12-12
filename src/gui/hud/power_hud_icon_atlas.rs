@@ -34,6 +34,14 @@ pub enum PowerHudIconId {
     Scram,
     Island,
     Repair,
+    GenCoal,
+    GenNuclear,
+    GenGas,
+    GenSolar,
+    GenWind,
+    GenHydro,
+    Dam,
+    WaterWorks,
 }
 
 impl PowerHudIconId {
@@ -54,6 +62,14 @@ impl PowerHudIconId {
             Self::Scram => "SCRAM",
             Self::Island => "ISLAND",
             Self::Repair => "REPAIR",
+            Self::GenCoal => "GEN_COAL",
+            Self::GenNuclear => "GEN_NUCLEAR",
+            Self::GenGas => "GEN_GAS",
+            Self::GenSolar => "GEN_SOLAR",
+            Self::GenWind => "GEN_WIND",
+            Self::GenHydro => "GEN_HYDRO",
+            Self::Dam => "DAM",
+            Self::WaterWorks => "WATER_WORKS",
         }
     }
 
@@ -74,7 +90,33 @@ impl PowerHudIconId {
             Self::Scram,
             Self::Island,
             Self::Repair,
+            Self::GenCoal,
+            Self::GenNuclear,
+            Self::GenGas,
+            Self::GenSolar,
+            Self::GenWind,
+            Self::GenHydro,
+            Self::Dam,
+            Self::WaterWorks,
         ]
+    }
+
+    /// Build-picker symbol for a catalog power building, from its `utility_role` token
+    /// (`BuildingDefinition::power_kind`). `None` for kinds with no symbol yet.
+    #[must_use]
+    pub fn for_power_kind(kind: &str) -> Option<Self> {
+        Some(match kind {
+            "power_plant" | "coal" | "oil" | "biomass" => Self::GenCoal,
+            "nuclear" => Self::GenNuclear,
+            "gas" => Self::GenGas,
+            "solar" => Self::GenSolar,
+            "wind" => Self::GenWind,
+            "hydro" => Self::GenHydro,
+            "dam" => Self::Dam,
+            "substation" => Self::SubstationPlace,
+            "transformer" => Self::TransformerPlace,
+            _ => return None,
+        })
     }
 
     #[must_use]
@@ -407,6 +449,21 @@ mod tests {
             PowerHudIconId::for_routing_mode(PowerLineRoutingMode::Orthogonal90),
             PowerHudIconId::Route90
         );
+    }
+
+    /// Every icon id has a cell in the shipped manifest, inside the atlas.
+    #[test]
+    fn every_icon_has_a_cell_in_the_shipped_atlas() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let text = std::fs::read_to_string(root.join(POWER_HUD_ATLAS_MANIFEST_PATH)).expect("manifest");
+        let m: PowerHudIconAtlasManifest = ron::from_str(&text).expect("ron");
+        for id in PowerHudIconId::inventory() {
+            let r = m.cell_rect(*id).unwrap_or_else(|| panic!("{} has no cell", id.as_str()));
+            assert!(r.max.x <= m.atlas_size.0 as f32 && r.max.y <= m.atlas_size.1 as f32, "{}", id.as_str());
+        }
+        for kind in ["power_plant", "nuclear", "gas", "solar", "wind", "hydro", "dam", "substation", "transformer"] {
+            assert!(PowerHudIconId::for_power_kind(kind).is_some(), "{kind}");
+        }
     }
 
     #[test]

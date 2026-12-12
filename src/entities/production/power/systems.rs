@@ -367,6 +367,8 @@ mod tests {
             district_style: None,
             crest_m: None,
             dam_kind: None,
+            description: String::new(),
+            power_kind: None,
             required_research_ids: Vec::new(),
         }
     }

@@ -1,0 +1,10 @@
+{
+ "chart": "dam_77__ecology_flood_history.png",
+ "title": "Stand-state history (cropped to the flood area)",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": []
+}

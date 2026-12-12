@@ -17,7 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
-from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
+from chart_out import charts_dir, savefig  # noqa: E402  (charts/<domain>/, kept in git)
 
 _REPO = Path(__file__).resolve().parents[2]
 TILE_M = 16.0
@@ -96,7 +96,7 @@ def main() -> None:
     fig.tight_layout(rect=(0, 0, 1, .93))
     a.out.mkdir(parents=True, exist_ok=True)
     p = a.out / f"{a.tag}_trucks.png"
-    fig.savefig(p, dpi=100)
+    savefig(fig, p, close=False, dpi=100)
     print("wrote", p)
     if events:
         # Stuck-truck watchdog: every rung taken, per truck over sim time.
@@ -122,7 +122,7 @@ def main() -> None:
         b1.legend(handles=[Patch(color=c, label=r) for r, c in rung_color.items()], fontsize=8, loc="lower right")
         fig2.tight_layout()
         p2 = a.out / f"{a.tag}_stuck.png"
-        fig2.savefig(p2, dpi=100)
+        savefig(fig2, p2, close=False, dpi=100)
         print("wrote", p2)
     print(f"watchdog: replans {stuck_book.get('replans')} reseats {stuck_book.get('reseats')} "
           f"recalls {stuck_book.get('recalls')} reseat_failed {stuck_book.get('reseat_failed')} "

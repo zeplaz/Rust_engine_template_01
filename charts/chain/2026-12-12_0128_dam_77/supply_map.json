@@ -1,0 +1,121 @@
+{
+ "chart": "supply_map.png",
+ "title": "supply chain map — DamFlood seed 77 (dam_77)",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label 'AI HQ' x label 'off grid'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "supply map @ tick 13897: 4 formations, mean supply 0.00, 4 short; 4 starving demand(s); peak v/c 17.8; power loads 4/5 on grid",
+   "xlabel": "tile x (16 m)",
+   "ylabel": "tile z (16 m)",
+   "xlim": [
+    166.32,
+    421.68
+   ],
+   "ylim": [
+    182.82,
+    405.68
+   ],
+   "legend": [
+    "road, colour/width = v/c",
+    "road (quiet)",
+    "closed edge",
+    "planned truck leg",
+    "unreachable leg",
+    "depot",
+    "site",
+    "front supply point (coverage)",
+    "formation (fill = supply)",
+    "engaged formation",
+    "front line",
+    "power bldg on grid",
+    "power bldg off grid",
+    "endpoint off the power grid",
+    "depot bar: stock cover (min at total draw; cap 30)",
+    "site cover < 2 min",
+    "site cover < 10 min",
+    "site cover < 30 min",
+    "site cover ≥ 30 min"
+   ],
+   "text": [
+    "1.7",
+    "0.2",
+    "Player HQ",
+    "AI HQ",
+    "C",
+    "S",
+    "F",
+    "Player HQ: C 1905 / S 6 / F 708",
+    "C",
+    "S",
+    "F",
+    "AI HQ: C 0 / S 1993 / F 1922",
+    "off grid"
+   ]
+  },
+  {
+   "title": "stock cover, worst first",
+   "xlabel": "minutes of stock at current draw (capped 60)",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    3.59,
+    -0.59
+   ],
+   "text": [
+    "0.0 min",
+    "0.0 min",
+    "0.0 min",
+    "0.6 min"
+   ],
+   "categories": [
+    "site 6 Coal (0/60 per min)",
+    "site 6 Water (0/60 per min)",
+    "site 27 Concrete (0/90 per min)",
+    "site 33 Water (36/60 per min)"
+   ]
+  },
+  {
+   "title": "front: formation supply per side",
+   "xlabel": "formation supply (0..1); red line = short",
+   "xlim": [
+    0.0,
+    1.05
+   ],
+   "ylim": [
+    0.5,
+    1.5
+   ],
+   "categories": [
+    "slot 0 (n=4)"
+   ]
+  },
+  {
+   "title": "busiest roads vs capacity",
+   "xlabel": "vehicles per hour",
+   "xlim": [
+    0.0,
+    630.0
+   ],
+   "ylim": [
+    1.49,
+    -0.49
+   ],
+   "legend": [
+    "veh/h",
+    "capacity"
+   ],
+   "categories": [
+    "edge 48 v/c 1.75",
+    "edge 58 v/c 0.17"
+   ]
+  }
+ ]
+}

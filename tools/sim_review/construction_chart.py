@@ -22,7 +22,7 @@ import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle, Wedge
 
-from chart_out import save
+from chart_out import save, savefig
 from chart_style import AMBER, GREEN, INK, LABEL_PAD, RED, SLATE, TEAL, header, no_data, style_bars, style_map
 
 REPO = Path(__file__).resolve().parents[2]
@@ -211,7 +211,7 @@ def main() -> None:
            f"no route {blockers.count('no route')}, short materials {blockers.count('materials')}, top blocker {worst}")
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(a.out, dpi=110, bbox_inches="tight")
+        savefig(fig, a.out, close=False, dpi=110, bbox_inches="tight")
         plt.close(fig)
         out = a.out
     else:

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from PIL import Image
 
-REPO = Path(r"C:\dev_world\gitstuff\Rust_engine_template_01")
+REPO = Path(__file__).resolve().parents[3]
 SCRATCH = Path(__file__).parent
 LOCK = REPO / "debug_runs" / "sim_review" / "playcheck.lock"
 DUMP = REPO / "debug_runs" / "sim_run_dump.json"

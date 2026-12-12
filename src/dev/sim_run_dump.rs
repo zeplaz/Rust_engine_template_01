@@ -378,6 +378,7 @@ impl Plugin for SimRunDumpPlugin {
         app.init_resource::<SimRunDumpState>()
             .init_resource::<SimRunDump>()
             .init_resource::<SimDumpArm>()
+            .add_systems(Startup, super::sim_run_dump_water_layers::clear_water_layers_dir_system)
             .init_resource::<super::sim_run_dump_power::PowerStageSnapBook>()
             .init_resource::<super::sim_run_dump_chain::ChainHistory>()
             .add_systems(
@@ -405,6 +406,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_quadrants::dump_quadrants_section,
                         super::sim_run_dump_roads::dump_roads_section,
                         super::sim_run_dump_roads::dump_corridor_links_section,
+                        super::sim_run_dump_roads::dump_truck_yards_section,
                         super::sim_run_dump_rubble::dump_rubble_section,
                     )
                         .in_set(SimDumpSet)
@@ -457,6 +459,12 @@ impl Plugin for SimRunDumpPlugin {
                     // Lane M measure (DX-1 / PH-0).
                     (
                         r::dump_pixel_world_measure_section,
+                        (
+                            super::sim_run_dump_water_layers::dump_water_layers_sim_system,
+                            super::sim_run_dump_water_layers::dump_water_layers_ground_system,
+                            super::sim_run_dump_water_layers::dump_water_layers_view_system,
+                            super::sim_run_dump_water_layers::dump_dam_line_section,
+                        ),
                         r::dump_water_render_section,
                         r::dump_water_rivers_section,
                         r::dump_terrain_sync_section,

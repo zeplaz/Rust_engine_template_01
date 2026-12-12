@@ -1,0 +1,84 @@
+{
+ "chart": "run_overview.png",
+ "title": "Run overview (264 samples, tick 8–13897)",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "Deployment and growth",
+   "xlim": [
+    -686.45,
+    14591.45
+   ],
+   "ylim": [
+    -1.15,
+    24.15
+   ],
+   "legend": [
+    "sites operational"
+   ]
+  },
+  {
+   "title": "Economy output",
+   "xlim": [
+    -686.45,
+    14591.45
+   ],
+   "ylim": [
+    -750.25,
+    15755.255
+   ],
+   "legend": [
+    "produced units (cum.)"
+   ]
+  },
+  {
+   "title": "Battle and fire",
+   "xlim": [
+    -686.45,
+    14591.45
+   ],
+   "ylim": [
+    -0.055,
+    0.055
+   ],
+   "legend": [
+    "engaged formations",
+    "burning cells",
+    "burnt cells",
+    "regrowth"
+   ]
+  },
+  {
+   "xlabel": "sim tick",
+   "xlim": [
+    -686.45,
+    14591.45
+   ],
+   "ylim": [
+    2.877,
+    285.861
+   ],
+   "legend": [
+    "frame ms",
+    "30 fps"
+   ]
+  },
+  {
+   "xlim": [
+    -686.45,
+    14591.45
+   ],
+   "ylim": [
+    -82.9,
+    1740.9
+   ],
+   "legend": [
+    "deliveries (cum.)"
+   ]
+  }
+ ]
+}

@@ -22,7 +22,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
-from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
+from chart_out import charts_dir, savefig  # noqa: E402  (charts/<domain>/, kept in git)
 
 STATE_COLOUR = {
     "powered": "#e3b505",
@@ -52,7 +52,7 @@ def main() -> None:
         raise SystemExit(f"{a.dump}: no power_lights section (RUST_ENGINE_SIM_DUMP=1 debug build)")
     power = section(data, "power") or {}
 
-    fig, ax = plt.subplots(figsize=(11, 10), dpi=120)
+    fig, ax = plt.subplots(figsize=(12.5, 10), dpi=120)
     ax.set_facecolor("#f4f4f2")
     for ax_, az, bx, bz, _v in power.get("edges_ax_az_bx_bz_v", []):
         ax.plot([ax_, bx], [az, bz], color=LINE, lw=1.0, zorder=1)
@@ -98,13 +98,13 @@ def main() -> None:
         Line2D([], [], marker="D", ls="", color="#999999", markersize=4, label="entrance lamp"),
         Line2D([], [], color=LINE, label="power line"),
     ]
-    ax.legend(handles=handles, loc="upper right", frameon=False, fontsize=8)
+    # Legend and counts sit in a column right of the map: never on top of lamps.
+    ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0), frameon=False, fontsize=8,
+              borderaxespad=0.0)
     summary = "\n".join(f"{k}: {v}" for k, v in sorted(counts.items())) or "no lamps"
-    ax.text(0.01, 0.01, summary, transform=ax.transAxes, fontsize=8, va="bottom",
+    ax.text(1.02, 0.0, summary, transform=ax.transAxes, fontsize=8, va="bottom", ha="left",
             family="monospace", color="#333333")
-    fig.tight_layout()
-    a.out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(a.out)
+    savefig(fig, a.out, bbox_inches="tight", facts={"lamps": dict(sorted(counts.items())), "settings": s})
     print(f"wrote {a.out}  ({sum(counts.values())} lamps: {dict(counts)})")
 
 

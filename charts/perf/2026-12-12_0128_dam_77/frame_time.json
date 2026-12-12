@@ -1,0 +1,51 @@
+{
+ "chart": "frame_time.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "debug build: avg 42.7 ms, p95 84.7, hitches 5, stalls 0",
+   "xlabel": "sample window",
+   "ylabel": "frame ms",
+   "xlim": [
+    -11.85,
+    248.85
+   ],
+   "ylim": [
+    6.565,
+    808.543
+   ],
+   "legend": [
+    "avg per window",
+    "max per window",
+    "30 fps (33.3 ms)"
+   ]
+  },
+  {
+   "title": "ms per frame (top 8: 12.2 of 38.7 p50; rest unattributed)",
+   "xlabel": "ms per frame",
+   "xlim": [
+    0.0,
+    4.576
+   ],
+   "ylim": [
+    -0.79,
+    7.79
+   ],
+   "categories": [
+    "upd_eco_vegetation_field_tick",
+    "upd_eco_cell_stand_tick",
+    "upd_veg_extract_frame",
+    "upd_fire_overlay_tick",
+    "upd_eco_stand_flood_from_water_system",
+    "upd_eco_cell_fuel_moisture_tick",
+    "upd_control_relax",
+    "upd_water_solver"
+   ]
+  }
+ ]
+}

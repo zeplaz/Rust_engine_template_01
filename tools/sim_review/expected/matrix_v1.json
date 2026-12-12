@@ -762,6 +762,13 @@
       "id": "ad.counters_consistent",
       "rule": "ad_counters_consistent",
       "note": "AD-9: leaked + intercepted ≤ launched when salvos ran (plan §5 bands live in scoring.rs)."
+    },
+    {
+      "id": "yards.every_yard_has_a_way_in",
+      "path": "truck_yards.without_way_in",
+      "op": "eq",
+      "expect": 0,
+      "note": "TY-1: every depot yard and truck lot has a built road reaching into it (its driveway)."
     }
   ]
 }

@@ -788,7 +788,8 @@ pub fn enqueue_link_request(book: &mut CorridorLinkBook, req: CorridorLinkReques
     id
 }
 
-/// Enqueue a building's driveway (one per site; a repeat request re-opens a failed one).
+/// Enqueue a building's driveway (one per site; a repeat request re-opens a failed one, and moves
+/// it to a much nearer road).
 pub fn enqueue_driveway(
     book: &mut CorridorLinkBook,
     owner_slot: u8,
@@ -799,7 +800,28 @@ pub fn enqueue_driveway(
     to: Vec2,
 ) -> u64 {
     if let Some(existing) = book.intents.iter_mut().find(|i| i.driveway_site == Some(site_id)) {
-        if existing.phase == LinkPhase::Failed {
+        // A road laid since the request may be much nearer: move the driveway to it when the old
+        // one is not built yet, or when the new one is under half as long (the far one stays a
+        // road). A yard asked before the road beside it existed kept a 39-tile request south.
+        // The site end moved (a yard re-sited or grown): the driveway always follows it.
+        let site_moved = existing.from.distance(from) > 1.0;
+        let moved = existing.to.distance(to) > 1.0;
+        let shorter = from.distance(to) < 0.5 * existing.from.distance(existing.to);
+        if site_moved || (moved && (existing.phase != LinkPhase::Connected || shorter)) {
+            existing.from = from;
+            existing.to = to;
+            existing.kind = kind;
+            existing.driveway_box = Some(footprint);
+            existing.phase = LinkPhase::Open;
+            existing.connected = false;
+            existing.attempts = 0;
+            existing.gaps.clear();
+            existing.pending_spans.clear();
+            existing.pending_stalls = 0;
+            existing.last_queued = 0;
+            existing.route_note = None;
+            existing.segment_ids.clear();
+        } else if existing.phase == LinkPhase::Failed {
             existing.phase = LinkPhase::Open;
             existing.attempts = 0;
             existing.gaps.clear();
@@ -905,6 +927,19 @@ pub fn drain_corridor_link_requests_system(
     }
 }
 
+/// Height (m) a link route sees another site's box raised by: a wall no grade, cut or bridge
+/// takes (a deep-water mark would still float a pontoon over it), so the route goes round.
+const SITE_KEEP_OUT_RISE_M: f32 = 1.0e3;
+
+/// Margin (tiles) round each kept-out box: the path check samples every half tile, so a stretch
+/// can clip a thin corner of the wall unseen; the margin takes the clip, the site stays clear.
+const SITE_KEEP_OUT_MARGIN_TILES: f32 = 1.0;
+
+/// Whether `p` (tile units) lies in the box `[lo, hi]` (tile edges).
+fn in_box((lo, hi): (Vec2, Vec2), p: Vec2) -> bool {
+    p.cmpge(lo).all() && p.cmple(hi).all()
+}
+
 pub fn tick_corridor_link_intents_system(
     mut book: ResMut<CorridorLinkBook>,
     mut queue: ResMut<ConstructionPlanQueue>,
@@ -936,11 +971,26 @@ pub fn tick_corridor_link_intents_system(
 
     let grid = heights.as_deref();
     let ground = |p: Vec2| sample_height_norm(p.x, p.y, params.as_ref(), grid) * params.elevation_range_m;
-    let wet = |t: IVec2| water.depth_m(t);
     let map = UVec2::new(params.width, params.height);
+    // Every site with a driveway (truck yards, buildings) is ground a new road goes round, never
+    // across: a road laid through a yard put the lot under the road and sent the yard elsewhere,
+    // leaving its first driveway as a road to nowhere.
+    let boxes: Vec<(Vec2, Vec2)> = book.intents.iter().filter_map(|i| i.driveway_box).collect();
+    let margin = Vec2::splat(SITE_KEEP_OUT_MARGIN_TILES);
 
     let mut changed = false;
     for intent in &mut book.intents {
+        let keep_out: Vec<(Vec2, Vec2)> = boxes
+            .iter()
+            .copied()
+            .filter(|b| Some(*b) != intent.driveway_box && !in_box(*b, intent.from) && !in_box(*b, intent.to))
+            .map(|(lo, hi)| (lo - margin, hi + margin))
+            .collect();
+        let wet = |t: IVec2| water.depth_m(t);
+        let ground = |p: Vec2| {
+            let h = ground(p);
+            if keep_out.iter().any(|b| in_box(*b, p)) { h + SITE_KEEP_OUT_RISE_M } else { h }
+        };
         if !matches!(intent.phase, LinkPhase::Open | LinkPhase::Building) {
             continue;
         }
@@ -1188,6 +1238,31 @@ mod tests {
         assert_eq!(kind, CorridorToolKind::Road(RoadTier::Dirt));
         assert_eq!(note.as_deref(), Some(RoadTier::Dirt.label()));
         assert_eq!(tried[0], (0, CorridorToolKind::Road(RoadTier::Gravel)), "own tier first");
+    }
+
+    #[test]
+    fn a_link_road_goes_round_another_site_not_across_it() {
+        let mut book = CorridorLinkBook::default();
+        enqueue_link_request(
+            &mut book,
+            CorridorLinkRequest { owner_slot: 0, kind: LinkKind::Road(RoadTier::Gravel), from: Vec2::new(5.5, 40.5), to: Vec2::new(60.5, 40.5) },
+        );
+        // A yard straight across the line, seen as the keep-out wall the link system raises.
+        let yard = (Vec2::new(28.0, 34.0), Vec2::new(36.0, 47.0));
+        let m = Vec2::splat(SITE_KEEP_OUT_MARGIN_TILES);
+        let wall = (yard.0 - m, yard.1 + m);
+        let ground = |p: Vec2| if in_box(wall, p) { 100.0 + SITE_KEEP_OUT_RISE_M } else { 100.0 };
+        let net = CorridorNetwork::default();
+        let mut queue = ConstructionPlanQueue::default();
+        let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &ground, &|_| 0.0, UVec2::new(128, 128));
+        assert!(n > 0, "a way round exists: {:?}", book.intents[0].gaps);
+        for &(ax, az, bx, bz) in &book.intents[0].pending_spans {
+            let (a, b) = (Vec2::new(ax as f32 + 0.5, az as f32 + 0.5), Vec2::new(bx as f32 + 0.5, bz as f32 + 0.5));
+            for k in 0..=40 {
+                let p = a.lerp(b, k as f32 / 40.0);
+                assert!(!in_box(yard, p), "span {a}..{b} crosses the yard at {p}");
+            }
+        }
     }
 
     #[test]

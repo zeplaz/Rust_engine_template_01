@@ -34,18 +34,35 @@ fn deactivate_all_cameras(mut cameras: Query<&mut Camera>) {
     }
 }
 
-/// VISUAL-STALL-SURFACE-001: skip GPU present while primary window is 0×0 / sub-threshold (resize teardown).
+/// A camera [`suppress_render_when_primary_window_degenerate`] switched off; it is switched back
+/// on when the window is presentable again.
+#[derive(Component, Debug)]
+pub struct SuppressedForDegenerateWindow;
+
+/// VISUAL-STALL-SURFACE-001: skip GPU present while primary window is 0×0 / sub-threshold (resize
+/// teardown, minimise), and restore the cameras it switched off once the window is back. Without
+/// the restore the window's HUD camera stayed off after one minimise or collapse: the sim ran on
+/// behind a frozen last frame (12-11 dam runs, "game froze").
 pub fn suppress_render_when_primary_window_degenerate(
+    mut commands: Commands,
     windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<&mut Camera>,
+    mut cameras: Query<(Entity, &mut Camera, Has<SuppressedForDegenerateWindow>)>,
 ) {
     let Ok(win) = windows.single() else {
         return;
     };
-    if primary_window_logical_presentable(win.width(), win.height()) {
-        return;
+    let presentable = primary_window_logical_presentable(win.width(), win.height());
+    for (e, mut camera, suppressed) in &mut cameras {
+        if presentable {
+            if suppressed {
+                camera.is_active = true;
+                commands.entity(e).remove::<SuppressedForDegenerateWindow>();
+            }
+        } else if camera.is_active {
+            camera.is_active = false;
+            commands.entity(e).try_insert(SuppressedForDegenerateWindow);
+        }
     }
-    deactivate_all_cameras(cameras);
 }
 
 pub fn deactivate_cameras_on_window_close(
@@ -176,5 +193,29 @@ mod tests {
         gate.frames_remaining = VisualTestGracefulExit::FRAMES_AFTER_PROOF;
         assert!(gate.armed);
         assert_eq!(gate.frames_remaining, VisualTestGracefulExit::FRAMES_AFTER_PROOF);
+    }
+
+    #[test]
+    fn cameras_come_back_after_the_window_is_minimised() {
+        let mut app = App::new();
+        app.add_systems(Update, suppress_render_when_primary_window_degenerate);
+        let win = app
+            .world_mut()
+            .spawn((Window { resolution: (1280, 720).into(), ..default() }, PrimaryWindow))
+            .id();
+        let hud = app.world_mut().spawn(Camera::default()).id();
+        let off = app.world_mut().spawn(Camera { is_active: false, ..default() }).id();
+        let active = |app: &App, e: Entity| app.world().get::<Camera>(e).unwrap().is_active;
+        app.update();
+        assert!(active(&app, hud));
+        // Minimised: everything off.
+        app.world_mut().get_mut::<Window>(win).unwrap().resolution.set(0.0, 0.0);
+        app.update();
+        assert!(!active(&app, hud));
+        // Restored: the camera it switched off draws again; one that was off stays off.
+        app.world_mut().get_mut::<Window>(win).unwrap().resolution.set(1280.0, 720.0);
+        app.update();
+        assert!(active(&app, hud), "the HUD camera must come back after a minimise");
+        assert!(!active(&app, off));
     }
 }

@@ -88,7 +88,8 @@ fn line_tiles(network: &CorridorNetwork) -> Vec<Vec<IVec2>> {
 /// Clear the stand under committed sites (footprint, staging area, access track) and built lines.
 #[allow(clippy::type_complexity)]
 pub fn stand_works_clearing_system(
-    sites: Query<(&SiteFootprint, Option<&SiteStagingArea>, Option<&SiteAccessTrack>)>,
+    // Depot yards have a staging area and track but no footprint.
+    sites: Query<(Option<&SiteFootprint>, Option<&SiteStagingArea>, Option<&SiteAccessTrack>)>,
     changed_sites: Query<
         (),
         Or<(Added<SiteFootprint>, Changed<SiteStagingArea>, Changed<SiteAccessTrack>)>,
@@ -109,7 +110,7 @@ pub fn stand_works_clearing_system(
     // Access tracks are cleared like a line (with a shoulder).
     lines.extend(sites.iter().filter_map(|(_, _, t)| t.map(|t| t.tiles.clone())));
     let tiles = works_tiles(
-        sites.iter().map(|(fp, _, _)| fp),
+        sites.iter().filter_map(|(fp, _, _)| fp),
         sites.iter().filter_map(|(_, a, _)| a.map(|a| a.tiles.as_slice())),
         &lines,
     );

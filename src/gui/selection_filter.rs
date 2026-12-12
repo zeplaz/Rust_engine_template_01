@@ -81,8 +81,17 @@ pub struct SelectedVehicles(pub Vec<VehicleId>);
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct HudVehicleFocus(pub Option<VehicleId>);
 
-/// A truck within this many tiles of a click is picked.
+/// A truck within this many tiles of a click is picked (at least; see [`vehicle_pick_radius`]).
 const VEHICLE_PICK_TILES: f32 = 0.8;
+/// ...and within this many screen pixels, so a truck is clickable when zoomed out, and in the 3D
+/// view a click on its roof (whose ground hit lands a little behind it) still counts.
+const VEHICLE_PICK_PX: f32 = 14.0;
+
+/// Pick radius in tiles at the current zoom (`px_per_tile` from [`FrontMapCursor`]).
+#[must_use]
+pub fn vehicle_pick_radius(px_per_tile: f32) -> f32 {
+    VEHICLE_PICK_TILES.max(VEHICLE_PICK_PX / px_per_tile.max(1e-3))
+}
 
 /// Sites with any footprint tile inside the tile box `lo..=hi`.
 #[must_use]
@@ -109,18 +118,18 @@ pub fn vehicles_in_box(vehicles: &[(VehicleId, Vec2)], lo: Vec2, hi: Vec2) -> Ve
     out
 }
 
-/// Nearest vehicle to `at` within [`VEHICLE_PICK_TILES`].
+/// Nearest vehicle to `at` within `radius` tiles.
 #[must_use]
-pub fn vehicle_at(vehicles: &[(VehicleId, Vec2)], at: Vec2) -> Option<VehicleId> {
+pub fn vehicle_at(vehicles: &[(VehicleId, Vec2)], at: Vec2, radius: f32) -> Option<VehicleId> {
     vehicles
         .iter()
         .map(|(id, p)| (*id, p.distance(at)))
-        .filter(|(_, d)| *d <= VEHICLE_PICK_TILES)
+        .filter(|(_, d)| *d <= radius)
         .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0 .0.cmp(&b.0 .0)))
         .map(|(id, _)| id)
 }
 
-fn truck_tiles(trucks: &Query<(&TruckPresentation, &Transform)>) -> Vec<(VehicleId, Vec2)> {
+fn truck_tiles(trucks: &Query<(&TruckPresentation, &Transform), Without<crate::presentation::InDepotShed>>) -> Vec<(VehicleId, Vec2)> {
     trucks
         .iter()
         .map(|(t, tf)| (t.vehicle_id, tf.translation.truncate() / TILE_METRES_GAMEPLAY))
@@ -174,7 +183,7 @@ pub fn box_select_sites_system(
 pub fn box_select_vehicles_system(
     filter: Res<SelectionFilter>,
     drag: Res<FrontDragBox>,
-    trucks: Query<(&TruckPresentation, &Transform)>,
+    trucks: Query<(&TruckPresentation, &Transform), Without<crate::presentation::InDepotShed>>,
     mut selected: ResMut<SelectedVehicles>,
     mut focus: ResMut<HudVehicleFocus>,
 ) {
@@ -201,7 +210,7 @@ pub fn click_pick_vehicle_system(
     filter: Res<SelectionFilter>,
     tool: Option<Res<ActiveBuildTool>>,
     gate: Option<Res<SimulationMapPointerGate>>,
-    trucks: Query<(&TruckPresentation, &Transform)>,
+    trucks: Query<(&TruckPresentation, &Transform), Without<crate::presentation::InDepotShed>>,
     mut focus: ResMut<HudVehicleFocus>,
 ) {
     if !buttons.just_released(MouseButton::Left) || !cursor.free {
@@ -215,20 +224,30 @@ pub fn click_pick_vehicle_system(
     let Some(at) = cursor.xy else {
         return;
     };
-    let hit = if filter.civilian() { vehicle_at(&truck_tiles(&trucks), at) } else { None };
+    let radius = vehicle_pick_radius(cursor.px_per_tile);
+    let hit = if filter.civilian() { vehicle_at(&truck_tiles(&trucks), at, radius) } else { None };
     if focus.0 != hit {
         focus.0 = hit;
     }
 }
 
-/// Click near a freight yard that is not a building (scenario yards): focus it (buildings allowed).
-/// Runs after the footprint pick, which clears the focus on a miss.
+/// Click near a freight yard that is not a building (scenario yards), or on a depot's truck yard:
+/// focus that site (buildings allowed). Runs after the footprint pick, which clears the focus on a
+/// miss.
 pub fn click_pick_yard_system(
     buttons: Res<ButtonInput<MouseButton>>,
     cursor: Res<FrontMapCursor>,
     filter: Res<SelectionFilter>,
     gate: Option<Res<SimulationMapPointerGate>>,
-    yards: Query<(Entity, &crate::economy::logistics::orders::LogisticsOrderSite, &Transform), Without<ConstructionSite>>,
+    yards: Query<
+        (
+            Entity,
+            &crate::economy::logistics::orders::LogisticsOrderSite,
+            &Transform,
+            Option<&crate::construction::site_staging::DepotYard>,
+        ),
+        Without<ConstructionSite>,
+    >,
     mut focus: ResMut<HudLogisticsFocus>,
 ) {
     if !buttons.just_released(MouseButton::Left) || !cursor.free || !filter.buildings() || focus.tracked_entity.is_some() {
@@ -240,13 +259,17 @@ pub fn click_pick_yard_system(
     let Some(at) = cursor.xy else {
         return;
     };
-    let hit = yards
-        .iter()
-        .filter(|(_, s, _)| s.role == crate::economy::logistics::orders::snapshot::SiteRole::Yard)
-        .map(|(e, _, tf)| (e, Vec2::new(tf.translation.x, tf.translation.z) / TILE_METRES_GAMEPLAY))
-        .filter(|(_, p)| p.distance(at) <= 2.5)
-        .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
-        .map(|(e, _)| e);
+    // A depot's truck yard: a click on the lot (its kerb included) selects the depot.
+    let lot = yards.iter().find(|(_, _, _, lot)| lot.is_some_and(|l| l.contains(at, 0.1))).map(|(e, ..)| e);
+    let hit = lot.or_else(|| {
+        yards
+            .iter()
+            .filter(|(_, s, ..)| s.role == crate::economy::logistics::orders::snapshot::SiteRole::Yard)
+            .map(|(e, _, tf, _)| (e, Vec2::new(tf.translation.x, tf.translation.z) / TILE_METRES_GAMEPLAY))
+            .filter(|(_, p)| p.distance(at) <= 2.5)
+            .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
+            .map(|(e, _)| e)
+    });
     if hit.is_some() {
         focus.tracked_entity = hit;
     }
@@ -406,7 +429,11 @@ mod tests {
         assert_eq!(sites_in_box(&[(ea, &a), (eb, &b)], Vec2::new(3.0, 0.0), Vec2::new(10.0, 10.0)), vec![ea]);
         let trucks = [(VehicleId(1), Vec2::new(5.0, 5.0)), (VehicleId(2), Vec2::new(50.0, 5.0))];
         assert_eq!(vehicles_in_box(&trucks, Vec2::ZERO, Vec2::splat(10.0)), vec![VehicleId(1)]);
-        assert_eq!(vehicle_at(&trucks, Vec2::new(5.4, 5.3)), Some(VehicleId(1)));
-        assert_eq!(vehicle_at(&trucks, Vec2::new(8.0, 5.0)), None);
+        assert_eq!(vehicle_at(&trucks, Vec2::new(5.4, 5.3), 0.8), Some(VehicleId(1)));
+        assert_eq!(vehicle_at(&trucks, Vec2::new(8.0, 5.0), 0.8), None);
+        // Zoomed out (4 px per tile) the 14 px radius reaches 3.5 tiles; zoomed in, 0.8 holds.
+        assert!((vehicle_pick_radius(4.0) - 3.5).abs() < 1e-4);
+        assert!((vehicle_pick_radius(64.0) - 0.8).abs() < 1e-4);
+        assert_eq!(vehicle_at(&trucks, Vec2::new(8.0, 5.0), vehicle_pick_radius(4.0)), Some(VehicleId(1)));
     }
 }

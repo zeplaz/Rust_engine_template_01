@@ -29,9 +29,10 @@ use crate::gui::hud::sim_hud_copy::{
     PICKER_SECTION_WALLS,
 };
 use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
+use crate::gui::hud::power_hud_icon_atlas::{PowerHudDrawnIcon, PowerHudIconId};
 use crate::gui::style::widgets::{
     panel_bundle, scroll_column_bundle, spawn_header, spawn_list_button, spawn_note,
-    spawn_section_header, ui_button_fired, UiButton, UiButtonLabel, UiKit, FONT_SMALL,
+    spawn_section_header, ui_button_fired, UiButton, UiButtonLabel, UiKit, UiTooltip, FONT_SMALL,
     GAP, SECTION_GAP,
 };
 use crate::gui::style::CmdUiMonoFont;
@@ -39,6 +40,10 @@ use crate::gui::UiPalette;
 
 /// Catalog row hit target — `design_build_place_feel_v1.md`.
 pub const BUILD_PICKER_ROW_MIN_H_PX: f32 = 40.0;
+/// Row symbol (power atlas cell drawn at this size), its left edge, and the text inset beside it.
+const PICKER_ICON_PX: f32 = 20.0;
+const PICKER_ICON_LEFT_PX: f32 = 6.0;
+const PICKER_ICON_INSET_PX: f32 = PICKER_ICON_LEFT_PX + PICKER_ICON_PX + 6.0;
 
 #[derive(Component)]
 pub struct SimBuildPickerPanelRoot;
@@ -65,6 +70,7 @@ enum PickerAction {
     Menu(MenuItem),
     Road(RoadTier),
     Rail,
+    Lot,
     Defense(DefenseKind),
     Demolish,
 }
@@ -80,6 +86,10 @@ impl PickerAction {
             Self::Rail => {
                 tool.clear_building_intent();
                 tool.tool = BuildTool::Rail(RailType::Standard);
+            }
+            Self::Lot => {
+                tool.clear_building_intent();
+                tool.tool = BuildTool::Lot;
             }
             Self::Defense(kind) => {
                 tool.clear_building_intent();
@@ -98,6 +108,7 @@ impl PickerAction {
             Self::Menu(item) => item.is_selected(tool),
             Self::Road(rt) => tool.tool == BuildTool::Road(*rt),
             Self::Rail => matches!(tool.tool, BuildTool::Rail(_)),
+            Self::Lot => tool.tool == BuildTool::Lot,
             Self::Defense(kind) => tool.tool == BuildTool::Defense(*kind),
             Self::Demolish => tool.tool == BuildTool::Demolish,
         }
@@ -113,6 +124,65 @@ enum PickerRow {
 
 fn item(label: &str, detail: &str, action: PickerAction) -> PickerRow {
     PickerRow::Item { label: label.to_string(), detail: detail.to_string(), action }
+}
+
+/// Icon (power atlas) and tooltip text of a picker row, from the catalog entry it arms.
+fn row_symbol(
+    action: &PickerAction,
+    registry: &BuildingDefinitionRegistry,
+) -> (Option<PowerHudIconId>, String) {
+    use crate::construction::building_definitions::menu_rows::MenuPick;
+    let PickerAction::Menu(item) = action else {
+        return (None, String::new());
+    };
+    match &item.pick {
+        MenuPick::PowerLine(v) => (
+            Some(PowerHudIconId::for_voltage(*v)),
+            power_line_tooltip(*v).to_string(),
+        ),
+        MenuPick::Building(arch, preview) => {
+            let def = preview.catalog_id.as_deref().and_then(|id| registry.get(id));
+            let icon = def
+                .and_then(|d| d.power_kind.as_deref())
+                .and_then(PowerHudIconId::for_power_kind)
+                .or(match arch {
+                    crate::construction::BuildingArchetypeId::WaterPlant => Some(PowerHudIconId::WaterWorks),
+                    crate::construction::BuildingArchetypeId::Dam => Some(PowerHudIconId::Dam),
+                    _ => None,
+                });
+            let mut lines = vec![item.label.clone()];
+            if let Some(d) = def {
+                let mut power = Vec::new();
+                if d.power_generation > 0.0 {
+                    power.push(format!("generates up to {:.0} MW", d.power_generation));
+                }
+                if d.transfer_capacity_mva > 0.0 {
+                    power.push(format!("carries up to {:.0} MVA", d.transfer_capacity_mva));
+                }
+                if d.power_consumption > 0.0 {
+                    power.push(format!("draws {:.0} MW", d.power_consumption));
+                }
+                if !power.is_empty() {
+                    lines.push(power.join(" · "));
+                }
+                if !d.description.is_empty() && d.description != item.label {
+                    lines.push(d.description.clone());
+                }
+            }
+            (icon, lines.join("\n"))
+        }
+        MenuPick::Zone(_) => (None, String::new()),
+    }
+}
+
+/// What each line voltage is for (tooltip).
+fn power_line_tooltip(v: crate::infrastructure::VoltageClass) -> &'static str {
+    use crate::infrastructure::VoltageClass as V;
+    match v {
+        V::Low => "Distribution line (low voltage): from a transformer to the buildings it feeds",
+        V::Medium => "Medium-voltage line: from a substation to the transformers of a district",
+        V::High => "Transmission line (high voltage): from power plants to substations, over long distances",
+    }
 }
 
 fn from_menu(rows: Vec<MenuRow>) -> Vec<PickerRow> {
@@ -176,6 +246,8 @@ fn category_rows(
             item("Motorway", "110 km/h, interchanges only", PickerAction::Road(RoadTier::Motorway)),
             PickerRow::Section("Rail".into()),
             item("Rail - Standard", "", PickerAction::Rail),
+            PickerRow::Section("Yards".into()),
+            item("Truck lot", "drag a box; joins a depot yard it squares off", PickerAction::Lot),
         ],
         BuildPickerCategory::Industry => {
             from_menu(crate::construction::building_definitions::menu_rows::industrial_rows(registry))
@@ -366,6 +438,7 @@ pub fn rebuild_sim_build_picker_panel_list(
                 PickerRow::Note(n) => spawn_note(col, &kit, &n, true, ()),
                 PickerRow::Item { label, detail, action } => {
                     let idx = actions.len();
+                    let (icon, tip) = row_symbol(&action, &registry);
                     let mut ec = spawn_list_button(
                         col,
                         &kit,
@@ -379,15 +452,37 @@ pub fn rebuild_sim_build_picker_panel_list(
                         flex_direction: FlexDirection::Column,
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::FlexStart,
-                        padding: UiRect::axes(Val::Px(SECTION_GAP), Val::Px(GAP)),
+                        padding: UiRect {
+                            left: Val::Px(if icon.is_some() { PICKER_ICON_INSET_PX } else { SECTION_GAP }),
+                            right: Val::Px(SECTION_GAP),
+                            top: Val::Px(GAP),
+                            bottom: Val::Px(GAP),
+                        },
                         border: UiRect::all(Val::Px(1.0)),
                         ..default()
                     });
+                    if !tip.is_empty() {
+                        ec.insert(UiTooltip(tip));
+                    }
                     let bill = match &action {
                         PickerAction::Menu(m) => m.bill.clone(),
                         _ => Vec::new(),
                     };
                     ec.with_children(|b| {
+                        if let Some(icon) = icon {
+                            b.spawn((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    left: Val::Px(PICKER_ICON_LEFT_PX),
+                                    top: Val::Px(GAP + 2.0),
+                                    width: Val::Px(PICKER_ICON_PX),
+                                    height: Val::Px(PICKER_ICON_PX),
+                                    ..default()
+                                },
+                                PowerHudDrawnIcon(icon),
+                                ImageNode::default(),
+                            ));
+                        }
                         if !detail.is_empty() {
                             b.spawn((
                                 UiButtonLabel,
@@ -558,6 +653,54 @@ mod tests {
         assert!(!action.is_selected(&tool));
         action.apply(&mut tool, &mut pending);
         assert!(action.is_selected(&tool));
+    }
+
+    /// The Power tab lists every catalog building with a power role (plants, grid, dams), each
+    /// under a heading, with a symbol and a tooltip that says what it does.
+    #[test]
+    fn power_tab_lists_every_power_building_with_symbol_and_tooltip() {
+        use crate::construction::building_definitions::menu_rows::MenuPick;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/configs/buildings");
+        let reg = crate::construction::building_definitions::load_building_definitions_from_dir(&dir);
+        let rows = category_rows(BuildPickerCategory::Utilities, &reg);
+        let sections: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| match r {
+                PickerRow::Section(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        for want in ["Lines", "Generation", "Grid", "Dams and hydro", "Water"] {
+            assert!(sections.contains(&want), "missing heading {want}: {sections:?}");
+        }
+        let listed: Vec<String> = rows
+            .iter()
+            .filter_map(|r| match r {
+                PickerRow::Item { action: PickerAction::Menu(m), .. } => match &m.pick {
+                    MenuPick::Building(_, p) => p.catalog_id.clone(),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let mut power: Vec<&str> = reg
+            .by_id
+            .values()
+            .filter(|d| matches!(d.power_kind.as_deref(), Some("power_plant" | "nuclear" | "gas" | "solar" | "wind" | "hydro" | "dam" | "substation" | "transformer")))
+            .map(|d| d.id.as_str())
+            .collect();
+        power.sort_unstable();
+        assert!(power.len() >= 10, "catalog power buildings: {power:?}");
+        for id in &power {
+            assert!(listed.iter().any(|l| l == id), "{id} is not on the Power tab");
+        }
+        for r in &rows {
+            if let PickerRow::Item { label, action, .. } = r {
+                let (icon, tip) = row_symbol(action, &reg);
+                assert!(icon.is_some(), "{label}: no symbol");
+                assert!(!tip.is_empty(), "{label}: no tooltip");
+            }
+        }
     }
 }
 

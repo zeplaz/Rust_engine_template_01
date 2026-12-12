@@ -38,47 +38,22 @@ fn agent_for_mode(mode: TransportMode) -> &'static str {
     }
 }
 
-fn edges_at_tile(directory: &TransportEdgeDirectory, key: &str) -> Vec<TransportEdgeId> {
-    directory
-        .by_edge
-        .iter()
-        .filter(|(_, m)| m.head_key == key || m.tail_key == key)
-        .map(|(id, _)| *id)
-        .collect()
-}
-
-fn build_edge_adjacency(
-    nav: &TransportNavExport,
-    _directory: &TransportEdgeDirectory,
-) -> HashMap<TransportEdgeId, Vec<TransportEdgeId>> {
-    let mut adj: HashMap<TransportEdgeId, Vec<TransportEdgeId>> = HashMap::new();
-    let mut preds: HashMap<TransportEdgeId, Vec<TransportEdgeId>> = HashMap::new();
-
-    for e in &nav.edges {
-        for &s in &e.successors {
-            preds.entry(s).or_default().push(e.id);
-            adj.entry(e.id).or_default().push(s);
-        }
-    }
-
-    for e in &nav.edges {
-        for &p in preds.get(&e.id).into_iter().flatten() {
-            adj.entry(e.id).or_default().push(p);
-        }
-    }
-
-    adj
+/// Search state: an edge and the node it is left by (`true` = its head).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct EdgeExit {
+    edge: TransportEdgeId,
+    at_head: bool,
 }
 
 #[derive(Clone, Copy)]
 struct EdgeDijkstraState {
     cost: f32,
-    edge: TransportEdgeId,
+    state: EdgeExit,
 }
 
 impl PartialEq for EdgeDijkstraState {
     fn eq(&self, other: &Self) -> bool {
-        self.cost == other.cost && self.edge == other.edge
+        self.cost == other.cost && self.state == other.state
     }
 }
 impl Eq for EdgeDijkstraState {}
@@ -94,68 +69,98 @@ impl Ord for EdgeDijkstraState {
             .cost
             .partial_cmp(&self.cost)
             .unwrap_or(Ordering::Equal)
-            .then_with(|| self.edge.0.cmp(&other.edge.0))
+            .then_with(|| self.state.edge.0.cmp(&other.state.edge.0))
+            .then_with(|| self.state.at_head.cmp(&other.state.at_head))
     }
 }
 
-/// CQ-53 single route-cost search on the transport edge graph.
-fn dijkstra_path_to_goals(
-    adj: &HashMap<TransportEdgeId, Vec<TransportEdgeId>>,
-    starts: &[TransportEdgeId],
-    goals: &HashSet<TransportEdgeId>,
+/// CQ-53 single route-cost search on the transport edge graph, both ways along every edge.
+///
+/// The state is the edge *and the node it is left by*: at that node any edge touching it may be
+/// taken next, in either direction. (The old edge-to-edge search only followed an edge's stored
+/// successors and predecessors, so a truck driving against an edge's stored direction could not
+/// turn onto a sibling edge at a junction — return trips found no road and went cross-country.)
+/// The path starts at `from` and ends arriving at `to`, so [`chain_edge_nodes`] always chains it.
+fn dijkstra_path_between_nodes(
+    ends: &HashMap<TransportEdgeId, (String, String)>,
+    from: &str,
+    to: &str,
     mut edge_cost: impl FnMut(TransportEdgeId) -> f32,
 ) -> Option<Vec<TransportEdgeId>> {
-    if starts.is_empty() || goals.is_empty() {
-        return None;
-    }
-    let mut best: HashMap<TransportEdgeId, f32> = HashMap::new();
-    let mut parent: HashMap<TransportEdgeId, TransportEdgeId> = HashMap::new();
-    let mut heap = BinaryHeap::new();
-    for &s in starts {
-        let c = edge_cost(s);
-        // Flooded / rubble edges cost infinity: they are walls, not just expensive.
-        if !c.is_finite() {
-            continue;
+    let mut at_node: HashMap<&str, Vec<TransportEdgeId>> = HashMap::new();
+    for (id, (head, tail)) in ends {
+        at_node.entry(head.as_str()).or_default().push(*id);
+        if tail != head {
+            at_node.entry(tail.as_str()).or_default().push(*id);
         }
-        let c = c.max(1e-3);
-        best.insert(s, c);
-        heap.push(EdgeDijkstraState { cost: c, edge: s });
     }
-    let mut found: Option<TransportEdgeId> = None;
-    while let Some(EdgeDijkstraState { cost, edge: cur }) = heap.pop() {
+    for v in at_node.values_mut() {
+        v.sort_by_key(|id| id.0);
+    }
+    // Leaving `node` along `id`: the state exits at the edge's other end.
+    let leave = |id: TransportEdgeId, node: &str| -> Option<EdgeExit> {
+        let (head, tail) = ends.get(&id)?;
+        if tail == node {
+            Some(EdgeExit { edge: id, at_head: true })
+        } else if head == node {
+            Some(EdgeExit { edge: id, at_head: false })
+        } else {
+            None
+        }
+    };
+    let exit_node = |s: EdgeExit| -> Option<&str> {
+        ends.get(&s.edge).map(|(h, t)| if s.at_head { h.as_str() } else { t.as_str() })
+    };
+    let mut best: HashMap<EdgeExit, f32> = HashMap::new();
+    let mut parent: HashMap<EdgeExit, EdgeExit> = HashMap::new();
+    let mut heap = BinaryHeap::new();
+    let mut costs: HashMap<TransportEdgeId, f32> = HashMap::new();
+    let mut cost_of = |id: TransportEdgeId| *costs.entry(id).or_insert_with(|| edge_cost(id));
+    for &id in at_node.get(from).into_iter().flatten() {
+        let c = cost_of(id);
+        // Flooded / rubble edges cost infinity: they are walls, not just expensive.
+        let Some(s) = leave(id, from).filter(|_| c.is_finite()) else {
+            continue;
+        };
+        let c = c.max(1e-3);
+        if best.get(&s).is_none_or(|&b| c < b) {
+            best.insert(s, c);
+            heap.push(EdgeDijkstraState { cost: c, state: s });
+        }
+    }
+    let mut found: Option<EdgeExit> = None;
+    while let Some(EdgeDijkstraState { cost, state: cur }) = heap.pop() {
         if best.get(&cur).is_some_and(|&b| cost > b + 1e-4) {
             continue;
         }
-        if goals.contains(&cur) {
+        let Some(node) = exit_node(cur) else { continue };
+        if node == to {
             found = Some(cur);
             break;
         }
-        for &next in adj.get(&cur).into_iter().flatten() {
-            let step = edge_cost(next);
-            if !step.is_finite() {
+        for &next in at_node.get(node).into_iter().flatten() {
+            if next == cur.edge {
                 continue;
             }
+            let step = cost_of(next);
+            let Some(ns) = leave(next, node).filter(|_| step.is_finite()) else {
+                continue;
+            };
             let nd = cost + step.max(1e-3);
-            if best.get(&next).is_none_or(|&b| nd + 1e-4 < b) {
-                best.insert(next, nd);
-                parent.insert(next, cur);
-                heap.push(EdgeDijkstraState {
-                    cost: nd,
-                    edge: next,
-                });
+            if best.get(&ns).is_none_or(|&b| nd + 1e-4 < b) {
+                best.insert(ns, nd);
+                parent.insert(ns, cur);
+                heap.push(EdgeDijkstraState { cost: nd, state: ns });
             }
         }
     }
-    let goal = found?;
-    let mut path = vec![goal];
-    let mut cur = goal;
+    let mut cur = found?;
+    let mut path = vec![cur.edge];
     while let Some(&p) = parent.get(&cur) {
-        path.insert(0, p);
+        path.push(p.edge);
         cur = p;
-        if starts.contains(&cur) {
-            break;
-        }
     }
+    path.reverse();
     Some(path)
 }
 
@@ -306,7 +311,7 @@ pub fn path_edges_between_tiles(
 /// Costed production path (CQ-53): Dijkstra with [`route_edge_cost_with_nav`].
 #[must_use]
 pub fn path_edges_between_tiles_costed(
-    nav: &TransportNavExport,
+    _nav: &TransportNavExport,
     directory: &TransportEdgeDirectory,
     from: BuildSiteTile,
     to: BuildSiteTile,
@@ -326,26 +331,20 @@ pub fn path_edges_between_tiles_costed(
     let agent = agent_for_mode(mode);
     let from_key = tile_node_key(from);
     let to_key = tile_node_key(to);
-    let starts = edges_at_tile(directory, &from_key);
-    let goal_edges: HashSet<_> = edges_at_tile(directory, &to_key).into_iter().collect();
-    if starts.is_empty() || goal_edges.is_empty() {
-        return None;
-    }
 
-    let filtered_nav = TransportNavExport {
-        edges: nav
-            .edges
-            .iter()
-            .filter(|e| {
-                e.allowed_agents.is_empty()
-                    || e.allowed_agents.iter().any(|a| a == agent)
-                    || (mode != TransportMode::Rail && e.profile.contains("road"))
-            })
-            .cloned()
-            .collect(),
-    };
-    let adj = build_edge_adjacency(&filtered_nav, directory);
-    let path = dijkstra_path_to_goals(&adj, &starts, &goal_edges, |id| {
+    // Every edge of the directory the agent may use, both ways along it (the nav export's
+    // successor lists are directional and miss sibling edges at a junction).
+    let ends: HashMap<TransportEdgeId, (String, String)> = directory
+        .by_edge
+        .iter()
+        .filter(|(_, m)| {
+            m.allowed_agents.is_empty()
+                || m.allowed_agents.iter().any(|a| a == agent)
+                || (mode != TransportMode::Rail && m.profile.contains("road"))
+        })
+        .map(|(id, m)| (*id, (m.head_key.clone(), m.tail_key.clone())))
+        .collect();
+    let path = dijkstra_path_between_nodes(&ends, &from_key, &to_key, |id| {
         route_edge_cost_with_nav(
             cache,
             forecast,
@@ -643,6 +642,42 @@ impl TruckRoadNetwork<'_> {
             rail.speed_mps(),
             rail.siding_mps(),
         )
+    }
+
+    /// [`Self::route`] with no traffic (RD-4 flow left out): what the road takes when clear.
+    /// Road vs cross-country is decided on this — drivers sit in a queue on the road rather than
+    /// cut through the trees round it; traffic only chooses between road routes.
+    #[must_use]
+    pub fn free_flow_time_s(
+        &self,
+        forecast: Option<&LogisticsCostForecastBook>,
+        depart_tick: u64,
+        from: Vec2,
+        to: Vec2,
+        ref_speed_mps: f32,
+        offroad_field: Option<&crate::systems::navigation::offroad_speed::OffroadSpeedField>,
+    ) -> Option<f32> {
+        let (nav, directory) = (self.nav.as_deref()?, self.directory.as_deref()?);
+        truck_road_route(
+            &RoadRouteWorld {
+                nav,
+                directory,
+                graph: self.graph.as_deref(),
+                cache: self.cost_cache.as_deref(),
+                forecast,
+                nav_field: self.nav_field.as_deref(),
+                flood: self.blocks.flood.as_deref(),
+                debris: self.blocks.debris.as_deref(),
+                bridges: self.blocks.bridges.as_deref(),
+                flow: None,
+                depart_tick,
+                offroad_field,
+            },
+            from,
+            to,
+            ref_speed_mps,
+        )
+        .map(|r| r.time_s(ref_speed_mps))
     }
 
     /// Fastest built-road route for a truck leg (tile units, see [`truck_road_route`]).
@@ -1511,3 +1546,36 @@ mod nav10_tests {
     }
 }
 
+
+#[cfg(test)]
+mod both_ways_tests {
+    use super::*;
+
+    fn ends(rows: &[(u64, &str, &str)]) -> HashMap<TransportEdgeId, (String, String)> {
+        rows.iter().map(|(id, h, t)| (TransportEdgeId(*id), ((*h).into(), (*t).into()))).collect()
+    }
+
+    /// DamFlood seed 77: HQ → works found the road, works → HQ did not (it turned onto a sibling
+    /// edge at a junction against the stored direction) and drove a staircase beside the road.
+    #[test]
+    fn road_search_turns_onto_sibling_edges_both_ways() {
+        // Two edges stored with the same tail (the junction): t0_0 ← t4_0 → t8_0.
+        let e = ends(&[(1, "t0_0", "t4_0"), (2, "t8_0", "t4_0"), (3, "t4_0", "t4_9")]);
+        for (from, to) in [("t0_0", "t8_0"), ("t8_0", "t0_0"), ("t4_9", "t0_0"), ("t0_0", "t4_9")] {
+            let path = dijkstra_path_between_nodes(&e, from, to, |_| 1.0)
+                .unwrap_or_else(|| panic!("no road {from} -> {to}"));
+            assert_eq!(path.len(), 2, "{from} -> {to}: {path:?}");
+        }
+    }
+
+    #[test]
+    fn road_search_takes_the_cheaper_way_and_skips_walls() {
+        // Square t0_0 - t1_0 - t1_1 and t0_0 - t0_1 - t1_1; edge 2 is flooded.
+        let e = ends(&[(1, "t0_0", "t1_0"), (2, "t1_0", "t1_1"), (3, "t0_1", "t0_0"), (4, "t1_1", "t0_1")]);
+        let path = dijkstra_path_between_nodes(&e, "t1_1", "t0_0", |id| if id.0 == 2 { f32::INFINITY } else { 1.0 })
+            .expect("way round the flood");
+        assert_eq!(path, vec![TransportEdgeId(4), TransportEdgeId(3)]);
+        let cut = dijkstra_path_between_nodes(&e, "t1_1", "t0_0", |id| if id.0 % 2 == 0 { f32::INFINITY } else { 1.0 });
+        assert!(cut.is_none());
+    }
+}

@@ -83,7 +83,10 @@ pub struct PixelWorldGpuWater;
 /// Sheet lift over `bed + depth` (display units) so a film never z-fights its own bed.
 pub(crate) const LIFT: f32 = 0.04;
 /// A texel draws water from this encoded depth (R, sqrt-encoded) up — the shaders' `WET_R`.
-pub(crate) const WET_R: f32 = 0.02;
+/// The same wet rule as the CPU field and the minimap ([`crate::systems::water::WET_DEPTH_M`],
+/// 0.3 m): R = 0.054 is code 14, sqrt(0.3 / 96) rounded down a code. At 0.02 (4 cm) the 3D
+/// sheet drew a wide shallow film the minimap showed as dry land.
+pub(crate) const WET_R: f32 = 0.054;
 /// Worst depth error of the sqrt-encoded 8-bit R channel (metres): half a code at R = 1.
 const DEPTH_CODE_ERROR_M: f32 = DEPTH_SCALE_M / 255.0;
 /// A vertex with no wet texel around it tucks this far under its lowest bed (nothing draws there).

@@ -11,11 +11,49 @@ Status: **ACTIVE** (standing practice, 2026-12-05). Owner: whoever reviews a run
   MCP: `sim_review_charts` / `sim_review_list_charts`. Off by default.
 - **New chart kinds:** when a feature lands, a test fails in a way numbers alone don't explain, or a
   review looks at the game from a new angle, add a chart for it: plot function in `tools/sim_review/`
-  (save through `chart_out.save` → `charts/<domain>/`), register it in `charts_all.py` if it reads a
+  (save through `chart_out.save` / `savefig` → `charts/<domain>/<stamp>_<label>/`, pass `facts=` with the headline numbers), register it in `charts_all.py` if it reads a
   dump section, and add a row to `charts/README.md`. Read cell / dump data, not only screenshots.
 - Balance: reuse an existing chart when it answers the question; add a new kind when none does.
   Retire a chart kind when its dump section goes away.
 - Keep the chart, not the data: pictures and short reports in `charts/<domain>/`, raw dumps in `debug_runs/`.
+
+## Review rounds ("review charts to iterate on chart quality")
+
+Each round, in this order, until a round changes nothing:
+
+1. **Layout first.** `python tools/sim_review/chart_check.py <run folder>`: every chart must be `ok`.
+   The check runs on every save (`chart_out.savefig`) and flags text on text, legends / panel text
+   over plotted points, axes on axes and text cut off at the edge; the verdict is in the chart's
+   sidecar `<name>.json`. Fix the layout (move legends / summaries outside the map, give tick labels
+   a gutter, zoom panels for dense clusters) before judging content. `CHART_STRICT=1` makes it fatal.
+2. **Look at the PNG** for what the check cannot see: unreadable colours, a label that is clear but
+   wrong, a zoom that shows the wrong place.
+3. **Does it answer its question?** (Rule above, and "What makes a chart worth keeping" below.)
+
+## Output layout
+
+`charts/<domain>/<YYYY-MM-DD_HHMM>_<label>/` per run (label = `<scene>_<seed>` from playcheck /
+`charts_all.py`). One stamp per run (`CHART_RUN_STAMP`), `run.json` in the folder (stamp, label, dump,
+commit). Each `<chart>.png` has a sidecar `<chart>.json`: layout verdict, titles, axis labels and ranges,
+legend entries, text on the chart, and `facts` (headline numbers the script passes). Agents read the
+sidecar first and open the PNG when they need the picture.
+
+## Interactive pages (only the most complex charts)
+
+Busy maps where fixed labels cannot all fit also get a Plotly page next to the PNG (`<chart>.html`):
+hover any mark for every field of the dumped object, zoom / pan, toggle layers from the legend.
+Shared JS in `charts/_lib/plotly-<version>.min.js` (once per version); pages load it by relative path.
+Builder: `tools/sim_review/chart_html.py` (`write_page`). Needs `pip install plotly`; without it the
+PNG is still written. View locally with the `charts` entry in `.claude/launch.json`
+(`python -m http.server 8765 --directory charts`) or open the file in a browser.
+
+Opt-in list (add a chart here only when its PNG cannot show what a reviewer needs):
+
+| Chart | Page | Status |
+|:---|:---|:---|
+| power network overview | `power_network_html.py` (written by `power_network_chart.draw`) | have |
+| chain supply map (X3) | — | want |
+| logistics legs map | — | want |
 
 ## Catalogue (have)
 

@@ -164,6 +164,42 @@ pub fn dump_roads_section(
     );
 }
 
+/// Writes the `truck_yards` section (PLAN-TRUCK-YARDS): every depot yard and truck lot, whether a
+/// built road reaches into it, its bays. Counts only.
+pub fn dump_truck_yards_section(
+    arm: Res<SimDumpArm>,
+    network: Option<Res<crate::construction::corridor_network::CorridorNetwork>>,
+    yards: Query<(
+        &crate::construction::site_staging::DepotYard,
+        Has<crate::construction::site_staging::TruckLot>,
+    )>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(network) = network else {
+        return;
+    };
+    let rows: Vec<_> = yards
+        .iter()
+        .map(|(y, lot)| {
+            json!({
+                "lo": [y.lo.x, y.lo.y],
+                "hi": [y.hi.x, y.hi.y],
+                "lot": lot,
+                "bays": y.bays.len(),
+                "way_in": crate::construction::site_staging::yard_has_way_in(y.lo, y.hi, &network),
+            })
+        })
+        .collect();
+    let with = rows.iter().filter(|r| r["way_in"] == true).count();
+    dump.put_value(
+        "truck_yards",
+        json!({ "total": rows.len(), "with_way_in": with, "without_way_in": rows.len() - with, "rows": rows }),
+    );
+}
+
 /// Writes the `corridor_links` section (PLAN-CORRIDOR-LINK-INTENT-v1 L0).
 pub fn dump_corridor_links_section(
     arm: Res<SimDumpArm>,

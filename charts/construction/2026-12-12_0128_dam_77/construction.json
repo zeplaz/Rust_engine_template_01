@@ -1,0 +1,113 @@
+{
+ "chart": "construction.png",
+ "title": "construction — DamFlood tick 13897 — 16 sites, 14 operational, 2 open  |  no route 0, short materials 2, top blocker materials",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label '23 PowerPlant 37%' x label '25 Factory 0%'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "xlabel": "tile x (16 m)",
+   "ylabel": "tile z (16 m)",
+   "xlim": [
+    25.06,
+    480.94
+   ],
+   "ylim": [
+    25.06,
+    424.94
+   ],
+   "legend": [
+    "waiting (wedge = materials in)",
+    "building",
+    "operational",
+    "damaged",
+    "supply leg reachable",
+    "supply leg unreachable"
+   ],
+   "text": [
+    "23 PowerPlant 37%",
+    "25 Factory 0%"
+   ]
+  },
+  {
+   "title": "sim ticks per phase, unfinished sites (longest first) — tag = blocker",
+   "xlabel": "sim ticks (segment colour = phase)",
+   "xlim": [
+    0.0,
+    15393.3
+   ],
+   "ylim": [
+    -0.38,
+    1.38
+   ],
+   "legend": [
+    "Planned",
+    "Surveying",
+    "Clearing",
+    "Foundation",
+    "UnderConstruction"
+   ],
+   "text": [
+    "7404 [materials]",
+    "11841 [materials]"
+   ],
+   "categories": [
+    "25 Factory",
+    "23 PowerPlant"
+   ]
+  },
+  {
+   "title": "materials delivered / required, most stalled sites",
+   "xlim": [
+    -0.5,
+    3.5
+   ],
+   "ylim": [
+    1.5,
+    -0.5
+   ],
+   "text": [
+    "0%",
+    "100%",
+    "100%",
+    "100%",
+    "37%",
+    "100%",
+    "100%",
+    "100%"
+   ],
+   "categories": [
+    "25 Factory",
+    "23 PowerPlant"
+   ]
+  },
+  {
+   "title": "funnel",
+   "xlabel": "sites",
+   "xlim": [
+    0.0,
+    18.2
+   ],
+   "ylim": [
+    -0.48,
+    3.48
+   ],
+   "text": [
+    "0",
+    "14",
+    "2",
+    "0"
+   ],
+   "categories": [
+    "damaged / offline",
+    "operational",
+    "building",
+    "waiting"
+   ]
+  }
+ ]
+}

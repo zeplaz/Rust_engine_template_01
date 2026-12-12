@@ -70,7 +70,7 @@ count and RL-3 loops are not started: every planned leg is single track.
 ## Commands (always through heavy.ps1, as a background job)
 
 ```powershell
-$env:CARGO_TARGET_DIR="C:\dev_world\gitstuff\Rust_engine_template_01\target"
+$env:CARGO_TARGET_DIR="target"
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_run_dump_rail
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib rail_dispatch
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib orders::tests::rd7

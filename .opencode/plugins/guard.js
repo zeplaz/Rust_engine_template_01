@@ -23,6 +23,15 @@ const DESTRUCTIVE = [
   { re: /\bdel\s+\/s/i,                     safe: "delete named files, not /s recursively" },
 ];
 
+// Same patterns as tools/validators/no_machine_paths.py (the CI guard): a drive path into a user
+// profile / dev folder, plain, `/` or JSON-escaped. Absolute launcher paths in .mcp.json broke the
+// art MCP on every other machine.
+const SEP = String.raw`(?:\\\\|\\|/)`;
+const MACHINE_PATH = [
+  new RegExp(String.raw`(?<![A-Za-z0-9_])[A-Za-z]:` + SEP + String.raw`(?:Users|dev|dev_world|Program Files|ProgramData)` + SEP, "i"),
+  new RegExp(String.raw`(?:\.\.` + SEP + String.raw`)+Users` + SEP, "i"),
+];
+
 function pathArg(args) {
   return args?.filePath ?? args?.path ?? args?.file ?? args?.target ?? args?.filename ?? null;
 }
@@ -79,6 +88,20 @@ export const GuardPlugin = async (ctx) => {
                 );
               }
             }
+          }
+        }
+
+        // 4 — machine-specific absolute paths into repo files (fails CI, breaks other machines)
+        if (tool === "write" || tool === "edit" || tool === "patch") {
+          const p = pathArg(args);
+          const content = contentArg(args);
+          const rel = p ? resolve(root, p).slice(root.length + 1).replace(/\\/g, "/") : "";
+          if (content && rel !== "tools/validators/no_machine_paths.py" && MACHINE_PATH.some((rx) => rx.test(String(content)))) {
+            throw raise(
+              `this repo from a machine-specific path (${p})`,
+              "make it repo-relative, or read it from an env var / gitignored local config (e.g. tools/mcp/config.local.json)",
+              "absolute user/dev paths fail tools/validators/no_machine_paths.py in CI and break the file on every other machine"
+            );
           }
         }
 

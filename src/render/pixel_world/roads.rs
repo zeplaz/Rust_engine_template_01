@@ -14,7 +14,7 @@ use super::terrain::MeshBuf;
 use crate::construction::ConstructionVisualRequests;
 use crate::gui::WorldPresentationMode;
 use crate::presentation::{
-    TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleVoxelMesh,
+    InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw, VehicleMeshState, VehicleVoxelMesh,
     VehicleVoxelMeshCatalog,
 };
 use crate::systems::navigation::RoadVehicleKinematics;
@@ -269,6 +269,10 @@ pub fn trail_along(points: &[Vec2], pos: Vec2, dir: Vec2, back: &[f32]) -> Vec<(
 }
 
 /// Stamp one U-1 voxel mesh into `buf` at a tactical tile pose (PLAN-3D-UNITS **U-2**).
+/// Stamp one vehicle mesh (local metres: x forward, y up, z right) at `tile_xz`, facing `heading`.
+/// Ground plane: metres → tiles (`1 / tm`); height: metres → display units (`upm`, the same
+/// units-per-metre as ground and buildings). Height was once added in raw metres, which drew a
+/// 3 m truck 48 m tall on a half-tile footprint and pushed clicks on it tiles past the truck.
 fn stamp_vehicle_voxel(
     buf: &mut MeshBuf,
     mesh: &VehicleVoxelMesh,
@@ -276,6 +280,7 @@ fn stamp_vehicle_voxel(
     heading: Vec2,
     base_h: f32,
     tm: f32,
+    upm: f32,
 ) {
     let inv = 1.0 / tm.max(1e-3);
     let forward = heading.normalize_or_zero();
@@ -286,11 +291,11 @@ fn stamp_vehicle_voxel(
         let ly = pos[1];
         let lz = pos[2];
         let tile = tile_xz + forward * (lx * inv) + right * (lz * inv);
-        let h = base_h + (ly - mesh.ground_contact_y);
+        let h = base_h + (ly - mesh.ground_contact_y) * upm;
         buf.positions.push(p3(tile.x, tile.y, h).to_array());
         let n = mesh.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
         // Rotate Y-up local normal into world (x right-handed with z = -tile_y).
-        let n_tile = forward * (n[0] * inv) + right * (n[2] * inv);
+        let n_tile = forward * n[0] + right * n[2];
         let n_w = Vec3::new(n_tile.x, n[1], -n_tile.y).normalize_or_zero();
         buf.normals.push(if n_w.length_squared() > 1e-8 {
             n_w.to_array()
@@ -395,7 +400,8 @@ pub(crate) fn sync_pixel_world_trucks(
         Option<&TruckVoxelDraw>,
         Option<&crate::entities::components::Waypoints>,
         Option<&RoadVehicleKinematics>,
-    )>,
+        Option<&ParkedHeading>,
+    ), Without<InDepotShed>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<TruckLayerState>,
@@ -414,6 +420,7 @@ pub(crate) fn sync_pixel_world_trucks(
         return;
     }
     let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let upm = ctx.field.units_per_metre.max(1e-4);
     let cull = GroundCullRect::from_camera(&ctx.cam, 4.0);
     const CAR_GAP: f32 = 0.95;
 
@@ -427,7 +434,7 @@ pub(crate) fn sync_pixel_world_trucks(
         (shade([0.45, 0.40, 0.34], 1.0, 1.0), shade([0.30, 0.27, 0.23], 1.0, 1.0)),
     ];
 
-    for (t, tp, voxel, wp, kin) in &trucks {
+    for (t, tp, voxel, wp, kin, parked) in &trucks {
         let pos = t.translation.truncate() / tm;
         if !cull.contains_point(pos) {
             continue;
@@ -435,7 +442,8 @@ pub(crate) fn sync_pixel_world_trucks(
         let route: Vec<Vec2> = wp
             .map(|w| w.points.iter().map(|p| *p / tm).collect())
             .unwrap_or_default();
-        let dir = vehicle_draw_heading(kin, &route, pos, tp.wagons > 0);
+        // Parked in a yard bay: nose along the bay, not along the last leg driven.
+        let dir = parked.map_or_else(|| vehicle_draw_heading(kin, &route, pos, tp.wagons > 0), |h| h.0);
         let family = voxel
             .map(|v| v.family_id.as_str())
             .unwrap_or("civ_truck_01");
@@ -454,6 +462,7 @@ pub(crate) fn sync_pixel_world_trucks(
                     heading,
                     base_h,
                     tm,
+                    upm,
                 );
             } else {
                 let (top, side) = colours[usize::from(grey_idx)];
@@ -618,10 +627,38 @@ mod tests {
             mesh_hash: 0,
         };
         let mut buf = MeshBuf::default();
-        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::new(10.0, 20.0), Vec2::X, 5.0, 16.0);
+        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::new(10.0, 20.0), Vec2::X, 5.0, 16.0, 1.0 / 16.0);
         assert_eq!(buf.indices, vec![0, 1, 2]);
         // Ground contact y → height 5.0; +2 m along heading → +2/16 tiles in x.
         assert!((buf.positions[0][1] - 5.0).abs() < 1e-4);
         assert!((buf.positions[1][0] - (10.0 + 2.0 / 16.0)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn stamp_vehicle_voxel_height_uses_display_units_not_metres() {
+        // A 3 m tall box must stand 3 m in display units (3/16 tile), not 3 tiles.
+        let mesh = VehicleVoxelMesh {
+            family_id: "t".into(),
+            state: VehicleMeshState::Empty,
+            seed: 1,
+            positions: vec![[0.0, 0.0, 0.0], [8.0, 0.0, 0.0], [8.0, 3.0, 2.5]],
+            normals: vec![[0.0, 1.0, 0.0]; 3],
+            colors: vec![[1.0, 0.0, 0.0, 1.0]; 3],
+            indices: vec![0, 1, 2],
+            sockets: vec![],
+            ground_contact_y: 0.0,
+            mesh_hash: 0,
+        };
+        let mut buf = MeshBuf::default();
+        stamp_vehicle_voxel(&mut buf, &mesh, Vec2::ZERO, Vec2::X, 1.0, 16.0, 1.0 / 16.0);
+        let top = buf.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert!((top - (1.0 + 3.0 / 16.0)).abs() < 1e-4, "top {top}");
+        // Length 8 m → 0.5 tile: height stays well under length, like a truck.
+        let len = buf.positions[1][0] - buf.positions[0][0];
+        assert!(top - 1.0 < len, "height {} vs length {len}", top - 1.0);
+        // Normals stay unit length.
+        for n in &buf.normals {
+            assert!((Vec3::from_array(*n).length() - 1.0).abs() < 1e-3);
+        }
     }
 }

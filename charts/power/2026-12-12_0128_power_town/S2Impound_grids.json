@@ -1,0 +1,97 @@
+{
+ "chart": "S2Impound_grids.png",
+ "title": "power_town · S2Impound — grids detail    2 grid(s), 2 live    served 9 / 9 MW    lines 10    xfmr 1    tripped 0    switches open 0    interconnect 0 MW",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label 'HV 9' x label 'HV 0'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "grid 0 · live · 9/9 MW (100%) · own 0  (+1 lines)",
+   "xlim": [
+    -0.45,
+    4.05
+   ],
+   "ylim": [
+    -1.15,
+    7.6
+   ],
+   "text": [
+    "Coal 9/280",
+    "sub1 9/120",
+    "xfmr1 7/10",
+    "L1 3/3",
+    "L2 3/3",
+    "L3 2/2",
+    "L4 1/1",
+    "HV 9",
+    "HV 0"
+   ]
+  },
+  {
+   "text": [
+    "HV 1 live · 3 open · 4 total Σ 9 MW",
+    "MV 1 live · 1 open · 2 total Σ 7 MW",
+    "LV 3 live · 1 open · 4 total Σ 9 MW"
+   ]
+  },
+  {
+   "title": "demand 9   served 9   shed 0 MW",
+   "xlabel": "MW",
+   "xlim": [
+    0.0,
+    413.66
+   ],
+   "ylim": [
+    -0.303,
+    0.303
+   ],
+   "text": [
+    "280 MW available"
+   ],
+   "categories": [
+    "Coal"
+   ]
+  },
+  {
+   "title": "grid 1 · live · 0/0 MW (0%)",
+   "xlim": [
+    -0.45,
+    4.05
+   ],
+   "ylim": [
+    -1.15,
+    2.05
+   ],
+   "text": [
+    "Hydro 0/0"
+   ]
+  },
+  {
+   "text": [
+    "no lines on this grid"
+   ]
+  },
+  {
+   "title": "demand 0   served 0   shed 0 MW",
+   "xlabel": "MW",
+   "xlim": [
+    0.0,
+    1.48
+   ],
+   "ylim": [
+    -0.303,
+    0.303
+   ],
+   "text": [
+    "0 MW available"
+   ],
+   "categories": [
+    "Hydro"
+   ]
+  }
+ ]
+}

@@ -27,6 +27,8 @@ pub struct RoadState {
     pub muddy: bool,
     /// Washed out or blast-broken surface (RD-10), short of closed.
     pub damaged: bool,
+    /// Broken through by a flood (RD-10 washed out): bare, scoured earth until rebuilt.
+    pub washed_out: bool,
 }
 
 /// Ribbon width (path units, same scale as the old fixed 8) for a tier and lane count.
@@ -65,7 +67,10 @@ fn mix(a: UiRgba, b: UiRgba, t: f32) -> UiRgba {
 #[must_use]
 pub fn road_color(tier: RoadTier, state: RoadState) -> UiRgba {
     let base = tier_color(tier);
-    if state.flooded {
+    if state.washed_out {
+        // The surface is gone: wet scoured earth with the road's own colour only as a trace.
+        mix(base, UiRgba::from_rgba_unmultiplied(92, 70, 48, 235), 0.85)
+    } else if state.flooded {
         mix(base, UiRgba::from_rgba_unmultiplied(50, 110, 210, 240), 0.7)
     } else if state.blocked {
         mix(base, UiRgba::from_rgba_unmultiplied(150, 60, 30, 240), 0.7)
@@ -351,7 +356,8 @@ impl RoadLookReads<'_, '_> {
         let condition = self.condition.as_deref();
         let muddy = muddy || id.is_some_and(|id| condition.is_some_and(|c| c.muddy(id)));
         let damaged = id.is_some_and(|id| condition.is_some_and(|c| c.damage(id) >= 0.3));
-        RoadState { flooded, blocked, congested, muddy, damaged }
+        let washed_out = id.is_some_and(|id| condition.is_some_and(|c| c.washed_out(id)));
+        RoadState { flooded, blocked, congested, muddy, damaged, washed_out }
     }
 
     /// Worn-ground tint tiles.
@@ -383,6 +389,7 @@ mod tests {
             RoadState { congested: true, ..default() },
             RoadState { muddy: true, ..default() },
             RoadState { damaged: true, ..default() },
+            RoadState { washed_out: true, ..default() },
         ] {
             assert_ne!(road_color(RoadTier::Gravel, s), base, "{s:?}");
         }

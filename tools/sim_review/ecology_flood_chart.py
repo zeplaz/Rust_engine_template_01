@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 from matplotlib.colors import ListedColormap  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
-from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
+from chart_out import charts_dir, savefig  # noqa: E402  (charts/<domain>/, kept in git)
 
 REPO = Path(__file__).resolve().parents[2]
 CODES = [".", "l", "f", "w", "d", "s", "b"]
@@ -110,7 +110,7 @@ def main() -> None:
                loc="lower center", ncol=7, fontsize=8, bbox_to_anchor=(0.5, -0.06))
     fig.suptitle(f"Stand state under flood ({block}x{block}-tile blocks, majority state)")
     p1 = out / f"{tag}ecology_flood_maps.png"
-    fig.savefig(p1, dpi=110, bbox_inches="tight")
+    savefig(fig, p1, close=False, dpi=110, bbox_inches="tight")
     plt.close(fig)
 
     hist = sec.get("maps_history") or []
@@ -128,7 +128,7 @@ def main() -> None:
             ax.imshow(hg[k][hy, hx], cmap=cmap, vmin=0, vmax=len(CODES) - 1, interpolation="nearest")
             ax.set_title(f"t{hist[k]['tick']} {hist[k]['eco_s'] / 86400.0:.1f} d", fontsize=8)
         fig.suptitle("Stand-state history (cropped to the flood area)")
-        fig.savefig(out / f"{tag}ecology_flood_history.png", dpi=100, bbox_inches="tight")
+        savefig(fig, out / f"{tag}ecology_flood_history.png", close=False, dpi=100, bbox_inches="tight")
         plt.close(fig)
 
     rows = sec["rows"]
@@ -156,7 +156,7 @@ def main() -> None:
             ax2.annotate(st, (tk, ax2.get_ylim()[1]), fontsize=7, rotation=90, va="top")
             last = st
     p2 = out / f"{tag}ecology_flood_counts.png"
-    fig.savefig(p2, dpi=110, bbox_inches="tight")
+    savefig(fig, p2, close=False, dpi=110, bbox_inches="tight")
     plt.close(fig)
     peak_w = max((r["drowned"] for r in rows), default=0)
     print(json.dumps({

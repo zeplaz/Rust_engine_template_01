@@ -305,6 +305,8 @@ pub fn dump_dam_flood_history_section(
     rows.push(json!({
         "tick": arm.tick,
         "eco_s": sim_time.0 as f64 / 1_000_000.0 + skip.0,
+        // Water clock (solver seconds): falls behind eco_s when the frame budget drops water time.
+        "water_s": field.as_deref().map(|f| f.elapsed_s),
         "stage": book.stage.as_str(),
         "mode": pick("mode"),
         "pool_stage_m": pick("pool_stage_m"),

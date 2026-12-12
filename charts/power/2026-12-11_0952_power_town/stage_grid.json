@@ -1,0 +1,32 @@
+{
+ "chart": "stage_grid.png",
+ "title": "power_town — power town stages (detail map)",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "text": [
+    "end @ tick 3158",
+    "1 grid(s) · 1 live served 9/9 MW shed 0 dark loads 1/5 plants 1 yards 2 xfmr 1 live lines HV 1 MV 1 LV 3 trip 0 sw-open…",
+    "HV=H MV=M LV=L"
+   ]
+  },
+  {
+   "title": "HV/MV skeleton + loads",
+   "xlim": [
+    3161.92,
+    6382.08
+   ],
+   "ylim": [
+    2600.998,
+    5415.002
+   ],
+   "text": [
+    "Coal 9"
+   ]
+  }
+ ]
+}

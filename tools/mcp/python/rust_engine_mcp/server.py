@@ -508,7 +508,8 @@ def sim_review_charts(dump: str = "debug_runs/sim_run_dump.json", label: str = "
     """Render matplotlib review charts from a sim dump into charts/<domain>/<label>/ (kept in git).
 
     domains: comma-separated subset of perf, dam_flood, logistics, ecology_flood, power, overview,
-    network, economy, chain, rail (empty = all the dump supports). Returns per-domain status and
+    network, economy, chain, rail, air_defense, construction, water_layers (empty = all the dump
+    supports). Returns per-domain status and
     chart paths; read the PNGs to review the run.
     """
     from rust_engine_mcp import sim_charts

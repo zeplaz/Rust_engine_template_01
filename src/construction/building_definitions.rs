@@ -136,6 +136,11 @@ pub struct BuildingDefinition {
     pub crest_m: Option<f32>,
     /// Optional dam kind token from JSON (`embankment` / `gravity` / `weir` / …).
     pub dam_kind: Option<String>,
+    /// Catalog description (player-facing tooltip text); empty when the file has none.
+    pub description: String,
+    /// Raw `utility_role` token (`nuclear`, `gas`, `solar`, `hydro`, `dam`, `substation`, …):
+    /// the kind of power building, kept for menus (the runtime role above folds plants together).
+    pub power_kind: Option<String>,
     /// Capability ids that must be unlocked before industrial activation.
     pub required_research_ids: Vec<String>,
 }
@@ -385,6 +390,8 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         district_style: None,
         crest_m: raw.crest_m.filter(|c| *c > 0.0),
         dam_kind: raw.dam_kind.clone(),
+        description: raw.description.clone(),
+        power_kind: raw.utility_role.clone(),
         required_research_ids: raw.required_research_ids.clone(),
     }
 }
@@ -446,6 +453,8 @@ fn register_mock_shapes_from_ron(registry: &mut BuildingDefinitionRegistry) {
             district_style: None,
             crest_m: None,
             dam_kind: None,
+            description: String::new(),
+            power_kind: None,
             required_research_ids: Vec::new(),
         };
         registry.by_id.insert(id, def);
@@ -493,6 +502,8 @@ fn register_pilot_catalog_from_ron(registry: &mut BuildingDefinitionRegistry) {
             district_style: pilot.district_style.clone(),
             crest_m: None,
             dam_kind: None,
+            description: String::new(),
+            power_kind: None,
             required_research_ids: Vec::new(),
         };
         registry.by_id.insert(def.id.clone(), def);
@@ -539,6 +550,8 @@ fn register_builtin_apartments(registry: &mut BuildingDefinitionRegistry) {
             district_style: None,
             crest_m: None,
             dam_kind: None,
+            description: String::new(),
+            power_kind: None,
             required_research_ids: Vec::new(),
         };
         registry.by_id.insert(def.id.clone(), def);

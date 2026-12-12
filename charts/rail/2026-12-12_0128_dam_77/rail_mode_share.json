@@ -1,0 +1,188 @@
+{
+ "chart": "rail_mode_share.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "Cement: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    63.0
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Chemicals: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    47.25
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Coal: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    36.75
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Concrete: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    1100.4
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Fuel: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    247.8
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Gravel: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    479.85
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Machinery: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    393.75
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Oil: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    226.8
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Steel: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    853.65
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Timber: rail 0% of unit-samples in flight",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    25.2
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  },
+  {
+   "title": "Water: rail 0% of unit-samples in flight",
+   "xlabel": "sim tick (s)",
+   "ylabel": "units",
+   "xlim": [
+    36.8,
+    14561.2
+   ],
+   "ylim": [
+    0.0,
+    73.5
+   ],
+   "legend": [
+    "rail",
+    "road"
+   ]
+  }
+ ]
+}

@@ -26,7 +26,7 @@ use crate::systems::fire::{SiteFireStage, SiteFireState};
 pub use formation_view::{
     FormationMemberPresentation, FormationWreck, FORMATION_VEHICLE_PX_MIN,
 };
-pub use truck_view::{TruckPresentation, TruckVoxelDraw};
+pub use truck_view::{InDepotShed, ParkedHeading, TruckPresentation, TruckVoxelDraw};
 pub use vehicle_atlas::{
     family_for_unit_kind, sprite_size_for_family, VehicleAtlasCatalog, VehicleLightingKey,
     VehicleLoadKey,
@@ -65,6 +65,7 @@ impl Plugin for PresentationAsmPlugin {
                     sync_plant_visual_from_mfg,
                     sync_site_visual_from_fire,
                     sync_truck_presentation,
+                    truck_view::park_trucks_in_yard_bays.after(sync_truck_presentation),
                     sync_formation_presentation,
                     spawn_formation_wrecks_system,
                     tick_formation_wrecks_system,

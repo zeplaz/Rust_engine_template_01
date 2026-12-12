@@ -1,0 +1,45 @@
+# PLAN-TRUCK-YARDS-v1 — parking lots and truck yards
+
+**Why:** trucks waiting at a depot stood on the junction its roads start from, stacked on each
+other. Depots need yards: paved lots with bays, joined to the road by a real road, where trucks
+park and queue. Players must be able to build and extend them.
+
+**Product stance (operator):** lots are paint-built like zones (drag tiles), cost materials like
+any works, show in 3D (paving, painted bays, kerb), and their way in is a real road, not an
+off-road ramp.
+
+## Status
+
+| Row | What | Status |
+|-----|------|--------|
+| **TY-1** | Automatic depot yard: pad beside each HQ, off the junction and its roads (`site_staging::attach_depot_yard_system`, `DepotYard` bays); legs start/end in it; Gravel driveway to the road through the link book (`CorridorLinkCommand::Driveway`); voxel layer `render/pixel_world/yards.rs` (slab, kerb, bay lines); standing trucks parked in bays (`truck_view::park_trucks_in_yard_bays`, `ParkedHeading`) | **IN CODE** — eye check on dam playcheck |
+| **TY-2** | **Lot paint tool**: `BuildTool::Lot` (build picker Roads → Yards, road sheet list). Drag a box (`construction/lots.rs`: `lot_paint_input_system`, `check_lot_ghost_system`); ghost in the yard layer (bays + lit kerb when it fits, red slab when not); rules: ≤ 12 tiles a side, not on water / road + verge / footprint / pad / yard; release → `LotPlanQueue` → `site_staging::lay_lot_plans_system` | **IN CODE** — no materials bill yet (lots are free); eye check open |
+| **TY-3** | **Extend a yard**: a plan that squares off a yard (same span, touching edge; `grown_box`) grows it — pad tiles and `DepotYard` re-laid over the union, levelled again; any other free plan is a standalone `TruckLot` with its own Gravel driveway | **IN CODE** |
+| **TY-4** | **Lots in logistics**: a depot parks trucks in its bays plus those of `TruckLot`s touching its yard (`site_bays`; truck view + yard card). Over capacity: idle trucks wait in the depot shed, hidden (`InDepotShed`; operator call 12-11, replaces the drawn shoulder queue). AI depots over capacity for 120 sim steps ask for one more row / column, a side per try (`ai_extend_full_yards_system`) | **IN CODE** |
+| **TY-5** | Works sites' laydown pads drawn as gravel pads with an edge (`yards::pad_tris`); no bays (they are not lots) | **IN CODE** |
+
+## Rules
+
+- Construction owns lot tiles and bays (`src/construction/`, one writer: `site_staging`); rendering
+  and presentation read them, never write.
+- Roads into lots enter through the plan queue (construction invariant 3) — the driveway link.
+- Narrow systems (≤ 8 params): tool input, validation, commit, bay layout and drawing are separate
+  systems.
+
+## Still open
+
+- Lot materials bill (gravel / concrete) through the works funnel; lots are laid at once today.
+- Freehand (non-box) lots; bays only run along x.
+
+## Related fixes landed with TY-1
+
+- Yard driveways start on the yard's own edge tile (`yard_way_in`): from the verge tile the link
+  counted as already joined and no driveway was ever laid.
+
+- Road search runs both ways along every edge (`routes::dijkstra_path_between_nodes`): return
+  legs used to miss sibling edges at junctions and drive a staircase beside the road.
+- Road vs cross-country is decided on the road's free-flow time with a 1.3× road preference
+  (`road_vehicles_motion::road_wins`, `TruckRoadNetwork::free_flow_time_s`): traffic chooses
+  between road routes, it never sends trucks into the trees.
+- Trucks on the same leg keep 13 m nose to nose; standing trucks at a site without a yard park in a
+  grid (`truck_view::space_out`).

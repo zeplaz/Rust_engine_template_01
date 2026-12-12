@@ -20,7 +20,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.patches import Rectangle  # noqa: E402
-from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
+from chart_out import charts_dir, savefig  # noqa: E402  (charts/<domain>/, kept in git)
 
 CONNECTED = "#2b6cb0"
 UNCONNECTED = "#dd6b20"
@@ -97,7 +97,7 @@ def main() -> None:
     fig.suptitle(a.title + "  (blue box = building connected, orange = not; filled node = powered)", fontsize=10)
     fig.tight_layout()
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(a.out, dpi=130)
+    savefig(fig, a.out, close=False, dpi=130)
     print(f"wrote {a.out}")
     for label, p in zip(labels, powers):
         print(f"  {label}: buildings={p.get('building_count')} connected={p.get('buildings_connected')} "

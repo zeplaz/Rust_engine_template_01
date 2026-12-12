@@ -24,7 +24,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
-from chart_out import charts_dir  # noqa: E402  (charts/<domain>/, kept in git)
+from chart_out import charts_dir, savefig  # noqa: E402  (charts/<domain>/, kept in git)
 
 SOURCE_COLOURS = {
     "Coal": "#4a5568", "Hydro": "#2b6cb0", "Solar": "#d69e2e", "Nuclear": "#805ad5",
@@ -207,7 +207,7 @@ def main() -> None:
     fig.legend(handles=handles, loc="upper center", ncol=len(handles), fontsize=8, frameon=False)
     fig.tight_layout(rect=(0, 0, 1, 0.97))
     a.out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(a.out, dpi=120)
+    savefig(fig, a.out, close=False, dpi=120)
     print(f"wrote {a.out}")
 
     kinds = sorted({k for _, fl, _ in runs for k in fl.get("supply_by_type_mw", {})})
@@ -234,7 +234,7 @@ def main() -> None:
         ax.grid(True, axis="y", lw=0.3, alpha=0.5)
     fig2.tight_layout()
     out2 = a.out.with_name(a.out.stem + "_by_source.png")
-    fig2.savefig(out2, dpi=120)
+    savefig(fig2, out2, close=False, dpi=120)
     print(f"wrote {out2}")
     for label, flow, _ in runs:
         live = [i for i in flow.get("islands", []) if i.get("plants")]

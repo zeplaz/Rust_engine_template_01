@@ -1,0 +1,55 @@
+{
+ "chart": "network_map.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "Network: 76 edges (busiest coloured by v/c, max 1.7), 8 link intents (green connected, orange open, red failed)",
+   "xlim": [
+    198.8,
+    401.2
+   ],
+   "ylim": [
+    325.8,
+    198.2
+   ]
+  },
+  {
+   "title": "peak v/c 17.842735290527344, peak time x6.67",
+   "xlim": [
+    0.0,
+    22.05
+   ],
+   "ylim": [
+    -0.84,
+    8.84
+   ],
+   "categories": [
+    "links connected",
+    "links failed",
+    "edges with traffic",
+    "junction edges",
+    "closed edges",
+    "works lines open",
+    "trains",
+    "hauls by rail",
+    "reverted to road"
+   ]
+  },
+  {
+   "ylabel": "v/c",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    1.748
+   ]
+  }
+ ]
+}

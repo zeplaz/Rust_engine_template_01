@@ -35,7 +35,7 @@ from matplotlib.patches import (  # noqa: E402
 )
 from scipy.spatial import ConvexHull, QhullError  # noqa: E402
 
-from chart_out import charts_dir  # noqa: E402
+from chart_out import charts_dir, savefig  # noqa: E402
 from power_flow_chart import (  # noqa: E402
     DEAD,
     ISLAND_COLOURS,
@@ -241,11 +241,41 @@ def _end_name(flow: dict, x: float, z: float, short: bool = False, tol: float = 
     return best
 
 
-def _callout(ax, x, z, text, color="#1a202c"):
+def _callout_text(ax, x, z, text, color="#1a202c"):
     return ax.text(
         x, z, text, fontsize=6.4, ha="center", va="center", color=color, zorder=8,
         bbox=dict(boxstyle="round,pad=0.16", fc="white", ec="#cbd5e0", lw=0.4, alpha=0.94),
     )
+
+
+def _dense_window(flow: dict, nodes: list[dict], aspect: float, cell: float = 450.0,
+                  min_points: int = 8) -> tuple[float, float, float, float] | None:
+    """(x0, x1, z0, z1) around the busiest `cell` m square of nodes / loads / plants / switches,
+    widened to the panel's `aspect` (width / height). None when nothing is crowded."""
+    pts = [(float(n["x"]), float(n["z"])) for n in nodes]
+    for key in ("loads", "plants", "switches", "yards"):
+        pts += [(float(o.get("x") or 0), float(o.get("z") or 0)) for o in flow.get(key) or []]
+    if len(pts) < min_points:
+        return None
+    counts: dict[tuple[int, int], int] = {}
+    for x, z in pts:
+        k = (int(x // cell), int(z // cell))
+        counts[k] = counts.get(k, 0) + 1
+    # Score each cell with its neighbours so a cluster on a cell edge still wins.
+    best = max(counts, key=lambda k: sum(counts.get((k[0] + i, k[1] + j), 0) for i in (-1, 0, 1) for j in (-1, 0, 1)))
+    cx, cz = (best[0] + 0.5) * cell, (best[1] + 0.5) * cell
+    near = [(x, z) for x, z in pts if abs(x - cx) <= cell * 1.5 and abs(z - cz) <= cell * 1.5]
+    if len(near) < min_points:
+        return None
+    xs, zs = [p[0] for p in near], [p[1] for p in near]
+    x0, x1, z0, z1 = min(xs), max(xs), min(zs), max(zs)
+    w, h = max(x1 - x0, 200.0) * 1.25, max(z1 - z0, 200.0) * 1.35
+    if w / h < aspect:
+        w = h * aspect
+    else:
+        h = w / aspect
+    mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
+    return (mx - w / 2, mx + w / 2, mz - h / 2, mz + h / 2)
 
 
 def _island_points(flow: dict, nodes: list[dict], iid) -> list[tuple[float, float]]:
@@ -293,9 +323,20 @@ def _flow_arrow(ax, x0, z0, x1, z1, color, scale: float) -> None:
     ))
 
 
-def _draw_map(ax, flow, power, nodes, islands, live_ids) -> None:
+def _draw_map(ax, flow, power, nodes, islands, live_ids, legend: bool = True,
+              quiet_box: tuple[float, float, float, float] | None = None,
+              view: tuple[float, float, float, float] | None = None) -> None:
+    """`quiet_box` (x0, x1, z0, z1): no callouts inside it (the zoom panel carries them).
+    `view`: fixed limits; callouts outside it are skipped."""
     _draw_island_fields(ax, flow, nodes, islands, live_ids)
     labels = []
+
+    def _callout(ax_, x, z, text, color="#1a202c"):
+        if quiet_box and quiet_box[0] <= x <= quiet_box[1] and quiet_box[2] <= z <= quiet_box[3]:
+            return None
+        if view and not (view[0] <= x <= view[1] and view[2] <= z <= view[3]):
+            return None
+        return _callout_text(ax_, x, z, text, color)
 
     buildings = (power or {}).get("buildings") or []
     for b in buildings:
@@ -435,22 +476,36 @@ def _draw_map(ax, flow, power, nodes, islands, live_ids) -> None:
         owners = isl.get("owners") or []
         own = f"  own {','.join(str(o) for o in owners)}" if owners else ""
         top = max(pts, key=lambda q: q[1])
-        ax.annotate(
-            f"grid {iid}  {served_i:.0f}/{demand_i:.0f} MW{own}",
-            (top[0], top[1]), xytext=(0, 16), textcoords="offset points",
-            fontsize=7.5, fontweight="bold", color="white", ha="center", zorder=9,
+        if view and not (view[0] <= top[0] <= view[1] and view[2] <= top[1] <= view[3]):
+            continue
+        # A plain text joins the label mover (first in line), so callouts cannot sit on it.
+        head = ax.text(
+            top[0], top[1] + 90, f"grid {iid}  {served_i:.0f}/{demand_i:.0f} MW{own}",
+            fontsize=7.5, fontweight="bold", color="white", ha="center", va="bottom", zorder=9,
             bbox=dict(boxstyle="round,pad=0.2", fc=col, ec="none"),
         )
+        labels.insert(0, head)
 
     xs = [p[0] for isl in islands for p in _island_points(flow, nodes, isl["id"])]
     zs = [p[1] for isl in islands for p in _island_points(flow, nodes, isl["id"])]
     for link in _links(flow):
         xs += [float(link[0]), float(link[2])]
         zs += [float(link[1]), float(link[3])]
-    x0, x1, z0, z1 = _span(xs, zs)
+    # Plants and loads off every grid (dark, no grid id) still belong on the map: their callouts
+    # were being pushed onto the map edge when they sat outside it.
+    for o in (flow.get("plants") or []) + (flow.get("loads") or []):
+        xs.append(float(o["x"]))
+        zs.append(float(o["z"]))
+    x0, x1, z0, z1 = view or _span(xs, zs)
     ax.set_xlim(x0, x1)
     ax.set_ylim(z0, z1)
-    ax.set_aspect("equal")
+    ax.set_aspect("equal", adjustable="datalim" if view else "box")
+    if quiet_box:
+        qx0, qx1, qz0, qz1 = quiet_box
+        ax.add_patch(Rectangle((qx0, qz0), qx1 - qx0, qz1 - qz0, fill=False, ec="#2d3748",
+                               lw=1.0, ls=(0, (4, 3)), zorder=9))
+        ax.annotate("labels in zoom below", (qx0, qz0), xytext=(2, -3), textcoords="offset points",
+                    va="top", fontsize=6.6, color="#2d3748", zorder=9)
     ax.set_xlabel("x (m)")
     ax.set_ylabel("z (m)")
     ax.grid(True, lw=0.3, alpha=0.35)
@@ -459,6 +514,7 @@ def _draw_map(ax, flow, power, nodes, islands, live_ids) -> None:
             0.5, 0.08, "no lines committed — each load is still its own dark grid",
             transform=ax.transAxes, ha="center", fontsize=9, color="#2d3748",
         )
+    labels = [t for t in labels if t is not None]
     if labels:
         # Prefer plants/yards; drop excess building/load callouts before adjustText.
         if len(labels) > MAX_ADJUST_LABELS:
@@ -498,9 +554,12 @@ def _draw_map(ax, flow, power, nodes, islands, live_ids) -> None:
             Patch(fill=False, ec="#2b6cb0", label="building on grid"),
             Patch(fill=False, ec="#dd6b20", linestyle=":", label="building off grid"),
         ]
+    if not legend:
+        return
+    # Legend outside the map (right edge of the map column is the gutter): never over a grid.
     ax.legend(
-        handles=handles, loc="upper left", fontsize=6.4, frameon=True, ncol=1,
-        facecolor="white", edgecolor="#cbd5e0", framealpha=0.94, borderpad=0.5,
+        handles=handles, loc="upper left", bbox_to_anchor=(0.0, -0.075), fontsize=6.4, frameon=True,
+        ncol=5, facecolor="white", edgecolor="#cbd5e0", framealpha=0.94, borderpad=0.5,
     )
 
 
@@ -724,6 +783,7 @@ def _schematic(ax, flow, nodes, edges, isl, live_ids) -> None:
     )
     edges_hidden = max(0, len(island_edges) - MAX_SCHEMATIC_EDGES)
     lanes: dict[tuple, int] = {}
+    edge_tags: dict[tuple[float, float], list] = {}
     for e in island_edges[:MAX_SCHEMATIC_EDGES]:
         a, b = closest(e["x0"], e["z0"]), closest(e["x1"], e["z1"])
         if a is None or b is None or a is b:
@@ -753,8 +813,16 @@ def _schematic(ax, flow, nodes, edges, isl, live_ids) -> None:
         else:
             ax.plot(mid, (y_bus + b["y"]) / 2, "x", color="#c53030", ms=6, mew=1.1, zorder=3)
         if e["voltage"] != "Low" or hot:
-            ax.text(mid, max(y_bus, b["y"]) + 0.12, f"{VOLT_SHORT.get(e['voltage'], '')} {e['mw']:.0f}",
-                    fontsize=6.6, ha="center", color="#9b2c2c" if hot else "#1a202c")
+            # Collected per spot: two lines leaving the same bus share one tag ("MV 8 + 2").
+            spot = (round(mid, 2), round(max(y_bus, b["y"]), 2))
+            edge_tags.setdefault(spot, []).append((VOLT_SHORT.get(e["voltage"], ""), e["mw"], hot))
+
+    for (tx, ty), tags in edge_tags.items():
+        volt = tags[0][0]
+        text = f"{volt} " + " + ".join(f"{mw:.0f}" for _, mw, _ in tags)
+        # Left of the riser, so the tag never sits on the vertical bus line.
+        ax.text(tx - 0.05, ty + 0.12, text, fontsize=6.6, ha="right",
+                color="#9b2c2c" if any(h for _, _, h in tags) else "#1a202c")
 
     height = max(len(plants[:3]), len(subs_show), len(xfmrs_show), len(loads_show), 1)
     ax.set_xlim(-0.45, 4.05)
@@ -792,7 +860,9 @@ def _bottlenecks_panel(ax, flow: dict) -> None:
         served = float(ld.get("served_mw") or 0)
         deficit = max(0.0, demand - served)
         if deficit > 0 or ld.get("shed"):
-            rows.append((f"L{i + 1}  grid {ld.get('island', '?')}", deficit, served <= 0 and demand > 0))
+            isl = ld.get("island")
+            rows.append((f"L{i + 1}  " + (f"grid {isl}" if isl is not None else "no grid"), deficit,
+                         served <= 0 and demand > 0))
     rows.sort(key=lambda r: -r[1])
     ax.set_title("unserved MW", fontsize=8, fontweight="bold", loc="left", color="#1a202c")
     if not rows:
@@ -926,23 +996,16 @@ def _draw_overview(flow: dict, title: str, out: Path, power: dict | None,
     """Page 1 — map + one spacious primary-grid card. Never share the right column."""
     primary, rest = _pick_primary(islands, live_ids)
     fig = plt.figure(figsize=(22.0, 16.0))
-    map_ax = fig.add_axes([0.03, 0.22, 0.48, 0.70])
-    _draw_map(map_ax, flow, power, nodes, islands, live_ids)
-    # Zoom inset on the primary grid so dense terraces stay readable.
-    if primary is not None:
-        pts = _island_points(flow, nodes, primary["id"])
-        if len(pts) >= 2:
-            xs, zs = [p[0] for p in pts], [p[1] for p in pts]
-            pad = max((max(xs) - min(xs)), (max(zs) - min(zs)), 120.0) * 0.12
-            zoom = fig.add_axes([0.03, 0.04, 0.48, 0.16])
-            _draw_map(zoom, flow, power, nodes, [primary], live_ids)
-            zoom.set_xlim(min(xs) - pad, max(xs) + pad)
-            zoom.set_ylim(min(zs) - pad, max(zs) + pad)
-            zoom.set_title(
-                f"grid {primary['id']} zoom",
-                fontsize=8.5, fontweight="bold", loc="left",
-            )
-            zoom.tick_params(labelsize=6.5)
+    zoom_rect = [0.03, 0.035, 0.48, 0.25]
+    window = _dense_window(flow, nodes, aspect=(zoom_rect[2] * 22.0) / (zoom_rect[3] * 16.0))
+    map_ax = fig.add_axes([0.03, 0.42, 0.48, 0.50])
+    _draw_map(map_ax, flow, power, nodes, islands, live_ids, quiet_box=window)
+    # Zoom on the densest cluster: its callouts live here, not on the overview map.
+    if window is not None:
+        zoom = fig.add_axes(zoom_rect)
+        _draw_map(zoom, flow, power, nodes, islands, live_ids, legend=False, view=window)
+        zoom.set_title("zoom: densest cluster (dashed box above)", fontsize=8.5, fontweight="bold", loc="left")
+        zoom.tick_params(labelsize=6.5)
 
     if primary is None:
         ax = fig.add_axes([0.55, 0.40, 0.40, 0.30])
@@ -958,8 +1021,8 @@ def _draw_overview(flow: dict, title: str, out: Path, power: dict | None,
             fig.add_axes([0.545, 0.42, 0.43, 0.48]),
             flow, nodes, edges, primary, live_ids,
         )
-        _line_rows(fig.add_axes([0.545, 0.30, 0.43, 0.10]), flow, primary["id"])
-        _bars(fig.add_axes([0.545, 0.18, 0.43, 0.10]), primary, live_ids)
+        _line_rows(fig.add_axes([0.545, 0.315, 0.43, 0.09]), flow, primary["id"])
+        _bars(fig.add_axes([0.545, 0.205, 0.43, 0.085]), primary, live_ids)
         if rest:
             extra = "   ".join(
                 f"grid {i['id']}: {float(i.get('served_mw') or 0):.0f}/"
@@ -967,21 +1030,22 @@ def _draw_overview(flow: dict, title: str, out: Path, power: dict | None,
                 for i in rest[:6]
             )
             fig.text(
-                0.545, 0.155,
+                0.545, 0.162,
                 f"+{len(rest)} more grid(s) on grids page — {extra}",
                 fontsize=8.5, color="#2d3748",
             )
 
-    _bottlenecks_panel(fig.add_axes([0.545, 0.04, 0.13, 0.10]), flow)
-    _line_loading_panel(fig.add_axes([0.695, 0.04, 0.13, 0.10]), flow)
-    _yard_loading_panel(fig.add_axes([0.845, 0.04, 0.13, 0.10]), flow)
+    # Tick labels hang left of each panel: leave them a gutter so they never sit on the panel before.
+    _bottlenecks_panel(fig.add_axes([0.585, 0.035, 0.10, 0.095]), flow)
+    _line_loading_panel(fig.add_axes([0.745, 0.035, 0.085, 0.095]), flow)
+    _yard_loading_panel(fig.add_axes([0.89, 0.035, 0.085, 0.095]), flow)
 
     fig.suptitle(
         f"{title}    {_title_bits(flow, islands, live_ids)}",
         fontsize=11, fontweight="bold", x=0.03, ha="left",
     )
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=140)
+    savefig(fig, out, close=False, dpi=140)
     plt.close(fig)
     print(f"wrote {out}")
 
@@ -991,30 +1055,37 @@ def _draw_grids_page(flow: dict, title: str, out: Path,
     """Page 2 — every island gets its own full-width band (never stacked into a barcode)."""
     if not islands:
         return
-    n = len(islands)
-    # ~3.2" per grid, floor at 10" so a single idle island still reads.
-    height = max(10.0, 3.4 * n + 1.2)
+    # Band height in inches grows with the rows the one-line draws (about 0.62" per load row),
+    # so a grid with 8 drops never squeezes its labels into each other.
+    def rows_of(isl) -> int:
+        n_loads = sum(1 for ld in flow.get("loads") or [] if ld.get("island") == isl["id"])
+        return max(3, min(n_loads, MAX_SCHEMATIC_LOADS))
+
+    bands = [max(3.6, 0.62 * rows_of(isl) + 1.8) for isl in islands]
+    head, foot, gap = 0.9, 0.3, 0.35
+    height = head + foot + sum(bands) + gap * (len(bands) - 1)
     fig = plt.figure(figsize=(20.0, height))
     fig.suptitle(
         f"{title} — grids detail    {_title_bits(flow, islands, live_ids)}",
-        fontsize=11, fontweight="bold", x=0.03, ha="left",
+        fontsize=11, fontweight="bold", x=0.03, ha="left", y=1 - 0.35 / height,
     )
-    top, bottom = 0.92, 0.04
-    span = top - bottom
-    band = span / n
-    gap = min(0.012, band * 0.08)
-    for i, isl in enumerate(islands):
-        y1 = top - i * band
-        y0 = y1 - band + gap
-        h = y1 - y0
+    top_in = height - head
+    for isl, band in zip(islands, bands):
+        y0_in = top_in - band
+        def frac(v_in: float) -> float:
+            return v_in / height
+        # One-line: the band less room for its title above and column labels below.
         _schematic(
-            fig.add_axes([0.04, y0 + h * 0.28, 0.55, h * 0.68]),
+            fig.add_axes([0.04, frac(y0_in + 0.45), 0.55, frac(band - 0.85)]),
             flow, nodes, edges, isl, live_ids,
         )
-        _line_rows(fig.add_axes([0.62, y0 + h * 0.42, 0.34, h * 0.50]), flow, isl["id"])
-        _bars(fig.add_axes([0.62, y0 + 0.01, 0.34, h * 0.36]), isl, live_ids)
+        # Right: trunk totals on top (1.5"), generation bars below (the rest), 0.5" apart.
+        bars_h = max(1.2, band - 1.5 - 0.5 - 0.7)
+        _line_rows(fig.add_axes([0.63, frac(y0_in + band - 1.6), 0.33, frac(1.4)]), flow, isl["id"])
+        _bars(fig.add_axes([0.63, frac(y0_in + 0.55), 0.33, frac(bars_h)]), isl, live_ids)
+        top_in = y0_in - gap
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=140)
+    savefig(fig, out, close=False, dpi=140)
     plt.close(fig)
     print(f"wrote {out}")
 
@@ -1232,7 +1303,7 @@ def _draw_roster_page(flow: dict, title: str, out: Path, islands: list[dict], li
     )
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=140)
+    savefig(fig, out, close=False, dpi=140)
     plt.close(fig)
     print(f"wrote {out}")
 
@@ -1242,6 +1313,12 @@ def draw(flow: dict, title: str, out: Path, power: dict | None = None) -> None:
     nodes, edges, islands = _prepare(flow)
     live_ids = [i["id"] for i in islands if i.get("plants")]
     _draw_overview(flow, title, out, power, nodes, edges, islands, live_ids)
+    try:  # interactive page next to the PNG (opt-in chart list; needs plotly)
+        from power_network_html import write as write_html
+
+        print(f"wrote {write_html(flow, title, out.with_suffix('.html'), power)}")
+    except ImportError:
+        pass
     if len(islands) > 1:
         grids_out = out.with_name(out.stem.replace("_network", "") + "_grids.png")
         if grids_out == out:

@@ -155,7 +155,9 @@ fn water_tint(depth01: f32, speed: f32, foam01: f32, shoreline: f32, rip: f32, s
 // END flow look
 
 // A texel draws water from this encoded depth up (`WET_R` in water_gpu.rs).
-const WET_R: f32 = 0.02;
+const WET_R: f32 = 0.054;
+// FA-6: reach (texels) of the wide look read, so colour and flow change over a few tiles.
+const LOOK_WIDE_TEXELS: f32 = 2.0;
 // A corner with no wet texel tucks this far under its lowest bed (`DRY_TUCK`).
 const DRY_TUCK: f32 = 1.0;
 // Thinnest water over a texel's own column, as a fraction of height_scale (`FILM_FRAC`).
@@ -247,10 +249,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
         discard;
     }
 
-    // Look inputs filter across texels (smooth depth ramp and flow field).
+    // Look inputs filter across texels (smooth depth ramp and flow field). FA-6: colour and flow
+    // are read over a few tiles, not one texel: a breach flood spreads 5-7 m deep beside a channel
+    // 12-20 m deep (one-tile step), and a one-texel read cut the colour ramp and the advected
+    // streaks along that line, so one body of water drew as two sheets meeting at a seam.
     let texel = sample_field(uv);
-    let depth01 = texel.r;
-    let flow = (texel.gb - vec2<f32>(0.5)) * 2.0;
+    let lw = vec2<f32>(LOOK_WIDE_TEXELS) / dims;
+    let wide = (texel * 2.0
+        + sample_field(uv + vec2<f32>(lw.x, 0.0)) + sample_field(uv - vec2<f32>(lw.x, 0.0))
+        + sample_field(uv + vec2<f32>(0.0, lw.y)) + sample_field(uv - vec2<f32>(0.0, lw.y))
+        + sample_field(uv + lw) + sample_field(uv - lw)
+        + sample_field(uv + vec2<f32>(lw.x, -lw.y)) + sample_field(uv + vec2<f32>(-lw.x, lw.y))) / 10.0;
+    // Dry taps read 0: near the shore the wide depth would thin out, so never below this texel's.
+    let depth01 = max(wide.r, texel.r * 0.7);
+    let flow = (wide.gb - vec2<f32>(0.5)) * 2.0;
     let speed = length(flow);
 
     let eps = vec2<f32>(1.5) / dims;

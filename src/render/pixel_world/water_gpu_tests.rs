@@ -259,3 +259,12 @@ fn water_anim_clock_caps_fast_forward_and_stops_on_pause() {
     c.advance(0.01, 1.0 / 30.0); // presentation clock wrapped
     assert!(c.secs > before && c.secs - before <= 1.0 / 30.0 + 1e-5);
 }
+
+#[test]
+fn sheet_and_minimap_share_the_wet_depth() {
+    // The 8-bit sqrt code the sheet starts drawing at lands within a code of WET_DEPTH_M.
+    let code = (WET_R * 255.0).ceil() / 255.0;
+    let d = code * code * crate::systems::water::DEPTH_SCALE_M;
+    let one_code = (2.0 * code / 255.0) * crate::systems::water::DEPTH_SCALE_M;
+    assert!((d - crate::systems::water::WET_DEPTH_M).abs() <= one_code, "sheet wet at {d} m");
+}

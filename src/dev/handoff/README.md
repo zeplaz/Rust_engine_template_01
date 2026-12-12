@@ -38,6 +38,7 @@ Each lane note has the state, numbered next steps, files and commands.
 | Chain supply (truck reserve, fleet growth vs demand, road to the front) | master | [chain_supply.md](chain_supply.md) | front formations supplied, construction served |
 | Worldgen power grid | master (merged 12-06) | [worldgen_power_grid.md](worldgen_power_grid.md) | worlds build a grid so power limits production |
 | Roads: auto LV service drop, full-width grading | master (merged 12-06) | [roads_lv_grading.md](roads_lv_grading.md) | every building powered and connected; real road earthworks |
+| Flood aftermath (roads, houses, dam wreck, erosion, water layers) | master | [flood_aftermath.md](flood_aftermath.md) | a flood leaves washed-out roads, wrecked houses, rubble and cut banks; every water layer tracked |
 | Rail v2 (RL-10 dump done or in progress → RL-2 blocks → RL-1 double track → RL-3 loops) | master (merged 12-06) | [rail_v2.md](rail_v2.md) + [`plan_rail_v2.md`](../plan_rail_v2.md) | signalled, double-track rail |
 
 All lanes are merged into master (12-06). The roads and worldgen branches both wrote the power-line commit; both building service drops and AI-built lines now go through `commit_power_segments`. The worldgen lane's seeded prebuilt-grid test is green. Fresh maps still start with no grid. `src/economy/logistics/orders/front_roads.rs` is wired into the logistics snapshot set, see the chain_supply note.

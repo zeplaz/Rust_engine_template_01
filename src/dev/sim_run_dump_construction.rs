@@ -30,12 +30,14 @@ type SiteRow<'a> = (
     Option<&'a DestructibleDamage>,
     Option<&'a SiteFootprint>,
     Option<&'a LogisticsOrderSiteId>,
+    Has<crate::construction::SiteStructuralRoles>,
 );
 
 /// Writes the `construction_sites` section.
 pub fn dump_construction_sites_section(
     arm: Res<SimDumpArm>,
     sites: Query<SiteRow>,
+    water: crate::systems::water::WaterTileProbe,
     mut clocks: Local<HashMap<u64, PhaseClock>>,
     mut dump: ResMut<SimRunDump>,
 ) {
@@ -53,7 +55,17 @@ pub fn dump_construction_sites_section(
     }
     let rows: Vec<_> = sites
         .iter()
-        .map(|(site, planned, stage, manifest, damage, fp, sid)| {
+        .map(|(site, planned, stage, manifest, damage, fp, sid, roles)| {
+            // Flood on the footprint: deepest water (m) and fastest current (m/s) over its tiles,
+            // and whether the site is wired to the flood damage check (structural roles).
+            // (against its walls too: the sim flows round a standing building).
+            let (depth, speed) = fp.map_or((0.0_f32, 0.0_f32), |f| {
+                let set: std::collections::HashSet<IVec2> = f.tiles.iter().copied().collect();
+                f.tiles.iter().fold((0.0_f32, 0.0_f32), |(d, v), t| {
+                    let (td, tv) = crate::construction::disaster_proxy::flood_at_footprint_tile(&water, *t, &set);
+                    (d.max(td), v.max(tv))
+                })
+            });
             let centre = fp.filter(|f| !f.tiles.is_empty()).map(|f| {
                 let s = f.tiles.iter().fold(Vec2::ZERO, |a, t| a + t.as_vec2());
                 let c = s / f.tiles.len() as f32 + Vec2::splat(0.5);
@@ -91,6 +103,7 @@ pub fn dump_construction_sites_section(
                 "materials": materials,
                 "ticks_in_phase": clock.map(|c| now.saturating_sub(c.since_tick)),
                 "ticks_by_phase": ticks_by_phase,
+                "flood": { "depth_max_m": depth, "speed_max_mps": speed, "planned": planned.is_some(), "roles": roles },
             })
         })
         .collect();

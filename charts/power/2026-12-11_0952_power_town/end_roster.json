@@ -1,0 +1,16 @@
+{
+ "chart": "end_roster.png",
+ "title": "power_town · end — roster detail    1 grid(s), 1 live    served 9 / 9 MW    lines 8    xfmr 1    tripped 0    switches open 0    interconnect 0 MW",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "text": [
+    "grid 0 [LIVE] 9.0/9.0 MW (100%) plants 1 loads 4 shed 0.0 own [0] supply Coal 86"
+   ]
+  }
+ ]
+}

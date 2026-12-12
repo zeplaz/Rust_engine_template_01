@@ -378,7 +378,9 @@ pub fn drain_script_steps(
         }
         ScenarioStep::SimAdvance { ticks } => {
             let ticks = ticks.max(0);
-            sim_control.steps_remaining = sim_control.steps_remaining.saturating_add(ticks);
+            // Wait for the clock only. `steps_remaining` is the operator's single-step while
+            // paused: queueing the advance there ran the scene straight through a player pause
+            // (sim clock, day cycle and trucks kept going one step a frame).
             if ticks > 0 {
                 host.advance_wait_until_steps = Some(tick.saturating_add(u64::from(ticks)));
             }

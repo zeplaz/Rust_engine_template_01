@@ -1,0 +1,123 @@
+{
+ "chart": "dam_line.png",
+ "title": "dam line: the water sim's barrier and the water across it",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {
+  "t4208": {
+   "wall_cells": 0,
+   "up_surface_max_m": 524.0701293945312,
+   "down_surface_max_m": 523.5779418945312,
+   "head_m": 0.4921875,
+   "damage_stage": "Intact"
+  },
+  "t20408": {
+   "wall_cells": 0,
+   "up_surface_max_m": 524.0814208984375,
+   "down_surface_max_m": 524.1604614257812,
+   "head_m": -0.07904052734375,
+   "damage_stage": "Collapsed"
+  },
+  "t36008": {
+   "wall_cells": 0,
+   "up_surface_max_m": 524.0814208984375,
+   "down_surface_max_m": 524.1604614257812,
+   "head_m": -0.07904052734375,
+   "damage_stage": "Collapsed"
+  }
+ },
+ "axes": [
+  {
+   "title": "tick 4208: Intact, integrity 1.00, breach flow 0 m3/s",
+   "xlabel": "tile across the river",
+   "ylabel": "height m",
+   "xlim": [
+    306.41,
+    332.59
+   ],
+   "ylim": [
+    420.949,
+    528.981
+   ],
+   "legend": [
+    "bed",
+    "sim barrier crest",
+    "water just upstream",
+    "water just downstream"
+   ]
+  },
+  {
+   "title": "tick 20408: Collapsed, integrity 0.24, breach flow 1200 m3/s",
+   "xlabel": "tile across the river",
+   "ylabel": "height m",
+   "xlim": [
+    306.41,
+    332.59
+   ],
+   "ylim": [
+    420.945,
+    529.075
+   ],
+   "legend": [
+    "bed",
+    "sim barrier crest",
+    "water just upstream",
+    "water just downstream"
+   ]
+  },
+  {
+   "title": "tick 36008: Collapsed, integrity 0.24, breach flow 1200 m3/s",
+   "xlabel": "tile across the river",
+   "ylabel": "height m",
+   "xlim": [
+    306.41,
+    332.59
+   ],
+   "ylim": [
+    420.945,
+    529.075
+   ],
+   "legend": [
+    "bed",
+    "sim barrier crest",
+    "water just upstream",
+    "water just downstream"
+   ]
+  },
+  {
+   "ylabel": "column integrity",
+   "xlim": [
+    306.41,
+    332.59
+   ],
+   "ylim": [
+    0.0,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "column integrity",
+   "xlim": [
+    306.41,
+    332.59
+   ],
+   "ylim": [
+    0.0,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "column integrity",
+   "xlim": [
+    306.41,
+    332.59
+   ],
+   "ylim": [
+    0.0,
+    1.05
+   ]
+  }
+ ]
+}

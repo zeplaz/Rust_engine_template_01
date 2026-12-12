@@ -40,6 +40,73 @@ pub struct TruckMotionLeg {
     /// Arc-length fraction used for drawing (may lead the order-sim tick fraction between ticks,
     /// and is re-projected when the route polyline swaps mid-leg).
     pub draw_fraction: f32,
+    /// Observed order-sim progress: last tick fraction seen, when it was seen (real seconds), the
+    /// fraction per real second between ticks, and the size of the last tick step. The drawing
+    /// moves at this rate, so it glides at any game speed; driving at `speed_mps` per real
+    /// second crawled at x10 and snapped forward at every tick (the truck stutter).
+    pub seen_fraction: f32,
+    pub seen_at_s: f32,
+    pub rate_per_s: f32,
+    pub tick_step: f32,
+}
+
+impl TruckMotionLeg {
+    #[must_use]
+    pub fn new(vehicle_id: VehicleId) -> Self {
+        Self {
+            vehicle_id,
+            leg_key: 0,
+            route_version: 0,
+            draw_fraction: 0.0,
+            seen_fraction: 0.0,
+            seen_at_s: -1.0,
+            rate_per_s: 0.0,
+            tick_step: 0.0,
+        }
+    }
+
+    /// A new leg: progress is learned again from its first two ticks.
+    pub fn forget_rate(&mut self, order_f: f32) {
+        self.seen_fraction = order_f;
+        self.seen_at_s = -1.0;
+        self.rate_per_s = 0.0;
+        self.tick_step = 0.0;
+    }
+
+    /// One presentation frame: learn the order-sim rate from tick-to-tick progress, glide at it,
+    /// stay within about one tick ahead, catch up smoothly when behind, never go backwards.
+    /// `fallback_rate` (fraction / real s) is used until two ticks have been seen.
+    pub fn glide(&mut self, order_f: f32, now_s: f32, dt: f32, fallback_rate: f32) {
+        const EPS: f32 = 1e-6;
+        if order_f + EPS < self.seen_fraction {
+            // New leg or re-projected route: start learning again.
+            self.forget_rate(order_f);
+            self.seen_at_s = now_s;
+        } else if self.seen_at_s < 0.0 {
+            // First frame on this leg: the time base starts now.
+            self.seen_fraction = order_f;
+            self.seen_at_s = now_s;
+        } else if order_f > self.seen_fraction + EPS {
+            let step = order_f - self.seen_fraction;
+            let span = (now_s - self.seen_at_s).max(1e-3);
+            let observed = step / span;
+            self.rate_per_s = if self.rate_per_s > 0.0 { self.rate_per_s * 0.6 + observed * 0.4 } else { observed };
+            self.tick_step = step;
+            self.seen_fraction = order_f;
+            self.seen_at_s = now_s;
+        }
+        let rate = if self.rate_per_s > 0.0 { self.rate_per_s } else { fallback_rate };
+        let mut f = self.draw_fraction + rate * dt;
+        // Behind the sim (first frames, a stall, a missed tick): close the gap over ~0.25 s
+        // instead of snapping.
+        if f < order_f {
+            f += (order_f - f) * (dt * 4.0).min(1.0);
+        }
+        // Lead at most one tick step (a default while the step is unknown).
+        let lead = if self.tick_step > 0.0 { self.tick_step } else { 0.05 };
+        f = f.min((order_f + lead).min(1.0));
+        self.draw_fraction = f.max(self.draw_fraction.min(1.0)).min(1.0);
+    }
 }
 
 /// Reused NAV-04 node array for truck tile path queries (sole writer: [`plan_site_leg_routes_system`]).
@@ -277,7 +344,7 @@ fn bank_toward(
 fn site_unload_tile(
     centre_t: Vec2,
     toward_t: Vec2,
-    site: Option<(&crate::strategic::SiteFootprint, Option<&crate::construction::site_staging::SiteStagingArea>)>,
+    site: Option<(Option<&crate::strategic::SiteFootprint>, Option<&crate::construction::site_staging::SiteStagingArea>)>,
     field: Option<&super::offroad_speed::OffroadSpeedField>,
 ) -> Vec2 {
     if let (Some((_, Some(area))), Some(field)) = (site, field) {
@@ -285,7 +352,7 @@ fn site_unload_tile(
             return area.centre;
         }
     }
-    site_approach_tile(centre_t, toward_t, site.map(|(fp, _)| fp), field)
+    site_approach_tile(centre_t, toward_t, site.and_then(|(fp, _)| fp), field)
 }
 
 /// Whether a route (tile-unit waypoints, straight between them) crosses any of `tiles`.
@@ -517,12 +584,17 @@ pub(crate) fn unreachable_retry_steps(failed_plans: u32, roads_changed: bool) ->
 const SPEED_REFRESH_STEPS: u64 = 600;
 /// Truck speed (m/s) the planner compares road and off-road routes at.
 const PLAN_REF_TRUCK_MPS: f32 = 12.0;
+/// A cross-country path must be this much quicker than the road route to be driven instead:
+/// drivers keep to the road unless leaving it clearly pays (a few seconds saved by cutting
+/// through the trees beside the road looked like trucks wandering off it).
+const ROAD_PREFERENCE: f32 = 1.3;
 /// Most site pairs kept; past this the least recently driven pairs are dropped. (Pruning by age
 /// emptied the book under time skip, so idle pairs lost their measured trip time — R-1.)
 const LEG_BOOK_CAP: usize = 512;
 
-/// The route a truck drives between two sites (tile units): the faster of the built-road route
-/// and the cross-country path, by time at [`PLAN_REF_TRUCK_MPS`].
+/// The route a truck drives between two sites (tile units): the built-road route unless the
+/// cross-country path is [`ROAD_PREFERENCE`] times quicker than the road when clear (by time at
+/// [`PLAN_REF_TRUCK_MPS`]; traffic never sends trucks off the road).
 ///
 /// `None` = unreachable (no road and no land path). Callers must **not** invent a crawl stub —
 /// that used to floor to 0.1 m/s in [`TruckRoute::time_s`] and finish in ~8 s, then snap.
@@ -547,16 +619,27 @@ fn plan_leg_route(
     } else {
         None
     };
-    match planner.roads.route(forecast, depart_tick, from_t, to_t, PLAN_REF_TRUCK_MPS, field) {
-        Some(road)
-            if cross_country
-                .as_ref()
-                .is_none_or(|cc| road.time_s(PLAN_REF_TRUCK_MPS) < cc.time_s(PLAN_REF_TRUCK_MPS)) =>
-        {
-            Some(road)
-        }
-        _ => cross_country,
+    let road = planner.roads.route(forecast, depart_tick, from_t, to_t, PLAN_REF_TRUCK_MPS, field);
+    let (Some(road), Some(cc)) = (road.as_ref(), cross_country.as_ref()) else {
+        return road.or(cross_country);
+    };
+    // Traffic picks between road routes, never road vs trees: compare the road when clear.
+    let road_clear_s = planner
+        .roads
+        .free_flow_time_s(forecast, depart_tick, from_t, to_t, PLAN_REF_TRUCK_MPS, field)
+        .unwrap_or_else(|| road.time_s(PLAN_REF_TRUCK_MPS));
+    if road_wins(road_clear_s, cc.time_s(PLAN_REF_TRUCK_MPS)) {
+        Some(road.clone())
+    } else {
+        cross_country
     }
+}
+
+/// Whether the road route (`road_s`) is driven over a cross-country path (`cross_s`), both in
+/// seconds: the road wins unless cross-country is [`ROAD_PREFERENCE`] times quicker.
+#[must_use]
+pub(crate) fn road_wins(road_s: f32, cross_s: f32) -> bool {
+    road_s <= cross_s * ROAD_PREFERENCE
 }
 
 /// An off-road polyline timed over the speed field: each stretch capped at the off-road speed ×
@@ -605,8 +688,9 @@ pub fn plan_site_leg_routes_system(
     clock: Option<Res<SimStepClock>>,
     mut planner: TruckLegPlanner,
     mut book: ResMut<SiteLegRouteBook>,
+    // Site footprint and laydown pad / depot yard (a depot has a yard but no footprint).
     footprints: Query<(
-        &crate::strategic::SiteFootprint,
+        Option<&crate::strategic::SiteFootprint>,
         Option<&crate::construction::site_staging::SiteStagingArea>,
     )>,
 ) {
@@ -863,6 +947,9 @@ pub fn sync_truck_motion_waypoints_system(
         } else {
             None
         };
+        if leg.leg_key != key {
+            leg.forget_rate(order_f);
+        }
         leg.leg_key = key;
         leg.route_version = version;
         leg.draw_fraction = reprojected.unwrap_or(order_f);
@@ -882,16 +969,22 @@ pub fn sync_truck_motion_waypoints_system(
 /// Sole writer of [`TruckMotionLeg::draw_fraction`] outside waypoint re-sync.
 pub fn advance_truck_draw_fraction_system(
     time: Res<Time>,
+    ctrl: Option<Res<SimControlState>>,
     sim: Option<Res<LogisticsOrderSimRes>>,
     mut q: Query<(&mut TruckMotionLeg, &Waypoints)>,
 ) {
     let Some(sim) = sim else {
         return;
     };
+    // Paused: trucks hold where they are drawn (the glide runs on wall time, the sim does not).
+    if ctrl.is_some_and(|c| !c.should_tick()) {
+        return;
+    }
     let dt = time.delta_secs().clamp(0.0, 0.25);
     if dt <= 0.0 {
         return;
     }
+    let now_s = time.elapsed_secs();
     for (mut leg, wp) in &mut q {
         let Some(v) = sim.sim.vehicles.get(&leg.vehicle_id) else {
             continue;
@@ -899,27 +992,85 @@ pub fn advance_truck_draw_fraction_system(
         if leg.leg_key != truck_leg_key(v) || wp.points.len() < 2 {
             continue;
         }
-        let (order_f, total) = match &v.phase {
-            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => (l.fraction(), l.total),
+        let order_f = match &v.phase {
+            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => l.fraction(),
             _ => continue,
         };
-        // Order tick jumped ahead (aggregate cadence / multi-due): snap up.
-        if order_f > leg.draw_fraction {
-            leg.draw_fraction = order_f;
-        }
         let len_m = polyline_length(&wp.points);
         if len_m < 1e-3 {
             continue;
         }
-        let speed = v.speed_mps.max(0.1);
-        leg.draw_fraction = (leg.draw_fraction + dt * speed / len_m).min(1.0);
-        // Cap lead to about one order tick so we never finish the trip before the sim.
-        let tick_span = if total == 0 {
-            0.05
-        } else {
-            (1.0 / total as f32).clamp(0.02, 0.25)
-        };
-        leg.draw_fraction = leg.draw_fraction.min((order_f + tick_span).min(1.0));
+        let fallback = v.speed_mps.max(0.1) / len_m;
+        leg.glide(order_f, now_s, dt, fallback);
+    }
+}
+
+#[cfg(test)]
+mod glide_tests {
+    #[test]
+    fn road_wins_unless_cross_country_is_clearly_quicker() {
+        use super::road_wins;
+        assert!(road_wins(100.0, 120.0));
+        assert!(road_wins(120.0, 100.0), "a few seconds saved is not worth leaving the road");
+        assert!(!road_wins(200.0, 100.0), "a long detour on the road loses");
+    }
+
+    use super::*;
+
+    /// Order sim ticks every 0.5 s real (x10 game speed), 0.05 of the leg per tick; frames 60 Hz.
+    fn run(frames: usize) -> Vec<f32> {
+        let mut leg = TruckMotionLeg::new(VehicleId(1));
+        let dt = 1.0 / 60.0;
+        let mut out = Vec::new();
+        for i in 0..frames {
+            let now = i as f32 * dt;
+            let order_f = ((now / 0.5).floor() * 0.05).min(1.0);
+            leg.glide(order_f, now, dt, 0.001);
+            out.push(leg.draw_fraction);
+        }
+        out
+    }
+
+    #[test]
+    fn glides_at_the_sims_pace_without_snaps_or_stalls() {
+        let f = run(60 * 8);
+        // After learning (2 s), every frame moves forward by about the same amount: no frame jumps
+        // more than 3x the typical step, and none stands still.
+        let steps: Vec<f32> = f.windows(2).skip(120).map(|w| w[1] - w[0]).collect();
+        let mean = steps.iter().sum::<f32>() / steps.len() as f32;
+        assert!(mean > 0.0);
+        for s in &steps {
+            assert!(*s >= 0.0, "went backwards");
+            assert!(*s < mean * 3.0, "snap {s} vs mean {mean}");
+            assert!(*s > mean * 0.2, "stall {s} vs mean {mean}");
+        }
+    }
+
+    #[test]
+    fn stays_near_the_sim_and_never_leads_by_more_than_a_tick() {
+        let dt = 1.0 / 60.0;
+        let mut leg = TruckMotionLeg::new(VehicleId(1));
+        for i in 0..(60 * 6) {
+            let now = i as f32 * dt;
+            let order_f = ((now / 0.5).floor() * 0.05).min(1.0);
+            leg.glide(order_f, now, dt, 0.001);
+            assert!(leg.draw_fraction <= order_f + 0.05 + 1e-4);
+            if now > 2.0 {
+                assert!(leg.draw_fraction >= order_f - 0.05, "lagging {} vs {order_f}", leg.draw_fraction);
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_leg_starts_over() {
+        let mut leg = TruckMotionLeg::new(VehicleId(1));
+        leg.draw_fraction = 0.9;
+        leg.glide(0.9, 10.0, 0.016, 0.01);
+        leg.forget_rate(0.0);
+        leg.draw_fraction = 0.0;
+        leg.glide(0.0, 10.1, 0.016, 0.01);
+        assert!(leg.draw_fraction < 0.01);
+        assert_eq!(leg.rate_per_s, 0.0);
     }
 }
 

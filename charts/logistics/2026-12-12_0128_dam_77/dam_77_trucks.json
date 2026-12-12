@@ -1,0 +1,202 @@
+{
+ "chart": "dam_77_trucks.png",
+ "title": "",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label 'replan' x label 'recall'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "truck #1: 0 samples still on a bridge (of 1 on a bridge); last pos (301.5, 213.9) phase idle",
+   "ylabel": "truck #1\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -17.464,
+    366.738
+   ]
+  },
+  {
+   "title": "truck #2: 0 samples still on a bridge (of 0 on a bridge); last pos (281.5, 285.5) phase idle",
+   "ylabel": "truck #2\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -3.393,
+    71.263
+   ]
+  },
+  {
+   "title": "truck #3: 14 samples still on a bridge (of 15 on a bridge); last pos (297.8, 215.1) phase idle",
+   "ylabel": "truck #3\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -20.546,
+    431.467
+   ]
+  },
+  {
+   "title": "truck #4: 0 samples still on a bridge (of 0 on a bridge); last pos (309.9, 260.5) phase idle",
+   "ylabel": "truck #4\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -25.42,
+    533.814
+   ]
+  },
+  {
+   "title": "truck #5: 800 samples still on a bridge (of 805 on a bridge); last pos (320.5, 236.5) phase idle",
+   "ylabel": "truck #5\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -7.398,
+    155.356
+   ],
+   "text": [
+    "replan",
+    "recall"
+   ]
+  },
+  {
+   "title": "truck #6: 0 samples still on a bridge (of 3 on a bridge); last pos (291.7, 217.0) phase idle",
+   "ylabel": "truck #6\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -17.401,
+    365.412
+   ]
+  },
+  {
+   "title": "truck #7: 6 samples still on a bridge (of 9 on a bridge); last pos (292.1, 217.0) phase idle",
+   "ylabel": "truck #7\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -89.412,
+    1877.657
+   ]
+  },
+  {
+   "title": "truck #8: 0 samples still on a bridge (of 1 on a bridge); last pos (276.4, 217.6) phase idle",
+   "xlabel": "sim tick (1 tick = 1 sim s)",
+   "ylabel": "truck #8\nkm/h",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -2.753,
+    57.804
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  },
+  {
+   "ylabel": "leg fraction",
+   "xlim": [
+    3028.25,
+    14418.75
+   ],
+   "ylim": [
+    -0.05,
+    1.05
+   ]
+  }
+ ]
+}

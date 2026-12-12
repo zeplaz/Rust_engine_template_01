@@ -56,6 +56,28 @@ pub fn flood_column_integrity(depth_m: f32, speed_mps: f32) -> f32 {
     (1.0 - ((effective - FLOOD_FOUNDATION_DEPTH_M) / 2.0).clamp(0.0, 1.0)).clamp(0.0, 1.0)
 }
 
+/// Water a footprint tile `t` stands in: the deepest water (m) and fastest current (m/s) on the
+/// tile and on its outside neighbours. The water sim treats a standing building as an obstacle
+/// (DW-4: it flows round it until it tops the roof), so the building's own tiles read dry while a
+/// flood presses on its walls; the load comes from the water against them.
+pub fn flood_at_footprint_tile(
+    water: &WaterTileProbe,
+    t: IVec2,
+    footprint: &std::collections::HashSet<IVec2>,
+) -> (f32, f32) {
+    let mut depth = water.depth_m(t);
+    let mut speed = water.flow(t).length();
+    for d in [IVec2::X, IVec2::NEG_X, IVec2::Y, IVec2::NEG_Y] {
+        let n = t + d;
+        if footprint.contains(&n) {
+            continue;
+        }
+        depth = depth.max(water.depth_m(n));
+        speed = speed.max(water.flow(n).length());
+    }
+    (depth, speed)
+}
+
 /// Columns only take the VD-4 flow term (breach wave); standing depth still hits Foundations
 /// first so the span cascade remains the still-water path.
 #[must_use]
@@ -106,13 +128,13 @@ pub fn flood_foundation_integrity_proxy_system(
 
         let mut wet_load_bearing = 0u32;
         let mut max_effective = 0.0f32;
+        let set: std::collections::HashSet<IVec2> = fp.tiles.iter().copied().collect();
 
         if let Some(mut cols) = columns {
             cols.ensure_len(fp.tiles.len().max(n));
             for i in 0..n {
                 let t = fp.tiles[i];
-                let depth = water.depth_m(t);
-                let speed = water.flow(t).length();
+                let (depth, speed) = flood_at_footprint_tile(&water, t, &set);
                 if !role_takes_flood_at(roles.roles[i], speed) {
                     continue;
                 }
@@ -168,8 +190,7 @@ pub fn flood_foundation_integrity_proxy_system(
             let mut wet_tiles: Vec<IVec2> = Vec::new();
             for i in 0..n {
                 let t = fp.tiles[i];
-                let d = water.depth_m(t);
-                let speed = water.flow(t).length();
+                let (d, speed) = flood_at_footprint_tile(&water, t, &set);
                 if !role_takes_flood_at(roles.roles[i], speed) {
                     continue;
                 }
@@ -295,6 +316,22 @@ mod tests {
         let id = e.id();
         app.add_systems(Update, flood_foundation_integrity_proxy_system);
         (app, id)
+    }
+
+    /// The water sim flows round a standing building, so its own tile reads dry: deep water
+    /// against its walls still brings it down.
+    #[test]
+    fn a_flood_against_the_walls_brings_down_a_dry_floored_house() {
+        let (mut app, _) = flooded_app(Some("factory_light_v1"), false);
+        {
+            let mut f = app.world_mut().resource_mut::<SurfaceWaterField>();
+            let i = f.idx(1, 1);
+            f.depth_m[i] = 0.0; // the obstacle cell itself
+        }
+        for _ in 0..8 {
+            app.update();
+        }
+        assert!(!app.world().resource::<StructuralCollapseQueue>().tiles.is_empty(), "the flood round it fells it");
     }
 
     /// CLOSE-D1: ordinary buildings still fail on a deep wet foundation.

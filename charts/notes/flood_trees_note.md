@@ -17,8 +17,8 @@ water goes down they stay dead: bare brown-to-grey snags and fallen logs, never 
   armed. That is a scenario/logistics progress problem, not ecology.
 - Run used here: scratch scenario `dam_flood_ecoflood.scenario.ron` (DF1 map, `InstallBarrier`
   z=320 crest 20 m instead of building the dam, then 240 s skip fill, then 24000 s × 130 skip
-  (~36 d), breach, then 3600 s × 50 skip recession). Copy at
-  `C:\Users\oz\AppData\Local\Temp\claude\s\372510585436\scratchpad\dam_flood_ecoflood.scenario.ron`.
+  (~36 d), breach, then 3600 s × 50 skip recession). It was
+  a scratch copy, `dam_flood_ecoflood.scenario.ron` (not kept in the repo).
   Launched with `FLOOD_ECO_CAPTURE=1 python tools/sim_review/playcheck.py --scene dam --scenario <that> --ticks 2700 --secs 1200 --min-secs 0 --frame 1500`.
 - Counts: flooded-alive rose to 524 → drowned 545 after the skip → after the breach 424 dead
   exposed, 91 still drowned under the leftover pool. 229 downstream stands were wetted briefly

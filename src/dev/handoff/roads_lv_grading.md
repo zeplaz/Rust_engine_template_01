@@ -41,7 +41,7 @@ Merged to master (12-06) with the worldgen power-grid lane. Both building servic
 ## Commands (one heavy job at a time on this 16 GB PC; run in the background)
 
 ```powershell
-$env:CARGO_TARGET_DIR="C:\dev_world\gitstuff\Rust_engine_template_01\target"
+$env:CARGO_TARGET_DIR="target"
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib --features fast_dev -- service_drop power_lines driveway building_attach corridor_grading
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```

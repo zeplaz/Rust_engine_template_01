@@ -32,7 +32,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 
-from chart_out import charts_dir, save  # noqa: E402
+from chart_out import charts_dir, save, savefig  # noqa: E402
 
 TILE_M = 16.0
 SIM_S_PER_TICK = 1.0
@@ -278,7 +278,7 @@ def chart_cascade(path: Path, label: str, out: Path | None) -> Path:
     fig.tight_layout(rect=(0, 0, 1, 0.955 - 0.018 * len(notes)))
     if out:
         out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(out, dpi=110, bbox_inches="tight")
+        savefig(fig, out, close=False, dpi=110, bbox_inches="tight")
         plt.close(fig)
         return out
     return save(fig, "chain", "cascade.png", label=label)
@@ -611,7 +611,7 @@ def chart_supply(path: Path, label: str, out: Path | None) -> Path:
                  fontsize=11)
     if out:
         out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(out, dpi=110, bbox_inches="tight")
+        savefig(fig, out, close=False, dpi=110, bbox_inches="tight")
         plt.close(fig)
         return out
     return save(fig, "chain", "supply_map.png", label=label)

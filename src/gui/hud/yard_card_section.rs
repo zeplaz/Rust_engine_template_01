@@ -1,6 +1,7 @@
-//! RD-7 freight-yard section of the site card: the yard's trains (busy / idle / held at a signal),
-//! its stock of train materials and a "Build train" button (one order request; the order sim
-//! debits the materials or rejects). Presentation only.
+//! Yard section of the site card. A freight yard (RD-7): its trains (busy / idle / held at a
+//! signal), its stock of train materials and a "Build train" button (one order request; the order
+//! sim debits the materials or rejects). A depot's truck yard (TY-1): bays in use of its capacity,
+//! trucks waiting over capacity, size. Presentation only.
 
 use bevy::prelude::*;
 
@@ -21,10 +22,66 @@ pub struct YardCardText;
 #[derive(Component)]
 pub struct YardBuildTrainButton;
 
-/// The focused site's order-sim id when it is a freight yard.
-fn focused_yard(focus: &HudLogisticsFocus, ids: &Query<&LogisticsOrderSiteId>, snap: &LogisticsOrdersSnapshot) -> Option<SiteId> {
-    let id = ids.get(focus.tracked_entity?).ok()?.0;
-    snap.site(id).filter(|s| s.role == SiteRole::Yard).map(|s| s.id)
+/// Which yard the focused site has: a rail freight yard, or a depot's truck yard (its capacity).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum YardKind {
+    Freight,
+    Trucks { capacity: usize },
+}
+
+/// Focused site's ids, the depot truck yard it may have, and the truck lots that park for yards
+/// they touch (TY-4).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct YardIds<'w, 's> {
+    ids: Query<
+        'w,
+        's,
+        (&'static LogisticsOrderSiteId, Option<&'static crate::construction::site_staging::DepotYard>),
+        Without<crate::construction::site_staging::TruckLot>,
+    >,
+    lots: Query<'w, 's, &'static crate::construction::site_staging::DepotYard, With<crate::construction::site_staging::TruckLot>>,
+}
+
+/// The focused site's order-sim id and yard kind, when it is a freight yard or has a truck yard
+/// (capacity: its bays plus those of lots touching it).
+fn focused_yard(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrdersSnapshot) -> Option<(SiteId, YardKind)> {
+    let (id, lot) = ids.ids.get(focus.tracked_entity?).ok()?;
+    let site = snap.site(id.0)?;
+    match (site.role, lot) {
+        (SiteRole::Yard, _) => Some((site.id, YardKind::Freight)),
+        (SiteRole::Depot, Some(lot)) => Some((
+            site.id,
+            YardKind::Trucks { capacity: crate::construction::site_staging::site_bays(lot, ids.lots.iter()).len() },
+        )),
+        _ => None,
+    }
+}
+
+/// Truck yard readout: bays in use of capacity, trucks waiting over it, trucks out on the road.
+#[must_use]
+pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, capacity: usize) -> String {
+    let road = || snap.vehicles.iter().filter(|v| !v.rail);
+    let parked = road().filter(|v| v.at == depot && matches!(v.phase, "idle" | "loading" | "unloading")).count();
+    let out = road().filter(|v| (v.from == depot || v.to == depot) && !matches!(v.phase, "idle" | "loading" | "unloading")).count();
+    let site = snap.site(depot);
+    let mut stock: Vec<_> = site.map(|s| s.stock.iter().filter(|r| r.on_hand > 0).collect()).unwrap_or_default();
+    stock.sort_by(|a, b| b.on_hand.cmp(&a.on_hand).then(a.cargo.cmp(&b.cargo)));
+    let stored = if stock.is_empty() {
+        "Storage: empty".to_owned()
+    } else {
+        let rows: Vec<String> = stock.iter().map(|r| format!("  {:<12} {:>6} {}", r.cargo, r.on_hand, r.unit)).collect();
+        format!("Storage ({} kinds):\n{}", stock.len(), rows.join("\n"))
+    };
+    format!(
+        "Yard of: {}\nBays: {} / {} in use ({} free)\nWaiting for a bay: {}\nTrucks out on the road: {}\n{}",
+        site.map_or("?", |s| s.name.as_str()),
+        parked.min(capacity),
+        capacity,
+        capacity.saturating_sub(parked),
+        parked.saturating_sub(capacity),
+        out,
+        stored
+    )
 }
 
 /// Yard readout lines.
@@ -52,7 +109,7 @@ pub fn yard_lines(snap: &LogisticsOrdersSnapshot, yard: SiteId) -> String {
 pub fn sync_yard_card_section_system(
     mut commands: Commands,
     focus: Res<HudLogisticsFocus>,
-    ids: Query<&LogisticsOrderSiteId>,
+    ids: YardIds,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
     card: Query<Entity, With<crate::gui::hud::plant_info_card::FacilityInfoCardRoot>>,
     sections: Query<(Entity, &YardCardSection)>,
@@ -62,16 +119,19 @@ pub fn sync_yard_card_section_system(
     let Some(snapshot) = snapshot else {
         return;
     };
-    let yard = focused_yard(&focus, &ids, &snapshot.0);
+    let focused = focused_yard(&focus, &ids, &snapshot.0);
     for (e, s) in &sections {
-        if Some(s.0) != yard {
+        if Some(s.0) != focused.map(|f| f.0) {
             commands.entity(e).despawn();
         }
     }
-    let Some(yard) = yard else {
+    let Some((yard, kind)) = focused else {
         return;
     };
-    let body = yard_lines(&snapshot.0, yard);
+    let body = match kind {
+        YardKind::Freight => yard_lines(&snapshot.0, yard),
+        YardKind::Trucks { capacity } => truck_yard_lines(&snapshot.0, yard, capacity),
+    };
     if sections.iter().any(|(_, s)| s.0 == yard) {
         for mut t in &mut texts {
             if t.0 != body {
@@ -96,9 +156,12 @@ pub fn sync_yard_card_section_system(
             },
         ))
         .with_children(|sec| {
-            spawn_section_header(sec, &kit, "FREIGHT YARD");
+            let header = if kind == YardKind::Freight { "FREIGHT YARD" } else { "TRUCK YARD" };
+            spawn_section_header(sec, &kit, header);
             sec.spawn((YardCardText, Text::new(body), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
-            spawn_button(sec, &kit, "Build train", UiButton::new(UiButtonVariant::Normal), YardBuildTrainButton);
+            if kind == YardKind::Freight {
+                spawn_button(sec, &kit, "Build train", UiButton::new(UiButtonVariant::Normal), YardBuildTrainButton);
+            }
         });
     });
 }

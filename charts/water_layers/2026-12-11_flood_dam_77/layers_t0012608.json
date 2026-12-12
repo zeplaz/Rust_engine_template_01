@@ -1,0 +1,148 @@
+{
+ "chart": "layers_t0012608.png",
+ "title": "water layers per tile, tick 12608 (red squares = dam footprint)",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "axes overlap: 'ground: cut 308 cells (max 6.4 m)' x 'axes'"
+  ]
+ },
+ "facts": {
+  "tick": 12608,
+  "wet_cells_sim": 8353,
+  "wet_cells_3D drawn": 8353,
+  "wet_cells_GPU texture": 8351,
+  "wet_cells_minimap": 8205,
+  "sim_wet_not_3D drawn": 0,
+  "3D drawn_wet_not_sim": 0,
+  "sim_wet_not_GPU texture": 2,
+  "GPU texture_wet_not_sim": 0,
+  "sim_wet_not_minimap": 2035,
+  "minimap_wet_not_sim": 1887,
+  "ground_cut_cells": 308,
+  "ground_cut_max_m": 6.368815898895264,
+  "ground_fill_cells": 261,
+  "sim_wall_cells": 96,
+  "sim_wall_max_over_bed_m": 40.0
+ },
+ "axes": [
+  {
+   "title": "sim depth (m), wet 8353",
+   "xlabel": "tile x",
+   "ylabel": "tile y (north up)",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "3D drawn depth (m), wet 8353",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "GPU texture depth (m), wet 8351",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "minimap depth (m), wet 8205",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: 3D drawn misses 0 (red), extra 0 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: GPU texture misses 2 (red), extra 0 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "vs sim: minimap misses 2035 (red), extra 1887 (orange)",
+   "xlabel": "tile x",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "title": "ground: cut 308 cells (max 6.4 m)",
+   "xlim": [
+    70.0,
+    387.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  },
+  {
+   "ylabel": "depth m",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    0.0,
+    4.356
+   ]
+  },
+  {
+   "ylabel": "ground change m (cut < 0, fill > 0)",
+   "xlim": [
+    0.0,
+    1.0
+   ],
+   "ylim": [
+    -6.0,
+    6.0
+   ]
+  }
+ ]
+}

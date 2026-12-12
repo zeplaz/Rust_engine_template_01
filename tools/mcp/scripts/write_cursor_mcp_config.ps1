@@ -46,10 +46,22 @@ if ($Merge -and (Test-Path $McpJsonPath)) {
 
 $json = $out | ConvertTo-Json -Depth 6
 [System.IO.File]::WriteAllText($McpJsonPath, $json, [System.Text.UTF8Encoding]::new($false))
+# The repo copies are committed: repo-relative launcher, no machine paths (the launcher finds the
+# repo from its own folder and Python on PATH / RUST_ENGINE_PYTHON). Guard: no_machine_paths.py.
+$repoServer = @{
+    command = "cmd"
+    args    = @("/d", "/c", "tools\mcp\scripts\run_rust_engine_mcp.cmd")
+    env     = @{
+        PYTHONIOENCODING   = "utf-8"
+        PYTHONUTF8         = "1"
+        PYTHONUNBUFFERED   = "1"
+    }
+}
+$repoJson = @{ mcpServers = @{ "rust-engine-art" = $repoServer } } | ConvertTo-Json -Depth 6
 $repoCursor = Join-Path $Repo ".cursor\mcp.json"
 $repoClaude = Join-Path $Repo ".mcp.json"
-[System.IO.File]::WriteAllText($repoCursor, $json, [System.Text.UTF8Encoding]::new($false))
-[System.IO.File]::WriteAllText($repoClaude, $json, [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText($repoCursor, $repoJson, [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText($repoClaude, $repoJson, [System.Text.UTF8Encoding]::new($false))
 
 $envLines = @(
     "# Rust Engine Art MCP machine reference (dotenv-style)"

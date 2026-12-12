@@ -3,8 +3,9 @@
 //!
 //! - **Mud**: an unpaved road (track, dirt, gravel) in a chunk whose soil is wet past
 //!   `offroad.mud_from_moisture` runs at its tier's `wet_speed_mul`, scaled by how wet it is.
-//! - **Flood erosion**: water standing on an unpaved road washes it out (`damage` grows per
-//!   flooded minute, faster on lower tiers).
+//! - **Flood erosion**: water standing on a road washes it out (`damage` grows per flooded
+//!   minute, faster on lower tiers, slowest on concrete). At [`WASHED_OUT_DAMAGE`] it is broken
+//!   through and routes go round it until it is rebuilt.
 //! - **Blast damage**: a blast near a road breaks its surface (`damage` by the blast's falloff at
 //!   the road; paved roads take half). Craters deep enough to close it stay with the debris book.
 //! - A damaged road is slower (`1 + damage_slow × damage`) until rebuilt: an upgrade order (player
@@ -48,7 +49,16 @@ impl RoadConditionBook {
     #[must_use]
     pub fn time_mul(&self, id: TransportEdgeId) -> f32 {
         let t = &crate::infrastructure::road_tier_table().condition;
-        self.by_edge.get(&id.0).map_or(1.0, |c| c.mud_mul * (1.0 + t.damage_slow * c.damage))
+        self.by_edge.get(&id.0).map_or(1.0, |c| {
+            let damage = if c.damage >= WASHED_OUT_DAMAGE { WASHED_OUT_TIME_MUL } else { 1.0 + t.damage_slow * c.damage };
+            c.mud_mul * damage
+        })
+    }
+
+    /// The road on `id` is washed out ([`WASHED_OUT_DAMAGE`]).
+    #[must_use]
+    pub fn washed_out(&self, id: TransportEdgeId) -> bool {
+        self.damage(id) >= WASHED_OUT_DAMAGE
     }
 
     #[must_use]
@@ -77,7 +87,8 @@ pub fn mud_time_mul(tier: RoadTier, moisture: f32) -> f32 {
     1.0 / speed
 }
 
-/// Damage per flooded minute on `tier` (lower tiers wash out faster; paved does not erode).
+/// Damage per flooded minute on `tier`: lower tiers wash out faster, but a flood standing on
+/// tarmac or concrete undermines it too (scoured base, lifted slabs), only more slowly.
 #[must_use]
 pub fn erosion_per_min(tier: RoadTier) -> f32 {
     let base = crate::infrastructure::road_tier_table().condition.flood_erosion_per_min;
@@ -85,9 +96,17 @@ pub fn erosion_per_min(tier: RoadTier) -> f32 {
         RoadTier::Track => base * 2.0,
         RoadTier::Dirt => base * 1.5,
         RoadTier::Gravel => base,
-        _ => 0.0,
+        RoadTier::Paved => base * 0.5,
+        RoadTier::Concrete | RoadTier::Motorway => base * 0.35,
     }
 }
+
+/// Damage at which a road is washed out: broken through, not just rough. Trucks treat it as
+/// all but closed (routes go round) until it is rebuilt.
+pub const WASHED_OUT_DAMAGE: f32 = 0.8;
+
+/// Travel-time multiplier of a washed-out road (routes go round it).
+const WASHED_OUT_TIME_MUL: f32 = 25.0;
 
 /// Damage a blast does to a road of `tier` whose nearest point is `dist_m` from the centre.
 #[must_use]
@@ -173,7 +192,10 @@ pub fn publish_road_condition_system(
     }
     let buckets: BTreeMap<u64, u16> = next
         .iter()
-        .map(|(id, c)| (*id, ((c.mud_mul * (1.0 + t.damage_slow * c.damage)) * 10.0).round() as u16))
+        .map(|(id, c)| {
+            let damage = if c.damage >= WASHED_OUT_DAMAGE { WASHED_OUT_TIME_MUL } else { 1.0 + t.damage_slow * c.damage };
+            (*id, ((c.mud_mul * damage) * 10.0).round().min(f32::from(u16::MAX)) as u16)
+        })
         .filter(|(_, b)| *b > 10)
         .collect();
     if buckets != book.buckets {
@@ -199,9 +221,11 @@ mod tests {
     }
 
     #[test]
-    fn floods_wash_out_unpaved_roads_and_blasts_break_all_roads_less_so_paved() {
+    fn floods_wash_out_every_road_lower_tiers_faster_and_blasts_break_paved_less() {
         assert!(erosion_per_min(RoadTier::Track) > erosion_per_min(RoadTier::Gravel));
-        assert_eq!(erosion_per_min(RoadTier::Paved), 0.0);
+        assert!(erosion_per_min(RoadTier::Gravel) > erosion_per_min(RoadTier::Paved));
+        assert!(erosion_per_min(RoadTier::Paved) > erosion_per_min(RoadTier::Concrete));
+        assert!(erosion_per_min(RoadTier::Concrete) > 0.0, "a flood undermines concrete too");
         let full = crate::infrastructure::road_tier_table().condition.blast_full_damage;
         let near = blast_road_damage(RoadTier::Gravel, 0.0, 20.0, full);
         assert!((near - 1.0).abs() < 1e-3);
@@ -234,6 +258,11 @@ mod tests {
         let book = app.world().resource::<RoadConditionBook>();
         let d = book.damage(TransportEdgeId(7));
         assert!(d > 0.0, "ten flooded minutes erode: {d}");
+        // Long enough under water: washed out, and routes all but close it.
+        step_to(&mut app, (per_min * 600.0) as u64);
+        let book = app.world().resource::<RoadConditionBook>();
+        assert!(book.washed_out(TransportEdgeId(7)), "{}", book.damage(TransportEdgeId(7)));
+        assert!(book.time_mul(TransportEdgeId(7)) >= 20.0);
         assert!(book.time_mul(TransportEdgeId(7)) > 1.0);
         // Upgraded to gravel: a new road, no damage; and the water has gone.
         {
@@ -241,7 +270,7 @@ mod tests {
             dir.by_edge.get_mut(&TransportEdgeId(7)).unwrap().profile = RoadTier::Gravel.profile_id().into();
         }
         app.world_mut().resource_mut::<crate::systems::water::FloodRouteBlockBook>().blocked.clear();
-        step_to(&mut app, (per_min * 20.0) as u64);
+        step_to(&mut app, (per_min * 620.0) as u64);
         assert_eq!(app.world().resource::<RoadConditionBook>().damage(TransportEdgeId(7)), 0.0);
     }
 }

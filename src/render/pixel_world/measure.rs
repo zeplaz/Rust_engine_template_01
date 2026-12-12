@@ -25,6 +25,82 @@ pub struct PixelWorldMeasure {
     pub site_roots_live: u32,
     /// True when PixelWorld3D is the active presentation.
     pub pixel_world_active: bool,
+    /// Drawn water vs the water sim: cells whose drawn depth differs from the sim's by more than
+    /// [`WATER_VIEW_TOLERANCE_M`], and the worst of them `(tile, sim depth m, drawn depth m)`.
+    pub water_view_mismatch: u32,
+    pub water_view_worst: Vec<(IVec2, f32, f32)>,
+    /// Cells whose drawn ground differs from the water sim's bed by more than the tolerance
+    /// (water drawn from the wrong floor), and the worst `(tile, sim bed m, drawn ground m)`.
+    pub water_bed_mismatch: u32,
+    pub water_bed_worst: Vec<(IVec2, f32, f32)>,
+    /// Texels of the GPU water texture (what the 3D sheet draws) whose depth differs from the
+    /// sim's by more than the tolerance plus the 8-bit code error, and the worst of them.
+    pub water_gpu_mismatch: u32,
+    pub water_gpu_worst: Vec<(IVec2, f32, f32)>,
+}
+
+/// Depth difference (m) between the drawn water and the sim that counts as a mismatch.
+pub const WATER_VIEW_TOLERANCE_M: f32 = 1.0;
+/// Frames between drawn-vs-sim water scans (a full-map pass).
+const WATER_VIEW_SCAN_FRAMES: u32 = 120;
+
+/// Compare the drawn water depth of every cell with the sim's (dump attribution of "the minimap
+/// is right but the 3D water is not"). Presentation measure only.
+pub fn measure_water_view_system(
+    field: Res<super::field::PixelWorldTerrainField>,
+    surface: Option<Res<crate::systems::water::SurfaceWaterField>>,
+    gpu: Option<Res<crate::systems::water::SurfaceWaterGpuField>>,
+    images: Res<Assets<Image>>,
+    mut frames: Local<u32>,
+    mut book: ResMut<PixelWorldMeasure>,
+) {
+    *frames += 1;
+    if *frames % WATER_VIEW_SCAN_FRAMES != 0 || !field.is_ready() {
+        return;
+    }
+    let Some(surface) = surface.filter(|s| s.wired) else { return };
+    let upm = field.units_per_metre.max(1e-6);
+    let mut worst: Vec<(IVec2, f32, f32)> = Vec::new();
+    let mut beds: Vec<(IVec2, f32, f32)> = Vec::new();
+    let mut n = 0u32;
+    for y in 0..field.height as i32 {
+        for x in 0..field.width as i32 {
+            let Some(i) = field.index(x, y) else { continue };
+            let sim = surface.depth_at_world(x, y).unwrap_or(0.0);
+            let w = field.water[i];
+            // Over the exact ground (the drawn surface is exact + depth; columns are terraced).
+            let g = field.ground_exact.get(i).copied().unwrap_or(field.ground[i]);
+            let drawn = if w.is_finite() { ((w - g) / upm).max(0.0) } else { 0.0 };
+            if (sim - drawn).abs() > WATER_VIEW_TOLERANCE_M {
+                n += 1;
+                worst.push((IVec2::new(x, y), sim, drawn));
+            }
+            if sim > 0.0 {
+                let fi = surface.idx(x as u32, y as u32);
+                if let (Some(bed), Some(g)) = (surface.bed_m.get(fi), field.ground_exact.get(i)) {
+                    let drawn_ground = g / upm;
+                    if (bed - drawn_ground).abs() > WATER_VIEW_TOLERANCE_M {
+                        beds.push((IVec2::new(x, y), *bed, drawn_ground));
+                    }
+                }
+            }
+        }
+    }
+    worst.sort_by(|a, b| (b.1 - b.2).abs().total_cmp(&(a.1 - a.2).abs()));
+    worst.truncate(24);
+    book.water_view_mismatch = n;
+    book.water_view_worst = worst;
+    let (gn, gworst) = gpu
+        .as_deref()
+        .filter(|g| g.wired && g.step > 0)
+        .and_then(|g| images.get(&g.image).and_then(|img| img.data.as_deref()).map(|d| gpu_vs_sim(g, d, &surface)))
+        .unwrap_or_default();
+    book.water_gpu_mismatch = gn;
+    book.water_gpu_worst = gworst;
+        book.water_bed_mismatch = beds.len() as u32;
+    beds.sort_by(|a, b| (b.1 - b.2).abs().total_cmp(&(a.1 - a.2).abs()));
+    beds.truncate(24);
+    book.water_bed_worst = beds;
 }
 
 impl PixelWorldMeasure {
@@ -53,4 +129,38 @@ pub fn publish_pixel_world_measure_system(
     if book.remesh_chunks_frame == 0 {
         book.remesh_ms_frame = 0.0;
     }
+}
+
+/// GPU texel depth (sqrt-encoded R) vs the sim depth of the cell each texel samples.
+fn gpu_vs_sim(
+    g: &crate::systems::water::SurfaceWaterGpuField,
+    data: &[u8],
+    surface: &crate::systems::water::SurfaceWaterField,
+) -> (u32, Vec<(IVec2, f32, f32)>) {
+    use crate::systems::water::DEPTH_SCALE_M;
+    let code_err = DEPTH_SCALE_M / 255.0;
+    let mut worst: Vec<(IVec2, f32, f32)> = Vec::new();
+    let mut n = 0u32;
+    for tz in 0..g.height {
+        for tx in 0..g.width {
+            let o = ((tz * g.width + tx) * 4) as usize;
+            let Some(&r) = data.get(o) else { continue };
+            let r01 = f32::from(r) / 255.0;
+            let drawn = r01 * r01 * DEPTH_SCALE_M;
+            let (x, z) = (tx * g.step, tz * g.step);
+            if x >= surface.width || z >= surface.height {
+                continue;
+            }
+            let sim = surface.depth_m.get(surface.idx(x, z)).copied().unwrap_or(0.0).min(DEPTH_SCALE_M);
+            // sqrt code: error grows with depth (d(depth)/dr = 2 r scale).
+            let tol = WATER_VIEW_TOLERANCE_M + 2.0 * r01 * code_err;
+            if (sim - drawn).abs() > tol {
+                n += 1;
+                worst.push((IVec2::new(surface.origin_x + x as i32, surface.origin_z + z as i32), sim, drawn));
+            }
+        }
+    }
+    worst.sort_by(|a, b| (b.1 - b.2).abs().total_cmp(&(a.1 - a.2).abs()));
+    worst.truncate(24);
+    (n, worst)
 }

@@ -181,6 +181,7 @@ pub fn build_pick_ghost_tile_system(
             | BuildTool::Rail(_)
             | BuildTool::PowerLine(_)
             | BuildTool::Firebreak
+            | BuildTool::Lot
     ) {
         ghost.unlock_to_preview();
         return;
@@ -963,7 +964,7 @@ pub fn build_confirm_site_system(
 
     if matches!(
         commit.tool.tool,
-        BuildTool::Road(_) | BuildTool::Rail(_) | BuildTool::PowerLine(_) | BuildTool::Firebreak
+        BuildTool::Road(_) | BuildTool::Rail(_) | BuildTool::PowerLine(_) | BuildTool::Firebreak | BuildTool::Lot
     ) {
         return;
     }

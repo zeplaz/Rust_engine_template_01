@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Circle, Patch
 
-from chart_out import save
+from chart_out import save, savefig
 from chart_style import (AMBER, BLUE, CYAN, GREEN, INK, INK2, LABEL_PAD, RED, SLATE, TEAL, header,
                          map_and_bars, no_data, ranked_barh, ratio_colour, style_bars, style_map, world_inset)
 
@@ -193,7 +193,7 @@ def main() -> None:
     out = save(fig, "air_defense", "air_defense.png", a.label) if not a.out else None
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(a.out, dpi=110, bbox_inches="tight")
+        savefig(fig, a.out, close=False, dpi=110, bbox_inches="tight")
         plt.close(fig)
         out = a.out
     print(json.dumps({"chart": str(out)}))

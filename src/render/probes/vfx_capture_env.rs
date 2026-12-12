@@ -22,6 +22,7 @@
 //! | `VFX_CAPTURE_FRAME` | Frames after [`BaseState::Simulation`] before firing (default 240). |
 //! | `VFX_CAPTURE_VIEW` | `voxel` / `pixel` / `3d` / `world` → PixelWorld3D; `topdown` / `tactical` / `2d` → tactical. |
 //! | `VFX_CAPTURE_NO_MACRO_ZOOM` | Reserved for harness zoom parity (playcheck sets `1`). |
+//! | `VFX_CAPTURE_FOCUS` | `x,y[,scale]` (tiles; scale = map camera scale, smaller = closer): the camera is aimed there 60 frames before the capture fires. |
 //! | `RTT_SPRITE_TRACE` | Sibling DBG-04 probe — render-world sprite visibility trace. |
 //!
 //! ## PlayQuad + PixelWorld weather / massing (voxels **in scope**)
@@ -42,6 +43,8 @@
 //! `render_debug_tools` (gea_v2_e4 p248).
 
 use std::env;
+
+use bevy::math::Vec2;
 
 /// Env key that arms GPU PNG capture ([`crate::dev::diagnostics::visual_capture_probe`]).
 pub const VFX_CAPTURE_ENV: &str = "VFX_CAPTURE";
@@ -88,6 +91,25 @@ pub fn vfx_capture_frame() -> u32 {
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(DEFAULT_VFX_CAPTURE_FRAME)
+}
+
+/// `VFX_CAPTURE_FOCUS`: camera aim for the capture (tiles) and optional map camera scale.
+pub const VFX_CAPTURE_FOCUS_ENV: &str = "VFX_CAPTURE_FOCUS";
+
+/// Parse `x,y[,scale]`.
+#[must_use]
+pub fn parse_vfx_capture_focus(raw: Option<&str>) -> Option<(Vec2, Option<f32>)> {
+    let parts: Vec<f32> = raw?.split(',').map(|p| p.trim().parse::<f32>()).collect::<Result<_, _>>().ok()?;
+    match parts.as_slice() {
+        [x, y] => Some((Vec2::new(*x, *y), None)),
+        [x, y, s] if *s > 0.0 => Some((Vec2::new(*x, *y), Some(*s))),
+        _ => None,
+    }
+}
+
+#[must_use]
+pub fn vfx_capture_focus() -> Option<(Vec2, Option<f32>)> {
+    parse_vfx_capture_focus(env::var(VFX_CAPTURE_FOCUS_ENV).ok().as_deref())
 }
 
 #[must_use]

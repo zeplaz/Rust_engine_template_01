@@ -18,7 +18,8 @@ pub struct UtilitiesSubmenuIconUi<'a> {
     pub selected_tint: crate::gui::UiRgba,
 }
 
-/// Rows for the Utilities category: power lines, then plants / catalog nodes.
+/// Rows for the Utilities (Power) category: lines, generation by kind, grid equipment, dams,
+/// water works. Every catalog building with a power role is listed under its own heading.
 #[must_use]
 pub fn draw_utilities_submenu(registry: &BuildingDefinitionRegistry) -> Vec<MenuRow> {
     let mut rows = vec![MenuRow::Section("Lines".into())];
@@ -29,57 +30,48 @@ pub fn draw_utilities_submenu(registry: &BuildingDefinitionRegistry) -> Vec<Menu
     ] {
         rows.push(MenuRow::Item(MenuItem::plain(label, MenuPick::PowerLine(v))));
     }
-    rows.push(MenuRow::Section("Nodes".into()));
-    for archetype in [BuildingArchetypeId::PowerPlant, BuildingArchetypeId::WaterPlant] {
-        rows.push(MenuRow::Item(MenuItem::building(
-            archetype,
-            intent_from_archetype(archetype, registry),
-            Some(format!("Generic {archetype:?}")),
-        )));
+    let catalog = |keep: &dyn Fn(&super::building_definitions::BuildingDefinition) -> bool| {
+        let mut defs: Vec<_> = registry
+            .by_id
+            .values()
+            .filter(|d| !d.id.starts_with("builtin:") && !d.id.starts_with("mock:"))
+            .filter(|d| keep(d))
+            .collect();
+        defs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
+        defs
+    };
+    let kind = |d: &super::building_definitions::BuildingDefinition| d.power_kind.clone().unwrap_or_default();
+    let is_dam = |d: &super::building_definitions::BuildingDefinition| d.site_archetype == crate::strategic::SiteArchetype::Dam;
+    let is_grid = |d: &super::building_definitions::BuildingDefinition| matches!(kind(d).as_str(), "substation" | "transformer");
+    let as_row = |d: &super::building_definitions::BuildingDefinition, archetype: BuildingArchetypeId| {
+        MenuRow::Item(MenuItem::building(archetype, intent_from_definition(d), None))
+    };
+
+    // Generation: every power-family plant (a hydro powerhouse comes with its dam, below).
+    let plants = catalog(&|d| {
+        d.family == BuildingFamily::Power && !is_dam(d) && !is_grid(d) && !d.id.contains("hydro")
+    });
+    if !plants.is_empty() {
+        rows.push(MenuRow::Section("Generation".into()));
+        rows.extend(plants.into_iter().map(|d| as_row(d, BuildingArchetypeId::PowerPlant)));
     }
-    // Hydraulic works — separate from generation (dam ≠ power plant).
-    rows.push(MenuRow::Section("Hydraulic works".into()));
+    let grid = catalog(&|d| is_grid(d));
+    if !grid.is_empty() {
+        rows.push(MenuRow::Section("Grid".into()));
+        rows.extend(grid.into_iter().map(|d| as_row(d, BuildingArchetypeId::PowerPlant)));
+    }
+    // Hydraulic works: dams; the '+ powerhouse' ones are the hydro plants.
+    let dams = catalog(&|d| is_dam(d));
+    if !dams.is_empty() {
+        rows.push(MenuRow::Section("Dams and hydro".into()));
+        rows.extend(dams.into_iter().map(|d| as_row(d, BuildingArchetypeId::Dam)));
+    }
+    rows.push(MenuRow::Section("Water".into()));
     rows.push(MenuRow::Item(MenuItem::building(
-        BuildingArchetypeId::Dam,
-        intent_from_archetype(BuildingArchetypeId::Dam, registry),
-        Some("Embankment / gravity / weir. Pick a '+ powerhouse' dam for hydro power".into()),
+        BuildingArchetypeId::WaterPlant,
+        intent_from_archetype(BuildingArchetypeId::WaterPlant, registry),
+        Some("Water works".into()),
     )));
-    let mut dam_defs: Vec<_> = registry
-        .ids_by_family(BuildingFamily::Civic)
-        .into_iter()
-        .filter(|id| !id.starts_with("builtin:") && !id.starts_with("mock:"))
-        .filter_map(|id| registry.get(id))
-        .filter(|d| d.site_archetype == crate::strategic::SiteArchetype::Dam)
-        .collect();
-    dam_defs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
-    for def in dam_defs {
-        rows.push(MenuRow::Item(MenuItem::building(
-            BuildingArchetypeId::Dam,
-            intent_from_definition(def),
-            None,
-        )));
-    }
-    let mut defs: Vec<_> = registry
-        .ids_by_family(BuildingFamily::Power)
-        .into_iter()
-        .filter(|id| !id.starts_with("builtin:") && !id.starts_with("mock:"))
-        // A hydro powerhouse is part of its dam (the '+ powerhouse' dams above), not a standalone
-        // plant: on its own it has no head and no turbines.
-        .filter(|id| !id.contains("hydro"))
-        .filter_map(|id| registry.get(id))
-        .collect();
-    defs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
-    for def in defs {
-        let archetype = match def.site_archetype {
-            crate::strategic::SiteArchetype::PowerPlant => BuildingArchetypeId::PowerPlant,
-            _ => BuildingArchetypeId::WaterPlant,
-        };
-        rows.push(MenuRow::Item(MenuItem::building(
-            archetype,
-            intent_from_definition(def),
-            None,
-        )));
-    }
     rows
 }
 

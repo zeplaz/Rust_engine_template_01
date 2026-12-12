@@ -1,0 +1,62 @@
+{
+ "chart": "economy_ai.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "produced by tag (total 15005)",
+   "xlim": [
+    0.0,
+    3123.75
+   ],
+   "ylim": [
+    -0.79,
+    7.79
+   ],
+   "categories": [
+    "Electricity",
+    "Oil",
+    "Water",
+    "Coal",
+    "Chemicals",
+    "Fuel",
+    "Machinery",
+    "Steel"
+   ]
+  },
+  {
+   "title": "plants (7), depot stock 30852, storage fill 1.01",
+   "xlim": [
+    -0.54,
+    2.54
+   ],
+   "ylim": [
+    0.0,
+    5.25
+   ]
+  },
+  {
+   "title": "AI orders per faction: 74 decisions, 0 goal switches",
+   "xlim": [
+    0.0,
+    4.2
+   ],
+   "ylim": [
+    -0.44,
+    0.44
+   ],
+   "legend": [
+    "build",
+    "deployment",
+    "logistics"
+   ],
+   "categories": [
+    "faction 1 (develop)"
+   ]
+  }
+ ]
+}

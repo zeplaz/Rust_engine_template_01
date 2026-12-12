@@ -99,6 +99,42 @@ pub fn breached_dam_rubble_ops(
     ]
 }
 
+/// Share of a failed dam column's rubble left as a broken stump on its own tile, and dropped as
+/// a heap at its toe; the rest washes out to the fan. Enough to read as wreckage (metres, not
+/// centimetres); the breach flow then carries it on downstream (DW-5) instead of it damming the gap.
+pub const DAM_COLUMN_STUMP_SHARE: f32 = 0.2;
+pub const DAM_COLUMN_TOE_SHARE: f32 = 0.2;
+/// Toe heap: this many tiles downstream of the column, over this radius (tiles).
+pub const DAM_COLUMN_TOE_OFFSET_TILES: f32 = 2.5;
+pub const DAM_COLUMN_TOE_RADIUS_TILES: f32 = 1.5;
+
+/// Rubble of one failed dam column `tile` (crest `height_m`): a stump on the tile, a heap at its
+/// toe, the rest as the breach fan. Total = the column's rubble volume.
+#[must_use]
+pub fn failed_dam_column_rubble_ops(tile: IVec2, height_m: f32, material: SiteMaterial, downstream: Vec2) -> Vec<GroundDeformOp> {
+    let Some(GroundDeformOp::Heap { centre_m, volume_m3, .. }) = rubble_heap_op(&[tile], height_m, material) else {
+        return Vec::new();
+    };
+    let tm = TILE_METRES_GAMEPLAY;
+    let down = downstream.normalize_or(Vec2::NEG_Y);
+    let fan = 1.0 - DAM_COLUMN_STUMP_SHARE - DAM_COLUMN_TOE_SHARE;
+    vec![
+        GroundDeformOp::Heap { centre_m, inner_radius_m: 0.0, outer_radius_m: tm, volume_m3: volume_m3 * DAM_COLUMN_STUMP_SHARE },
+        GroundDeformOp::Heap {
+            centre_m: centre_m + down * DAM_COLUMN_TOE_OFFSET_TILES * tm,
+            inner_radius_m: 0.0,
+            outer_radius_m: DAM_COLUMN_TOE_RADIUS_TILES * tm,
+            volume_m3: volume_m3 * DAM_COLUMN_TOE_SHARE,
+        },
+        GroundDeformOp::Heap {
+            centre_m: centre_m + down * DAM_BREACH_FAN_OFFSET_TILES * tm,
+            inner_radius_m: 0.0,
+            outer_radius_m: DAM_BREACH_FAN_RADIUS_TILES * tm,
+            volume_m3: volume_m3 * fan,
+        },
+    ]
+}
+
 /// Standing height (m) a site would collapse from; dams use their crest height.
 fn standing_height_m(site: &ConstructionSite, fp: &SiteFootprint, dam: Option<&super::DamBody>) -> f32 {
     if let Some(d) = dam {
@@ -301,13 +337,13 @@ pub fn rubble_from_failed_dam_columns_system(
         for ((t, i), was) in fp.tiles.iter().zip(&body.column_integrity).zip(seen.iter_mut()) {
             let gone = super::dam_column_crest_fraction(*i) <= 0.0;
             if gone && !*was {
-                // The failed column's earth is carried off by the water pouring through the gap:
-                // the same washout as a whole-dam breach (low remnant on the column, the rest a
-                // thin fan well downstream). A full column heaped 4 tiles below the toe stacked,
-                // over a 10-column gap, into a ~10 m weir that held the reservoir back.
+                // The failed column leaves a broken stump and a toe heap (wreckage you can see);
+                // most of its earth goes to the fan well downstream. A full column heaped 4
+                // tiles below the toe stacked, over a 10-column gap, into a ~10 m weir that held
+                // the reservoir back, so the stump and toe stay a fifth each.
                 // Downstream from the whole footprint (one column cannot tell the dam's axis).
                 let downstream = dam_downstream_dir(&fp.tiles, |t| ground.height_m(t));
-                for op in breached_dam_rubble_ops(&[*t], body.crest_m, SiteMaterial::Earth, downstream) {
+                for op in failed_dam_column_rubble_ops(*t, body.crest_m, SiteMaterial::Earth, downstream) {
                     queue.push(op);
                 }
             }
@@ -319,6 +355,28 @@ pub fn rubble_from_failed_dam_columns_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_dam_column_leaves_a_stump_and_a_toe_heap_volume_kept() {
+        let t = IVec2::new(10, 10);
+        let ops = failed_dam_column_rubble_ops(t, 30.0, SiteMaterial::Earth, Vec2::NEG_Y);
+        let Some(GroundDeformOp::Heap { volume_m3: whole, .. }) = rubble_heap_op(&[t], 30.0, SiteMaterial::Earth) else { panic!() };
+        let vols: Vec<(Vec2, f32, f32)> = ops
+            .iter()
+            .map(|o| match o {
+                GroundDeformOp::Heap { centre_m, outer_radius_m, volume_m3, .. } => (*centre_m, *outer_radius_m, *volume_m3),
+                _ => panic!("heaps only"),
+            })
+            .collect();
+        assert_eq!(vols.len(), 3);
+        assert!((vols.iter().map(|v| v.2).sum::<f32>() - whole).abs() < 1e-2 * whole);
+        // Stump on the tile, deep enough to see (mean > 1 m over its disc).
+        let (c, r, v) = vols[0];
+        assert!((c - (t.as_vec2() + Vec2::splat(0.5)) * TILE_METRES_GAMEPLAY).length() < 1e-3);
+        assert!(v / (std::f32::consts::PI * r * r) > 1.0, "stump mean {} m", v / (std::f32::consts::PI * r * r));
+        // Toe heap just downstream.
+        assert!(vols[1].0.y < c.y);
+    }
 
     #[test]
     fn dw2_rubble_heap_holds_the_collapsed_volume() {

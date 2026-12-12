@@ -30,6 +30,7 @@ mod field;
 mod clouds;
 mod ground_material;
 mod ground_scar;
+mod yards;
 mod measure;
 mod layers;
 mod fire;
@@ -37,6 +38,7 @@ mod power;
 pub mod power_lights;
 mod rain;
 mod road_mesh;
+mod rubble;
 pub(crate) use road_mesh::drawn_half_width;
 mod instance_cull;
 mod roads;
@@ -224,6 +226,7 @@ impl Plugin for PixelWorldViewPlugin {
                     layers::sync_pixel_world_fronts,
                     ballistics::sync_pixel_world_ballistics,
                     layers::sync_pixel_world_paths,
+                    (yards::sync_pixel_world_yards, yards::sync_pixel_world_yard_stock, rubble::sync_pixel_world_rubble),
                     power::sync_pixel_world_power,
                     roads::publish_pixel_world_road_surface,
                     roads::sync_pixel_world_trucks.after(roads::publish_pixel_world_road_surface),
@@ -231,7 +234,7 @@ impl Plugin for PixelWorldViewPlugin {
                     rain::sync_pixel_world_precip,
                     fire::sync_pixel_world_fire,
                     clouds::sync_pixel_world_clouds,
-                    measure::publish_pixel_world_measure_system,
+                    (measure::publish_pixel_world_measure_system, measure::measure_water_view_system),
                 )
                     .in_set(PixelWorldViewSet::Layers),
             );

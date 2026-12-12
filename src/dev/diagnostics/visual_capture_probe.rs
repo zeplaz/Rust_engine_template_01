@@ -79,6 +79,32 @@ pub fn reset_visual_capture_probe_on_enter_simulation(mut state: ResMut<VisualCa
     *state = VisualCaptureProbeState::default();
 }
 
+/// Frames before the capture that the camera is aimed at `VFX_CAPTURE_FOCUS` (it eases in).
+const FOCUS_LEAD_FRAMES: u32 = 60;
+
+/// Aim the map camera at `VFX_CAPTURE_FOCUS` shortly before the capture (env-gated tooling; the
+/// same pose commit the minimap click uses).
+pub fn aim_visual_capture_camera_system(
+    state: Res<VisualCaptureProbeState>,
+    mut authority: ResMut<crate::render::view_runtime::ViewProjectionAuthority>,
+    mut trace: ResMut<crate::render::view_runtime::ViewRuntimeTrace>,
+) {
+    let Some((at, scale)) = crate::render::probes::vfx_capture_env::vfx_capture_focus() else {
+        return;
+    };
+    let fire = capture_at_frame();
+    if state.fired || state.frames_in_simulation + FOCUS_LEAD_FRAMES < fire {
+        return;
+    }
+    let mut pose = crate::gui::map_camera_desired_from_view_authority(authority.as_ref());
+    pose.translation.x = at.x;
+    pose.translation.y = at.y;
+    if let Some(s) = scale {
+        pose.scale = Vec3::splat(s);
+    }
+    crate::gui::commit_map_camera_pose_to_view_authority(authority.as_mut(), trace.as_mut(), &pose);
+}
+
 /// Fire the one-shot capture batch once [`CAPTURE_AT_FRAME`] is reached.
 ///
 /// Spawns [`Screenshot`] entities (window + tactical RTT, if bound) with `save_to_disk`
@@ -225,6 +251,7 @@ impl Plugin for VisualCaptureProbePlugin {
                 Update,
                 (
                     tick_visual_capture_probe_frames_system,
+                    aim_visual_capture_camera_system,
                     fire_visual_capture_batch_system,
                 )
                     .chain()

@@ -17,7 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from chart_out import charts_dir  # noqa: E402
+from chart_out import charts_dir, savefig  # noqa: E402
 from power_flow_chart import SOURCE_COLOURS  # noqa: E402
 
 
@@ -102,7 +102,7 @@ def main() -> None:
     fig.suptitle(f"power over time — {label}", fontsize=12)
     fig.tight_layout()
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=120)
+    savefig(fig, out, close=False, dpi=120)
     print(f"wrote {out}")
 
 

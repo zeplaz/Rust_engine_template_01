@@ -86,6 +86,8 @@ One `playcheck --scene dam --scenario …/dam_valley_full.scenario.ron --charts 
 | **F — drones** | **DR-7** interceptor drones via AD kernel (DR-3/DR-4 CODE READY) | **OPEN** | `combat/drone_missions`, AD kernel |
 | **APS** | **S1/S2** promote gates + Studio vehicle refine (V2 engine bind already in `vehicle_atlas` / `truck_view`) | **PARTIAL** | APS Studio; `presentation/truck_view` |
 | **Ops** | Dam `perf.debug.*` baseline compare; bridge/powerhouse eye | **OPEN** | playcheck (read-only vs power charts) |
+| **H — flood aftermath** | **FA-1…FA-7** washed-out roads, flood-damaged houses, dam remains, scour + slump + bank erosion, water-layer rasters + charts, colour seam, water-clock regression fix, fill pacing; pause fix for scripted scenes ([`plan_flood_aftermath_v1.md`](plan_flood_aftermath_v1.md), pickup [`handoff/flood_aftermath.md`](handoff/flood_aftermath.md)) | **IN CODE** — last changes uncompiled; run lib tests, then one dam run; light-blue bar unidentified | `systems/water/sediment.rs`, `construction/{disaster_proxy,rubble}.rs`, `render/pixel_world/{dam_look,rubble,measure}.rs`, `economy/logistics/road_condition.rs` |
+| **G — logistics** | **TY-1…TY-5** truck yards, lot paint tool, yard growth, lot capacity, works pads ([`plan_truck_yards_v1.md`](plan_truck_yards_v1.md)); left: lot materials bill, freehand lots | **PARTIAL** — in code, eye check on dam playcheck | `construction/` (lots, site_staging), `render/pixel_world/yards.rs`, `presentation/truck_view` |
 
 **Do not start yet:** WS-1 (after PH-1) · U-6 Blender (after U-5).
 

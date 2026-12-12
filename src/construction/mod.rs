@@ -56,6 +56,7 @@ pub use network_junction::{
 };
 pub mod corridor_tool;
 pub mod corridor_link;
+pub mod lots;
 pub mod driveway;
 pub mod bridges;
 pub mod corridor_works;
@@ -125,7 +126,7 @@ mod structural_role;
 pub use structural_role::{SiteStructuralRoles, StructuralRole};
 mod structural_cascade;
 pub use structural_cascade::{cascade_mask_from_roles_system, StructuralCascadeDump};
-mod disaster_proxy;
+pub(crate) mod disaster_proxy;
 pub use disaster_proxy::{
     apply_structural_collapse_demolish, flood_foundation_integrity_proxy_system,
     StructuralCollapseQueue, FLOOD_FOUNDATION_DEPTH_M,
@@ -404,6 +405,8 @@ impl Plugin for BuildPlanningPlugin {
             .add_plugins(ConstructionBlastPlugin)
             .init_resource::<BuildStripState>()
             .init_resource::<ActiveBuildTool>()
+            .init_resource::<site_staging::LotPlanQueue>()
+            .init_resource::<lots::LotPaintGhost>()
             .init_resource::<BuildModeState>()
             .init_resource::<BuildEscCancelLatch>()
             .init_resource::<ActiveRoadPlacement>()
@@ -563,6 +566,8 @@ impl Plugin for BuildPlanningPlugin {
                     finish_pending_corridor_path.after(update_road_path_preview_system),
                     sync_road_path_build_preview.after(finish_pending_corridor_path),
                     zone_paint_input_system,
+                    lots::lot_paint_input_system,
+                    lots::check_lot_ghost_system,
                     visual_authority::clear_construction_visual_requests,
                     visual_authority::sync_road_visual_requests,
                     visual_authority::sync_zone_visual_requests,
@@ -698,6 +703,11 @@ impl Plugin for BuildPlanningPlugin {
                 Update,
                 (
                     site_staging::attach_site_staging_area_system,
+                    site_staging::attach_depot_yard_system,
+                    site_staging::ai_extend_full_yards_system,
+                    site_staging::lay_lot_plans_system,
+                    site_staging::reask_missing_yard_driveways_system,
+                    site_staging::grade_depot_yards_system,
                     site_staging::link_staging_to_roads_system,
                 )
                     .chain()

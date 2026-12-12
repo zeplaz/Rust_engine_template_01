@@ -29,6 +29,9 @@ DOMAINS = (
     "economy",
     "chain",
     "rail",
+    "air_defense",
+    "construction",
+    "water_layers",
 )
 
 

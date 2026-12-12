@@ -42,7 +42,7 @@ The roads lane and this lane both wrote the power-line commit. Resolved: buildin
 ## Commands (always through the heavy lock, one at a time)
 
 ```powershell
-$env:CARGO_TARGET_DIR="C:\dev_world\gitstuff\Rust_engine_template_01\target"
+$env:CARGO_TARGET_DIR="target"
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- power building_attach facility_inputs ai::faction::power
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --release --scene dam --charts chain,power
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --release --seed 1234 --charts chain,power

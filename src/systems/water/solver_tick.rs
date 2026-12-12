@@ -36,12 +36,56 @@ pub const WATER_BACKLOG_FOLD_TICKS: u64 = 4;
 pub const WATER_TICK_MICROS: u64 = 200_000;
 /// Longest sim span one `advance` call covers in real-time mode (s).
 pub const WATER_MAX_ADVANCE_S: f32 = 4.0;
+/// Wall time (ms) water may spend in one frame. During a flood surge at high sim speed the kernel
+/// sub-steps finely: a dam breach at x30 cost ~250 ms a frame and froze the game. The clock steps
+/// only the sim time this budget pays for (by the measured cost), carries the rest, and drops what
+/// is past [`WATER_MAX_BACKLOG_MICROS`].
+pub const WATER_FOLD_BUDGET_MS: f32 = 16.0;
+/// Cost is measured only on frames that step at least this much water (s). A 0.2 s step is
+/// mostly `advance`'s fixed cost: measured there, a calm river at x30 read ~35 ms per sim second,
+/// the budget paid one 0.2 s step a frame, and water ran at a fifth of the sim clock (a new
+/// reservoir filled at ~200 of 1092 m3/s). Folded calls measure the per-second cost that grows
+/// in a flood.
+pub const WATER_COST_MEASURE_MIN_S: f32 = 1.0;
+/// Per-frame ease of an unmeasured cost estimate back toward cheap, so a throttle that only runs
+/// small steps (which are not measured) lets go and measures again.
+pub const WATER_COST_DECAY: f32 = 0.9;
 
 /// Sim-time accumulator of the real-time water clock.
 #[derive(Default)]
 pub struct WaterClock {
     last_micros: Option<u64>,
     acc_micros: u64,
+    /// Measured wall cost (ms) of one sim second of water, smoothed; 0 = not measured yet.
+    ms_per_sim_s: f32,
+}
+
+/// Most water backlog (sim µs) carried past a frame. Beyond it the water clock drops time: water
+/// runs slower than the sim clock while a flood costs more than the frame can pay (the sim keeps
+/// its speed and the game keeps drawing, instead of freezing on catch-up).
+pub const WATER_MAX_BACKLOG_MICROS: u64 = 2_000_000;
+
+/// Next cost estimate (ms per sim second) after a frame that stepped `stepped_s` of water in `ms`.
+/// Rises at once on a measured surge, eases down on cheaper measured frames, decays toward 0
+/// (unthrottled) on frames too small to measure.
+#[must_use]
+pub fn next_water_cost(prev: f32, ms: f32, stepped_s: f32) -> f32 {
+    if stepped_s < WATER_COST_MEASURE_MIN_S {
+        return prev * WATER_COST_DECAY;
+    }
+    let now_cost = ms / stepped_s;
+    if prev <= 0.0 || now_cost > prev { now_cost } else { prev * 0.8 + now_cost * 0.2 }
+}
+
+/// Ticks of water that fit `budget_ms` at `ms_per_sim_s` (at least one; all when unmeasured).
+#[must_use]
+pub fn water_ticks_in_budget(ticks: u64, ms_per_sim_s: f32, budget_ms: f32) -> u64 {
+    if ticks == 0 || ms_per_sim_s <= 0.0 {
+        return ticks;
+    }
+    let tick_s = WATER_TICK_MICROS as f32 / 1_000_000.0;
+    let fit = (budget_ms / (ms_per_sim_s * tick_s)).floor() as u64;
+    fit.clamp(1, ticks)
 }
 
 /// Scene overrides of the river sources. Rivers get their water from the world (`sources.rs`: each
@@ -326,20 +370,34 @@ pub fn step_surface_water_system(
         // refresh, settle, mass, pool sync) per 0.2 s and sub-step below the wave CFL for nothing,
         // so it folds into calls of at most `WATER_MAX_ADVANCE_S` (the kernel sub-steps by CFL).
         let tick_s = WATER_TICK_MICROS as f32 / 1_000_000.0;
+        // Only what the frame's budget pays for, by the measured cost of water right now.
+        let ticks = water_ticks_in_budget(ticks, water_clock.ms_per_sim_s, WATER_FOLD_BUDGET_MS);
+        let stepped_s;
         if ticks <= WATER_BACKLOG_FOLD_TICKS {
             let run = ticks.min(u64::from(step_cap));
             water_clock.acc_micros -= run * WATER_TICK_MICROS;
             for _ in 0..run {
                 field.advance(tick_s);
             }
+            stepped_s = run as f32 * tick_s;
         } else {
-            water_clock.acc_micros -= ticks * WATER_TICK_MICROS;
+            // Calls of at most `WATER_MAX_ADVANCE_S` each, up to `step_cap` of them.
             let sim_secs = ticks as f32 * tick_s;
-            let n = ((sim_secs / WATER_MAX_ADVANCE_S).ceil() as u32).clamp(1, step_cap);
+            let needed = (sim_secs / WATER_MAX_ADVANCE_S).ceil().max(1.0) as u64;
+            let per_call_micros = (ticks * WATER_TICK_MICROS) / needed;
+            let per_call = per_call_micros as f32 / 1_000_000.0;
+            let n = needed.min(u64::from(step_cap));
+            let mut done = 0.0;
             for _ in 0..n {
-                field.advance(sim_secs / n as f32);
+                water_clock.acc_micros -= per_call_micros;
+                field.advance(per_call);
+                done += per_call;
             }
+            stepped_s = done;
         }
+        let ms = t0.elapsed().as_secs_f32() * 1000.0;
+        water_clock.ms_per_sim_s = next_water_cost(water_clock.ms_per_sim_s, ms, stepped_s);
+        water_clock.acc_micros = water_clock.acc_micros.min(WATER_MAX_BACKLOG_MICROS);
     } else {
         return;
     }
@@ -410,6 +468,35 @@ impl Plugin for SurfaceWaterSolverPlugin {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn water_steps_only_what_the_frame_budget_pays_for() {
+        // Unmeasured: everything due. Cheap water: everything. Flood (200 ms per sim second):
+        // 10 ms buys 0.05 s, so one tick (the floor).
+        assert_eq!(water_ticks_in_budget(6, 0.0, 10.0), 6);
+        assert_eq!(water_ticks_in_budget(6, 2.0, 10.0), 6);
+        assert_eq!(water_ticks_in_budget(6, 200.0, 10.0), 1);
+        assert_eq!(water_ticks_in_budget(20, 10.0, 10.0), 5);
+    }
+
+    /// The x30 calm-river lock: small steps cost mostly fixed overhead and must not set the
+    /// throttle, or water runs at a fifth of the sim clock. A stale high estimate lets go; a
+    /// measured flood surge still throttles at once.
+    #[test]
+    fn small_water_steps_do_not_lock_the_throttle() {
+        // One 0.2 s step costing 7 ms is not a measurement: the estimate decays.
+        let mut c = 35.0;
+        for _ in 0..40 {
+            c = next_water_cost(c, 7.0, 0.2);
+        }
+        assert!(c < 1.0, "{c}");
+        // A x30 frame (5 ticks) is then paid in full.
+        assert_eq!(water_ticks_in_budget(5, c, WATER_FOLD_BUDGET_MS), 5);
+        // A breach frame: 4 s of water costing 250 ms throttles at once.
+        let c = next_water_cost(c, 250.0, 4.0);
+        assert!(water_ticks_in_budget(20, c, WATER_FOLD_BUDGET_MS) < 20);
+    }
+
     use super::*;
     use bevy::math::UVec2;
 

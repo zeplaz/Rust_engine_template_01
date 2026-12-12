@@ -1,0 +1,488 @@
+//! Voxel-view truck yards: each depot's yard ([`DepotYard`]) as a paved lot on the ground with
+//! painted bay lines and a kerb, a gravel storage strip at the back, and the depot's stock stood
+//! on it as piles by kind (aggregate heaps, cement pallets, steel beams, fuel drums, crates),
+//! sized by amount. The selected depot's yard kerb is lit. Presentation only: the construction
+//! domain owns the layout, the order sim the stock.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+
+use super::camera::PixelWorldCameraFrame;
+use super::field::PixelWorldTerrainField;
+use super::layers::{drape, layer, mix64, pixel_world_on, road_height_at, LayerAssets};
+use super::road_mesh::FlatTris;
+use crate::construction::lots::LotPaintGhost;
+use crate::construction::site_staging::{DepotYard, LotPlan, SiteStagingArea, YARD_BAY_L, YARD_BAY_W};
+use crate::strategic::SiteFootprint;
+use crate::gui::WorldPresentationMode;
+
+/// Lot surface, bay paint and kerb colours.
+const LOT_RGBA: [f32; 4] = [0.30, 0.31, 0.33, 1.0];
+const PAINT_RGBA: [f32; 4] = [0.92, 0.92, 0.86, 1.0];
+const KERB_RGBA: [f32; 4] = [0.55, 0.55, 0.52, 1.0];
+/// Kerb of the selected depot's yard.
+const KERB_SELECTED_RGBA: [f32; 4] = [0.98, 0.82, 0.22, 1.0];
+/// Lot ghost that does not fit (blocked tiles / too big).
+const GHOST_BAD_RGBA: [f32; 4] = [0.78, 0.22, 0.18, 1.0];
+/// A works site's laydown pad (TY-5): compacted gravel, a darker edge.
+const PAD_RGBA: [f32; 4] = [0.47, 0.44, 0.39, 1.0];
+const PAD_EDGE_RGBA: [f32; 4] = [0.36, 0.34, 0.30, 1.0];
+/// Storage strip ground (compacted gravel) and its edge line.
+const STORE_RGBA: [f32; 4] = [0.44, 0.41, 0.36, 1.0];
+/// Paint line width and kerb width (tile units: ~0.4 m and ~0.5 m).
+const PAINT_W: f32 = 0.025;
+const KERB_W: f32 = 0.03;
+/// Draw lift over the ground (flat-tri z above 1.0 lifts by ×4 in `drape`): lot, paint on top.
+const LOT_Z: f32 = 1.0005;
+const PAINT_Z: f32 = 1.0015;
+
+#[derive(Component)]
+pub struct PixelWorldYardLayer;
+
+#[derive(Default)]
+pub(crate) struct YardLayerState {
+    key: Option<u64>,
+    material: Option<Handle<StandardMaterial>>,
+    mesh: Option<Handle<Mesh>>,
+    entity: Option<Entity>,
+}
+
+fn quad(flat: &mut FlatTris, lo: Vec2, hi: Vec2, z: f32, col: [f32; 4]) {
+    let base = flat.positions.len() as u32;
+    for v in [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)] {
+        flat.positions.push([v.x, v.y, z]);
+        flat.colors.push(col);
+    }
+    flat.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+}
+
+/// Flat triangles for one yard: slab, storage strip, kerb round it (lit when `selected`), a line
+/// either side of every bay.
+pub(crate) fn yard_tris(lot: &DepotYard, selected: bool, flat: &mut FlatTris) {
+    quad(flat, lot.lo, lot.hi, LOT_Z, LOT_RGBA);
+    if lot.store_hi.y > lot.store_lo.y {
+        quad(flat, lot.store_lo, lot.store_hi, PAINT_Z, STORE_RGBA);
+        quad(flat, lot.store_lo, Vec2::new(lot.store_hi.x, lot.store_lo.y + PAINT_W), PAINT_Z, PAINT_RGBA);
+    }
+    let (lo, hi) = (lot.lo, lot.hi);
+    let kerb = if selected { KERB_SELECTED_RGBA } else { KERB_RGBA };
+    let kw = if selected { KERB_W * 2.0 } else { KERB_W };
+    quad(flat, lo, Vec2::new(hi.x, lo.y + kw), PAINT_Z, kerb);
+    quad(flat, Vec2::new(lo.x, hi.y - kw), hi, PAINT_Z, kerb);
+    quad(flat, lo, Vec2::new(lo.x + kw, hi.y), PAINT_Z, kerb);
+    quad(flat, Vec2::new(hi.x - kw, lo.y), hi, PAINT_Z, kerb);
+    for b in &lot.bays {
+        let (y0, y1) = (b.y - YARD_BAY_L * 0.5, b.y + YARD_BAY_L * 0.5);
+        for x in [b.x - YARD_BAY_W * 0.5, b.x + YARD_BAY_W * 0.5] {
+            let x = x.clamp(lo.x + PAINT_W * 0.5, hi.x - PAINT_W * 0.5);
+            quad(flat, Vec2::new(x - PAINT_W * 0.5, y0), Vec2::new(x + PAINT_W * 0.5, y1), PAINT_Z, PAINT_RGBA);
+        }
+        // Stop line at the bay head (aisle side).
+        quad(flat, Vec2::new(b.x - YARD_BAY_W * 0.5, y1 - PAINT_W), Vec2::new(b.x + YARD_BAY_W * 0.5, y1), PAINT_Z, PAINT_RGBA);
+    }
+}
+
+/// The lot tool's ghost: the lot it would lay (lit kerb, bays) when it fits, a red slab when not.
+pub(crate) fn ghost_tris(plan: &LotPlan, fits: bool, flat: &mut FlatTris) {
+    let Some(lot) = DepotYard::over(&plan.tiles()) else { return };
+    if fits {
+        yard_tris(&lot, true, flat);
+    } else {
+        quad(flat, lot.lo, lot.hi, PAINT_Z, GHOST_BAD_RGBA);
+    }
+}
+
+/// A works site's laydown pad: gravel tiles with an edge where the pad ends.
+pub(crate) fn pad_tris(pad: &SiteStagingArea, flat: &mut FlatTris) {
+    let set: std::collections::HashSet<IVec2> = pad.tiles.iter().copied().collect();
+    for t in &pad.tiles {
+        let (lo, hi) = (t.as_vec2(), t.as_vec2() + Vec2::ONE);
+        quad(flat, lo, hi, LOT_Z, PAD_RGBA);
+        let w = KERB_W;
+        if !set.contains(&(*t - IVec2::Y)) {
+            quad(flat, lo, Vec2::new(hi.x, lo.y + w), PAINT_Z, PAD_EDGE_RGBA);
+        }
+        if !set.contains(&(*t + IVec2::Y)) {
+            quad(flat, Vec2::new(lo.x, hi.y - w), hi, PAINT_Z, PAD_EDGE_RGBA);
+        }
+        if !set.contains(&(*t - IVec2::X)) {
+            quad(flat, lo, Vec2::new(lo.x + w, hi.y), PAINT_Z, PAD_EDGE_RGBA);
+        }
+        if !set.contains(&(*t + IVec2::X)) {
+            quad(flat, Vec2::new(hi.x - w, lo.y), hi, PAINT_Z, PAD_EDGE_RGBA);
+        }
+    }
+}
+
+/// What the yard layer draws (truck-yard presentation reads only).
+#[derive(SystemParam)]
+pub(crate) struct YardLayerReads<'w, 's> {
+    yards: Query<'w, 's, (Entity, &'static DepotYard)>,
+    /// Works sites' laydown pads, drawn only while the site is still being built.
+    pads: Query<
+        'w,
+        's,
+        (&'static SiteStagingArea, Option<&'static crate::strategic::ConstructionSite>),
+        (With<SiteFootprint>, Without<DepotYard>),
+    >,
+    ghost: Option<Res<'w, LotPaintGhost>>,
+    focus: Option<Res<'w, crate::gui::HudLogisticsFocus>>,
+}
+
+/// Rebuilds the yard mesh when a yard, a pad, the lot ghost or the ground under them changes.
+pub(crate) fn sync_pixel_world_yards(
+    mut commands: Commands,
+    mode: Option<Res<WorldPresentationMode>>,
+    cam: Res<PixelWorldCameraFrame>,
+    field: Res<PixelWorldTerrainField>,
+    reads: YardLayerReads,
+    mut assets: LayerAssets,
+    mut state: Local<YardLayerState>,
+) {
+    let YardLayerReads { yards, pads, ghost, focus } = reads;
+    if !pixel_world_on(&mode, &cam, &field) {
+        if let Some(e) = state.entity {
+            commands.entity(e).try_insert(Visibility::Hidden);
+        }
+        state.key = None;
+        return;
+    }
+    let q = |v: f32| (v * 64.0).round() as i64 as u64;
+    let selected = focus.as_deref().and_then(|f| f.tracked_entity);
+    let mut key = mix64(field.ground_revision);
+    let mut lots: Vec<(bool, &DepotYard)> = yards.iter().map(|(e, l)| (Some(e) == selected, l)).collect();
+    lots.sort_by(|a, b| a.1.lo.x.total_cmp(&b.1.lo.x).then(a.1.lo.y.total_cmp(&b.1.lo.y)));
+    for (sel, l) in &lots {
+        key = mix64(key ^ q(l.lo.x) ^ q(l.lo.y) << 16 ^ q(l.hi.x) << 32 ^ q(l.hi.y) << 48 ^ u64::from(*sel) << 63);
+    }
+    let ghost_now = ghost.as_deref().and_then(|g| g.plan.map(|p| (p, g.fits())));
+    if let Some((p, fits)) = ghost_now {
+        key = mix64(key ^ 0x6057 ^ (p.lo.x as u64) << 8 ^ (p.lo.y as u64) << 20 ^ (p.hi.x as u64) << 32 ^ (p.hi.y as u64) << 44 ^ u64::from(fits) << 60);
+    }
+    // A finished building's pad is gone (built over / tidied); only works in progress show one.
+    let pads: Vec<&SiteStagingArea> =
+        pads.iter().filter(|(_, site)| !site.is_some_and(|s| s.phase.is_built())).map(|(pad, _)| pad).collect();
+    for pad in &pads {
+        key = mix64(key ^ q(pad.centre.x) << 4 ^ q(pad.centre.y) << 28 ^ pad.tiles.len() as u64);
+    }
+    if state.key == Some(key) {
+        return;
+    }
+    state.key = Some(key);
+    let mut flat = FlatTris::default();
+    for pad in pads {
+        pad_tris(pad, &mut flat);
+    }
+    for (sel, l) in lots {
+        yard_tris(l, sel, &mut flat);
+    }
+    if let Some((p, fits)) = ghost_now {
+        ghost_tris(&p, fits, &mut flat);
+    }
+    let buf = drape(&flat.positions, &flat.colors, &flat.indices, |p| road_height_at(field.as_ref(), p));
+    let material = state
+        .material
+        .get_or_insert_with(|| {
+            assets.materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.95,
+                double_sided: true,
+                cull_mode: None,
+                // Small: a large bias drew the lot over the trucks standing on it.
+                depth_bias: 2.0,
+                ..default()
+            })
+        })
+        .clone();
+    let before = state.mesh.as_ref().map(Handle::id);
+    let drawable = !buf.is_empty() && crate::render::upload_layer_mesh(&mut assets.meshes, &mut state.mesh, buf.into_mesh());
+    let vis = if drawable { Visibility::Inherited } else { Visibility::Hidden };
+    let Some(mesh) = state.mesh.clone() else {
+        return;
+    };
+    match state.entity {
+        Some(e) => {
+            if before != Some(mesh.id()) {
+                commands.entity(e).try_insert((Mesh3d(mesh), MeshMaterial3d(material), vis));
+            } else {
+                commands.entity(e).try_insert(vis);
+            }
+        }
+        None => {
+            state.entity = Some(
+                commands
+                    .spawn((PixelWorldYardLayer, Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, vis, layer(), Pickable::IGNORE))
+                    .id(),
+            );
+        }
+    }
+}
+
+// ─────────────────────────── stock piles on the storage strip ───────────────────────────
+
+/// How a kind of cargo is stored in the yard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PileKind {
+    /// Loose bulk (gravel, sand, aggregate, coal, ore, earth): a stepped heap.
+    Heap,
+    /// Bagged / palletised (cement, concrete, bricks): pallets in rows.
+    Pallets,
+    /// Long stock (steel, rebar, pipe, timber): beams stacked in layers.
+    Beams,
+    /// Liquids (fuel, oil, diesel): drums.
+    Drums,
+    /// Everything else: crates.
+    Crates,
+}
+
+impl PileKind {
+    #[must_use]
+    pub(crate) fn of(cargo: &str) -> Self {
+        let c = cargo.to_ascii_lowercase();
+        let has = |w: &[&str]| w.iter().any(|k| c.contains(k));
+        if has(&["gravel", "sand", "aggregate", "coal", "ore", "earth", "stone", "soil"]) {
+            Self::Heap
+        } else if has(&["cement", "concrete", "brick", "bag"]) {
+            Self::Pallets
+        } else if has(&["steel", "iron", "rebar", "pipe", "timber", "wood", "lumber", "beam", "rail"]) {
+            Self::Beams
+        } else if has(&["fuel", "oil", "diesel", "petrol", "gas", "chemical"]) {
+            Self::Drums
+        } else {
+            Self::Crates
+        }
+    }
+
+    /// Top and side colours.
+    fn look(self) -> ([f32; 4], [f32; 4]) {
+        let c = |r: f32, g: f32, b: f32| ([r, g, b, 1.0], [r * 0.7, g * 0.7, b * 0.7, 1.0]);
+        match self {
+            Self::Heap => c(0.52, 0.48, 0.42),
+            Self::Pallets => c(0.74, 0.74, 0.72),
+            Self::Beams => c(0.40, 0.46, 0.56),
+            Self::Drums => c(0.62, 0.20, 0.16),
+            Self::Crates => c(0.58, 0.44, 0.26),
+        }
+    }
+
+    /// One item (m): length, width, height; heaps use the slot instead.
+    fn item_m(self) -> Vec3 {
+        match self {
+            Self::Heap => Vec3::ZERO,
+            Self::Pallets => Vec3::new(1.2, 1.2, 1.0),
+            Self::Beams => Vec3::new(6.0, 0.35, 0.35),
+            Self::Drums => Vec3::new(0.6, 0.6, 0.9),
+            Self::Crates => Vec3::new(1.6, 1.6, 1.3),
+        }
+    }
+}
+
+/// Most kinds shown on one storage strip (the biggest stocks; the card lists them all).
+pub(crate) const MAX_PILES: usize = 6;
+/// Units one drawn item stands for (a pallet, a beam, a drum, a crate).
+const UNITS_PER_ITEM: u32 = 5;
+/// Layers an item stack may reach.
+const MAX_LAYERS: usize = 4;
+
+/// One pile: its kind, slot centre and half size (tile units), items to draw (0 for a heap),
+/// heap height (m).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Pile {
+    pub kind: PileKind,
+    pub centre: Vec2,
+    pub half: Vec2,
+    pub items: usize,
+    pub heap_m: f32,
+}
+
+/// Lay the biggest stocks out along the storage strip, one slot each.
+#[must_use]
+pub(crate) fn stock_piles(lot: &DepotYard, stock: &[(String, u32)]) -> Vec<Pile> {
+    let mut rows: Vec<&(String, u32)> = stock.iter().filter(|(_, n)| *n > 0).collect();
+    rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    rows.truncate(MAX_PILES);
+    let (lo, hi) = (lot.store_lo, lot.store_hi);
+    if rows.is_empty() || hi.y <= lo.y {
+        return Vec::new();
+    }
+    let slot_w = (hi.x - lo.x) / rows.len() as f32;
+    rows.into_iter()
+        .enumerate()
+        .map(|(k, (cargo, n))| {
+            let kind = PileKind::of(cargo);
+            let centre = Vec2::new(lo.x + (k as f32 + 0.5) * slot_w, (lo.y + hi.y) * 0.5);
+            let half = Vec2::new(slot_w * 0.5 - 0.06, (hi.y - lo.y) * 0.5 - 0.12);
+            let units = *n as f32;
+            Pile {
+                kind,
+                centre,
+                half,
+                items: if kind == PileKind::Heap { 0 } else { n.div_ceil(UNITS_PER_ITEM) as usize },
+                heap_m: (1.0 + 1.6 * units.max(1.0).log10()).clamp(1.0, 7.0),
+            }
+        })
+        .collect()
+}
+
+/// Boxes for one pile on ground `base` (display units); `upm` = display units per metre.
+fn push_pile(buf: &mut super::terrain::MeshBuf, p: &Pile, base: f32, upm: f32) {
+    let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    let (top, side) = p.kind.look();
+    let p3 = |x: f32, y: f32, h: f32| Vec3::new(x, h, -y);
+    let boxed = |buf: &mut super::terrain::MeshBuf, c: Vec2, h: Vec2, lo: f32, hi: f32| {
+        let (a, b) = (p3(c.x - h.x, c.y - h.y, lo), p3(c.x + h.x, c.y + h.y, hi));
+        buf.open_box(a.min(b), a.max(b), top, side);
+    };
+    if p.kind == PileKind::Heap {
+        // Three steps, each narrower and a third of the height.
+        let step = p.heap_m * upm / 3.0;
+        for k in 0..3 {
+            let f = 1.0 - k as f32 * 0.3;
+            boxed(buf, p.centre, p.half * f, base + step * k as f32, base + step * (k + 1) as f32);
+        }
+        return;
+    }
+    let item = p.kind.item_m() / tm; // tile units across; height below via upm
+    let gap = 0.4 / tm;
+    let cols = (((p.half.x * 2.0) + gap) / (item.x + gap)).floor().max(1.0) as usize;
+    let rows = (((p.half.y * 2.0) + gap) / (item.y + gap)).floor().max(1.0) as usize;
+    let per_layer = cols * rows;
+    let shown = p.items.min(per_layer * MAX_LAYERS);
+    let h = item.z * tm * upm;
+    let start = p.centre - p.half + Vec2::new(item.x, item.y) * 0.5;
+    for i in 0..shown {
+        let (layer, in_layer) = (i / per_layer, i % per_layer);
+        let (r, c) = (in_layer / cols, in_layer % cols);
+        let at = start + Vec2::new(c as f32 * (item.x + gap), r as f32 * (item.y + gap));
+        let lo = base + layer as f32 * h;
+        boxed(buf, at, Vec2::new(item.x, item.y) * 0.5, lo, lo + h * 0.95);
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct YardStockLayerState {
+    key: Option<u64>,
+    material: Option<Handle<StandardMaterial>>,
+    mesh: Option<Handle<Mesh>>,
+    entity: Option<Entity>,
+}
+
+#[derive(Component)]
+pub struct PixelWorldYardStockLayer;
+
+/// Stock piles on each depot yard's storage strip, from the order sim snapshot (read only).
+pub(crate) fn sync_pixel_world_yard_stock(
+    mut commands: Commands,
+    mode: Option<Res<WorldPresentationMode>>,
+    cam: Res<PixelWorldCameraFrame>,
+    field: Res<PixelWorldTerrainField>,
+    yards: Query<(&DepotYard, &crate::economy::logistics::orders::LogisticsOrderSiteId)>,
+    snapshot: Option<Res<crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
+    mut assets: LayerAssets,
+    mut state: Local<YardStockLayerState>,
+) {
+    if !pixel_world_on(&mode, &cam, &field) {
+        if let Some(e) = state.entity {
+            commands.entity(e).try_insert(Visibility::Hidden);
+        }
+        state.key = None;
+        return;
+    }
+    let Some(snapshot) = snapshot else { return };
+    let mut piles: Vec<Pile> = Vec::new();
+    for (lot, id) in &yards {
+        let stock: Vec<(String, u32)> = snapshot
+            .0
+            .site(id.0)
+            .map(|s| s.stock.iter().map(|r| (r.cargo.clone(), r.on_hand)).collect())
+            .unwrap_or_default();
+        piles.extend(stock_piles(lot, &stock));
+    }
+    piles.sort_by(|a, b| a.centre.x.total_cmp(&b.centre.x).then(a.centre.y.total_cmp(&b.centre.y)));
+    let q = |v: f32| (v * 64.0).round() as i64 as u64;
+    let mut key = mix64(field.ground_revision);
+    for p in &piles {
+        key = mix64(key ^ q(p.centre.x) ^ q(p.centre.y) << 20 ^ (p.items as u64) << 40 ^ q(p.heap_m) << 52 ^ p.kind as u64);
+    }
+    if state.key == Some(key) {
+        return;
+    }
+    state.key = Some(key);
+    let upm = field.units_per_metre.max(1e-4);
+    let mut buf = super::terrain::MeshBuf::default();
+    for p in &piles {
+        push_pile(&mut buf, p, road_height_at(field.as_ref(), p.centre), upm);
+    }
+    let material = state
+        .material
+        .get_or_insert_with(|| assets.materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.9, ..default() }))
+        .clone();
+    let before = state.mesh.as_ref().map(Handle::id);
+    let drawable = !buf.is_empty() && crate::render::upload_layer_mesh(&mut assets.meshes, &mut state.mesh, buf.into_mesh());
+    let vis = if drawable { Visibility::Inherited } else { Visibility::Hidden };
+    let Some(mesh) = state.mesh.clone() else {
+        return;
+    };
+    match state.entity {
+        Some(e) => {
+            if before != Some(mesh.id()) {
+                commands.entity(e).try_insert((Mesh3d(mesh), MeshMaterial3d(material), vis));
+            } else {
+                commands.entity(e).try_insert(vis);
+            }
+        }
+        None => {
+            state.entity = Some(
+                commands
+                    .spawn((PixelWorldYardStockLayer, Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, vis, layer(), Pickable::IGNORE))
+                    .id(),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yard_draws_slab_kerb_and_two_lines_and_a_stop_line_per_bay() {
+        let tiles: Vec<IVec2> = (0..3).flat_map(|z| (0..3).map(move |x| IVec2::new(10 + x, 20 + z))).collect();
+        let lot = DepotYard::over(&tiles).unwrap();
+        let mut flat = FlatTris::default();
+        yard_tris(&lot, false, &mut flat);
+        let quads = flat.indices.len() / 6;
+        assert_eq!(quads, 1 + 2 + 4 + lot.bays.len() * 3, "slab, storage strip + its line, kerb, bays");
+        // Everything stays inside the yard box.
+        assert!(flat.positions.iter().all(|p| p[0] >= lot.lo.x - 1e-4 && p[0] <= lot.hi.x + 1e-4 && p[1] >= lot.lo.y - 1e-4 && p[1] <= lot.hi.y + 1e-4));
+    }
+
+    #[test]
+    fn stock_stands_on_the_storage_strip_by_kind_biggest_first() {
+        let tiles: Vec<IVec2> = (0..3).flat_map(|z| (0..3).map(move |x| IVec2::new(x, z))).collect();
+        let lot = DepotYard::over(&tiles).unwrap();
+        let stock = vec![("Steel".to_owned(), 40), ("Gravel".to_owned(), 300), ("Cement".to_owned(), 80), ("Food".to_owned(), 0)];
+        let piles = stock_piles(&lot, &stock);
+        let kinds: Vec<PileKind> = piles.iter().map(|p| p.kind).collect();
+        assert_eq!(kinds, vec![PileKind::Heap, PileKind::Pallets, PileKind::Beams], "empty stock not shown");
+        for p in &piles {
+            assert!(p.centre.y > lot.store_lo.y && p.centre.y < lot.store_hi.y, "on the strip");
+            assert!(p.centre.x - p.half.x >= lot.lo.x && p.centre.x + p.half.x <= lot.hi.x);
+        }
+        assert_eq!(piles[1].items, 16, "80 cement = 16 pallets");
+        let mut buf = crate::render::pixel_world::terrain::MeshBuf::default();
+        for p in &piles {
+            push_pile(&mut buf, p, 0.0, 1.0 / 16.0);
+        }
+        assert!(!buf.is_empty());
+    }
+
+    #[test]
+    fn cargo_names_pick_their_pile() {
+        assert_eq!(PileKind::of("Gravel"), PileKind::Heap);
+        assert_eq!(PileKind::of("Cement"), PileKind::Pallets);
+        assert_eq!(PileKind::of("Steel"), PileKind::Beams);
+        assert_eq!(PileKind::of("Fuel"), PileKind::Drums);
+        assert_eq!(PileKind::of("Machinery"), PileKind::Crates);
+    }
+}

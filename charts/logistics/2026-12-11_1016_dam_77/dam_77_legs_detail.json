@@ -1,0 +1,75 @@
+{
+ "chart": "dam_77_legs_detail.png",
+ "title": "",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label '1→8 ×3 [NO_PATH]' x label '8 plant'",
+   "text overlap: label '13 construction' x legend 'legend'",
+   "text overlap: label '14 construction' x legend 'legend'",
+   "text overlap: label '15 construction' x legend 'legend'",
+   "text overlap: label '9→1: 1.3 km / 5.1 min' x label '10→1: 1.2 km / 4.8 min'",
+   "legend 'legend' covers 3 plotted point(s)"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "dam_77: truck legs at tick 3338 — 41 reachable, 1 unreachable, 11 failed plans total (detail)",
+   "xlabel": "tile x (16 m)",
+   "ylabel": "tile z (16 m)",
+   "xlim": [
+    256.0,
+    394.0
+   ],
+   "ylim": [
+    256.0,
+    315.0
+   ],
+   "legend": [
+    "wall (land: forest / slope)",
+    "wall (water deeper than ford)",
+    "road edge (router)",
+    "rail edge",
+    "closed edge",
+    "line with open works",
+    "bridge",
+    "planned leg route",
+    "unreachable leg (×failed plans [end-tile hint])",
+    "slowest tile on a slowest leg",
+    "order site"
+   ],
+   "text": [
+    "1→8 ×3 [NO_PATH]",
+    "1 depot",
+    "6 plant",
+    "7 plant",
+    "8 plant",
+    "13 construction",
+    "14 construction",
+    "15 construction",
+    "16 construction",
+    "19 construction",
+    "20 construction",
+    "21 construction",
+    "22 construction",
+    "23 plant",
+    "24 plant",
+    "26 construction",
+    "9→1: 1.3 km / 5.1 min",
+    "10→1: 1.2 km / 4.8 min",
+    "11→1: 1.9 km / 4.5 min"
+   ]
+  },
+  {
+   "xlim": [
+    0.0,
+    640.0
+   ],
+   "ylim": [
+    0.0,
+    640.0
+   ]
+  }
+ ]
+}

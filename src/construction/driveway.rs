@@ -208,6 +208,33 @@ mod tests {
     const ORIGIN: BuildSiteTile = BuildSiteTile { x: 50, z: 50 };
 
     #[test]
+    fn a_driveway_moves_to_a_much_nearer_road_laid_later() {
+        use crate::construction::corridor_link::enqueue_driveway;
+        let mut book = CorridorLinkBook::default();
+        let kind = LinkKind::Road(RoadTier::Gravel);
+        let boxed = (Vec2::new(277.0, 275.0), Vec2::new(280.0, 278.0));
+        let far = enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 275.5), Vec2::new(278.5, 236.5));
+        // Built and joined to the far road ...
+        book.intents[0].phase = LinkPhase::Connected;
+        book.intents[0].connected = true;
+        // ... then a road is laid two tiles from the yard: the driveway goes there.
+        let near = enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 277.5), Vec2::new(278.5, 280.5));
+        assert_eq!(far, near, "one driveway per yard");
+        let i = &book.intents[0];
+        assert_eq!(i.to, Vec2::new(278.5, 280.5));
+        assert_eq!(i.phase, LinkPhase::Open);
+        // A re-ask to the same road changes nothing.
+        book.intents[0].phase = LinkPhase::Connected;
+        enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 277.5), Vec2::new(278.5, 280.5));
+        assert_eq!(book.intents[0].phase, LinkPhase::Connected);
+        // The yard re-sited: the driveway leaves from its new edge even though it was joined.
+        let moved_box = (Vec2::new(274.0, 275.0), Vec2::new(277.0, 278.0));
+        enqueue_driveway(&mut book, 0, 9, moved_box, kind, Vec2::new(276.5, 277.5), Vec2::new(278.5, 280.5));
+        assert_eq!(book.intents[0].from, Vec2::new(276.5, 277.5));
+        assert_eq!(book.intents[0].phase, LinkPhase::Open);
+    }
+
+    #[test]
     fn road_beside_the_footprint_needs_no_driveway() {
         // Road along z = 53 (row just south of the 50..53 footprint).
         let net = net_with((40, 53), (70, 53));

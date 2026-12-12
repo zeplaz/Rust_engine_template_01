@@ -28,7 +28,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
-from chart_out import keep_dir  # noqa: E402  (charts/water_lab/<label>/)
+from chart_out import keep_dir, savefig  # noqa: E402  (charts/water_lab/<label>/)
 
 G = 9.81
 WET_M = 0.05
@@ -263,7 +263,7 @@ def main(label: str = "latest") -> None:
         axes[-1].set_xlabel("sim hours")
         fig.suptitle(f"{name} (inflow {q_in:.0f} m3/s)")
         fig.tight_layout()
-        fig.savefig(out / f"series_{name}.png", dpi=90)
+        savefig(fig, out / f"series_{name}.png", close=False, dpi=90)
         plt.close(fig)
 
     # ---- cell maps at key moments ----
@@ -310,7 +310,7 @@ def main(label: str = "latest") -> None:
             ax.axis("off")
         fig.suptitle(what)
         fig.tight_layout()
-        fig.savefig(out / f"maps_{what}.png", dpi=80)
+        savefig(fig, out / f"maps_{what}.png", close=False, dpi=80)
         plt.close(fig)
 
     # ---- flood envelopes: per breach, extra depth reached and when the flood arrived ----
@@ -337,7 +337,7 @@ def main(label: str = "latest") -> None:
                 ax.set_xticks([]); ax.set_yticks([])
                 fig.colorbar(im, ax=ax, fraction=0.046)
         fig.tight_layout()
-        fig.savefig(out / "maps_flood_envelope.png", dpi=80)
+        savefig(fig, out / "maps_flood_envelope.png", close=False, dpi=80)
         plt.close(fig)
 
     # ---- long profiles: thalweg bed and water surface along each river at key moments ----
@@ -381,7 +381,7 @@ def main(label: str = "latest") -> None:
     for ax in axes.ravel()[len(rivers):]:
         ax.axis("off")
     fig.tight_layout()
-    fig.savefig(out / "profiles.png", dpi=80)
+    savefig(fig, out / "profiles.png", close=False, dpi=80)
     plt.close(fig)
 
     lines += ["", "## Flags", ""] + ([f"- {f}" for f in flags] or ["- none"])
@@ -460,7 +460,7 @@ def game_compare(label: str) -> None:
             fig.colorbar(im, ax=a, fraction=0.046)
         fig.suptitle(f"{stem}: game t={gm['t']:.0f} s vs headless {label} t={t[k]:.0f} s")
         fig.tight_layout()
-        fig.savefig(out / f"compare_{stem}.png", dpi=80)
+        savefig(fig, out / f"compare_{stem}.png", close=False, dpi=80)
         plt.close(fig)
     lines += ["## Flags", ""] + ([f"- {f}" for f in flags] or ["- none"])
     (out / "report.md").write_text(NL.join(lines), encoding="utf-8")

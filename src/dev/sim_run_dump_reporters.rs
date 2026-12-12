@@ -1069,6 +1069,12 @@ pub fn dump_pixel_world_measure_section(
             "ground_chunks_live": m.ground_chunks_live,
             "tree_chunks_live": m.tree_chunks_live,
             "site_roots_live": m.site_roots_live,
+            "water_view_mismatch_cells": m.water_view_mismatch,
+            "water_view_worst": m.water_view_worst.iter().map(|(t, sim, drawn)| json!({ "tile": [t.x, t.y], "sim_m": sim, "drawn_m": drawn })).collect::<Vec<_>>(),
+            "water_bed_mismatch_cells": m.water_bed_mismatch,
+            "water_gpu_mismatch_cells": m.water_gpu_mismatch,
+            "water_gpu_worst": m.water_gpu_worst.iter().map(|(t, sim, drawn)| json!({ "tile": [t.x, t.y], "sim_m": sim, "gpu_m": drawn })).collect::<Vec<_>>(),
+            "water_bed_worst": m.water_bed_worst.iter().map(|(t, bed, g)| json!({ "tile": [t.x, t.y], "sim_bed_m": bed, "drawn_ground_m": g })).collect::<Vec<_>>(),
         }),
     );
 }

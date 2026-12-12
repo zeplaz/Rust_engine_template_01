@@ -137,6 +137,8 @@ pub enum BuildTool {
     PowerLine(VoltageClass),
     /// Bulldozed fuel strip (W2 firebreak) — path paint like road, execute clears fuel only.
     Firebreak,
+    /// Truck lot: drag a box, laid as a yard extension or a standalone lot (TY-2).
+    Lot,
     Demolish,
 }
 
@@ -152,6 +154,7 @@ impl BuildTool {
             Self::Rail(_) => "rail",
             Self::PowerLine(_) => "power_line",
             Self::Firebreak => "firebreak",
+            Self::Lot => "lot",
             Self::Demolish => "demolish",
         }
     }
@@ -176,7 +179,7 @@ impl BuildTool {
                 | BuildingArchetypeId::Dam => ToolContext::Utilities,
             },
             Self::Defense(_) | Self::Demolish => ToolContext::Military,
-            Self::Road(_) => ToolContext::Roads,
+            Self::Road(_) | Self::Lot => ToolContext::Roads,
             Self::Rail(_) => ToolContext::Rail,
             Self::PowerLine(_) => ToolContext::Utilities,
             Self::Firebreak => ToolContext::Ecology,

@@ -5,10 +5,14 @@ Charts and stills from the 2026-12-04/05 review sessions, copied here so they su
 folder; new charts from a review go into the matching subfolder.
 
 **Workflow.** Every review chart script saves through `tools/sim_review/chart_out.py` straight into
-`charts/<domain>/[<label>/]`, so nothing needs copying by hand. One entry point renders everything a dump supports:
+`charts/<domain>/<YYYY-MM-DD_HHMM>_<label>/` (one stamp per run, `run.json` says which dump and commit), so
+nothing needs copying by hand. Each PNG gets a sidecar `<name>.json` (layout check verdict, titles, axes,
+legend, text, headline `facts`) for agents. Review rounds start with the layout check:
+`python tools/sim_review/chart_check.py` (newest run per domain). Folders without a stamp predate this layout. The most complex charts (opt-in list in `src/dev/plan_review_charts_v1.md`)
+also get an interactive `<name>.html` (Plotly; shared JS in `charts/_lib/`). One entry point renders everything a dump supports:
 
 ```powershell
-python tools/sim_review/charts_all.py                                   # latest dump -> charts/<domain>/latest/
+python tools/sim_review/charts_all.py                                   # latest dump -> charts/<domain>/<stamp>_<scene>_<seed>/
 python tools/sim_review/charts_all.py --dump debug_runs/sim_review/dump_1234.json --label seed1234
 ```
 

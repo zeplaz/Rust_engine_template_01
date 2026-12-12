@@ -187,12 +187,15 @@ pub(crate) fn joins(paths: &[PathLineRequest], xy: impl Fn(Vec3) -> Vec2) -> Joi
                 continue;
             }
         }
-        // Junction, tee or hairpin: a pad as wide as the widest stretch there, in its colour.
-        let (mut r, mut color) = (0.0_f32, [0.5, 0.5, 0.5, 1.0]);
+        // Junction, tee or hairpin: a pad as wide as the widest stretch there, in the colour of the
+        // best surface meeting there (a gravel driveway onto a paved road keeps the paved road's
+        // colour through the junction, not a gravel disc on the tarmac).
+        let (mut r, mut best, mut color) = (0.0_f32, -1_i32, [0.5, 0.5, 0.5, 1.0]);
         for i in inc.iter().map(|e| e.0).chain(host) {
-            let hw = drawn_half_width(&paths[i]);
-            if hw > r {
-                r = hw;
+            r = r.max(drawn_half_width(&paths[i]));
+            let rank = paths[i].look.road.map_or(0, |prof| prof.tier as i32 + 1);
+            if rank > best {
+                best = rank;
                 color = pad_color(&paths[i]);
             }
         }

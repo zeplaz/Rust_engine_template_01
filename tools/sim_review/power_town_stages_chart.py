@@ -19,7 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 from matplotlib.collections import LineCollection  # noqa: E402
 
-from chart_out import charts_dir  # noqa: E402
+from chart_out import charts_dir, savefig  # noqa: E402
 from power_flow_chart import VOLTAGE_COLOURS, section  # noqa: E402
 from power_network_chart import (  # noqa: E402
     VOLT_SHORT,
@@ -204,7 +204,7 @@ def draw_stage_grid(stages: list[dict], out: Path, label: str) -> None:
         axes[j // cols][j % cols].set_axis_off()
     fig.suptitle(f"{label} — power town stages (detail map)", fontsize=13, fontweight="bold")
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=140, bbox_inches="tight")
+    savefig(fig, out, close=False, dpi=140, bbox_inches="tight")
     plt.close(fig)
     print(f"wrote {out}")
 
@@ -288,7 +288,7 @@ def draw_event_strip(stages: list[dict], out: Path, label: str) -> None:
         fig.text(0.02, 0.01, f"recent events: {lines}", fontsize=7.2, color="#4a5568")
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=140, bbox_inches="tight")
+    savefig(fig, out, close=False, dpi=140, bbox_inches="tight")
     plt.close(fig)
     print(f"wrote {out}")
 

@@ -3,7 +3,7 @@
   texture: "textures/ui/power_hud_atlas.png",
   cell_size: (20, 20),
   chip_size: (16, 16),
-  atlas_size: (80, 80),
+  atlas_size: (80, 120),
   icons: {
     "PWR_LINE": (col: 0, row: 0),
     "VOLT_L": (col: 1, row: 0),
@@ -19,5 +19,13 @@
     "SCRAM": (col: 3, row: 2),
     "ISLAND": (col: 0, row: 3),
     "REPAIR": (col: 1, row: 3),
+    "GEN_COAL": (col: 2, row: 3),
+    "GEN_NUCLEAR": (col: 3, row: 3),
+    "GEN_GAS": (col: 0, row: 4),
+    "GEN_SOLAR": (col: 1, row: 4),
+    "GEN_WIND": (col: 2, row: 4),
+    "GEN_HYDRO": (col: 3, row: 4),
+    "DAM": (col: 0, row: 5),
+    "WATER_WORKS": (col: 1, row: 5),
   },
 )

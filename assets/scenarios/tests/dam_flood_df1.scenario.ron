@@ -153,12 +153,15 @@
         // Watch the impound at real speed first (S2: the closed dam cuts the river while it
         // fills). Under the time skip the reservoir fills and spills within one coarse tick. The
         // river below the dam needs ~400 s (S7 travel time) to drain past G3, so watch longer.
-        SimAdvance(ticks: 600),
-        // Visible fill: a moderate skip so the reservoir rises over ~20 s of play instead of one
+        // 300 ticks: water keeps the sim clock again (FA-7), so the closed river drains past G3
+        // well inside it; 600 was waiting on water running at a fifth of the sim clock.
+        SimAdvance(ticks: 300),
+        // Visible fill: a moderate skip so the reservoir rises over play time instead of one
         // coarse tick (a real reservoir takes days; the 24000 s skip below then runs the 14-day
-        // drown clock).
-        SetTimeSkip(enabled: true, dt_slow_secs: 240),
-        SimAdvance(ticks: 600),
+        // drown clock). 60 s steps x 2400 = the old 240 s x 600 of sim time, filled in 4x the
+        // steps: at 240 s the level pool rose ~25 m in ~60 dump ticks (a pop, not a fill).
+        SetTimeSkip(enabled: true, dt_slow_secs: 60),
+        SimAdvance(ticks: 2400),
         SetTimeSkip(enabled: true, dt_slow_secs: 24000),
         Log(message: "DF-2/DF-5: reservoir fill + drown clocks (time skip)"),
         SimAdvance(ticks: 64),

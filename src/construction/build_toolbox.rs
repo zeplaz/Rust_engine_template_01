@@ -145,6 +145,7 @@ fn tool_summary(tool: &ActiveBuildTool) -> String {
         BuildTool::Rail(r) => format!("Rail - {r:?}"),
         BuildTool::PowerLine(v) => format!("Power line - {v:?}"),
         BuildTool::Firebreak => "Firebreak".to_string(),
+        BuildTool::Lot => "Truck lot".to_string(),
         BuildTool::Demolish => "Demolish".to_string(),
     }
 }

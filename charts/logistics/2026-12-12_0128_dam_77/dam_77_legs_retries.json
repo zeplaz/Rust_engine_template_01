@@ -1,0 +1,64 @@
+{
+ "chart": "dam_77_legs_retries.png",
+ "title": "",
+ "layout": {
+  "ok": true,
+  "issues": []
+ },
+ "facts": {},
+ "axes": [
+  {
+   "title": "dam_77: unreachable plans per leg (27 total log lines)",
+   "xlabel": "sim tick",
+   "xlim": [
+    -574.35,
+    13359.35
+   ],
+   "ylim": [
+    11.55,
+    -0.55
+   ],
+   "text": [
+    "3",
+    "2",
+    "2",
+    "2",
+    "2",
+    "1",
+    "1",
+    "1",
+    "1",
+    "1",
+    "1",
+    "1"
+   ],
+   "categories": [
+    "4→43",
+    "1→6",
+    "33→10",
+    "1→7",
+    "7→1",
+    "1→11",
+    "4→37",
+    "1→37",
+    "1→38",
+    "1→39",
+    "1→40",
+    "1→41"
+   ]
+  },
+  {
+   "title": "at dump time",
+   "xlabel": "failed plans in a row",
+   "ylabel": "unreachable legs in book",
+   "xlim": [
+    -0.43,
+    2.43
+   ],
+   "ylim": [
+    0.0,
+    15.75
+   ]
+  }
+ ]
+}

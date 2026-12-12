@@ -1,6 +1,6 @@
-"""Render every review chart a sim dump supports, into `charts/<domain>/<label>/` (kept in git).
+"""Render every review chart a sim dump supports, into `charts/<domain>/<stamp>_<label>/` (kept in git).
 
-    python tools/sim_review/charts_all.py                                  # latest dump, label "latest"
+    python tools/sim_review/charts_all.py                                  # latest dump, label <scene>_<seed>
     python tools/sim_review/charts_all.py --dump debug_runs/sim_review/dump_1234.json --label seed1234
     python tools/sim_review/charts_all.py --only perf,dam_flood
 
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -33,7 +34,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
-from chart_out import REPO, charts_dir, save  # noqa: E402
+from chart_out import REPO, charts_dir, run_stamp, save  # noqa: E402
 from chart_run import KINDS as RUN_KINDS  # noqa: E402
 from chart_rail import charts as rail_charts  # noqa: E402
 
@@ -134,12 +135,16 @@ def run_script(script: str, args: list[str]) -> list[Path]:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dump", type=Path, default=REPO / "debug_runs/sim_run_dump.json")
-    ap.add_argument("--label", default="latest", help="subfolder under charts/<domain>/")
+    ap.add_argument("--label", default="", help="run name: charts/<domain>/<stamp>_<label>/ (default <scene>_<seed>)")
     ap.add_argument("--only", default="", help="comma-separated domains (default: all)")
     a = ap.parse_args()
     d = json.loads(a.dump.read_text(encoding="utf-8"))
     only = {s.strip() for s in a.only.split(",") if s.strip()}
-    dump, label = str(a.dump), a.label
+    dump = str(a.dump)
+    label = a.label or f"{d.get('scene') or d.get('stage') or 'run'}_{d.get('seed', 'x')}"
+    # One stamp + dump for every script this run spawns, so they share one run folder.
+    run_stamp()
+    os.environ["CHART_RUN_DUMP"] = str(Path(dump).resolve().relative_to(REPO)) if Path(dump).resolve().is_relative_to(REPO) else dump
 
     def domain_dir(dom: str) -> Path:
         return charts_dir(dom, label)
@@ -173,6 +178,13 @@ def main() -> None:
         ("construction", ["construction_sites"], lambda: run_script("construction_chart.py", [dump, "--label", label])),
     ]
     plan.append(("rail", ["rail_track"], lambda: rail_charts(d, label)))
+    # Per-tile water layers (sim / 3D / GPU / minimap depth, speed, ground change): rasters live
+    # beside the dump in debug_runs/water_layers/, written by the debug dump (FA plan).
+    layers_dir = Path(dump).resolve().parent / "water_layers"
+    if any(layers_dir.glob("t*")):
+        d.setdefault("_water_layers", True)
+        plan.append(("water_layers", ["_water_layers"], lambda: run_script(
+            "water_layers_chart.py", ["--dir", str(layers_dir), "--label", label])))
     for dom, (sections, kind_fn) in RUN_KINDS.items():
         plan.append((dom, sections, lambda kind_fn=kind_fn: kind_fn(d, label)))
     for dom, sections, fn in plan:
@@ -181,7 +193,7 @@ def main() -> None:
         if not any(s in d for s in sections):
             print(json.dumps({"domain": dom, "status": "skipped", "reason": f"no {'/'.join(sections)} in dump"}))
             continue
-        target = REPO / "charts" / ("water" if dom == "dam_flood" else dom) / label
+        target = charts_dir("water" if dom == "dam_flood" else dom, label)
         before = set(target.glob("*")) if target.exists() else set()
         try:
             made = fn() or []

@@ -31,6 +31,22 @@ const JET_MAX_TILES: f32 = 2.6;
 const FALL_FULL_FLOW_M3S: f32 = 400.0;
 /// A dam column below this crest fraction is a notch water pours through.
 const NOTCH_FRAC: f32 = 0.7;
+/// Fall (m) between the water above and below a breach below which no curtain draws: the
+/// reservoir has drained to tailwater and the river just runs through the gap.
+pub const CURTAIN_MIN_DROP_M: f32 = 1.0;
+
+/// Lip and foot (display heights) of the fall through one breach column, or `None` when there
+/// is no fall. The lip is the upstream water surface (it pours over whatever is left of the
+/// column), the foot the downstream water or the ground.
+#[must_use]
+pub fn breach_fall(up_water: f32, down_water: f32, ground: f32, upm: f32) -> Option<(f32, f32)> {
+    if !up_water.is_finite() {
+        return None;
+    }
+    let lip = up_water;
+    let foot = if down_water.is_finite() { down_water.max(ground) } else { ground };
+    (lip - foot > CURTAIN_MIN_DROP_M * upm.max(1e-6)).then_some((lip, foot))
+}
 
 /// Where a dam's powerhouse stands (tile XY, display heights): hall `x0..x1`, its downstream wall
 /// at `y_down`, its back on the dam face at `y_dam`; one entry per unit in `units_x`.
@@ -132,25 +148,100 @@ pub fn jet_length_tiles(q_m3s: f32) -> f32 {
     (0.35 + (q_m3s / JET_FULL_FLOW_M3S).sqrt() * (JET_MAX_TILES - 0.35)).min(JET_MAX_TILES)
 }
 
-/// One translucent water ribbon (a vertical and a flat strip, crossed) along `path`, widths
-/// `w`, streaked by `phase` (0..1, the flow's run).
+/// Water colours: white foam at the lip and the toe, blue-white through the fall.
+const FOAM: [f32; 3] = [0.93, 0.96, 0.98];
+const FALL: [f32; 3] = [0.56, 0.70, 0.84];
+
+fn water_rgba(foam: f32, alpha: f32) -> [f32; 4] {
+    let f = foam.clamp(0.0, 1.0);
+    [FALL[0] + (FOAM[0] - FALL[0]) * f, FALL[1] + (FOAM[1] - FALL[1]) * f, FALL[2] + (FOAM[2] - FALL[2]) * f, alpha]
+}
+
+/// One flat water ribbon along `path` (widths `w`, sideways in the horizontal plane): a jet seen
+/// from above. Foam fades in toward the end where it hits the tailwater; `phase` runs the streaks.
 fn push_water_ribbon(buf: &mut MeshBuf, path: &[Vec3], w: &[f32], phase: f32, alpha: f32) {
-    for i in 0..path.len().saturating_sub(1) {
+    let n = path.len();
+    for i in 0..n.saturating_sub(1) {
         let (a, b) = (path[i], path[i + 1]);
         let dir = (b - a).normalize_or_zero();
         let side = dir.cross(Vec3::Y).normalize_or(Vec3::X);
         let up = side.cross(dir).normalize_or(Vec3::Y);
-        let s = i as f32 / path.len().max(2) as f32;
-        let streak = 0.55 + 0.45 * ((s * 3.0 - phase) * std::f32::consts::TAU).sin().abs();
-        let c = [0.82, 0.9, 0.96, alpha * streak * (1.0 - 0.5 * s)];
-        for off in [side, up] {
-            let (wa, wb) = (w[i], w[i + 1]);
-            buf.quad([a - off * wa, a + off * wa, b + off * wb, b - off * wb], up, [Vec2::ZERO; 4], c);
+        let s = i as f32 / (n - 1).max(1) as f32;
+        let streak = 0.8 + 0.2 * ((s * 3.0 - phase) * std::f32::consts::TAU).sin();
+        let c = water_rgba(s * s, alpha * streak);
+        let (wa, wb) = (w[i], w[i + 1]);
+        buf.quad([a - side * wa, a + side * wa, b + side * wb, b - side * wb], up, [Vec2::ZERO; 4], c);
+    }
+}
+
+/// Contiguous runs of notch columns on one dam face: `(x0, x1, y_face, top, ground)`, tile units
+/// and display heights (top / ground averaged over the run).
+#[must_use]
+pub fn notch_runs(notches: &[(f32, f32, f32, f32)]) -> Vec<(f32, f32, f32, f32, f32)> {
+    let mut cols: Vec<(f32, f32, f32, f32)> = notches.to_vec();
+    cols.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.total_cmp(&b.0)));
+    let mut out: Vec<(f32, f32, f32, f32, f32, usize)> = Vec::new();
+    for (x, y, top, ground) in cols {
+        match out.last_mut() {
+            Some(r) if (r.2 - y).abs() < 1e-3 && x - 0.5 <= r.1 + 1e-3 => {
+                r.1 = x + 0.5;
+                r.3 += top;
+                r.4 += ground;
+                r.5 += 1;
+            }
+            _ => out.push((x - 0.5, x + 0.5, y, top, ground, 1)),
+        }
+    }
+    out.into_iter().map(|(x0, x1, y, t, g, n)| (x0, x1, y, t / n as f32, g / n as f32)).collect()
+}
+
+/// Steps across a curtain (tiles): streak strips this wide.
+const CURTAIN_STRIP: f32 = 0.25;
+
+/// A water curtain over a breach run: over the lip, down the downstream face, a foam apron out
+/// over the toe. One continuous sheet (strips across for streaks), normals from its own slope.
+fn push_curtain(buf: &mut MeshBuf, run: (f32, f32, f32, f32, f32), k: f32, phase: f32) {
+    let (x0, x1, y_face, top, ground) = run;
+    let drop = (top - ground).max(0.05);
+    // Profile (along y, height) with a foam amount per point.
+    let prof: [(f32, f32, f32); 6] = [
+        (y_face + 0.35, top + 0.04, 0.6),
+        (y_face - 0.05, top - 0.02, 0.9),
+        (y_face - 0.25, top - drop * 0.45, 0.35),
+        (y_face - 0.45, ground + drop * 0.12, 0.5),
+        (y_face - 0.6, ground + 0.04, 1.0),
+        (y_face - 0.7 - 1.3 * k, ground + 0.02, 0.85),
+    ];
+    let strips = ((x1 - x0) / CURTAIN_STRIP).ceil().max(1.0) as usize;
+    let sw = (x1 - x0) / strips as f32;
+    for j in 0..strips {
+        let (xa, xb) = (x0 + j as f32 * sw, x0 + (j + 1) as f32 * sw);
+        // Per-strip streak: a band that runs down the fall.
+        let jitter = ((j as f32 * 12.9898).sin() * 43_758.547).fract().abs();
+        for i in 0..prof.len() - 1 {
+            let (ya, ha, fa) = prof[i];
+            let (yb, hb, fb) = prof[i + 1];
+            let s = (i as f32 + 0.5) / prof.len() as f32;
+            let run = 0.82 + 0.18 * ((s * 2.0 + jitter - phase) * std::f32::consts::TAU).sin();
+            let last = i == prof.len() - 2;
+            let alpha = if last { 0.55 } else { 0.78 } * run;
+            let along = Vec3::new(0.0, hb - ha, -(yb - ya));
+            let n = along.cross(Vec3::X).normalize_or(Vec3::Y);
+            let n = if n.y < 0.0 { -n } else { n };
+            let (ca, cb) = (water_rgba(fa, alpha), water_rgba(fb, alpha));
+            let base = buf.positions.len() as u32;
+            for (p, c) in [(p3(xa, ya, ha), ca), (p3(xb, ya, ha), ca), (p3(xb, yb, hb), cb), (p3(xa, yb, hb), cb)] {
+                buf.positions.push(p.to_array());
+                buf.normals.push(n.to_array());
+                buf.uvs.push([0.0, 0.0]);
+                buf.colors.push(c);
+            }
+            buf.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
     }
 }
 
-/// Water leaving a dam this frame (world mesh): mouth jets, notch falls.
+/// Water leaving a dam this frame (world mesh): mouth jets, curtains through breach runs.
 #[must_use]
 pub fn build_dam_water(
     frame: Option<&PowerhouseFrame>,
@@ -159,7 +250,7 @@ pub fn build_dam_water(
     t_s: f32,
 ) -> MeshBuf {
     let mut buf = MeshBuf::default();
-    let phase = (t_s * 1.6).fract();
+    let phase = (t_s * 0.8).fract();
     if let Some(f) = frame {
         let q = (flows.turbine_flow_m3s + flows.outlet_flow_m3s + flows.mid_outlet_flow_m3s).max(0.0)
             / f.units_x.len().max(1) as f32;
@@ -170,12 +261,10 @@ pub fn build_dam_water(
                 let y0 = f.ground + 0.35;
                 // Out level from the mouth, then down to the tailwater: a short ballistic arc.
                 let w: Vec<f32> = (0..=6).map(|k| MOUTH_R * (1.0 + 1.4 * k as f32 / 6.0)).collect();
-                // Each point stays its own half-width above the toe so the crossed ribbon never
-                // dips into the ground.
                 let path: Vec<Vec3> = (0..=6)
                     .map(|k| {
                         let s = k as f32 / 6.0;
-                        p3(cx, f.y_down - s * len, (y0 - 0.3 * s * s).max(f.ground + w[k] + 0.02))
+                        p3(cx, f.y_down - s * len, (y0 - 0.3 * s * s).max(f.ground + 0.03))
                     })
                     .collect();
                 push_water_ribbon(&mut buf, &path, &w, phase, 0.7);
@@ -185,17 +274,8 @@ pub fn build_dam_water(
     let fall_q = (flows.breach_flow_m3s + flows.overtopping_flow_m3s + flows.spillway_flow_m3s).max(0.0);
     if fall_q > 1.0 {
         let k = (fall_q / FALL_FULL_FLOW_M3S).sqrt().clamp(0.15, 1.0);
-        for &(x, y_face, top, ground) in notches {
-            // Over the lip of the notch, down the downstream face, out across the toe.
-            let path = [
-                p3(x, y_face + 0.4, top + 0.05),
-                p3(x, y_face - 0.1, top - 0.1),
-                p3(x, y_face - 0.35, (top + ground) * 0.5),
-                p3(x, y_face - 0.6, ground + 0.05),
-                p3(x, y_face - 0.6 - 1.4 * k, ground + 0.03),
-            ];
-            let w = [0.45 * k, 0.48 * k, 0.5 * k, 0.6 * k, 0.75 * k];
-            push_water_ribbon(&mut buf, &path, &w, phase, 0.8);
+        for run in notch_runs(notches) {
+            push_curtain(&mut buf, run, k, phase);
         }
     }
     buf
@@ -208,6 +288,7 @@ pub(crate) struct DamWaterView<'w> {
     cam: Res<'w, PixelWorldCameraFrame>,
     field: Res<'w, PixelWorldTerrainField>,
     time: Res<'w, Time>,
+    mask: Option<Res<'w, super::DestructionMaskBook>>,
 }
 
 #[derive(Component)]
@@ -246,15 +327,30 @@ pub(crate) fn sync_pixel_world_dam_jets(
                 .then(|| powerhouse_frame(&fp.tiles, field, dam.powerhouse_integrity_01))
                 .flatten();
             let y_face = fp.tiles.iter().map(|t| t.y).min().unwrap_or(0) as f32;
+            let y_back = fp.tiles.iter().map(|t| t.y).max().unwrap_or(0);
+            let water = |x: i32, y: i32| field.index(x, y).map_or(f32::NEG_INFINITY, |k| field.water[k]);
+            // A collapsed dam is gone (the site layer draws no columns, the water runs over the
+            // bed and the water sheet draws it): no curtain falls from where its crest was.
+            let collapsed = dam.damage_stage == crate::construction::DestructibleDamageStage::Collapsed;
+            let destroyed = |t: &IVec2| {
+                view.mask.as_deref().is_some_and(|m| m.cell(t.x, t.y) >= super::MASK_DESTROYED)
+            };
             let notches: Vec<(f32, f32, f32, f32)> = fp
                 .tiles
                 .iter()
                 .zip(&dam.column_integrity)
-                .filter(|(t, _)| t.y as f32 == y_face)
+                .filter(|_| !collapsed)
+                .filter(|(t, _)| t.y as f32 == y_face && !destroyed(t))
                 .filter_map(|(t, i)| {
                     let frac = crate::construction::dam_column_crest_fraction(*i);
+                    if frac >= NOTCH_FRAC {
+                        return None;
+                    }
                     let ground = field.index(t.x, t.y).map_or(lo, |k| field.ground[k]);
-                    (frac < NOTCH_FRAC).then_some((t.x as f32 + 0.5, y_face, lo + (hi - lo) * frac, ground))
+                    // Upstream of the dam's back face, downstream of its front face.
+                    let (up, down) = (water(t.x, y_back + 1), water(t.x, t.y - 1));
+                    let (lip, foot) = breach_fall(up, down, ground, field.units_per_metre)?;
+                    Some((t.x as f32 + 0.5, y_face, lip, foot))
                 })
                 .collect();
             buf.append(build_dam_water(frame.as_ref(), flows, &notches, view.time.elapsed_secs()));
@@ -331,6 +427,29 @@ mod tests {
             assert!(-p[2] <= 4.0 + 0.3, "jet behind the wall at y {}", -p[2]);
             assert!(p[1] >= 1.0 - 0.3, "jet under the ground at h {}", p[1]);
         }
+    }
+
+    #[test]
+    fn a_drowned_breach_draws_no_curtain() {
+        let upm = 1.0 / 16.0;
+        // Full pool 20 m over a dry toe: a fall from the pool surface.
+        let (lip, foot) = breach_fall(30.0 * upm, f32::NEG_INFINITY, 10.0 * upm, upm).unwrap();
+        assert!((lip - 30.0 * upm).abs() < 1e-6 && (foot - 10.0 * upm).abs() < 1e-6);
+        // Drained to tailwater: the river runs level through the gap.
+        assert!(breach_fall(21.0 * upm, 20.6 * upm, 10.0 * upm, upm).is_none());
+        // No water above the breach: nothing pours.
+        assert!(breach_fall(f32::NEG_INFINITY, 20.0 * upm, 10.0 * upm, upm).is_none());
+    }
+
+    #[test]
+    fn breach_columns_merge_into_one_curtain_per_run() {
+        // Columns x 10..13 and 20 on face y = 5: two runs.
+        let n: Vec<(f32, f32, f32, f32)> =
+            [10.5, 11.5, 12.5, 13.5, 20.5].iter().map(|x| (*x, 5.0, 3.0, 1.0)).collect();
+        let runs = notch_runs(&n);
+        assert_eq!(runs.len(), 2);
+        assert_eq!((runs[0].0, runs[0].1), (10.0, 14.0));
+        assert_eq!((runs[1].0, runs[1].1), (20.0, 21.0));
     }
 
     #[test]

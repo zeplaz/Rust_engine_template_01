@@ -1,0 +1,97 @@
+{
+ "chart": "dam_flood_timeline.png",
+ "title": "DamFlood timeline",
+ "layout": {
+  "ok": false,
+  "issues": [
+   "text overlap: label 'S5Strike' x label 'S6Leak'",
+   "text overlap: label 'S4Operate' x label 'S7Collapse'"
+  ]
+ },
+ "facts": {},
+ "axes": [
+  {
+   "ylabel": "m",
+   "xlim": [
+    1077.55,
+    14507.45
+   ],
+   "ylim": [
+    417.182,
+    468.178
+   ],
+   "legend": [
+    "pool stage m",
+    "crest m"
+   ],
+   "text": [
+    "S0River",
+    "S1Build",
+    "S5Strike",
+    "S6Leak",
+    "S2Impound",
+    "S4Operate",
+    "S7Collapse"
+   ]
+  },
+  {
+   "ylabel": "volume Mm3",
+   "xlim": [
+    1077.55,
+    14507.45
+   ],
+   "ylim": [
+    -4.444,
+    131.982
+   ],
+   "legend": [
+    "upstream Mm3",
+    "downstream Mm3",
+    "total Mm3"
+   ]
+  },
+  {
+   "xlim": [
+    1077.55,
+    14507.45
+   ],
+   "ylim": [
+    -424.55,
+    8915.55
+   ],
+   "legend": [
+    "inundated cells",
+    "floodplain wet",
+    "breach m3/s"
+   ]
+  },
+  {
+   "xlabel": "sim tick",
+   "xlim": [
+    1077.55,
+    14507.45
+   ],
+   "ylim": [
+    359718.65,
+    389866.35
+   ],
+   "legend": [
+    "live stands"
+   ]
+  },
+  {
+   "xlim": [
+    1077.55,
+    14507.45
+   ],
+   "ylim": [
+    -245.1,
+    5147.1
+   ],
+   "legend": [
+    "drowned",
+    "dead"
+   ]
+  }
+ ]
+}

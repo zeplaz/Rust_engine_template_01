@@ -78,13 +78,14 @@ pub struct SimRoadSheetTypesToggle;
 pub struct SimRoadSheetTypeList;
 
 /// Line types the sheet lists (same set the build catalog offered).
-const LINE_TYPES: [(BuildTool, &str); 6] = [
+const LINE_TYPES: [(BuildTool, &str); 7] = [
     (BuildTool::Road(crate::infrastructure::RoadTier::Dirt), "Dirt road · 35 km/h"),
     (BuildTool::Road(crate::infrastructure::RoadTier::Gravel), "Gravel road · 55 km/h"),
     (BuildTool::Road(crate::infrastructure::RoadTier::Paved), "Paved road · 80 km/h"),
     (BuildTool::Road(crate::infrastructure::RoadTier::Concrete), "Concrete road · 90 km/h"),
     (BuildTool::Road(crate::infrastructure::RoadTier::Motorway), "Motorway · 110 km/h, ramps only"),
     (BuildTool::Rail(RailType::Standard), "Railway · standard gauge"),
+    (BuildTool::Lot, "Truck lot · drag a box"),
 ];
 
 /// Clicks on the line-type list and its fold toggle.
@@ -453,6 +454,7 @@ pub fn sync_sim_road_sheet_bevy(
         BuildTool::Road(tier) => tier.label(),
         BuildTool::Rail(RailType::Standard) => "Rail - Standard",
         BuildTool::Firebreak => "Firebreak",
+        BuildTool::Lot => "Truck lot",
         _ => "Road",
     };
     for mut t in &mut title_q {
