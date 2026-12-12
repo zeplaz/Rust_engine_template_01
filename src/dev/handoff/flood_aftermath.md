@@ -117,3 +117,15 @@ that has the server's packages. `write_cursor_mcp_config.ps1` writes repo-relati
 `.opencode/plugins/guard.js` blocks writing machine-specific absolute paths into repo files.
 `sim_review_charts` (art MCP) and `charts_all.py` include `water_layers`, `air_defense`, `construction`.
 Note: the machine paths remain in **git history** (not rewritten).
+
+### Last run (12-12, built before the pause fix; charts `charts/*/2026-12-12_*_dam_77/`)
+
+- **FA-7 water clock fix confirmed**: `water_s` stays ~58 s behind `eco_s` through the whole run
+  (was falling to ~19 % of the sim clock).
+- **Fill still about half the inflow**: closed impound tick 12 308 → 12 458 gained 0.12 M m³ in
+  241 s ≈ 500 m³/s against 1 092 m³/s inflow. The clock is no longer the cause; next suspect is
+  where the other ~590 m³/s leaves (outlet flow with `outlet_open01: 0`, seepage, or inflow not all
+  reaching the pool window). Measure `outlet_flow_m3s` / `spillway_flow_m3s` / budget per row.
+- **Capture did not fire again** (`frame_in_simulation` = 6000 is a stale file): debug frames ran
+  at 49.7 ms avg, so the scene ended before frame 14 300. Use a lower frame (≈ 12 500) or capture
+  by tick.
