@@ -9,7 +9,7 @@ use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::gui::view_authority::commit_world_main_map_focus;
 use crate::gui::UiPalette;
 use crate::render::view_runtime::{ViewProjectionAuthority, ViewRuntimeTrace};
-use crate::systems::sim_control::{SimControlState, SimTimeMicros};
+use crate::systems::sim_control::SimControlState;
 
 use super::context_tray::{ContextTrayState, ContextTrayTab, open_alerts_tray};
 
@@ -134,7 +134,8 @@ pub struct OpsStripIntelFocusRequest {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OpsStripZoneLinesSet;
 
-/// UI-2 — readable clock line from sim seconds (speed-scaled sim time, not the per-frame tick).
+/// UI-2 — readable clock line from game-clock seconds ([`crate::systems::sim_control::SimDayClock::clock_secs`]):
+/// a 24 h face whatever the day length.
 /// Fixed width for a given day count: speed is padded and the pause flag keeps its slot, so the
 /// strip does not shift when either changes.
 #[must_use]
@@ -157,7 +158,7 @@ struct OpsStripZoneCache {
 /// Clock + the latest alert on the strip (sim clock and player event log only; the chips have
 /// their own systems in [`super::ops_strip_chips`]).
 fn update_ops_strip_zone_lines_system(
-    sim_time: Res<SimTimeMicros>,
+    day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     ctrl: Res<SimControlState>,
     player_log: Option<Res<crate::sim::effects::PlayerEventLog>>,
     mut qs: ParamSet<(
@@ -168,7 +169,7 @@ fn update_ops_strip_zone_lines_system(
     mut cache: Local<OpsStripZoneCache>,
 ) {
     // The line shows minutes: re-shape it only when the minute (or pause / speed) changes.
-    let sim_secs = sim_time.0 / 1_000_000;
+    let sim_secs = day_clock.as_deref().map_or(0, crate::systems::sim_control::SimDayClock::clock_secs);
     let time_fp = (sim_secs / 60, ctrl.paused, (ctrl.speed * 100.0).round() as i32);
     if cache.time_fp != Some(time_fp) {
         cache.time_fp = Some(time_fp);

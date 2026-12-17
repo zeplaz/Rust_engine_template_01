@@ -7,7 +7,10 @@ Paths below start at the repository root. Each row points to a definition. Read 
 | Responsibility | Definition | Public types and ECS sets |
 |---|---|---|
 | Engine phases | src/engine/sets.rs | GameSystemSet |
-| Operator input and tick advancement | src/systems/sim_control.rs | SimStepClock resource, SimControlSystemSet (ApplyOperatorInput, AdvanceSimTick) |
+| Live plugin registration | src/engine/engine_with_worldgen.rs | EnginePlugin::build assembles the app from src/main.rs. src/engine/engine.rs holds the legacy stub. |
+| Drone inventory by role and catalog | src/combat/drone_missions.rs | DronePackage, count_catalog |
+| Fire material properties | src/terrain/fire/fuel.rs | FuelMaterialKind, FuelMaterialDef, fuel_material_def |
+| Operator input and tick advancement | src/systems/sim_control.rs | SimStepClock resource, SimControlSystemSet (ApplyOperatorInput, AdvanceSimTick); SimDayClock (game clock: HUD, sun, sky, lamps; writer publish_sim_day_clock), SimControlState.day_length_secs (Options → Day length, scenario SetDayLength) |
 | Scenario scripts | src/scenario/scenario_runner.rs | ScenarioScriptSystemSet |
 | DamFlood timeline | src/scenario/dam_flood/mod.rs | DamFloodStage, DamFloodBenchmarkBook, DamFloodPlugin |
 | Water lab | src/scenario/water_lab/scene.rs | WaterLabScene, WaterLabPlugin |
@@ -20,6 +23,7 @@ Paths below start at the repository root. Each row points to a definition. Read 
 | Surface water | src/systems/water/solver_tick.rs | WaterClock, SurfaceWaterSolverPlugin |
 | Water presentation snapshot | src/systems/water/visual_frame.rs | SurfaceWaterVisualFrame |
 | Simulation attention | src/systems/sim_attention.rs | SimAttentionFrame, SimAttentionPlugin |
+| Street orientation and block edges | src/strategic/settlement/block_frame.rs | BlockFrame, BlockFrameBook, street_edge_tiles |
 | Substrate state | src/substrate/registry.rs | WorldSubstrateRegistry resource, SubstratePersistSnapshot |
 | Streaming | src/io/streaming/mod.rs | StreamingSpinePlugin |
 | World saves | src/io/save/pipeline.rs | WorldSaveSpinePlugin |
@@ -27,11 +31,19 @@ Paths below start at the repository root. Each row points to a definition. Read 
 
 ## Construction, networks and economy
 
+| Streetscape presentation | Definition | Ownership |
+|---|---|---|
+| District palette | src/construction/procedural/palette_catalog.rs | init_palette_catalog_registry inserts PaletteCatalogRegistry. resolve_palette_variation selects ResolvedPaletteVariation from the lot seed, module and palette. |
+| Atlas metadata | src/construction/procedural/tile_atlas_index.rs | TileAtlasRegistry loads TileAtlasEntry.variants from each indexed metadata file. |
+| Tile appearance | src/construction/procedural/tile_variant_resolver.rs | resolve_tile_variant_with_palette preserves the simulation frame. Both src/construction/procedural/tile_visual_state.rs and src/gui/map_tile_atlas_stamp.rs currently call the base resolver. |
+
 Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules `execute_construction_plans_system` from src/construction/construction_pipeline.rs. Keep gameplay mutations in the [execute path](construction_invariants.md).
 
 | Responsibility | Definition | Public types and ECS sets |
 |---|---|---|
 | Transport topology | src/infrastructure/transport/graph.rs | TransportGraph resource |
+| Road widths and cross-section bands | src/construction/road_look.rs | RoadBand, RoadBandKind, tier_width, road_cross_section |
+| Grid node health and knockout preview | src/construction/power_lines/node_damage.rs | PowerNodeDamageBook, PowerNodeHealth, PowerNodeKind, preview_island_offline_from_node_knockout |
 | Edge construction state | src/strategic/construction_book.rs | CorridorConstructionBook resource |
 | Transport simulation | src/systems/transport/mod.rs | TransportSimulationPlugin |
 | Freight routing and dispatch | src/economy/logistics/mod.rs | LogisticsThroughputPlugin, LogisticsSimulationSet |
@@ -40,6 +52,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Rail route planning and publication | src/systems/navigation/rail_legs.rs | plan_rail_legs_system, publish_rail_signal_frame_system |
 | Lot preview | src/construction/lots.rs | LotPaintGhost, LotPaintPointer |
 | Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue |
+| Truck road entry and exit | src/economy/logistics/routes.rs | truck_road_route ranks passable road connections for RoadRouteWorld. The planner in src/systems/navigation/road_vehicles_motion.rs still compares the result with cross-country travel. |
 | Industrial activation | src/economy/activation/bridge.rs | IndustrialActivationPlugin |
 | Production runtime | src/systems/production/runtime.rs | ProductionRuntimePlugin |
 | Published manufacturing rate | src/entities/production/core/manufacturing.rs | ManufacturingNode.current_throughput |
@@ -67,8 +80,29 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | View representation | src/gui/view_representation.rs | ViewRepresentationSystemSet |
 | Representation policy | src/gui/representation_policy.rs | RepresentationResult |
 | Viewport resolution | src/render/viewport_pipeline.rs | ResolvedViewports resource, ViewportPipelineSet |
+| Air threat edge labels | src/gui/hud/air_threat_edge_pills.rs | AirThreatEdgePillsPlugin, ScreenEdge, classify_offscreen_edge |
+| Settled rubble from terrain deltas | src/render/pixel_world/rubble.rs | PixelWorldRubbleLayer, sync_pixel_world_rubble |
+| Site removal and wreckage eligibility | src/construction/destruction.rs | SiteDestroyed message, DestroyCause, SiteMaterial, drain_collapse_pending_system. Published by execute_demolish_at_tile in src/construction/demolish.rs |
+| Fallback image, dirty chunks and raster budget | src/render/tile_world_fallback.rs | TileWorldFallbackRasterCtrl, refresh_tile_raster_budget, tile_world_fallback_rasterize |
+| Minimap source choice and camera follow | src/render/tile_world_fallback_minimap.rs | tile_fallback_cpu_minimap_raster_needed, sync_minimap_follow_camera_on_sim_enter, register_minimap_shell_systems |
+| Operational minimap | src/render/extraction/visual_domain_snapshots.rs | publish_minimap_operational_unit_markers_system writes MinimapOperationalSnapshot.unit_markers. No live visibility publisher for chunk_samples. |
+| Minimap heat | src/render/minimap_compositor/pass.rs | run_minimap_compositor_pass consumes the snapshot via fill_operational_heat_layers in src/render/minimap_compositor/composite.rs |
+| HUD markers | src/gui/hud/minimap_markers.rs | collect_minimap_markers_system and collect_minimap_air_markers_system feed sync_minimap_marker_nodes_system independently of the heat layers. |
+| Landscape atlas stamp queue | src/render/tile_world_fallback_atlas.rs | queue_pixel_world_landscape_atlas_stamps |
+| CPU tree geometry and mesh publication | src/render/pixel_world/layers.rs | sync_pixel_world_trees, TreeMeshOutput, build_tree_chunk |
+| Dam construction sections | src/render/pixel_world/layers.rs | DamWorks shares bed-relative section heights between build_site and publish_pixel_world_site_pick_boxes. SiteStageProgress supplies progress. DamBody retains hydraulic authority. |
+| Ground footprint and inclusive edge tests | src/render/pixel_world/instance_cull.rs | GroundCullRect |
+| GPU compact and finalize dispatch | src/render/pipelines/gpu_frustum_cull.rs | encode_instance_cull, fire_frustum_cull_pass |
+| Per-frame terrain and tree costs | src/render/pixel_world/measure.rs | PixelWorldMeasure, reported by dump_pixel_world_measure_section in src/dev/sim_run_dump_reporters.rs |
 | Preview assembly | src/preview/job.rs | PreviewAssemblyJob |
 | Truck presentation | src/presentation/truck_view.rs | TruckPresentationIndex |
+| Truck route progress and steering | src/systems/navigation/road_vehicles_motion.rs | TruckMotionLeg, RoadVehicleKinematics, advance_truck_draw_fraction_system |
+| Road surface, deck height and vehicle drawing | src/render/pixel_world/roads.rs | PixelWorldRoadSurface, RoadSurfaceSeg, sync_pixel_world_trucks |
+| Rendered road bends, junctions and deck approaches | src/render/pixel_world/road_mesh.rs | joins, push_section, push_pads called by src/render/pixel_world/layers.rs |
+| Tree appearance, species selection and noise | src/render/vegetation_species.rs | VegSpeciesTable, SpeciesDef, species_noise_seed |
+| World seed binding for tree visuals | src/render/extraction/vegetation_visual_extract.rs | bind_species_noise_to_world_seed |
+| Yard capacity, waits and stock display | src/gui/hud/yard_card_section.rs | truck_yard_lines, yard_lines |
+| Blocked-haul prompt and Logistics tray body (FEAT-11) | src/gui/hud/blocked_haul.rs | BlockedHaulPrompt (sole writer track_blocked_haul_system), BlockedHaulPlugin, format_logistics_tray_body |
 | Plant and site phase updates | src/presentation/mod.rs | PresentationAsmPlugin, sync_plant_visual_from_mfg, sync_site_visual_from_fire |
 | Visual phase and age | src/presentation/visual_asm.rs | VisualActionState, VisualActionPhase, tick_visual_action_age |
 | Fire frame data | src/render/extraction/sim_visual_extract.rs | FireVisualFrame |
@@ -80,7 +114,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 
 ## Review and tools
 
-- Use `node tools/validators/ticket_board.mjs <ID>` for one card and its signatures. Omit the ID to validate the [board](coder_todos_v1.md).
+- Use `node tools/validators/ticket_board.mjs --next` for a shortlist, `<ID> --brief` for one card, `--queue` for all waves and holds, `--astra` for ready decisions or `--audit-a` for every A card and its review status. Omit arguments to validate the [board](coder_todos_v1.md).
 - src/dev/sim_run_dump_power.rs owns PowerStageSnapBook and power_flow_value. tools/sim_review/power_town_table.py scores the stages. src/dev/sim_run_dump_rail.rs owns RailTrackSeries.
 
 - src/dev/sim_run_dump.rs defines SimRunDumpPlugin, SimDumpSet and SimRunDump. Domain systems publish their sections. The debug writer emits `sim_run_dump.json`.

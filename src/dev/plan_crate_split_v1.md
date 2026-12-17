@@ -47,6 +47,18 @@ which are also violations of the AGENTS.md rule "render/UI read snapshots and ne
 
 ## Target layout
 
+### Registration inventory for CS-1 through CS-6 (review only)
+
+Use `src/main.rs` and `src/engine/engine_with_worldgen.rs::EnginePlugin::build` as the runnable baseline. The feature-gated `src/engine/engine.rs` is a legacy stub. Keep CS-0 measurements and adoption ahead of any moves.
+
+| Boundary | Existing dependency to check | Proof before moving on |
+|---|---|---|
+| Core | `src/terrain/world_scale_contract.rs` and serde-backed `src/terrain/world_map_scale.rs` | One definition per shared type. Old and new imports interoperate without conversion. |
+| Terrain | World generation startup, UI preview, raster invalidation and water/fire registration | A windowless generation fixture produces identical seeded terrain without client dependencies. |
+| Simulation | `src/systems/sim_attention.rs`, `src/systems/weather/overlay_bake.rs`, `src/construction/structural_cascade.rs` | Separate test-only imports from runtime calls. Check simulation without view plugins. |
+| Client | EnginePlugin registration, `src/gui/view_authority.rs`, extraction | Preserve plugin order, message initialization and SyncViewManager before fire extraction. Compare first-frame camera and HUD state. |
+| Harness | `src/engine/test_harness.rs`, `docs/TESTING.md`, `tools/sim_review/playcheck.py` | Keep scenario names, binary and dump locations stable. Reset DamFlood twice and compare discovered test counts before timing CS-7. |
+
 ```
 crates/
   engine_core/     ids, world_scale_contract, math, shared plain types, sim clock types   (leaf)

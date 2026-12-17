@@ -15,8 +15,10 @@ Keep the 0.19 migration closed. Use the [handoff](src/dev/handoff/README.md) for
 
 ### Ticket workflow
 
-1. Start each worker ticket in a fresh session. Run `node tools/validators/ticket_board.mjs <ID>` to load one card. Use [the module map](src/dev/codebase_index_v1.md) for source ownership.
-2. Keep A contracts with GPT-6.3 Astra. Assign bounded B work and leaf C work only within the card's edit scope. Resolve dependencies and approval gates first. Escalate shared resource, schedule, cross-domain physics or schema changes to A. Scope expansion requires checking the wave for conflicts.
+1. Run `node tools/validators/ticket_board.mjs --next` for a shortlist. Give each fresh worker `node tools/validators/ticket_board.mjs <ID> --brief` and only relevant [module map](src/dev/codebase_index_v1.md) rows. Check dependencies, holds and competing edits first.
+2. Use lower-cost models for research, implementation within B/C edit scopes and verification, including verification of A work. A marks contract ownership. A worker may trace an A card read-only and return up to 120 words covering exact owner and readers, evidence, recommendation, risk and the smallest test. Never delegate an unresolved shared resource, schedule, cross-domain physics or schema decision.
+   - On an A card, replace `- **Worker prep:**` with `- **Decision needed:**` only for a concrete unresolved choice with a recommended answer and source references. Missing evidence goes to `- **Resume when:**`. Reuse adopted contracts without another review.
+   - Only `--astra` decisions need GPT-6.3 Astra. Give it the brief and relevant declarations. Record the decision, invariant, failure behavior and verification once. Stop there. The integrator removes the decision line, issues scoped B/C cards under the adopted contract and records what the parent awaits. Check wave conflicts before expanding scope. Approval and planning gates still apply. Reopen the decision only on new conflicting evidence.
 3. Record measurements, commands and remaining gaps. Only mark `[DONE]` with the required evidence. The integrator serializes updates to shared files, moves completed cards to the [done log](docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md), and adds or corrects public structs, resources, sets and ownership in the module map. Run `node tools/validators/ticket_board.mjs` before closing. Leave incomplete work on the board.
 
 ## Player-facing design decisions

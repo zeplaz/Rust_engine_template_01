@@ -4,6 +4,8 @@ Single map of **planning → proof → implementation** for this repo.
 
 ## Program status and remaining tickets
 
+See the [ten architecture decisions and worker checks](plan_astra_handoffs_v1.md) for Wave 26.
+
 **Open work board:** [`coder_todos_v1.md`](coder_todos_v1.md) — the one list of open / partial / parked work (finished rows → [`done log`](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)). Use the [wave directory](coder_todos_v1.md#wave-directory) for execution order. The program numbers below remain stable.
 Bevy 0.20, Bevy UI only.
 
@@ -15,7 +17,7 @@ Bevy 0.20, Bevy UI only.
 | **Military presentation** · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **ADOPTED** | MP-0…7 shipped. MP-6 artwork continues in U-3 and U-5. |
 | **Voxel damage v2** · [`plan_voxel_damage_v2.md`](plan_voxel_damage_v2.md) | **DONE** | VD-1 operator review parked. D-7 repair needs a separate proposal. |
 | **#40** Destruction / render extras · [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) | **PARTIAL** | DX-1, DX-2 and DX-5 shipped. DX-3 trees and DX-4 debris remain. DX-6 follows #44. |
-| **#42** Physics at scale · [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) | **PARTIAL** | PH-0, PH-2 and PH-8a landed. Finish PH-1 before PH-3/4 and WS-1. PH-6 and PH-8 remain. |
+| **#42** Physics at scale · [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) | **PARTIAL** | PH-0, PH-2, PH-8a and PH-8 landed. Finish PH-1 before PH-3/4 and WS-1. PH-6 remains. |
 | **#43** World scale · [`plan_world_scale_v2.md`](plan_world_scale_v2.md) | **PROPOSED** 12-01 | 400 / 3,000 / 10,000 km² max (revised 12-02): WS-0 **DONE** → WS-1 chunk-only terrain → WS-2 residency + paging → WS-3 lazy gen → WS-4 overview → WS-5 saves / WS-7 pathfinding → WS-6 paged render → WS-8 atmosphere → WS-9 stretch |
 | **#44** 3D units · [`plan_3d_units_v1.md`](plan_3d_units_v1.md) | **PROPOSED** 12-01 (decisions locked) | `vehicle_grammar_v1` → voxel mesher (U-1) → instancing for thousands (U-2) → member bodies (U-3) → socket states (U-4); targeted 2D bakes (U-5); Blender `module_vehicle` from the same grammar (U-6) |
 | **#45** Air defence · [`plan_air_defense_v1.md`](plan_air_defense_v1.md) | **CODE READY** | AD-9, AD-11 and AD-6/8 await capture and operator review. |
@@ -23,7 +25,7 @@ Bevy 0.20, Bevy UI only.
 | **#41** Play UI polish · [`plan_play_ui_polish_v1.md`](plan_play_ui_polish_v1.md) | **PARTIAL** | UI-7 day and night review at three widths. |
 | **Faction relations** · [`plan_faction_relations_v1.md`](plan_faction_relations_v1.md) | **PROPOSED** 11-30 | R0–R5: fuzzy political web replaces Ally/Enemy/Neutral stance book |
 | **Corridor link intent** · [`plan_corridor_link_intent_v1.md`](plan_corridor_link_intent_v1.md) | **ADOPTED L0–L4** | Live dam gravel+rail `connected` (11-30); residual rides DF-10 long playcheck |
-| Artist Studio · vehicles + refine · [`plan_artist_studio_vehicle_refine_v1.md`](plan_artist_studio_vehicle_refine_v1.md) | **OPEN** (after link L0–L1) | V1 Studio specs → V2 bind → S1–S2 Studio refine |
+| Artist Studio · [vehicles and refinement](plan_artist_studio_vehicle_refine_v1.md) | **PARTIAL** | December 16 Plan page, import and QC landed. APS-V1 sheets, APS-S1/S2 review and FB-8 activity preview remain. |
 | Roads + rail · [`plan_roads_v1.md`](plan_roads_v1.md) | **OPEN** | **P0 = link intent**; then operator line-tool; congestion dump; interchange look |
 | Rail v2 · [`plan_rail_v2.md`](plan_rail_v2.md) | **PROPOSED** 12-05 | RL-1…RL-10: block signals, double track, loops, junction interlocking, yard capacity, train dynamics, electrification, look, AI, time–distance chart |
 | Fire mission control · [`plan_fire_mission_control_v1.md`](plan_fire_mission_control_v1.md) | **SHIPPED 0–7 A–F** | residual: F7/F8 playcheck; D-7 labour; interchange look |
@@ -33,8 +35,10 @@ Bevy 0.20, Bevy UI only.
 | Dam-flood benchmark · [`plan_dam_flood_benchmark_v1.md`](plan_dam_flood_benchmark_v1.md) | **BASELINE v1** 11-30 | DF-10 locked; S9 skip residual |
 | DamFlood promote · [`plan_dam_flood_promote_v1.md`](plan_dam_flood_promote_v1.md) | **P1–P4 ACCEPT** · DF-10 locked | promote complete for board W1 |
 | Program sequence · [`plan_program_sequence_v1.md`](plan_program_sequence_v1.md) | **OPEN** | Waves W0–W6 for operator list #1–#39 (parked items decided 11-30; #33 relations, #34 smoke, #35 street furniture); see the wave directory |
-| [Player feedback](plan_program_sequence_v1.md#player-feedback-across-time) · [sensory presentation](plan_slice_c_sensory_v1.md#factory-activity) | **PROPOSED** | UI-7 affordances and signifiers, FB-1/2 factory cues, FEAT-11/13 saturation and recovery, REV-FRONT and REV-SENSORY feedback cycles |
-| Final GPU presentation · [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) | **ACTIVE** | ES-4 fire columns (#34) and separate FB-2 industrial exhaust cues |
+| [Player feedback](plan_program_sequence_v1.md#player-feedback-across-time) · [urban rooms](plan_town_growth_v1.md#urban-rooms) | **PROPOSED** | UI-7 signifiers, ROOM-1 usable space, FEAT-11/13 saturation and recovery, REV-FRONT and REV-SENSORY feedback cycles |
+| [Living buildings and actors](plan_slice_c_sensory_v1.md#the-terrarium-effect) · [truck continuity](plan_roads_v1.md#truck-continuity-and-surface-contact) | **PROPOSED** | FB-1…5 operating cues, FB-6…10 representative activity and machine cycles, TRK-1…4 queues, surface contact and effects |
+| [Tree species and fire fuel](plan_tree_species_seed_v1.md) | **PARTIAL** | FEAT-14 reproduced a visual seed collision. Compare fresh and reloaded worlds before choosing a shared species and fuel mapping. |
+| Final GPU presentation · [`plan_final_gpu_presentation_v1.md`](plan_final_gpu_presentation_v1.md) | **ACTIVE** | ES-4 fire columns (#34) and separate industrial exhaust cues through FB-3/4/5 |
 | City grammar · [`plan_city_grammar_upgrade_v1.md`](plan_city_grammar_upgrade_v1.md) | **OPEN** (C6) | street furniture via ECS (#35); BSN charter dropped 11-30 |
 | CI test triage · [`plan_ci_test_triage_v1.md`](plan_ci_test_triage_v1.md) | **CLOSED** 11-24 | — |
 | GPU stubs kill · [`plan_gpu_stubs_kill_v1.md`](plan_gpu_stubs_kill_v1.md) | **CLOSED** 11-24 | residual in ref-books ledger |

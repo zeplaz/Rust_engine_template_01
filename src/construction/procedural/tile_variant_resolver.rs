@@ -379,6 +379,75 @@ mod tests {
     }
 
     #[test]
+    fn palette_catalog_rowhouse_pick_survives_reload_and_missing_atlas_art() {
+        use super::super::palette_catalog::{
+            load_palette_catalog_registry, resolve_palette_variation,
+        };
+
+        let pick = || {
+            let registry = load_palette_catalog_registry();
+            let id = registry.palette_id_for_district_style("victorian").unwrap();
+            resolve_palette_variation(
+                42,
+                "rowhouse_victorian",
+                id,
+                registry.get(id).unwrap(),
+                None,
+            )
+            .unwrap()
+        };
+        let choice = pick();
+        assert_eq!(choice, pick());
+        let catalog = load_variant_catalog().unwrap();
+        let ctx = TileVariantContext {
+            phase: SiteConstructionPhase::Operational,
+            ..Default::default()
+        };
+        let mut uvs = pilot_uvs();
+        let variation = Some(choice.variation_id.as_str());
+        let key = palette_atlas_variant_key("clean_day", &choice.variation_id);
+        let base = resolve_tile_variant(&catalog, ctx, &uvs);
+        for missing in [None, Some(""), variation] {
+            assert_eq!(
+                resolve_tile_variant_with_palette(&catalog, ctx, &uvs, missing),
+                base
+            );
+        }
+        uvs.insert(key.clone(), [0.75, 0.0, 0.25, 0.25]);
+        assert_eq!(
+            resolve_tile_variant_with_palette(&catalog, ctx, &uvs, variation).variant_key,
+            key
+        );
+    }
+
+    #[test]
+    fn palette_catalog_day_art_never_masks_an_animated_fire_frame() {
+        let catalog = load_variant_catalog().unwrap();
+        let ctx = TileVariantContext {
+            phase: SiteConstructionPhase::Operational,
+            fire_heat: 0.9,
+            sim_tick: u64::from(catalog.fire.frame_period_ms),
+            ..Default::default()
+        };
+        let mut uvs = pilot_uvs();
+        let variation = Some("rh_brownstone");
+        uvs.insert(
+            "clean_day__pal_rh_brownstone".into(),
+            [0.75, 0.0, 0.25, 0.25],
+        );
+        let fire = resolve_tile_variant_with_palette(&catalog, ctx, &uvs, variation);
+        assert_eq!(fire.variant_key, "burning_01");
+        assert_eq!(fire.animation_frame, Some(1));
+        uvs.insert(
+            "burning_01__pal_rh_brownstone".into(),
+            [0.75, 0.25, 0.25, 0.25],
+        );
+        let painted = resolve_tile_variant_with_palette(&catalog, ctx, &uvs, variation);
+        assert_eq!(painted.variant_key, "burning_01__pal_rh_brownstone");
+        assert_eq!(painted.animation_frame, fire.animation_frame);
+    }
+
+    #[test]
     fn resolver_operational_day_clean() {
         let catalog = load_variant_catalog().expect("catalog");
         let uvs = pilot_uvs();

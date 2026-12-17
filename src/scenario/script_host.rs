@@ -370,6 +370,10 @@ pub fn drain_script_steps(
             sim_control.speed = speed.clamp(0.0, 1000.0);
             host.execution_log.push(format!("SetSimSpeed: {:.1}x", sim_control.speed));
         }
+        ScenarioStep::SetDayLength { secs } => {
+            sim_control.set_day_length_secs(secs);
+            host.execution_log.push(format!("SetDayLength: {} s", sim_control.day_length_secs));
+        }
         ScenarioStep::NoOp => {
             host.execution_log.push("Executed NoOp".into());
         }

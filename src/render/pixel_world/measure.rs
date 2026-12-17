@@ -1,6 +1,7 @@
 //! DX-1 — PixelWorld draw / remesh counters for the sim dump (presentation only).
 //!
-//! Sole writer: [`publish_pixel_world_measure_system`] (+ remesh increments from terrain sync).
+//! Live counts come from [`publish_pixel_world_measure_system`]. Terrain and tree sync write their
+//! own rebuild counters.
 //! Dump reporters read; never writes sim.
 
 use bevy::prelude::*;
@@ -20,6 +21,10 @@ pub struct PixelWorldMeasure {
     pub remesh_pending: u32,
     /// Wall ms spent in the last terrain remesh drain (0 if none).
     pub remesh_ms_frame: f32,
+    /// CPU tree chunks rebuilt this frame, including builds that produce empty geometry.
+    pub tree_rebuild_chunks_frame: u32,
+    /// Wall ms spent generating CPU tree chunk geometry this frame (0 if none).
+    pub tree_rebuild_ms_frame: f32,
     pub ground_chunks_live: u32,
     pub tree_chunks_live: u32,
     pub site_roots_live: u32,

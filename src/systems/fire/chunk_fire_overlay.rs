@@ -1215,6 +1215,7 @@ mod link_tests {
                 paused,
                 steps_remaining: 0,
                 speed: 1.0,
+                ..Default::default()
             })
             .init_resource::<ChunkEnvironmentPersistHooks>()
             .init_resource::<FireEcologyStats>()
@@ -1343,6 +1344,7 @@ mod link_tests {
                 paused: false,
                 steps_remaining: 0,
                 speed: 1.0,
+                ..Default::default()
             })
             .init_resource::<ChunkEnvironmentPersistHooks>()
             .init_resource::<FireEcologyStats>()
@@ -1395,6 +1397,7 @@ mod link_tests {
             paused: true,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         };
         assert!(!ctrl.should_tick());
         let disruption_before = disruption_after_cell_heat(0.0, before);
@@ -1447,7 +1450,7 @@ mod link_tests {
             let mut app = App::new();
             app.add_plugins(MinimalPlugins)
                 .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)))
-                .insert_resource(SimControlState { paused: false, steps_remaining: 0, speed: 1.0 })
+                .insert_resource(SimControlState { paused: false, steps_remaining: 0, speed: 1.0, ..Default::default() })
                 .init_resource::<SimStepClock>()
                 .init_resource::<ChunkEnvironmentPersistHooks>()
                 .init_resource::<FireEcologyStats>()

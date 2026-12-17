@@ -97,4 +97,41 @@ mod tests {
         advect_l0_with_wind(&mut level, Vec2::X, 0.0, 1.0);
         assert_eq!(level.smoke_density, before);
     }
+
+    fn toxicity_pulse_level() -> AtmosphereClipLevel {
+        AtmosphereClipLevel {
+            resolution: bevy::math::UVec2::new(4, 1),
+            smoke_density: vec![0.0; 4],
+            fog_density: vec![0.0; 4],
+            toxicity: vec![0.0, 0.8, 0.0, 0.0],
+            ash_density: vec![0.0; 4],
+            ember_density: vec![0.0; 4],
+            heat_distortion: vec![0.0; 4],
+        }
+    }
+
+    #[test]
+    fn toxicity_pulse_zero_motion_preserved_and_drift_deterministic() {
+        // Zero speed: pulse untouched, smoke stays zero.
+        let mut calm = toxicity_pulse_level();
+        advect_l0_with_wind(&mut calm, Vec2::X, 0.0, 1.0);
+        assert_eq!(calm.toxicity, vec![0.0, 0.8, 0.0, 0.0]);
+        assert_eq!(calm.smoke_density, vec![0.0; 4]);
+
+        // 256 m/s * 1 s * (2/512 texel per m/s) = exactly 1 texel toward +X.
+        let mut a = toxicity_pulse_level();
+        let mut b = toxicity_pulse_level();
+        advect_l0_with_wind(&mut a, Vec2::X, 256.0, 1.0);
+        advect_l0_with_wind(&mut b, Vec2::X, 256.0, 1.0);
+
+        assert_eq!(a.toxicity, b.toxicity, "identical inputs must match");
+        assert_eq!(a.smoke_density, b.smoke_density);
+        assert_eq!(a.smoke_density, vec![0.0; 4], "smoke stays zero");
+
+        // Pulse moved from cell 1 to cell 2 (downwind), decayed by 0.992.
+        assert_eq!(a.toxicity[0], 0.0);
+        assert_eq!(a.toxicity[1], 0.0);
+        assert!((a.toxicity[2] - 0.8 * 0.992).abs() < 1e-5);
+        assert_eq!(a.toxicity[3], 0.0);
+    }
 }

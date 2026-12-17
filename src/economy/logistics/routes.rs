@@ -920,7 +920,7 @@ pub fn rail_yard_route(
     best.map(|(_, r)| r)
 }
 
-/// Fastest way over the built roads from `from` to `to` (tile units, cell = floor) for a truck of
+/// Prefer local access at both ends, then the fastest way over the built roads (tile units) for a truck of
 /// `ref_speed_mps`: off-road ramp to a road node near `from`, the transport graph's route (flooded
 /// and rubble edges are walls), off-road ramp from a node near `to`. Ramps are straight × winding
 /// at the off-road speed × the RD-2 field's mean multiplier along them (a ramp through a wall —
@@ -950,10 +950,24 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
     };
     let as_tile = |n: bevy::math::IVec2| BuildSiteTile { x: n.x.max(0) as u32, z: n.y.max(0) as u32 };
     let to_nodes = nearest(to);
-    let mut best: Option<(f32, TruckRoute)> = None;
-    for a in nearest(from) {
+    let from_nodes = nearest(from);
+    // A node within half the road sampling interval is a local entrance. Prefer it
+    // over cutting across the inside of a bend to a distant ramp. Rank only complete,
+    // passable routes so an isolated entrance never strands a truck.
+    let local = |p: Vec2, candidates: &[IVec2]| {
+        candidates.first().copied().filter(|n| tile_centre(*n).distance(p) <= 4.0)
+    };
+    let entry = local(from, &from_nodes);
+    let exit = local(to, &to_nodes);
+    let mut best: Option<(u8, f32, TruckRoute)> = None;
+    for a in from_nodes {
         for &b in &to_nodes {
             if a == b {
+                continue;
+            }
+            let skipped = u8::from(entry.is_some_and(|n| n != a))
+                + u8::from(exit.is_some_and(|n| n != b));
+            if best.as_ref().is_some_and(|(count, ..)| skipped > *count) {
                 continue;
             }
             let Some(edges) = path_edges_between_tiles_costed(
@@ -995,12 +1009,12 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
             caps.push(cap_out);
             let route = TruckRoute { points, caps_mps: caps };
             let t = route.time_s(ref_speed_mps);
-            if best.as_ref().is_none_or(|(bt, _)| t < *bt) {
-                best = Some((t, route));
+            if best.as_ref().is_none_or(|(count, bt, _)| skipped < *count || (skipped == *count && t < *bt)) {
+                best = Some((skipped, t, route));
             }
         }
     }
-    best.map(|(_, r)| r)
+    best.map(|(_, _, r)| r)
 }
 
 
@@ -1246,6 +1260,39 @@ mod nav10_tests {
             tail_key: tail.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn truck_road_route_uses_local_access_both_ways_and_skips_a_disconnected_spur() {
+        let mut directory = TransportEdgeDirectory::default();
+        for (id, head, tail) in [
+            (1, "t304_320", "t300_318"),
+            (2, "t300_318", "t296_316"),
+            (3, "t296_316", "t292_314"),
+            (4, "t292_314", "t260_300"),
+        ] {
+            directory.by_edge.insert(TransportEdgeId(id), road(head, tail));
+        }
+        let nav = TransportNavExport::default();
+        let yard = Vec2::new(306.0, 319.0);
+        let depot = Vec2::new(260.5, 300.5);
+        let drive = |dir: &TransportEdgeDirectory, from, to| {
+            let world = RoadRouteWorld {
+                directory: dir, nav: &nav, graph: None, cache: None, forecast: None,
+                nav_field: None, flood: None, debris: None, bridges: None, flow: None,
+                depart_tick: 0, offroad_field: None,
+            };
+            truck_road_route(&world, from, to, 10.0).unwrap().points
+        };
+        let outbound = drive(&directory, yard, depot);
+        assert_eq!(outbound[1], Vec2::new(304.5, 320.5));
+        assert_eq!(outbound[2], Vec2::new(300.5, 318.5));
+        assert_eq!(outbound[3], Vec2::new(296.5, 316.5));
+        assert_eq!(outbound, drive(&directory, depot, yard).into_iter().rev().collect::<Vec<_>>());
+        directory.by_edge.remove(&TransportEdgeId(2));
+        let alternate = drive(&directory, yard, depot);
+        assert!(!alternate.contains(&outbound[1]));
+        assert!(alternate.contains(&Vec2::new(292.5, 314.5)));
     }
 
     fn portal(app: &mut World, site_id: u64, tile: BuildSiteTile, key: &str) -> Entity {

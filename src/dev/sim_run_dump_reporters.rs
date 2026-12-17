@@ -1066,6 +1066,8 @@ pub fn dump_pixel_world_measure_section(
             "remesh_chunks_cum": m.remesh_chunks_cum,
             "remesh_pending": m.remesh_pending,
             "remesh_ms_frame": m.remesh_ms_frame,
+            "tree_rebuild_chunks_frame": m.tree_rebuild_chunks_frame,
+            "tree_rebuild_ms_frame": m.tree_rebuild_ms_frame,
             "ground_chunks_live": m.ground_chunks_live,
             "tree_chunks_live": m.tree_chunks_live,
             "site_roots_live": m.site_roots_live,

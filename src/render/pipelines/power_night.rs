@@ -7,7 +7,6 @@ use crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor;
 use crate::infrastructure::{UtilityConnection, UtilityNetworkKind};
 use crate::render::pipelines::infrastructure_overlay::PowerMapOverlayPresentation;
 use crate::strategic::{ConstructionSite, SiteConstructionPhase};
-use crate::systems::sim_control::SimTimeMicros;
 
 /// Night district marks for map + PixelWorld (sole writer: [`publish_power_night_districts_system`]).
 #[derive(Resource, Debug, Clone, Default)]
@@ -46,12 +45,12 @@ pub fn format_power_island_toast(offline: u32) -> String {
 }
 
 pub fn publish_power_night_districts_system(
-    sim_time: Option<Res<SimTimeMicros>>,
+    day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     presentation: Option<Res<PowerMapOverlayPresentation>>,
     mut night: ResMut<PowerNightDistrictPresentation>,
     powered: Query<(&Transform, &UtilityConnection), With<ConstructionSite>>,
 ) {
-    let daylight = sim_map_daylight_factor(sim_time.map_or(0, |t| t.0));
+    let daylight = day_clock.as_deref().map_or(1.0, sim_map_daylight_factor);
     let night_factor = night_factor_from_daylight(daylight);
     let island_offline = presentation
         .as_deref()

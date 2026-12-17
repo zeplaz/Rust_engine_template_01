@@ -52,13 +52,24 @@ pub struct SimControlState {
     pub steps_remaining: u32,
     /// 1.0 = real-time. Read by sim systems that want to scale `Time::delta_secs()`.
     pub speed: f32,
+    /// Sim seconds in one day on the game clock (HUD, sun, sky, lamps). Operator option and
+    /// scenario step; [`publish_sim_day_clock`] keeps the time of day when it changes.
+    pub day_length_secs: u64,
 }
 
 impl Default for SimControlState {
     fn default() -> Self {
-        Self { paused: false, steps_remaining: 0, speed: 1.0 }
+        Self { paused: false, steps_remaining: 0, speed: 1.0, day_length_secs: SIM_DAY_LENGTH_DEFAULT_SECS }
     }
 }
+
+/// Day-length choices in sim seconds: 20 min, 1 h, 2 h, 6 h, 12 h, 24 h.
+pub const SIM_DAY_LENGTH_LADDER: &[u64] = &[1_200, 3_600, 7_200, 21_600, 43_200, 86_400];
+/// Default day: 2 h of sim time (12 real minutes at x10, 2 real hours at x1).
+pub const SIM_DAY_LENGTH_DEFAULT_SECS: u64 = 7_200;
+/// Shortest and longest day a scenario may set (sim seconds).
+pub const SIM_DAY_LENGTH_MIN_SECS: u64 = 60;
+pub const SIM_DAY_LENGTH_MAX_SECS: u64 = 86_400 * 7;
 
 /// Operator speed ladder for the ops strip / `[` `]` bindings (manual top: x50). Scenarios may
 /// set faster speeds (a x120 build warp); the ladder steps from there without snapping back.
@@ -99,6 +110,21 @@ impl SimControlState {
     pub fn nudge_speed_faster(&mut self) {
         self.speed = next_sim_speed(self.speed, 1);
         self.paused = false;
+    }
+
+    /// Step to the next shorter (`dir < 0`) or longer day on [`SIM_DAY_LENGTH_LADDER`].
+    pub fn nudge_day_length(&mut self, dir: i8) {
+        let cur = self.day_length_secs;
+        self.day_length_secs = if dir > 0 {
+            SIM_DAY_LENGTH_LADDER.iter().copied().find(|&s| s > cur).unwrap_or(cur.max(86_400))
+        } else {
+            SIM_DAY_LENGTH_LADDER.iter().rev().copied().find(|&s| s < cur).unwrap_or(SIM_DAY_LENGTH_LADDER[0])
+        };
+    }
+
+    /// Set the day length from a scenario, kept inside the allowed band.
+    pub fn set_day_length_secs(&mut self, secs: u64) {
+        self.day_length_secs = secs.clamp(SIM_DAY_LENGTH_MIN_SECS, SIM_DAY_LENGTH_MAX_SECS);
     }
 
     /// Snap to 1× real-time and resume.
@@ -162,6 +188,99 @@ pub(crate) fn advance_sim_visual_time(time: Res<Time>, ctrl: Res<SimControlState
 /// **LOOP-04:** integer micros stay exact across multi-hour sessions; never cast to f32 for gameplay paths.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SimTimeMicros(pub u64);
+
+/// Calendar day in sim seconds, for durations measured in days (ecology recovery, flood
+/// tolerance). The visible day/night length is [`SimControlState::day_length_secs`].
+pub const SIM_DAY_SECS: u64 = 86_400;
+/// A run opens at 08:00 on the game clock, in daylight.
+pub const SIM_DAY_START_FRACTION: f64 = 8.0 / 24.0;
+
+/// The game clock: which day it is and how far through it. Sole writer
+/// [`publish_sim_day_clock`] (after the time advance); HUD, sun, sky and lamps read it.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct SimDayClock {
+    /// Days elapsed since the run began, counting the 08:00 start (1.0 = one full day).
+    days: f64,
+    /// Sim time at the last advance, and the anchor the day count runs from.
+    last_micros: u64,
+    anchor_micros: u64,
+    anchor_days: f64,
+    day_length_secs: u64,
+}
+
+impl Default for SimDayClock {
+    fn default() -> Self {
+        Self::at(0, SIM_DAY_LENGTH_DEFAULT_SECS)
+    }
+}
+
+impl SimDayClock {
+    /// Clock for a run that has used one day length throughout.
+    #[must_use]
+    pub fn at(sim_time_micros: u64, day_length_secs: u64) -> Self {
+        let len = day_length_secs.max(1);
+        let days = SIM_DAY_START_FRACTION + sim_time_micros as f64 / (len as f64 * 1e6);
+        Self {
+            days,
+            last_micros: sim_time_micros,
+            anchor_micros: sim_time_micros,
+            anchor_days: days,
+            day_length_secs: len,
+        }
+    }
+
+    /// Advance to `sim_time_micros`. A changed day length re-anchors at the last reading, so
+    /// the time of day carries on instead of jumping. Time going backwards (a loaded save)
+    /// restarts the count from that time.
+    pub fn advance(&mut self, sim_time_micros: u64, day_length_secs: u64) {
+        let len = day_length_secs.max(1);
+        if sim_time_micros < self.last_micros {
+            *self = Self::at(sim_time_micros, len);
+            return;
+        }
+        if len != self.day_length_secs {
+            self.anchor_days = self.days;
+            self.anchor_micros = self.last_micros;
+            self.day_length_secs = len;
+        }
+        let dt = (sim_time_micros - self.anchor_micros) as f64;
+        self.days = self.anchor_days + dt / (len as f64 * 1e6);
+        self.last_micros = sim_time_micros;
+    }
+
+    /// Day number on the clock, starting at 1.
+    #[must_use]
+    pub fn day(&self) -> u64 {
+        self.days.floor() as u64 + 1
+    }
+
+    /// Time of day as a fraction: 0.0 midnight, 0.25 06:00, 0.5 noon, 0.75 18:00.
+    #[must_use]
+    pub fn time_of_day(&self) -> f64 {
+        self.days.fract()
+    }
+
+    /// Clock reading in clock seconds (a 24 h face whatever the day length).
+    #[must_use]
+    pub fn clock_secs(&self) -> u64 {
+        (self.days.max(0.0) * 86_400.0) as u64
+    }
+
+    /// Sim seconds in this day.
+    #[must_use]
+    pub fn day_length_secs(&self) -> u64 {
+        self.day_length_secs
+    }
+}
+
+/// Publish [`SimDayClock`] from sim time and the operator's day length.
+pub fn publish_sim_day_clock(
+    time: Option<Res<SimTimeMicros>>,
+    ctrl: Res<SimControlState>,
+    mut clock: ResMut<SimDayClock>,
+) {
+    clock.advance(time.map_or(0, |t| t.0), ctrl.day_length_secs);
+}
 
 /// Wall-clock frame → sim micros for one Update, after LOOP-03 hitch clamp.
 #[inline]
@@ -420,7 +539,12 @@ impl Plugin for SimControlPlugin {
                     .before(advance_sim_step_clock),
             )
             .init_resource::<SimVisualTime>()
-            .add_systems(Update, advance_sim_visual_time.in_set(SimControlSystemSet::AdvanceSimTick));
+            .add_systems(Update, advance_sim_visual_time.in_set(SimControlSystemSet::AdvanceSimTick))
+            .init_resource::<SimDayClock>()
+            .add_systems(
+                Update,
+                publish_sim_day_clock.in_set(SimControlSystemSet::AdvanceSimTick).after(advance_sim_tick),
+            );
     }
 }
 
@@ -505,6 +629,7 @@ mod tests {
             paused: true,
             steps_remaining: 0,
             speed: 2.0,
+            ..Default::default()
         };
         assert!(!ctrl.should_tick());
         assert_eq!(ctrl.dt_scale(), 0.0);
@@ -516,6 +641,7 @@ mod tests {
             paused: true,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         };
         ctrl.queue_steps(1);
         assert!(ctrl.should_tick());
@@ -540,6 +666,7 @@ mod tests {
             paused: true,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         });
         app.insert_resource(SimTick::default());
         app.insert_resource(SimTimeMicros::default());
@@ -580,6 +707,7 @@ mod tests {
             paused: true,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         });
         app.insert_resource(SimTick::default());
         app.insert_resource(SimTimeMicros::default());
@@ -613,6 +741,7 @@ mod tests {
             paused: true,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         });
         app.insert_resource(SimTick::default());
         app.insert_resource(SimTimeMicros::default());

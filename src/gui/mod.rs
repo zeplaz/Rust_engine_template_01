@@ -47,6 +47,7 @@ pub mod input_pick;
 mod input_interaction_regression;
 mod gameplay_capture;
 mod options_keybindings_ui;
+mod options_day_length_ui;
 mod options_street_lights_ui;
 mod panel_presence;
 mod logistics_focus;

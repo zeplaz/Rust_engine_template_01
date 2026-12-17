@@ -496,15 +496,15 @@ const NOON_ELEVATION_DEG: f32 = 62.0;
 const MIN_LIGHT_ELEVATION_DEG: f32 = 12.0;
 const NIGHT_SKY: Color = Color::srgb(0.07, 0.09, 0.15);
 
-/// Sun pose from sim time on the same day clock as the tactical map
-/// ([`crate::gui::tactical::sim_map_rtt::SIM_MAP_DAY_CYCLE_MICROS`] / `sim_map_daylight_factor`):
-/// one day for both views. The sun rises in the east, crosses the south and sets in the west,
+/// Sun pose from the game clock shared with the HUD and tactical map
+/// ([`crate::systems::sim_control::SimDayClock`] / `daylight_at`):
+/// noon at 12:00, midnight at 00:00. The sun rises in the east, crosses the south and sets in the west,
 /// so shadows sweep across the valley; at night a low dim moon keeps the ground readable.
 #[must_use]
-pub fn voxel_day_pose(sim_time_micros: u64) -> VoxelDayPose {
-    use crate::gui::tactical::sim_map_rtt::{sim_map_daylight_factor, SIM_MAP_DAY_CYCLE_MICROS};
-    let phase = (sim_time_micros % SIM_MAP_DAY_CYCLE_MICROS) as f32 / SIM_MAP_DAY_CYCLE_MICROS as f32;
-    let daylight = sim_map_daylight_factor(sim_time_micros);
+pub fn voxel_day_pose(time_of_day: f64) -> VoxelDayPose {
+    use crate::gui::tactical::sim_map_rtt::{daylight_at, sun_phase_at};
+    let phase = sun_phase_at(time_of_day) as f32;
+    let daylight = daylight_at(time_of_day);
     // sin(phase) > 0 is day (noon at phase 0.25). Sun elevation follows it; azimuth sweeps
     // east (sunrise, phase 0) -> south (noon) -> west (sunset, phase 0.5).
     let s = (phase * std::f32::consts::TAU).sin();
@@ -539,11 +539,11 @@ pub fn voxel_day_pose(sim_time_micros: u64) -> VoxelDayPose {
 
 /// Drive the voxel sun, ambient and sky from the sim day clock (render reads sim time only).
 pub fn sync_pixel_world_day_cycle(
-    sim_time: Option<Res<crate::systems::sim_control::SimTimeMicros>>,
+    day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     mut sun: Query<(&mut Transform, &mut DirectionalLight), With<PixelWorldSun>>,
     mut cam: Query<(&mut Camera, &mut AmbientLight, &mut DistanceFog), With<PixelWorldCamera>>,
 ) {
-    let pose = voxel_day_pose(sim_time.map_or(0, |t| t.0));
+    let pose = voxel_day_pose(day_clock.as_deref().map_or(0.5, |c| c.time_of_day()));
     for (mut tf, mut light) in &mut sun {
         tf.rotation = pose.sun_rotation;
         light.illuminance = pose.sun_illuminance;
@@ -559,16 +559,21 @@ pub fn sync_pixel_world_day_cycle(
 #[cfg(test)]
 mod day_cycle_tests {
     use super::*;
-    use crate::gui::tactical::sim_map_rtt::SIM_MAP_DAY_CYCLE_MICROS;
+    use crate::systems::sim_control::SimDayClock;
 
     fn light_dir(p: &VoxelDayPose) -> Vec3 {
         p.sun_rotation * Vec3::NEG_Z
     }
 
+    /// Time of day for a clock reading in hours.
+    fn at(hours: f64) -> f64 {
+        hours / 24.0
+    }
+
     #[test]
     fn noon_is_high_and_bright_midnight_is_dim_moon() {
-        let noon = voxel_day_pose(SIM_MAP_DAY_CYCLE_MICROS / 4);
-        let night = voxel_day_pose(SIM_MAP_DAY_CYCLE_MICROS * 3 / 4);
+        let noon = voxel_day_pose(at(12.0));
+        let night = voxel_day_pose(at(0.0));
         assert!(light_dir(&noon).y < -0.8, "noon sun shines steeply down: {:?}", light_dir(&noon));
         assert!(noon.sun_illuminance > 3.0 * night.sun_illuminance);
         assert!(noon.ambient_brightness > night.ambient_brightness);
@@ -577,10 +582,40 @@ mod day_cycle_tests {
 
     #[test]
     fn sun_moves_east_to_west_through_the_day() {
-        let morning = light_dir(&voxel_day_pose(SIM_MAP_DAY_CYCLE_MICROS / 16));
-        let evening = light_dir(&voxel_day_pose(SIM_MAP_DAY_CYCLE_MICROS * 7 / 16));
+        let morning = light_dir(&voxel_day_pose(at(7.5)));
+        let evening = light_dir(&voxel_day_pose(at(16.5)));
         // Morning sun is in the east, so its light travels west (-X); evening the reverse.
         assert!(morning.x < -0.3, "morning light {morning:?}");
         assert!(evening.x > 0.3, "evening light {evening:?}");
+    }
+
+    #[test]
+    fn sun_follows_the_hud_clock_at_any_day_length() {
+        use crate::gui::hud::format_sim_tick_line;
+        use crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor;
+        for len in [1_200_u64, 7_200, 86_400] {
+            // 4 h of clock time after the 08:00 start is noon, whatever the day length.
+            let noon = SimDayClock::at(len * 1_000_000 / 6, len);
+            assert!(format_sim_tick_line(noon.clock_secs(), false, 1.0).starts_with("Day 1 12:00"), "{len}");
+            assert!(sim_map_daylight_factor(&noon) > 0.99, "noon is full daylight ({len})");
+            let midnight = SimDayClock::at(len * 1_000_000 * 2 / 3, len);
+            assert!(format_sim_tick_line(midnight.clock_secs(), false, 1.0).starts_with("Day 2 00:00"));
+            assert!(sim_map_daylight_factor(&midnight) < 0.01, "midnight is dark ({len})");
+        }
+        let start = SimDayClock::at(0, 7_200);
+        assert!(format_sim_tick_line(start.clock_secs(), false, 1.0).starts_with("Day 1 08:00"));
+        assert!(sim_map_daylight_factor(&start) > 0.7, "a run opens in daylight");
+    }
+
+    #[test]
+    fn changing_day_length_keeps_the_time_of_day() {
+        let mut clock = SimDayClock::at(0, 7_200);
+        clock.advance(1_800_000_000, 7_200); // 30 min of a 2 h day: 08:00 + 6 h = 14:00
+        let before = clock.time_of_day();
+        assert!((before - 14.0 / 24.0).abs() < 1e-9);
+        clock.advance(1_800_000_000, 86_400);
+        assert!((clock.time_of_day() - before).abs() < 1e-9, "no jump on change");
+        clock.advance(1_800_000_000 + 3_600_000_000, 86_400); // one more sim hour on a 24 h day
+        assert!((clock.time_of_day() - 15.0 / 24.0).abs() < 1e-9);
     }
 }

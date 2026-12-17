@@ -188,6 +188,7 @@ fn logistics_log_b_app() -> App {
         paused: false,
         steps_remaining: 0,
         speed: 1.0,
+        ..Default::default()
     });
     // Stage7 OnEnter(Simulation) seeds require sim clock resources without full SimControlPlugin.
     app.init_resource::<SimTick>();
@@ -206,6 +207,7 @@ fn logistics_route_invalidation_app() -> App {
         paused: false,
         steps_remaining: 0,
         speed: 1.0,
+        ..Default::default()
     });
     app.init_resource::<crate::economy::resource_flow::ResourceFlowRegistry>();
     app.add_plugins(crate::economy::logistics::LogisticsThroughputPlugin);
@@ -283,6 +285,7 @@ fn log_a_04_cut_road_sets_path_open_false_after_refresh() {
         paused: false,
         steps_remaining: 0,
         speed: 1.0,
+        ..Default::default()
     });
     app.init_resource::<ResourceFlowRegistry>();
     app.add_plugins(crate::economy::logistics::LogisticsThroughputPlugin);

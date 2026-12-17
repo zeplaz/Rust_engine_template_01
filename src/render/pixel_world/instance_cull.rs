@@ -43,6 +43,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tree_chunks_touching_any_footprint_edge_remain_visible() {
+        let r = GroundCullRect {
+            min: Vec2::new(-2.0, 4.0),
+            max: Vec2::new(10.0, 20.0),
+        };
+        let size = Vec2::splat(4.0);
+        for (origin, outward) in [
+            (Vec2::new(-6.0, 8.0), -Vec2::X),
+            (Vec2::new(10.0, 8.0), Vec2::X),
+            (Vec2::new(1.0, 0.0), -Vec2::Y),
+            (Vec2::new(1.0, 20.0), Vec2::Y),
+        ] {
+            assert!(r.overlaps_aabb(origin, origin + size));
+            let outside = origin + outward * 0.01;
+            assert!(!r.overlaps_aabb(outside, outside + size));
+        }
+    }
+
+    #[test]
     fn margin_and_aabb_overlap() {
         let r = GroundCullRect {
             min: Vec2::new(-2.0, -2.0),

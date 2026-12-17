@@ -105,6 +105,27 @@ Motorway rules (the IRL effect):
 Rail profiles (same RON): single / double track, gauge, diesel / electrified, speed, trains/h per track, build per 100 m
 (gravel ballast + steel + sleepers + labour; electrified adds power line).
 
+## Truck continuity and surface contact
+
+**Dam approach, December 17.** In `20261217_093421_debug_dump.json`, site 33 to HQ 3 started at [306,319] and went directly to [292.5,314.5]. Truck 2 at ticks 4763 and 4765 on revision 380 followed that straight segment beside the road. The reverse approach used [304.5,320.5]. This establishes a route selection problem for that leg. It does not establish a presentation jump.
+
+In `src/economy/logistics/routes.rs`, prefer the nearest local road node at each end within four tiles, half the road sampling interval. Rank only feasible paths and retain time as the tie-breaker. This may trade a faster diagonal for predictable access to the yard. Keep fallback ramps for disconnected entrances and preserve the separate cross-country option. A local node is a proximity estimate, not proof of an authored driveway.
+
+After capture clearance, compare both directions on the same road revision. Verify the track to the pad, approach bend, tyre contact and queue spacing. Close the spur and check rerouting. Investigate missing physical driveways separately from trucks following a valid off-road itinerary.
+
+**TRK-1 source review, 2026-12-16.** On the same leg, `road_vehicles_motion.rs` can retain old waypoints after a failed plan or project the previous position onto a replacement polyline. Compare route version and progress across that change first. In `sync_truck_presentation`, missing driven coordinates can select the origin before `space_out`. Compare that input with the spaced transform and subsequent bay or shed assignment. In `sync_pixel_world_trucks`, check culling, nearest-stretch heading and deck height at the displayed position, including the fallback to road height. Extrapolation and standing rows remain hypotheses.
+
+**Proposed fallback.** For one simulation tick of missing presentation data, hold the last confirmed pose only for the same vehicle, leg and route version on a still-valid surface. Pause freezes that allowance. Resume from current route progress on recovery. On expiry use a confirmed waiting point or suppress drawing and count the gap. Discard the pose immediately on removal, route invalidation, leg or version change, or a bay or shed assignment. Never advance delivery time or invent travel. TRK-2 remains gated until paired frames locate the first divergence at queue, reroute, bridge and shed transitions.
+
+**TRK-1 through TRK-4 · Proposed.** Follow a single vehicle from its bay through a queue, a turn, a ramp, a crossing and a delivery, then back to the yard. Keep its identity, heading and road contact legible while traffic moves around it. Prioritize continuity over adding effects.
+
+1. **Trace the first discontinuity.** Compare the same vehicle ID, leg, route progress, displayed pose and visibility on adjacent frames. Include queue insertion, leg change, a reroute, a blocked route, pause, camera movement, zoom and a loaded-to-empty transition. Distinguish actual rerouting, temporary missing data, legitimate shed occupancy and renderer culling.
+2. **Respect usable space.** In `src/presentation/truck_view.rs`, `point_on_route` can extrapolate behind the start and `space_out` can place stationary trucks in rows around a point. Test a short approach next to water or a wall. Keep waiting vehicles on valid approach segments or assigned bays. Preserve order on a shared lane when another truck joins or leaves. Avoid changing everyone's position when just one truck arrives. Use the existing shed rule only for eligible idle overflow.
+3. **Keep contact through transitions.** Use the active route and its progress near bends, stacked roads and crossings. Follow the correct bridge deck and ramp through grade changes. A missing route must not cause a straight-line glide across terrain. Preserve the last valid position only while justified by the same vehicle and leg. An invalidated bridge requires the navigation owner's response. No smoothing through an obstruction or drawn trip after removal.
+4. **Add restrained cues after motion is sound.** Wheels follow travel, brake lights respond to actual slowing, and small dust or spray effects depend on movement and confirmed ground conditions. Avoid dust on wet pavement, tire spray on dry ground, or splashes from the water below a bridge. Stop effects at rest, pause and loss of visibility. At distant zoom preserve queue direction and flow before individual effects.
+
+**Review.** Use a short sequence, since a single still cannot demonstrate continuity. Include two trucks sharing a stretch from different legs and a full depot with hidden overflow. Record unexplained disappearances, overlaps, off-surface frames, heading reversals and queue jumps. Target zero unexplained occurrences. Compare stock, travel timing and deliveries at identical simulation ticks. Route visual fixes through existing presentation and road-surface consumers. Escalate real occupancy or timing changes to Track A.
+
 ## Congestion
 
 - Each planned leg registers its edges in `CorridorFlowQueue`; the transport owner keeps a rolling vehicles-per-hour per edge.

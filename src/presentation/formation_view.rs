@@ -21,7 +21,6 @@ use crate::presentation::vehicle_atlas::{
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::render::pixel_world::PixelWorldCameraFrame;
-use crate::systems::sim_control::SimTimeMicros;
 
 const INFANTRY_SPRITE_M: Vec2 = Vec2::new(4.5, 4.5);
 const FALLBACK_MEMBER_SPRITE_M: Vec2 = Vec2::new(8.0, 8.0);
@@ -53,7 +52,7 @@ pub struct FormationPresentationIndex {
 pub(crate) struct FormationPresentCtx<'w> {
     atlas: Res<'w, VehicleAtlasCatalog>,
     grammar: Res<'w, VehicleGrammarRegistryRes>,
-    sim_time: Option<Res<'w, SimTimeMicros>>,
+    day_clock: Option<Res<'w, crate::systems::sim_control::SimDayClock>>,
     mode: Option<Res<'w, WorldPresentationMode>>,
     trace: Option<Res<'w, MainWorldCameraOrthoTrace>>,
     pixel: Option<Res<'w, PixelWorldCameraFrame>>,
@@ -135,9 +134,9 @@ pub fn sync_formation_presentation(
 ) {
     let px = px_per_tile(ctx.mode.as_deref(), ctx.trace.as_deref(), ctx.pixel.as_deref());
     let show_vehicles = px >= FORMATION_VEHICLE_PX_MIN;
-    let lighting = match ctx.sim_time.as_ref() {
+    let lighting = match ctx.day_clock.as_deref() {
         Some(t)
-            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t.0) < 0.35 =>
+            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t) < 0.35 =>
         {
             VehicleLightingKey::Night
         }
@@ -248,11 +247,11 @@ pub fn spawn_formation_wrecks_system(
     mut commands: Commands,
     mut destroyed: MessageReader<FormationDestroyed>,
     atlas: Res<VehicleAtlasCatalog>,
-    sim_time: Option<Res<SimTimeMicros>>,
+    day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
 ) {
-    let lighting = match sim_time.as_ref() {
+    let lighting = match day_clock.as_deref() {
         Some(t)
-            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t.0) < 0.35 =>
+            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t) < 0.35 =>
         {
             VehicleLightingKey::Night
         }

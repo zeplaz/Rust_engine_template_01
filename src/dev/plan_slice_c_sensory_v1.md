@@ -38,7 +38,11 @@
 
 ### Factory activity
 
-**FB-1 · Contract review.** In `src/presentation/mod.rs`, `sync_plant_visual_from_mfg` already maps `ManufacturingNode.current_throughput > 0.05` to `Work`, otherwise `Idle`. The existing threshold is a display rule. Do not use it to change production. Check whether a plant also carries `SiteFireState`. Both that system and `sync_site_visual_from_fire` can then write `VisualActionState`. Specify a single presentation owner for the combined result. Damage and destruction take visual priority. On recovery, re-read current activity. Missing data cannot establish a blockage or its cause.
+**FB-1 · Architecture review, 2026-12-16.** Catalog activation (`src/economy/activation/bridge.rs`) inserts `ManufacturingNode` on eligible facilities. Fire exposure (`ensure_site_fire_state`) stamps planned construction sites. Both can target the same entity. In `PresentationAsmPlugin` the two site stampers can queue duplicate defaults and the two phase writers have no relative order in `Update`. Work can overwrite damage or repeatedly reset phase age. Clear and Threatened currently skip recovery on fire-only sites.
+
+**Decision.** Give one site resolver in the existing presentation update sole responsibility for initializing and setting the site phase. Read optional production and fire data together. Resolve once per entity, calling `set_phase` once. Collapsing maps to Destroyed, Deteriorating to Damaged and Disrupted to Alert. Otherwise (Clear, Threatened or absent fire), use Work only for finite `current_throughput > 0.05`. Use Idle for missing or lower activity, without inferring input shortage. Recompute on recovery and component loss, including fire-only sites. Retire the source on site removal. Freeze phase, age and emission during simulation pause and resume from current values without catch-up. The shared `tick_visual_action_age` reads `Time` and has no explicit pause guard. Keep production, fire and global scheduling unchanged.
+
+**FB-2 blocked.** `PlannedSite` publishes site ID, origin, footprint and optional catalog ID. These locate a facility. Neither a grammar chimney tag nor the painted Smokestack preview in Artist Studio (`design_study.py`) establishes a runtime stack outlet. Resume once the sole writer is adopted and a site-linked emitter contract distinguishes a known stack with a local metre anchor and height from a confirmed stackless facility and unknown coverage. FB-3 defines the table and FB-5 covers Studio export. Suppress guessed roof plumes to keep entrances visible. Check that pausing and recovering a damaged working plant restores exhaust only at its own stack if throughput still qualifies.
 
 **FB-2 · Informational animation.** Use the confirmed work phase for a small steady exhaust plume at a working factory with a stack. Show machine movement or a work light for facilities without one. Stop new emissions when work stops. Let existing wisps dissipate. Distinguish irregular incident smoke and the hazard marker from routine exhaust. A stopped animation alone cannot explain whether the cause is a full yard, missing input or loss of power. Use the facility card for confirmed reasons.
 
@@ -52,11 +56,47 @@ Use truck loading and unloading as short-cycle cues. Use deliveries, output and 
 
 **FB-3 · Operating state and emitter contract (A).** Extend the FB-1 owner beyond `ManufacturingNode`. Power plants read dispatched MW, dam powerhouses read turbine flow, and refineries, kilns and mills read throughput. Publish one operating level per site (0 stopped, 0–1 load share) in the presentation snapshot. Define an emitter table per catalog row: kind (stack smoke, pipe steam, cooling-tower vapour, vent heat, flare), anchor in local metres, base rate and colour. Rate scales with the operating level and drift follows the weather wind. Add an exhaust domain to `ParticleDomainId` on the shared instanced-quad backend. Never feed exhaust into fire, fuel or atmosphere simulation.
 
+**Proposed resolution.** In the existing presentation update, the FB-1 resolver publishes one site ID, phase and load together. Choose one source by site role, with powerhouse before generator before manufacturing when roles overlap. Never fall back when the chosen source is silent. Clamp finite actual / positive finite rating to [0, 1]. Zero activity means stopped. Missing or invalid data means unknown and suppresses emission. Apply FB-1 phase overrides before emitting and emit only during Work.
+
+| Role | Actual | Rating |
+|---|---|---|
+| Powerhouse | `dam_flows_of(owner)?.turbine_m3s` from `src/systems/water/dam_faces.rs` | Rated turbine m³/s for that owner. Confirm the site mapping and rating before enabling. Field totals mix dams. |
+| Generator | `PowerFlowBook::building(entity)?.dispatched_mw` | `PowerPlant.max_output` in MW. Available output alone cannot establish dispatch. |
+| Manufacturing | `ManufacturingNode.current_throughput` above the FB-1 threshold, otherwise zero | Blueprint `throughput_target` via `blueprint_id` |
+
+**Emitter rows.** Key by catalog ID. An absent row means unknown coverage. An explicit empty list confirms no emitters. Each outlet records a stable local ID, one of the five kinds above, a building-local XYZ position in metres including outlet height, particles per simulation second at full load and sRGBA colour. FB-5 must agree on the model origin and axes with the renderer. Transform once with the placed building. Skip invalid outlets. FB-4 consumes the snapshot on proposed `ParticleDomainId::Exhaust`, accumulating fractional births at base rate × load and applying horizontal weather wind to drift. Cap density to preserve entrance and road visibility while players compare loads or adjust operations. Verify two dams with only one flowing show independent activity and both approaches remain visible.
+
+**FB-3 design decision (2026-12-17).** Use the shared backend with a separate presentation-only Exhaust domain. Store outlet coordinates in mesh-local metres with Y up and the mesh pivot. Apply the placed mesh transform once. Studio bay geometry uses a different origin. Convert the exported upper-left origin and streetward depth into mesh coordinates before runtime placement. A facade lamp or lit bay alone never creates an outlet. FB-1 adoption, confirmed joins, ratings and an exported outlet aligned through four rotations remain implementation gates.
+
 **FB-4 · Particles and steam (B).** Implement the emitters on the exhaust domain. Steam is white, fast-fading and wind-bent. Stack smoke is grey, rises and lingers. Cooling-tower vapour is a slow, broad plume. Stop new particles on shutdown and let live ones fade. Freeze on game pause. Respect the zoom and visibility budgets and keep a static operating symbol at far zoom or with motion reduced. Damage swaps routine exhaust for ES-4 incident smoke and does not stack both.
 
 **FB-5 · Studio emitter anchors (C, promote down).** Painted Smokestack, Vent, Tank and Transformer features already carry a bay and storey. Export them as emitter anchors in the Studio package and preview an operating plume in Lighting. A building drawn in the Studio then smokes from the stack the artist placed.
 
 **Play check.** Put a working coal plant, an idle factory, a shut-down plant and a burning site side by side at near and far zoom, then raise and lower the load. Check plume strength follows load, steam stops within seconds of shutdown, pause freezes everything and the burning site reads as an incident, not as production.
+
+### The terrarium effect
+
+**First visual priorities.** Make the chimney, vent or pipe visibly responsible for its own effect. Keep the plume attached through building rotation, camera movement and zoom changes. Show a short pressure release only when a real event is available. Use ongoing work motion for steady activity. Distinguish a quiet powered building from an active one and both from a fire. Review a moving conveyor, turning fan or cycling hoist only where the asset and published work phase support it. Let activity stop between jobs. Pair this with [truck continuity](plan_roads_v1.md#truck-continuity-and-surface-contact).
+
+**FB-6 through FB-9 · Proposed.** Let players watch a small, understandable sequence of work in a much larger economy. A few figures at a loading bay can represent a shift. The actual workforce, vehicle and cargo totals come from simulation records. Never infer a headcount, production rate or delivery from the number of people, sprites or particles on screen.
+
+**First scene.** One factory, its loading bay, one truck and a receiving yard. Follow one real order. Keep the same site and vehicle identities as the camera moves.
+
+| Observable beat | What moves | What the player can verify |
+|---|---|---|
+| Work begins | Equipment starts and a representative worker attends the station | Current throughput, its unit and rated capacity when available |
+| Loading starts | A figure crosses the apron while a real truck occupies the bay | The truck is loading. Stock changes only when the owning simulation updates it. |
+| Dispatch | The truck leaves with its published load state. Other trucks can continue on unrelated trips. | Vehicles out on the road, bays in use and trucks waiting |
+| Receipt | Show unloading, then the receiving activity settles | Delivered quantity and receiving stock at the observation time. A passing truck cannot count as a delivery. |
+| Interruption and recovery | Queue movement slows, work stops or the bay clears | Show the confirmed constraint. Compare completed deliveries over equal simulation intervals before claiming recovery. |
+
+**Representation budget.** Reuse `TruckPresentationIndex` for actual trucks. Additional figures are presentation-only, anchored to a visible doorway, work station or bay. They have no inventories, orders, collision, pathfinding, save records or simulation ticks. Prefer a short authored path within the site. Skip a figure if its path would cross a wall, road or inaccessible bay. Keep selection and labels on the real site or vehicle.
+
+At close zoom, show distinct poses and short movements. At street scale, keep the handoff and direction readable. At district scale, show the flow, bottleneck and exact aggregate on selection. Choose a stable, bounded sample by site and activity. Stagger cosmetic phases without changing event order or inventing demand. Pause, reduced motion, hidden sites and accelerated time must never produce phantom trips. Do not replay missed animations in a burst.
+
+**Numbers and consequences.** Use `truck_yard_lines` in `src/gui/hud/yard_card_section.rs` for existing bay, wait, road and storage figures. A worked example of six parked trucks and four bays reads **4/4 occupied · 2 waiting**, even if overflow is hidden in the shed. Keep supply, actual production and completed deliveries separate. A lit factory may be idle. Show a missing denominator as unavailable. Never derive a percentage from a display threshold.
+
+**Prove the small sequence before scaling.** Compare the same seeded order at normal and accelerated speed, then with many unrelated active sites. Record peak visible figures, frame time, stock, deliveries and queue counts. Compare representative motion enabled and suppressed with identical inputs and simulation ticks. Only presentation cost and appearance may differ. Follow the [Studio handoff](../../docs/artist_studio_task_reviews.md#representative-activity) and [urban rooms](plan_town_growth_v1.md#urban-rooms) for safe entrances, open circulation and camera framing.
 
 ## C3 Ballistics / blast / destruction
 

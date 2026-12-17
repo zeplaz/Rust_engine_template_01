@@ -429,6 +429,9 @@ impl Plugin for SimRunDumpPlugin {
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
+                    super::sim_run_dump_traffic::dump_blocked_haul_section
+                        .in_set(SimDumpSet)
+                        .after(arm_sim_dump),
                     super::sim_run_dump_power::snap_power_stages_on_mark_system,
                     super::sim_run_dump_ecology_flood::dump_ecology_flood_section
                         .in_set(SimDumpSet)

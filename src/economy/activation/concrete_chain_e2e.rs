@@ -642,6 +642,7 @@ mod tests {
             paused: false,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         });
         app.init_resource::<ConcreteChainE2eStats>();
         app.add_plugins(ResourceFlowPlugin);

@@ -4,22 +4,23 @@
   "name": "office",
   "rules": {
     "surface": {
-      "material": "Kiln brick",
-      "seed": 42,
-      "columns": 4,
-      "rows": 8,
-      "joint": 7,
+      "material": "Painted steel",
+      "seed": 45,
+      "columns": 3,
+      "rows": 3,
+      "joint": 3,
       "relief_mm": 12,
       "wear": 28,
-      "stagger": 50
+      "stagger": 0
     },
     "shape": "Open U",
+    "shape_name": "",
     "width": 9,
     "depth": 6,
     "floors": 4,
     "wing": 2,
     "setback": 1,
-    "facade": "Loft",
+    "facade": "Workshop",
     "body": "Box truck",
     "bays": 6,
     "axles": 2,
@@ -27,6 +28,136 @@
     "sky": "Dusk",
     "azimuth": 245,
     "occupancy": 55,
-    "edits": []
+    "power": "Brownout",
+    "door": "Service",
+    "density": 10,
+    "detail_seed": 42,
+    "features": [
+      [
+        0,
+        0,
+        "Transformer"
+      ],
+      [
+        0,
+        5,
+        "Door"
+      ],
+      [
+        3,
+        3,
+        "Clear"
+      ],
+      [
+        4,
+        1,
+        "Tank"
+      ],
+      [
+        5,
+        0,
+        "Tank"
+      ],
+      [
+        5,
+        1,
+        "Tank"
+      ],
+      [
+        6,
+        0,
+        "AC"
+      ],
+      [
+        7,
+        0,
+        "AC"
+      ],
+      [
+        7,
+        1,
+        "Smokestack"
+      ],
+      [
+        7,
+        4,
+        "Lamp"
+      ],
+      [
+        8,
+        5,
+        "Door"
+      ]
+    ],
+    "zones": [
+      [
+        1,
+        0,
+        "Storage"
+      ],
+      [
+        1,
+        2,
+        "Utility room"
+      ],
+      [
+        2,
+        0,
+        "Storage"
+      ],
+      [
+        7,
+        0,
+        "Workshop"
+      ],
+      [
+        7,
+        1,
+        "Workshop"
+      ],
+      [
+        8,
+        0,
+        "Reinforced"
+      ],
+      [
+        8,
+        1,
+        "Reinforced"
+      ]
+    ],
+    "edits": [
+      [
+        3,
+        2,
+        2
+      ],
+      [
+        3,
+        3,
+        1
+      ],
+      [
+        3,
+        4,
+        1
+      ],
+      [
+        4,
+        2,
+        2
+      ],
+      [
+        4,
+        3,
+        1
+      ],
+      [
+        4,
+        4,
+        1
+      ]
+    ],
+    "catalog_id": ""
   }
 }

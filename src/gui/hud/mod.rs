@@ -37,6 +37,7 @@ pub mod minimap_window;
 pub mod minimap_markers;
 pub mod build_rail;
 pub mod context_tray;
+pub mod blocked_haul;
 pub mod air_defense_hud;
 pub mod air_defense_site_card;
 pub mod air_threat_edge_pills;
@@ -134,6 +135,7 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             AirDefenseHudPlugin,
             AirDefenseSiteCardPlugin,
             AirThreatEdgePillsPlugin,
+            blocked_haul::BlockedHaulPlugin,
         ));
     }
 }

@@ -60,6 +60,16 @@ Live board: [`coder_todos_v1.md`](coder_todos_v1.md) §3a. Pick order: **VD-D1 �
 
 Out of scope here: PVS/portals, mesh shaders, rigid-body debris, unit SDF shells, heat distortion — re-judged and sliced in [`plan_destruction_render_extras_v1.md`](plan_destruction_render_extras_v1.md) (DX-1…6; mesh shaders / Hi-Z / per-unit volumes parked).
 
+## D-7 clearance and repair proposal (deferred)
+
+Keep the destroyed site and its rubble footprint until construction accepts a clearance job. Preview the occupied tiles, access route, labour, material bill and remaining usable frontage before commitment. The player can leave the rubble, clear it for open ground or commission a later rebuild. Do not reserve a replacement building automatically.
+
+1. Use a durable job identity tied to the damage episode, target and operation. Construction reserves crews and records delivered work once. Retry and reload resume the ledger. Cancel releases outstanding reservations and retains consumed work. Repeated completion must be a no-op.
+2. Clearance removes only the recorded debris contribution through the existing terrain owner. Preserve subsequent grading. Release the obstructed footprint after acknowledgement. Rebuild requires a new placement check and its own bill through the construction funnel.
+3. In `src/construction/bridges.rs`, `apply_bridge_repairs_system` currently lets a missing works book or entry fall through to repair after flood checks. Require an explicit world-funded exemption or a settled repair bill before calling `repair_bridge_record`. Keep missing paid records pending. Recheck flood safety after delivery without charging twice.
+
+Acceptance after adoption covers repeated enqueue, partial delivery, cancel, save/load, duplicate completion, missing bill, exempt bridge and renewed flooding. Compare labour and material deltas per job ID. Inspect an opening between two buildings before clearance, after clearance and after an optional rebuild. A player must be able to keep that opening.
+
 ## 3. Rules
 
 - `construction/blast.rs` stays the only blast writer; `demolish.rs` stays the only terminal funnel. New damage sources send requests/queues to them.

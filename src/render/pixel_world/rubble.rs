@@ -154,4 +154,20 @@ mod tests {
         }
         assert_eq!(big, tile_chunks(IVec2::new(4, 9), 6.0), "same every rebuild");
     }
+
+    #[test]
+    fn a_growing_heap_keeps_chunk_positions_and_caps_density() {
+        let tile = IVec2::new(4, 9);
+        let shallow = tile_chunks(tile, RUBBLE_MIN_LOOSE_M);
+        let deep = tile_chunks(tile, 6.0);
+        let very_deep = tile_chunks(tile, 100.0);
+
+        assert_eq!(shallow.len(), 2);
+        assert_eq!(deep.len(), RUBBLE_MAX_CHUNKS as usize);
+        assert_eq!(very_deep, deep);
+        for (before, after) in shallow.iter().zip(&deep) {
+            assert_eq!(before.at, after.at);
+            assert_eq!(before.look, after.look);
+        }
+    }
 }

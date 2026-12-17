@@ -40,7 +40,7 @@ use crate::systems::sim_control::{SimControlState, SimTick, SimTimeMicros};
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 
 /// One game day in sim seconds (authoring unit for [`StandBurnConfig`] RON).
-pub const GAME_DAY_SECS: f32 = 86_400.0;
+pub const GAME_DAY_SECS: f32 = crate::systems::sim_control::SIM_DAY_SECS as f32;
 
 pub const STAND_BURN_RON: &str = "assets/configs/ecology/stand_burn_v1.ron";
 const EMBEDDED_STAND_BURN: &str = include_str!("../../../assets/configs/ecology/stand_burn_v1.ron");

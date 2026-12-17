@@ -440,3 +440,74 @@ mod lv_load_tests {
         assert_eq!(lv_overload_shed_links(&g, &[vec![1]], &loads, 10.0, &shed), None, "with it shed, 6 MW fits");
     }
 }
+
+#[cfg(test)]
+mod grid_cut_tests {
+    use super::*;
+    use crate::infrastructure::utility::graph::UtilityGraphEdge;
+
+    /// Trunk 1-2 with branches 2-3 and 2-4 (link ids 12, 23, 24), plus an unrelated 1-5 spur (link 15).
+    /// `reversed` flips every edge's endpoints; link ids stay the same.
+    fn graph(reversed: bool) -> UtilityGraph {
+        let edge = |from: u64, to: u64, link_id: u64| {
+            let (from, to) = if reversed { (to, from) } else { (from, to) };
+            UtilityGraphEdge { from, to, link_id, throughput: 0.0, voltage: VoltageClass::Low, owner_slot: 1 }
+        };
+        let mut g = UtilityGraph::default();
+        g.power_edges = vec![edge(1, 2, 12), edge(2, 3, 23), edge(2, 4, 24), edge(1, 5, 15)];
+        g
+    }
+
+    fn set(ids: &[u64]) -> HashSet<u64> {
+        ids.iter().copied().collect()
+    }
+
+    fn cut_cases(reversed: bool, pre_open: &[u64]) {
+        let g = graph(reversed);
+        let base = set(pre_open);
+        let with = |extra: u64| {
+            let mut o = base.clone();
+            o.insert(extra);
+            o
+        };
+        let reach_23 = lv_circuit_nodes(&g, &[1], &with(23));
+        let reach_12 = lv_circuit_nodes(&g, &[1], &with(12));
+        // Dedicated drop cut: only node 3 is isolated, node 4 stays fed.
+        assert!(!reach_23.contains(&3), "link 23 open isolates node 3");
+        assert!(reach_23.contains(&4) && reach_23.contains(&2), "link 23 open keeps 2 and 4");
+        assert!(reach_23.contains(&1));
+        // Trunk cut: everything behind it is lost.
+        assert!(!reach_12.contains(&2) && !reach_12.contains(&3) && !reach_12.contains(&4), "link 12 open isolates 2, 3 and 4");
+        assert!(reach_12.contains(&1));
+        // The first cut isolates a strict subset of what the trunk cut isolates.
+        let lost_23: HashSet<u64> = lv_circuit_nodes(&g, &[1], &base).difference(&reach_23).copied().collect();
+        let lost_12: HashSet<u64> = lv_circuit_nodes(&g, &[1], &base).difference(&reach_12).copied().collect();
+        assert_eq!(lost_23, set(&[3]));
+        assert!(lost_23.is_subset(&lost_12));
+        assert!(lost_12.contains(&4));
+    }
+
+    #[test]
+    fn grid_cut_branch_open_isolates_only_node_3() {
+        cut_cases(false, &[]);
+    }
+
+    #[test]
+    fn grid_cut_reversed_endpoints_match() {
+        cut_cases(true, &[]);
+        let fwd = lv_circuit_nodes(&graph(false), &[1], &set(&[23]));
+        let rev = lv_circuit_nodes(&graph(true), &[1], &set(&[23]));
+        assert_eq!(fwd, rev);
+    }
+
+    #[test]
+    fn grid_cut_unrelated_preexisting_open_does_not_change_the_cut() {
+        // Link 15 (1-5 spur) already open: node 5 is gone in every case, the 23/12 cuts are unchanged.
+        cut_cases(false, &[15]);
+        cut_cases(true, &[15]);
+        let reach = lv_circuit_nodes(&graph(false), &[1], &set(&[15, 23]));
+        assert_eq!(reach, set(&[1, 2, 4]));
+        let reach = lv_circuit_nodes(&graph(true), &[1], &set(&[15, 12]));
+        assert_eq!(reach, set(&[1]));
+    }
+}

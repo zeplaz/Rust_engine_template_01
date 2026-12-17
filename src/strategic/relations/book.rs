@@ -211,6 +211,64 @@ mod tests {
     }
 
     #[test]
+    fn directed_edge_change_leaves_reverse_and_third_party_untouched() {
+        let mut book = FactionRelationBook::empty();
+        let reverse_before = book.relation(1, 0);
+        let third_before = [book.relation(0, 2), book.relation(2, 0), book.relation(1, 2), book.relation(2, 1)];
+        assert_eq!(reverse_before, DirectedRelation::default());
+
+        let edited = DirectedRelation {
+            posture: EngagementPosture::TotalWar,
+            tension: 0.9,
+            trust: 0.05,
+            dependency: 0.3,
+        };
+        book.set_relation(0, 1, edited.clone());
+
+        assert_eq!(book.relation(0, 1), edited);
+        assert_eq!(book.relation(1, 0), reverse_before);
+        assert_eq!(book.posture(1, 0), EngagementPosture::Ignore);
+        let third_after = [book.relation(0, 2), book.relation(2, 0), book.relation(1, 2), book.relation(2, 1)];
+        assert_eq!(third_before, third_after);
+        assert_eq!(book.pair_count(), 1);
+    }
+
+    #[test]
+    fn directed_edge_change_preserves_existing_unrelated_edges() {
+        let mut book = FactionRelationBook::empty();
+        let other = DirectedRelation {
+            posture: EngagementPosture::DefendZone,
+            tension: 0.2,
+            trust: 0.9,
+            dependency: 0.6,
+        };
+        let reverse = DirectedRelation {
+            posture: EngagementPosture::Warn,
+            tension: 0.4,
+            trust: 0.3,
+            dependency: 0.1,
+        };
+        book.set_relation(2, 0, other.clone());
+        book.set_relation(1, 0, reverse.clone());
+
+        book.set_relation(
+            0,
+            1,
+            DirectedRelation {
+                posture: EngagementPosture::Contest,
+                tension: 1.0,
+                trust: 0.0,
+                dependency: 0.0,
+            },
+        );
+
+        assert_eq!(book.relation(1, 0), reverse);
+        assert_eq!(book.relation(2, 0), other);
+        assert_eq!(book.relation(0, 2), DirectedRelation::default());
+        assert_eq!(book.pair_count(), 3);
+    }
+
+    #[test]
     fn empty_book_is_not_secretly_at_war() {
         let book = FactionRelationBook::empty();
         let h = hostility_from_relations(Some(&book));

@@ -504,6 +504,35 @@ mod tests {
     }
 
     #[test]
+    fn seed_rebind_uses_authored_seed_each_time_and_restores_salt() {
+        use crate::io::save::WorldSaveSeed;
+        use crate::render::vegetation_species::species_noise_seed;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(VegSpeciesTable::default());
+        let authoring = world.resource::<VegSpeciesTable>().authoring_seed;
+
+        // Absent seed: the table is left alone, even a sentinel salt.
+        world.resource_mut::<VegSpeciesTable>().seed = 0xDEAD_BEEF;
+        world.run_system_once(bind_species_noise_to_world_seed).unwrap();
+        assert_eq!(world.resource::<VegSpeciesTable>().seed, 0xDEAD_BEEF);
+        world.resource_mut::<VegSpeciesTable>().seed = authoring;
+
+        let mut salts = Vec::new();
+        for s in [77u64, 1234, 77] {
+            world.insert_resource(WorldSaveSeed(s));
+            world.run_system_once(bind_species_noise_to_world_seed).unwrap();
+            let table = world.resource::<VegSpeciesTable>();
+            assert_eq!(table.authoring_seed, authoring, "authored seed must never be rewritten");
+            assert_eq!(table.seed, species_noise_seed(authoring, s), "seed {s} must bind from the authored seed");
+            salts.push(table.seed);
+        }
+        assert_ne!(salts[0], salts[1], "different world seeds give different salts");
+        assert_eq!(salts[0], salts[2], "returning to 77 restores the salt");
+    }
+
+    #[test]
     fn fold_harness_zero_mean_draws_nothing() {
         assert_eq!(super::harness_row_density(0.0, None), 0.0);
         assert_eq!(super::harness_row_density_under_snow(0.0, None, 1.0), 0.0);

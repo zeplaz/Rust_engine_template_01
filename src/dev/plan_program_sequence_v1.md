@@ -25,6 +25,10 @@ Apply the [player-facing design questions](../../AGENTS.md#player-facing-design-
 
 **Review record.** Name the choice, the space gained or lost, the tool and its visible feedback, and the outcome observed after use. Flag an absent tool or missing simulation data as a gap. Keep proposals distinct from shipped behavior. See [urban rooms](plan_town_growth_v1.md#urban-rooms) and [placement tools](design_build_place_feel_v1.md#shaping-a-site).
 
+### Small actions and large flows
+
+Use [representative activity](plan_slice_c_sensory_v1.md#the-terrarium-effect) to follow one order from working building to loading bay, truck and receiving stock. Zoom out to see simultaneous movements across the district. Let the player return to the same bottleneck, change the layout and compare actual deliveries. A busy-looking street and a productive economy are separate observations.
+
 ## Player feedback across time
 
 **Design proposal · 2026-12-16.** Apply these checks to the existing play UI, production, logistics and front presentation plans. The player should be able to answer three questions at any zoom. What can I do? What changed? Is my intervention working?

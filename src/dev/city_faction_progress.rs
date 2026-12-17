@@ -180,6 +180,7 @@ pub fn city_faction_progress(fixture: &CityFactionFixture) -> CityFactionProgres
             paused: false,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         })
         .add_message::<crate::strategic::CommitConstructionSiteEvent>()
         .add_systems(

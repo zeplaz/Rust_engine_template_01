@@ -70,12 +70,56 @@ Map sizes are owned by [`plan_world_scale_v2.md`](plan_world_scale_v2.md): **bas
 | **PH-6** | **Attention tiers for fields**: far / dormant regions step water on coarse cells (2×2) and fire at lower cadence; player-focus regions full rate (`SimAttentionFrame`, already used by logistics / AI). **Tier changes (risk §6.2)**: restrict / prolong conservatively (coarse cell = sum of fine volumes; on refine, split by bed height so the water surface is flat, total kept exactly), hysteresis on promote / demote, coarse↔fine faces use the PH-4 conservative seam rule, and an event in a far region (dam breach, river surge, new fire) **promotes it before** the event steps | M | PH-3, PH-4 | stress scene p95 target met with a far flood + near fire; **tier test**: a far flood that enters focus keeps total volume to < 1e-4 and shows no step / ring at the tier edge |
 | **PH-7** | **Debris** — DX-4 kinematic collapse chunks (presentation only) use the PH-2 grid only if chunks ever need to avoid each other (they do not today) | — | — | see DX-4 |
 | **PH-8a** | **Fire / ember scale reconcile (risk §6.3), early**: `FIRE_TILE_METERS = 4.0` in `ember_physics.rs` vs the 16 m sim tile — one tile-metre constant for fire spread, ember landing offsets, chunk indexing and the atmosphere / fire field mapping; audit every fire / ember / atmosphere conversion; tests that an ember travelling N m lands N / 16 tiles away and that spread rates are per 16 m cell | S | — | **DONE** 12-02 — `FIRE_TILE_METERS = TILE_METRES_GAMEPLAY`; tests pass; DamFlood fire-zone unchanged |
-| **PH-8** | **Ledger hygiene**: fix stale rows — V4-PHYS11 says ADOPTED (code deleted, tsv says DEFER); CQ-53 says steering unscheduled (it is scheduled) | S | — | rows match code |
+| **PH-8** | **Ledger hygiene** — V4-PHYS11 deferred after CQ-55. CQ-53 steering runs in `NavSets::MotionCalculation`. | S | — | **DONE** 2026-12-16 |
 
 Order: **PH-0** (measure + 400 km² stress scene) → **PH-8a** (fire / ember scale, before anything builds on fire) → **PH-1**
 (one clock — mandatory early) → **PH-2** (mover grid, 2,000–5,000 movers) → **PH-3** (sleep-aware) → **PH-4** (water islands,
 conservative seams) → **WS-1 / WS-2** (chunked / paged storage, world-scale plan) → **PH-6** (attention tiers, conservative
-tier changes). PH-8 any time.
+tier changes). PH-8 closed on 2026-12-16 after the ledger reconciliation.
+
+### PH-1 architecture review · 2026-12-16 · PARTIAL
+
+In `src/systems/sim_control.rs`, `advance_sim_tick` writes gameplay `SimTimeMicros` in
+`Update / SimControlSystemSet::AdvanceSimTick`. It explicitly precedes `advance_sim_step_clock`,
+the sole whole-step publisher. The sibling `advance_sim_substep_clock` has no equivalent
+ordering edge here. Both anchor on their first reading. Whole steps above 30 per frame
+are discarded upstream of water's own backlog in `water/solver_tick.rs`. Atmosphere
+advection and navigation steering fold five or more 0.2 s steps into one integration.
+
+Fire folds earlier. With an established clock at step 7, two seconds due together give
+`FixedSimSteps::whole_steps()` = `(9, 2.0)`. Separate frames give `(8, 1.0)` then
+`(9, 1.0)`. In `src/systems/fire/`, `chunk_fire_overlay.rs` uses the final index for
+embers and `ember_spot_ignition.rs` hashes it for probability and trajectory. The first
+draw disappears. Surface fire and entity exposure also integrate the combined duration.
+This is a source trace. The size of any resulting state difference remains unmeasured.
+
+**PH-1 decision (2026-12-17).** Order both publishers after the same time write and
+anchor them together. Separate requested elapsed time from the completed simulation
+boundary. Bound work per update and retain all excess after the existing wall-time clamp.
+Use the oldest outstanding interval first. Advance the completed second only after
+its five ordered 0.2 s substeps and associated fire draws complete. Carry the substep
+cursor if a frame ends mid-second. Never run independent catch-up loops per domain.
+
+Pause freezes pending time and any partially completed interval. One manual step
+advances exactly one gameplay second from the completed boundary, consuming five
+substeps in order. Increase requested and completed time equally so prior debt is
+unchanged. Ignore paused wall time. On resume continue from the new completed boundary
+without repeating an index. Rebase both cursors together on explicit reset.
+
+**CLOCK-DEBT reference.** From an anchored zero, 32.5 s at a whole-step cap of 30
+currently gives `due_steps` a new boundary of 32.5 s with only 30 completed steps.
+Splitting at 30 s gives 32 steps and a boundary of 32 s. The target whole-step
+accounting retains 2.5 s after processing 30 steps, then 0.5 s after catching up.
+The integrated substep budget may require more frames. Compare at equal completed
+boundaries. No global schedule edits are authorized by this design.
+
+**Gate.** Compare split and grouped updates from the same initial state, including two
+fire ticks, five substeps and a cap overflow followed by catch-up. Check indices and
+state after pause and resume. Run the board's wrapped `sim_control` tests and retain two
+independent DamFlood seed 77 dumps at each of 1× and 10×, setting speed separately.
+Record run IDs, actual completed simulation time and outstanding work. Compare burnt
+cells, water volumes and mover tiles within and across speeds at the same completed
+boundary. Missing fields or unequal boundaries leave the gate open.
 
 ## 4. Parked (deferral registry rows)
 

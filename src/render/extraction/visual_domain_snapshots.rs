@@ -425,6 +425,37 @@ mod tests {
         assert!((snapshot.edge_rows[0].1 - 1.0).abs() < 1e-5);
     }
 
+    fn marker_refresh_app(snapshot: MinimapOperationalSnapshot) -> App {
+        let mut app = App::new();
+        app.insert_resource(snapshot);
+        app.add_systems(Update, publish_minimap_operational_unit_markers_system);
+        app
+    }
+
+    #[test]
+    fn marker_refresh_with_no_sites_or_formations_keeps_samples_empty() {
+        let mut app = marker_refresh_app(MinimapOperationalSnapshot::default());
+        app.update();
+        let snap = app.world().resource::<MinimapOperationalSnapshot>();
+        assert!(snap.chunk_samples.is_empty());
+        assert!(snap.unit_markers.is_empty());
+    }
+
+    #[test]
+    fn marker_refresh_leaves_seeded_veil_and_ew_samples_unchanged() {
+        let seeded = vec![(0, 0, 0.75, 0.0), (1, 2, 0.1, 0.6)];
+        let mut app = marker_refresh_app(MinimapOperationalSnapshot {
+            chunk_samples: seeded.clone(),
+            unit_markers: vec![(9, 9)],
+        });
+        app.update();
+        app.update();
+        let snap = app.world().resource::<MinimapOperationalSnapshot>();
+        assert_eq!(snap.chunk_samples, seeded);
+        // No sites/formations: markers are cleared by refresh, samples untouched.
+        assert!(snap.unit_markers.is_empty());
+    }
+
     #[test]
     fn ecology_snapshot_fills_from_means() {
         let fire = FireSimulationSnapshot {

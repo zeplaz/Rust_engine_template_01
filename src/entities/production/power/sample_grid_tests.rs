@@ -369,3 +369,37 @@ fn sample_grid_strike_cascade_timeline_drops_then_recovers() {
         std::fs::write(path, serde_json::to_string_pretty(&out).unwrap()).unwrap();
     }
 }
+
+/// Every strike row must name exactly one spawned target, using the same name set `strike()`
+/// resolves through (`Run::centres`: plants, yards, loads). Failures carry stage and target.
+#[test]
+fn sample_grid_every_strike_resolves_to_one_named_target() {
+    let grid = load_grid();
+    assert!(!grid.strikes.is_empty(), "fixture has strike rows");
+    let run = build(&grid);
+    let names: Vec<&str> = grid
+        .plants
+        .iter()
+        .map(|p| p.name.as_str())
+        .chain(grid.yards.iter().map(|y| y.name.as_str()))
+        .chain(grid.loads.iter().map(|l| l.name.as_str()))
+        .collect();
+    for s in &grid.strikes {
+        let matches = names.iter().filter(|n| **n == s.target).count();
+        assert_eq!(
+            matches, 1,
+            "stage `{}` target `{}` must match exactly one named plant/yard/load, found {matches}",
+            s.stage, s.target
+        );
+        assert!(
+            run.centres.contains_key(&s.target) && run.names.contains_key(&s.target),
+            "stage `{}` target `{}` has no spawned entity/centre",
+            s.stage, s.target
+        );
+        assert!(
+            s.radius_m > 0.0 && s.peak_damage > 0.0,
+            "stage `{}` target `{}` needs positive radius_m and peak_damage",
+            s.stage, s.target
+        );
+    }
+}

@@ -8,6 +8,29 @@ Older closed work: [`2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_
 
 ---
 
+## [DX-3A] Shared GPU culling interface · [DONE] 2026-12-16
+
+Architecture review only. [Contract](../../../src/dev/plan_destruction_render_extras_v1.md#dx-3a-shared-gpu-culling-contract-2026-12-16) defines typed adapters, visibility, lifecycle, fallback and timing. Wave 8 reserves the shader directory for DX-3 with only the two named files permitted. Implementation and matched captures remain with DX-3.
+
+## [FB-1] Define one owner for factory activity and damage cues · [DONE] 2026-12-16
+
+Track A review only. [Factory activity](../../../src/dev/plan_slice_c_sensory_v1.md#factory-activity) records the competing writers, single resolver, recovery and pause behavior. Studio previews do not establish runtime outlet positions. FB-2 remains blocked on adoption and emitter data. No runtime changes or playtest.
+
+- **Track:** A | **Wave:** 2 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/presentation/mod.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/presentation/mod.rs`, `src/presentation/visual_asm.rs`, `src/entities/production/core/manufacturing.rs` → `fn sync_plant_visual_from_mfg(mut q: Query<(&ManufacturingNode, &mut VisualActionState)>)` · `fn sync_site_visual_from_fire(mut q: Query<(&SiteFireState, &mut VisualActionState)>)`
+- **Hard Constraints (Bevy 0.20):** Astra reviews the existing PresentationAsmPlugin. Preserve production and fire ownership. No new simulation state, global scheduling changes or worker implementation.
+- **Acceptance & Verification Gate:** Trace component overlap and define a sole presentation writer, including activity, damage, destruction, missing input, recovery and pause. Confirm which published data can identify an emitting site and its stack. If that interface is absent, document the gap and keep FB-2 blocked. Follow [factory activity](plan_slice_c_sensory_v1.md#factory-activity). The existing phase test is a regression check only. Run these commands after an adopted code change.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib phase_change_resets_age
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+## [PH-8] Correct the physics ledger · [DONE] 2026-12-16
+
+Track C · Wave 1. Checked `src/dev/ref_books_index/adoption.tsv` against `src/systems/collision/mod.rs` and `src/systems/navigation/schedule_plugin.rs`. PHYS-11 remains DEFER after CQ-55. MOVE-03 and MOVE-04 remain ADOPTED. Reconciled V4-PHYS11 and the historical CQ-53 diagnosis with the actual steering schedule. Documentation only. Verified with `rg` and `node tools/validators/ticket_board.mjs`.
+
 ## #11 Map editor brush + scenario Load / Run / Stop **DONE** 12-05
 
 | What | Where |
@@ -297,3 +320,17 @@ Commit context: power-grid R1–R4 landed (`b67f0aa7`). Detail for older rows st
 | Tie switch picks the tie, not the AI plant feeder | `scenario/operate_switch.rs::tie_link` |
 | Big loads take MV drops (no 15 MW mill on a 10 MVA xfmr) | `hookup.rs::drop_voltage_for_load` |
 | AI grid keeping repairs / recloses only its own yards and lines | `ai/faction/power.rs` |
+
+## 2026-12-17 — Wave 26/27 baseline checks (test-only)
+
+`cargo test -p proc_A_dine01 --lib -- grid_builders:: atmosphere::advect:: utility::graph:: relations::book:: sample_grid_tests:: visual_domain_snapshots:: vegetation_visual_extract::` → 32 passed, 0 failed (11 new). No production edits, no capture. Findings and gaps recorded on each parent card.
+
+| Card | Parent | New tests |
+|:---|:---|:---|
+| GRID-CUT **DONE** | PG-20 | `grid_builders::grid_cut_tests` ×3 — branch cut loses only node 3; trunk cut loses 2, 3, 4; reversed and pre-opened variants match |
+| AIR-DRIFT **DONE** | FEAT-6 | `toxicity_pulse_zero_motion_preserved_and_drift_deterministic` |
+| PIPE-ISOLATION **DONE** | FEAT-15 | `water_edge_does_not_change_power_reachability` |
+| REL-DIRECTION **DONE** | FEAT-16 | `directed_edge_change_leaves_reverse_and_third_party_untouched`, `directed_edge_change_preserves_existing_unrelated_edges` |
+| GRID-TARGETS **DONE** | PG-SAMPLE | `sample_grid_every_strike_resolves_to_one_named_target` |
+| VEIL-ISOLATION **DONE** | FEAT-5 | `marker_refresh_with_no_sites_or_formations_keeps_samples_empty`, `marker_refresh_leaves_seeded_veil_and_ew_samples_unchanged` |
+| SEED-REBIND **DONE** | FEAT-14 | `seed_rebind_uses_authored_seed_each_time_and_restores_salt` |

@@ -169,3 +169,40 @@ pub fn dump_road_flow_section(arm: Res<SimDumpArm>, flow: Option<Res<RoadFlowBoo
         }),
     );
 }
+
+/// Writes the `blocked_haul` section (FEAT-11): the Logistics tray prompt state and its inputs.
+pub fn dump_blocked_haul_section(
+    arm: Res<SimDumpArm>,
+    prompt: Option<Res<crate::gui::hud::blocked_haul::BlockedHaulPrompt>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(p) = prompt else {
+        return;
+    };
+    use crate::gui::hud::blocked_haul::{format_blocked_haul_line, BlockedHaulPhase};
+    let phase = match p.phase {
+        BlockedHaulPhase::Clear => "clear",
+        BlockedHaulPhase::Watching { .. } => "watching",
+        BlockedHaulPhase::Prompt { .. } => "prompt",
+        BlockedHaulPhase::Recovering { .. } => "recovering",
+    };
+    dump.put_value(
+        "blocked_haul",
+        json!({
+            "available": p.available,
+            "phase": phase,
+            "congestion": p.congestion,
+            "edge_damage": p.edge_damage,
+            "predicate": crate::strategic::reroute_recommended(p.congestion, p.edge_damage),
+            "spot_edge": p.spot.as_ref().map(|s| s.edge),
+            "spot_at_m": p.spot.as_ref().and_then(|s| s.at_m).map(|(x, z)| [x, z]),
+            "spot_from_proof": p.spot.as_ref().map(|s| s.proof),
+            "delivered_since_prompt": p.delivered_since_prompt,
+            "prompts_shown": p.prompts_shown,
+            "tray_line": format_blocked_haul_line(&p),
+        }),
+    );
+}

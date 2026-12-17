@@ -29,10 +29,7 @@ use bevy::render::render_resource::{Extent3d, TextureDescriptor, TextureDimensio
 
 use crate::engine::{ActiveTestScene, BaseState, EngineLaunchArgs, TestScene};
 use crate::gui::{MapViewInstances, MapViewPresentationStates};
-use crate::gui::{
-    resolve_minimap_texture_source, MapCameraDesired, MapCameraDesiredRes, MapTextureSource,
-    MapViewInstanceId, MinimapShellState,
-};
+use crate::gui::{MapCameraDesired, MapCameraDesiredRes, MapViewInstanceId, MinimapShellState};
 use crate::render::MinimapRenderTargetRegistry;
 use crate::gui::hud::frame_budget_diagnostics::{FrameBudgetBucket, FrameBudgetDiagnostics, FrameBudgetTimer};
 use crate::gui::MainWorldCamera;
@@ -47,6 +44,11 @@ use crate::terrain::generation::world_generator_enhanced::{
 use crate::render::core::terrain_render_authority::TerrainRenderAuthority;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix, WorldGenDenseTerrainCache};
 use crate::terrain::material::MaterialRegistry;
+
+use super::tile_world_fallback_minimap::{
+    register_minimap_shell_systems, sync_minimap_follow_camera_on_sim_enter,
+    tile_fallback_cpu_minimap_raster_needed,
+};
 
 /// Marks the full-map fallback sprite entity.
 #[derive(Component)]
@@ -244,24 +246,6 @@ impl TileWorldFallbackChunkGrid {
         let y1 = ((cz + 1) * RASTER_CHUNK_TILES).min(tex_h) as usize;
         (x0, y0, x1, y1)
     }
-}
-
-/// CPU repaint of `minimap_image` for the **effects lane** (`SharedCpuRaster` opt-in) or when GPU compositor is off.
-/// Skipped on the default simulation HUD path (GPU compositor + `SharedRenderTargetImage`).
-/// See [`plan_visual_perf_production_v1.md`](../../dev/plan_visual_perf_production_v1.md) P1-A.
-#[inline]
-fn tile_fallback_cpu_minimap_raster_needed(
-    shell: Option<&MinimapShellState>,
-    registry: Option<&MinimapRenderTargetRegistry>,
-    fallback: &TileWorldFallbackState,
-) -> bool {
-    let (Some(shell), Some(registry)) = (shell, registry) else {
-        return true;
-    };
-    !matches!(
-        resolve_minimap_texture_source(shell, fallback, registry),
-        MapTextureSource::GpuRenderTarget(_)
-    )
 }
 
 fn refresh_tile_raster_budget(
@@ -627,7 +611,7 @@ impl Plugin for TileWorldFallbackPlugin {
                 )
                     .in_set(TileWorldFallbackAfterFireExtract),
             );
-        crate::render::tile_world_fallback_minimap::register_minimap_shell_systems(app);
+        register_minimap_shell_systems(app);
     }
 }
 
@@ -723,35 +707,6 @@ fn focus_main_camera_on_world_params(
         t.scale = Vec3::ONE;
         t.rotation = Quat::IDENTITY;
     }
-}
-
-/// After [`focus_main_camera_on_world_params`], align minimap follow state with the committed main map pose.
-fn sync_minimap_follow_camera_on_sim_enter(
-    params: Res<WorldGenParams>,
-    authority: Res<crate::render::view_runtime::ViewProjectionAuthority>,
-    mut map_views: ResMut<crate::gui::MapViewInstances>,
-    mut shell: ResMut<MinimapShellState>,
-) {
-    if map_views.minimap.follow_mode != crate::gui::MinimapFollowMode::FollowCamera {
-        return;
-    }
-    let center = if params.width > 0 && params.height > 0 {
-        use crate::render::view_runtime::ViewSurfaceId;
-        authority
-            .surface(ViewSurfaceId::WorldMain)
-            .map(|s| s.camera.translation)
-            .unwrap_or(map_views.minimap.camera_center)
-    } else {
-        map_views.minimap.camera_center
-    };
-    map_views.minimap.camera_center = center;
-    shell.world_center = center;
-    // GPU compositor shows the full-world RT in FollowCamera — keep panel zoom neutral.
-    map_views.minimap.zoom = 1.0;
-    map_views.minimap.zoom_target = 1.0;
-    shell.zoom = 1.0;
-    shell.zoom_target = 1.0;
-    shell.clamp_zoom();
 }
 
 fn make_rgba_image(w: u32, h: u32, label: &'static str) -> Image {

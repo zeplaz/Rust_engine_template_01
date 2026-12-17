@@ -302,6 +302,35 @@ mod tests {
     }
 
     #[test]
+    fn water_edge_does_not_change_power_reachability() {
+        let base = fixture_utility_network_snapshot();
+        let before = hydrate_utility_graph_from_snapshot(&base);
+        assert_eq!(before.power_edges.len(), 2);
+
+        let mut with_water = base.clone();
+        with_water.edges.push(UtilityLink {
+            id: 9_001,
+            head: "sub_a".into(),
+            tail: "sub_b".into(),
+            utility_type: "water".into(),
+        });
+        assert!(!with_water.power_lines.iter().any(|p| p.link_id == 9_001));
+        let during = hydrate_utility_graph_from_snapshot(&with_water);
+        assert_eq!(during.power_edges, before.power_edges);
+        assert_eq!(during.nodes, before.nodes);
+        assert!(during.power_edges.iter().all(|e| e.link_id != 9_001));
+        let volts = |g: &UtilityGraph| -> Vec<(u64, VoltageClass)> {
+            g.power_edges.iter().map(|e| (e.link_id, e.voltage)).collect()
+        };
+        assert_eq!(volts(&during), volts(&before));
+
+        with_water.edges.retain(|e| e.id != 9_001);
+        let after = hydrate_utility_graph_from_snapshot(&with_water);
+        assert_eq!(after.power_edges, before.power_edges);
+        assert_eq!(volts(&after), volts(&before));
+    }
+
+    #[test]
     fn transport_profile_no_longer_infers_power() {
         fn profile_network(p: &str) -> InfrastructureNetworkType {
             let pl = p.to_ascii_lowercase();

@@ -14,12 +14,15 @@
 //! - fronts: [`FrontOverlaySources`] geometry (the top-down layer's builders) draped on the surface.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
+use super::instance_cull::GroundCullRect;
+use super::measure::PixelWorldMeasure;
 use super::power_lights::{BuildingPowerLights, PowerLightState};
 use super::terrain::MeshBuf;
 use super::water_gpu::WaterSheetBound;
@@ -279,18 +282,27 @@ pub(crate) struct VoxelCamView<'w> {
     culling: Res<'w, super::PixelWorldCulling>,
 }
 
+/// CPU tree mesh publication assets and the corresponding chunk state.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct TreeMeshOutput<'w, 's> {
+    commands: Commands<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    state: Local<'s, TreeLayerState>,
+}
+
 pub(crate) fn sync_pixel_world_trees(
-    mut commands: Commands,
     mode: Option<Res<WorldPresentationMode>>,
     view: VoxelCamView,
     field: Res<PixelWorldTerrainField>,
     veg: Option<Res<VegetationExtractFrame>>,
     table: Res<VegSpeciesTable>,
     matrices: Query<&ChunkCellMatrix>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut state: Local<TreeLayerState>,
+    TreeMeshOutput { mut commands, mut meshes, mut materials, mut state }: TreeMeshOutput,
+    mut measure: ResMut<PixelWorldMeasure>,
 ) {
+    measure.tree_rebuild_chunks_frame = 0;
+    measure.tree_rebuild_ms_frame = 0.0;
     let cam = &*view.frame;
     if !pixel_world_on(&mode, cam, &field) {
         return;
@@ -325,7 +337,7 @@ pub(crate) fn sync_pixel_world_trees(
 
     let csize = Vec2::new(chunk.x as f32, chunk.y as f32);
     // Chunks overlapping the ground the screen sees (plus a two-tile margin for crowns on the edge).
-    let (lo, hi) = (cam.ground_min - Vec2::splat(2.0), cam.ground_max + Vec2::splat(2.0));
+    let footprint = GroundCullRect::from_camera(cam, 2.0);
     let mut wanted: Vec<(f32, &VegExtractRow)> = veg
         .rows
         .iter()
@@ -333,8 +345,7 @@ pub(crate) fn sync_pixel_world_trees(
             let c0 = r.coord.as_vec2() * csize;
             let c1 = c0 + csize;
             // DX-2: cull against ground footprint unless `PIXEL_WORLD_CULL=0`.
-            let overlaps = !view.culling.trees
-                || (c1.x >= lo.x && c0.x <= hi.x && c1.y >= lo.y && c0.y <= hi.y);
+            let overlaps = !view.culling.trees || footprint.overlaps_aabb(c0, c1);
             let d = (c0 + csize * 0.5).distance(cam.focus);
             overlaps.then_some((d, r))
         })
@@ -364,6 +375,7 @@ pub(crate) fn sync_pixel_world_trees(
             break;
         }
         budget -= 1;
+        let started = Instant::now();
         let buf = build_tree_chunk(
             row,
             chunk,
@@ -372,6 +384,8 @@ pub(crate) fn sync_pixel_world_trees(
             &mut state.scratch,
             cam.px_per_tile,
         );
+        measure.tree_rebuild_ms_frame += started.elapsed().as_secs_f32() * 1_000.0;
+        measure.tree_rebuild_chunks_frame += 1;
         let prev = state.chunks.remove(&row.coord);
         let slot = publish_tree_chunk(&mut commands, &mut meshes, &material, prev, buf, key);
         state.chunks.insert(row.coord, slot);
@@ -533,7 +547,10 @@ pub(crate) fn site_vertical_extent<'a>(
     let (frac, _, _) = phase_look(site.phase, progress);
     // Slabs (planned / clearing / foundation) sit just over the ground; the rest stand up. The
     // foundation slab thickens as it is poured.
-    let height = if frac <= 0.0 {
+    let height = if planned.archetype == SiteArchetype::Dam && site.phase == SiteConstructionPhase::UnderConstruction {
+        // DamWorks interpolates each section from its own bed to this target.
+        full * BUILD_FRAC_END
+    } else if frac <= 0.0 {
         match site.phase {
             SiteConstructionPhase::Foundation => 0.12 + 0.18 * progress.clamp(0.0, 1.0),
             _ => 0.12,
@@ -542,6 +559,57 @@ pub(crate) fn site_vertical_extent<'a>(
         (full * frac).max(0.3)
     };
     Some((bottom - 0.4, top + height))
+}
+
+/// Show earthwork first, then stagger compacted lifts along the span. These are
+/// visual sections of one material-limited stage, never hydraulic barriers.
+#[derive(Clone, Copy)]
+struct DamWorks {
+    axis: IVec2,
+    start: i32,
+    span: i32,
+    progress: f32,
+    phase: SiteConstructionPhase,
+}
+
+impl DamWorks {
+    fn new(kind: SiteArchetype, phase: SiteConstructionPhase, progress: f32, tiles: &[IVec2]) -> Option<Self> {
+        use SiteConstructionPhase::*;
+        if kind != SiteArchetype::Dam || !matches!(phase, Planned | Surveying | Clearing | Foundation | UnderConstruction) {
+            return None;
+        }
+        let first = *tiles.first()?;
+        let (min, max) = tiles.iter().fold((first, first), |(a, b), &t| (a.min(t), b.max(t)));
+        let size = max - min;
+        let axis = if size.x >= size.y { IVec2::X } else { IVec2::Y };
+        let progress = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
+        // Match the site mesh cache so picking also stays fixed between rebuilds.
+        let progress = (progress * 20.0).floor() / 20.0;
+        Some(Self { axis, start: min.dot(axis), span: size.dot(axis) + 1, progress, phase })
+    }
+
+    fn section(self, t: IVec2) -> i32 {
+        (t.dot(self.axis) - self.start) * self.span.min(8) / self.span
+    }
+
+    fn top(self, t: IVec2, field: &PixelWorldTerrainField, lo: f32, hi: f32) -> f32 {
+        let ground = field.index(t.x, t.y).map_or(lo, |i| field.ground[i]);
+        if self.phase != SiteConstructionPhase::UnderConstruction {
+            let depth = if self.phase == SiteConstructionPhase::Foundation {
+                0.12 + 0.18 * self.progress
+            } else {
+                0.12
+            };
+            return (ground + depth).min(hi);
+        }
+        // Alternate leading and trailing sections. All start at the footing
+        // and meet at one crest. A stalled delivery freezes the working face.
+        let p = self.progress;
+        let lag = [0.0, 0.65, 0.25, 0.9][self.section(t) as usize % 4];
+        let lift = p - lag * p * (1.0 - p);
+        let base = (ground + 0.3).min(hi);
+        base + (hi - base) * lift
+    }
 }
 
 /// One drawn site box for voxel picking (tactical XY bounds + vertical extent).
@@ -583,6 +651,17 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         let Some((lo, hi)) = site_vertical_extent(planned, site, progress, fp.tiles.iter(), &field) else {
             continue;
         };
+        if let Some(works) = DamWorks::new(planned.archetype, site.phase, progress, &fp.tiles) {
+            for &t in &fp.tiles {
+                boxes.push(SitePickBox {
+                    min: t.as_vec2(),
+                    max: t.as_vec2() + Vec2::ONE,
+                    lo,
+                    hi: works.top(t, &field, lo, hi),
+                });
+            }
+            continue;
+        }
         let (mut mn, mut mx) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
         for t in &fp.tiles {
             mn = mn.min(t.as_vec2());
@@ -1216,6 +1295,7 @@ fn build_site(
     let cap = shade(roof, dim, 1.0);
     let rubble = shade([0.42, 0.38, 0.33], dim, 1.0);
     let stub = (lo + 0.6).min(hi);
+    let works = DamWorks::new(planned.archetype, site.phase, progress, &fp.tiles);
     // A column worn to nothing is gone (its rubble lies in the ground); neighbours face down to
     // the ground there.
     let gone = |t: &IVec2| col_frac.get(t).is_some_and(|f| *f <= BROKEN_COLUMN_GONE_FRAC);
@@ -1223,7 +1303,8 @@ fn build_site(
         if gone(t) {
             return lo;
         }
-        col_frac.get(t).map_or(hi, |f| (lo + (hi - lo) * f.clamp(0.0, 1.0)).max(stub))
+        let built = works.map_or(hi, |w| w.top(*t, field, lo, hi));
+        col_frac.get(t).map_or(built, |f| (lo + (built - lo) * f.clamp(0.0, 1.0)).max(stub.min(built)))
     };
     for t in &tiles {
         if gone(t) {
@@ -1246,6 +1327,11 @@ fn build_site(
             continue;
         }
         // Top: intact cap.
+        let filling = works.filter(|w| w.phase == SiteConstructionPhase::UnderConstruction);
+        let cap = filling.map_or(cap, |w| {
+            let soil = mix3([0.57, 0.42, 0.27], [0.48, 0.49, 0.46], w.progress);
+            shade(soil, dim * if w.section(*t) % 2 == 0 { 1.0 } else { 0.84 }, 1.0)
+        });
         buf.quad([p3(x0, y0, h), p3(x1, y0, h), p3(x1, y1, h), p3(x0, y1, h)], Vec3::Y, [Vec2::ZERO; 4], cap);
         // Walls: outer faces, plus the face down to a lower (broken) neighbour column.
         for (d, n, a, b) in [
@@ -1259,7 +1345,21 @@ fn build_site(
             if base >= h {
                 continue;
             }
-            buf.quad([p3(a.x, a.y, base), p3(b.x, b.y, base), p3(b.x, b.y, h), p3(a.x, a.y, h)], n, [Vec2::ZERO; 4], side);
+            if filling.is_some() {
+                // Horizontal courses share a datum across the stepped work face.
+                let step = (hi - lo) / 8.0;
+                for course in 0..8 {
+                    let bottom = base.max(lo + course as f32 * step);
+                    let top = if course == 7 { h } else { h.min(lo + (course + 1) as f32 * step) };
+                    if top <= bottom {
+                        continue;
+                    }
+                    let rock = if course % 2 == 0 { [0.36, 0.32, 0.27] } else { [0.44, 0.40, 0.34] };
+                    buf.quad([p3(a.x, a.y, bottom), p3(b.x, b.y, bottom), p3(b.x, b.y, top), p3(a.x, a.y, top)], n, [Vec2::ZERO; 4], shade(rock, dim, 1.0));
+                }
+            } else {
+                buf.quad([p3(a.x, a.y, base), p3(b.x, b.y, base), p3(b.x, b.y, h), p3(a.x, a.y, h)], n, [Vec2::ZERO; 4], side);
+            }
         }
     }
     // Masts / stacks / power props read the archetype at a glance once the shell stands.
@@ -2630,6 +2730,32 @@ mod build_up_tests {
     use super::*;
 
     #[test]
+    fn dam_lifts_follow_bed_progress_and_span_in_both_orientations() {
+        let mut field = PixelWorldTerrainField::default();
+        field.width = 8;
+        field.height = 8;
+        field.ground = vec![2.0; 64];
+        field.ground[0] = 3.0;
+        for axis in [IVec2::X, IVec2::Y] {
+            let tiles: Vec<_> = (0..8).map(|i| axis * i).collect();
+            let stage = |phase, p| DamWorks::new(SiteArchetype::Dam, phase, p, &tiles).unwrap();
+            let top = |p, t| stage(SiteConstructionPhase::UnderConstruction, p).top(t, &field, 1.6, 8.0);
+            assert_eq!(top(0.0, tiles[0]), 3.3);
+            assert_eq!(top(0.0, tiles[1]), 2.3);
+            assert!(top(0.5, tiles[4]) > top(0.5, tiles[3]));
+            assert_eq!(top(0.51, tiles[3]), top(0.5, tiles[3]));
+            for &t in &tiles {
+                for i in 0..20 {
+                    assert!(top(i as f32 / 20.0, t) <= top((i + 1) as f32 / 20.0, t));
+                }
+                assert_eq!(top(1.0, t), 8.0);
+            }
+            assert!(DamWorks::new(SiteArchetype::Dam, SiteConstructionPhase::Operational, 0.0, &tiles).is_none());
+            assert!(DamWorks::new(SiteArchetype::Factory, SiteConstructionPhase::UnderConstruction, 0.5, &tiles).is_none());
+        }
+    }
+
+    #[test]
     fn under_construction_shell_rises_with_progress() {
         let at = |p: f32| phase_look(SiteConstructionPhase::UnderConstruction, p).0;
         assert!((at(0.0) - BUILD_FRAC_START).abs() < 1e-6);
@@ -2741,6 +2867,62 @@ mod tests {
         let a = tree_chunk_key(&r, 0, 7);
         r.frame_index = 8;
         assert_ne!(a, tree_chunk_key(&r, 0, 7), "burning chunk animates");
+    }
+
+    #[test]
+    fn tree_rebuild_measure_is_cleared_each_frame() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<VegSpeciesTable>()
+            .init_resource::<PixelWorldMeasure>()
+            .insert_resource(super::super::PixelWorldCulling { trees: true, fire: true })
+            .insert_resource(WorldPresentationMode {
+                kind: crate::gui::WorldPresentationKind::PixelWorld3D,
+            })
+            .insert_resource(PixelWorldCameraFrame {
+                active: true,
+                px_per_tile: 14.0,
+                ground_max: Vec2::splat(CHUNK as f32),
+                ..default()
+            })
+            .insert_resource(flat_field())
+            .insert_resource(VegetationExtractFrame {
+                rows: vec![row(|_| 0)],
+                ..default()
+            })
+            .add_systems(Update, sync_pixel_world_trees);
+
+        let assert_clear = |app: &App| {
+            let measure = app.world().resource::<PixelWorldMeasure>();
+            assert_eq!(measure.tree_rebuild_chunks_frame, 0);
+            assert_eq!(measure.tree_rebuild_ms_frame, 0.0);
+        };
+
+        app.update();
+        let measure = app.world().resource::<PixelWorldMeasure>();
+        assert_eq!(measure.tree_rebuild_chunks_frame, 1);
+        assert!(measure.tree_rebuild_ms_frame > 0.0);
+
+        app.update();
+        assert_clear(&app);
+
+        app.world_mut().resource_mut::<VegetationExtractFrame>().rows[0].cells_rev += 1;
+        app.update();
+        assert_eq!(app.world().resource::<PixelWorldMeasure>().tree_rebuild_chunks_frame, 1);
+
+        let veg = app.world_mut().remove_resource::<VegetationExtractFrame>().unwrap();
+        app.update();
+        assert_clear(&app);
+
+        app.world_mut().insert_resource(veg);
+        app.world_mut().resource_mut::<VegetationExtractFrame>().rows[0].cells_rev += 1;
+        app.update();
+        assert_eq!(app.world().resource::<PixelWorldMeasure>().tree_rebuild_chunks_frame, 1);
+
+        app.world_mut().resource_mut::<PixelWorldCameraFrame>().active = false;
+        app.update();
+        assert_clear(&app);
     }
 
     #[test]

@@ -169,12 +169,12 @@ pub fn plan_roads_capture(plan: &mut RoadsCapturePlan, paths: &[PathLineRequest]
 /// Reads the path requests; writes the cue.
 pub fn plan_roads_capture_system(
     requests: Option<Res<ConstructionVisualRequests>>,
-    sim_time: Option<Res<crate::systems::sim_control::SimTimeMicros>>,
+    day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     mut plan: Local<RoadsCapturePlan>,
     mut cue: ResMut<RoadsCaptureCue>,
 ) {
     let paths = requests.as_deref().map(|r| r.paths.as_slice()).unwrap_or(&[]);
-    let daylight = crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(sim_time.map_or(0, |t| t.0));
+    let daylight = day_clock.as_deref().map_or(1.0, crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor);
     *cue = plan_roads_capture(&mut plan, paths, daylight);
 }
 

@@ -279,6 +279,7 @@ mod tests {
             paused: false,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         });
         app.add_systems(Update, tick_power_repair_queue_system);
         app.update();
@@ -311,6 +312,7 @@ mod tests {
             paused: true,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         });
         app.add_systems(Update, tick_power_repair_queue_system);
         app.update();
@@ -345,6 +347,7 @@ mod tests {
             paused: false,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         });
         app.add_systems(Update, tick_power_repair_queue_system);
         app.update();
@@ -402,6 +405,7 @@ mod tests {
             paused: true,
             steps_remaining: 0,
             speed: 1.0,
+            ..Default::default()
         };
         assert!(!paused.should_tick());
         advance_power_repair_queue(

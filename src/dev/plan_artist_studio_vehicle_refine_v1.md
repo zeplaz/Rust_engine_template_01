@@ -9,6 +9,12 @@
 
 > **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
 
+## December 16 handoff
+
+Commit `68c0172e` added vehicle QC, artist tags, history and promotion checks alongside the Plan page and linked catalog import. Keep the APS-V1 sheet inspection, APS-S1 designer sign-off and APS-S2 operator walkthrough open. Check the engine's existing truck presentation and supply-scaled lighting before proposing new bindings.
+
+The next [representative activity review](../../docs/artist_studio_task_reviews.md#representative-activity) uses one loading bay. FB-6 owns the presentation contract, FB-7 the first game scene, FB-8 the Studio preview and FB-9 the comparison with real quantities. FB-3/4/5 retain ownership of building emissions. No additional fleet simulation is required.
+
 ## Why
 
 We already have shippable vehicle tilemaps and a logistics truck presentation path, but they are not wired through Artist Studio as a first-class parametric family. Goal: **reuse on-disk art** → StudioTask / AssetSpec → promote → **update in-game trucks** (iso/pixel + optional voxel massing proxies), and run a **full Artist Studio refine pass** while doing it.

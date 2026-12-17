@@ -325,10 +325,10 @@ fn sync_context_tray_visibility_system(
                 d.fracture_mean,
                 d.theater_faction_slots
             ),
-            ContextTrayTab::Logistics => format!(
-                "LOGISTICS  ·  congest {:.2}\nstock {:.2}\ntransport edges {}",
-                d.logistics_congestion, d.logistics_stockpile, d.transport_edges
-            ),
+            ContextTrayTab::Logistics => {
+                // Filled by `blocked_haul::sync_logistics_tray_body_system` (FEAT-11).
+                String::new()
+            }
             ContextTrayTab::Build => {
                 let pending = d.pending_total;
                 let unapproved = d.pending_unapproved;
@@ -391,7 +391,10 @@ fn sync_context_tray_visibility_system(
                 String::new()
             }
         };
-        if tray.active_tab != ContextTrayTab::Engineering && tray.active_tab != ContextTrayTab::Air {
+        if !matches!(
+            tray.active_tab,
+            ContextTrayTab::Engineering | ContextTrayTab::Air | ContextTrayTab::Logistics
+        ) {
             for mut text in &mut body_q {
                 crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
             }

@@ -70,6 +70,11 @@ pub enum ScenarioStep {
     SetSimSpeed {
         speed: f32,
     },
+    /// Sim seconds in one day on the game clock (sun, sky, lamps, HUD clock). Kept between
+    /// 60 s and 7 days; the time of day carries on from where it was.
+    SetDayLength {
+        secs: u64,
+    },
     /// Block the script until a committed site with this catalog id is Operational (built through
     /// the real construction + logistics path), or `max_ticks` sim steps have passed since the
     /// step was reached (a stalled build then shows in the dump instead of hanging the run).

@@ -1,4 +1,10 @@
-# Handoff index (2026-12-06)
+# Handoff index (2026-12-17)
+
+## Low-cost worker pickup
+
+**Done 12-17:** GRID-CUT, AIR-DRIFT, PIPE-ISOLATION, REL-DIRECTION, GRID-TARGETS, VEIL-ISOLATION and SEED-REBIND (11 new tests, focused run 32/32). Findings and gaps are on each parent card (PG-20, FEAT-6, FEAT-15, FEAT-16, PG-SAMPLE, FEAT-5, FEAT-14); entry in the [done log](../../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).
+
+For the next pickup run `node tools/validators/ticket_board.mjs --next`. Use one fresh worker per ID with `node tools/validators/ticket_board.mjs <ID> --brief`. Workers return the changed path, test name and gaps to one integrator. The integrator runs only the applicable filters together, checks each new test ran, then updates the board. No game capture for test-only changes.
 
 This is the starting point for any agent, Claude or not, picking up open work. Read `AGENTS.md` first, then the lane note.
 

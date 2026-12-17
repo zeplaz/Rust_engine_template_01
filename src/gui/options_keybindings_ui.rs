@@ -103,6 +103,7 @@ impl Plugin for KeybindingsOptionsPlugin {
             .insert_resource(tuning)
             .init_resource::<KeybindingsUiState>()
             .add_plugins(super::options_street_lights_ui::StreetLightOptionsPlugin)
+            .add_plugins(super::options_day_length_ui::DayLengthOptionsPlugin)
             .add_systems(
                 Update,
                 (

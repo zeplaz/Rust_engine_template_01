@@ -323,24 +323,34 @@ pub fn simulation_map_rtt_clear_color(palette: &UiPalette) -> Color {
     palette.bevy_sim_map_field_clear()
 }
 
-/// One full sim-day cycle length for RTT clear day/night lerp (8 minutes at 1× sim speed).
-pub const SIM_MAP_DAY_CYCLE_MICROS: u64 = 480_000_000;
-
-/// Normalized daylight in `[0, 1]` from monotonic sim time (sinusoidal day/night).
+/// Sun phase from a time of day (0 midnight, 0.5 noon): 0.0 sunrise (06:00), 0.25 noon,
+/// 0.5 sunset (18:00), 0.75 midnight.
 #[must_use]
-pub fn sim_map_daylight_factor(sim_time_micros: u64) -> f32 {
-    let phase = (sim_time_micros % SIM_MAP_DAY_CYCLE_MICROS) as f64 / SIM_MAP_DAY_CYCLE_MICROS as f64;
-    (((phase * std::f64::consts::TAU).sin() + 1.0) * 0.5) as f32
+pub fn sun_phase_at(time_of_day: f64) -> f64 {
+    (time_of_day + 0.75).fract()
+}
+
+/// Normalized daylight in `[0, 1]` at a time of day (sinusoidal, peak at noon).
+#[must_use]
+pub fn daylight_at(time_of_day: f64) -> f32 {
+    (((sun_phase_at(time_of_day) * std::f64::consts::TAU).sin() + 1.0) * 0.5) as f32
+}
+
+/// Normalized daylight from the game clock the HUD shows
+/// ([`crate::systems::sim_control::SimDayClock`]).
+#[must_use]
+pub fn sim_map_daylight_factor(clock: &crate::systems::sim_control::SimDayClock) -> f32 {
+    daylight_at(clock.time_of_day())
 }
 
 /// Drive MainWorldCamera + HUD UI camera clear from sim time day/night cycle.
 pub fn sync_sim_map_clear_from_day_cycle(
     palette: Res<UiPalette>,
-    sim_time: Res<crate::systems::sim_control::SimTimeMicros>,
+    clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     mut main_cams: Query<&mut Camera, (With<MainWorldCamera>, Without<SimulationHudUiCamera>)>,
     mut hud_cams: Query<&mut Camera, (With<SimulationHudUiCamera>, Without<MainWorldCamera>)>,
 ) {
-    let color = palette.bevy_sim_map_field_clear_for_daylight(sim_map_daylight_factor(sim_time.0));
+    let color = palette.bevy_sim_map_field_clear_for_daylight(clock.as_deref().map_or(1.0, sim_map_daylight_factor));
     let cfg = ClearColorConfig::Custom(color);
     for mut cam in main_cams.iter_mut().chain(hud_cams.iter_mut()) {
         cam.clear_color = cfg;

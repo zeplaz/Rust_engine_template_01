@@ -346,6 +346,12 @@ mod tests {
             .remove(0)
     }
 
+    fn draw_section(path: &PathLineRequest, range: (Vec2, Vec2), ends: (EndJoin, EndJoin)) -> FlatTris {
+        let mut mesh = FlatTris::default();
+        push_section(&mut mesh, path, (xy(path.start), xy(path.end)), range, ends);
+        mesh
+    }
+
     #[test]
     fn a_bend_is_mitred_so_both_outer_edges_meet() {
         let paths = vec![road((0, 0), (4, 0)), road((4, 0), (4, 4))];
@@ -373,6 +379,27 @@ mod tests {
     }
 
     #[test]
+    fn solid_markings_and_shoulders_share_the_bend_seam() {
+        let paths = [road((0, 0), (4, 0)), road((4, 0), (4, 4))];
+        let joins = joins(&paths, xy);
+        let [a, b] = std::array::from_fn(|i| {
+            let path = &paths[i];
+            draw_section(path, (xy(path.start), xy(path.end)), joins.ends[i].unwrap())
+        });
+        // The two-lane paved profile emits its solid bands before its dashed centre line.
+        let bands = road_cross_section(RoadTier::Paved, 2);
+        for (i, band) in bands.iter().take_while(|band| band.dash.is_none()).enumerate() {
+            let base = 4 * i;
+            assert_eq!(
+                &a.positions[base + 2..base + 4],
+                &[b.positions[base + 1], b.positions[base]],
+                "{:?} seam",
+                band.kind,
+            );
+        }
+    }
+
+    #[test]
     fn three_stretches_at_a_tile_make_one_pad_as_wide_as_the_widest() {
         let paths = vec![road((0, 0), (4, 0)), road((4, 0), (8, 0)), road((4, 0), (4, 4))];
         let j = joins(&paths, xy);
@@ -396,6 +423,57 @@ mod tests {
         assert_eq!(j.pads[0].color, pad_color(&paths[0]), "two side roads on one tile still take the through road");
         let twice = vec![road((0, 0), (4, 0)), road((0, 0), (4, 0))];
         assert!(joins(&twice, xy).pads.is_empty(), "a duplicate line is not a junction");
+    }
+
+    #[test]
+    fn diagonal_tee_pad_covers_the_approach_across_its_full_width() {
+        let paths = [road((0, 0), (8, 8)), road((2, 6), (4, 4))];
+        let joins = joins(&paths, xy);
+        assert_eq!(joins.pads.len(), 1);
+        let approach = &paths[1];
+        let (a, b) = (xy(approach.start), xy(approach.end));
+        let arm_mesh = draw_section(approach, (a, b), joins.ends[1].unwrap());
+        let mut pad_mesh = FlatTris::default();
+        push_pads(&mut pad_mesh, &joins.pads);
+        let vertices = &pad_mesh.positions;
+
+        // Check the emitted polygon rather than its radius. At this angle the outermost
+        // approach vertices meet the pad between two of the disc's perimeter vertices.
+        let half_width = drawn_half_width(approach);
+        for offset in [-half_width, half_width] {
+            let point = b + left(b - a) * offset;
+            assert!(arm_mesh.positions.contains(&[point.x, point.y, 1.0]));
+            assert!(vertices[0][2] > 1.0);
+            for (p, q) in vertices[1..].iter().zip(vertices[1..].iter().cycle().skip(1)) {
+                let p = Vec2::new(p[0], p[1]);
+                let q = Vec2::new(q[0], q[1]);
+                assert!((q - p).perp_dot(point - p) >= 0.0, "pad misses approach edge at {point}");
+            }
+        }
+    }
+
+    #[test]
+    fn bridge_cut_uses_a_square_seam_even_on_a_mitred_stretch() {
+        let paths = [road((0, 0), (4, 0)), road((4, 0), (4, 4)), road((4, 4), (8, 4))];
+        let joins = joins(&paths, xy);
+        let ends = joins.ends[1].unwrap();
+        let path = &paths[1];
+        let (a, b) = (xy(path.start), xy(path.end));
+        let normal = left(b - a);
+        assert_ne!(ends.0, EndJoin(normal));
+        assert_ne!(ends.1, EndJoin(normal));
+        let entry = a.lerp(b, 0.4);
+        let exit = a.lerp(b, 0.6);
+        let before = draw_section(path, (a, entry), ends);
+        let after = draw_section(path, (exit, b), ends);
+        let half_width = drawn_half_width(path);
+
+        for offset in [-half_width, half_width] {
+            for (mesh, cut) in [(&before, entry), (&after, exit)] {
+                let edge = cut + normal * offset;
+                assert!(mesh.positions.contains(&[edge.x, edge.y, 1.0]), "missing road edge at {edge}");
+            }
+        }
     }
 
     #[test]

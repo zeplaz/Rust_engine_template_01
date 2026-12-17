@@ -47,7 +47,7 @@ Kills the whole clobber class (startup-zoom bug family; frame-1 `ZOOM_REVERT 1.0
 ### Phase 3 — structure (after Phase 1 decision)
 | id | audit | goal |
 |:---|:---|:---|
-| RPC-3-001 | F16 | Split `tile_world_fallback.rs` (~1900 LOC): raster / minimap-image / atlas-stamp-queue / egui-panel modules (after Phase 0+1 land — avoid double churn) |
+| RPC-3-001 | F16 | **CODE READY** 2026-12-16. Raster and dirty budget stay in `tile_world_fallback.rs`. Texture choice and entry follow now join shell controls in `tile_world_fallback_minimap.rs`. Stamp queuing stays in `tile_world_fallback_atlas.rs`. Seven fallback tests passed. Live minimap parity remains open pending OPS-WATCH. |
 | RPC-3-002 | F7 | Retire ~46 internal-only path shims in render/mod.rs by rewriting ~277 internal imports; keep 4 external pub shims until 9 external call sites repointed (= RGR-M1-002/003 tail) |
 | RPC-3-003 | F8/F11 | Renames: `RttDiagCameraMode::Production` → `Standard`; add `test_harness_active` witness field beside `fire_debug_force_visible`; consider `TerrainRenderAuthority`→`TerrainSourceMode` (folds into Phase 1 Option B) |
 

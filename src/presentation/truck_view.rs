@@ -229,7 +229,7 @@ pub fn sync_truck_presentation(
     registry: Option<Res<LogisticsSiteRegistry>>,
     atlas: Res<VehicleAtlasCatalog>,
     grammar: Res<VehicleGrammarRegistryRes>,
-    sim_time: Option<Res<crate::systems::sim_control::SimTimeMicros>>,
+    day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     mut index: ResMut<TruckPresentationIndex>,
     mut q: Query<(
         &TruckPresentation,
@@ -249,9 +249,9 @@ pub fn sync_truck_presentation(
 
     let live: std::collections::HashSet<VehicleId> = sim.sim.vehicles.keys().copied().collect();
     // V2 night lighting driver — same sim-day sinusoid as map clear / voxel sun.
-    let lighting = match sim_time.as_ref() {
+    let lighting = match day_clock.as_deref() {
         Some(t)
-            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t.0) < 0.35 =>
+            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t) < 0.35 =>
         {
             VehicleLightingKey::Night
         }

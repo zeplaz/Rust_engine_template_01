@@ -93,6 +93,14 @@ Three open items move from "wait" to work aligned with [urban rooms](../src/dev/
 
 Review this table at the end of each studio round. A promoted idea gets a board card and moves to the done log with its play check. A rejected one keeps one line saying why.
 
+### Representative activity
+
+**December 16 baseline · `68c0172e`.** Reuse the Plan page, linked game import, entrance review, equipment tags, load and damage checks, vehicle family QC and promotion results. Studio preview demonstrates authoring. Only an in-game observation can establish that activity matches a real order.
+
+**FB-8 · Proposed Studio exercise.** Import a working facility from the game. Mark a door, a loading position and a short walkable apron using the existing bay layout. Preview idle, working, loading and interrupted states with a representative figure and truck silhouette. Rotate the building, block the entrance, then remove the painted bay. Flag unreachable or invalid positions and omit the figure. Preserve the draft and show which preview inputs are illustrative.
+
+Reuse the FB-5 local coordinates for placement where appropriate. An exhaust anchor does not establish a walkable point. Keep authoring inside the Studio package until the FB-6 contract identifies the game consumer. Return gaps in access, scale or visibility to that owner. Compare the same facility in [the terrarium review](../src/dev/plan_slice_c_sensory_v1.md#the-terrarium-effect) before promoting artwork.
+
 ### Separate checks for the other workflows
 
 | Task | What the artist can test | Where the result stops |

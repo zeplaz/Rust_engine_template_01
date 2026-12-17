@@ -28,6 +28,9 @@ off-road ramp.
 
 ## Still open
 
+- [Truck continuity](plan_roads_v1.md#truck-continuity-and-surface-contact) at arrival, bay assignment and departure. Preserve the existing idle overflow policy. Verify a truck waits at an identifiable access point or is accounted for in the shed. The bay card must reconcile occupied, waiting and on-road counts even when actors are hidden.
+- [Urban rooms](plan_town_growth_v1.md#urban-rooms) at yard edges. Compare an extension with a separate lot. Keep an entrance visible, space for circulation, and a useful choice about which neighbouring land to leave open.
+
 - Lot materials bill (gravel / concrete) through the works funnel; lots are laid at once today.
 - Freehand (non-box) lots; bays only run along x.
 

@@ -33,7 +33,6 @@ use crate::render::fire_vfx::WorldFireParticleGpuStorage;
 use crate::render::pipelines::gpu_indirect_draw::{
     FireFrustumCullStats, WorldFireIndirectDrawArgs, FIRE_DRAW_VERTS_PER_INSTANCE,
 };
-use crate::render::pipelines::gpu_particle_draw::PARTICLE_WORKGROUP;
 
 pub const FRUSTUM_INSTANCE_CULL_WGSL: &str = "shaders/cull/frustum_instance_cull.wgsl";
 
@@ -495,17 +494,37 @@ fn fire_frustum_cull_pass(world: &World, mut ctx: RenderContext) {
         return;
     };
 
-    {
-        let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor {
-            label: Some("fire_frustum_cull"),
-            timestamp_writes: None,
-        });
-        pass.set_bind_group(0, bg, &[]);
-        pass.set_pipeline(cull_pl);
-        pass.dispatch_workgroups(count.div_ceil(PARTICLE_WORKGROUP), 1, 1);
-        pass.set_pipeline(fin_pl);
-        pass.dispatch_workgroups(1, 1, 1);
+    encode_instance_cull(&mut ctx, "fire_frustum_cull", bg, cull_pl, fin_pl, count);
+}
+
+// The compact kernel has its own workgroup size, independent of particle expansion.
+const CULL_WORKGROUP: u32 = 64;
+
+fn compact_groups(count: u32) -> u32 {
+    count.div_ceil(CULL_WORKGROUP)
+}
+
+/// The caller owns readiness, bindings and counter reset. Finalize even an empty
+/// submission so a retained buffer cannot replay a previous frame's draw.
+fn encode_instance_cull(
+    ctx: &mut RenderContext,
+    label: &'static str,
+    bindings: &BindGroup,
+    compact: &ComputePipeline,
+    finalize: &ComputePipeline,
+    count: u32,
+) {
+    let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor {
+        label: Some(label),
+        timestamp_writes: None,
+    });
+    pass.set_bind_group(0, bindings, &[]);
+    if count != 0 {
+        pass.set_pipeline(compact);
+        pass.dispatch_workgroups(compact_groups(count), 1, 1);
     }
+    pass.set_pipeline(finalize);
+    pass.dispatch_workgroups(1, 1, 1);
 }
 
 #[cfg(test)]
@@ -513,6 +532,14 @@ mod tests {
     use super::*;
     use crate::render::culling::Plane4;
     use crate::render::fire_vfx::GpuParticleInstance;
+    use crate::render::pipelines::gpu_particle_draw::PARTICLE_WORKGROUP;
+
+    #[test]
+    fn compact_dispatch_covers_partial_workgroups() {
+        let src = include_str!("../../../assets/shaders/cull/frustum_instance_cull.wgsl");
+        assert!(src.replace('\r', "").contains(&format!("@workgroup_size({CULL_WORKGROUP}, 1, 1)\nfn cull_compact")));
+        assert_eq!([0, 1, 63, 64, 65, 128, 129].map(compact_groups), [0, 1, 1, 1, 2, 2, 3]);
+    }
 
     #[test]
     fn cpu_mirror_culls_outside_sphere() {

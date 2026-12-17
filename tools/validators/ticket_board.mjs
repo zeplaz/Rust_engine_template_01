@@ -8,11 +8,11 @@ const read = path => readFileSync(resolve(root, path), 'utf8').replaceAll('\r', 
 const board = read('src/dev/coder_todos_v1.md')
 const [intro, ...cards] = board.split(/(?=^### \[)/m)
 const requested = process.argv[2]
-if (requested) {
+if (requested && !['--astra', '--audit-a', '--queue', '--next'].includes(requested)) {
   const card = cards.find(c => c.startsWith('### [' + requested + '] '))
   if (!card) throw Error('Unknown ticket ' + requested)
-  console.log(intro.split('## Track A contract pass')[0].trimEnd())
-  console.log('\n' + card.split('\n## Wave ')[0].trimEnd())
+  if (!process.argv.includes('--brief')) console.log(intro.split('## Track A contract pass')[0].trimEnd())
+  console.log(card.split('\n## Wave ')[0].trimEnd())
   process.exit(0)
 }
 
@@ -30,14 +30,17 @@ for (const raw of cards) {
   const id = card.match(/^### \[([A-Z0-9-]+)\] .+/)?.[1]
   const fail = msg => errors.push((id ?? card.slice(0, 40)) + ': ' + msg)
   const meta = card.match(/^- \*\*Track:\*\* ([ABC]) \| \*\*Wave:\*\* (\d+) \| \*\*Status:\*\* \[([A-Z0-9 ]+)\] \| \*\*Depends On:\*\* (.+)$/m)
-  const scopes = card.match(/^- \*\*Subsystem Scope:\*\* `([^`]+)` \| \*\*Edit Scope:\*\* `([^`]+)`$/m)
+  const scopes = card.match(/^- \*\*Subsystem Scope:\*\* `([^`]+)` \| \*\*Edit Scope:\*\* `([^`]+(?:`, `[^`]+)*)`$/m)
   const scope = scopes?.[2]
   const entry = card.match(/^- \*\*Contract \/ Entry Points:\*\* (.+?) → (.+)$/m)
   if (!id || !meta || !scope || !entry) throw Error('Malformed ticket ' + card.slice(0, 100))
   const [, track, number, status, deps] = meta
   const wave = Number(number)
   if (wave !== current) fail('wave heading mismatch')
-  if (next) current = parseInt(next, 10)
+  if (next) {
+    current = parseInt(next, 10)
+    if (current <= wave) fail('wave headings must increase')
+  }
   if (tickets.has(id)) fail('duplicate ID')
   if (status === 'DONE') fail('move completed tickets to the done log')
   if (deps !== 'None') for (const dep of deps.split(', ')) {
@@ -51,13 +54,15 @@ for (const raw of cards) {
     && existsSync(resolve(root, path))
   if ((track === 'A') !== (scope === 'Architecture review')) fail('architecture scope mismatch')
   if (track !== 'A' && scope !== 'Read only') {
-    if (!valid(scope)) fail('unknown scope ' + scope)
     const owned = waves.get(wave) ?? []
-    for (const other of owned) {
-      if ((scope + '/').startsWith(other.scope + '/') || (other.scope + '/').startsWith(scope + '/'))
-        fail('scope overlaps ' + other.id)
+    for (const path of scope.split('`, `')) {
+      if (!valid(path)) fail('unknown scope ' + path)
+      for (const other of owned) {
+        if ((path + '/').startsWith(other.scope + '/') || (other.scope + '/').startsWith(path + '/'))
+          fail('scope overlaps ' + other.id)
+      }
+      owned.push({ id, scope: path })
     }
-    owned.push({ id, scope })
     waves.set(wave, owned)
   }
   for (const p of paths) if (!valid(p)) fail('missing ' + p)
@@ -81,7 +86,14 @@ for (const raw of cards) {
     const scenario = cmd.match(/--scenario (\S+)/)?.[1]
     if (scenario && !valid(scenario)) fail('missing scenario ' + scenario)
   }
-  tickets.set(id, { track, wave })
+  const resume = card.match(/^- \*\*Resume when:\*\* (.+)$/m)?.[1]
+  const prep = card.match(/^- \*\*Worker prep:\*\* (.+)$/m)?.[1]
+  const decision = card.match(/^- \*\*Decision needed:\*\* (.+)$/m)?.[1]
+  if ((prep || decision) && track !== 'A') fail('only A cards use contract routing')
+  if ((prep && decision) || (card.match(/^- \*\*(Worker prep|Decision needed):/gm) ?? []).length > Number(!!(prep || decision)))
+    fail('use one nonempty contract routing line')
+  const review = card.match(/^- \*\*(Decision|Hold) \(\d{4}-\d{2}-\d{2}\):\*\* .+/m)?.[1]
+  tickets.set(id, { track, wave, status, deps, scope, resume, prep, decision, review, title: card.split('\n', 1)[0].split('] ')[1] })
 }
 if (!tickets.size) throw Error('No tickets found')
 for (const error of errors) console.error(error)
@@ -90,3 +102,53 @@ console.log(tickets.size + ' tickets, ' + new Set(all.map(t => t.wave)).size + '
   ['A', 'B', 'C'].map(k => k + '=' + all.filter(t => t.track === k).length).join(', ') +
   ', ' + errors.length + ' errors')
 if (errors.length) process.exitCode = 1
+else if (requested) {
+  const counts = new Map()
+  for (const [id, t] of tickets) {
+    const waiting = t.deps.split(', ').filter(dep => tickets.has(dep))
+    // Account for all A parents, even when the pickup queue suppresses them.
+    if (requested === '--audit-a') {
+      if (t.track !== 'A') continue
+      const state = t.decision ? 'Requested' : t.prep ? 'Prep' : t.review ?? 'Unreviewed'
+      counts.set(state, (counts.get(state) ?? 0) + 1)
+      const gate = waiting.length ? 'needs ' + waiting.join(', ') : t.resume ? 'resume condition' : t.status
+      console.log(`W${t.wave} ${id} | ${state} | ${gate} | ${t.title}`)
+      continue
+    }
+    let lane
+    let action = 'held'
+    if (waiting.length) action = 'needs ' + waiting.join(', ')
+    else if (t.resume) action = 'wait for evidence or review'
+    else if (['IN CODE', 'CODE READY', 'REVIEW'].includes(t.status)) {
+      lane = 'C'
+      action = 'verify only'
+    } else if (['OPEN', 'PARTIAL', 'REOPENED', 'PLANNING', 'PROPOSED'].includes(t.status)) {
+      const planning = ['PLANNING', 'PROPOSED'].includes(t.status)
+      if (t.track === 'A') {
+        if (t.review !== 'Hold' || t.decision || t.prep) {
+          lane = t.decision ? 'Astra' : t.prep || !t.review ? 'Prep' : 'C'
+          action = t.decision ? 'decision only' : lane === 'Prep' ? 'read-only prep' : 'verify only'
+        }
+      } else if (planning) action = 'planning only'
+      else {
+        lane = t.track
+        action = t.scope === 'Read only' ? 'read only' : 'scoped work in ' + t.scope.replaceAll('`', '')
+      }
+    }
+    const label = `W${t.wave} ${t.track} ${id} [${t.status}]`
+    if (requested === '--queue') {
+      console.log(`${label} | ${action} | ${t.title}${t.resume ? ' | ' + t.resume : ''}`)
+      continue
+    }
+    if (!lane || (requested === '--astra' && lane !== 'Astra')) continue
+    // Evidence-only work must not crowd out editable worker tasks.
+    const group = lane === 'C' && !action.startsWith('scoped work') ? 'Evidence' : lane
+    const count = counts.get(group) ?? 0
+    counts.set(group, count + 1)
+    if (requested === '--next' && count >= 3) continue
+    console.log(`${lane} | ${label} | ${action} | ${t.decision ?? t.prep ?? t.title}`)
+  }
+  if (requested === '--audit-a') {
+    console.log(['Decision', 'Hold', 'Requested', 'Prep', 'Unreviewed'].map(k => k + '=' + (counts.get(k) ?? 0)).join(', '))
+  } else if (requested !== '--queue') console.log('Ready Astra decisions: ' + (counts.get('Astra') ?? 0))
+}
