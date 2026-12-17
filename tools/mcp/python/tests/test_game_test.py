@@ -43,7 +43,7 @@ def test_coverage_flags_gaps_and_size_mismatch():
     assert rows["Game building"]["status"] == gt.ERROR
     assert rows["Lights"]["status"] == gt.READS
     assert rows["Equipment (smokestack, tank, transformer…)"]["status"] == gt.MISSING
-    assert rows["Effects (smoke, steam, fans)"]["status"] == gt.MISSING
+    assert rows["Effects (smoke, steam, fans)"]["status"] == gt.PARTLY
     assert rows["Entrances and doors"]["status"] == gt.PARTLY
     assert rows["Albedo"]["status"] == gt.READS
     assert "Use tags" not in rows  # nothing tagged, nothing to report

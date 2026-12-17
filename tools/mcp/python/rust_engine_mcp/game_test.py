@@ -66,9 +66,10 @@ FEATURES = (
             lambda s: _count(len(s.lights), "light") if s.lights else "", ""),
     Feature("Power states (powered, idle, brownout, unpowered)", PARTLY,
             lambda s: "Package supplies powered, brownout and off masks", "SEI-4 power states"),
-    Feature("Effects (smoke, steam, fans)", MISSING,
-            lambda s: _count(sum(1 for f in s.features if f[2] in ("Smokestack", "Vent", "AC")), "emitter")
-            if any(f[2] in ("Smokestack", "Vent", "AC") for f in s.features) else "", "SEI-5 effects"),
+    Feature("Effects (smoke, steam, fans)", PARTLY,
+            lambda s: _count(sum(1 for f in s.features if f[2] in ("Smokestack", "Vent", "Tank", "Transformer", "AC")), "emitter")
+            if any(f[2] in ("Smokestack", "Vent", "Tank", "Transformer", "AC") for f in s.features) else "",
+            "SEI-5 effects", dump="outlets"),
     Feature("Equipment (smokestack, tank, transformer…)", MISSING,
             lambda s: _count(len(s.features), "item") if s.features else "", "SEI-6 equipment & doors",
             dump="prop_hint"),
@@ -296,6 +297,10 @@ def environment(folder, base):
     env = dict(base)
     env[MASSING_ENV] = str(Path(folder)/"massing_preview.json")
     env[PLOT_ENV] = str(Path(folder)/"studio_plot.json")
+    # Keep the caller's filters, while exposing the plot's authoritative state log.
+    rust_log = env.get("RUST_LOG", "")
+    if not re.search(r"(?:^|,)\s*studio_plot(?:=|,|$)", rust_log):
+        env["RUST_LOG"] = f"{rust_log},studio_plot=info" if rust_log else "studio_plot=info"
     focus = Path(folder)/"capture_focus.txt"
     if focus.is_file():
         env["VFX_CAPTURE_FOCUS"] = focus.read_text(encoding="utf-8").strip()
@@ -329,6 +334,26 @@ def log_problems(text):
     def counted(found):
         return [m if n == 1 else f"{m} (×{n})" for m, n in found.items()]
     return counted(errors), counted(warnings)
+
+
+_PLOT_POWER = re.compile(r"slot\s+([^:]+):\s+PowerLightState=([A-Za-z_]+)")
+_PLOT_STRIKE = re.compile(r"strike\s+warhead=([^\s]+).*?slot\s+(\d+)\s+\(([^)]+)\).*?radius=([0-9.]+)\s+m", re.I)
+
+
+def plot_diagnostics(text):
+    """Extract plot-owned evidence from the info log; absent lines remain unknown."""
+    power = {}
+    strike = None
+    for raw in text.splitlines():
+        line = _ANSI.sub("", raw)
+        match = _PLOT_POWER.search(line)
+        if match:
+            power[match.group(1).strip()] = match.group(2)
+        match = _PLOT_STRIKE.search(line)
+        if match:
+            strike = dict(warhead=match.group(1), slot=int(match.group(2)),
+                          label=match.group(3), radius_m=float(match.group(4)))
+    return dict(power=power, strike=strike)
 
 
 def clock_text(secs):
@@ -417,7 +442,7 @@ def dump_findings(data, expected, folder):
         else:
             names = dict(cells="Bay detail", emission="Emission masks", albedo="Albedo",
                          lights="Lights", door_hint="Door appearance", usage_tags="Use tags",
-                         prop_hint="Equipment")
+                         prop_hint="Equipment", outlets="Emitter anchors")
             statuses = dict(read=READS, ignored=MISSING, fallback=PARTLY)
             for field, label in names.items():
                 state = package.get(field)
@@ -436,13 +461,33 @@ def read_run(folder, expected, run_log):
     """Compare the engine's dump with what the design asked for. Returns dict(findings, capture)."""
     root = repo_root()
     findings = []
-    extra = dict(package_storeys=None, clock=None, clock_requested=None, package_fields={})
+    extra = dict(package_storeys=None, clock=None, clock_requested=None, package_fields={},
+                 plot_power={}, plot_strike=None)
     text = run_log or ""
     game_log = root/"debug_runs"/"sim_review"/"playcheck_run.log"
     if game_log.is_file() and game_log.stat().st_mtime >= expected["started"]:
         text += "\n" + game_log.read_text(encoding="utf-8", errors="replace")
         shutil.copy2(game_log, folder/"game.log")
     errors, warnings = log_problems(text)
+    diagnostics = plot_diagnostics(text)
+    extra["plot_power"] = diagnostics["power"]
+    extra["plot_strike"] = diagnostics["strike"]
+    for slot, state in diagnostics["power"].items():
+        findings.append(dict(status=READS, name=f"Power · {slot}",
+                             detail=f"Studio plot reports PowerLightState={state}"))
+    if diagnostics["strike"] is not None:
+        strike = diagnostics["strike"]
+        findings.append(dict(status=READS, name="Strike",
+                             detail=f"{strike['warhead']} hit slot {strike['slot']} ({strike['label']}); "
+                                    f"radius {strike['radius_m']:g} m"))
+    elif (Path(folder) / "studio_plot.json").is_file():
+        try:
+            requested_strike = json.loads((Path(folder) / "studio_plot.json").read_text(encoding="utf-8")).get("strike")
+        except (OSError, ValueError, TypeError):
+            requested_strike = None
+        if requested_strike:
+            findings.append(dict(status=NOT_IN_DUMP, name="Strike",
+                                 detail="A strike was requested, but no studio_plot strike log was found; outcome unknown"))
     for message in errors[:6]:
         findings.append(dict(status=ERROR, name="Engine error", detail=message[:240]))
     for message in warnings[:6]:

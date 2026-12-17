@@ -34,10 +34,19 @@ NO_STRIKE = "No strike"
 
 def run_lighting_checks(study, name, times, level, turns, build, close=False, strike=None):
     """Capture each run before another one can replace the shared dump and screenshot."""
+    return _capture_series(study, name, [(preset, turns) for preset in times], level, build, close, strike)
+
+
+def run_facing_checks(study, name, preset, level, build, close=False, strike=None):
+    return _capture_series(study, name, [(preset, turn) for turn in range(4)], level, build, close, strike, True)
+
+
+def _capture_series(study, name, views, level, build, close, strike, facings=False):
     results = []
-    for index, preset in enumerate(times):
-        label = f"{preset} · {level}% · {turns * 90}°" + (f" · {strike} strike" if strike else "")
-        folder, expected = gt.prepare(study, f"{gt.slug(name)[:26]}_{preset}_{level}_{turns}_{int(close)}"
+    for index, (preset, turns) in enumerate(views):
+        angle = "facing " if facings else ""
+        label = f"{preset} · {level}% · {angle}{turns * 90}°" + (f" · {strike} strike" if strike else "")
+        folder, expected = gt.prepare(study, f"{gt.slug(name)[:26]}_{preset}_{level}_{angle.strip()}{turns}_{int(close)}"
                                       + (f"_{strike}" if strike else ""),
                                       time_of_day_secs=gt.LIGHT_TIMES[preset],
                                       light_percent=level, quarter_turns=turns, close=close, strike=strike)
@@ -58,6 +67,8 @@ def run_lighting_checks(study, name, times, level, turns, build, close=False, st
 def shot_caption(shot):
     """Comparison caption: the time preset and the game clock the dump read for that capture."""
     preset = shot["label"].split(" · ")[0]
+    if " · facing " in shot["label"]:
+        preset += " · " + shot["label"].split(" · ")[2]
     clock = shot["run"].get("clock")
     return f"{preset} · {clock}" if clock else f"{preset} · clock not in dump"
 
@@ -142,6 +153,10 @@ class GameTestSection:
                         pic.bind("<Button-1>", lambda _e, item=shot: self.show_shot(item))
                     u["button"](cell, shot_caption(shot), lambda item=shot: self.show_shot(item),
                                 selected=shot is last).pack(fill="x")
+                if any(shot["run"].get("capture") for shot in shots):
+                    from .game_capture_review import open_capture_review
+                    u["button"](self.frame, "Review captures",
+                                 lambda: open_capture_review(self.frame, shots)).pack(fill="x", pady=(2, 0))
             if last.get("label"):
                 u["label"](self.frame, last["label"], size=9).pack(fill="x")
             if last["study"] != study:
@@ -193,6 +208,10 @@ class GameTestSection:
                                           lambda: self.run(compare=True),
                                           state="disabled" if running else "normal")
         self.compare_button.pack(fill="x", pady=2)
+        self.facing_button = u["button"](self.frame, "Compare four facings",
+                                          lambda: self.run(facings=True),
+                                          state="disabled" if running else "normal")
+        self.facing_button.pack(fill="x", pady=2)
         u["button"](self.frame, "Copy engine gap report", self.copy_report).pack(fill="x", pady=2)
         if last:
             u["button"](self.frame, "Open test folder", lambda: os.startfile(last["folder"])).pack(fill="x", pady=2)
@@ -214,7 +233,7 @@ class GameTestSection:
         self.lab.game_runs[self.lab.kind] = shot
         self.fill()
 
-    def run(self, compare=False):
+    def run(self, compare=False, facings=False):
         lab = self.lab
         if not lab.flush() or getattr(lab, "game_test_job", None) is not None:
             return
@@ -224,9 +243,15 @@ class GameTestSection:
         build = self.build.get()
         turns = int(self.angle.get().rstrip("°")) // 90
         strike = None if self.strike.get() == NO_STRIKE else self.strike.get()
-        lab.game_test_job = job = _RUNNER.submit(run_lighting_checks, study, name, times,
-                                                  self.level.get(), turns, build, self.close.get(), strike)
+        if facings:
+            job = _RUNNER.submit(run_facing_checks, study, name, self.preset.get(),
+                                 self.level.get(), build, self.close.get(), strike)
+        else:
+            job = _RUNNER.submit(run_lighting_checks, study, name, times,
+                                 self.level.get(), turns, build, self.close.get(), strike)
+        lab.game_test_job = job
         self.compare_button.configure(state="disabled")
+        self.facing_button.configure(state="disabled")
         lab.status.set("Building and running the game…" if build else "Running the game with this design…")
         self.run_button.configure(text="Game is running…", state="disabled")
 
