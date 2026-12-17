@@ -79,11 +79,6 @@
         "Smokestack"
       ],
       [
-        7,
-        4,
-        "Lamp"
-      ],
-      [
         8,
         5,
         "Door"
@@ -158,6 +153,36 @@
         1
       ]
     ],
-    "catalog_id": "new_building"
+    "catalog_id": "new_building",
+    "lights": [
+      [
+        7,
+        4,
+        "Roof lamp",
+        "#7cff6b",
+        "Blink",
+        100,
+        15,
+        "Running",
+        0,
+        "Fixed",
+        90,
+        6
+      ],
+      [
+        8,
+        3,
+        "Beacon",
+        "#62e0ff",
+        "Blink",
+        83,
+        0,
+        "Powered",
+        295,
+        "Sweep",
+        90,
+        6
+      ]
+    ]
   }
 }
