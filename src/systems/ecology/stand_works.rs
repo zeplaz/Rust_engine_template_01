@@ -32,6 +32,13 @@ pub const SITE_APRON_TILES: i32 = 1;
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct StandClearingRevision(pub u64);
 
+/// Exact tiles of a scenario-owned pad that must be clear without becoming a construction yard.
+/// Construction never reads or writes this marker; the ecology owner consumes it.
+#[derive(Component, Debug, Clone, PartialEq, Eq)]
+pub struct StandClearArea {
+    pub tiles: Vec<IVec2>,
+}
+
 /// Tiles cleared either side of a road / rail line's centre tiles.
 pub const LINE_SHOULDER_TILES: i32 = 1;
 
@@ -89,10 +96,21 @@ fn line_tiles(network: &CorridorNetwork) -> Vec<Vec<IVec2>> {
 #[allow(clippy::type_complexity)]
 pub fn stand_works_clearing_system(
     // Depot yards have a staging area and track but no footprint.
-    sites: Query<(Option<&SiteFootprint>, Option<&SiteStagingArea>, Option<&SiteAccessTrack>)>,
+    sites: Query<(
+        Option<&SiteFootprint>,
+        Option<&SiteStagingArea>,
+        Option<&SiteAccessTrack>,
+        Option<&StandClearArea>,
+    )>,
     changed_sites: Query<
         (),
-        Or<(Added<SiteFootprint>, Changed<SiteStagingArea>, Changed<SiteAccessTrack>)>,
+        Or<(
+            Added<SiteFootprint>,
+            Changed<SiteStagingArea>,
+            Changed<SiteAccessTrack>,
+            Added<StandClearArea>,
+            Changed<StandClearArea>,
+        )>,
     >,
     network: Option<Res<CorridorNetwork>>,
     mut seen_revision: Local<Option<u64>>,
@@ -108,10 +126,14 @@ pub fn stand_works_clearing_system(
     *seen_revision = Some(revision);
     let mut lines = network.as_deref().map(line_tiles).unwrap_or_default();
     // Access tracks are cleared like a line (with a shoulder).
-    lines.extend(sites.iter().filter_map(|(_, _, t)| t.map(|t| t.tiles.clone())));
+    lines.extend(sites.iter().filter_map(|(_, _, t, _)| t.map(|t| t.tiles.clone())));
     let tiles = works_tiles(
-        sites.iter().filter_map(|(fp, _, _)| fp),
-        sites.iter().filter_map(|(_, a, _)| a.map(|a| a.tiles.as_slice())),
+        sites.iter().filter_map(|(fp, _, _, _)| fp),
+        sites.iter().flat_map(|(_, a, _, clear)| {
+            a.map(|a| a.tiles.as_slice())
+                .into_iter()
+                .chain(clear.map(|c| c.tiles.as_slice()))
+        }),
         &lines,
     );
     if tiles.is_empty() {
@@ -160,5 +182,17 @@ mod tests {
         assert!(tiles.contains(&IVec2::new(20, 20)) && !tiles.contains(&IVec2::new(21, 20)), "pad exactly");
         assert!(tiles.contains(&IVec2::new(40, 6)) && tiles.contains(&IVec2::new(41, 4)), "line shoulder");
         assert!(!tiles.contains(&IVec2::new(40, 7)));
+    }
+
+    #[test]
+    fn dedicated_clear_area_is_exact_and_idempotent() {
+        let area = StandClearArea {
+            tiles: vec![IVec2::new(4, 5), IVec2::new(5, 5)],
+        };
+        let once = works_tiles([], [&area.tiles[..]], &[]);
+        let twice = works_tiles([], [&area.tiles[..], &area.tiles[..]], &[]);
+        assert_eq!(once, HashSet::from([IVec2::new(4, 5), IVec2::new(5, 5)]));
+        assert_eq!(once, twice);
+        assert!(!once.contains(&IVec2::new(3, 5)));
     }
 }

@@ -273,11 +273,18 @@ pub fn request_flat_plot_system(
 /// The pad landed: remember its stamp so slots are laid on flat, dry ground.
 pub fn note_plot_stamp_system(
     mut plot: ResMut<StudioPlotScene>,
+    mut commands: Commands,
     mut edited: MessageReader<TerrainEdited>,
 ) {
     for e in edited.read() {
         if plot.requested && plot.stamp == 0 {
             plot.stamp = e.stamp;
+            // Keep the pad as a dedicated ecology marker.  It is deliberately not a
+            // SiteStagingArea: the latter participates in construction placement.
+            let tiles = (0..PLOT_SIDE)
+                .flat_map(|z| (0..PLOT_SIDE).map(move |x| IVec2::new(x as i32, z as i32)))
+                .collect();
+            commands.spawn(crate::systems::ecology::stand_works::StandClearArea { tiles });
             info!(target: "studio_plot", "flat pad landed, stamp={}", e.stamp);
         }
     }
