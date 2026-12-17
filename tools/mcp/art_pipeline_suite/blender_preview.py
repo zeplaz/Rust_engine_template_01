@@ -7,6 +7,9 @@ from PIL import Image, ImageTk
 from rust_engine_mcp.study_render import render_building
 from .aps_headless import apply_headless_root, headless_tests_enabled
 
+# Render backdrop behind the Blender frame.
+RENDER_BG = "#131d29"
+
 
 class BlenderPreview(tk.Toplevel):
     def __init__(self, lab):
@@ -32,7 +35,7 @@ class BlenderPreview(tk.Toplevel):
         self.button.pack(side="right")
         ttk.Button(bar, text="Edit rules", command=lab.lift).pack(side="right", padx=5)
         ttk.Label(self, textvariable=self.status, wraplength=500, padding=8).pack(side="bottom", fill="x")
-        self.canvas = tk.Canvas(self, bg="#131d29", highlightthickness=0)
+        self.canvas = tk.Canvas(self, bg=RENDER_BG, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.draw)
 
