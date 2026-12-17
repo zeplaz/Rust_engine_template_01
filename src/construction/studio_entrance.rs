@@ -124,10 +124,92 @@ pub struct SiteEntrances {
     pub spans: Vec<[Vec2; 2]>,
     pub facing: Vec2,
 }
+/// Tiles kept clear in front of painted Studio doors. Sole writers: site commit and demolish.
+#[derive(Resource, Default, Debug)]
+pub struct DoorApproachBook {
+    by_site: HashMap<u64, Vec<IVec2>>,
+    tiles: HashMap<IVec2, u64>,
+}
+impl DoorApproachBook {
+    #[must_use]
+    pub fn reserved_by(&self, tile: IVec2) -> Option<u64> {
+        self.tiles.get(&tile).copied()
+    }
+    pub fn footprint_hits_other(&self, tiles: &[IVec2], site_id: u64) -> bool {
+        tiles
+            .iter()
+            .any(|t| self.tiles.get(t).is_some_and(|&owner| owner != site_id))
+    }
+    pub fn reserve(&mut self, site_id: u64, tiles: Vec<IVec2>) {
+        self.release(site_id);
+        for tile in &tiles {
+            self.tiles.insert(*tile, site_id);
+        }
+        self.by_site.insert(site_id, tiles);
+    }
+    pub fn release(&mut self, site_id: u64) {
+        if let Some(tiles) = self.by_site.remove(&site_id) {
+            for tile in tiles {
+                if self.tiles.get(&tile) == Some(&site_id) {
+                    self.tiles.remove(&tile);
+                }
+            }
+        }
+    }
+    /// True when this footprint covers another site's approach, or this site's own
+    /// approaches sit on a reserved or occupied tile. Preview and commit share this check.
+    pub fn placement_blocked(
+        &self,
+        footprint: &[IVec2],
+        site_id: u64,
+        own_approaches: &[IVec2],
+        occupied: impl Fn(IVec2) -> bool,
+    ) -> bool {
+        if self.footprint_hits_other(footprint, site_id) {
+            return true;
+        }
+        own_approaches.iter().copied().any(|tile| {
+            self.reserved_by(tile).is_some_and(|owner| owner != site_id) || occupied(tile)
+        })
+    }
+}
+
+/// Tiles covered by a site footprint rectangle, matching the commit funnel.
+#[must_use]
+pub fn footprint_tiles(origin: BuildSiteTile, fp: FootprintTiles) -> Vec<IVec2> {
+    let ox = origin.x as i32;
+    let oz = origin.z as i32;
+    let mut tiles = Vec::with_capacity((fp.width * fp.depth) as usize);
+    for dz in 0..fp.depth {
+        for dx in 0..fp.width {
+            tiles.push(IVec2::new(ox + dx as i32, oz + dz as i32));
+        }
+    }
+    tiles
+}
 impl SiteEntrances {
+    /// Tile just outside the primary door span.
     pub fn approach(&self) -> Vec2 {
-        let [a, b] = self.spans[0];
-        ((a + b) * 0.5 + self.facing * 0.5).floor() + Vec2::splat(0.5)
+        self.approaches()[0]
+    }
+    /// World tiles just outside each painted door span, primary first.
+    pub fn approach_tiles(&self) -> Vec<IVec2> {
+        self.approaches()
+            .into_iter()
+            .map(|p| IVec2::new(p.x.floor() as i32, p.y.floor() as i32))
+            .collect()
+    }
+    /// Tile just outside each door span, primary first (the order `DoorLayout::parse` resolved).
+    /// A blocked primary driveway retries from these, never from a wall without a door.
+    pub fn approaches(&self) -> Vec<Vec2> {
+        let mut out: Vec<Vec2> = Vec::with_capacity(self.spans.len());
+        for &[a, b] in &self.spans {
+            let p = ((a + b) * 0.5 + self.facing * 0.5).floor() + Vec2::splat(0.5);
+            if !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out
     }
 }
 
@@ -166,8 +248,8 @@ impl StudioEntrances {
 }
 
 /// Frontage as `studio_promote.write_frontage` emits it for a refinery: 16 x 12 bays (4 x 3
-/// tiles), a full street row, doors at bays 5 and 11, span 2. Promotion writes no `primary`
-/// flag, so the door nearest the facade centre (bay 5) leads.
+/// tiles), a full street row, doors at bays 5 and 11, span 2. Without a `primary` flag the
+/// door nearest the facade centre (bay 5) leads.
 #[cfg(test)]
 pub(crate) fn promoted_refinery_frontage() -> serde_json::Value {
     let mut cells: Vec<_> = (0..16u32)
@@ -221,5 +303,51 @@ mod tests {
             );
         }
         assert!(DoorLayout::parse(layout(3)).is_err());
+    }
+    #[test]
+    fn door_approach_book_keeps_the_frontage_clear_until_release() {
+        let doors = DoorLayout::parse(promoted_refinery_frontage())
+            .unwrap()
+            .placed(
+                BuildSiteTile { x: 50, z: 50 },
+                crate::strategic::FootprintTiles { width: 4, depth: 3 },
+                0,
+                false,
+            )
+            .unwrap();
+        let tiles = doors.approach_tiles();
+        assert_eq!(tiles.len(), 2);
+        let mut book = DoorApproachBook::default();
+        book.reserve(7, tiles.clone());
+        assert!(book.footprint_hits_other(&[tiles[0]], 8));
+        assert!(!book.footprint_hits_other(&[tiles[0]], 7));
+        book.release(7);
+        assert!(book.reserved_by(tiles[0]).is_none());
+    }
+    #[test]
+    fn neighbour_footprint_or_blocked_approach_fails_the_shared_placement_check() {
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let fp = crate::strategic::FootprintTiles { width: 4, depth: 3 };
+        let doors = DoorLayout::parse(promoted_refinery_frontage())
+            .unwrap()
+            .placed(origin, fp, 0, false)
+            .unwrap();
+        let tiles = doors.approach_tiles();
+        let mut book = DoorApproachBook::default();
+        book.reserve(7, tiles.clone());
+        let neighbour = footprint_tiles(
+            BuildSiteTile {
+                x: tiles[0].x as u32,
+                z: tiles[0].y as u32,
+            },
+            crate::strategic::FootprintTiles {
+                width: 1,
+                depth: 1,
+            },
+        );
+        assert!(book.placement_blocked(&neighbour, 0, &[], |_| false));
+        let own = footprint_tiles(origin, fp);
+        assert!(book.placement_blocked(&own, 0, &tiles, |tile| tile == tiles[0]));
+        assert!(!book.placement_blocked(&own, 7, &tiles, |_| false));
     }
 }

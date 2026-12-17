@@ -356,6 +356,14 @@ pub fn execute_demolish_at_tile(
                 store.write(announced);
             }
         });
+        let approach_site = site.site_id;
+        commands.queue(move |world: &mut World| {
+            if let Some(mut book) =
+                world.get_resource_mut::<crate::construction::studio_entrance::DoorApproachBook>()
+            {
+                book.release(approach_site);
+            }
+        });
         commands.entity(entity).despawn();
         n += 1;
     }

@@ -342,7 +342,7 @@ mod centered_origin_tests {
 }
 
 /// RULE-NARROW-SYSTEMS-v1: placement refresh is staged (≤8 params each).
-/// Site → occupancy → water reject → material gates.
+/// Site → occupancy → door approach → water reject → material gates.
 fn placement_path_tools_skip(strip: &BuildStripState, tool: &ActiveBuildTool) -> bool {
     strip.active == ToolContext::Roads
         || strip.active == ToolContext::Rail
@@ -440,6 +440,54 @@ pub fn build_apply_occupancy_reject_system(
             book,
             &tiles,
         );
+    }
+}
+
+/// Door-approach reject. Preview reads [`DoorApproachBook`] and never writes it.
+pub fn build_apply_door_approach_reject_system(
+    tool: Res<ActiveBuildTool>,
+    strip: Res<BuildStripState>,
+    ghost: Res<BuildGhostState>,
+    approaches: Option<Res<super::studio_entrance::DoorApproachBook>>,
+    entrances: Option<Res<super::studio_entrance::StudioEntrances>>,
+    occupation: Option<Res<crate::strategic::TileOccupationBook>>,
+    mut preview: ResMut<BuildPlacementPreview>,
+) {
+    if placement_path_tools_skip(&strip, &tool) {
+        return;
+    }
+    let Some(origin) = ghost.origin else {
+        return;
+    };
+    let Some(book) = approaches.as_deref() else {
+        return;
+    };
+    let tiles = super::studio_entrance::footprint_tiles(origin, ghost.footprint);
+    let own = tool
+        .building_intent
+        .as_ref()
+        .and_then(|intent| intent.catalog_id.as_deref())
+        .and_then(|cid| {
+            let layout = entrances.as_ref()?.0.get(cid)?;
+            layout.placed(
+                origin,
+                ghost.footprint,
+                ghost.rotation_quarter_turns,
+                ghost.mirror_x,
+            )
+        })
+        .map(|doors| doors.approach_tiles())
+        .unwrap_or_default();
+    if book.placement_blocked(&tiles, 0, &own, |tile| {
+        occupation
+            .as_ref()
+            .is_some_and(|occ| occ.weight_at(tile) > 0.001)
+    }) {
+        preview.report.valid = false;
+        preview.report.allows_commit = false;
+        if !preview.report.errors.iter().any(|e| e == "door_approach") {
+            preview.report.errors.push("door_approach".to_string());
+        }
     }
 }
 

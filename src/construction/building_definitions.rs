@@ -743,6 +743,7 @@ pub fn init_building_definition_registry(
         attach_procedural_glb_paths(&mut registry, &modules);
     }
     commands.insert_resource(super::studio_entrance::StudioEntrances::load(registry.by_id.keys().cloned()));
+    commands.init_resource::<super::studio_entrance::DoorApproachBook>();
     commands.insert_resource(registry);
 }
 

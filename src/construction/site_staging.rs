@@ -400,6 +400,7 @@ pub fn attach_depot_yard_system(
                         kind: super::corridor_link::LinkKind::Road(crate::infrastructure::RoadTier::Gravel),
                         from,
                         to,
+                        painted_approaches: Vec::new(),
                     });
                 }
             }
@@ -458,6 +459,7 @@ pub fn reask_missing_yard_driveways_system(
             kind: super::corridor_link::LinkKind::Road(crate::infrastructure::RoadTier::Gravel),
             from,
             to,
+            painted_approaches: Vec::new(),
         });
     }
 }
@@ -728,7 +730,7 @@ mod tests {
         let (from, to) = yard_way_in(lo, hi, &net).expect("way in");
         let mut book = CorridorLinkBook::default();
         let kind = LinkKind::Road(crate::infrastructure::RoadTier::Gravel);
-        enqueue_driveway(&mut book, 0, 77, (lo, hi), kind, from, to);
+        enqueue_driveway(&mut book, 0, 77, (lo, hi), kind, from, to, Vec::new());
         let mut queue = crate::construction::ConstructionPlanQueue::default();
         let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &|_| 100.0, &|_| 0.0, UVec2::new(128, 128));
         assert!(n > 0, "the driveway must queue road spans: {:?}", book.intents[0].gaps);
@@ -991,6 +993,7 @@ pub fn lay_lot_plans_system(
                 kind: super::corridor_link::LinkKind::Road(crate::infrastructure::RoadTier::Gravel),
                 from,
                 to,
+                painted_approaches: Vec::new(),
             });
         }
         built.extend(tiles);

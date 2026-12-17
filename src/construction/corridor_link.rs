@@ -122,6 +122,9 @@ pub struct CorridorLinkIntent {
     /// Driveway site footprint box `(lo, hi)` (tiles): lets a blocked driveway retarget to another
     /// road from the right edge.
     pub driveway_box: Option<(Vec2, Vec2)>,
+    /// Door approach tiles of a Studio site with painted doors, primary first. A blocked driveway
+    /// retries from these only. Empty = legacy box-edge retarget.
+    pub painted_approaches: Vec<Vec2>,
     /// How the last queued route was found when the intent's own tier had none
     /// (e.g. "Dirt road", "switchback"). `None` = own tier, direct or lateral via.
     pub route_note: Option<String>,
@@ -163,6 +166,8 @@ pub enum CorridorLinkCommand {
         kind: LinkKind,
         from: Vec2,
         to: Vec2,
+        /// Studio door approach tiles, primary first; depot and legacy callers leave this empty.
+        painted_approaches: Vec<Vec2>,
     },
 }
 
@@ -525,10 +530,22 @@ pub fn attempt_link_commit(
     let mut start = start;
     if route.is_none() {
         if let Some((lo, hi)) = intent.driveway_box {
-            for (from, to) in super::driveway::driveway_alternatives(lo, hi, network, 4) {
-                if to.distance(intent.to) < 1.0 {
-                    continue;
-                }
+            // Painted Studio doors: retry from the other door spans only (APS-PROMO-DOOR).
+            let candidates = if intent.painted_approaches.is_empty() {
+                super::driveway::driveway_alternatives(lo, hi, network, 4)
+                    .into_iter()
+                    .filter(|(_, to)| to.distance(intent.to) >= 1.0)
+                    .collect()
+            } else {
+                super::driveway::door_driveway_candidates(
+                    &intent.painted_approaches,
+                    lo,
+                    hi,
+                    network,
+                    (intent.from, intent.to),
+                )
+            };
+            for (from, to) in candidates {
                 if let Some((p, k, _)) = find_link_route(
                     from,
                     to,
@@ -782,6 +799,7 @@ pub fn enqueue_link_request(book: &mut CorridorLinkBook, req: CorridorLinkReques
         reach_tiles: LINK_END_REACH_TILES,
         driveway_site: None,
         driveway_box: None,
+        painted_approaches: Vec::new(),
         route_note: None,
     });
     book.bump();
@@ -798,6 +816,7 @@ pub fn enqueue_driveway(
     kind: LinkKind,
     from: Vec2,
     to: Vec2,
+    painted_approaches: Vec<Vec2>,
 ) -> u64 {
     if let Some(existing) = book.intents.iter_mut().find(|i| i.driveway_site == Some(site_id)) {
         // A road laid since the request may be much nearer: move the driveway to it when the old
@@ -812,6 +831,7 @@ pub fn enqueue_driveway(
             existing.to = to;
             existing.kind = kind;
             existing.driveway_box = Some(footprint);
+            existing.painted_approaches = painted_approaches.clone();
             existing.phase = LinkPhase::Open;
             existing.connected = false;
             existing.attempts = 0;
@@ -835,6 +855,7 @@ pub fn enqueue_driveway(
         i.reach_tiles = DRIVEWAY_END_REACH_TILES;
         i.driveway_site = Some(site_id);
         i.driveway_box = Some(footprint);
+        i.painted_approaches = painted_approaches;
     }
     id
 }
@@ -859,8 +880,8 @@ pub fn apply_link_command(book: &mut CorridorLinkBook, cmd: CorridorLinkCommand)
         CorridorLinkCommand::NotePlacementGaps { owner_slot, kind, from, to, checks, queued } => {
             note_placement_gaps(book, owner_slot, kind, from, to, &checks, queued);
         }
-        CorridorLinkCommand::Driveway { owner_slot, site_id, footprint, kind, from, to } => {
-            enqueue_driveway(book, owner_slot, site_id, footprint, kind, from, to);
+        CorridorLinkCommand::Driveway { owner_slot, site_id, footprint, kind, from, to, painted_approaches } => {
+            enqueue_driveway(book, owner_slot, site_id, footprint, kind, from, to, painted_approaches);
         }
     }
 }
@@ -1184,6 +1205,7 @@ mod tests {
             reach_tiles: LINK_END_REACH_TILES,
             driveway_site: None,
             driveway_box: None,
+            painted_approaches: Vec::new(),
             route_note: None,
         };
         refresh_intent_connection(&mut intent, &CorridorNetwork::default(), None);

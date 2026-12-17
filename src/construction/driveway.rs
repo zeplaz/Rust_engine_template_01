@@ -105,6 +105,62 @@ pub fn driveway_alternatives(lo: Vec2, hi: Vec2, network: &CorridorNetwork, n: u
     out
 }
 
+/// Whether the straight segment `a -> b` passes through the box `[lo, hi]` (shrunk by a hair so a
+/// segment running along an edge or starting on it does not count).
+#[must_use]
+pub fn segment_crosses_box(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> bool {
+    let (lo, hi) = (lo + Vec2::splat(0.05), hi - Vec2::splat(0.05));
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for (p, dp, l, h) in [(a.x, d.x, lo.x, hi.x), (a.y, d.y, lo.y, hi.y)] {
+        if dp.abs() < 1e-6 {
+            if p < l || p > h {
+                return false;
+            }
+            continue;
+        }
+        let (mut e, mut f) = ((l - p) / dp, (h - p) / dp);
+        if e > f {
+            std::mem::swap(&mut e, &mut f);
+        }
+        t0 = t0.max(e);
+        t1 = t1.min(f);
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Fallback driveways for a Studio site with painted doors: each door approach (primary first)
+/// to its nearest roads within [`DRIVEWAY_MAX_TILES`], never the `current` pair and never a
+/// drive that cuts back through the building. Only doors are tried: a blocked painted site
+/// reports a gap rather than landing on a wall without a door.
+#[must_use]
+pub fn door_driveway_candidates(
+    approaches: &[Vec2],
+    lo: Vec2,
+    hi: Vec2,
+    network: &CorridorNetwork,
+    current: (Vec2, Vec2),
+) -> Vec<(Vec2, Vec2)> {
+    let mut out = Vec::new();
+    for &from in approaches {
+        for (d, p) in nearest_road_points(from, from, network).into_iter().take(4) {
+            if d > DRIVEWAY_MAX_TILES {
+                break;
+            }
+            let to = tile_centre(p);
+            let same = from.distance(current.0) < 0.5 && to.distance(current.1) < 1.0;
+            if same || segment_crosses_box(from, to, lo, hi) {
+                continue;
+            }
+            out.push((from, to));
+        }
+    }
+    out
+}
+
 /// Plan a driveway for a footprint at `origin` (tile units, `width × depth`).
 ///
 /// The target is the nearest point on any road span, so a road passing beside the building is
@@ -165,6 +221,7 @@ pub fn queue_driveways_for_new_sites_system(
         let Ok((planned, site, doors)) = sites.get(e) else {
             return false; // demolished / gone
         };
+        let painted = doors.map_or_else(Vec::new, super::studio_entrance::SiteEntrances::approaches);
         let plan = if let Some(doors) = doors {
             let from = doors.approach();
             match nearest_road_points(from, from, &network).first() {
@@ -186,6 +243,7 @@ pub fn queue_driveways_for_new_sites_system(
                     kind: LinkKind::Road(DRIVEWAY_TIER),
                     from,
                     to,
+                    painted_approaches: painted.clone(),
                 });
                 false
             }
@@ -223,23 +281,23 @@ mod tests {
         let mut book = CorridorLinkBook::default();
         let kind = LinkKind::Road(RoadTier::Gravel);
         let boxed = (Vec2::new(277.0, 275.0), Vec2::new(280.0, 278.0));
-        let far = enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 275.5), Vec2::new(278.5, 236.5));
+        let far = enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 275.5), Vec2::new(278.5, 236.5), Vec::new());
         // Built and joined to the far road ...
         book.intents[0].phase = LinkPhase::Connected;
         book.intents[0].connected = true;
         // ... then a road is laid two tiles from the yard: the driveway goes there.
-        let near = enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 277.5), Vec2::new(278.5, 280.5));
+        let near = enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 277.5), Vec2::new(278.5, 280.5), Vec::new());
         assert_eq!(far, near, "one driveway per yard");
         let i = &book.intents[0];
         assert_eq!(i.to, Vec2::new(278.5, 280.5));
         assert_eq!(i.phase, LinkPhase::Open);
         // A re-ask to the same road changes nothing.
         book.intents[0].phase = LinkPhase::Connected;
-        enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 277.5), Vec2::new(278.5, 280.5));
+        enqueue_driveway(&mut book, 0, 9, boxed, kind, Vec2::new(278.5, 277.5), Vec2::new(278.5, 280.5), Vec::new());
         assert_eq!(book.intents[0].phase, LinkPhase::Connected);
         // The yard re-sited: the driveway leaves from its new edge even though it was joined.
         let moved_box = (Vec2::new(274.0, 275.0), Vec2::new(277.0, 278.0));
-        enqueue_driveway(&mut book, 0, 9, moved_box, kind, Vec2::new(276.5, 277.5), Vec2::new(278.5, 280.5));
+        enqueue_driveway(&mut book, 0, 9, moved_box, kind, Vec2::new(276.5, 277.5), Vec2::new(278.5, 280.5), Vec::new());
         assert_eq!(book.intents[0].from, Vec2::new(276.5, 277.5));
         assert_eq!(book.intents[0].phase, LinkPhase::Open);
     }
@@ -321,6 +379,7 @@ mod tests {
             kind: LinkKind::Road(DRIVEWAY_TIER),
             from: Vec2::new(51.5, 53.5),
             to: Vec2::new(51.5, 62.5),
+            painted_approaches: Vec::new(),
         };
         apply_link_command(&mut book, cmd.clone());
         apply_link_command(&mut book, cmd);
@@ -348,6 +407,7 @@ mod tests {
                 kind: LinkKind::Road(DRIVEWAY_TIER),
                 from,
                 to,
+                painted_approaches: Vec::new(),
             },
         );
         let mut queue = ConstructionPlanQueue::default();
@@ -445,6 +505,7 @@ mod tests {
                 kind: LinkKind::Road(DRIVEWAY_TIER),
                 from,
                 to,
+                painted_approaches: Vec::new(),
             },
         );
         let cliff = |p: Vec2| if p.y > 56.0 { 400.0 } else { 100.0 };
@@ -523,23 +584,50 @@ mod tests {
         assert_eq!(i.from, approach, "still asks from the door");
     }
 
-    /// Documents the current fallback: a blocked door approach retargets through the footprint
-    /// box ([`driveway_alternatives`]), not through the package's other door span, so the drive
-    /// can land on a wall with no door.
+    /// Painted doors only: with the street walled off and the only other road behind the
+    /// building, the driveway reports a gap instead of leaving a wall without a door or cutting
+    /// back through the building.
     #[test]
-    fn studio_door_with_blocked_street_retargets_to_the_back_road_not_the_second_door() {
+    fn studio_door_with_blocked_street_never_drives_from_a_wall_without_a_door() {
         let mut net = net_with((30, 59), (80, 59));
         net.add_segment(gravel(), BuildSiteTile { x: 40, z: 40 }, BuildSiteTile { x: 70, z: 40 })
             .expect("back road");
         let (mut book, approach) = studio_driveway(net.clone());
+        assert_eq!(book.intents[0].painted_approaches.len(), 2, "both doors ride the intent");
         let dry = |_: IVec2| 0.0;
         let mut queue = ConstructionPlanQueue::default();
         let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &walled_street, &dry, UVec2::new(128, 128));
         let i = &book.intents[0];
+        assert_eq!(n, 0, "no door reaches a road: {:?} -> {:?}", i.from, i.to);
+        assert_eq!(i.gaps.len(), 1, "blocked, not silent: {:?}", i.gaps);
+        assert_eq!(i.from, approach, "still asks from the primary door");
+    }
+
+    /// The bank rises only in front of the primary door (bay 5): the driveway moves to the second
+    /// painted door span (bay 11) on the same street face.
+    #[test]
+    fn studio_door_with_blocked_primary_retargets_to_the_second_door_span() {
+        let net = net_with((30, 59), (80, 59));
+        let (mut book, approach) = studio_driveway(net.clone());
+        let second = book.intents[0].painted_approaches[1];
+        assert_eq!(second, Vec2::new(52.5, 53.5));
+        let bank = |p: Vec2| if p.y > 54.5 && p.x < 52.0 && p.x > 46.0 { 400.0 } else { 100.0 };
+        let dry = |_: IVec2| 0.0;
+        let mut queue = ConstructionPlanQueue::default();
+        let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &bank, &dry, UVec2::new(128, 128));
+        let i = &book.intents[0];
         assert!(n > 0, "{:?}", i.gaps);
+        assert_ne!(i.from, approach, "primary door is banked off");
+        assert_eq!(i.from, second, "leaves a painted door, not a wall");
         assert_eq!(i.route_note.as_deref(), Some("retargeted"));
-        assert_ne!(i.from, approach);
-        assert!(i.from.y < 50.0, "leaves the back (-Z) wall, opposite the doors: {}", i.from);
-        assert!(i.to.y < 45.0, "{}", i.to);
+        assert!(i.to.y > 58.0, "same street: {}", i.to);
+    }
+
+    #[test]
+    fn door_candidates_skip_drives_through_the_building() {
+        let (lo, hi) = footprint_box(ORIGIN, FP);
+        assert!(segment_crosses_box(Vec2::new(51.5, 53.5), Vec2::new(51.5, 40.5), lo, hi));
+        assert!(!segment_crosses_box(Vec2::new(51.5, 53.5), Vec2::new(51.5, 59.5), lo, hi));
+        assert!(!segment_crosses_box(Vec2::new(49.5, 49.5), Vec2::new(49.5, 59.5), lo, hi), "along the west wall");
     }
 }

@@ -64,6 +64,7 @@ pub struct SiteCommitBooks<'w> {
     voxel_occupation: Option<ResMut<'w, super::voxel_occupation::VoxelOccupationBook>>,
     voxel_occupation_cfg: Option<Res<'w, super::voxel_occupation::VoxelOccupationConfig>>,
     cfg: Option<Res<'w, StrategicRasterConfig>>,
+    door_approaches: Option<ResMut<'w, crate::construction::studio_entrance::DoorApproachBook>>,
 }
 
 /// Overlay / preview / hydro writers for site commit.
@@ -100,6 +101,7 @@ pub fn commit_construction_site_system(
         mut voxel_occupation,
         voxel_occupation_cfg,
         cfg,
+        mut door_approaches,
     } = books;
     let SiteCommitSideEffects {
         mut overlays,
@@ -116,6 +118,31 @@ pub fn commit_construction_site_system(
 
     for ev in reader.read() {
         let tiles = footprint_tiles(ev.origin, ev.footprint);
+        let placed_doors = ev.catalog_id.as_ref().and_then(|cid| {
+            let layout = entrances.as_ref().and_then(|book| book.0.get(cid))?;
+            let (turns, mirror) = ev
+                .placement
+                .as_ref()
+                .map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
+            layout.placed(ev.origin, ev.footprint, turns, mirror)
+        });
+        if let Some(book) = door_approaches.as_ref() {
+            let own = placed_doors
+                .as_ref()
+                .map(crate::construction::studio_entrance::SiteEntrances::approach_tiles)
+                .unwrap_or_default();
+            if book.placement_blocked(&tiles, ev.site_id.0, &own, |tile| {
+                occupation_book
+                    .as_ref()
+                    .is_some_and(|occ| occ.weight_at(tile) > 0.001)
+            }) {
+                warn!(
+                    "commit_construction_site: door approach blocked at {:?}",
+                    ev.origin
+                );
+                continue;
+            }
+        }
         if water.available()
             && crate::construction::land_building_blocked_on_water(
                 ev.catalog_id.as_deref(),
@@ -203,7 +230,6 @@ pub fn commit_construction_site_system(
             },
         );
 
-        let tiles = footprint_tiles(ev.origin, ev.footprint);
         let block_tiles = tiles.clone();
         let emitter = zone_emitter_for_archetype(ev.archetype);
         // Catalog buildings carry a material bill; logistics fills it and the stage tick gates on it.
@@ -247,13 +273,13 @@ pub fn commit_construction_site_system(
             SiteConstructionRate::default(),
             emitter,
         ));
-        if let Some(cid) = ev.catalog_id.clone() {
-            if let Some(layout) = entrances.as_ref().and_then(|book| book.0.get(&cid)) {
-                let (turns, mirror) = ev.placement.as_ref().map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
-                if let Some(doors) = layout.placed(ev.origin, ev.footprint, turns, mirror) {
-                    entity.insert(doors);
-                }
+        if let Some(doors) = placed_doors {
+            if let Some(book) = door_approaches.as_mut() {
+                book.reserve(id.0, doors.approach_tiles());
             }
+            entity.insert(doors);
+        }
+        if let Some(cid) = ev.catalog_id.clone() {
             entity.insert(BuildingDefinitionRef { catalog_id: cid });
         }
         if let Some(placement) = ev.placement.as_ref() {
@@ -407,6 +433,7 @@ mod studio_frontage_tests {
         app.init_resource::<SiteConstructionBook>()
             .init_resource::<SiteIdIssuer>()
             .init_resource::<TileOccupationBook>()
+            .init_resource::<crate::construction::studio_entrance::DoorApproachBook>()
             .insert_resource(entrances)
             .insert_resource(net)
             .add_message::<CommitConstructionSiteEvent>()
@@ -477,6 +504,8 @@ mod studio_frontage_tests {
             }
             // Approach: the tile just outside the primary (bay 5) door.
             let approach = doors.approach();
+            let painted = doors.approaches();
+            assert_eq!(painted.len(), 2, "turns {turns}: one approach per door span");
             assert_eq!(approach, rotated_tile(turns, 1, 2).as_vec2() + Vec2::splat(0.5) + facing, "turns {turns}");
             let sent: Vec<_> = app
                 .world_mut()
@@ -484,14 +513,49 @@ mod studio_frontage_tests {
                 .drain()
                 .collect();
             assert_eq!(sent.len(), 1, "turns {turns}: {sent:?}");
-            let CorridorLinkCommand::Driveway { owner_slot, from, to, .. } = sent[0].clone() else {
+            let CorridorLinkCommand::Driveway { owner_slot, from, to, painted_approaches, .. } = sent[0].clone() else {
                 panic!("expected a driveway, turns {turns}: {sent:?}");
             };
             assert_eq!(owner_slot, 3);
             assert_eq!(from, approach, "turns {turns}: driveway leaves the primary door");
+            assert_eq!(painted_approaches, painted, "turns {turns}: both doors ride the request");
             // Straight out along the facing to the street road.
             assert!((to - from).perp_dot(facing).abs() < 1e-4, "turns {turns}: {from} -> {to}");
             assert!(((to - from).dot(facing) - 6.0).abs() < 1e-4, "turns {turns}: {from} -> {to}");
         }
+    }
+
+    #[test]
+    fn neighbour_cannot_cover_a_reserved_door_approach() {
+        let (mut app, site) = commit_and_drive(0, (BuildSiteTile { x: 30, z: 59 }, BuildSiteTile { x: 80, z: 59 }));
+        let approach = app.world().get::<SiteEntrances>(site).unwrap().approach_tiles()[0];
+        let owner = app.world_mut().spawn(FactionSlot(3)).id();
+        app.world_mut().write_message(CommitConstructionSiteEvent {
+            site_id: SiteId::UNASSIGNED,
+            owner,
+            archetype: SiteArchetype::Factory,
+            origin: BuildSiteTile {
+                x: approach.x as u32,
+                z: approach.y as u32,
+            },
+            footprint: FootprintTiles { width: 1, depth: 1 },
+            layer: LayerType::Surface,
+            catalog_id: None,
+            placement: None,
+            start_built: false,
+        });
+        app.update();
+        let count = app
+            .world_mut()
+            .query::<&ConstructionSite>()
+            .iter(app.world())
+            .count();
+        assert_eq!(count, 1, "a neighbour must not occupy the door approach");
+        assert!(
+            app.world()
+                .resource::<crate::construction::studio_entrance::DoorApproachBook>()
+                .reserved_by(approach)
+                .is_some()
+        );
     }
 }
