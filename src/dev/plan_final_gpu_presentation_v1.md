@@ -50,6 +50,12 @@ are placeholders; fires draw particles only and the far-zoom `FireLodBand::Smoke
 **Accept:** a strike-lit forest plot in the DamFlood scene shows a column readable at far zoom in both views; the dump counts the
 smoke columns drawn.
 
+## Factory exhaust and fire smoke
+
+Follow [FB-1 and FB-2](plan_slice_c_sensory_v1.md#factory-activity). Routine exhaust communicates production. ES-4 communicates combustion. Share rendering infrastructure where applicable and keep the inputs distinct. Never inject factory activity into fire, fuel or atmospheric simulation to obtain a plume. Use the existing presentation and extraction path, respect visibility and zoom budgets, and avoid duplicate emitters across views.
+
+Compare a working plant, an idle plant and an active incident side by side in flat and PixelWorld views. Check each at near and far zoom. With smoke hidden, the player must still be able to identify activity and danger independently.
+
 ## Exit
 
 - Flat + voxel water match (one texture, two shaders).

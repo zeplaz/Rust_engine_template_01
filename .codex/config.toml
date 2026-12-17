@@ -1,0 +1,12 @@
+[mcp_servers.rust-engine-art]
+command = "cmd"
+args = [
+    "/d",
+    "/c",
+    'tools\mcp\scripts\run_rust_engine_mcp.cmd',
+]
+
+[mcp_servers.rust-engine-art.env]
+PYTHONUTF8 = "1"
+PYTHONIOENCODING = "utf-8"
+PYTHONUNBUFFERED = "1"

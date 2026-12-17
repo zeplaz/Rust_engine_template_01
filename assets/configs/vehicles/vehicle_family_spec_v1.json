@@ -188,6 +188,7 @@
   "gaps": [
     "ural_01 full_* sheets not authored; engine reuses empty sheets (load state invisible)",
     "bus_01 has one sheet; engine reuses it for full/night (no load or night read)",
-    "no render seed recorded for legacy sheets; identity pinned by sha256 until re-bake"
+    "no render seed recorded for legacy sheets; identity pinned by sha256 until re-bake",
+    "mbt_01, ifv_01, spg_01, aa_01, recon_01 are engine-catalog stand-ins (MP-6) that borrow ural_01 sheets; they get spec entries when their own art is baked"
   ]
 }

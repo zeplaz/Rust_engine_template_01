@@ -182,6 +182,8 @@ class LandscapeStatesPanel(ttk.Frame):
     def _validate_catalog(self) -> None:
         report = catalog_validator_report()
         ok = bool(report.get("green"))
+        if not ok:
+            self.state.landscape_states_ready = False
         self.state.landscape_catalog_validate_ok = ok
         if ok:
             msg = f"{report.get('entry_count')} entries · {report.get('veg_burn_count')} burn frames"
@@ -250,7 +252,9 @@ class LandscapeStatesPanel(ttk.Frame):
         if hasattr(self, "extract_parity"):
             self.extract_parity.refresh_parity()
 
-    def mark_states_ready(self) -> None:
+    def mark_states_ready(self) -> bool:
+        self.state.landscape_states_ready = False
+        self.state.landscape_catalog_validate_ok = False
         report = catalog_validator_report()
         if not report.get("green"):
             set_inline_status(
@@ -260,11 +264,12 @@ class LandscapeStatesPanel(ttk.Frame):
                 ok=False,
             )
             self._on_log("landscape states · bake blocked (catalog not valid)")
-            return
+            return False
         self.state.landscape_catalog_validate_ok = True
         self.state.landscape_states_ready = True
         self.refresh_from_catalog()
-        self._on_log("landscape states · bake ready (catalog validated)")
+        self._on_log("Landscape catalog validated. No tiles baked yet.")
+        return True
 
     def selected_burn_preview_enum(self) -> str | None:
         if self._burn_preview_combo is None or not self._burn_preview_enums:

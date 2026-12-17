@@ -62,7 +62,8 @@
           "corner"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/corner_outer"
     },
     {
       "module_id": "wall_steel_1u",
@@ -101,7 +102,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -140,7 +142,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "door_warehouse",
@@ -179,7 +182,8 @@
           "door_rollup"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/door_wide"
     },
     {
       "module_id": "wall_steel_1u",
@@ -218,7 +222,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -257,7 +262,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -294,7 +300,8 @@
           "corner"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/corner_outer"
     },
     {
       "module_id": "wall_steel_1u",
@@ -333,7 +340,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -372,7 +380,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -411,7 +420,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -450,7 +460,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -489,7 +500,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -528,7 +540,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -565,7 +578,8 @@
           "corner"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/corner_outer"
     },
     {
       "module_id": "wall_steel_1u",
@@ -604,7 +618,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -643,7 +658,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -682,7 +698,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -721,7 +738,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -760,7 +778,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -797,7 +816,8 @@
           "corner"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/corner_outer"
     },
     {
       "module_id": "roof_sawtooth",
@@ -836,7 +856,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -875,7 +896,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -914,7 +936,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -953,7 +976,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -992,7 +1016,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1031,7 +1056,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1070,7 +1096,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1109,7 +1136,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1148,7 +1176,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1187,7 +1216,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1226,7 +1256,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1265,7 +1296,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1304,7 +1336,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1343,7 +1376,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1382,7 +1416,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1421,7 +1456,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1460,7 +1496,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1499,7 +1536,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1538,7 +1576,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     },
     {
       "module_id": "roof_sawtooth",
@@ -1577,7 +1616,8 @@
           "industrial"
         ]
       },
-      "weathering": "light"
+      "weathering": "light",
+      "placement_rule_id": "IndustrialWarehouse/roof_default"
     }
   ],
   "archetype_id": "IndustrialWarehouse",

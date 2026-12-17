@@ -38,6 +38,25 @@ Modern industrial multi-state war. Logistics, power, industrial output, conflict
 ⊚sync_world_map_town_names_and_zone_shade ═▶ ⊨town Text2d and SHADE tint
 ```
 
+## Urban rooms
+
+**Design guidance for future work · ROOM-1.** An urban room is an outdoor space whose edges, entrances and use the player can read. A street can be a long room, a square a gathering room, and a courtyard a quieter interior. Building fronts, trees, walls, slopes and water can form its boundaries. A gap can be a doorway, a view or a place to extend the town. Keep existing implementation grades unchanged.
+
+| Scale | What gives the space its shape | What the player should be able to judge |
+|---|---|---|
+| Landscape | Valley walls, river bends, ridges, clearings and approaches | Where a settlement fits, where the land opens up and which crossing or approach to keep clear |
+| District | Blocks, connected open spaces, green corridors and landmarks | How to reach the centre, where neighbourhoods meet and which direction could accommodate growth |
+| Street and square | Frontage, building height relative to street width, setbacks, corners and openings | Where a narrow approach opens into a square, which edges are public and where a route continues |
+| Parcel and yard | Entrances, service edges, courtyards, turning space and contiguous free land | Whether a building fits, can be reached and can expand without cutting off its neighbours |
+
+**Compose the space between buildings.** Contrast a narrow approach with an open destination. Give a square a clear edge and one or more inviting entrances. Use a landmark or framed view to orient the player. Allow dense streets and generous clearings in the same town. A uniform buffer around every building would erase those differences.
+
+**Preserve useful space.** Distinguish a public square, a service yard, reserved expansion land and an accidental leftover strip. A vacant tile count cannot tell whether a usable footprint fits or has street access. For generated or AI infill, compare the proposed footprint against the actual remaining shape, entrances, paths and sightlines. Flag places where growth would close the last approach or consume a deliberate opening. Do not infer a legal reservation from decoration.
+
+**Player tools to evaluate.** Let players inspect frontage and access, adjust a street or lot edge, compare setbacks and choose where to leave an opening. Preview the remaining usable area and connections. Explore explicit keep-clear areas or growth boundaries when players need lasting control. Any persistent reservation needs an adopted construction and save contract before implementation.
+
+**ROOM-1 review.** Trace a route from open country through a street into a square or yard. Compare the same place before and after infill at map and street zoom. Identify the enclosing edges, threshold, destination, accessible frontage and a viable next move. Compare a compact layout with one that retains an opening. Record which choice each layout enables or removes. Use `src/strategic/settlement/block_frame.rs` for orientation and edge candidates. A bounding rectangle or nearest junction alone cannot prove access.
+
 ## Already shipped — do not rebuild
 
 | Piece | Where | Status |

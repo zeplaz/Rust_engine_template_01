@@ -8,12 +8,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 
 # coder-mcp — art toolchain implementation
 
-## Session start
-
-```text
-node .claude/skills/agent-lang/driver.mjs boot coder-mcp
-```
-Runs **PRE ⨟ BOOT ⨟ HO**: `pipeline-preflight` · **BOOT** = direct read of `prompts/llm_agent_brief.md` §FIELD◈ + `prompts/SYMBOLIC_LANGUAGE.meta.md` · `handoff-brief` (lane pull). Re-run every session; orient via `… doc <path>` (`file-digest`) ¬raw-Read.
+Read [AGENTS.md](../../AGENTS.md) for startup and verification.
 
 Every witness you write carries `_agent_meta.track` · `task_id` · `proceed_ship` · `art_quality` (when ship-related). `honest_gate: dishonest_gate` ⟶ 🔴 blocks promotion. Contract: `tools/orchestrator/queues/OPS_WITNESS_SPINE.md`.
 

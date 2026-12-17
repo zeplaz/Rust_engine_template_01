@@ -71,6 +71,15 @@ pub enum PowerLightState {
 }
 
 impl PowerLightState {
+    /// Relative night-time window output. The separate warning lamp still flashes red.
+    pub(super) fn window_output(self) -> f32 {
+        match self {
+            Self::Powered => 1.0,
+            Self::Short => 0.35,
+            Self::Unpowered | Self::Dark => 0.0,
+        }
+    }
+
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
@@ -280,6 +289,14 @@ pub struct BuildingPowerLight {
 pub struct BuildingPowerLights {
     pub lights: Vec<BuildingPowerLight>,
     pub revision: u64,
+}
+
+impl BuildingPowerLights {
+    pub(super) fn supply(&self, entity: Entity) -> Option<PowerLightState> {
+        // The publisher sorts by entity at the point of publication.
+        let index = self.lights.binary_search_by_key(&entity, |lamp| lamp.entity).ok()?;
+        Some(self.lights[index].state)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -872,7 +889,7 @@ impl Plugin for PowerLightsPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    publish_building_power_lights,
+                    publish_building_power_lights.in_set(super::PixelWorldViewSet::BuildingSupply),
                     publish_street_power_lights.after(super::roads::publish_pixel_world_road_surface),
                     sync_pixel_world_power_lights,
                     (animate_power_lamp_materials, sync_power_lamp_point_lights),
@@ -886,6 +903,15 @@ impl Plugin for PowerLightsPlugin {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn window_output_tracks_building_supply() {
+        use super::PowerLightState::*;
+        assert_eq!(Powered.window_output(), 1.0);
+        assert_eq!(Short.window_output(), 0.35);
+        assert_eq!(Unpowered.window_output(), 0.0);
+        assert_eq!(Dark.window_output(), 0.0);
+    }
+
     use super::*;
 
     #[test]

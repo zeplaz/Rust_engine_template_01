@@ -233,6 +233,10 @@ Buildings grammar evolves on **Assembly**; landscape on **Presets → Grammar �
 | **APS-GRAM-G4-001** | @coder-mcp + @coder | P4 preview chip + ship check ties to grammar diversity witness | PG-QUALITY-001, PILOT-GRAMMAR-001 |
 | **APS-GRAM-G4-002** | @orchestrator-mcp | MCP promote path blocked when `building_set_coverage_report` &lt; G4 | guards plan |
 
+### Promote to game (standing)
+
+Grammar ideas do not stop at G4 staging. When a rule, preset or preview improves the game's render or how it shows a simulation need, promote it through a board card with an engine owner and play check. When the game needs something the grammar cannot express (demand, damage, circulation), bubble it up into the grammar or APS review. Decisions and balance criteria: [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+
 ---
 
 ## Witness & validation contracts

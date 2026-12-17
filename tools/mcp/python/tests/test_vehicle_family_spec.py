@@ -67,10 +67,50 @@ def test_every_used_cell_has_pixels():
                 assert has == (cell not in g.get("unused_cells", [])), f"{sh['path']} cell {cell}"
 
 
+VEHICLES_TEX = "assets/textures/vehicles/"
+
+
+def test_ural_and_bus_are_spec_families():
+    fams = {f["family_id"]: f for f in _spec()["families"]}
+    assert {"civ_truck_01", "ural_01", "bus_01"} <= set(fams)
+    assert fams["ural_01"]["kind"] == "truck"
+    assert fams["bus_01"]["kind"] == "bus"
+
+
+def test_civ_night_e16_stays_off_catalog():
+    civ = next(f for f in _spec()["families"] if f["family_id"] == "civ_truck_01")
+    e16 = [s for s in civ["sheets"] if s["variant"].endswith("_e16")]
+    assert {s["variant"] for s in e16} == {"empty_night_e16", "full_night_e16"}
+    assert all(not s["engine_catalog"] for s in e16)
+    shipped = {p for rows in _catalog_sheets().values() for p in rows.values()}
+    for s in e16:
+        assert s["path"].removeprefix("assets/") not in shipped, f"{s['path']} leaked into engine catalog"
+
+
+def test_catalog_only_families_are_declared_stand_ins():
+    """Engine families without a spec entry (MP-6 military placeholders) must borrow pinned spec art only.
+
+    Mirrors the engine rule in vehicle_atlas.rs: own art = every sheet path names the family folder.
+    """
+    spec = _spec()
+    spec_ids = {f["family_id"] for f in spec["families"]}
+    pinned = {
+        s["path"] for f in spec["families"] for s in f["sheets"] if s["engine_catalog"]
+    }
+    extra = set(_catalog_sheets()) - spec_ids
+    for fid in sorted(extra):
+        paths = ["assets/" + p for p in _catalog_sheets()[fid].values()]
+        assert not any(p.startswith(f"{VEHICLES_TEX}{fid}/") for p in paths), (
+            f"{fid} has own art in the engine catalog — add it to the family spec"
+        )
+        assert set(paths) <= pinned, f"{fid} stand-in uses sheets not pinned in the spec"
+        assert any(fid in gap for gap in spec.get("gaps", [])), f"{fid} stand-in not declared in spec gaps"
+
+
 def test_engine_catalog_agrees_with_spec():
     cat = _catalog_sheets()
     spec = _spec()
-    assert {f["family_id"] for f in spec["families"]} == set(cat)
+    assert {f["family_id"] for f in spec["families"]} <= set(cat)
     for fam in spec["families"]:
         fid = fam["family_id"]
         engine_rows = {(s["load"], s["lighting"]): s["path"] for s in fam["sheets"] if s["engine_catalog"]}

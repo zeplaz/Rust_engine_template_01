@@ -133,6 +133,8 @@ pub enum PixelWorldViewSet {
     Field,
     /// Camera fit + [`PixelWorldCameraFrame`] (PostUpdate, `ApplyCameraProjection`).
     Camera,
+    /// Publish entity-specific power before building windows and local lights read it.
+    BuildingSupply,
     /// Terrain / trees / sites / ghost / fronts meshes (PostUpdate, after the camera fit).
     Layers,
 }
@@ -218,7 +220,9 @@ impl Plugin for PixelWorldViewPlugin {
                     )
                         .chain(),
                     layers::sync_pixel_world_trees,
-                    layers::sync_pixel_world_sites,
+                    layers::sync_pixel_world_sites
+                        .pipe(layers::apply_site_mesh)
+                        .after(PixelWorldViewSet::BuildingSupply),
                     dam_look::sync_pixel_world_dam_jets,
                     layers::publish_pixel_world_site_pick_boxes,
                     layers::sync_pixel_world_units,

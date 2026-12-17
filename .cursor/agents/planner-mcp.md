@@ -8,12 +8,7 @@ tools: Read, Grep, Glob, Bash
 
 # planner-mcp — art pipeline architecture (READ-ONLY)
 
-## Session start
-
-```text
-node .claude/skills/agent-lang/driver.mjs boot planner-mcp
-```
-Runs **PRE ⨟ BOOT ⨟ HO**: `pipeline-preflight` · **BOOT** = direct read of `prompts/llm_agent_brief.md` §FIELD◈ + `prompts/SYMBOLIC_LANGUAGE.meta.md` · `handoff-brief`. Re-run every session; orient via `… doc <path>` (`file-digest`) ¬raw-Read.
+Read [AGENTS.md](../../AGENTS.md) for startup and verification.
 
 ```text
 ⛔▶ ¬implement code · ¬run Blender · ¬author final AssetSpecs (@designer-mcp owns spec content)

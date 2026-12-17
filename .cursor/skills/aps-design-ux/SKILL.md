@@ -73,6 +73,8 @@ State: `SuiteState.assembly_generation_approved`
 | Exit predicate | spec PASS + pytest or operator rubric row |
 ```
 
+Every deliverable also answers **promote down** (does this improve the game's render or how it shows a simulation need? → board card with engine owner and play check) and **bubble up** (does a game need such as demand, supply, damage or circulation lack a studio preview or control?). Record the decision in `docs/artist_studio_task_reviews.md` §7.
+
 Register in `tools/orchestrator/queues/designer_signoff_registry.json`.
 
 ---

@@ -1,0 +1,283 @@
+"""Bay-level authoring and export. Coordinates are local, not simulation tile IDs."""
+from dataclasses import asdict, replace
+import json
+
+from PIL import Image
+
+import re
+
+from .study_geometry import bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES
+from .design_study import ZONES, Study
+from .paths import repo_root
+
+
+DOOR_MODULES = {
+    "Service":"door_concrete_service_1u", "Warehouse":"door_warehouse",
+    "Shop":"door_double_shop", "Brick entry":"door_brick_residential_1u",
+    "Garage":"door_garage", "Factory":"door_factory", "Residential":"door_residential",
+    "Industrial gate":"door_gate_industrial",
+}
+PROP_MODULES = {"Vent":"prop_vent","Smokestack":"stack_chimney_1u","Tank":"prop_tank",
+                "AC":"prop_ac","Transformer":"prop_transformer"}
+
+
+def _rows(mapping):
+    return tuple((x,y,value) for (x,y),value in sorted(mapping.items()))
+
+
+def paint_bay(study, x, y, brush, remove=False):
+    if not (0 <= x < study.width and 0 <= y < study.depth):
+        return study
+    heights = study.heights()
+    point = x,y
+    height = heights.get(point,0)
+    edits = {(i,j):h for i,j,h in study.edits}
+    features = {(i,j):k for i,j,k in study.features}
+    zones = {(i,j):k for i,j,k in study.zones}
+    if brush == "Height":
+        value = min(12,max(0,height + (-1 if remove else 1)))
+        if value == height:
+            return study
+        if not value:
+            if len(heights)==1:
+                raise ValueError("Keep one bay or start a new outline with Edit shape.")
+            zones.pop(point,None)
+            features.pop(point,None)
+        edits[point] = value
+    elif not height:
+        raise ValueError("Add a bay with the Height brush first.")
+    elif brush in ZONES:
+        if remove:
+            zones.pop(point,None)
+        else:
+            zones[point] = brush
+    elif brush in FEATURE_TYPES:
+        if remove:
+            features.pop(point,None)
+        else:
+            if brush=="Door" and all((x+dx,y+dy) in heights for dx,dy in SIDES):
+                raise ValueError("Doors need an exposed edge. Pick a perimeter or courtyard bay.")
+            features[point] = brush
+    else:
+        raise ValueError("Choose a brush.")
+    return replace(study,edits=_rows(edits),features=_rows(features),zones=_rows(zones))
+
+
+def inactive_edits(study):
+    heights = study.heights()
+    entries = entrance_sides(heights,asdict(study))
+    return [(x,y,tag) for x,y,tag in (*study.features,*study.zones)
+            if (x,y) not in heights or (tag=="Door" and (x,y) not in entries)]
+
+
+def entrance_review(study):
+    """Check contiguous exposed ground bays against the real production door span."""
+    heights = study.heights()
+    entries = entrance_sides(heights,asdict(study))
+    module = DOOR_MODULES[study.door]
+    review = dict(module=module, count=len(entries), span=None, blocked=[], available=False)
+    try:
+        path = repo_root()/"assets/configs/buildings/_module_index.json"
+        catalog = json.loads(path.read_text(encoding="utf-8"))["entries"]
+        row = next(r for r in catalog if r["module_id"] == module)
+        span = int(row["grid_units"][0])
+        review.update(span=span, job=row["job_id"], available=(repo_root()/row["glb"]).is_file())
+    except (OSError, ValueError, TypeError, IndexError, KeyError, StopIteration):
+        return review
+    for (x,y),face in sorted(entries.items()):
+        dx,dy = SIDES[face]
+        length = 1
+        for sign in (-1,1):
+            for i in range(1,span):
+                p = (x+sign*i*dy,y-sign*i*dx)
+                if p not in heights or p in entries or (p[0]+dx,p[1]+dy) in heights:
+                    break
+                length += 1
+        if length < span:
+            review["blocked"].append([x,y])
+    return review
+
+
+# Painted markers that look like electrical load in the studio. The game ignores them.
+LOAD_MARKERS = ("Transformer", "Utility room", "Workshop")
+
+
+def _ron_number(text, key):
+    match = re.search(rf"\b{key}\s*:\s*([0-9.]+)", text)
+    return float(match.group(1)) if match else None
+
+
+GRID_ROLE_SOURCE = "src/construction/utility_infrastructure_role.rs"
+
+
+def grid_roles():
+    """Roles and catalog ids the engine treats as grid equipment, not load (read from Rust)."""
+    text = (repo_root()/GRID_ROLE_SOURCE).read_text(encoding="utf-8")
+    found = []
+    for name in ("from_json", "from_catalog_id"):
+        body = text.split(f"fn {name}(",1)[1].split("_ => None",1)[0]
+        found.append(set(re.findall(r'"([a-z0-9_]+)"', body)))
+    return found[0], found[1]
+
+
+def catalog_rows():
+    """Building catalog rows the engine registers (file stems, skipping _index files)."""
+    folder = repo_root()/"assets/configs/buildings"
+    return tuple(sorted(p.stem for p in folder.glob("*.json") if not p.name.startswith("_")))
+
+
+def power_note(review):
+    """One line for the studio panel."""
+    if review["load_mw"] is None:
+        head = "No game row chosen. Load comes from the game catalog, not painted markers."
+    elif not review["load_mw"]:
+        head = f"Game load · none ({review['catalog_id']})."
+    else:
+        share = review["transformer_share"]
+        head = (f"Game load · {review['load_mw']} MW"
+                + (f", {round(share*100)}% of one transformer yard." if share else "."))
+    return " ".join([head, *review["warnings"]])
+
+
+def power_review(study):
+    """Report the game's electrical load for the catalog row (power_ratings.ron + catalog JSON).
+
+    The engine loads a building as catalog power_consumption / consumption_units_per_mw.
+    Painted transformers and utility tags are visual only.
+    """
+    markers = sorted({k for _,_,k in (*study.features,*study.zones) if k in LOAD_MARKERS})
+    review = dict(catalog_id=study.catalog_id or None, load_mw=None, transformer_share=None,
+                  markers=markers, warnings=[])
+    if not study.catalog_id:
+        if markers:
+            review["warnings"].append(
+                f"Painted markers ({', '.join(markers)}) are visual only. Choose a catalog row to see the game load.")
+        return review
+    try:
+        ratings = (repo_root()/"assets/config/power/power_ratings.ron").read_text(encoding="utf-8")
+        row = json.loads((repo_root()/"assets/configs/buildings"/f"{study.catalog_id}.json")
+                         .read_text(encoding="utf-8"))
+        units = _ron_number(ratings, "consumption_units_per_mw")
+        yard = _ron_number(ratings, "transformer")
+        consumption = float(row.get("power_consumption") or 0.0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        review["warnings"].append(f"Catalog row {study.catalog_id} was not found or could not be read.")
+        return review
+    if not units:
+        review["warnings"].append("power_ratings.ron has no consumption_units_per_mw.")
+        return review
+    try:
+        roles, ids = grid_roles()
+    except (OSError, IndexError):
+        roles, ids = set(), set()
+        review["warnings"].append("Could not read the engine's grid roles. Load may be overstated.")
+    role = row.get("utility_role")
+    if role in roles or study.catalog_id in ids:
+        review["warnings"].append(f"{study.catalog_id} is grid equipment ({role or 'catalog id'}), not a load.")
+        review["load_mw"] = 0.0
+        return review
+    if consumption <= 0 or role == "dam":
+        load = 0.0
+    else:
+        load = max(consumption/units, 0.01)
+    review["load_mw"] = round(load, 3)
+    if yard and load:
+        review["transformer_share"] = round(load/yard, 3)
+    if not load and markers:
+        review["warnings"].append(
+            f"The game draws no load for {study.catalog_id}. Painted markers ({', '.join(markers)}) do not add demand.")
+    elif markers:
+        review["warnings"].append(
+            f"Painted markers ({', '.join(markers)}) do not change demand. The game load is {review['load_mw']} MW.")
+    return review
+
+
+def export_plan(study, out):
+    """Write normalized emission weights indexed by local bay, face and floor."""
+    rules = asdict(study)
+    heights = study.heights()
+    features = resolved_features(heights,rules)
+    entrances = entrance_sides(heights,rules)
+    zones = {(x,y):name for x,y,name in study.zones}
+    points = sorted(heights)
+    cells = []
+    for index,(x,y) in enumerate(points):
+        prop = features.get((x,y))
+        side = entrances.get((x,y))
+        cells.append(dict(x=x,y=y,floors=heights[x,y],column=index,
+                          local_tile=[x//4,y//4],bay_in_tile=[x%4,y%4],
+                          zone=zones.get((x,y)),feature=prop,prop_hint=PROP_MODULES.get(prop),
+                          entrance_face=side,door_hint=DOOR_MODULES[study.door] if side is not None else None))
+    # Red = windows, green = exterior lamps, blue = entrance glazing.
+    # The top row beyond all floors carries the roof lamp channel.
+    rows = max(heights.values())*4
+    mask = Image.new("RGB",(len(points),rows+1))
+    column = {p:i for i,p in enumerate(points)}
+    for x,y,z,side,door,lit in bays(heights,dict(rules,sky="Night",power="Powered")):
+        if lit:
+            mask.putpixel((column[x,y],4*z+side),(0,0,255) if door else (255,0,0))
+    for point,feature in features.items():
+        if feature=="Lamp":
+            mask.putpixel((column[point],rows),(0,255,0))
+    maps = {}
+    for state,power in (("powered","Powered"),("brownout","Brownout"),("off","Off")):
+        value = round(255*emission_scale(dict(sky="Night",power=power)))
+        name = f"emission_{state}.png"
+        mask.point(lambda n: round(n*value/255)).save(out/name)
+        maps[state] = name
+    layout = dict(schema="artist_bays_v1", bay_m=4, storey_m=3, tile_m=16,
+                  origin="local upper left, +x right, +y toward street, before site rotation",
+                  width=study.width,
+                  depth=study.depth, cells=cells, inactive=inactive_edits(study),
+                  entrance_review=entrance_review(study),
+                  power_review=power_review(study),
+                  emission=dict(maps=maps, channels=["windows","roof lamps","entrances"],
+                                row="4 * floor + face", faces=["east","south","west","north"],
+                                lamp_row=rows, column="cells[].column", color_space="linear"))
+    (out/"building_bays.json").write_text(json.dumps(layout,indent=2),encoding="utf-8")
+    return dict(layout="building_bays.json",emission=maps)
+
+
+BAYS_PER_TILE = 4  # One 16 m game tile holds four 4 m studio bays.
+
+
+def catalog_building(row):
+    """Start a studio design from a game catalog row (assets/configs/buildings/<row>.json).
+
+    The footprint comes from building_size_x/y in 16 m tiles, storeys from building_height,
+    and the design keeps the row as catalog_id so Game checks read its real load.
+    Returns (name, study, notes); notes say what was clamped to the studio's limits.
+    """
+    if row not in catalog_rows():
+        raise ValueError(f"{row} is not a building in the game catalog")
+    data = json.loads((repo_root()/"assets/configs/buildings"/f"{row}.json").read_text(encoding="utf-8"))
+    tiles_x, tiles_y = data.get("building_size_x"), data.get("building_size_y")
+    if not tiles_x or not tiles_y:
+        raise ValueError(f"{row} has no building size")
+    notes = []
+    width, depth = tiles_x*BAYS_PER_TILE, tiles_y*BAYS_PER_TILE
+    if width > 24 or depth > 24:
+        notes.append(f"Game footprint {tiles_x} × {tiles_y} tiles ({width*4} × {depth*4} m) is larger "
+                     "than the studio's 24 bays. Imported at the limit.")
+    floors = int(data.get("building_height") or 1)
+    if not 1 <= floors <= 12:
+        notes.append(f"building_height {floors} is outside 1–12 storeys. Imported as {min(12,max(1,floors))}.")
+    study = Study(shape="Block", width=min(24,max(2,width)), depth=min(24,max(2,depth)),
+                  floors=min(12,max(1,floors)), setback=0, catalog_id=row)
+    name = str(data.get("asset_name") or row).strip()[:80] or row
+    return name, study, notes
+
+
+def catalog_choices():
+    """(row, label) for every game building, labelled for a picker."""
+    out = []
+    for row in catalog_rows():
+        try:
+            data = json.loads((repo_root()/"assets/configs/buildings"/f"{row}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        x, y = data.get("building_size_x"), data.get("building_size_y")
+        if not x or not y:
+            continue
+        out.append((row, f"{data.get('asset_name') or row}  ·  {x} × {y} tiles  ·  {row}"))
+    return tuple(out)

@@ -35,6 +35,21 @@ At a glance: who owns what (soft territory tint with a crisp, animated front lin
 contact, tracers, impacts, smoke, sound), and what the forces are (real vehicles and squads moving on the map, not boxes). Zoomed
 out: clean symbols and front ribbons. Zoomed in: actual tanks, APCs, trucks and infantry squads.
 
+### Reading a contested front
+
+**REV-FRONT · Presentation proposal.** Preserve the adopted MP phases. Review saturation, reconnaissance, radar and jammer availability, the Hunter role and personnel movement as separately observable game states. The UI must distinguish the player's intent, last report and confirmed result.
+
+| Player-facing state | What the player should see |
+|---|---|
+| Saturation | Group repeated reports by area with a count and time span. Keep the most consequential unresolved change readable. Distinguish a crowded display from a confirmed capacity limit. |
+| Reconnaissance | Mark reports as current, last known or unknown. Show report age. Never reveal a hidden unit through animation or a tooltip. |
+| Radar or jammer status | Show a confirmed disabled state separately from stale or unavailable information. A missing report alone leaves status unknown. |
+| Hunter and personnel | Show the selected role, whether its order was accepted, and any published wait reason. Distinguish personnel waiting to move, moving, interrupted and arrived. |
+
+**Review storyboard.** Start with a saturated display. Inspect a reconnaissance report, compare a confirmed disabled status with an unknown one, then follow a Hunter role update and a subsequent personnel advance on the map. Repeat with a stale report and interrupted movement. The display must never imply arrival from an accepted order.
+
+Keep role identity legible at both zoom levels. A reviewer should be able to tell what was requested, what remains uncertain and what actually changed. Apply the [feedback cycles](plan_program_sequence_v1.md#increasing-feedback-cycles) without prescribing a fixed order of play.
+
 ## 2. Phases
 
 | Phase | Scope | Accept |

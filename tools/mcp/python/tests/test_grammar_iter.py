@@ -141,3 +141,49 @@ def test_refresh_grammar_002_roof_facade_witness():
     assert refresh_grammar_002_roof_facade_witness()
     body = json.loads((repo_root() / "debug_runs/grammar_002_roof_facade_live.json").read_text(encoding="utf-8"))
     assert body["green"] is True
+
+
+
+def test_face_diff_counts_corner_once_and_profiles_individually():
+    rows = [dict(grid_x=0, grid_y=0, floor=0, face=face, material_profile="brick")
+            for face in ("S", "E")]
+    before = {"module_placements": rows}
+    for index in (0, 1):
+        after = {"module_placements": [dict(row) for row in rows]}
+        after["module_placements"][index]["material_profile"] = "steel"
+        diff = compute_snapshot_diff(before, after)
+        assert diff["cells_changed"] == diff["profiles_changed"] == 1
+        assert compute_cell_diff_map(before, after) == {(0, 0, 0): "changed"}
+    assert compute_snapshot_diff(before, {"module_placements": rows[::-1]})["cells_changed"] == 0
+
+
+def test_partial_refresh_retains_other_layer_rules():
+    snap = iterate_grammar(_massing_request())["snapshot"]
+    snap["grammar_rule_chain"]["facade"] = "loading_bay"
+    roof = iterate_grammar(dict(base_snapshot=snap, mode="roof", overrides={"roof_slot": "roof_flat"}))
+    assert roof["grammar_rule_chain"]["facade"] == "loading_bay"
+    facade = iterate_grammar(dict(base_snapshot=roof["snapshot"], mode="facade",
+                                  overrides={"facade_rule_id": "facade_v1"}))
+    assert facade["grammar_rule_chain"]["roof"] == "roof_flat"
+
+
+def test_iterate_panel_uses_archetype_and_supplies_real_overrides(gui_panel_host):
+    from art_pipeline_suite.grammar_iterate_panel import GrammarIteratePanel
+
+    panel = GrammarIteratePanel(gui_panel_host)
+    civic = {"archetype_id": "CivicBlock", "district_style": "civic",
+             "grammar_rule_chain": {"massing": "plaza_setback"}}
+    panel.set_base_snapshot(civic)
+    assert panel._build_request(civic)["overrides"]["massing_strategy"] == "plaza_setback"
+    assert "double_hall" not in panel.strategies.values()
+
+    snap = iterate_grammar(_massing_request())["snapshot"]
+    panel.set_base_snapshot(snap)
+    for mode, field in (("placement", "node_id"), ("material_strategy", "slot_material_overrides"),
+                        ("roof", "roof_slot"), ("facade", "window_slot")):
+        panel.mode_var.set(mode)
+        panel._on_mode_change()
+        request = panel._build_request(snap)
+        assert request["overrides"][field]
+        result = iterate_grammar(request)
+        assert result["ok"], result.get("errors")

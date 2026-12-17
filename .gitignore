@@ -25,6 +25,15 @@
 # Same dumps when a tool resolves debug_runs/ relative to tools/ (e.g. studio_dash)
 /tools/debug_runs/
 
+# Runtime saves and generated review charts. Keep the chart guide visible.
+/saves/
+/charts/**
+!/charts/README.md
+
+# Standalone experiment build output and generated report
+/experiments/hanabi_validation/target/
+/experiments/hanabi_validation/report_v1.md
+
 # Local archive of purged debug_runs piles (preview_jobs, validators, thumbs, …)
 /_local_archive/
 
@@ -35,3 +44,8 @@
 *.tiled-session
 buildlog.txt
 .spyproject/
+
+# Artist Studio render scratch and generated packages (regenerated from project.json)
+assets/staging/preview_*/
+assets/staging/study_*/
+assets/staging/artist_studio/**/exports/

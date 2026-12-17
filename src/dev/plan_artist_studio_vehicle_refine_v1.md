@@ -7,6 +7,8 @@
 | **Owners** | `@designer-mcp` (specs/bake), `@coder-mcp` (schemas/CLI), `@coder` (engine truck presentation), `@designer` (Studio UX) |
 | **Parents** | [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) (**CLOSED** — reopen only via this child) · [`design_tile_bake_spine_convergence_v1.md`](design_tile_bake_spine_convergence_v1.md) · [`plan_procedural_building_tiles_production_v1.md`](plan_procedural_building_tiles_production_v1.md) |
 
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+
 ## Why
 
 We already have shippable vehicle tilemaps and a logistics truck presentation path, but they are not wired through Artist Studio as a first-class parametric family. Goal: **reuse on-disk art** → StudioTask / AssetSpec → promote → **update in-game trucks** (iso/pixel + optional voxel massing proxies), and run a **full Artist Studio refine pass** while doing it.

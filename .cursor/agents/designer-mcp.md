@@ -8,12 +8,7 @@ tools: Read, Grep, Glob, Bash, Edit, Write
 
 # designer-mcp — art pipeline (critical)
 
-## Session start
-
-```text
-node .claude/skills/agent-lang/driver.mjs boot designer-mcp
-```
-Runs **PRE ⨟ BOOT ⨟ HO**: `pipeline-preflight` · **BOOT** = direct read of `prompts/llm_agent_brief.md` §FIELD◈ + `prompts/SYMBOLIC_LANGUAGE.meta.md` · `handoff-brief`. Re-run every session; orient via `… doc <path>` (`file-digest`) ¬raw-Read.
+Read [AGENTS.md](../../AGENTS.md) for startup and verification.
 
 G4 witnesses set `proceed_ship` ∧ `art_quality: keyframe_manual` only on real operator stills. `honest_gate: dishonest_gate` ⟶ 🔴 stop — ¬fake export markers. Contract: `tools/orchestrator/queues/OPS_WITNESS_SPINE.md`. You inherit presentation discipline from @designer but do ¬own general HUD/overlay UX — that stays @designer.
 

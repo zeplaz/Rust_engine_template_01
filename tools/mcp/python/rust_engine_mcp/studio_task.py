@@ -260,11 +260,14 @@ def run_queued_geometry(task_id: str) -> dict[str, Any]:
         raise FileNotFoundError(f"studio task not found: {task_id}")
     if task["kind"] != "geometry":
         raise ValueError(f"run_queued_geometry only for kind=geometry, got {task['kind']}")
-    payload = resolve_payload(task)
-    if payload is None or not payload.is_file():
-        raise FileNotFoundError(f"payload missing for {task_id}: {task.get('payload_path')}")
-    mark_status(task_id, "running")
-    result = blender_runner.run_geometry_job(payload)
+    try:
+        payload = resolve_payload(task)
+        if payload is None or not payload.is_file():
+            raise FileNotFoundError(f"payload missing for {task_id}: {task.get('payload_path')}")
+        mark_status(task_id, "running")
+        result = blender_runner.run_geometry_job(payload)
+    except Exception as exc:
+        return mark_status(task_id, "failed", error=str(exc))
     if result.status == "done":
         return mark_status(task_id, "done", error=None)
     return mark_status(task_id, "failed", error=result.error or result.status)
@@ -411,3 +414,20 @@ def blender_handoff_marker(task_id: str) -> Path:
     task["blender_session"] = str(marker)
     write_task(task)
     return marker
+
+
+def consume_blender_handoff() -> dict[str, Any] | None:
+    """Load the latest pending marker once. Keep rejected markers for diagnosis."""
+    markers = studio_tasks_dir().glob("*.blender_handoff")
+    marker = max(markers, key=lambda p: p.stat().st_mtime_ns, default=None)
+    if marker is None:
+        return None
+    data = json.loads(marker.read_text(encoding="utf-8"))
+    task = read_task(marker.stem)
+    if not task or any(task.get(k) != data.get(k) for k in ("task_id", "kind", "seed", "payload_path")):
+        raise ValueError(f"Stale handoff {marker.stem}. Send it again from Studio.")
+    payload = resolve_payload(task)
+    if payload is not None and not payload.is_file():
+        raise FileNotFoundError(f"Missing handoff payload: {payload}")
+    marker.replace(marker.with_suffix(".consumed"))
+    return task

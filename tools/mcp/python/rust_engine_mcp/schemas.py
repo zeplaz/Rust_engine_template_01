@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +43,17 @@ def validate_module_contract(data: dict[str, Any]) -> None:
     jsonschema.validate(instance=data, schema=_load_schema("module_contract_v1.schema.json"))
 
 
+@lru_cache(maxsize=4)
+def _building_validator(source: str):
+    schema = json.loads(source)
+    cls = jsonschema.validators.validator_for(schema)
+    cls.check_schema(schema)
+    return cls(schema)
+
+
 def validate_building_grammar(data: dict[str, Any]) -> None:
-    jsonschema.validate(instance=data, schema=_load_schema("building_grammar_v1.schema.json"))
+    source = (schemas_dir() / "building_grammar_v1.schema.json").read_text(encoding="utf-8")
+    _building_validator(source).validate(data)
 
 
 def validate_vehicle_grammar(data: dict[str, Any]) -> None:

@@ -204,6 +204,10 @@ def apply_theme(mode: ThemeMode | None = None) -> ThemeMode:
     return resolved
 
 
+# Resolve preferences before panels import individual palette constants.
+apply_theme()
+
+
 def wrap_for_widget(widget: tk.Misc, *, fraction: float = 0.92, minimum: int = 280) -> int:
     """Dynamic wraplength from parent width (call on Configure)."""
     try:
@@ -262,11 +266,11 @@ def init_aps_ttk(root: tk.Misc) -> ttk.Style:
     style.configure(".", background=COLOR_PANEL_BG, font=FONT_UI)
     style.configure("TFrame", background=COLOR_PANEL_BG)
     style.configure("TNotebook", padding=(GAP_SM, GAP_XS), background=COLOR_PANEL_BG)
-    style.configure("TNotebook.Tab", padding=(GAP_LG, 6), font=FONT_UI)
+    style.configure("TNotebook.Tab", padding=(GAP_MD, 6), font=FONT_UI)
     style.map(
         "TNotebook.Tab",
         background=[("selected", COLOR_INPUT_BG), ("!selected", COLOR_PANEL_BG)],
-        foreground=[("selected", COLOR_TEXT_BODY), ("!selected", COLOR_MUTED)],
+        foreground=[("selected", COLOR_ACCENT), ("!selected", COLOR_TEXT_SUBTLE)],
     )
 
     style.configure(
@@ -382,7 +386,7 @@ def init_aps_ttk(root: tk.Misc) -> ttk.Style:
     style.map(
         "Aps.Lane.TRadiobutton",
         background=[("selected", COLOR_INPUT_BG), ("!selected", COLOR_PANEL_BG)],
-        foreground=[("selected", COLOR_TEXT_BODY), ("!selected", COLOR_MUTED)],
+        foreground=[("selected", COLOR_ACCENT), ("!selected", COLOR_TEXT_SUBTLE)],
     )
 
     for pane_style in ("Aps.Horizontal.TPanedwindow", "Aps.Vertical.TPanedwindow"):

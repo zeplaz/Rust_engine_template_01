@@ -49,7 +49,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -87,7 +88,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "door_residential",
@@ -125,7 +127,8 @@
         "detail": [
           "door_rollup"
         ]
-      }
+      },
+      "placement_rule_id": "slot/door_default"
     },
     {
       "module_id": "corner_L",
@@ -161,7 +164,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -199,7 +203,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -237,7 +242,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -273,7 +279,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -311,7 +318,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -349,7 +357,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -385,7 +394,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "corner_L",
@@ -421,7 +431,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -459,7 +470,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -497,7 +509,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -533,7 +546,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -571,7 +585,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -609,7 +624,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -645,7 +661,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -683,7 +700,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -721,7 +739,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -757,7 +776,8 @@
           "street_facing",
           "corner"
         ]
-      }
+      },
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -795,7 +815,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -833,7 +854,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -871,7 +893,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -909,7 +932,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -947,7 +971,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -985,7 +1010,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -1023,7 +1049,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -1061,7 +1088,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -1099,7 +1127,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -1137,7 +1166,8 @@
         "architectural": [
           "industrial"
         ]
-      }
+      },
+      "placement_rule_id": "slot/roof_default"
     }
   ]
 }

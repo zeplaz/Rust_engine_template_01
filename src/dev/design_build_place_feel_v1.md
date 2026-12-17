@@ -73,6 +73,17 @@ One cursor. No second sprite.
 
 ---
 
+## Shaping a site
+
+**Design review for future tools.** Keep the surrounding [urban room](plan_town_growth_v1.md#urban-rooms) visible while editing. A player placing a building needs to see its neighbours, the street entrance and the space that will remain.
+
+1. **Inspect.** Point to the frontage, access route and occupied ground. Offer dimensions, clearance and the source of a conflict on demand.
+2. **Shape.** Compare moving a footprint, bending a route or resizing a lot. Show the snapped edge, affected ground and any lost connection as the player adjusts. Keep the handle and the destination clear of the tray.
+3. **Decide.** Let the player revise or cancel without cost before commit. State irreversible effects and known costs. Distinguish a visual suggestion from a construction restriction.
+4. **Observe.** Compare the committed outline with the preview. Follow actual arrivals, queues and available space through a later cycle. A successful placement alone cannot prove a usable layout.
+
+Review with a compact street, a river edge and a yard extension. Include a deliberately empty gap. The player should be able to keep it open without fighting repeated automatic placement. Record missing controls as proposals. Preview stays read-only.
+
 ## 5. Out of scope
 
 Two-click input FSM, pixel pipeline, scan debug, orchestrator dashboard, grammar-label tests, fire shader tests.

@@ -1,0 +1,198 @@
+"""Responsive bay editor. The plan stays interactive while the shaded view renders."""
+from dataclasses import asdict
+import tkinter as tk
+
+from rust_engine_mcp.study_geometry import resolved_features, entrance_sides
+
+from .study_damage import damaged_heights
+
+SYMBOL = {"Vent":"V","AC":"AC","Tank":"T","Lamp":"L","Transformer":"TR","Smokestack":"S","Door":"D"}
+ZONE = {"Utility room":"#bf9bf6","Storage":"#e0ac73","Workshop":"#99c3ff","Reinforced":"#f19bb1"}
+ICON = "#ffe390"
+DOOR = "#ffbd50"
+
+
+def mix(a, b, t):
+    """Blend two #rrggbb colours; t is the share of b."""
+    ca = [int(a[i:i+2], 16) for i in (1, 3, 5)]
+    cb = [int(b[i:i+2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x+(y-x)*t):02x}" for x, y in zip(ca, cb))
+
+
+def draw_icon(canvas, kind, cx, cy, r, tags=()):
+    """Plan glyph for one piece of equipment, sized to the cell (r = half width)."""
+    w = max(1, r // 6)
+    if kind == "Tank":
+        canvas.create_oval(cx-r, cy-r, cx+r, cy+r, outline=ICON, width=w+1, tags=tags)
+        canvas.create_line(cx-r*.7, cy, cx+r*.7, cy, fill=ICON, width=w, tags=tags)
+    elif kind == "Smokestack":
+        canvas.create_oval(cx-r, cy-r, cx+r, cy+r, fill=ICON, outline="", tags=tags)
+        canvas.create_oval(cx-r*.5, cy-r*.5, cx+r*.5, cy+r*.5, fill="#2a2f38", outline="", tags=tags)
+    elif kind == "Vent":
+        canvas.create_rectangle(cx-r, cy-r*.8, cx+r, cy+r*.8, outline=ICON, width=w, tags=tags)
+        for k in (-0.4, 0.0, 0.4):
+            canvas.create_line(cx-r*.7, cy+r*k, cx+r*.7, cy+r*k, fill=ICON, width=w, tags=tags)
+    elif kind == "AC":
+        canvas.create_rectangle(cx-r, cy-r, cx+r, cy+r, outline=ICON, width=w, tags=tags)
+        canvas.create_line(cx-r*.7, cy-r*.7, cx+r*.7, cy+r*.7, fill=ICON, width=w, tags=tags)
+        canvas.create_line(cx-r*.7, cy+r*.7, cx+r*.7, cy-r*.7, fill=ICON, width=w, tags=tags)
+    elif kind == "Transformer":
+        canvas.create_rectangle(cx-r, cy-r, cx+r, cy+r, outline=ICON, width=w, tags=tags)
+        canvas.create_line(cx+r*.2, cy-r*.8, cx-r*.35, cy+r*.05, cx+r*.3, cy+r*.05, cx-r*.2, cy+r*.8,
+                           fill=ICON, width=w+1, tags=tags)
+    elif kind == "Lamp":
+        canvas.create_oval(cx-r*.45, cy-r*.45, cx+r*.45, cy+r*.45, fill=ICON, outline="", tags=tags)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            canvas.create_line(cx+dx*r*.65, cy+dy*r*.65, cx+dx*r, cy+dy*r, fill=ICON, width=w, tags=tags)
+    elif kind == "Door":
+        canvas.create_rectangle(cx-r*.55, cy-r, cx+r*.55, cy+r, fill=DOOR, outline="", tags=tags)
+        canvas.create_oval(cx+r*.15, cy, cx+r*.35, cy+r*.2, fill="#2a2f38", outline="", tags=tags)
+    else:
+        canvas.create_text(cx, cy, text=SYMBOL.get(kind, "?"), fill=ICON, font=("Segoe UI", 9, "bold"), tags=tags)
+
+
+class PlanCanvas(tk.Canvas):
+    def __init__(self, parent, paint):
+        super().__init__(parent, bg="#111c29", highlightthickness=0, width=160, height=160, cursor="crosshair")
+        self.paint = paint
+        self.study = None
+        self.cursor = (0,0)
+        self.bind("<Configure>", self.draw)
+        self.bind("<Button-1>", self.click)
+        self.bind("<Button-3>", self.click)
+        self.bind("<Motion>", self.hover)
+        self.bind("<Leave>",lambda _:self.delete("hover"))
+        self.bind("<Key>", self.key)
+        self.configure(takefocus=True)
+
+    def update_plan(self, study, brush, damage="Intact"):
+        self.study,self.brush,self.damage = study,brush,damage
+        self.heights = study.heights()
+        # Preview only: floors left after the engine's damage pattern for this stage.
+        self.standing = damaged_heights(self.heights,damage) if damage!="Intact" else self.heights
+        rules = asdict(study)
+        self.props = resolved_features(self.heights,rules)
+        self.entries = entrance_sides(self.heights,rules)
+        self.zones = {(x,y):z for x,y,z in study.zones}
+        self.draw()
+
+    def draw(self, event=None):
+        if self.study is None:
+            return
+        self.delete("all")
+        w,h = self.winfo_width(),self.winfo_height()
+        nx,ny = self.study.width,self.study.depth
+        p = max(1,min((w-24)//nx,(h-150)//ny))
+        ox,oy = (w-p*nx)//2, (h-p*ny)//2-22
+        self.grid_box = ox,oy,p
+        self.create_text(12,16,text=f"PLAN    {nx} × {ny} bays    ·    {nx*4} × {ny*4} m",fill="#70e0c3",anchor="w",font=("Segoe UI",9,"bold"))
+        self.create_text(w/2,oy-12,text=f"{nx*4} m",fill="#b6c6dc")
+        used_features, used_zones, lost = set(), set(), False
+        for x in range(nx):
+            for y in range(ny):
+                i,j = ox+x*p,oy+y*p
+                n = self.heights.get((x,y),0)
+                feature = self.props.get((x,y))
+                zone = self.zones.get((x,y))
+                fill = "#263449" if not n else f"#1b{66+n*7:02x}{89+n*7:02x}"
+                if n and zone:
+                    fill = mix(fill, ZONE[zone], .45)
+                self.create_rectangle(i,j,i+p,j+p,fill=fill,outline="#101923")
+                if not n:
+                    continue
+                if zone:
+                    used_zones.add(zone)
+                    self.create_rectangle(i+2,j+2,i+p-2,j+p-2,outline=ZONE[zone],width=2 if p>=20 else 1)
+                left = self.standing.get((x,y),n)
+                if left<n:
+                    lost = True
+                    # Red band = share of floors lost at this damage stage.
+                    self.create_rectangle(i+1,j+1,i+p-1,j+1+(p-2)*(n-left)/n,fill="#8f2d2d",outline="")
+                text = str(n) if left==n else f"{left}/{n}"
+                if feature:
+                    used_features.add(feature)
+                    if p>=25:
+                        # Equipment owns the cell centre; the floor count moves to the corner.
+                        draw_icon(self,feature,i+p/2,j+p/2+2,int(p*.28))
+                        self.create_text(i+4,j+2,text=text,anchor="nw",fill="white",font=("Segoe UI",9,"bold"))
+                    else:
+                        self.create_oval(i+1,j+1,i+5,j+5,fill=ICON,outline="")
+                elif p>=12:
+                    self.create_text(i+p/2,j+p/2,text=text,fill="white",font=("Segoe UI",min(13,max(9,p//2)),"bold"))
+                side = self.entries.get((x,y))
+                if side is not None:
+                    a,b = p*.2,p*.8
+                    line = ((p-2,a,p-2,b),(a,p-2,b,p-2),(2,a,2,b),(a,2,b,2))[side]
+                    self.create_line(i+line[0],j+line[1],i+line[2],j+line[3],fill=DOOR,width=4)
+        # Each group is the width of one gameplay tile if aligned at local origin.
+        for x in range(4,nx,4):
+            self.create_line(ox+x*p,oy,ox+x*p,oy+ny*p,fill="#8da6bd",dash=(3,4))
+        for y in range(4,ny,4):
+            self.create_line(ox,oy+y*p,ox+nx*p,oy+y*p,fill="#8da6bd",dash=(3,4))
+        self.create_text(w/2,oy+p*ny+12,text="STREET",fill="#ffce83")
+        self.legend(w,oy+p*ny+34,used_features,used_zones,lost)
+        info = self.brush+" brush" + ("" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
+        self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info")
+
+    def legend(self, w, y, features, zones, lost):
+        """Key for what this plan shows: entrances, painted tags, equipment and damage."""
+        items = [("door", "Entrance")]
+        items += [("zone", z) for z in ZONE if z in zones]
+        items += [("icon", k) for k in SYMBOL if k in features and k != "Door"]
+        if "Door" in features:
+            items.append(("icon", "Door"))
+        if lost:
+            items.append(("lost", "Floors lost"))
+        x = 14
+        for kind, name in items:
+            width = 26 + 7*len(name)
+            if x + width > w - 8:
+                x, y = 14, y + 18
+            if kind == "door":
+                self.create_line(x, y, x+12, y, fill=DOOR, width=4, tags="legend")
+            elif kind == "zone":
+                self.create_rectangle(x, y-6, x+12, y+6, fill=mix("#1b8aa9", ZONE[name], .45),
+                                      outline=ZONE[name], width=2, tags="legend")
+            elif kind == "lost":
+                self.create_rectangle(x, y-6, x+12, y+6, fill="#8f2d2d", outline="", tags="legend")
+            else:
+                draw_icon(self, name, x+6, y, 6, tags="legend")
+            self.create_text(x+18, y, text=name, anchor="w", fill="#c7d9ef", font=("Segoe UI", 9), tags="legend")
+            x += width
+
+    def cell(self,event):
+        ox,oy,p = self.grid_box
+        x,y = (event.x-ox)//p,(event.y-oy)//p
+        if 0<=x<self.study.width and 0<=y<self.study.depth:
+            return x,y
+
+    def describe(self):
+        x,y = self.cursor
+        ox,oy,p = self.grid_box
+        self.delete("hover")
+        self.create_rectangle(ox+x*p,oy+y*p,ox+(x+1)*p,oy+(y+1)*p,outline="#70e0c3",width=2,tags="hover")
+        info = [f"{x+1}, {y+1}",f"{self.heights.get(self.cursor,0)} floors",
+                self.props.get(self.cursor),self.zones.get(self.cursor)]
+        self.itemconfigure("info",text="  ·  ".join(filter(None,info)))
+
+    def hover(self,event):
+        cell = self.cell(event)
+        if cell is not None:
+            self.cursor = cell
+            self.describe()
+
+    def click(self,event):
+        cell = self.cell(event)
+        if cell is not None:
+            self.focus_set()
+            self.cursor = cell
+            self.paint(*cell, event.num==3)
+            self.describe()
+
+    def key(self,event):
+        dx,dy = {"Left":(-1,0),"Right":(1,0),"Up":(0,-1),"Down":(0,1)}.get(event.keysym,(0,0))
+        self.cursor = (min(self.study.width-1,max(0,self.cursor[0]+dx)),
+                       min(self.study.depth-1,max(0,self.cursor[1]+dy)))
+        if event.keysym in ("space","Return","Delete","BackSpace"):
+            self.paint(*self.cursor,event.keysym in ("Delete","BackSpace"))
+        self.describe()

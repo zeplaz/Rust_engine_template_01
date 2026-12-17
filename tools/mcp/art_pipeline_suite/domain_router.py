@@ -77,25 +77,28 @@ FLOW_VERBS_BY_LANE: dict[str, tuple[tuple[str, str], ...]] = {
 # is dropped. Terminal steps (atlas) have no further advance verb.
 NEXT_ACTION_BY_LANE: dict[str, dict[str, tuple[str, str | None]]] = {
     ArtDomain.BUILDINGS.value: {
+        "param_frame": ("Edit and export the frame before opening Massing.", None),
+        "massing": ("Export a frame, pilot or custom grid to inspect the volume.", None),
+        "dashboard": ("Review the report for your latest export.", None),
         "catalog": ("Send your selected module to the Assembly step.", "send_to_assembly"),
         "assembly": ("Assign materials, then run the ship check before you bake.", None),
-        "materials": ("Browse effects or continue to Assembly for ship authority.", None),
+        "materials": ("Choose a finish and assign it in Assembly.", None),
         "effects": (
-            "Assign honest EffectSpecs to scenario markers, then continue to Assembly.",
+            "Inspect effect settings before linking a marker.",
             None,
         ),
         "variants": ("Bake your variants into tiles on the Atlas step.", "bake_variants"),
         "atlas": ("Pack the tiles into the ship atlas.", "pack_atlas"),
     },
     ArtDomain.LANDSCAPE.value: {
-        "presets": ("Generate the layout from your selected preset.", "generate_grammar"),
-        "grammar": ("Bake the vegetation states into tiles.", "bake_states"),
-        "states": ("Bake the vegetation states into tiles.", "bake_states"),
+        "presets": ("Check the preset and inspect its layout.", "generate_grammar"),
+        "grammar": ("Validate states and open the sample batch.", "bake_states"),
+        "states": ("Validate states and open the sample batch.", "bake_states"),
         "atlas": ("Pack the tiles into the landscape atlas.", "pack_lg5_atlas"),
     },
     ArtDomain.VEHICLES.value: {
         "families": ("Select a vehicle family, then open Workspace.", "open_workspace"),
-        "workspace": ("Inspect atlas_meta and sheet preview; promote via registry later.", None),
+        "workspace": ("Check the sheet and metadata before promotion.", None),
     },
 }
 
@@ -104,8 +107,8 @@ FLOW_VERB_LABELS: dict[str, str] = {
     "send_to_assembly": "Send to Assembly",
     "bake_variants": "Bake variants",
     "pack_atlas": "Pack atlas",
-    "generate_grammar": "Generate layout",
-    "bake_states": "Bake states",
+    "generate_grammar": "Check layout",
+    "bake_states": "Prepare sample",
     "pack_lg5_atlas": "Pack landscape atlas",
     "refresh_families": "Refresh families",
     "open_workspace": "Open workspace",
@@ -303,9 +306,9 @@ def clear_cross_lane_selection(state: SuiteState, lane: str) -> None:
     elif norm == ArtDomain.VEHICLES.value:
         state.selected_module_id = None
         state.selected_module_ids = []
-        state.selected_landscape_preset_id = None
+        state.select_landscape_preset(None)
     else:
-        state.selected_landscape_preset_id = None
+        state.select_landscape_preset(None)
         state.selected_vehicle_family_id = None
 
 
@@ -326,6 +329,11 @@ def save_active_lane(lane: str, *, repo: Path | None = None) -> dict[str, Any]:
     path = root / PREFS_REL
     path.parent.mkdir(parents=True, exist_ok=True)
     norm = normalize_lane(lane)
-    body = {"active_lane": norm, "art_domain": norm}
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        old = {}
+    body = old if isinstance(old, dict) else {}
+    body.update(active_lane=norm, art_domain=norm)
     path.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
     return body

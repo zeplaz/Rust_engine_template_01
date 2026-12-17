@@ -1,18 +1,38 @@
-"""Vehicles lane — Workspace tab. Preview + promote notes for selected family."""
+"""Vehicles lane — Workspace tab. Status, tags, generation history and promotion checks for one family.
+
+Headless helpers (no Tk) carry all logic; the panel only renders their output:
+
+- ``VEHICLE_TAG_VOCAB`` / ``vehicle_sheet_tags`` / ``vehicle_tag_vocabulary_audit`` — artist labels for
+  load, lighting and glow tags (no raw snake_case on screen)
+- ``vehicle_generation_history`` — provenance, seed, grammar massing in metres, sheet lineage, reuse, gaps
+- ``vehicle_promotion_checks`` — gate list (pass / warn / fail / skip) + verdict; the engine reads only
+  families whose verdict is not Blocked
+- ``vehicle_game_read_notes`` — promote-down / bubble-up lines (what the game cannot show yet)
+"""
 
 from __future__ import annotations
 
-import json
+import hashlib
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
-from typing import Callable
+from typing import Any, Callable
 
 from rust_engine_mcp.paths import repo_root
 
-from .aps_theme import COLOR_MUTED, FONT_HINT, FONT_UI_BOLD, GAP_MD
+from .aps_theme import COLOR_MUTED, FONT_HINT, FONT_MONO_SMALL, FONT_UI_BOLD, GAP_MD
 from .state import SuiteState
-from .vehicle_families_panel import discover_vehicle_families
+from .vehicle_families_panel import (
+    ENGINE_STATES,
+    grammar_expected_spread,
+    load_vehicle_catalog,
+    load_vehicle_family_spec,
+    load_vehicle_grammar_summary,
+    massing_qc_line,
+    vehicle_family_rows,
+    vehicle_job_status,
+    vehicle_massing_qc,
+)
 
 try:
     from PIL import Image, ImageTk
@@ -20,9 +40,284 @@ except ImportError:  # pragma: no cover — preview soft-fails without Pillow
     Image = None  # type: ignore
     ImageTk = None  # type: ignore
 
+# ---------------------------------------------------------------- tag vocabulary
+
+# tag_id → (artist label, one-line context). Glow tags are keyed by emission band.
+VEHICLE_TAG_VOCAB: dict[str, tuple[str, str]] = {
+    "load_empty": ("Empty", "No cargo — the truck returns or waits for a pickup."),
+    "load_full": ("Loaded", "Carrying cargo — players read a delivery under way."),
+    "light_midday": ("Midday", "Neutral daylight sheet."),
+    "light_night": ("Night", "Night sheet — headlights and cab glow."),
+    "glow_off": ("No glow", "No emissive lights on this sheet."),
+    "glow_engine": ("Engine glow", "Night emission level the engine ships (about 3–4)."),
+    "glow_strong": ("Strong glow · off-catalog", "Bright study sheet; kept in the spec, not shipped."),
+    "status_authored": ("Authored", "Own sheet drawn for this state."),
+    "status_reused": ("Reused", "Copied from another sheet until this state is drawn."),
+    "engine_on": ("In engine", "The engine catalog loads this sheet."),
+    "engine_off": ("Studio only", "Pinned in the spec; the engine never loads it."),
+}
+
+GLOW_STRONG_MIN = 8.0
+
+
+def vehicle_sheet_tag_ids(sheet: dict[str, Any]) -> list[str]:
+    emission = float(sheet.get("emission_level") or 0.0)
+    if emission <= 0.0:
+        glow = "glow_off"
+    elif emission >= GLOW_STRONG_MIN:
+        glow = "glow_strong"
+    else:
+        glow = "glow_engine"
+    return [
+        f"load_{sheet['load']}",
+        f"light_{sheet['lighting']}",
+        glow,
+        f"status_{sheet.get('status', 'authored')}",
+        "engine_on" if sheet.get("engine_catalog") else "engine_off",
+    ]
+
+
+def vehicle_tag_label(tag_id: str) -> str:
+    return VEHICLE_TAG_VOCAB.get(tag_id, (tag_id.replace("_", " ").capitalize(), ""))[0]
+
+
+def vehicle_sheet_tags(sheet: dict[str, Any]) -> list[tuple[str, str]]:
+    """``[(label, hint), …]`` for one spec sheet — what the chips/tooltips show."""
+    out = []
+    for tid in vehicle_sheet_tag_ids(sheet):
+        label, hint = VEHICLE_TAG_VOCAB.get(tid, (vehicle_tag_label(tid), ""))
+        out.append((label, hint))
+    return out
+
+
+def vehicle_tag_vocabulary_audit(spec: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Every tag the spec produces has an artist label + hint, and no label is raw snake_case."""
+    if spec is None:
+        spec = load_vehicle_family_spec() or {}
+    used: set[str] = set()
+    for fam in spec.get("families", []):
+        for sh in fam.get("sheets", []):
+            used.update(vehicle_sheet_tag_ids(sh))
+    missing = sorted(t for t in used if t not in VEHICLE_TAG_VOCAB)
+    snake = sorted(t for t, (label, _h) in VEHICLE_TAG_VOCAB.items() if "_" in label)
+    no_hint = sorted(t for t, (_l, hint) in VEHICLE_TAG_VOCAB.items() if not hint.strip())
+    return {
+        "used": sorted(used),
+        "missing": missing,
+        "snake_case_labels": snake,
+        "missing_hints": no_hint,
+        "green": not (missing or snake or no_hint),
+    }
+
+
+# ---------------------------------------------------------------- generation history
+
+
+def vehicle_generation_history(
+    family_id: str,
+    *,
+    spec: dict[str, Any] | None = None,
+    repo: Path | None = None,
+    jobs_dir: Path | None = None,
+) -> list[str]:
+    """Read-only lineage lines, newest decision last."""
+    root = repo or repo_root()
+    if spec is None:
+        spec = load_vehicle_family_spec(repo=root) or {}
+    fam = next((f for f in spec.get("families", []) if f["family_id"] == family_id), None)
+    lines: list[str] = []
+    grammar = load_vehicle_grammar_summary(family_id, repo=root)
+    if grammar:
+        dims = " × ".join(
+            f"{grammar[k]:.1f} m" for k in ("length_m", "width_m", "height_m") if grammar[k] is not None
+        )
+        wheels = f", {grammar['wheels']} wheels" if grammar.get("wheels") else ""
+        lines.append(f"Grammar seed {grammar['seed']} · massing {dims}{wheels} ({grammar['path']})")
+    else:
+        lines.append("No vehicle grammar file — massing proportions unknown")
+    if fam is None:
+        lines.append("Not in the family spec — no pinned sheets, no provenance")
+        return lines
+    prov = {"legacy_prebaked": "Legacy pre-baked sheets", "keyframe_pack_rebake": "Keyframe-pack re-bake"}
+    seed = spec.get("seed")
+    lines.append(
+        f"{prov.get(spec.get('provenance'), spec.get('provenance'))} · "
+        + (f"render seed {seed}" if seed is not None else "no render seed recorded; identity pinned by sha256")
+    )
+    for sh in fam.get("sheets", []):
+        tags = ", ".join(label for label, _h in vehicle_sheet_tags(sh))
+        lines.append(f"Sheet {Path(sh['path']).name} · {tags} · sha {sh['sha256'][:10]}")
+    for r in fam.get("engine_reuse", []):
+        lines.append(
+            f"Engine reuses {r['reuses_variant']} for {vehicle_tag_label('load_' + r['load'])} · "
+            f"{vehicle_tag_label('light_' + r['lighting'])}"
+        )
+    job = vehicle_job_status(family_id, jobs_dir=jobs_dir)
+    lines.append(f"Bake job: {job['label']}")
+    for gap in spec.get("gaps", []):
+        if gap.startswith(family_id) or f" {family_id} " in f" {gap} ":
+            lines.append(f"Open gap: {gap}")
+    return lines
+
+
+# ---------------------------------------------------------------- promotion checks
+
+CHECK_ORDER = (
+    "in_spec",
+    "sheets_pinned",
+    "massing_qc",
+    "atlas_meta",
+    "engine_bound",
+    "catalog_matches_spec",
+    "own_art",
+    "off_catalog_excluded",
+    "load_visible",
+    "night_read",
+)
+
+CHECK_LABELS = {
+    "in_spec": "Family has a spec entry",
+    "sheets_pinned": "Sheets on disk match pinned sha256",
+    "massing_qc": "Massing QC (grid, facings, silhouette)",
+    "atlas_meta": "atlas_meta validates",
+    "engine_bound": "Engine catalog binds all four states",
+    "catalog_matches_spec": "Engine catalog matches the spec",
+    "own_art": "Uses its own art (not a stand-in)",
+    "off_catalog_excluded": "Studio-only sheets stay out of the engine",
+    "load_visible": "Loaded state has its own sheet",
+    "night_read": "Night state has its own sheet",
+}
+
+
+def _check(cid: str, status: str, detail: str) -> dict[str, str]:
+    return {"id": cid, "label": CHECK_LABELS[cid], "status": status, "detail": detail}
+
+
+def vehicle_promotion_checks(family_id: str, *, repo: Path | None = None) -> dict[str, Any]:
+    """Promotion gate for one family.
+
+    ``verdict`` ∈ Blocked | Promoted with gaps | Promoted. Any ``fail`` blocks; ``warn`` = player-visible
+    gap the engine papers over with reuse. Checks after a failed prerequisite are ``skip``.
+    """
+    from rust_engine_mcp.validators.atlas_meta import validate_atlas_meta_v2
+
+    root = repo or repo_root()
+    spec = load_vehicle_family_spec(repo=root) or {}
+    catalog = load_vehicle_catalog(spec, repo=root)
+    fam = next((f for f in spec.get("families", []) if f["family_id"] == family_id), None)
+    cat = catalog.get(family_id)
+    row = next((r for r in vehicle_family_rows(repo=root) if r["family_id"] == family_id), None)
+    checks: list[dict[str, str]] = []
+
+    if fam is None:
+        checks.append(_check("in_spec", "fail", "Add a family entry with pinned sheets before promotion."))
+    else:
+        checks.append(_check("in_spec", "pass", f"{len(fam['sheets'])} sheet(s) pinned"))
+
+    if fam is not None:
+        bad = []
+        for sh in fam["sheets"]:
+            p = root / sh["path"]
+            if not p.is_file():
+                bad.append(f"{Path(sh['path']).name} missing")
+            elif hashlib.sha256(p.read_bytes()).hexdigest() != sh["sha256"]:
+                bad.append(f"{Path(sh['path']).name} changed on disk")
+        checks.append(_check("sheets_pinned", "fail" if bad else "pass", "; ".join(bad) or "all match"))
+        qc = vehicle_massing_qc(
+            fam, repo=root, expected_spread=grammar_expected_spread(load_vehicle_grammar_summary(family_id, repo=root))
+        )
+        checks.append(_check("massing_qc", qc["status"], massing_qc_line(qc)))
+        rep = validate_atlas_meta_v2(root / fam["atlas_meta"])
+        checks.append(
+            _check("atlas_meta", "pass" if rep.status == "passed" else "fail", str(rep.summary or rep.status))
+        )
+    else:
+        for cid in ("sheets_pinned", "massing_qc", "atlas_meta"):
+            checks.append(_check(cid, "skip", "needs a spec entry"))
+
+    if cat is None:
+        checks.append(_check("engine_bound", "fail", "Not in vehicle_atlas_catalog.ron"))
+    else:
+        have = set(cat["sheets"])
+        missing = [f"{a}/{b}" for a, b in ENGINE_STATES if (a, b) not in have]
+        checks.append(_check("engine_bound", "fail" if missing else "pass", ", ".join(missing) or "4/4 states"))
+
+    if fam is not None and cat is not None:
+        expected = {(s["load"], s["lighting"]): s["path"] for s in fam["sheets"] if s["engine_catalog"]}
+        by_variant = {s["variant"]: s["path"] for s in fam["sheets"]}
+        for r in fam.get("engine_reuse", []):
+            expected[(r["load"], r["lighting"])] = by_variant.get(r["reuses_variant"], "?")
+        diff = [f"{a}/{b}" for (a, b), p in expected.items() if cat["sheets"].get((a, b)) != p]
+        checks.append(_check("catalog_matches_spec", "fail" if diff else "pass", ", ".join(diff) or "agrees"))
+    else:
+        checks.append(_check("catalog_matches_spec", "skip", "needs spec and engine entries"))
+
+    stand_in = (row or {}).get("stand_in_of")
+    if stand_in:
+        checks.append(_check("own_art", "fail", f"Borrows {stand_in} sheets until its own art is baked"))
+    elif fam is not None:
+        checks.append(_check("own_art", "pass", "sheets live in its own folder"))
+    else:
+        checks.append(_check("own_art", "skip", "needs a spec entry"))
+
+    if fam is not None:
+        off = {s["path"] for s in fam["sheets"] if not s["engine_catalog"]}
+        leaked = sorted(Path(p).name for p in off & set((cat or {}).get("sheets", {}).values()))
+        checks.append(
+            _check("off_catalog_excluded", "fail" if leaked else "pass", ", ".join(leaked) or f"{len(off)} kept out")
+        )
+        reused = {(r["load"], r["lighting"]) for r in fam.get("engine_reuse", [])}
+        full_reused = sorted(f"{a}/{b}" for a, b in reused if a == "full")
+        night_reused = sorted(f"{a}/{b}" for a, b in reused if b == "night")
+        checks.append(
+            _check(
+                "load_visible",
+                "warn" if full_reused else "pass",
+                f"reuses another sheet for {', '.join(full_reused)} — players cannot see cargo"
+                if full_reused
+                else "empty and loaded differ",
+            )
+        )
+        checks.append(
+            _check(
+                "night_read",
+                "warn" if night_reused else "pass",
+                f"reuses another sheet for {', '.join(night_reused)} — no lights at night"
+                if night_reused
+                else "own night sheets",
+            )
+        )
+    else:
+        for cid in ("off_catalog_excluded", "load_visible", "night_read"):
+            checks.append(_check(cid, "skip", "needs a spec entry"))
+
+    statuses = {c["status"] for c in checks}
+    verdict = "Blocked" if "fail" in statuses else ("Promoted with gaps" if "warn" in statuses else "Promoted")
+    return {"family_id": family_id, "verdict": verdict, "checks": checks}
+
+
+def vehicle_game_read_notes(promotion: dict[str, Any]) -> list[str]:
+    """Promote-down / bubble-up lines derived from the gate (studio ⇄ game balance)."""
+    by_id = {c["id"]: c for c in promotion["checks"]}
+    notes: list[str] = []
+    if by_id.get("load_visible", {}).get("status") == "warn":
+        notes.append(
+            "Bubble up: the game tracks cargo load, but this family shows no difference — author a loaded sheet."
+        )
+    if by_id.get("night_read", {}).get("status") == "warn":
+        notes.append("Bubble up: night convoys read as daytime — author a night sheet.")
+    if by_id.get("own_art", {}).get("status") == "fail":
+        notes.append("Bubble up: the game spawns this unit kind but draws borrowed art — bake its own family.")
+    if promotion["verdict"] == "Promoted":
+        notes.append("Promote down: all four load × light states ship — check them on trucks in play.")
+    return notes
+
+
+# ---------------------------------------------------------------- Tk panel
+
 
 class VehicleWorkspacePanel(ttk.Frame):
-    """Workspace for the selected vehicle family: meta JSON + optional sheet preview."""
+    """Workspace for the selected vehicle family: status, tags, history, promotion gate, preview."""
 
     def __init__(
         self,
@@ -36,6 +331,7 @@ class VehicleWorkspacePanel(ttk.Frame):
         self.state = state
         self._on_log = on_log or (lambda _l: None)
         self._photo = None
+        self.last_promotion: dict[str, Any] | None = None
 
         head = ttk.Frame(self)
         head.pack(fill=tk.X, padx=GAP_MD, pady=(GAP_MD, 4))
@@ -43,28 +339,39 @@ class VehicleWorkspacePanel(ttk.Frame):
         ttk.Button(head, text="Reload selection", command=self.refresh).pack(side=tk.RIGHT)
 
         self._title = tk.StringVar(value="No family selected — pick one in Families.")
-        ttk.Label(self, textvariable=self._title, font=FONT_HINT, wraplength=520).pack(
-            anchor=tk.W, padx=GAP_MD
-        )
+        ttk.Label(self, textvariable=self._title, font=FONT_HINT, wraplength=560).pack(anchor=tk.W, padx=GAP_MD)
+        self._status = tk.StringVar(value="")
+        ttk.Label(self, textvariable=self._status, font=FONT_HINT, wraplength=560).pack(anchor=tk.W, padx=GAP_MD)
 
         body = ttk.Frame(self)
         body.pack(fill=tk.BOTH, expand=True, padx=GAP_MD, pady=4)
 
         left = ttk.Frame(body)
         left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        ttk.Label(left, text="atlas_meta.json", font=FONT_UI_BOLD).pack(anchor=tk.W)
-        self._meta = tk.Text(left, height=18, width=56, wrap=tk.NONE)
-        self._meta.pack(fill=tk.BOTH, expand=True, pady=(2, 0))
+        ttk.Label(left, text="Promotion checks", font=FONT_UI_BOLD).pack(anchor=tk.W)
+        self._checks = ttk.Treeview(left, columns=("check", "result", "detail"), show="headings", height=10)
+        for col, text, width in (("check", "Check", 200), ("result", "Result", 60), ("detail", "Detail", 260)):
+            self._checks.heading(col, text=text)
+            self._checks.column(col, width=width, stretch=col == "detail")
+        self._checks.pack(fill=tk.BOTH, expand=True, pady=(2, 4))
+        ttk.Label(left, text="Generation history", font=FONT_UI_BOLD).pack(anchor=tk.W)
+        self._history = tk.Text(left, height=9, width=64, wrap=tk.WORD, font=FONT_MONO_SMALL)
+        self._history.pack(fill=tk.BOTH, expand=True, pady=(2, 0))
 
         right = ttk.Frame(body)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(GAP_MD, 0))
         ttk.Label(right, text="Sheet preview", font=FONT_UI_BOLD).pack(anchor=tk.W)
         self._canvas = tk.Label(right, text="(no preview)", foreground=COLOR_MUTED)
         self._canvas.pack(fill=tk.BOTH, expand=True, pady=(2, 0))
+        self._tags = tk.StringVar(value="")
+        ttk.Label(right, textvariable=self._tags, font=FONT_HINT, wraplength=300).pack(anchor=tk.W, pady=(4, 0))
 
+        self._notes = tk.StringVar(value="")
+        ttk.Label(self, textvariable=self._notes, font=FONT_HINT, wraplength=560).pack(anchor=tk.W, padx=GAP_MD)
         ttk.Label(
             self,
-            text="Ship path: promote atlas → engine registry → truck_view bind (PLAN-ARTIST-STUDIO-VEHICLE-REFINE V2).",
+            text="Ship path: spec → atlas_meta → vehicle_atlas_catalog.ron → truck_view bind. "
+            "The engine loads only catalog sheets; Blocked families stay out.",
             font=FONT_HINT,
             foreground=COLOR_MUTED,
             wraplength=560,
@@ -72,48 +379,60 @@ class VehicleWorkspacePanel(ttk.Frame):
 
         self.refresh()
 
+    def _clear(self) -> None:
+        self._status.set("")
+        self._tags.set("")
+        self._notes.set("")
+        self._history.delete("1.0", tk.END)
+        for iid in self._checks.get_children():
+            self._checks.delete(iid)
+        self._canvas.configure(image="", text="(no preview)")
+        self._photo = None
+        self.last_promotion = None
+
     def refresh(self) -> None:
+        self._clear()
         family_id = self.state.selected_vehicle_family_id
         if not family_id:
             self._title.set("No family selected — pick one in Families.")
-            self._meta.delete("1.0", tk.END)
-            self._canvas.configure(image="", text="(no preview)")
-            self._photo = None
+            return
+        row = next((r for r in vehicle_family_rows() if r["family_id"] == family_id), None)
+        if row is None:
+            self._title.set(f"{family_id} — not found on disk, in the spec or in the engine catalog")
             return
 
-        fams = discover_vehicle_families()
-        fam = next((f for f in fams if f["family_id"] == family_id), None)
-        if not fam:
-            self._title.set(f"{family_id} — not found on disk")
-            return
+        promo = vehicle_promotion_checks(family_id)
+        self.last_promotion = promo
+        job = vehicle_job_status(family_id, batch_id=row.get("batch_id"))
+        self._title.set(f"{family_id} · {row['kind']} · {promo['verdict']}")
+        self._status.set(f"{row['stage_label']} · job: {job['label']}")
+        word = {"pass": "Pass", "warn": "Review", "fail": "Fail", "skip": "—"}
+        for c in promo["checks"]:
+            self._checks.insert("", tk.END, iid=c["id"], values=(c["label"], word[c["status"]], c["detail"]))
+        self._history.insert("1.0", "\n".join(vehicle_generation_history(family_id)))
+        self._notes.set("\n".join(vehicle_game_read_notes(promo)))
 
-        root = repo_root()
-        meta_path = root / Path(fam["folder"]) / "atlas_meta.json"
-        self._title.set(f"{family_id} · {fam.get('folder')}")
-        self._meta.delete("1.0", tk.END)
-        if meta_path.is_file():
-            try:
-                raw = meta_path.read_text(encoding="utf-8")
-                pretty = json.dumps(json.loads(raw), indent=2)
-                self._meta.insert("1.0", pretty)
-            except (OSError, json.JSONDecodeError) as exc:
-                self._meta.insert("1.0", f"(read error: {exc})")
-        else:
-            self._meta.insert("1.0", "(no atlas_meta.json)")
+        spec = load_vehicle_family_spec() or {}
+        fam = next((f for f in spec.get("families", []) if f["family_id"] == family_id), None)
+        preview = row.get("atlas_png")
+        if fam and fam.get("sheets"):
+            first = fam["sheets"][0]
+            preview = first["path"]
+            self._tags.set("Tags: " + " · ".join(label for label, _h in vehicle_sheet_tags(first)))
+        self._show_preview(preview)
+        self._on_log(f"vehicles workspace · {family_id} · {promo['verdict']}")
 
-        png_rel = fam.get("atlas_png")
-        png_path = root / png_rel if png_rel else None
-        if png_path and png_path.is_file() and Image is not None and ImageTk is not None:
-            try:
-                img = Image.open(png_path)
-                img.thumbnail((360, 360))
-                self._photo = ImageTk.PhotoImage(img)
-                self._canvas.configure(image=self._photo, text="")
-            except OSError as exc:
-                self._canvas.configure(image="", text=f"preview failed: {exc}")
-                self._photo = None
-        else:
-            hint = "Pillow missing" if Image is None else "no atlas_png"
+    def _show_preview(self, png_rel: str | None) -> None:
+        png_path = repo_root() / png_rel if png_rel else None
+        if not (png_path and png_path.is_file() and Image is not None and ImageTk is not None):
+            hint = "Pillow missing" if Image is None else "no sheet on disk"
             self._canvas.configure(image="", text=f"({hint})")
+            return
+        try:
+            img = Image.open(png_path)
+            img.thumbnail((360, 360))
+            self._photo = ImageTk.PhotoImage(img)
+            self._canvas.configure(image=self._photo, text="")
+        except OSError as exc:
+            self._canvas.configure(image="", text=f"preview failed: {exc}")
             self._photo = None
-        self._on_log(f"vehicles workspace · {family_id}")

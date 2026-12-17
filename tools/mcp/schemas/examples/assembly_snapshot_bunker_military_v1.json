@@ -31,7 +31,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -51,7 +52,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -71,7 +73,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "door_military",
@@ -91,7 +94,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/door_default"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -111,7 +115,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_parapet",
@@ -131,7 +136,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -151,7 +157,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -171,7 +178,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_parapet",
@@ -191,7 +199,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -211,7 +220,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -231,7 +241,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -251,7 +262,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_military_bunker_1u",
@@ -271,7 +283,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_parapet",
@@ -291,7 +304,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "roof_bunker",
@@ -311,7 +325,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -331,7 +346,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -351,7 +367,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -371,7 +388,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -391,7 +409,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -411,7 +430,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -431,7 +451,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -451,7 +472,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -471,7 +493,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -491,7 +514,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -511,7 +535,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -531,7 +556,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -551,7 +577,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_bunker",
@@ -571,7 +598,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     }
   ],
   "written_path": "assets/staging/assemblies/military_6x3_s46_fbad.json"

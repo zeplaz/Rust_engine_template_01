@@ -20,6 +20,7 @@ use bevy::prelude::*;
 
 use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
+use super::power_lights::{BuildingPowerLights, PowerLightState};
 use super::terrain::MeshBuf;
 use super::water_gpu::WaterSheetBound;
 use super::PIXEL_WORLD_RENDER_LAYER;
@@ -447,7 +448,6 @@ pub struct PixelWorldSiteLayer;
 
 #[derive(Default)]
 pub(crate) struct SiteLayerState {
-    key: Option<u64>,
     material: Option<Handle<StandardMaterial>>,
     entity: Option<Entity>,
     /// Kept so remesh replaces the asset in place (no despawn gap → no blink).
@@ -1168,7 +1168,7 @@ fn build_site(
     mask: Option<&super::DestructionMaskBook>,
     column_frac: Option<&[f32]>,
     night_factor: f32,
-    powered: bool,
+    supply: PowerLightState,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -1197,6 +1197,7 @@ fn build_site(
     };
     let (wall, roof, _) = archetype_look(planned.archetype);
     let (frac, tint, dim) = phase_look(site.phase, progress);
+    let powered = supply.window_output() > 0.0;
     let night_dim = crate::render::site_night_dim(night_factor, powered);
     let dim = dim * night_dim;
     // While the shell goes up its ochre blends toward the finished colours (half-way by the end
@@ -1287,23 +1288,35 @@ fn build_site(
     // PG-7: warm window strips on powered buildings after dark.
     let glow = crate::render::window_glow_alpha(night_factor, powered, site.phase);
     if glow > 0.05 {
-        let win = shade([1.0, 0.82, 0.45], 1.0, glow);
-        for t in tiles.iter().take(6) {
-            let (x0, y0) = (t.x as f32 + 0.2, t.y as f32 + 0.15);
-            let (x1, _y1) = (t.x as f32 + 0.8, t.y as f32 + 0.28);
+        // This mesh is opaque. Scale RGB as well as gating geometry at night.
+        let win = shade([1.0, 0.82, 0.45], supply.window_output(), glow);
+        // Keep openings on surviving exterior faces in stable footprint order.
+        let mut remaining = 6;
+        for t in fp.tiles.iter().filter(|t| tiles.contains(t) && !gone(t)) {
             let h = top_of(t);
-            let mid = (lo + h) * 0.55;
-            buf.quad(
-                [
-                    p3(x0, y0, mid),
-                    p3(x1, y0, mid),
-                    p3(x1, y0, mid + 0.22),
-                    p3(x0, y0, mid + 0.22),
-                ],
-                Vec3::Z,
-                [Vec2::ZERO; 4],
-                win,
-            );
+            let mid = lo + (h - lo) * 0.55;
+            for delta in [IVec2::NEG_Y, IVec2::X, IVec2::Y, IVec2::NEG_X] {
+                let adjacent = *t + delta;
+                if tiles.contains(&adjacent) && top_of(&adjacent) >= mid {
+                    continue;
+                }
+                let d = delta.as_vec2();
+                let centre = t.as_vec2() + Vec2::splat(0.5) + d * 0.502;
+                let tangent = Vec2::new(-d.y, d.x) * 0.3;
+                let a = centre - tangent;
+                let b = centre + tangent;
+                let top = (mid + 0.22).min(h);
+                buf.quad(
+                    [p3(a.x, a.y, mid), p3(b.x, b.y, mid), p3(b.x, b.y, top), p3(a.x, a.y, top)],
+                    p3(d.x, d.y, 0.0),
+                    [Vec2::ZERO; 4],
+                    win,
+                );
+                remaining -= 1;
+                if remaining == 0 {
+                    return;
+                }
+            }
         }
     }
 }
@@ -1357,9 +1370,8 @@ fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorl
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_pixel_world_sites(
-    mut commands: Commands,
+    lights: Res<BuildingPowerLights>,
     mode: Option<Res<WorldPresentationMode>>,
     cam: Res<PixelWorldCameraFrame>,
     field: Res<PixelWorldTerrainField>,
@@ -1375,12 +1387,10 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::DestructibleDamage>,
         Option<&crate::construction::SiteStageProgress>,
     )>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut state: Local<SiteLayerState>,
-) {
+    mut previous: Local<Option<u64>>,
+) -> Option<MeshBuf> {
     if !pixel_world_on(&mode, &cam, &field) {
-        return;
+        return None;
     }
     // Per-column remaining height: dams (DW-3) → blast-carved SiteColumnIntegrity → stage pattern
     // (D-1 fallback when fire/flood stamped a ladder without a carve).
@@ -1404,6 +1414,7 @@ pub(crate) fn sync_pixel_world_sites(
     let night_rev = night.as_ref().map_or(0, |n| n.revision);
     let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
     let mut key = mix64(field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev);
+    key = mix64(key ^ lights.revision.rotate_left(17) ^ u64::from(crate::render::night_read_active(night_factor)));
     for (e, planned, site, fp, dam, cols, damage, stage) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
@@ -1419,15 +1430,15 @@ pub(crate) fn sync_pixel_world_sites(
                 ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16),
         );
     }
-    if state.key == Some(key) {
-        return;
+    if *previous == Some(key) {
+        return None;
     }
-    state.key = Some(key);
+    *previous = Some(key);
     let mut buf = MeshBuf::default();
     let mask_ref = mask.as_deref();
     let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
     let dark = night.as_ref().map(|n| n.dark_world_xy.as_slice()).unwrap_or(&[]);
-    for (_, planned, site, fp, dam, cols, damage, stage) in &sites {
+    for (entity, planned, site, fp, dam, cols, damage, stage) in &sites {
         let progress = stage.map_or(0.0, |s| s.progress);
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
         let mut acc = Vec2::ZERO;
@@ -1439,13 +1450,16 @@ pub(crate) fn sync_pixel_world_sites(
         } else {
             acc / fp.tiles.len() as f32
         };
-        let powered = if crate::render::point_near_any(dark, center, 1.6) {
-            false
-        } else if lit.is_empty() {
-            true
-        } else {
-            crate::render::point_near_any(lit, center, 2.5)
-        };
+        let supply = lights.supply(entity).unwrap_or_else(|| {
+            // Sites outside the consumer lamp set retain the district fallback.
+            if crate::render::point_near_any(dark, center, 1.6) {
+                PowerLightState::Unpowered
+            } else if lit.is_empty() || crate::render::point_near_any(lit, center, 2.5) {
+                PowerLightState::Powered
+            } else {
+                PowerLightState::Dark
+            }
+        });
         build_site(
             &mut buf,
             planned,
@@ -1456,19 +1470,30 @@ pub(crate) fn sync_pixel_world_sites(
             mask_ref,
             fr.as_deref(),
             night_factor,
-            powered,
+            supply,
         );
         // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
         if dam.is_some_and(|d| d.powerhouse) {
             let (frac, _, dim) = phase_look(site.phase, progress);
             if frac >= BUILD_FRAC_END && site.phase != SiteConstructionPhase::UnderConstruction {
-                let dim = dim * crate::render::site_night_dim(night_factor, powered);
+                let dim = dim * crate::render::site_night_dim(night_factor, supply.window_output() > 0.0);
                 let integrity = dam.map_or(1.0, |d| d.powerhouse_integrity_01);
                 let dam_top = site_vertical_extent(planned, site, progress, fp.tiles.iter(), field.as_ref()).map_or(0.0, |e| e.1);
                 push_dam_powerhouse(&mut buf, &fp.tiles, field.as_ref(), dim, integrity, dam_top);
             }
         }
     }
+    Some(buf)
+}
+
+pub(crate) fn apply_site_mesh(
+    In(update): In<Option<MeshBuf>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut state: Local<SiteLayerState>,
+) {
+    let Some(buf) = update else { return };
     let material = state
         .material
         .get_or_insert_with(|| {
@@ -2994,10 +3019,47 @@ mod op7_bridge_tests {
 
 #[cfg(test)]
 mod dw3_dam_column_tests {
-    use super::{build_site, power_building_look, MeshBuf, PowerBuildingLook};
+    use super::{build_site, power_building_look, MeshBuf, PowerBuildingLook, PowerLightState};
     use crate::render::pixel_world::PixelWorldTerrainField;
     use crate::strategic::*;
     use bevy::prelude::*;
+
+    #[test]
+    fn windows_follow_supply_and_surviving_exterior_faces() {
+        let mut field = PixelWorldTerrainField::default();
+        field.width = 2;
+        field.height = 1;
+        field.ground = vec![100.0; 2];
+        field.water = vec![f32::NEG_INFINITY; 2];
+        field.class = vec![Default::default(); 2];
+        let site = ConstructionSite {
+            site_id: 1, owner: Entity::PLACEHOLDER, archetype: SiteArchetype::CivilHousing,
+            phase: SiteConstructionPhase::Operational, operational_readiness: 1.0,
+        };
+        let planned = PlannedSite {
+            site_id: SiteId::UNASSIGNED, origin: BuildSiteTile { x: 0, z: 0 },
+            footprint: FootprintTiles { width: 2, depth: 1 }, archetype: site.archetype,
+            layer: LayerType::Surface, catalog_id: None, placement: None,
+        };
+        let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
+        let draw = |supply, night| {
+            let mut buf = MeshBuf::default();
+            build_site(&mut buf, &planned, &site, 1.0, &fp, &field, None, Some(&[1.0, 0.0]), night, supply);
+            buf
+        };
+        let lit = draw(PowerLightState::Powered, 1.0);
+        let short = draw(PowerLightState::Short, 1.0);
+        let dark = draw(PowerLightState::Unpowered, 1.0).colors.len();
+        assert_eq!(draw(PowerLightState::Powered, 0.0).colors.len(), dark);
+        assert_eq!(lit.colors.len(), dark + 16);
+        assert_eq!(lit.positions, short.positions);
+        for i in dark..lit.colors.len() {
+            let [x, y, z] = lit.positions[i];
+            assert!(x < 0.0 || x > 1.0 || z > 0.0 || z < -1.0);
+            assert!(y > 100.0 && y < 101.8);
+            assert_eq!(short.colors[i][0], lit.colors[i][0] * 0.35);
+        }
+    }
 
     /// DW-3: a broken dam column is drawn lower than the intact ones (visible notch).
     #[test]
@@ -3028,7 +3090,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, true);
+            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, PowerLightState::Powered);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3039,7 +3101,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, true);
+            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, PowerLightState::Powered);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))

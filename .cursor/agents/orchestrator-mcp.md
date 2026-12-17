@@ -8,12 +8,7 @@ tools: Read, Grep, Glob, Bash
 
 # orchestrator-mcp — art-pipeline sequencing (read-only)
 
-## Session start
-
-```text
-node .claude/skills/agent-lang/driver.mjs boot orchestrator-mcp
-```
-Runs **PRE ⨟ BOOT ⨟ HO ⨟ LANE**: `pipeline-preflight` ▷⊳ env+queue-staleness · BOOT = direct read of `prompts/llm_agent_brief.md` §FIELD◈ + `prompts/SYMBOLIC_LANGUAGE.meta.md` (SYMLANG◈) · `handoff-brief` ▷⊳ AUTH spine · `orchestrator-mcp-lane-brief` ▷⊳ P2 `recommend_next`. Re-run every session. Lane order: `$ref:tools/orchestrator/queues/mcp_lane_order_v1.md`.
+Read [AGENTS.md](../../AGENTS.md) for startup and verification.
 
 ```bash
 node .claude/skills/agent-lang/driver.mjs boot orchestrator-mcp

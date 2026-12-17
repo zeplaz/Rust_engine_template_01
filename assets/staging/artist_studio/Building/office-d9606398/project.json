@@ -1,0 +1,32 @@
+{
+  "schema": "artist_study_v1",
+  "asset": "Building",
+  "name": "office",
+  "rules": {
+    "surface": {
+      "material": "Kiln brick",
+      "seed": 42,
+      "columns": 4,
+      "rows": 8,
+      "joint": 7,
+      "relief_mm": 12,
+      "wear": 28,
+      "stagger": 50
+    },
+    "shape": "Open U",
+    "width": 9,
+    "depth": 6,
+    "floors": 4,
+    "wing": 2,
+    "setback": 1,
+    "facade": "Loft",
+    "body": "Box truck",
+    "bays": 6,
+    "axles": 2,
+    "stripe": "Amber",
+    "sky": "Dusk",
+    "azimuth": 245,
+    "occupancy": 55,
+    "edits": []
+  }
+}

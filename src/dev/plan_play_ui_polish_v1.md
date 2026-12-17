@@ -54,6 +54,27 @@ One small design system applied everywhere (tokens in `gui/style/` — palette a
   (`Rain 0 mm/h · Wind 4 m/s`, `Power 120 / 180 MW`, `Routes: off`).
 - **Icons**: one icon atlas (the power HUD icon atlas exists) for transport, alerts, weather, power, map, air.
 
+### Affordances and signifiers
+
+An **affordance** is an action the player can take. A **signifier** tells them where and how to take it. Every interactive element needs a discoverable cue before input and a legible result afterwards. Reserve button styling for actions.
+
+| Affordance | Signifier before input | Result or blocked state |
+|---|---|---|
+| Expand or collapse a tray | Visible chevron, labelled tab and keyboard focus outline | Chevron and selected tab reflect the open state. Escape returns focus. |
+| Move or resize a window | Title-bar grip, corner mark and matching pointer | Show bounds while dragging. An invisible hit area alone is insufficient. |
+| Place or cancel a route | Endpoint handles, snap marker, confirm and cancel hints | Preview the affected tiles. Mark invalid segments with a pattern and reason. Confirm submits intent once. |
+| Investigate a saturated route | Queue count and a labelled location link | Focus the affected location. If none is known, show plain text and preserve the camera. |
+
+**UI-7 review.** At each scheduled width in daylight and darkness, ask a reviewer to identify an available action before hovering, explain a disabled action, and predict the result. Try pointer and keyboard. Check focus, selection, pending, rejected and completed states. Distinguish status by shape or text as well as colour. Pair screenshots with an interaction observation because stills cannot prove input or feedback timing.
+
+Follow the [feedback cycles](plan_program_sequence_v1.md#increasing-feedback-cycles) for delayed outcomes. Keep confirmations visible long enough to inspect in the tray when the simulation is accelerated.
+
+### Keep the work area visible
+
+Show enough context to judge the [space being shaped](design_build_place_feel_v1.md#shaping-a-site). Keep the active handle, destination, affected neighbours and route visible together. Use compact labels near the action, with details in the existing tray. Let players dismiss or isolate overlays, pause to inspect and return to the same selection and zoom. Avoid automatic camera moves when an alert arrives.
+
+In UI-7, try editing beside the tray and each screen edge at the narrowest width. A reviewer should be able to trace an entrance and compare two layouts without repeatedly moving panels. Check that hiding an overlay leaves the underlying street, square or yard legible.
+
 ## 2. Slices
 
 | Id | Slice | Size | Accept |

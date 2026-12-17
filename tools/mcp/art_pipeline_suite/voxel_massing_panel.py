@@ -232,30 +232,31 @@ class VoxelMassingPanel(ttk.Frame):
             columns=self._grid_values(),
         )
 
-    def _export(self) -> None:
+    def _export(self) -> bool:
         path = default_massing_path()
         try:
             data = export_massing_preview(path, self._payload())
         except Exception as exc:  # jsonschema.ValidationError or coerce errors
             messagebox.showerror("Massing export", f"Validation failed:\n{exc}")
             self._log(f"Massing: export rejected — {exc}")
-            return
+            return False
         self._log(f"Massing: exported {path} ({len(data['massing_columns'])} columns)")
+        return True
 
-    def _export_param_frame(self) -> None:
+    def _export_param_frame(self) -> bool:
         from rust_engine_mcp.massing_from_param_frame import export_massing_preview_from_param_frame
 
         frame_path = default_param_frame_path()
         if not frame_path.is_file():
             messagebox.showerror("Massing export", f"ParamFrame missing:\n{frame_path}")
-            return
+            return False
         path = default_massing_path()
         try:
             data = export_massing_preview_from_param_frame(path, frame_path)
         except Exception as exc:
             messagebox.showerror("Massing export", f"ParamFrame export failed:\n{exc}")
             self._log(f"Massing: ParamFrame export rejected — {exc}")
-            return
+            return False
         self._seed.delete(0, "end")
         self._seed.insert(0, str(data.get("seed", 0)))
         pid = data.get("pilot_id")
@@ -265,14 +266,15 @@ class VoxelMassingPanel(ttk.Frame):
             f"Massing: ParamFrame → {path} ({len(data['massing_columns'])} columns, "
             f"frame={data.get('param_frame_id')})"
         )
+        return True
 
-    def _export_pilot(self) -> None:
+    def _export_pilot(self) -> bool:
         from rust_engine_mcp.massing_from_pilot import export_massing_preview_from_pilot
 
         pilot_id = (self._pilot.get() or "").strip()
         if not pilot_id:
             messagebox.showerror("Massing export", "Select a catalog pilot.")
-            return
+            return False
         path = default_massing_path()
         try:
             data = export_massing_preview_from_pilot(
@@ -283,43 +285,51 @@ class VoxelMassingPanel(ttk.Frame):
         except Exception as exc:
             messagebox.showerror("Massing export", f"Pilot export failed:\n{exc}")
             self._log(f"Massing: pilot export rejected — {exc}")
-            return
+            return False
         self._log(
             f"Massing: exported pilot {pilot_id} → {path} "
             f"({len(data['massing_columns'])} columns)"
         )
+        return True
 
     def _load(self) -> None:
         path = default_massing_path()
         if not path.is_file():
             messagebox.showinfo("Massing", f"No file at {path}")
             return
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            seed = int(data["seed"])
+            grid = [0] * 9
+            for col in data["massing_columns"]:
+                x, y = col["tile"]
+                floors = col["floors"]
+                if (any(type(v) is not int for v in (x,y,floors))
+                        or max(abs(x), abs(y)) > 1 or not 1 <= floors <= 4
+                        or col.get("color_kind", "Valid") != "Valid"
+                        or col.get("weight", 1) != 1):
+                    raise ValueError("This file exceeds the 3 × 3 editor's height, tile or style limits.")
+                index = (y+1)*3 + x+1
+                if grid[index]:
+                    raise ValueError("Two columns share the same tile.")
+                grid[index] = floors
+        except (ValueError, TypeError, OSError, KeyError) as exc:
+            messagebox.showerror("Massing", f"Cannot edit this file without losing data.\n{exc}")
+            return
         self._seed.delete(0, "end")
-        self._seed.insert(0, str(data.get("seed", 1)))
-        for sp in self._cells:
+        self._seed.insert(0, str(seed))
+        for sp, floors in zip(self._cells, grid):
             sp.delete(0, "end")
-            sp.insert(0, "0")
-        for col in data.get("massing_columns") or []:
-            tile = col.get("tile") or [0, 0]
-            lx, ly = int(tile[0]) + 1, int(tile[1]) + 1
-            if 0 <= lx < 3 and 0 <= ly < 3:
-                idx = ly * 3 + lx
-                floors = int(col.get("floors", 1))
-                if floors <= 0:
-                    continue
-                self._cells[idx].delete(0, "end")
-                self._cells[idx].insert(0, str(min(4, max(1, floors))))
+            sp.insert(0, str(floors))
         self._log(f"Massing: loaded {path}")
 
     def _enqueue(self) -> None:
         from rust_engine_mcp import studio_task
 
         pilot_id = (self._pilot.get() or "").strip()
-        if pilot_id:
-            self._export_pilot()
-        else:
-            self._export()
+        export = self._export_pilot if pilot_id else self._export
+        if not export():
+            return
         path = default_massing_path()
         if not path.is_file():
             return
@@ -339,7 +349,8 @@ class VoxelMassingPanel(ttk.Frame):
         if not frame_path.is_file():
             messagebox.showerror("Massing", f"ParamFrame missing:\n{frame_path}")
             return
-        self._export_param_frame()
+        if not self._export_param_frame():
+            return
         root = _repo_root()
         rel = (
             str(frame_path.relative_to(root)).replace("\\", "/")

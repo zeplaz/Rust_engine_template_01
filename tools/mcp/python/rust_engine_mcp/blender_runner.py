@@ -99,40 +99,36 @@ def run_geometry_job(job_path: Path) -> JobResult:
         },
     )
 
-    run_script = blender_scripts_dir() / "run_job.py"
-    cmd = [
-        str(blender_exe()),
-        "--background",
-        "--python",
-        str(run_script),
-        "--",
-        "--job",
-        str(job_path),
-    ]
-
-    proc = subprocess.run(
-        cmd,
-        cwd=str(repo_root()),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    log_text = (proc.stdout or "") + (proc.stderr or "")
-    log_path.write_text(log_text, encoding="utf-8")
-
     outputs: list[str] = []
-    glb = (job.get("output") or {}).get("glb")
-    if glb:
-        glb_path = Path(glb)
-        if not glb_path.is_absolute():
-            glb_path = repo_root() / glb
-        if glb_path.is_file():
+    error = None
+    try:
+        glb_path = repo_root() / job["output"]["glb"]
+        before = glb_path.stat() if glb_path.is_file() else None
+        cmd = [
+            str(blender_exe()), "--background", "--python-exit-code", "1",
+            "--python", str(blender_scripts_dir() / "run_job.py"), "--", "--job", str(job_path),
+        ]
+        proc = subprocess.run(
+            cmd, cwd=str(repo_root()), capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        log_text = (proc.stdout or "") + (proc.stderr or "")
+        after = glb_path.stat() if glb_path.is_file() else None
+        if proc.returncode:
+            error = log_text.strip()[-2000:] or f"exit {proc.returncode}"
+        elif not after or not after.st_size or (
+            before and before.st_mtime_ns == after.st_mtime_ns and before.st_size == after.st_size
+        ):
+            error = f"Blender did not write a fresh GLB: {glb_path}"
+        else:
             outputs.append(str(glb_path.resolve()))
-
-    ok = proc.returncode == 0 and outputs
-    status = "done" if ok else "failed"
-    error = None if ok else (log_text.strip()[-2000:] or f"exit {proc.returncode}")
+    except OSError as exc:
+        error = log_text = str(exc)
+    try:
+        log_path.write_text(log_text, encoding="utf-8")
+    except OSError as exc:
+        error = error or str(exc)
+    status = "failed" if error else "done"
 
     write_status(
         job_id,

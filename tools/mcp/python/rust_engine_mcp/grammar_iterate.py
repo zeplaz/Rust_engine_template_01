@@ -20,47 +20,30 @@ GRAMMAR_ITER_E2E_WITNESS = "debug_runs/grammar_iter_001_e2e_live.json"
 GRAMMAR_002_ROOF_FACADE_WITNESS = "debug_runs/grammar_002_roof_facade_live.json"
 
 
-def _cell_key(floor: int, x: int, y: int) -> tuple[int, int, int]:
-    return (floor, x, y)
-
-
-def _placement_key(p: dict[str, Any]) -> tuple[int, int, int]:
-    return (
-        int(p.get("floor") or 0),
-        int(p.get("grid_x") or 0),
-        int(p.get("grid_y") or 0),
-    )
-
-
-def _placement_fingerprint(p: dict[str, Any]) -> str:
-    parts = [
-        str(p.get("module_id") or ""),
-        str(p.get("token") or ""),
-        str(p.get("material_profile") or ""),
-        str(p.get("slot_key") or ""),
-    ]
-    return "|".join(parts)
+def _cell_contents(snapshot: dict[str, Any]) -> dict:
+    """Group all faces per cell so a corner edit counts once, regardless of row order."""
+    cells = {}
+    for row in snapshot.get("module_placements") or []:
+        key = tuple(int(row.get(name) or 0) for name in ("floor", "grid_x", "grid_y"))
+        face = str(row.get("face") or "")
+        cells.setdefault(key, {})[face] = tuple(
+            str(row.get(field) or "")
+            for field in ("material_profile", "module_id", "token", "slot_key")
+        )
+    return cells
 
 
 def compute_snapshot_diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
-    """Diff module placements + footprint cells between two snapshots."""
-    before_p = {_placement_key(p): _placement_fingerprint(p) for p in before.get("module_placements") or []}
-    after_p = {_placement_key(p): _placement_fingerprint(p) for p in after.get("module_placements") or []}
-    before_keys = set(before_p)
-    after_keys = set(after_p)
-    added = len(after_keys - before_keys)
-    removed = len(before_keys - after_keys)
-    changed = sum(
-        1 for k in before_keys & after_keys if before_p[k] != after_p[k]
-    )
+    """Count changed cells and individual material reassignments on retained faces."""
+    before_p, after_p = _cell_contents(before), _cell_contents(after)
+    retained = before_p.keys() & after_p.keys()
+    added = len(after_p.keys() - before_p.keys())
+    removed = len(before_p.keys() - after_p.keys())
+    changed = sum(before_p[k] != after_p[k] for k in retained)
     profiles_changed = sum(
-        1
-        for k in before_keys & after_keys
-        if before_p[k] != after_p[k]
-        and (
-            str((before.get("module_placements") or [{}])[0].get("material_profile") or "")
-            != str((after.get("module_placements") or [{}])[0].get("material_profile") or "")
-        )
+        before_p[k][face][0] != after_p[k][face][0]
+        for k in retained
+        for face in before_p[k].keys() & after_p[k].keys()
     )
     layers: list[str] = []
     bfp = before.get("footprint") or {}
@@ -88,7 +71,7 @@ def compute_snapshot_diff(before: dict[str, Any], after: dict[str, Any]) -> dict
         str(p.get("material_profile") or "")
         for p in after.get("module_placements") or []
     }
-    if mat_before != mat_after:
+    if profiles_changed or mat_before != mat_after:
         layers.append("material_strategy")
     if added or removed or changed:
         if not layers:
@@ -106,16 +89,14 @@ def compute_cell_diff_map(
     before: dict[str, Any], after: dict[str, Any]
 ) -> dict[tuple[int, int, int], str]:
     """Footprint grid diff for APS canvas: added / removed / changed."""
-    before_cells = assembly.footprint_cells_for_snapshot(before)
-    after_cells = assembly.footprint_cells_for_snapshot(after)
-    before_map = {
-        _cell_key(int(c.get("floor") or 0), int(c["x"]), int(c["y"])): str(c.get("token") or "Y")
-        for c in before_cells
-    }
-    after_map = {
-        _cell_key(int(c.get("floor") or 0), int(c["x"]), int(c["y"])): str(c.get("token") or "Y")
-        for c in after_cells
-    }
+    def plan(snapshot):
+        cells = _cell_contents(snapshot)
+        for cell in assembly.footprint_cells_for_snapshot(snapshot):
+            key = (int(cell.get("floor") or 0), int(cell["x"]), int(cell["y"]))
+            cells.setdefault(key, {})[("plan", cell.get("face"))] = cell.get("token")
+        return cells
+
+    before_map, after_map = plan(before), plan(after)
     out: dict[tuple[int, int, int], str] = {}
     for key in after_map:
         if key not in before_map:

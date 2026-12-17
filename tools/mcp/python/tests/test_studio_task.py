@@ -68,3 +68,50 @@ def test_run_queued_massing_export(tmp_path, monkeypatch):
     html = report.read_text(encoding="utf-8")
     assert "Grammar rule chain" in html or "seed" in html
     assert "Massing columns" in html
+
+
+def test_handoff_latest_once(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setattr(studio_task, "studio_tasks_dir", lambda: tmp_path)
+    for index, tid in enumerate(("z_old", "a_new"), start=1):
+        studio_task.enqueue(kind="open_staging", seed=index, task_id=tid)
+        marker = studio_task.blender_handoff_marker(tid)
+        os.utime(marker, (index, index))
+    assert studio_task.consume_blender_handoff()["task_id"] == "a_new"
+    assert studio_task.consume_blender_handoff()["task_id"] == "z_old"
+    assert studio_task.consume_blender_handoff() is None
+
+
+def test_geometry_worker_requires_fresh_output(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rust_engine_mcp import blender_runner as runner
+    from rust_engine_mcp.paths import schemas_dir
+
+    monkeypatch.setattr(studio_task, "studio_tasks_dir", lambda: tmp_path)
+    for name in ("jobs_root", "art_pipeline_log_dir", "repo_root"):
+        monkeypatch.setattr(runner, name, lambda: tmp_path)
+    monkeypatch.setattr(runner, "blender_exe", lambda: "mock-blender")
+    path = schemas_dir() / "examples" / "wall_steel_1u_lod0_job.json"
+    job = json.loads(path.read_text(encoding="utf-8"))
+    output = tmp_path / job["output"]["glb"]
+    output.parent.mkdir(parents=True)
+    output.write_bytes(b"stale")
+    studio_task.enqueue(kind="geometry", seed=42, task_id="worker", payload_path=str(path))
+
+    def fake_run(cmd, **kwargs):
+        assert "--background" in cmd and "--python-exit-code" in cmd
+        if scenario == "launch":
+            raise FileNotFoundError("Blender missing")
+        if scenario == "fresh":
+            output.write_bytes(b"fresh output")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    for scenario in ("stale", "launch", "fresh"):
+        result = studio_task.run_queued_geometry("worker")
+        expected = "done" if scenario == "fresh" else "failed"
+        assert result["status"] == expected
+        assert runner.read_status(job["job_id"])["status"] == expected
+        assert studio_task.read_task("worker")["status"] == expected

@@ -7,13 +7,13 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any, Callable
 
-from rust_engine_mcp import building_grammar
+from rust_engine_mcp import assembly, building_grammar
 from rust_engine_mcp.aps_grammar_labels import human_label
-from rust_engine_mcp.grammar_iterate import compute_cell_diff_map, iterate_grammar
+from rust_engine_mcp.grammar_iterate import iterate_grammar
 from rust_engine_mcp.paths import repo_root
 
 from .aps_inline_feedback import set_inline_status
-from .aps_theme import COLOR_ACCENT, COLOR_MUTED, COLOR_TEXT_HINT, COLOR_TEXT_SUBTLE, FONT_SMALL
+from .aps_theme import COLOR_TEXT_HINT, COLOR_TEXT_SUBTLE, FONT_SMALL
 
 
 def _ui_labels() -> dict[str, str]:
@@ -44,7 +44,7 @@ class GrammarIteratePanel(ttk.LabelFrame):
         top.pack(fill=tk.X, pady=2)
         ttk.Label(top, text="Mode").pack(side=tk.LEFT)
         self.mode_var = tk.StringVar(value="massing")
-        mode_values = ["massing", "material_strategy", "placement", "full"]
+        mode_values = ["massing", "roof", "facade", "material_strategy", "placement", "full"]
         self.mode_combo = ttk.Combobox(
             top, textvariable=self.mode_var, width=18, values=mode_values, state="readonly"
         )
@@ -63,15 +63,11 @@ class GrammarIteratePanel(ttk.LabelFrame):
         self.massing_frame = ttk.Frame(self)
         self.massing_frame.pack(fill=tk.X, pady=4)
         ttk.Label(self.massing_frame, text="Massing strategy").grid(row=0, column=0, sticky=tk.W)
-        self.strategy_var = tk.StringVar(value="double_hall")
-        strategies = ["long_hall", "double_hall", "l_shape", "yard_complex"]
-        for i, sid in enumerate(strategies):
-            ttk.Radiobutton(
-                self.massing_frame,
-                text=human_label(sid),
-                variable=self.strategy_var,
-                value=sid,
-            ).grid(row=1 + i // 2, column=i % 2, sticky=tk.W, padx=4)
+        self.strategy_var = tk.StringVar()
+        self.strategy_box = ttk.Combobox(
+            self.massing_frame, textvariable=self.strategy_var, state="readonly", width=24
+        )
+        self.strategy_box.grid(row=0, column=1, sticky=tk.W, padx=4)
         fp = ttk.Frame(self.massing_frame)
         fp.grid(row=3, column=0, columnspan=2, sticky=tk.W, pady=4)
         ttk.Label(fp, text="Footprint W×D").pack(side=tk.LEFT)
@@ -84,6 +80,8 @@ class GrammarIteratePanel(ttk.LabelFrame):
         ttk.Label(fp, text="Floors").pack(side=tk.LEFT, padx=(8, 0))
         ttk.Spinbox(fp, from_=1, to=8, textvariable=self.iter_floors_var, width=4).pack(side=tk.LEFT, padx=2)
 
+        self.options = ttk.Frame(self)
+        self.options.pack(fill=tk.X)
         pin_row = ttk.Frame(self)
         pin_row.pack(fill=tk.X, pady=2)
         self.pin_district_var = tk.BooleanVar(value=True)
@@ -106,17 +104,7 @@ class GrammarIteratePanel(ttk.LabelFrame):
             wraplength=520,
         ).pack(anchor=tk.W)
 
-        self.material_hint = ttk.Label(
-            self,
-            text=ui.get("open_materials_tab", "Open Materials tab"),
-            foreground=COLOR_ACCENT,
-        )
-        self.placement_hint = ttk.Label(
-            self,
-            text=ui.get("placement_defer_hint", ""),
-            foreground=COLOR_TEXT_HINT,
-            wraplength=520,
-        )
+        self.fields = {}
         self._on_mode_change()
 
     def set_base_snapshot(self, snapshot: dict[str, Any] | None) -> None:
@@ -131,30 +119,61 @@ class GrammarIteratePanel(ttk.LabelFrame):
         if fp.get("floors"):
             self.iter_floors_var.set(int(fp["floors"]))
         chain = (snapshot or {}).get("grammar_rule_chain") or {}
-        if isinstance(chain, dict) and chain.get("massing"):
-            self.strategy_var.set(str(chain["massing"]))
+        arch = (snapshot or {}).get("archetype_id")
+        strategies = self.massing_strategies_for_archetype(arch) if arch else []
+        self.strategies = {human_label(s): s for s in strategies}
+        self.strategy_box.configure(values=list(self.strategies))
+        current = chain.get("massing")
+        self.strategy_var.set(human_label(current) if current in strategies else next(iter(self.strategies), ""))
+        self._on_mode_change()
+
+    def _choice(self, name, title, choices, current=None):
+        row = ttk.Frame(self.options)
+        row.pack(fill=tk.X, pady=2)
+        ttk.Label(row, text=title, width=14).pack(side=tk.LEFT)
+        box = ttk.Combobox(row, state="readonly", values=choices, width=36)
+        box.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        if choices:
+            box.set(current if current in choices else choices[0])
+        self.fields[name] = box
 
     def _on_mode_change(self, _event=None) -> None:
         mode = self.mode_var.get()
-        if mode == "massing" or mode == "full":
-            self.massing_frame.pack(fill=tk.X, pady=4)
-            self.material_hint.pack_forget()
-            self.placement_hint.pack_forget()
-        elif mode == "material_strategy":
-            self.massing_frame.pack_forget()
-            self.material_hint.pack(anchor=tk.W, pady=4)
-            self.placement_hint.pack_forget()
-        elif mode == "placement":
-            self.massing_frame.pack_forget()
-            self.material_hint.pack_forget()
-            self.placement_hint.pack(anchor=tk.W, pady=4)
+        self.fields.clear()
+        for widget in self.options.winfo_children():
+            widget.destroy()
+        if mode in ("massing", "full"):
+            self.massing_frame.pack(before=self.options, fill=tk.X, pady=4)
+            return
+        self.massing_frame.pack_forget()
+        snap = self._before_snapshot
+        if not snap:
+            return
+        rows = snap.get("module_placements") or []
+        if mode in ("roof", "facade"):
+            try:
+                slots = assembly.load_style_pack(snap["style_pack_id"])["slots"]
+            except (KeyError, OSError, ValueError) as exc:
+                self._set_status(f"Cannot load style pack · {exc}", ok=False)
+                return
+            parts = {"roof": "R"} if mode == "roof" else {"wall": "W", "door": "D", "window": "O"}
+            for part, token in parts.items():
+                current = next((r.get("slot_key") for r in rows if r.get("token") == token), None)
+                choices = [k for k in slots if k.startswith(part + "_")]
+                self._choice(part + "_slot", part.title(), choices, current)
         else:
-            self.massing_frame.pack(fill=tk.X, pady=4)
-            self.material_hint.pack_forget()
-            self.placement_hint.pack_forget()
+            from rust_engine_mcp.material_profiles import load_material_profile_catalog
+
+            if mode == "placement":
+                self._choice("node_id", "Placement", [assembly.placement_node_id(r) for r in rows])
+            else:
+                self._choice("slot", "All in slot", sorted({r["slot_key"] for r in rows if r.get("slot_key")}))
+            self._choice("material_profile", "Material", [p.profile_id for p in load_material_profile_catalog()])
 
     def _build_request(self, base: dict[str, Any]) -> dict[str, Any]:
         mode = self.mode_var.get()
+        if not base.get("archetype_id") or not base.get("district_style"):
+            raise ValueError("Load a grammar assembly with a district first.")
         preserve: list[str] = []
         if self.pin_district_var.get():
             preserve.append("district_style")
@@ -164,25 +183,33 @@ class GrammarIteratePanel(ttk.LabelFrame):
             "schema": "grammar_iterate_request_v1",
             "mode": mode,
             "seed": int(self.seed_var.get()),
-            "archetype_id": str(base.get("archetype_id") or "IndustrialWarehouse"),
-            "district_style": str(base.get("district_style") or "industrial_west"),
+            "archetype_id": base["archetype_id"],
+            "district_style": base["district_style"],
             "base_snapshot": base,
             "preserve_layers": preserve,
             "parent_lineage_id": str(base.get("assembly_id") or ""),
         }
         if mode in ("massing", "full"):
+            if self.strategy_var.get() not in self.strategies:
+                raise ValueError("Choose a strategy from this archetype.")
+            if not (2 <= self.width_var.get() <= 32 and 2 <= self.depth_var.get() <= 32
+                    and 1 <= self.iter_floors_var.get() <= 8):
+                raise ValueError("Use 2–32 bays and 1–8 floors.")
             req["overrides"] = {
-                "massing_strategy": self.strategy_var.get(),
+                "massing_strategy": self.strategies[self.strategy_var.get()],
                 "footprint": {
                     "width": int(self.width_var.get()),
                     "depth": int(self.depth_var.get()),
                     "floors": int(self.iter_floors_var.get()),
                 },
             }
-        elif mode == "material_strategy":
-            req["overrides"] = {"district_material_profiles": {}}
-        elif mode == "placement":
-            req["overrides"] = {}
+        else:
+            values = {name: box.get() for name, box in self.fields.items()}
+            if not values or not all(values.values()):
+                raise ValueError("No compatible selection for this assembly.")
+            if mode == "material_strategy":
+                values = {"slot_material_overrides": {values["slot"]: values["material_profile"]}}
+            req["overrides"] = values
         return req
 
     def _set_status(self, text: str, *, ok: bool | None = None) -> None:
@@ -192,9 +219,13 @@ class GrammarIteratePanel(ttk.LabelFrame):
         if not self._before_snapshot:
             self._set_status("Load or generate a snapshot first.", ok=False)
             return
-        req = self._build_request(self._before_snapshot)
-        self._on_log(f"grammar-iterate mode={req['mode']} seed={req['seed']}")
-        result = iterate_grammar(req)
+        try:
+            req = self._build_request(self._before_snapshot)
+            self._on_log(f"grammar-iterate mode={req['mode']} seed={req['seed']}")
+            result = iterate_grammar(req)
+        except (ValueError, KeyError, OSError, tk.TclError) as exc:
+            self._set_status(f"Cannot apply · {exc}", ok=False)
+            return
         if not result.get("ok"):
             err = result.get("errors") or [{}]
             msg = str(err[0].get("message") if err else result)
@@ -210,8 +241,6 @@ class GrammarIteratePanel(ttk.LabelFrame):
             f"{ui.get('layers_prefix', 'layers')}: {', '.join(diff.get('layers_touched') or [])}",
             ok=True,
         )
-        diff_map = compute_cell_diff_map(self._before_snapshot, after)
-        removed = [k for k, v in diff_map.items() if v == "removed"]
         if self._on_applied:
             self._on_applied(self._before_snapshot, after, result)
         self._before_snapshot = after
@@ -221,4 +250,4 @@ class GrammarIteratePanel(ttk.LabelFrame):
             grammar = building_grammar.load_building_grammar_by_archetype(archetype_id)
             return [str(s["id"]) for s in grammar.get("massing", {}).get("strategies") or []]
         except (KeyError, FileNotFoundError, NotImplementedError):
-            return ["long_hall", "double_hall"]
+            return []

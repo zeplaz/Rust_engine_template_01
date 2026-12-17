@@ -67,6 +67,8 @@ def _profile_texture_paths(repo: Path, profile_id: str) -> dict[str, Path] | Non
         out["normal"] = normal
     if rough.is_file():
         out["roughness"] = rough
+    if (base / "metallic.png").is_file():
+        out["metallic"] = base / "metallic.png"
     return out
 
 
@@ -79,10 +81,10 @@ def _image_node(nodes, images: bpy.types.Image, *, label: str, non_color: bool =
     return node
 
 
-def _build_pbr_material(profile_id: str, tex: dict[str, Path]) -> bpy.types.Material:
+def _build_pbr_material(profile_id: str, tex: dict[str, Path], *, study=False) -> bpy.types.Material:
     mat_name = f"pbr_{profile_id}"
     mat = bpy.data.materials.get(mat_name)
-    if mat is not None:
+    if mat is not None and not study:
         bpy.data.materials.remove(mat)
 
     mat = bpy.data.materials.new(name=mat_name)
@@ -123,6 +125,17 @@ def _build_pbr_material(profile_id: str, tex: dict[str, Path]) -> bpy.types.Mate
 
     metallic = _PROFILE_METALLIC.get(profile_id, 0.0)
     bsdf.inputs["Metallic"].default_value = metallic
+    if "metallic" in tex:
+        metal = bpy.data.images.load(str(tex["metallic"]), check_existing=True)
+        node = _image_node(nodes, metal, label="Metallic", non_color=True)
+        node.location = (-600, -550)
+        links.new(node.outputs["Color"], bsdf.inputs["Metallic"])
+    if study:
+        # Optional alternatives stay unlinked to avoid doubling the relief.
+        for i, key in enumerate(("height", "depth", "ao", "bump", "orm")):
+            img = bpy.data.images.load(str(tex[key]), check_existing=True)
+            node = _image_node(nodes, img, label=key.upper(), non_color=True)
+            node.location = (-1050, 450 - 320*i)
     return mat
 
 

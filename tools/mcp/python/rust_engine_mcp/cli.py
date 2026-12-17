@@ -447,6 +447,18 @@ def _cmd_grammar_eval_sweep(args: argparse.Namespace) -> int:
     return 0 if body.get("ok") else 1
 
 
+def _cmd_grammar_variety(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import grammar_variety
+
+    seeds = [int(x) for x in args.seeds.split(",")] if args.seeds else None
+    body = grammar_variety.grammar_rule_variety(seeds)
+    if args.json:
+        print(json.dumps(body, indent=2))
+    else:
+        print("\n".join(grammar_variety.variety_lines(body)))
+    return 0
+
+
 def _cmd_heatmap_ramp_export(args: argparse.Namespace) -> int:
     from rust_engine_mcp import perceptual_ramp
 
@@ -976,6 +988,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--district", default="industrial_west")
     p.add_argument("--seeds", default="", help="Comma-separated seed list")
     p.set_defaults(func=_cmd_grammar_eval_sweep)
+
+    p = sub.add_parser("grammar-variety", help="APS-PROMO-GRAM: rule chains and silhouette differences")
+    p.add_argument("--seeds", default="", help="Comma-separated seed list")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_grammar_variety)
 
     p = sub.add_parser(
         "heatmap-ramp-export",

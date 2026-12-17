@@ -15,6 +15,8 @@ No more raw snake_case in APS tag pickers — every mandate tag has artist label
 
 ---
 
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+
 ## Problem
 
 APS showed **engineer tag ids** in Variants mandate families (`cultural_survival`, `fire_frame_axis`) and Assembly variant tags (`clean`, `night`) with **no context** on select. Reaction event dropdown had human labels but no anchor guidance. Taxonomy felt **thin** for industrial / logistics reads.

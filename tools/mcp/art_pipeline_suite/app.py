@@ -60,7 +60,7 @@ from .param_frame_panel import ParamFramePanel
 # Vehicles adds a third persistent notebook (S1) without collapsing Option D buildings/landscape.
 OPTION_D_DUAL_NOTEBOOK = True
 class ArtPipelineSuiteApp(tk.Tk):
-    def __init__(self) -> None:
+    def __init__(self, *, create_first=True) -> None:
         super().__init__()
         if headless_tests_enabled():
             apply_headless_root(self)
@@ -73,6 +73,26 @@ class ArtPipelineSuiteApp(tk.Tk):
             w, h = DEFAULT_WINDOW_SIZE
             self.geometry(f"{w}x{h}")
         self.minsize(*MIN_WINDOW_SIZE)
+        self._tools_ready = False
+        self._tools = ttk.Frame(self)
+        self.protocol("WM_DELETE_WINDOW", self._close_studio)
+        if create_first:
+            self.geometry("1320x830")
+            self._open_design_lab()
+            if hasattr(self, "_lab"):
+                self._lab.library()
+                return
+        self._tools.pack(fill="both", expand=True)
+        self._build_tools()
+
+    def _close_studio(self):
+        if hasattr(self, "_lab") and not self._lab.can_close():
+            return
+        self.withdraw()
+        self.destroy()
+
+    def _build_tools(self):
+        self._tools_ready = True
         self.state = SuiteState()
         self.state.art_domain = load_active_lane()
         self.event_bus = EventBus(scheduler=lambda fn: self.after(0, fn))
@@ -95,7 +115,7 @@ class ArtPipelineSuiteApp(tk.Tk):
             **self._landscape_flow_handlers(),
             **self._vehicles_flow_handlers(),
         }
-        self._chrome_row2 = ttk.Frame(self, padding=(GAP_MD, 0, GAP_MD, 2))
+        self._chrome_row2 = ttk.Frame(self._tools, padding=(GAP_MD, 0, GAP_MD, 2))
         self._build_authority_strip(self._chrome_row2)
         self.pipeline_status = PipelineStatusBar(
             self._chrome_row2,
@@ -107,12 +127,12 @@ class ArtPipelineSuiteApp(tk.Tk):
         )
         self.pipeline_status.pack(side=tk.RIGHT, fill=tk.X, expand=True)
         self._chrome_row2.pack(fill=tk.X)
-        self.job_strip = JobStrip(self, self.jobs)
+        self.job_strip = JobStrip(self._tools, self.jobs)
         # P7 Slice C — ≤2 always-on chrome rows ABOVE the work area (lane bar +
         # the pipeline-spine row). The collapsible status log moves BELOW the
         # notebook so it no longer eats height above the work surface.
-        self._status_log_frame = ttk.Frame(self, padding=(8, 0, 8, 8))
-        self._notebook_container = ttk.Frame(self)
+        self._status_log_frame = ttk.Frame(self._tools, padding=(8, 0, 8, 8))
+        self._notebook_container = ttk.Frame(self._tools)
         self._notebook_container.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=8, pady=4)
         self._pack_status_log()
         self._notebook_buildings = ttk.Notebook(self._notebook_container)
@@ -124,6 +144,20 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._build_vehicles_tabs()
         wire_shell_events(self)
         self._apply_lane(self.state.art_domain, log=False)
+        for lane, notebook in (
+            ("buildings", self._notebook_buildings),
+            ("landscape", self._notebook_landscape),
+            ("vehicles", self._notebook_vehicles),
+        ):
+            if self._window_menu.index("end") is not None:
+                self._window_menu.add_separator()
+            for index, tab in enumerate(notebook.tabs()):
+                title = notebook.tab(tab, "text")
+                self._window_menu.add_command(
+                    label=f"{lane.title()}   /   {title}",
+                    command=lambda l=lane, i=index: self._go_to(l, i),
+                )
+        self.bind("<Control-k>", self._show_window_menu)
         self._notebook_buildings.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._notebook_landscape.bind("<<NotebookTabChanged>>", self._on_tab_changed)
         self._notebook_vehicles.bind("<<NotebookTabChanged>>", self._on_tab_changed)
@@ -156,7 +190,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._onboarding_panel = None
         self._log("Onboarding dismissed — reopen the steps any time from the Next step line up top.")
     def _build_lane_bar(self) -> None:
-        wrap = ttk.Frame(self, padding=(GAP_MD, 6, GAP_MD, 0))
+        wrap = ttk.Frame(self._tools, padding=(GAP_MD, 6, GAP_MD, 0))
         wrap.pack(fill=tk.X)
         bar = ttk.Frame(wrap)
         bar.pack(fill=tk.X)
@@ -192,6 +226,56 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._lane_underline.pack(fill=tk.X, pady=(2, 0))
         # P7 Slice B — the lane bar no longer carries flow-verb buttons; the
         # pipeline spine (row 2) is the single advance surface.
+        self._window_btn = ttk.Menubutton(bar, text="Go to   Ctrl+K", style="TMenubutton")
+        self._window_menu = tk.Menu(self._window_btn, tearoff=False)
+        self._window_btn.configure(menu=self._window_menu)
+        self._window_btn.pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="Create", command=self._open_design_lab).pack(side=tk.RIGHT, padx=4)
+        ttk.Button(bar, text="Toolboxes", command=lambda:self._show_section("toolboxes")).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="Library", command=lambda:self._show_section("library")).pack(side=tk.RIGHT)
+
+    def _show_section(self, page):
+        self._open_design_lab()
+        getattr(self._lab,page)()
+
+    def _open_design_lab(self):
+        try:
+            from .design_lab import DesignLab
+        except ModuleNotFoundError as exc:
+            from tkinter import messagebox
+            messagebox.showerror("Design lab", f"Missing {exc.name}. Install tools/mcp/requirements.txt.", parent=self)
+            return
+        if not hasattr(self, "_lab"):
+            self._lab = DesignLab(self)
+        self.title("Artist Studio  /  Create")
+        self._tools.pack_forget()
+        self._lab.pack(fill="both", expand=True)
+        self._lab.editor()
+        self._lab.focus_set()
+
+    def open_tools(self, lane, index):
+        if not self._tools_ready:
+            self._lab.status.set("Loading production tools…")
+            self.update_idletasks()
+            self._build_tools()
+            self._lab.status.set("")
+        self._lab.pack_forget()
+        self._tools.pack(fill="both", expand=True)
+        self.title("Artist Studio  /  Production tools")
+        self._go_to(lane, index)
+
+    def _show_window_menu(self, _event=None):
+        if not self._tools.winfo_ismapped():
+            return
+        btn = self._window_btn
+        self._window_menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height(), 0)
+        return "break"
+
+    def _go_to(self, lane: str, index: int) -> None:
+        self._apply_lane(lane)
+        self.notebook.select(index)
+        self.notebook.focus_set()
+
     def _on_lane_selected(self) -> None:
         self._apply_lane(self._lane_var.get())
     def _lane_accent(self, lane: str) -> str:
@@ -251,7 +335,7 @@ class ArtPipelineSuiteApp(tk.Tk):
             self.landscape_atlas.set_domain(lane)
         elif lane == ArtDomain.BUILDINGS.value:
             self.atlas.set_domain(lane)
-        self.pipeline_status.refresh()
+        self._on_tab_changed()
         previous_lane = self._applied_lane
         self._applied_lane = lane
         self.event_bus.publish("LaneChanged", {"lane": lane, "previous": previous_lane}, sync=True)
@@ -321,8 +405,8 @@ class ArtPipelineSuiteApp(tk.Tk):
         )
         self._authority_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(6, 0))
         def _wrap(_event=None) -> None:
-            self._authority_lbl.configure(wraplength=wrap_for_widget(parent, minimum=240))
-        parent.bind("<Configure>", _wrap)
+            self._authority_lbl.configure(wraplength=min(300, wrap_for_widget(row, minimum=150)))
+        row.bind("<Configure>", _wrap)
     def _build_buildings_tabs(self) -> None:
         job_kw = {"start_job": self._start_job}
         nb = self._notebook_buildings
@@ -510,7 +594,10 @@ class ArtPipelineSuiteApp(tk.Tk):
         idx = self.notebook.index(self.notebook.select())
         steps = pipeline_steps_for(self.state.art_domain)
         if 0 <= idx < len(steps):
-            self.pipeline_status.set_current(steps[idx][0])
+            key = steps[idx][0]
+        else:
+            key = self.notebook.tab(idx, "text").lower().replace(" ", "_")
+        self.pipeline_status.set_current(key)
         self.pipeline_status.refresh()
     def _on_pipeline_step(self, key: str) -> None:
         steps = pipeline_steps_for(self.state.art_domain)
@@ -589,7 +676,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         if not self._show_flow_prerequisite("generate_grammar"):
             return
         self.landscape_grammar.refresh_from_state()
-        self.landscape_grammar.mark_saved()
+        self.landscape_grammar.validate_schema()
         self.notebook.select(self.landscape_grammar._aps_tab_root)
         self.landscape_states.refresh_from_state()
         self.pipeline_status.refresh()
@@ -600,14 +687,23 @@ class ArtPipelineSuiteApp(tk.Tk):
         expanded_batch = (
             repo_root() / "assets/staging/specs/tile_batch_landscape_expanded_v1.json"
         )
-        if expanded_batch.is_file():
-            self.atlas_service.set_tile_batch_path(str(expanded_batch))
-            self.landscape_atlas.batch_json_var.set(str(expanded_batch))
-        self.landscape_states.mark_states_ready()
-        self.notebook.select(self.landscape_atlas._aps_tab_root)
+        if not self.landscape_grammar.validate_schema():
+            self.notebook.select(self.landscape_grammar._aps_tab_root)
+            self.pipeline_status.refresh()
+            return
+        if not self.landscape_states.mark_states_ready():
+            self.notebook.select(self.landscape_states._aps_tab_root)
+            self.pipeline_status.refresh()
+            return
+        if not expanded_batch.is_file():
+            self._log(f"Missing landscape sample batch at {expanded_batch}")
+            self.pipeline_status.refresh()
+            return
+        self.atlas_service.set_tile_batch_path(str(expanded_batch))
+        self.landscape_atlas.batch_json_var.set(str(expanded_batch))
         self.notebook.select(self.landscape_atlas._aps_tab_root)
         self.pipeline_status.refresh()
-        self._log("Bake states — tile job prepared on the Landscape Atlas step.")
+        self._log("Landscape sample loaded. Run the batch on Atlas to bake tiles.")
     def on_pack_lg5_atlas(self) -> None:
         if not self._show_flow_prerequisite("pack_lg5_atlas"):
             return
@@ -616,9 +712,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         folder = self.state.atlas_folder
         if folder:
             self.landscape_atlas.on_pack()
-            self.state.landscape_stamp_registered = True
             self.pipeline_status.refresh()
-            self._log("Pack landscape atlas — tiles registered for the map.")
         else:
             self._log("Pack landscape atlas — bake states or set a PNG folder on the Landscape Atlas step first.")
     def on_refresh_vehicle_families(self) -> None:

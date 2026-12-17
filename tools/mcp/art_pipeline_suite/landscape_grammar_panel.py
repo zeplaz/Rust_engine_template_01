@@ -46,7 +46,7 @@ class LandscapeGrammarPanel(ttk.Frame):
 
         actions = workflow_primary_row(self)
         ttk.Label(actions, text="Grammar graph", font=("Segoe UI", 9, "bold")).pack(side=tk.LEFT, padx=(0, 8))
-        validate_btn = ttk.Button(actions, text="Validate schema", command=self._validate_schema)
+        validate_btn = ttk.Button(actions, text="Validate schema", command=self.validate_schema)
         validate_btn.pack(side=tk.LEFT, padx=(0, 6))
         bind_aps_tooltip(validate_btn, "landscape_validate_schema")
         self._validate_var = tk.StringVar(value="")
@@ -184,13 +184,16 @@ class LandscapeGrammarPanel(ttk.Frame):
         else:
             self._status_var.set(f"○ Grammar pending · {len(nodes)} nodes")
 
-    def _validate_schema(self) -> None:
+    def validate_schema(self) -> bool:
         pid = self.state.selected_landscape_preset_id
         if not pid:
             set_inline_status(self._validate_lbl, self._validate_var, "Select a preset first", ok=None)
-            return
+            return False
         report = validate_landscape_preset(pid, compression_level=3)
         ok = report.status == "passed"
+        if not ok:
+            self.state.select_landscape_preset(pid)
+        self.state.landscape_preset_validate_ok = ok
         set_inline_status(
             self._validate_lbl,
             self._validate_var,
@@ -203,7 +206,4 @@ class LandscapeGrammarPanel(ttk.Frame):
             self._status_var.set("✗ Grammar blocked")
         self._on_log(f"grammar validate · {pid} · {report.status}")
 
-    def mark_saved(self) -> None:
-        self.state.landscape_grammar_saved = True
-        self.refresh_from_state()
-        self._on_log("landscape grammar · saved (scaffold)")
+        return ok

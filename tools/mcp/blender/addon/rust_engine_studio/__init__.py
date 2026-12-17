@@ -6,8 +6,6 @@ zip, or symlink ``tools/mcp/blender/addon/rust_engine_studio`` into Blender addo
 Operators wrap the same headless scripts under ``tools/mcp/blender/scripts/``.
 """
 
-from __future__ import annotations
-
 bl_info = {
     "name": "Rust Engine Studio",
     "author": "Rust Engine",
@@ -18,17 +16,20 @@ bl_info = {
     "category": "Import-Export",
 }
 
-import importlib.util
 import json
+import math
+import os
 import sys
 from pathlib import Path
 
 import bpy
-from bpy.props import StringProperty
+from bpy.props import BoolProperty, StringProperty
 from bpy.types import Operator, Panel
 
 
 def _repo_root_from_addon() -> Path:
+    if os.environ.get("RUST_ENGINE_REPO"):
+        return Path(os.environ["RUST_ENGINE_REPO"]).resolve()
     # .../tools/mcp/blender/addon/rust_engine_studio/__init__.py → repo
     return Path(__file__).resolve().parents[5]
 
@@ -69,43 +70,33 @@ class RUSTENGINE_OT_run_geometry(Operator):
     job_path: StringProperty(name="Job JSON", subtype="FILE_PATH", default="")
 
     def execute(self, context):
-        root = _ensure_mcp_path()
-        from rust_engine_mcp import studio_task
-        from rust_engine_mcp.paths import jobs_root
-
-        path = Path(self.job_path)
-        if not path.is_file():
-            self.report({"ERROR"}, f"missing job: {path}")
-            return {"CANCELLED"}
-        job = json.loads(path.read_text(encoding="utf-8"))
-        seed = int((job.get("params") or {}).get("seed", job.get("seed", 0)))
-        task = studio_task.enqueue(
-            kind="geometry",
-            seed=seed,
-            payload_path=str(path),
-            task_id=str(job.get("job_id") or f"geo_{path.stem}"),
-            blender_session="addon",
-        )
-        # Interactive path: import headless runner into this Blender process.
-        run_job = root / "tools" / "mcp" / "blender" / "scripts" / "run_job.py"
-        if not run_job.is_file():
-            self.report({"ERROR"}, "run_job.py missing")
-            return {"CANCELLED"}
-        studio_task.mark_status(task["task_id"], "running")
-        # Delegate to the same script argv interface.
-        sys.argv = ["run_job.py", "--", "--job", str(path)]
+        _ensure_mcp_path()
         try:
-            spec = importlib.util.spec_from_file_location("rustengine_run_job", run_job)
-            assert spec and spec.loader
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            if hasattr(mod, "main"):
-                mod.main()
-            studio_task.mark_status(task["task_id"], "done")
+            from rust_engine_mcp import studio_task
+
+            path = studio_task.resolve_payload({"payload_path": bpy.path.abspath(self.job_path)})
+            if not path or not path.is_file():
+                raise FileNotFoundError(f"Missing geometry job: {self.job_path}")
+            tid = context.scene.rustengine_task_id.strip()
+            task = studio_task.read_task(tid) if tid else None
+            if not task or studio_task.resolve_payload(task) != path:
+                job = json.loads(path.read_text(encoding="utf-8"))
+                seed = int((job.get("params") or {}).get("seed", job.get("seed", 0)))
+                task = studio_task.enqueue(
+                    kind="geometry",
+                    seed=seed,
+                    payload_path=studio_task.payload_path_for_task(path=path),
+                    task_id=str(job.get("job_id") or f"geo_{path.stem}"),
+                    blender_session="addon",
+                )
+            # The worker resets its scene. Never import it into the artist's session.
+            context.scene.rustengine_task_id = task["task_id"]
+            result = studio_task.run_queued_geometry(task["task_id"])
+            if result["status"] != "done":
+                raise RuntimeError(result.get("error") or result["status"])
             self.report({"INFO"}, f"done {task['task_id']}")
             return {"FINISHED"}
-        except Exception as exc:  # noqa: BLE001 — surface to Blender UI
-            studio_task.mark_status(task["task_id"], "failed", error=str(exc))
+        except Exception as exc:  # Surface schema, configuration and launch errors in Blender.
             self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
 
@@ -157,17 +148,153 @@ class RUSTENGINE_OT_consume_handoff(Operator):
         _ensure_mcp_path()
         from rust_engine_mcp import studio_task
 
-        markers = sorted(studio_task.studio_tasks_dir().glob("*.blender_handoff"))
-        if not markers:
-            self.report({"WARNING"}, "no handoff markers")
+        try:
+            task = studio_task.consume_blender_handoff()
+            if not task:
+                self.report({"WARNING"}, "No pending Studio handoffs")
+                return {"CANCELLED"}
+            payload = studio_task.resolve_payload(task)
+            context.scene.rustengine_task_id = task["task_id"]
+            context.scene.rustengine_job_path = str(payload) if payload else ""
+            self.report({"INFO"}, f"Loaded {task['kind']} handoff {task['task_id']}")
+        except Exception as exc:
+            self.report({"ERROR"}, str(exc))
             return {"CANCELLED"}
-        data = json.loads(markers[-1].read_text(encoding="utf-8"))
-        context.scene.rustengine_task_id = str(data.get("task_id") or "")
-        payload = data.get("payload_path") or ""
-        self.report({"INFO"}, f"loaded handoff {context.scene.rustengine_task_id}")
-        if payload:
-            context.scene.rustengine_job_path = payload
         return {"FINISHED"}
+
+
+def _add_study_lights(context, sky, azimuth):
+    """Local preview rig, leaving world, exposure and existing objects intact."""
+    from mathutils import Vector
+    elevation, energy, tint, fill = {
+        "Day": (60, 3.2, (1.0, .92, .79), 1.1),
+        "Dusk": (26, 1.55, (1.0, .57, .31), .55),
+        "Night": (44, .32, (.52, .67, 1.0), .13),
+    }[sky]
+    rig = bpy.data.collections.new("Studio lighting · " + sky)
+    context.collection.children.link(rig)
+    for name, direction, angle, strength, color in (
+        ("Key", azimuth, elevation, energy, tint),
+        ("Sky", azimuth+180, 55, fill, (.62, .77, 1.0)),
+    ):
+        light = bpy.data.lights.new("Studio " + name, "SUN")
+        light.energy = strength
+        light.color = color
+        light.angle = math.radians(3 if name == "Key" else 35)
+        light.use_shadow = name == "Key"
+        obj = bpy.data.objects.new(light.name, light)
+        a = math.radians(direction)
+        # Studio plan rows increase southwards. Blender Y increases northwards.
+        obj.location = Vector((math.cos(a), math.sin(a), math.tan(math.radians(angle)))) * 20
+        obj.rotation_euler = (-obj.location).to_track_quat("-Z", "Y").to_euler()
+        rig.objects.link(obj)
+
+
+def _study_emission(mat, inputs, color, level, strength):
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    state = nodes.new("ShaderNodeValue")
+    state.name = state.label = "Power · 0 off / 0.35 brownout / 1 on"
+    state.width = 245
+    state.location = (-760, -90)
+    state.outputs[0].default_value = level
+    scale = nodes.new("ShaderNodeMath")
+    scale.operation = "MULTIPLY"
+    scale.label = "Fixture intensity"
+    scale.location = (-465, -90)
+    scale.inputs[1].default_value = strength
+    links.new(state.outputs[0], scale.inputs[0])
+    links.new(scale.outputs[0], inputs["Emission Strength"])
+    inputs["Emission Color" if "Emission Color" in inputs else "Emission"].default_value = color
+
+
+def _add_study_building(context, wall, quads, level):
+    mesh = bpy.data.meshes.new("Studio facade study")
+    mesh.from_pydata([p for _, quad in quads for p in quad], [],
+                     [tuple(range(i, i+4)) for i in range(0, len(quads)*4, 4)])
+    mesh.materials.append(wall)
+    for name, tint in (("Roof", (.28,.32,.35,1)), ("Frame", (.035,.04,.05,1)),
+                       ("Glass", (.06,.13,.2,1)), ("Occupied", (.06,.13,.2,1)),
+                       ("Lamp", (.12,.14,.15,1))):
+        if name == "Lamp" and not any(index == 5 for index, _ in quads):
+            continue
+        mat = bpy.data.materials.new("Studio " + name)
+        mat.use_nodes = True
+        mat.diffuse_color = tint
+        inputs = mat.node_tree.nodes.get("Principled BSDF").inputs
+        inputs["Base Color"].default_value = tint
+        if name == "Occupied":
+            _study_emission(mat,inputs,(1,.6,.24,1),level,2.5)
+        elif name == "Lamp":
+            _study_emission(mat,inputs,(1,.82,.46,1),level,6.0)
+        mesh.materials.append(mat)
+    uv = mesh.uv_layers.new(name="UVMap")
+    for poly, (material, _) in zip(mesh.polygons, quads):
+        poly.material_index = material
+        for index, coord in zip(poly.loop_indices, ((0,0),(2,0),(2,1.5),(0,1.5))):
+            uv.data[index].uv = coord
+    mesh.update()
+    obj = bpy.data.objects.new("Studio building study", mesh)
+    obj["studio_recipe"] = wall["studio_recipe"]
+    context.collection.objects.link(obj)
+
+
+class RUSTENGINE_OT_study_material(Operator):
+    bl_idname = "rustengine.study_material"
+    bl_label = "Import Studio Material"
+    bl_options = {"REGISTER", "UNDO"}
+    filepath: StringProperty(name="Study recipe", subtype="FILE_PATH")
+    building: BoolProperty(name="Include building geometry", default=False)
+    lighting: BoolProperty(name="Add study key and sky lights", default=False)
+    filter_glob: StringProperty(default="recipe.json", options={"HIDDEN"})
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        _ensure_mcp_path()
+        try:
+            from ops.export_glb import _build_pbr_material
+            path = Path(bpy.path.abspath(self.filepath))
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("schema") != "artist_study_v1":
+                raise ValueError("Choose a staged Artist Studio recipe.json")
+            keys = ("albedo", "normal", "roughness", "metallic", "height", "depth", "ao", "bump", "orm")
+            maps = {key: path.with_name(key + ".png") for key in keys}
+            size = data.get("size")
+            if size not in (256, 512, 1024):
+                raise ValueError("Unsupported study resolution")
+            for image in maps.values():
+                with image.open("rb") as stream:
+                    header = stream.read(24)
+                if (not header.startswith(b"\x89PNG\r\n\x1a\n")
+                        or header[16:24] != int(size).to_bytes(4, "big") * 2):
+                    raise ValueError(f"Invalid map or size: {image.name}")
+            if self.building:
+                if data.get("asset", "Building") != "Building":
+                    raise ValueError("Choose a building recipe or use Import Studio Material.")
+                from rust_engine_mcp.study_geometry import emission_scale, study_quads
+                quads = list(study_quads(data["columns"], data["rules"]))
+                level = emission_scale(data["rules"])
+                if self.lighting:
+                    sky, azimuth = data["rules"]["sky"], data["rules"].get("azimuth",245)
+                    if sky not in ("Day", "Dusk", "Night") or not 0 <= azimuth <= 360:
+                        raise ValueError("Invalid lighting controls")
+            mat = _build_pbr_material(path.parent.name, maps, study=True)
+            mat.use_fake_user = True
+            mat["studio_recipe"] = str(path)
+            if self.building:
+                _add_study_building(context, mat, quads, level)
+                if self.lighting:
+                    _add_study_lights(context, sky, azimuth)
+                self.report({"INFO"}, "Added building study at the origin")
+            else:
+                self.report({"INFO"}, f"Created {mat.name}. Assign it in Material Properties.")
+            return {"FINISHED"}
+        except (ImportError, OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
 
 
 class RUSTENGINE_PT_panel(Panel):
@@ -190,9 +317,12 @@ class RUSTENGINE_PT_panel(Panel):
         op = layout.operator("rustengine.run_geometry_job")
         op.job_path = sc.rustengine_job_path
         layout.operator("rustengine.open_staging")
+        layout.operator("rustengine.study_material")
+        layout.operator("rustengine.study_material", text="Import Building Study").building = True
 
 
 _CLASSES = (
+    RUSTENGINE_OT_study_material,
     RUSTENGINE_OT_poll_task,
     RUSTENGINE_OT_run_geometry,
     RUSTENGINE_OT_open_staging,

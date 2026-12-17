@@ -46,6 +46,7 @@ class AssemblyGrammarSectionMixin:
 
     def _on_set_health_sweep(self) -> None:
         self.grammar_set_panel._run_sweep()
+        self.refresh_grammar_tier_from_registry()
         self._refresh_set_health_strip()
         sweep = self.grammar_set_panel.sweep_var.get()
         if sweep:
@@ -62,6 +63,7 @@ class AssemblyGrammarSectionMixin:
         if tier not in grammar_build_set.TIER_ORDER:
             tier = "G0"
         self._grammar_set_tier = tier
+        self.state.grammar_set_tier = tier
         self._grammar_set_tier_var.set(self._TIER_STRIP_LABELS.get(tier, tier))
         self.facility_needs.set_grammar_tier(tier)
         self.site_layout.set_grammar_tier(tier)

@@ -8,6 +8,8 @@
 | **Parents** | [`plan_three_track_execution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_three_track_execution_v1.md) · [`plan_building_grammar_evolution_v1.md`](../../docs/archive/2026-11-repo-cleanup/src-dev/plan_building_grammar_evolution_v1.md) · [`plan_voxel_massing_presentation_v1.md`](plan_voxel_massing_presentation_v1.md) |
 | **Voxels** | **In scope** (Studio massing/param frames + engine presentation). [`DR-VOXEL-OCCUPATION`](plan_deferral_registry_v1.md) gates **sim occupation authority replace** only — not a ban on voxel work. Upgrade program: [`plan_ref_books_upgrade_v3.md`](plan_ref_books_upgrade_v3.md). |
 
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+
 ## Summary
 
 Treat Artist Studio as the **creative DCC**: parametric frames, grammars, modifiers, and connection logic first; share one **StudioTask** JSON bus so Blender (addon + headless) and other full DCCs are optional upstream sinks. HTML report dashboards (sim_review pattern) and a **presentation-only** Voxel/Massing subsection stay in-kit. Mission / world-builder tools reuse the same HTML kit.

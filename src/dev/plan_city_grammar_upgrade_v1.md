@@ -17,6 +17,8 @@
 # nothing turns a district into a COHERENT VISUAL BLOCK; buildings commit one lot at a time with no
 # block-level composition, no street-relative anchoring, no material-variation axis.
 
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+
 # ═════════════════════════════════════════════════════════════════════
 # PROGRAM METADATA
 # ═════════════════════════════════════════════════════════════════════
@@ -254,3 +256,4 @@ CITY-P2 | **SHIPPED 2026-07-03** — block LOD impostor (C8 pilot GLB fallback) 
 # DR-MIG-TILEMAP only remaining CITY deferral (bevy_ecs_tilemap 0.18.1 — adapter stays OFF).
 # Next product lane: **PLAN-BUILDING-QUALITY-v1** (BQ-A1 adjacency landed; BQ-H/K/Q tail).
 # BSN expansion beyond C6 pilot = designer-mcp charter when kit holes close (BQ-K1).
+

@@ -69,7 +69,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -110,7 +111,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -151,7 +153,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "door_warehouse",
@@ -192,7 +195,8 @@
           "door_rollup"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/door_wide"
     },
     {
       "module_id": "win_industrial_3u",
@@ -233,7 +237,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -274,7 +279,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -315,7 +321,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -356,7 +363,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -397,7 +405,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -438,7 +447,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -479,7 +489,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "win_industrial_3u",
@@ -520,7 +531,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -561,7 +573,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -602,7 +615,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -643,7 +657,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -684,7 +699,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -725,7 +741,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -766,7 +783,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -807,7 +825,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -848,7 +867,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -889,7 +909,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -930,7 +951,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -971,7 +993,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1012,7 +1035,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1053,7 +1077,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1094,7 +1119,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1135,7 +1161,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1176,7 +1203,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1217,7 +1245,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1258,7 +1287,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1299,7 +1329,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1340,7 +1371,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1381,7 +1413,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1422,7 +1455,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1463,7 +1497,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1504,7 +1539,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1545,7 +1581,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1586,7 +1623,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1627,7 +1665,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1668,7 +1707,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1709,7 +1749,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1750,7 +1791,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "win_industrial_3u",
@@ -1791,7 +1833,8 @@
           "window_band"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/window_industrial"
     },
     {
       "module_id": "wall_steel_1u",
@@ -1832,7 +1875,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/wall_1u"
     },
     {
       "module_id": "roof_metal_low",
@@ -1878,7 +1922,8 @@
           "industrial"
         ]
       },
-      "weathering": "medium"
+      "weathering": "medium",
+      "placement_rule_id": "industrial_warehouse_l/roof_flat"
     }
   ],
   "building_look_v2": {

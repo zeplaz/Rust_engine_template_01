@@ -14,6 +14,8 @@ Owner: @planner-mcp → @designer-mcp → @coder-mcp → @coder
 
 ---
 
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+
 ## Summary
 
 VSS-T4-001 extends the EffectSpec stub into a **promote-ready JSON contract** for artist-owned VFX consumables. Validators, promote tool, and **`EffectConsumable` ECS loader (T4-004)** are shipped for the reference batch.

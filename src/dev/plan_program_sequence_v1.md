@@ -4,12 +4,52 @@
 |:---|:---|
 | **Id** | **PLAN-PROGRAM-SEQUENCE-v1** |
 | **Status** | **OPEN** 2026-11-30 · updated 11-30 with the parked-item decisions (#32) and new rows #33–#35 · 12-01: W7 programs #40–#46 |
-| **Board** | [`coder_todos_v1.md`](coder_todos_v1.md) §1 (up next) · §3.0 (W7 lanes) |
+| **Board** | [Execution waves](coder_todos_v1.md#wave-directory) govern pickup. W0–W7 below identify the original programs. |
 | **Rule** | One primary lane at a time on `master`. Parallel only when owners/files do not collide. Prefer S rule-breaks before L features. |
 
 Numbered rows match the operator list (1–32) plus #33–#35 added when the parked items were decided and #36–#39 (voxel damage, power grid, junctions, military presentation) added 11-30. **Do not** pick a Later row while a Now/Next gate is open unless the operator says so.
 
 ---
+
+## Design review
+
+Apply the [player-facing design questions](../../AGENTS.md#player-facing-design-decisions) when choosing a design, before implementation and during play review. Include world generation, AI growth and automation. Each can consume space or remove a choice before the player encounters it.
+
+| Decision | Compare in play |
+|---|---|
+| Leave a choice | Can the player keep the current layout, make a small adjustment, or try a different arrangement? What makes each choice worthwhile? |
+| Shape the world | Where can the player draw, trim, align, resize or redirect? Show the area affected and which entrances, routes or future options change. |
+| Read the result | Can the player locate the cause in the world, inspect its extent and see whether the change helped over time? |
+
+**Example.** A depot needs more bays. Extending the yard uses adjacent land and can close a route to the river. A separate lot preserves the opening but needs access of its own. Waiting preserves land while the queue may grow. Preview the alternatives against the same terrain. Compare access and service after several deliveries. Let the player decide which cost matters.
+
+**Review record.** Name the choice, the space gained or lost, the tool and its visible feedback, and the outcome observed after use. Flag an absent tool or missing simulation data as a gap. Keep proposals distinct from shipped behavior. See [urban rooms](plan_town_growth_v1.md#urban-rooms) and [placement tools](design_build_place_feel_v1.md#shaping-a-site).
+
+## Player feedback across time
+
+**Design proposal · 2026-12-16.** Apply these checks to the existing play UI, production, logistics and front presentation plans. The player should be able to answer three questions at any zoom. What can I do? What changed? Is my intervention working?
+
+### Control versus entropy
+
+Give the player control through meaningful choices and visible consequences. Let pressure develop through simulated delays, consumption, queues, damage and recovery. Avoid a hidden difficulty timer or an invented entropy score. For example, a busy factory can look healthy while its outbound yard fills. A full yard matters when the queue persists, deliveries slow or output backs up. Show which of those events actually occurred.
+
+Treat saturation as a capacity limit. Show demand, capacity, waiting work and trend when the domain publishes them. Distinguish a brief peak from sustained overload. Acknowledge an order immediately, then let the simulation confirm whether it helped. Keep the cause visible while blocked and clear the warning on observed recovery. Missing measurements are unknown.
+
+### Increasing feedback cycles
+
+| Cycle | Player question | Factory and haul example | Evidence |
+|---|---|---|---|
+| Input, next UI update | Did my input register? | The selected yard gains focus. A route preview shows its valid endpoint or a reason it cannot connect. | Keyboard and pointer agree. Cancel leaves the world unchanged. |
+| Next simulation update | Was the request accepted? | The order becomes queued, active or rejected with a reason. | The UI never infers completion from a click. |
+| One production or delivery cycle | Did work happen? | A working stack emits a light plume, a truck loads, and the receiving stock changes on delivery. | Each cue follows its own published state. |
+| Several cycles | Is pressure easing? | Compare queue length, throughput and completed deliveries before and after a route change. | A falling queue caused by shutdown cannot be labelled recovery. |
+| Shift or longer planning interval | Did the system become more resilient? | Review recurring bottlenecks, service interruptions and time to recover across comparable intervals. | Show the observation window and gaps. Avoid claiming a trend from a single sample. |
+
+Input feedback remains responsive while paused. World progress uses simulation time. At higher speeds, summarize repeated events without losing the first cause, latest state or recovery. Show the same result after saving and loading. These are event windows, not fixed real-time gameplay delays.
+
+**Review exercise.** Observe a working plant, a saturated yard, a blocked delivery, an intervention and eventual recovery or continued failure. Record one observation per cycle at 1× and accelerated speed. Repeat with motion reduced and sound muted. A reviewer must be able to distinguish selection, acceptance, activity and outcome without opening a debug panel.
+
+Follow [UI-7](plan_play_ui_polish_v1.md#affordances-and-signifiers), [factory feedback](plan_slice_c_sensory_v1.md#factory-activity), [front presentation](plan_military_presentation_v1.md#reading-a-contested-front) and board cards FB-1, FB-2, FEAT-11, FEAT-13 and REV-SENSORY.
 
 ## Wave map (primary path)
 

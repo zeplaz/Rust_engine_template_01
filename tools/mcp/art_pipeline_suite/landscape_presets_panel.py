@@ -158,8 +158,7 @@ class LandscapePresetsPanel(ttk.Frame):
         self._on_log(f"landscape presets · listed {len(self._preset_ids)}")
 
     def _select_preset(self, preset_id: str) -> None:
-        self.state.selected_landscape_preset_id = preset_id
-        self.state.landscape_preset_validate_ok = None
+        self.state.select_landscape_preset(preset_id)
         title = self._display.get(preset_id, preset_id)
         summary = preset_summary(preset_id)
         path = preset_path(preset_id)
@@ -190,6 +189,8 @@ class LandscapePresetsPanel(ttk.Frame):
             return
         report = validate_landscape_preset(pid, compression_level=3)
         ok = report.status == "passed"
+        if not ok:
+            self.state.select_landscape_preset(pid)
         self.state.landscape_preset_validate_ok = ok
         badge = _ship_badge(pid, ok)
         self._q5.set(f"Ship status: {badge}")
@@ -199,4 +200,5 @@ class LandscapePresetsPanel(ttk.Frame):
             report.summary,
             ok=ok,
         )
+        self._on_select(pid)
         self._on_log(f"validate landscape_grammar · {pid} · {report.status}")

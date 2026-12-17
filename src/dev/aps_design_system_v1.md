@@ -18,6 +18,8 @@ Unblocks: OVR-P1-TOKENS-001 · OVR-DES-P2-COPY-PACK-001 · OVR-DES-P3-LAYOUT-DEL
 
 ---
 
+> **Promote to game (standing).** When this work turns up an idea that would improve how the game renders, or how it shows a simulation need or outcome, promote it: open a board card with an engine owner, the contract it attaches to and one play check. When the game needs something that the studio or grammar cannot show or control, such as demand, supply, damage or circulation, bubble it up here. Weigh both directions and record the decision in [task reviews §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+
 ## 0. North star (acceptance lens for every phase)
 
 A new artist opens APS and feels **led, calm, and trusted** — not dropped into an engineer's control panel.

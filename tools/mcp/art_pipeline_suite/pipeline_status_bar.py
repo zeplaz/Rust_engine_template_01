@@ -9,7 +9,7 @@ from typing import Callable
 
 from .aps_theme import COLOR_ACCENT, COLOR_FAIL, COLOR_MUTED, FONT_HINT, FONT_UI, FONT_UI_BOLD
 from .aps_tooltips import bind_aps_tooltip
-from .domain_router import flow_verb_label, next_action_for, pipeline_steps_for, refresh_grammar_set_tier_on_state
+from .domain_router import flow_verb_label, next_action_for, pipeline_steps_for
 from .pipeline_pills import apply_pill
 from .state import ArtDomain, SuiteState
 
@@ -201,7 +201,8 @@ class PipelineStatusBar(ttk.Frame):
             lbl.configure(text=f"▣ {lbl.cget('text').lstrip('▣ ')}")
 
     def refresh(self) -> None:
-        refresh_grammar_set_tier_on_state(self.state)
+        # Assembly publishes the registry tier on load and on a kit sweep.
+        # A status message or tab change must not rescan every grammar.
         if self.state.art_domain == ArtDomain.LANDSCAPE.value:
             self._refresh_landscape()
         else:
@@ -251,7 +252,7 @@ class PipelineStatusBar(ttk.Frame):
             self._apply("presets", "presets_loaded")
         else:
             self._apply("presets", "pending")
-        if s.landscape_preset_validate_ok is True and s.landscape_grammar_saved:
+        if s.landscape_preset_validate_ok is True:
             self._apply("grammar", "valid")
         elif s.landscape_grammar_saved:
             self._apply("grammar", "grammar_saved")
@@ -265,9 +266,8 @@ class PipelineStatusBar(ttk.Frame):
             self._apply("states", "saved_qc_not_run")
         else:
             self._apply("states", "pending")
-        if s.atlas_folder or s.tile_batch_path:
-            state_key = "valid" if s.landscape_stamp_registered else "atlas_packed"
-            self._apply("atlas", state_key)
+        if s.landscape_stamp_registered:
+            self._apply("atlas", "valid")
         else:
             self._apply("atlas", "pending")
 

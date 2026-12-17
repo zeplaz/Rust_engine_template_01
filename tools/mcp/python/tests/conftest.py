@@ -73,7 +73,7 @@ def _aps_app_session(_aps_headless_env: None):
     from art_pipeline_suite.aps_headless import apply_headless_root
 
     try:
-        app = ArtPipelineSuiteApp()
+        app = ArtPipelineSuiteApp(create_first=False)
     except Exception as exc:  # noqa: BLE001
         pytest.skip(f"no APS Tk display: {exc}")
     apply_headless_root(app)

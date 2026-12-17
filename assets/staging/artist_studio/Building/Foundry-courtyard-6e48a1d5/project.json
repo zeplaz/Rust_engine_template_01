@@ -1,0 +1,127 @@
+{
+  "schema": "artist_study_v1",
+  "asset": "Building",
+  "name": "Foundry courtyard",
+  "rules": {
+    "surface": {
+      "material": "Kiln brick",
+      "seed": 42,
+      "columns": 4,
+      "rows": 8,
+      "joint": 7,
+      "relief_mm": 12,
+      "wear": 28,
+      "stagger": 50
+    },
+    "shape": "Open U",
+    "shape_name": "",
+    "width": 10,
+    "depth": 7,
+    "floors": 4,
+    "wing": 2,
+    "setback": 1,
+    "facade": "Loft",
+    "body": "Box truck",
+    "bays": 6,
+    "axles": 2,
+    "stripe": "Amber",
+    "sky": "Dusk",
+    "azimuth": 245,
+    "occupancy": 62,
+    "power": "Powered",
+    "door": "Warehouse",
+    "density": 5,
+    "detail_seed": 42,
+    "features": [
+      [
+        0,
+        6,
+        "Door"
+      ],
+      [
+        9,
+        6,
+        "Door"
+      ],
+      [
+        1,
+        1,
+        "Smokestack"
+      ],
+      [
+        3,
+        1,
+        "Smokestack"
+      ],
+      [
+        5,
+        0,
+        "Tank"
+      ],
+      [
+        9,
+        5,
+        "Lamp"
+      ],
+      [
+        1,
+        4,
+        "Lamp"
+      ],
+      [
+        8,
+        1,
+        "Transformer"
+      ],
+      [
+        8,
+        4,
+        "Vent"
+      ]
+    ],
+    "zones": [
+      [
+        0,
+        5,
+        "Storage"
+      ],
+      [
+        8,
+        1,
+        "Utility room"
+      ],
+      [
+        3,
+        1,
+        "Workshop"
+      ],
+      [
+        9,
+        6,
+        "Reinforced"
+      ]
+    ],
+    "edits": [
+      [
+        9,
+        5,
+        3
+      ],
+      [
+        8,
+        5,
+        3
+      ],
+      [
+        0,
+        5,
+        3
+      ],
+      [
+        1,
+        5,
+        3
+      ]
+    ]
+  }
+}

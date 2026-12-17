@@ -18,6 +18,14 @@ class ArtDomain(str, Enum):
 @dataclass
 class SuiteState:
     art_domain: str = ArtDomain.BUILDINGS.value
+    def select_landscape_preset(self, preset_id: str | None) -> None:
+        self.selected_landscape_preset_id = preset_id
+        self.landscape_preset_validate_ok = None
+        self.landscape_grammar_saved = False
+        self.landscape_states_ready = False
+        self.landscape_catalog_validate_ok = None
+        self.landscape_stamp_registered = False
+
     selected_landscape_preset_id: str | None = None
     selected_vehicle_family_id: str | None = None
     landscape_preset_validate_ok: bool | None = None

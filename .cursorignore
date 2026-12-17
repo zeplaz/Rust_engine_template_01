@@ -1,0 +1,7 @@
+# Local simulation outputs and review captures
+/debug_runs/
+/tools/debug_runs/
+/saves/
+/charts/
+/experiments/hanabi_validation/target/
+/experiments/hanabi_validation/report_v1.md

@@ -36,7 +36,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "door_civic",
@@ -57,7 +58,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/door_default"
     },
     {
       "module_id": "corner_T",
@@ -78,7 +80,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -98,7 +101,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -118,7 +122,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_T",
@@ -139,7 +144,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -159,7 +165,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_T",
@@ -180,7 +187,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "corner_T",
@@ -201,7 +209,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -221,7 +230,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_T",
@@ -242,7 +252,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -262,7 +273,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -282,7 +294,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_T",
@@ -303,7 +316,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -323,7 +337,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_T",
@@ -344,7 +359,8 @@
         0.0,
         0.0
       ],
-      "mesh_tier_fallback": "lod0"
+      "mesh_tier_fallback": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -364,7 +380,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -384,7 +401,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -404,7 +422,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -424,7 +443,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -444,7 +464,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -464,7 +485,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -484,7 +506,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -504,7 +527,8 @@
         0.0,
         0.0,
         0.0
-      ]
+      ],
+      "placement_rule_id": "slot/roof_default"
     }
   ],
   "written_path": "assets/staging/assemblies/colonial_3x3_s44_cf75.json",

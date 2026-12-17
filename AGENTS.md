@@ -1,14 +1,33 @@
 # Agent / authoring notes
 
+This file governs engine work across Codex, Cursor, Claude and OpenCode. Start here, then load only the board ticket and relevant index rows. Older boot, queue, witness and egui instructions are superseded. MCP art validation remains separate.
+
 ## Single canonical worktree
 
 **Only:** `<repo>` on branch **`master`**. All work merges into master.
 Policy: [`src/dev/single_worktree_policy_v1.md`](src/dev/single_worktree_policy_v1.md).
+Scope commits to the intended paths. Leave pushing to the user unless explicitly requested.
 
 ## Project
 
 Rust + Bevy **0.20** on master (PLAN-BEVY-020-MIG-v1 **PROGRAM CLOSE**; CI green). UI is Bevy UI (egui is gone). Guide: https://bevy.org/learn/migration-guides/0-19-to-0-20/
-Closed **0.19** MIG-* rows stay closed. **Handoff (start here):** [src/dev/handoff/README.md](src/dev/handoff/README.md). **Open work (one board):** [src/dev/coder_todos_v1.md](src/dev/coder_todos_v1.md) — open / partial / parked / next only (done rows go to [`docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md`](docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)). Top priority = power PG-11…PG-20; then parallel W7 lanes #40–#46 — board §0 / §1 / §3 have pickup order. Plan index (status table only; history archived): [src/dev/development_plan_index.md](src/dev/development_plan_index.md). Stale docs go to `docs/archive/<date>-<bundle>/` with a `MOVED_LOG.json` — never back into `src/dev/`.
+Keep the 0.19 migration closed. Use the [handoff](src/dev/handoff/README.md) for context and the [wave directory](src/dev/coder_todos_v1.md#wave-directory) for pickup order. Grid recovery PG-20 comes first. The [program index](src/dev/development_plan_index.md) summarizes plans. Archive stale documents in `docs/archive/<date>-<bundle>/` with a `MOVED_LOG.json`.
+
+### Ticket workflow
+
+1. Start each worker ticket in a fresh session. Run `node tools/validators/ticket_board.mjs <ID>` to load one card. Use [the module map](src/dev/codebase_index_v1.md) for source ownership.
+2. Keep A contracts with GPT-6.3 Astra. Assign bounded B work and leaf C work only within the card's edit scope. Resolve dependencies and approval gates first. Escalate shared resource, schedule, cross-domain physics or schema changes to A. Scope expansion requires checking the wave for conflicts.
+3. Record measurements, commands and remaining gaps. Only mark `[DONE]` with the required evidence. The integrator serializes updates to shared files, moves completed cards to the [done log](docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md), and adds or corrects public structs, resources, sets and ownership in the module map. Run `node tools/validators/ticket_board.mjs` before closing. Leave incomplete work on the board.
+
+## Player-facing design decisions
+
+For changes that affect play, compare alternatives against three questions in the plan and review.
+
+- **Player agency.** What can players decide, shape or leave alone? Give them time to inspect, compare and revise before commitment. Keep automation understandable and preserve meaningful choices.
+- **Room in the world.** What space does this create, occupy or close off? Consider street and square enclosure, frontage, entrances, sightlines, circulation, open land and future expansion. Keep usable gaps and deliberate edges at each scale.
+- **Simulation readability.** How can players see the cause, the available tools and the outcome? Show the immediate response and longer consequences. Keep the work area visible and offer detail on demand.
+
+Record the trade-off and one observable play check in the ticket. See [design review](src/dev/plan_program_sequence_v1.md#design-review) and [urban rooms](src/dev/plan_town_growth_v1.md#urban-rooms).
 
 ## Review path (how to check a run)
 
@@ -18,21 +37,31 @@ There are no witness gates, live-proof JSONs, readiness profiles, queues or `car
 One debug-only dump, one scored matrix, one dashboard — see [`tools/sim_review/README.md`](tools/sim_review/README.md):
 
 ```powershell
-$env:RUST_ENGINE_SIM_DUMP="1"; cargo run -p proc_A_dine01    # debug only -> sim_run_dump.json (counts, no verdicts)
+$env:RUST_ENGINE_SIM_DUMP="1"; powershell -NoProfile -File tools/heavy.ps1 cargo run -p proc_A_dine01    # debug only -> sim_run_dump.json (counts, no verdicts)
 python tools/sim_review/score_dump.py                        # -> debug_runs/sim_review/matrix.json + dashboard.html
-python tools/sim_review/playcheck.py                         # build + game + capture + score in one go
-python tools/sim_review/playcheck.py --scene dam             # DamFlood benchmark
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py                         # build + game + capture + score in one go
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam             # DamFlood benchmark
 python tools/sim_review/charts_all.py                        # matplotlib charts -> charts/<domain>/<label>/ (opt-in: playcheck --charts; MCP sim_review_charts; plan src/dev/plan_review_charts_v1.md)
 ```
 
 **Round loop (bounded):** 1–5 code changes → one playcheck → score + only needed charts → fill the board batch table → DONE / FIX / CHART GAP / PARK. No code change, no playtest; 3 rounds max per row. Rules: [`src/dev/plan_close_partials_v1.md`](src/dev/plan_close_partials_v1.md).
 
-Unit tests: `cargo test -p proc_A_dine01 --lib` (filter by module, e.g. `construction::`, `dam_flood`).
+Check and test from the repository root. Append a module filter such as `construction::` or `dam_flood` for focused tests.
 
-**Several agent sessions at once:** run every cargo build / check / test and every playcheck / game run through `powershell -NoProfile -File tools/heavy.ps1 <command>` — one heavy job on the machine at a time (16 GB; parallel builds + games crashed it). Run it as a background command and wait for its completion notice; never poll or kill `proc_A_dine01.exe`.
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo check -p proc_A_dine01
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib
+```
 
-## Rules that still apply
+Use `powershell -NoProfile -File tools/heavy.ps1 <command>` for every Cargo build, check, test, game run and playcheck. The 16 GB machine can run one heavy job at a time. Run it in the background and wait for completion. Never poll or kill `proc_A_dine01.exe`.
 
+Prefer a current structured validation report when available. Report the commands run, failures and missing evidence. Inspect only the relevant log excerpt if the report is insufficient. Keep dumps, saves and charts out of routine context. Open a specific artifact only when the task needs it.
+
+## Engine rules and forbidden patterns
+
+- **Sim → View → Render → UI.** Sim never reads UI. One ViewManager writer projects simulation state. Downstream systems read immutable frame snapshots. UI never commits camera authority.
+- **Scheduling.** Identify the writer and named `SystemSet` before editing. Order systems through sets. Respect simulation pause and time scaling. Use `par_iter_mut` only on disjoint data and never write shared resources in parallel bodies.
+- **Simulation.** Use metric units. Preserve transport topology and material flows. Keep scenario-specific fixes out of gameplay. Use Bevy 0.20 `MessageReader<T>` and `MessageWriter<T>` for buffered messages and Bevy UI for player controls.
 - **One writer per domain.** Simulation truth is authoritative; rendering and UI read snapshots and never write back.
 - **Preview never mutates gameplay.** Construction logic lives in `src/construction/` ([`src/dev/construction_invariants.md`](src/dev/construction_invariants.md)): single execute funnel, no logic outside it.
 - **No parallel extraction or duplicate LOD** in rendering; attach to the existing contracts (`RepresentationResult`, `FireVisualFrame`, `SharedOverlayFieldBuffers`, projection graph). Transitional scaffolds need a `ScaffoldContract` (`src/gui/representation_governance.rs`).
@@ -47,15 +76,23 @@ Engine-owned serde assets (terrain registries, transport R8, world-gen tuning, s
 
 ## Agents
 
-Default: work directly (`@coder`, `@planner`, `@designer` in chat), then validate with `cargo check` / `cargo test`. Role definitions: [`.cursor/agents/`](.cursor/agents/). Skills: `.cursor/skills/` (authoring tree `.claude/skills/`). Escalate to orchestrator agents only for multi-phase work across owners.
+Default: work directly (`@coder`, `@planner`, `@designer` in chat), then use the wrapped checks above. Role definitions: [`.cursor/agents/`](.cursor/agents/). Skills: `.cursor/skills/` (authoring tree `.claude/skills/`). Escalate to orchestrator agents only for multi-phase work across owners.
 
 | Role | Owns |
 |------|------|
-| `coder` | ECS, render, viewport, logistics, diagnostics in `src/` |
-| `planner` | architecture plans, phases, authority map (read-only) |
-| `designer` | HUD, overlays, multiview UX |
+| `coder` | Implement bounded changes in `src/`. Trace the writer, schedule and consumers first. Verify the production caller and focused tests. Route unclear ownership to the planner. |
+| `planner` | Read-only. Map writers, readers, sets and dependencies. Deliver ordered phases with exact paths, risks, validation and rollback. |
+| `designer` | HUD, overlays and multiview UX. Check focus, disabled states, keyboard access, contrast and input isolation across views. |
 | `coder-mcp` / `designer-mcp` | `tools/mcp/` toolchain / MCP art pipeline |
-| `sim-steward` | authority drift and cleanup |
+| `debug-intelligence` | Read-only. Trace drift from simulation through extraction to presentation. Report first divergence, evidence and responsible owner. |
+| `cleanup-intelligence` | Read-only. Classify obsolete, transitional, dormant and incomplete code. Map consumers, persistence and replacement coverage before recommending removal. |
+| `sim-steward` | Observe drift, establish ownership, then make a bounded repair or cleanup. Preserve live dependencies and verify the original failure. |
+| `orchestrator` / `coparent-orchestrator` | Sequence multi-owner engine phases and review secondary work for conflicts. Both are read-only. |
+| `plan-orchestrator` | Reconcile the program index, board, plans and dependencies. Edit planning documents only. |
+| `flow-controller` / `main-thread-orchestrator` | Route multi-step dispatch and handle failed handoffs. Retain model requirements, scope and permissions. |
+| `operations-intelligence` | Review operational cost and workflow gaps read-only. |
+
+For multi-owner work, identify disjoint paths and sequence shared writes. Use `agent_flow_route` when using the repository's Task dispatcher. The engine orchestrator sequences work read-only. The MCP orchestrator handles art. Keep specialist workflows in the role files. Agent-language boot is optional for ordinary engine work. For explicit protocol work see [agent-lang](.claude/skills/agent-lang/SKILL.md).
 
 ## Where to look
 

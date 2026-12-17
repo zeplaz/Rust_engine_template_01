@@ -322,4 +322,44 @@ mod tests {
         assert!(bus.x > civ.x, "bus longer than civ truck");
         assert!((civ.x - 6.4 * 1.2).abs() < 0.05);
     }
+
+    /// Studio review §7 (promote down): a drawn vehicle keeps the grammar's metres.
+    /// The sprite is a square sized from the longest grammar side, so drawn length to
+    /// width survives only if every cell is square, every sheet matches its grid and
+    /// the clamp never rescales a catalog family. Art proportions per facing are the
+    /// studio's massing QC (`vehicle_massing_qc`).
+    #[test]
+    fn catalog_sprites_keep_grammar_metres() {
+        let text = std::fs::read_to_string("assets/configs/vehicles/vehicle_atlas_catalog.ron")
+            .expect("catalog on disk");
+        let file: CatalogFile = ron::from_str(&text).expect("ron");
+        let reg = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
+        for fam in &file.families {
+            let g = reg
+                .get(&fam.id)
+                .unwrap_or_else(|| panic!("{}: drawn family has no grammar metres", fam.id));
+            let longest = g.proportions.length_m.max(g.proportions.width_m) * 1.2;
+            let size = sprite_size_for_family(&fam.id, &reg);
+            assert_eq!(size.x, size.y, "{}: sprite must stay square", fam.id);
+            assert!(
+                (size.x - longest).abs() < 1e-3,
+                "{}: clamp rescales {longest:.2} m to {:.2} m",
+                fam.id,
+                size.x
+            );
+            assert!(fam.columns * fam.rows >= fam.facings, "{}: grid too small", fam.id);
+            for sheet in &fam.sheets {
+                let path = format!("assets/{}", sheet.path);
+                let Ok((w, h)) = image::image_dimensions(&path) else {
+                    panic!("{}: sheet missing {path}", fam.id);
+                };
+                assert_eq!(
+                    (w, h),
+                    (fam.columns * fam.tile_px, fam.rows * fam.tile_px),
+                    "{}: {path} does not match its square-cell grid",
+                    fam.id
+                );
+            }
+        }
+    }
 }

@@ -41,7 +41,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -71,7 +72,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "door_residential",
@@ -101,7 +103,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/door_default"
     },
     {
       "module_id": "corner_L",
@@ -131,7 +134,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -161,7 +165,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -191,7 +196,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -221,7 +227,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -251,7 +258,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -281,7 +289,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -311,7 +320,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "corner_L",
@@ -341,7 +351,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -371,7 +382,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -401,7 +413,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -431,7 +444,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -461,7 +475,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -491,7 +506,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -521,7 +537,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "wall_brick_1u",
@@ -551,7 +568,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "wall_brick_1u",
@@ -581,7 +599,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/wall_1u"
     },
     {
       "module_id": "corner_L",
@@ -611,7 +630,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/corner_outer"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -641,7 +661,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -671,7 +692,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -701,7 +723,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -731,7 +754,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -761,7 +785,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -791,7 +816,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -821,7 +847,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -851,7 +878,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -881,7 +909,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     },
     {
       "module_id": "roof_pitched_gable",
@@ -911,7 +940,8 @@
       "variant_tags": [
         "clean"
       ],
-      "lod_policy": "lod0"
+      "lod_policy": "lod0",
+      "placement_rule_id": "slot/roof_default"
     }
   ]
 }

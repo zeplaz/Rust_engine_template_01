@@ -587,7 +587,13 @@ def footprint_cells_for_snapshot(snapshot: dict[str, Any]) -> list[dict[str, Any
     if archetype and district:
         from . import building_grammar
 
-        grammar = building_grammar.generate(str(archetype), str(district), seed)
+        chain = snapshot.get("grammar_rule_chain") or {}
+        if chain.get("footprint_mode"):
+            grammar = dict(width=width, depth=depth, floors=floors,
+                           footprint_mode=chain["footprint_mode"])
+        else:
+            grammar = building_grammar.generate(str(archetype), str(district), seed)
+            grammar.update({key: fp[key] for key in ("width", "depth", "floors") if key in fp})
         return building_grammar.footprint_grid_from_grammar(grammar)
     return footprint_grid(width, depth, floors)
 
@@ -885,20 +891,42 @@ def _placement_for_cell(
         if prof:
             enriched["material_profile"] = prof
         enriched["weathering"] = str(grammar.get("weathering") or "medium")
-        arch = str(
-            grammar.get("archetype_id")
-            or grammar.get("archetype")
-            or (grammar.get("grammar_rule_chain") or {}).get("archetype")
-            or "unknown"
-        )
-        enriched["placement_rule_id"] = f"{arch}/{slot_key}"
+        enriched["placement_rule_id"] = placement_rule_id(grammar, slot_key)
     else:
-        enriched.setdefault("placement_rule_id", f"slot/{slot_key}")
+        enriched.setdefault("placement_rule_id", placement_rule_id(None, slot_key))
     if default_placement_tags and not enriched.get("placement_tags"):
         enriched["placement_tags"] = list(default_placement_tags)
     if default_variant_tags:
         enriched["variant_tags"] = list(default_variant_tags)
     return enriched
+
+
+def placement_rule_id(grammar: dict[str, Any] | None, slot_key: str) -> str:
+    """Stable rule id for one module placement: `<archetype>/<slot>` with a grammar, else `slot/<slot>`."""
+    if grammar is None:
+        return f"slot/{slot_key}"
+    arch = str(
+        grammar.get("archetype_id")
+        or grammar.get("archetype")
+        or (grammar.get("grammar_rule_chain") or {}).get("archetype")
+        or "unknown"
+    )
+    return f"{arch}/{slot_key}"
+
+
+def backfill_placement_rule_ids(snapshot: dict[str, Any]) -> int:
+    """Add missing `placement_rule_id` to a snapshot written before APS-GRAM-P3-002.
+
+    A snapshot that records an archetype or rule chain was grammar-generated. Returns the count added.
+    """
+    grammar = snapshot if (snapshot.get("archetype_id") or snapshot.get("grammar_rule_chain")) else None
+    added = 0
+    for placement in snapshot.get("module_placements") or []:
+        slot = placement.get("slot_key")
+        if slot and not placement.get("placement_rule_id"):
+            placement["placement_rule_id"] = placement_rule_id(grammar, str(slot))
+            added += 1
+    return added
 
 
 def refresh_placements_for_tokens(
@@ -947,11 +975,24 @@ def refresh_placements_for_tokens(
             footprint_width=fw,
             footprint_depth=fd,
         )
-        if placement:
-            existing[key(placement)] = placement
+        if not placement:
+            slot = SLOT_FOR_TOKEN.get(token, token)
+            raise ValueError(
+                f"Cannot resolve {slot_overrides.get(slot, slot)} in {style_pack_id} "
+                f"at bay ({cell['x']}, {cell['y']}), floor {cell['floor']}. "
+                "Check the style pack and module GLB."
+            )
+        existing[key(placement)] = placement
 
     out["module_placements"] = list(existing.values())
-    out["grammar_rule_chain"] = building_grammar.grammar_rule_chain_snapshot(grammar)
+    # A partial refresh must retain the provenance of every untouched layer.
+    resolved = building_grammar.grammar_rule_chain_snapshot(grammar)
+    chain = dict(out.get("grammar_rule_chain") or resolved)
+    if "R" in tokens:
+        chain["roof"] = resolved["roof"]
+    if tokens.intersection({"W", "D", "O", "C"}):
+        chain["facade"] = resolved["facade"]
+    out["grammar_rule_chain"] = chain
     return enrich_snapshot(out)
 
 
@@ -1097,15 +1138,9 @@ def generate_assembly_snapshot(
             if prof:
                 enriched["material_profile"] = prof
             enriched["weathering"] = str(grammar.get("weathering") or "medium")
-            arch = str(
-                grammar.get("archetype_id")
-                or grammar.get("archetype")
-                or (grammar.get("grammar_rule_chain") or {}).get("archetype")
-                or "unknown"
-            )
-            enriched["placement_rule_id"] = f"{arch}/{slot_key}"
+            enriched["placement_rule_id"] = placement_rule_id(grammar, slot_key)
         else:
-            enriched.setdefault("placement_rule_id", f"slot/{slot_key}")
+            enriched.setdefault("placement_rule_id", placement_rule_id(None, slot_key))
         if default_placement_tags and not enriched.get("placement_tags"):
             enriched["placement_tags"] = list(default_placement_tags)
         if default_variant_tags:
