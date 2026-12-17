@@ -833,6 +833,7 @@ impl Plugin for FrontControlsPlugin {
             .init_resource::<crate::gui::logistics_focus::HudLogisticsFocus>()
             .init_resource::<crate::gui::logistics_focus::HudRoadFocus>()
             .init_resource::<crate::gui::logistics_focus::HudRoadReport>()
+            .init_resource::<crate::gui::hud::road_info_card::HudRoadLampReport>()
             .init_resource::<crate::gui::hud::power_line_card::HudPowerLineFocus>()
             .init_resource::<crate::gui::hud::power_line_card::HudPowerLineReport>();
         crate::gui::drone_mission_chrome::register_drone_mission_chrome(app);

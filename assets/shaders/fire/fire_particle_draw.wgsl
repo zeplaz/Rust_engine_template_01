@@ -103,6 +103,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
                 smoke_rgb = vec3<f32>(0.37, 0.28, 0.17);
             } else if tint_id == 4.0 {
                 smoke_rgb = vec3<f32>(0.41, 0.33, 0.23);
+            } else if tint_id == 5.0 {
+                smoke_rgb = vec3<f32>(0.92, 0.93, 0.95);
             }
             let a = fall * fall * env * 0.22;
             return vec4<f32>(smoke_rgb * (0.6 + 0.4 * tone), a);

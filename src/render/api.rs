@@ -122,6 +122,7 @@ pub use super::fire_vfx::{
 };
 pub use super::particle_domains::{
     ParticleDomainEntry, ParticleDomainId, ParticleDomainRegistry, ParticleDomainRegistryPlugin,
+    EXHAUST_STEAM_TINT,
 };
 pub use super::weather_vfx::{
     apply_weather_precip_frame_from_climate, apply_weather_precip_frame_from_climate_at,

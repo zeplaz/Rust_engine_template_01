@@ -79,8 +79,12 @@ pub(crate) fn build_fire_mesh(
         };
         let tint = if smoke {
             // Collapse dust takes its colour from the destroyed structure's material.
-            let [r, g, b] = crate::construction::SiteMaterial::from_tint_id(tint_id)
-                .map_or([0.30, 0.29, 0.28], |m| m.dust_rgb());
+            let [r, g, b] = if tint_id == crate::render::particle_domains::EXHAUST_STEAM_TINT {
+                [0.92, 0.93, 0.95]
+            } else {
+                crate::construction::SiteMaterial::from_tint_id(tint_id)
+                    .map_or([0.30, 0.29, 0.28], |m| m.dust_rgb())
+            };
             [r, g, b, alpha * 0.55]
         } else {
             // Deep red → orange → yellow-white with heat; additive, so alpha scales the glow.

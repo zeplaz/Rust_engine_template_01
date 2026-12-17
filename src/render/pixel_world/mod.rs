@@ -37,6 +37,7 @@ pub(crate) mod studio_package;
 mod fire;
 mod power;
 pub mod power_lights;
+pub mod street_lamps;
 mod rain;
 mod road_mesh;
 mod rubble;

@@ -42,6 +42,13 @@ pub struct RoadSurfaceSeg {
     /// unlit (lamps along every worn track read as a street grid in the woods), and so are rails
     /// and detail overlay lines.
     pub lit: bool,
+    /// Road tier of the committed stretch. Track when the line has no road profile.
+    pub tier: crate::infrastructure::RoadTier,
+    /// Original stretch tiles, kept when a bridge split shortens `a`/`b`.
+    pub tile_a: IVec2,
+    pub tile_b: IVec2,
+    /// A failed bridge on this stretch. Street lamps leave a fallen deck.
+    pub fallen: bool,
 }
 
 /// Committed roads as drawn in the voxel view (the path layer publishes, others read).
@@ -137,6 +144,9 @@ pub(crate) fn publish_pixel_world_road_surface(
                 && p.look.road.is_some_and(|r| {
                     !matches!(r.tier, crate::infrastructure::RoadTier::Track | crate::infrastructure::RoadTier::Dirt)
                 });
+            let tier = p.look.road.map(|r| r.tier).unwrap_or(crate::infrastructure::RoadTier::Track);
+            let tile_a = IVec2::new(a.x.floor() as i32, a.y.floor() as i32);
+            let tile_b = IVec2::new(b.x.floor() as i32, b.y.floor() as i32);
             // Same deck span the path layer draws (road either side of it); a failed bridge has
             // no deck to stand on.
             let fallen = bridges.as_deref().and_then(|bk| bk.on_stretch(a, b)).is_some_and(|r| r.fallen_sections() > 0);
@@ -144,12 +154,12 @@ pub(crate) fn publish_pixel_world_road_surface(
                 Some(span) => {
                     for (s, e) in [(a, span.a), (span.b, b)] {
                         if (e - s).length_squared() >= 1e-4 {
-                            segs.push(RoadSurfaceSeg { a: s, b: e, half_width, deck: None, lit });
+                            segs.push(RoadSurfaceSeg { a: s, b: e, half_width, deck: None, lit, tier, tile_a, tile_b, fallen });
                         }
                     }
-                    segs.push(RoadSurfaceSeg { a: span.a, b: span.b, half_width, deck: (!fallen).then_some(span.profile), lit });
+                    segs.push(RoadSurfaceSeg { a: span.a, b: span.b, half_width, deck: (!fallen).then_some(span.profile), lit, tier, tile_a, tile_b, fallen });
                 }
-                None => segs.push(RoadSurfaceSeg { a, b, half_width, deck: None, lit }),
+                None => segs.push(RoadSurfaceSeg { a, b, half_width, deck: None, lit, tier, tile_a, tile_b, fallen }),
             }
         }
     }

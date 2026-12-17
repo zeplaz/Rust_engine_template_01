@@ -1,6 +1,7 @@
 //! Presentation contracts (sprite ASM, visual phases) — never write sim truth.
 
 pub mod formation_view;
+pub mod site_operating;
 pub mod truck_view;
 pub mod vehicle_atlas;
 pub mod vehicle_grammar;
@@ -21,7 +22,7 @@ use visual_asm::tick_visual_action_age;
 
 use crate::combat::{Formation, Posture};
 use crate::entities::production::core::ManufacturingNode;
-use crate::systems::fire::{SiteFireStage, SiteFireState};
+use crate::systems::fire::SiteFireState;
 
 pub use formation_view::{
     FormationMemberPresentation, FormationWreck, FORMATION_VEHICLE_PX_MIN,
@@ -35,6 +36,11 @@ pub use vehicle_grammar::{
     VehicleGrammar, VehicleGrammarRegistry, VehicleGrammarRegistryRes, VehicleMeshState,
 };
 pub use vehicle_voxel_mesher::{VehicleVoxelMesh, VehicleVoxelMeshCatalog};
+pub use site_operating::{
+    load_share, operating_role, publish_site_operating_frame, resolve_operating_load,
+    resolve_site_phase, resolve_site_visual_phase, OperatingRole, SiteOperatingFrame,
+    SiteOperatingRow, MFG_WORK_THRESHOLD,
+};
 pub use visual_asm::{VisualActionPhase, VisualActionState};
 
 /// Stamp [`VisualActionState`] on formations / plants; sync truck + formation proxies; tick age.
@@ -47,6 +53,7 @@ impl Plugin for PresentationAsmPlugin {
             .init_resource::<VehicleAtlasCatalog>()
             .init_resource::<VehicleGrammarRegistryRes>()
             .init_resource::<VehicleVoxelMeshCatalog>()
+            .init_resource::<site_operating::SiteOperatingFrame>()
             .add_systems(
                 Startup,
                 (
@@ -61,15 +68,18 @@ impl Plugin for PresentationAsmPlugin {
                     stamp_visual_action_on_formations,
                     stamp_visual_action_on_plants,
                     stamp_visual_action_on_sites,
+                    stamp_visual_action_on_power_plants,
+                    stamp_visual_action_on_planned_sites,
                     sync_formation_visual_phase,
-                    sync_plant_visual_from_mfg,
-                    sync_site_visual_from_fire,
+                    site_operating::resolve_site_visual_phase,
+                    site_operating::publish_site_operating_frame
+                        .after(site_operating::resolve_site_visual_phase),
                     sync_truck_presentation,
                     truck_view::park_trucks_in_yard_bays.after(sync_truck_presentation),
                     sync_formation_presentation,
                     spawn_formation_wrecks_system,
                     tick_formation_wrecks_system,
-                    tick_visual_action_age,
+                    tick_visual_action_age.run_if(site_presentation_running),
                 ),
             );
     }
@@ -117,6 +127,36 @@ fn stamp_visual_action_on_sites(
     }
 }
 
+fn stamp_visual_action_on_power_plants(
+    mut commands: Commands,
+    q: Query<
+        Entity,
+        (
+            Added<crate::entities::production::power::PowerPlant>,
+            Without<VisualActionState>,
+        ),
+    >,
+) {
+    for e in &q {
+        commands.entity(e).insert(VisualActionState::default());
+    }
+}
+
+fn stamp_visual_action_on_planned_sites(
+    mut commands: Commands,
+    q: Query<Entity, (Added<crate::strategic::PlannedSite>, Without<VisualActionState>)>,
+) {
+    for e in &q {
+        commands.entity(e).insert(VisualActionState::default());
+    }
+}
+
+fn site_presentation_running(
+    ctrl: Option<Res<crate::systems::sim_control::SimControlState>>,
+) -> bool {
+    ctrl.is_none_or(|c| c.should_tick())
+}
+
 fn sync_formation_visual_phase(
     mut q: Query<(&Formation, &mut VisualActionState), Changed<Formation>>,
 ) {
@@ -138,30 +178,3 @@ fn sync_formation_visual_phase(
     }
 }
 
-fn sync_plant_visual_from_mfg(
-    mut q: Query<(&ManufacturingNode, &mut VisualActionState)>,
-) {
-    for (node, mut vis) in &mut q {
-        let phase = if node.current_throughput > 0.05 {
-            VisualActionPhase::Work
-        } else {
-            VisualActionPhase::Idle
-        };
-        vis.set_phase(phase);
-    }
-}
-
-/// Presentation only: burn stages drive Damaged / Destroyed ASM (never writes sim).
-fn sync_site_visual_from_fire(
-    mut q: Query<(&SiteFireState, &mut VisualActionState)>,
-) {
-    for (fire, mut vis) in &mut q {
-        let phase = match fire.stage {
-            SiteFireStage::Clear | SiteFireStage::Threatened => continue,
-            SiteFireStage::Disrupted => VisualActionPhase::Alert,
-            SiteFireStage::Deteriorating => VisualActionPhase::Damaged,
-            SiteFireStage::Collapsing => VisualActionPhase::Destroyed,
-        };
-        vis.set_phase(phase);
-    }
-}

@@ -93,6 +93,14 @@ pub(super) struct YardCell {
     /// Seeded planting on `trees` cells, never next to a door.
     pub tree: bool,
 }
+/// One FB-3 outlet row exported by the Studio package.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OutletAnchor {
+    pub id: String,
+    pub kind: String,
+    pub local_m: [f32; 3],
+    pub particles_per_s: f32,
+}
 pub(super) struct StudioPackage {
     pub bays: Value,
     pub cells: Vec<Bay>,
@@ -103,6 +111,8 @@ pub(super) struct StudioPackage {
     pub size: UVec2,
     pub masks: [RgbImage; 3],
     pub uv: [Vec2; 4],
+    /// `None` when the package has no outlet table; `Some` is the authored list, even if empty.
+    pub outlets: Option<Vec<OutletAnchor>>,
 }
 /// Validates the optional `yard` block: in-grid, off building bays, unique, known fill.
 fn parse_yard(
@@ -160,6 +170,77 @@ fn parse_yard(
 /// Deterministic per-bay hash for courtyard planting and tree variation.
 pub(super) fn yard_hash(seed: u64, x: u32, y: u32) -> u64 {
     super::layers::mix64(seed ^ super::layers::mix64((u64::from(x) << 32) | u64::from(y)))
+}
+const OUTLET_KINDS: [&str; 5] = [
+    "stack_smoke",
+    "pipe_steam",
+    "cooling_vapour",
+    "vent_heat",
+    "flare",
+];
+/// Keep valid FB-3 outlet rows. Invalid rows are skipped; a non-array table is ignored.
+fn parse_outlets(bays: &Value, size: UVec2, cells: &[Bay]) -> Option<Vec<OutletAnchor>> {
+    let rows = bays.get("outlets")?.as_array()?;
+    let built: std::collections::HashSet<_> = cells.iter().map(|c| (c.x, c.y)).collect();
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(id) = row.get("outlet_id").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if !seen.insert(id.to_owned()) {
+            continue;
+        }
+        let Some(kind) = row
+            .get("kind")
+            .and_then(Value::as_str)
+            .filter(|k| OUTLET_KINDS.contains(k))
+        else {
+            continue;
+        };
+        let Some(local) = row.get("local_m").and_then(Value::as_array) else {
+            continue;
+        };
+        if local.len() != 3 {
+            continue;
+        }
+        let mut local_m = [0.0f32; 3];
+        let mut finite = true;
+        for (i, n) in local.iter().enumerate() {
+            match n.as_f64().map(|v| v as f32).filter(|v| v.is_finite()) {
+                Some(v) => local_m[i] = v,
+                None => finite = false,
+            }
+        }
+        if !finite {
+            continue;
+        }
+        let bay_x = (local_m[0] / 4.0).floor();
+        let bay_y = (local_m[2] / 4.0).floor();
+        if bay_x < 0.0
+            || bay_y < 0.0
+            || bay_x as u32 >= size.x
+            || bay_y as u32 >= size.y
+            || !built.contains(&(bay_x as u32, bay_y as u32))
+        {
+            continue;
+        }
+        let Some(rate) = row
+            .get("particles_per_s")
+            .and_then(Value::as_f64)
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite() && *v > 0.0)
+        else {
+            continue;
+        };
+        out.push(OutletAnchor {
+            id: id.to_owned(),
+            kind: kind.to_owned(),
+            local_m,
+            particles_per_s: rate,
+        });
+    }
+    Some(out)
 }
 impl StudioPackage {
     /// Bays carrying an entrance: hinted doors and the street-row door spans.
@@ -246,6 +327,7 @@ impl StudioPackage {
         let doors = crate::construction::studio_entrance::DoorLayout::parse(serde_json::json!({
             "width": size.x, "depth": size.y, "cells": bays["cells"], "span": bays["entrance_review"]["span"]
         }))?;
+        let outlets = parse_outlets(&bays, size, &cells);
         let (yard_seed, yard) = parse_yard(&bays["yard"], size, &cells, &doors)?;
         let rows = cells.iter().map(|c| c.floors).max().ok_or("empty layout")? * 4;
         if bays["emission"]["lamp_row"] != rows {
@@ -290,6 +372,7 @@ impl StudioPackage {
                 size,
                 masks,
                 uv: [Vec2::ZERO; 4],
+                outlets,
             },
             texture,
         ))
@@ -310,6 +393,29 @@ pub(crate) struct StudioPackageBook {
 impl StudioPackageBook {
     pub(super) fn get(&self, id: &str) -> Option<&StudioPackage> {
         self.packages.get(id)
+    }
+    /// Painted roof props as `(bay x, bay y, floors, hint)` for exhaust outlets.
+    pub(crate) fn emitter_props(&self, id: &str) -> Option<Vec<(u32, u32, u32, String)>> {
+        let pkg = self.packages.get(id)?;
+        Some(
+            pkg.props()
+                .map(|(b, hint)| (b.x, b.y, b.floors, hint.to_owned()))
+                .collect(),
+        )
+    }
+    pub(crate) fn emitter_local_point(
+        &self,
+        id: &str,
+        x: f32,
+        y: f32,
+        turns: u8,
+        mirror: bool,
+    ) -> Option<Vec2> {
+        Some(self.packages.get(id)?.local_point(x, y, turns, mirror))
+    }
+    /// Authored FB-5 outlet table. `None` means the package still uses `prop_hint`.
+    pub(crate) fn exported_outlets(&self, id: &str) -> Option<&[OutletAnchor]> {
+        self.packages.get(id)?.outlets.as_deref()
     }
 }
 pub(super) fn refresh_packages(
@@ -378,7 +484,7 @@ pub(super) fn refresh_packages(
                         next.prop_modules.insert(hint.to_owned(), module);
                     }
                 }
-                next.reports.insert(id.clone(),serde_json::json!({"cells":"read","emission":"read","albedo":if texture.is_some(){"read"}else{"fallback"},"lights":if package.bays["lights"].is_array(){"read"}else{"fallback"},"yard":if package.bays["yard"].is_object(){"read"}else{"fallback"},"door_hint":"read","usage_tags":"ignored","prop_hint":if proxy == 0 {"read"} else {"fallback"},"prop_modules":{"module":resolved,"proxy":proxy}}));
+                next.reports.insert(id.clone(),serde_json::json!({"cells":"read","emission":"read","albedo":if texture.is_some(){"read"}else{"fallback"},"lights":if package.bays["lights"].is_array(){"read"}else{"fallback"},"yard":if package.bays["yard"].is_object(){"read"}else{"fallback"},"door_hint":"read","usage_tags":"ignored","prop_hint":if proxy == 0 {"read"} else {"fallback"},"outlets":if package.outlets.is_some(){"read"}else{"fallback"},"prop_modules":{"module":resolved,"proxy":proxy}}));
                 if let Some(texture) = texture {
                     textures.push((id.clone(), texture))
                 }
@@ -637,6 +743,7 @@ mod tests {
             size,
             masks: std::array::from_fn(|_| RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
+            outlets: None,
         };
         let at: Vec<_> = package.props().map(|(b, h)| (b.x, b.y, h)).collect();
         // x=1 hinted door, x=3 empty hint, x=5..6 street door span.
@@ -649,5 +756,57 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(parsed.prop_hint.as_deref(), Some("prop_ac"));
+    }
+
+    #[test]
+    fn exported_outlets_keep_valid_rows_and_skip_invalid() {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-outlets-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let mut layout = serde_json::json!({
+            "schema":"artist_bays_v1", "bay_m":4,"storey_m":3,"tile_m":16,
+            "width":6,"depth":4,
+            "cells":[{"x":5,"y":3,"column":0,"floors":12,"bay_in_tile":[1,3]}],
+            "emission":{"lamp_row":48,"maps":{}}
+        });
+        for (state, value) in [("powered", 255), ("brownout", 75), ("off", 0)] {
+            let name = format!("emission_{state}.png");
+            RgbImage::from_pixel(1, 49, image::Rgb([value, 0, 0]))
+                .save(dir.join(&name))
+                .unwrap();
+            layout["emission"]["maps"][state] = Value::String(name);
+        }
+        let path = dir.join("building_bays.json");
+        std::fs::write(&path, layout.to_string()).unwrap();
+        let (absent, _) = StudioPackage::load(&dir).unwrap();
+        assert!(absent.outlets.is_none());
+
+        layout["outlets"] = serde_json::json!([]);
+        std::fs::write(&path, layout.to_string()).unwrap();
+        let (empty, _) = StudioPackage::load(&dir).unwrap();
+        assert_eq!(empty.outlets.as_deref(), Some(&[][..]));
+
+        layout["outlets"] = serde_json::json!([
+            {"outlet_id":"stack_smoke_05_03","kind":"stack_smoke","local_m":[22.0,36.0,14.0],"particles_per_s":8.0},
+            {"outlet_id":"bad","kind":"unknown","local_m":[22.0,36.0,14.0],"particles_per_s":8.0},
+            {"outlet_id":"off","kind":"pipe_steam","local_m":[2.0,3.0,2.0],"particles_per_s":4.0}
+        ]);
+        std::fs::write(&path, layout.to_string()).unwrap();
+        let (package, _) = StudioPackage::load(&dir).unwrap();
+        let outlets = package.outlets.as_ref().unwrap();
+        assert_eq!(outlets.len(), 1);
+        assert_eq!(outlets[0].id, "stack_smoke_05_03");
+        assert_eq!(outlets[0].local_m, [22.0, 36.0, 14.0]);
+        assert_eq!(
+            package.local_point(outlets[0].local_m[0] / 4.0, outlets[0].local_m[2] / 4.0, 0, false),
+            Vec2::new(1.375, 0.875)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

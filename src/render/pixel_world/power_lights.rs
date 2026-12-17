@@ -8,8 +8,9 @@
 //!
 //! ```text
 //! PowerFlowBook (served/shed) + UtilityConnection fallback ──▶ BuildingPowerLights
-//! PixelWorldRoadSurface + UtilityGraph + PowerAttachBook
-//!   + BuildingPowerLights + StreetLightSettings       ──▶ StreetPowerLights     (publish_street_power_lights)
+//! PixelWorldRoadSurface + StreetLampCorridorBook + paint / residual / styles
+//!   + UtilityGraph + PowerAttachBook + BuildingPowerLights + StreetLightSettings
+//!                                                     ──▶ StreetPowerLights     (publish_street_power_lights)
 //! BuildingPowerLights + StreetPowerLights             ──▶ posts / bulbs / glow / warning meshes
 //!                                                         + PowerLampAnchors (sync_pixel_world_power_lights)
 //! PowerLampAnchors + night factor                     ──▶ pooled point and spot lights near the camera
@@ -19,7 +20,8 @@
 //! Street lights are a **derived presentation of roads**, not construction: they have no cost,
 //! no sim effect and nothing to demolish, so routing them through the construction execute funnel
 //! would add a gameplay entity with no gameplay. They follow the drawn road surface
-//! ([`PixelWorldRoadSurface`]) like the trucks do.
+//! ([`PixelWorldRoadSurface`]) like the trucks do, and they read washout, flood, fallen decks,
+//! paint strokes and burnt-out residue after a repair.
 //!
 //! Lamps are four batched meshes (lit posts that cast sun shadows, unlit bulbs, additive halos +
 //! light pools, additive blinking warning glow), rebuilt only when a lamp, road, shell or the
@@ -37,6 +39,13 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{layer, mix64, p3, pixel_world_on};
 use super::roads::{PixelWorldRoadSurface, RoadSurfaceSeg};
+use super::instance_cull::GroundCullRect;
+use super::street_lamps::{
+    apply_street_lamp_residuals, drain_street_lamp_strokes, fixture_for_lamp, hour_from_clock,
+    lamp_forced_dark, load_street_lamp_styles, publish_street_lamp_corridors, spacing_tiles,
+    street_lamp_publish_key, StreetLampCorridorBook, StreetLampFixture, StreetLampPaintBook,
+    StreetLampResidualBook, StreetLampResidualOps, StreetLampStrokeQueue, StreetLampStyleBook,
+};
 use super::studio_package::{StudioPackage, StudioPackageBook};
 use super::terrain::MeshBuf;
 use crate::construction::SiteStageProgress;
@@ -284,6 +293,8 @@ pub struct BuildingPowerLight {
     pub state: PowerLightState,
     /// Shell height bucket (phase + 5 % build steps) so the lamp follows the roof.
     pub shell_key: u64,
+    /// World tiles without an intact roof. Changes invalidate glow and pooled lights.
+    pub broken_roof: Vec<IVec2>,
 }
 
 /// Building lamps (sole writer: [`publish_building_power_lights`]).
@@ -313,6 +324,11 @@ pub struct StreetPowerLight {
     pub at: Vec2,
     pub kind: StreetLightKind,
     pub state: PowerLightState,
+    pub fixture: StreetLampFixture,
+    pub edge: u64,
+    pub index: u16,
+    pub pole_h_m: f32,
+    pub bulb_half: f32,
 }
 
 /// Street + entrance lamps (sole writer: [`publish_street_power_lights`]).
@@ -320,6 +336,31 @@ pub struct StreetPowerLight {
 pub struct StreetPowerLights {
     pub lights: Vec<StreetPowerLight>,
     pub revision: u64,
+}
+
+// Follow the facade's carve-first, damage-stage fallback. A razed site has
+// no consumer fixture, even when an authored lamp is set to Always or Warning.
+fn broken_roof_tiles(
+    tiles: &[IVec2],
+    columns: Option<&crate::construction::SiteColumnIntegrity>,
+    damage: Option<&crate::construction::DestructibleDamage>,
+    mask: Option<&super::DestructionMaskBook>,
+) -> Option<Vec<IVec2>> {
+    if damage.is_some_and(|d| d.stage.is_terminal()) {
+        return None;
+    }
+    let fallback;
+    let fractions = if let Some(c) = columns.filter(|c| c.columns.len() == tiles.len()) {
+        Some(c.columns.as_slice())
+    } else {
+        fallback = damage.and_then(|d| super::layers::damage_stage_column_fracs(d.stage, tiles));
+        fallback.as_deref()
+    };
+    let broken: Vec<_> = tiles.iter().enumerate().filter_map(|(i, &tile)| {
+        let gone = mask.is_some_and(|m| m.cell(tile.x, tile.y) >= super::MASK_DESTROYED);
+        (gone || fractions.is_some_and(|f| f[i] < 0.999)).then_some(tile)
+    }).collect();
+    (broken.len() < tiles.len()).then_some(broken)
 }
 
 pub(crate) fn publish_building_power_lights(
@@ -331,18 +372,24 @@ pub(crate) fn publish_building_power_lights(
         &UtilityConnection,
         Option<&FacilityInputs>,
         Option<&SiteStageProgress>,
+        Option<&crate::construction::SiteColumnIntegrity>,
+        Option<&crate::construction::DestructibleDamage>,
     )>,
+    mask: Option<Res<super::DestructionMaskBook>>,
     flow: Option<Res<PowerFlowBook>>,
     mut out: ResMut<BuildingPowerLights>,
 ) {
     let mut lights = Vec::new();
-    for (entity, planned, site, fp, conn, inputs, stage) in &sites {
+    for (entity, planned, site, fp, conn, inputs, stage, columns, damage) in &sites {
         if conn.kind != UtilityNetworkKind::Power
             || fp.tiles.is_empty()
             || !shows_building_light(planned.archetype, site.phase)
         {
             continue;
         }
+        let Some(broken_roof) = broken_roof_tiles(&fp.tiles, columns, damage, mask.as_deref()) else {
+            continue;
+        };
         let lo = fp.tiles.iter().copied().reduce(IVec2::min).unwrap_or_default().as_vec2();
         let hi = fp.tiles.iter().copied().reduce(IVec2::max).unwrap_or_default().as_vec2() + Vec2::ONE;
         let mut acc = Vec2::ZERO;
@@ -359,6 +406,7 @@ pub(crate) fn publish_building_power_lights(
             });
         let built = stage.map_or(0, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
         lights.push(BuildingPowerLight {
+            broken_roof,
             entity,
             centre: acc / fp.tiles.len() as f32,
             lo,
@@ -384,8 +432,20 @@ fn powered_key(book: Option<&PowerAttachBook>, graph: Option<&UtilityGraph>) -> 
     mix64(powered ^ nodes.rotate_left(17))
 }
 
+/// Street-lamp presentation inputs (one domain: road lamps).
+#[derive(SystemParam)]
+pub(crate) struct StreetLampPublishReads<'w> {
+    settings: Option<Res<'w, StreetLightSettings>>,
+    corridors: Res<'w, StreetLampCorridorBook>,
+    paint: Res<'w, StreetLampPaintBook>,
+    residual: Res<'w, StreetLampResidualBook>,
+    styles: Res<'w, StreetLampStyleBook>,
+    clock: Option<Res<'w, crate::systems::sim_control::SimDayClock>>,
+    night: Option<Res<'w, crate::render::PowerNightDistrictPresentation>>,
+}
+
 pub(crate) fn publish_street_power_lights(
-    settings: Option<Res<StreetLightSettings>>,
+    reads: StreetLampPublishReads,
     road: Res<PixelWorldRoadSurface>,
     graph: Option<Res<UtilityGraph>>,
     attach: Option<Res<PowerAttachBook>>,
@@ -393,16 +453,25 @@ pub(crate) fn publish_street_power_lights(
     mut out: ResMut<StreetPowerLights>,
     mut last_key: Local<Option<u64>>,
 ) {
-    let settings = settings.as_deref().cloned().unwrap_or_default();
+    let settings = reads.settings.as_deref().cloned().unwrap_or_default();
+    let night = reads.night.as_deref().map_or(0.0, |n| n.night_factor);
+    let hour = hour_from_clock(reads.clock.as_deref());
+    let night_step = (night * 20.0).round() as u8;
     let key = mix64(
         powered_key(attach.as_deref(), graph.as_deref())
             ^ buildings.revision.rotate_left(7)
             ^ u64::from(settings.enabled) << 1
             ^ u64::from(settings.at_entrances) << 2
             ^ (settings.spacing_m.to_bits() as u64) << 3
-            ^ road.0.len() as u64,
+            ^ street_lamp_publish_key(
+                reads.corridors.revision,
+                reads.paint.revision,
+                reads.residual.revision,
+                night_step,
+                hour,
+            ),
     );
-    if *last_key == Some(key) && !road.is_changed() {
+    if *last_key == Some(key) && !road.is_changed() && !reads.corridors.is_changed() {
         return;
     }
     *last_key = Some(key);
@@ -422,17 +491,39 @@ pub(crate) fn publish_street_power_lights(
         for l in &buildings.lights {
             feeds.push(l.centre, l.state == PowerLightState::Powered);
         }
-        let spacing_tiles = settings.spacing_m.max(1.0) / TILE_METRES_GAMEPLAY;
-        let lit: Vec<RoadSurfaceSeg> = road.0.iter().filter(|s| s.lit).cloned().collect();
-        'roads: for line in chain_road_segments(&lit) {
-            for (p, _) in points_along_polyline(&line, spacing_tiles) {
+        'roads: for corridor in &reads.corridors.rows {
+            let paint = reads.paint.by_edge.get(&corridor.edge);
+            let style_id = paint.and_then(|p| p.style.as_deref()).unwrap_or("");
+            let style = reads.styles.style(style_id, corridor.seg.tier);
+            let spacing = spacing_tiles(&style, paint, settings.spacing_m);
+            let on_from_night = paint.and_then(|p| p.on_from_night).unwrap_or(style.on_from_night);
+            let hours = paint.and_then(|p| p.hours);
+            let burnt = reads.residual.burnt.get(&corridor.edge).copied().unwrap_or(false)
+                && !corridor.washed_out
+                && !corridor.seg.fallen;
+            let line = [corridor.seg.a, corridor.seg.b];
+            for (index, (p, _)) in points_along_polyline(&line, spacing).into_iter().enumerate() {
                 if lights.len() >= STREET_LIGHT_CAP {
                     break 'roads;
+                }
+                let index = index as u16;
+                let fixture = fixture_for_lamp(corridor, paint, burnt, index);
+                if !fixture.drawn() {
+                    continue;
+                }
+                let mut state = street_light_state(feeds.nearest(p));
+                if lamp_forced_dark(corridor, fixture, index, night, hour, on_from_night, hours) {
+                    state = PowerLightState::Dark;
                 }
                 lights.push(StreetPowerLight {
                     at: p,
                     kind: StreetLightKind::Road,
-                    state: street_light_state(feeds.nearest(p)),
+                    state,
+                    fixture,
+                    edge: corridor.edge,
+                    index,
+                    pole_h_m: if fixture == StreetLampFixture::Stub { style.pole_h_m * 0.35 } else { style.pole_h_m },
+                    bulb_half: style.bulb_half,
                 });
             }
         }
@@ -447,6 +538,11 @@ pub(crate) fn publish_street_power_lights(
                     } else {
                         PowerLightState::Unpowered
                     },
+                    fixture: StreetLampFixture::Standing,
+                    edge: 0,
+                    index: 0,
+                    pole_h_m: 3.6,
+                    bulb_half: 0.06,
                 });
             }
         }
@@ -755,8 +851,8 @@ fn push_lamp(
     half: f32,
     look: LampLook,
     building: bool,
+    pole: [f32; 4],
 ) {
-    let pole = [0.30, 0.30, 0.32, 1.0];
     let w = (half * 0.3).max(0.02);
     if stalk > 0.0 {
         let a = p3(at.x - w, at.y - w, base);
@@ -799,6 +895,9 @@ fn package_lamps(
             let row: AuthoredLightRow = serde_json::from_value(value.clone()).ok()?;
             let [x, y] = row.local_m;
             let tile = building.lo + package.local_point(x / 4.0, y / 4.0, turns, mirror);
+            if building.broken_roof.contains(&tile.floor().as_ivec2()) {
+                return None;
+            }
             let aim = row.aim_deg.map(|degrees| {
                 let (sin, cos) = degrees.to_radians().sin_cos();
                 let direction = package.local_point(-sin, cos, turns, mirror)
@@ -901,7 +1000,8 @@ pub(crate) fn sync_pixel_world_power_lights(
                 field.units_per_metre,
             );
             let warning = matches!(l.state, PowerLightState::Short | PowerLightState::Unpowered);
-            let keep_default = fixtures.is_empty() || warning && !fixtures.iter().any(|a| a.warning);
+            let authored = package.bays["lights"].as_array().is_some_and(|rows| !rows.is_empty());
+            let keep_default = !authored || warning && !fixtures.is_empty() && !fixtures.iter().any(|a| a.warning);
             for fixture in fixtures {
                 let Some(authored) = fixture.authored else { continue };
                 let rgb = authored.colour.to_linear();
@@ -925,10 +1025,16 @@ pub(crate) fn sync_pixel_world_power_lights(
                 continue;
             }
         }
-        push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, 0.12, lamp_look(true, l.state), true);
+        if l.broken_roof.contains(&l.centre.floor().as_ivec2()) {
+            continue;
+        }
+        push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, 0.12, lamp_look(true, l.state), true, [0.30, 0.30, 0.32, 1.0]);
     }
-    let pole_h = (6.0 * field.units_per_metre).clamp(0.35, 1.2);
+    let cull = GroundCullRect::from_camera(&view.cam, 4.0);
     for l in &books.street.lights {
+        if !l.fixture.drawn() {
+            continue;
+        }
         // Road lamps stand at the road edge (left of travel), on a deck over water.
         let at = match l.kind {
             StreetLightKind::Road => view
@@ -946,12 +1052,21 @@ pub(crate) fn sync_pixel_world_power_lights(
                 }),
             StreetLightKind::Entrance => l.at,
         };
+        if view.cam.active && !cull.contains_point(at) {
+            continue;
+        }
         let base = view.road.deck_height_at(l.at).unwrap_or_else(|| field.surface_max_around(at));
-        let (h, half) = match l.kind {
-            StreetLightKind::Road => (pole_h, 0.07),
-            StreetLightKind::Entrance => (pole_h * 0.6, 0.06),
+        let pole_h = (l.pole_h_m * field.units_per_metre).clamp(0.22, 1.4);
+        let (h, half, pole) = match (l.kind, l.fixture) {
+            (StreetLightKind::Road, StreetLampFixture::BurntOut) => {
+                (pole_h * 0.72, l.bulb_half * 0.7, [0.16, 0.13, 0.11, 1.0])
+            }
+            (StreetLightKind::Road, StreetLampFixture::Stub) => (pole_h, l.bulb_half, [0.22, 0.20, 0.18, 1.0]),
+            (StreetLightKind::Road, _) => (pole_h, l.bulb_half, [0.30, 0.30, 0.32, 1.0]),
+            (StreetLightKind::Entrance, _) => (pole_h * 0.6, 0.06, [0.30, 0.30, 0.32, 1.0]),
         };
-        push_lamp(&mut bufs, &mut lit, at, base, h, half, lamp_look(false, l.state), false);
+        let look = if l.fixture.can_light() { lamp_look(false, l.state) } else { lamp_look(false, PowerLightState::Dark) };
+        push_lamp(&mut bufs, &mut lit, at, base, h, half, look, false, pole);
     }
     anchors.lit = lit;
 
@@ -1166,11 +1281,21 @@ impl Plugin for PowerLightsPlugin {
             .init_resource::<StreetPowerLights>()
             .init_resource::<PowerLampAnchors>()
             .init_resource::<PowerLampMaterials>()
+            .init_resource::<StreetLampCorridorBook>()
+            .init_resource::<StreetLampPaintBook>()
+            .init_resource::<StreetLampResidualBook>()
+            .init_resource::<StreetLampResidualOps>()
+            .init_resource::<StreetLampStrokeQueue>()
+            .init_resource::<StreetLampStyleBook>()
+            .add_systems(Startup, load_street_lamp_styles)
             .add_systems(
                 PostUpdate,
                 (
                     publish_building_power_lights.in_set(super::PixelWorldViewSet::BuildingSupply),
-                    publish_street_power_lights.after(super::roads::publish_pixel_world_road_surface),
+                    drain_street_lamp_strokes,
+                    publish_street_lamp_corridors.after(super::roads::publish_pixel_world_road_surface),
+                    apply_street_lamp_residuals.after(publish_street_lamp_corridors).after(drain_street_lamp_strokes),
+                    publish_street_power_lights.after(apply_street_lamp_residuals),
                     sync_pixel_world_power_lights,
                     (animate_power_lamp_materials, animate_authored_light_glow, sync_power_lamp_point_lights),
                 )
@@ -1221,8 +1346,10 @@ mod tests {
             size: UVec2::new(4, 8),
             masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
+            outlets: None,
         };
-        let building = BuildingPowerLight {
+        let mut building = BuildingPowerLight {
+            broken_roof: vec![],
             entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::new(10.0, 20.0),
             hi: Vec2::new(11.0, 22.0), state: PowerLightState::Powered, shell_key: 0,
         };
@@ -1238,10 +1365,31 @@ mod tests {
             assert_eq!(nearest_lit_lamps(&[fixture; 7], Vec3::ZERO, LAMP_LIGHT_POOL).len(), SPOT_BUDGET);
             let tile = building.lo + offset;
             assert_eq!(fixture.pos, p3(tile.x, tile.y, 4.0));
+            building.broken_roof.push(tile.floor().as_ivec2());
+            assert!(package_lamps(&package, &building, turns as u8, false, 3.0, 0.25).is_empty());
+            building.broken_roof.clear();
             let aim = fixture.authored.unwrap().aim.unwrap();
             let actual = aim.direction(0.0);
             assert!((Vec3::new(actual.x, 0.0, actual.z) - facing).length() < 1e-5);
         }
+    }
+
+    #[test]
+    fn ruined_sites_drop_all_lamps_and_repairs_restore_support() {
+        use crate::construction::{DestructibleDamage, DestructibleDamageStage, SiteColumnIntegrity};
+        let tiles = [IVec2::ZERO, IVec2::X];
+        let mut columns = SiteColumnIntegrity { columns: vec![0.0, 0.4] };
+        assert_eq!(broken_roof_tiles(&tiles, Some(&columns), None, None), None);
+        columns.columns[1] = 1.0;
+        assert_eq!(broken_roof_tiles(&tiles, Some(&columns), None, None), Some(vec![tiles[0]]));
+        let mut mask = super::super::DestructionMaskBook::default();
+        mask.ensure_size(2, 1);
+        mask.mark_tile(1, 0, super::super::MASK_DESTROYED);
+        assert_eq!(broken_roof_tiles(&tiles, Some(&columns), None, Some(&mask)), None);
+        let collapsed = DestructibleDamage { stage: DestructibleDamageStage::Collapsed, ..default() };
+        assert_eq!(broken_roof_tiles(&tiles, Some(&columns), Some(&collapsed), None), None);
+        columns.columns.fill(1.0);
+        assert_eq!(broken_roof_tiles(&tiles, Some(&columns), None, None), Some(vec![]));
     }
 
     #[test]
@@ -1349,7 +1497,17 @@ mod tests {
 
     #[test]
     fn road_segments_chain_where_they_meet() {
-        let seg = |a: Vec2, b: Vec2| RoadSurfaceSeg { a, b, half_width: 0.2, deck: None, lit: true };
+        let seg = |a: Vec2, b: Vec2| RoadSurfaceSeg {
+            a,
+            b,
+            half_width: 0.2,
+            deck: None,
+            lit: true,
+            tier: crate::infrastructure::RoadTier::Paved,
+            tile_a: a.floor().as_ivec2(),
+            tile_b: b.floor().as_ivec2(),
+            fallen: false,
+        };
         let segs = [
             seg(Vec2::ZERO, Vec2::X),
             seg(Vec2::X, Vec2::new(2.0, 0.0)),

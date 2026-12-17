@@ -48,6 +48,7 @@ enum StreetLightOptionButton {
     SpacingDown,
     SpacingUp,
     ToggleEntrances,
+    RelightBurnt,
 }
 
 #[derive(Component)]
@@ -142,6 +143,12 @@ fn sync_street_light_options_section(
                 format!("At building entrances: {}", on_off(settings.at_entrances)),
                 StreetLightOptionButton::ToggleEntrances,
             ));
+            s.spawn((
+                Text::new("Washed-out roads lose their posts. After the road is rebuilt, burnt-out posts stay dark until relit."),
+                tf.clone(),
+                TextColor(palette.bevy_text_muted()),
+            ));
+            s.spawn(button("Relight burnt-out lamps".into(), StreetLightOptionButton::RelightBurnt));
         })
         .id();
     // Under the panel title lines (title, subtitle, capture hint), above the key rows.
@@ -150,6 +157,7 @@ fn sync_street_light_options_section(
 
 fn street_light_option_clicks(
     mut settings: ResMut<StreetLightSettings>,
+    mut strokes: Option<ResMut<crate::render::pixel_world::street_lamps::StreetLampStrokeQueue>>,
     interactions: Query<(&DeprecatedInteraction, &StreetLightOptionButton), Changed<DeprecatedInteraction>>,
 ) {
     for (interaction, which) in &interactions {
@@ -161,6 +169,11 @@ fn street_light_option_clicks(
             StreetLightOptionButton::ToggleEntrances => settings.at_entrances = !settings.at_entrances,
             StreetLightOptionButton::SpacingDown => settings.nudge_spacing(-StreetLightSettings::SPACING_STEP_M),
             StreetLightOptionButton::SpacingUp => settings.nudge_spacing(StreetLightSettings::SPACING_STEP_M),
+            StreetLightOptionButton::RelightBurnt => {
+                if let Some(queue) = strokes.as_mut() {
+                    queue.push(crate::render::pixel_world::street_lamps::StreetLampStroke::RelightAll);
+                }
+            }
         }
     }
 }

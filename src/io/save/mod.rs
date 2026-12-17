@@ -27,6 +27,7 @@ mod play_session;
 mod construction_sites_overlay;
 mod facility_buffers_overlay;
 mod destruction_overlay;
+mod street_lamps_overlay;
 
 pub use autosave::{tick_world_save_autosave, WorldSaveAutosaveSettings};
 pub use apply::{
@@ -166,6 +167,12 @@ pub use facility_buffers_overlay::{
     build_facility_buffers_overlay_refs, try_hydrate_facility_buffers_on_bundle_dir,
     write_facility_buffers_overlay_on_save_flush, FacilityBuffersHydrateState,
     FacilityBuffersOverlaySnapshot, FACILITY_BUFFERS_OVERLAY_NAME, FACILITY_BUFFERS_OVERLAY_REL_PATH,
+};
+pub use street_lamps_overlay::{
+    build_street_lamps_overlay_refs, clear_street_lamp_books_on_hydrate_reset,
+    try_hydrate_street_lamps_on_bundle_dir, write_street_lamps_overlay_on_save_flush,
+    StreetLampsHydrateState, StreetLampsOverlaySnapshot, STREET_LAMPS_OVERLAY_NAME,
+    STREET_LAMPS_OVERLAY_REL_PATH,
 };
 
 pub use wire_format::{

@@ -520,6 +520,7 @@ mod tests {
             size: UVec2::new(6, 4),
             masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
+            outlets: None,
         }
     }
 

@@ -223,8 +223,13 @@ impl Plugin for InGameHudPlugin {
                         .after(crate::gui::hud::plant_info_card::sync_facility_info_card_system),
                     crate::gui::hud::yard_card_section::yard_build_train_button_system,
                     crate::gui::hud::road_info_card::sync_road_report_system,
+                    crate::gui::hud::road_info_card::sync_road_lamp_report_system,
                     crate::gui::hud::road_info_card::sync_road_info_card_system
-                        .after(crate::gui::hud::road_info_card::sync_road_report_system),
+                        .after(crate::gui::hud::road_info_card::sync_road_report_system)
+                        .after(crate::gui::hud::road_info_card::sync_road_lamp_report_system),
+                    crate::gui::hud::road_info_card::sync_road_lamp_card_text_system
+                        .after(crate::gui::hud::road_info_card::sync_road_info_card_system),
+                    crate::gui::hud::road_info_card::road_lamp_card_button_system,
                     crate::gui::hud::power_line_card::sync_power_line_report_system,
                     crate::gui::hud::power_line_card::sync_power_line_card_system
                         .after(crate::gui::hud::power_line_card::sync_power_line_report_system),

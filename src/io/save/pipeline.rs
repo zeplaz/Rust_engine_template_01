@@ -192,6 +192,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_destruction_overlay_refs());
             overlays.extend(crate::io::save::build_construction_sites_overlay_refs());
             overlays.extend(crate::io::save::build_facility_buffers_overlay_refs());
+            overlays.extend(crate::io::save::build_street_lamps_overlay_refs());
             overlays
         },
 
@@ -499,6 +500,7 @@ impl Plugin for WorldSaveSpinePlugin {
             .init_resource::<crate::io::save::ConstructionSitesHydrateState>()
             .init_resource::<crate::io::save::FacilityBuffersHydrateState>()
             .init_resource::<crate::io::save::DestructionOverlayHydrateState>()
+            .init_resource::<crate::io::save::StreetLampsHydrateState>()
             // Infrastructure overlays (roads/rails/power lines): write before the manifest flush,
             // hydrate once per bundle dir like the settlement books.
             .add_systems(
@@ -515,6 +517,7 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::write_construction_sites_overlay_on_save_flush,
                     crate::io::save::write_facility_buffers_overlay_on_save_flush,
                     crate::io::save::write_destruction_overlay_on_save_flush,
+                    crate::io::save::write_street_lamps_overlay_on_save_flush,
                 )
                     .before(flush_dirty_chunk_save_queue),
             )
@@ -529,6 +532,7 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::try_hydrate_faction_relations_on_bundle_dir,
                     crate::io::save::try_hydrate_construction_sites_on_bundle_dir,
                     crate::io::save::try_hydrate_facility_buffers_on_bundle_dir,
+                    crate::io::save::try_hydrate_street_lamps_on_bundle_dir,
                 ),
             )
             .add_systems(
@@ -576,6 +580,8 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::drain_play_load_pending_system
                         .before(crate::io::save::apply_play_hydrate_reset_a_system),
                     crate::io::save::apply_play_hydrate_reset_a_system
+                        .before(crate::io::save::apply_play_hydrate_reset_b_system),
+                    crate::io::save::clear_street_lamp_books_on_hydrate_reset
                         .before(crate::io::save::apply_play_hydrate_reset_b_system),
                     crate::io::save::apply_play_hydrate_reset_b_system
                         .before(crate::io::save::apply::apply_pending_save_pipeline_jobs),

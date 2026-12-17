@@ -3,6 +3,12 @@
 //! Buffer IDs and GPU layouts stay under existing `FIRE_*` / fire_vfx paths — this module is the
 //! **authoritative catalog** of which presentation domains share the instanced-quad backend.
 
+mod exhaust;
+
+pub use exhaust::{
+    append_exhaust_particles, tick_exhaust_particles, ExhaustParticleBook, EXHAUST_STEAM_TINT,
+};
+
 use bevy::prelude::*;
 
 /// Stable domain id for GPU instanced-quad frontends (ES-2).
@@ -14,6 +20,8 @@ pub enum ParticleDomainId {
     WeatherPrecip = 1,
     /// Reserved — ash / ember secondary (future).
     Ash = 2,
+    /// FB-3 / FB-4 — operating smoke, steam and vapour. Presentation only.
+    Exhaust = 3,
 }
 
 impl ParticleDomainId {
@@ -28,6 +36,7 @@ impl ParticleDomainId {
             Self::Fire => "fire",
             Self::WeatherPrecip => "weather_precip",
             Self::Ash => "ash",
+            Self::Exhaust => "exhaust",
         }
     }
 }
@@ -68,6 +77,12 @@ impl Default for ParticleDomainRegistry {
                     active: false,
                     backend: "gpu_instanced_quad",
                     frontend_module: "reserved",
+                },
+                ParticleDomainEntry {
+                    id: ParticleDomainId::Exhaust,
+                    active: true,
+                    backend: "gpu_instanced_quad",
+                    frontend_module: "render::particle_domains::exhaust",
                 },
             ],
         }
@@ -111,12 +126,8 @@ pub struct ParticleDomainRegistryPlugin;
 
 impl Plugin for ParticleDomainRegistryPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ParticleDomainRegistry>();
+        app.init_resource::<ParticleDomainRegistry>()
+            .init_resource::<ExhaustParticleBook>()
+            .add_systems(Update, tick_exhaust_particles);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    
-
 }
