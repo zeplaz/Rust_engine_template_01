@@ -18,13 +18,13 @@ What an artist authors in the Studio should show up and behave the same in the g
 | 3a | **SEI-ROT** | 1 | B | Rotation survives save and load; Studio plot copies carry a placement | **Now** |
 | 4 | **SEI-CLEAR** | 1 | A | Clear grass and scrub on the whole pad through the stand owner | Decision |
 | 5 | **APS-PROMO-MASK** | 1 (was 18) | A | Bay-mask adapter. Decision adopted 12-17; PG-17 no longer blocks | Formal close |
-| 6 | **FB-3** | 1 (was 5) | A | Operating state and building emitters (exhaust domain, outlets by catalog and outlet ID) | Decision recorded, evidence pending |
+| 6 | **FB-3** | 1 (was 5) | A | Operating state and building emitters (exhaust domain, outlets by catalog and outlet ID) | Decision adopted; FB-4 builds the domain |
 | 7 | **SEI-1** | 2 | B | Package loader, validation, promote tool, `dump_studio_package` | **Now** |
 | 8 | **SEI-PLOT-STRIKE** | 2 | B | Damaged copy by a real strike (`BlastIntentQueue`), night runs | After SEI-PLOT-POWER, SEI-NIGHT |
-| 9 | **APS-PROMO-DOOR** | 2 (was 19) | A | Door spans reserved in the construction funnel | After MASK |
-| 10 | **APS-TAG-SIM** | 2 (was 19) | A | Use tags become catalog multipliers (power, workers, storage, Reinforced) | After MASK |
-| 11 | **FB-4** | 2 (was 6) | B | Smoke, steam and vapour by load on operating buildings | After FB-3 |
-| 12 | **FB-5** | 2 (was 6) | C | Studio exports emitter anchors (Smokestack, Vent, AC) | After FB-3 |
+| 9 | **APS-PROMO-DOOR** | 2 (was 19) | A | Door spans reserved in the construction funnel | In code; next Studio comparison round |
+| 10 | **APS-TAG-SIM** | 2 (was 19) | A | Use tags become catalog multipliers (power, workers, storage, Reinforced) | In code; next Studio comparison round |
+| 11 | **FB-4** | 2 (was 6) | B | Smoke, steam and vapour by load on operating buildings | In code; next Studio comparison round |
+| 12 | **FB-5** | 2 (was 6) | C | Studio exports emitter anchors (Smokestack, Vent, Tank, Transformer, AC) | In code; next Studio round with FB-4 |
 | 13 | **SEI-2** | 3 | B | Studio heights on placed buildings, cap lifted to 12 storeys | After SEI-1, SEI-ROT |
 | 14 | **SEI-3** | 3 | B | Authored lights and window masks (APS-PROMO-LIGHT, BAY-MASK) | After SEI-1, SEI-ROT |
 | 15 | **SEI-8** | 3 (was 7) | B | Reinforced rows resist the carve | After APS-TAG-SIM |
@@ -40,17 +40,17 @@ Findings from the 12-17 trace that shrink the work:
 
 Ordering note (operator 2026-12-17): doors, use tags, Reinforced and smoke/steam are as important as the rest, so APS-PROMO-MASK and FB-3 moved to wave 1, APS-PROMO-DOOR, APS-TAG-SIM, FB-4 and FB-5 to wave 2, and SEI-8 to wave 3. APS-PROMO-MASK's adopted decision had put BAY-MASK after PG-17; it no longer waits. The PG-17 night still is retaken with the SEI-4 plot still.
 
-**Status after the 12-17 evening batch.** Code is in for SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT, SEI-1, SEI-PLOT-STRIKE, SEI-2, SEI-3, SEI-4, SEI-6P (proxies), SEI-YARD, SEI-TWILIGHT and SEI-CLOCK; each waits only for the one Studio comparison play check (strike, props, 17:00 dusk, night side-by-side). **APS-TAG-SIM adopted (all four tags)** and built: promotion writes `studio_tags` shares into the catalog row; `file_to_definition` scales `power_consumption` (Utility room, demand only: flow throughput divides it back out), productive `workers_required` (Workshop), a per-node `output_buffer_cap` (Storage) and `reinforced_share`. **SEI-8 built:** `carve_dam_columns` keeps each column at or above pre-strike × `0.5 × reinforced_share` for one strike; a row at least half Reinforced skips the hit-fraction wipe shortcut. SEI-2 gained a four-rotation 12-storey test; pick and shadows read the facade height. Still gated: FB-3/FB-4/FB-5 (FB-1 writer), APS-PROMO-DOOR reservation.
+**Status after the 12-17 evening batch.** Code is in for SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT, SEI-1, SEI-PLOT-STRIKE, SEI-2, SEI-3, SEI-4, SEI-6P (proxies), SEI-YARD, SEI-TWILIGHT and SEI-CLOCK; each waits only for the one Studio comparison play check (strike, props, 17:00 dusk, night side-by-side). **APS-TAG-SIM adopted (all four tags)** and built: promotion writes `studio_tags` shares into the catalog row; `file_to_definition` scales `power_consumption` (Utility room, demand only: flow throughput divides it back out), productive `workers_required` (Workshop), a per-node `output_buffer_cap` (Storage) and `reinforced_share`. **SEI-8 built:** `carve_dam_columns` keeps each column at or above pre-strike × `0.5 × reinforced_share` for one strike; a row at least half Reinforced skips the hit-fraction wipe shortcut. SEI-2 gained a four-rotation 12-storey test; pick and shadows read the facade height. FB-3 decision adopted; FB-4 builds smoke and steam from the site snapshot. APS-PROMO-DOOR decision adopted and in code: spans reserve, primary door exports, blocked primary retries the other door, approach tiles stay clear. FB-5 exports explicit emitter anchors and the engine reads them; both wait for the next Studio comparison round.
 
 ### Open issues before dependent work
 
-- **FB-3 and FB-5 depend on each other.** FB-3 needs the adopted FB-1 writer, verified site joins and ratings, and one exported outlet matched to a placed mesh. FB-5 depends on FB-3. Recommend separating the one-outlet check from full FB-5 export work so FB-3 can be verified first. Keep runtime effects gated.
+- **FB-5 is in code.** Export writes local-metre `outlets`. The loader prefers that table; older packages without it still use `prop_hint`. Play check is the next Studio comparison round with FB-4.
 - **SEI-3 covers window masks.** Its board scope permits only `power_lights.rs`, while the adopted adapter samples masks in `layers.rs::build_site`. Confirm coverage in the existing mesh code or assign that change separately before editing outside scope.
 - **Shared files.** Sequence SEI-PLOT-POWER and SEI-ROT edits to `studio_plot.rs`. SEI-ROT owns placement on every copy.
 
 ## Implementation review (2026-12-17)
 
-The Studio test writes its temporary package beside the plot request. For normal play, run `python -m rust_engine_mcp.studio_promote <study_directory> <catalog_id>` from `tools/mcp/python`. Promotion refuses existing destinations. It also writes `frontage.json` with ground bays and door spans for construction. The render loader owns the PNG files. The construction commit attaches street spans and the driveway planner uses the primary approach.
+The Studio test writes its temporary package beside the plot request. For normal play, run `python -m rust_engine_mcp.studio_promote <study_directory> <catalog_id>` from `tools/mcp/python`. Promotion refuses existing destinations. It also writes `frontage.json` with ground bays and door spans for construction. The render loader owns the PNG files. The construction commit attaches street spans, reserves each door approach, and the driveway planner uses the primary approach, retrying the other painted doors if that approach is blocked.
 
 The placed mesh and pick boxes use individual 4 m bays, including stepped roofs. Wall albedo shares an atlas with a white slot for legacy sites. The three masks select powered, short and off glazing. Fixture anchors, facade and street spans follow the committed footprint transform. The older preview arrow uses the opposite quarter-turn convention. Compare against the occupied cells during rotation checks.
 
@@ -68,7 +68,7 @@ The plot temporarily advances simulation at scenario speed until the two feeds s
 | Power states: running / idle / brownout / unpowered + warning lamp | Per site already. `PowerFlowBook` → `building_light_from_flow` → Powered / Short / Unpowered / Dark | Reuse. Studio "Brownout" = engine `Short` |
 | Smoke, steam, fans by load | No exhaust domain. `ParticleDomainId` = Fire, WeatherPrecip, Ash. One throughput threshold in `presentation::sync_plant_visual_from_mfg` | FB-1 → FB-3 → FB-4 / FB-5 |
 | Equipment (smokestack, vent, tank, transformer, AC) and `prop_hint` | Props come from archetype look (`push_ad_building_props`) | `ProceduralModuleRegistry` (`_module_index.ron`) |
-| Entrances: face, door style, `door_hint` | Door column seeded by `street_facing_door_column`. Entrances drive only the presentation lamp | APS-PROMO-DOOR, inside the construction funnel |
+| Entrances: face, door style, `door_hint` | Painted spans reserve in the funnel. Driveway leaves the primary door and retries the other painted doors. Missing packages keep the legacy `street_facing_door_column` | APS-PROMO-DOOR, in code; play check open |
 | Use tags (Utility room, Workshop, Storage, Reinforced) | Not read | APS-TAG-SIM: catalog multipliers in `file_to_definition` |
 | Damage | `blast.rs` carve per 16 m column. No per-building resistance | Construction (Reinforced → integrity floor) |
 | Placement rotation | Stored on `PlannedSite.placement` at commit. Lost on save and load; the studio plot sends none | SEI-ROT |
@@ -100,7 +100,7 @@ The **IDs** are the ones the Studio page prints. Existing board cards are reused
 
 **SEI-YARD design review.** *Agency:* the artist picks the courtyard's use instead of inheriting an empty hole; per-bay overrides keep mixed yards possible. *Room:* a courtyard is an urban room. Grass and trees keep it open, paving makes it a working yard, and a pool marks it as amenity. None of these blocks frontage or the door spans. *Readability:* the fill is drawn with the walls' shading, so it reads at day and night without glowing. Trade-off: render-only, so a Pool never holds water and trees are not vegetation sim (they don't burn or grow). Play check: at noon an Open U with Grass reads green inside at all four rotations, and at 22:00 the courtyard is dark, with no slab hiding the lower windows.
 
-**Frontage gaps found 12-17 (tests in `studio_entrance.rs`, `driveway.rs`, `site/systems.rs::studio_frontage_tests`), input to APS-PROMO-DOOR:** (1) a blocked primary door reroutes along the building outline (`driveway_alternatives`, `corridor_link.rs`), never to the second door span; (2) promotion now keeps a `primary` door flag when the export has one, but the Studio has no control to author it yet, so the most central door leads; (3) commit attaches `SiteEntrances` without reserving the tile in front of a door, and routing ignores buildings, so a neighbour can cover a door's approach. (1) and (3) change construction-owned reservation and routing, so they need the A decision.
+**Frontage gaps closed 12-17 for APS-PROMO-DOOR:** (1) a blocked primary retries the other painted door spans only (`door_driveway_candidates`, `corridor_link.rs`); (2) the Plan page can mark a primary street door, and export writes `primary`; (3) commit reserves each door approach in `DoorApproachBook` and rejects a neighbour footprint on that tile; preview uses the same check; demolish releases the reservation; save hydrate recommits through the funnel. Driveways still keep out of other site boxes. Play check remains the Studio comparison.
 
 SEI-ROT and SEI-1 land first and are independent of each other. After both, SEI-2, SEI-3 and SEI-6P are independent. SEI-5 and SEI-7 have their own gates.
 

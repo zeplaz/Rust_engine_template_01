@@ -206,6 +206,20 @@ the slices and operator decisions.
 | **30** | Fold/re-grade: close voxel water, drone envelopes, burnt-stand save, 60s perf | coder | Board §5a rows |
 | **31** | Archive comment-named dead docs when touching that code | any | Opportunistic |
 
+## Third path — player features and gameplay needs
+
+**Added 2026-12-17 (operator).** The primary waves fix and prove the simulation. The side lanes polish art, roads and look. The third path builds the player features ahead: authored content, trade and play between factions. It runs beside the others only where files do not collide. It never overtakes the Studio ingest top priority, and every slice is **PROPOSED** until the operator adopts it. #47 parity was adopted on 2026-12-17.
+
+| # | Program | Size | Plan | Entry slice | Gate |
+|:---|:---|:---|:---|:---|:---|
+| **47** | Engine ↔ Studio parity (readiness) · **adopted 12-17** | M | [`plan_engine_studio_parity_v1.md`](plan_engine_studio_parity_v1.md) | PAR-0, PAR-NUM (open now, read-only/tests) | PAR-READY closes it; follows SEI waves 1–4; PAR-CRATE waits on CS-0 |
+| **48** | Command Studio, live packages, blueprint rights | L | [`plan_command_studio_v1.md`](plan_command_studio_v1.md) | CSP-NAME (decision) | Build slices need PAR-READY |
+| **49** | Requests and blueprint trade between factions | M–L | [`plan_command_studio_v1.md`](plan_command_studio_v1.md#slices) | CSP-TRADE | Faction relations R1 (`FEAT-16` card) |
+| **50** | Multiplayer package sync | XL | [`plan_command_studio_v1.md`](plan_command_studio_v1.md#slices) | CSP-NET (decision only) | PH-1 determinism and CS-4 `engine_sim` |
+| **51** | Gameplay needs: simulated jamming for the SEAD loop | M | [REV-FRONT](plan_military_presentation_v1.md#reading-a-contested-front) | GN-JAM | Independent; reuses air-defence coverage |
+
+Order inside the path: **#47 → #48 → #49 → #50**, while #51 runs whenever combat files are free. Board waves 29–34 hold the cards. Parity also builds the first leaf crate (`studio_package`, PAR-PKG) as a pilot for the [crate split](plan_crate_split_v1.md), and its limits rule (one source, same verdict at every layer) applies to every later CSP slice. The source brief with corrections C1–C15 and open questions Q1–Q8 is [`command_stduio_dplomfeed.md`](../../prompts/designer_questions/command_stduio_dplomfeed.md). Look up subjects in the [keyword index](keyword_index_v1.md) instead of reading these plans whole.
+
 ---
 
 ## Parked items — decided 2026-11-30 (#32)

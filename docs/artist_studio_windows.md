@@ -1,6 +1,6 @@
 # Artist Studio · window review
 
-The main window starts in Library. Create holds the editable plan, live preview and controls. Toolboxes groups the 15 existing production tabs by purpose. Within production panels Ctrl+K opens the tab menu. Tabs share tighter spacing and stronger selection contrast. The theme is resolved before panels copy colors. Screens that use custom canvases still need manual contrast checks on high-DPI monitors.
+The main window starts in Library. Library lists saved designs and open art requests. Street lamps preview the game fixture states. Create holds the editable plan, live preview and controls. Toolboxes groups the 15 existing production tabs by purpose. Within production panels Ctrl+K opens the tab menu. Tabs share tighter spacing and stronger selection contrast. The theme is resolved before panels copy colors. Screens that use custom canvases still need manual contrast checks on high-DPI monitors.
 
 | Window | Review and recommended use |
 |---|---|

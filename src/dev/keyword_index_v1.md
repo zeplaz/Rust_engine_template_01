@@ -1,0 +1,74 @@
+# Keyword index — find the one anchor, not the whole plan
+
+**Use this first to save tokens.** Search this file for the subject word (`grep -n -i <word> src/dev/keyword_index_v1.md`) and open only the linked anchor and the named code owner. Do not read whole plans or the board to locate a subject. Then fetch one card with `node tools/validators/ticket_board.mjs <ID> --brief`.
+
+Status words: **Shipped** · **In code** (waits for a play check) · **Proposed** (plan exists, no authority) · **Missing** (nothing in the repo). Trust the linked plan's status line if it disagrees.
+
+**Maintenance.** When you add a plan, ticket group or important term, add one row per keyword here in the same change. Keep rows to one line. Module-level detail belongs in [`codebase_index_v1.md`](codebase_index_v1.md), not here.
+
+## Command Studio and packages
+
+| Keyword | Status | Read this | Code owner | Tickets |
+|:---|:---|:---|:---|:---|
+| Command Studio (public Artist Studio) | Proposed | [brief §1](../../prompts/designer_questions/command_stduio_dplomfeed.md#1-operator-intent-cleaned-up-from-the-notes) · [plan](plan_command_studio_v1.md) | `tools/mcp/art_pipeline_suite/` | CSP-NAME |
+| Studio package (building) | In code | [SEI-0](plan_studio_engine_ingest_v1.md#sei-0-decision-adopted-by-operator-2026-12-17) | `src/render/pixel_world/studio_package.rs` | SEI-1 |
+| Package manifest, revision, content hash (SHA-256) | Adopted (decision pending) | [parity slices](plan_engine_studio_parity_v1.md#slices) · brief C4 | `sha2` dep; `studio_promote.py` | PAR-REV |
+| Live load, hot load, quarantine, off-screen validation | Proposed | [plan slices](plan_command_studio_v1.md#slices) · brief C3 | `refresh_packages` | CSP-LIVE, CSP-MENU |
+| Studio test in game (`--test studio`) | In code | [ingest verification](plan_studio_engine_ingest_v1.md#verification-per-slice) | `src/scenario/studio_plot.rs`, `rust_engine_mcp/game_test.py` | SEI-* |
+| Studio use tags (utility, workshop, storage, reinforced) | In code | board APS-TAG-SIM | `construction/building_definitions.rs` | APS-TAG-SIM |
+| Studio door spans, frontage, primary door | In code | [frontage](plan_studio_engine_ingest_v1.md#implementation-review-2026-12-17) | `construction/studio_entrance.rs` | APS-PROMO-DOOR |
+| Derived cost of authored buildings | Proposed | brief Q1 · [plan](plan_command_studio_v1.md#slices) | `construction/building_definitions.rs` | CSP-PRICE |
+| Package in saves | Proposed | brief C10 | `src/io/save/manifest.rs` | CSP-SAVE |
+| Blueprint, blueprint provenance, rights (use / source / trade) | Shipped (local) / Proposed | brief §4 | `construction/blueprint_preset.rs` | CSP-RIGHTS |
+| Art request (agent → Studio Library) | In code | [art requests](plan_street_lamps_art_requests_v1.md) | `rust_engine_mcp/art_request.py` | ART-REQ |
+| In-match request (player → faction) | Proposed | brief §1.3 · C6 | `src/ai/faction/orders.rs` | CSP-REQ |
+
+## Engine ↔ Studio parity
+
+| Keyword | Status | Read this | Code owner | Tickets |
+|:---|:---|:---|:---|:---|
+| Parity, readiness gate | Adopted | [parity plan](plan_engine_studio_parity_v1.md) | — | PAR-READY |
+| Studio ↔ engine loop map, capability map | Adopted, open | [parity gaps](plan_engine_studio_parity_v1.md#where-parity-breaks-today-2026-12-17-trace) | read-only | PAR-0 |
+| Package schema (`artist_bays_v1`), limits (storeys, light pool, masks) | Adopted | [parity slices](plan_engine_studio_parity_v1.md#slices) | `studio_package.rs` → `fn load(` | PAR-SCHEMA |
+| Promote revisions (refuses existing destination today) | Adopted | [parity slices](plan_engine_studio_parity_v1.md#slices) | `rust_engine_mcp/studio_promote.py` | PAR-REV |
+| Shared tag numbers fixture (power, workers, buffer) | Adopted, open | [parity slices](plan_engine_studio_parity_v1.md#slices) | `building_definitions.rs` `studio_*` fns | PAR-NUM |
+| Limits bubble up together (one source, same verdict every layer) | Adopted | [parity rule](plan_engine_studio_parity_v1.md#rule-limits-bubble-up-together) | `studio_package` crate (planned) | PAR-SCHEMA, PAR-PKG |
+| `studio_package` leaf crate, `studio_package_check` binary | Adopted | [crate track](plan_engine_studio_parity_v1.md#crate-reorganization-along-the-way) | `crates/studio_package/` (planned) | PAR-CRATE, PAR-PKG |
+| Studio seam, crate reorganization | Adopted | [crate track](plan_engine_studio_parity_v1.md#crate-reorganization-along-the-way) · [pilot note](plan_crate_split_v1.md#pilot-leaf-from-the-parity-plan-added-2026-12-17) | 31 files grep `studio` | PAR-CRATE, CS-3 |
+| Studio ingest (SEI) | In code | [priority todo](plan_studio_engine_ingest_v1.md#priority-todo) | `render/pixel_world/` | SEI-* |
+
+## Trade, diplomacy and multiplayer
+
+| Keyword | Status | Read this | Code owner | Tickets |
+|:---|:---|:---|:---|:---|
+| Faction relations, diplomacy, posture | R0 shipped | [relations §1](plan_faction_relations_v1.md) | `strategic/relations/book.rs` | FEAT-16 |
+| Transfer permission, tariff (`Licensed price_mul`), embargo, market | Proposed | relations §1 · brief C11 | not in code (book holds posture only) | FEAT-16, CSP-TRADE |
+| Enemy of my enemy, outsourced orders | Proposed | brief §7 | `src/ai/faction/` | CSP-TRADE, CSP-REQ |
+| AI faction orders (headless) | Shipped | brief C12 | `src/ai/faction/decide.rs`, `orders.rs` | — |
+| Multiplayer, dedicated server, netcode | Missing | brief C7 · [plan](plan_command_studio_v1.md#slices) | none | CSP-NET |
+| Encryption until authorised, grants | Proposed (reframed) | brief C8, Q4 | none | CSP-NET |
+| Determinism, lockstep | Proposed, required early | [physics at scale](plan_physics_scale_v1.md) | sim clock | PH-1 |
+| Crate split, `engine_core` / `engine_sim` / `engine_client` | Proposed | [crate split](plan_crate_split_v1.md) | workspace | CS-0 (open 12-17)…CS-7, pilot PAR-PKG |
+
+## Gameplay feedback and the front
+
+| Keyword | Status | Read this | Code owner | Tickets |
+|:---|:---|:---|:---|:---|
+| Control versus entropy | Proposed | [sequence](plan_program_sequence_v1.md#control-versus-entropy) | per domain | FEAT-11, FEAT-13 |
+| Feedback cycles, multi-cadence feedback | Proposed | [sequence](plan_program_sequence_v1.md#increasing-feedback-cycles) | per domain | FB-1, FB-2, REV-SENSORY |
+| Affordances and signifiers | Proposed | [UI-7](plan_play_ui_polish_v1.md#affordances-and-signifiers) | `src/gui/` | UI-7 |
+| Factory smoke, steam, exhaust | In code | [factory activity](plan_slice_c_sensory_v1.md#factory-activity) | `render/particle_domains/exhaust.rs` | FB-3, FB-4, FB-5 |
+| SEAD, saturation → recon → hunter → advance | Proposed | [REV-FRONT](plan_military_presentation_v1.md#reading-a-contested-front) | `combat/fire_mission/adapters.rs` | REV-FRONT |
+| Radar coverage | Shipped | [air defence](plan_air_defense_v1.md) | `combat/air_defense/coverage.rs` | AD-9, AD-11 |
+| Jammer, jamming | Missing | brief C14 | none | GN-JAM |
+| Street lamps | In code | [lamps](plan_street_lamps_art_requests_v1.md) | `render/pixel_world/street_lamps.rs` | SL-LAMP |
+
+## Process and rules (pointers only)
+
+| Keyword | Read this |
+|:---|:---|
+| Ticket workflow, A/B/C tracks, Astra | [AGENTS.md](../../AGENTS.md#ticket-workflow) · [board dispatch](coder_todos_v1.md#dispatch-and-completion) |
+| Primary path, side lanes, third path | [program sequence](plan_program_sequence_v1.md#wave-map-primary-path) · [third path](plan_program_sequence_v1.md#third-path--player-features-and-gameplay-needs) |
+| Design review (agency, room, readability) | [design review](plan_program_sequence_v1.md#design-review) |
+| Module map (structs, resources, sets) | [`codebase_index_v1.md`](codebase_index_v1.md) |
+| Book lookups | [`ref_books_index/systems.md`](ref_books_index/systems.md) |

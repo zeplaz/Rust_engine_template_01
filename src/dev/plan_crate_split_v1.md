@@ -1,6 +1,6 @@
 # PLAN-CRATE-SPLIT-v1 — split `proc_A_dine01` into workspace crates
 
-**State:** PROPOSED 2026-12-03 · **Owner:** coder (planner for phase cuts) · **Goal:** an edit rebuilds only
+**State:** PROPOSED 2026-12-03 · **CS-0 OPEN** 2026-12-17 (operator, unblocks parity PAR-CRATE) · **Owner:** coder (planner for phase cuts) · **Goal:** an edit rebuilds only
 the crate it lives in, not 314 k lines.
 
 ## Why
@@ -71,6 +71,10 @@ crates/
 
 Dependency direction is one-way downward. Phase cuts later (sim → `sim_world` / `sim_military`;
 client → `render` / `ui`) only once each block is acyclic inside.
+
+## Pilot leaf from the parity plan (added 2026-12-17)
+
+[PLAN-ENGINE-STUDIO-PARITY-v1](plan_engine_studio_parity_v1.md#crate-reorganization-along-the-way) creates the first workspace crate, `crates/studio_package/`. It is a Bevy-free leaf with package DTOs, limits, verdicts, manifest and SHA-256, plus a `studio_package_check` binary for the Studio. PAR-CRATE (after CS-0) decides it and PAR-PKG builds it. It proves the workspace layout, `tools/heavy.ps1`, test discovery and CI on a small crate before CS-1. It is a sibling of `engine_core`, not part of it. Sim → presentation edges found on the Studio seam are handed to CS-3 as named items.
 
 ## Phases
 

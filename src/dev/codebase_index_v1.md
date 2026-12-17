@@ -90,8 +90,8 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | HUD markers | src/gui/hud/minimap_markers.rs | collect_minimap_markers_system and collect_minimap_air_markers_system feed sync_minimap_marker_nodes_system independently of the heat layers. |
 | Landscape atlas stamp queue | src/render/tile_world_fallback_atlas.rs | queue_pixel_world_landscape_atlas_stamps |
 | Studio plot | src/scenario/studio_plot.rs | StudioPlotPlugin, StudioPlotScene, PlotSlot. Commits catalog copies and asks the grid for separate feeds. TimeOfDayRequest goes to sim_control before AdvanceSimTick. |
-| Studio facade and textures | src/render/pixel_world/studio_package.rs, studio_facade.rs, layers.rs | refresh_packages owns StudioPackageBook before BuildingSupply and Layers. Facade shares placed bay geometry with picking. power_lights.rs reads local fixtures and owns the shared point and spot pool. |
-| Studio street entrances | src/construction/studio_entrance.rs | StudioEntrances loads frontage.json. The site commit attaches SiteEntrances. The driveway planner reads the primary approach. |
+| Studio facade and textures | src/render/pixel_world/studio_package.rs, studio_facade.rs, layers.rs | refresh_packages owns StudioPackageBook before BuildingSupply and Layers. Facade shares placed bay geometry with picking. power_lights.rs reads local fixtures and owns the shared point and spot pool. Exhaust reads exported `outlets` when the package carries them. |
+| Studio street entrances | src/construction/studio_entrance.rs | StudioEntrances loads frontage.json. The site commit attaches SiteEntrances and reserves approach tiles in DoorApproachBook. Preview reads that book and never writes it. Demolish releases the reservation. The driveway planner reads the primary approach and retries the other painted doors if that approach is blocked. |
 | CPU tree geometry and mesh publication | src/render/pixel_world/layers.rs | sync_pixel_world_trees, TreeMeshOutput, build_tree_chunk |
 | Dam construction sections | src/render/pixel_world/layers.rs | DamWorks shares bed-relative section heights between build_site and publish_pixel_world_site_pick_boxes. SiteStageProgress supplies progress. DamBody retains hydraulic authority. |
 | Ground footprint and inclusive edge tests | src/render/pixel_world/instance_cull.rs | GroundCullRect |
@@ -101,15 +101,18 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Truck presentation | src/presentation/truck_view.rs | TruckPresentationIndex |
 | Truck route progress and steering | src/systems/navigation/road_vehicles_motion.rs | TruckMotionLeg, RoadVehicleKinematics, advance_truck_draw_fraction_system |
 | Road surface, deck height and vehicle drawing | src/render/pixel_world/roads.rs | PixelWorldRoadSurface, RoadSurfaceSeg, sync_pixel_world_trucks |
+| Street lamp corridors, paint and residual fixtures | src/render/pixel_world/street_lamps.rs | StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStrokeQueue. apply_street_lamp_residuals is the residual writer. Road card strokes and street_lamps_overlay persist paint. power_lights publishes StreetPowerLights from those books. |
+| Studio art requests | tools/mcp/python/rust_engine_mcp/art_request.py | Library queue under assets/staging/artist_studio/art_requests. CLI art-request-submit/list/claim/handoff/status. Handoff allowed at any status. |
 | Rendered road bends, junctions and deck approaches | src/render/pixel_world/road_mesh.rs | joins, push_section, push_pads called by src/render/pixel_world/layers.rs |
 | Tree appearance, species selection and noise | src/render/vegetation_species.rs | VegSpeciesTable, SpeciesDef, species_noise_seed |
 | World seed binding for tree visuals | src/render/extraction/vegetation_visual_extract.rs | bind_species_noise_to_world_seed |
 | Yard capacity, waits and stock display | src/gui/hud/yard_card_section.rs | truck_yard_lines, yard_lines |
 | Blocked-haul prompt and Logistics tray body (FEAT-11) | src/gui/hud/blocked_haul.rs | BlockedHaulPrompt (sole writer track_blocked_haul_system), BlockedHaulPlugin, format_logistics_tray_body |
-| Plant and site phase updates | src/presentation/mod.rs | PresentationAsmPlugin, sync_plant_visual_from_mfg, sync_site_visual_from_fire |
+| Plant and site phase updates | src/presentation/site_operating.rs | PresentationAsmPlugin, resolve_site_visual_phase, SiteOperatingFrame (sole site phase and operating-load writer) |
 | Visual phase and age | src/presentation/visual_asm.rs | VisualActionState, VisualActionPhase, tick_visual_action_age |
 | Fire frame data | src/render/extraction/sim_visual_extract.rs | FireVisualFrame |
 | Fire extraction scheduling | src/render/extraction/fire_visual_extract.rs | FireVisualFramePlugin, FireVisualFrameSet |
+| Operating exhaust particles | src/render/particle_domains/exhaust.rs | ParticleDomainId::Exhaust, ExhaustParticleBook; prefers Studio `outlets`, then `prop_hint`, then catalog looks; appends to WorldFireParticleFrame after blast dust |
 | Per-view fire data | src/render/extraction/fire_view_extract.rs | FireVisualFramesByView |
 | Overlay buffers | src/render/pipelines/overlay_field_buffers.rs | SharedOverlayFieldBuffers resource |
 | Overlay ordering | src/render/pipelines/core2d_overlay_order.rs | Core2dOverlaySet |

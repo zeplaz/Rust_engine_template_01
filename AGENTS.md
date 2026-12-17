@@ -1,6 +1,6 @@
 # Agent / authoring notes
 
-This file governs engine work across Codex, Cursor, Claude and OpenCode. Start here, then load only the board ticket and relevant index rows. Older boot, queue, witness and egui instructions are superseded. MCP art validation remains separate.
+This file governs engine work across Codex, Cursor, Claude and OpenCode. Start here, then load only the board ticket and relevant index rows. To locate any subject, grep the [keyword index](src/dev/keyword_index_v1.md) first and open only the anchor it names; do not read whole plans to find something. Older boot, queue, witness and egui instructions are superseded. MCP art validation remains separate.
 
 ## Single canonical worktree
 
@@ -101,5 +101,6 @@ For multi-owner work, identify disjoint paths and sequence shared writes. Use `a
 - Construction spec: [`src/dev/recovery_construction.md`](src/dev/recovery_construction.md), code in [`src/construction/`](src/construction/).
 - Transport R8 snapshots may carry a `construction` slice; load hydrates `CorridorConstructionBook`.
 - HUD: simulation session chrome in [`src/gui/hud/simulation_session.rs`](src/gui/hud/simulation_session.rs); UI boundary guide [`prompts/guides/ui_boundary_guide_v1.md`](prompts/guides/ui_boundary_guide_v1.md).
+- Keyword → plan anchor, code owner, tickets: [`src/dev/keyword_index_v1.md`](src/dev/keyword_index_v1.md). Add a row whenever you add a plan or ticket group.
 - Index of modules/concepts: [`src/dev/codebase_index_v1.md`](src/dev/codebase_index_v1.md).
 - Reference books (GEA 4e I/II, AI for Games 3e): [`src/dev/ref_books_index/systems.md`](src/dev/ref_books_index/systems.md) → `python src/dev/ref_books_index/lookup.py <words> | --code <path>` gives book section + PDF pages + matching code.

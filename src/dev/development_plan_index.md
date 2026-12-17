@@ -6,12 +6,14 @@ Single map of **planning → proof → implementation** for this repo.
 
 See the [ten architecture decisions and worker checks](plan_astra_handoffs_v1.md) for Wave 26.
 
+**Find a subject first in the [keyword index](keyword_index_v1.md)**: one row gives the plan anchor, code owner and tickets, so you can skip reading whole plans.
+
 **Open work board:** [`coder_todos_v1.md`](coder_todos_v1.md) — the one list of open / partial / parked work (finished rows → [`done log`](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)). Use the [wave directory](coder_todos_v1.md#wave-directory) for execution order. The program numbers below remain stable.
 Bevy 0.20, Bevy UI only.
 
 | Program | State | What is left |
 |:---|:---|:---|
-| **Crate split** · [`plan_crate_split_v1.md`](plan_crate_split_v1.md) | **PROPOSED** 12-03 | CS-0 measure → CS-1 core types → CS-2 terrain → CS-3 cut sim→render/gui back-edges → CS-4 `engine_sim` → CS-5 `engine_client` → CS-6 tests/tools → CS-7 re-measure |
+| **Crate split** · [`plan_crate_split_v1.md`](plan_crate_split_v1.md) | **PROPOSED** 12-03 · CS-0 **OPEN** 12-17 | CS-0 measure → CS-1 core types → CS-2 terrain → CS-3 cut sim→render/gui back-edges → CS-4 `engine_sim` → CS-5 `engine_client` → CS-6 tests/tools → CS-7 re-measure |
 | **Network junctions** · [`plan_network_junctions_v1.md`](plan_network_junctions_v1.md) | **ADOPTED** 12-01 | J-0…J-2/J-4/J-5 shipped (#38); J-3 → #37 PG-1; J-6 later |
 | **Power grid v2** · [`plan_power_grid_v2.md`](plan_power_grid_v2.md) | **ADOPTED** | PG-0…7 shipped. PG-6 follow-up and PG-11/13/14/16–20 remain on the board. |
 | **Military presentation** · [`plan_military_presentation_v1.md`](plan_military_presentation_v1.md) | **ADOPTED** | MP-0…7 shipped. MP-6 artwork continues in U-3 and U-5. |
@@ -49,7 +51,10 @@ Bevy 0.20, Bevy UI only.
 | APS grammar evolution · [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) | **G4** | APS-GRAM-P3-002 landed. Review example snapshots and Studio copy. |
 | VFX · spectator · scale · [`plan_vfx_spectator_scale_program_v1.md`](plan_vfx_spectator_scale_program_v1.md) | **CLOSED** 11-24 | T5 agent-process tooling retired |
 | Artist Studio expansion · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) | **CLOSED** 11-24 | vehicle reopen → vehicle_refine child |
-| Studio → engine ingest · [`plan_studio_engine_ingest_v1.md`](plan_studio_engine_ingest_v1.md) | **TOP PRIORITY** 12-17 | [Priority todo](plan_studio_engine_ingest_v1.md#priority-todo) spans waves 1–4. SEI-0 adopted. Start SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT and SEI-1. SEI-CLEAR needs a decision. APS-PROMO-MASK awaits closure. See [open issues](plan_studio_engine_ingest_v1.md#open-issues-before-dependent-work) for FB-3/FB-5 and SEI-3. Verify in Studio *Test in game* (`--test studio`) |
+| Studio → engine ingest · [`plan_studio_engine_ingest_v1.md`](plan_studio_engine_ingest_v1.md) | **TOP PRIORITY** 12-17 | [Priority todo](plan_studio_engine_ingest_v1.md#priority-todo) spans waves 1–4. SEI-0 adopted. APS-PROMO-MASK and FB-3 decisions adopted. FB-4 and FB-5 are in code and share the next Studio comparison round. APS-PROMO-DOOR is in code and shares the next Studio comparison round. SEI-CLEAR needs a decision. Verify in Studio *Test in game* (`--test studio`) |
+| Street lamps and Studio art requests · [`plan_street_lamps_art_requests_v1.md`](plan_street_lamps_art_requests_v1.md) | **IN CODE** 12-17 | Engine reads washout, flood, paint and burnt-out residue. Road card strokes and save overlay keep player paint. Studio Library lists art requests with handoff at any status. Night playcheck remains. |
+| **Third path** · [Engine ↔ Studio parity](plan_engine_studio_parity_v1.md) | **ADOPTED** 12-17 | #47 readiness gate: PAR-0 loop map and PAR-NUM fixture open now; PAR-SCHEMA and PAR-REV decisions; limits bubble up together; PAR-CRATE → PAR-PKG builds the `studio_package` leaf crate (crate split pilot); PAR-READY gates Command Studio |
+| **Third path** · [Command Studio](plan_command_studio_v1.md) | **PROPOSED** 12-17 | #48–#51 (waves 29–34): CSP-NAME and GN-JAM decisions; CSP-PRICE/LIVE/SAVE/RIGHTS after PAR-READY; CSP-MENU, CSP-TRADE (after FEAT-16), CSP-REQ; CSP-NET parked on PH-1 and CS-4. Brief: [`command_stduio_dplomfeed.md`](../../prompts/designer_questions/command_stduio_dplomfeed.md) |
 | Town growth · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) | **CLOSED** 11-24 | stance-writer question answered by faction relations R0 (#33) |
 
 Trust a plan's own status line over this table.
