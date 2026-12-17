@@ -46,6 +46,8 @@ class Study:
     occupancy: int = 55
     power: str = "Powered"
     door: str = "Service"
+    # Street door bay marked primary. None lets the engine pick the door nearest the facade centre.
+    primary_door: tuple[int, int] | None = None
     density: int = 10
     detail_seed: int = 42
     features: tuple[tuple[int, int, str], ...] = ()
@@ -80,6 +82,10 @@ class Study:
         for x, y, h in self.edits:
             if any(type(v) is not int for v in (x,y,h)) or not (0 <= x < 24 and 0 <= y < 24 and 0 <= h <= 12):
                 raise ValueError("Invalid plan edit")
+        if self.primary_door is not None:
+            if (not isinstance(self.primary_door, tuple) or len(self.primary_door) != 2
+                    or any(type(v) is not int for v in self.primary_door)):
+                raise ValueError("Primary door must be a bay coordinate")
         for key, choices in (("door", DOOR_STYLES), ("power", POWER), ("shape", SHAPES), ("facade", FACADES), ("body", BODIES),
                              ("stripe", ("Amber", "Ivory", "Coral", "None")), ("sky", SKIES),
                              ("courtyard", YARD_FILLS)):
@@ -424,6 +430,8 @@ def building_scene(s, maps, view=None):
                 draw.ellipse((cx-r,cy-r,cx+r,cy+r),"#393e42" if not emission else "#fdd68a" if emission==1 else "#946e3b")
             if feature=="Smokestack":
                 anchor("smoke", x+.5, y+.5, h+rise, radius=radius/2)
+            if feature=="Tank":
+                anchor("steam", x+.5, y+.5, h+rise)
         if feature in ("Vent","AC","Transformer"):
             def vent(z):
                 return [point(x+i, y+j, h+z) for i,j in ((.2,.3),(.8,.3),(.8,.7),(.2,.7))]
@@ -437,7 +445,13 @@ def building_scene(s, maps, view=None):
             else:
                 for i in ((.35,.5,.65)):
                     draw.line((point(x+i,y+.36,h+.24),point(x+i,y+.64,h+.24)), "#364353", 2)
-                anchor("steam" if feature == "Vent" else "hum", x+.5, y+.5, h+.3)
+                if feature == "Vent":
+                    anchor("steam", x+.5, y+.5, h+.3)
+                elif feature == "Transformer":
+                    anchor("hum", x+.5, y+.5, h+.3)
+                    anchor("steam", x+.5, y+.5, h+.3)
+                else:
+                    anchor("hum", x+.5, y+.5, h+.3)
         for row in lights_at.get((x, y), ()):
             kind = row[2]
             index = s.lights.index(row)
@@ -629,7 +643,7 @@ def building_frame(base, anchors, s, view=None, t=0.0):
         elif not view.effects:
             continue
         elif kind == "smoke" and state.load > 0:
-            # Symbolic plume (FB-3/FB-4 pending): count and opacity follow production load.
+            # Count and opacity follow the chosen operating load.
             count = max(2, round(10*state.load))
             for j in range(count):
                 age = (t*.35 + j/count) % 1.0
@@ -711,6 +725,8 @@ def read_project(path: Path):
     rules["surface"] = Surface(**rules["surface"])
     for key in ("edits","features","zones","lights","yard"):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
+    if rules.get("primary_door") is not None:
+        rules["primary_door"] = tuple(rules["primary_door"])
     rules["lights"] = tuple(upgrade_light(row) for row in rules["lights"])
     rules = migrate_lamps(rules)
     study = Study(**rules)

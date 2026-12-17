@@ -21,8 +21,8 @@ def test_operating_states_reuse_engine_states_and_constants():
     lights = _rust("src/render/pixel_world/power_lights.rs")
     assert re.search(rf"WARNING_BLINK_PERIOD_S: f32 = {pv.WARNING_BLINK_PERIOD_S}", lights)
     assert re.search(rf"Self::Short => {pv.SHORT_WINDOW_OUTPUT}", lights)
-    presentation = _rust("src/presentation/mod.rs")
-    assert f"current_throughput > {pv.WORK_THROUGHPUT}" in presentation
+    operating = _rust("src/presentation/site_operating.rs")
+    assert f"MFG_WORK_THRESHOLD: f32 = {pv.WORK_THROUGHPUT}" in operating
     asm = _rust("src/presentation/visual_asm.rs")
     inputs = _rust("src/economy/facility_inputs.rs")
     flow = _rust("src/economy/resource_flow.rs")

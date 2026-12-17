@@ -229,8 +229,8 @@ TOOLTIPS: dict[str, str] = {
         "light, lamps, the red warning lamp, smoke, steam and fans."
     ),
     "studio_preview_motion": (
-        "Play or freeze pulsing lights, smoke, steam and fans. Smoke and steam are symbols until the "
-        "game's emitter contract (FB-3) lands."
+        "Play or freeze pulsing lights, smoke, steam and fans. Smoke and steam follow the chosen "
+        "operating load and the painted stack, vent, tank, transformer or AC."
     ),
     "studio_light_list": "Every light in this design. Select one to change it, or pick it on the plan with Select.",
     "studio_light_colour": "Light colour. Click to pick any colour, or use a swatch.",

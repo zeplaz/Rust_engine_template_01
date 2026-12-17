@@ -52,6 +52,18 @@ def test_door_span_uses_registered_assets():
     assert not entrance_review(replace(draft,shape="Block"))["blocked"]
 
 
+def test_primary_door_exports_on_the_street_bay(tmp_path):
+    s = paint_bay(paint_bay(lab.Study(shape="Block", width=8, depth=6, door="Warehouse"), 2, 5, "Door"), 5, 5, "Door")
+    s = replace(s, primary_door=(5, 5))
+    review = entrance_review(s)
+    assert review["primary"] == [5, 5]
+    assert [2, 5] in review["street"] and [5, 5] in review["street"]
+    export_plan(s, tmp_path)
+    cells = {(c["x"], c["y"]): c for c in json.loads((tmp_path/"building_bays.json").read_text())["cells"]}
+    assert cells[5, 5].get("primary") is True
+    assert "primary" not in cells[2, 5]
+
+
 def test_all_masks_are_day_independent_and_not_baked_into_surface(tmp_path):
     s = paint_bay(lab.Study(sky="Day",power="Off",occupancy=100),0,0,"Lamp")
     export_plan(s,tmp_path)

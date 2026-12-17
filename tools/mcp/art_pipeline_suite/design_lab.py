@@ -26,7 +26,7 @@ from .aps_tooltips import bind_aps_tooltip
 from .game_buildings import GameBuildingsPage
 from rust_engine_mcp.study_plan import (paint_bay, inactive_edits, entrance_review, power_review,
                                         power_note, catalog_rows, catalog_building, catalog_choices,
-                                        tag_note, yard_held_bays, clear_yard_leftovers)
+                                        tag_note, yard_held_bays, clear_yard_leftovers, outlet_note)
 from rust_engine_mcp.study_geometry import DOOR_STYLES
 from rust_engine_mcp.design_study import ZONES, YARD_FILLS
 
@@ -163,8 +163,8 @@ class DesignLab(tk.Frame):
         header.pack(fill="x")
         label(header, "Artist Studio", size=15, bold=True).pack(side="left", padx=(0,22))
         self.navigation = {}
-        for title, fn in (("Library",self.library),("Create",self.editor),("Game buildings",self.game_buildings),
-                          ("Toolboxes",self.toolboxes)):
+        for title, fn in (("Library",self.library),("Create",self.editor),("Street lamps",self.street_lamps),
+                          ("Game buildings",self.game_buildings),("Toolboxes",self.toolboxes)):
             item = button(header,title,fn)
             item.pack(side="left",padx=2)
             self.navigation[title] = item
@@ -569,6 +569,22 @@ class DesignLab(tk.Frame):
             self.field("Façade","facade",FACADES)
             self.field("Entrance","door",DOOR_STYLES)
             self.note("Doors need a free edge. One street entrance is automatic.")
+            doors = [tuple(p) for p in entrance_review(self.draft).get("street") or ()]
+            if doors:
+                labels = ("Nearest centre",) + tuple(f"Bay {x+1},{y+1}" for x, y in doors)
+                pick = ttk.Combobox(self.host, state="readonly", values=labels)
+                if self.draft.primary_door in doors:
+                    x, y = self.draft.primary_door
+                    pick.set(f"Bay {x+1},{y+1}")
+                else:
+                    pick.set("Nearest centre")
+                pick.pack(fill="x", pady=3)
+                def set_primary(_event=None, options=doors, box=pick):
+                    index = box.current()
+                    primary = None if index <= 0 else options[index - 1]
+                    self.commit(replace(self.draft, primary_door=primary), True)
+                pick.bind("<<ComboboxSelected>>", set_primary)
+                self.note("Primary door leads the driveway. Other painted street doors stay usable if the primary approach is blocked.")
             self.host = self.panel
             self.panel_group("Courtyard")
             bind_aps_tooltip(self.field("Open bays","courtyard",YARD_FILLS), "studio_courtyard")
@@ -625,6 +641,7 @@ class DesignLab(tk.Frame):
                 self.field("Lit rooms %","occupancy",(0,100))
                 self.note("Paint lights on the plan with the brushes above. Right click removes that type. "
                           "Use Operating below the preview to see each light by state. Sky is for preview; the game moves the sun.")
+                self.note(outlet_note(self.draft, OPERATING[self.operating.get()].load))
                 self.light_panel()
             else:
                 self.note("Inspect the sky and passenger windows at different times of day.")
@@ -1371,6 +1388,7 @@ class DesignLab(tk.Frame):
             hint = label(box,desc,color=MUTED,wraplength=245,justify="left")
             hint.pack(fill="x",pady=(6,12))
             button(box,"+  New "+kind.lower(),lambda k=kind:self.new_design(k),primary=True).pack(side="bottom",fill="x")
+        self._library_art_requests()
         game = tk.Frame(self.page,bg=CARD,padx=16,pady=10)
         game.pack(fill="x",pady=(14,0))
         label(game,"Start from a game building",size=13,bold=True).pack(side="left",padx=(0,14))
@@ -1418,6 +1436,110 @@ class DesignLab(tk.Frame):
                   color=MUTED).pack(before=area,fill="x",pady=10)
         if self.paths or self.draft != self.saved[self.kind]:
             button(header,"Resume "+self.names.get(self.kind,self.kind)[:25],self.editor,selected=True).pack(side="right",padx=8)
+
+    def _library_art_requests(self):
+        from rust_engine_mcp import art_request
+        box = tk.Frame(self.page,bg=CARD,padx=16,pady=10)
+        box.pack(fill="x",pady=(14,0))
+        head = tk.Frame(box,bg=CARD)
+        head.pack(fill="x")
+        label(head,"Art requests",size=13,bold=True).pack(side="left")
+        button(head,"Street lamps preview",self.street_lamps).pack(side="right")
+        label(box,"Agents, debuggers and play notes file work here. Claim a row, then hand it off at any status.",
+              color=MUTED,wraplength=720,justify="left").pack(fill="x",pady=(4,8))
+        rows = art_request.list_requests(limit=12)
+        if not rows:
+            label(box,"No open art requests.",color=MUTED).pack(fill="x")
+            return
+        for row in rows:
+            line = tk.Frame(box,bg=ACTIVE,padx=8,pady=6)
+            line.pack(fill="x",pady=(0,4))
+            label(line,f"{row['kind']}  ·  {row['status']}",color=ACCENT,bold=True).pack(side="left")
+            label(line,row["title"],size=11).pack(side="left",padx=10)
+            if row.get("claimed_by"):
+                label(line,row["claimed_by"],color=MUTED).pack(side="left")
+            rid = row["request_id"]
+            button(line,"Close",lambda i=rid:self._close_art_request(i)).pack(side="right")
+            button(line,"Handoff",lambda i=rid:self._handoff_art_request(i)).pack(side="right",padx=4)
+            button(line,"Claim",lambda i=rid:self._claim_art_request(i)).pack(side="right",padx=4)
+            if row.get("resume"):
+                label(box,"Resume: "+row["resume"],color=MUTED,wraplength=720,justify="left").pack(fill="x")
+            if row.get("handoff_note"):
+                label(box,row["handoff_note"],color=MUTED,wraplength=720,justify="left").pack(fill="x")
+
+    def _claim_art_request(self, request_id):
+        from rust_engine_mcp import art_request
+        try:
+            art_request.claim(request_id, "studio")
+        except (OSError, ValueError, FileNotFoundError) as exc:
+            messagebox.showerror("Art request", str(exc), parent=self)
+        self.library()
+
+    def _handoff_art_request(self, request_id):
+        from rust_engine_mcp import art_request
+        note = simpledialog.askstring("Handoff", "What should the next person pick up?", parent=self)
+        if not note:
+            return
+        resume = simpledialog.askstring("Handoff", "Resume hint (optional).", parent=self) or ""
+        try:
+            art_request.handoff(request_id, note=note, claimed_by="studio", resume=resume)
+        except (OSError, ValueError, FileNotFoundError) as exc:
+            messagebox.showerror("Art request", str(exc), parent=self)
+        self.library()
+
+    def _close_art_request(self, request_id):
+        from rust_engine_mcp import art_request
+        try:
+            art_request.set_status(request_id, "closed")
+        except (OSError, ValueError, FileNotFoundError) as exc:
+            messagebox.showerror("Art request", str(exc), parent=self)
+        self.library()
+
+    def street_lamps(self):
+        from PIL import ImageTk
+        from rust_engine_mcp.street_lamp_preview import STATES, TIERS, preview_image
+        self.show_section("Street lamps")
+        label(self.page,"Street lamps",size=20,bold=True).pack(fill="x")
+        label(self.page,"Same fixture states the game draws: night row, flooded dark, damaged gaps, washed-out or fallen missing posts, stripped runs, burnt-out after repair.",
+              color=MUTED,wraplength=760,justify="left").pack(fill="x",pady=(4,10))
+        controls = tk.Frame(self.page,bg=BG)
+        controls.pack(fill="x")
+        self.lamp_tier = getattr(self,"lamp_tier", tk.StringVar(self,"paved"))
+        self.lamp_state = getattr(self,"lamp_state", tk.StringVar(self,"intact_night"))
+        self.lamp_punched = getattr(self,"lamp_punched", ())
+        tier = ttk.Combobox(controls,state="readonly",textvariable=self.lamp_tier,values=TIERS,width=14)
+        state = ttk.Combobox(controls,state="readonly",textvariable=self.lamp_state,values=STATES,width=16)
+        tier.pack(side="left")
+        state.pack(side="left",padx=8)
+        tier.bind("<<ComboboxSelected>>", lambda _e: self.street_lamps())
+        state.bind("<<ComboboxSelected>>", lambda _e: self.street_lamps())
+        button(controls,"Refresh preview",self.street_lamps,primary=True).pack(side="left")
+        brushes = tk.Frame(self.page,bg=BG)
+        brushes.pack(fill="x",pady=(8,0))
+        button(brushes,"Punch lamp 1",lambda:self._lamp_preview_punch(1)).pack(side="left")
+        button(brushes,"Restore preview run",self._lamp_preview_restore).pack(side="left",padx=6)
+        button(brushes,"Strip preview run",lambda:self.lamp_state.set("stripped") or self.street_lamps()).pack(side="left")
+        image = preview_image(self.lamp_tier.get(), self.lamp_state.get(), punched=tuple(self.lamp_punched))
+        photo = ImageTk.PhotoImage(image, master=self)
+        canvas = tk.Label(self.page, image=photo, bg=BG)
+        canvas.image = photo
+        canvas.pack(pady=12)
+        label(self.page,"Preview strokes stay in Studio. In game, pick a road and use the card: strip, restore, restyle, night hours, relight.",
+              color=MUTED,wraplength=760,justify="left").pack(fill="x")
+        label(self.page,"Style pack: assets / config / infrastructure / street_lamp_styles_v1.json",
+              color=MUTED).pack(fill="x")
+
+    def _lamp_preview_punch(self, index):
+        punched = set(getattr(self,"lamp_punched", ()))
+        punched.add(index)
+        self.lamp_punched = tuple(sorted(punched))
+        self.street_lamps()
+
+    def _lamp_preview_restore(self):
+        self.lamp_punched = ()
+        if getattr(self,"lamp_state", None) is not None and self.lamp_state.get() == "stripped":
+            self.lamp_state.set("intact_night")
+        self.street_lamps()
 
     def show_root(self):
         projects_root().mkdir(parents=True,exist_ok=True)

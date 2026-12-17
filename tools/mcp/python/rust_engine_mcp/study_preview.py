@@ -7,10 +7,10 @@ Engine sources (read-only):
 - src/economy/facility_inputs.rs          PowerState (Connected / Disconnected / Overloaded)
 - src/render/pixel_world/power_lights.rs  PowerLightState window output 1 / 0.35 / 0,
                                            red warning lamp, WARNING_BLINK_PERIOD_S
-- src/presentation/mod.rs                 sync_plant_visual_from_mfg: throughput > 0.05 -> Work
+- src/presentation/site_operating.rs      MFG_WORK_THRESHOLD 0.05: throughput above that -> Work
 - src/economy/resource_flow.rs            FacilityFlowState.output_full: production paused
 
-Smoke, steam and fan movement are symbolic until FB-3 adopts the emitter table.
+Smoke and steam follow the exported Studio outlet table. Fan movement stays symbolic.
 """
 from dataclasses import dataclass
 import math

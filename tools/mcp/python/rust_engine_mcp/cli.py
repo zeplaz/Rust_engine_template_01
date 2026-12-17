@@ -125,6 +125,59 @@ def _cmd_studio_task_handoff(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_art_request_submit(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import art_request
+
+    row = art_request.submit(
+        title=args.title,
+        kind=args.kind,
+        why=args.why,
+        role=args.role,
+        name=args.name or "",
+        evidence=args.evidence or "",
+        catalog_id=args.catalog_id or "",
+        project_path=args.project or "",
+        style_id=args.style_id or "",
+        request_id=args.request_id,
+    )
+    print(json.dumps(row))
+    return 0
+
+
+def _cmd_art_request_list(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import art_request
+
+    print(json.dumps({"requests": art_request.list_requests(limit=int(args.limit), include_closed=bool(args.all))}))
+    return 0
+
+
+def _cmd_art_request_claim(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import art_request
+
+    print(json.dumps(art_request.claim(args.request_id, args.claimed_by, status=args.status)))
+    return 0
+
+
+def _cmd_art_request_handoff(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import art_request
+
+    print(json.dumps(art_request.handoff(
+        args.request_id,
+        note=args.note,
+        claimed_by=args.claimed_by or "",
+        resume=args.resume or "",
+        status=args.status,
+    )))
+    return 0
+
+
+def _cmd_art_request_status(args: argparse.Namespace) -> int:
+    from rust_engine_mcp import art_request
+
+    print(json.dumps(art_request.set_status(args.request_id, args.status)))
+    return 0
+
+
 def _cmd_studio_task_escalate(args: argparse.Namespace) -> int:
     from rust_engine_mcp import studio_task
 
@@ -733,6 +786,43 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("studio-task-handoff", help="Write Blender interactive handoff marker")
     p.add_argument("task_id")
     p.set_defaults(func=_cmd_studio_task_handoff)
+
+    p = sub.add_parser("art-request-submit", help="File a Studio Library art request")
+    p.add_argument("--title", required=True)
+    p.add_argument("--kind", required=True, choices=["new_lamp", "new_building", "update_design", "texture", "vehicle", "other"])
+    p.add_argument("--why", required=True)
+    p.add_argument("--role", required=True, choices=["agent", "debugger", "playcheck", "studio_game_test", "human"])
+    p.add_argument("--name", default="")
+    p.add_argument("--evidence", default="")
+    p.add_argument("--catalog-id", default="")
+    p.add_argument("--project", default="")
+    p.add_argument("--style-id", default="")
+    p.add_argument("--request-id", default=None)
+    p.set_defaults(func=_cmd_art_request_submit)
+
+    p = sub.add_parser("art-request-list", help="List Studio art requests")
+    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--all", action="store_true")
+    p.set_defaults(func=_cmd_art_request_list)
+
+    p = sub.add_parser("art-request-claim", help="Claim a Studio art request")
+    p.add_argument("request_id")
+    p.add_argument("--claimed-by", required=True)
+    p.add_argument("--status", default="claimed", choices=["queued", "claimed", "in_studio", "exported", "closed", "cancelled"])
+    p.set_defaults(func=_cmd_art_request_claim)
+
+    p = sub.add_parser("art-request-handoff", help="Hand off a Studio art request at any status")
+    p.add_argument("request_id")
+    p.add_argument("--note", required=True)
+    p.add_argument("--claimed-by", default="")
+    p.add_argument("--resume", default="")
+    p.add_argument("--status", default=None, choices=["queued", "claimed", "in_studio", "exported", "closed", "cancelled"])
+    p.set_defaults(func=_cmd_art_request_handoff)
+
+    p = sub.add_parser("art-request-status", help="Set a Studio art request status")
+    p.add_argument("request_id")
+    p.add_argument("--status", required=True, choices=["queued", "claimed", "in_studio", "exported", "closed", "cancelled"])
+    p.set_defaults(func=_cmd_art_request_status)
 
     p = sub.add_parser("studio-dash-render", help="Render studio HTML dashboard from JSON")
     p.add_argument("json_path")

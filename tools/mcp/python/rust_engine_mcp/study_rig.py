@@ -144,7 +144,7 @@ def study_rig(columns, rules, operating="Powered · running", animated=False, t0
         if feature == "Smokestack" and state.load > 0:
             effects.append(dict(kind="smoke", origin=(X, Y, roof+4.6), load=state.load,
                                 puffs=_puffs(times, state.load, rise=7.0, spread=1.6, seed=x*31+y)))
-        elif feature == "Vent" and state.load > 0:
+        elif feature in ("Vent", "Tank", "Transformer") and state.load > 0:
             effects.append(dict(kind="steam", origin=(X, Y, roof+.8), load=state.load,
                                 puffs=_puffs(times, state.load, rise=3.0, spread=.7, seed=x*17+y)))
         elif feature == "AC":

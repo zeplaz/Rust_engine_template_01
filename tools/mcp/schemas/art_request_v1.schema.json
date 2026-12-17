@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rust-engine.local/schemas/art_request_v1.json",
+  "title": "ArtRequest",
+  "description": "Studio Library art request filed by an agent, debugger or human. Not a StudioTask bake job.",
+  "type": "object",
+  "required": ["schema_version", "request_id", "title", "kind", "why", "source", "status"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "request_id": { "type": "string", "minLength": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "kind": {
+      "type": "string",
+      "enum": ["new_lamp", "new_building", "update_design", "texture", "vehicle", "other"]
+    },
+    "why": { "type": "string", "minLength": 1 },
+    "source": {
+      "type": "object",
+      "required": ["role"],
+      "properties": {
+        "role": { "type": "string", "enum": ["agent", "debugger", "playcheck", "studio_game_test", "human"] },
+        "name": { "type": "string" },
+        "evidence": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "catalog_id": { "type": "string" },
+        "project_path": { "type": "string" },
+        "style_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "status": {
+      "type": "string",
+      "enum": ["queued", "claimed", "in_studio", "exported", "closed", "cancelled"]
+    },
+    "claimed_by": { "type": "string" },
+    "handoff_note": { "type": "string" },
+    "resume": { "type": "string" },
+    "created_at": { "type": "number" },
+    "updated_at": { "type": "number" }
+  },
+  "additionalProperties": false
+}

@@ -61,6 +61,8 @@ def paint_bay(study, x, y, brush, remove=False):
             zones.pop(point,None)
             features.pop(point,None)
             study = replace(study,lights=tuple(r for r in study.lights if (r[0],r[1]) != point))
+            if study.primary_door == point:
+                study = replace(study, primary_door=None)
         edits[point] = value
         if not height:
             # A new bay covers the ground; its courtyard override no longer applies.
@@ -75,6 +77,8 @@ def paint_bay(study, x, y, brush, remove=False):
     elif brush in FEATURE_TYPES:
         if remove:
             features.pop(point,None)
+            if brush=="Door" and study.primary_door == point:
+                study = replace(study, primary_door=None)
         else:
             if brush=="Door" and all((x+dx,y+dy) in heights for dx,dy in SIDES):
                 raise ValueError("Doors need an exposed edge. Pick a perimeter or courtyard bay.")
@@ -116,6 +120,10 @@ def entrance_review(study):
                 length += 1
         if length < span:
             review["blocked"].append([x,y])
+    street = [(x, y) for (x, y), face in sorted(entries.items()) if face == 1]
+    primary = study.primary_door if study.primary_door in street else None
+    review["primary"] = list(primary) if primary else None
+    review["street"] = [list(p) for p in street]
     return review
 
 
@@ -273,7 +281,8 @@ def export_plan(study, out):
         cells.append(dict(x=x,y=y,floors=heights[x,y],column=index,
                           local_tile=[x//4,y//4],bay_in_tile=[x%4,y%4],
                           zone=zones.get((x,y)),feature=prop,prop_hint=PROP_MODULES.get(prop),
-                          entrance_face=side,door_hint=DOOR_MODULES[study.door] if side is not None else None))
+                          entrance_face=side,door_hint=DOOR_MODULES[study.door] if side is not None else None,
+                          **({"primary": True} if study.primary_door == (x, y) and side == 1 else {})))
     # Red = windows, green = exterior lamps, blue = entrance glazing.
     # The top row beyond all floors carries the roof lamp channel.
     rows = max(heights.values())*4
@@ -299,6 +308,7 @@ def export_plan(study, out):
                   entrance_review=entrance_review(study),
                   power_review=power_review(study),
                   lights=export_lights(study),
+                  outlets=export_outlets(study),
                   usage_tags=tag_review(study),
                   emission=dict(maps=maps, channels=["windows","roof lamps","entrances"],
                                 row="4 * floor + face", faces=["east","south","west","north"],
@@ -373,6 +383,48 @@ def export_lights(study):
                        turn_rpm=rpm if swivel!="Fixed" else None)
         out.append(row)
     return out
+
+
+OUTLET_KINDS = {
+    "Smokestack": ("stack_smoke", [0.34, 0.35, 0.37, 1.0], 8.0),
+    "Vent": ("pipe_steam", [0.86, 0.9, 0.94, 1.0], 6.0),
+    "Tank": ("pipe_steam", [0.86, 0.9, 0.94, 1.0], 4.0),
+    "Transformer": ("vent_heat", [0.82, 0.68, 0.42, 1.0], 3.0),
+    "AC": ("vent_heat", [0.82, 0.68, 0.42, 1.0], 3.0),
+}
+
+
+def export_outlets(study):
+    """Export supported Studio props as package-only, local-metre emitter anchors.
+
+    The package model pivot is the ground plane: X/Z are bay-centre metres and Y is
+    up.  IDs are derived from sorted authored coordinates, so re-exporting a study
+    does not renumber an outlet when unrelated props are added.
+    """
+    heights = study.heights()
+    rows = sorted((x, y, kind) for x, y, kind in study.features
+                  if kind in OUTLET_KINDS and (x, y) in heights)
+    outlets = []
+    for x, y, feature in rows:
+        kind, colour, rate = OUTLET_KINDS[feature]
+        outlets.append(dict(outlet_id=f"{kind}_{x:02d}_{y:02d}", kind=kind,
+                            local_m=[4 * x + 2, 3 * heights[x, y], 4 * y + 2],
+                            particles_per_s=rate, color_srgba=colour))
+    return outlets
+
+
+def outlet_note(study, load):
+    """Lighting-step text: exported anchors and the operating plume at the chosen load."""
+    outlets = export_outlets(study)
+    if not outlets:
+        return ("No painted stack, vent, tank, transformer or AC. Export writes an empty "
+                "outlet list, so the game will not invent a roof plume.")
+    kinds = ", ".join(sorted({row["kind"].replace("_", " ") for row in outlets}))
+    if load <= 0:
+        return (f"{len(outlets)} emitter anchor{'s' if len(outlets) != 1 else ''} ({kinds}). "
+                "Chosen load is 0, so the Lighting preview keeps the outlets quiet.")
+    return (f"{len(outlets)} emitter anchor{'s' if len(outlets) != 1 else ''} ({kinds}). "
+            f"Operating plume follows the chosen load at {round(load * 100)}%.")
 
 
 # What each use tag would drive in the game and where that lives. None of these are read yet:

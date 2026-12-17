@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "request_id": "art_street_lamp_styles",
+  "title": "Street lamp styles for paved, concrete and motorway roads",
+  "kind": "new_lamp",
+  "why": "The game now draws tier styles, washed-out gaps, flood-dark posts and burnt-out residue after a road repair. Studio needs authored lamp looks that match those states.",
+  "source": {
+    "role": "agent",
+    "name": "street-lamp-pass",
+    "evidence": "src/dev/plan_street_lamps_art_requests_v1.md"
+  },
+  "link": {
+    "style_id": "paved"
+  },
+  "status": "queued",
+  "resume": "Street lamps preview · paved · washed_out, then motorway intact_night",
+  "created_at": 1766000000.0,
+  "updated_at": 1766000000.0
+}
