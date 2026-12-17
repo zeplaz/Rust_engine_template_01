@@ -8,6 +8,7 @@ import re
 
 from .study_geometry import bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES
 from .design_study import ZONES, Study
+from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
 from .paths import repo_root
 
 
@@ -34,6 +35,13 @@ def paint_bay(study, x, y, brush, remove=False):
     edits = {(i,j):h for i,j,h in study.edits}
     features = {(i,j):k for i,j,k in study.features}
     zones = {(i,j):k for i,j,k in study.zones}
+    if brush in LIGHT_KINDS:
+        if not height:
+            raise ValueError("Add a bay with the Height brush first.")
+        lights = [row for row in study.lights if (row[0],row[1],row[2]) != (x,y,brush)]
+        if not remove:
+            lights.append(default_light(x,y,brush))
+        return replace(study,lights=tuple(lights))
     if brush == "Height":
         value = min(12,max(0,height + (-1 if remove else 1)))
         if value == height:
@@ -43,6 +51,7 @@ def paint_bay(study, x, y, brush, remove=False):
                 raise ValueError("Keep one bay or start a new outline with Edit shape.")
             zones.pop(point,None)
             features.pop(point,None)
+            study = replace(study,lights=tuple(r for r in study.lights if (r[0],r[1]) != point))
         edits[point] = value
     elif not height:
         raise ValueError("Add a bay with the Height brush first.")
@@ -66,7 +75,7 @@ def paint_bay(study, x, y, brush, remove=False):
 def inactive_edits(study):
     heights = study.heights()
     entries = entrance_sides(heights,asdict(study))
-    return [(x,y,tag) for x,y,tag in (*study.features,*study.zones)
+    return [(x,y,tag) for x,y,tag in (*study.features,*study.zones,*((r[0],r[1],r[2]) for r in study.lights))
             if (x,y) not in heights or (tag=="Door" and (x,y) not in entries)]
 
 
@@ -127,15 +136,18 @@ def catalog_rows():
 
 
 def power_note(review):
-    """One line for the studio panel."""
+    """One plain sentence for the studio panel: what the game's grid sees for this building."""
     if review["load_mw"] is None:
-        head = "No game row chosen. Load comes from the game catalog, not painted markers."
+        head = ("Not linked. Pick the game building this design stands for to see the power "
+                "it draws in game. The link changes nothing in the game.")
     elif not review["load_mw"]:
-        head = f"Game load · none ({review['catalog_id']})."
+        head = f"Draws no power from the grid in game ({review['catalog_id']})."
     else:
         share = review["transformer_share"]
-        head = (f"Game load · {review['load_mw']} MW"
+        head = (f"Draws {review['load_mw']} MW from the grid in game"
                 + (f", {round(share*100)}% of one transformer yard." if share else "."))
+    if review.get("generation_mw"):
+        head += f" Generates {review['generation_mw']:g} MW."
     return " ".join([head, *review["warnings"]])
 
 
@@ -160,6 +172,7 @@ def power_review(study):
         units = _ron_number(ratings, "consumption_units_per_mw")
         yard = _ron_number(ratings, "transformer")
         consumption = float(row.get("power_consumption") or 0.0)
+        review["generation_mw"] = float(row.get("power_generation") or 0.0)
     except (OSError, ValueError, TypeError, AttributeError):
         review["warnings"].append(f"Catalog row {study.catalog_id} was not found or could not be read.")
         return review
@@ -216,9 +229,10 @@ def export_plan(study, out):
     for x,y,z,side,door,lit in bays(heights,dict(rules,sky="Night",power="Powered")):
         if lit:
             mask.putpixel((column[x,y],4*z+side),(0,0,255) if door else (255,0,0))
-    for point,feature in features.items():
-        if feature=="Lamp":
-            mask.putpixel((column[point],rows),(0,255,0))
+    roof_lamps = {p for p,f in features.items() if f=="Lamp"}
+    roof_lamps |= {(r[0],r[1]) for r in study.lights if r[2]=="Roof lamp" and (r[0],r[1]) in heights}
+    for point in roof_lamps:
+        mask.putpixel((column[point],rows),(0,255,0))
     maps = {}
     for state,power in (("powered","Powered"),("brownout","Brownout"),("off","Off")):
         value = round(255*emission_scale(dict(sky="Night",power=power)))
@@ -231,6 +245,8 @@ def export_plan(study, out):
                   depth=study.depth, cells=cells, inactive=inactive_edits(study),
                   entrance_review=entrance_review(study),
                   power_review=power_review(study),
+                  lights=export_lights(study),
+                  usage_tags=tag_review(study),
                   emission=dict(maps=maps, channels=["windows","roof lamps","entrances"],
                                 row="4 * floor + face", faces=["east","south","west","north"],
                                 lamp_row=rows, column="cells[].column", color_space="linear"))
@@ -281,3 +297,67 @@ def catalog_choices():
             continue
         out.append((row, f"{data.get('asset_name') or row}  ·  {x} × {y} tiles  ·  {row}"))
     return tuple(out)
+
+
+def export_lights(study):
+    """Authored lights in local metres (bay centre, roof or face height) with their behaviour."""
+    heights = study.heights()
+    out = []
+    for x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm in study.lights:
+        if (x,y) not in heights:
+            continue
+        roof = kind in ("Roof lamp","Beacon","Floodlight","Lighthouse")
+        row = dict(x=x,y=y,kind=kind,local_m=[4*x+2,4*y+2],
+                   height_m=round(3*heights[x,y]+(1.4 if kind=="Lighthouse" else 0.55),2) if roof else 2.2,
+                   colour=colour,behaviour=behaviour,pulse_hz=chz/100,irregularity=irregular/100,
+                   active_when=when,engine=LIGHT_TYPES[kind]["engine"])
+        if kind in AIMED:
+            # Heading in degrees clockwise from the street side (+y), seen from above.
+            row.update(aim_deg=aim,swivel=swivel,sweep_arc_deg=arc if swivel=="Sweep" else None,
+                       turn_rpm=rpm if swivel!="Fixed" else None)
+        out.append(row)
+    return out
+
+
+# What each use tag would drive in the game and where that lives. None of these are read yet:
+# the engine has no adapter for studio packages (APS-PROMO-MASK) and tag effects are APS-TAG-SIM.
+TAG_TARGETS = {
+    "Utility room": ("electrical demand",
+                     "catalog power_consumption → PowerFlowBook demand (entities/production/power)"),
+    "Workshop": ("jobs",
+                 "catalog workers_required → FacilityInputs.workforce (economy/facility_inputs.rs)"),
+    "Storage": ("buffer capacity",
+                "OUTPUT_BUFFER_CAP / INPUT_BUFFER_TARGET, one value for every site (economy/resource_flow.rs)"),
+    "Reinforced": ("blast resistance",
+                   "DestructibleDamage / SiteColumnIntegrity per 16 m column (construction)"),
+}
+
+
+def tag_review(study):
+    """Floor area per use tag and the game field it would drive. Studio only until APS-TAG-SIM."""
+    heights = study.heights()
+    total = sum(heights.values())*16
+    out = {}
+    for x,y,tag in study.zones:
+        if (x,y) not in heights:
+            continue
+        row = out.setdefault(tag, dict(bays=0, floor_area_m2=0))
+        row["bays"] += 1
+        row["floor_area_m2"] += heights[x,y]*16
+    for tag,row in out.items():
+        effect, target = TAG_TARGETS[tag]
+        row.update(share=round(row["floor_area_m2"]/total,3) if total else 0.0,
+                   would_drive=effect, game_target=target, read_by_game=False)
+    return out
+
+
+def tag_note(study):
+    """Panel text: what the painted tags amount to, and that the game does not read them yet."""
+    review = tag_review(study)
+    if not review:
+        return ("Use tags mark what each bay is for. The game does not read them yet "
+                "(board card APS-TAG-SIM), so they create no demand, jobs or storage.")
+    parts = [f"{tag} {row['floor_area_m2']} m² ({round(row['share']*100)}%) → would drive {row['would_drive']}"
+             for tag,row in sorted(review.items())]
+    return ("; ".join(parts) + ". Studio only: the game does not read tags yet (APS-TAG-SIM). "
+            "The export records them for the future adapter.")

@@ -76,7 +76,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 16](#wave-16) · World consumers and power sample · WS-6, WS-7, FEAT-16, FEAT-17, PG-SAMPLE
 - [Wave 17](#wave-17) · Scale gate and plan reviews · WS-9, REV-WATER, REV-STAND, REV-SENSORY, REV-FRONT, REV-DAMAGE, REV-IO, REV-WSS, REV-PERF, REV-ART
 - [Wave 18](#wave-18) · Proposals, operator checks and baseline · DR-7, LV-GRADE, SHIP, D-7, APS-GRAM-P3-002, APS-PROMO-LIGHT, APS-PROMO-MASK, APS-PROMO-GRAM, APS-PROMO-SCALE, TOWN-CIVIC, APS-VEH-SHEETS, TIME-DAY, APS-BUB-LOAD, APS-BUB-DMG, RD-LINE, VD-1, PT-6, CS-0
-- [Wave 19](#wave-19) · Conditional work and deferrals · APS-PROMO-DOOR, CIVIC-SCENE, DR-5, CS-1, WH-V2, J-3, WARN-24, EXEC-05, DEFER-BOOKS, DEFER-RESTOCK, W5, GPU-TERRAIN, PH-RIGID, DR-DEST-PVS, DR-DEST-HIZ, DR-DEST-MESHSHADER, DX-7
+- [Wave 19](#wave-19) · Conditional work and deferrals · APS-PROMO-DOOR, APS-TAG-SIM, CIVIC-SCENE, DR-5, CS-1, WH-V2, J-3, WARN-24, EXEC-05, DEFER-BOOKS, DEFER-RESTOCK, W5, GPU-TERRAIN, PH-RIGID, DR-DEST-PVS, DR-DEST-HIZ, DR-DEST-MESHSHADER, DX-7
 - [Wave 20](#wave-20) · Interchange and terrain boundaries · J-6, DR-8, CS-2
 - [Wave 21](#wave-21) · Presentation boundary review · DR-6, CS-3
 - [Wave 22](#wave-22) · Simulation boundary review · DR-9, CS-4
@@ -84,7 +84,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 24](#wave-24) · Harness migration review · CS-6
 - [Wave 25](#wave-25) · Rebuild comparison · CS-7
 - [Wave 26](#wave-26) · [Architecture follow-ups](plan_astra_handoffs_v1.md) · ROAD-UNITS, SHIP-BASE, CIVIC-FIT, CLOCK-BOUNDARY
-- [Wave 27](#wave-27) · Grid, clock, vehicle and Studio evidence · CLOCK-DEBT, TRUCK-SEAM, BAY-AXES
+- [Wave 27](#wave-27) · Grid, clock, vehicle and Studio evidence · CLOCK-DEBT, TRUCK-SEAM, BAY-AXES, APS-STUDIO-PREVIEW
 
 ## Wave 1
 
@@ -1940,6 +1940,28 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib co
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
 
+### [APS-TAG-SIM] Decide what studio use tags drive in the game
+- **Track:** A | **Wave:** 19 | **Status:** [PROPOSED] | **Depends On:** APS-PROMO-MASK
+- **Decision needed:** Recommend that tags stay authoring data until APS-PROMO-MASK adopts a package adapter, and then feed catalog-level values only, never per-bay sim state: Utility room floor share scales `power_consumption` (power owner), Workshop scales `workers_required` (`facility_inputs.rs`), Storage raises the site's output buffer above `OUTPUT_BUFFER_CAP` (`resource_flow.rs`, today one global constant), Reinforced raises the column integrity floor (`SiteColumnIntegrity`, construction). Each needs its domain owner's yes; an unanswered domain keeps its tag inert. Sources: `study_plan.py` `TAG_TARGETS`, [Studio review §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/economy/facility_inputs.rs`, `src/economy/resource_flow.rs` → `fn file_to_definition(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Studio writes its package only. No second writer for power demand, labour or buffers: tags adjust catalog inputs the existing owners already read. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Trace (2026-12-17): Studio paint → `Study.zones` → `building_bays.json` `cells[].zone` and `usage_tags` (floor m², share, target) → nothing in `src/` reads the package. All four tags (Utility room, Storage, Workshop, Reinforced) have no game effect; `power_review` already warns that markers add no demand. Record the decision, invariant and failure behaviour per tag, then issue B/C cards per adopted domain. Player agency: tags give artists a lever on demand only through the catalog the player already sees. Play check: a Workshop-heavy import asks its town for more workers on the plant card.
+
+
+| Tag | Studio | Export | Game reads | Would drive (owner) | Status |
+|---|---|---|---|---|---|
+| Utility room | `Study.zones`, plan tint | `cells[].zone`, `usage_tags` | Nothing | `power_consumption` → PowerFlowBook demand (power) | No effect. `power_review` warns |
+| Workshop | same | same | Nothing | `workers_required` → `FacilityInputs.workforce` (economy) | No effect |
+| Storage | same | same | Nothing | `OUTPUT_BUFFER_CAP`, global today (economy flow) | No effect. Needs a per-site cap |
+| Reinforced | same | same | Nothing | `SiteColumnIntegrity` / `DestructibleDamage` (construction) | No effect |
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_preview.py -q -k tag
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib economy::facility_inputs::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
 ### [CIVIC-SCENE] Grow one civic street and square in a test scenario
 - **Track:** C | **Wave:** 19 | **Status:** [PROPOSED] | **Depends On:** TOWN-CIVIC
 - **Subsystem Scope:** `src/strategic/settlement/block_rollout.rs` | **Edit Scope:** `assets/scenarios/tests`
@@ -2382,6 +2404,19 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Acceptance & Verification Gate:** Compare tools/mcp/python/rust_engine_mcp/study_plan.py with src/construction/procedural/footprint_grid.rs. Return a four-rotation table for one asymmetric two-floor entrance, including exported cell index, floor/face row and roof row. Separate missing package, blocked span and missing door asset. Report whether an existing fixture supports the case. This is evidence only before PG-17. Return evidence and a nonzero focused test count to APS-PROMO-MASK.
 
 ```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [APS-STUDIO-PREVIEW] Preview damage, operating states and lights in the studio
+- **Track:** C | **Wave:** 27 | **Status:** [CODE READY] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs`, `src/economy/facility_inputs.rs`, `tools/mcp/python/rust_engine_mcp/study_preview.py` → `pub fn building_light_state(connected: bool, supply: Option<(PowerState, f32)>) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** Studio reads engine states and never writes engine data. Preview state is never stored in a design. No engine edits.
+- **Acceptance & Verification Gate:** Operator play notes 2026-12-17. (1) Damage preview reached only the plan: the shaded render ignored the stage and a small footprint could miss every hit. The render now mirrors `build_site`: broken 16 m tiles become jagged rubble (engine `broken_block_top`, `BROKEN_COLUMN_GONE_FRAC`), exposed inner walls scorch (studio cue), equipment and lights on broken tiles go. Another placement rolls the world tile seed. (2) Operating states reuse `PowerState`, `PowerLightState`, `VisualActionPhase` Idle/Work and `FacilityFlowState.output_full`: running, idle, paused, brownout, unpowered. Lights, red warning lamp (1.2 s blink), symbolic smoke and steam (FB-3 pending) and fans animate. Paused draws like idle, as in game. (3) Lighting step: plan with Roof lamp, Wall lamp, Floodlight, Beacon and Sign brushes, any number per design, per-light colour, Steady/Pulse/Blink, 0.1–5 Hz and irregularity. Lights export to `building_bays.json`; old Lamp features migrate to Roof lamps. (4) Game checks became Link to a game building, with plain wording and tooltips. Library import became Start from a game building. The dotted `….example` catalog row could not be linked (validation bug, fixed); power plants now show generation. (5) Use tags: see APS-TAG-SIM. Trade-off: a preview-state bar under every Building view keeps the work area visible while states change; nothing is saved. Play check: an artist steps a lit design through all five states and three damage stages and the result matches the game's lamp and rubble read. 2026-12-17: `test_study_preview.py` (9) and `test_design_lab_walk.py` (5) pass; screenshots in the session notes. Round 2 (operator notes 2026-12-17): (a) Damage gains **Strikes**: click the plan to place impacts from `warheads_v1.ron`; columns lose integrity by distance as in `carve_dam_columns` (linear falloff, 1.35 r spall rim, `ragged_unit` seed, two overhang-settle passes, `BLAST_SITE_COLLAPSE_HIT_FRAC` collapse gate, stage from `destructible_stage_from_integrity`). The four stages stay as the fire/flood fallback pattern. (b) Lights: Lighthouse type; Floodlight, Beacon and Lighthouse take aim 0–359° (0 = street side, clockwise from above), swivel Fixed/Sweep/Rotate, sweep arc 10–360° and 1–60 rpm, with a click-to-aim compass; exported as `aim_deg`/`swivel`/`sweep_arc_deg`/`turn_rpm`; eight-field lights upgrade on load. (c) **Game buildings** page (`game_buildings.py`, `rust_engine_mcp/game_catalog.py`): lists catalog rows, explains game building vs design vs link, edits the fields `BuildingDefinitionFile` reads, shows what `file_to_definition` derives (archetype, family, workers, build ticks, grid MW) and governance warnings, adds or duplicates rows, links the open design and saves after a confirm naming changed fields; other keys are kept. Finding: `storage_warehouse`, `freight_yard` and `rail_warehouse` supply-chain roles in three rows are not parsed by `IndustrialSupplyChainRole::from_json_role`, so the game ignores them. `test_game_buildings.py` (3) and 3 new `test_study_preview.py` tests pass; full tools suite 558 passed, same 2 HEAD failures.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_preview.py tools/mcp/python/tests/test_design_lab_walk.py tools/mcp/python/tests/test_study_damage.py tools/mcp/python/tests/test_game_buildings.py -q
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```

@@ -4,24 +4,31 @@ from dataclasses import asdict, replace
 import json
 import os
 from pathlib import Path
+import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
 
 from PIL import Image, ImageTk
 from rust_engine_mcp.design_study import (
-    BODIES, FACADES, SHAPES, SKIES, Study, Surface, building_image, read_project,
+    BODIES, FACADES, SHAPES, SKIES, Study, Surface, building_frame, building_scene, read_project,
     plan_image, repo_root, stage, vehicle_image,
 )
+from rust_engine_mcp.study_preview import (BEHAVIOURS, HZ_SCALE, LIGHT_KINDS, LIGHT_TYPES, LIGHT_WHEN,
+                                           OPERATING, OPERATING_NAMES, PULSE_CHZ, PreviewState, AIMED, SWIVELS, ARC_DEG, RPM, heading_vector)
 from rust_engine_mcp.surface_rules import PALETTES, generate_maps, relight
 from rust_engine_mcp.studio_projects import list_projects, new_project, projects_root, save_project
 from .scrollable import ScrollableFrame
 from .shape_library import list_shapes, open_shape_editor
 from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS
-from .study_damage import STAGES, damage_note
+from .study_damage import (STAGES, breaking_offset, damage_note, tile_fractions, strike_fractions,
+                           strike_note, warheads)
+from .aps_tooltips import bind_aps_tooltip
+from .game_buildings import GameBuildingsPage
 from rust_engine_mcp.study_plan import (paint_bay, inactive_edits, entrance_review, power_review,
-                                        power_note, catalog_rows, catalog_building, catalog_choices)
+                                        power_note, catalog_rows, catalog_building, catalog_choices,
+                                        tag_note)
 from rust_engine_mcp.study_geometry import DOOR_STYLES
-from rust_engine_mcp.design_study import ZONES, POWER
+from rust_engine_mcp.design_study import ZONES
 
 CHANNELS = ("Lit", "Albedo", "Normal", "Height", "Depth", "Bump", "Roughness", "Metallic", "AO", "ORM")
 SURFACES = {
@@ -69,12 +76,21 @@ RELATED = {
 PLAN = "Plan"
 # Brushes above the plan, grouped by what they change. Use tags carry their plan colour.
 BRUSH_ROWS = (
-    (("Shape",("Height",)),("Openings",("Door","Lamp")),
+    (("Shape",("Height",)),("Openings",("Door",)),
      ("Equipment",("Smokestack","Vent","Tank","Transformer","AC"))),
     (("Use tags",ZONES),("",("Clear",))),
 )
-PLAN_SECTIONS = ("Shape","Entrance & façade","Equipment & tags","Game checks")
+# The Lighting step paints lights on the same plan. Select picks a light to edit.
+LIGHT_BRUSH_ROWS = ((("Lights",LIGHT_KINDS),("",("Select",))),)
+LIGHTING = "Lighting"
+GAME = "Link to a game building"
+PLAN_SECTIONS = ("Shape","Entrance & façade","Equipment & tags",GAME)
+# Damage preview: the engine's stage pattern (fire/flood fallback) or placed strikes (blast carve).
+STRIKES = "Strikes"
+DAMAGE_MODES = STAGES + (STRIKES,)
+SWATCHES = ("#ffdb38","#ffc878","#e8f1ff","#ff2919","#62e0ff","#7cff6b")
 INK, MUTED, BG, CARD, ACTIVE, ACCENT = ("#edf3fc","#aab9cc","#111722","#1c2635","#263c50","#70e0c3")
+WARN = "#f2b866"
 
 
 def label(parent, text, *, size=10, color=INK, bold=False, **kwargs):
@@ -103,7 +119,7 @@ class DesignLab(tk.Frame):
         self.timer = self.maps = self.last_surface = self.current = None
         self.kind = "Building"
         self.step = PLAN
-        self.open_sections = {"Shape","Entrance & façade","Game checks"}
+        self.open_sections = {"Shape","Entrance & façade",GAME,"Lights"}
         self.drafts = {"Building": Study(shape="Open U", sky="Dusk", width=9),
                        "Texture": Study(), "Vehicle": Study(surface=Surface(
                            material="Painted steel", columns=3, rows=3, stagger=0, joint=3))}
@@ -119,6 +135,17 @@ class DesignLab(tk.Frame):
         self.brush = tk.StringVar(self, "Height")
         # Preview only: never stored in the design.
         self.damage = tk.StringVar(self, "Intact")
+        self.damage_offset = (0, 0)
+        self.strikes = []
+        self.warhead = tk.StringVar(self, "medium")
+        self.operating = tk.StringVar(self, OPERATING_NAMES[0])
+        self.animate = tk.BooleanVar(self, True)
+        self.anim_t = 0.0
+        self.anim_clock = time.perf_counter()
+        self.anchors = []
+        self.light_sel = None
+        self.light_job = None
+        self.light_list = None
         self.channel = tk.StringVar(self, "Lit")
         self.repeat = tk.StringVar(self, "1 × 1")
         self.size = tk.StringVar(self, "512")
@@ -133,7 +160,8 @@ class DesignLab(tk.Frame):
         header.pack(fill="x")
         label(header, "Artist Studio", size=15, bold=True).pack(side="left", padx=(0,22))
         self.navigation = {}
-        for title, fn in (("Library",self.library),("Create",self.editor),("Toolboxes",self.toolboxes)):
+        for title, fn in (("Library",self.library),("Create",self.editor),("Game buildings",self.game_buildings),
+                          ("Toolboxes",self.toolboxes)):
             item = button(header,title,fn)
             item.pack(side="left",padx=2)
             self.navigation[title] = item
@@ -196,11 +224,127 @@ class DesignLab(tk.Frame):
         self.compare_button.pack(side="left", padx=4)
         self.revert = button(bar, "Restore pin", self.restore_pin)
         self.revert.pack(side="left")
-        label(preview, "", textvariable=self.trace, color=MUTED, wraplength=460, justify="left").pack(fill="x", pady=(6,0))
+        self.state_bar = self.build_state_bar(preview)
+        self.trace_label = label(preview, "", textvariable=self.trace, color=MUTED, wraplength=460, justify="left")
+        self.trace_label.pack(fill="x", pady=(6,0))
         for key in ("<Control-z>", "<Control-y>", "<Control-s>", "<Control-o>"):
             parent.bind(key, self.shortcut, add="+")
         self.thumbnails = {}
         self.select("Building")
+        self.anim_job = self.after(120, self.tick)
+
+    def build_state_bar(self, parent):
+        """Preview-state controls under every Building view. Nothing here enters the design."""
+        bar = tk.Frame(parent, bg=BG)
+        row = tk.Frame(bar, bg=BG)
+        row.pack(fill="x", pady=(8,0))
+        label(row, "PREVIEW STATE", size=9, bold=True, color=MUTED).pack(side="left", padx=(0,8))
+        label(row, "Damage").pack(side="left")
+        self.damage_box = ttk.Combobox(row, values=DAMAGE_MODES, textvariable=self.damage, state="readonly", width=14)
+        self.damage_box.pack(side="left", padx=(4,4))
+        self.damage_box.bind("<<ComboboxSelected>>", self.damage_changed)
+        self.strike_tools = tk.Frame(row, bg=BG)
+        try:
+            heads = tuple(warheads())
+        except (OSError, KeyError, ValueError):
+            heads = ("medium",)
+        self.warhead_box = ttk.Combobox(self.strike_tools, values=heads, textvariable=self.warhead,
+                                        state="readonly", width=8)
+        self.warhead_box.pack(side="left", padx=(0,4))
+        self.clear_strikes = button(self.strike_tools, "Clear strikes", self.reset_strikes, padx=7, pady=3)
+        self.clear_strikes.pack(side="left")
+        bind_aps_tooltip(self.warhead_box, "studio_strike_warhead")
+        self.placement = button(row, "Another placement", self.next_placement, padx=7, pady=3)
+        self.placement.pack(side="left", padx=(0,12))
+        label(row, "Operating").pack(side="left")
+        self.operating_box = ttk.Combobox(row, values=OPERATING_NAMES, textvariable=self.operating,
+                                          state="readonly", width=18)
+        self.operating_box.pack(side="left", padx=4)
+        self.operating_box.bind("<<ComboboxSelected>>", self.refresh)
+        self.motion = button(row, "Pause motion", self.toggle_motion, padx=7, pady=3)
+        self.motion.pack(side="left", padx=4)
+        for widget, key in ((self.damage_box,"studio_damage_preview"),(self.placement,"studio_damage_placement"),
+                            (self.operating_box,"studio_operating_preview"),(self.motion,"studio_preview_motion")):
+            bind_aps_tooltip(widget, key)
+        self.state_note = label(bar, "", color=MUTED, wraplength=620, justify="left", size=9)
+        self.state_note.pack(fill="x", pady=(4,0))
+        return bar
+
+    def damage_fracs(self):
+        """Remaining integrity per local 16 m tile for the chosen damage mode, or None if intact."""
+        stage = self.damage.get()
+        heights = self.drafts["Building"].heights()
+        if stage == STRIKES:
+            return strike_fractions(heights, self.strikes, self.damage_offset)[0] if self.strikes else None
+        if stage == "Intact":
+            return None
+        return tile_fractions(heights, stage, self.damage_offset)
+
+    def damage_text(self):
+        heights = self.drafts["Building"].heights()
+        if self.damage.get() == STRIKES:
+            return strike_note(heights, self.strikes, self.damage_offset)
+        return damage_note(heights, self.damage.get(), self.damage_offset)
+
+    def preview_state(self):
+        """Frozen preview inputs: the sim operating state and the engine damage carve."""
+        fracs = self.damage_fracs()
+        heads = warheads() if self.strikes and self.damage.get() == STRIKES else {}
+        craters = tuple((x, y, heads[h]["radius_m"]) for x, y, h in self.strikes if h in heads)
+        return PreviewState(operating=self.operating.get(), damage=self.damage.get(),
+                            tile_fracs=tuple(fracs.items()) if fracs else (),
+                            tile_offset=self.damage_offset, craters=craters)
+
+    def strike(self, xm, ym, remove=False):
+        """Plan click in Strikes mode: add an impact here, or remove the nearest one."""
+        if remove:
+            if self.strikes:
+                self.strikes.remove(min(self.strikes, key=lambda s: (s[0]-xm)**2+(s[1]-ym)**2))
+        else:
+            self.strikes.append((xm, ym, self.warhead.get()))
+        self.refresh()
+
+    def reset_strikes(self):
+        self.strikes = []
+        self.refresh()
+
+    def damage_changed(self, *_):
+        if self.damage.get() == STRIKES:
+            self.status.set("Strikes   /   Left click the plan to place an impact   ·   Right click removes the nearest")
+        elif self.damage.get() != "Intact" and not any(f < 0.999 for _,f in self.preview_state().tile_fracs):
+            # A small footprint can dodge every hit at one placement. Show one that breaks.
+            self.damage_offset = breaking_offset(self.drafts["Building"].heights(), self.damage.get(),
+                                                 self.damage_offset)
+        self.refresh()
+
+    def next_placement(self):
+        heights = self.drafts["Building"].heights()
+        stage = self.damage.get()
+        if stage in ("Intact", STRIKES):
+            self.damage_offset = (self.damage_offset[0]+1, self.damage_offset[1])
+        else:
+            self.damage_offset = breaking_offset(heights, stage, self.damage_offset)
+        self.refresh()
+
+    def toggle_motion(self):
+        self.anim_t = self.motion_time()
+        self.anim_clock = time.perf_counter()
+        self.animate.set(not self.animate.get())
+        self.motion.configure(text="Pause motion" if self.animate.get() else "Play motion")
+        self.draw()
+
+    def motion_time(self):
+        if not self.animate.get():
+            return self.anim_t
+        return self.anim_t + time.perf_counter() - self.anim_clock
+
+    def tick(self):
+        """Redraw the animated layer (lights, smoke, fans) about nine times a second."""
+        self.anim_job = None
+        if (self.animate.get() and self.kind == "Building" and self.anchors and self.section == "Create"
+                and self.canvas.winfo_ismapped()):
+            self.draw()
+        self.anim_job = self.after(110, self.tick)
 
     def shortcut(self, event):
         if self.winfo_ismapped() and self.section=="Create":
@@ -210,6 +354,9 @@ class DesignLab(tk.Frame):
 
     def _destroyed(self, event):
         if event.widget is self:
+            if getattr(self, "anim_job", None):
+                self.after_cancel(self.anim_job)
+                self.anim_job = None
             self.preview_pool.shutdown(wait=False, cancel_futures=True)
             self.pool.shutdown(wait=False, cancel_futures=True)
 
@@ -266,11 +413,11 @@ class DesignLab(tk.Frame):
             self.open_sections ^= {title}
             self.rebuild()
 
-    def build_brush_bar(self):
+    def build_brush_bar(self, rows=BRUSH_ROWS):
         for child in self.brush_bar.winfo_children():
             child.destroy()
         self.palette_buttons = {}
-        for groups in BRUSH_ROWS:
+        for groups in rows:
             row = tk.Frame(self.brush_bar, bg=BG)
             row.pack(fill="x", pady=1)
             for title, kinds in groups:
@@ -282,6 +429,8 @@ class DesignLab(tk.Frame):
                     item = button(row, kind, lambda k=kind: self.set_brush(k),
                                   selected=self.brush.get()==kind, padx=7, pady=3)
                     item.pack(side="left", padx=(0,2))
+                    if kind in ZONE_COLOURS:
+                        bind_aps_tooltip(item, "studio_use_tags")
                     self.palette_buttons[kind] = item
 
     def note(self, text):
@@ -339,9 +488,17 @@ class DesignLab(tk.Frame):
             self.render.pack(side="right")
         else:
             self.render.pack_forget()
-        if self.step==PLAN:
+        if self.kind=="Building":
+            self.state_bar.pack(fill="x", before=self.trace_label)
+        else:
+            self.state_bar.pack_forget()
+        if self.on_plan():
+            if self.step==LIGHTING and self.brush.get() not in LIGHT_KINDS+("Select",):
+                self.brush.set("Roof lamp")
+            elif self.step==PLAN and self.brush.get() in LIGHT_KINDS+("Select",):
+                self.brush.set("Height")
             self.zoom_plan.pack(side="left",padx=4)
-            self.build_brush_bar()
+            self.build_brush_bar(LIGHT_BRUSH_ROWS if self.step==LIGHTING else BRUSH_ROWS)
             self.brush_bar.pack(fill="x", pady=(0,6), before=self.stage_area)
         else:
             self.zoom_plan.pack_forget()
@@ -388,14 +545,19 @@ class DesignLab(tk.Frame):
             self.field("Detail seed","detail_seed",(0,999999))
             self.action("Generate new details", self.generate_details)
             self.action("Reset features & tags",lambda:self.commit(replace(self.draft,features=(),zones=()),True))
-            self.note("Generation keeps your painted cells. Clear blocks generated equipment. Tags describe future simulation uses.")
+            self.note("Generation keeps your painted cells. Clear blocks generated equipment. Lights are painted on the Lighting step.")
+            self.tag_label = self.note(tag_note(self.draft))
+            bind_aps_tooltip(self.tag_label, "studio_use_tags")
             self.host = self.panel
-            self.panel_group("Game checks")
-            self.field("Game row","catalog_id",("",)+catalog_rows())
+            self.panel_group(GAME)
+            self.note("Read-only link. Shows what the game holds for the building this design stands for. "
+                      "Nothing here changes the game. To add or edit game buildings, open Game buildings.")
+            bind_aps_tooltip(self.field("Game building","catalog_id",("",)+catalog_rows()), "studio_game_building")
+            self.action("Open in Game buildings", lambda: self.game_buildings(self.draft.catalog_id or None))
             self.power_label = self.note(power_note(power_review(self.draft)))
-            self.field("Damage preview","damage",STAGES,self.damage).bind(
-                "<<ComboboxSelected>>", self.refresh)
-            self.damage_label = self.note(damage_note(self.draft.heights(),self.damage.get()))
+            bind_aps_tooltip(self.power_label, "studio_game_power")
+            self.damage_label = self.note(self.damage_text())
+            bind_aps_tooltip(self.damage_label, "studio_damage_preview")
             self.host = self.panel
         elif self.step=="Body":
             self.note("Choose a body and wheel layout. The preview is a side elevation.")
@@ -423,9 +585,10 @@ class DesignLab(tk.Frame):
         elif self.step=="Lighting":
             self.field("Time of day","sky",SKIES)
             if self.kind=="Building":
-                self.field("Grid supply","power",POWER)
                 self.field("Lit rooms %","occupancy",(0,100))
-                self.note("Sky is for preview. The game moves the sun. Window and lamp masks export for full power, brownout (35%) and off. Red outage indicators belong to the game.")
+                self.note("Paint lights on the plan with the brushes above. Right click removes that type. "
+                          "Use Operating below the preview to see each light by state. Sky is for preview; the game moves the sun.")
+                self.light_panel()
             else:
                 self.note("Inspect the sky and passenger windows at different times of day.")
         elif self.step=="Check maps":
@@ -452,7 +615,9 @@ class DesignLab(tk.Frame):
         self.note("Export saves your design and creates a new package inside its exports folder. Previous packages stay intact.")
         if self.kind == "Building":
             cells = s.heights()
-            self.note(f"{s.width*4} × {s.depth*4} m grid · {len(cells)} occupied bays · {s.door} entry. Includes three emission masks and a bay layout. No live damage or power binding.")
+            self.note(f"{s.width*4} × {s.depth*4} m grid · {len(cells)} occupied bays · {s.door} entry · {len(s.lights)} lights. "
+                      "Includes three emission masks, the bay layout, lights and use-tag areas. "
+                      "Damage and operating state are preview only and are not exported.")
             check = entrance_review(s)
             if not check["available"]:
                 self.note(f"Production door missing · {check['module']}. The study uses a proxy.")
@@ -543,13 +708,220 @@ class DesignLab(tk.Frame):
             except (OSError,ValueError,TypeError,KeyError) as exc:
                 self.status.set(str(exc))
 
+    def on_plan(self):
+        return self.kind=="Building" and self.step in (PLAN,LIGHTING)
+
+    def update_plan_canvas(self):
+        light = self.draft.lights[self.light_sel] if self.light_sel is not None else None
+        striking = self.damage.get() == STRIKES
+        self.plan.strike_mode, self.plan.on_strike = striking, self.strike
+        self.plan.update_plan(self.draft,self.brush.get(),self.damage.get(),self.damage_offset,light,
+                              fracs=(self.damage_fracs() or {}) if striking else None,
+                              strikes=self.preview_state().craters if striking else ())
+
     def set_brush(self,kind):
         self.brush.set(kind)
         for key,item in self.palette_buttons.items():
             item.configure(bg=ACTIVE if key==kind else CARD,fg=ACCENT if key==kind else INK,
                            font=("Segoe UI",10,"bold" if key==kind else "normal"))
-        self.plan.update_plan(self.draft,kind,self.damage.get())
-        self.status.set(f"{kind} brush   /   Left click to paint   ·   Right click to remove")
+        self.update_plan_canvas()
+        self.status.set("Select brush   /   Left click a bay to edit its light" if kind=="Select" else
+                        f"{kind} brush   /   Left click to paint   ·   Right click to remove")
+
+    # ---- Lighting step: authored lights -------------------------------------------------
+
+    def light_label(self, row):
+        x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = row
+        rhythm = "" if behaviour=="Steady" else f" {chz/HZ_SCALE:g} Hz"
+        jitter = f" ±{irregular}%" if irregular else ""
+        beam = ""
+        if kind in AIMED:
+            beam = {"Fixed": f" · aim {aim}°", "Sweep": f" · sweep {arc}° at {aim}°",
+                    "Rotate": f" · turns {rpm} rpm"}[swivel]
+        return f"{kind} · bay {x+1},{y+1} · {behaviour}{rhythm}{jitter} · {when}{beam}"
+
+    def light_panel(self):
+        """Right panel on the Lighting step: the list of lights and an editor for the selected one."""
+        self.panel_group("Lights")
+        lights = self.draft.lights
+        if self.light_sel is not None and self.light_sel >= len(lights):
+            self.light_sel = None
+        self.light_list = None
+        if not lights:
+            self.note("No lights yet. Choose a light type above the plan and click a bay.")
+            self.host = self.panel
+            return
+        self.light_list = tk.Listbox(self.host, height=min(6,len(lights)), activestyle="none",
+                                     bg=ACTIVE, fg=INK, selectbackground=ACCENT, selectforeground=BG,
+                                     highlightthickness=0, relief="flat", exportselection=False)
+        for row in lights:
+            self.light_list.insert("end", self.light_label(row))
+        self.light_list.pack(fill="x", pady=(4,6))
+        bind_aps_tooltip(self.light_list, "studio_light_list")
+        if self.light_sel is not None:
+            self.light_list.selection_set(self.light_sel)
+        self.light_list.bind("<<ListboxSelect>>", self.pick_light)
+        self.light_editor = tk.Frame(self.host, bg=CARD)
+        self.light_editor.pack(fill="x")
+        self.fill_light_editor()
+        self.host = self.panel
+
+    def pick_light(self, *_):
+        chosen = self.light_list.curselection()
+        self.light_sel = chosen[0] if chosen else None
+        self.fill_light_editor()
+        self.update_plan_canvas()
+
+    def fill_light_editor(self):
+        for child in self.light_editor.winfo_children():
+            child.destroy()
+        if self.light_sel is None:
+            label(self.light_editor, "Select a light to set its colour and behaviour.", color=MUTED,
+                  wraplength=250, justify="left").pack(fill="x", pady=4)
+            return
+        x,y,kind,colour,behaviour,chz,irregular,when,aim,swivel,arc,rpm = self.draft.lights[self.light_sel]
+        host, self.host = self.host, self.light_editor
+        label(self.light_editor, f"{kind} · bay {x+1},{y+1}", bold=True).pack(fill="x", pady=(6,0))
+        label(self.light_editor, "Game: "+LIGHT_TYPES[kind]["engine"], color=MUTED, size=9,
+              wraplength=250, justify="left").pack(fill="x")
+        row = tk.Frame(self.light_editor, bg=CARD)
+        row.pack(fill="x", pady=4)
+        label(row, "Colour").pack(side="left")
+        chip = tk.Button(row, text=colour, bg=colour, fg=BG, relief="flat", width=9,
+                         command=self.choose_light_colour, cursor="hand2")
+        chip.pack(side="right")
+        bind_aps_tooltip(chip, "studio_light_colour")
+        swatches = tk.Frame(self.light_editor, bg=CARD)
+        swatches.pack(fill="x", pady=(0,4))
+        for tone in SWATCHES:
+            tk.Button(swatches, bg=tone, activebackground=tone, width=2, relief="flat", cursor="hand2",
+                      command=lambda c=tone: self.set_light(3, c)).pack(side="right", padx=1)
+        for title, slot, choices, tip in (("Behaviour",4,BEHAVIOURS,"studio_light_behaviour"),
+                                          ("Active when",7,LIGHT_WHEN,"studio_light_when")):
+            var = tk.StringVar(self, self.draft.lights[self.light_sel][slot])
+            box = self.field(title, f"light{slot}", choices, var)
+            box.bind("<<ComboboxSelected>>", lambda _e, v=var, k=slot: self.set_light(k, v.get()))
+            bind_aps_tooltip(box, tip)
+        for title, slot, limits, step, value, tip in (
+                ("Pulse · Hz",5,(PULSE_CHZ[0]/HZ_SCALE,PULSE_CHZ[1]/HZ_SCALE),.05,chz/HZ_SCALE,"studio_light_pulse"),
+                ("Irregularity %",6,(0,100),5,irregular,"studio_light_irregular")):
+            line = tk.Frame(self.light_editor, bg=CARD)
+            line.pack(fill="x", pady=4)
+            label(line, title).pack(side="left")
+            var = tk.StringVar(self, f"{value:g}")
+            spin = ttk.Spinbox(line, from_=limits[0], to=limits[1], increment=step, textvariable=var, width=12,
+                               state="disabled" if slot==5 and behaviour=="Steady" else "normal")
+            spin.pack(side="right")
+            bind_aps_tooltip(spin, tip)
+            var.trace_add("write", lambda *_a, v=var, k=slot: self.queue_light_number(k, v))
+        if kind in AIMED:
+            self.aim_editor(aim, swivel, arc, rpm)
+        self.action("Remove light", self.remove_light)
+        self.host = host
+
+    def aim_editor(self, aim, swivel, arc, rpm):
+        """Aim, swivel, sweep arc and turn speed for lights that throw a beam."""
+        label(self.light_editor, "BEAM", color=MUTED, size=9, bold=True).pack(fill="x", pady=(8,0))
+        var = tk.StringVar(self, swivel)
+        box = self.field("Swivel", "light9", SWIVELS, var)
+        box.bind("<<ComboboxSelected>>", lambda _e, v=var: self.set_light(9, v.get()))
+        bind_aps_tooltip(box, "studio_light_swivel")
+        for title, slot, limits, step, value, tip, off in (
+                ("Aim °",8,(0,359),15,aim,"studio_light_aim",False),
+                ("Sweep arc °",10,ARC_DEG,10,arc,"studio_light_arc",swivel!="Sweep"),
+                ("Turn · rpm",11,RPM,1,rpm,"studio_light_rpm",swivel=="Fixed")):
+            line = tk.Frame(self.light_editor, bg=CARD)
+            line.pack(fill="x", pady=4)
+            label(line, title).pack(side="left")
+            num = tk.StringVar(self, str(value))
+            spin = ttk.Spinbox(line, from_=limits[0], to=limits[1], increment=step, textvariable=num, width=12,
+                               wrap=slot==8, state="disabled" if off else "normal")
+            spin.pack(side="right")
+            bind_aps_tooltip(spin, tip)
+            num.trace_add("write", lambda *_a, v=num, k=slot: self.queue_light_number(k, v))
+        # Compass: the street is at the bottom, as on the plan. Click to aim.
+        size, wide = 132, 236
+        dial = tk.Canvas(self.light_editor, width=wide, height=size, bg=CARD, highlightthickness=0, cursor="hand2")
+        dial.pack(pady=(4,2))
+        r = size/2-14
+        cx0 = wide/2
+        c = size/2
+        dial.create_oval(cx0-r, c-r, cx0+r, c+r, outline=MUTED)
+        for deg, name in ((0,"Street 0°"),(90,"90°"),(180,"Rear 180°"),(270,"270°")):
+            dx, dy = heading_vector(deg)
+            dial.create_text(cx0+dx*(r+4), c+dy*(r+2)+(6 if deg==0 else -6 if deg==180 else 0),
+                             text=name, fill=MUTED, font=("Segoe UI", 9),
+                             anchor="center" if deg in (0,180) else "e" if deg==90 else "w")
+        colour = self.draft.lights[self.light_sel][3]
+        if swivel == "Rotate":
+            dial.create_oval(cx0-r*.8, c-r*.8, cx0+r*.8, c+r*.8, outline=colour, dash=(3,3), width=2)
+        elif swivel == "Sweep":
+            # Tk arcs start at east and run counter-clockwise; plan heading 0 points down.
+            dial.create_arc(cx0-r*.9, c-r*.9, cx0+r*.9, c+r*.9, start=-90-aim-arc/2, extent=arc,
+                            fill=colour, outline=colour, stipple="gray50")
+        dx, dy = heading_vector(aim)
+        dial.create_line(cx0, c, cx0+dx*r*.9, c+dy*r*.9, fill=colour, width=3, arrow="last")
+        bind_aps_tooltip(dial, "studio_light_aim")
+
+        def aim_at(event):
+            import math
+            ang = math.degrees(math.atan2(-(event.x-cx0), event.y-c)) % 360
+            self.set_light(8, int(round(ang/5)*5) % 360)
+            self.fill_light_editor()
+        dial.bind("<Button-1>", aim_at)
+
+    def queue_light_number(self, slot, var):
+        if self.light_job:
+            self.after_cancel(self.light_job)
+        self.light_job = self.after(220, lambda: self.apply_light_number(slot, var))
+
+    def apply_light_number(self, slot, var):
+        self.light_job = None
+        try:
+            value = float(var.get())
+        except (ValueError, tk.TclError):
+            self.status.set("Check your input · enter a number")
+            return
+        if slot == 5:
+            value = min(PULSE_CHZ[1], max(PULSE_CHZ[0], round(value*HZ_SCALE)))
+        elif slot == 8:
+            value = round(value) % 360
+        elif slot == 10:
+            value = min(ARC_DEG[1], max(ARC_DEG[0], round(value)))
+        elif slot == 11:
+            value = min(RPM[1], max(RPM[0], round(value)))
+        else:
+            value = min(100, max(0, round(value)))
+        self.set_light(slot, value)
+
+    def set_light(self, slot, value):
+        if self.light_sel is None:
+            return
+        lights = list(self.draft.lights)
+        row = list(lights[self.light_sel])
+        if row[slot] == value:
+            return
+        row[slot] = value
+        lights[self.light_sel] = tuple(row)
+        self.commit(replace(self.draft, lights=tuple(lights)))
+        if self.light_list is not None and self.light_list.winfo_exists():
+            self.light_list.delete(self.light_sel)
+            self.light_list.insert(self.light_sel, self.light_label(lights[self.light_sel]))
+            self.light_list.selection_set(self.light_sel)
+        if slot in (3, 4, 9):
+            self.fill_light_editor()
+
+    def choose_light_colour(self):
+        current = self.draft.lights[self.light_sel][3]
+        picked = colorchooser.askcolor(current, parent=self, title="Light colour")[1]
+        if picked:
+            self.set_light(3, picked.lower())
+
+    def remove_light(self):
+        lights = list(self.draft.lights)
+        lights.pop(self.light_sel)
+        self.light_sel = None
+        self.commit(replace(self.draft, lights=tuple(lights)), True)
 
     def generate_details(self):
         if self.flush():
@@ -566,10 +938,28 @@ class DesignLab(tk.Frame):
     def paint(self,x,y,remove=False):
         if not self.flush():
             return
+        brush = self.brush.get()
+        if brush == "Select":
+            here = [i for i,row in enumerate(self.draft.lights) if (row[0],row[1])==(x,y)]
+            if here:
+                # Repeated clicks cycle through the lights in one bay.
+                after = [i for i in here if self.light_sel is None or i > self.light_sel]
+                self.light_sel = (after or here)[0]
+                self.rebuild()
+            else:
+                self.status.set("No light in that bay. Pick a light type to add one.")
+            return
         try:
-            self.commit(paint_bay(self.draft,x,y,self.brush.get(),remove))
+            study = paint_bay(self.draft,x,y,brush,remove)
         except ValueError as exc:
             self.status.set(str(exc))
+            return
+        if brush in LIGHT_KINDS:
+            match = [i for i,row in enumerate(study.lights) if row[:3]==(x,y,brush)]
+            self.light_sel = match[0] if match else None
+            self.commit(study, True)
+        else:
+            self.commit(study)
 
     def expand_plan(self):
         self.compare.set(False)
@@ -578,7 +968,7 @@ class DesignLab(tk.Frame):
         self.refresh()
 
     def layout_preview(self,event=None):
-        split = self.kind=="Building" and self.step==PLAN and not self.compare.get()
+        split = self.on_plan() and not self.compare.get()
         self.zoom_plan.configure(text="Split view" if self.plan_only else "Expand plan")
         if not split:
             self.plan.place_forget()
@@ -597,20 +987,32 @@ class DesignLab(tk.Frame):
         view = self.kind
         if self.kind=="Texture":
             return (self.draft,view,self.channel.get() if self.step=="Check maps" else "Lit",
-                    int(self.repeat.get()[0]) if self.step=="Check maps" else 1)
-        return (self.draft,view,"",1)
+                    int(self.repeat.get()[0]) if self.step=="Check maps" else 1,None)
+        return (self.draft,view,"",1,self.preview_state() if view=="Building" else None)
 
     def refresh(self,*_):
         self.update_title()
         self.layout_preview()
-        if self.step==PLAN:
-            self.plan.update_plan(self.draft,self.brush.get(),self.damage.get())
+        if self.on_plan():
+            self.update_plan_canvas()
         notes = getattr(self,"damage_label",None)
         if notes is not None and notes.winfo_exists():
-            notes.configure(text=damage_note(self.draft.heights(),self.damage.get()))
+            notes.configure(text=self.damage_text())
         power = getattr(self,"power_label",None)
         if power is not None and power.winfo_exists():
             power.configure(text=power_note(power_review(self.draft)))
+        tags = getattr(self,"tag_label",None)
+        if tags is not None and tags.winfo_exists():
+            tags.configure(text=tag_note(self.draft))
+        if self.kind=="Building":
+            state = OPERATING[self.operating.get()]
+            stage = self.damage.get()
+            damage = "" if stage=="Intact" else "\n" + self.damage_text()
+            if stage == STRIKES:
+                self.strike_tools.pack(side="left", padx=(0,8), after=self.damage_box)
+            else:
+                self.strike_tools.pack_forget()
+            self.state_note.configure(text=f"{state.name}: {state.effects}\nSim: {state.sim}{damage}")
         self.undo.configure(state="normal" if self.history[self.kind] else "disabled")
         self.redo.configure(state="normal" if self.future[self.kind] else "disabled")
         pin = self.pins.get(self.kind)
@@ -640,7 +1042,7 @@ class DesignLab(tk.Frame):
                 self.start_preview()
                 return
             try:
-                self.current, detail = job.result()
+                self.current, detail, self.anchors = job.result()
                 self.visible_key = request[0]
                 self.display_pin = request[1]
                 self.pin_button.configure(state="normal")
@@ -651,15 +1053,17 @@ class DesignLab(tk.Frame):
         finish()
 
     def make_preview(self,key):
-        s,view,channel,count = key
+        """Worker thread: (image, caption, animation anchors). Buildings return the static scene."""
+        s,view,channel,count,state = key
         if s.surface != self.last_surface:
             self.maps = generate_maps(s.surface,512)
             self.last_surface = s.surface
         if view=="Building":
             heights = s.heights()
-            return building_image(s,self.maps), f"{s.shape}   /   {sum(heights.values())*16} m² floors   /   {max(heights.values())*3} m   /   {s.sky}"
+            base, anchors = building_scene(s,self.maps,state)
+            return base, f"{s.shape}   /   {sum(heights.values())*16} m² floors   /   {max(heights.values())*3} m   /   {s.sky}", anchors
         if view=="Vehicle":
-            return vehicle_image(s,self.maps), f"{s.body}   /   {s.axles} axles   /   {s.sky}"
+            return vehicle_image(s,self.maps), f"{s.body}   /   {s.axles} axles   /   {s.sky}", []
         img = relight(self.maps,s.azimuth,s.surface.relief_mm) if channel=="Lit" else self.maps[channel.lower()].convert("RGB")
         if count>1:
             tile = img.resize((512//count,)*2, Image.Resampling.LANCZOS)
@@ -667,7 +1071,7 @@ class DesignLab(tk.Frame):
             for x in range(count):
                 for y in range(count):
                     img.paste(tile,(x*tile.width,y*tile.height))
-        return img,f"{channel}   /   2 m tile   /   512 px preview"
+        return img,f"{channel}   /   2 m tile   /   512 px preview",[]
 
     def pin_current(self):
         if self.flush() and self.current and self.visible_key == self.preview_key():
@@ -686,7 +1090,12 @@ class DesignLab(tk.Frame):
     def draw(self,*_):
         if not self.current:
             return
-        images = [self.current]
+        current = self.current
+        if self.anchors and self.visible_key[1]=="Building":
+            # Animated layer over the cached scene: lights, warning lamp, smoke, steam, fans.
+            current = building_frame(current,self.anchors,self.visible_key[0],self.visible_key[4],
+                                     self.motion_time())
+        images = [current]
         if self.display_pin:
             images.insert(0,self.display_pin[0])
         self.canvas.delete("all")
@@ -777,7 +1186,8 @@ class DesignLab(tk.Frame):
         thumb.pack(fill="x",pady=(0,8))
         if kind not in self.thumbnails:
             self.thumbnails[kind] = self.preview_pool.submit(
-                self.make_preview,(self.defaults[kind],kind,"Lit",1))
+                self.make_preview,(self.defaults[kind],kind,"Lit",1,
+                                   PreviewState() if kind=="Building" else None))
         job = self.thumbnails[kind]
 
         def draw(event=None):
@@ -823,15 +1233,18 @@ class DesignLab(tk.Frame):
             button(box,"+  New "+kind.lower(),lambda k=kind:self.new_design(k),primary=True).pack(side="bottom",fill="x")
         game = tk.Frame(self.page,bg=CARD,padx=16,pady=10)
         game.pack(fill="x",pady=(14,0))
-        label(game,"From the game",size=13,bold=True).pack(side="left",padx=(0,14))
+        label(game,"Start from a game building",size=13,bold=True).pack(side="left",padx=(0,14))
         choices = catalog_choices()
         self.game_choice = ttk.Combobox(game,state="readonly",width=58,values=[t for _,t in choices])
         if choices:
             self.game_choice.current(0)
         self.game_choice.pack(side="left")
         self.game_rows = [r for r,_ in choices]
-        button(game,"Import to library",self.import_game_building,primary=True).pack(side="left",padx=10)
-        label(game,"Copies the game footprint and storeys into a new design linked to its row.",
+        copy = button(game,"Copy into a new design",self.import_game_building,primary=True)
+        copy.pack(side="left",padx=10)
+        bind_aps_tooltip(copy,"studio_game_import")
+        bind_aps_tooltip(self.game_choice,"studio_game_import")
+        label(game,"Copies its footprint and storeys into a new design linked to it. The game is not changed.",
               color=MUTED,wraplength=300,justify="left").pack(side="left")
         row = tk.Frame(self.page,bg=BG)
         row.pack(fill="x",pady=(20,4))
@@ -859,7 +1272,7 @@ class DesignLab(tk.Frame):
             except (OSError,ValueError,KeyError,TypeError):
                 linked = ""
             if linked:
-                label(row,"game row · "+linked,color=MUTED).pack(side="left",padx=12)
+                label(row,"linked to game building · "+linked,color=MUTED).pack(side="left",padx=12)
         if not projects:
             label(self.page,"No saved designs yet. Choose New building, New texture or New vehicle above.",
                   color=MUTED).pack(before=area,fill="x",pady=10)
@@ -983,13 +1396,34 @@ class DesignLab(tk.Frame):
         except (KeyError,TypeError,ValueError,OSError) as exc:
             messagebox.showerror("Could not open design",str(exc),parent=self)
 
-    def import_game_building(self):
-        """Library: start an editable design from a game catalog row and open it on the Plan page."""
-        index = self.game_choice.current()
-        if index < 0 or not self.confirm_replace("Building"):
+    def game_buildings(self, select=None):
+        """Game buildings page: list, explain, edit and add the game's catalog rows."""
+        self.show_section("Game buildings")
+        theme = dict(label=label, button=button, BG=BG, CARD=CARD, ACTIVE=ACTIVE, INK=INK, MUTED=MUTED,
+                     ACCENT=ACCENT, WARN=WARN)
+        self.game_page = GameBuildingsPage(self, theme, select)
+
+    def link_design(self, row):
+        """Point the open building design at a game building (the design changes, never the catalog)."""
+        if self.drafts["Building"].catalog_id == row:
+            return
+        before = self.drafts["Building"]
+        self.history["Building"] = (self.history["Building"] + [before])[-80:]
+        self.future["Building"].clear()
+        self.drafts["Building"] = replace(before, catalog_id=row)
+        self.update_title()
+        self.status.set(f"The open design now links to {row}. Save the design to keep the link.")
+        self.game_buildings(row)
+
+    def import_game_building(self, row=None):
+        """Start an editable design from a game catalog row and open it on the Plan page."""
+        if row is None:
+            index = self.game_choice.current()
+            row = self.game_rows[index] if index >= 0 else None
+        if row is None or not self.confirm_replace("Building"):
             return
         try:
-            name, study, notes = catalog_building(self.game_rows[index])
+            name, study, notes = catalog_building(row)
             path = new_project("Building", name, study)
         except (OSError,ValueError) as exc:
             messagebox.showerror("Could not import building",str(exc),parent=self)

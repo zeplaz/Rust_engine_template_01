@@ -141,6 +141,97 @@ TOOLTIPS: dict[str, str] = {
     "landscape_preset_pick": "Select this landscape preset for Grammar and States tabs.",
     "preview_open_url": "Open assembly preview URL in the system browser.",
     "preview_copy_url": "Copy assembly preview URL to clipboard.",
+    # Artist Studio · Create (design_lab.py)
+    "studio_game_building": (
+        "The game building this design stands for: a file in assets/configs/buildings. Linking it lets "
+        "the Studio show that building's numbers from the game, such as the power it draws. "
+        "It never changes the game, and the game does not load this design."
+    ),
+    "studio_game_power": (
+        "Power the game's grid supplies to the linked building, from its catalog power_consumption. "
+        "Painted transformers, utility rooms and other tags do not change it."
+    ),
+    "studio_game_import": (
+        "Copies a game building's footprint (each 16 m tile becomes 4 × 4 bays) and storeys into a new "
+        "design linked to that building, then opens it on the Plan page. Nothing in the game changes."
+    ),
+    "studio_damage_preview": (
+        "Preview only, never saved. Strikes: click the plan where a missile lands; columns near it break, "
+        "as the game's blast carve does. The four stages are the game's fallback pattern when fire or "
+        "flood damages a building without a strike. A broken 16 m column turns to rubble, the inner walls "
+        "it exposes are scorched, and equipment and lights on it are lost."
+    ),
+    "studio_gb_new": (
+        "Adds a row to the game's building catalog (assets/configs/buildings). New starts from a blank "
+        "template; Duplicate copies the selected row. Nothing is written until Save to game."
+    ),
+    "studio_gb_search": "Filter the catalog by name or id.",
+    "studio_gb_save": (
+        "Writes this row's JSON file. Asks first and names the changed fields. Fields the building "
+        "loader does not read are kept as they are. The game reads the catalog at start-up."
+    ),
+    "studio_gb_asset_name": "Name players see in the build menu. Contains 'dam', 'weir' or 'embankment'? The game treats it as a dam.",
+    "studio_gb_description": "Shown when the name is empty, and in tooltips.",
+    "studio_gb_segment": "Grouping in the build menu. 'Civilian' with no products makes a Retail building.",
+    "studio_gb_building_size_x": "Footprint width in 16 m game tiles (1–64). The Studio plan has four 4 m bays per tile.",
+    "studio_gb_building_size_y": "Footprint depth in 16 m game tiles (1–64).",
+    "studio_gb_building_height": "Storeys. Adds two sim ticks per storey to the build time.",
+    "studio_gb_construction_cost": "Build cost. Build time is cost ÷ 10 ticks (at least 30) plus two per storey.",
+    "studio_gb_power_consumption": (
+        "Power drawn, in catalog units. The game divides by consumption_units_per_mw "
+        "(power_ratings.ron) to get grid load in MW."
+    ),
+    "studio_gb_power_generation": "Power generated in MW. Above zero makes it a power plant.",
+    "studio_gb_is_power": "Marks a power building (power plant kind) even without generation.",
+    "studio_gb_utility_role": "Grid role: power plant kinds, transformer, substation or dam. Grid equipment draws no load.",
+    "studio_gb_is_productive": "Productive buildings need 4 workers and, as industry, a supply-chain or utility role.",
+    "studio_gb_supply_chain_role": "Which production chain step this plant fills. Values the game does not know are ignored.",
+    "studio_gb_produces_resources": "Resources this building makes, comma-separated.",
+    "studio_gb_consumes_resources": "Resources this building uses, comma-separated.",
+    "studio_gb_concrete_type": "For concrete plants: the mix it makes.",
+    "studio_light_swivel": (
+        "Fixed points the beam at the aim. Sweep swings it across the arc, centred on the aim, and back. "
+        "Rotate turns it a full circle, like a lighthouse."
+    ),
+    "studio_light_aim": (
+        "Beam direction in degrees, measured clockwise seen from above. 0° faces the street (bottom of "
+        "the plan), 90° the left side, 180° the rear, 270° the right side. Click the compass to aim."
+    ),
+    "studio_light_arc": "Total swing of a sweeping beam in degrees, centred on the aim (10–360).",
+    "studio_light_rpm": "How fast the beam sweeps back and forth or turns, in turns per minute (1–60).",
+    "studio_strike_warhead": (
+        "Warhead for the next impact, from the game's warhead table: blast radius, peak damage and "
+        "penetration. Each 16 m column loses integrity by its distance from the impact."
+    ),
+    "studio_damage_placement": (
+        "The game chooses which tiles break from the building's position in the world. Try another "
+        "placement to see a different pattern, or to see any hit at all on a small building."
+    ),
+    "studio_operating_preview": (
+        "Preview only, never saved. These are the simulation's own states: power (connected, overloaded, "
+        "disconnected) and work (running, idle, paused because output is full). Each state sets window "
+        "light, lamps, the red warning lamp, smoke, steam and fans."
+    ),
+    "studio_preview_motion": (
+        "Play or freeze pulsing lights, smoke, steam and fans. Smoke and steam are symbols until the "
+        "game's emitter contract (FB-3) lands."
+    ),
+    "studio_light_list": "Every light in this design. Select one to change it, or pick it on the plan with Select.",
+    "studio_light_colour": "Light colour. Click to pick any colour, or use a swatch.",
+    "studio_light_behaviour": "Steady stays on. Pulse fades up and down. Blink switches on and off like the game's warning lamp.",
+    "studio_light_pulse": "Pulses or blinks per second. The game's warning lamp blinks at 0.83 Hz (every 1.2 s).",
+    "studio_light_irregular": (
+        "0% keeps an exact rhythm. Higher values shift each pulse, vary its strength and make a "
+        "steady light flicker."
+    ),
+    "studio_light_when": (
+        "Powered: on whenever power arrives. Running: only while the building works. Warning: on "
+        "when power is cut or short, like the game's red warning lamp."
+    ),
+    "studio_use_tags": (
+        "Marks what a bay is for. The export records floor area per tag. The game does not read tags yet "
+        "(board card APS-TAG-SIM), so they create no demand, jobs or storage."
+    ),
 }
 
 

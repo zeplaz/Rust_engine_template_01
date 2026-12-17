@@ -51,7 +51,7 @@ def test_game_row_and_damage_preview_walk(lab) -> None:
     settle(lab)
     assert lab.step == "Plan"
     assert lab.power_label.winfo_exists() and lab.damage_label.winfo_exists()
-    assert "No game row chosen" in lab.power_label.cget("text")
+    assert "Not linked" in lab.power_label.cget("text")
 
     lab.vars["catalog_id"].set("abm_site_v1")
     lab.flush()
@@ -118,7 +118,7 @@ def test_plan_page_merges_shape_and_details(lab) -> None:
     lab.toggle_section("Shape")
     settle(lab)
     assert lab.groups["Shape"].winfo_manager() == "pack"
-    assert set(PLAN_SECTIONS) >= lab.open_sections
+    assert set(PLAN_SECTIONS) | {"Lights"} >= lab.open_sections
 
     lab.select("Building", "Materials")
     settle(lab)
@@ -148,4 +148,69 @@ def test_library_imports_a_game_building_for_editing(lab, monkeypatch, tmp_path)
 
     lab.library()
     settle(lab)
+    assert not lab.errors, lab.errors
+
+
+def test_lighting_step_paints_and_edits_lights(lab) -> None:
+    """Lighting step: light brushes on the plan, a per-light editor, live preview anchors."""
+    from art_pipeline_suite.design_lab import LIGHT_BRUSH_ROWS
+
+    lab.select("Building", "Lighting")
+    settle(lab)
+    assert lab.plan.winfo_manager() == "place", "the plan is shown on the Lighting step"
+    assert set(lab.palette_buttons) == {k for row in LIGHT_BRUSH_ROWS for _, kinds in row for k in kinds}
+    heights = lab.draft.heights()
+    x, y = max(heights, key=lambda p: (p[1], p[0]))
+    lab.palette_buttons["Beacon"].invoke()
+    lab.paint(x, y)
+    lab.palette_buttons["Sign"].invoke()
+    lab.paint(x, y)
+    settle(lab)
+    assert [r[2] for r in lab.draft.lights] == ["Beacon", "Sign"]
+    assert lab.light_sel == 1 and lab.light_list.size() == 2
+    lab.set_light(3, "#7cff6b")
+    lab.set_light(4, "Pulse")
+    lab.set_light(5, 250)
+    lab.set_light(6, 40)
+    settle(lab)
+    assert lab.draft.lights[1][3:7] == ("#7cff6b", "Pulse", 250, 40)
+    assert "2.5 Hz" in lab.light_list.get(1)
+    assert {"light", "sign"} <= {a["kind"] for a in lab.anchors}
+    # Select brush picks a light on the plan; undo restores the previous light.
+    lab.palette_buttons["Select"].invoke()
+    lab.paint(x, y)
+    settle(lab)
+    assert lab.light_sel == 0
+    lab.travel(False)
+    settle(lab)
+    assert lab.draft.lights[1][6] == 0
+    assert not lab.errors, lab.errors
+
+
+def test_preview_state_never_enters_the_design(lab) -> None:
+    from rust_engine_mcp.study_preview import OPERATING_NAMES
+
+    lab.select("Building", "Materials")
+    settle(lab)
+    assert lab.state_bar.winfo_manager() == "pack", "preview state shows on every Building step"
+    before = lab.draft
+    seen = set()
+    for name in OPERATING_NAMES:
+        lab.operating.set(name)
+        lab.refresh()
+        settle(lab)
+        assert name in lab.state_note.cget("text")
+        seen.add(lab.current.tobytes())
+    lab.damage.set("Scarred")
+    lab.damage_changed()
+    settle(lab)
+    assert any(f < 0.999 for _, f in lab.visible_key[4].tile_fracs), "a placement that breaks a tile"
+    offset = lab.damage_offset
+    lab.next_placement()
+    settle(lab)
+    assert lab.damage_offset != offset
+    assert lab.draft == before
+    lab.select("Texture")
+    settle(lab)
+    assert lab.state_bar.winfo_manager() == ""
     assert not lab.errors, lab.errors
