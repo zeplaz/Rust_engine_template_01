@@ -1,6 +1,6 @@
 # Studio ingest handoff · 2026-12-17
 
-Stay on master. Mixed working tree still holds unrelated street-lamp, GUI and other edits. Preserve that other work. Read [plan](../plan_studio_engine_ingest_v1.md#implementation-review-2026-12-17) and [Studio workflow](../../../docs/artist_studio_workflow.md). Board remains open. APS-PROMO-DOOR, FB-4 and FB-5 are in code and wait on the next Studio comparison play check.
+Stay on master. Read [plan](../plan_studio_engine_ingest_v1.md#implementation-review-2026-12-17) and [Studio workflow](../../../docs/artist_studio_workflow.md). Board remains open. APS-PROMO-DOOR, FB-4 and FB-5 are in code and wait on the next Studio comparison play check. Do not push unless asked.
 
 ## Afternoon update (committed)
 
