@@ -495,6 +495,17 @@ const NOON_ELEVATION_DEG: f32 = 62.0;
 /// The light never drops below this elevation: at night it is the moon (dim, blue).
 const MIN_LIGHT_ELEVATION_DEG: f32 = 12.0;
 const NIGHT_SKY: Color = Color::srgb(0.07, 0.09, 0.15);
+/// Half-width of the civil-twilight band in `sin(sun phase)`: sin(15 deg), i.e. +-1 h of clock
+/// time around sunset (18:00) and sunrise (06:00).
+const TWILIGHT_SIN: f32 = 0.258_819;
+/// Moonlight (sRGB) and illuminance once twilight is over.
+const MOON_RGB: [f32; 3] = [0.62, 0.72, 1.0];
+const MOON_LUX: f32 = 260.0;
+
+fn smoothstep01(x: f32) -> f32 {
+    let t = x.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 /// Sun pose from the game clock shared with the HUD and tactical map
 /// ([`crate::systems::sim_control::SimDayClock`] / `daylight_at`):
@@ -509,14 +520,16 @@ pub fn voxel_day_pose(time_of_day: f64) -> VoxelDayPose {
     // east (sunrise, phase 0) -> south (noon) -> west (sunset, phase 0.5).
     let s = (phase * std::f32::consts::TAU).sin();
     let day = s.max(0.0);
+    // Civil-twilight band: sun weight 1 above +-TWILIGHT_SIN, 0 below, smoothstep across sunset /
+    // sunrise, so light colour, illuminance and direction never jump.
+    let sun_w = smoothstep01((s + TWILIGHT_SIN) / (2.0 * TWILIGHT_SIN));
     let elevation = (NOON_ELEVATION_DEG * day).max(MIN_LIGHT_ELEVATION_DEG);
-    let azimuth = if s >= 0.0 {
-        // 90 deg (east) -> 180 (south) -> 270 (west) across the day.
-        90.0 + 360.0 * phase
-    } else {
-        // Moon: crosses the sky through the night on the same path.
-        90.0 + 360.0 * (phase - 0.5)
-    };
+    // Sun: 90 deg (east) -> 180 (south) -> 270 (west) across the day. The moon crosses the night on
+    // the same path, half a day behind (sun azimuth - 180). In the twilight band the light swings
+    // from one to the other forwards (through north): + after noon (dusk), - after midnight (dawn);
+    // at midnight +-180 coincide (mod 360), at noon the term is 0, so the azimuth is continuous.
+    let swing = if (0.25..0.75).contains(&phase) { 180.0 } else { -180.0 };
+    let azimuth = 90.0 + 360.0 * phase + swing * (1.0 - sun_w);
     // Bevy light shines along its -Z: yaw to the azimuth, pitch down by the elevation.
     let sun_rotation = Quat::from_euler(
         EulerRot::YXZ,
@@ -526,12 +539,12 @@ pub fn voxel_day_pose(time_of_day: f64) -> VoxelDayPose {
     );
     // Warm and low at dawn/dusk, white at noon; dim blue moonlight at night.
     let warm = 1.0 - day;
-    let sun_color = if s >= 0.0 {
-        Color::srgb(1.0, 0.96 - 0.22 * warm, 0.88 - 0.38 * warm)
-    } else {
-        Color::srgb(0.62, 0.72, 1.0)
-    };
-    let sun_illuminance = if s >= 0.0 { 600.0 + 2_600.0 * day.sqrt() } else { 260.0 };
+    let sun_rgb = [1.0, 0.96 - 0.22 * warm, 0.88 - 0.38 * warm];
+    let [r, g, b]: [f32; 3] = std::array::from_fn(|i| MOON_RGB[i] + (sun_rgb[i] - MOON_RGB[i]) * sun_w);
+    let sun_color = Color::srgb(r, g, b);
+    // Eased rise (finite slope at the horizon, unlike sqrt) to the same 3200 lx at noon.
+    let sun_lux = 600.0 + 2_600.0 * (1.0 - (1.0 - day) * (1.0 - day));
+    let sun_illuminance = MOON_LUX + (sun_lux - MOON_LUX) * sun_w;
     let ambient_brightness = 70.0 + 230.0 * daylight;
     let sky = NIGHT_SKY.mix(&PIXEL_WORLD_SKY, daylight);
     VoxelDayPose { sun_rotation, sun_illuminance, sun_color, ambient_brightness, sky }
@@ -539,19 +552,24 @@ pub fn voxel_day_pose(time_of_day: f64) -> VoxelDayPose {
 
 /// Drive the voxel sun, ambient and sky from the sim day clock (render reads sim time only).
 pub fn sync_pixel_world_day_cycle(
+    scene: Option<Res<crate::engine::test_harness::ActiveTestScene>>,
+    studio: Option<Res<crate::scenario::studio_plot::StudioPlotScene>>,
     day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     mut sun: Query<(&mut Transform, &mut DirectionalLight), With<PixelWorldSun>>,
     mut cam: Query<(&mut Camera, &mut AmbientLight, &mut DistanceFog), With<PixelWorldCamera>>,
 ) {
     let pose = voxel_day_pose(day_clock.as_deref().map_or(0.5, |c| c.time_of_day()));
+    let level = if crate::scenario::studio_plot::studio_plot_active(scene) {
+        studio.as_deref().map_or(1.0, |plot| plot.illumination())
+    } else { 1.0 };
     for (mut tf, mut light) in &mut sun {
         tf.rotation = pose.sun_rotation;
-        light.illuminance = pose.sun_illuminance;
+        light.illuminance = pose.sun_illuminance * level;
         light.color = pose.sun_color;
     }
     for (mut camera, mut ambient, mut fog) in &mut cam {
         camera.clear_color = ClearColorConfig::Custom(pose.sky);
-        ambient.brightness = pose.ambient_brightness;
+        ambient.brightness = pose.ambient_brightness * level;
         fog.color = pose.sky;
     }
 }
@@ -587,6 +605,79 @@ mod day_cycle_tests {
         // Morning sun is in the east, so its light travels west (-X); evening the reverse.
         assert!(morning.x < -0.3, "morning light {morning:?}");
         assert!(evening.x > 0.3, "evening light {evening:?}");
+    }
+
+    fn rgb(p: &VoxelDayPose) -> [f32; 3] {
+        let c = p.sun_color.to_srgba();
+        [c.red, c.green, c.blue]
+    }
+
+    fn assert_continuous_at(hours: f64) {
+        let before = voxel_day_pose(at(hours - 1.0 / 60.0));
+        let after = voxel_day_pose(at(hours + 1.0 / 60.0));
+        // Two clock minutes move the ~430 lx twilight light by well under 10 % (old model: 600 -> 260).
+        assert!(
+            (before.sun_illuminance - after.sun_illuminance).abs() < 40.0,
+            "{hours} h: {} lx -> {} lx",
+            before.sun_illuminance,
+            after.sun_illuminance
+        );
+        for (a, b) in rgb(&before).into_iter().zip(rgb(&after)) {
+            assert!((a - b).abs() < 0.02, "{hours} h colour {:?} -> {:?}", rgb(&before), rgb(&after));
+        }
+        assert!(light_dir(&before).angle_between(light_dir(&after)) < 6f32.to_radians(), "{hours} h direction");
+    }
+
+    /// The Studio's Dusk shot (17:00) is low warm sun, clearly brighter than 22:00 night.
+    #[test]
+    fn studio_dusk_hour_is_golden_not_night() {
+        let dusk = voxel_day_pose(at(17.0));
+        let night = voxel_day_pose(at(22.0));
+        assert!(dusk.sun_illuminance > 4.0 * night.sun_illuminance, "{} vs {}", dusk.sun_illuminance, night.sun_illuminance);
+        assert!(dusk.ambient_brightness > night.ambient_brightness);
+        let c = dusk.sun_color.to_srgba();
+        assert!(c.red > c.blue, "dusk light is warm: {c:?}");
+    }
+
+    #[test]
+    fn sunset_and_sunrise_blend_without_a_jump() {
+        assert_continuous_at(18.0);
+        assert_continuous_at(6.0);
+    }
+
+    #[test]
+    fn no_light_discontinuity_anywhere_in_the_day() {
+        let mut prev = voxel_day_pose(at(0.0));
+        for minute in 1..=24 * 60 {
+            let pose = voxel_day_pose(at(f64::from(minute) / 60.0));
+            assert!((pose.sun_illuminance - prev.sun_illuminance).abs() < 40.0, "minute {minute}");
+            for (a, b) in rgb(&pose).into_iter().zip(rgb(&prev)) {
+                assert!((a - b).abs() < 0.02, "minute {minute} colour");
+            }
+            assert!(light_dir(&pose).angle_between(light_dir(&prev)) < 4f32.to_radians(), "minute {minute} dir");
+            assert!(light_dir(&pose).y < 0.0, "minute {minute}: light always from above");
+            prev = pose;
+        }
+    }
+
+    #[test]
+    fn dusk_and_dawn_are_warm_twilight_not_moonlight() {
+        let night = voxel_day_pose(at(22.0));
+        let night_rb = rgb(&night)[0] / rgb(&night)[2];
+        for hours in [18.0, 6.0] {
+            let twilight = voxel_day_pose(at(hours));
+            assert!(
+                twilight.sun_illuminance >= 1.5 * night.sun_illuminance,
+                "{hours} h: {} lx vs 22:00 {} lx",
+                twilight.sun_illuminance,
+                night.sun_illuminance
+            );
+            let c = rgb(&twilight);
+            assert!(c[0] / c[2] > night_rb + 0.2, "{hours} h is warmer: {c:?} vs {:?}", rgb(&night));
+        }
+        let (dusk, dawn) = (voxel_day_pose(at(18.0)), voxel_day_pose(at(6.0)));
+        assert!((dusk.sun_illuminance - dawn.sun_illuminance).abs() < 1.0, "06:00 mirrors 18:00");
+        assert!((light_dir(&dusk).y - light_dir(&dawn).y).abs() < 1e-3);
     }
 
     #[test]

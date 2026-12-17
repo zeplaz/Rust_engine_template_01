@@ -285,6 +285,13 @@ pub struct PlannedSite {
     pub placement: Option<super::parametric::CommittedPlacementSnapshot>,
 }
 
+impl PlannedSite {
+    #[must_use]
+    pub fn rotation_quarter_turns(&self) -> u8 {
+        self.placement.as_ref().map_or(0, |placement| placement.rotation_quarter_turns)
+    }
+}
+
 #[derive(Component, Debug, Clone, Copy)]
 pub struct SiteConstructionRate {
     pub labor_efficiency: f32,

@@ -145,7 +145,7 @@ pub fn archetype_takes_driveway(a: SiteArchetype) -> bool {
 /// start (`Operational` on commit) keep the map's own roads.
 pub fn queue_driveways_for_new_sites_system(
     added: Query<Entity, Added<PlannedSite>>,
-    sites: Query<(&PlannedSite, &ConstructionSite)>,
+    sites: Query<(&PlannedSite, &ConstructionSite, Option<&super::studio_entrance::SiteEntrances>)>,
     slots: Query<&FactionSlot>,
     network: Res<CorridorNetwork>,
     mut out: MessageWriter<CorridorLinkCommand>,
@@ -153,7 +153,7 @@ pub fn queue_driveways_for_new_sites_system(
 ) {
     let before = pending.len();
     for e in &added {
-        let Ok((planned, site)) = sites.get(e) else { continue };
+        let Ok((planned, site, _)) = sites.get(e) else { continue };
         if site.phase != SiteConstructionPhase::Operational && archetype_takes_driveway(planned.archetype) {
             pending.push(e);
         }
@@ -162,10 +162,20 @@ pub fn queue_driveways_for_new_sites_system(
         return;
     }
     pending.retain(|&e| {
-        let Ok((planned, site)) = sites.get(e) else {
+        let Ok((planned, site, doors)) = sites.get(e) else {
             return false; // demolished / gone
         };
-        match plan_driveway(planned.origin, planned.footprint, &network) {
+        let plan = if let Some(doors) = doors {
+            let from = doors.approach();
+            match nearest_road_points(from, from, &network).first() {
+                Some(&(d, _)) if d <= DRIVEWAY_TOUCH_TILES => DrivewayPlan::Touching,
+                Some(&(d, p)) if d <= DRIVEWAY_MAX_TILES => DrivewayPlan::Route { from, to: tile_centre(p) },
+                _ => DrivewayPlan::NoRoad,
+            }
+        } else {
+            plan_driveway(planned.origin, planned.footprint, &network)
+        };
+        match plan {
             DrivewayPlan::NoRoad => true,
             DrivewayPlan::Touching => false,
             DrivewayPlan::Route { from, to } => {
@@ -446,5 +456,90 @@ mod tests {
         assert!(i.to.y < 45.0, "now heads for the north road: {}", i.to);
         assert!(i.from.y < 50.0, "entrance moved to the north edge: {}", i.from);
         assert_eq!(i.route_note.as_deref(), Some("retargeted"));
+    }
+
+    /// Commit-shaped studio refinery (turn 0, doors on the +Z street edge) through the driveway
+    /// owner; returns the opened intent's book and the primary door approach.
+    fn studio_driveway(net: CorridorNetwork) -> (CorridorLinkBook, Vec2) {
+        use crate::construction::studio_entrance::{promoted_refinery_frontage, DoorLayout};
+        use crate::strategic::{LayerType, SiteId};
+        let doors = DoorLayout::parse(promoted_refinery_frontage())
+            .unwrap()
+            .placed(ORIGIN, FP, 0, false)
+            .expect("4 x 3 tiles at turn 0");
+        let approach = doors.approach();
+        let mut app = App::new();
+        app.add_message::<CorridorLinkCommand>()
+            .insert_resource(net)
+            .add_systems(Update, queue_driveways_for_new_sites_system);
+        let owner = app.world_mut().spawn(FactionSlot(0)).id();
+        app.world_mut().spawn((
+            PlannedSite {
+                site_id: SiteId(5),
+                origin: ORIGIN,
+                footprint: FP,
+                archetype: SiteArchetype::Factory,
+                layer: LayerType::Surface,
+                catalog_id: Some("studio_refinery_test".into()),
+                placement: None,
+            },
+            ConstructionSite {
+                site_id: 5,
+                owner,
+                archetype: SiteArchetype::Factory,
+                phase: SiteConstructionPhase::Planned,
+                operational_readiness: 0.0,
+            },
+            doors,
+        ));
+        app.update();
+        let sent: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<CorridorLinkCommand>>()
+            .drain()
+            .collect();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, sent[0].clone());
+        assert_eq!(book.intents[0].from, approach, "driveway leaves the primary door");
+        (book, approach)
+    }
+
+    /// Ground rises 300 m past z = 54.5: nothing in front of the street doors is buildable.
+    fn walled_street(p: Vec2) -> f32 {
+        if p.y > 54.5 { 400.0 } else { 100.0 }
+    }
+
+    #[test]
+    fn studio_door_with_blocked_street_and_no_other_road_reports_a_gap() {
+        let (mut book, approach) = studio_driveway(net_with((30, 59), (80, 59)));
+        let dry = |_: IVec2| 0.0;
+        let mut queue = ConstructionPlanQueue::default();
+        let n = attempt_link_commit(&mut book.intents[0], &net_with((30, 59), (80, 59)), &mut queue, &walled_street, &dry, UVec2::new(128, 128));
+        let i = &book.intents[0];
+        assert_eq!(n, 0);
+        assert_eq!(i.gaps.len(), 1, "blocked, not silent: {:?}", i.gaps);
+        assert!(i.gaps[0].reason.starts_with("no legal assist corridor"), "{:?}", i.gaps);
+        assert_eq!(i.from, approach, "still asks from the door");
+    }
+
+    /// Documents the current fallback: a blocked door approach retargets through the footprint
+    /// box ([`driveway_alternatives`]), not through the package's other door span, so the drive
+    /// can land on a wall with no door.
+    #[test]
+    fn studio_door_with_blocked_street_retargets_to_the_back_road_not_the_second_door() {
+        let mut net = net_with((30, 59), (80, 59));
+        net.add_segment(gravel(), BuildSiteTile { x: 40, z: 40 }, BuildSiteTile { x: 70, z: 40 })
+            .expect("back road");
+        let (mut book, approach) = studio_driveway(net.clone());
+        let dry = |_: IVec2| 0.0;
+        let mut queue = ConstructionPlanQueue::default();
+        let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &walled_street, &dry, UVec2::new(128, 128));
+        let i = &book.intents[0];
+        assert!(n > 0, "{:?}", i.gaps);
+        assert_eq!(i.route_note.as_deref(), Some("retargeted"));
+        assert_ne!(i.from, approach);
+        assert!(i.from.y < 50.0, "leaves the back (-Z) wall, opposite the doors: {}", i.from);
+        assert!(i.to.y < 45.0, "{}", i.to);
     }
 }

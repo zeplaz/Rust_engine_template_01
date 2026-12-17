@@ -5,10 +5,12 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::construction::building_definitions::BuildingDefinitionRegistry;
+use crate::construction::{parametric_placement_snapshot, FootprintMatrix};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::io::save::manifest::OverlaySnapshotRef;
 use crate::strategic::{
-    BuildSiteTile, CommitConstructionSiteEvent, ConstructionSite, FootprintTiles, LayerType,
+    BuildSiteTile, CommitConstructionSiteEvent, ConstructionSite, FootprintTiles, LayerType, PlannedSite,
     SiteArchetype, SiteConstructionBook, SiteConstructionPhase, SiteConstructionStatus,
     SiteFootprint, SiteId, SiteResourceManifest,
 };
@@ -35,6 +37,11 @@ pub struct SavedConstructionSite {
     pub footprint_d: u32,
     pub layer: String,
     pub catalog_id: Option<String>,
+    /// Presence indicates a committed placement, including an unrotated one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quarter_turns: Option<u8>,
+    #[serde(default)]
+    pub mirror_x: bool,
     pub concrete_required: f32,
     pub steel_required: f32,
     pub fuel_required: f32,
@@ -49,6 +56,44 @@ pub struct SavedConstructionSite {
     pub consumed_machinery: f32,
 }
 
+impl SavedConstructionSite {
+    fn commit_event(&self, catalog: Option<&BuildingDefinitionRegistry>) -> CommitConstructionSiteEvent {
+        let origin = BuildSiteTile { x: self.origin_x, z: self.origin_z };
+        let footprint = FootprintTiles {
+            width: self.footprint_w.max(1),
+            depth: self.footprint_d.max(1),
+        };
+        let placement = self.quarter_turns.map(|turns| {
+            let turns = turns % 4;
+            let definition = self.catalog_id.as_deref().and_then(|id| catalog?.get(id));
+            let (width, depth) = if turns % 2 == 0 {
+                (footprint.width, footprint.depth)
+            } else {
+                (footprint.depth, footprint.width)
+            };
+            let fallback;
+            let (matrix, family) = if let Some(definition) = definition.filter(|d| (d.footprint.width, d.footprint.depth) == (width, depth)) {
+                (&definition.footprint, definition.family)
+            } else {
+                fallback = FootprintMatrix::from_size(width, depth, true);
+                (&fallback, Default::default())
+            };
+            parametric_placement_snapshot(matrix, family, origin, turns, self.mirror_x, None)
+        });
+        CommitConstructionSiteEvent {
+            site_id: SiteId(self.site_id),
+            owner: Entity::PLACEHOLDER,
+            archetype: parse_site_archetype(&self.archetype),
+            origin,
+            footprint,
+            layer: parse_layer(&self.layer),
+            catalog_id: self.catalog_id.clone(),
+            placement,
+            start_built: parse_site_phase(&self.phase).is_built(),
+        }
+    }
+}
+
 impl ConstructionSitesOverlaySnapshot {
     #[must_use]
     pub fn capture(
@@ -57,10 +102,11 @@ impl ConstructionSitesOverlaySnapshot {
             &SiteFootprint,
             Option<&BuildingDefinitionRef>,
             Option<&SiteResourceManifest>,
+            Option<&PlannedSite>,
         )>,
     ) -> Self {
         let mut rows = Vec::new();
-        for (site, footprint, def, manifest) in sites.iter() {
+        for (site, footprint, def, manifest, planned) in sites.iter() {
             let Some(origin) = footprint.tiles.iter().copied().reduce(|a, b| IVec2::new(a.x.min(b.x), a.y.min(b.y)))
             else {
                 continue;
@@ -74,6 +120,7 @@ impl ConstructionSitesOverlaySnapshot {
             let width = (max.x - origin.x + 1).max(1) as u32;
             let depth = (max.y - origin.y + 1).max(1) as u32;
             let m = manifest.cloned().unwrap_or_default();
+            let placement = planned.and_then(|site| site.placement.as_ref());
             rows.push(SavedConstructionSite {
                 site_id: site.site_id,
                 archetype: format!("{:?}", site.archetype),
@@ -85,6 +132,8 @@ impl ConstructionSitesOverlaySnapshot {
                 footprint_d: depth,
                 layer: format!("{:?}", footprint.layer),
                 catalog_id: def.map(|d| d.catalog_id.clone()),
+                quarter_turns: placement.map(|placement| placement.rotation_quarter_turns),
+                mirror_x: placement.is_some_and(|placement| placement.mirror_x),
                 concrete_required: m.concrete_required,
                 steel_required: m.steel_required,
                 fuel_required: m.fuel_required,
@@ -182,6 +231,7 @@ pub fn write_construction_sites_overlay_on_save_flush(
         &SiteFootprint,
         Option<&BuildingDefinitionRef>,
         Option<&SiteResourceManifest>,
+        Option<&PlannedSite>,
     )>,
 ) {
     if !flush.0 {
@@ -208,6 +258,7 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
     mut commits: MessageWriter<CommitConstructionSiteEvent>,
     mut book: Option<ResMut<SiteConstructionBook>>,
     mut sites: Query<(&mut ConstructionSite, Option<&mut SiteResourceManifest>)>,
+    catalog: Option<Res<BuildingDefinitionRegistry>>,
 ) {
     let Some(settings) = settings else {
         return;
@@ -231,23 +282,7 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
         return;
     };
     for row in &snap.sites {
-        commits.write(CommitConstructionSiteEvent {
-            site_id: SiteId(row.site_id),
-            owner: Entity::PLACEHOLDER,
-            archetype: parse_site_archetype(&row.archetype),
-            origin: BuildSiteTile {
-                x: row.origin_x,
-                z: row.origin_z,
-            },
-            footprint: FootprintTiles {
-                width: row.footprint_w.max(1),
-                depth: row.footprint_d.max(1),
-            },
-            layer: parse_layer(&row.layer),
-            catalog_id: row.catalog_id.clone(),
-            placement: None,
-            start_built: parse_site_phase(&row.phase).is_built(),
-        });
+        commits.write(row.commit_event(catalog.as_deref()));
         if let Some(book) = book.as_mut() {
             book.by_site.insert(
                 SiteId(row.site_id),
@@ -285,6 +320,69 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn placement_roundtrips_all_rotations_and_defaults_legacy_rows() {
+        let legacy = r#"(
+            site_id: 7, archetype: "Factory", phase: "Operational",
+            operational_readiness: 1.0, origin_x: 10, origin_z: 20,
+            footprint_w: 2, footprint_d: 3, layer: "Surface", catalog_id: None,
+            concrete_required: 0.0, steel_required: 0.0, fuel_required: 0.0,
+            machinery_required: 0.0, delivered_concrete: 0.0, delivered_steel: 0.0,
+            delivered_fuel: 0.0, delivered_machinery: 0.0, consumed_concrete: 0.0,
+            consumed_steel: 0.0, consumed_fuel: 0.0, consumed_machinery: 0.0,
+        )"#;
+        let mut row: SavedConstructionSite = ron::from_str(legacy).unwrap();
+        assert!(row.commit_event(None).placement.is_none());
+        assert!(!row.mirror_x);
+
+        let mut world = World::new();
+        let mut query = bevy::ecs::system::SystemState::<Query<(
+            &ConstructionSite,
+            &SiteFootprint,
+            Option<&BuildingDefinitionRef>,
+            Option<&SiteResourceManifest>,
+            Option<&PlannedSite>,
+        )>>::new(&mut world);
+        for turns in 0..4 {
+            row.quarter_turns = Some(turns);
+            row.mirror_x = turns % 2 == 1;
+            let commit = row.commit_event(None);
+            let entity = world.spawn((
+                ConstructionSite {
+                    site_id: commit.site_id.0,
+                    owner: commit.owner,
+                    archetype: commit.archetype,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                SiteFootprint {
+                    tiles: (10..12).flat_map(|x| (20..23).map(move |z| IVec2::new(x, z))).collect(),
+                    layer: commit.layer,
+                },
+                PlannedSite {
+                    site_id: commit.site_id,
+                    archetype: commit.archetype,
+                    origin: commit.origin,
+                    footprint: commit.footprint,
+                    layer: commit.layer,
+                    catalog_id: commit.catalog_id,
+                    placement: commit.placement,
+                },
+            )).id();
+            let saved = ConstructionSitesOverlaySnapshot::capture(&query.get(&world).unwrap());
+            let text = ron::to_string(&saved).unwrap();
+            let loaded: ConstructionSitesOverlaySnapshot = ron::from_str(&text).unwrap();
+            let placement = loaded.sites[0].commit_event(None).placement.unwrap();
+            assert_eq!(placement.rotation_quarter_turns, turns);
+            assert_eq!(placement.mirror_x, row.mirror_x);
+            assert_eq!(placement.weights.len(), 6);
+            assert!(placement.weights.iter().all(|(tile, _)| {
+                (10..12).contains(&tile.x) && (20..23).contains(&tile.y)
+            }));
+            world.despawn(entity);
+        }
+    }
 
     #[test]
     fn archetype_roundtrip_names() {

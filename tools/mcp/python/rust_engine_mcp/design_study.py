@@ -5,14 +5,14 @@ import math
 from pathlib import Path
 from uuid import uuid4
 
-from PIL import Image, ImageDraw, ImageEnhance
+from PIL import ImageFilter, Image, ImageDraw, ImageEnhance
 
 from .paths import repo_root
 from .study_geometry import (bays, openings, resolved_features, entrance_sides, DOOR_STYLES,
                              FEATURE_TYPES, emission_scale)
 from .study_shapes import SHAPES, base_heights
 from .study_preview import (PreviewState, check_lights, default_light, light_level, night_strength,
-                            upgrade_light, light_heading, heading_vector, AIMED,
+                            upgrade_light, light_heading, heading_vector, AIMED, POWER_OPERATING, wall_light_slots,
                             warning_on, broken_block_top, GONE_FRAC, LIGHT_TYPES)
 from .surface_rules import Surface, generate_maps, relight
 
@@ -21,6 +21,9 @@ POWER = ("Powered", "Brownout", "Off")
 FACADES = ("Loft", "Arcade", "Ribbon", "Workshop")
 BODIES = ("Box truck", "City bus", "Flatbed", "Van")
 SKIES = ("Day", "Dusk", "Night")
+# What fills an open bay inside the design grid (courtyards, gaps). Ground draws nothing: terrain shows.
+# The engine draws these as a look only. A pool has no water simulation.
+YARD_FILLS = ("Ground", "Grass", "Paved", "Trees", "Pool")
 
 
 @dataclass(frozen=True)
@@ -52,6 +55,9 @@ class Study:
     catalog_id: str = ""
     # Authored lights: (x, y, kind, colour, behaviour, pulse_chz, irregularity_pct, when).
     lights: tuple[tuple, ...] = ()
+    # Fill for every open bay inside the grid, and per-bay overrides (x, y, fill).
+    courtyard: str = "Ground"
+    yard: tuple[tuple[int, int, str], ...] = ()
 
     def __post_init__(self):
         if not isinstance(self.shape_name,str) or len(self.shape_name)>100:
@@ -62,7 +68,7 @@ class Study:
                 or self.catalog_id.startswith(("_",".")) or ".." in self.catalog_id):
             raise ValueError("Catalog row must be a building file name such as abm_site_v1")
         check_lights(self.lights)
-        for layer, names in ((self.features, FEATURE_TYPES), (self.zones, ZONES)):
+        for layer, names in ((self.features, FEATURE_TYPES), (self.zones, ZONES), (self.yard, YARD_FILLS)):
             if len(layer) > 576:
                 raise ValueError("Too many painted cells")
             for x,y,kind in layer:
@@ -75,7 +81,8 @@ class Study:
             if any(type(v) is not int for v in (x,y,h)) or not (0 <= x < 24 and 0 <= y < 24 and 0 <= h <= 12):
                 raise ValueError("Invalid plan edit")
         for key, choices in (("door", DOOR_STYLES), ("power", POWER), ("shape", SHAPES), ("facade", FACADES), ("body", BODIES),
-                             ("stripe", ("Amber", "Ivory", "Coral", "None")), ("sky", SKIES)):
+                             ("stripe", ("Amber", "Ivory", "Coral", "None")), ("sky", SKIES),
+                             ("courtyard", YARD_FILLS)):
             if getattr(self, key) not in choices:
                 raise ValueError(f"Invalid {key}")
         for key, lo, hi in (("density", 0, 100), ("detail_seed", 0, 999999),
@@ -100,6 +107,48 @@ class Study:
         return result
 
 
+def yard_fills(study, heights=None):
+    """Fill per open in-grid bay, as the engine draws it.
+
+    Built bays and open bays that still carry a stale painted feature, tag or light are
+    left out (they are listed as inactive in the export), as are bays left as Ground.
+    """
+    heights = study.heights() if heights is None else heights
+    stale = {(r[0], r[1]) for r in (*study.features, *study.zones, *study.lights)}
+    override = {(x, y): fill for x, y, fill in study.yard}
+    out = {}
+    for y in range(study.depth):
+        for x in range(study.width):
+            if (x, y) in heights or (x, y) in stale:
+                continue
+            fill = override.get((x, y), study.courtyard)
+            if fill != "Ground":
+                out[x, y] = fill
+    return out
+
+
+def yard_hash(seed, x, y, k=0):
+    """Deterministic 0..1 value per bay from the detail seed (trees and grass speckle)."""
+    n = (seed*73856093 ^ (x+101)*19349663 ^ (y+211)*83492791 ^ (k+1)*2654435761) & 0xFFFFFFFF
+    n = (n ^ (n >> 13))*1274126177 & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) & 0xFFFF)/0xFFFF
+
+
+def tree_spots(seed, x, y):
+    """One to three tree positions (bay-local 0..1) and canopy radii for a Trees bay."""
+    count = 1 + int(yard_hash(seed, x, y)*2.999)
+    spots = []
+    for k in range(count):
+        u = .22 + .56*yard_hash(seed, x, y, 3*k+1)
+        v = .22 + .56*yard_hash(seed, x, y, 3*k+2)
+        r = .2 + .1*yard_hash(seed, x, y, 3*k+3)
+        spots.append((u, v, r))
+    return spots
+
+
+YARD_PLAN = {"Grass":"#4f8a45", "Paved":"#8b9196", "Trees":"#2f6b35", "Pool":"#3f8fb8"}
+
+
 def plan_image(study):
     result = Image.new("RGB", (640, 560), "#131d29")
     draw = ImageDraw.Draw(result)
@@ -108,11 +157,12 @@ def plan_image(study):
     features = resolved_features(heights, asdict(study))
     doors = entrance_sides(heights, asdict(study))
     zones = {(x,y):name for x,y,name in study.zones}
+    yard = yard_fills(study, heights)
     for x in range(study.width):
         for y in range(study.depth):
             i,j = 40+x*pitch,40+y*pitch
             h = heights.get((x,y),0)
-            fill = (31,68+h*8,112+h*8) if h else "#263746"
+            fill = (31,68+h*8,112+h*8) if h else YARD_PLAN.get(yard.get((x,y)),"#263746")
             draw.rectangle((i,j,i+pitch-2,j+pitch-2),fill=fill)
             if not h:
                 continue
@@ -217,6 +267,10 @@ def building_scene(s, maps, view=None):
         anchors.append(dict(kind=kind, at=(px/2, py/2), unit=unit/2, ex=(unit/2, unit/4),
                             ey=(-unit/2, unit/4), **extra))
 
+    yard = yard_fills(s, heights)
+    ground = draw_yard(yard, s, point, diamond, result.size) if yard else None
+    shade_mask = Image.new("L", result.size, 0) if yard else None
+    mask_pen = ImageDraw.Draw(shade_mask) if yard else None
     for (x, y), height in eff.items():
         dist = min(2.6, height*(.65 if s.sky == "Dusk" else .34))
         base = diamond(x, y, 0)
@@ -225,6 +279,15 @@ def building_scene(s, maps, view=None):
         draw.polygon(tip, fill=shadow)
         for i in range(4):
             draw.polygon([base[i-1], base[i], tip[i], tip[i-1]], fill=shadow)
+            if mask_pen:
+                mask_pen.polygon([base[i-1], base[i], tip[i], tip[i-1]], fill=255)
+        if mask_pen:
+            mask_pen.polygon(tip, fill=255)
+    if ground is not None:
+        # Courtyard fills sit on the ground; building shadows darken them instead of covering them.
+        lit = ground.convert("RGB")
+        dim = ImageEnhance.Brightness(lit).enhance({"Day": .62, "Dusk": .55, "Night": .5}[s.sky])
+        result.paste(Image.composite(dim, lit, shade_mask), mask=ground.getchannel("A"))
 
     for cx, cy, radius in view.craters:
         # Impact: a scorched crater at the hit and the warhead's blast radius on the ground.
@@ -235,7 +298,9 @@ def building_scene(s, maps, view=None):
         draw.polygon(ring(.32), fill="#2b2220", outline="#4a3528")
         draw.polygon(ring(.14), fill="#151110")
 
-    def wall(side, door, lit, torn):
+    fixtures = wall_light_slots(heights, s.lights)
+
+    def wall(side, door, lit, torn, plain=False):
         # 4 x 3 metre facade bay, with 2 metre surface repeats.
         tile = maps["albedo"].resize((80, 80), Image.Resampling.LANCZOS)
         patch = Image.new("RGB", (160, 120))
@@ -247,6 +312,9 @@ def building_scene(s, maps, view=None):
         pen.rectangle((0, 9, 159, 14), "#49474a")
         glass = "#41617a" if day else "#24374f"
         spans, top, bottom = openings(s.facade, door, s.door)
+        if plain:
+            # A wall lamp or sign hangs here instead of a window.
+            spans, lit = [], False
         for left, right in spans:
             pen.rectangle((left-5, top-5, right+5, bottom+4), "#242d36")
             pen.rectangle((left, top, right, bottom), glass)
@@ -316,15 +384,20 @@ def building_scene(s, maps, view=None):
     walls = {}
     for x, y, z, side, door, lit, torn in wall_bays(heights, rules, eff, broken):
         walls.setdefault((x, y), []).append((z, side, door, lit, torn))
-    for x, y in sorted(heights, key=lambda p: sum(p)):
+    trees = [p for p, fill in yard.items() if fill == "Trees"]
+    for x, y in sorted((*heights, *trees), key=lambda p: sum(p)):
+        if (x, y) not in heights:
+            draw_trees(draw, s, x, y, point, unit)
+            continue
         if (x, y) in broken:
             rubble(x, y, eff[x, y])
             continue
         h = heights[x, y]
         for z, side, door, lit, torn in walls.get((x, y), ()):
-            k = side, door, lit, torn
+            plain = not door and not torn and (x, y, z, side) in fixtures
+            k = side, door, lit, torn, plain
             if k not in cache:
-                patch = wall(side, door, lit, torn).convert("RGBA")
+                patch = wall(side, door, lit, torn, plain).convert("RGBA")
                 slope = -.5 if side == 0 else .5
                 offset = -.5*unit if side == 0 else 0
                 cache[k] = patch.transform((math.ceil(unit), math.ceil(1.3*unit)),
@@ -416,6 +489,75 @@ def building_scene(s, maps, view=None):
     return result.resize((640, 560), Image.Resampling.LANCZOS), anchors
 
 
+YARD_TONES = {
+    # (Day, Dusk, Night) ground colours per fill.
+    "Grass": ("#7fa35a", "#4f6447", "#1f2c26"),
+    "Paved": ("#b9b8b0", "#6e717a", "#2b3442"),
+    "Coping": ("#d6d2c4", "#7d7f86", "#333d4b"),
+    "Water": ("#4f9fc6", "#355f7d", "#16304a"),
+    "Basin": ("#2f6f8f", "#26465e", "#0f2136"),
+    "Canopy": ("#4c7d3a", "#33503a", "#15251d"),
+    "Crown": ("#6e9f4c", "#46664a", "#1d3326"),
+    "Trunk": ("#5a4636", "#3b3230", "#1a1716"),
+}
+
+
+def _tone(name, sky):
+    return YARD_TONES[name][SKIES.index(sky)]
+
+
+def draw_yard(yard, s, point, diamond, size):
+    """Ground layer for open bays: grass, paving, tree ground and pool basins (RGBA)."""
+    layer = Image.new("RGBA", size, (0, 0, 0, 0))
+    pen = ImageDraw.Draw(layer)
+    seed = s.detail_seed
+    for (x, y), fill in sorted(yard.items(), key=lambda kv: sum(kv[0])):
+        if fill in ("Grass", "Trees"):
+            pen.polygon(diamond(x, y, 0), fill=_tone("Grass", s.sky))
+            dark = _tone("Canopy", s.sky)
+            for k in range(6):
+                u, v = yard_hash(seed, x, y, 20+k), yard_hash(seed, x, y, 40+k)
+                cx, cy = point(x+.1+.8*u, y+.1+.8*v, 0)
+                pen.ellipse((cx-2, cy-1, cx+2, cy+1), fill=dark)
+            continue
+        pen.polygon(diamond(x, y, 0), fill=_tone("Coping" if fill == "Pool" else "Paved", s.sky))
+        if fill == "Paved":
+            # 2 m paving joints.
+            line = _tone("Coping", s.sky)
+            pen.line((point(x+.5, y, 0), point(x+.5, y+1, 0)), line, 1)
+            pen.line((point(x, y+.5, 0), point(x+1, y+.5, 0)), line, 1)
+            continue
+        # Pool: neighbouring pool bays share one basin; a 0.7 m coping rims the outer edge.
+        rim = .18
+        lo_x = 0 if yard.get((x-1, y)) == "Pool" else rim
+        hi_x = 1 if yard.get((x+1, y)) == "Pool" else 1-rim
+        lo_y = 0 if yard.get((x, y-1)) == "Pool" else rim
+        hi_y = 1 if yard.get((x, y+1)) == "Pool" else 1-rim
+        basin = [point(x+i, y+j, 0) for i, j in ((lo_x, lo_y), (hi_x, lo_y), (hi_x, hi_y), (lo_x, hi_y))]
+        pen.polygon(basin, fill=_tone("Basin", s.sky))
+        # Recess: the far basin walls show as a dark band above the water line.
+        wx = lo_x + (.07 if lo_x else 0)
+        wy = lo_y + (.07 if lo_y else 0)
+        water = [point(x+i, y+j, 0) for i, j in ((wx, wy), (hi_x, wy), (hi_x, hi_y), (wx, hi_y))]
+        pen.polygon(water, fill=_tone("Water", s.sky))
+        if s.sky == "Day":
+            u = yard_hash(seed, x, y, 7)
+            a, b = point(x+lo_x+.2+.3*u, y+lo_y+.3, 0), point(x+lo_x+.45+.3*u, y+lo_y+.3, 0)
+            pen.line((a, b), "#a9d7ea", 1)
+    return layer
+
+
+def draw_trees(draw, s, x, y, point, unit):
+    """Seeded tree canopies (about 6 m tall) on one Trees bay, drawn in painter order."""
+    for u, v, r in sorted(tree_spots(s.detail_seed, x, y), key=lambda t: t[0]+t[1]):
+        bx, by = point(x+u, y+v, 0)
+        cx, cy = point(x+u, y+v, 1.25)
+        rr = unit*r
+        draw.line((bx, by, cx, cy+rr*.3), _tone("Trunk", s.sky), max(2, round(unit*.04)))
+        draw.ellipse((cx-rr, cy-rr*.85, cx+rr, cy+rr*.85), fill=_tone("Canopy", s.sky))
+        draw.ellipse((cx-rr*.6, cy-rr*.75, cx+rr*.35, cy+rr*.1), fill=_tone("Crown", s.sky))
+
+
 def _glow(pen, at, radius, colour, level):
     """Soft additive-looking glow from stacked translucent discs."""
     x, y = at
@@ -431,6 +573,8 @@ def building_frame(base, anchors, s, view=None, t=0.0):
     frame = base.convert("RGBA")
     layer = Image.new("RGBA", frame.size, (0, 0, 0, 0))
     pen = ImageDraw.Draw(layer)
+    beams = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    soft = ImageDraw.Draw(beams)
     night = night_strength(s.sky)
     for item in anchors:
         kind = item["kind"]
@@ -452,19 +596,28 @@ def building_frame(base, anchors, s, view=None, t=0.0):
             r = max(1.5, u*item.get("size", .06))
             beam = row[2] in AIMED and (row[2] != "Beacon" or row[9] != "Fixed")
             if beam and level > 0:
-                # Beam along the heading: floodlights throw a short cone down to the ground,
-                # beacons and lighthouses a long flat beam that sweeps or turns.
+                # Light, not a wedge: a soft pool where the beam lands, and for long beams a faint
+                # haze shaft that fades out. Drawn on a blurred layer so nothing has a hard edge.
                 dx, dy = heading_vector(light_heading(row, t))
                 ex, ey = item["ex"], item["ey"]
                 fx, fy = dx*ex[0]+dy*ey[0], dx*ex[1]+dy*ey[1]
                 norm = max(1e-6, (fx*fx+fy*fy) ** .5)
                 fx, fy = fx/norm*u, fy/norm*u
-                flood = row[2] == "Floodlight"
-                reach, spread, drop = (1.8, .42, .9) if flood else (4.5, .16, 0.0)
-                tip = (x+fx*reach, y+fy*reach+u*drop)
-                side = (-fy*spread*reach, fx*spread*reach)
-                cone = [(x, y), (tip[0]+side[0], tip[1]+side[1]), (tip[0]-side[0], tip[1]-side[1])]
-                pen.polygon(cone, fill=colour+(round((80 if flood else 95)*level*night),))
+                strength = level*night
+                if row[2] == "Floodlight":
+                    # Lands on the surface 1.5 bays out, as an iso ellipse (twice as wide as deep).
+                    px, py = x+fx*1.5, y+fy*1.5+u*.75
+                    for k, share in ((1.0, .16), (.7, .22), (.42, .3)):
+                        rx, ry = u*.9*k, u*.45*k
+                        soft.ellipse((px-rx, py-ry, px+rx, py+ry), fill=colour+(round(255*share*strength),))
+                else:
+                    # Long beam: a chain of widening, fading puffs along the heading.
+                    for j in range(1, 15):
+                        f = j/14
+                        cx, cy = x+fx*4.2*f, y+fy*4.2*f
+                        rr = u*(.08+.32*f)
+                        soft.ellipse((cx-rr, cy-rr*.6, cx+rr, cy+rr*.6),
+                                     fill=colour+(round(120*strength*(1-f)**1.4),))
             if level > 0:
                 _glow(pen, (x, y), r*1.6, colour, level*night)
             pen.ellipse((x-r, y-r, x+r, y+r), fill=bulb+(255,))
@@ -504,6 +657,8 @@ def building_frame(base, anchors, s, view=None, t=0.0):
             pulse = .5+.5*math.sin(t*2*math.pi*2)
             r = u*(.2+.12*pulse)
             pen.ellipse((x-r, y-r*.5, x+r, y+r*.5), outline=(120, 220, 255, round(160*state.services*pulse)), width=2)
+    if beams.getbbox():
+        frame.alpha_composite(beams.filter(ImageFilter.GaussianBlur(5)))
     frame.alpha_composite(layer)
     return frame.convert("RGB")
 
@@ -554,7 +709,7 @@ def read_project(path: Path):
         raise ValueError("Select an Artist Studio recipe.json")
     rules = dict(raw["rules"])
     rules["surface"] = Surface(**rules["surface"])
-    for key in ("edits","features","zones","lights"):
+    for key in ("edits","features","zones","lights","yard"):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
     rules["lights"] = tuple(upgrade_light(row) for row in rules["lights"])
     rules = migrate_lamps(rules)
@@ -595,7 +750,7 @@ def write_study(s: Study, size: int, out: Path, asset=None):
     for name, image in maps.items():
         image.save(out / f"{name}.png")
     if asset in (None, "Building"):
-        state = {"Powered":"Powered · running","Brownout":"Brownout","Off":"Unpowered"}[s.power]
+        state = POWER_OPERATING[s.power]
         building_image(s, maps, PreviewState(operating=state)).save(out / "building.png")
         plan_image(s).save(out / "plan.png")
     if asset in (None, "Vehicle"):

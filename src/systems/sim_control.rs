@@ -273,12 +273,44 @@ impl SimDayClock {
     }
 }
 
+/// Set the display clock using seconds on its 24-hour face.
+#[derive(Resource, Default)]
+pub struct TimeOfDayRequest {
+    secs: Option<u64>,
+    anchor: Option<(u64, u64)>,
+}
+
+impl TimeOfDayRequest {
+    pub fn set(&mut self, secs: u64) {
+        self.secs = Some(secs % SIM_DAY_SECS);
+    }
+
+    /// Clock-face seconds requested and not yet anchored by the clock owner.
+    #[must_use]
+    pub fn pending_secs(&self) -> Option<u64> {
+        self.secs
+    }
+}
+
+fn anchor_time_of_day_request(time: Res<SimTimeMicros>, mut request: ResMut<TimeOfDayRequest>) {
+    if let Some(secs) = request.secs.take() {
+        request.anchor = Some((time.0, secs));
+    }
+}
+
 /// Publish [`SimDayClock`] from sim time and the operator's day length.
 pub fn publish_sim_day_clock(
     time: Option<Res<SimTimeMicros>>,
     ctrl: Res<SimControlState>,
     mut clock: ResMut<SimDayClock>,
+    mut request: ResMut<TimeOfDayRequest>,
 ) {
+    if let Some((micros, secs)) = request.anchor.take() {
+        clock.advance(micros, ctrl.day_length_secs);
+        clock.days = clock.days.floor() + secs as f64 / SIM_DAY_SECS as f64;
+        clock.anchor_days = clock.days;
+        clock.anchor_micros = micros;
+    }
     clock.advance(time.map_or(0, |t| t.0), ctrl.day_length_secs);
 }
 
@@ -541,6 +573,13 @@ impl Plugin for SimControlPlugin {
             .init_resource::<SimVisualTime>()
             .add_systems(Update, advance_sim_visual_time.in_set(SimControlSystemSet::AdvanceSimTick))
             .init_resource::<SimDayClock>()
+            .init_resource::<TimeOfDayRequest>()
+            .add_systems(
+                Update,
+                anchor_time_of_day_request
+                    .in_set(SimControlSystemSet::ApplyOperatorInput)
+                    .after(crate::scenario::scenario_runner::ScenarioScriptSystemSet::DrainScenarioSteps),
+            )
             .add_systems(
                 Update,
                 publish_sim_day_clock.in_set(SimControlSystemSet::AdvanceSimTick).after(advance_sim_tick),
@@ -600,6 +639,28 @@ pub(crate) fn advance_sim_tick(
     sim_time.0 = sim_time.0.wrapping_add(delta_micros);
     if ctrl.steps_remaining > 0 {
         ctrl.steps_remaining -= 1;
+    }
+}
+
+#[cfg(test)]
+mod day_cycle_tests {
+    use super::*;
+
+    #[test]
+    fn setting_22_00_keeps_the_day_and_publishes_darkness() {
+        let mut app = App::new();
+        let micros = 2 * SIM_DAY_LENGTH_DEFAULT_SECS * 1_000_000;
+        app.init_resource::<SimControlState>()
+            .init_resource::<TimeOfDayRequest>()
+            .insert_resource(SimTimeMicros(micros))
+            .insert_resource(SimDayClock::at(micros, SIM_DAY_LENGTH_DEFAULT_SECS))
+            .add_systems(Update, (anchor_time_of_day_request, publish_sim_day_clock).chain());
+        app.world_mut().resource_mut::<TimeOfDayRequest>().set(22 * 3600);
+        app.update();
+        let clock = app.world().resource::<SimDayClock>();
+        assert_eq!(clock.day(), 3);
+        assert!((clock.time_of_day() - 22.0 / 24.0).abs() < 1e-9);
+        assert!(crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(clock) < 0.1);
     }
 }
 

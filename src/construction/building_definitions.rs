@@ -650,6 +650,7 @@ pub fn init_building_definition_registry(
     if let Some(modules) = modules {
         attach_procedural_glb_paths(&mut registry, &modules);
     }
+    commands.insert_resource(super::studio_entrance::StudioEntrances::load(registry.by_id.keys().cloned()));
     commands.insert_resource(registry);
 }
 

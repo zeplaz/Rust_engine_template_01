@@ -11,7 +11,7 @@ use crate::systems::water::{
     apply_slow_domain_time_skip, BarrierBreachRequest, BarrierBreachSpec, BarrierInstallRequest,
     BarrierInstallSpec, SlowDomainTimeSkip,
 };
-use crate::systems::sim_control::{SimControlState, SimStepClock};
+use crate::systems::sim_control::{SimControlState, SimStepClock, TimeOfDayRequest};
 use crate::systems::weather::WeatherPollingStations;
 
 use super::ignite::{
@@ -205,6 +205,7 @@ pub fn gate_wait_until_reservoir_full_system(
 pub struct ScriptDrainSimInputs<'w> {
     host: ResMut<'w, EngineScriptHost>,
     sim_control: ResMut<'w, SimControlState>,
+    time_of_day: Option<ResMut<'w, TimeOfDayRequest>>,
     sim_effect_queue: ResMut<'w, SimEffectQueue>,
     clock: Option<Res<'w, SimStepClock>>,
     stations: Option<Res<'w, WeatherPollingStations>>,
@@ -239,6 +240,7 @@ pub fn drain_script_steps(
     let ScriptDrainSimInputs {
         mut host,
         mut sim_control,
+        mut time_of_day,
         mut sim_effect_queue,
         clock,
         stations,
@@ -369,6 +371,14 @@ pub fn drain_script_steps(
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);
             host.execution_log.push(format!("SetSimSpeed: {:.1}x", sim_control.speed));
+        }
+        ScenarioStep::SetTimeOfDay { secs } => {
+            if let Some(request) = time_of_day.as_mut() {
+                request.set(secs);
+                host.execution_log.push(format!("SetTimeOfDay: {secs} s"));
+            } else {
+                host.execution_log.push("SetTimeOfDay: sim clock unavailable".into());
+            }
         }
         ScenarioStep::SetDayLength { secs } => {
             sim_control.set_day_length_secs(secs);

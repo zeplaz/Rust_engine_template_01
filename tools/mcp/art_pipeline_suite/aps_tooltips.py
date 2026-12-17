@@ -161,6 +161,22 @@ TOOLTIPS: dict[str, str] = {
         "flood damages a building without a strike. A broken 16 m column turns to rubble, the inner walls "
         "it exposes are scorched, and equipment and lights on it are lost."
     ),
+    "studio_game_test": (
+        "Run the current design on the Studio plot. Check its texture, doors and lights against "
+        "the actual grid supply. End cycles day, dusk and night in the game window. Page Up and "
+        "Page Down adjust sun and ambient light. The comparison runs one scene at a time. "
+        "Images and reports stay in debug_runs/studio_game_test."
+    ),
+    "studio_game_strike": (
+        "Optional. Drops one warhead from the game's warhead table (warheads_v1.ron) on the last built "
+        "copy on the Studio plot, so you can see how the design breaks in the real game. No strike is "
+        "the default. The design itself is not changed."
+    ),
+    "studio_blender_mode": (
+        "Still renders one frame. Animated renders a short loop in Blender: lights blink and pulse, "
+        "beams sweep and turn, the warning lamp flashes, smoke and steam rise and fans spin. Both "
+        "follow the Operating state under the Studio preview; nothing is saved to the design."
+    ),
     "studio_gb_new": (
         "Adds a row to the game's building catalog (assets/configs/buildings). New starts from a blank "
         "template; Duplicate copies the selected row. Nothing is written until Save to game."
@@ -231,6 +247,15 @@ TOOLTIPS: dict[str, str] = {
     "studio_use_tags": (
         "Marks what a bay is for. The export records floor area per tag. The game does not read tags yet "
         "(board card APS-TAG-SIM), so they create no demand, jobs or storage."
+    ),
+    "studio_courtyard": (
+        "What fills the open bays inside the grid, such as the yard of an Open U. Ground shows the terrain; "
+        "Grass, Paved, Trees and Pool are drawn in the game as a look only. A pool holds no water you can use "
+        "and does not affect fire or floods."
+    ),
+    "studio_courtyard_brush": (
+        "Paint this fill on one open bay. Right click returns the bay to the Courtyard setting. "
+        "Built bays keep their floors; remove them with the Height brush first."
     ),
 }
 

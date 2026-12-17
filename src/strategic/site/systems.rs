@@ -91,6 +91,7 @@ pub fn commit_construction_site_system(
     books: SiteCommitBooks,
     side: SiteCommitSideEffects,
     settlement: SiteCommitSettlement,
+    entrances: Option<Res<crate::construction::studio_entrance::StudioEntrances>>,
 ) {
     let SiteCommitBooks {
         mut book,
@@ -247,6 +248,12 @@ pub fn commit_construction_site_system(
             emitter,
         ));
         if let Some(cid) = ev.catalog_id.clone() {
+            if let Some(layout) = entrances.as_ref().and_then(|book| book.0.get(&cid)) {
+                let (turns, mirror) = ev.placement.as_ref().map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
+                if let Some(doors) = layout.placed(ev.origin, ev.footprint, turns, mirror) {
+                    entity.insert(doors);
+                }
+            }
             entity.insert(BuildingDefinitionRef { catalog_id: cid });
         }
         if let Some(placement) = ev.placement.as_ref() {
@@ -354,6 +361,137 @@ pub fn site_advance_planned_to_under_construction_system(
             manifest.steel_required = 40.0;
             manifest.fuel_required = 20.0;
             manifest.machinery_required = 10.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod studio_frontage_tests {
+    //! A promoted studio package in normal play: commit through the funnel at every facing, then
+    //! the driveway owner asks for the primary door's approach.
+    use super::*;
+    use crate::construction::corridor_link::CorridorLinkCommand;
+    use crate::construction::driveway::queue_driveways_for_new_sites_system;
+    use crate::construction::studio_entrance::{
+        promoted_refinery_frontage, DoorLayout, SiteEntrances, StudioEntrances,
+    };
+    use crate::construction::{
+        parametric_placement_snapshot, BuildingFamily, CorridorKind, CorridorNetwork,
+        FootprintMatrix,
+    };
+    use crate::economy::logistics::orders::FactionSlot;
+    use crate::infrastructure::RoadTier;
+    use crate::strategic::{LayerType, SiteArchetype};
+
+    const CID: &str = "studio_refinery_test";
+    const ORIGIN: BuildSiteTile = BuildSiteTile { x: 50, z: 50 };
+
+    /// Rotated footprint, plus the world tile a single local tile `(x, z)` of the unrotated 4 x 3
+    /// plan lands on under the commit transform.
+    fn rotated_tile(turns: u8, x: u32, z: u32) -> IVec2 {
+        let mut cells = vec![0u8; 12];
+        cells[(z * 4 + x) as usize] = 1;
+        let m = FootprintMatrix { width: 4, depth: 3, cells };
+        parametric_placement_snapshot(&m, BuildingFamily::Industry, ORIGIN, turns, false, None).weights[0].0
+    }
+
+    fn commit_and_drive(turns: u8, road: (BuildSiteTile, BuildSiteTile)) -> (App, Entity) {
+        let mut app = App::new();
+        let mut entrances = StudioEntrances::default();
+        entrances
+            .0
+            .insert(CID.into(), DoorLayout::parse(promoted_refinery_frontage()).unwrap());
+        let mut net = CorridorNetwork::default();
+        net.add_segment(CorridorKind::Road { tier: RoadTier::Gravel, lanes: 1 }, road.0, road.1)
+            .expect("street");
+        app.init_resource::<SiteConstructionBook>()
+            .init_resource::<SiteIdIssuer>()
+            .init_resource::<TileOccupationBook>()
+            .insert_resource(entrances)
+            .insert_resource(net)
+            .add_message::<CommitConstructionSiteEvent>()
+            .add_message::<CorridorLinkCommand>()
+            .add_systems(
+                Update,
+                (commit_construction_site_system, queue_driveways_for_new_sites_system).chain(),
+            );
+        let owner = app.world_mut().spawn(FactionSlot(3)).id();
+        let full = FootprintMatrix { width: 4, depth: 3, cells: vec![1; 12] };
+        let placement =
+            parametric_placement_snapshot(&full, BuildingFamily::Industry, ORIGIN, turns, false, None);
+        let footprint = if turns % 2 == 0 {
+            FootprintTiles { width: 4, depth: 3 }
+        } else {
+            FootprintTiles { width: 3, depth: 4 }
+        };
+        app.world_mut().write_message(CommitConstructionSiteEvent {
+            site_id: SiteId::UNASSIGNED,
+            owner,
+            archetype: SiteArchetype::Factory,
+            origin: ORIGIN,
+            footprint,
+            layer: LayerType::Surface,
+            catalog_id: Some(CID.into()),
+            placement: Some(placement),
+            start_built: false,
+        });
+        app.update();
+        let world = app.world_mut();
+        let site = world
+            .query_filtered::<Entity, With<SiteEntrances>>()
+            .single(world)
+            .expect("committed studio site carries its doors");
+        (app, site)
+    }
+
+    #[test]
+    fn studio_refinery_doors_land_on_the_rotated_street_edge_and_driveway_targets_the_primary() {
+        // Street road six tiles out from each facing's street edge (+Z, -X, -Z, +X).
+        let roads = [
+            ((30, 59), (80, 59)),
+            ((43, 30), (43, 80)),
+            ((30, 43), (80, 43)),
+            ((59, 30), (59, 80)),
+        ];
+        for turns in 0..4u8 {
+            let ((ax, az), (bx, bz)) = roads[turns as usize];
+            let (mut app, site) = commit_and_drive(
+                turns,
+                (BuildSiteTile { x: ax, z: az }, BuildSiteTile { x: bx, z: bz }),
+            );
+            let doors = app.world().get::<SiteEntrances>(site).unwrap();
+            let facing = [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X][turns as usize];
+            assert_eq!(doors.facing, facing, "turns {turns}");
+            assert_eq!(doors.spans.len(), 2, "both street doors reserved, turns {turns}");
+            // Each span is half a tile (2 bays) on the outer face of the rotated street tile that
+            // carries its door: local tile column 1 (bays 4..6) and 2 (bays 10..12), row 2.
+            for (span, col) in doors.spans.iter().zip([1u32, 2]) {
+                let tile = rotated_tile(turns, col, 2).as_vec2() + Vec2::splat(0.5);
+                let mid = (span[0] + span[1]) * 0.5;
+                assert!((span[0].distance(span[1]) - 0.5).abs() < 1e-5, "turns {turns}: {span:?}");
+                assert!(
+                    ((mid - tile).dot(facing) - 0.5).abs() < 1e-5,
+                    "turns {turns}: span {span:?} not on the street face of tile {tile}"
+                );
+                assert!((mid - tile).perp_dot(facing).abs() < 0.5, "turns {turns}: {span:?} off tile {tile}");
+            }
+            // Approach: the tile just outside the primary (bay 5) door.
+            let approach = doors.approach();
+            assert_eq!(approach, rotated_tile(turns, 1, 2).as_vec2() + Vec2::splat(0.5) + facing, "turns {turns}");
+            let sent: Vec<_> = app
+                .world_mut()
+                .resource_mut::<Messages<CorridorLinkCommand>>()
+                .drain()
+                .collect();
+            assert_eq!(sent.len(), 1, "turns {turns}: {sent:?}");
+            let CorridorLinkCommand::Driveway { owner_slot, from, to, .. } = sent[0].clone() else {
+                panic!("expected a driveway, turns {turns}: {sent:?}");
+            };
+            assert_eq!(owner_slot, 3);
+            assert_eq!(from, approach, "turns {turns}: driveway leaves the primary door");
+            // Straight out along the facing to the street road.
+            assert!((to - from).perp_dot(facing).abs() < 1e-4, "turns {turns}: {from} -> {to}");
+            assert!(((to - from).dot(facing) - 6.0).abs() < 1e-4, "turns {turns}: {from} -> {to}");
         }
     }
 }

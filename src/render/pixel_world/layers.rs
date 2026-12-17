@@ -25,6 +25,10 @@ use super::instance_cull::GroundCullRect;
 use super::measure::PixelWorldMeasure;
 use super::power_lights::{BuildingPowerLights, PowerLightState};
 use super::terrain::MeshBuf;
+use super::studio_package::{StudioPackageBook, StudioPackage};
+#[path = "studio_facade.rs"]
+mod studio_facade;
+use studio_facade::Facade;
 use super::water_gpu::WaterSheetBound;
 use super::PIXEL_WORLD_RENDER_LAYER;
 use crate::construction::{derive_massing_floors, ConstructionVisualRequests, FootprintTileColorKind};
@@ -637,6 +641,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         &SiteFootprint,
         Option<&crate::construction::SiteStageProgress>,
     )>,
+    packages: Option<Res<StudioPackageBook>>,
     mut out: ResMut<PixelWorldSitePickBoxes>,
 ) {
     if !pixel_world_on(&mode, &cam, &field) {
@@ -651,6 +656,15 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         let Some((lo, hi)) = site_vertical_extent(planned, site, progress, fp.tiles.iter(), &field) else {
             continue;
         };
+        if let Some(facade) = Facade::new(packages.as_deref(), planned, fp, site, progress, &field, lo) {
+            for bay in &facade.package.cells {
+                let min = facade.min(bay);
+                if fp.tiles.contains(&min.floor().as_ivec2()) {
+                    boxes.push(SitePickBox {min, max:min+Vec2::splat(0.25), lo, hi:facade.top(bay)});
+                }
+            }
+            continue;
+        }
         if let Some(works) = DamWorks::new(planned.archetype, site.phase, progress, &fp.tiles) {
             for &t in &fp.tiles {
                 boxes.push(SitePickBox {
@@ -1238,6 +1252,7 @@ fn push_power_building_props(
 }
 
 fn build_site(
+    packages: Option<&StudioPackageBook>,
     buf: &mut MeshBuf,
     planned: &PlannedSite,
     site: &ConstructionSite,
@@ -1299,6 +1314,10 @@ fn build_site(
     // A column worn to nothing is gone (its rubble lies in the ground); neighbours face down to
     // the ground there.
     let gone = |t: &IVec2| col_frac.get(t).is_some_and(|f| *f <= BROKEN_COLUMN_GONE_FRAC);
+    if let Some(facade) = Facade::new(packages, planned, fp, site, progress, field, lo) {
+        facade.draw(buf, &tiles, &col_frac, dim, night_factor, supply, site.phase);
+        return;
+    }
     let top_of = |t: &IVec2| -> f32 {
         if gone(t) {
             return lo;
@@ -1470,6 +1489,12 @@ fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorl
     }
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct SiteMeshCache<'w, 's> {
+    packages: Option<Res<'w, StudioPackageBook>>,
+    previous: Local<'s, Option<u64>>,
+}
+
 pub(crate) fn sync_pixel_world_sites(
     lights: Res<BuildingPowerLights>,
     mode: Option<Res<WorldPresentationMode>>,
@@ -1487,11 +1512,12 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::DestructibleDamage>,
         Option<&crate::construction::SiteStageProgress>,
     )>,
-    mut previous: Local<Option<u64>>,
+    mut cache: SiteMeshCache,
 ) -> Option<MeshBuf> {
     if !pixel_world_on(&mode, &cam, &field) {
         return None;
     }
+    let SiteMeshCache {packages, previous} = &mut cache;
     // Per-column remaining height: dams (DW-3) → blast-carved SiteColumnIntegrity → stage pattern
     // (D-1 fallback when fire/flood stamped a ladder without a carve).
     let col_fracs = |dam: Option<&crate::construction::DamBody>,
@@ -1513,7 +1539,7 @@ pub(crate) fn sync_pixel_world_sites(
     // rebuild and was despawn/respawn remeshing the whole site layer each tick (blink).
     let night_rev = night.as_ref().map_or(0, |n| n.revision);
     let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
-    let mut key = mix64(field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev);
+    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev);
     key = mix64(key ^ lights.revision.rotate_left(17) ^ u64::from(crate::render::night_read_active(night_factor)));
     for (e, planned, site, fp, dam, cols, damage, stage) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
@@ -1530,10 +1556,10 @@ pub(crate) fn sync_pixel_world_sites(
                 ^ fp.tiles.first().map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16),
         );
     }
-    if *previous == Some(key) {
+    if **previous == Some(key) {
         return None;
     }
-    *previous = Some(key);
+    **previous = Some(key);
     let mut buf = MeshBuf::default();
     let mask_ref = mask.as_deref();
     let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
@@ -1561,6 +1587,7 @@ pub(crate) fn sync_pixel_world_sites(
             }
         });
         build_site(
+            packages.as_deref(),
             &mut buf,
             planned,
             site,
@@ -1592,6 +1619,7 @@ pub(crate) fn apply_site_mesh(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<SiteLayerState>,
+    packages: Option<Res<StudioPackageBook>>,
 ) {
     let Some(buf) = update else { return };
     let material = state
@@ -1605,6 +1633,15 @@ pub(crate) fn apply_site_mesh(
             })
         })
         .clone();
+    if let Some(mut mat) = materials.get_mut(&material) {
+        mat.base_color_texture = packages.as_ref().and_then(|book| book.atlas.clone());
+        mat.emissive_texture = packages.as_ref().and_then(|book| book.emission.clone());
+        mat.emissive = if mat.emissive_texture.is_some() {
+            LinearRgba::rgb(2.4, 1.55, 0.68)
+        } else {
+            LinearRgba::BLACK
+        };
+    }
     // Replace mesh asset in place (tree-chunk pattern) so a remesh never blanks a frame.
     if buf.is_empty() {
         if let Some(e) = state.entity {
@@ -2408,6 +2445,26 @@ fn clip_half_plane(poly: &[(Vec3, Vec4)], out: &mut Vec<(Vec3, Vec4)>, axis: usi
     }
 }
 
+/// Territory wash lift over the ground: just above roads, far below the ~0.55 the other front
+/// layers float at. Draped with them, the wash hung about three storeys up as an unlit slab that
+/// showed in every open courtyard and veiled the lower walls (12-17 Studio runs).
+const GROUND_WASH_LIFT: f32 = PATH_LIFT + 0.02;
+
+/// Split front triangles into the territory wash (every corner at or below the territory layer)
+/// and the rest. Wash positions come back with the layer offset removed, so [`drape`] adds only
+/// the hatch's tiny lift over its fill.
+fn split_ground_wash(positions: &[[f32; 3]], indices: &[u32]) -> (Vec<[f32; 3]>, Vec<u32>, Vec<u32>) {
+    use crate::render::world_map_front_mesh::TERRITORY_Z;
+    let is_wash = |i: u32| positions[i as usize][2] <= TERRITORY_Z + 0.005;
+    let (mut wash, mut raised) = (Vec::new(), Vec::new());
+    for tri in indices.chunks_exact(3) {
+        let out = if tri.iter().all(|&i| is_wash(i)) { &mut wash } else { &mut raised };
+        out.extend_from_slice(tri);
+    }
+    let lowered = positions.iter().map(|&[x, y, z]| [x, y, 1.0 + (z - TERRITORY_Z).max(0.0)]).collect();
+    (lowered, wash, raised)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_pixel_world_fronts(
     mut commands: Commands,
@@ -2447,7 +2504,9 @@ pub(crate) fn sync_pixel_world_fronts(
     }
     state.key = Some(key);
     let geo = src.build_geometry(px, pulse_t);
-    let buf = drape(&geo.positions, &geo.colors, &geo.indices, |p| field.surface_max_around(p) + DRAPE_LIFT);
+    let (wash_positions, wash, raised) = split_ground_wash(&geo.positions, &geo.indices);
+    let mut buf = drape(&geo.positions, &geo.colors, &raised, |p| field.surface_max_around(p) + DRAPE_LIFT);
+    buf.append(drape(&wash_positions, &geo.colors, &wash, |p| field.surface_max_around(p) + GROUND_WASH_LIFT));
     let material = state
         .material
         .get_or_insert_with(|| {
@@ -3226,7 +3285,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(&mut buf, &planned, &site, 1.0, &fp, &field, None, Some(&[1.0, 0.0]), night, supply);
+            build_site(None, &mut buf, &planned, &site, 1.0, &fp, &field, None, Some(&[1.0, 0.0]), night, supply);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -3272,7 +3331,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, PowerLightState::Powered);
+            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, PowerLightState::Powered);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3283,7 +3342,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(&mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, PowerLightState::Powered);
+            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, PowerLightState::Powered);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))
@@ -3483,5 +3542,31 @@ mod road_over_water_tests {
         f.water_revision += 1;
         assert!(st.water_under_roads_moved(&f), "dry road cell flooded");
         assert!(ROAD_SHEET_REBUILD_DRIFT < ROAD_OVER_SHEET, "a road never sinks before its rebuild");
+    }
+}
+
+#[cfg(test)]
+mod ground_wash_tests {
+    use super::{split_ground_wash, DRAPE_LIFT, GROUND_WASH_LIFT};
+    use crate::render::world_map_front_mesh::TERRITORY_Z;
+
+    #[test]
+    fn territory_wash_drapes_on_the_ground_and_symbols_stay_raised() {
+        let z_sym = TERRITORY_Z + 0.1;
+        let positions = [
+            [0.0, 0.0, TERRITORY_Z],
+            [1.0, 0.0, TERRITORY_Z],
+            [1.0, 1.0, TERRITORY_Z + 0.001],
+            [0.0, 0.0, z_sym],
+            [1.0, 0.0, z_sym],
+            [1.0, 1.0, z_sym],
+        ];
+        let (lowered, wash, raised) = split_ground_wash(&positions, &[0, 1, 2, 3, 4, 5]);
+        assert_eq!(wash, vec![0, 1, 2]);
+        assert_eq!(raised, vec![3, 4, 5]);
+        // The layer offset is gone: the fill sits at the drape height, the hatch a hair above.
+        assert!((lowered[0][2] - 1.0).abs() < 1e-6);
+        assert!(lowered[2][2] > 1.0 && lowered[2][2] < 1.002);
+        assert!(GROUND_WASH_LIFT < DRAPE_LIFT * 0.5, "wash must hug the ground");
     }
 }

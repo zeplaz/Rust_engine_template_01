@@ -1,0 +1,484 @@
+"""Test a Studio building in the game engine before export.
+
+Two halves:
+
+* ``coverage(study)`` lists the capabilities exposed by the Studio renderer for each authored
+  feature (plan: src/dev/plan_studio_engine_ingest_v1.md).
+* ``prepare`` / ``command`` / ``read_run`` run the real game on the Studio test plot (`--test studio`
+  through tools/sim_review/playcheck.py: a flat 64² pad, no world features, towns, armies, fire or
+  weather; src/scenario/studio_plot.rs). The pad shows the design's massing next to built and
+  under-construction copies of its linked game building. The run then compares what the engine
+  built against what the Studio asked for and collects crashes and errors from the log.
+
+Everything here is presentation only: the massing file says ``sim_occupation: false``.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import time
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .paths import repo_root
+from .study_plan import BAYS_PER_TILE, catalog_rows, export_plan
+from .surface_rules import generate_maps
+
+# Engine limits mirrored from src/construction/voxel_massing.rs (checked by tests).
+MASSING_FLOORS_MAX = 4
+# Studio test plot (src/scenario/studio_plot.rs). The engine moves the massing onto its first slot.
+SCENE = "studio"
+PLOT_SIDE = 64
+PLOT_ENV = "RUST_ENGINE_STUDIO_PLOT"
+MASSING_ENV = "RUST_ENGINE_STUDIO_MASSING"
+CAPTURE_FRAME = 300
+TARGET_SIM_STEPS = 1000
+SLOT_GAP_TILES = 3
+FEED_MARGIN_TILES = 8
+CAPTURE_PX = (1280, 720)
+ZOOM_RANGE = (1.5, 64.0)            # PIXEL_WORLD_ZOOM_RANGE, pixels per tile (larger = closer)
+
+READS, PARTLY, MISSING, ERROR = "Reads", "Partly", "Not in engine yet", "Problem"
+NOT_IN_DUMP = "Not in dump"
+# The game keeps running for a short while after the plot sets its clock and before the dump.
+CLOCK_SLACK_SECS = 30 * 60
+DAY_SECS = 86_400
+
+
+@dataclass(frozen=True)
+class Feature:
+    name: str
+    status: str
+    used: callable
+    plan: str
+    # studio_package field in sim_run_dump.json; "read" there means this game build draws it.
+    dump: str = ""
+
+
+def _count(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+FEATURES = (
+    Feature("Lights", READS,
+            lambda s: _count(len(s.lights), "light") if s.lights else "", ""),
+    Feature("Power states (powered, idle, brownout, unpowered)", PARTLY,
+            lambda s: "Package supplies powered, brownout and off masks", "SEI-4 power states"),
+    Feature("Effects (smoke, steam, fans)", MISSING,
+            lambda s: _count(sum(1 for f in s.features if f[2] in ("Smokestack", "Vent", "AC")), "emitter")
+            if any(f[2] in ("Smokestack", "Vent", "AC") for f in s.features) else "", "SEI-5 effects"),
+    Feature("Equipment (smokestack, tank, transformer…)", MISSING,
+            lambda s: _count(len(s.features), "item") if s.features else "", "SEI-6 equipment & doors",
+            dump="prop_hint"),
+    Feature("Entrances and doors", PARTLY,
+            lambda s: f"{s.door} entry appearance", "SEI-6 equipment & doors"),
+    Feature("Use tags", MISSING,
+            lambda s: _count(len(s.zones), "tagged bay") if s.zones else "", "SEI-7 use tags"),
+    Feature("Bay detail (4 m)", READS,
+            lambda s: f"{s.width} × {s.depth} bays", ""),
+    Feature("Albedo", READS,
+            lambda s: "Surface colour texture", ""),
+)
+
+
+def footprint_tiles(study):
+    return (-(-study.width//BAYS_PER_TILE), -(-study.depth//BAYS_PER_TILE))
+
+
+def plot_slots(footprint, side=PLOT_SIDE):
+    """Slot origins (x, z) in the order used by studio_plot::plot_slots."""
+    w, d = max(1, footprint[0]), max(1, footprint[1])
+    for transposed in (False, True):
+        slot_w, slot_d = (d, w) if transposed else (w, d)
+        width = 3 * slot_w + 2 * SLOT_GAP_TILES
+        depth = 2 * slot_d + SLOT_GAP_TILES
+        if width + 2 * FEED_MARGIN_TILES <= side and depth <= side:
+            x0, z0 = (side - width) // 2, (side - depth) // 2
+            slots = [(x0 + col * (slot_w + SLOT_GAP_TILES),
+                      z0 + row * (slot_d + SLOT_GAP_TILES))
+                     for row in range(2) for col in range(3)]
+            return [(z, x) for x, z in slots] if transposed else slots
+    if w <= side - 2 and d <= side - 2:
+        return [((side - w) // 2, (side - d) // 2)]
+    return []
+
+
+def capture_focus(study, quarter_turns=0, close=False):
+    """Centre the capture on both plot rows and leave room for power feeds."""
+    w, d = footprint_tiles(study)
+    if quarter_turns % 2:
+        w, d = d, w
+    slots = plot_slots((w, d))
+    if not slots:
+        return None
+    if close and len(slots)==6:
+        # Keep the four committed comparison sites in the same frame at all times of day.
+        slots = [slots[i] for i in (1, 2, 4, 5)]
+        xs, zs = zip(*slots)
+        cx = (min(xs)+max(xs)+w)/2
+        cz = (min(zs)+max(zs)+d)/2
+        zoom = min(ZOOM_RANGE[1], CAPTURE_PX[0]*0.85/(max(xs)-min(xs)+w),
+                   CAPTURE_PX[1]*0.80/(max(zs)-min(zs)+d))
+        return f"{cx:.1f},{cz:.1f},{zoom:.1f}"
+    x0, z0 = slots[0]
+    x1, z1 = slots[-1][0] + w, slots[-1][1] + d
+    transposed = len(slots) > 1 and slots[0][0] == slots[1][0]
+    margin_x, margin_z = (8, 2 * FEED_MARGIN_TILES) if transposed else (2 * FEED_MARGIN_TILES, 8)
+    span_x, span_z = x1 - x0 + margin_x, z1 - z0 + margin_z
+    zoom = min(CAPTURE_PX[0]*0.9/span_x, CAPTURE_PX[1]*0.8/span_z)
+    zoom = max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], zoom))
+    return f"{(x0+x1)/2:.1f},{(z0+z1)/2:.1f},{zoom:.1f}"
+
+
+def massing_columns(study, origin=(0, 0)):
+    """Studio bays → the engine's 16 m massing columns: tallest bay per tile, weight = bay share."""
+    tiles = {}
+    for (x, y), h in study.heights().items():
+        tiles.setdefault((x//BAYS_PER_TILE, y//BAYS_PER_TILE), []).append(h)
+    cols = []
+    for (tx, ty), hs in sorted(tiles.items()):
+        cols.append(dict(tile=[origin[0]+tx, origin[1]+ty],
+                         floors=min(MASSING_FLOORS_MAX, max(hs)),
+                         color_kind="Valid",
+                         weight=round(len(hs)/BAYS_PER_TILE**2, 3)))
+    return cols
+
+
+def coverage(study, run=None):
+    """Rows of dict(name, status, detail, plan) for the Test in game section.
+
+    ``run`` is a ``read_run`` result for this design. When the engine read the Studio package's
+    bays, the building is drawn per 4 m bay at its authored storeys, not as the 16 m massing.
+    """
+    rows = []
+    heights = study.heights()
+    tallest = max(heights.values())
+    cols = massing_columns(study)
+    detail = f"{len(heights)} bays become {_count(len(cols), 'game tile')} of 16 m"
+    storeys = (run or {}).get("package_storeys")
+    if storeys:
+        rows.append(dict(name="Height", status=READS,
+                         detail=f"{len(heights)} bays drawn by the package bay mesh per 4 m bay, "
+                                f"up to {storeys} storeys as authored", plan=""))
+    elif tallest > MASSING_FLOORS_MAX:
+        rows.append(dict(name="Height", status=PARTLY,
+                         detail=f"{detail}. The placed package supports {tallest} storeys. "
+                                f"The green reference stops at {MASSING_FLOORS_MAX} floors.", plan="SEI-2 bay massing"))
+    else:
+        rows.append(dict(name="Height", status=READS, detail=detail, plan=""))
+    if study.catalog_id:
+        if study.catalog_id not in catalog_rows():
+            rows.append(dict(name="Game building", status=ERROR,
+                             detail=f"Linked row {study.catalog_id} is not in the game catalog", plan=""))
+        else:
+            data = json.loads((repo_root()/"assets/configs/buildings"/f"{study.catalog_id}.json")
+                              .read_text(encoding="utf-8"))
+            want = (data.get("building_size_x"), data.get("building_size_y"))
+            have = footprint_tiles(study)
+            if tuple(want) != have:
+                rows.append(dict(name="Game building", status=ERROR,
+                                 detail=f"{study.catalog_id} is {want[0]} × {want[1]} tiles; this design covers "
+                                        f"{have[0]} × {have[1]}. Match the size on the Plan page or edit the row",
+                                 plan=""))
+            else:
+                rows.append(dict(name="Game building", status=READS,
+                                 detail=f"{study.catalog_id} · {have[0]} × {have[1]} tiles match", plan=""))
+    else:
+        rows.append(dict(name="Game building", status=PARTLY,
+                         detail="Not linked. The game cannot place it until it is linked to a catalog row",
+                         plan=""))
+    package_fields = (run or {}).get("package_fields") or {}
+    for f in FEATURES:
+        used = f.used(study)
+        if not used:
+            continue
+        if f.dump and package_fields.get(f.dump) == "read":
+            rows.append(dict(name=f.name, status=READS, detail=f"{used} · drawn in the last game run", plan=""))
+        else:
+            rows.append(dict(name=f.name, status=f.status, detail=used, plan=f.plan))
+    return rows
+
+
+# ---- running the game -------------------------------------------------------------------------
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")[:48] or "design"
+
+
+def run_dir(name):
+    return repo_root()/"debug_runs"/"studio_game_test"/slug(name)
+
+
+LIGHT_TIMES = {"Day": 12 * 3600, "Dusk": 17 * 3600, "Night": 22 * 3600}
+WARHEADS = "assets/configs/combat/warheads_v1.ron"
+_WARHEAD_ID = re.compile(r'\bid\s*:\s*"([^"]+)"')
+
+
+def warhead_ids(path=None):
+    """Warhead ids from the game's warhead table, in file order (RON: the `id: "..."` fields)."""
+    try:
+        text = Path(path or repo_root()/WARHEADS).read_text(encoding="utf-8")
+    except OSError:
+        return ()
+    text = re.sub(r"//[^\n]*", "", text)
+    return tuple(dict.fromkeys(_WARHEAD_ID.findall(text)))
+
+
+def strike_request(warhead, copy=None):
+    """The plot's optional strike: a warhead id and, optionally, the built copy (slot index) it hits."""
+    if not warhead:
+        return None
+    ids = warhead_ids()
+    if ids and warhead not in ids:
+        raise ValueError(f"Unknown warhead {warhead!r}; the game has {', '.join(ids)}")
+    strike = dict(warhead=warhead)
+    if copy is not None:
+        if isinstance(copy, bool) or not isinstance(copy, int) or copy < 0:
+            raise ValueError("Strike copy is a plot slot index (0 or more)")
+        strike["copy"] = copy
+    return strike
+
+
+def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_turns=0, close=False,
+            strike=None, strike_copy=None):
+    """Write massing and the renderer's Studio package beside its plot request.
+
+    ``strike`` is a warhead id from warheads_v1.ron (default None: no strike). The engine hits the
+    built copy at plot slot ``strike_copy``, or the last built copy when it is None.
+    """
+    strike = strike_request(strike, strike_copy)
+    out = run_dir(name)
+    out.mkdir(parents=True, exist_ok=True)
+    cols = massing_columns(study)
+    (out/"massing_preview.json").write_text(json.dumps(dict(
+        schema_version=1, title=f"studio:{slug(name)}", presentation_only=True, sim_occupation=False,
+        seed=study.surface.seed, pilot_id=study.catalog_id or "studio_design", massing_columns=cols),
+        indent=2), encoding="utf-8")
+    linked = study.catalog_id if study.catalog_id in catalog_rows() else None
+    export_plan(study, out)
+    generate_maps(study.surface, size=256)["albedo"].save(out/"albedo.png")
+    plot = dict(catalog_id=linked, footprint=list(footprint_tiles(study)))
+    if time_of_day_secs is None:
+        time_of_day_secs = LIGHT_TIMES.get(study.sky)
+    if light_percent != 100:
+        plot["light_percent"] = max(0, min(200, int(light_percent)))
+    if quarter_turns % 4:
+        plot["quarter_turns"] = quarter_turns % 4
+    if time_of_day_secs is not None:
+        plot["time_of_day_secs"] = time_of_day_secs % 86_400
+    if strike:
+        plot["strike"] = strike
+    (out/"studio_plot.json").write_text(json.dumps(plot), encoding="utf-8")
+    focus = capture_focus(study, quarter_turns, close)
+    if focus:
+        (out/"capture_focus.txt").write_text(focus, encoding="utf-8")
+    else:
+        (out/"capture_focus.txt").unlink(missing_ok=True)
+    expected = dict(columns=len(cols), floors_max=max(c["floors"] for c in cols),
+                    floors_sum=sum(c["floors"] for c in cols), catalog_id=linked, started=time.time())
+    (out/"expected.json").write_text(json.dumps(expected), encoding="utf-8")
+    return out, expected
+
+
+def command(build=False):
+    """The heavy-job command line. The massing path goes in the environment (see ``environment``)."""
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/heavy.ps1", sys.executable, "tools/sim_review/playcheck.py",
+           "--scene", SCENE, "--view", "voxel", "--frame", str(CAPTURE_FRAME),
+           "--ticks", str(TARGET_SIM_STEPS), "--min-secs", "20", "--secs", "300"]
+    if not build:
+        cmd.append("--no-build")
+    return cmd
+
+
+def environment(folder, base):
+    env = dict(base)
+    env[MASSING_ENV] = str(Path(folder)/"massing_preview.json")
+    env[PLOT_ENV] = str(Path(folder)/"studio_plot.json")
+    focus = Path(folder)/"capture_focus.txt"
+    if focus.is_file():
+        env["VFX_CAPTURE_FOCUS"] = focus.read_text(encoding="utf-8").strip()
+    return env
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# A tracing line: timestamp, level, then span context and the message after the module path.
+_LEVEL = re.compile(r"^\S+\s+(ERROR|WARN)\s+(.*)$")
+_PANIC = re.compile(r"panicked at|error\[E\d+\]|could not compile")
+_TOPIC = re.compile(r"studio|massing|buildread|building|construction|site", re.I)
+
+
+def log_problems(text):
+    """(errors, warnings) from a game or build log: plain messages, repeats merged with a count."""
+    errors, warnings = {}, {}
+    for raw in text.splitlines():
+        line = _ANSI.sub("", raw).strip()
+        level = _LEVEL.match(line)
+        if level:
+            body = level.group(2)
+            # Drop span context: keep what follows the last "module::path: ".
+            message = re.split(r"\b[a-z_0-9]+(?:::[a-z_0-9]+)+: ", body)[-1].strip()
+            if level.group(1) == "ERROR":
+                errors[message] = errors.get(message, 0) + 1
+            elif _TOPIC.search(body):
+                warnings[message] = warnings.get(message, 0) + 1
+        elif _PANIC.search(line):
+            errors[line] = errors.get(line, 0) + 1
+
+    def counted(found):
+        return [m if n == 1 else f"{m} (×{n})" for m, n in found.items()]
+    return counted(errors), counted(warnings)
+
+
+def clock_text(secs):
+    """Seconds of the day as HH:MM."""
+    secs = int(secs) % DAY_SECS
+    return f"{secs // 3600:02d}:{secs % 3600 // 60:02d}"
+
+
+def authored_storeys(folder):
+    """Tallest authored bay in the run's package layout (building_bays.json), or None."""
+    try:
+        layout = json.loads((Path(folder)/"building_bays.json").read_text(encoding="utf-8"))
+        return max(int(cell["floors"]) for cell in layout["cells"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def requested_time(folder):
+    try:
+        plot = json.loads((Path(folder)/"studio_plot.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    secs = plot.get("time_of_day_secs") if isinstance(plot, dict) else None
+    return int(secs) % DAY_SECS if isinstance(secs, (int, float)) else None
+
+
+def clock_finding(data, requested):
+    """Compare the dump's day_clock with the plot's requested time. Returns (finding, HH:MM or None)."""
+    asked = f"the run asked for {clock_text(requested)}" if requested is not None else "no time was requested"
+    clock = data.get("day_clock")
+    if not isinstance(clock, dict) or not isinstance(clock.get("clock_secs_of_day"), (int, float)):
+        return dict(status=NOT_IN_DUMP, name="Clock",
+                    detail=f"This game build writes no day_clock section; {asked}"), None
+    secs = int(clock["clock_secs_of_day"]) % DAY_SECS
+    reading = clock_text(secs)
+    day = f" on day {clock['day']}" if isinstance(clock.get("day"), int) else ""
+    if requested is None:
+        return dict(status=READS, name="Clock", detail=f"Game clock reads {reading}{day}; {asked}"), reading
+    late = (secs - requested) % DAY_SECS
+    if late >= DAY_SECS - 60:  # the engine truncates the face reading: 18:00 can read 17:59:59
+        late = 0
+    if late <= CLOCK_SLACK_SECS:
+        return dict(status=READS, name="Clock",
+                    detail=f"Game clock reads {reading}{day}; {asked} ({late // 60} min of running since)"), reading
+    offset = late if late < DAY_SECS // 2 else late - DAY_SECS
+    minutes = abs(offset) // 60
+    gap = f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
+    return dict(status=PARTLY, name="Clock",
+                detail=f"Game clock reads {reading}{day}, {gap} {'later' if offset > 0 else 'earlier'} than "
+                       f"{clock_text(requested)}: the lighting shown is not the requested time"), reading
+
+
+def dump_findings(data, expected, folder):
+    """Findings from a parsed sim_run_dump.json. Returns (findings, extra run fields)."""
+    findings = []
+    catalog_id = expected.get("catalog_id")
+    package = data.get("studio_package", {}).get(catalog_id, {}) if catalog_id else {}
+    bay_mesh = package.get("cells") == "read" and package.get("package") != "fallback"
+    storeys = (authored_storeys(folder) or expected.get("floors_max")) if bay_mesh else None
+    pres = data.get("presentation", {})
+    got = {k: pres.get(f"massing_{k}", {}).get("max", 0) for k in ("columns", "floors_max", "studio_override")}
+    if not got["studio_override"]:
+        findings.append(dict(status=ERROR, name="Design not loaded",
+                             detail="The engine ignored the design's massing file (studio override stayed off)"))
+    elif got["columns"] != expected["columns"]:
+        findings.append(dict(status=ERROR, name="Height",
+                             detail=f"Engine built {int(got['columns'])} columns; the design has {expected['columns']}"))
+    elif got["floors_max"] != expected["floors_max"]:
+        findings.append(dict(status=ERROR, name="Height",
+                             detail=f"Engine's tallest column is {int(got['floors_max'])} floors; "
+                                    f"the design asks for {expected['floors_max']}"))
+    elif storeys:
+        findings.append(dict(status=READS, name="Height",
+                             detail=f"{catalog_id} is drawn by the package bay mesh per 4 m bay, up to "
+                                    f"{storeys} storeys as authored; the reference massing loaded all "
+                                    f"{expected['columns']} columns"))
+    else:
+        findings.append(dict(status=READS, name="Height",
+                             detail=f"The reference massing has {expected['columns']} columns, up to "
+                                    f"{expected['floors_max']} floors"))
+    fields = {}
+    if catalog_id:
+        if not package or package.get("package") == "fallback":
+            findings.append(dict(status=ERROR, name="Studio package",
+                                 detail=package.get("reason", f"Engine reported no package for {catalog_id}")))
+        else:
+            names = dict(cells="Bay detail", emission="Emission masks", albedo="Albedo",
+                         lights="Lights", door_hint="Door appearance", usage_tags="Use tags",
+                         prop_hint="Equipment")
+            statuses = dict(read=READS, ignored=MISSING, fallback=PARTLY)
+            for field, label in names.items():
+                state = package.get(field)
+                if state in statuses:
+                    fields[field] = state
+                    findings.append(dict(status=statuses[state], name=label, detail=f"{catalog_id} · {state}"))
+    requested = requested_time(folder)
+    clock, reading = clock_finding(data, requested)
+    findings.append(clock)
+    # package_fields lets coverage() mark rows the engine now draws (e.g. prop_hint: "read").
+    return findings, dict(package_storeys=storeys, clock=reading, package_fields=fields,
+                          clock_requested=None if requested is None else clock_text(requested))
+
+
+def read_run(folder, expected, run_log):
+    """Compare the engine's dump with what the design asked for. Returns dict(findings, capture)."""
+    root = repo_root()
+    findings = []
+    extra = dict(package_storeys=None, clock=None, clock_requested=None, package_fields={})
+    text = run_log or ""
+    game_log = root/"debug_runs"/"sim_review"/"playcheck_run.log"
+    if game_log.is_file() and game_log.stat().st_mtime >= expected["started"]:
+        text += "\n" + game_log.read_text(encoding="utf-8", errors="replace")
+        shutil.copy2(game_log, folder/"game.log")
+    errors, warnings = log_problems(text)
+    for message in errors[:6]:
+        findings.append(dict(status=ERROR, name="Engine error", detail=message[:240]))
+    for message in warnings[:6]:
+        findings.append(dict(status=PARTLY, name="Engine warning", detail=message[:240]))
+    dump = root/"debug_runs"/"sim_run_dump.json"
+    if not dump.is_file() or dump.stat().st_mtime < expected["started"]:
+        findings.append(dict(status=ERROR, name="No result",
+                             detail="The game wrote no fresh dump: it did not reach the simulation. See game.log"))
+    else:
+        data = json.loads(dump.read_text(encoding="utf-8"))
+        found, extra = dump_findings(data, expected, folder)
+        findings += found
+        shutil.copy2(dump, folder/"sim_run_dump.json")
+    capture = root/"debug_runs"/"captures"/"tactical_rtt_live.png"
+    shot = None
+    if capture.is_file() and capture.stat().st_mtime >= expected["started"]:
+        shot = folder/"game_capture.png"
+        shutil.copy2(capture, shot)
+    elif not any(f["status"] == ERROR for f in findings):
+        findings.append(dict(status=PARTLY, name="No picture", detail="The game did not save a capture"))
+    return dict(findings=findings, capture=shot, **extra)
+
+
+def report(name, study, rows, run=None):
+    """Markdown report for the run folder and the clipboard (engine gap notes for the board)."""
+    lines = [f"# Studio game test · {name}", "",
+             f"{study.width*4} × {study.depth*4} m · {len(study.heights())} bays · catalog "
+             f"{study.catalog_id or '(not linked)'}", "", "## What the engine reads", ""]
+    for r in rows:
+        lines.append(f"- **{r['name']}** · {r['status']} · {r['detail']}" + (f" · plan {r['plan']}" if r.get("plan") else ""))
+    if run:
+        lines += ["", "## Game run", ""]
+        for f in run["findings"]:
+            lines.append(f"- **{f['name']}** · {f['status']} · {f['detail']}")
+    gaps = [r for r in rows if r["status"] == MISSING]
+    if gaps:
+        lines += ["", "## Engine gaps this design hits", ""]
+        lines += [f"- {r['name']} ({r['detail']}) → {r['plan']}" for r in gaps]
+    return "\n".join(lines) + "\n"

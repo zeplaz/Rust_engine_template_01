@@ -3,6 +3,7 @@ from dataclasses import asdict
 import tkinter as tk
 
 from rust_engine_mcp.study_geometry import resolved_features, entrance_sides
+from rust_engine_mcp.design_study import YARD_PLAN, yard_fills
 
 from .study_damage import damaged_heights
 
@@ -83,6 +84,7 @@ class PlanCanvas(tk.Canvas):
             self.standing = {(x,y):int(h*fracs.get((x//4,y//4),1.0)) for (x,y),h in self.heights.items()}
         else:
             self.standing = damaged_heights(self.heights,damage,offset) if damage!="Intact" else self.heights
+        self.cell_box = {}
         self.lights = {}
         for row in study.lights:
             self.lights.setdefault((row[0],row[1]),[]).append(row)
@@ -90,6 +92,8 @@ class PlanCanvas(tk.Canvas):
         self.props = resolved_features(self.heights,rules)
         self.entries = entrance_sides(self.heights,rules)
         self.zones = {(x,y):z for x,y,z in study.zones}
+        self.yard = yard_fills(study, self.heights)
+        self.yard_marks = {(x,y) for x,y,_ in study.yard}
         self.draw()
 
     def draw(self, event=None):
@@ -104,6 +108,7 @@ class PlanCanvas(tk.Canvas):
         self.create_text(12,16,text=f"PLAN    {nx} × {ny} bays    ·    {nx*4} × {ny*4} m",fill="#70e0c3",anchor="w",font=("Segoe UI",9,"bold"))
         self.create_text(w/2,oy-12,text=f"{nx*4} m",fill="#b6c6dc")
         used_features, used_zones, lost = set(), set(), False
+        used_yard = set()
         for x in range(nx):
             for y in range(ny):
                 i,j = ox+x*p,oy+y*p
@@ -113,8 +118,21 @@ class PlanCanvas(tk.Canvas):
                 fill = "#263449" if not n else f"#1b{66+n*7:02x}{89+n*7:02x}"
                 if n and zone:
                     fill = mix(fill, ZONE[zone], .45)
+                ground = None if n else self.yard.get((x,y))
+                if ground:
+                    fill = mix("#263449", YARD_PLAN[ground], .6)
+                    used_yard.add(ground)
                 self.create_rectangle(i,j,i+p,j+p,fill=fill,outline="#101923")
                 if not n:
+                    if ground == "Trees" and p>=14:
+                        r = p*.16
+                        for u,v in ((.32,.35),(.66,.6)):
+                            self.create_oval(i+p*u-r,j+p*v-r,i+p*u+r,j+p*v+r,fill="#1d4a25",outline="")
+                    elif ground == "Pool" and p>=10:
+                        self.create_rectangle(i+p*.2,j+p*.2,i+p*.8,j+p*.8,fill="#2c6f96",outline="#d6d2c4")
+                    if (x,y) in self.yard_marks and p>=14:
+                        # Painted with a courtyard brush (differs from the panel's fill).
+                        self.create_oval(i+3,j+3,i+8,j+8,fill="#c7d9ef",outline="")
                     continue
                 if zone:
                     used_zones.add(zone)
@@ -136,13 +154,9 @@ class PlanCanvas(tk.Canvas):
                         self.create_oval(i+1,j+1,i+5,j+5,fill=ICON,outline="")
                 elif p>=12:
                     self.create_text(i+p/2,j+p/2,text=text,fill="white",font=("Segoe UI",min(13,max(9,p//2)),"bold"))
-                for k,row in enumerate(self.lights.get((x,y),())):
-                    # Authored lights: a dot in their own colour along the top edge of the bay.
-                    r = max(2,min(5,p//9))
-                    cx,cy = i+p-r-2-k*(2*r+2),j+r+2
-                    self.create_oval(cx-r,cy-r,cx+r,cy+r,fill=row[3],outline=LIGHT_RIM)
-                    if row == self.selected:
-                        self.create_oval(cx-r-3,cy-r-3,cx+r+3,cy+r+3,outline=LIGHT_PICKED,width=2)
+                self.cell_box[(x,y)] = (i,j,p)
+                if self.lights.get((x,y)):
+                    self.draw_bay_lights(x,y)
                     used_features.add("Light")
                 side = self.entries.get((x,y))
                 if side is not None:
@@ -162,15 +176,16 @@ class PlanCanvas(tk.Canvas):
             self.create_line(cx-8,cy,cx+8,cy,fill=STRIKE,width=3)
             self.create_line(cx,cy-8,cx,cy+8,fill=STRIKE,width=3)
         self.create_text(w/2,oy+p*ny+12,text="STREET",fill="#ffce83")
-        self.legend(w,oy+p*ny+34,used_features,used_zones,lost)
+        self.legend(w,oy+p*ny+34,used_features,used_zones,lost,used_yard)
         info = ("Strike mode   ·   left click places an impact, right click removes the nearest"
                 if self.strike_mode else self.brush+" brush") + (
                 "" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
         self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info")
 
-    def legend(self, w, y, features, zones, lost):
-        """Key for what this plan shows: entrances, painted tags, equipment and damage."""
+    def legend(self, w, y, features, zones, lost, yard=()):
+        """Key for what this plan shows: entrances, painted tags, equipment, courtyard and damage."""
         items = [("door", "Entrance")]
+        items += [("yard", k) for k in YARD_PLAN if k in yard]
         items += [("zone", z) for z in ZONE if z in zones]
         items += [("icon", k) for k in SYMBOL if k in features and k != "Door"]
         if "Door" in features:
@@ -189,6 +204,9 @@ class PlanCanvas(tk.Canvas):
             elif kind == "zone":
                 self.create_rectangle(x, y-6, x+12, y+6, fill=mix("#1b8aa9", ZONE[name], .45),
                                       outline=ZONE[name], width=2, tags="legend")
+            elif kind == "yard":
+                self.create_rectangle(x, y-6, x+12, y+6, fill=mix("#263449", YARD_PLAN[name], .6),
+                                      outline="", tags="legend")
             elif kind == "light":
                 self.create_oval(x+2, y-4, x+10, y+4, fill=LIGHT_KEY, outline=LIGHT_RIM, tags="legend")
             elif kind == "lost":
@@ -210,6 +228,7 @@ class PlanCanvas(tk.Canvas):
         self.delete("hover")
         self.create_rectangle(ox+x*p,oy+y*p,ox+(x+1)*p,oy+(y+1)*p,outline="#70e0c3",width=2,tags="hover")
         info = [f"{x+1}, {y+1}",f"{self.heights.get(self.cursor,0)} floors",
+                None if self.cursor in self.heights else self.yard.get(self.cursor,"Ground"),
                 self.props.get(self.cursor),self.zones.get(self.cursor),
                 ", ".join(r[2] for r in self.lights.get(self.cursor,()))]
         self.itemconfigure("info",text="  ·  ".join(filter(None,info)))
@@ -219,6 +238,35 @@ class PlanCanvas(tk.Canvas):
         if cell is not None:
             self.cursor = cell
             self.describe()
+
+    def draw_bay_lights(self, x, y):
+        """Authored lights: dots in their own colour along the top edge of one bay (own tag)."""
+        tag = f"lights_{x}_{y}"
+        self.delete(tag)
+        if (x,y) not in self.cell_box:
+            return
+        i,j,p = self.cell_box[(x,y)]
+        for k,row in enumerate(self.lights.get((x,y),())):
+            r = max(2,min(5,p//9))
+            cx,cy = i+p-r-2-k*(2*r+2),j+r+2
+            self.create_oval(cx-r,cy-r,cx+r,cy+r,fill=row[3],outline=LIGHT_RIM,tags=("lights",tag))
+            if row == self.selected:
+                self.create_oval(cx-r-3,cy-r-3,cx+r+3,cy+r+3,outline=LIGHT_PICKED,width=2,tags=("lights",tag))
+
+    def update_lights(self, study, selected=None):
+        """Light edits and picks: redraw only the bays whose lights or selection ring changed."""
+        before, old_selected = self.lights, self.selected
+        self.study, self.selected = study, selected
+        self.lights = {}
+        for row in study.lights:
+            self.lights.setdefault((row[0],row[1]),[]).append(row)
+        bays = {b for b in set(before)|set(self.lights) if before.get(b) != self.lights.get(b)}
+        for row in (old_selected, selected):
+            if row is not None:
+                bays.add((row[0],row[1]))
+        for x,y in bays:
+            self.draw_bay_lights(x,y)
+        return bays
 
     def click(self,event):
         if self.strike_mode and self.on_strike:

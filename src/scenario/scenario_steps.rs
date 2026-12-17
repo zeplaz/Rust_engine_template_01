@@ -75,6 +75,10 @@ pub enum ScenarioStep {
     SetDayLength {
         secs: u64,
     },
+    /// Move the game clock within its current day using seconds on a 24-hour face.
+    SetTimeOfDay {
+        secs: u64,
+    },
     /// Block the script until a committed site with this catalog id is Operational (built through
     /// the real construction + logistics path), or `max_ticks` sim steps have passed since the
     /// step was reached (a stalled build then shows in the dump instead of hanging the run).

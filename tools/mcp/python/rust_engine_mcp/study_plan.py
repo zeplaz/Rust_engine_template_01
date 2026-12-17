@@ -7,7 +7,7 @@ from PIL import Image
 import re
 
 from .study_geometry import bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES
-from .design_study import ZONES, Study
+from .design_study import ZONES, YARD_FILLS, Study
 from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
 from .paths import repo_root
 
@@ -35,6 +35,15 @@ def paint_bay(study, x, y, brush, remove=False):
     edits = {(i,j):h for i,j,h in study.edits}
     features = {(i,j):k for i,j,k in study.features}
     zones = {(i,j):k for i,j,k in study.zones}
+    yard = {(i,j):k for i,j,k in study.yard}
+    if brush in YARD_FILLS:
+        if height:
+            raise ValueError("Courtyard fills go on open bays. Remove the floors first or pick another brush.")
+        if remove:
+            yard.pop(point,None)
+        else:
+            yard[point] = brush
+        return replace(study,yard=_rows(yard))
     if brush in LIGHT_KINDS:
         if not height:
             raise ValueError("Add a bay with the Height brush first.")
@@ -53,6 +62,9 @@ def paint_bay(study, x, y, brush, remove=False):
             features.pop(point,None)
             study = replace(study,lights=tuple(r for r in study.lights if (r[0],r[1]) != point))
         edits[point] = value
+        if not height:
+            # A new bay covers the ground; its courtyard override no longer applies.
+            study = replace(study,yard=_rows({p:k for p,k in yard.items() if p != point}))
     elif not height:
         raise ValueError("Add a bay with the Height brush first.")
     elif brush in ZONES:
@@ -205,6 +217,47 @@ def power_review(study):
     return review
 
 
+def yard_held_bays(study, inactive=None):
+    """Open in-grid bays whose courtyard fill stays Ground because a leftover item still sits there.
+
+    The export keeps yard cells off inactive bays (see export_yard), so a painted feature, tag or
+    light left behind by a shape change holds the bay at Ground. Sorted by (y, x).
+    """
+    heights = study.heights()
+    inactive = inactive_edits(study) if inactive is None else inactive
+    override = {(x,y):fill for x,y,fill in study.yard}
+    held = {(x,y) for x,y,_ in inactive
+            if 0 <= x < study.width and 0 <= y < study.depth and (x,y) not in heights
+            and override.get((x,y),study.courtyard) != "Ground"}
+    return sorted(held, key=lambda p: (p[1],p[0]))
+
+
+def clear_yard_leftovers(study):
+    """Remove leftover features, tags and lights from the bays listed by yard_held_bays."""
+    held = set(yard_held_bays(study))
+    if not held:
+        return study
+    keep = lambda rows: tuple(r for r in rows if (r[0],r[1]) not in held)
+    return replace(study,features=keep(study.features),zones=keep(study.zones),lights=keep(study.lights))
+
+
+def export_yard(study, inactive=None):
+    """Optional `yard` key: fill per open in-grid bay, or None when every open bay is Ground.
+
+    Lists every bay inside the grid that is neither built nor inactive, sorted by (y, x).
+    Overrides on built bays are dropped. The engine draws these as a look only.
+    """
+    heights = study.heights()
+    inactive = inactive_edits(study) if inactive is None else inactive
+    skip = set(heights) | {(row[0],row[1]) for row in inactive}
+    override = {(x,y):fill for x,y,fill in study.yard}
+    cells = [[x,y,override.get((x,y),study.courtyard).lower()]
+             for y in range(study.depth) for x in range(study.width) if (x,y) not in skip]
+    if all(fill == "ground" for _,_,fill in cells):
+        return None
+    return dict(seed=study.detail_seed, cells=cells)
+
+
 def export_plan(study, out):
     """Write normalized emission weights indexed by local bay, face and floor."""
     rules = asdict(study)
@@ -250,6 +303,9 @@ def export_plan(study, out):
                   emission=dict(maps=maps, channels=["windows","roof lamps","entrances"],
                                 row="4 * floor + face", faces=["east","south","west","north"],
                                 lamp_row=rows, column="cells[].column", color_space="linear"))
+    yard = export_yard(study, layout["inactive"])
+    if yard is not None:
+        layout["yard"] = yard
     (out/"building_bays.json").write_text(json.dumps(layout,indent=2),encoding="utf-8")
     return dict(layout="building_bays.json",emission=maps)
 

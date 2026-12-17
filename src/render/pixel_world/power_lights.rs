@@ -12,7 +12,7 @@
 //!   + BuildingPowerLights + StreetLightSettings       ──▶ StreetPowerLights     (publish_street_power_lights)
 //! BuildingPowerLights + StreetPowerLights             ──▶ posts / bulbs / glow / warning meshes
 //!                                                         + PowerLampAnchors (sync_pixel_world_power_lights)
-//! PowerLampAnchors + night factor                     ──▶ pooled PointLights near the camera
+//! PowerLampAnchors + night factor                     ──▶ pooled point and spot lights near the camera
 //!                                                         (sync_power_lamp_point_lights)
 //! ```
 //!
@@ -25,7 +25,7 @@
 //! light pools, additive blinking warning glow), rebuilt only when a lamp, road, shell or the
 //! ground changes. Night strength and the blink run through the two additive materials, so they
 //! never remesh. The voxel view is display-referred SDR with no bloom (LGT-06), so the glow is
-//! geometry, and real light on the surroundings comes from a pool of 24 point lights at the lit
+//! geometry, and real light on the surroundings comes from a pool of 24 lights at the lit
 //! lamps nearest the camera, the nearest 2 with shadows. All off by day.
 
 use std::collections::HashMap;
@@ -37,6 +37,7 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{layer, mix64, p3, pixel_world_on};
 use super::roads::{PixelWorldRoadSurface, RoadSurfaceSeg};
+use super::studio_package::{StudioPackage, StudioPackageBook};
 use super::terrain::MeshBuf;
 use crate::construction::SiteStageProgress;
 use crate::economy::facility_inputs::{FacilityInputs, PowerState};
@@ -45,6 +46,7 @@ use crate::infrastructure::utility::utility_node_cell;
 use crate::entities::production::power::flow::{BuildingPowerState, PowerFlowBook};
 use crate::infrastructure::{PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint};
+use crate::systems::sim_control::SimVisualTime;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
 /// Supply ratio (capacity / load, [`FacilityInputs::power`]) below which an overloaded island
@@ -362,7 +364,10 @@ pub(crate) fn publish_building_power_lights(
             lo,
             hi,
             state,
-            shell_key: (site.phase as u64) << 8 | built,
+            shell_key: (site.phase as u64) << 8
+                | u64::from(planned.rotation_quarter_turns() % 4) << 6
+                | u64::from(planned.placement.as_ref().is_some_and(|p| p.mirror_x)) << 5
+                | built,
         });
     }
     lights.sort_by_key(|l| l.entity);
@@ -461,6 +466,7 @@ pub const LAMP_OFF: [f32; 4] = [0.15, 0.15, 0.17, 1.0];
 pub const WARNING_BLINK_PERIOD_S: f32 = 1.2;
 /// Real point lights (pooled, nearest lit lamps to the camera focus).
 pub const LAMP_LIGHT_POOL: usize = 24;
+const SPOT_BUDGET: usize = 4;
 /// Of those, the nearest ones also cast shadows (cube shadow maps are the costly part).
 pub const LAMP_SHADOWED_LIGHTS: usize = 2;
 
@@ -504,7 +510,134 @@ pub struct LampAnchor {
     pub pos: Vec3,
     pub building: bool,
     pub warning: bool,
+    authored: Option<AuthoredLight>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct AuthoredLight {
+    colour: Color,
+    state: PowerLightState,
+    active_when: LightWhen,
+    behaviour: LightBehaviour,
+    hz: f32,
+    irregularity: f32,
+    seed: u64,
+    aim: Option<LightAim>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+enum LightWhen {
+    Powered,
+    Running,
+    Warning,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+enum LightBehaviour {
+    Steady,
+    Blink,
+    Pulse,
+    Flicker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+enum LightSwivel {
+    Fixed,
+    Sweep,
+    Rotate,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LightAim {
+    radians: f32,
+    swivel: LightSwivel,
+    arc: f32,
+    turns_per_second: f32,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct AuthoredLightRow {
+    local_m: [f32; 2],
+    height_m: f32,
+    colour: String,
+    active_when: LightWhen,
+    behaviour: LightBehaviour,
+    pulse_hz: f32,
+    irregularity: f32,
+    aim_deg: Option<f32>,
+    swivel: Option<LightSwivel>,
+    sweep_arc_deg: Option<f32>,
+    turn_rpm: Option<f32>,
+}
+
+impl AuthoredLightRow {
+    pub(super) fn valid(&self, size: UVec2) -> bool {
+        let p = Vec2::from_array(self.local_m);
+        p.cmpge(Vec2::ZERO).all() && p.cmplt(size.as_vec2() * 4.).all()
+            && (0.0..=40.0).contains(&self.height_m)
+            && (0.0..=5.0).contains(&self.pulse_hz)
+            && (0.0..=1.0).contains(&self.irregularity)
+            && Srgba::hex(&self.colour).is_ok()
+    }
+}
+
+fn authored_lamp_on(
+    state: PowerLightState,
+    active_when: LightWhen,
+    behaviour: LightBehaviour,
+    t: f32,
+) -> f32 {
+    use PowerLightState::*;
+    let supply = match (active_when, state) {
+        (LightWhen::Warning, Short | Unpowered) => 1.0,
+        (LightWhen::Powered | LightWhen::Running, Powered | Short) => state.window_output(),
+        _ => return 0.0,
+    };
+    supply * match behaviour {
+        LightBehaviour::Steady | LightBehaviour::Flicker => 1.0,
+        LightBehaviour::Blink => u8::from(t.rem_euclid(1.0) < 0.5) as f32,
+        LightBehaviour::Pulse => 0.5 + 0.5 * (t * std::f32::consts::TAU).cos(),
+    }
+}
+
+impl AuthoredLight {
+    fn level(self, seconds: f32) -> f32 {
+        let cycle = seconds * self.hz;
+        let sample = |step: f32, salt: u64| {
+            (mix64(self.seed ^ step as u64 ^ salt) >> 40) as f32 / 16_777_215.0
+        };
+        let jitter = self.irregularity;
+        let (phase, peak) = match self.behaviour {
+            LightBehaviour::Steady | LightBehaviour::Flicker => {
+                let step = (seconds * 12.0).floor();
+                let amount = if self.behaviour == LightBehaviour::Flicker { jitter.max(0.5) } else { jitter };
+                let dip = sample(step, 0) < 0.25 * amount;
+                (cycle, 1.0 - f32::from(u8::from(dip)) * 0.7 * amount * sample(step, 7))
+            }
+            _ => (
+                cycle + 0.5 * jitter * (sample(cycle.floor(), 0) - 0.5),
+                1.0 - 0.6 * jitter * sample(cycle.floor(), 3),
+            ),
+        };
+        peak * authored_lamp_on(self.state, self.active_when, self.behaviour, phase)
+    }
+}
+
+impl LightAim {
+    fn direction(self, seconds: f32) -> Vec3 {
+        let phase = seconds * self.turns_per_second * std::f32::consts::TAU;
+        let movement = match self.swivel {
+            LightSwivel::Fixed => 0.0,
+            LightSwivel::Sweep => phase.sin() * self.arc * 0.5,
+            LightSwivel::Rotate => phase,
+        };
+        let (s, c) = (self.radians + movement).sin_cos();
+        Vec3::new(-s, -0.15, -c)
+    }
+}
+
+#[derive(Component)]
+struct AuthoredLightGlow(AuthoredLight);
 
 /// Lit lamp anchors (sole writer: [`sync_pixel_world_power_lights`]).
 #[derive(Resource, Debug, Default, Clone)]
@@ -575,6 +708,7 @@ pub(crate) struct PowerLightLayerState {
     frames_since_drape: u32,
     mesh: [Option<Handle<Mesh>>; 4],
     entity: [Option<Entity>; 4],
+    authored_glow: Vec<Entity>,
 }
 
 /// Soft disc (bright centre, clear rim) in the plane of `a` x `b`: one glow slice.
@@ -641,7 +775,7 @@ fn push_lamp(
     push_halo(out, centre, half * 5.0, [g[0], g[1], g[2], 0.55]);
     let pool_r = if building { 0.55 } else { 1.0 };
     push_pool(out, at, base, pool_r, [g[0], g[1], g[2], 0.30]);
-    anchors.push(LampAnchor { pos: centre, building, warning: look.blink });
+    anchors.push(LampAnchor { pos: centre, building, warning: look.blink, authored: None });
 }
 
 /// The two lamp books (one domain: power-light presentation).
@@ -649,6 +783,56 @@ fn push_lamp(
 pub(crate) struct PowerLampBooks<'w> {
     buildings: Res<'w, BuildingPowerLights>,
     street: Res<'w, StreetPowerLights>,
+    packages: Option<Res<'w, StudioPackageBook>>,
+}
+
+fn package_lamps(
+    package: &StudioPackage,
+    building: &BuildingPowerLight,
+    turns: u8,
+    mirror: bool,
+    ground: f32,
+    units_per_metre: f32,
+) -> Vec<LampAnchor> {
+    package.bays["lights"].as_array().into_iter().flatten().enumerate()
+        .filter_map(|(index, value)| {
+            let row: AuthoredLightRow = serde_json::from_value(value.clone()).ok()?;
+            let [x, y] = row.local_m;
+            let tile = building.lo + package.local_point(x / 4.0, y / 4.0, turns, mirror);
+            let aim = row.aim_deg.map(|degrees| {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let direction = package.local_point(-sin, cos, turns, mirror)
+                    - package.local_point(0.0, 0.0, turns, mirror);
+                LightAim {
+                    radians: (-direction.x).atan2(direction.y),
+                    swivel: row.swivel.unwrap_or(LightSwivel::Fixed),
+                    arc: row.sweep_arc_deg.unwrap_or(0.0).to_radians(),
+                    turns_per_second: row.turn_rpm.unwrap_or(0.0) / 60.0 * if mirror { -1.0 } else { 1.0 },
+                }
+            });
+            let colour = Color::from(Srgba::hex(&row.colour).ok()?);
+            Some(LampAnchor {
+                pos: p3(tile.x, tile.y, ground + row.height_m * units_per_metre),
+                building: true,
+                warning: row.active_when == LightWhen::Warning,
+                authored: Some(AuthoredLight {
+                    colour,
+                    state: building.state,
+                    active_when: row.active_when,
+                    behaviour: row.behaviour,
+                    hz: row.pulse_hz,
+                    irregularity: row.irregularity,
+                    seed: mix64(building.entity.to_bits() ^ index as u64),
+                    aim,
+                }),
+            })
+        }).collect()
+}
+
+fn clear_authored_glow(commands: &mut Commands, entities: &mut Vec<Entity>) {
+    for entity in entities.drain(..) {
+        commands.entity(entity).despawn();
+    }
 }
 
 pub(crate) fn sync_pixel_world_power_lights(
@@ -669,6 +853,7 @@ pub(crate) fn sync_pixel_world_power_lights(
             anchors.lit.clear();
         }
         state.key = None;
+        clear_authored_glow(&mut commands, &mut state.authored_glow);
         return;
     }
     let field = view.field.as_ref();
@@ -678,10 +863,11 @@ pub(crate) fn sync_pixel_world_power_lights(
         state.frames_since_drape = 0;
     }
     let key = mix64(state.ground_rev ^ books.buildings.revision.rotate_left(21) ^ books.street.revision.rotate_left(42));
-    if state.key == Some(key) {
+    if state.key == Some(key) && !books.packages.as_ref().is_some_and(|p| p.is_changed()) {
         return;
     }
     state.key = Some(key);
+    clear_authored_glow(&mut commands, &mut state.authored_glow);
 
     let mut bufs = LampBufs {
         posts: MeshBuf::default(),
@@ -695,9 +881,50 @@ pub(crate) fn sync_pixel_world_power_lights(
             continue;
         };
         let progress = stage.map_or(0.0, |s| s.progress);
-        let Some((_, roof)) = super::layers::site_vertical_extent(planned, site, progress, fp.tiles.iter(), field) else {
+        let Some((_, mut roof)) = super::layers::site_vertical_extent(planned, site, progress, fp.tiles.iter(), field) else {
             continue;
         };
+        if let Some(package) = planned.catalog_id.as_deref()
+            .and_then(|id| books.packages.as_ref()?.get(id))
+            .filter(|p| p.fits((l.hi - l.lo).as_uvec2(), planned.rotation_quarter_turns()))
+        {
+            let ground = fp.tiles.iter()
+                .filter_map(|t| field.index(t.x, t.y).map(|i| field.ground[i]))
+                .fold(f32::NEG_INFINITY, f32::max);
+            roof = ground + package.cells.iter().map(|b| b.floors).max().unwrap_or(1) as f32 * 3.0 * field.units_per_metre;
+            let fixtures = package_lamps(
+                package,
+                l,
+                planned.rotation_quarter_turns(),
+                planned.placement.as_ref().is_some_and(|p| p.mirror_x),
+                ground,
+                field.units_per_metre,
+            );
+            let warning = matches!(l.state, PowerLightState::Short | PowerLightState::Unpowered);
+            let keep_default = fixtures.is_empty() || warning && !fixtures.iter().any(|a| a.warning);
+            for fixture in fixtures {
+                let Some(authored) = fixture.authored else { continue };
+                let rgb = authored.colour.to_linear();
+                let mut glow = MeshBuf::default();
+                push_halo(&mut glow, Vec3::ZERO, 0.19, [rgb.red, rgb.green, rgb.blue, 0.75]);
+                state.authored_glow.push(commands.spawn((
+                    AuthoredLightGlow(authored),
+                    Mesh3d(meshes.add(glow.into_mesh())),
+                    MeshMaterial3d(materials.glow.clone()),
+                    Transform::from_translation(fixture.pos),
+                    Visibility::Hidden,
+                    bevy::light::NotShadowCaster,
+                    layer(),
+                    Pickable::IGNORE,
+                )).id());
+                if authored_lamp_on(authored.state, authored.active_when, LightBehaviour::Steady, 0.0) > 0.0 {
+                    lit.push(fixture);
+                }
+            }
+            if !keep_default {
+                continue;
+            }
+        }
         push_lamp(&mut bufs, &mut lit, l.centre, roof, 0.18, 0.12, lamp_look(true, l.state), true);
     }
     let pole_h = (6.0 * field.units_per_metre).clamp(0.35, 1.2);
@@ -764,7 +991,7 @@ pub(crate) fn sync_pixel_world_power_lights(
 /// Night glow strength and the warning blink, driven through the two additive materials (no
 /// remesh: the lamp meshes only rebuild when a lamp changes).
 pub(crate) fn animate_power_lamp_materials(
-    time: Res<Time<Real>>,
+    time: Option<Res<SimVisualTime>>,
     night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
     materials: Res<PowerLampMaterials>,
     mut assets: ResMut<Assets<StandardMaterial>>,
@@ -772,7 +999,7 @@ pub(crate) fn animate_power_lamp_materials(
 ) {
     let strength = lamp_night_strength(night.as_deref().map_or(0.0, |n| n.night_factor));
     let step = (strength * 20.0).round() as u8;
-    let blink = warning_blink_on(time.elapsed_secs());
+    let blink = warning_blink_on(time.as_deref().map_or(0.0, |time| time.secs));
     if *last == Some((step, blink)) {
         return;
     }
@@ -787,10 +1014,26 @@ pub(crate) fn animate_power_lamp_materials(
     }
 }
 
+fn animate_authored_light_glow(
+    time: Option<Res<SimVisualTime>>,
+    mut fixtures: Query<(&AuthoredLightGlow, &mut Transform, &mut Visibility)>,
+) {
+    let seconds = time.as_deref().map_or(0.0, |time| time.secs);
+    for (fixture, mut transform, mut visible) in &mut fixtures {
+        let level = fixture.0.level(seconds);
+        let visibility = if level > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
+        visible.set_if_neq(visibility);
+        let scale = Vec3::splat(level.sqrt());
+        if transform.scale != scale {
+            transform.scale = scale;
+        }
+    }
+}
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PowerLampLightSlot(pub u8);
 
-/// Lamp point lights: a fixed pool on the voxel layer, given to the lit lamps nearest the camera
+/// A fixed pool on the voxel layer, given to the lit lamps nearest the camera
 /// focus (re-picked every few frames), dimmed by day and off when the voxel view is.
 ///
 /// Own pool rather than `pipelines::light::LocalLightPlugin`: that pool lives in map-plane space
@@ -801,8 +1044,15 @@ pub(crate) fn sync_power_lamp_point_lights(
     cam: Res<PixelWorldCameraFrame>,
     anchors: Res<PowerLampAnchors>,
     night: Option<Res<crate::render::PowerNightDistrictPresentation>>,
-    time: Res<Time<Real>>,
-    mut slots: Query<(&PowerLampLightSlot, &mut PointLight, &mut Transform, &mut Visibility)>,
+    time: Option<Res<SimVisualTime>>,
+    mut slots: Query<(
+        Entity,
+        &PowerLampLightSlot,
+        Option<&mut PointLight>,
+        Option<&mut SpotLight>,
+        &mut Transform,
+        &mut Visibility,
+    )>,
     mut picked: Local<(u32, Vec<LampAnchor>)>,
 ) {
     if slots.is_empty() {
@@ -831,8 +1081,9 @@ pub(crate) fn sync_power_lamp_point_lights(
         let focus = p3(cam.focus.x, cam.focus.y, cam.focus_height);
         picked.1 = nearest_lit_lamps(&anchors.lit, focus, LAMP_LIGHT_POOL);
     }
-    let blink = warning_blink_on(time.elapsed_secs());
-    for (slot, mut light, mut tf, mut vis) in &mut slots {
+    let seconds = time.as_deref().map_or(0.0, |time| time.secs);
+    let blink = warning_blink_on(seconds);
+    for (entity, slot, point, spot, mut tf, mut vis) in &mut slots {
         let Some(a) = picked.1.get(slot.0 as usize).filter(|_| on) else {
             if *vis != Visibility::Hidden {
                 *vis = Visibility::Hidden;
@@ -844,15 +1095,41 @@ pub(crate) fn sync_power_lamp_point_lights(
             (false, true) => (Color::srgb(1.0, 0.80, 0.50), 3_500.0, 2.6),
             (false, false) => (Color::srgb(1.0, 0.82, 0.55), 3_000.0, 2.2),
         };
+        let (colour, lumens, range) = a.authored.map_or((colour, lumens, range), |light| {
+            (light.colour, 3_500.0 * light.level(seconds), 2.6)
+        });
         let pos = a.pos - Vec3::Y * 0.02;
         if tf.translation != pos {
             tf.translation = pos;
         }
         let intensity = lumens * night_k;
-        if light.intensity != intensity || light.color != colour || light.range != range {
-            light.intensity = intensity;
-            light.color = colour;
-            light.range = range;
+        let shadows = usize::from(slot.0) < LAMP_SHADOWED_LIGHTS;
+        if let Some(aim) = a.authored.and_then(|light| light.aim) {
+            let rotation = Transform::IDENTITY.looking_to(aim.direction(seconds), Vec3::Y).rotation;
+            if tf.rotation != rotation {
+                tf.rotation = rotation;
+            }
+            if let Some(mut light) = spot {
+                if light.intensity != intensity || light.color != colour || light.range != range {
+                    light.intensity = intensity;
+                    light.color = colour;
+                    light.range = range;
+                }
+            } else {
+                commands.entity(entity).remove::<PointLight>().insert(SpotLight {
+                    intensity, color: colour, range, shadow_maps_enabled: shadows, ..default()
+                });
+            }
+        } else if let Some(mut light) = point {
+            if light.intensity != intensity || light.color != colour || light.range != range {
+                light.intensity = intensity;
+                light.color = colour;
+                light.range = range;
+            }
+        } else {
+            commands.entity(entity).remove::<SpotLight>().insert(PointLight {
+                intensity, color: colour, range, radius: 0.05, shadow_maps_enabled: shadows, ..default()
+            });
         }
         if *vis != Visibility::Inherited {
             *vis = Visibility::Inherited;
@@ -863,18 +1140,21 @@ pub(crate) fn sync_power_lamp_point_lights(
 /// The `n` lit lamps nearest `focus`, nearest first (slot 0.. get shadows).
 #[must_use]
 pub fn nearest_lit_lamps(lit: &[LampAnchor], focus: Vec3, n: usize) -> Vec<LampAnchor> {
-    let mut out = lit.to_vec();
-    let d = |a: &LampAnchor| a.pos.distance_squared(focus);
-    let n = n.min(out.len());
-    if n == 0 {
-        return Vec::new();
-    }
-    if out.len() > n {
-        out.select_nth_unstable_by(n - 1, |a, b| d(a).total_cmp(&d(b)));
-        out.truncate(n);
-    }
-    out.sort_by(|a, b| d(a).total_cmp(&d(b)));
-    out
+    let aimed = |a: &LampAnchor| a.authored.is_some_and(|light| light.aim.is_some());
+    let (mut spots, mut points): (Vec<_>, Vec<_>) = lit.iter().copied().partition(aimed);
+    let distance = |a: &LampAnchor| a.pos.distance_squared(focus);
+    let nearest = |rows: &mut Vec<LampAnchor>, limit: usize| {
+        if rows.len() > limit {
+            rows.select_nth_unstable_by(limit, |a, b| distance(a).total_cmp(&distance(b)));
+            rows.truncate(limit);
+        }
+        rows.sort_by(|a,b|distance(a).total_cmp(&distance(b)));
+    };
+    nearest(&mut spots, SPOT_BUDGET.min(n));
+    nearest(&mut points, n - spots.len());
+    // The first two selected slots own the shared shadow budget.
+    spots.extend(points);
+    spots
 }
 
 /// Registers the lamp books, publishers and the voxel lamp layer.
@@ -892,7 +1172,7 @@ impl Plugin for PowerLightsPlugin {
                     publish_building_power_lights.in_set(super::PixelWorldViewSet::BuildingSupply),
                     publish_street_power_lights.after(super::roads::publish_pixel_world_road_surface),
                     sync_pixel_world_power_lights,
-                    (animate_power_lamp_materials, sync_power_lamp_point_lights),
+                    (animate_power_lamp_materials, animate_authored_light_glow, sync_power_lamp_point_lights),
                 )
                     .chain()
                     .in_set(super::PixelWorldViewSet::Layers)
@@ -903,6 +1183,67 @@ impl Plugin for PowerLightsPlugin {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn authored_behaviours_and_supply_gates_follow_studio() {
+        use LightBehaviour::*;
+        use LightWhen::{Running, Warning};
+        use PowerLightState::*;
+        assert_eq!(authored_lamp_on(Powered, Running, Steady, 0.25), 1.0);
+        assert_eq!(authored_lamp_on(Dark, Running, Steady, 0.25), 0.0);
+        assert_eq!(authored_lamp_on(Short, Running, Steady, 0.25), 0.35);
+        assert_eq!(authored_lamp_on(Unpowered, Running, Steady, 0.25), 0.0);
+        for supply in [Short, Unpowered] {
+            assert_eq!(authored_lamp_on(supply, Warning, Blink, 0.25), 1.0);
+            assert_eq!(authored_lamp_on(supply, Warning, Blink, 0.75), 0.0);
+        }
+        assert_eq!(authored_lamp_on(Powered, Warning, Blink, 0.25), 0.0);
+        assert_eq!(authored_lamp_on(Powered, Running, Pulse, 0.0), 1.0);
+        assert_eq!(authored_lamp_on(Powered, Running, Pulse, 0.5), 0.0);
+        let flicker = AuthoredLight {
+            colour: Color::WHITE, state: Powered, active_when: Running,
+            behaviour: Flicker, hz: 1.0, irregularity: 1.0, seed: 5, aim: None,
+        };
+        assert!((0..120).any(|step| flicker.level(step as f32 / 12.0) < 1.0));
+    }
+
+    #[test]
+    fn authored_anchor_and_beam_follow_each_quarter_turn() {
+        let package = StudioPackage {
+            bays: serde_json::json!({"lights": [{
+                "local_m": [2.0, 6.0], "height_m": 4.0, "colour": "#fedcba",
+                "active_when": "Running", "behaviour": "Steady", "pulse_hz": 1.0,
+                "irregularity": 0.0, "aim_deg": 0.0, "swivel": "Fixed"
+            }]}),
+            cells: Vec::new(),
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout { size: UVec2::new(4, 8), spans: vec![] },
+            size: UVec2::new(4, 8),
+            masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
+            uv: [Vec2::ZERO; 4],
+        };
+        let building = BuildingPowerLight {
+            entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::new(10.0, 20.0),
+            hi: Vec2::new(11.0, 22.0), state: PowerLightState::Powered, shell_key: 0,
+        };
+        let expected = [
+            (Vec2::new(0.125, 0.375), Vec3::NEG_Z),
+            (Vec2::new(1.625, 0.125), Vec3::NEG_X),
+            (Vec2::new(0.875, 1.625), Vec3::Z),
+            (Vec2::new(0.375, 0.875), Vec3::X),
+        ];
+        for (turns, (offset, facing)) in expected.into_iter().enumerate() {
+            let fixtures = package_lamps(&package, &building, turns as u8, false, 3.0, 0.25);
+            let fixture = fixtures[0];
+            assert_eq!(nearest_lit_lamps(&[fixture; 7], Vec3::ZERO, LAMP_LIGHT_POOL).len(), SPOT_BUDGET);
+            let tile = building.lo + offset;
+            assert_eq!(fixture.pos, p3(tile.x, tile.y, 4.0));
+            let aim = fixture.authored.unwrap().aim.unwrap();
+            let actual = aim.direction(0.0);
+            assert!((Vec3::new(actual.x, 0.0, actual.z) - facing).length() < 1e-5);
+        }
+    }
+
     #[test]
     fn window_output_tracks_building_supply() {
         use super::PowerLightState::*;
@@ -1085,12 +1426,16 @@ mod tests {
 
     #[test]
     fn point_lights_go_to_nearest_lamps_nearest_first() {
-        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false };
+        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, authored: None };
         let lit: Vec<_> = [9.0, 1.0, 5.0, 3.0, 7.0].map(a).to_vec();
         let got = nearest_lit_lamps(&lit, Vec3::ZERO, 3);
         let xs: Vec<f32> = got.iter().map(|l| l.pos.x).collect();
         assert_eq!(xs, vec![1.0, 3.0, 5.0]);
         assert!(nearest_lit_lamps(&lit, Vec3::ZERO, 0).is_empty());
         assert_eq!(nearest_lit_lamps(&lit, Vec3::ZERO, 50).len(), 5);
+        let overflow: Vec<_> = (0..LAMP_LIGHT_POOL + 1).map(|x| a(x as f32)).collect();
+        let picked = nearest_lit_lamps(&overflow, Vec3::ZERO, LAMP_LIGHT_POOL);
+        assert_eq!(picked.len(), LAMP_LIGHT_POOL);
+        assert_eq!(picked.last(), overflow.get(LAMP_LIGHT_POOL - 1));
     }
 }

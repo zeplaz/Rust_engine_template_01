@@ -192,7 +192,12 @@ pub fn apply_start_auto_supply_policy_system(
 fn insert_default_faction_start_if_absent(
     mut commands: Commands,
     existing: Option<Res<FactionStartConfig>>,
+    launch: Option<Res<crate::engine::launch_args::EngineLaunchArgs>>,
 ) {
+    // Isolation test scenes (buildread, city, fire, weather, water) start without armies.
+    if launch.is_some_and(|l| !l.test_scene.seeds_faction_forces()) {
+        return;
+    }
     if existing.is_none() {
         if let Some(cfg) = FactionStartConfig::load_default() {
             commands.insert_resource(cfg);

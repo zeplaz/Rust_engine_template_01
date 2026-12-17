@@ -135,7 +135,8 @@ impl Plugin for EnginePlugin {
             .add_plugins(crate::systems::water::WaterSimPlugin)
             .add_plugins(crate::research::ResearchCapabilityPlugin)
             .add_plugins(crate::scenario::DamFloodPlugin)
-            .add_plugins(crate::scenario::water_lab::WaterLabPlugin);
+            .add_plugins(crate::scenario::water_lab::WaterLabPlugin)
+            .add_plugins(crate::scenario::studio_plot::StudioPlotPlugin);
         configure_chunk_environment_sets(app);
         #[cfg(any(debug_assertions, feature = "sim_dump"))]
         app.add_plugins(crate::dev::SimRunDumpPlugin);

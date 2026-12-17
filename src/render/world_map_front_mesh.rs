@@ -57,7 +57,8 @@ use bevy::ecs::system::SystemParam;
 
 /// Above the network ribbons (1.04); below nothing the player needs to click.
 pub const FRONT_Z: f32 = 1.10;
-const TERRITORY_Z: f32 = 1.05;
+/// Territory wash and hatch: the lowest front layer (the voxel view drapes it on the ground).
+pub(crate) const TERRITORY_Z: f32 = 1.05;
 const ZOC_Z: f32 = 1.06;
 const THEATER_Z: f32 = 1.08;
 const DRONE_AO_Z: f32 = 1.09;

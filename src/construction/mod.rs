@@ -13,6 +13,7 @@ mod build_tool_authority;
 mod build_toolbox;
 mod building_catalog;
 pub mod building_definitions;
+pub(crate) mod studio_entrance;
 pub mod footprint_tile_instances;
 mod map_egui_projection;
 mod map_pick_params;

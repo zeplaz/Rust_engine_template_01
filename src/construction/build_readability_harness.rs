@@ -117,7 +117,11 @@ pub fn seed_build_readability_harness_once(
     world_mode.kind = WorldPresentationKind::PixelWorld3D;
 
     // Optional silhouette: checked-in grammar/pilot massing fixture (presentation only).
-    studio.load_from_path(STUDIO_MASSING_CHECKED_IN_FIXTURE_REL);
+    // A design already loaded at startup (Artist Studio "Test in game" via
+    // RUST_ENGINE_STUDIO_MASSING) wins: replacing it would test the fixture, not the design.
+    if !studio.is_active() {
+        studio.load_from_path(STUDIO_MASSING_CHECKED_IN_FIXTURE_REL);
+    }
 
     bevy::log::info!(
         "buildread: seeded pilot={} catalog_id={} footprint={}x{} non_rect={}",

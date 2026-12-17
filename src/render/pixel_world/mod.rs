@@ -33,6 +33,7 @@ mod ground_scar;
 mod yards;
 mod measure;
 mod layers;
+pub(crate) mod studio_package;
 mod fire;
 mod power;
 pub mod power_lights;
@@ -146,7 +147,11 @@ impl Plugin for PixelWorldViewPlugin {
         app.insert_resource(PixelWorldCulling::from_env());
         app.init_resource::<layers::PixelWorldSitePickBoxes>();
         app.init_resource::<roads::PixelWorldRoadSurface>();
-        app.add_plugins(power_lights::PowerLightsPlugin);
+        app.init_resource::<studio_package::StudioPackageBook>()
+            .add_systems(PostUpdate, studio_package::refresh_packages
+                .before(PixelWorldViewSet::BuildingSupply)
+                .before(PixelWorldViewSet::Layers))
+            .add_plugins(power_lights::PowerLightsPlugin);
         app.add_plugins((
             water_gpu::PixelWorldWaterGpuPlugin,
             ground_material::PixelWorldGroundMaterialPlugin,

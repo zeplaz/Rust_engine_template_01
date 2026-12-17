@@ -423,6 +423,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_trucks::dump_truck_track_section,
                         super::sim_run_dump_trucks::dump_truck_stuck_section,
                         super::sim_run_dump_rail::dump_rail_track_section,
+                        dump_studio_package,
                         super::sim_run_dump_power::dump_power_section,
                         super::sim_run_dump_power::dump_power_flow_section,
                         super::sim_run_dump_power::dump_power_stages_section,
@@ -445,6 +446,7 @@ impl Plugin for SimRunDumpPlugin {
                     super::sim_run_dump_power_lights::dump_power_lights_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
+                    dump_day_clock.in_set(SimDumpSet).after(arm_sim_dump),
                     super::sim_run_dump_front::dump_front_supply_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
@@ -487,5 +489,59 @@ impl Plugin for SimRunDumpPlugin {
                     r::flush_sim_run_dump.after(SimDumpSet),
                 ),
             );
+    }
+}
+
+fn dump_studio_package(
+    arm: Res<SimDumpArm>,
+    packages: Option<Res<crate::render::pixel_world::studio_package::StudioPackageBook>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due { return; }
+    if let Some(packages) = packages {
+        dump.put_value("studio_package", serde_json::json!(packages.reports));
+    }
+}
+
+/// Section `day_clock`: the game clock the HUD, sun and lamps read, so a capture can prove which
+/// hour it shows (e.g. after the Studio plot's accelerated feed startup).
+fn dump_day_clock(
+    arm: Res<SimDumpArm>,
+    clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due { return; }
+    if let Some(clock) = clock {
+        dump.put_value("day_clock", day_clock_section(&clock));
+    }
+}
+
+fn day_clock_section(clock: &crate::systems::sim_control::SimDayClock) -> serde_json::Value {
+    serde_json::json!({
+        "clock_secs_of_day": clock.clock_secs() % crate::systems::sim_control::SIM_DAY_SECS,
+        "day": clock.day(),
+        "day_length_secs": clock.day_length_secs(),
+    })
+}
+
+#[cfg(test)]
+mod day_clock_tests {
+    use super::day_clock_section;
+    use crate::systems::sim_control::SimDayClock;
+
+    #[test]
+    fn day_clock_section_reports_the_face_reading() {
+        // 2 h day: 50 min of sim time after the 08:00 start is 18:00 on day 1.
+        let clock = SimDayClock::at(3_000_000_000, 7_200);
+        let v = day_clock_section(&clock);
+        // The 08:00 start (1/3 day) is not exact in f64; the face reading truncates.
+        let secs = v["clock_secs_of_day"].as_u64().unwrap();
+        assert!(secs.abs_diff(18 * 3600) <= 1, "{secs}");
+        assert_eq!(v["day"], 1);
+        assert_eq!(v["day_length_secs"], 7_200);
+        // 18 h later: 12:00 on day 2.
+        let v = day_clock_section(&SimDayClock::at(3_000_000_000 + 5_400_000_000, 7_200));
+        assert!(v["clock_secs_of_day"].as_u64().unwrap().abs_diff(12 * 3600) <= 1);
+        assert_eq!(v["day"], 2);
     }
 }

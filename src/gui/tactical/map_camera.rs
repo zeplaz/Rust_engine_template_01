@@ -458,6 +458,8 @@ fn test_scene_zoom(test_scene: Option<Res<ActiveTestScene>>) -> f32 {
             }
             TestScene::Visual | TestScene::VfxSandbox => 2.1,
             TestScene::City | TestScene::BuildReadability => 2.1,
+            // 64² plot: close enough to read storeys and the row of copies.
+            TestScene::StudioPlot => 3.0,
             TestScene::None => 1.0,
         })
         .unwrap_or(1.0)

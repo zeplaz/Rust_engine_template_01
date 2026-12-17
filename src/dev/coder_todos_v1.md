@@ -2,7 +2,7 @@
 
 **2026-12-16 · master · Rust + Bevy 0.20** · [Rules](../../AGENTS.md) · [Index](codebase_index_v1.md) · [Programs](development_plan_index.md) · [Testing](../../docs/TESTING.md) · [Done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)
 
-The grid owner reviews **PG-20** first. Wave 1 now needs outside evidence or review. Continue independent work in later waves while those gates remain open. The December 10 power note put playchecks on hold after a freeze. The [flood handoff](handoff/flood_aftermath.md) records a December 12 run. OPS-WATCH reconciles the hold before the next power capture.
+**Top priority (operator 2026-12-17): [Studio ingest](plan_studio_engine_ingest_v1.md#priority-todo).** Every Studio feature missing in game sits at the top of waves 1–4: SEI cards plus APS-PROMO-MASK, FB-3 (wave 1), APS-PROMO-DOOR, APS-TAG-SIM, FB-4, FB-5 (wave 2) and SEI-8 (wave 3). Start SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT and SEI-1 now (SEI-0 decided 12-17); SEI-CLEAR, APS-PROMO-MASK and FB-3 need decisions. Alongside that, the grid owner reviews **PG-20**. Wave 1 now needs outside evidence or review. Continue independent work in later waves while those gates remain open. The December 10 power note put playchecks on hold after a freeze. The [flood handoff](handoff/flood_aftermath.md) records a December 12 run. OPS-WATCH reconciles the hold before the next power capture.
 
 Print one complete ticket with `node tools/validators/ticket_board.mjs PG-20`. Check the whole board with `node tools/validators/ticket_board.mjs`. IDs preserve program numbers. SAVE-8, TOWN-9, MAP-7 and WARN-24 refer to the old residual list. FEAT-* refers to the separate missing-feature list. AD-6-8 combines AD-6/8. DX-7 also covers DR-DEST-UNITSHELL.
 
@@ -27,7 +27,7 @@ These are design gates. Define the producer, consumers, ownership, message or re
 | Power attachment, service, repair and construction intents | PG-20, PG-6, PG-SAMPLE, LV-GRADE, D-7 |
 | Factory activity, damage priority, operating effects and representative actors | FB-1, FB-3, FB-6 |
 | Road position, queue continuity, bay transitions and visibility | TRK-1 |
-| Artist Studio masks and door spans, civic growth and the shared day clock | APS-PROMO-MASK, APS-PROMO-DOOR, TOWN-CIVIC, TIME-DAY |
+| Artist Studio package, rotation, pad clearing, masks and door spans, civic growth and the shared day clock | SEI-0, SEI-CLEAR, APS-PROMO-MASK, APS-PROMO-DOOR, APS-TAG-SIM, TOWN-CIVIC, TIME-DAY |
 | Clock, active sets, conservation and deterministic stepping | PH-1, PH-3, PH-4, PH-6, PH-RIGID |
 | Chunk lifetime, residency, generation, overview, saves, GPU pages, routing and atmosphere | WS-1, WS-2, WS-3, WS-4, WS-5, WS-6, WS-7, WS-8, GPU-TERRAIN |
 | Rail reservations, network loads, shipping transfers and production ownership | RL-4, RL-7, SHIP, DEFER-RESTOCK |
@@ -58,12 +58,12 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 
 ## Wave directory
 
-- [Wave 1](#wave-1) · Power ownership and independent checks · OPS-WATCH, PG-20, PG-11, UI-7, FA-PAUSE, RL-10
-- [Wave 2](#wave-2) · Grid baseline, feedback and truck contracts · PG-13, PG-14, TRK-1, ROOM-1, AD-9, AD-11, DR-3, PERF-DAM, DAM-LOOK, AIR-STILLS
-- [Wave 3](#wave-3) · Fuel evidence and truck queues · PG-16, TRK-2
-- [Wave 4](#wave-4) · Overload, lights, recovery and road contact · PG-17, PG-18, PG-19, TRK-3
-- [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-5, FA-7, DF-WATER, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2, FB-3
-- [Wave 6](#wave-6) · Operating effects and long-run checks · FB-4, FB-5, FB-6, TRK-4, FA-6, DF-LONG, RD-10, TY-3
+- [Wave 1](#wave-1) · Power ownership and independent checks · SEI-0, SEI-CLEAR, SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT, APS-PROMO-MASK, FB-3, OPS-WATCH, PG-20, PG-11, UI-7, FA-PAUSE, RL-10
+- [Wave 2](#wave-2) · Grid baseline, feedback and truck contracts · SEI-1, SEI-PLOT-STRIKE, APS-PROMO-DOOR, APS-TAG-SIM, FB-4, FB-5, PG-13, PG-14, TRK-1, ROOM-1, AD-9, AD-11, DR-3, PERF-DAM, DAM-LOOK, AIR-STILLS
+- [Wave 3](#wave-3) · Fuel evidence and truck queues · SEI-YARD, SEI-TWILIGHT, SEI-CLOCK, SEI-2, SEI-3, SEI-8, PG-16, TRK-2
+- [Wave 4](#wave-4) · Overload, lights, recovery and road contact · SEI-4, SEI-6P, PG-17, PG-18, PG-19, TRK-3
+- [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-5, FA-7, DF-WATER, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2
+- [Wave 6](#wave-6) · Operating effects and long-run checks · FB-6, TRK-4, FA-6, DF-LONG, RD-10, TY-3
 - [Wave 7](#wave-7) · Yards, rail blocks and visual checks · FB-7, RL-2, TY-1, TY-4, TY-5, SAVE-8, WATER-LAB, LOD-HALO, SHORE, FB-8, FIRE-DIAL, F7-F8, RND-02
 - [Wave 8](#wave-8) · Clock and bounded subsystem work · PH-1, TY-LOTS, RL-1, DX-3, U-3, APS-V1, FEAT-13
 - [Wave 9](#wave-9) · Active fields, vehicles and town display · PH-3, RL-3, DX-4, U-4, U-5, TOWN-9
@@ -75,8 +75,8 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 15](#wave-15) · Overview, persistence and utilities · WS-4, WS-5, WS-8, MAP-7, FEAT-15
 - [Wave 16](#wave-16) · World consumers and power sample · WS-6, WS-7, FEAT-16, FEAT-17, PG-SAMPLE
 - [Wave 17](#wave-17) · Scale gate and plan reviews · WS-9, REV-WATER, REV-STAND, REV-SENSORY, REV-FRONT, REV-DAMAGE, REV-IO, REV-WSS, REV-PERF, REV-ART
-- [Wave 18](#wave-18) · Proposals, operator checks and baseline · DR-7, LV-GRADE, SHIP, D-7, APS-GRAM-P3-002, APS-PROMO-LIGHT, APS-PROMO-MASK, APS-PROMO-GRAM, APS-PROMO-SCALE, TOWN-CIVIC, APS-VEH-SHEETS, TIME-DAY, APS-BUB-LOAD, APS-BUB-DMG, RD-LINE, VD-1, PT-6, CS-0
-- [Wave 19](#wave-19) · Conditional work and deferrals · APS-PROMO-DOOR, APS-TAG-SIM, CIVIC-SCENE, DR-5, CS-1, WH-V2, J-3, WARN-24, EXEC-05, DEFER-BOOKS, DEFER-RESTOCK, W5, GPU-TERRAIN, PH-RIGID, DR-DEST-PVS, DR-DEST-HIZ, DR-DEST-MESHSHADER, DX-7
+- [Wave 18](#wave-18) · Proposals, operator checks and baseline · DR-7, LV-GRADE, SHIP, D-7, APS-GRAM-P3-002, APS-PROMO-LIGHT, APS-PROMO-GRAM, APS-PROMO-SCALE, TOWN-CIVIC, APS-VEH-SHEETS, TIME-DAY, APS-BUB-LOAD, APS-BUB-DMG, RD-LINE, VD-1, PT-6, CS-0
+- [Wave 19](#wave-19) · Conditional work and deferrals · CIVIC-SCENE, DR-5, CS-1, WH-V2, J-3, WARN-24, EXEC-05, DEFER-BOOKS, DEFER-RESTOCK, W5, GPU-TERRAIN, PH-RIGID, DR-DEST-PVS, DR-DEST-HIZ, DR-DEST-MESHSHADER, DX-7
 - [Wave 20](#wave-20) · Interchange and terrain boundaries · J-6, DR-8, CS-2
 - [Wave 21](#wave-21) · Presentation boundary review · DR-6, CS-3
 - [Wave 22](#wave-22) · Simulation boundary review · DR-9, CS-4
@@ -89,6 +89,99 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 ## Wave 1
 
 Power ownership and independent checks
+
+### [SEI-0] Define the Studio package and placed-site rotation contract
+- **Track:** A | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
+- **Decision (2026-12-17):** Operator adopted. (1) Rotation: no new component. `PlannedSite.placement` already stores `CommittedPlacementSnapshot.rotation_quarter_turns`, written once by `commit_construction_site` from the commit event. Readers take `quarter_turns` from it (absent = 0). Fix the two gaps: the save overlay restores with `placement: None`, so it loses rotation; the studio plot commits with `placement: None`. (2) Package link by convention: `assets/buildings/studio/<catalog_id>/building_bays.json`. No new key on the catalog row and no change to `BuildingDefinitionFile`, so the simulation never sees package data and no path can be a machine path. A render-side `StudioPackageBook` keyed by `catalog_id` loads it; a missing package means engine geometry; an invalid one is logged once and falls back. (3) Lift the 4-floor cap for package heights only, up to 12 storeys; pick and shadows follow. (4) Brownout = `PowerLightState::Short`. (5) Shared 24-light pool, 4 spot slots, 2 shadowed.
+- **Resume when:** SEI-ROT and SEI-1 land. Then move this card to the done log.
+- **Subsystem Scope:** `src/construction/construction_pipeline.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/construction_pipeline.rs`, `src/strategic/site/parametric.rs`, `src/strategic/site/events.rs` → `pub fn execute_construction_plans_system(`
+- **Hard Constraints (Bevy 0.20):** Design gate. The construction funnel is the only placement writer. Render reads the package and the simulation never does. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Top priority (operator 2026-12-17). Name the owner, readers and failure behaviour: a missing or invalid package falls back to engine geometry and is logged once. Issued SEI-ROT and SEI-1; SEI-2, SEI-3, SEI-4 and SEI-6P build on them. Trade-off: what the artist sees is what plays, at the cost of one render-side book. Play check: one row placed at four rotations in `--test studio` keeps its door and lights on the same faces.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-CLEAR] Clear the Studio pad through the stand owner
+- **Track:** A | **Wave:** 1 | **Status:** [PROPOSED] | **Depends On:** None
+- **Decision needed:** Recommend that the plot spawns one pad entity carrying a cleared area, and that `stand_works_clearing_system` stays the only stand writer. It already clears staging areas and access tracks for entities without a footprint (depot yards). Option A reuses `SiteStagingArea` if its other readers ignore an ownerless pad. Option B adds a `StandClearArea` marker that the same system reads. Prefer B if any logistics reader treats a staging area as a depot.
+- **Subsystem Scope:** `src/systems/ecology/stand_works.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/systems/ecology/stand_works.rs`, `src/scenario/studio_plot.rs` → `pub fn stand_works_clearing_system(`
+- **Hard Constraints (Bevy 0.20):** Design gate. No second writer to `ChunkCellStand`. No scenario-specific code in ecology. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator gap 2026-12-17: grass and scrub stay on the pad. Placed buildings clear only their own ground and access track. List the readers of `SiteStagingArea`, choose A or B and name the B slice and its test. Play check: the whole pad reads as bare ground, and the slots' edges stay visible.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib stand_works
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-PLOT-POWER] Power the Studio plot: served, brownout and idle copies
+- **Track:** B | **Wave:** 1 | **Status:** [OPEN] | **Depends On:** None
+- **Integration 12-17:** Two rows and separate gas/wind feeds use actual dispatch. Fast-forward ends on plant output or after 1,200 steps. Compare served, short and unattached copies on an unranked high-demand row. A priority-shed load can skip Short. See [implementation review](plan_studio_engine_ingest_v1.md#implementation-review-2026-12-17).
+- **Verification 12-17:** [Studio handoff](handoff/studio_ingest_2026-12-17.md) tracks SEI-PLOT-POWER, NIGHT, ROT, 1–4 and entrance work. 28 focused Rust and 17 Python tests passed. Refinery playcheck recorded 1 powered, 1 short and 2 unpowered. Verify the three courtyard shots and promoted driveway before closing.
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs`, `src/scenario/hookup_grid.rs`, `src/render/pixel_world/power_lights.rs` → `pub fn seed_studio_plot_sites_system(`
+- **Hard Constraints (Bevy 0.20):** Commit through `CommitConstructionSiteEvent` and `PowerLineRequest` only, as `hookup_grid.rs` does. Never write `PowerFlowBook` or light state. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator gap 2026-12-17. Add a generator and a line on the pad. Show three more built copies: served on a full feed, brownout behind a feed short of its demand (`building_light_from_flow` returns `Short`), and idle (built, unattached). Lay the slots in two rows so wide footprints keep every state. Commit every copy with a placement (`parametric_placement_snapshot`) and an optional `quarter_turns` from `studio_plot.json`, per SEI-0. Record each copy's `PowerLightState` in the run log. Test: slot layout and the state plan. Play check: the three states read apart at play zoom.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-NIGHT] Let a test set the time of day
+- **Track:** B | **Wave:** 1 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/systems/sim_control.rs` | **Edit Scope:** `src/systems/sim_control.rs`, `src/scenario/scenario_steps.rs`, `src/scenario/script_host.rs`
+- **Contract / Entry Points:** `src/systems/sim_control.rs`, `src/scenario/scenario_steps.rs`, `src/scenario/script_host.rs` → `pub fn advance(&mut self, sim_time_micros: u64, day_length_secs: u64)`
+- **Hard Constraints (Bevy 0.20):** Sim control stays the only clock writer (`publish_sim_day_clock`). Apply the request before AdvanceSimTick and re-anchor `SimDayClock` like the day-length change. Leave the save overlay to CLOCK-BOUNDARY. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator gap 2026-12-17: night needs the clock to be settable from the test. Add one time-of-day request and a `SetTimeOfDay { secs }` scenario step beside `SetDayLength`. The Studio plot sends it in SEI-PLOT-STRIKE. Test: setting 22:00 makes `sim_map_daylight_factor` read night and keeps the day count. Play check: lamps light at the first frame of a night run.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib day_cycle_tests
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-ROT] Keep placed-building rotation through save and the Studio plot
+- **Track:** B | **Wave:** 1 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/io/save/construction_sites_overlay.rs` | **Edit Scope:** `src/io/save/construction_sites_overlay.rs`, `src/strategic/site/components.rs`
+- **Contract / Entry Points:** `src/io/save/construction_sites_overlay.rs`, `src/strategic/site/components.rs`, `src/construction/parametric_commit.rs` → `pub fn try_hydrate_construction_sites_on_bundle_dir(`
+- **Hard Constraints (Bevy 0.20):** SEI-0 contract. `PlannedSite.placement` stays the one stored rotation, written only at commit. Restore through `CommitConstructionSiteEvent` with a placement built by `parametric_placement_snapshot`. Legacy saves without the field load at rotation 0. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Add `#[serde(default)] quarter_turns` and `mirror_x` to `SavedConstructionSite`; write them on save and restore a placement on load. Add one read helper on `PlannedSite` (absent placement = 0) for render readers. The studio plot passing a placement belongs to SEI-PLOT-POWER. Test: save and load a site at each of four rotations, and a legacy row without the field. Play check: a rotated building keeps its facing after save and load.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction_sites_overlay
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [APS-PROMO-MASK] Define the studio bay-mask adapter
+- **Track:** A | **Wave:** 1 | **Status:** [PROPOSED] | **Depends On:** None
+- **Decision (2026-12-17):** B slice BAY-MASK after PG-17. A render asset loader validates artist_bays_v1 and all three maps once per catalog revision. Index by exported cell column and local row 4 × floor + face, with a separate roof row. Convert local +y toward street to footprint depth and rotate geometry once. power_lights selects the map, build_site samples it. Fall back to proxy strips for absent or invalid packages. Test four rotations, all power states and damage priority.
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `src/render/pixel_world/power_lights.rs` → `fn build_site(` · `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** Design gate. Attach to `RepresentationResult` and the existing site mesh. No parallel extraction and no second light writer. Presentation only.
+- **Acceptance & Verification Gate:** Moved to wave 1 at operator priority (2026-12-17); PG-17 is no longer a blocker. Retake the PG-17 night still with the SEI-4 plot still. Studio exports `building_bays.json` (`artist_bays_v1`) with three emission lookups indexed by bay, face and floor. The engine draws proxy strips. Define the loader, the local-to-site rotation, the fallback when no package exists and which system owns the lookup. Name the B slice and its test. Trade-off and play check: lit windows follow the real facade without hiding damage.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [FB-3] Define operating state and building emitters
+- **Track:** A | **Wave:** 1 | **Status:** [PROPOSED] | **Depends On:** FB-1
+- **Decision (2026-12-17):** Use one FB-1 site snapshot and a presentation-only Exhaust domain on the shared quad backend. Use placed model-local metres, Y up, with the same pivot and quarter-turn transform as the mesh, exactly once. Key by catalog and outlet ID. Missing anchor or rating suppresses emission. Incident smoke wins. Verify rotation, load, pause and shutdown without obscuring roads.
+- **Review:** [Operating effects](plan_slice_c_sensory_v1.md#operating-effects) specifies the proposed source mapping, outlet records and presentation ownership. Runtime work remains gated.
+- **Resume when:** The FB-1 writer is adopted, site joins and ratings are verified and FB-5 proves one exported outlet against a placed mesh. The domain is a design choice, not a registered backend.
+- **Subsystem Scope:** `src/presentation/mod.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/presentation/mod.rs`, `src/render/particle_domains/mod.rs`, `src/render/pixel_world/layers.rs` → `fn sync_plant_visual_from_mfg(mut q: Query<(&ManufacturingNode, &mut VisualActionState)>)`
+- **Hard Constraints (Bevy 0.20):** Design gate. Presentation only: never feed exhaust into fire, fuel or atmosphere simulation. No second visual writer. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Follow [operating effects](plan_slice_c_sensory_v1.md#operating-effects). Publish one operating level per site from manufacturing throughput, power dispatch and dam turbine flow. Define the per-row emitter table (stack smoke, pipe steam, cooling-tower vapour, vent heat, flare) with local anchors, base rate and colour, scaled by load and bent by wind. Add an exhaust domain to `ParticleDomainId`. Name the B slice (FB-4) and the Studio export (FB-5). Trade-off and play check: plume strength reads as load without hiding the work area.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib presentation::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
 
 ### [OPS-WATCH] Check machine stability before capture
 - **Track:** C | **Wave:** 1 | **Status:** [WATCH] | **Depends On:** None
@@ -177,6 +270,89 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 2
 
 Grid baseline, feedback contract and capture review
+
+### [SEI-1] Load, validate and promote Studio packages
+- **Track:** B | **Wave:** 2 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world`, `src/dev`, `tools/mcp/python/rust_engine_mcp`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `tools/mcp/python/rust_engine_mcp/game_test.py` → `fn build_site(`
+- **Hard Constraints (Bevy 0.20):** Render-side loader only, under the SEI-0 contract. Attach to the existing site mesh and `RepresentationResult`. No parallel extraction. No machine paths in catalog rows. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Load `StudioPackageBook` from `assets/buildings/studio/<catalog_id>/` (SEI-0 convention, no catalog key) once per catalog revision and validate `artist_bays_v1` and its masks. Add a promote tool that copies `exports/study_*` to `assets/buildings/studio/<row>/`. Add a `dump_studio_package` section listing each field as read, ignored or fallback. Studio *Test in game* turns the loader rows to **Reads**. Play check: the promoted row loads in `--test studio` with no **Problem** rows.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-PLOT-STRIKE] Strike one Studio copy and run the plot at night
+- **Track:** B | **Wave:** 2 | **Status:** [OPEN] | **Depends On:** SEI-PLOT-POWER, SEI-NIGHT
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs`, `src/construction/blast.rs` → `pub fn seed_studio_plot_sites_system(`
+- **Hard Constraints (Bevy 0.20):** Push one `BlastIntent` into `BlastIntentQueue` (the combat and tools ingress drained by `execute_blast_intents_system`). Never write site integrity directly. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator gap 2026-12-17: a damaged copy needs a real strike. Strike a built copy once it is complete, with radius and damage from a `warheads_v1.ron` id in `studio_plot.json`. Keep neighbours outside 1.35 × radius. Send the SEI-NIGHT request when the plot file asks for night. Test: strike placement and spacing. Play check: the damaged copy shows the same rubble stage as the Studio preview.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [APS-PROMO-DOOR] Reserve multi-bay entrances from studio door spans
+- **Track:** A | **Wave:** 2 | **Status:** [PROPOSED] | **Depends On:** APS-PROMO-MASK
+- **Decision (2026-12-17):** Use the same validated CPU bay layout before rotation. Reserve the entire contiguous ground-floor span on the street face. Reject blocked, corner-crossing or overlapping spans. Prefer the authored primary if available, then nearest frontage centre and stable bay index. Keep the legacy single column only for missing packages. Flag invalid painted spans for revision. Verify a clear approach at all rotations.
+- **Subsystem Scope:** `src/construction/procedural/footprint_grid.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/procedural/footprint_grid.rs` → `pub fn street_facing_door_column(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Construction stays in its single execute funnel. Preview never mutates gameplay.
+- **Acceptance & Verification Gate:** Studio `entrance_review` reports the indexed door span and blocked bays. The engine picks one street door column. Reuse the APS-PROMO-MASK adapter. Define how a painted multi-bay entrance reserves its span and resolves competing openings. Check frontage and circulation against [urban rooms](plan_town_growth_v1.md#urban-rooms). Play check: the entrance faces the street at the painted span.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::procedural::footprint_grid::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [APS-TAG-SIM] Decide what studio use tags drive in the game
+- **Track:** A | **Wave:** 2 | **Status:** [PROPOSED] | **Depends On:** APS-PROMO-MASK
+- **Decision needed:** Recommend that tags stay authoring data until APS-PROMO-MASK adopts a package adapter, and then feed catalog-level values only, never per-bay sim state: Utility room floor share scales `power_consumption` (power owner), Workshop scales `workers_required` (`facility_inputs.rs`), Storage raises the site's output buffer above `OUTPUT_BUFFER_CAP` (`resource_flow.rs`, today one global constant), Reinforced raises the column integrity floor (`SiteColumnIntegrity`, construction). Each needs its domain owner's yes; an unanswered domain keeps its tag inert. Sources: `study_plan.py` `TAG_TARGETS`, [Studio review §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/economy/facility_inputs.rs`, `src/economy/resource_flow.rs` → `fn file_to_definition(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Studio writes its package only. No second writer for power demand, labour or buffers: tags adjust catalog inputs the existing owners already read. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Trace (2026-12-17): Studio paint → `Study.zones` → `building_bays.json` `cells[].zone` and `usage_tags` (floor m², share, target) → nothing in `src/` reads the package. All four tags (Utility room, Storage, Workshop, Reinforced) have no game effect; `power_review` already warns that markers add no demand. Record the decision, invariant and failure behaviour per tag, then issue B/C cards per adopted domain. Player agency: tags give artists a lever on demand only through the catalog the player already sees. Play check: a Workshop-heavy import asks its town for more workers on the plant card.
+
+
+| Tag | Studio | Export | Game reads | Would drive (owner) | Status |
+|---|---|---|---|---|---|
+| Utility room | `Study.zones`, plan tint | `cells[].zone`, `usage_tags` | Nothing | `power_consumption` → PowerFlowBook demand (power) | No effect. `power_review` warns |
+| Workshop | same | same | Nothing | `workers_required` → `FacilityInputs.workforce` (economy) | No effect |
+| Storage | same | same | Nothing | `OUTPUT_BUFFER_CAP`, global today (economy flow) | No effect. Needs a per-site cap |
+| Reinforced | same | same | Nothing | `SiteColumnIntegrity` / `DestructibleDamage` (construction) | No effect |
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_preview.py -q -k tag
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib economy::facility_inputs::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [FB-4] Animate smoke, steam and vapour on operating buildings
+- **Track:** B | **Wave:** 2 | **Status:** [PROPOSED] | **Depends On:** FB-3
+- **Subsystem Scope:** `src/render/particle_domains/mod.rs` | **Edit Scope:** `src/render/particle_domains`
+- **Contract / Entry Points:** `src/render/particle_domains/mod.rs`, `src/render/extraction/smoke_visual_extract.rs` → `pub const fn as_u8(self) -> u8`
+- **Hard Constraints (Bevy 0.20):** Use the FB-3 contract and the shared instanced-quad backend. No parallel extraction. Pause freezes emission. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Stack smoke rises grey and lingers, pipe steam is white and fades fast, cooling-tower vapour is a slow broad plume, all bent by wind. Rate follows the operating level. Shutdown stops new particles and lets live ones fade. Damage swaps to ES-4 incident smoke. Far zoom or reduced motion keeps a static operating symbol. Play check: working, idle, shut-down and burning sites side by side at two zooms while the load changes.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib particle_domains
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [FB-5] Export emitter anchors from Studio features
+- **Track:** C | **Wave:** 2 | **Status:** [PROPOSED] | **Depends On:** FB-3
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `fn build_site(`
+- **Hard Constraints (Bevy 0.20):** Studio writes its package only and never engine data. Use the FB-3 emitter table format.
+- **Acceptance & Verification Gate:** From [Studio review §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game). Painted Smokestack, Vent, Tank and Transformer features export as emitter anchors in local metres with their storey height. The Lighting step previews an operating plume at the chosen load. Play check: an imported Studio building smokes from the stack the artist painted.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
 
 ### [PG-13] Verify that closing the tie merges the towns
 - **Track:** C | **Wave:** 2 | **Status:** [PARTIAL] | **Depends On:** PG-11
@@ -327,6 +503,78 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 Fuel evidence and truck queues
 
+### [SEI-YARD] Draw the Studio courtyard fill
+- **Track:** B | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** SEI-1
+- **Subsystem Scope:** `src/render/pixel_world/studio_facade.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs`, `tools/mcp/python/rust_engine_mcp/design_study.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/art_pipeline_suite/design_lab.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_facade.rs` → `pub fn draw(`
+- **Hard Constraints (Bevy 0.20):** Render only. Optional `yard` key in `building_bays.json` (`{"seed", "cells": [[x, y, fill]]}`, fill ground/grass/paved/trees/pool); absent means ground. Pool is a look, never a water body; trees are not vegetation sim. Yard cells are not pickable. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator request 2026-12-17: the artist picks what fills a courtyard. Tests: loader rejects a yard cell on a building bay; grass at grade and a recessed pool basin at all four rotations; export omits `yard` when every cell is ground. Play check: at noon an Open U with Grass reads green inside at four rotations; at 22:00 the courtyard stays dark and the lower windows are not hidden. Design review in the plan.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
+```
+
+### [SEI-TWILIGHT] Continuous dusk and dawn light
+- **Track:** B | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/camera.rs` | **Edit Scope:** `src/render/pixel_world/camera.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/camera.rs` → `pub fn voxel_day_pose(time_of_day: f64) -> VoxelDayPose`
+- **Hard Constraints (Bevy 0.20):** Render reads `SimDayClock` only. No change to `daylight_at` or the HUD clock. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** 12-17 comparison run: 18:00 sat on the sunset jump (600 to 260 lx, warm to blue). Tests: no jump across 06:00 or 18:00; 18:00 at least 1.5x brighter and warmer than 22:00. Play check: the Studio dusk shot reads warm and distinct from night.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib day_cycle_tests
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
+```
+
+### [SEI-CLOCK] Prove the requested hour in each Studio run
+- **Track:** C | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** SEI-NIGHT
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`, `src/dev/sim_run_dump.rs`, `tools/mcp/python/rust_engine_mcp/game_test.py`, `tools/mcp/art_pipeline_suite/game_test_panel.py`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `fn start_studio_plot_feeds_system(`
+- **Hard Constraints (Bevy 0.20):** One `dump_day_clock` system reads `SimDayClock` only. The clock request stays with `TimeOfDayRequest`. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** The 12-17 runs had no clock in the dump. Add a `day_clock` section and a Clock row in *Test in game*; feed startup re-applies the requested hour on every exit path. Tests: clock pass, off and missing in `test_game_test.py`. Play check: day, dusk and night reports read 12:00, 17:00 and 22:00 within 30 minutes.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
+```
+
+### [SEI-2] Use Studio heights for placed buildings
+- **Track:** B | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** SEI-1, SEI-ROT
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world/layers.rs`, `src/construction/voxel_massing.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `src/construction/voxel_massing.rs` → `pub(crate) fn site_vertical_extent<'a>(`
+- **Hard Constraints (Bevy 0.20):** Package heights only. The ghost and water keep `derive_massing_floors`. Pick and shadows follow the same extent. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator gap 2026-12-17. Each tile takes the tallest of its 16 bays × 3 m. Lift `MASSING_FLOORS_MAX` for package heights only, up to 12 storeys. Test: package heights at four rotations and the cap. Play check: the built copy matches the design slot's silhouette, and picking hits the top storey.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib voxel_massing
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-3] Draw Studio-authored lights and window masks
+- **Track:** B | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** SEI-1, SEI-ROT
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world/power_lights.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** `publish_building_power_lights` stays the only writer. Shared 24-light pool. Pause freezes the light clock. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Covers APS-PROMO-LIGHT authored lights and the BAY-MASK slice adopted under APS-PROMO-MASK. Anchors are local metres rotated once. Add a pure `authored_lamp_on(state, active_when, behaviour, t)`. Aimed kinds borrow spot slots. Lights beyond the pool draw as additive geometry. Then add mask-driven windows. Test: four rotations, each behaviour and pool overflow. Play check: Studio lights sit in the same places at four rotations at night.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-8] Let Reinforced rows resist the carve
+- **Track:** B | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** APS-TAG-SIM
+- **Subsystem Scope:** `src/construction/blast.rs` | **Edit Scope:** `src/construction/blast.rs`
+- **Contract / Entry Points:** `src/construction/blast.rs` → `pub fn carve_dam_columns(`
+- **Hard Constraints (Bevy 0.20):** Inside the existing carve. A catalog-row integrity floor only, per the APS-TAG-SIM decision. No second integrity writer. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Reinforced raises the per-row `column_integrity_floor`. Test: the same warhead leaves a Reinforced column standing and breaks an ordinary one. Play check: the studio plot's struck Reinforced copy keeps its frame.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib blast
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
 ### [PG-16] Confirm dry coal offers zero power
 - **Track:** C | **Wave:** 3 | **Status:** [PARTIAL] | **Depends On:** PG-13
 - **Subsystem Scope:** `src/entities/production/power/systems.rs` | **Edit Scope:** `Read only`
@@ -355,6 +603,30 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 4
 
 Overload, lights, recovery and road contact
+
+### [SEI-4] Drive Studio power-state masks from supply
+- **Track:** B | **Wave:** 4 | **Status:** [OPEN] | **Depends On:** SEI-3, SEI-PLOT-POWER
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world/power_lights.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** Read `BuildingPowerLights` supply only. Brownout maps to `Short`. No new simulation state. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Each package state mask and `active_when` follows the site's supply. Test: the running, idle, brownout and unpowered masks and the warning lamp. Play check: a night still of the plot's served, brownout and idle copies side by side matches the Studio state bar.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [SEI-6P] Place Studio equipment props from prop hints
+- **Track:** B | **Wave:** 4 | **Status:** [OPEN] | **Depends On:** SEI-1, SEI-ROT
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world/layers.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs` → `fn push_ad_building_props(`
+- **Hard Constraints (Bevy 0.20):** Props come through `ProceduralModuleRegistry` (`_module_index.ron`). A missing module draws a proxy. Presentation only. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Smokestack, vent, tank, transformer and AC follow `prop_hint` positions from the package and drop on broken tiles. Test: hint to module, proxy fallback and rotation. Play check: equipment sits where the Studio placed it and does not hide the entrance.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
 
 ### [PG-17] Verify night lighting and the operations strip
 - **Track:** C | **Wave:** 4 | **Status:** [PARTIAL] | **Depends On:** PG-16
@@ -606,48 +878,9 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib lo
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --charts logistics
 ```
 
-### [FB-3] Define operating state and building emitters
-- **Track:** A | **Wave:** 5 | **Status:** [PROPOSED] | **Depends On:** FB-1
-- **Decision (2026-12-17):** Use one FB-1 site snapshot and a presentation-only Exhaust domain on the shared quad backend. Use placed model-local metres, Y up, with the same pivot and quarter-turn transform as the mesh, exactly once. Key by catalog and outlet ID. Missing anchor or rating suppresses emission. Incident smoke wins. Verify rotation, load, pause and shutdown without obscuring roads.
-- **Review:** [Operating effects](plan_slice_c_sensory_v1.md#operating-effects) specifies the proposed source mapping, outlet records and presentation ownership. Runtime work remains gated.
-- **Resume when:** The FB-1 writer is adopted, site joins and ratings are verified and FB-5 proves one exported outlet against a placed mesh. The domain is a design choice, not a registered backend.
-- **Subsystem Scope:** `src/presentation/mod.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/presentation/mod.rs`, `src/render/particle_domains/mod.rs`, `src/render/pixel_world/layers.rs` → `fn sync_plant_visual_from_mfg(mut q: Query<(&ManufacturingNode, &mut VisualActionState)>)`
-- **Hard Constraints (Bevy 0.20):** Design gate. Presentation only: never feed exhaust into fire, fuel or atmosphere simulation. No second visual writer. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Follow [operating effects](plan_slice_c_sensory_v1.md#operating-effects). Publish one operating level per site from manufacturing throughput, power dispatch and dam turbine flow. Define the per-row emitter table (stack smoke, pipe steam, cooling-tower vapour, vent heat, flare) with local anchors, base rate and colour, scaled by load and bent by wind. Add an exhaust domain to `ParticleDomainId`. Name the B slice (FB-4) and the Studio export (FB-5). Trade-off and play check: plume strength reads as load without hiding the work area.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib presentation::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
 ## Wave 6
 
 Operating effects and long-run checks
-
-### [FB-4] Animate smoke, steam and vapour on operating buildings
-- **Track:** B | **Wave:** 6 | **Status:** [PROPOSED] | **Depends On:** FB-3
-- **Subsystem Scope:** `src/render/particle_domains/mod.rs` | **Edit Scope:** `src/render/particle_domains`
-- **Contract / Entry Points:** `src/render/particle_domains/mod.rs`, `src/render/extraction/smoke_visual_extract.rs` → `pub const fn as_u8(self) -> u8`
-- **Hard Constraints (Bevy 0.20):** Use the FB-3 contract and the shared instanced-quad backend. No parallel extraction. Pause freezes emission. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Stack smoke rises grey and lingers, pipe steam is white and fades fast, cooling-tower vapour is a slow broad plume, all bent by wind. Rate follows the operating level. Shutdown stops new particles and lets live ones fade. Damage swaps to ES-4 incident smoke. Far zoom or reduced motion keeps a static operating symbol. Play check: working, idle, shut-down and burning sites side by side at two zooms while the load changes.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib particle_domains
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
-### [FB-5] Export emitter anchors from Studio features
-- **Track:** C | **Wave:** 6 | **Status:** [PROPOSED] | **Depends On:** FB-3
-- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite`
-- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `fn build_site(`
-- **Hard Constraints (Bevy 0.20):** Studio writes its package only and never engine data. Use the FB-3 emitter table format.
-- **Acceptance & Verification Gate:** From [Studio review §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game). Painted Smokestack, Vent, Tank and Transformer features export as emitter anchors in local metres with their storey height. The Lighting step previews an operating plume at the chosen load. Play check: an imported Studio building smokes from the stack the artist painted.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
 
 ### [FB-6] Define representative activity around real orders
 - **Track:** A | **Wave:** 6 | **Status:** [PLANNING] | **Depends On:** FB-3
@@ -1772,19 +2005,6 @@ powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/te
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --scenario assets/scenarios/tests/dam_valley_full.scenario.ron --ticks 99999 --secs 1000 --min-secs 960 --charts power,dam_flood --frame 1800
 ```
 
-### [APS-PROMO-MASK] Define the studio bay-mask adapter
-- **Track:** A | **Wave:** 18 | **Status:** [PROPOSED] | **Depends On:** PG-17
-- **Decision (2026-12-17):** B slice BAY-MASK after PG-17. A render asset loader validates artist_bays_v1 and all three maps once per catalog revision. Index by exported cell column and local row 4 × floor + face, with a separate roof row. Convert local +y toward street to footprint depth and rotate geometry once. power_lights selects the map, build_site samples it. Fall back to proxy strips for absent or invalid packages. Test four rotations, all power states and damage priority.
-- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `src/render/pixel_world/power_lights.rs` → `fn build_site(` · `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
-- **Hard Constraints (Bevy 0.20):** Design gate. Attach to `RepresentationResult` and the existing site mesh. No parallel extraction and no second light writer. Presentation only.
-- **Acceptance & Verification Gate:** Studio exports `building_bays.json` (`artist_bays_v1`) with three emission lookups indexed by bay, face and floor. The engine draws proxy strips. Define the loader, the local-to-site rotation, the fallback when no package exists and which system owns the lookup. Name the B slice and its test. Trade-off and play check: lit windows follow the real facade without hiding damage.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
 ### [APS-PROMO-GRAM] Check grammar variety at play zoom
 - **Track:** C | **Wave:** 18 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/procedural/assembly_snapshot.rs` | **Edit Scope:** `Read only`
@@ -1926,41 +2146,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 19
 
 Conditional work and deferrals
-
-### [APS-PROMO-DOOR] Reserve multi-bay entrances from studio door spans
-- **Track:** A | **Wave:** 19 | **Status:** [PROPOSED] | **Depends On:** APS-PROMO-MASK
-- **Decision (2026-12-17):** Use the same validated CPU bay layout before rotation. Reserve the entire contiguous ground-floor span on the street face. Reject blocked, corner-crossing or overlapping spans. Prefer the authored primary if available, then nearest frontage centre and stable bay index. Keep the legacy single column only for missing packages. Flag invalid painted spans for revision. Verify a clear approach at all rotations.
-- **Subsystem Scope:** `src/construction/procedural/footprint_grid.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/construction/procedural/footprint_grid.rs` → `pub fn street_facing_door_column(`
-- **Hard Constraints (Bevy 0.20):** Design gate. Construction stays in its single execute funnel. Preview never mutates gameplay.
-- **Acceptance & Verification Gate:** Studio `entrance_review` reports the indexed door span and blocked bays. The engine picks one street door column. Reuse the APS-PROMO-MASK adapter. Define how a painted multi-bay entrance reserves its span and resolves competing openings. Check frontage and circulation against [urban rooms](plan_town_growth_v1.md#urban-rooms). Play check: the entrance faces the street at the painted span.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::procedural::footprint_grid::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
-### [APS-TAG-SIM] Decide what studio use tags drive in the game
-- **Track:** A | **Wave:** 19 | **Status:** [PROPOSED] | **Depends On:** APS-PROMO-MASK
-- **Decision needed:** Recommend that tags stay authoring data until APS-PROMO-MASK adopts a package adapter, and then feed catalog-level values only, never per-bay sim state: Utility room floor share scales `power_consumption` (power owner), Workshop scales `workers_required` (`facility_inputs.rs`), Storage raises the site's output buffer above `OUTPUT_BUFFER_CAP` (`resource_flow.rs`, today one global constant), Reinforced raises the column integrity floor (`SiteColumnIntegrity`, construction). Each needs its domain owner's yes; an unanswered domain keeps its tag inert. Sources: `study_plan.py` `TAG_TARGETS`, [Studio review §7](../../docs/artist_studio_task_reviews.md#7--bring-studio-and-grammar-ideas-into-the-game).
-- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
-- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/economy/facility_inputs.rs`, `src/economy/resource_flow.rs` → `fn file_to_definition(`
-- **Hard Constraints (Bevy 0.20):** Design gate. Studio writes its package only. No second writer for power demand, labour or buffers: tags adjust catalog inputs the existing owners already read. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Trace (2026-12-17): Studio paint → `Study.zones` → `building_bays.json` `cells[].zone` and `usage_tags` (floor m², share, target) → nothing in `src/` reads the package. All four tags (Utility room, Storage, Workshop, Reinforced) have no game effect; `power_review` already warns that markers add no demand. Record the decision, invariant and failure behaviour per tag, then issue B/C cards per adopted domain. Player agency: tags give artists a lever on demand only through the catalog the player already sees. Play check: a Workshop-heavy import asks its town for more workers on the plant card.
-
-
-| Tag | Studio | Export | Game reads | Would drive (owner) | Status |
-|---|---|---|---|---|---|
-| Utility room | `Study.zones`, plan tint | `cells[].zone`, `usage_tags` | Nothing | `power_consumption` → PowerFlowBook demand (power) | No effect. `power_review` warns |
-| Workshop | same | same | Nothing | `workers_required` → `FacilityInputs.workforce` (economy) | No effect |
-| Storage | same | same | Nothing | `OUTPUT_BUFFER_CAP`, global today (economy flow) | No effect. Needs a per-site cap |
-| Reinforced | same | same | Nothing | `SiteColumnIntegrity` / `DestructibleDamage` (construction) | No effect |
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_preview.py -q -k tag
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib economy::facility_inputs::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
 
 ### [CIVIC-SCENE] Grow one civic street and square in a test scenario
 - **Track:** C | **Wave:** 19 | **Status:** [PROPOSED] | **Depends On:** TOWN-CIVIC

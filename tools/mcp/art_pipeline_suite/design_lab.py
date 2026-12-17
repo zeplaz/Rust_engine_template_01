@@ -26,9 +26,9 @@ from .aps_tooltips import bind_aps_tooltip
 from .game_buildings import GameBuildingsPage
 from rust_engine_mcp.study_plan import (paint_bay, inactive_edits, entrance_review, power_review,
                                         power_note, catalog_rows, catalog_building, catalog_choices,
-                                        tag_note)
+                                        tag_note, yard_held_bays, clear_yard_leftovers)
 from rust_engine_mcp.study_geometry import DOOR_STYLES
-from rust_engine_mcp.design_study import ZONES
+from rust_engine_mcp.design_study import ZONES, YARD_FILLS
 
 CHANNELS = ("Lit", "Albedo", "Normal", "Height", "Depth", "Bump", "Roughness", "Metallic", "AO", "ORM")
 SURFACES = {
@@ -79,17 +79,20 @@ BRUSH_ROWS = (
     (("Shape",("Height",)),("Openings",("Door",)),
      ("Equipment",("Smokestack","Vent","Tank","Transformer","AC"))),
     (("Use tags",ZONES),("",("Clear",))),
+    (("Courtyard",YARD_FILLS),),
 )
 # The Lighting step paints lights on the same plan. Select picks a light to edit.
 LIGHT_BRUSH_ROWS = ((("Lights",LIGHT_KINDS),("",("Select",))),)
 LIGHTING = "Lighting"
 GAME = "Link to a game building"
-PLAN_SECTIONS = ("Shape","Entrance & façade","Equipment & tags",GAME)
+PLAN_SECTIONS = ("Shape","Entrance & façade","Courtyard","Equipment & tags",GAME)
 # Damage preview: the engine's stage pattern (fire/flood fallback) or placed strikes (blast carve).
 STRIKES = "Strikes"
 DAMAGE_MODES = STAGES + (STRIKES,)
 SWATCHES = ("#ffdb38","#ffc878","#e8f1ff","#ff2919","#62e0ff","#7cff6b")
 INK, MUTED, BG, CARD, ACTIVE, ACCENT = ("#edf3fc","#aab9cc","#111722","#1c2635","#263c50","#70e0c3")
+# Pressed / disabled button states and the 3D stage backdrop (named so panels never carry raw hex).
+ACCENT_PRESSED, CARD_PRESSED, DISABLED_INK, STAGE_BG = ("#93efda","#32485f","#69798b","#202c3c")
 WARN = "#f2b866"
 
 
@@ -102,8 +105,8 @@ def button(parent, title, action, *, primary=False, selected=False, padx=10, pad
     return tk.Button(parent, text=title, command=action, relief="flat", bd=0,
                      bg=ACCENT if primary else ACTIVE if selected else CARD,
                      fg=BG if primary else ACCENT if selected else INK,
-                     activebackground="#93efda" if primary else "#32485f",
-                     activeforeground=BG if primary else INK, disabledforeground="#69798b",
+                     activebackground=ACCENT_PRESSED if primary else CARD_PRESSED,
+                     activeforeground=BG if primary else INK, disabledforeground=DISABLED_INK,
                      cursor="hand2", highlightthickness=1, highlightcolor=ACCENT,
                      highlightbackground=parent.cget("bg"), padx=padx, pady=pady,
                      font=("Segoe UI",10,"bold" if primary or selected else "normal"), **kw)
@@ -119,7 +122,7 @@ class DesignLab(tk.Frame):
         self.timer = self.maps = self.last_surface = self.current = None
         self.kind = "Building"
         self.step = PLAN
-        self.open_sections = {"Shape","Entrance & façade",GAME,"Lights"}
+        self.open_sections = {"Shape","Entrance & façade","Courtyard",GAME,"Lights"}
         self.drafts = {"Building": Study(shape="Open U", sky="Dusk", width=9),
                        "Texture": Study(), "Vehicle": Study(surface=Surface(
                            material="Painted steel", columns=3, rows=3, stagger=0, joint=3))}
@@ -214,7 +217,7 @@ class DesignLab(tk.Frame):
         self.stage_area.pack(fill="both",expand=True)
         self.stage_area.bind("<Configure>",self.layout_preview)
         self.plan = PlanCanvas(self.stage_area,self.paint)
-        self.canvas = tk.Canvas(self.stage_area, bg="#202c3c", highlightthickness=0, width=240, height=240)
+        self.canvas = tk.Canvas(self.stage_area, bg=STAGE_BG, highlightthickness=0, width=240, height=240)
         self.canvas.bind("<Configure>", self.draw)
         bar = tk.Frame(preview, bg=BG)
         bar.pack(fill="x", pady=(8,0))
@@ -440,7 +443,21 @@ class DesignLab(tk.Frame):
                     item.pack(side="left", padx=(0,2))
                     if kind in ZONE_COLOURS:
                         bind_aps_tooltip(item, "studio_use_tags")
+                    elif kind in YARD_FILLS:
+                        bind_aps_tooltip(item, "studio_courtyard_brush")
                     self.palette_buttons[kind] = item
+
+    def yard_held_note(self, study, inactive=None):
+        """Warn when leftover items keep open bays at Ground; offer to clear just those items."""
+        held = yard_held_bays(study, inactive)
+        if not held:
+            return
+        x, y = held[0]
+        self.note(f"{len(held)} open bay{'s keep' if len(held) != 1 else ' keeps'} Ground instead of the "
+                  f"courtyard fill because leftover equipment, tags or lights are still painted there. "
+                  f"First at {x+1}, {y+1}.")
+        self.action("Clear leftover items on open bays",
+                    lambda: self.commit(clear_yard_leftovers(self.draft), True))
 
     def note(self, text):
         item = label(self.host, text, wraplength=250, justify="left", color=MUTED)
@@ -553,6 +570,13 @@ class DesignLab(tk.Frame):
             self.field("Entrance","door",DOOR_STYLES)
             self.note("Doors need a free edge. One street entrance is automatic.")
             self.host = self.panel
+            self.panel_group("Courtyard")
+            bind_aps_tooltip(self.field("Open bays","courtyard",YARD_FILLS), "studio_courtyard")
+            self.note("Fills every open bay inside the grid. Ground leaves the terrain showing. "
+                      "Use the Courtyard brushes above the plan to change single bays; right click returns a bay to this fill.")
+            self.action("Clear courtyard brush marks",lambda:self.commit(replace(self.draft,yard=())))
+            self.yard_held_note(self.draft)
+            self.host = self.panel
             self.panel_group("Equipment & tags")
             self.field("Density %","density",(0,100))
             self.field("Detail seed","detail_seed",(0,999999))
@@ -649,6 +673,10 @@ class DesignLab(tk.Frame):
             missing = inactive_edits(s)
             if missing:
                 self.note(f"{len(missing)} painted features are outside the current footprint or blocked. First inactive item: {missing[0]}.")
+            self.yard_held_note(s, missing)
+        if self.kind == "Building":
+            from .game_test_panel import GameTestSection
+            GameTestSection(self, self.host)
         if self.kind in self.exports:
             folder, saved, size = self.exports[self.kind]
             self.note(f"Last export · {size} px\n{folder.name}" +
@@ -766,7 +794,7 @@ class DesignLab(tk.Frame):
             self.light_list.selection_set(self.light_sel)
             self.light_list.see(self.light_sel)
             self.fill_light_editor()
-            self.update_plan_canvas()
+            self.plan.update_lights(self.draft, self.draft.lights[self.light_sel])
         else:
             self.refresh_light_panel()
 
@@ -816,7 +844,7 @@ class DesignLab(tk.Frame):
         chosen = self.light_list.curselection()
         self.light_sel = chosen[0] if chosen else None
         self.fill_light_editor()
-        self.update_plan_canvas()
+        self.plan.update_lights(self.draft, self.draft.lights[self.light_sel] if self.light_sel is not None else None)
 
     def fill_light_editor(self):
         for child in self.light_editor.winfo_children():
@@ -833,8 +861,9 @@ class DesignLab(tk.Frame):
         row = tk.Frame(self.light_editor, bg=CARD)
         row.pack(fill="x", pady=4)
         label(row, "Colour").pack(side="left")
-        chip = tk.Button(row, text=colour, bg=colour, fg=BG, relief="flat", width=9,
-                         command=self.choose_light_colour, cursor="hand2")
+        self.light_widgets = {}
+        chip = self.light_widgets["chip"] = tk.Button(row, text=colour, bg=colour, fg=BG, relief="flat", width=9,
+                                                      command=self.choose_light_colour, cursor="hand2")
         chip.pack(side="right")
         bind_aps_tooltip(chip, "studio_light_colour")
         swatches = tk.Frame(self.light_editor, bg=CARD)
@@ -859,6 +888,8 @@ class DesignLab(tk.Frame):
                                state="disabled" if slot==5 and behaviour=="Steady" else "normal")
             spin.pack(side="right")
             bind_aps_tooltip(spin, tip)
+            if slot == 5:
+                self.light_widgets["pulse"] = spin
             var.trace_add("write", lambda *_a, v=var, k=slot: self.queue_light_number(k, v))
         if kind in AIMED:
             self.aim_editor(aim, swivel, arc, rpm)
@@ -872,10 +903,10 @@ class DesignLab(tk.Frame):
         box = self.field("Swivel", "light9", SWIVELS, var)
         box.bind("<<ComboboxSelected>>", lambda _e, v=var: self.set_light(9, v.get()))
         bind_aps_tooltip(box, "studio_light_swivel")
-        for title, slot, limits, step, value, tip, off in (
-                ("Aim °",8,(0,359),15,aim,"studio_light_aim",False),
-                ("Sweep arc °",10,ARC_DEG,10,arc,"studio_light_arc",swivel!="Sweep"),
-                ("Turn · rpm",11,RPM,1,rpm,"studio_light_rpm",swivel=="Fixed")):
+        for title, slot, limits, step, value, tip, off, key in (
+                ("Aim °",8,(0,359),15,aim,"studio_light_aim",False,"aim"),
+                ("Sweep arc °",10,ARC_DEG,10,arc,"studio_light_arc",swivel!="Sweep","arc"),
+                ("Turn · rpm",11,RPM,1,rpm,"studio_light_rpm",swivel=="Fixed","rpm")):
             line = tk.Frame(self.light_editor, bg=CARD)
             line.pack(fill="x", pady=4)
             label(line, title).pack(side="left")
@@ -884,21 +915,38 @@ class DesignLab(tk.Frame):
                                wrap=slot==8, state="disabled" if off else "normal")
             spin.pack(side="right")
             bind_aps_tooltip(spin, tip)
+            self.light_widgets[key] = spin
+            if slot == 8:
+                self.light_widgets["aim_var"] = num
             num.trace_add("write", lambda *_a, v=num, k=slot: self.queue_light_number(k, v))
         # Compass: the street is at the bottom, as on the plan. Click to aim.
-        size, wide = 132, 236
-        dial = tk.Canvas(self.light_editor, width=wide, height=size, bg=CARD, highlightthickness=0, cursor="hand2")
+        dial = self.light_widgets["dial"] = tk.Canvas(self.light_editor, width=236, height=132, bg=CARD,
+                                                      highlightthickness=0, cursor="hand2")
         dial.pack(pady=(4,2))
-        r = size/2-14
-        cx0 = wide/2
-        c = size/2
+        bind_aps_tooltip(dial, "studio_light_aim")
+
+        def aim_at(event):
+            import math
+            ang = int(round(math.degrees(math.atan2(-(event.x-118), event.y-66)) % 360 / 5) * 5) % 360
+            self.set_light(8, ang)
+            # Show the new aim in its field; the write echoes back as a no-op.
+            self.light_widgets["aim_var"].set(str(ang))
+        dial.bind("<Button-1>", aim_at)
+        self.draw_dial()
+
+    def draw_dial(self):
+        """Redraw the beam compass for the selected light (aim arrow, sweep arc or rotate ring)."""
+        dial = self.light_widgets["dial"]
+        dial.delete("all")
+        row = self.draft.lights[self.light_sel]
+        colour, aim, swivel, arc = row[3], row[8], row[9], row[10]
+        r, cx0, c = 132/2-14, 236/2, 132/2
         dial.create_oval(cx0-r, c-r, cx0+r, c+r, outline=MUTED)
         for deg, name in ((0,"Street 0°"),(90,"90°"),(180,"Rear 180°"),(270,"270°")):
             dx, dy = heading_vector(deg)
             dial.create_text(cx0+dx*(r+4), c+dy*(r+2)+(6 if deg==0 else -6 if deg==180 else 0),
                              text=name, fill=MUTED, font=("Segoe UI", 9),
                              anchor="center" if deg in (0,180) else "e" if deg==90 else "w")
-        colour = self.draft.lights[self.light_sel][3]
         if swivel == "Rotate":
             dial.create_oval(cx0-r*.8, c-r*.8, cx0+r*.8, c+r*.8, outline=colour, dash=(3,3), width=2)
         elif swivel == "Sweep":
@@ -907,14 +955,6 @@ class DesignLab(tk.Frame):
                             fill=colour, outline=colour, stipple="gray50")
         dx, dy = heading_vector(aim)
         dial.create_line(cx0, c, cx0+dx*r*.9, c+dy*r*.9, fill=colour, width=3, arrow="last")
-        bind_aps_tooltip(dial, "studio_light_aim")
-
-        def aim_at(event):
-            import math
-            ang = math.degrees(math.atan2(-(event.x-cx0), event.y-c)) % 360
-            self.set_light(8, int(round(ang/5)*5) % 360)
-            self.fill_light_editor()
-        dial.bind("<Button-1>", aim_at)
 
     def queue_light_number(self, slot, var):
         if self.light_job:
@@ -949,13 +989,59 @@ class DesignLab(tk.Frame):
             return
         row[slot] = value
         lights[self.light_sel] = tuple(row)
-        self.commit(replace(self.draft, lights=tuple(lights)))
+        before = self.draft
+        study = replace(before, lights=tuple(lights))
+        # A light's colour, rhythm, aim and swivel only change the animated layer over the cached
+        # building image, one bay of the plan, its list line and the control that changed.
+        if self.timer:
+            self.after_cancel(self.timer)
+            self.timer = None
+        self.history[self.kind] = (self.history[self.kind] + [before])[-80:]
+        self.future[self.kind].clear()
+        self.drafts[self.kind] = study
+        self.patch_preview_lights(before, study)
+        self.plan.update_lights(study, lights[self.light_sel])
         if self.light_list is not None and self.light_list.winfo_exists():
             self.light_list.delete(self.light_sel)
             self.light_list.insert(self.light_sel, self.light_label(lights[self.light_sel]))
             self.light_list.selection_set(self.light_sel)
-        if slot in (3, 4, 9):
+        self.update_title()
+        self.undo.configure(state="normal")
+        self.redo.configure(state="disabled")
+        if hasattr(self, "blender"):
+            self.blender.changed()
+        self.update_light_editor(slot)
+
+    def patch_preview_lights(self, before, study):
+        """Swap edited light rows into the on-screen preview's anchors and redraw that layer only."""
+        key = getattr(self, "visible_key", None)
+        if self.running or not self.current or key is None or key[0] != before or not self.anchors:
+            self.refresh()
+            return
+        for anchor in self.anchors:
+            if "index" in anchor:
+                anchor["light"] = study.lights[anchor["index"]]
+        self.visible_key = (study,) + key[1:]
+        if self.requested and self.requested[0] == key:
+            self.requested = (self.visible_key, self.requested[1])
+        self.draw()
+
+    def update_light_editor(self, slot):
+        """Update the editor controls that depend on ``slot`` without rebuilding the editor."""
+        w = getattr(self, "light_widgets", {})
+        if not w or not w["chip"].winfo_exists():
             self.fill_light_editor()
+            return
+        row = self.draft.lights[self.light_sel]
+        if slot == 3:
+            w["chip"].configure(text=row[3], bg=row[3])
+        if slot == 4:
+            w["pulse"].configure(state="disabled" if row[4] == "Steady" else "normal")
+        if slot == 9 and "arc" in w:
+            w["arc"].configure(state="normal" if row[9] == "Sweep" else "disabled")
+            w["rpm"].configure(state="disabled" if row[9] == "Fixed" else "normal")
+        if slot in (3, 8, 9, 10) and "dial" in w:
+            self.draw_dial()
 
     def choose_light_colour(self):
         current = self.draft.lights[self.light_sel][3]

@@ -89,6 +89,9 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Minimap heat | src/render/minimap_compositor/pass.rs | run_minimap_compositor_pass consumes the snapshot via fill_operational_heat_layers in src/render/minimap_compositor/composite.rs |
 | HUD markers | src/gui/hud/minimap_markers.rs | collect_minimap_markers_system and collect_minimap_air_markers_system feed sync_minimap_marker_nodes_system independently of the heat layers. |
 | Landscape atlas stamp queue | src/render/tile_world_fallback_atlas.rs | queue_pixel_world_landscape_atlas_stamps |
+| Studio plot | src/scenario/studio_plot.rs | StudioPlotPlugin, StudioPlotScene, PlotSlot. Commits catalog copies and asks the grid for separate feeds. TimeOfDayRequest goes to sim_control before AdvanceSimTick. |
+| Studio facade and textures | src/render/pixel_world/studio_package.rs, studio_facade.rs, layers.rs | refresh_packages owns StudioPackageBook before BuildingSupply and Layers. Facade shares placed bay geometry with picking. power_lights.rs reads local fixtures and owns the shared point and spot pool. |
+| Studio street entrances | src/construction/studio_entrance.rs | StudioEntrances loads frontage.json. The site commit attaches SiteEntrances. The driveway planner reads the primary approach. |
 | CPU tree geometry and mesh publication | src/render/pixel_world/layers.rs | sync_pixel_world_trees, TreeMeshOutput, build_tree_chunk |
 | Dam construction sections | src/render/pixel_world/layers.rs | DamWorks shares bed-relative section heights between build_site and publish_pixel_world_site_pick_boxes. SiteStageProgress supplies progress. DamBody retains hydraulic authority. |
 | Ground footprint and inclusive edge tests | src/render/pixel_world/instance_cull.rs | GroundCullRect |

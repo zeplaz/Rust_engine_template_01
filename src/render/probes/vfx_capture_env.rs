@@ -22,7 +22,7 @@
 //! | `VFX_CAPTURE_FRAME` | Frames after [`BaseState::Simulation`] before firing (default 240). |
 //! | `VFX_CAPTURE_VIEW` | `voxel` / `pixel` / `3d` / `world` → PixelWorld3D; `topdown` / `tactical` / `2d` → tactical. |
 //! | `VFX_CAPTURE_NO_MACRO_ZOOM` | Reserved for harness zoom parity (playcheck sets `1`). |
-//! | `VFX_CAPTURE_FOCUS` | `x,y[,scale]` (tiles; scale = map camera scale, smaller = closer): the camera is aimed there 60 frames before the capture fires. |
+//! | `VFX_CAPTURE_FOCUS` | `x,y[,scale]` (tiles; scale = map camera zoom in **pixels per tile**, larger = closer; the PixelWorld view clamps it to `PIXEL_WORLD_ZOOM_RANGE`, 1.5–64): the camera is aimed there 60 frames before the capture fires. |
 //! | `RTT_SPRITE_TRACE` | Sibling DBG-04 probe — render-world sprite visibility trace. |
 //!
 //! ## PlayQuad + PixelWorld weather / massing (voxels **in scope**)

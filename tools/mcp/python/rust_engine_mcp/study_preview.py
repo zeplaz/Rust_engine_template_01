@@ -101,6 +101,10 @@ LIGHT_FIELDS = ("x", "y", "kind", "colour", "behaviour", "pulse_chz", "irregular
                 "aim_deg", "swivel", "arc_deg", "rpm")
 
 
+# The design's own power field (window emission key) to the matching operating state.
+POWER_OPERATING = {"Powered": "Powered · running", "Brownout": "Brownout", "Off": "Unpowered"}
+
+
 def default_light(x, y, kind):
     """One light row, fields as LIGHT_FIELDS, with the type's defaults."""
     spec = LIGHT_TYPES[kind]
@@ -113,6 +117,32 @@ def upgrade_light(row):
     """Pad a light saved before aim and swivel existed (eight fields) to the current row."""
     row = tuple(row)
     return row + default_light(0, 0, row[2])[8:] if len(row) == 8 and row[2] in LIGHT_TYPES else row
+
+
+WALL_LIGHTS = ("Wall lamp", "Sign")
+
+
+def wall_light_face(heights, x, y):
+    """Face a wall-hung light goes on: 1 = street (+y), 0 = east (+x), like the 2D preview."""
+    if heights.get((x, y+1), 0) < 1:
+        return 1
+    if heights.get((x+1, y), 0) < 1:
+        return 0
+    return 1
+
+
+def wall_light_slots(heights, lights):
+    """{(x, y, floor, side): kind} for façade bays a wall lamp or sign takes instead of a window.
+
+    Wall lamps hang on the ground floor, signs on the top floor of their bay.
+    """
+    slots = {}
+    for row in lights:
+        x, y, kind = row[0], row[1], row[2]
+        if kind in WALL_LIGHTS and (x, y) in heights:
+            floor = 0 if kind == "Wall lamp" else heights[x, y] - 1
+            slots[(x, y, floor, wall_light_face(heights, x, y))] = kind
+    return slots
 
 
 def light_heading(light, t):

@@ -23,6 +23,7 @@ SUITE = repo_root() / "tools/mcp/art_pipeline_suite"
 HEX_ALLOWLIST = {
     "aps_theme.py",
     "footprint_canvas.py",
+    "plan_canvas.py",  # Studio bay plan: canvas drawing palette
     "atlas_preview_panel.py",
     "landscape_grammar_panel.py",
     "assembly_panel.py",  # material swatch heuristic colors

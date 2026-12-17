@@ -49,6 +49,7 @@ Bevy 0.20, Bevy UI only.
 | APS grammar evolution · [`plan_aps_grammar_evolution_v1.md`](plan_aps_grammar_evolution_v1.md) | **G4** | APS-GRAM-P3-002 landed. Review example snapshots and Studio copy. |
 | VFX · spectator · scale · [`plan_vfx_spectator_scale_program_v1.md`](plan_vfx_spectator_scale_program_v1.md) | **CLOSED** 11-24 | T5 agent-process tooling retired |
 | Artist Studio expansion · [`plan_artist_studio_expansion_v1.md`](plan_artist_studio_expansion_v1.md) | **CLOSED** 11-24 | vehicle reopen → vehicle_refine child |
+| Studio → engine ingest · [`plan_studio_engine_ingest_v1.md`](plan_studio_engine_ingest_v1.md) | **TOP PRIORITY** 12-17 | [Priority todo](plan_studio_engine_ingest_v1.md#priority-todo) spans waves 1–4. SEI-0 adopted. Start SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT and SEI-1. SEI-CLEAR needs a decision. APS-PROMO-MASK awaits closure. See [open issues](plan_studio_engine_ingest_v1.md#open-issues-before-dependent-work) for FB-3/FB-5 and SEI-3. Verify in Studio *Test in game* (`--test studio`) |
 | Town growth · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) | **CLOSED** 11-24 | stance-writer question answered by faction relations R0 (#33) |
 
 Trust a plan's own status line over this table.

@@ -26,6 +26,7 @@ pub mod tie_grids;
 pub mod unlock_research;
 pub mod launch_salvo;
 pub mod validation;
+pub mod studio_plot;
 pub mod water_lab;
 
 pub use dam_flood::DamFloodPlugin;

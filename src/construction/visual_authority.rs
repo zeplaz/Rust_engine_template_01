@@ -148,13 +148,16 @@ fn push_weighted_footprint_tiles(
     }
 }
 
-/// Quarter-turn facing unit on the map plane (0=+Z, 1=+X, 2=−Z, 3=−X).
+/// Quarter-turn facing unit on the map plane (0=+Z, 1=−X, 2=−Z, 3=+X): where the street side
+/// (local +y) lands under the committed placement transform (`parametric_commit`, Studio
+/// `local_point`). Before 12-17 turns 1 and 3 were swapped, so the ghost arrow pointed away
+/// from the door side the placed building ends up with.
 #[must_use]
 pub fn facing_delta(rotation_quarter_turns: u8) -> IVec2 {
     match rotation_quarter_turns % 4 {
-        1 => IVec2::new(1, 0),
+        1 => IVec2::new(-1, 0),
         2 => IVec2::new(0, -1),
-        3 => IVec2::new(-1, 0),
+        3 => IVec2::new(1, 0),
         _ => IVec2::new(0, 1),
     }
 }
@@ -327,7 +330,10 @@ mod footprint_tests {
         let n1 = facing_nose_tiles(&weights, 1);
         assert!(n0.contains(&IVec2::new(0, 1)) || n0.contains(&IVec2::new(1, 1)));
         assert!(n0.iter().any(|t| *t == IVec2::new(0, 2) || *t == IVec2::new(1, 2)));
-        assert!(n1.contains(&IVec2::new(1, 0)) || n1.contains(&IVec2::new(1, 1)));
+        // Turn 1 sends the street side to -X (commit transform), turn 3 to +X.
+        assert!(n1.contains(&IVec2::new(0, 0)) && n1.iter().any(|t| t.x == -1));
+        let n3 = facing_nose_tiles(&weights, 3);
+        assert!(n3.contains(&IVec2::new(1, 0)) && n3.iter().any(|t| t.x == 2));
         assert_ne!(n0, n1);
     }
 

@@ -56,6 +56,9 @@ def test_send_to_assembly_syncs_panel_chrome_from_state(aps_app) -> None:
     aps_app.state.footprint = "6x4"
     aps_app.state.floors = 3
     aps_app.state.seed = 7
+    # Send to Assembly needs a Catalog module (flow prerequisite). The shared session app only
+    # still has its startup pick when this test runs first; earlier lane round trips clear it.
+    aps_app.state.selected_module_id = "kit_industrial_west_production_001"
 
     aps_app.on_send_to_assembly()
     aps_app.update_idletasks()

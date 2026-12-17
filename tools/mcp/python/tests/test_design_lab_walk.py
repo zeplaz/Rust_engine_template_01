@@ -282,3 +282,89 @@ def test_view_only_actions_do_not_rebuild_or_rerender(lab) -> None:
     settle(lab)
     assert lab.scroll._canvas.canvasy(0) == pytest.approx(at, abs=4)
     assert not lab.errors, lab.errors
+
+
+def test_light_edits_touch_only_the_overlay_one_bay_and_the_control(lab) -> None:
+    """Colour, rhythm, aim and swivel edits: no render, no rebuild, no full plan redraw."""
+    lab.editor()
+    lab.select("Building", "Lighting")
+    settle(lab)
+    cells = sorted(lab.draft.heights())
+    lab.brush.set("Floodlight")
+    lab.paint(*cells[0])
+    lab.brush.set("Roof lamp")
+    lab.paint(*cells[4])
+    settle(lab)
+    lab.light_list.selection_clear(0, "end")
+    lab.light_list.selection_set(0)
+    lab.pick_light()
+    settle(lab)
+    counts = {"rebuild": 0, "render": 0, "plan": 0, "editor": 0}
+
+    def count(name, fn):
+        def wrapped(*a, **k):
+            counts[name] += 1
+            return fn(*a, **k)
+        return wrapped
+    lab.rebuild = count("rebuild", lab.rebuild)
+    lab.make_preview = count("render", lab.make_preview)
+    lab.plan.update_plan = count("plan", lab.plan.update_plan)
+    lab.fill_light_editor = count("editor", lab.fill_light_editor)
+    chip, dial = lab.light_widgets["chip"], lab.light_widgets["dial"]
+    other = set(lab.plan.find_withtag(f"lights_{cells[4][0]}_{cells[4][1]}"))
+    before_items = set(lab.plan.find_all()) - set(lab.plan.find_withtag("lights"))
+
+    lab.set_light(3, "#ff0000")
+    lab.set_light(4, "Pulse")
+    lab.set_light(5, 250)
+    lab.set_light(9, "Sweep")
+    lab.set_light(8, 90)
+    settle(lab)
+    row = lab.draft.lights[0]
+    assert (row[3], row[4], row[5], row[9], row[8]) == ("#ff0000", "Pulse", 250, "Sweep", 90)
+    assert counts == {"rebuild": 0, "render": 0, "plan": 0, "editor": 0}, counts
+    # Same editor widgets, updated in place.
+    assert lab.light_widgets["chip"] is chip and lab.light_widgets["dial"] is dial
+    assert chip.cget("bg") == "#ff0000" and str(lab.light_widgets["arc"].cget("state")) == "normal"
+    # Only the edited bay's light dots were redrawn; the rest of the plan is untouched.
+    assert set(lab.plan.find_withtag(f"lights_{cells[4][0]}_{cells[4][1]}")) == other
+    assert before_items <= set(lab.plan.find_all())
+    edited = lab.plan.find_withtag(f"lights_{cells[0][0]}_{cells[0][1]}")
+    assert any(lab.plan.itemcget(i, "fill") == "#ff0000" for i in edited)
+    # The preview overlay carries the new row; the cached building image was reused.
+    assert any(a.get("light") == row for a in lab.anchors)
+    assert lab.visible_key[0] == lab.draft
+    # Undo still restores the edit.
+    lab.travel(False)
+    settle(lab)
+    assert lab.draft.lights[0][8] != 90
+    assert not lab.errors, lab.errors
+
+
+def test_review_page_tests_the_design_in_game_and_redraws_only_its_section(lab, monkeypatch, tmp_path) -> None:
+    """Review & export · Test in game: engine coverage rows, a (stubbed) game run, section-only redraw."""
+    from art_pipeline_suite import game_test_panel as panel
+    from rust_engine_mcp import game_test as gt
+    lab.editor()
+    lab.select("Building", "Review & export")
+    settle(lab)
+    section = lab.game_test_section
+    assert section.frame.winfo_exists()
+    assert any(r["name"] == "Height" for r in section.rows)
+    monkeypatch.setattr(gt, "run_dir", lambda name: tmp_path/"run")
+    monkeypatch.setattr(panel, "_run_game", lambda folder, build: "ok")
+    monkeypatch.setattr(gt, "read_run", lambda folder, expected, log: dict(
+        findings=[dict(status=gt.READS, name="Height", detail="all columns")], capture=None))
+    rebuilds = []
+    lab.rebuild = lambda *a, **k: rebuilds.append(1)
+    section.run()
+    end = time.time()+10
+    while lab.game_runs.get("Building") is None and time.time() < end:
+        lab.update()
+        time.sleep(0.02)
+    assert lab.game_runs["Building"]["run"]["findings"][0]["name"] == "Height"
+    assert (tmp_path/"run"/"report.md").is_file()
+    assert (tmp_path/"run"/"massing_preview.json").is_file()
+    assert (tmp_path/"run"/"studio_plot.json").is_file()
+    assert rebuilds == [] and lab.game_test_job is None
+    assert lab.game_test_section is section and section.frame.winfo_exists()

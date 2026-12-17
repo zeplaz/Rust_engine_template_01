@@ -75,6 +75,9 @@ pub enum TestScene {
     /// WS-0: **3424²** (~3,000 km², large tier) sparse hugemap. Stay-open. Paging content residual.
     /// CLI: `--test hugemap`.
     HugeMap,
+    /// Artist Studio test plot: a flat 64² pad with one design, no world features, towns, armies,
+    /// fire or weather ([`crate::scenario::studio_plot`]). CLI: `--test studio`. Stay-open.
+    StudioPlot,
 }
 
 impl TestScene {
@@ -96,6 +99,7 @@ impl TestScene {
             Self::WaterLab => "Water lab rivers + barriers",
             Self::BigMap => "Big-map stress 1248²",
             Self::HugeMap => "Huge-map stress 3424²",
+            Self::StudioPlot => "Studio test plot",
         }
     }
 
@@ -104,6 +108,7 @@ impl TestScene {
     pub const fn stress_map_tiles(self) -> Option<u32> {
         match self {
             Self::WaterLab => Some(crate::scenario::water_lab::LAB_SIDE),
+            Self::StudioPlot => Some(crate::scenario::studio_plot::PLOT_SIDE),
             Self::BigMap => Some(1248),
             Self::HugeMap => Some(3424),
             _ => None,
@@ -193,7 +198,25 @@ impl TestScene {
     pub const fn suppresses_town_book_seed(self) -> bool {
         matches!(
             self,
-            Self::Vfx | Self::SubFx | Self::PlayQuad | Self::DamFlood | Self::WaterLab | Self::BigMap | Self::HugeMap
+            Self::Vfx
+                | Self::SubFx
+                | Self::PlayQuad
+                | Self::DamFlood
+                | Self::WaterLab
+                | Self::BigMap
+                | Self::HugeMap
+                | Self::StudioPlot
+        )
+    }
+
+    /// Scenes that exercise combat or multi-front content get the default faction start (HQs and
+    /// starting formations). Isolation scenes for buildings, towns, fire, weather and water do not:
+    /// troops there only add noise. A scenario that inserts its own start config still gets it.
+    #[must_use]
+    pub const fn seeds_faction_forces(self) -> bool {
+        matches!(
+            self,
+            Self::None | Self::Visual | Self::VfxSandbox | Self::PlayQuad | Self::DamFlood | Self::BigMap | Self::HugeMap
         )
     }
 
@@ -217,7 +240,7 @@ impl TestScene {
 
     #[must_use]
     pub const fn menu_vfx_bootstrap(self) -> bool {
-        !matches!(self, Self::None | Self::City | Self::BuildReadability)
+        !matches!(self, Self::None | Self::City | Self::BuildReadability | Self::StudioPlot)
     }
 }
 
@@ -328,6 +351,12 @@ impl EngineLaunchArgs {
                 args.maneuver = DebugManeuver::DemoOpen;
                 args.visual_auto_exit = false;
             }
+            // Artist Studio "Run game test": one design on a small flat plot, nothing else.
+            "studio" | "studio_plot" | "plot" => {
+                args.test_scene = TestScene::StudioPlot;
+                args.maneuver = DebugManeuver::DemoOpen;
+                args.visual_auto_exit = false;
+            }
             // PLAYTEST-QUADRANT-WORLD-001: Standard 512² world; NW fire · NE build order · SE rain · SW reserved.
             "playquad" | "quadrant" | "quad" => {
                 args.test_scene = TestScene::PlayQuad;
@@ -370,7 +399,7 @@ impl EngineLaunchArgs {
             other => {
                 bevy::log::warn!(
                     "Unknown --test mode {other:?}; isolation commands: \
-                     `city`, `buildread`, `vfx`, `subfx`, `playquad`, `dam`, `bigmap`, `hugemap`. \
+                     `city`, `buildread`, `studio`, `vfx`, `subfx`, `playquad`, `dam`, `bigmap`, `hugemap`. \
                      Combined sandbox: `sandbox`/`fireweather`. \
                      Capture: `visual`. Also `frame`, `demo`, `unittest`, `weather`, `fire`, `atmosphere`."
                 );
@@ -463,6 +492,7 @@ impl EngineLaunchArgs {
                 | TestScene::VfxSandbox
                 | TestScene::City
                 | TestScene::BuildReadability
+                | TestScene::StudioPlot
                 | TestScene::Vfx
                 | TestScene::SubFx
                 | TestScene::PlayQuad
@@ -477,6 +507,7 @@ impl EngineLaunchArgs {
             TestScene::VfxSandbox
             | TestScene::City
             | TestScene::BuildReadability
+            | TestScene::StudioPlot
             | TestScene::Vfx
             | TestScene::SubFx
             | TestScene::PlayQuad
@@ -492,6 +523,7 @@ impl EngineLaunchArgs {
             TestScene::VfxSandbox
                 | TestScene::City
                 | TestScene::BuildReadability
+                | TestScene::StudioPlot
                 | TestScene::Vfx
                 | TestScene::SubFx
                 | TestScene::PlayQuad
@@ -692,6 +724,27 @@ mod tests {
         assert_eq!(pq.isolation_world_seed(), Some(TestScene::PLAYQUAD_WORLD_SEED));
         assert!(pq.menu_vfx_bootstrap());
         assert_eq!(pq.menu_label(), "Play-test quadrant world");
+    }
+
+    #[test]
+    fn isolation_scenes_start_without_faction_forces() {
+        for scene in [
+            TestScene::BuildReadability,
+            TestScene::StudioPlot,
+            TestScene::City,
+            TestScene::Vfx,
+            TestScene::SubFx,
+            TestScene::Weather,
+            TestScene::Fire,
+            TestScene::Atmosphere,
+            TestScene::WaterLab,
+        ] {
+            assert!(!scene.seeds_faction_forces(), "{scene:?} must not spawn armies");
+        }
+        // Normal play and the multi-front / combat scenes keep them.
+        for scene in [TestScene::None, TestScene::PlayQuad, TestScene::BigMap, TestScene::HugeMap] {
+            assert!(scene.seeds_faction_forces(), "{scene:?} keeps the faction start");
+        }
     }
 
     #[test]

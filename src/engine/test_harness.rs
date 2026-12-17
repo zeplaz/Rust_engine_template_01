@@ -550,6 +550,15 @@ fn world_gen_params_for_maneuver(
             p.recompute_symbolic_land_features();
         }
     }
+    // Studio test plot: the smallest world, no water features; the scene stamps a flat pad on it.
+    if launch.test_scene == TestScene::StudioPlot && maneuver != DebugManeuver::FrameScreen {
+        p.river_count = 0;
+        p.lake_count = 0;
+        p.island_mode = false;
+        p.settlement_count = 0;
+        p.seed = 42;
+        p.recompute_symbolic_land_features();
+    }
     // Isolation play entries keep this harness extent (MediumSmall). Each gets its own fixed seed.
     if matches!(
         launch.test_scene,
@@ -742,6 +751,7 @@ fn test_scene_fire_seed_count(scene: TestScene) -> u32 {
         | TestScene::Weather
         | TestScene::City
         | TestScene::BuildReadability
+        | TestScene::StudioPlot
         | TestScene::SubFx
         | TestScene::DamFlood
         | TestScene::WaterLab
@@ -783,6 +793,7 @@ fn apply_test_scene_fire_seeds(
         | TestScene::Weather
         | TestScene::City
         | TestScene::BuildReadability
+        | TestScene::StudioPlot
         | TestScene::SubFx
         | TestScene::DamFlood
         | TestScene::WaterLab
@@ -1941,7 +1952,11 @@ fn apply_test_scene_defaults(
     }
     let sim = presentation.get_mut(crate::gui::MapViewInstanceId::SimulationMap);
     sim.overlays.fire_heat = match kind {
-        TestScene::None | TestScene::City | TestScene::BuildReadability | TestScene::SubFx => false,
+        TestScene::None
+        | TestScene::City
+        | TestScene::BuildReadability
+        | TestScene::StudioPlot
+        | TestScene::SubFx => false,
         // `--test weather` keeps the heat overlay chrome it already had; it still does not seed fire.
         TestScene::Weather => true,
         other => other.seeds_fire_overlay(),
@@ -1950,7 +1965,7 @@ fn apply_test_scene_defaults(
 
     let weather_chrome = !matches!(
         kind,
-        TestScene::City | TestScene::BuildReadability | TestScene::Vfx
+        TestScene::City | TestScene::BuildReadability | TestScene::StudioPlot | TestScene::Vfx
     );
     wx.enabled = weather_chrome;
     wx.overlay = weather_chrome;
@@ -2081,8 +2096,8 @@ fn apply_test_scene_defaults(
             sim.overlays.fire_heat = false;
             sim.bump_revision();
         }
-        TestScene::BuildReadability => {
-            // Catalog pilots + massing silhouette — construction chrome, no VFX.
+        TestScene::BuildReadability | TestScene::StudioPlot => {
+            // Catalog pilots / studio plot + massing silhouette — construction chrome, no VFX.
             focus_debug.enabled = false;
             tile_debug.use_batched_mesh_overlay = true;
             wx.enabled = false;

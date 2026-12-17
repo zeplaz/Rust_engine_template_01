@@ -1,0 +1,653 @@
+//! Render-only Studio interchange. Decode once per catalog change, before light extraction.
+use crate::construction::BuildingDefinitionRegistry;
+use bevy::{
+    asset::RenderAssetUsages,
+    prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+};
+use image::{imageops, RgbImage, RgbaImage};
+use serde::Deserialize;
+use serde_json::Value;
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(Deserialize)]
+pub(super) struct Bay {
+    pub x: u32,
+    pub y: u32,
+    pub floors: u32,
+    pub column: u32,
+    pub entrance_face: Option<u32>,
+    pub door_hint: Option<String>,
+    pub bay_in_tile: [u32; 2],
+    /// Studio equipment module id on this bay's roof (`study_plan.PROP_MODULES`), e.g.
+    /// `prop_vent`, `stack_chimney_1u`, `prop_tank`, `prop_transformer`, `prop_ac`.
+    #[serde(default)]
+    pub prop_hint: Option<String>,
+}
+/// Roof equipment silhouette named by a bay's `prop_hint`. Module ids come from the Studio
+/// exporter; feature labels are accepted as aliases. Unknown hints draw a generic box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PropKind {
+    Smokestack,
+    Vent,
+    Tank,
+    Transformer,
+    Ac,
+    Generic,
+}
+impl PropKind {
+    pub fn from_hint(hint: &str) -> Self {
+        match hint {
+            "stack_chimney_1u" | "prop_chimney" | "Smokestack" => Self::Smokestack,
+            "prop_vent" | "Vent" => Self::Vent,
+            "prop_tank" | "Tank" => Self::Tank,
+            "prop_transformer" | "Transformer" => Self::Transformer,
+            "prop_ac" | "AC" => Self::Ac,
+            _ => Self::Generic,
+        }
+    }
+}
+/// A prop hint resolved through [`crate::construction::ProceduralModuleRegistry`]: the
+/// canonical stylepack-visible module and its material tint. Absent = proxy look.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct PropModule {
+    pub module_id: String,
+    pub rgb: Option<[f32; 3]>,
+}
+/// Base colour for a module `material_profile` family (`steel_panel_01` -> steel).
+fn material_rgb(profile: &str) -> Option<[f32; 3]> {
+    let family = profile.split('_').next()?;
+    Some(match family {
+        "steel" | "galvanized" => [0.6, 0.62, 0.64],
+        "brick" => [0.52, 0.3, 0.24],
+        "concrete" => [0.6, 0.6, 0.57],
+        "wood" => [0.45, 0.33, 0.22],
+        _ => return None,
+    })
+}
+/// Hint -> module through the registry's stylepack path (never smoke-tier rows).
+pub(super) fn resolve_prop_module(
+    hint: &str,
+    registry: &crate::construction::ProceduralModuleRegistry,
+) -> Option<PropModule> {
+    let entry = registry.stylepack_entry(hint)?;
+    Some(PropModule {
+        module_id: entry.module_id.clone(),
+        rgb: material_rgb(&entry.material_profile),
+    })
+}
+/// Studio courtyard surface for one open in-grid bay. `ground` cells are not stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum YardFill {
+    Grass,
+    Paved,
+    Trees,
+    Pool,
+}
+/// One authored courtyard bay (local bay coordinates, like [`Bay`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct YardCell {
+    pub x: u32,
+    pub y: u32,
+    pub fill: YardFill,
+    /// Seeded planting on `trees` cells, never next to a door.
+    pub tree: bool,
+}
+pub(super) struct StudioPackage {
+    pub bays: Value,
+    pub cells: Vec<Bay>,
+    /// Optional `yard` block; empty when absent (terrain shows through).
+    pub yard: Vec<YardCell>,
+    pub yard_seed: u64,
+    pub doors: crate::construction::studio_entrance::DoorLayout,
+    pub size: UVec2,
+    pub masks: [RgbImage; 3],
+    pub uv: [Vec2; 4],
+}
+/// Validates the optional `yard` block: in-grid, off building bays, unique, known fill.
+fn parse_yard(
+    yard: &Value,
+    size: UVec2,
+    cells: &[Bay],
+    doors: &crate::construction::studio_entrance::DoorLayout,
+) -> Result<(u64, Vec<YardCell>), String> {
+    if yard.is_null() {
+        return Ok((0, Vec::new()));
+    }
+    let seed = match yard.get("seed") {
+        None => 0,
+        Some(v) => v.as_u64().ok_or("invalid yard seed")?,
+    };
+    let rows: Vec<(u32, u32, String)> =
+        serde_json::from_value(yard.get("cells").cloned().ok_or("missing yard cells")?)
+            .map_err(|e| format!("invalid yard cells: {e}"))?;
+    let built: std::collections::HashSet<_> = cells.iter().map(|c| (c.x, c.y)).collect();
+    // Bays carrying a door (front spans and hinted entrances); trees keep clear of them.
+    let mut door_bays: Vec<(u32, u32)> = cells
+        .iter()
+        .filter(|c| c.door_hint.is_some() && c.entrance_face.is_some())
+        .map(|c| (c.x, c.y))
+        .collect();
+    for &(_, start, n) in &doors.spans {
+        door_bays.extend((start..start + n).map(|x| (x, size.y - 1)));
+    }
+    let near_door = |x: u32, y: u32| {
+        door_bays
+            .iter()
+            .any(|&(dx, dy)| dx.abs_diff(x) <= 1 && dy.abs_diff(y) <= 1)
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for (i, (x, y, fill)) in rows.into_iter().enumerate() {
+        if x >= size.x || y >= size.y || built.contains(&(x, y)) || !seen.insert((x, y)) {
+            return Err(format!("invalid yard cell {i}"));
+        }
+        let fill = match fill.as_str() {
+            "ground" => continue,
+            "grass" => YardFill::Grass,
+            "paved" => YardFill::Paved,
+            "trees" => YardFill::Trees,
+            "pool" => YardFill::Pool,
+            _ => return Err(format!("unknown yard fill {i}")),
+        };
+        let tree = fill == YardFill::Trees
+            && !near_door(x, y)
+            && yard_hash(seed, x, y) & 1 == 0;
+        out.push(YardCell { x, y, fill, tree });
+    }
+    Ok((seed, out))
+}
+/// Deterministic per-bay hash for courtyard planting and tree variation.
+pub(super) fn yard_hash(seed: u64, x: u32, y: u32) -> u64 {
+    super::layers::mix64(seed ^ super::layers::mix64((u64::from(x) << 32) | u64::from(y)))
+}
+impl StudioPackage {
+    /// Bays carrying an entrance: hinted doors and the street-row door spans.
+    pub fn is_door_bay(&self, b: &Bay) -> bool {
+        (b.door_hint.is_some() && b.entrance_face.is_some())
+            || (b.y + 1 == self.size.y
+                && self
+                    .doors
+                    .spans
+                    .iter()
+                    .any(|&(_, start, n)| (start..start + n).contains(&b.x)))
+    }
+    /// Roof props to draw: hinted bays, never on an entrance bay.
+    pub fn props(&self) -> impl Iterator<Item = (&Bay, &str)> + '_ {
+        self.cells.iter().filter_map(move |b| {
+            let hint = b.prop_hint.as_deref().filter(|h| !h.is_empty())?;
+            (!self.is_door_bay(b)).then_some((b, hint))
+        })
+    }
+    pub fn local_point(&self, x: f32, y: f32, turns: u8, mirror: bool) -> Vec2 {
+        // Rotate about the padded commit footprint so partial tiles stay in their occupied column.
+        let w = (self.size.x.div_ceil(4) * 4) as f32;
+        let d = (self.size.y.div_ceil(4) * 4) as f32;
+        let x = if mirror { w - x } else { x };
+        (match turns % 4 {
+            0 => Vec2::new(x, y),
+            1 => Vec2::new(d - y, x),
+            2 => Vec2::new(w - x, d - y),
+            _ => Vec2::new(y, w - x),
+        }) * 0.25
+    }
+    pub fn fits(&self, tiles: UVec2, turns: u8) -> bool {
+        let dims = if turns % 2 == 0 {
+            self.size
+        } else {
+            UVec2::new(self.size.y, self.size.x)
+        };
+        (dims + UVec2::splat(3)) / 4 == tiles
+    }
+    fn load(dir: &Path) -> Result<(Self, Option<RgbaImage>), String> {
+        let bays: Value = serde_json::from_slice(
+            &std::fs::read(dir.join("building_bays.json")).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let dim = |k: &str| {
+            bays[k]
+                .as_u64()
+                .filter(|n| (2..=24).contains(n))
+                .map(|n| n as u32)
+                .ok_or("invalid dimensions")
+        };
+        let size = UVec2::new(dim("width")?, dim("depth")?);
+        if bays["schema"] != "artist_bays_v1"
+            || bays["bay_m"] != 4
+            || bays["storey_m"] != 3
+            || bays["tile_m"] != 16
+        {
+            return Err("unsupported bay layout".into());
+        }
+        let cells: Vec<Bay> =
+            serde_json::from_value(bays["cells"].clone()).map_err(|e| e.to_string())?;
+        let mut seen = std::collections::HashSet::new();
+        for (i, c) in cells.iter().enumerate() {
+            if c.column != i as u32
+                || c.x >= size.x
+                || c.y >= size.y
+                || c.bay_in_tile != [c.x % 4, c.y % 4]
+                || !(1..=12).contains(&c.floors)
+                || !seen.insert((c.x, c.y))
+                || c.entrance_face.is_some_and(|f| f > 3)
+            {
+                return Err(format!("invalid bay {i}"));
+            }
+        }
+        if let Some(rows) = bays.get("lights") {
+            for row in rows.as_array().ok_or("invalid light list")? {
+                let lamp: super::power_lights::AuthoredLightRow =
+                    serde_json::from_value(row.clone()).map_err(|e| e.to_string())?;
+                if !lamp.valid(size) {
+                    return Err("invalid light fixture".into());
+                }
+            }
+        }
+        let doors = crate::construction::studio_entrance::DoorLayout::parse(serde_json::json!({
+            "width": size.x, "depth": size.y, "cells": bays["cells"], "span": bays["entrance_review"]["span"]
+        }))?;
+        let (yard_seed, yard) = parse_yard(&bays["yard"], size, &cells, &doors)?;
+        let rows = cells.iter().map(|c| c.floors).max().ok_or("empty layout")? * 4;
+        if bays["emission"]["lamp_row"] != rows {
+            return Err("incorrect roof row".into());
+        }
+        let read = |state: &str| -> Result<RgbImage, String> {
+            let name = format!("emission_{state}.png");
+            if bays["emission"]["maps"][state] != name {
+                return Err(format!("invalid {state} map"));
+            }
+            let path = dir.join(name);
+            if image::image_dimensions(&path).map_err(|e| e.to_string())?
+                != (cells.len() as u32, rows + 1)
+            {
+                return Err("wrong mask dimensions".into());
+            }
+            Ok(image::open(path).map_err(|e| e.to_string())?.to_rgb8())
+        };
+        let masks = [read("powered")?, read("brownout")?, read("off")?];
+        let path = dir.join("albedo.png");
+        let texture = if path.is_file() {
+            let (w, h) = image::image_dimensions(&path).map_err(|e| e.to_string())?;
+            if w.max(h) > 4096 {
+                return Err("oversized albedo".into());
+            }
+            Some(
+                image::open(path)
+                    .map_err(|e| e.to_string())?
+                    .resize_exact(128, 128, imageops::FilterType::Triangle)
+                    .to_rgba8(),
+            )
+        } else {
+            None
+        };
+        Ok((
+            Self {
+                bays,
+                doors,
+                cells,
+                yard,
+                yard_seed,
+                size,
+                masks,
+                uv: [Vec2::ZERO; 4],
+            },
+            texture,
+        ))
+    }
+}
+#[derive(Resource, Default)]
+pub(crate) struct StudioPackageBook {
+    packages: BTreeMap<String, StudioPackage>,
+    preview_active: bool,
+    pub(super) revision: u64,
+    pub(super) atlas: Option<Handle<Image>>,
+    pub(super) emission: Option<Handle<Image>>,
+    pub(super) atlas_side: f32,
+    pub(crate) reports: BTreeMap<String, Value>,
+    /// Prop hint -> registry module, for every hint any package uses (missing = proxy).
+    pub(super) prop_modules: BTreeMap<String, PropModule>,
+}
+impl StudioPackageBook {
+    pub(super) fn get(&self, id: &str) -> Option<&StudioPackage> {
+        self.packages.get(id)
+    }
+}
+pub(super) fn refresh_packages(
+    reg: Option<Res<BuildingDefinitionRegistry>>,
+    mut book: ResMut<StudioPackageBook>,
+    mut images: ResMut<Assets<Image>>,
+    scene: Option<Res<crate::engine::test_harness::ActiveTestScene>>,
+    modules: Option<Res<crate::construction::ProceduralModuleRegistry>>,
+) {
+    let Some(reg) = reg else { return };
+    // The harness activates its test scene after the catalog can already be loaded.
+    let preview_active = scene
+        .as_ref()
+        .is_some_and(|s| matches!(s.0, crate::engine::TestScene::StudioPlot));
+    let modules_changed = modules.as_ref().is_some_and(|m| m.is_changed());
+    if !reg.is_changed()
+        && !modules_changed
+        && book.revision != 0
+        && book.preview_active == preview_active
+    {
+        return;
+    }
+    let mut next = StudioPackageBook {
+        revision: book.revision + 1,
+        preview_active,
+        ..default()
+    };
+    let mut textures = Vec::new();
+    let preview = preview_active
+        .then(|| std::env::var_os(crate::scenario::studio_plot::STUDIO_PLOT_ENV))
+        .flatten()
+        .and_then(|p| {
+            let p = std::path::PathBuf::from(p);
+            let v: Value = serde_json::from_slice(&std::fs::read(&p).ok()?).ok()?;
+            Some((v["catalog_id"].as_str()?.to_owned(), p.parent()?.to_owned()))
+        });
+    let mut ids: Vec<_> = reg.by_id.keys().collect();
+    ids.sort();
+    for id in ids {
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+            || matches!(id.as_str(), "." | "..")
+        {
+            continue;
+        }
+        let mut dir = Path::new("assets/buildings/studio").join(id);
+        if let Some((_, p)) = preview
+            .as_ref()
+            .filter(|(k, p)| k == id && p.join("building_bays.json").exists())
+        {
+            dir = p.clone()
+        }
+        if !dir.exists() {
+            continue;
+        }
+        match StudioPackage::load(&dir) {
+            Ok((package, texture)) => {
+                info!(target: "studio_plot", "Studio package {id}: {} bays, texture={}", package.cells.len(), texture.is_some());
+                let (mut resolved, mut proxy) = (0u32, 0u32);
+                for (_, hint) in package.props() {
+                    let module = modules.as_deref().and_then(|m| resolve_prop_module(hint, m));
+                    if module.is_some() { resolved += 1 } else { proxy += 1 }
+                    if let Some(module) = module {
+                        next.prop_modules.insert(hint.to_owned(), module);
+                    }
+                }
+                next.reports.insert(id.clone(),serde_json::json!({"cells":"read","emission":"read","albedo":if texture.is_some(){"read"}else{"fallback"},"lights":if package.bays["lights"].is_array(){"read"}else{"fallback"},"yard":if package.bays["yard"].is_object(){"read"}else{"fallback"},"door_hint":"read","usage_tags":"ignored","prop_hint":if proxy == 0 {"read"} else {"fallback"},"prop_modules":{"module":resolved,"proxy":proxy}}));
+                if let Some(texture) = texture {
+                    textures.push((id.clone(), texture))
+                }
+                next.packages.insert(id.clone(), package);
+            }
+            Err(e) => {
+                warn!("Studio {id}: {e}, using engine geometry");
+                next.reports.insert(
+                    id.clone(),
+                    serde_json::json!({"package":"fallback","reason":e}),
+                );
+            }
+        }
+    }
+    if !next.packages.is_empty() {
+        // Slot zero is white for legacy vertices with UV (0,0).
+        let stride = ((textures.len() + 1) as f32).sqrt().ceil() as u32;
+        let side = stride * 128;
+        let mut atlas = RgbaImage::from_pixel(side, side, image::Rgba([255; 4]));
+        for (i, (id, tex)) in textures.into_iter().enumerate() {
+            let n = i as u32 + 1;
+            let (x, y) = (n % stride * 128, n / stride * 128);
+            imageops::replace(&mut atlas, &tex, x.into(), y.into());
+            next.packages.get_mut(&id).unwrap().uv =
+                [(0, 127), (127, 127), (127, 0), (0, 0)].map(|(u, v)| {
+                    (Vec2::new((x + u) as f32, (y + v) as f32) + Vec2::splat(0.5)) / side as f32
+                });
+        }
+        // Slot zero is untextured white. The companion map holds a linear
+        // intensity ramp inside that slot. Legacy UV (0,0) stays black.
+        next.atlas_side = side as f32;
+        let mut emission = RgbaImage::new(side, side);
+        for x in 1..=126 {
+            let level = (255 * x / 126) as u8;
+            emission.put_pixel(x, 64, image::Rgba([level, level, level, 255]));
+        }
+        next.emission = Some(images.add(Image::new(
+            Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            emission.into_raw(),
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::default(),
+        )));
+        next.atlas = Some(images.add(Image::new(
+            Extent3d {
+                width: side,
+                height: side,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            atlas.into_raw(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        )));
+    }
+    *book = next;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_package_accepts_twelve_floors_and_rejects_bad_masks() {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-bays-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let mut layout = serde_json::json!({
+            "schema":"artist_bays_v1", "bay_m":4,"storey_m":3,"tile_m":16,
+            "width":6,"depth":4,
+            "cells":[{"x":5,"y":3,"column":0,"floors":12,"bay_in_tile":[1,3]}],
+            "emission":{"lamp_row":48,"maps":{}}
+        });
+        for (state, value) in [("powered", 255), ("brownout", 75), ("off", 0)] {
+            let name = format!("emission_{state}.png");
+            RgbImage::from_pixel(1, 49, image::Rgb([value, 0, 0]))
+                .save(dir.join(&name))
+                .unwrap();
+            layout["emission"]["maps"][state] = Value::String(name);
+        }
+        let path = dir.join("building_bays.json");
+        std::fs::write(&path, layout.to_string()).unwrap();
+        let (package, texture) = StudioPackage::load(&dir).unwrap();
+        assert!(texture.is_none());
+        assert!(package.yard.is_empty(), "absent yard means all ground");
+        // Yard on a building bay / unknown fill rejects the package; a valid pool loads.
+        for (cells, ok) in [
+            (serde_json::json!([[5, 3, "grass"]]), false),
+            (serde_json::json!([[0, 0, "lava"]]), false),
+            (serde_json::json!([[0, 0, "pool"], [1, 0, "ground"]]), true),
+        ] {
+            layout["yard"] = serde_json::json!({"seed": 7, "cells": cells});
+            std::fs::write(&path, layout.to_string()).unwrap();
+            let loaded = StudioPackage::load(&dir);
+            assert_eq!(loaded.is_ok(), ok, "{cells}");
+            if let Ok((p, _)) = loaded {
+                assert_eq!(p.yard_seed, 7);
+                assert_eq!(
+                    p.yard,
+                    vec![YardCell { x: 0, y: 0, fill: YardFill::Pool, tree: false }]
+                );
+            }
+        }
+        layout.as_object_mut().unwrap().remove("yard");
+        std::fs::write(&path, layout.to_string()).unwrap();
+        assert_eq!(package.masks[1].get_pixel(0, 47)[0], 75);
+        assert_eq!(
+            package.local_point(5.5, 3.5, 1, false),
+            Vec2::new(0.125, 1.375)
+        );
+        assert_eq!(
+            package.local_point(5.5, 3.5, 0, true),
+            Vec2::new(0.625, 0.875)
+        );
+        RgbImage::new(2, 49)
+            .save(dir.join("emission_off.png"))
+            .unwrap();
+        assert!(StudioPackage::load(&dir).is_err());
+        layout["cells"][0]["floors"] = Value::from(13);
+        std::fs::write(&path, layout.to_string()).unwrap();
+        assert!(StudioPackage::load(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn bay(x: u32, y: u32, column: u32, door: bool) -> Bay {
+        serde_json::from_value(serde_json::json!({
+            "x": x, "y": y, "column": column, "floors": 2, "bay_in_tile": [x % 4, y % 4],
+            "entrance_face": if door { Some(1) } else { None },
+            "door_hint": if door { Some("door_shop") } else { None },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn yard_rejects_bad_cells_and_keeps_trees_off_doors() {
+        let size = UVec2::new(8, 8);
+        // Ring of bays on the street row, with a door in the middle of the front.
+        let cells: Vec<Bay> = (0..8).map(|x| bay(x, 7, x, x == 4)).collect();
+        let doors = crate::construction::studio_entrance::DoorLayout {
+            size,
+            spans: vec![(4, 4, 1)],
+        };
+        let parse = |v: Value| parse_yard(&v, size, &cells, &doors);
+        assert_eq!(parse(Value::Null).unwrap(), (0, Vec::new()));
+        for bad in [
+            serde_json::json!({"seed": 1, "cells": [[8, 0, "grass"]]}),
+            serde_json::json!({"seed": 1, "cells": [[0, 7, "grass"]]}),
+            serde_json::json!({"seed": 1, "cells": [[0, 0, "grass"], [0, 0, "paved"]]}),
+            serde_json::json!({"seed": 1, "cells": [[0, 0, "moss"]]}),
+            serde_json::json!({"seed": -1, "cells": []}),
+            serde_json::json!({"seed": 1, "cells": [[0, 0]]}),
+        ] {
+            assert!(parse(bad.clone()).is_err(), "{bad}");
+        }
+        let all: Vec<_> = (0..8)
+            .flat_map(|x| (0..7).map(move |y| serde_json::json!([x, y, "trees"])))
+            .collect();
+        let (seed, yard) = parse(serde_json::json!({"seed": 42, "cells": all})).unwrap();
+        assert_eq!(seed, 42);
+        assert_eq!(yard.len(), 56);
+        assert!(yard.iter().all(|c| c.fill == YardFill::Trees));
+        let planted = yard.iter().filter(|c| c.tree).count();
+        assert!((10..=46).contains(&planted), "about one tree per two bays, got {planted}");
+        assert!(yard
+            .iter()
+            .filter(|c| c.tree)
+            .all(|c| c.x.abs_diff(4) > 1 || c.y < 6));
+        // Deterministic for a seed.
+        let (_, again) = parse(serde_json::json!({"seed": 42, "cells": all})).unwrap();
+        assert_eq!(yard, again);
+    }
+
+    fn module(id: &str, tier: crate::construction::procedural::DevelopmentTier) -> crate::construction::ProceduralModuleEntry {
+        crate::construction::ProceduralModuleEntry {
+            module_id: id.into(),
+            job_id: format!("{id}_run001"),
+            category: "prop".into(),
+            glb_path: String::new(),
+            glb_asset: String::new(),
+            grid_units: (1, 1),
+            style_tags: Vec::new(),
+            batch_id: String::new(),
+            development_tier: tier,
+            pbr_status: String::new(),
+            stylepack_visible: true,
+            replaced_by: None,
+            archetype: "module_prop".into(),
+            style_pack: String::new(),
+            snap: "roof_ridge".into(),
+            material_profile: "steel_panel_01".into(),
+            palette_family: String::new(),
+            palette_variation_count: 0,
+            default_variation_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn prop_hints_map_to_kinds_and_resolve_through_the_registry() {
+        for (hint, kind) in [
+            ("stack_chimney_1u", PropKind::Smokestack),
+            ("prop_vent", PropKind::Vent),
+            ("prop_tank", PropKind::Tank),
+            ("prop_transformer", PropKind::Transformer),
+            ("prop_ac", PropKind::Ac),
+            ("Smokestack", PropKind::Smokestack),
+            ("AC", PropKind::Ac),
+            ("prop_satellite_dish", PropKind::Generic),
+        ] {
+            assert_eq!(PropKind::from_hint(hint), kind, "{hint}");
+        }
+        use crate::construction::procedural::DevelopmentTier;
+        let mut reg = crate::construction::ProceduralModuleRegistry::default();
+        reg.entries = vec![
+            module("prop_tank", DevelopmentTier::Production),
+            module("prop_vent", DevelopmentTier::Smoke),
+        ];
+        assert_eq!(
+            resolve_prop_module("prop_tank", &reg),
+            Some(PropModule { module_id: "prop_tank".into(), rgb: Some([0.6, 0.62, 0.64]) })
+        );
+        // Smoke-tier and unknown rows fall back to the proxy look.
+        assert_eq!(resolve_prop_module("prop_vent", &reg), None);
+        assert_eq!(resolve_prop_module("prop_ac", &reg), None);
+        // The shipped index carries every hint the Studio exporter writes.
+        let shipped = crate::construction::load_procedural_module_registry();
+        for hint in ["stack_chimney_1u", "prop_vent", "prop_tank", "prop_transformer", "prop_ac"] {
+            assert!(resolve_prop_module(hint, &shipped).is_some(), "{hint}");
+        }
+    }
+
+    #[test]
+    fn props_read_hints_and_skip_entrance_bays() {
+        let size = UVec2::new(8, 8);
+        let mut cells: Vec<Bay> = (0..8).map(|x| bay(x, 7, x, x == 1)).collect();
+        cells.push(bay(2, 2, 8, false));
+        for c in &mut cells {
+            c.prop_hint = Some("prop_vent".into());
+        }
+        cells[3].prop_hint = Some(String::new());
+        let package = StudioPackage {
+            bays: Value::Null,
+            cells,
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout { size, spans: vec![(5, 5, 2)] },
+            size,
+            masks: std::array::from_fn(|_| RgbImage::new(1, 1)),
+            uv: [Vec2::ZERO; 4],
+        };
+        let at: Vec<_> = package.props().map(|(b, h)| (b.x, b.y, h)).collect();
+        // x=1 hinted door, x=3 empty hint, x=5..6 street door span.
+        assert_eq!(
+            at,
+            vec![(0, 7, "prop_vent"), (2, 7, "prop_vent"), (4, 7, "prop_vent"), (7, 7, "prop_vent"), (2, 2, "prop_vent")]
+        );
+        let parsed: Bay = serde_json::from_value(serde_json::json!({
+            "x": 0, "y": 0, "column": 0, "floors": 1, "bay_in_tile": [0, 0], "prop_hint": "prop_ac"
+        }))
+        .unwrap();
+        assert_eq!(parsed.prop_hint.as_deref(), Some("prop_ac"));
+    }
+}
