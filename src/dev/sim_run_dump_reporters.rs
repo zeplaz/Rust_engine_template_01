@@ -14,7 +14,7 @@ use crate::economy::logistics::orders::{
     LogisticsOrderSimRes, LogisticsOrdersSnapshotRes, OrderStatus,
 };
 use crate::economy::resource_flow::{
-    FacilityFlowState, ResourceFlowNode, ResourceFlowSimStats, OUTPUT_BUFFER_CAP,
+    FacilityFlowState, ResourceFlowNode, ResourceFlowSimStats,
 };
 use crate::engine::states::BaseState;
 use crate::engine::EngineLaunchArgs;
@@ -295,7 +295,7 @@ pub fn dump_economy_section(
                 None => node.buffer_by_tag.get(&rate.tag).copied().unwrap_or(0.0),
             };
             buf_units += f64::from(have);
-            buf_cap += f64::from(OUTPUT_BUFFER_CAP);
+            buf_cap += f64::from(node.output_buffer_cap);
         }
     }
     let produced: BTreeMap<String, f64> = flow_stats

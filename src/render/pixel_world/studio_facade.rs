@@ -292,6 +292,22 @@ impl<'a> Facade<'a> {
     pub fn top(&self, b: &Bay) -> f32 {
         self.ground + self.storey * b.floors as f32
     }
+    /// One pick box per bay on an owned tile; its top is the drawn roof ([`Self::top`]).
+    pub fn pick_boxes(&self, owns: impl Fn(IVec2) -> bool) -> Vec<SitePickBox> {
+        self.package
+            .cells
+            .iter()
+            .filter_map(|b| {
+                let min = self.min(b);
+                owns(min.floor().as_ivec2()).then(|| SitePickBox {
+                    min,
+                    max: min + Vec2::splat(0.25),
+                    lo: self.lo,
+                    hi: self.top(b),
+                })
+            })
+            .collect()
+    }
     pub fn draw(
         &self,
         buf: &mut MeshBuf,
@@ -716,6 +732,88 @@ mod tests {
             assert!(prop_parts(kind).iter().all(|([dx, dy], [hx, hy], [lo, hi], _)| {
                 dx.abs() + hx <= BAY_M / 2. && dy.abs() + hy <= BAY_M / 2. && lo < hi
             }), "{kind:?}");
+        }
+    }
+
+    /// 6x4 package: every bay 3 storeys except bay (1, 1) at 12 (the loader's maximum).
+    fn uneven() -> StudioPackage {
+        let mut pkg = package(Vec::new());
+        pkg.cells = (0..4u32)
+            .flat_map(|y| (0..6u32).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                serde_json::from_value(serde_json::json!({
+                    "x": x, "y": y, "column": 0,
+                    "floors": if (x, y) == (1, 1) { 12 } else { 3 },
+                    "bay_in_tile": [x % 4, y % 4],
+                }))
+                .unwrap()
+            })
+            .collect();
+        // Window rows 4 per floor + the roof lamp row.
+        pkg.masks = std::array::from_fn(|_| image::RgbImage::new(1, 4 * 12 + 1));
+        pkg
+    }
+
+    fn top_in(buf: &MeshBuf, lo: Vec2, hi: Vec2) -> f32 {
+        buf.positions
+            .iter()
+            .filter(|p| p[0] >= lo.x - 1e-5 && p[0] <= hi.x + 1e-5 && -p[2] >= lo.y - 1e-5 && -p[2] <= hi.y + 1e-5)
+            .map(|p| p[1])
+            .fold(f32::MIN, f32::max)
+    }
+
+    #[test]
+    fn twelve_storey_bay_lands_on_its_rotated_tile_and_pick_matches_mesh_top() {
+        let pkg = uneven();
+        // Ground 1 + n storeys of 3 m at 1/16 display unit per metre.
+        let tall = 1. + 12. * 3. / 16.;
+        let low = 1. + 3. * 3. / 16.;
+        // Bay (1, 1) lower corner per quarter turn (origin (10, 20), padded 8x4 bays).
+        let bay_min = [
+            Vec2::new(10.25, 20.25),
+            Vec2::new(10.5, 20.25),
+            Vec2::new(11.5, 20.5),
+            Vec2::new(10.25, 21.5),
+        ];
+        let tall_tile = [IVec2::new(10, 20), IVec2::new(10, 20), IVec2::new(11, 20), IVec2::new(10, 21)];
+        for turns in 0..4u8 {
+            let f = facade(&pkg, turns);
+            // Same transform as `local_point`: turn 1 sends the +y street side to -X, turn 3 to +X.
+            let street = f.point(0., 4.) - f.point(0., 0.);
+            match turns {
+                1 => assert!(street.x < 0. && street.y == 0.),
+                3 => assert!(street.x > 0. && street.y == 0.),
+                _ => {}
+            }
+            assert_eq!(f.cell_min(1, 1), bay_min[turns as usize], "turn {turns}");
+            let tile = tall_tile[turns as usize];
+            assert_eq!(f.cell_min(1, 1).floor().as_ivec2(), tile);
+            let tiles = footprint(turns);
+            let buf = draw(&f, &tiles, &HashMap::new());
+            // Mesh: 36 m on the tall bay, its tile tops out there, the other tile stays at 9 m.
+            let (lo, hi) = f.rect(1., 1., 2., 2.);
+            let mesh_top = top_in(&buf, lo, hi);
+            assert!((mesh_top - tall).abs() < 1e-5, "turn {turns}: tall bay top {mesh_top}");
+            assert!(((mesh_top - 1.) * 16. - 36.).abs() < 1e-3, "turn {turns}: 12 x 3 m");
+            assert!(buf
+                .positions
+                .iter()
+                .filter(|p| p[1] > low + 1e-4)
+                .all(|p| p[0] >= lo.x - 0.01 && p[0] <= hi.x + 0.01 && -p[2] >= lo.y - 0.01 && -p[2] <= hi.y + 0.01));
+            let other = *tiles.iter().find(|t| **t != tile).unwrap();
+            let other_top = top_in(&buf, other.as_vec2() + Vec2::splat(0.01), other.as_vec2() + Vec2::splat(0.99));
+            assert!((other_top - low).abs() < 1e-5, "turn {turns}: other tile {other_top}");
+            // Pick: one box per bay, the tall box sits on the same tile at the mesh top.
+            let boxes = f.pick_boxes(|t| tiles.contains(&t));
+            assert_eq!(boxes.len(), 24);
+            let pick = boxes.iter().copied().max_by(|a, b| a.hi.total_cmp(&b.hi)).unwrap();
+            assert_eq!(pick.min, bay_min[turns as usize]);
+            assert_eq!(pick.min.floor().as_ivec2(), tile);
+            assert!((pick.hi - mesh_top).abs() < 1e-6, "turn {turns}: pick {} mesh {mesh_top}", pick.hi);
+            assert_eq!(pick.lo, f.lo);
+            assert!(boxes.iter().filter(|b| b.min != pick.min).all(|b| (b.hi - low).abs() < 1e-6));
+            // Boxes outside the owned tiles drop out.
+            assert!(f.pick_boxes(|t| t != tile).iter().all(|b| b.min.floor().as_ivec2() != tile));
         }
     }
 }

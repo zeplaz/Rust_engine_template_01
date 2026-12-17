@@ -507,6 +507,23 @@ mod tests {
         assert!(derive_massing_floors(16, Some(BuildingFamily::Industry)) >= 3);
     }
 
+    /// SEI-2: Studio bays may stand 12 storeys on the placed site, the ghost stays capped at 4.
+    #[test]
+    fn ghost_massing_caps_at_four_floors_for_twelve_storey_studio_bays() {
+        assert_eq!(MASSING_FLOORS_MAX, 4);
+        assert_eq!(derive_massing_floors(u32::MAX, Some(BuildingFamily::Industry)), MASSING_FLOORS_MAX);
+        assert_eq!(floors_from_voxel_layers(12), MASSING_FLOORS_MAX);
+        assert_eq!(massing_floors_for_zoom(12, MASSING_MIN_PX_PER_TILE), MASSING_FLOORS_MAX);
+        let col = VoxelColumnRequest {
+            tile: IVec2::ZERO,
+            floors: 12,
+            color_kind: FootprintTileColorKind::Valid,
+            weight: 1.0,
+        };
+        // Studio override columns pass through the zoom clamp before reaching the ghost.
+        assert_eq!(apply_zoom_to_columns(&[col], MASSING_MIN_PX_PER_TILE)[0].floors, MASSING_FLOORS_MAX);
+    }
+
     #[test]
     fn massing_collapses_below_readability_px_per_tile() {
         assert_eq!(massing_floors_for_zoom(4, 23.9), 1);

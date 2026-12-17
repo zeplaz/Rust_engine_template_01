@@ -16,6 +16,14 @@ The 14:19 comparison is done and superseded. Landed and tested since (board card
 
 Evidence: full `cargo test --lib` 3059 passed; full MCP pytest 602 passed. Last game capture (`sei_yard_*`, before 6P/strike/17:00) showed a green Trees courtyard and Clock 12:04/18:04/22:04. **Next:** one Studio comparison with a strike and props to play-check SEI-6P, SEI-PLOT-STRIKE and the 17:00 dusk, then close cards with that run ID. Frontage gaps for APS-PROMO-DOOR are listed in the plan.
 
+## Evening update (committed)
+
+- **APS-TAG-SIM adopted** (operator, all four tags) and built: `studio_promote.py` writes `studio_tags` into the catalog row; `building_definitions.rs` converts; `resource_flow.rs` per-node output cap.
+- **SEI-8:** Reinforced per-strike column floor in `blast.rs`; half-Reinforced rows skip the hit-fraction wipe.
+- **SEI-2:** four-rotation 12-storey test, `Facade::pick_boxes`.
+- Lib tests 3070 passed (run on HEAD + this batch only: another writer's uncommitted door-reroute edit in `corridor_link.rs` does not compile yet, callers in `driveway.rs`/`site_staging.rs` lack `painted_approaches`).
+- Next: one Studio comparison with a Reinforced strike, props and 17:00 dusk closes most SEI cards.
+
 ## First pickup
 
 The operator wants day, dusk and night shots plus easy debug controls. A real three-shot run started at 14:19 Toronto time through the Studio comparison runner. Check the last lines of `debug_runs/heavy_jobs.log` and each `debug_runs/studio_game_test/sei_courtyard_{day,dusk,night}_100_2_1/` for game_capture.png, report.md and sim_run_dump.json. Do not start a duplicate while the sequence is active. Inspect each shot and share the three paths. Each run has its own files. The common capture and dump are overwritten. Compare lighting, not just loader flags. Confirm the clock returned to the requested hour after plant startup.

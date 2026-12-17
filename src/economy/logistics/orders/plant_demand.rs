@@ -101,7 +101,7 @@ pub struct DepotStockDemandBook {
 /// A plant's output goes to its owner's nearest depot: that depot publishes a stockpile demand
 /// (`ConsumerKind::Depot`, no draw) for every hauled cargo the plant makes, so the auto-supply /
 /// AI lines carry product out of the plant buffer. Without a sink a plant fills its
-/// `OUTPUT_BUFFER_CAP` and stands idle for good. Cargo the plant also consumes is skipped (no
+/// `ResourceFlowNode::output_buffer_cap` and stands idle for good. Cargo the plant also consumes is skipped (no
 /// plant <-> depot loop).
 pub fn sync_depot_stock_demands_system(
     snapshot: Res<super::plugin::LogisticsOrdersSnapshotRes>,

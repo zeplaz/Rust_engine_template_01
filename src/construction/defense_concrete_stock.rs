@@ -297,6 +297,7 @@ mod tests {
             throughput_limit: 10.0,
             production: vec![],
             consumption: vec![],
+            output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
         };
         assert!(try_debit_concrete(&mut [&mut node], need));
         assert!((concrete_units_on_node(&node) - 6.0).abs() < 1e-3);

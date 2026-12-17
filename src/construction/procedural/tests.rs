@@ -149,6 +149,9 @@ fn attach_paths_from_procedural_module_id_field() {
             description: String::new(),
             power_kind: None,
             required_research_ids: Vec::new(),
+            output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
+            reinforced_share: 0.0,
+            utility_share: 0.0,
         },
     );
     attach_procedural_glb_paths(&mut buildings, &modules);

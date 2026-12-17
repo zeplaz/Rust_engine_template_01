@@ -237,7 +237,9 @@ pub use building_catalog::{
 };
 pub use building_definitions::{
     default_buildings_dir, init_building_definition_registry, intent_from_archetype,
-    intent_from_definition, load_building_definitions_from_dir, BuildingDefinition, BuildingDefinitionRegistry,
+    intent_from_definition, load_building_definitions_from_dir, studio_output_buffer_cap,
+    studio_power_consumption, studio_workers_required, BuildingDefinition, BuildingDefinitionRegistry,
+    StudioTagShares,
 };
 pub use commercial_menu::draw_commercial_submenu;
 pub use corridor_network::{CorridorKind, CorridorNetwork, CorridorSegment};

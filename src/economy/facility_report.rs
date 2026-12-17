@@ -6,7 +6,7 @@
 
 use crate::economy::facility_inputs::{is_supply_input_tag, FacilityInputs, PowerState};
 use crate::economy::resource_flow::{
-    resource_type_from_tag, FacilityFlowState, ResourceFlowNode, INPUT_BUFFER_TARGET, OUTPUT_BUFFER_CAP,
+    resource_type_from_tag, FacilityFlowState, ResourceFlowNode, INPUT_BUFFER_TARGET,
 };
 use crate::construction::SiteStageProgress;
 use crate::strategic::{ConstructionSite, SiteMaterialStarved, SiteResourceManifest};
@@ -133,8 +133,9 @@ pub fn facility_report_lines(
                 .iter()
                 .map(|r| {
                     let have = node_amount(node, &r.tag);
-                    let full = if have >= OUTPUT_BUFFER_CAP - f32::EPSILON { " FULL" } else { "" };
-                    format!("{} {have:.0}/{OUTPUT_BUFFER_CAP:.0}{full}", r.tag)
+                    let cap = node.output_buffer_cap;
+                    let full = if have >= cap - f32::EPSILON { " FULL" } else { "" };
+                    format!("{} {have:.0}/{cap:.0}{full}", r.tag)
                 })
                 .collect();
             if !outs.is_empty() {

@@ -40,6 +40,8 @@ Findings from the 12-17 trace that shrink the work:
 
 Ordering note (operator 2026-12-17): doors, use tags, Reinforced and smoke/steam are as important as the rest, so APS-PROMO-MASK and FB-3 moved to wave 1, APS-PROMO-DOOR, APS-TAG-SIM, FB-4 and FB-5 to wave 2, and SEI-8 to wave 3. APS-PROMO-MASK's adopted decision had put BAY-MASK after PG-17; it no longer waits. The PG-17 night still is retaken with the SEI-4 plot still.
 
+**Status after the 12-17 evening batch.** Code is in for SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT, SEI-1, SEI-PLOT-STRIKE, SEI-2, SEI-3, SEI-4, SEI-6P (proxies), SEI-YARD, SEI-TWILIGHT and SEI-CLOCK; each waits only for the one Studio comparison play check (strike, props, 17:00 dusk, night side-by-side). **APS-TAG-SIM adopted (all four tags)** and built: promotion writes `studio_tags` shares into the catalog row; `file_to_definition` scales `power_consumption` (Utility room, demand only: flow throughput divides it back out), productive `workers_required` (Workshop), a per-node `output_buffer_cap` (Storage) and `reinforced_share`. **SEI-8 built:** `carve_dam_columns` keeps each column at or above pre-strike × `0.5 × reinforced_share` for one strike; a row at least half Reinforced skips the hit-fraction wipe shortcut. SEI-2 gained a four-rotation 12-storey test; pick and shadows read the facade height. Still gated: FB-3/FB-4/FB-5 (FB-1 writer), APS-PROMO-DOOR reservation.
+
 ### Open issues before dependent work
 
 - **FB-3 and FB-5 depend on each other.** FB-3 needs the adopted FB-1 writer, verified site joins and ratings, and one exported outlet matched to a placed mesh. FB-5 depends on FB-3. Recommend separating the one-outlet check from full FB-5 export work so FB-3 can be verified first. Keep runtime effects gated.

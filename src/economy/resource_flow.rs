@@ -33,12 +33,13 @@ pub struct ResourceRate {
 pub struct FacilityFlowState {
     pub starved: bool,
     pub output_scale: f32,
-    /// Every output buffer is at [`OUTPUT_BUFFER_CAP`]: production and input draw are paused until
+    /// Every output buffer is at the node's `output_buffer_cap`: production and input draw are paused until
     /// logistics (or a downstream edge) moves product out.
     pub output_full: bool,
 }
 
-/// Output buffer capacity per produced tag (t, or m3 for liquids).
+/// Default output buffer capacity per produced tag (t, or m3 for liquids). A node's own cap is
+/// [`ResourceFlowNode::output_buffer_cap`] (Storage studio tag raises it; APS-TAG-SIM).
 pub const OUTPUT_BUFFER_CAP: f32 = 200.0;
 /// Input buffer a plant asks logistics to keep per consumed tag (its draw demand `buffer_target`).
 pub const INPUT_BUFFER_TARGET: f32 = 50.0;
@@ -53,6 +54,9 @@ pub struct ResourceFlowNode {
     pub throughput_limit: f32,
     pub production: Vec<ResourceRate>,
     pub consumption: Vec<ResourceRate>,
+    /// Output buffer cap per produced tag (t, or m3), from
+    /// [`BuildingDefinition::output_buffer_cap`]; [`OUTPUT_BUFFER_CAP`] by default.
+    pub output_buffer_cap: f32,
 }
 
 /// Directed transfer between two operational facilities.
@@ -145,7 +149,10 @@ fn rates_from_tags(tags: &[String], default_rate: f32) -> Vec<ResourceRate> {
 /// Build a flow node from an authoritative building definition.
 #[must_use]
 pub fn flow_node_from_definition(def: &BuildingDefinition) -> ResourceFlowNode {
-    let throughput_limit = (def.power_consumption / 10.0).max(1.0);
+    // Throughput follows the catalog's base draw: a Utility room share (APS-TAG-SIM) raises
+    // demand only, so divide it back out.
+    let base_power = def.power_consumption / (1.0 + def.utility_share.clamp(0.0, 1.0));
+    let throughput_limit = (base_power / 10.0).max(1.0);
     ResourceFlowNode {
         catalog_id: def.id.clone(),
         inventory: HashMap::new(),
@@ -153,6 +160,16 @@ pub fn flow_node_from_definition(def: &BuildingDefinition) -> ResourceFlowNode {
         throughput_limit,
         production: rates_from_tags(&def.produces, 1.0),
         consumption: rates_from_tags(&def.consumes, 1.0),
+        output_buffer_cap: sanitize_output_buffer_cap(def.output_buffer_cap),
+    }
+}
+
+/// A non-finite or non-positive cap would make every plant permanently full: fall back to the default.
+fn sanitize_output_buffer_cap(cap: f32) -> f32 {
+    if cap.is_finite() && cap > 0.0 {
+        cap
+    } else {
+        OUTPUT_BUFFER_CAP
     }
 }
 
@@ -311,7 +328,7 @@ pub fn link_supply_chain_edges_system(
     }
 }
 
-/// Produce up to the throughput cap, never past [`OUTPUT_BUFFER_CAP`] per tag.
+/// Produce up to the throughput cap, never past the node's `output_buffer_cap` per tag.
 /// Returns `true` when every output buffer is full (backpressure: the plant is idle).
 fn add_production(
     node: &mut ResourceFlowNode,
@@ -319,6 +336,7 @@ fn add_production(
     produced_by_tag: &mut std::collections::BTreeMap<String, f32>,
 ) -> bool {
     let cap = node.throughput_limit * scale;
+    let buffer_cap = node.output_buffer_cap;
     let mut produced = 0.0f32;
     let mut full = 0usize;
     for i in 0..node.production.len() {
@@ -330,7 +348,7 @@ fn add_production(
             Some(rt) => node.inventory.get(&rt).copied().unwrap_or(0.0),
             None => node.buffer_by_tag.get(&tag).copied().unwrap_or(0.0),
         };
-        let room = (OUTPUT_BUFFER_CAP - have).max(0.0);
+        let room = (buffer_cap - have).max(0.0);
         if room <= f32::EPSILON {
             full += 1;
             continue;
@@ -728,6 +746,7 @@ mod tests {
             throughput_limit: 5.0,
             production: vec![],
             consumption: vec![],
+            output_buffer_cap: OUTPUT_BUFFER_CAP,
         };
         let mut to = flow_node_from_definition(
             load_building_definitions_from_dir(default_buildings_dir())
@@ -747,5 +766,55 @@ mod tests {
         let moved = transfer_along_edge(&edge, &mut from, &mut to);
         assert_eq!(moved, 0.0);
         assert_eq!(to.buffer_by_tag.get("Bauxite").copied().unwrap_or(0.0), 0.0);
+    }
+
+    fn producer(cap: f32) -> ResourceFlowNode {
+        ResourceFlowNode {
+            catalog_id: "store".into(),
+            inventory: HashMap::new(),
+            buffer_by_tag: HashMap::from([("Cement".to_string(), OUTPUT_BUFFER_CAP - 1.0)]),
+            throughput_limit: 10.0,
+            production: rates_from_tags(&["Cement".to_string()], 5.0),
+            consumption: vec![],
+            output_buffer_cap: cap,
+        }
+    }
+
+    #[test]
+    fn storage_cap_lets_output_pass_default_cap() {
+        let mut stats = std::collections::BTreeMap::new();
+        let mut plain = producer(OUTPUT_BUFFER_CAP);
+        let mut stored = producer(crate::construction::studio_output_buffer_cap(1.0));
+        for _ in 0..4 {
+            let _ = add_production(&mut plain, 1.0, &mut stats);
+            let _ = add_production(&mut stored, 1.0, &mut stats);
+        }
+        let plain_have = plain.buffer_by_tag["Cement"];
+        let stored_have = stored.buffer_by_tag["Cement"];
+        assert!((plain_have - OUTPUT_BUFFER_CAP).abs() < 1e-3, "default cap holds at 200: {plain_have}");
+        assert!(add_production(&mut plain, 1.0, &mut stats), "default node is full");
+        assert!(stored_have > OUTPUT_BUFFER_CAP + 10.0, "storage node passes 200: {stored_have}");
+        assert!(!add_production(&mut stored, 1.0, &mut stats), "storage node still has room");
+    }
+
+    #[test]
+    fn flow_node_takes_cap_from_definition() {
+        let reg = load_building_definitions_from_dir(default_buildings_dir());
+        let mut def = reg.get("aluminum_smelter1").expect("smelter def").clone();
+        assert!((flow_node_from_definition(&def).output_buffer_cap - OUTPUT_BUFFER_CAP).abs() < 1e-3);
+        def.output_buffer_cap = 450.0;
+        assert!((flow_node_from_definition(&def).output_buffer_cap - 450.0).abs() < 1e-3);
+        def.output_buffer_cap = f32::NAN;
+        assert!((flow_node_from_definition(&def).output_buffer_cap - OUTPUT_BUFFER_CAP).abs() < 1e-3);
+    }
+
+    #[test]
+    fn utility_share_raises_demand_not_throughput() {
+        let reg = load_building_definitions_from_dir(default_buildings_dir());
+        let mut def = reg.get("aluminum_smelter1").expect("smelter def").clone();
+        let base = flow_node_from_definition(&def).throughput_limit;
+        def.utility_share = 0.5;
+        def.power_consumption *= 1.5;
+        assert!((flow_node_from_definition(&def).throughput_limit - base).abs() < 1e-3);
     }
 }

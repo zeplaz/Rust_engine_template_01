@@ -391,7 +391,7 @@ fn building_logistics_construction_production_logistics_loop_closes() {
     let node = app.world().get::<ResourceFlowNode>(terminal).unwrap();
     for r in &node.production {
         assert!(
-            crate::economy::facility_report::node_amount(node, &r.tag) <= crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
+            crate::economy::facility_report::node_amount(node, &r.tag) <= node.output_buffer_cap,
             "{} within the output cap",
             r.tag
         );

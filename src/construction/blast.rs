@@ -153,13 +153,32 @@ fn ragged_unit(tile: IVec2, blast_center_xz_m: Vec2) -> f32 {
 /// Max crest step a column may stand above its neighbours before the lip crumbles (VD-D2).
 pub const DAM_OVERHANG_STEP: f32 = 0.22;
 
+/// SEI-8: share of its pre-strike integrity a fully Reinforced column keeps through one strike.
+///
+/// A site collapses when integrity is at/below [`DESTRUCTIBLE_COLLAPSE_INTEGRITY`] (0.25, the
+/// `destructible_stage_from_integrity` ladder) and a column breaks off at [`SITE_COLUMN_GONE`]
+/// (0.05). 0.5 keeps an intact, fully Reinforced column at 0.5 after a centre hit from any
+/// warhead — twice the collapse bar — while a second strike may take it to 0.25 (collapsed) and
+/// further strikes break it off, so repeated fire still wears it down.
+pub const REINFORCED_FLOOR_MAX: f32 = 0.5;
+
+/// Per-strike column floor for a catalog row's Reinforced share (0..1, sanitized at load).
+#[must_use]
+pub fn reinforced_column_floor(reinforced_share: f32) -> f32 {
+    let share = if reinforced_share.is_finite() { reinforced_share.clamp(0.0, 1.0) } else { 0.0 };
+    REINFORCED_FLOOR_MAX * share
+}
+
 /// Carve a **ragged V/U notch** into dam/building columns (VD-D2).
 ///
 /// - Disk falloff digs deepest at the blast centre (U/V bowl).
 /// - Per-tile noise breaks clean vertical faces into a ragged lip.
 /// - A thin spall ring outside the disk chips the notch rim.
 /// - Overhang settle: a column cannot stand much taller than both neighbours.
+/// - Reinforced floor (SEI-8): every column keeps at least `old × floor` of its pre-strike value
+///   (`floor` from [`reinforced_column_floor`]; `0.0` = ordinary construction).
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn carve_dam_columns(
     columns: &mut [f32],
     tiles: &[IVec2],
@@ -168,11 +187,14 @@ pub fn carve_dam_columns(
     penetration_m: f32,
     peak_loss: f32,
     profile: &BlastProfile,
+    floor: f32,
 ) -> f32 {
     let n = columns.len().min(tiles.len());
     if n == 0 {
         return 1.0;
     }
+    let floor = if floor.is_finite() { floor.clamp(0.0, 1.0) } else { 0.0 };
+    let before: Vec<f32> = if floor > 0.0 { columns[..n].to_vec() } else { Vec::new() };
     let pen = profile.penetration_mult(penetration_m);
     let r = radius_m.max(0.5);
     let spall_r = r * 1.35;
@@ -209,6 +231,9 @@ pub fn carve_dam_columns(
                 columns[i] = cap;
             }
         }
+    }
+    for (col, old) in columns.iter_mut().zip(before.iter()) {
+        *col = col.max(old * floor);
     }
     columns.iter().copied().sum::<f32>() / n as f32
 }
@@ -298,6 +323,7 @@ pub fn execute_blast_intents_system(
     mut dams: Query<&mut DamBody>,
     mut breach: Option<ResMut<BarrierBreachRequest>>,
     collapsing: Query<(), With<CollapsePending>>,
+    buildings: Option<Res<super::BuildingDefinitionRegistry>>,
 ) {
     if queue.pending.is_empty() {
         return;
@@ -363,9 +389,17 @@ pub fn execute_blast_intents_system(
             hits.push((entity, sum / hit as f32, hit));
         }
         for (entity, mean_dmg, hit) in &hits {
-            let Ok((_, _, _, footprint, _)) = sites.get(*entity) else {
+            let Ok((_, _, planned, footprint, def_ref)) = sites.get(*entity) else {
                 continue;
             };
+            // SEI-8: Reinforced catalog rows keep a per-strike column floor (read-only lookup).
+            let floor = buildings.as_deref().map_or(0.0, |reg| {
+                def_ref
+                    .map(|r| r.catalog_id.as_str())
+                    .or(planned.catalog_id.as_deref())
+                    .and_then(|id| reg.get(id))
+                    .map_or(0.0, |d| reinforced_column_floor(d.reinforced_share))
+            });
             let n = footprint.tiles.len().max(1);
             let hit_frac = *hit as f32 / n as f32;
             let peak_loss = ((*mean_dmg / gate) * profile.dam_peak_loss_scale).clamp(0.0, 1.0);
@@ -383,6 +417,7 @@ pub fn execute_blast_intents_system(
                         intent.penetration_m,
                         peak_loss,
                         &profile,
+                        floor,
                     );
                     body.integrity_01 = mean;
                     body.damage_stage = destructible_stage_from_integrity(
@@ -427,6 +462,7 @@ pub fn execute_blast_intents_system(
                     intent.penetration_m,
                     peak_loss,
                     &profile,
+                    floor,
                 );
                 if let Some(mask) = destruction_mask.as_mut() {
                     for (t, integ) in footprint.tiles.iter().zip(cols.columns.iter()) {
@@ -450,6 +486,7 @@ pub fn execute_blast_intents_system(
                     intent.penetration_m,
                     peak_loss,
                     &profile,
+                    floor,
                 );
                 if let Some(mask) = destruction_mask.as_mut() {
                     for (t, integ) in footprint.tiles.iter().zip(fresh.columns.iter()) {
@@ -471,10 +508,13 @@ pub fn execute_blast_intents_system(
                 DESTRUCTIBLE_COLLAPSE_INTEGRITY,
             );
             // Whole-site wipe only when the structure is mostly gone, or a large share of tiles
-            // took gate-level damage (tiny sheds still fall to a direct hit).
+            // took gate-level damage (tiny sheds still fall to a direct hit). SEI-8: a row whose
+            // Reinforced floor reaches the collapse integrity (share >= 0.5) skips that shortcut and
+            // falls only once its columns are actually worn down.
             let collapse = ladder.is_terminal()
                 || mean_integrity <= DESTRUCTIBLE_COLLAPSE_INTEGRITY
-                || (hit_frac >= BLAST_SITE_COLLAPSE_HIT_FRAC
+                || (floor < DESTRUCTIBLE_COLLAPSE_INTEGRITY
+                    && hit_frac >= BLAST_SITE_COLLAPSE_HIT_FRAC
                     && destructible_catastrophic_collapse(*mean_dmg, gate));
 
             if let Ok(mut dmg) = damage.get_mut(*entity) {
@@ -891,6 +931,7 @@ mod tests {
             4.0,
             1.0,
             &profile,
+            0.0,
         );
         assert!(cols[0] < 1.0, "near column should carve");
         assert!((cols[2] - 1.0).abs() < 1e-4, "2 tiles away outside 2.5 m");
@@ -904,8 +945,8 @@ mod tests {
         let mut large = vec![1.0; 2];
         let c = Vec2::new(0.5 * METRES_PER_TILE, 0.5 * METRES_PER_TILE);
         let profile = BlastProfile::default();
-        let _ = carve_dam_columns(&mut small, &tiles, c, 24.0, 2.0, 0.5, &profile);
-        let _ = carve_dam_columns(&mut large, &tiles, c, 64.0, 8.0, 0.5, &profile);
+        let _ = carve_dam_columns(&mut small, &tiles, c, 24.0, 2.0, 0.5, &profile, 0.0);
+        let _ = carve_dam_columns(&mut large, &tiles, c, 64.0, 8.0, 0.5, &profile, 0.0);
         assert!(large[0] < small[0], "larger yield+pen must carve deeper");
     }
 
@@ -916,7 +957,7 @@ mod tests {
         let mut cols = vec![1.0; tiles.len()];
         let profile = BlastProfile::default();
         let mid = Vec2::new(4.5 * METRES_PER_TILE, 0.5 * METRES_PER_TILE);
-        let _ = carve_dam_columns(&mut cols, &tiles, mid, 28.0, 6.0, 0.85, &profile);
+        let _ = carve_dam_columns(&mut cols, &tiles, mid, 28.0, 6.0, 0.85, &profile, 0.0);
         assert!(cols[4] < cols[2], "centre deeper than near-mid: {cols:?}");
         assert!(cols[2] < cols[0] + 0.05, "walls rise toward abutment: {cols:?}");
         assert!(cols[0] > cols[4], "abutment higher than notch floor: {cols:?}");
@@ -945,11 +986,55 @@ mod tests {
             1.0,
             0.35,
             &profile,
+            0.0,
         );
         assert!(mean > DESTRUCTIBLE_COLLAPSE_INTEGRITY + 0.15);
         assert!(cols.iter().all(|&c| c > DESTRUCTIBLE_COLLAPSE_INTEGRITY));
         let stage = destructible_stage_from_integrity(mean, DESTRUCTIBLE_COLLAPSE_INTEGRITY);
         assert!(!stage.is_terminal());
+    }
+
+    /// One standard centre strike: full peak loss, deep penetration (loss clamps to 1).
+    fn centre_strike(cols: &mut [f32], floor: f32) {
+        let tiles = [IVec2::ZERO];
+        let c = Vec2::new(0.5 * METRES_PER_TILE, 0.5 * METRES_PER_TILE);
+        let _ = carve_dam_columns(cols, &tiles, c, 12.0, 10.0, 1.0, &BlastProfile::default(), floor);
+    }
+
+    #[test]
+    fn sei8_same_warhead_leaves_reinforced_column_standing_and_breaks_ordinary() {
+        let mut ordinary = vec![1.0];
+        let mut reinforced = vec![1.0];
+        centre_strike(&mut ordinary, 0.0);
+        centre_strike(&mut reinforced, reinforced_column_floor(1.0));
+        assert!(ordinary[0] <= SITE_COLUMN_GONE, "ordinary column breaks: {ordinary:?}");
+        assert!(
+            reinforced[0] > DESTRUCTIBLE_COLLAPSE_INTEGRITY,
+            "reinforced column stands above collapse: {reinforced:?}"
+        );
+        assert!(reinforced[0] >= REINFORCED_FLOOR_MAX - 1e-6);
+    }
+
+    #[test]
+    fn sei8_repeated_strikes_still_break_reinforced_column() {
+        let floor = reinforced_column_floor(1.0);
+        let mut cols = vec![1.0];
+        for _ in 0..3 {
+            centre_strike(&mut cols, floor);
+        }
+        assert!(cols[0] < DESTRUCTIBLE_COLLAPSE_INTEGRITY, "three strikes collapse it: {cols:?}");
+        for _ in 0..2 {
+            centre_strike(&mut cols, floor);
+        }
+        assert!(cols[0] <= SITE_COLUMN_GONE, "five strikes break it off: {cols:?}");
+    }
+
+    #[test]
+    fn sei8_floor_scales_with_share_and_ignores_bad_input() {
+        assert_eq!(reinforced_column_floor(0.0), 0.0);
+        assert!((reinforced_column_floor(0.5) - 0.5 * REINFORCED_FLOOR_MAX).abs() < 1e-6);
+        assert_eq!(reinforced_column_floor(f32::NAN), 0.0);
+        assert_eq!(reinforced_column_floor(3.0), REINFORCED_FLOOR_MAX);
     }
 
     /// Combat / presentation must not mutate crater book or sites — enqueue / dump only.

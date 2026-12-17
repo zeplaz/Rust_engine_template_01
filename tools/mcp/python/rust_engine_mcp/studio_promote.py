@@ -64,13 +64,83 @@ def write_frontage(layout, directory):
     (directory/"frontage.json").write_text(json.dumps(frontage), encoding="utf-8")
 
 
+# Studio use tag -> catalog `studio_tags` key (APS-TAG-SIM). The game reads tags only from the catalog row.
+CATALOG_TAG_KEYS = {"Utility room": "utility", "Workshop": "workshop", "Storage": "storage", "Reinforced": "reinforced"}
+
+
+def catalog_tag_shares(layout) -> dict:
+    """Each use tag's share of total floor area, 0..1 to 3 decimals. Zero shares are omitted."""
+    tags = layout.get("usage_tags") or {}
+    total = sum(16 * cell.get("floors", 0) for cell in layout.get("cells", ()))
+    shares = {}
+    for tag, key in CATALOG_TAG_KEYS.items():
+        row = tags.get(tag)
+        if not isinstance(row, dict):
+            continue
+        if total and isinstance(row.get("floor_area_m2"), (int, float)):
+            share = row["floor_area_m2"] / total
+        else:
+            share = row.get("share", 0.0) or 0.0
+        share = round(min(max(float(share), 0.0), 1.0), 3)
+        if share > 0:
+            shares[key] = share
+    return shares
+
+
+def _json_style(text: str) -> dict:
+    """Detect indentation, newline and escaping so a rewrite only changes what it must."""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    indent = None
+    for line in text.splitlines()[1:]:
+        stripped = line.lstrip(" \t")
+        if stripped and stripped != line:
+            lead = line[:len(line) - len(stripped)]
+            indent = lead if lead.startswith("\t") else len(lead)
+            break
+    return dict(newline=newline, indent=indent, trailing=text.endswith(("\n", "\r\n")),
+                ensure_ascii="\\u" in text)
+
+
+def update_catalog_tags(row_path: Path, shares: dict) -> dict | None:
+    """Set or remove `studio_tags` in a catalog row. Returns {"before", "after"} or None if unchanged."""
+    text = row_path.read_bytes().decode("utf-8")  # keep CRLF visible for style detection
+    row = json.loads(text)
+    if not isinstance(row, dict):
+        raise ValueError(f"Catalog row {row_path.name} is not a JSON object")
+    before = row.get("studio_tags")
+    after = dict(shares) or None
+    if before == after:
+        return None
+    if after is None:
+        row.pop("studio_tags", None)
+    else:
+        row["studio_tags"] = after  # replaces in place when present, otherwise appends
+    style = _json_style(text)
+    out = json.dumps(row, indent=style["indent"], ensure_ascii=style["ensure_ascii"])
+    if style["newline"] != "\n":
+        out = out.replace("\n", style["newline"])
+    if style["trailing"]:
+        out += style["newline"]
+    row_path.write_bytes(out.encode("utf-8"))
+    return dict(before=before, after=after)
+
+
 def promote(export: str | Path, catalog_id: str) -> Path:
     """Validate and install the runtime assets from a Building export."""
+    return install(export, catalog_id)[0]
+
+
+def install(export: str | Path, catalog_id: str) -> tuple[Path, dict | None]:
+    """Install the package, then write its use tag shares to the catalog row.
+
+    Returns the package directory and the `studio_tags` change ({"before", "after"}) or None.
+    """
     source = Path(export)
     root = repo_root()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", catalog_id):
         raise ValueError(f"Invalid catalog row {catalog_id!r}")
-    if not (root/"assets/configs/buildings"/f"{catalog_id}.json").is_file():
+    row_path = root/"assets/configs/buildings"/f"{catalog_id}.json"
+    if not row_path.is_file():
         raise ValueError(f"Unknown building catalog row {catalog_id!r}")
     if not source.name.startswith("study_") or not source.is_dir():
         raise ValueError("Choose the study_* directory from a Studio Building export")
@@ -80,6 +150,7 @@ def promote(export: str | Path, catalog_id: str) -> Path:
     if layout.get("schema") != "artist_bays_v1" or not layout.get("cells"):
         raise ValueError("Invalid artist_bays_v1 building layout")
     check_yard(layout)
+    shares = catalog_tag_shares(layout)
     emission = layout["emission"]
     mask_size = (len(layout["cells"]), 4 * max(cell["floors"] for cell in layout["cells"]) + 1)
     if emission["lamp_row"] != mask_size[1] - 1:
@@ -108,7 +179,7 @@ def promote(export: str | Path, catalog_id: str) -> Path:
             shutil.copyfile(path, package/path.name)
         write_frontage(layout, package)
         package.rename(destination)
-    return destination
+    return destination, update_catalog_tags(row_path, shares)
 
 
 def main() -> int:
@@ -117,10 +188,14 @@ def main() -> int:
     parser.add_argument("catalog_row", help="Building catalog row ID")
     args = parser.parse_args()
     try:
-        destination = promote(args.export, args.catalog_row)
+        destination, change = install(args.export, args.catalog_row)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     print(destination)
+    if change is None:
+        print(f"{args.catalog_row}: studio_tags unchanged")
+    else:
+        print(f"{args.catalog_row}: studio_tags {change['before']} -> {change['after']}")
     return 0
 
 

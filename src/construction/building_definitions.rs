@@ -92,10 +92,75 @@ struct BuildingDefinitionFile {
     /// Shared research capability ids (see `ResearchCapabilityBook`).
     #[serde(default)]
     required_research_ids: Vec<String>,
+    /// APS-TAG-SIM: Studio use-tag floor shares written by promotion (absent = all zero).
+    #[serde(default)]
+    studio_tags: StudioTagShares,
 }
 
 fn default_one() -> u32 {
     1
+}
+
+/// APS-TAG-SIM: share (0..1) of the building's floor area painted with each Studio use tag.
+/// Catalog-level only: the simulation never reads the Studio package itself; these shares only
+/// adjust the catalog inputs that power, labour, storage and construction already own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct StudioTagShares {
+    #[serde(default)]
+    pub utility: f32,
+    #[serde(default)]
+    pub workshop: f32,
+    #[serde(default)]
+    pub storage: f32,
+    #[serde(default)]
+    pub reinforced: f32,
+}
+
+impl StudioTagShares {
+    /// Non-finite or negative shares become 0, shares above 1 clamp to 1. The flag is true when
+    /// any value had to change (caller warns once per row).
+    #[must_use]
+    pub fn sanitized(self) -> (Self, bool) {
+        let fix = |v: f32| -> (f32, bool) {
+            if !v.is_finite() || v < 0.0 {
+                (0.0, true)
+            } else if v > 1.0 {
+                (1.0, true)
+            } else {
+                (v, false)
+            }
+        };
+        let (utility, a) = fix(self.utility);
+        let (workshop, b) = fix(self.workshop);
+        let (storage, c) = fix(self.storage);
+        let (reinforced, d) = fix(self.reinforced);
+        (Self { utility, workshop, storage, reinforced }, a || b || c || d)
+    }
+}
+
+/// Utility room tag: plant rooms add demand on top of the catalog draw (power owner reads it).
+#[must_use]
+pub fn studio_power_consumption(base: f32, utility_share: f32) -> f32 {
+    base * (1.0 + utility_share)
+}
+
+/// Workshop tag: productive plants staff 4 workers plus up to 8 more for a full workshop floor.
+#[must_use]
+pub fn studio_workers_required(is_productive: bool, workshop_share: f32) -> u32 {
+    if is_productive {
+        4 + (8.0 * workshop_share).round().max(0.0) as u32
+    } else {
+        0
+    }
+}
+
+/// Storage tag: output buffer per produced tag, up to 3x [`OUTPUT_BUFFER_CAP`] for a full
+/// storage floor (economy flow reads it into the node).
+///
+/// [`OUTPUT_BUFFER_CAP`]: crate::economy::resource_flow::OUTPUT_BUFFER_CAP
+#[must_use]
+pub fn studio_output_buffer_cap(storage_share: f32) -> f32 {
+    crate::economy::resource_flow::OUTPUT_BUFFER_CAP * (1.0 + 2.0 * storage_share)
 }
 
 #[derive(Debug, Clone)]
@@ -143,6 +208,14 @@ pub struct BuildingDefinition {
     pub power_kind: Option<String>,
     /// Capability ids that must be unlocked before industrial activation.
     pub required_research_ids: Vec<String>,
+    /// Output buffer per produced tag (t, or m3 for liquids); Storage tag raises it above
+    /// [`crate::economy::resource_flow::OUTPUT_BUFFER_CAP`]. Read into `ResourceFlowNode`.
+    pub output_buffer_cap: f32,
+    /// Reinforced tag floor share (0..1); blast carve keeps a per-strike column floor from it.
+    pub reinforced_share: f32,
+    /// Utility room floor share (0..1). Already folded into `power_consumption`; flow throughput
+    /// divides it back out so extra plant rooms raise demand, not output.
+    pub utility_share: f32,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -348,6 +421,13 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
     let family = infer_family(site_archetype, &raw);
     let w = raw.building_size_x.max(1);
     let d = raw.building_size_y.max(1);
+    let (tags, tags_invalid) = raw.studio_tags.sanitized();
+    if tags_invalid {
+        warn!(
+            "building {id}: studio_tags {:?} out of range (non-finite / negative -> 0, >1 -> 1)",
+            raw.studio_tags
+        );
+    }
     BuildingDefinition {
         id: id.clone(),
         display_name,
@@ -355,9 +435,9 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         construction_cost: raw.construction_cost.max(1),
         construction_time_ticks: (raw.construction_cost / 10).max(30)
             + raw.building_height.saturating_mul(2),
-        power_consumption: raw.power_consumption,
+        power_consumption: studio_power_consumption(raw.power_consumption, tags.utility),
         power_generation: raw.power_generation,
-        workers_required: if raw.is_productive { 4 } else { 0 },
+        workers_required: studio_workers_required(raw.is_productive, tags.workshop),
         site_archetype,
         family,
         produces: raw.produces_resources,
@@ -393,6 +473,9 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         description: raw.description.clone(),
         power_kind: raw.utility_role.clone(),
         required_research_ids: raw.required_research_ids.clone(),
+        output_buffer_cap: studio_output_buffer_cap(tags.storage),
+        reinforced_share: tags.reinforced,
+        utility_share: tags.utility,
     }
 }
 
@@ -456,6 +539,9 @@ fn register_mock_shapes_from_ron(registry: &mut BuildingDefinitionRegistry) {
             description: String::new(),
             power_kind: None,
             required_research_ids: Vec::new(),
+            output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
+            reinforced_share: 0.0,
+            utility_share: 0.0,
         };
         registry.by_id.insert(id, def);
     }
@@ -505,6 +591,9 @@ fn register_pilot_catalog_from_ron(registry: &mut BuildingDefinitionRegistry) {
             description: String::new(),
             power_kind: None,
             required_research_ids: Vec::new(),
+            output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
+            reinforced_share: 0.0,
+            utility_share: 0.0,
         };
         registry.by_id.insert(def.id.clone(), def);
     }
@@ -553,6 +642,9 @@ fn register_builtin_apartments(registry: &mut BuildingDefinitionRegistry) {
             description: String::new(),
             power_kind: None,
             required_research_ids: Vec::new(),
+            output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
+            reinforced_share: 0.0,
+            utility_share: 0.0,
         };
         registry.by_id.insert(def.id.clone(), def);
     }
@@ -878,6 +970,7 @@ mod tests {
             crest_m: None,
             dam_kind: None,
             required_research_ids: Vec::new(),
+            studio_tags: StudioTagShares::default(),
         };
         let def = file_to_definition("test_bad_mega".into(), raw);
         assert_eq!(def.family, BuildingFamily::Industry);
@@ -928,5 +1021,79 @@ mod tests {
             assert_eq!(def.footprint.width, 3);
             assert_eq!(def.site_archetype, SiteArchetype::Factory);
         }
+    }
+
+    #[test]
+    fn studio_tag_helpers_scale_catalog_inputs() {
+        assert!((studio_power_consumption(40.0, 0.0) - 40.0).abs() < 1e-5);
+        assert!((studio_power_consumption(40.0, 0.5) - 60.0).abs() < 1e-5);
+        assert!((studio_power_consumption(40.0, 1.0) - 80.0).abs() < 1e-5);
+        assert_eq!(studio_workers_required(true, 0.0), 4);
+        assert_eq!(studio_workers_required(true, 0.5), 8);
+        assert_eq!(studio_workers_required(true, 1.0), 12);
+        assert_eq!(studio_workers_required(false, 1.0), 0);
+        let base = crate::economy::resource_flow::OUTPUT_BUFFER_CAP;
+        assert!((studio_output_buffer_cap(0.0) - base).abs() < 1e-3);
+        assert!((studio_output_buffer_cap(0.5) - 2.0 * base).abs() < 1e-3);
+        assert!((studio_output_buffer_cap(1.0) - 3.0 * base).abs() < 1e-3);
+    }
+
+    #[test]
+    fn studio_tag_shares_sanitize_invalid_values() {
+        let (ok, bad) = StudioTagShares { utility: 0.2, workshop: 0.0, storage: 1.0, reinforced: 0.7 }
+            .sanitized();
+        assert!(!bad);
+        assert_eq!(ok.reinforced, 0.7);
+        let (fixed, bad) =
+            StudioTagShares { utility: f32::NAN, workshop: -0.3, storage: 2.5, reinforced: f32::INFINITY }
+                .sanitized();
+        assert!(bad);
+        assert_eq!(fixed, StudioTagShares { utility: 0.0, workshop: 0.0, storage: 1.0, reinforced: 0.0 });
+    }
+
+    const PLANT_ROW: &str = r#"{
+        "asset_name": "Tagged Plant",
+        "segment": "Industrial",
+        "is_productive": true,
+        "building_size_x": 3,
+        "building_size_y": 2,
+        "construction_cost": 400,
+        "power_consumption": 40.0,
+        "produces_resources": ["Concrete"],
+        "supply_chain_role": "concrete_mixer"
+    }"#;
+
+    #[test]
+    fn studio_tags_row_parses_and_absent_block_keeps_old_values() {
+        let plain: BuildingDefinitionFile = serde_json::from_str(PLANT_ROW).expect("plain row");
+        assert_eq!(plain.studio_tags, StudioTagShares::default());
+        let def = file_to_definition("tagged_plant".into(), plain);
+        assert!((def.power_consumption - 40.0).abs() < 1e-5);
+        assert_eq!(def.workers_required, 4);
+        assert!((def.output_buffer_cap - crate::economy::resource_flow::OUTPUT_BUFFER_CAP).abs() < 1e-3);
+        assert_eq!(def.reinforced_share, 0.0);
+
+        let tagged_text = PLANT_ROW.replacen(
+            "\"is_productive\": true,",
+            "\"is_productive\": true, \"studio_tags\": {\"utility\": 0.25, \"workshop\": 1.0, \"storage\": 0.5, \"reinforced\": 0.8},",
+            1,
+        );
+        let tagged: BuildingDefinitionFile = serde_json::from_str(&tagged_text).expect("tagged row");
+        let def = file_to_definition("tagged_plant".into(), tagged);
+        assert!((def.power_consumption - 50.0).abs() < 1e-4);
+        assert_eq!(def.workers_required, 12);
+        assert!(
+            (def.output_buffer_cap - 2.0 * crate::economy::resource_flow::OUTPUT_BUFFER_CAP).abs() < 1e-3
+        );
+        assert!((def.reinforced_share - 0.8).abs() < 1e-6);
+
+        let partial_text = PLANT_ROW.replacen(
+            "\"is_productive\": true,",
+            "\"is_productive\": true, \"studio_tags\": {\"storage\": 1.0},",
+            1,
+        );
+        let partial: BuildingDefinitionFile = serde_json::from_str(&partial_text).expect("partial row");
+        assert_eq!(partial.studio_tags.utility, 0.0);
+        assert_eq!(partial.studio_tags.storage, 1.0);
     }
 }

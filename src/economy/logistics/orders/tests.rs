@@ -1060,6 +1060,7 @@ mod app {
                     throughput_limit: 10.0,
                     production: vec![],
                     consumption: vec![],
+                    output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
                 },
             ))
             .id();

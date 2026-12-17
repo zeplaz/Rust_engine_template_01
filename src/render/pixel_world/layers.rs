@@ -657,12 +657,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
             continue;
         };
         if let Some(facade) = Facade::new(packages.as_deref(), planned, fp, site, progress, &field, lo) {
-            for bay in &facade.package.cells {
-                let min = facade.min(bay);
-                if fp.tiles.contains(&min.floor().as_ivec2()) {
-                    boxes.push(SitePickBox {min, max:min+Vec2::splat(0.25), lo, hi:facade.top(bay)});
-                }
-            }
+            boxes.extend(facade.pick_boxes(|t| fp.tiles.contains(&t)));
             continue;
         }
         if let Some(works) = DamWorks::new(planned.archetype, site.phase, progress, &fp.tiles) {
