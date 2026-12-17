@@ -7,7 +7,9 @@ from mathutils import Vector
 
 
 def main():
-    recipe, view = sys.argv[sys.argv.index("--")+1:]
+    args = sys.argv[sys.argv.index("--")+1:]
+    recipe, view = args[:2]
+    rig = args[2] if len(args) > 2 else ""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon"))
     import rust_engine_studio as addon
 
@@ -15,7 +17,7 @@ def main():
     scene = bpy.context.scene
     for obj in scene.objects:
         obj.hide_render = True
-    if bpy.ops.rustengine.study_material(filepath=recipe, building=True, lighting=True) != {"FINISHED"}:
+    if bpy.ops.rustengine.study_material(filepath=recipe, building=True, lighting=True, rig=rig) != {"FINISHED"}:
         raise RuntimeError("Study import failed")
     bpy.context.view_layer.update()
     model = bpy.data.objects["Studio building study"]
@@ -32,14 +34,20 @@ def main():
     camera.data.ortho_scale = 2.22*max(max(abs(p.x), abs(p.y)*1.25) for p in offsets)
     bpy.ops.mesh.primitive_plane_add(size=500, location=(center.x,center.y,-.02))
     bpy.context.object.data.materials.append(model.data.materials[1])
+    animated = int(scene.get("studio_frames", 1)) > 1
     scene.render.engine = "CYCLES"
-    scene.cycles.samples = 8
-    scene.render.resolution_x = 900
-    scene.render.resolution_y = 720
+    scene.cycles.samples = 6 if animated else 8
+    scene.render.resolution_x = 720 if animated else 900
+    scene.render.resolution_y = 576 if animated else 720
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
-    scene.render.filepath = str(Path(recipe).with_name("preview.png"))
-    bpy.ops.render.render(write_still=True)
+    if animated:
+        # Frames preview_0001.png … ; the Studio plays them as a loop.
+        scene.render.filepath = str(Path(recipe).with_name("preview_"))
+        bpy.ops.render.render(animation=True)
+    else:
+        scene.render.filepath = str(Path(recipe).with_name("preview.png"))
+        bpy.ops.render.render(write_still=True)
 
 
 if __name__ == "__main__":

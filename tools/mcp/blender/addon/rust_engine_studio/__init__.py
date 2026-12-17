@@ -239,6 +239,185 @@ def _add_study_building(context, wall, quads, level):
     context.collection.objects.link(obj)
 
 
+def _emissive(name, colour, strength=0.0, mix_alpha=None):
+    """Emission material; mix_alpha blends with Transparent for beams and puffs."""
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    for node in list(nodes):
+        nodes.remove(node)
+    out = nodes.new("ShaderNodeOutputMaterial")
+    emit = nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = (*colour, 1.0)
+    emit.inputs["Strength"].default_value = strength
+    if mix_alpha is None:
+        links.new(emit.outputs[0], out.inputs["Surface"])
+    else:
+        clear = nodes.new("ShaderNodeBsdfTransparent")
+        mix = nodes.new("ShaderNodeMixShader")
+        mix.inputs[0].default_value = mix_alpha
+        links.new(clear.outputs[0], mix.inputs[1])
+        links.new(emit.outputs[0], mix.inputs[2])
+        links.new(mix.outputs[0], out.inputs["Surface"])
+    mat.diffuse_color = (*colour, 1.0)
+    return mat, emit.inputs["Strength"]
+
+
+def _quad_object(name, quads, material, collection, origin=(0, 0, 0)):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([p for quad in quads for p in quad], [],
+                     [tuple(range(i, i+4)) for i in range(0, len(quads)*4, 4)])
+    mesh.materials.append(material)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = origin
+    collection.objects.link(obj)
+    return obj
+
+
+def _key(target, path, values):
+    """Set ``path`` per rendered frame; one value is a still (no keyframes)."""
+    for frame, value in enumerate(values, 1):
+        setattr(target, path, value)
+        if len(values) > 1:
+            target.keyframe_insert(path, frame=frame)
+
+
+def _add_study_rig(context, rig):
+    """Lights, beams, warning lamp, smoke, steam and fans from rust_engine_mcp.study_rig."""
+    prefs = context.preferences.edit
+    old_interp = prefs.keyframe_new_interpolation_type
+    prefs.keyframe_new_interpolation_type = "CONSTANT"
+    try:
+        _build_rig(context, rig)
+    finally:
+        prefs.keyframe_new_interpolation_type = old_interp
+
+
+def _build_rig(context, rig):
+    coll = bpy.data.collections.new("Studio lights and effects")
+    context.collection.children.link(coll)
+    frames = len(rig["times"])
+    beams = 0
+    metal = bpy.data.materials.new("Studio fixture")
+    metal.diffuse_color = (.08, .09, .1, 1)
+    for fx in rig["fixtures"]:
+        colour = tuple(fx["colour"])
+        _quad_object(fx["name"] + " · body", fx["body"], metal, coll)
+        bulb_mat, bulb_strength = _emissive(fx["name"] + " · bulb", colour)
+        bulb = _quad_object(fx["name"] + " · bulb", fx["bulb"], bulb_mat, coll)
+        # The lamp sits inside its glowing bulb: the bulb must not shadow its own light.
+        bulb.visible_shadow = False
+        _key(bulb_strength, "default_value", [12.0*v for v in fx["levels"]])
+        pivot = bpy.data.objects.new(fx["name"], None)
+        pivot.location = fx["origin"]
+        coll.objects.link(pivot)
+        lamp = bpy.data.lights.new(fx["name"] + " · lamp", fx["lamp"]["type"])
+        lamp.color = colour
+        lamp.shadow_soft_size = .15
+        lamp_obj = bpy.data.objects.new(lamp.name, lamp)
+        lamp_obj.parent = pivot
+        coll.objects.link(lamp_obj)
+        _key(lamp, "energy", [fx["lamp"]["energy"]*v for v in fx["levels"]])
+        beam = fx.get("beam")
+        if beam:
+            lamp.spot_size = math.radians(beam["spread_deg"]*1.4)
+            lamp.spot_blend = .35
+            # Spot shines along local -Z; turn it to the pivot's +X, the beam axis.
+            lamp_obj.rotation_euler = (0, -math.pi/2, 0)
+            # The beam is the spot light itself: it lights what it hits, is blocked by anything in
+            # front (shadows) and shows in the air through the scene haze added below.
+            lamp.use_shadow = True
+            beams += 1
+            from rust_engine_mcp.study_rig import beam_direction
+            rotations = []
+            for heading in beam["headings"]:
+                dx, dy, dz = beam_direction(heading, beam["tilt_deg"])
+                rotations.append((0.0, -math.asin(max(-1, min(1, dz))), math.atan2(dy, dx)))
+            _key(pivot, "rotation_euler", rotations)
+    warn = rig["warning"]
+    if any(warn["levels"]):
+        red = (1.0, .16, .1)
+        mat, strength = _emissive("Studio warning lamp", red)
+        x, y, z = warn["origin"]
+        quads = [q for q in _study_dome(x, y, z)]
+        _quad_object("Studio warning lamp", quads, mat, coll)
+        _key(strength, "default_value", [20.0*v for v in warn["levels"]])
+        light = bpy.data.lights.new("Studio warning lamp · lamp", "POINT")
+        light.color = red
+        obj = bpy.data.objects.new(light.name, light)
+        obj.location = (x, y, z+.3)
+        coll.objects.link(obj)
+        _key(light, "energy", [300.0*v for v in warn["levels"]])
+    for index, fx in enumerate(rig["effects"]):
+        if fx["kind"] in ("smoke", "steam"):
+            tint = (.32, .3, .29) if fx["kind"] == "smoke" else (.92, .94, .96)
+            mat, strength = _emissive(f"Studio {fx['kind']}", tint, .6 if fx["kind"] == "smoke" else 1.4,
+                                      mix_alpha=.55 if fx["kind"] == "smoke" else .4)
+            for k, puff in enumerate(fx["puffs"]):
+                bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=.9 if fx["kind"] == "smoke" else .5)
+                obj = context.active_object
+                obj.name = f"Studio {fx['kind']} {index}.{k}"
+                for user in list(obj.users_collection):
+                    user.objects.unlink(obj)
+                coll.objects.link(obj)
+                obj.data.materials.append(mat)
+                ox, oy, oz = fx["origin"]
+                _key(obj, "location", [(ox+dx, oy+dy, oz+dz) for dx, dy, dz, _ in puff])
+                _key(obj, "scale", [(sc, sc, sc) for *_, sc in puff])
+        elif fx["kind"] == "fan":
+            x, y, z = fx["origin"]
+            blades = []
+            for a in range(4):
+                c, s = math.cos(a*math.pi/2), math.sin(a*math.pi/2)
+                blades.append([(0, 0, 0), (.5*c-.12*s, .5*s+.12*c, 0), (.5*c+.12*s, .5*s-.12*c, 0), (0, 0, 0)])
+            fan = _quad_object(f"Studio fan {index}", blades, metal, coll, origin=(x, y, z))
+            _key(fan, "rotation_euler", [(0, 0, a) for a in fx["angles"]])
+    if beams:
+        _add_haze(coll, rig)
+    # The render script reads this, not the scene range (a new scene already spans 250 frames).
+    context.scene["studio_frames"] = frames
+    context.scene.frame_start, context.scene.frame_end = 1, frames
+    context.scene.frame_current = 1
+    context.scene.render.fps = rig["fps"]
+
+
+def _add_haze(coll, rig):
+    """Thin air volume around the building and its beams, so light shafts show and are shadowed."""
+    points = [f["origin"] for f in rig["fixtures"]]
+    reach = max((f["beam"]["length"] for f in rig["fixtures"] if "beam" in f), default=10.0)
+    lo = [min(p[i] for p in points) - reach for i in range(3)]
+    hi = [max(p[i] for p in points) + reach for i in range(3)]
+    lo[2] = 0.0
+    hi[2] = max(points, key=lambda p: p[2])[2] + 8.0
+    mesh = bpy.data.meshes.new("Studio beam haze")
+    corners = [(x, y, z) for z in (lo[2], hi[2]) for y in (lo[1], hi[1]) for x in (lo[0], hi[0])]
+    # Outward normals (each face counter-clockwise seen from outside) so Cycles sees a closed volume.
+    faces = [f[::-1] for f in ((0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3))]
+    mesh.from_pydata(corners, [], faces)
+    mat = bpy.data.materials.new("Studio beam haze")
+    mat.use_nodes = True
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    for node in list(nodes):
+        nodes.remove(node)
+    out = nodes.new("ShaderNodeOutputMaterial")
+    scatter = nodes.new("ShaderNodeVolumeScatter")
+    scatter.inputs["Density"].default_value = .02 * max(.3, rig["fixtures"][0]["night"] if rig["fixtures"] else 1)
+    scatter.inputs["Anisotropy"].default_value = .55
+    links.new(scatter.outputs[0], out.inputs["Volume"])
+    mesh.materials.append(mat)
+    obj = bpy.data.objects.new("Studio beam haze", mesh)
+    obj.visible_shadow = False
+    coll.objects.link(obj)
+
+
+def _study_dome(x, y, z):
+    ring = [(math.cos(i*math.pi/4)*.28, math.sin(i*math.pi/4)*.28) for i in range(8)]
+    for i in range(8):
+        a, b = ring[i-1], ring[i]
+        yield [(x+a[0], y+a[1], z), (x+b[0], y+b[1], z), (x+b[0]*.4, y+b[1]*.4, z+.32), (x+a[0]*.4, y+a[1]*.4, z+.32)]
+
+
 class RUSTENGINE_OT_study_material(Operator):
     bl_idname = "rustengine.study_material"
     bl_label = "Import Studio Material"
@@ -246,6 +425,7 @@ class RUSTENGINE_OT_study_material(Operator):
     filepath: StringProperty(name="Study recipe", subtype="FILE_PATH")
     building: BoolProperty(name="Include building geometry", default=False)
     lighting: BoolProperty(name="Add study key and sky lights", default=False)
+    rig: StringProperty(name="Lights and effects rig (studio_rig_v1 JSON)", default="", options={"HIDDEN"})
     filter_glob: StringProperty(default="recipe.json", options={"HIDDEN"})
 
     def invoke(self, context, event):
@@ -288,6 +468,15 @@ class RUSTENGINE_OT_study_material(Operator):
                 _add_study_building(context, mat, quads, level)
                 if self.lighting:
                     _add_study_lights(context, sky, azimuth)
+                if self.rig:
+                    rig = json.loads(Path(self.rig).read_text(encoding="utf-8"))
+                else:
+                    # Plain import: a still of the design's own power state.
+                    from rust_engine_mcp.study_rig import study_rig
+                    from rust_engine_mcp.study_preview import POWER_OPERATING
+                    rig = study_rig(data["columns"], data["rules"],
+                                    POWER_OPERATING.get(data["rules"].get("power"), "Powered · running"))
+                _add_study_rig(context, rig)
                 self.report({"INFO"}, "Added building study at the origin")
             else:
                 self.report({"INFO"}, f"Created {mat.name}. Assign it in Material Properties.")

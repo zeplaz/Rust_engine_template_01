@@ -164,8 +164,7 @@ def study_quads(columns, rules):
         yield 1, [(4*(x+i), -4*(y+j), 3*h) for i,j in ((0,1),(1,1),(1,0),(0,0))]
         yield 1, [(4*(x+i), -4*(y+j), 0) for i,j in ((0,0),(1,0),(1,1),(0,1))]
     features = resolved_features(heights,rules)
-    # Authored Roof lamp lights keep the lamp mesh the Blender material drives.
-    roof_lamps = {(row[0],row[1]) for row in rules.get("lights", ()) if row[2] == "Roof lamp"}
+    # Authored lights are not in this mesh: study_rig builds every type with its own colour and lamp.
     for (x,y), h in heights.items():
         X, Y, Z = 4*x, -4*y-4, 3*h
         for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
@@ -173,10 +172,11 @@ def study_quads(columns, rules):
                 yield from _box(1, X+(3.84 if dx==1 else 0), Y+(3.84 if dy==-1 else 0),
                                 Z, .16 if dx else 4, .16 if dy else 4, .28)
         yield from _rooftop(features.get((x,y)),X,Y,Z)
-        if features.get((x,y)) != "Lamp" and (x,y) in roof_lamps:
-            yield from _rooftop("Lamp",X,Y,Z)
     # Always keep the same emissive faces across power states. The shader controls intensity.
     style = rules.get("door","Service")
+    from .study_preview import wall_light_slots
+    # A wall lamp or sign takes its bay's window: plain wall there, the fixture comes from study_rig.
+    fixtures = wall_light_slots(heights, rules.get("lights", ()))
     for x,y,z,side,door,lit in bays(heights, dict(rules,sky="Night",power="Powered")):
         dx, dy = ((1,0), (0,-1), (-1,0), (0,1))[side]
 
@@ -188,6 +188,8 @@ def study_quads(columns, rules):
 
         yield 0, panel(0,0,160,120,0)
         yield 1, panel(0,0,160,8,.05)
+        if not door and (x,y,z,side) in fixtures:
+            continue
         spans, top, bottom = openings(rules["facade"], door, style)
         if door:
             width = (spans[-1][1]-spans[0][0])/40+.28
