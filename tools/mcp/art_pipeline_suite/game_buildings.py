@@ -47,6 +47,7 @@ class GameBuildingsPage:
         self.lab = lab
         self.t = theme
         self.rows = gc.row_ids()
+        self.names = self.read_names()
         self.links = gc.linked_designs(list_projects())
         self.roles = gc.role_choices()
         self.known = gc.known_values()
@@ -105,16 +106,24 @@ class GameBuildingsPage:
         self.form = tk.Frame(self.area.interior, bg=BG, padx=4)
         self.form.pack(fill="both", expand=True)
 
+    def read_names(self):
+        """Display names, read once per page (and after a save), not on every keystroke."""
+        names = {}
+        for rid in self.rows:
+            try:
+                names[rid] = str(gc.read_row(rid).get("asset_name") or rid)
+            except (OSError, ValueError):
+                continue
+        return names
+
     def fill_list(self):
         text = self.search.get().strip().lower()
         self.shown = []
         self.listbox.delete(0, "end")
         for rid in self.rows:
-            try:
-                row = gc.read_row(rid)
-            except (OSError, ValueError):
+            if rid not in self.names:
                 continue
-            name = str(row.get("asset_name") or rid)
+            name = self.names[rid]
             if text and text not in rid.lower() and text not in name.lower():
                 continue
             mark = "●" if rid in self.links else "  "
@@ -373,6 +382,7 @@ class GameBuildingsPage:
             messagebox.showerror("Could not save", str(exc), parent=self.lab)
             return
         self.rows = gc.row_ids()
+        self.names = self.read_names()
         self.known = gc.known_values()
         self.lab.status.set(f"Saved {self.rid} to the game catalog. Restart the game to load it.")
         self.open_row(self.rid)

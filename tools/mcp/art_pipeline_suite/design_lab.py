@@ -404,14 +404,23 @@ class DesignLab(tk.Frame):
                       lambda: self.toggle_section(title), anchor="w")
         head.pack(fill="x", pady=(10,2))
         self.host = self.groups[title] = tk.Frame(self.panel, bg=CARD)
+        self.host.head = head
         if is_open:
-            self.host.pack(fill="x", padx=(6,0))
+            self.host.pack(fill="x", padx=(6,0), after=head)
         return self.host
 
     def toggle_section(self, title):
-        if self.flush():
-            self.open_sections ^= {title}
-            self.rebuild()
+        """Show or hide one group in place; the rest of the page is left alone."""
+        group = self.groups.get(title)
+        if group is None or not group.winfo_exists():
+            return
+        self.open_sections ^= {title}
+        is_open = title in self.open_sections
+        group.head.configure(text=("▼   " if is_open else "▶   ")+title)
+        if is_open:
+            group.pack(fill="x", padx=(6,0), after=group.head)
+        else:
+            group.pack_forget()
 
     def build_brush_bar(self, rows=BRUSH_ROWS):
         for child in self.brush_bar.winfo_children():
@@ -460,6 +469,11 @@ class DesignLab(tk.Frame):
         return widget
 
     def rebuild(self):
+        # Same page rebuilt (undo, reset, preset): keep the panel where the artist was looking.
+        same_page = getattr(self, "built_page", None) == (self.kind, self.step)
+        canvas = self.scroll._canvas
+        scroll_px = canvas.canvasy(0) if same_page else 0.0
+        self.built_page = (self.kind, self.step)
         self.asset_title.configure(text=self.kind.upper())
         self.update_title()
         for child in self.context.winfo_children():
@@ -479,7 +493,6 @@ class DesignLab(tk.Frame):
         self.vars = {}
         self.host = self.panel
         self.groups = {}
-        self.scroll._canvas.yview_moveto(0)
         flow = FLOW[self.kind]
         for i, title in enumerate(flow,1):
             button(self.steps, f"{i:02}   {title}", lambda t=title: self.select(self.kind,t),
@@ -603,6 +616,12 @@ class DesignLab(tk.Frame):
         if final:
             self.review()
         self.refresh()
+        def restore():
+            canvas.update_idletasks()
+            box = canvas.bbox("all")
+            tall = (box[3]-box[1]) if box else 0
+            canvas.yview_moveto(scroll_px/tall if tall else 0.0)
+        self.after_idle(restore)
 
     def review(self):
         s = self.draft
@@ -740,9 +759,36 @@ class DesignLab(tk.Frame):
                     "Rotate": f" · turns {rpm} rpm"}[swivel]
         return f"{kind} · bay {x+1},{y+1} · {behaviour}{rhythm}{jitter} · {when}{beam}"
 
+    def show_light_selection(self):
+        """Select-brush click: highlight the light in the list and open its editor, nothing else."""
+        if self.light_list is not None and self.light_list.winfo_exists():
+            self.light_list.selection_clear(0, "end")
+            self.light_list.selection_set(self.light_sel)
+            self.light_list.see(self.light_sel)
+            self.fill_light_editor()
+            self.update_plan_canvas()
+        else:
+            self.refresh_light_panel()
+
+    def refresh_light_panel(self):
+        """Redraw only the Lights group after a light is added or removed."""
+        group = self.groups.get("Lights")
+        if group is None or not group.winfo_exists():
+            return
+        for child in group.winfo_children():
+            child.destroy()
+        host, self.host = self.host, group
+        self.fill_light_group()
+        self.host = host
+        self.update_plan_canvas()
+
     def light_panel(self):
         """Right panel on the Lighting step: the list of lights and an editor for the selected one."""
         self.panel_group("Lights")
+        self.fill_light_group()
+        self.host = self.panel
+
+    def fill_light_group(self):
         lights = self.draft.lights
         if self.light_sel is not None and self.light_sel >= len(lights):
             self.light_sel = None
@@ -921,7 +967,8 @@ class DesignLab(tk.Frame):
         lights = list(self.draft.lights)
         lights.pop(self.light_sel)
         self.light_sel = None
-        self.commit(replace(self.draft, lights=tuple(lights)), True)
+        self.commit(replace(self.draft, lights=tuple(lights)))
+        self.refresh_light_panel()
 
     def generate_details(self):
         if self.flush():
@@ -945,7 +992,7 @@ class DesignLab(tk.Frame):
                 # Repeated clicks cycle through the lights in one bay.
                 after = [i for i in here if self.light_sel is None or i > self.light_sel]
                 self.light_sel = (after or here)[0]
-                self.rebuild()
+                self.show_light_selection()
             else:
                 self.status.set("No light in that bay. Pick a light type to add one.")
             return
@@ -957,7 +1004,8 @@ class DesignLab(tk.Frame):
         if brush in LIGHT_KINDS:
             match = [i for i,row in enumerate(study.lights) if row[:3]==(x,y,brush)]
             self.light_sel = match[0] if match else None
-            self.commit(study, True)
+            self.commit(study)
+            self.refresh_light_panel()
         else:
             self.commit(study)
 
@@ -1023,6 +1071,12 @@ class DesignLab(tk.Frame):
             self.blender.changed()
         key = self.preview_key()
         self.requested = (key,pin if self.compare.get() else None)
+        if (not self.running and self.current is not None
+                and self.requested == (getattr(self,"visible_key",None), getattr(self,"display_pin",None))):
+            # Nothing the image depends on changed (pin, expand plan, a list pick): redraw, don't re-render.
+            self.pin_button.configure(state="normal")
+            self.draw()
+            return
         self.pin_button.configure(state="disabled")
         self.trace.set("Updating preview…")
         if not self.running:

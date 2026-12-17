@@ -110,14 +110,25 @@ def test_plan_page_merges_shape_and_details(lab) -> None:
                       if lab.plan.type(i) == "text")
     assert "Workshop" in legend and "Tank" in legend and "Entrance" in legend
 
-    # Collapsing a section hides its fields and keeps the design.
+    from art_pipeline_suite.design_lab import GAME
+    # Collapsing a section hides its fields in place: no rebuild, same widgets, same design.
     before = lab.draft
+    group, game_group = lab.groups["Shape"], lab.groups[GAME]
+    rebuilds = []
+    real_rebuild = lab.rebuild
+    lab.rebuild = lambda *a, **k: (rebuilds.append(1), real_rebuild(*a, **k))
     lab.toggle_section("Shape")
     settle(lab)
-    assert lab.groups["Shape"].winfo_manager() == "" and lab.draft == before
+    assert group.winfo_manager() == "" and lab.draft == before
+    assert group.head.cget("text").startswith("▶")
     lab.toggle_section("Shape")
     settle(lab)
-    assert lab.groups["Shape"].winfo_manager() == "pack"
+    assert group.winfo_manager() == "pack" and group.head.cget("text").startswith("▼")
+    # Reopened in its own slot, still above the later groups.
+    order = lab.panel.pack_slaves()
+    assert order.index(group.head) < order.index(group) < order.index(game_group.head)
+    assert not rebuilds and lab.groups["Shape"] is group
+    lab.rebuild = real_rebuild
     assert set(PLAN_SECTIONS) | {"Lights"} >= lab.open_sections
 
     lab.select("Building", "Materials")
@@ -213,4 +224,61 @@ def test_preview_state_never_enters_the_design(lab) -> None:
     lab.select("Texture")
     settle(lab)
     assert lab.state_bar.winfo_manager() == ""
+    assert not lab.errors, lab.errors
+
+
+def test_view_only_actions_do_not_rebuild_or_rerender(lab) -> None:
+    """Picking, painting and removing lights, pinning and plan zoom touch only what they change."""
+    from dataclasses import replace
+
+    lab.editor()
+    lab.select("Building", "Lighting")
+    settle(lab)
+    counts = {"rebuild": 0, "render": 0}
+    real_rebuild, real_render = lab.rebuild, lab.make_preview
+    lab.rebuild = lambda *a, **k: (counts.__setitem__("rebuild", counts["rebuild"] + 1), real_rebuild(*a, **k))[1]
+    lab.make_preview = lambda *a, **k: (counts.__setitem__("render", counts["render"] + 1), real_render(*a, **k))[1]
+    heights = lab.draft.heights()
+    cells = sorted(heights)[:3]
+
+    # Painting and removing lights refreshes only the Lights group (the render follows the design).
+    lab.brush.set("Roof lamp")
+    lab.paint(*cells[0])
+    lab.brush.set("Beacon")
+    lab.paint(*cells[1])
+    settle(lab)
+    assert len(lab.draft.lights) == 2 and lab.light_list.size() == 2
+    lab.paint(*cells[1], remove=True)
+    settle(lab)
+    assert len(lab.draft.lights) == 1 and lab.light_list.size() == 1
+    assert counts["rebuild"] == 0
+
+    # Select brush: highlight and edit, no rebuild and no new render.
+    lab.brush.set("Beacon")
+    lab.paint(*cells[1])
+    settle(lab)
+    renders = counts["render"]
+    lab.light_sel = None
+    lab.set_brush("Select")
+    lab.paint(*cells[0])
+    settle(lab)
+    assert lab.light_sel == 0 and lab.light_list.curselection() == (0,)
+    assert counts["rebuild"] == 0 and counts["render"] == renders
+
+    # Pin and expand plan: the image on screen is reused.
+    lab.pin_current()
+    lab.expand_plan()
+    lab.expand_plan()
+    settle(lab)
+    assert counts["render"] == renders
+
+    # A real rebuild on the same page (undo) keeps the panel's scroll position.
+    lab.rebuild = real_rebuild
+    lab.scroll._canvas.yview_moveto(0.5)
+    lab.update()
+    at = lab.scroll._canvas.canvasy(0)
+    assert at > 0
+    lab.commit(replace(lab.draft, occupancy=(lab.draft.occupancy + 10) % 100), True)
+    settle(lab)
+    assert lab.scroll._canvas.canvasy(0) == pytest.approx(at, abs=4)
     assert not lab.errors, lab.errors
