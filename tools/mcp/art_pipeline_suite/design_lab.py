@@ -19,7 +19,10 @@ from rust_engine_mcp.surface_rules import PALETTES, generate_maps, relight
 from rust_engine_mcp.studio_projects import list_projects, new_project, projects_root, save_project
 from .scrollable import ScrollableFrame
 from .shape_library import list_shapes, open_shape_editor
-from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS
+from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons
+from .studio_shell import CONTROL_EDGE
+from .studio_shell import (BRUSH_KEYS, CENTER_MODES, Inspector, StatusLine, StudioShell, ViewNav,
+                           brush_caption, coalesce, explain_disabled, group_of)
 from .study_damage import (STAGES, breaking_offset, damage_note, tile_fractions, strike_fractions,
                            strike_note, warheads)
 from .aps_tooltips import bind_aps_tooltip
@@ -29,6 +32,8 @@ from rust_engine_mcp.study_plan import (paint_bay, inactive_edits, entrance_revi
                                         tag_note, yard_held_bays, clear_yard_leftovers, outlet_note)
 from rust_engine_mcp.study_geometry import DOOR_STYLES
 from rust_engine_mcp import study_equipment
+from rust_engine_mcp.study_plan import (resize_lot, protect_equipment, lot_clips, clip_summary, crop_lot,
+                                        reposition_offset, toggle_lock)
 from rust_engine_mcp.design_study import ZONES, YARD_FILLS
 
 CHANNELS = ("Lit", "Albedo", "Normal", "Height", "Depth", "Bump", "Roughness", "Metallic", "AO", "ORM")
@@ -37,20 +42,21 @@ SURFACES = {
     "Cast concrete": (2, 2, 2, 0), "Oak boards": (2, 10, 3, 35),
     "Painted steel": (3, 3, 3, 0), "Bare alloy": (4, 2, 4, 0),
 }
+GAME = "Role & Game Link"
 FLOW = {
-    "Building": ("Plan", "Materials", "Lighting", "Review & export"),
+    "Building": ("Plan", GAME, "Materials", "Lighting", "Review & export"),
     "Texture": ("Materials", "Check maps", "Review & export"),
     "Vehicle": ("Body", "Materials", "Lighting", "Review & export"),
 }
 TOOLS = {
-    "Browse building kits": ("buildings", 0), "Edit an assembly": ("buildings", 3),
-    "Edit variants": ("buildings", 4), "Pack a building atlas": ("buildings", 5),
-    "Browse material profiles": ("buildings", 1), "Edit effects": ("buildings", 2),
-    "Edit parameter frames": ("buildings", 6), "Edit massing": ("buildings", 7),
-    "Build landscapes": ("landscape", 0), "Browse vehicle families": ("vehicles", 0),
-    "Inspect vehicle sheets": ("vehicles",1), "Landscape rules": ("landscape",1),
-    "Landscape states": ("landscape",2), "Pack landscape atlas": ("landscape",3),
-    "Review jobs & handoffs": ("buildings", 8),
+    "Browse building kits": ("buildings", "catalog"), "Edit an assembly": ("buildings", "assembly"),
+    "Edit variants": ("buildings", "variants"), "Pack a building atlas": ("buildings", "atlas"),
+    "Browse material profiles": ("buildings", "materials"), "Edit effects": ("buildings", "effects"),
+    "Edit parameter frames": ("buildings", "param_frame"), "Edit massing": ("buildings", "voxel_massing"),
+    "Build landscapes": ("landscape", "landscape_presets"), "Browse vehicle families": ("vehicles", "vehicle_families"),
+    "Inspect vehicle sheets": ("vehicles", "vehicle_workspace"), "Landscape rules": ("landscape", "landscape_grammar"),
+    "Landscape states": ("landscape", "landscape_states"), "Pack landscape atlas": ("landscape", "landscape_atlas"),
+    "Review jobs & handoffs": ("buildings", "dashboard"),
 }
 GROUPS = (
     ("Building kits","Select a kit, assemble its modules and prepare visual variants.",
@@ -67,6 +73,7 @@ GROUPS = (
      ("Pack a building atlas","Review jobs & handoffs")),
 )
 RELATED = {
+    GAME: ("Browse building kits", "Edit variants"),
     "Plan": ("Browse building kits","Edit an assembly","Edit massing"),
     "Materials": ("Browse material profiles","Edit effects"),
     "Check maps": ("Browse material profiles",),
@@ -75,18 +82,18 @@ RELATED = {
     "Review & export": ("Review jobs & handoffs",),
 }
 PLAN = "Plan"
-# Brushes above the plan, grouped by what they change. Use tags carry their plan colour.
+# Brushes beside the plan, grouped by what they change. Use tags carry their plan colour.
+# W toolbox groups: Select, Shape and height, Openings, Use tags, Courtyard, Process equipment.
 BRUSH_ROWS = (
-    (("Shape",("Height",)),("Openings",("Door",)),
-     ("Equipment",("Smokestack","Vent","Tank","Transformer","AC"))),
-    (("Use tags",ZONES),("",("Clear",))),
+    (("Select",("",)),("Shape and height",("Height","Smokestack","Vent","Tank","Transformer","AC","Clear")),
+     ("Openings",("Door",))),
+    (("Use tags",ZONES),),
     (("Courtyard",YARD_FILLS),),
 )
 # The Lighting step paints lights on the same plan. Select picks a light to edit.
 LIGHT_BRUSH_ROWS = ((("Lights",LIGHT_KINDS),("",("Select",))),)
 LIGHTING = "Lighting"
-GAME = "Link to a game building"
-PLAN_SECTIONS = ("Shape","Entrance & façade","Courtyard","Equipment & tags",GAME)
+PLAN_SECTIONS = ("Shape","Entrance","Courtyard","Equipment & tags")
 # Damage preview: the engine's stage pattern (fire/flood fallback) or placed strikes (blast carve).
 STRIKES = "Strikes"
 DAMAGE_MODES = STAGES + (STRIKES,)
@@ -109,7 +116,7 @@ def button(parent, title, action, *, primary=False, selected=False, padx=10, pad
                      activebackground=ACCENT_PRESSED if primary else CARD_PRESSED,
                      activeforeground=BG if primary else INK, disabledforeground=DISABLED_INK,
                      cursor="hand2", highlightthickness=1, highlightcolor=ACCENT,
-                     highlightbackground=parent.cget("bg"), padx=padx, pady=pady,
+                     highlightbackground=CONTROL_EDGE, padx=padx, pady=pady,  # 3:1 unfocused edge
                      font=("Segoe UI",10,"bold" if primary or selected else "normal"), **kw)
 
 
@@ -123,7 +130,7 @@ class DesignLab(tk.Frame):
         self.timer = self.maps = self.last_surface = self.current = None
         self.kind = "Building"
         self.step = PLAN
-        self.open_sections = {"Shape","Entrance & façade","Courtyard",GAME,"Lights"}
+        self.open_sections = {"Shape","Entrance","Courtyard","Lights"}
         self.drafts = {"Building": Study(shape="Open U", sky="Dusk", width=9),
                        "Texture": Study(), "Vehicle": Study(surface=Surface(
                            material="Painted steel", columns=3, rows=3, stagger=0, joint=3))}
@@ -137,6 +144,7 @@ class DesignLab(tk.Frame):
         self.trace = tk.StringVar(self)
         self.compare = tk.BooleanVar(self)
         self.brush = tk.StringVar(self, "Height")
+        self.page_brushes = {PLAN: "Height", LIGHTING: "Roof lamp"}
         # Preview only: never stored in the design.
         self.damage = tk.StringVar(self, "Intact")
         self.damage_offset = (0, 0)
@@ -162,18 +170,29 @@ class DesignLab(tk.Frame):
         self.title_var = tk.StringVar(self)
         header = tk.Frame(self, bg=BG, padx=16, pady=10)
         header.pack(fill="x")
-        label(header, "Artist Studio", size=15, bold=True).pack(side="left", padx=(0,22))
+        self.header_title = label(header, "Artist Studio", size=15, bold=True)
+        self.header_title.pack(side="left", padx=(0,22))
         self.navigation = {}
-        # CAT-1 vocabulary: section keys stay stable; the words shown are Designs and Roles.
-        shown = {"Library": "Designs", "Game buildings": "Roles"}
+        # Catalogue administration is distinct from linking a draft to a role.
+        self.nav_labels = {"Library": "Designs", "Game buildings": "Catalogue admin"}
+        self.nav_commands = {}
         for title, fn in (("Library",self.library),("Create",self.editor),("Street lamps",self.street_lamps),
                           ("Game buildings",self.game_buildings),("Toolboxes",self.toolboxes)):
-            item = button(header,shown.get(title,title),fn)
+            item = button(header,self.nav_labels.get(title,title),fn)
             item.pack(side="left",padx=2)
             self.navigation[title] = item
+            self.nav_commands[title] = fn
+        # Secondary actions fold into this labelled menu before the name or Save would clip.
+        self.more_button = tk.Menubutton(header, text="More  ▾", bg=CARD, fg=INK, takefocus=1,
+                                         activebackground=ACTIVE, activeforeground=ACCENT, padx=10, pady=5)
+        self.more_menu = tk.Menu(self.more_button, tearoff=False)
+        self.more_button.configure(menu=self.more_menu)
+        self.nav_commands["Save copy"] = lambda: self.save_draft(copy=True)
         self.file_actions = tk.Frame(header,bg=BG)
-        button(self.file_actions,"Save design",self.save_draft,primary=True).pack(side="right",padx=3)
-        button(self.file_actions,"Save copy",lambda:self.save_draft(copy=True)).pack(side="right",padx=3)
+        self.save_button = button(self.file_actions,"Save design",self.save_draft,primary=True)
+        self.save_button.pack(side="right",padx=3)
+        self.save_copy_button = button(self.file_actions,"Save copy",lambda:self.save_draft(copy=True))
+        self.save_copy_button.pack(side="right",padx=3)
         label(self.file_actions,"",textvariable=self.title_var,color=MUTED).pack(side="right",padx=12)
         tk.Frame(self,height=1,bg=ACTIVE).pack(fill="x")
         self.workspace = tk.Frame(self,bg=BG)
@@ -185,18 +204,57 @@ class DesignLab(tk.Frame):
         self.back = button(footer, "Back", self.previous)
         self.back.pack(side="right", padx=8)
         label(footer, "", textvariable=self.status, color=MUTED, wraplength=610, justify="left").pack(side="left")
-        rail = tk.Frame(self.workspace, bg=BG, padx=10, pady=14)
-        rail.pack(side="left", fill="y")
+        self.shell = StudioShell(self)
+        self.status_line = StatusLine(self.workspace, self, BG, INK, MUTED, WARN)
+        self.status_line.pack(side="bottom", fill="x", padx=16)
+        rail = tk.Frame(self.workspace, bg=BG, padx=10, pady=4)
+        rail.pack(fill="x")
+        rail_top = tk.Frame(rail, bg=BG)
+        rail_top.pack(fill="x")
+        self.rail_actions = tk.Frame(rail, bg=BG)
         self.asset_title = label(rail, "BUILDING", color=MUTED, size=9, bold=True)
-        self.asset_title.pack(fill="x", padx=9, pady=(4,12))
+        self.asset_title.pack(in_=rail_top, side="left", padx=(0,10))
         self.steps = tk.Frame(rail, bg=BG)
-        self.steps.pack(fill="x")
-        self.context = tk.Frame(rail,bg=BG)
-        self.context.pack(fill="x",pady=18)
+        self.steps.pack(in_=rail_top, side="left")
+        self.context = tk.Menubutton(rail, text="Tools  ▾", bg=CARD, fg=INK, takefocus=1,
+                                     activebackground=ACTIVE, activeforeground=ACCENT, padx=10, pady=5)
+        self.context.pack(in_=self.rail_actions, side="right")
+        self.tools_menu = tk.Menu(self.context, tearoff=False)
+        self.context.configure(menu=self.tools_menu)
+        # Top strip: current review action, undo and redo beside the step shortcuts.
+        self.review_action = button(rail, "Review & export", self.review_command, padx=8, pady=4)
+        self.review_action.pack(in_=self.rail_actions, side="right", padx=6)
+        self.undo = button(rail, "Undo", lambda: self.travel(False), padx=8, pady=4)
+        self.redo = button(rail, "Redo", lambda: self.travel(True), padx=8, pady=4)
+        self.redo.pack(in_=self.rail_actions, side="right", padx=(2,6))
+        self.undo.pack(in_=self.rail_actions, side="right")
+        def fit_rail(_event=None):
+            needed = (self.asset_title.winfo_reqwidth() + self.steps.winfo_reqwidth()
+                      + self.rail_actions.winfo_reqwidth() + 30)
+            compact = rail.winfo_width() < needed
+            if getattr(self, "_rail_compact", None) == compact:
+                return
+            self._rail_compact = compact
+            self.rail_actions.pack_forget()
+            if compact:
+                self.rail_actions.pack(fill="x", pady=(3,0))
+            else:
+                self.rail_actions.pack(in_=rail_top, side="right")
+        rail.bind("<Configure>", fit_rail)
+        self.steps.bind("<Configure>", lambda _: rail.after_idle(fit_rail))
+        self.dock = tk.Frame(self.workspace, bg=BG, padx=5)
+        self.toolbox = ScrollableFrame(self.dock)
+        self.toolbox.pack(fill="both", expand=True)
+        self.toolbox._canvas.configure(width=232, height=240, bg=BG)
+        self.brush_bar = tk.Frame(self.toolbox.interior, bg=BG)
+        self.dock_toggle = button(rail, "Hide brushes", self.toggle_dock, padx=6, pady=4)
+        self.dock_visible = True
+        self.brush_open = {}
         self.right = tk.Frame(self.workspace, bg=CARD, padx=12, pady=12)
         self.right.pack(side="right", fill="y")
         self.heading = label(self.right, "", size=15, bold=True)
         self.heading.pack(fill="x", pady=(0,10))
+        self.inspector = Inspector(self.right, CARD, INK, MUTED)
         self.scroll = ScrollableFrame(self.right)
         self.scroll.pack(fill="both", expand=True)
         self.scroll._canvas.configure(width=276, height=260, bg=CARD)
@@ -204,17 +262,18 @@ class DesignLab(tk.Frame):
         self.panel.pack(fill="both", expand=True)
         preview = tk.Frame(self.workspace, bg=BG, padx=10, pady=10)
         preview.pack(fill="both", expand=True)
+        self.preview_frame = preview
         bar = tk.Frame(preview, bg=BG)
         bar.pack(fill="x", pady=(0,8))
-        self.undo = button(bar, "Undo", lambda: self.travel(False))
-        self.redo = button(bar, "Redo", lambda: self.travel(True))
-        self.undo.pack(side="left")
-        self.redo.pack(side="left", padx=3)
         self.render = button(bar, "Blender preview", self.open_blender)
         self.render.pack(side="right")
-        self.plan_only = False
-        self.zoom_plan = button(bar,"Expand plan",self.expand_plan)
-        self.brush_bar = tk.Frame(preview,bg=BG)
+        # Center: Split, Plan only or Draft only. Each view keeps its own zoom and pan.
+        self.center_bar = tk.Frame(bar, bg=BG)
+        self.center_buttons = {}
+        for mode in CENTER_MODES:
+            item = button(self.center_bar, mode, lambda m=mode: self.shell.set_center(m), padx=6, pady=4)
+            item.pack(side="left", padx=1)
+            self.center_buttons[mode] = item
         self.palette_buttons = {}
         self.stage_area = tk.Frame(preview,bg=BG)
         self.stage_area.pack(fill="both",expand=True)
@@ -233,8 +292,27 @@ class DesignLab(tk.Frame):
         self.winfo_toplevel().bind("<Escape>", self.escape, add="+")
         self.plan.on_rotate = self.rotate_equipment
         self.plan.on_move = self.move_equipment
+        self.plan.on_inspect = self.open_equipment
+        self.plan.on_lock = self.toggle_lock
+        self.plan.on_hover = self.status_line.show_cursor
+        self.plan.on_select_toggle = self.shell.toggle_select
+        self.plan.on_brush_key = self.brush_shortcut
+        self.plan.brush_keys = BRUSH_KEYS
+        self.plan_nav = self.plan.nav = ViewNav(self.plan, self.plan.draw)
         self.canvas = tk.Canvas(self.stage_area, bg=STAGE_BG, highlightthickness=0, width=240, height=240)
         self.canvas.bind("<Configure>", self.draw)
+        self.draft_nav = ViewNav(self.canvas, self.draw)
+        self.view_angles = {}
+        self.yard_views = []
+        self.draft_views = []
+        self.preview_error = None
+        self.canvas.bind("<Motion>", coalesce(self.canvas, self.inspect_yard), add="+")
+        self.canvas.bind("<Button-1>", self.pick_draft_bay, add="+")
+        self.canvas.bind("<Leave>", lambda _: self.canvas.delete("yard_hint"), add="+")
+        self.view_controls = tk.Frame(self.canvas, bg=STAGE_BG)
+        for caption, delta in (("View left", -1), ("Reset view", 0), ("View right", 1)):
+            button(self.view_controls, caption, lambda n=delta: self.turn_draft(n),
+                   padx=4, pady=3).pack(side="left", padx=1)
         bar = tk.Frame(preview, bg=BG)
         bar.pack(fill="x", pady=(8,0))
         self.pin_button = button(bar, "Pin version", self.pin_current)
@@ -248,6 +326,17 @@ class DesignLab(tk.Frame):
         self.trace_label.pack(fill="x", pady=(6,0))
         for key in ("<Control-z>", "<Control-y>", "<Control-s>", "<Control-o>"):
             parent.bind(key, self.shortcut, add="+")
+        for n in range(1, 6):
+            parent.bind(f"<Control-Key-{n}>", lambda _e, i=n-1: self.step_shortcut(i), add="+")
+        reasons = ((self.undo, "Undo · nothing to undo in this draft"), (self.redo, "Redo · nothing to redo"),
+                   (self.back, "Back · this is the first step"),
+                   (self.next, "Export · a package is already being written"),
+                   (self.compare_button, "Compare · pin a version first"),
+                   (self.revert, "Restore pin · pin a version first"),
+                   (self.pin_button, "Pin version · wait for the preview to finish updating"))
+        for widget, reason in reasons:
+            explain_disabled(widget, reason, self.status_line.show_hint)
+        self.winfo_toplevel().bind("<Configure>", self._toplevel_resized, add="+")
         self.thumbnails = {}
         self.select("Building")
         self.anim_job = self.after(120, self.tick)
@@ -257,12 +346,13 @@ class DesignLab(tk.Frame):
         bar = tk.Frame(parent, bg=BG)
         row = tk.Frame(bar, bg=BG)
         row.pack(fill="x", pady=(8,0))
-        label(row, "PREVIEW STATE", size=9, bold=True, color=MUTED).pack(side="left", padx=(0,8))
-        label(row, "Damage").pack(side="left")
-        self.damage_box = ttk.Combobox(row, values=DAMAGE_MODES, textvariable=self.damage, state="readonly", width=14)
+        title = label(row, "PREVIEW STATE", size=9, bold=True, color=MUTED)
+        damage_group = tk.Frame(row, bg=BG)
+        label(damage_group, "Damage").pack(side="left")
+        self.damage_box = ttk.Combobox(damage_group, values=DAMAGE_MODES, textvariable=self.damage, state="readonly", width=14)
         self.damage_box.pack(side="left", padx=(4,4))
         self.damage_box.bind("<<ComboboxSelected>>", self.damage_changed)
-        self.strike_tools = tk.Frame(row, bg=BG)
+        self.strike_tools = tk.Frame(damage_group, bg=BG)
         try:
             heads = tuple(warheads())
         except (OSError, KeyError, ValueError):
@@ -274,14 +364,32 @@ class DesignLab(tk.Frame):
         self.clear_strikes.pack(side="left")
         bind_aps_tooltip(self.warhead_box, "studio_strike_warhead")
         self.placement = button(row, "Another placement", self.next_placement, padx=7, pady=3)
-        self.placement.pack(side="left", padx=(0,12))
-        label(row, "Operating").pack(side="left")
-        self.operating_box = ttk.Combobox(row, values=OPERATING_NAMES, textvariable=self.operating,
+        operating_group = tk.Frame(row, bg=BG)
+        label(operating_group, "Operating").pack(side="left")
+        self.operating_box = ttk.Combobox(operating_group, values=OPERATING_NAMES, textvariable=self.operating,
                                           state="readonly", width=18)
         self.operating_box.pack(side="left", padx=4)
         self.operating_box.bind("<<ComboboxSelected>>", self.refresh)
         self.motion = button(row, "Pause motion", self.toggle_motion, padx=7, pady=3)
-        self.motion.pack(side="left", padx=4)
+        groups = (title, damage_group, self.placement, operating_group, self.motion)
+        def fit(_event=None):
+            width = row.winfo_width()
+            if width < 20:
+                return
+            x, y, line_height = 0, 0, 0
+            for group in groups:
+                needed = group.winfo_reqwidth() + 8
+                if x and x + needed > width:
+                    x, y, line_height = 0, y + line_height, 0
+                group.place(x=x, y=y)
+                line_height = max(line_height, group.winfo_reqheight() + 4)
+                x += needed
+            height = y + line_height
+            if row.winfo_reqheight() != height:
+                row.configure(height=height)
+        self.fit_state_bar = fit
+        row.bind("<Configure>", fit)
+        row.bind("<Map>", lambda _: row.after_idle(fit))
         for widget, key in ((self.damage_box,"studio_damage_preview"),(self.placement,"studio_damage_placement"),
                             (self.operating_box,"studio_operating_preview"),(self.motion,"studio_preview_motion")):
             bind_aps_tooltip(widget, key)
@@ -305,6 +413,81 @@ class DesignLab(tk.Frame):
             return strike_note(heights, self.strikes, self.damage_offset)
         return damage_note(heights, self.damage.get(), self.damage_offset)
 
+    def turn_draft(self, delta):
+        """Orbit the active workspace without submitting or altering its draft."""
+        self.view_angles[self.step] = (self.view_angles.get(self.step, 0)+delta)%4 if delta else 0
+        self.refresh()
+
+    def inspect_yard(self, event):
+        """Use the actual displayed projection, including a comparison's pinned half."""
+        self.canvas.delete("yard_hint")
+        for left, top, sx, sy, probe in self.yard_views:
+            hit = probe.at((event.x-left)/sx, (event.y-top)/sy)
+            if hit:
+                (x, y), finish, area = hit
+                return self.yard_hint(f"{finish}   /   {area} m²   /   bay {x+1}, {y+1}")
+        bay = self.draft_bay_at(event.x, event.y)
+        if bay is not None:
+            study = self.drafts["Building"]
+            reason = held_reasons(study, study.heights()).get(bay)
+            if reason:
+                return self.yard_hint(f"{reason}   /   bay {bay[0]+1}, {bay[1]+1}", WARN)
+
+    def yard_hint(self, text, colour=ACCENT):
+        label = self.canvas.create_text(self.canvas.winfo_width()//2, 38, anchor="n", fill=colour, text=text,
+                                        font=("Segoe UI", 9, "bold"), tags="yard_hint")
+        a, b, c, d = self.canvas.bbox(label)
+        panel = self.canvas.create_rectangle(a-5,b-2,c+5,d+2, fill=STAGE_BG, outline="", tags="yard_hint")
+        self.canvas.tag_lower(panel, label)
+        return text
+
+    def draft_bay_at(self, cx, cy):
+        """Inverse-map a draft canvas point to the bay under it (roofs first), or None."""
+        heights = self.drafts["Building"].heights()
+        for left, top, sx, sy, view in reversed(self.draft_views):
+            bay = view.bay_at((cx-left)/sx, (cy-top)/sy, heights)
+            if bay is not None:
+                return bay
+        return None
+
+    def pick_draft_bay(self, event):
+        """Click in the draft selects the same bay as the plan; Ctrl+click adds to the selection."""
+        if self.kind == "Building" and self.step == "Materials":
+            from rust_engine_mcp.study_wall_pick import draft_wall_at
+            for left, top, sx, sy, view in reversed(self.draft_views):
+                key = draft_wall_at(self.draft, view, (event.x-left)/sx, (event.y-top)/sy)
+                if key is not None:
+                    self.open_wall_editor(key)
+                    return
+        bay = self.draft_bay_at(event.x, event.y)
+        if bay is None or self.kind != "Building":
+            return
+        if event.state & 0x4:
+            self.shell.toggle_select(bay)
+        else:
+            self.shell.selection.clear()
+        self.plan.cursor = bay
+        self.shell.cursor_known = True
+        if self.plan.study is not None and self.on_plan():
+            self.plan.describe()
+        self.status_line.show_cursor(bay)
+        self.shell.refresh_inspector()
+        self.draw()
+
+    def open_wall_editor(self, key):
+        from .study_material_editor import open_editor
+        if self.flush():
+            open_editor(self, SURFACES, CHANNELS, face=key)
+
+    def pick_plan_wall(self, x, y, side):
+        from rust_engine_mcp.study_materials import wall_at
+        try:
+            key = wall_at(self.draft, x, y, side)
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.open_wall_editor(key)
+
     def preview_state(self):
         """Frozen preview inputs: the sim operating state and the engine damage carve."""
         fracs = self.damage_fracs()
@@ -312,7 +495,8 @@ class DesignLab(tk.Frame):
         craters = tuple((x, y, heads[h]["radius_m"]) for x, y, h in self.strikes if h in heads)
         return PreviewState(operating=self.operating.get(), damage=self.damage.get(),
                             tile_fracs=tuple(fracs.items()) if fracs else (),
-                            tile_offset=self.damage_offset, craters=craters)
+                            tile_offset=self.damage_offset, craters=craters,
+                            view_turns=self.view_angles.get(self.step, 0))
 
     def strike(self, xm, ym, remove=False):
         """Plan click in Strikes mode: add an impact here, or remove the nearest one."""
@@ -391,17 +575,60 @@ class DesignLab(tk.Frame):
         return self.draft
 
     def select(self, kind, step=None):
-        if self.timer:
-            self.after_cancel(self.timer)
-            self.timer = None
-            self.flush()
+        if (self.timer or not self.valid) and not self.flush():
+            return
+        if self.on_plan():
+            self.page_brushes[self.step] = self.brush.get()
+            self.shell.remember_toolbox(self.step)
         self.kind = kind
         self.step = step or FLOW[kind][0]
-        self.plan_only = False
+        if self.on_plan():
+            self.brush.set(self.page_brushes[self.step])
+            self.shell.restore_toolbox(self.step)
         self.valid = True
         self.compare.set(False)
         self.status.set("")
         self.rebuild()
+
+    def step_shortcut(self, index):
+        """Ctrl+1…5 returns directly to a step of the current flow."""
+        flow = FLOW[self.kind]
+        if self.section == "Create" and index < len(flow):
+            self.select(self.kind, flow[index])
+            return "break"
+
+    def review_command(self):
+        """Top-strip review action: open Review & export, or export when already there."""
+        if self.step == FLOW[self.kind][-1]:
+            self.advance()
+        else:
+            self.select(self.kind, FLOW[self.kind][-1])
+
+    def update_review_action(self):
+        issues = self.status_line.refresh_issues(self.draft) if self.kind == "Building" else []
+        final = self.step == FLOW[self.kind][-1]
+        text = "Export package" if final else "Review & export"
+        if issues:
+            text += f"  ·  {len(issues)} issue{'s' if len(issues) != 1 else ''}"
+        self.review_action.configure(text=text, fg=WARN if issues else INK)
+
+    def brush_shortcut(self, brush):
+        if self.step == PLAN:
+            self.set_brush(brush)
+
+    def _toplevel_resized(self, event):
+        if event.widget is not self.winfo_toplevel() or getattr(self, "_relayout_job", None):
+            return
+        size = (event.width, event.height)
+        if size == getattr(self, "_laid_out", None):
+            return
+        self._laid_out = size
+
+        def run():
+            self._relayout_job = None
+            if self.winfo_exists():
+                self.shell.relayout()
+        self._relayout_job = self.after_idle(run)
 
     def advance(self):
         if not self.flush():
@@ -441,22 +668,89 @@ class DesignLab(tk.Frame):
         else:
             group.pack_forget()
 
+    def toggle_dock(self):
+        self.dock_visible = not self.dock_visible
+        self.show_dock()
+
+    def show_dock(self):
+        """Brush dock and form panel; a narrow window shows one dock at a time."""
+        one = self.shell.layout["one_dock"] and self.on_plan()
+        if self.on_plan():
+            self.dock_toggle.pack(in_=self.rail_actions, side="right", padx=5)
+        else:
+            self.dock_toggle.pack_forget()
+        shown = self.dock_visible and self.on_plan()
+        self.dock_toggle.configure(text=("Show form" if one else "Hide brushes") if shown else "Show brushes")
+        if one and shown:
+            self.right.pack_forget()
+        else:
+            self.right.pack(side="right", fill="y", before=self.preview_frame)
+        if shown:
+            self.dock.pack(side="left", fill="y", before=self.preview_frame)
+        else:
+            self.dock.pack_forget()
+
+    def brush_group(self, title):
+        """One collapsible toolbox group. State is kept per workspace; by default only the
+        group holding the active brush (else the first group) is open."""
+        head = button(self.brush_bar, title, None, anchor="w", pady=4)
+        head.pack(fill="x", pady=(4,1))
+        body = tk.Frame(self.brush_bar, bg=BG)
+        key = (self.step, title)
+
+        def show(expanded):
+            self.brush_open[key] = expanded
+            head.configure(text=("−   " if expanded else "+   ") + title)
+            if expanded:
+                body.pack(fill="x", after=head)
+            else:
+                body.pack_forget()
+
+        head.configure(command=lambda: show(not self.brush_open[key]))
+        if self.active_group is None:
+            self.active_group = title
+        show(self.brush_open.get(key, title == self.active_group))
+        return body
+
     def build_brush_bar(self, rows=BRUSH_ROWS):
         for child in self.brush_bar.winfo_children():
             child.destroy()
         self.palette_buttons = {}
-        for groups in rows:
+        self.active_group = group_of(self.brush.get(), rows)
+        self.active_brush = label(self.brush_bar, brush_caption(self.brush.get()), size=9, bold=True,
+                                  color=ACCENT, wraplength=210, justify="left")
+        self.active_brush.pack(fill="x", pady=(0,4))
+        pins = [b for b in self.shell.pins.get(self.step, ())
+                if any(b in kinds for groups in rows for _, kinds in groups)]
+        if pins:
             row = tk.Frame(self.brush_bar, bg=BG)
-            row.pack(fill="x", pady=1)
+            row.pack(fill="x", pady=(0,4))
+            label(row, "PINNED", size=8, color=MUTED).pack(anchor="w")
+            for kind in pins:
+                button(row, kind or "Inspect", lambda k=kind: self.set_brush(k), padx=2, pady=2).pack(fill="x")
+        for groups in rows:
             for title, kinds in groups:
-                if title:
-                    label(row, title.upper(), size=9, bold=True, color=MUTED).pack(side="left", padx=(10,4))
+                row = self.brush_group(title or ("Selection" if rows is LIGHT_BRUSH_ROWS else "Erase"))
+                for column in range(2):
+                    row.columnconfigure(column, weight=1, uniform="brush")
+                slot = 0
                 for kind in kinds:
+                    cell = tk.Frame(row, bg=BG)
                     if kind in ZONE_COLOURS:
-                        tk.Frame(row, bg=ZONE_COLOURS[kind], width=6, height=24).pack(side="left")
-                    item = button(row, kind, lambda k=kind: self.set_brush(k),
-                                  selected=self.brush.get()==kind, padx=7, pady=3)
-                    item.pack(side="left", padx=(0,2))
+                        tk.Frame(cell, bg=ZONE_COLOURS[kind], width=5).pack(side="left", fill="y")
+                    item = button(cell, kind or "Inspect", lambda k=kind: self.set_brush(k),
+                                  selected=self.brush.get()==kind, padx=2, pady=3, wraplength=0)
+                    item.pack(fill="both", expand=True)
+                    # Measure the actual scaled font before choosing a column.
+                    text_width = int(item.tk.call("font", "measure", item.cget("font"), kind or "Inspect"))
+                    span = 2 if text_width + 14 > 108 else 1
+                    if span == 2 and slot % 2:
+                        slot += 1
+                    cell.grid(row=slot//2, column=slot%2, columnspan=span,
+                              sticky="nsew", padx=1, pady=1)
+                    slot += span
+                    # Right click pins a brush to the top of this workspace's toolbox.
+                    item.bind("<Button-3>", lambda _e, k=kind: self.pin_brush(k), add="+")
                     if kind in ZONE_COLOURS:
                         bind_aps_tooltip(item, "studio_use_tags")
                     elif kind in YARD_FILLS:
@@ -465,65 +759,87 @@ class DesignLab(tk.Frame):
         if rows is BRUSH_ROWS:
             self.build_equipment_row()
 
+    def pin_brush(self, kind):
+        self.shell.toggle_pin(self.step, kind)
+        self.build_brush_bar(LIGHT_BRUSH_ROWS if self.step == LIGHTING else BRUSH_ROWS)
+
+    def open_production_tool(self, title):
+        # A typed lot size stays pending in the form; only Resize lot or Enter applies it.
+        if self.section == "Create" and not self.flush(lot=False):
+            return
+        opener = getattr(self.master, "open_tools", None)
+        if not opener:
+            self.status.set("Production editors require the full Artist Studio.")
+            return
+        opener(*TOOLS[title])
+
+    def build_tools_menu(self):
+        menu = self.tools_menu
+        menu.delete(0, "end")
+        for child in menu.winfo_children():
+            child.destroy()
+        related = RELATED[self.step]
+        if self.kind=="Vehicle" and self.step==LIGHTING:
+            related = ("Inspect vehicle sheets",)
+        for title in related:
+            menu.add_command(label=title, command=lambda t=title: self.open_production_tool(t))
+        menu.add_separator()
+        for category, _, commands in GROUPS:
+            submenu = tk.Menu(menu, tearoff=False)
+            for title in commands:
+                submenu.add_command(label=title, command=lambda t=title: self.open_production_tool(t))
+            menu.add_cascade(label=category, menu=submenu)
+
     def build_equipment_row(self):
-        """Kit pieces for this design's building family: required units first, then optional, then the rest."""
+        """Keep the narrow tool dock clear. The library owns previews and variants."""
+        row = self.brush_group("Process equipment")
         try:
             families = study_equipment.families()
             own = study_equipment.family_for(self.draft.catalog_id) if self.draft.catalog_id else None
-        except Exception as exc:  # A broken kit file disables the palette, never the Studio.
-            row = tk.Frame(self.brush_bar, bg=BG)
-            row.pack(fill="x", pady=1)
-            label(row, f"PROCESS EQUIPMENT   kit library unreadable: {exc}", size=9, color=WARN).pack(side="left", padx=10)
+            if not families:
+                raise ValueError("No families installed")
+            if getattr(self, "equip_family_for", None) != self.draft.catalog_id or self.equip_family.get() not in families:
+                self.equip_family.set(own or families[0])
+                self.equip_family_for = self.draft.catalog_id
+            groups = study_equipment.palette(self.draft.catalog_id, self.equip_family.get())
+        except (ValueError, KeyError, OSError) as exc:
+            label(row, f"Kit library unavailable: {exc}", size=9, color=WARN,
+                  wraplength=195, justify="left").pack(fill="x")
             return
-        # A different linked building resets the family; a manual pick sticks while the link stays.
-        if getattr(self, "equip_family_for", None) != self.draft.catalog_id or self.equip_family.get() not in families:
-            self.equip_family.set(own or "")
-            self.equip_family_for = self.draft.catalog_id
-        row = tk.Frame(self.brush_bar, bg=BG)
-        row.pack(fill="x", pady=1)
-        label(row, "PROCESS EQUIPMENT", size=9, bold=True, color=MUTED).pack(side="left", padx=(10,4))
-        fam = ttk.Combobox(row, values=families, textvariable=self.equip_family, state="readonly", width=12)
-        fam.pack(side="left", padx=(0,4))
-        fam.bind("<<ComboboxSelected>>", lambda _e: self.build_brush_bar(BRUSH_ROWS))
-        self.equip_choices = {}
-        for title, ids in study_equipment.palette(self.draft.catalog_id, self.equip_family.get() or None):
-            for pid in ids:
-                piece = study_equipment.library()[1][pid]
-                w, d = piece["footprint_bays"]
-                text = f"{title} · {study_equipment.piece_label(pid)}   {w}×{d} · {piece['game_height_m']:g} m"
-                self.equip_choices[text] = pid
-        picker = ttk.Combobox(row, values=list(self.equip_choices), textvariable=self.equip_piece,
-                              state="readonly", width=44)
-        picker.pack(side="left", padx=(0,4))
-        picker.bind("<<ComboboxSelected>>", lambda _e: self.pick_equipment())
-        current = self.brush.get()
-        if current.startswith(study_equipment.BRUSH_PREFIX):
-            pid = current[len(study_equipment.BRUSH_PREFIX):]
-            match = [t for t, p in self.equip_choices.items() if p == pid]
-            self.equip_piece.set(match[0] if match else "")
-        else:
-            self.equip_piece.set("")
-        if not self.equip_choices:
-            picker.configure(state="disabled")
-            self.equip_piece.set("Pick a family, or link a game building")
-        button(row, "Rotate (R)", self.rotate_equipment, padx=7, pady=3).pack(side="left", padx=(0,6))
+        self.equip_choices = {f"{title} · {study_equipment.piece_label(pid)}": pid
+                              for title, ids in groups for pid in ids}
         self.finish_ids = {study_equipment.finish_label(None): None}
         self.finish_ids.update({study_equipment.finish_label(m): m for m in study_equipment.finish_choices()})
-        label(row, "Finish", size=9, color=MUTED).pack(side="left", padx=(0,3))
-        finish = ttk.Combobox(row, values=list(self.finish_ids), textvariable=self.equip_finish, state="readonly", width=20)
-        finish.pack(side="left", padx=(0,6))
-        finish.bind("<<ComboboxSelected>>", lambda _e: self.status.set(
-            f"Finish {self.equip_finish.get()}   /   new pieces wear it   ·   F paints the piece under the cursor"))
-        self.equip_note = label(row, "", size=9, color=MUTED)
-        self.equip_note.pack(side="left")
+        current = self.brush.get().removeprefix(study_equipment.BRUSH_PREFIX)
+        self.equip_piece.set(next((s for s, pid in self.equip_choices.items() if pid == current), ""))
+        button(row, "Browse equipment…", self.open_equipment, pady=4).pack(fill="x", pady=3)
+        label(row, "", textvariable=self.equip_piece, size=9, color=ACCENT,
+              wraplength=195, justify="left").pack(fill="x")
+        self.turn_next = button(row, f"Rotate next piece · {self.equip_turn * 90}°",
+                                self.turn_next_equipment, pady=3)
+        self.turn_next.pack(fill="x")
+        label(row, "Next finish · F paints hovered piece", size=9, color=MUTED,
+              wraplength=195, justify="left").pack(fill="x", pady=(6,2))
+        ttk.Combobox(row, values=list(self.finish_ids), textvariable=self.equip_finish,
+                     state="readonly", width=18).pack(fill="x")
+        label(row, "Click a piece to edit · Drag to move\nR · Rotate selected piece, else next piece\n"
+                   "View left / right turns the camera only", size=9,
+              color=MUTED, justify="left", wraplength=195).pack(fill="x", pady=4)
+        self.equip_note = label(row, "", size=9, color=MUTED, wraplength=195, justify="left")
+        self.equip_note.pack(fill="x")
         self.refresh_equipment_note()
+
+    def open_equipment(self, index=None):
+        from .equipment_library import open_library
+        if self.step == PLAN and hasattr(self, "finish_ids"):
+            open_library(self, index)
 
     def pick_equipment(self):
         pid = self.equip_choices.get(self.equip_piece.get())
         if pid:
+            self.plan.pick(None)
             self.set_brush(study_equipment.BRUSH_PREFIX + pid)
-            self.status.set(f"{study_equipment.piece_label(pid)}   /   Left click puts its corner on a bay   ·   "
-                            "Right click removes a piece   ·   R rotates   ·   F paints the finish")
+            self.status.set(f"{study_equipment.piece_label(pid)}   /   Click to place · R turns · F paints finish")
 
     def move_equipment(self, index, x, y):
         if not self.flush():
@@ -533,6 +849,7 @@ class DesignLab(tk.Frame):
         except (ValueError, IndexError) as exc:
             self.status.set(str(exc))
             return
+        self.plan.picked = (x, y, *self.draft.equipment[index][2:])
         self.commit(study)
 
     def current_finish(self):
@@ -556,11 +873,36 @@ class DesignLab(tk.Frame):
         self.status.set(f"{study_equipment.piece_label(pid)} finish: {self.equip_finish.get()}")
 
     def rotate_equipment(self):
+        """R edits the highlighted piece. Without a selection it turns the placement ghost."""
+        selected = self.plan.picked
+        if not selected:
+            if self.brush.get().startswith(study_equipment.BRUSH_PREFIX):
+                self.turn_next_equipment()
+            else:
+                self.status.set("Select equipment or choose a kit to turn.")
+            return
+        if not self.flush() or selected not in self.draft.equipment:
+            return
+        x, y, pid, turn = selected
+        turn = (turn + 1) % 4
+        try:
+            finish = study_equipment.finish_for(self.draft, x, y, pid)
+            updated = study_equipment.revise(self.draft, self.draft.equipment.index(selected),
+                                             x, y, pid, turn, finish)
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.plan.picked = (x, y, pid, turn)
+        self.commit(updated)
+        self.status.set(f"Rotate selected piece · {study_equipment.piece_label(pid)} now {turn * 90}°")
+
+    def turn_next_equipment(self):
         self.equip_turn = (self.equip_turn + 1) % 4
         self.plan.turn = self.equip_turn
+        self.turn_next.configure(text=f"Rotate next piece · {self.equip_turn * 90}°")
         if self.brush.get().startswith(study_equipment.BRUSH_PREFIX):
             self.plan.describe()
-        self.status.set(f"Equipment turned {self.equip_turn*90}°")
+        self.status.set(f"Rotate next piece · {self.equip_turn * 90}°")
 
     def refresh_equipment_note(self):
         if self.equip_note is None or not self.equip_note.winfo_exists():
@@ -623,17 +965,7 @@ class DesignLab(tk.Frame):
         self.built_page = (self.kind, self.step)
         self.asset_title.configure(text=self.kind.upper())
         self.update_title()
-        for child in self.context.winfo_children():
-            child.destroy()
-        label(self.context,"RELATED TOOLS",color=MUTED,size=9,bold=True).pack(fill="x",padx=8,pady=5)
-        related = RELATED[self.step]
-        if self.kind=="Vehicle" and self.step=="Lighting":
-            related = ("Inspect vehicle sheets",)
-        for title in related:
-            button(self.context,title,lambda t=title:self.master.open_tools(*TOOLS[t]),anchor="w",
-                   wraplength=132).pack(fill="x",pady=2)
-        label(self.context,"Separate production files",size=9,color=MUTED,
-              wraplength=144,justify="left").pack(fill="x",padx=6,pady=4)
+        self.build_tools_menu()
         for host in (self.steps,self.panel):
             for child in host.winfo_children():
                 child.destroy()
@@ -643,7 +975,7 @@ class DesignLab(tk.Frame):
         flow = FLOW[self.kind]
         for i, title in enumerate(flow,1):
             button(self.steps, f"{i:02}   {title}", lambda t=title: self.select(self.kind,t),
-                   selected=title==self.step, anchor="w").pack(fill="x", pady=3)
+                   selected=title==self.step, anchor="w", padx=6, pady=4).pack(side="left", padx=2)
         if self.kind=="Building":
             self.render.pack(side="right")
         else:
@@ -653,16 +985,13 @@ class DesignLab(tk.Frame):
         else:
             self.state_bar.pack_forget()
         if self.on_plan():
-            if self.step==LIGHTING and self.brush.get() not in LIGHT_KINDS+("Select",):
-                self.brush.set("Roof lamp")
-            elif self.step==PLAN and self.brush.get() in LIGHT_KINDS+("Select",):
-                self.brush.set("Height")
-            self.zoom_plan.pack(side="left",padx=4)
+            self.center_bar.pack(side="left",padx=4)
             self.build_brush_bar(LIGHT_BRUSH_ROWS if self.step==LIGHTING else BRUSH_ROWS)
-            self.brush_bar.pack(fill="x", pady=(0,6), before=self.stage_area)
+            self.brush_bar.pack(fill="x", pady=(0,6))
         else:
-            self.zoom_plan.pack_forget()
+            self.center_bar.pack_forget()
             self.brush_bar.pack_forget()
+        self.show_dock()
         index = flow.index(self.step)
         self.heading.configure(text=self.step)
         self.back.configure(state="normal" if index else "disabled")
@@ -670,35 +999,52 @@ class DesignLab(tk.Frame):
         self.next.configure(text="Export package" if final else "Next   /   "+flow[index+1],
                             state="disabled" if final and self.busy else "normal")
         if self.step==PLAN:
-            self.note("Pick a brush above the plan. Left click paints, right click removes. Each square is 4 × 4 m. Gold edges mark entrances.")
+            self.note("Pick a brush in the left toolbox. Left click paints, right click removes. Each square is 4 × 4 m. Gold edges mark entrances.")
             self.panel_group("Shape")
             saved = list_shapes()
-            chooser = ttk.Combobox(self.host,state="readonly",
-                values=tuple(k for k in SHAPES if k!="Custom")+tuple(saved))
-            chooser.set(self.draft.shape_name or self.draft.shape)
+            # Separate commands: Generate shape, Apply saved shape, Generate complete design, Resize lot.
+            label(self.host, "Generate shape", size=9, color=MUTED).pack(anchor="w")
+            chooser = ttk.Combobox(self.host,state="readonly",values=tuple(k for k in SHAPES if k!="Custom"))
+            # After a resize the original generated shape stays named for explicit reuse.
+            origin = self.draft.shape_name if self.draft.shape_name in SHAPES else ""
+            chooser.set(self.draft.shape if self.draft.shape!="Custom" else origin)
             chooser.pack(fill="x",pady=3)
+            if self.draft.shape == "Custom" and origin:
+                label(self.host, f"Custom edits from {origin}. Choose it again to regenerate.", size=9,
+                      color=MUTED, wraplength=250, justify="left").pack(anchor="w")
             def pick_shape(event):
-                name = chooser.get()
-                if name in saved:
-                    self.use_shape(name,*saved[name])
-                else:
-                    self.commit(replace(self.draft,shape=name,shape_name="",edits=()),True)
+                if self.flush():
+                    self.apply_shape(replace(self.draft,shape=chooser.get(),shape_name="",edits=()))
             chooser.bind("<<ComboboxSelected>>",pick_shape)
-            self.action("Review a generated design…", self.generate_design)
+            if saved:
+                label(self.host, "Apply saved shape", size=9, color=MUTED).pack(anchor="w")
+                stored = ttk.Combobox(self.host,state="readonly",values=tuple(saved))
+                stored.set(self.draft.shape_name if self.draft.shape_name in saved else "")
+                stored.pack(fill="x",pady=3)
+                stored.bind("<<ComboboxSelected>>",
+                            lambda _e: self.flush() and self.use_shape(stored.get(),*saved[stored.get()]))
+            self.action("Generate complete design…", self.generate_design)
             self.action("Edit shape / save preset…",self.shape_editor)
-            self.field("Width · bays","width",(2,24))
-            self.field("Length · bays","depth",(2,24))
+            self.lot_fields = [self.field("Width · bays","width",(2,24)), self.field("Length · bays","depth",(2,24))]
+            for widget in self.lot_fields:
+                # Typing is buffered: the lot changes on Enter, focus out, arrows or Resize lot.
+                widget.bind("<Return>", lambda _e: self.resize_lot_command(), add="+")
+                widget.bind("<FocusOut>", lambda _e: self.after_idle(self.resize_lot_command), add="+")
+                widget.configure(command=lambda: self.after_idle(self.resize_lot_command))
+            self.action("Resize lot", self.resize_lot_command)
             if self.draft.shape!="Custom":
                 self.field("Storeys","floors",(1,12))
                 if self.draft.shape!="Block":
                     self.field("Wing · bays","wing",(1,5))
                 self.field("Setback","setback",(0,3))
-                self.action("Reset height edits",lambda:self.commit(replace(self.draft,edits=()),True))
+                self.action("Reset height edits",lambda:self.apply_shape(replace(self.draft,edits=())))
+            self.note("Resize lot keeps every bay and item as Custom; new strips start empty. Shrinking over items asks "
+                      "before it crops or shifts anything. Choose a shape to regenerate it. L locks the bay under the cursor "
+                      "so generators keep it.")
             self.note("Choose a seed and review the candidate before applying. Undo restores the previous design.")
             self.note("Height brush: left click adds a floor, right click removes one. Dashed lines mark 16 m. Selecting a preset replaces heights. Undo restores them.")
             self.host = self.panel
-            self.panel_group("Entrance & façade")
-            self.field("Façade","facade",FACADES)
+            self.panel_group("Entrance")
             self.field("Entrance","door",DOOR_STYLES)
             self.note("Doors need a free edge. One street entrance is automatic.")
             doors = [tuple(p) for p in entrance_review(self.draft).get("street") or ()]
@@ -721,7 +1067,7 @@ class DesignLab(tk.Frame):
             self.panel_group("Courtyard")
             bind_aps_tooltip(self.field("Open bays","courtyard",YARD_FILLS), "studio_courtyard")
             self.note("Fills every open bay inside the grid. Ground leaves the terrain showing. "
-                      "Use the Courtyard brushes above the plan to change single bays; right click returns a bay to this fill.")
+                      "Use the Courtyard brushes in the left toolbox to change single bays; right click returns a bay to this fill.")
             self.action("Clear courtyard brush marks",lambda:self.commit(replace(self.draft,yard=())))
             self.yard_held_note(self.draft)
             self.host = self.panel
@@ -733,17 +1079,14 @@ class DesignLab(tk.Frame):
             self.note("Generation keeps your painted cells. Clear blocks generated equipment. Lights are painted on the Lighting step.")
             self.tag_label = self.note(tag_note(self.draft))
             bind_aps_tooltip(self.tag_label, "studio_use_tags")
-            self.host = self.panel
-            self.panel_group(GAME)
-            self.note("Read-only link. Shows what the game holds for the building this design stands for. "
-                      "Nothing here changes the game. To add or edit game buildings, open Game buildings.")
-            bind_aps_tooltip(self.field("Game building","catalog_id",("",)+catalog_rows()), "studio_game_building")
-            self.action("Open in Game buildings", lambda: self.game_buildings(self.draft.catalog_id or None))
-            self.power_label = self.note(power_note(power_review(self.draft)))
-            bind_aps_tooltip(self.power_label, "studio_game_power")
+            from rust_engine_mcp.study_role_link import link_summary
+            self.role_summary = self.note(link_summary(self.draft))
+            self.action("Review role & equipment", lambda: self.select("Building", GAME))
             self.damage_label = self.note(self.damage_text())
             bind_aps_tooltip(self.damage_label, "studio_damage_preview")
             self.host = self.panel
+        elif self.step == GAME:
+            self.build_game_step()
         elif self.step=="Body":
             self.note("Choose a body and wheel layout. The preview is a side elevation.")
             self.field("Body","body",BODIES)
@@ -751,6 +1094,17 @@ class DesignLab(tk.Frame):
             self.field("Axles","axles",(2,3))
             self.field("Stripe","stripe",("Amber","Ivory","Coral","None"))
         elif self.step=="Materials":
+            if self.kind == "Building":
+                from .study_material_editor import open_editor
+                self.field("Façade","facade",FACADES)
+                self.action("Pick a wall · materials & signs",
+                            lambda: self.flush() and open_editor(self, SURFACES, CHANNELS))
+                self.note(f"Base controls affect the whole building. {len(self.draft.wall_finishes)} local walls in the draft. "
+                          "Local walls are Studio-only and block game promotion.")
+                from rust_engine_mcp.study_wall_finish import orphan_note
+                orphans = orphan_note(self.draft)
+                if orphans:
+                    self.note(orphans).configure(fg=WARN)
             self.note("Pick a finish and tune the repeating pattern. Each tile covers 2 × 2 metres.")
             self.field("Finish","material",tuple(PALETTES)).bind("<<ComboboxSelected>>", self.preset)
             for title,key,limits in (("Units across","columns",(1,16)),("Courses","rows",(1,24)),
@@ -824,8 +1178,16 @@ class DesignLab(tk.Frame):
                 self.note(f"{len(missing)} painted features are outside the current footprint or blocked. First inactive item: {missing[0]}.")
             self.yard_held_note(s, missing)
         if self.kind == "Building":
-            from .game_test_panel import GameTestSection
-            GameTestSection(self, self.host)
+            if getattr(s, "wall_finishes", ()):
+                self.note("Local wall sections and signs are saved with this Studio design. "
+                          "The game cannot read them yet. Save a copy and clear local sections "
+                          "in Materials before testing or promoting that copy.")
+                self.action("Review wall sections", lambda: self.select("Building", "Materials"))
+            else:
+                from .game_test_panel import GameTestSection
+                GameTestSection(self, self.host)
+            from .operations_panel import build_review_panels
+            build_review_panels(self, self.host)
         if self.kind in self.exports:
             folder, saved, size = self.exports[self.kind]
             self.note(f"Last export · {size} px\n{folder.name}" +
@@ -840,9 +1202,65 @@ class DesignLab(tk.Frame):
     def changed(self,*_):
         if self.timer:
             self.after_cancel(self.timer)
-        self.timer = self.after(110, self.flush)
+        self.timer = self.after(110, lambda: self.flush(lot=False))
 
-    def flush(self):
+    def lot_pending(self):
+        """Typed lot size not yet committed, as (width, depth), or None."""
+        try:
+            pair = int(self.vars["width"].get()), int(self.vars["depth"].get())
+        except (KeyError, ValueError, tk.TclError):
+            return None
+        return pair if pair != (self.draft.width, self.draft.depth) else None
+
+    def resize_lot_command(self):
+        """Commit the typed lot size. Shrinking over items asks first and defaults to Cancel."""
+        pair = self.lot_pending() if self.kind == "Building" else None
+        if pair is None or not (2 <= pair[0] <= 24 and 2 <= pair[1] <= 24):
+            return self.flush()
+        rows = lot_clips(self.draft, *pair)
+        if not rows:
+            return self.flush()
+        self.plan.show_clips(rows)
+        try:
+            choice = self.ask_crop(pair, rows)
+        finally:
+            self.plan.show_clips([])
+        if choice is None:
+            self.vars["width"].set(str(self.draft.width))
+            self.vars["depth"].set(str(self.draft.depth))
+            self.status.set(f"Lot unchanged · resizing to {pair[0]} × {pair[1]} would remove {len(rows)} items")
+            return False
+        try:
+            study = crop_lot(self.draft, *pair, *choice)
+        except ValueError as exc:
+            self.status.set(f"Lot unchanged · {exc}")
+            return False
+        self.commit(study, True)
+        self.status.set(f"Lot {pair[0]} × {pair[1]} · " +
+                        (f"shifted by {choice[0]}, {choice[1]} bays" if any(choice) else f"cropped {len(rows)} items")
+                        + " · Undo restores")
+        return True
+
+    def ask_crop(self, pair, rows):
+        """(ox, oy) to keep, or None. Offers a shift when it keeps everything; default Cancel."""
+        offset = reposition_offset(self.draft, *pair)
+        text = (f"Resizing to {pair[0]} × {pair[1]} bays cuts {len(rows)} items:\n\n{clip_summary(rows)}\n\n")
+        if offset:
+            answer = messagebox.askyesnocancel(
+                "Shrink lot", text + f"Yes shifts the design {offset[0]} bays left and {offset[1]} up so nothing "
+                "is lost. No crops the items listed. Cancel keeps the lot.", parent=self, default=messagebox.CANCEL)
+            return None if answer is None else offset if answer else (0, 0)
+        ok = messagebox.askokcancel("Crop lot", text + "OK removes them as one undo step. Cancel keeps the lot.",
+                                    parent=self, default=messagebox.CANCEL)
+        return (0, 0) if ok else None
+
+    def toggle_lock(self, x, y):
+        if self.flush():
+            self.commit(toggle_lock(self.draft, x, y))
+            self.status.set(f"Bay {x+1},{y+1} " + ("locked · generators keep it" if (x, y) in self.draft.locks
+                                                   else "unlocked"))
+
+    def flush(self, lot=True):
         if self.timer:
             self.after_cancel(self.timer)
             self.timer = None
@@ -852,7 +1270,18 @@ class DesignLab(tk.Frame):
                 is_surface = hasattr(self.draft.surface,key)
                 old = getattr(self.draft.surface if is_surface else self.draft,key)
                 (surface if is_surface else other)[key] = type(old)(var.get())
-            study = replace(self.draft,surface=replace(self.draft.surface,**surface),**other)
+            source = self.draft
+            if not lot and self.kind == "Building":
+                other.update(width=source.width, depth=source.depth)
+            study = replace(source,surface=replace(source.surface,**surface),**other)
+            if self.kind == "Building":
+                if (study.width, study.depth) != (source.width, source.depth) and lot_clips(source, study.width, study.depth):
+                    raise ValueError(f"Resizing to {study.width} × {study.depth} cuts items. Press Resize lot to review.")
+                if (study.width, study.depth) != (source.width, source.depth):
+                    resized = resize_lot(source, study.width, study.depth)
+                    study = replace(resized, surface=study.surface, **other)
+                elif (study.floors, study.wing, study.setback) != (source.floors, source.wing, source.setback):
+                    study = protect_equipment(source, study)
             study.heights()
         except ValueError as exc:
             self.valid = False
@@ -861,15 +1290,18 @@ class DesignLab(tk.Frame):
         if not self.valid:
             self.status.set("")
         self.valid = True
+        if not lot and self.kind == "Building" and self.lot_pending():
+            self.status.set("Lot size pending · Enter or Resize lot applies it")
         if study != self.draft:
-            self.commit(study)
+            self.commit(study, rebuild=study.shape != source.shape or study.shape_name != source.shape_name)
         return True
 
-    def commit(self, study, rebuild=False):
+    def commit(self, study, rebuild=False, merge=False):
+        """One undo step per call; ``merge`` folds a brush-stroke continuation into the last step."""
         if self.timer:
             self.after_cancel(self.timer)
             self.timer = None
-        if study != self.draft:
+        if study != self.draft and not (merge and self.history[self.kind]):
             self.history[self.kind].append(self.draft)
             self.history[self.kind] = self.history[self.kind][-80:]
             self.future[self.kind].clear()
@@ -908,9 +1340,11 @@ class DesignLab(tk.Frame):
         return self.kind=="Building" and self.step in (PLAN,LIGHTING)
 
     def update_plan_canvas(self):
+        self.plan.on_wall_pick = self.pick_plan_wall if self.kind == "Building" and self.step == "Materials" else None
         light = self.draft.lights[self.light_sel] if self.light_sel is not None else None
         striking = self.damage.get() == STRIKES
         self.plan.strike_mode, self.plan.on_strike = striking, self.strike
+        self.plan.lighting_mode = self.step == LIGHTING
         self.plan.turn = self.equip_turn
         self.refresh_equipment_note()
         self.plan.update_plan(self.draft,self.brush.get(),self.damage.get(),self.damage_offset,light,
@@ -924,8 +1358,12 @@ class DesignLab(tk.Frame):
                            font=("Segoe UI",10,"bold" if key==kind else "normal"))
         if not kind.startswith(study_equipment.BRUSH_PREFIX) and hasattr(self, "equip_piece"):
             self.equip_piece.set("")
+        active = getattr(self, "active_brush", None)
+        if active is not None and active.winfo_exists():
+            active.configure(text=brush_caption(kind))
+        self.status_line.show_action(brush_caption(kind))
         self.update_plan_canvas()
-        self.status.set("No tool   /   Pick a brush above   ·   Esc or right click steps out of a tool" if not kind else
+        self.status.set("Inspect   /   Click equipment to edit · Pick a brush to paint" if not kind else
                         "Select brush   /   Left click a bay to edit its light" if kind=="Select" else
                         f"{kind} brush   /   Left click to paint   ·   Right click to remove   ·   Esc drops the tool")
 
@@ -937,7 +1375,7 @@ class DesignLab(tk.Frame):
         self.plan.cancel()
 
     def drop_tool(self):
-        """Esc or an empty right click: step out of the current brush (light selection first)."""
+        """Esc steps out of the current brush (light selection first)."""
         if self.light_sel is not None:
             self.light_sel = None
             if self.light_list is not None and self.light_list.winfo_exists():
@@ -994,7 +1432,7 @@ class DesignLab(tk.Frame):
             self.light_sel = None
         self.light_list = None
         if not lights:
-            self.note("No lights yet. Choose a light type above the plan and click a bay.")
+            self.note("No lights yet. Choose a light type in the left toolbox and click a bay.")
             self.host = self.panel
             return
         self.light_list = tk.Listbox(self.host, height=min(6,len(lights)), activestyle="none",
@@ -1239,14 +1677,26 @@ class DesignLab(tk.Frame):
         if seed is None:
             return
         try:
-            study = study_variants.generate_design(self.draft, seed)
+            keep = True
+            if self.draft.equipment:
+                keep = messagebox.askyesnocancel(
+                    "Keep placed equipment?",
+                    "Yes keeps equipment, supports and finishes. No replaces all pieces in the proposed design.",
+                    parent=self, default=messagebox.YES)
+                if keep is None:
+                    return
+            study = study_variants.generate_design(self.draft, seed, respect_existing=keep)
         except ValueError as exc:
             self.status.set(f"Generator: {exc}")
             return
         detail = study_variants.describe(study)
         previous = study_variants.describe(self.draft)
+        diff = study_variants.diff_text(study_variants.candidate_diff(self.draft, study))
+        if study == self.draft:
+            self.status.set(f"Seed {seed} proposes no change · nothing applied")
+            return
         if not messagebox.askyesno("Apply generated design?",
-                                  f"Current\n{previous}\n\nSeed {seed}\n{detail}", parent=self):
+                                  f"Current\n{previous}\n\nSeed {seed}\n{detail}\n\n{diff}", parent=self):
             return
         self.design_seed = seed
         self.commit(study, True)
@@ -1257,17 +1707,47 @@ class DesignLab(tk.Frame):
             self.vars["detail_seed"].set((self.draft.detail_seed+1)%1000000)
             self.flush()
 
+    def apply_shape(self, candidate):
+        try:
+            candidate = protect_equipment(self.draft, candidate)
+            candidate.heights()
+        except ValueError as exc:
+            self.rebuild()
+            self.status.set(f"Shape unchanged: {exc}")
+            return
+        self.commit(candidate, True)
+
     def use_shape(self,name,width,depth,edits):
-        self.commit(replace(self.draft,shape="Custom",shape_name=name,width=width,depth=depth,edits=edits),True)
+        """Apply a saved shape at its own size. A smaller shape is placed by explicit alignment."""
+        from rust_engine_mcp.study_shapes import align_shape
+        alignment = "Origin corner"
+        if (width, depth) != (self.draft.width, self.draft.depth) and width <= self.draft.width and depth <= self.draft.depth:
+            answer = messagebox.askyesnocancel(
+                "Line up saved shape",
+                f"{name} is {width} × {depth} bays on a {self.draft.width} × {self.draft.depth} lot. It is never "
+                "scaled.\nYes puts it at the origin corner. No centres it on the street edge.",
+                parent=self, default=messagebox.CANCEL)
+            if answer is None:
+                self.rebuild()
+                return
+            alignment = "Origin corner" if answer else "Street centre"
+        try:
+            edits = align_shape(edits, width, depth, self.draft.width, self.draft.depth, alignment)
+        except ValueError as exc:
+            self.rebuild()
+            self.status.set(str(exc))
+            return
+        self.apply_shape(replace(self.draft,shape="Custom",shape_name=name,edits=edits))
 
     def shape_editor(self):
         if self.flush():
             open_shape_editor(self,self.draft,self.use_shape)
 
-    def paint(self,x,y,remove=False):
+    def paint(self,x,y,remove=False,target=None,stroke=False):
+        """True when the design changed, False when refused or nothing to do."""
         if not self.flush():
-            return
-        brush = self.brush.get()
+            return False
+        brush = target if remove and target else self.brush.get()
         if brush == "Select":
             here = [i for i,row in enumerate(self.draft.lights) if (row[0],row[1])==(x,y)]
             if here:
@@ -1277,40 +1757,49 @@ class DesignLab(tk.Frame):
                 self.show_light_selection()
             else:
                 self.status.set("No light in that bay. Pick a light type to add one.")
-            return
+            return False
         if not brush:
             if remove:
-                return
-            self.status.set("No tool   /   Pick a brush above to paint the plan")
-            return
+                return False
+            self.status.set("Inspect   /   Pick a brush to paint or click equipment to edit")
+            return False
         try:
             study = paint_bay(self.draft,x,y,brush,remove,turn=self.equip_turn,finish=self.current_finish())
         except ValueError as exc:
+            self.status.set(f"Bay {x+1},{y+1}: {exc}")
+            return False
+        if study == self.draft:
             if remove:
-                self.drop_tool()  # nothing this brush could remove here: step out of the tool
-                return
-            self.status.set(str(exc))
-            return
-        if remove and study == self.draft:
-            self.drop_tool()
-            return
+                self.status.set("Nothing to remove here.")
+            return False
         if brush in LIGHT_KINDS:
             match = [i for i,row in enumerate(study.lights) if row[:3]==(x,y,brush)]
             self.light_sel = match[0] if match else None
-            self.commit(study)
+            self.commit(study, merge=stroke)
             self.refresh_light_panel()
         else:
-            self.commit(study)
+            self.commit(study, merge=stroke)
+        return True
 
     def expand_plan(self):
+        """Toggle Plan only and Split (kept for keyboard and older callers)."""
         self.compare.set(False)
-        self.plan_only = not self.plan_only
-        self.layout_preview()
-        self.refresh()
+        self.shell.set_center("Split" if self.shell.center_mode == "Plan only" else "Plan only")
+
+    @property
+    def plan_only(self):
+        return self.shell.effective_center() == "Plan only"
 
     def layout_preview(self,event=None):
-        split = self.on_plan() and not self.compare.get()
-        self.zoom_plan.configure(text="Split view" if self.plan_only else "Expand plan")
+        if self.kind == "Building":
+            self.view_controls.place(relx=.5, rely=1, anchor="s", y=-2)
+        else:
+            self.view_controls.place_forget()
+        mode = self.shell.effective_center()
+        for name, item in self.center_buttons.items():
+            item.configure(bg=ACTIVE if name == self.shell.center_mode else CARD,
+                           fg=ACCENT if name == self.shell.center_mode else INK)
+        split = (self.on_plan() or (self.kind == "Building" and self.step == "Materials")) and not self.compare.get() and mode != "Draft only"
         if not split:
             self.plan.place_forget()
             self.canvas.place(relx=0,rely=0,x=0,y=0,relwidth=1,relheight=1,width=0,height=0)
@@ -1334,14 +1823,13 @@ class DesignLab(tk.Frame):
     def refresh(self,*_):
         self.update_title()
         self.layout_preview()
-        if self.on_plan():
+        if self.on_plan() or (self.kind == "Building" and self.step == "Materials"):
             self.update_plan_canvas()
+        self.update_review_action()
+        self.shell.refresh_inspector()
         notes = getattr(self,"damage_label",None)
         if notes is not None and notes.winfo_exists():
             notes.configure(text=self.damage_text())
-        power = getattr(self,"power_label",None)
-        if power is not None and power.winfo_exists():
-            power.configure(text=power_note(power_review(self.draft)))
         tags = getattr(self,"tag_label",None)
         if tags is not None and tags.winfo_exists():
             tags.configure(text=tag_note(self.draft))
@@ -1353,6 +1841,7 @@ class DesignLab(tk.Frame):
                 self.strike_tools.pack(side="left", padx=(0,8), after=self.damage_box)
             else:
                 self.strike_tools.pack_forget()
+            self.after_idle(self.fit_state_bar)
             self.state_note.configure(text=f"{state.name}: {state.effects}\nSim: {state.sim}{damage}")
         self.undo.configure(state="normal" if self.history[self.kind] else "disabled")
         self.redo.configure(state="normal" if self.future[self.kind] else "disabled")
@@ -1372,13 +1861,15 @@ class DesignLab(tk.Frame):
             return
         self.pin_button.configure(state="disabled")
         self.trace.set("Updating preview…")
+        # The last valid render stays on screen under an Updating badge until the new one lands.
+        self.draw_badge()
         if not self.running:
             self.start_preview()
 
     def start_preview(self):
         request = self.requested
         self.running = True
-        job = self.preview_pool.submit(self.make_preview,request[0])
+        job = self.preview_pool.submit(self.render_comparison, *request)
 
         def finish():
             if not job.done():
@@ -1389,15 +1880,28 @@ class DesignLab(tk.Frame):
                 self.start_preview()
                 return
             try:
-                self.current, detail, self.anchors = job.result()
+                (self.current, detail, self.anchors), comparison = job.result()
+                self.pin_image, self.pin_anchors, self.pin_state = comparison
                 self.visible_key = request[0]
                 self.display_pin = request[1]
+                self.preview_error = None
                 self.pin_button.configure(state="normal")
                 self.trace.set(f"{self.draft.surface.material}    /    {detail}    /    Seed {self.draft.surface.seed}")
                 self.draw()
             except Exception as exc:
+                # Keep the last valid render; say plainly that it is not current.
+                self.preview_error = str(exc)
                 self.trace.set(f"Preview failed · {exc}")
+                self.draw_badge()
         finish()
+
+    def render_comparison(self, key, pin):
+        """The worker snapshots both views at the same yaw, preserving pinned damage."""
+        image, anchors, state = (pin[0], pin[3], pin[2]) if pin else (None, (), None)
+        if pin and key[1] == "Building" and state.view_turns != key[4].view_turns:
+            state = replace(state, view_turns=key[4].view_turns)
+            image, _, anchors = self.make_preview((pin[1], "Building", "", 1, state))
+        return self.make_preview(key), (image, anchors, state)
 
     def make_preview(self,key):
         """Worker thread: (image, caption, animation anchors). Buildings return the static scene."""
@@ -1407,7 +1911,7 @@ class DesignLab(tk.Frame):
             self.last_surface = s.surface
         if view=="Building":
             heights = s.heights()
-            base, anchors = building_scene(s,self.maps,state)
+            base, anchors = building_scene(s,self.maps,state,inspect_yard=True)
             return base, f"{s.shape}   /   {sum(heights.values())*16} m² floors   /   {max(heights.values())*3} m   /   {s.sky}", anchors
         if view=="Vehicle":
             return vehicle_image(s,self.maps), f"{s.body}   /   {s.axles} axles   /   {s.sky}", []
@@ -1422,7 +1926,9 @@ class DesignLab(tk.Frame):
 
     def pin_current(self):
         if self.flush() and self.current and self.visible_key == self.preview_key():
-            self.pins[self.kind] = (self.current,self.draft)
+            # Editing light properties updates active anchor dictionaries in place.
+            self.pins[self.kind] = (self.current, self.draft, self.visible_key[4],
+                                    tuple(dict(a) for a in self.anchors))
             self.status.set("Version pinned. Edit the design, then choose Compare.")
             self.refresh()
 
@@ -1438,28 +1944,72 @@ class DesignLab(tk.Frame):
         if not self.current:
             return
         current = self.current
+        t = self.motion_time() if self.visible_key[1]=="Building" else 0
         if self.anchors and self.visible_key[1]=="Building":
             # Animated layer over the cached scene: lights, warning lamp, smoke, steam, fans.
             current = building_frame(current,self.anchors,self.visible_key[0],self.visible_key[4],
-                                     self.motion_time())
+                                     t)
         images = [current]
         if self.display_pin:
-            images.insert(0,self.display_pin[0])
+            pinned = self.pin_image
+            if self.pin_anchors:
+                pinned = building_frame(pinned, self.pin_anchors, self.display_pin[1], self.pin_state, t)
+            images.insert(0,pinned)
         self.canvas.delete("all")
         self.photos = []
+        self.yard_views = []
+        self.draft_views = []
         w,h = self.canvas.winfo_width()//len(images), self.canvas.winfo_height()
         if min(w,h)<60:
             return
+        zoom, (panx, pany) = self.draft_nav.state()
         for i,img in enumerate(images):
-            scale = min((w-20)/img.width,(h-52)/img.height)
+            building = self.visible_key[1]=="Building"
+            scale = min((w-20)/img.width,max(1,h-(72 if building else 52))/img.height)*zoom
             photo = ImageTk.PhotoImage(img.resize((max(1,int(img.width*scale)),max(1,int(img.height*scale))),
                                                   Image.Resampling.BILINEAR), master=self)
             self.photos.append(photo)
-            left,top=w*i+(w-photo.width())//2,(h-photo.height())//2+10
+            left,top=w*i+(w-photo.width())//2+panx,(h-photo.height())//2+(0 if building else 10)+pany
             self.canvas.create_image(left,top,image=photo,anchor="nw")
             self.transform = (left,top,scale)
+            source = self.current if i == len(images)-1 else self.pin_image
+            sx, sy = photo.width()/source.width, photo.height()/source.height
+            probe = source.info.get("yard_probe")
+            if probe is not None:
+                self.yard_views.append((left,top,sx,sy,probe))
+            view = source.info.get("draft_view")
+            if view is not None:
+                self.draft_views.append((left,top,sx,sy,view))
+                self.draw_draft_selection(left, top, sx, sy, view)
+            caption = ""
+            if building:
+                caption = f"   /   {self.visible_key[4].view_turns*90}°"
+                if view is not None:
+                    across, deep = view.extent_m()
+                    caption += f"   /   {across} m across × {deep} m deep"
             self.canvas.create_text(w*i+14,18,anchor="w",fill=ACCENT,font=("Segoe UI",9,"bold"),
-                                    text="DRAFT" if i==len(images)-1 else "PINNED")
+                                    text=("DRAFT" if i==len(images)-1 else "PINNED") + caption)
+        self.draw_badge()
+
+    def draw_draft_selection(self, left, top, sx, sy, view):
+        """The plan's selection outlined on the draft roof (or ground) at the displayed yaw."""
+        heights = self.drafts["Building"].heights()
+        for x, y in self.shell.selected_cells():
+            pts = view.outline(x, y, heights.get((x, y), 0))
+            flat = [v for px, py in pts for v in (left+px*sx, top+py*sy)]
+            self.canvas.create_polygon(*flat, outline=ACCENT, fill="", width=2, tags="draft_sel")
+
+    def draw_badge(self):
+        """Updating or failed state over the last valid render; nothing when current."""
+        self.canvas.delete("preview_badge")
+        if self.current is None:
+            return
+        text = (f"✖ Preview failed · showing last valid render · {self.preview_error}" if self.preview_error
+                else "● Updating…" if self.running or getattr(self, "requested", None) !=
+                (getattr(self, "visible_key", None), getattr(self, "display_pin", None)) else "")
+        if text:
+            self.canvas.create_text(self.canvas.winfo_width()-12, 18, anchor="e", text=text[:120],
+                                    fill=WARN, font=("Segoe UI", 9, "bold"), tags="preview_badge")
 
     def open_blender(self):
         from .blender_preview import BlenderPreview
@@ -1750,7 +2300,7 @@ class DesignLab(tk.Frame):
             label(box,name,size=13,bold=True).pack(fill="x")
             label(box,help_text,wraplength=245,justify="left",color=MUTED).pack(fill="x",pady=6)
             for title in tools:
-                button(box,title,lambda t=title:self.master.open_tools(*TOOLS[t]),
+                button(box,title,lambda t=title:self.open_production_tool(t),
                        selected=True,anchor="w").pack(fill="x",pady=2)
 
     def ask_name(self,kind,copy=False):
@@ -1848,6 +2398,98 @@ class DesignLab(tk.Frame):
         except (KeyError,TypeError,ValueError,OSError) as exc:
             messagebox.showerror("Could not open design",str(exc),parent=self)
 
+    def build_game_step(self):
+        """Role & Game Link destination. Pass B2 owns the workspace in role_workspace.py;
+        until it exists the existing role panel stands in as the placeholder frame."""
+        try:
+            from .role_workspace import build_role_workspace
+        except ImportError:
+            return self.build_role_panel()
+        return build_role_workspace(self, self.panel)
+
+    def build_role_panel(self):
+        """Compare before applying. The candidate never enters the automatic field flush."""
+        from rust_engine_mcp.study_role import role_review, with_role
+
+        current = self.draft.catalog_id
+        self.note(f"Linked · {current or 'Unlinked art draft'}\nPreview a role below. Applying it preserves the plan.")
+        ids = list(catalog_rows())
+        if current and current not in ids:
+            ids.insert(0, current)
+        choices = ["", *ids]
+        self.role_picker = ttk.Combobox(self.host, state="readonly", values=["Unlinked art draft", *ids])
+        self.role_picker.pack(fill="x", pady=4)
+        self.role_picker.current(choices.index(current))
+        bind_aps_tooltip(self.role_picker, "studio_game_building")
+
+        def apply():
+            try:
+                candidate = with_role(self.draft, choices[self.role_picker.current()])
+            except ValueError as exc:
+                self.status.set(str(exc))
+                return
+            self.commit(candidate, rebuild=True)
+            self.status.set("Role updated. Save to keep the link or Undo to restore the previous role.")
+
+        self.role_apply = self.action("Apply role", apply)
+        self.role_feedback = self.note("")
+        self.action("Revise plan", lambda: self.select("Building", PLAN))
+        self.action("Save current draft as variant", lambda: self.save_draft(copy=True))
+        details = tk.Frame(self.host, bg=CARD)
+        details.pack(fill="x")
+
+        def show_bay(bay):
+            self.select("Building", PLAN)
+            self.plan.cursor = bay
+            self.plan.describe()
+            self.plan.focus_set()
+
+        def preview(event=None):
+            for child in details.winfo_children():
+                child.destroy()
+            role = choices[self.role_picker.current()]
+            self.role_apply.configure(text="Apply role" if role else "Remove link",
+                                      state="disabled" if role == current else "normal")
+            try:
+                result = role_review(self.draft, role)
+            except (OSError, ValueError, KeyError) as exc:
+                self.role_feedback.configure(text=f"Cannot review this role. {exc}")
+                self.role_apply.configure(state="disabled")
+                return
+            kit = result["recipe"]
+            requirements = ("Missing · " + ", ".join(kit["missing"]) if kit["missing"] else
+                            "All required units present" if kit["recipe"] else "No equipment recipe specified")
+            self.role_feedback.configure(text=result["link"]["detail"] + "\n" + requirements)
+
+            def section(title, text):
+                label(details, title, bold=True).pack(fill="x", pady=(8, 2))
+                body = label(details, text, wraplength=250, justify="left", color=MUTED)
+                body.pack(fill="x")
+                return body
+
+            for bay, reason in result["issues"]:
+                button(details, f"Bay {bay} · {reason}", lambda b=bay: show_bay(b),
+                       wraplength=225, anchor="w").pack(fill="x", pady=2)
+            w, d = result["envelope"]
+            section("From Plan", f"Lot {self.draft.width*4} × {self.draft.depth*4} m · {w} × {d} tiles\n"
+                    f"{result['occupied_tiles']} tiles contain structure\n"
+                    f"{result['built_m2']} m² built · {result['floor_m2']} m² floor area\n"
+                    f"{result['open_m2']} m² open · {result['yard_m2']} m² yard finish\n"
+                    f"Highest roof · {result['max_height_m']} m")
+            access = result["access"]
+            section("Access", f"{access['count']} entrances · {len(access.get('street', []))} street facing"
+                    if access["available"] else "Door span data unavailable")
+            ports = ", ".join(f"{n} {kind}" for kind, n in sorted(result["ports"].items()))
+            section("Process equipment", "Required units present · " + (", ".join(kit["present"]) or "none") +
+                    "\nOptional · " + (", ".join(kit["optional"]) or "none") +
+                    "\nKit ports · " + (ports or "none"))
+            section("Process and use tags", result["process"])
+            self.power_label = section("Base catalogue power", result["power"])
+            bind_aps_tooltip(self.power_label, "studio_game_power")
+
+        self.role_picker.bind("<<ComboboxSelected>>", preview)
+        preview()
+
     def game_buildings(self, select=None):
         """Game buildings page: list, explain, edit and add the game's catalog rows."""
         self.show_section("Game buildings")
@@ -1860,9 +2502,15 @@ class DesignLab(tk.Frame):
         if self.drafts["Building"].catalog_id == row:
             return
         before = self.drafts["Building"]
+        from rust_engine_mcp.study_role import with_role
+        try:
+            linked = with_role(before, row)
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
         self.history["Building"] = (self.history["Building"] + [before])[-80:]
         self.future["Building"].clear()
-        self.drafts["Building"] = replace(before, catalog_id=row)
+        self.drafts["Building"] = linked
         self.update_title()
         self.status.set(f"The open design now links to {row}. Save the design to keep the link.")
         self.game_buildings(row)
@@ -1889,3 +2537,35 @@ class DesignLab(tk.Frame):
             self.load_path(Path(path))
 
 
+    def accept_landing(self, result):
+        """Return from a Tools destination (studio_landing.LandingResult).
+
+        An apply-to-a-copy result (``changes`` list) becomes a NEW draft: the open draft and its project
+        file stay untouched, the switch is one history entry, and the change list is kept on
+        ``landing_copy``. Anything else (reference, Cancel, Back) restores the draft and reports in the
+        status line.
+        """
+        text = result.describe()
+        value = result.value if isinstance(result.value, dict) else {}
+        if result.action != "apply" or "changes" not in value:
+            self.status.set(text)
+            return None
+        kind = self.kind
+        source = self.draft
+        copy = value.get("study") if isinstance(value.get("study"), type(source)) else replace(source)
+        name = (str(self.names.get(kind) or kind) + " · copy")[:80]
+        create = getattr(self, "new_project_fn", None) or new_project
+        try:
+            path = create(kind, name, copy)
+        except (OSError, ValueError) as exc:
+            self.status.set(f"Could not create the copy. {exc}")
+            return None
+        self.history[kind] = (self.history[kind] + [source])[-80:]
+        self.future[kind].clear()
+        self.drafts[kind] = self.saved[kind] = copy
+        self.names[kind], self.paths[kind] = name, path
+        self.landing_copy = dict(value, source=source, path=path)
+        self.update_title()
+        self.rebuild()
+        self.status.set(f"New draft '{name}' · " + text)
+        return path

@@ -202,3 +202,24 @@ class LandscapePresetsPanel(ttk.Frame):
         )
         self._on_select(pid)
         self._on_log(f"validate landscape_grammar · {pid} · {report.status}")
+
+    # -- Studio landing: stays in landscape context; Apply returns the chosen preset
+    def land(self, ctx):
+        from .studio_landing import landscape_landing
+
+        self._landing_base = self.state.selected_landscape_preset_id
+        landing = landscape_landing(ctx, self.state, f"presets ({len(self._preset_ids)} listed)")
+        landing.apply_label = "Use preset"
+        if not self._preset_ids:
+            landing.unavailable.append("No landscape presets found · add presets under the landscape grammar folder")
+            landing.apply_reason = "No presets to choose from"
+        return landing
+
+    def landing_value(self):
+        pid = self.state.selected_landscape_preset_id
+        return {"landscape_preset": pid, "validated": self.state.landscape_preset_validate_ok} if pid else None
+
+    def end_landing(self, action):
+        if action == "cancel" and self.state.selected_landscape_preset_id != getattr(self, "_landing_base", None):
+            self.state.selected_landscape_preset_id = self._landing_base
+        self._landing_base = None

@@ -23,7 +23,7 @@ use crate::strategic::{BuildSiteTile, LayerType};
 use super::build_state::{
     BuildGhostRoot, BuildGhostState, BuildPlacementMode, BuildPlacementPreview,
 };
-use super::build_validation::{evaluate_ghost_site_placement_live, ghost_valid_flag};
+use super::build_validation::ghost_valid_flag;
 use super::CorridorNetwork;
 use crate::terrain::generation::WorldGenDenseTerrainCache;
 use super::map_pick_params::ConstructionMapPick;
@@ -352,6 +352,7 @@ fn placement_path_tools_skip(strip: &BuildStripState, tool: &ActiveBuildTool) ->
 /// Recompute site validity on [`BuildPlacementPreview`] (construction domain only).
 pub fn build_refresh_placement_validation_system(
     tool: Res<ActiveBuildTool>,
+    registry: Res<BuildingDefinitionRegistry>,
     strip: Res<BuildStripState>,
     mut ghost: ResMut<BuildGhostState>,
     overlay: Query<&crate::strategic::ChunkStrategicOverlay>,
@@ -380,18 +381,40 @@ pub fn build_refresh_placement_validation_system(
         return;
     };
 
-    preview.report = evaluate_ghost_site_placement_live(
-        origin,
-        ghost.footprint,
-        &overlay,
+    let placement = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
+    let world = crate::strategic::PlacementWorldContext::with_world(
         dense.as_deref(),
         corridors.as_deref(),
+    );
+    preview.report = world.evaluate_placement(
+        origin,
+        super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns),
+        &overlay,
+        placement.as_ref(),
     );
 
     let _stamped = super::preview_commit_guard::stamp_empty_footprint(
         &mut preview.report,
         ghost.footprint.width,
         ghost.footprint.depth,
+    );
+    // ART-PLACE: the same mask/envelope gate the commit funnel applies, shown before commit.
+    let sparse = tool
+        .building_intent
+        .as_ref()
+        .and_then(|intent| intent.catalog_id.as_deref())
+        .and_then(|id| registry.get(id))
+        .map(|def| &def.footprint)
+        .filter(|m| m.is_non_rectangular());
+    super::preview_commit_guard::apply_mask_mismatch_reject(
+        &mut preview.report,
+        super::preview_commit_guard::footprint_mask_mismatch(
+            origin,
+            super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns),
+            sparse,
+            ghost.rotation_quarter_turns,
+            placement.as_ref(),
+        ),
     );
 }
 
@@ -415,18 +438,7 @@ pub fn build_apply_occupancy_reject_system(
         return;
     };
     if let Some(snapshot) = placement_snapshot_for_building(&tool, &registry, &ghost, origin) {
-        if book.would_overlap(&snapshot.weights) {
-            preview.report.valid = false;
-            preview.report.allows_commit = false;
-            if !preview
-                .report
-                .errors
-                .iter()
-                .any(|e| e == "weighted_overlap")
-            {
-                preview.report.errors.push("weighted_overlap".to_string());
-            }
-        }
+        super::preview_commit_guard::apply_weighted_overlap_reject(&mut preview.report, book, &snapshot);
     } else if pending.is_some() {
         let tiles = super::preview_commit_guard::oriented_rect_tiles(
             origin.x as i32,
@@ -451,6 +463,7 @@ pub fn build_apply_door_approach_reject_system(
     approaches: Option<Res<super::studio_entrance::DoorApproachBook>>,
     entrances: Option<Res<super::studio_entrance::StudioEntrances>>,
     occupation: Option<Res<crate::strategic::TileOccupationBook>>,
+    registry: Res<BuildingDefinitionRegistry>,
     mut preview: ResMut<BuildPlacementPreview>,
 ) {
     if placement_path_tools_skip(&strip, &tool) {
@@ -459,19 +472,33 @@ pub fn build_apply_door_approach_reject_system(
     let Some(origin) = ghost.origin else {
         return;
     };
+    // ART-PLACE G1 / PK-0: skipped equipment rows are a non-blocking warning naming each row
+    // and its reason; the variant still places without them.
+    if let Some(cid) = tool.building_intent.as_ref().and_then(|i| i.catalog_id.as_deref()) {
+        if let Some(rows) = entrances.as_deref().and_then(|e| e.equipment_problem(cid)) {
+            let line = format!("{}: {rows}", super::studio_entrance::EQUIPMENT_PLACEMENT_WARNING);
+            if !preview.report.warnings.contains(&line) {
+                preview.report.warnings.push(line);
+            }
+        }
+    }
     let Some(book) = approaches.as_deref() else {
         return;
     };
-    let tiles = super::studio_entrance::footprint_tiles(origin, ghost.footprint);
+    // ART-PLACE: same world envelope, occupied cells and package key as the commit funnel.
+    let bounds = super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns);
+    let snapshot = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
+    let tiles = super::preview_commit_guard::placement_tiles(origin, bounds, snapshot.as_ref());
     let own = tool
         .building_intent
         .as_ref()
         .and_then(|intent| intent.catalog_id.as_deref())
         .and_then(|cid| {
-            let layout = entrances.as_ref()?.0.get(cid)?;
+            let key = super::building_definitions::studio_package_id(cid);
+            let layout = entrances.as_ref()?.0.get(key)?;
             layout.placed(
                 origin,
-                ghost.footprint,
+                bounds,
                 ghost.rotation_quarter_turns,
                 ghost.mirror_x,
             )
@@ -494,6 +521,7 @@ pub fn build_apply_door_approach_reject_system(
 /// Water footprint reject — reads water domain via [`WaterTileProbe`] only (KEEP bundle).
 pub fn build_apply_water_reject_system(
     tool: Res<ActiveBuildTool>,
+    registry: Res<BuildingDefinitionRegistry>,
     strip: Res<BuildStripState>,
     ghost: Res<BuildGhostState>,
     water_probe: crate::systems::water::WaterTileProbe,
@@ -508,12 +536,11 @@ pub fn build_apply_water_reject_system(
     let Some(origin) = ghost.origin else {
         return;
     };
-    let tiles = super::preview_commit_guard::oriented_rect_tiles(
-        origin.x as i32,
-        origin.z as i32,
-        ghost.footprint.width,
-        ghost.footprint.depth,
-        ghost.rotation_quarter_turns,
+    let snapshot = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
+    let tiles = super::preview_commit_guard::placement_tiles(
+        origin,
+        super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns),
+        snapshot.as_ref(),
     );
     let catalog_id = tool
         .building_intent
@@ -861,15 +888,10 @@ fn try_commit_active_building_ghost(
             .map(|(dx, dz)| (IVec2::new(ox + dx as i32, oz + dz as i32), 1.0))
             .collect()
     };
-    let mut footprint = ctx.ghost.footprint;
-    if let Some((w, d)) = super::preview_commit_guard::oriented_footprint(
-        footprint.width,
-        footprint.depth,
+    let footprint = super::preview_commit_guard::site_bounds(
+        ctx.ghost.footprint,
         ctx.ghost.rotation_quarter_turns,
-    ) {
-        footprint.width = w;
-        footprint.depth = d;
-    }
+    );
     queue_commit_construction_site(
         events,
         ctx.actor,
@@ -1001,6 +1023,7 @@ pub fn build_confirm_site_system(
             &crate::strategic::SiteFootprint,
             Option<&crate::economy::activation::BuildingDefinitionRef>,
         )>,
+        Query<(&crate::strategic::ConstructionSite, &crate::strategic::SitePackagePin)>,
     )>,
 ) {
     if commit.strip.active == ToolContext::None {
@@ -1048,7 +1071,10 @@ pub fn build_confirm_site_system(
                         commit.actor.0,
                         entry.archetype,
                         entry.origin,
-                        entry.footprint,
+                        super::preview_commit_guard::site_bounds(
+                            entry.footprint,
+                            entry.rotation_quarter_turns,
+                        ),
                         entry.layer,
                         entry.catalog_id.clone(),
                         placement,
@@ -1063,7 +1089,7 @@ pub fn build_confirm_site_system(
                     let commit_auth = voxel_cfg
                         .as_ref()
                         .is_some_and(|c| c.commit_authority_enabled);
-                    let (_n, events) = execute_demolish_at_tile(
+                    let (_n, mut events) = execute_demolish_at_tile(
                         &mut commands,
                         entry.origin,
                         &queries.p1(),
@@ -1074,6 +1100,10 @@ pub fn build_confirm_site_system(
                         // A demolish of a build still in progress is a cancel (no rubble): the
                         // funnel reads the site's phase.
                         super::destruction::DestroyCause::PlayerDemolish,
+                    );
+                    super::demolish::pin_restored_revisions(
+                        &mut events,
+                        queries.p2().iter().map(|(site, pin)| (site.site_id, pin)),
                     );
                     record_demolish_execution(commit.history.as_mut(), events);
                 }

@@ -29,7 +29,7 @@ FONT_TITLE = ("Segoe UI", 13, "bold")
 # --- §3.2 Color roles ---
 COLOR_PASS = "#0a6b0a"
 COLOR_FAIL = "#a00000"
-COLOR_WARN = "#a66b00"
+COLOR_WARN = "#865800"
 COLOR_MUTED = "#555555"
 COLOR_ACCENT = "#0a4a7a"
 COLOR_PASS_BG = "#f0faf0"
@@ -99,7 +99,7 @@ _THEME_MODE: ThemeMode = "light"
 _LIGHT_TOKENS: dict[str, str] = {
     "COLOR_PASS": "#0a6b0a",
     "COLOR_FAIL": "#a00000",
-    "COLOR_WARN": "#a66b00",
+    "COLOR_WARN": "#865800",
     "COLOR_MUTED": "#555555",
     "COLOR_ACCENT": "#0a4a7a",
     "COLOR_PASS_BG": "#f0faf0",

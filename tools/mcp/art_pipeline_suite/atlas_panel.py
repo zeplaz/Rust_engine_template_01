@@ -235,6 +235,25 @@ class AtlasPanel(ttk.Frame):
 
         self.folder_var.trace_add("write", lambda *_: self._refresh_preview())
 
+    # -- Studio landing: building atlas (delivery) or landscape atlas (landscape context)
+    def land(self, ctx):
+        from .studio_landing import LANDSCAPE, delivery_landing, landscape_landing
+
+        folder = self.folder_var.get().strip() or self.state.atlas_folder
+        if ctx.group == LANDSCAPE:
+            landing = landscape_landing(ctx, self.state, "atlas pack", output=folder)
+        else:
+            landing = delivery_landing(ctx, "Building atlas", folder)
+        landing.apply_label = "Use atlas output"
+        if not folder:
+            landing.unavailable.append("No PNG folder yet · run the tile batch or Browse to a folder of baked frames")
+            landing.apply_reason = "Set or bake a PNG folder first"
+        return landing
+
+    def landing_value(self):
+        folder = self.folder_var.get().strip() or self.state.atlas_folder
+        return {"atlas_output": folder} if folder else None
+
     def _refresh_preview(self) -> None:
         folder = self.folder_var.get().strip()
         self.atlas_preview.load_folder(folder or None)

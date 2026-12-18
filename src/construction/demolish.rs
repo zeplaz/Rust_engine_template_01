@@ -315,6 +315,9 @@ pub fn execute_demolish_at_tile(
             catalog_id: catalog.map(|c| c.catalog_id.clone()),
             placement: planned.placement.clone(),
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         // DESTROY-T2: mark footprint destroyed before despawn (same-frame GPU collapse).
         // VD-0: cancel / undo of an unbuilt site must not stamp DESTROYED (no wreckage).
@@ -368,6 +371,28 @@ pub fn execute_demolish_at_tile(
         n += 1;
     }
     (n, restored)
+}
+
+/// ART-PLACE (G2): copy each demolished site's [`crate::strategic::SitePackagePin`] into its
+/// restore event, so undo re-commits the pinned package revision instead of the `0` "new
+/// placement" sentinel (which would re-resolve to the live revision). Callers that record undo
+/// pass a narrow `(site id, pin)` lookup; the funnel's shared query stays unchanged.
+pub fn pin_restored_revisions<'a>(
+    restored: &mut [CommitConstructionSiteEvent],
+    pins: impl IntoIterator<Item = (u64, &'a crate::strategic::SitePackagePin)>,
+) {
+    if restored.is_empty() {
+        return;
+    }
+    let pins: std::collections::HashMap<u64, &crate::strategic::SitePackagePin> =
+        pins.into_iter().collect();
+    for ev in restored.iter_mut() {
+        if let Some(pin) = pins.get(&ev.site_id.0) {
+            ev.package_revision = pin.package_revision.max(1);
+            ev.recall_from = pin.recall_from;
+            ev.recall_reason = pin.recall_reason.clone();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -747,5 +772,59 @@ mod tests {
             despawn_hits, 1,
             "sole .despawn( must live inside execute_demolish_at_tile"
         );
+    }
+
+    /// G2: demolish -> undo restores the pinned package revision (and recall note), not `0`.
+    #[test]
+    fn undo_restore_carries_the_pinned_package_revision() {
+        use bevy::ecs::system::SystemState;
+        use crate::strategic::SitePackagePin;
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let tile = IVec2::new(3, 3);
+        let pinned = spawn_site_with_placement(app.world_mut(), tile, 9, true);
+        spawn_site_with_placement(app.world_mut(), IVec2::new(20, 20), 10, true);
+        app.world_mut().entity_mut(pinned).insert(SitePackagePin {
+            package_revision: 4,
+            recall_from: Some(2),
+            recall_reason: Some("door moved".into()),
+        });
+        let mut state: SystemState<(
+            Commands,
+            Query<(
+                Entity,
+                &ConstructionSite,
+                &PlannedSite,
+                &SiteFootprint,
+                Option<&BuildingDefinitionRef>,
+            )>,
+            Query<(&ConstructionSite, &SitePackagePin)>,
+        )> = SystemState::new(app.world_mut());
+        let (mut commands, sites, pins) = state.get_mut(app.world_mut()).expect("params");
+        let (n, mut events) = execute_demolish_at_tile(
+            &mut commands,
+            BuildSiteTile { x: 3, z: 3 },
+            &sites,
+            None,
+            None,
+            false,
+            None,
+            DestroyCause::PlayerDemolish,
+        );
+        assert_eq!(n, 1);
+        assert_eq!(events[0].package_revision, 0, "the funnel itself keeps the sentinel");
+        pin_restored_revisions(&mut events, pins.iter().map(|(s, p)| (s.site_id, p)));
+        assert_eq!(events[0].package_revision, 4);
+        assert_eq!(events[0].recall_from, Some(2));
+        assert_eq!(events[0].recall_reason.as_deref(), Some("door moved"));
+
+        // A site without a pin keeps the sentinel (resolved to live at re-commit).
+        let mut unpinned = events.clone();
+        unpinned[0].site_id = SiteId(10);
+        unpinned[0].package_revision = 0;
+        pin_restored_revisions(&mut unpinned, pins.iter().map(|(s, p)| (s.site_id, p)));
+        assert_eq!(unpinned[0].package_revision, 0);
+        state.apply(app.world_mut());
     }
 }

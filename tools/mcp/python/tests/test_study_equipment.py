@@ -65,6 +65,52 @@ def test_right_click_removes_the_piece_under_the_cursor():
     assert paint_bay(s, 2, 7, se.BRUSH_PREFIX + "anything", remove=True).equipment == ()
 
 
+def test_lot_resize_freezes_geometry_and_blank_extension(tmp_path):
+    from rust_engine_mcp.design_study import yard_fills
+    from rust_engine_mcp.study_plan import resize_lot
+    source = replace(equip(open_refinery(), 3, 7, "fired_heater", 1), courtyard="Grass")
+    enlarged = resize_lot(resize_lot(source, 15, 12), 15, 16)
+    assert enlarged.heights() == source.heights()
+    assert yard_fills(enlarged) == yard_fills(source)
+    assert enlarged.equipment == source.equipment
+    assert enlarged.detail_seed == source.detail_seed
+    write_study(enlarged, 256, tmp_path)
+    loaded, _ = read_project(tmp_path / "recipe.json")
+    assert loaded.heights() == enlarged.heights() and loaded.equipment == enlarged.equipment
+    assert resize_lot(enlarged, 12, 12).heights() == source.heights()
+    with pytest.raises(ValueError, match="Move or clear"):
+        resize_lot(source, 12, 8)  # Origin fits, final row of rotated heater does not.
+
+
+def test_shape_reserves_rotated_ground_and_roof_supports():
+    from rust_engine_mcp.study_plan import protect_equipment
+    source = equip(equip(open_refinery(), 3, 7, "fired_heater", 1), 0, 0, "lift_overrun")
+    block = replace(source, shape="Block", edits=(), floors=8)
+    result = protect_equipment(source, block)
+    assert not se.review(result)
+    assert result.heights()[0, 0] == source.heights()[0, 0]
+    assert all((x, y) not in result.heights() for x in range(3, 6) for y in range(7, 9))
+    assert (7, 8) in result.heights()
+    with pytest.raises(ValueError, match="Move the equipment"):
+        paint_bay(source, 5, 8, "Height")
+
+
+def test_generate_design_can_retain_existing_kit():
+    from rust_engine_mcp.study_variants import generate_design
+    source = equip(open_refinery(), 3, 7, "fired_heater", 1)
+    candidate = generate_design(source, 17, respect_existing=True)
+    assert source.equipment[0] in candidate.equipment
+    assert not se.review(candidate)
+    assert candidate == generate_design(source, 17, respect_existing=True)
+
+
+def test_damage_removes_only_at_equipment_origin():
+    from rust_engine_mcp.design_study import equipment_preview
+    source = equip(open_refinery(), 3, 7, "fired_heater", 1)
+    assert equipment_preview(source, source.heights(), {(5, 8)})
+    assert not equipment_preview(source, source.heights(), {(3, 7)})
+
+
 def test_review_flags_pieces_that_no_longer_fit():
     s = equip(open_refinery(), 1, 6, "cdu_column")
     built = replace(s, edits=tuple(e for e in s.edits if (e[0], e[1]) != (1, 6)))  # floors return under it
@@ -215,8 +261,44 @@ def test_studio_palette_places_rotates_and_shows_ghost(lab):
     assert lab.draft.equipment == ()
 
 
+def test_inspector_revises_position_turn_and_finish_together():
+    source = equip(equip(open_refinery(), 3, 7, "fired_heater"), 8, 7, "vdu_column")
+    source = se.set_finish(source, 8, 7, "vdu_column", "paint_oxide_red_01")
+    changed = se.revise(source, 0, 4, 6, "fired_heater", 1, "paint_oxide_red_01")
+    assert changed.equipment == ((4, 6, "fired_heater", 1), (8, 7, "vdu_column", 0))
+    assert changed.finishes == ((4, 6, "fired_heater", "paint_oxide_red_01"), *source.finishes)
+    with pytest.raises(ValueError):
+        se.revise(changed, 0, 8, 7, "fired_heater", 1, None)
+    assert se.finish_for(changed, 4, 6, "fired_heater") == "paint_oxide_red_01"
+
+
+def test_canvas_prioritizes_installed_piece_and_keeps_height(lab):
+    lab.select("Building", "Plan")
+    settle(lab)
+    lab.commit(equip(open_refinery(), 3, 7, "fired_heater", 1), rebuild=True)
+    settle(lab)
+    lab.set_brush("Height")
+    inspected = []
+    lab.plan.on_inspect = inspected.append
+    lab.plan.cursor = (4, 8)  # non-origin bay
+    lab.plan.activate(False)
+    assert inspected == [0]
+    lab.rotate_equipment()
+    assert lab.draft.equipment == ((3, 7, "fired_heater", 2),)
+    assert lab.equip_turn == 0
+    lab.plan.activate(True)
+    assert lab.draft.equipment == ()
+    for _ in range(10):
+        lab.plan.activate(False)
+        assert lab.draft.heights()[4, 8] == 1
+        lab.plan.activate(True)
+        lab.plan.activate(True)  # blank bay
+        assert (4, 8) not in lab.draft.heights()
+        assert lab.brush.get() == "Height"
+
+
 def test_move_keeps_turn_and_checks_rules():
-    s = equip(equip(open_refinery(), 1, 6, "cdu_column"), 5, 6, "flare_stack")
+    s = equip(equip(open_refinery(), 1, 6, "cdu_column"), 5, 6, "vdu_column")
     moved = se.move(s, 0, 2, 8)
     assert (2, 8, "cdu_column", 0) in moved.equipment
     with pytest.raises(ValueError, match="overlaps"):
@@ -277,7 +359,7 @@ def test_preview_colours_follow_the_finish():
     assert r > g + 40
 
 
-def test_escape_and_empty_right_click_drop_the_tool(lab):
+def test_escape_drops_tool_but_empty_right_click_keeps_it(lab):
     lab.select("Building", "Plan")
     settle(lab)
     lab.commit(open_refinery(), rebuild=True)
@@ -286,14 +368,14 @@ def test_escape_and_empty_right_click_drop_the_tool(lab):
     lab.plan.key(type("E", (), dict(keysym="Escape"))())
     assert lab.brush.get() == ""
     info = " ".join(lab.plan.itemcget(i, "text") for i in lab.plan.find_withtag("info"))
-    assert "No tool" in info
+    assert "Inspect" in info
     before = lab.draft
     lab.paint(1, 1)
     assert lab.draft == before and "Pick a brush" in lab.status.get()
-    # Right click where the brush has nothing to remove steps out of it too.
+    # A miss leaves the active brush and design intact.
     lab.set_brush("Vent")
     lab.paint(1, 1, remove=True)
-    assert lab.brush.get() == ""
+    assert lab.brush.get() == "Vent" and lab.draft == before
     # Esc while dragging a piece only drops the drag; the piece stays.
     s = equip(lab.draft, 3, 7, "fired_heater", 1)
     lab.commit(s, rebuild=True)

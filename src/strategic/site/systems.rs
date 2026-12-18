@@ -26,18 +26,6 @@ use crate::strategic::transport_bridge::StrategicRasterConfig;
 use crate::strategic::ChunkStrategicOverlay;
 use crate::terrain::material::{invalidate_world, InvalidationReason, WorldPreviewState};
 
-fn footprint_tiles(origin: BuildSiteTile, fp: FootprintTiles) -> Vec<IVec2> {
-    let ox = origin.x as i32;
-    let oz = origin.z as i32;
-    let mut tiles = Vec::with_capacity((fp.width * fp.depth) as usize);
-    for dz in 0..fp.depth {
-        for dx in 0..fp.width {
-            tiles.push(IVec2::new(ox + dx as i32, oz + dz as i32));
-        }
-    }
-    tiles
-}
-
 /// Chunk coordinates (strategic raster space) touched by a site footprint.
 pub fn footprint_affected_chunk_coords(origin: BuildSiteTile, fp: FootprintTiles, cells_per_chunk: UVec2) -> Vec<IVec2> {
     let cw = cells_per_chunk.x.max(1) as i32;
@@ -116,10 +104,29 @@ pub fn commit_construction_site_system(
         water,
     } = settlement;
 
-    for ev in reader.read() {
-        let tiles = footprint_tiles(ev.origin, ev.footprint);
+    for incoming in reader.read() {
+        let mut ev = incoming.clone();
+        if ev.package_revision == 0 {
+            if let (Some(registry), Some(id)) = (buildings.as_deref(), ev.catalog_id.as_deref()) {
+                let (profile, revision) = registry.resolve_placement(id, 0);
+                ev.catalog_id = Some(profile);
+                ev.package_revision = revision;
+            } else {
+                ev.package_revision = 1;
+            }
+        }
+        // ART-PLACE: one resolved footprint (mask cells, never the bounding box); rejects a
+        // mask/envelope mismatch before any book is written.
+        let tiles = match crate::construction::resolve_commit_footprint(&mut ev, buildings.as_deref()) {
+            Ok(tiles) => tiles,
+            Err(err) => {
+                warn!("commit_construction_site: {err} ({:?})", ev.catalog_id);
+                continue;
+            }
+        };
         let placed_doors = ev.catalog_id.as_ref().and_then(|cid| {
-            let layout = entrances.as_ref().and_then(|book| book.0.get(cid))?;
+            let key = crate::construction::building_definitions::studio_package_id(cid);
+            let layout = entrances.as_ref().and_then(|book| book.0.get(key))?;
             let (turns, mirror) = ev
                 .placement
                 .as_ref()
@@ -281,6 +288,18 @@ pub fn commit_construction_site_system(
         }
         if let Some(cid) = ev.catalog_id.clone() {
             entity.insert(BuildingDefinitionRef { catalog_id: cid });
+        }
+        entity.insert(crate::strategic::SitePackagePin {
+            package_revision: ev.package_revision.max(1),
+            recall_from: ev.recall_from,
+            recall_reason: ev.recall_reason.clone(),
+        });
+        if let (Some(from_revision), Some(reason)) = (ev.recall_from, ev.recall_reason.clone()) {
+            entity.insert(crate::strategic::SiteRecallNote {
+                from_revision,
+                to_revision: ev.package_revision.max(1),
+                reason,
+            });
         }
         if let Some(placement) = ev.placement.as_ref() {
             entity.insert((
@@ -461,6 +480,9 @@ mod studio_frontage_tests {
             catalog_id: Some(CID.into()),
             placement: Some(placement),
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         app.update();
         let world = app.world_mut();
@@ -543,6 +565,9 @@ mod studio_frontage_tests {
             catalog_id: None,
             placement: None,
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         app.update();
         let count = app

@@ -144,6 +144,76 @@ pub struct StudioPlotScene {
     strike: Option<StudioPlotStrike>,
     /// The strike was sent or skipped; it is never sent twice.
     strike_done: bool,
+    /// The design package (`building_bays.json` beside the request), read once at startup.
+    /// Its tile mask ([`package_tile_mask`]) is what the catalog copies occupy.
+    pub design_bays: Option<serde_json::Value>,
+}
+
+/// Tile mask of a Studio bay package: `width`/`depth` in 4 m bays, `cells[].x/y` built bays.
+/// A tile counts as occupied when any of its bays is built or lies under an exported equipment
+/// row (Studio `study_export_extent`: occupied = built + equipment cells), so empty tiles stay
+/// holes. Rows whose piece is unknown to `specs` add only their corner bay.
+#[must_use]
+pub fn package_tile_mask(
+    bays: &serde_json::Value,
+    specs: &std::collections::HashMap<String, crate::construction::studio_entrance::EquipmentSpec>,
+) -> Option<FootprintMatrix> {
+    let dim = |k: &str| bays.get(k)?.as_u64().filter(|n| (1..=64).contains(n)).map(|n| n as u32);
+    let (bw, bd) = (dim("width")?, dim("depth")?);
+    let (w, d) = (bw.div_ceil(4), bd.div_ceil(4));
+    // Drafts pad at the rear (-y) like the canonical export and the package reader.
+    let pad = crate::construction::studio_entrance::rear_pad_bays(bd);
+    let mut mask = FootprintMatrix::from_size(w, d, false);
+    for cell in bays.get("cells")?.as_array()? {
+        let x = cell.get("x")?.as_u64()? as u32;
+        let y = cell.get("y")?.as_u64()? as u32;
+        if x >= bw || y >= bd {
+            return None;
+        }
+        mask.cells[(((y + pad) / 4) * w + x / 4) as usize] = 1;
+    }
+    for row in bays.get("equipment").and_then(|v| v.as_array()).into_iter().flatten() {
+        let (Some(x), Some(y)) = (
+            row.get("x").and_then(serde_json::Value::as_u64),
+            row.get("y").and_then(serde_json::Value::as_u64),
+        ) else {
+            continue;
+        };
+        let turn = row.get("turn").and_then(serde_json::Value::as_u64).unwrap_or(0) as u8;
+        let (pw, pd) = row
+            .get("piece_id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|id| specs.get(id))
+            .map_or((1, 1), |spec| spec.footprint(turn));
+        for by in y as u32..y as u32 + pd {
+            for bx in x as u32..x as u32 + pw {
+                if bx < bw && by < bd {
+                    mask.cells[(((by + pad) / 4) * w + bx / 4) as usize] = 1;
+                }
+            }
+        }
+    }
+    (mask.occupied_count() > 0).then_some(mask)
+}
+
+/// ART-PLACE (G1): the mask the catalog copies commit. The design package mask wins when its
+/// size matches the request; then the resolved variant row when its size matches; only a legacy
+/// request with neither falls back to the solid rectangle (logged). A hole is never filled
+/// because the base catalog row has another size.
+#[must_use]
+pub fn plot_copy_matrix(
+    requested: (u32, u32),
+    design_mask: Option<&FootprintMatrix>,
+    variant: Option<&FootprintMatrix>,
+) -> FootprintMatrix {
+    let fits = |m: &&FootprintMatrix| (m.width, m.depth) == requested && m.occupied_count() > 0;
+    if let Some(mask) = design_mask.filter(fits) {
+        return mask.clone();
+    }
+    if let Some(mask) = variant.filter(fits) {
+        return mask.clone();
+    }
+    FootprintMatrix::from_size(requested.0, requested.1, true)
 }
 
 /// Run condition: this launch is the Studio test plot.
@@ -220,6 +290,11 @@ pub fn load_studio_plot_request(mut plot: ResMut<StudioPlotScene>) {
     };
     let [w, d] = file.footprint.unwrap_or([2, 2]);
     plot.footprint = (w.max(1), d.max(1));
+    plot.design_bays = std::path::Path::new(path.trim())
+        .parent()
+        .map(|dir| dir.join("building_bays.json"))
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     plot.catalog_id = file.catalog_id.filter(|c| !c.is_empty());
     plot.quarter_turns = file.quarter_turns.unwrap_or_default() % 4;
     plot.requested_time = file.time_of_day_secs;
@@ -298,6 +373,7 @@ pub fn seed_studio_plot_sites_system(
     mut lines: MessageWriter<PowerLineRequest>,
     mut clock: ResMut<crate::systems::sim_control::TimeOfDayRequest>,
     registry: Res<BuildingDefinitionRegistry>,
+    specs: Option<Res<crate::construction::studio_entrance::EquipmentSpecBook>>,
 ) {
     if plot.sites_seeded || plot.stamp == 0 {
         return;
@@ -310,6 +386,8 @@ pub fn seed_studio_plot_sites_system(
         info!(target: "studio_plot", "no linked catalog row: plot shows the design massing only");
         return;
     };
+    // Pinned Studio variants commit their live profile and revision (same as player placement).
+    let (catalog_id, package_revision) = registry.resolve_placement(&catalog_id, 0);
     let Some(def) = registry.get(&catalog_id) else {
         warn!(target: "studio_plot", "unknown linked catalog row {catalog_id}");
         return;
@@ -326,11 +404,22 @@ pub fn seed_studio_plot_sites_system(
         return;
     }
     let transposed = slots[0].1.x == slots[1].1.x;
-    let matrix = if (def.footprint.width, def.footprint.depth) == plot.footprint {
-        def.footprint.clone()
-    } else {
-        FootprintMatrix::from_size(plot.footprint.0, plot.footprint.1, true)
-    };
+    let no_specs = std::collections::HashMap::new();
+    let design_mask = plot
+        .design_bays
+        .as_ref()
+        .and_then(|bays| package_tile_mask(bays, specs.as_deref().map_or(&no_specs, |s| &s.pieces)));
+    let matrix = plot_copy_matrix(plot.footprint, design_mask.as_ref(), Some(&def.footprint));
+    if !matrix.is_non_rectangular()
+        && design_mask.is_none()
+        && (def.footprint.width, def.footprint.depth) != plot.footprint
+    {
+        warn!(
+            target: "studio_plot",
+            "{catalog_id}: no design mask and catalog size {}x{} differs from the request {}x{}; copies use the solid request rectangle",
+            def.footprint.width, def.footprint.depth, plot.footprint.0, plot.footprint.1
+        );
+    }
     let owner = commands.spawn_empty().id();
     for (slot, origin) in slots {
         if slot == PlotSlot::Design {
@@ -383,6 +472,9 @@ pub fn seed_studio_plot_sites_system(
                             None,
                         )),
                         start_built: true,
+                        package_revision: 0,
+                        recall_from: None,
+                        recall_reason: None,
                     });
                     let edge = if transposed { Vec2::Y } else { Vec2::X };
                     let load = (tile.as_vec2() + Vec2::splat(0.5) + edge * 0.5)
@@ -403,7 +495,7 @@ pub fn seed_studio_plot_sites_system(
                 }
             }
         }
-        commit.write(crate::strategic::CommitConstructionSiteEvent {
+        let mut event = crate::strategic::CommitConstructionSiteEvent {
             site_id: crate::strategic::SiteId::UNASSIGNED,
             owner,
             archetype: def.site_archetype,
@@ -413,7 +505,16 @@ pub fn seed_studio_plot_sites_system(
             catalog_id: Some(catalog_id.clone()),
             placement: Some(placement),
             start_built: slot != PlotSlot::UnderConstruction,
-        });
+            package_revision,
+            recall_from: None,
+            recall_reason: None,
+        };
+        // Same resolver as the commit funnel: a mismatch is logged with coordinates, never sent.
+        if let Err(err) = crate::construction::resolve_commit_footprint(&mut event, Some(&*registry)) {
+            warn!(target: "studio_plot", "slot {}: {err}", slot.label());
+            continue;
+        }
+        commit.write(event);
         info!(
             target: "studio_plot",
             "slot {}: commit catalog_id={catalog_id} footprint={w}x{d} origin=({}, {})",
@@ -1196,5 +1297,119 @@ mod tests {
                 (PlotSlot::Brownout, "wind_turbine_class_iii"),
             ]
         );
+    }
+
+    // ---- G1 / D2: one resolved footprint for the plot copies; PAR-0 asymmetric refinery ----
+
+    #[test]
+    fn plot_copies_use_the_design_or_variant_mask_and_never_fill_holes() {
+        let l = FootprintMatrix { width: 2, depth: 2, cells: vec![1, 0, 1, 1] };
+        let base = FootprintMatrix::from_size(3, 3, true);
+        // Design mask wins at the requested size; a 3x3 base catalog row is ignored.
+        assert_eq!(plot_copy_matrix((2, 2), Some(&l), Some(&base)).cells, l.cells);
+        // Variant mask when no design package was read.
+        assert_eq!(plot_copy_matrix((2, 2), None, Some(&l)).cells, l.cells);
+        // A design mask of another size is not stretched; legacy fallback is the request rect.
+        let solid = plot_copy_matrix((2, 2), Some(&FootprintMatrix::from_size(3, 2, true)), Some(&base));
+        assert_eq!((solid.width, solid.depth, solid.occupied_count()), (2, 2, 4));
+    }
+
+    fn par0() -> serde_json::Value {
+        serde_json::from_str(include_str!("../../tools/mcp/python/tests/fixtures/par0_refinery_v1.json")).unwrap()
+    }
+
+    fn pairs(v: &serde_json::Value) -> Vec<(u32, u32)> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p[0].as_u64().unwrap() as u32, p[1].as_u64().unwrap() as u32))
+            .collect()
+    }
+
+    /// The fixture as a `building_bays.json` the engine readers take.
+    fn par0_bays(fx: &serde_json::Value) -> serde_json::Value {
+        let door = pairs(&serde_json::json!([fx["door"]["bay"]]))[0];
+        let cells: Vec<_> = pairs(&fx["built_bays"])
+            .into_iter()
+            .map(|(x, y)| {
+                let is_door = (x, y) == door;
+                serde_json::json!({"x": x, "y": y, "floors": 2,
+                    "entrance_face": if is_door { fx["door"]["face"].clone() } else { serde_json::Value::Null },
+                    "door_hint": if is_door { serde_json::json!("door_main") } else { serde_json::Value::Null }})
+            })
+            .collect();
+        serde_json::json!({
+            "width": fx["package_bays"][0], "depth": fx["package_bays"][1],
+            "cells": cells, "equipment": fx["equipment"],
+        })
+    }
+
+    #[test]
+    fn par0_refinery_fixture_mask_and_turns_match_the_engine_readers() {
+        use crate::construction::studio_entrance::{package_equipment_problem, EquipmentSpecBook};
+        let fx = par0();
+        let lib = &fx["library"]["footprint"];
+        let library = FootprintMatrix {
+            width: lib["w"].as_u64().unwrap() as u32,
+            depth: lib["d"].as_u64().unwrap() as u32,
+            cells: lib["cells"].as_array().unwrap().iter().map(|c| c.as_u64().unwrap() as u8).collect(),
+        };
+        assert_eq!(library.occupied_count() as u64, fx["occupied_tiles"].as_u64().unwrap());
+        let specs = EquipmentSpecBook::load_default();
+        let bays = par0_bays(&fx);
+        // Source -> promotion: the package mask (built + equipment bays) is the library mask.
+        let derived = package_tile_mask(&bays, &specs.pieces).expect("mask");
+        assert_eq!((derived.width, derived.depth), (library.width, library.depth));
+        assert_eq!(derived.cells, library.cells, "package bays vs library mask");
+        for (x, y) in pairs(&fx["empty_tiles"]) {
+            assert_eq!(library.cells[(y * library.width + x) as usize], 0, "empty tile ({x},{y})");
+        }
+        for (x, y) in pairs(&fx["mixed_tiles"]) {
+            assert_eq!(library.cells[(y * library.width + x) as usize], 1, "mixed tile ({x},{y}) occupied");
+        }
+        // Equipment (two identical tanks, one turned across a tile boundary) and the door pass
+        // the shared placement check against the library mask.
+        assert_eq!(package_equipment_problem(&bays, Some(&library), &specs.pieces), None);
+        // Catalog -> placement: the committed tiles at each turn match the fixture table, and
+        // the interior empty tile is never stamped.
+        let interior = pairs(&fx["interior_empty_tiles"]);
+        for row in fx["turns"].as_array().unwrap() {
+            let turns = row["turns"].as_u64().unwrap() as u8;
+            let snap = parametric_placement_snapshot(
+                &library,
+                crate::construction::BuildingFamily::Industry,
+                BuildSiteTile { x: 0, z: 0 },
+                turns,
+                false,
+                None,
+            );
+            let mut got: Vec<(u32, u32)> = snap.weights.iter().map(|(t, _)| (t.x as u32, t.y as u32)).collect();
+            got.sort_by_key(|&(x, y)| (y, x));
+            let mut want = pairs(&row["tiles"]);
+            want.sort_by_key(|&(x, y)| (y, x));
+            assert_eq!(got, want, "turn {turns}");
+            let dims = pairs(&serde_json::json!([row["dims"]]))[0];
+            let mut ev = crate::strategic::CommitConstructionSiteEvent {
+                site_id: crate::strategic::SiteId::UNASSIGNED,
+                owner: Entity::PLACEHOLDER,
+                archetype: crate::strategic::SiteArchetype::Factory,
+                origin: BuildSiteTile { x: 0, z: 0 },
+                footprint: crate::strategic::FootprintTiles { width: dims.0, depth: dims.1 },
+                layer: crate::strategic::LayerType::Surface,
+                catalog_id: None,
+                placement: Some(snap),
+                start_built: true,
+                package_revision: 1,
+                recall_from: None,
+                recall_reason: None,
+            };
+            let tiles = crate::construction::resolve_commit_footprint(&mut ev, None).expect("resolves");
+            assert_eq!(tiles.len(), want.len(), "turn {turns}: exactly the mask");
+            if turns == 0 {
+                for (x, y) in &interior {
+                    assert!(!tiles.contains(&IVec2::new(*x as i32, *y as i32)), "courtyard tile ({x},{y}) stays open");
+                }
+            }
+        }
     }
 }

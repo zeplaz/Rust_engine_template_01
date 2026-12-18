@@ -138,6 +138,25 @@ def _others(study, pieces, skip_index: int | None = None):
     return taken
 
 
+def clearance_bays(study, piece: dict) -> int:
+    """Recipe rules override the optional Studio piece clearance."""
+    recipe = recipe_for(study.catalog_id) if study.catalog_id else None
+    for rule in (recipe or {}).get("keep_out", []):
+        if rule["piece_id"] == piece["piece_id"]:
+            return rule["radius_bays"]
+    return piece.get("studio_clearance_bays", 0)
+
+
+def clearance_cells(covered, radius: int) -> set[tuple[int, int]]:
+    """Square bay clearance around a footprint, excluding the footprint itself."""
+    occupied = set(covered)
+    if radius <= 0:
+        return set()
+    return {(x + dx, y + dy) for x, y in occupied
+            for dx in range(-radius, radius + 1)
+            for dy in range(-radius, radius + 1)} - occupied
+
+
 def door_approaches(study, heights=None) -> set[tuple[int, int]]:
     """The open bay in front of every entrance. Equipment never stands there."""
     from dataclasses import asdict
@@ -193,6 +212,25 @@ def placement_problem(study, x: int, y: int, piece_id: str, turn: int, skip_inde
         return f"{name} overlaps painted equipment on the roof."
     if on_ground and any(c in layout.approaches for c in covered):
         return f"{name} would block a door. Keep the bay in front of each entrance clear."
+    # Clearances apply at the mounting level. Bays beyond the plot remain open
+    # and are not treated as occupied.
+    halo = clearance_cells(covered, clearance_bays(study, piece))
+    level = max(built) if on_roof else 0
+    if on_ground and any(layout.heights.get(c, 0) for c in halo):
+        return f"{name} needs clear ground around its footprint."
+    if on_roof and any(layout.heights.get(c, 0) == level and c in layout.features for c in halo):
+        return f"{name} needs clear space around it on the roof."
+    for i, (ox, oy, other_id, ot) in enumerate(study.equipment):
+        if i == skip_index or other_id not in layout.pieces:
+            continue
+        other = layout.pieces[other_id]
+        other_cells = cells(other, ox, oy, ot)
+        other_level = max((layout.heights.get(c, 0) for c in other_cells), default=0)
+        if other_level != level:
+            continue
+        if (halo.intersection(other_cells)
+                or set(covered).intersection(clearance_cells(other_cells, clearance_bays(study, other)))):
+            return f"{name} violates clearance for {piece_label(other_id)}."
     return None
 
 
@@ -203,12 +241,15 @@ def place(study, x: int, y: int, piece_id: str, turn: int = 0, remove: bool = Fa
     """
     from dataclasses import replace
 
+    from .study_instances import reconcile
+
     _, pieces = library()
+    study = reconcile(study)
     if remove:
         keep = tuple(row for row in study.equipment
                      if row[2] not in pieces or (x, y) not in cells(pieces[row[2]], row[0], row[1], row[3]))
         kept = {(r[0], r[1], r[2]) for r in keep}
-        return replace(study, equipment=keep, finishes=tuple(f for f in study.finishes if f[:3] in kept))
+        return reconcile(replace(study, equipment=keep, finishes=tuple(f for f in study.finishes if f[:3] in kept)))
     problem = placement_problem(study, x, y, piece_id, turn % 4)
     if problem:
         raise ValueError(problem)
@@ -224,13 +265,21 @@ def finish_for(study, x: int, y: int, piece_id: str) -> str | None:
 
 
 def set_finish(study, x: int, y: int, piece_id: str, finish: str | None):
-    """Set or clear (None) the finish override of the piece placed at (x, y)."""
-    from dataclasses import replace
+    """Set or clear (None) the finish override of the piece placed at (x, y).
 
+    The override is keyed by the piece's stable instance id (C3); ``finishes`` is rebuilt as the
+    coordinate-keyed export mirror.
+    """
+    from dataclasses import replace
+    from .study_instances import instances, reconcile
+
+    if finish is not None and finish not in finish_choices():
+        raise ValueError(f"{finish} is not an equipment finish.")
+    iid = next((i for i, row in instances(study) if tuple(row[:3]) == (x, y, piece_id)), None)
+    if iid is not None:
+        return reconcile(study, finishes={iid: finish})
     rows = tuple(f for f in study.finishes if f[:3] != (x, y, piece_id))
     if finish is not None:
-        if finish not in finish_choices():
-            raise ValueError(f"{finish} is not an equipment finish.")
         rows = tuple(sorted((*rows, (x, y, piece_id, finish))))
     return replace(study, finishes=rows)
 
@@ -267,16 +316,60 @@ def finish_rgb(material: str | None) -> tuple[int, int, int]:
 
 def move(study, index: int, x: int, y: int):
     """Move placed piece ``index`` so its corner sits at (x, y); same turn, same rules as placing."""
-    from dataclasses import replace
-
     old = study.equipment[index]
-    problem = placement_problem(study, x, y, old[2], old[3], skip_index=index)
+    return revise(study, index, x, y, old[2], old[3], finish_for(study, *old[:3]))
+
+
+def revise(study, index: int, x: int, y: int, pid: str, turn: int, finish: str | None):
+    """Apply a placed-model edit as a single undo step, retaining other finish keys."""
+    from dataclasses import replace
+    from .study_instances import id_at, reconcile, with_row
+
+    study = reconcile(study)
+    old = study.equipment[index]
+    iid = id_at(study, index)
+    if pid != old[2]:
+        pieces = library()[1]
+        if pid in STARTER_PIECES or not set(pieces[old[2]]["families"]).intersection(
+                pieces.get(pid, {}).get("families", ())):
+            raise ValueError("Choose a replacement from the same equipment family.")
+    problem = placement_problem(study, x, y, pid, turn % 4, skip_index=index)
     if problem:
         raise ValueError(problem)
     rows = list(study.equipment)
-    rows[index] = (x, y, old[2], old[3])
-    finishes = tuple(sorted((x, y, f[2], f[3]) if f[:3] == old[:3] else f for f in study.finishes))
-    return replace(study, equipment=tuple(sorted(rows)), finishes=finishes)
+    rows[index] = (x, y, pid, turn % 4)
+    if finish is not None and finish not in finish_choices():
+        raise ValueError(f"{finish} is not an equipment finish.")
+    # The instance keeps its id across move, turn, swap and the re-sort (C3).
+    moved = with_row(replace(study, equipment=tuple(sorted(rows))), iid, rows[index])
+    result = reconcile(moved, finishes={iid: finish})
+    _no_new_problems(study, result)
+    return result
+
+
+def _no_new_problems(before, after):
+    """Validate the whole candidate: an edit must not break any other placed piece."""
+    old = {(r["x"], r["y"], r["piece_id"]) for r in review(before)}
+    new = [r for r in review(after) if (r["x"], r["y"], r["piece_id"]) not in old]
+    if new:
+        r = new[0]
+        raise ValueError(f"{piece_label(r['piece_id'])} at bay {r['x']+1},{r['y']+1}: {r['reason']}")
+
+
+def remove(study, index: int):
+    """Remove exactly placed piece ``index`` and its finish override."""
+    from dataclasses import replace
+    from .study_instances import id_at, reconcile, without
+
+    study = reconcile(study)
+    iid = id_at(study, index)
+    rows = study.equipment[:index] + study.equipment[index + 1:]
+    return reconcile(without(replace(study, equipment=rows), iid))
+
+
+def index_of(study, row) -> int | None:
+    """Reselect a piece after an edit re-sorted the equipment rows."""
+    return study.equipment.index(tuple(row)) if tuple(row) in study.equipment else None
 
 
 def piece_at(study, x: int, y: int) -> tuple[int, tuple] | None:

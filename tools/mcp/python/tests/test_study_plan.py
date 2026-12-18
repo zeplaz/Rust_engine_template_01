@@ -132,10 +132,11 @@ def test_clear_brush_erases_a_bay_and_marks_built_ones():
     assert s.features == ((1, 1, "Clear"),) and s.zones == ()
     assert paint_bay(s, 1, 1, "Clear", remove=True).features == ()
     # Open bay: courtyard fill and the equipment piece over it go; no mark, no refusal.
-    s = replace(s, edits=tuple((x, y, 0) for x in range(8) for y in range(3, 6)))
+    s = replace(s, edits=tuple((x, y, 0) for x in range(8) for y in range(2, 6)))
     s = paint_bay(s, 2, 4, "Paved")
-    s = paint_bay(s, 4, 3, se.BRUSH_PREFIX + "flare_stack")
-    s = paint_bay(paint_bay(s, 2, 4, "Clear"), 4, 3, "Clear")
+    s = paint_bay(s, 4, 5, se.BRUSH_PREFIX + "flare_stack")
+    assert s.equipment == ((4, 5, "flare_stack", 0),)
+    s = paint_bay(paint_bay(s, 2, 4, "Clear"), 4, 5, "Clear")
     assert s.yard == () and s.equipment == ()
     assert (2, 4, "Clear") not in s.features
 

@@ -115,6 +115,19 @@ class DashboardPanel(ttk.Frame):
             self._list.insert("", "end", iid=str(p), values=(str(p),))
         self._log(f"Dashboard: listed {len(self._list.get_children())} reports")
 
+    # -- Studio landing: jobs and handoffs with revision, output, progress, failure and retry
+    def land(self, ctx):
+        from .studio_landing import STAGING, delivery_landing
+
+        reports = len(self._list.get_children())
+        landing = delivery_landing(ctx, "Jobs & handoffs", "debug_runs/studio_dash (reports)",
+                                   staging=f"Blender handoffs write under {STAGING}; reports are not game assets")
+        landing.facts.insert(1, f"{reports} reports listed · Blender handoffs are queued, never promoted from here")
+        if not reports:
+            landing.unavailable.append("No reports yet · run a bake or Render StudioTasks HTML")
+        landing.apply_reason = "Reviewing jobs returns nothing to the draft; use Back"
+        return landing
+
     def _selected_path(self) -> Path | None:
         sel = self._list.selection()
         if not sel:

@@ -447,6 +447,9 @@ pub fn drain_script_steps(
                 catalog_id,
                 placement: None,
                 start_built: false,
+                package_revision: 0,
+                recall_from: None,
+                recall_reason: None,
             }));
             host.execution_log.push(format!(
                 "CommitSite: origin=({},{}) {}x{} archetype={archetype:?}",

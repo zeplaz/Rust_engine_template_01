@@ -87,7 +87,14 @@ def test_promote_passes_yard_through(tmp_path, monkeypatch):
     source = _package(tmp_path, monkeypatch, study)
     destination = studio_promote.promote(source, "new_building")
     installed = json.loads((destination/"building_bays.json").read_text(encoding="utf-8"))
-    assert installed["yard"] == export_yard(study)
+    # The package is written in canonical extent coordinates: every per-bay key shifts by the
+    # exported origin (here 3 bays of rear padding so the street row stays last).
+    from rust_engine_mcp.study_export_extent import extent_from_study
+    ox, oy = extent_from_study(study).origin
+    lot = export_yard(study)
+    assert installed["yard"] == dict(lot, cells=[[x-ox, y-oy, fill] for x, y, fill in lot["cells"]])
+    built = {(c["x"], c["y"]) for c in installed["cells"]}
+    assert not built & {(x, y) for x, y, _ in installed["yard"]["cells"]}
 
 
 @pytest.mark.parametrize("cell,message", [

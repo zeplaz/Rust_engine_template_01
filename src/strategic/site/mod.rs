@@ -150,6 +150,9 @@ mod tests {
             catalog_id: None,
             placement: None,
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         app.update();
 
@@ -190,6 +193,9 @@ mod tests {
             catalog_id: None,
             placement: None,
             start_built: true,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         app.update();
         let world = app.world_mut();
@@ -231,6 +237,9 @@ mod tests {
             catalog_id: None,
             placement: None,
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         app.update();
 

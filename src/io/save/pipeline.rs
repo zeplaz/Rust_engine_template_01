@@ -549,6 +549,7 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::hydrate_ground_delta_from_destruction_overlay
                         .before(crate::terrain::ground_deform::GroundDeformSet::Drain),
                     crate::io::save::hydrate_site_destruction_from_destruction_overlay,
+                    crate::io::save::hydrate_ruins_from_destruction_overlay,
                     crate::io::save::hydrate_destruction_mask_from_destruction_overlay,
                 )
                     .chain(),

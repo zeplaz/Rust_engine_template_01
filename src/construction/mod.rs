@@ -112,6 +112,7 @@ pub use checked_site_commit::{
 pub mod site_staging;
 pub mod water_obstacles;
 pub mod rubble;
+pub mod ruin;
 pub use dam_barrier::{
     apply_dam_control_requests_system, attach_dam_body_on_commit_system,
     centred_span_footprint, dam_integrity_progress_system,
@@ -205,7 +206,7 @@ pub use blueprint_preset::{
     blueprint_collection_from_pending, blueprint_preset_entry_from_pending,
     BlueprintImportQueueMode, BlueprintPresetCollectionR8, BlueprintPresetEntryR8,
 };
-pub use build_commit::queue_commit_construction_site;
+pub use build_commit::{queue_commit_construction_site, resolve_commit_footprint};
 pub use build_ghost::{GhostBuildCursor, GhostValid};
 pub use build_interaction::{
     build_adjust_blocks_map_wheel, build_adjust_modifiers_system, build_cancel_ghost_system,
@@ -770,6 +771,20 @@ impl Plugin for BuildPlanningPlugin {
                     rubble::rubble_from_failed_dam_columns_system
                         .after(dam_integrity_progress_system)
                         .before(crate::terrain::ground_deform::GroundDeformSet::Drain),
+                    // RUIN-1: a destroyed building becomes a ruin; cleared ruins go.
+                    ruin::spawn_ruins_from_destroyed_sites_system
+                        .after(apply_structural_collapse_demolish)
+                        .after(destruction::drain_collapse_pending_system),
+                    ruin::apply_ruin_clear_requests_system
+                        .after(ruin::spawn_ruins_from_destroyed_sites_system)
+                        .before(crate::economy::logistics::orders::LogisticsOrdersSet::TagSites),
+                    ruin::drive_ruin_clearing_system
+                        .after(crate::economy::logistics::orders::LogisticsOrdersSet::Snapshot),
+                    ruin::dump_rubble_at_sinks_system
+                        .after(crate::economy::logistics::orders::LogisticsOrdersSet::Snapshot),
+                    ruin::publish_ruin_book_system
+                        .after(ruin::spawn_ruins_from_destroyed_sites_system)
+                        .after(ruin::drive_ruin_clearing_system),
                     // VD-5: repair standing damage + clear rubble heaps for rebuild.
                     apply_site_repairs_system,
                     apply_clear_rubble_system
@@ -781,6 +796,9 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<StructuralCascadeDump>()
             .init_resource::<SiteRepairQueue>()
             .init_resource::<ClearRubbleQueue>()
+            .init_resource::<ruin::RuinBook>()
+            .add_message::<ruin::RuinClearRequest>()
+            .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             .add_message::<SiteDestroyed>()
             .add_message::<DamControlRequest>()
             .add_message::<PlacementCheckedCommitRequest>()

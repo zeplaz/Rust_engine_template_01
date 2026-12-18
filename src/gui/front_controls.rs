@@ -835,7 +835,9 @@ impl Plugin for FrontControlsPlugin {
             .init_resource::<crate::gui::logistics_focus::HudRoadReport>()
             .init_resource::<crate::gui::hud::road_info_card::HudRoadLampReport>()
             .init_resource::<crate::gui::hud::power_line_card::HudPowerLineFocus>()
-            .init_resource::<crate::gui::hud::power_line_card::HudPowerLineReport>();
+            .init_resource::<crate::gui::hud::power_line_card::HudPowerLineReport>()
+            .init_resource::<crate::gui::hud::ruin_card::HudRuinFocus>()
+            .init_resource::<crate::gui::hud::ruin_card::HudRuinReport>();
         crate::gui::drone_mission_chrome::register_drone_mission_chrome(app);
         app.add_systems(
                 Update,
@@ -850,6 +852,7 @@ impl Plugin for FrontControlsPlugin {
                     crate::gui::selection_filter::click_pick_vehicle_system,
                     crate::gui::hud::site_map_pick::clear_formation_selection_when_build_armed,
                     crate::gui::hud::site_map_pick::map_pick_site_focus_system,
+                    crate::gui::hud::ruin_card::map_pick_ruin_focus_system,
                     crate::gui::selection_filter::click_pick_yard_system,
                     crate::gui::hud::road_info_card::map_pick_road_focus_system,
                     crate::gui::hud::power_line_card::map_pick_power_line_focus_system,

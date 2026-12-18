@@ -66,3 +66,39 @@ class AssemblyPanel(
             self._lane_banner.configure(text="Landscape lane — grammar preset authority.")
         else:
             self._lane_banner.configure(text="Buildings lane — Assembly authority.")
+
+    # -- Studio landing: assembly tree for the draft's asset; Apply returns a copy + change list
+    def land(self, ctx):
+        from .studio_landing import Landing, snapshot_copy, terms
+
+        self._landing_ctx = ctx
+        self._landing_base = snapshot_copy(self._snapshot)
+        snap = self._snapshot or {}
+        aid = self.state.assembly_id or snap.get("assembly_id") or ""
+        landing = Landing(scope=f"Assembly {aid or '(none loaded)'} for {ctx.asset}", apply_label="Apply to a copy")
+        if not snap:
+            landing.unavailable.append("No assembly loaded · pick a kit in Browse building kits and Send to assembly")
+            landing.apply_reason = "Load or send an assembly first"
+            return landing
+        nodes = snap.get("nodes") or snap.get("modules") or []
+        landing.facts.append(f"Assembly tree: {len(nodes)} nodes · {len(self.state.module_ids_in_assembly)} kit modules")
+        words = terms(ctx)
+        if words and not any(w in f"{aid} {snap.get('archetype_id', '')}".lower() for w in words):
+            landing.facts.append(f"{aid or 'This assembly'} is not linked to {ctx.asset}; Apply makes a copy for it")
+        return landing
+
+    def landing_value(self):
+        from .studio_landing import change_list, snapshot_copy
+
+        ctx = getattr(self, "_landing_ctx", None)
+        if ctx is None or not self._snapshot:
+            return None
+        changes = change_list(self._landing_base or {}, self._snapshot)
+        return {"copy_of": ctx.asset, "assembly_id": self.state.assembly_id,
+                "assembly": snapshot_copy(self._snapshot), "changes": changes or ["no edits · copy matches the assembly"]}
+
+    def end_landing(self, action):
+        base = getattr(self, "_landing_base", None)
+        if action == "cancel" and base is not None and base != self._snapshot:
+            self._commit_snapshot(base)
+        self._landing_ctx = self._landing_base = None

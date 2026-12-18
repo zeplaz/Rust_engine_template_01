@@ -88,16 +88,26 @@ def test_game_row_and_damage_preview_walk(lab) -> None:
     lab.select("Building", "Plan")
     settle(lab)
     assert lab.step == "Plan"
-    assert lab.power_label.winfo_exists() and lab.damage_label.winfo_exists()
+    assert "catalog_id" not in lab.vars
+    assert lab.damage_label.winfo_exists()
+    lab.select("Building", "Role & Game Link")
+    settle(lab)
+    assert lab.power_label.winfo_exists()
     assert "Not linked" in lab.power_label.cget("text")
 
-    lab.vars["catalog_id"].set("abm_site_v1")
-    lab.flush()
+    original = lab.draft
+    lab.role_picker.set("abm_site_v1")
+    lab.role_picker.event_generate("<<ComboboxSelected>>")
+    assert lab.draft == original
+    lab.role_apply.invoke()
     settle(lab)
     assert lab.draft.catalog_id == "abm_site_v1"
+    assert lab.draft.heights() == original.heights()
     power = lab.power_label.cget("text")
     assert "4.5 MW" in power and "45%" in power, power
 
+    lab.select("Building", "Plan")
+    settle(lab)
     before = lab.draft
     for stage in STAGES:
         lab.damage.set(stage)
@@ -125,16 +135,21 @@ def test_game_row_and_damage_preview_walk(lab) -> None:
 
 
 def test_plan_page_merges_shape_and_details(lab) -> None:
-    """One Plan page: brush bar over the plan, collapsible sections, readable cells."""
+    """Plan owns geometry and the left toolbox. Roles and Materials own their own fields."""
     from art_pipeline_suite.design_lab import BRUSH_ROWS, FLOW, PLAN_SECTIONS
 
-    assert FLOW["Building"] == ("Plan", "Materials", "Lighting", "Review & export")
+    assert FLOW["Building"] == ("Plan", "Role & Game Link", "Materials", "Lighting", "Review & export")
     lab.select("Building", "Plan")
     settle(lab)
     brushes = [k for row in BRUSH_ROWS for _, kinds in row for k in kinds]
     assert set(lab.palette_buttons) == set(brushes)
     assert lab.brush_bar.winfo_manager() == "pack"
-    assert {"width", "facade", "catalog_id"} <= set(lab.vars)
+    assert "width" in lab.vars and {"facade", "catalog_id"}.isdisjoint(lab.vars)
+    assert lab.dock.pack_info()["side"] == "left"
+    lab.dock_toggle.invoke()
+    assert not lab.dock.winfo_manager()
+    lab.dock_toggle.invoke()
+    assert lab.dock.winfo_manager() == "pack"
 
     lab.palette_buttons["Workshop"].invoke()
     lab.paint(0, 0)
@@ -148,10 +163,9 @@ def test_plan_page_merges_shape_and_details(lab) -> None:
                       if lab.plan.type(i) == "text")
     assert "Workshop" in legend and "Tank" in legend and "Entrance" in legend
 
-    from art_pipeline_suite.design_lab import GAME
     # Collapsing a section hides its fields in place: no rebuild, same widgets, same design.
     before = lab.draft
-    group, game_group = lab.groups["Shape"], lab.groups[GAME]
+    group, later_group = lab.groups["Shape"], lab.groups["Courtyard"]
     rebuilds = []
     real_rebuild = lab.rebuild
     lab.rebuild = lambda *a, **k: (rebuilds.append(1), real_rebuild(*a, **k))
@@ -164,15 +178,39 @@ def test_plan_page_merges_shape_and_details(lab) -> None:
     assert group.winfo_manager() == "pack" and group.head.cget("text").startswith("▼")
     # Reopened in its own slot, still above the later groups.
     order = lab.panel.pack_slaves()
-    assert order.index(group.head) < order.index(group) < order.index(game_group.head)
+    assert order.index(group.head) < order.index(group) < order.index(later_group.head)
     assert not rebuilds and lab.groups["Shape"] is group
     lab.rebuild = real_rebuild
     assert set(PLAN_SECTIONS) | {"Lights"} >= lab.open_sections
 
     lab.select("Building", "Materials")
     settle(lab)
+    assert "facade" in lab.vars
     assert lab.brush_bar.winfo_manager() == ""
     assert not lab.errors, lab.errors
+
+
+def test_tool_routes_and_brush_context(lab, monkeypatch):
+    from art_pipeline_suite.design_lab import GROUPS, TOOLS
+
+    lab.editor()
+    lab.set_brush("Workshop")
+    draft = lab.draft
+    opened = []
+    monkeypatch.setattr(lab.master, "open_tools", lambda lane, name: opened.append((lane, name)), raising=False)
+    for _, _, titles in GROUPS:
+        for title in titles:
+            lab.open_production_tool(title)
+            assert opened[-1] == TOOLS[title]
+    assert len(set(opened)) == len(TOOLS) == 15
+    lab.select("Building", "Lighting")
+    lab.set_brush("Beacon")
+    lab.select("Building", "Plan")
+    assert lab.brush.get() == "Workshop"
+    lab.select("Building", "Lighting")
+    assert lab.brush.get() == "Beacon"
+    assert lab.draft == draft
+    assert not lab.errors
 
 
 def test_library_imports_a_game_building_for_editing(lab, monkeypatch, tmp_path) -> None:

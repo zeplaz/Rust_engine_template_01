@@ -127,6 +127,9 @@ pub fn growth_pending_commit_event(
         catalog_id: entry.catalog_id.clone(),
         placement: None,
         start_built: false,
+        package_revision: 0,
+        recall_from: None,
+        recall_reason: None,
     })
 }
 

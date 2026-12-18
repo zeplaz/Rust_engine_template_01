@@ -241,6 +241,10 @@ impl Plugin for InGameHudPlugin {
                     crate::gui::hud::power_line_card::sync_power_line_card_system
                         .after(crate::gui::hud::power_line_card::sync_power_line_report_system),
                     crate::gui::hud::power_line_card::power_line_card_switch_button_system,
+                    crate::gui::hud::ruin_card::sync_ruin_report_system,
+                    crate::gui::hud::ruin_card::sync_ruin_card_system
+                        .after(crate::gui::hud::ruin_card::sync_ruin_report_system),
+                    crate::gui::hud::ruin_card::ruin_card_clear_button_system,
                 )
                     .run_if(in_simulation_or_editor),
             )

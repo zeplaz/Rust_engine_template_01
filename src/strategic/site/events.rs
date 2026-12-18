@@ -25,4 +25,9 @@ pub struct CommitConstructionSiteEvent {
     /// save): it enters the funnel `Operational` with its bill met, so activation, power, cooling
     /// and logistics attach exactly as they do when a build finishes. `false` = a new build.
     pub start_built: bool,
+    /// Saved package revision. `0` means a new placement: commit uses the newest published revision.
+    pub package_revision: u32,
+    /// Set when load remapped a recalled revision; capture writes the note back.
+    pub recall_from: Option<u32>,
+    pub recall_reason: Option<String>,
 }

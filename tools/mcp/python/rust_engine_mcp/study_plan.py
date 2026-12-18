@@ -27,6 +27,208 @@ def _rows(mapping):
     return tuple((x,y,value) for (x,y),value in sorted(mapping.items()))
 
 
+def _equipment_cells(study):
+    if not study.equipment:
+        return set()
+    _, pieces = study_equipment.library()
+    occupied = set()
+    for x, y, pid, turn in study.equipment:
+        if pid not in pieces:
+            raise ValueError(f"Restore missing kit {pid} before changing the plan.")
+        occupied.update(study_equipment.cells(pieces[pid], x, y, turn))
+    return occupied
+
+
+def origin_name(study):
+    """Shape a Custom conversion came from, kept so the artist can regenerate it explicitly."""
+    return study.shape_name or (study.shape if study.shape != "Custom" else "")
+
+
+def resize_lot(study, width, depth):
+    """Resize at a fixed origin without re-evaluating the procedural footprint."""
+    if (width, depth) == (study.width, study.depth):
+        return study
+    old = study.heights()
+    result = replace(study, width=width, depth=depth, shape="Custom", shape_name=origin_name(study), edits=_rows(old))
+    occupied = set(old) | _equipment_cells(study)
+    if study.primary_door is not None:
+        occupied.add(study.primary_door)
+    for layer in (study.features, study.zones, study.lights, study.finishes, study.wall_finishes):
+        occupied.update((row[0], row[1]) for row in layer)
+    occupied.update((x, y) for x, y, fill in study.yard if fill != "Ground")
+    occupied.update(study.locks)
+    # Older projects can carry positive edits beyond the old boundary. Do not
+    # resurrect them on expansion or silently discard them on conversion.
+    occupied.update((x, y) for x, y, h in study.edits if h and (x >= study.width or y >= study.depth))
+    for x, y in sorted(occupied):
+        if x >= min(width, study.width) or y >= min(depth, study.depth):
+            raise ValueError(f"Move or clear the item at bay {x+1},{y+1} before resizing.")
+    yard = {(x, y): fill for x, y, fill in study.yard if x < width and y < depth}
+    if study.courtyard != "Ground":
+        for y in range(depth):
+            for x in range(width):
+                if x >= study.width or y >= study.depth:
+                    yard[x, y] = "Ground"
+    return replace(result, yard=_rows(yard))
+
+
+def _window(width, depth, ox=0, oy=0):
+    return lambda x, y: ox <= x < ox + width and oy <= y < oy + depth
+
+
+def _clipped_pieces(study, width, depth, ox=0, oy=0):
+    """{(x, y, piece_id): full rotated span} for every piece not wholly inside the kept window."""
+    inside = _window(width, depth, ox, oy)
+    pieces = study_equipment.library()[1] if study.equipment else {}
+    out = {}
+    for x, y, pid, turn in study.equipment:
+        span = study_equipment.cells(pieces[pid], x, y, turn) if pid in pieces else [(x, y)]
+        if not all(inside(*c) for c in span):
+            out[x, y, pid] = span
+    return out
+
+
+def lot_clips(study, width, depth, ox=0, oy=0):
+    """Every authored object a resize to width x depth (kept window at ox, oy) would cut.
+
+    Each row is dict(kind, x, y, label, cells). Equipment lists its full rotated span, and
+    finishes on a clipped piece go with it. Rows are sorted by kind, then (y, x).
+    """
+    inside = _window(width, depth, ox, oy)
+    out = lambda x, y: not inside(x, y)
+    heights = study.heights()
+    rows = [dict(kind="bay", x=x, y=y, label=f"{h} floors", cells=[(x, y)])
+            for (x, y), h in heights.items() if out(x, y)]
+    lost = _clipped_pieces(study, width, depth, ox, oy)
+    rows += [dict(kind="equipment", x=x, y=y, label=study_equipment.piece_label(pid), cells=span)
+             for (x, y, pid), span in sorted(lost.items())]
+    rows += [dict(kind="equipment finish", x=x, y=y, label=mat, cells=[(x, y)])
+             for x, y, pid, mat in study.finishes if (x, y, pid) in lost]
+    for kind, layer in (("feature", study.features), ("use tag", study.zones),
+                        ("light", study.lights), ("yard", study.yard)):
+        for row in layer:
+            x, y, name = row[0], row[1], row[2]
+            if out(x, y) and not (kind == "yard" and name == "Ground"):
+                state = "" if kind == "yard" or (x, y) in heights else "inactive "
+                rows.append(dict(kind=state + kind, x=x, y=y, label=name, cells=[(x, y)]))
+    rows += [dict(kind="wall finish", x=x, y=y, label=f"storey {z+1} face {side}", cells=[(x, y)])
+             for x, y, z, side, _ in study.wall_finishes if out(x, y)]
+    rows += [dict(kind="lock", x=x, y=y, label="locked bay", cells=[(x, y)]) for x, y in study.locks if out(x, y)]
+    rows += [dict(kind="inactive edit", x=x, y=y, label=f"{h} floors", cells=[(x, y)])
+             for x, y, h in study.edits if h and out(x, y) and (x, y) not in heights]
+    if study.primary_door is not None and out(*study.primary_door):
+        rows.append(dict(kind="primary door", x=study.primary_door[0], y=study.primary_door[1],
+                         label="primary entrance", cells=[study.primary_door]))
+    return sorted(rows, key=lambda r: (r["kind"], r["y"], r["x"], r["label"]))
+
+
+def clip_summary(rows, limit=12):
+    """Plain removal list for a crop dialog."""
+    lines = [f"{r['kind']} {r['label']} at bay {r['x']+1},{r['y']+1}" for r in rows[:limit]]
+    if len(rows) > limit:
+        lines.append(f"... and {len(rows) - limit} more")
+    return "\n".join(lines)
+
+
+def reposition_offset(study, width, depth):
+    """Smallest (ox, oy) shift that keeps every object inside width x depth, else None."""
+    if width >= study.width and depth >= study.depth:
+        return None
+    for oy in range(max(0, study.depth - depth) + 1):
+        for ox in range(max(0, study.width - width) + 1):
+            if (ox or oy) and not lot_clips(study, width, depth, ox, oy):
+                return ox, oy
+    return None
+
+
+def _shift(rows, dx, dy):
+    return tuple((r[0] + dx, r[1] + dy, *r[2:]) for r in rows)
+
+
+def crop_lot(study, width, depth, ox=0, oy=0):
+    """Explicit crop: drop every row from lot_clips, shift the window to the origin, resize.
+
+    One result, so the Studio records one undo step. Regrowth starts empty. Refuses an empty
+    building and any crop that leaves a kept piece newly unplaceable (split support, blocked door).
+    """
+    inside = _window(width, depth, ox, oy)
+    keep = lambda rows: _shift(tuple(r for r in rows if inside(r[0], r[1])), -ox, -oy)
+    lost = _clipped_pieces(study, width, depth, ox, oy)
+    equipment = tuple(r for r in study.equipment if r[:3] not in lost)
+    kept = {r[:3] for r in equipment}
+    heights = {(x - ox, y - oy): h for (x, y), h in study.heights().items() if inside(x, y)}
+    if not heights:
+        raise ValueError(f"Cropping to {width} × {depth} bays leaves no floors. Keep at least one bay.")
+    door = study.primary_door
+    door = (door[0] - ox, door[1] - oy) if door is not None and inside(*door) else None
+    trimmed = replace(study, width=min(width, study.width - ox), depth=min(depth, study.depth - oy),
+                      shape="Custom", shape_name=origin_name(study), edits=_rows(heights), primary_door=door,
+                      features=keep(study.features), zones=keep(study.zones), lights=keep(study.lights),
+                      yard=keep(study.yard), wall_finishes=keep(study.wall_finishes),
+                      locks=tuple((x - ox, y - oy) for x, y in study.locks if inside(x, y)),
+                      equipment=keep(equipment), finishes=keep(tuple(f for f in study.finishes if f[:3] in kept)))
+    before = {(r["x"] - ox, r["y"] - oy, r["piece_id"]) for r in study_equipment.review(study)}
+    broken = [r for r in study_equipment.review(trimmed) if (r["x"], r["y"], r["piece_id"]) not in before]
+    if broken:
+        r = broken[0]
+        raise ValueError(f"Crop would break {study_equipment.piece_label(r['piece_id'])} at bay "
+                         f"{r['x']+1},{r['y']+1}: {r['reason']}")
+    return resize_lot(trimmed, width, depth)
+
+
+def protect_paint(source, candidate):
+    """Keep painted doors, features and use tags on built bays and painted yard bays open."""
+    old, new = source.heights(), candidate.heights()
+    edits = {(x, y): h for x, y, h in candidate.edits}
+    for point in source.locks:
+        if old.get(point, 0) != new.get(point, 0):
+            edits[point] = old.get(point, 0)
+    for x, y, _ in (*source.features, *source.zones):
+        if (x, y) in old and (x, y) not in new:
+            edits[x, y] = old[x, y]
+    for x, y, fill in source.yard:
+        if fill != "Ground" and (x, y) not in old and (x, y) in new:
+            edits[x, y] = 0
+    if edits == {(x, y): h for x, y, h in candidate.edits}:
+        return candidate
+    result = replace(candidate, edits=_rows(edits))
+    result.heights()
+    return result
+
+
+def locked_only(study):
+    """The study with only the pieces (and finishes) that touch a locked bay."""
+    if not study.locks or not study.equipment:
+        return replace(study, equipment=(), finishes=())
+    pieces = study_equipment.library()[1]
+    locks = set(study.locks)
+    keep = tuple(r for r in study.equipment
+                 if r[2] in pieces and locks.intersection(study_equipment.cells(pieces[r[2]], r[0], r[1], r[3])))
+    kept = {r[:3] for r in keep}
+    return replace(study, equipment=keep, finishes=tuple(f for f in study.finishes if f[:3] in kept))
+
+
+def toggle_lock(study, x, y):
+    locks = set(study.locks) ^ {(x, y)}
+    return replace(study, locks=tuple(sorted(locks, key=lambda p: (p[1], p[0]))))
+
+
+def protect_equipment(source, candidate):
+    """Freeze every occupied support height, including zero for ground mounts."""
+    if not source.equipment:
+        return candidate
+    old = source.heights()
+    edits = {(x, y): h for x, y, h in candidate.edits}
+    for point in _equipment_cells(source):
+        edits[point] = old.get(point, 0)
+    result = replace(candidate, edits=_rows(edits), equipment=source.equipment, finishes=source.finishes)
+    result.heights()
+    problems = study_equipment.review(result)
+    if problems:
+        raise ValueError(problems[0]["reason"])
+    return result
+
+
 def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
     if not (0 <= x < study.width and 0 <= y < study.depth):
         return study
@@ -61,6 +263,8 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
         value = min(12,max(0,height + (-1 if remove else 1)))
         if value == height:
             return study
+        if point in _equipment_cells(study):
+            raise ValueError("Move the equipment before changing its supporting bays.")
         if not value:
             if len(heights)==1:
                 raise ValueError("Keep one bay or start a new outline with Edit shape.")
@@ -209,7 +413,7 @@ def power_review(study):
     """Report the game's electrical load for the catalog row (power_ratings.ron + catalog JSON).
 
     The engine loads a building as catalog power_consumption / consumption_units_per_mw.
-    Painted transformers and utility tags are visual only.
+    This reports the base catalogue load before draft tag promotion.
     """
     markers = sorted({k for _,_,k in (*study.features,*study.zones) if k in LOAD_MARKERS})
     review = dict(catalog_id=study.catalog_id or None, load_mw=None, transformer_share=None,
@@ -466,8 +670,7 @@ def outlet_note(study, load):
             f"Operating plume follows the chosen load at {round(load * 100)}%.")
 
 
-# What each use tag would drive in the game and where that lives. None of these are read yet:
-# the engine has no adapter for studio packages (APS-PROMO-MASK) and tag effects are APS-TAG-SIM.
+# A raw Studio plot does not promote the draft's tag shares into the catalogue.
 TAG_TARGETS = {
     "Utility room": ("electrical demand",
                      "catalog power_consumption → PowerFlowBook demand (entities/production/power)"),
@@ -481,7 +684,7 @@ TAG_TARGETS = {
 
 
 def tag_review(study):
-    """Floor area per use tag and the game field it would drive. Studio only until APS-TAG-SIM."""
+    """Report draft shares separately from effects on promoted definitions."""
     heights = study.heights()
     total = sum(heights.values())*16
     out = {}
@@ -499,12 +702,10 @@ def tag_review(study):
 
 
 def tag_note(study):
-    """Panel text: what the painted tags amount to, and that the game does not read them yet."""
+    """Explain the difference between draft paint and promoted effects."""
     review = tag_review(study)
-    if not review:
-        return ("Use tags mark what each bay is for. The game does not read them yet "
-                "(board card APS-TAG-SIM), so they create no demand, jobs or storage.")
-    parts = [f"{tag} {row['floor_area_m2']} m² ({round(row['share']*100)}%) → would drive {row['would_drive']}"
-             for tag,row in sorted(review.items())]
-    return ("; ".join(parts) + ". Studio only: the game does not read tags yet (APS-TAG-SIM). "
-            "The export records them for the future adapter.")
+    parts = [f"{tag} {row['floor_area_m2']} m² ({round(row['share']*100)}%)"
+             for tag, row in sorted(review.items())]
+    return (" · ".join(parts) + ("\n" if parts else "") +
+            "Review projected load, staffing and output storage in Role & Game Link. "
+            "Draft edits take effect in the game only after promotion.")

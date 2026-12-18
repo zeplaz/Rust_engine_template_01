@@ -299,8 +299,7 @@ pub struct OffroadRebuildState {
 fn rubble_tiles(debris: Option<&DebrisRouteBlockBook>) -> HashSet<IVec2> {
     debris
         .map(|b| {
-            b.blocked
-                .iter()
+            b.blocked_keys()
                 .filter_map(|k| {
                     let (x, z) = k.strip_prefix('t')?.split_once('_')?;
                     Some(IVec2::new(x.parse().ok()?, z.parse().ok()?))

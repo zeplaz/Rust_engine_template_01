@@ -285,6 +285,22 @@ pub struct PlannedSite {
     pub placement: Option<super::parametric::CommittedPlacementSnapshot>,
 }
 
+/// Looks pin and optional recall applied on load (PAR-REV / CSP-SAVE-REV).
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct SitePackagePin {
+    pub package_revision: u32,
+    pub recall_from: Option<u32>,
+    pub recall_reason: Option<String>,
+}
+
+/// Card note after a recalled revision was remapped to its fix.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct SiteRecallNote {
+    pub from_revision: u32,
+    pub to_revision: u32,
+    pub reason: String,
+}
+
 impl PlannedSite {
     #[must_use]
     pub fn rotation_quarter_turns(&self) -> u8 {

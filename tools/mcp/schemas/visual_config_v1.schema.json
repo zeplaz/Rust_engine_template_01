@@ -12,6 +12,7 @@
     "states"
   ],
   "properties": {
+    "library_visibility": { "enum": ["player", "dev", "hidden"] },
     "schema_version": { "const": 1 },
     "tile_id": { "type": "string", "minLength": 1 },
     "atlas_id": { "type": "string", "minLength": 1 },

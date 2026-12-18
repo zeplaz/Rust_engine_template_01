@@ -532,6 +532,8 @@ class MaterialLibraryWidget(ttk.Frame):
         return frame
 
     def _refresh_card_highlights(self) -> None:
+        if not hasattr(self, "_grid_inner"):  # studio tree layout: rows are re-rendered, no card grid
+            return
         for child in self._grid_inner.winfo_children():
             btn = getattr(child, "_profile_btn", None)
             pid = getattr(child, "_profile_id", None)

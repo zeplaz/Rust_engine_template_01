@@ -51,15 +51,20 @@ def _place_units(study, recipe, rng: random.Random, optional: int, layout, *, la
     units = list(recipe["required"])
     if largest_first:
         units.sort(
-            key=lambda unit: min(math.prod(study_equipment.footprint(layout.pieces[pid], 0))
-                                 for pid in unit["pieces"]),
+            key=lambda unit: (max(study_equipment.clearance_bays(study, layout.pieces[pid])
+                                  for pid in unit["pieces"]),
+                              min(math.prod(study_equipment.footprint(layout.pieces[pid], 0))
+                                  for pid in unit["pieces"])),
             reverse=True,
         )
     extra = list(recipe["optional"])
     rng.shuffle(extra)
     units += extra[:optional]
     cells = [(x, y) for y in range(study.depth) for x in range(study.width)]
+    retained = {pid for _, _, pid, _ in study.equipment}
     for unit in units:
+        if retained.intersection(unit["pieces"]):
+            continue
         pieces = list(unit["pieces"])
         rng.shuffle(pieces)
         placed = False
@@ -68,6 +73,14 @@ def _place_units(study, recipe, rng: random.Random, optional: int, layout, *, la
             rng.shuffle(order)
             # Prefer the street half and the plot edges a little: units read better there.
             order.sort(key=lambda c: (-(c[1] >= study.depth // 2), rng.random()))
+            radius = study_equipment.clearance_bays(study, layout.pieces[pid])
+            if radius:
+                # Edge placements leave more usable yard outside the reserved area.
+                w, d = study_equipment.footprint(layout.pieces[pid], 0)
+                order.sort(key=lambda c: sum(
+                    0 <= xx < study.width and 0 <= yy < study.depth
+                    for xx in range(c[0] - radius, c[0] + w + radius)
+                    for yy in range(c[1] - radius, c[1] + d + radius)))
             for x, y in order:
                 for turn in rng.sample((0, 1), 2):
                     if study_equipment.placement_problem(study, x, y, pid, turn, layout=layout):
@@ -93,7 +106,63 @@ def _keep_paint(study, source):
     )
 
 
-def generate_design(study, seed: int):
+def _fit_required(study, recipe, rng, layout):
+    """Backtrack over legal placements when greedy packing leaves required units out."""
+    se = study_equipment
+    present = {pid for _, _, pid, _ in study.equipment}
+    units = [u for u in recipe["required"] if not present.intersection(u["pieces"])]
+    units.sort(key=lambda u: (
+        max(se.clearance_bays(study, layout.pieces[p]) for p in u["pieces"]),
+        min(math.prod(se.footprint(layout.pieces[p], 0)) for p in u["pieces"])), reverse=True)
+    options = []
+    for unit in units:
+        choices = []
+        for pid in unit["pieces"]:
+            piece = layout.pieces[pid]
+            radius = se.clearance_bays(study, piece)
+            for y in range(study.depth):
+                for x in range(study.width):
+                    for turn in (0, 1):
+                        if se.placement_problem(study, x, y, pid, turn, layout=layout):
+                            continue
+                        cells = set(se.cells(piece, x, y, turn))
+                        halo = se.clearance_cells(cells, radius)
+                        level = max(layout.heights.get(c, 0) for c in cells)
+                        cost = sum(0 <= a < study.width and 0 <= b < study.depth for a, b in halo)
+                        choices.append((cost, rng.random(), (x, y, pid, turn), cells, halo, level))
+        choices.sort(key=lambda c: (c[0], c[1]))
+        options.append(choices)
+    budget = 20000
+
+    def compatible(choice, old):
+        return choice[5] != old[5] or not (choice[3] & (old[3] | old[4]) or choice[4] & old[3])
+
+    def search(remaining, placed):
+        nonlocal budget
+        if not remaining:
+            return placed
+        index = 0 if not placed else min(range(len(remaining)), key=lambda i: len(remaining[i]))
+        choices = remaining[index]
+        rest = remaining[:index] + remaining[index + 1:]
+        for choice in choices:
+            budget -= 1
+            if budget < 0:
+                return None
+            filtered = [[c for c in group if compatible(c, choice)] for group in rest]
+            if any(not group for group in filtered):
+                continue
+            result = search(filtered, [*placed, choice])
+            if result is not None:
+                return result
+        return None
+
+    result = search(options, [])
+    if result is None:
+        return None
+    return replace(study, equipment=tuple(sorted((*study.equipment, *(c[2] for c in result)))))
+
+
+def generate_design(study, seed: int, *, respect_existing=False):
     """A new design for ``study``'s building type from ``seed`` (same seed, same design)."""
     rng = random.Random(f"studio-design/{study.catalog_id}/{study.width}x{study.depth}/{seed}")
     kind, family = profile_for(study.catalog_id)
@@ -112,7 +181,15 @@ def generate_design(study, seed: int):
         keep = max(2, round(study.depth * rng.uniform(0.3, 0.5)))
         heights = out.heights()
         out = replace(out, edits=tuple((x, y, 0) for (x, y) in heights if y >= keep))
+    from .study_plan import locked_only, protect_equipment, protect_paint
+    # Painted doors, features, tags and locked bays keep their heights; painted yard bays stay open.
+    out = protect_paint(study, out)
+    # Replacement mode still keeps every piece on a locked bay (hard lock).
+    reserved = study if respect_existing else locked_only(study)
+    if reserved.equipment:
+        out = protect_equipment(reserved, out)
     out = _keep_paint(out, study)
+    out = replace(out, primary_door=study.primary_door)
     if kind == "industrial" and recipe is not None:
         layout = study_equipment.PlacementLayout.from_study(out)
         optional = rng.randint(0, 2)
@@ -125,18 +202,74 @@ def generate_design(study, seed: int):
             candidate_missing = len(study_equipment.summary(candidate)["missing"])
             if candidate_missing < missing:
                 best, missing = candidate, candidate_missing
-        if missing:
+        if missing and not out.equipment:
             # Give a compact yard one extra row while keeping at least two rows for the shell.
             back_edge = max(y for _, y in layout.heights)
             if back_edge >= 2 and any(y < back_edge for _, y in layout.heights):
-                edits = (*out.edits, *((x, y, 0) for x, y in layout.heights if y == back_edge))
+                held = set(study.locks) | {(r[0], r[1]) for r in (*study.features, *study.zones)}
+                edits = (*out.edits, *((x, y, 0) for x, y in layout.heights if y == back_edge and (x, y) not in held))
                 yard = _keep_paint(replace(out, edits=edits), study)
                 candidate = _place_units(yard, recipe, rng, optional,
                                          study_equipment.PlacementLayout.from_study(yard), largest_first=True)
                 if len(study_equipment.summary(candidate)["missing"]) < missing:
                     best = candidate
+                    missing = len(study_equipment.summary(candidate)["missing"])
+        if missing and not out.equipment and study.depth >= 4:
+            # Compact sites need a continuous open yard for the flare exclusion.
+            # Preserve authored locks and paint while retaining the rear shell.
+            held = set(study.locks) | {(r[0], r[1]) for r in (*study.features, *study.zones)}
+            heights = out.heights()
+            rear = min(y for _, y in heights)
+            edits = (*out.edits, *((x, y, 0) for x, y in heights
+                                   if y >= rear + 2 and (x, y) not in held))
+            yard = _keep_paint(replace(out, edits=edits), study)
+            layout = study_equipment.PlacementLayout.from_study(yard)
+            candidate = _fit_required(yard, recipe, rng, layout)
+            if candidate is not None and not study_equipment.review(candidate):
+                best = candidate
+                missing = len(study_equipment.summary(candidate)["missing"])
+            if missing and rear + 1 < study.depth:
+                # A one-bay service frontage is the final compact-site option.
+                edits = (*yard.edits, *((x, y, 0) for x, y in yard.heights()
+                                        if y > rear and (x, y) not in held))
+                narrow = _keep_paint(replace(yard, edits=edits), study)
+                candidate = _fit_required(narrow, recipe, rng, study_equipment.PlacementLayout.from_study(narrow))
+                if candidate is not None and not study_equipment.review(candidate):
+                    best = candidate
         out = best
     return out
+
+
+def candidate_diff(source, candidate) -> dict:
+    """Counts the Apply dialog shows: built bays added/removed, objects removed, blocked items.
+
+    ``blocked`` lists pieces that no longer fit, painted rows left on a bay that is gone and
+    required units without a placement; ``first_blocked`` names the first with its repair.
+    """
+    old, new = source.heights(), candidate.heights()
+    kept = set(candidate.equipment)
+    removed = [f"{study_equipment.piece_label(r[2])} at bay {r[0]+1},{r[1]+1}"
+               for r in source.equipment if r not in kept]
+    stale = lambda s, h: [(r[0], r[1], r[2]) for r in (*s.features, *s.zones, *s.lights) if (r[0], r[1]) not in h]
+    removed += [f"{kind} at bay {x+1},{y+1}" for x, y, kind in stale(source, new) if (x, y) in old]
+    blocked = [f"{study_equipment.piece_label(r['piece_id'])} at bay {r['x']+1},{r['y']+1}: {r['reason']}"
+               for r in study_equipment.review(candidate)]
+    blocked += [f"{kind} at bay {x+1},{y+1} has no floor. Add a floor or clear it." for x, y, kind in stale(candidate, new)]
+    blocked += [f"{name} has no valid bay. Free open ground or a flat roof for it."
+                for name in study_equipment.summary(candidate)["missing"]]
+    return dict(added=len(set(new) - set(old)), removed_bays=len(set(old) - set(new)),
+                changed=sum(1 for p in set(old) & set(new) if old[p] != new[p]),
+                removed=removed, blocked=blocked, first_blocked=blocked[0] if blocked else None)
+
+
+def diff_text(diff) -> str:
+    text = (f"{diff['added']} bays added · {diff['removed_bays']} removed · {diff['changed']} change height\n"
+            f"{len(diff['removed'])} objects removed · {len(diff['blocked'])} blocked")
+    if diff["removed"]:
+        text += "\nRemoves: " + "; ".join(diff["removed"][:6])
+    if diff["first_blocked"]:
+        text += f"\nFirst blocked: {diff['first_blocked']}"
+    return text
 
 
 def describe(study) -> str:

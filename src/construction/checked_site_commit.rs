@@ -3,16 +3,15 @@
 //! construction funnel, so it can only build where a player could.
 //!
 //! Gates (same functions as `build_interaction`'s preview systems): slope + road access
-//! ([`evaluate_ghost_site_placement_live`]), land buildings off water, dams spanning both banks,
+//! ([`crate::strategic::PlacementWorldContext`]), land buildings off water, dams spanning both banks,
 //! and footprint occupancy. Requests wait while the water probe has no data yet, so a dam is not
 //! rejected for "no water" before the river is seeded.
 
 use bevy::prelude::*;
 
-use super::build_validation::evaluate_ghost_site_placement_live;
 use super::preview_commit_guard::{
     apply_dam_banks_reject, apply_rect_occupancy_reject, apply_water_footprint_reject,
-    oriented_rect_tiles,
+    apply_weighted_overlap_reject, placement_tiles,
 };
 use super::CorridorNetwork;
 use crate::strategic::{
@@ -42,22 +41,30 @@ pub fn placement_report_for_commit(
     is_water: Option<&dyn Fn(i32, i32) -> bool>,
     occupation: Option<&TileOccupationBook>,
 ) -> SitePlacementValidation {
-    let mut report =
-        evaluate_ghost_site_placement_live(ev.origin, ev.footprint, overlays, dense, corridors);
-    let tiles = oriented_rect_tiles(
-        ev.origin.x as i32,
-        ev.origin.z as i32,
-        ev.footprint.width,
-        ev.footprint.depth,
-        0,
+    let world = crate::strategic::PlacementWorldContext::with_world(dense, corridors);
+    let mut report = world.evaluate_placement(
+        ev.origin, ev.footprint, overlays, ev.placement.as_ref(),
     );
+    // Envelope check only on the snapshot here (no registry in this probe); the commit funnel
+    // repeats it against the catalog mask via `resolve_commit_footprint`.
+    super::preview_commit_guard::apply_mask_mismatch_reject(
+        &mut report,
+        super::preview_commit_guard::footprint_mask_mismatch(
+            ev.origin, ev.footprint, None, 0, ev.placement.as_ref(),
+        ),
+    );
+    let tiles = placement_tiles(ev.origin, ev.footprint, ev.placement.as_ref());
     let catalog_id = ev.catalog_id.as_deref();
     if let Some(is_water) = is_water {
         apply_water_footprint_reject(&mut report, catalog_id, &tiles, is_water);
         apply_dam_banks_reject(&mut report, catalog_id, &tiles, is_water);
     }
     if let Some(book) = occupation {
-        apply_rect_occupancy_reject(&mut report, book, &tiles);
+        if let Some(snapshot) = &ev.placement {
+            apply_weighted_overlap_reject(&mut report, book, snapshot);
+        } else {
+            apply_rect_occupancy_reject(&mut report, book, &tiles);
+        }
     }
     report
 }

@@ -332,6 +332,8 @@ class VehicleWorkspacePanel(ttk.Frame):
         self._on_log = on_log or (lambda _l: None)
         self._photo = None
         self.last_promotion: dict[str, Any] | None = None
+        self.sheet_index = 0  # selected sheet frame, kept across refreshes and Studio landings
+        self.sheet_count = 0
 
         head = ttk.Frame(self)
         head.pack(fill=tk.X, padx=GAP_MD, pady=(GAP_MD, 4))
@@ -415,10 +417,13 @@ class VehicleWorkspacePanel(ttk.Frame):
         spec = load_vehicle_family_spec() or {}
         fam = next((f for f in spec.get("families", []) if f["family_id"] == family_id), None)
         preview = row.get("atlas_png")
+        self.sheet_count = len(fam.get("sheets") or ()) if fam else 0
         if fam and fam.get("sheets"):
-            first = fam["sheets"][0]
+            self.sheet_index = min(self.sheet_index, self.sheet_count - 1)
+            first = fam["sheets"][self.sheet_index]
             preview = first["path"]
-            self._tags.set("Tags: " + " · ".join(label for label, _h in vehicle_sheet_tags(first)))
+            tags = " / ".join(label for label, _h in vehicle_sheet_tags(first))
+            self._tags.set(f"Tags: {tags} | Sheet {self.sheet_index + 1}/{self.sheet_count}")
         self._show_preview(preview)
         self._on_log(f"vehicles workspace · {family_id} · {promo['verdict']}")
 
@@ -436,3 +441,39 @@ class VehicleWorkspacePanel(ttk.Frame):
         except OSError as exc:
             self._canvas.configure(image="", text=f"preview failed: {exc}")
             self._photo = None
+
+    # -- Studio landing: preserve the selected vehicle, sheet frame and metadata
+    def land(self, ctx):
+        from .studio_landing import Landing
+
+        self._landing_base = (self.state.selected_vehicle_family_id, self.sheet_index)
+        if ctx.vehicle:
+            self.state.selected_vehicle_family_id = ctx.vehicle
+        self.sheet_index = max(0, ctx.sheet_frame)
+        self.refresh()
+        fam = self.state.selected_vehicle_family_id
+        landing = Landing(scope=f"Vehicle sheets · {fam or 'no vehicle selected'}", apply_label="Use sheet")
+        landing.facts += [f"Sheet frame {self.sheet_index + 1} of {self.sheet_count or 0} · {self._title.get()}",
+                          f"Metadata: {self._tags.get() or 'no sheet tags'}",
+                          f"{ctx.asset} is unchanged: vehicle sheets and texture drafts stay independent"]
+        if not fam:
+            landing.unavailable.append("No vehicle selected · choose one in Browse vehicle families")
+            landing.apply_reason = "Select a vehicle first"
+        elif not self.last_promotion:
+            landing.unavailable.append(f"{fam} is not on disk, in the spec or in the engine catalog")
+            landing.apply_reason = "The selected vehicle has no sheets to use"
+        return landing
+
+    def landing_value(self):
+        fam = self.state.selected_vehicle_family_id
+        if not fam or not self.last_promotion:
+            return None
+        return {"vehicle_family": fam, "sheet_frame": self.sheet_index,
+                "verdict": self.last_promotion.get("verdict"), "tags": self._tags.get()}
+
+    def end_landing(self, action):
+        base = getattr(self, "_landing_base", None)
+        if action == "cancel" and base and base != (self.state.selected_vehicle_family_id, self.sheet_index):
+            self.state.selected_vehicle_family_id, self.sheet_index = base
+            self.refresh()
+        self._landing_base = None

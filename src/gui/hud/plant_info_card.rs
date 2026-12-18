@@ -25,7 +25,8 @@ use crate::construction::{
 };
 use crate::ai::faction::LocalPlayerOwner;
 use crate::strategic::{ConstructionSite, SiteMaterialStarved, SiteResourceManifest};
-use crate::systems::water::SurfaceWaterField;
+use crate::systems::fire::{SiteFireStage, SiteFireState};
+use crate::systems::water::{FloodSiteReadinessBook, SurfaceWaterField, FLOOD_ROUTE_DEPTH_M};
 
 #[derive(Component)]
 pub struct FacilityInfoCardRoot;
@@ -52,20 +53,23 @@ pub fn sync_facility_info_card_system(
         Option<&DamBody>,
         Option<&DestructibleDamage>,
         Option<&SiteColumnIntegrity>,
+        Option<&SiteFireState>,
+        Option<&crate::strategic::SiteFootprint>,
     )>,
     player_owner: Option<Res<LocalPlayerOwner>>,
-    field: Option<Res<SurfaceWaterField>>,
+    water: (Option<Res<SurfaceWaterField>>, Option<Res<FloodSiteReadinessBook>>),
     other_sites: Query<&crate::economy::logistics::orders::LogisticsOrderSite, Without<ConstructionSite>>,
     roots: Query<Entity, With<FacilityInfoCardRoot>>,
     mut texts: Query<&mut Text, With<FacilityInfoCardText>>,
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>, Res<HudCardPlacements>),
 ) {
     let (palette, mono, placements) = style;
+    let (field, flooding) = water;
     let breach = field.as_deref().map(|f| f.breach_flow_m3s).unwrap_or(0.0);
     let lines = focus
         .tracked_entity
         .and_then(|e| sites.get(e).ok())
-        .map(|(site, def, stage, manifest, starved, node, state, inputs, dam, dmg, cols)| {
+        .map(|(site, def, stage, manifest, starved, node, state, inputs, dam, dmg, cols, fire, footprint)| {
             // Catalog buildings by their row id; sites without one (towns, bases a map or a
             // settlement places) by what they are, not a bare "site".
             let id = def.map_or_else(
@@ -98,7 +102,11 @@ pub fn sync_facility_info_card_system(
                 // Under construction: the facility report's phase line already says so.
             } else if let Some(line) = site_damage_card_line(dmg, cols) {
                 lines.insert(0, line);
+                if let Some(area) = cols.and_then(damaged_area_line) {
+                    lines.insert(1, area);
+                }
             }
+            lines.extend(hazard_lines(fire, flooding.as_deref(), footprint.map_or(&[], |f| f.tiles.as_slice())));
             // Intel floor: always report; mark foreign when local player owner is known and differs.
             if let Some(local) = player_owner.as_ref().and_then(|o| o.0) {
                 if site.owner != local && site.owner != Entity::PLACEHOLDER {
@@ -166,6 +174,54 @@ pub fn sync_facility_info_card_system(
         });
 }
 
+// Fire integrity is site-wide. Flood depth describes current exposure, never a cause
+// of permanent column loss. Keep both independent of the blast footprint.
+fn hazard_lines(
+    fire: Option<&SiteFireState>,
+    flooding: Option<&FloodSiteReadinessBook>,
+    tiles: &[IVec2],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(f) = fire.filter(|f| f.stage != SiteFireStage::Clear || f.integrity < 0.999) {
+        lines.push(format!("Fire: {:?} · {:.0}% integrity", f.stage, f.integrity * 100.0));
+    }
+    if let Some(book) = flooding {
+        let mut count = 0;
+        let mut peak = 0.0_f32;
+        for tile in tiles {
+            if let Some(&depth) = book.depth_by_tile.get(&(tile.x, tile.y)) {
+                if depth > FLOOD_ROUTE_DEPTH_M {
+                    count += 1;
+                    peak = peak.max(depth);
+                }
+            }
+        }
+        if count > 0 {
+            lines.push(format!("Flood: {count}/{} tiles above {FLOOD_ROUTE_DEPTH_M} m · peak {peak:.2} m", tiles.len()));
+        }
+    }
+    lines
+}
+
+/// Footprint tiles below full health (the threshold the building view hides equipment at, PK-0
+/// origin rule) with their area, and the cause: column integrity has one writer, the blast
+/// carve. `None` when every tile is whole.
+fn damaged_area_line(cols: &SiteColumnIntegrity) -> Option<String> {
+    let hit = cols.columns.iter().filter(|c| **c < 0.999).count();
+    if hit == 0 {
+        return None;
+    }
+    let area_m2 = hit as f32 * TILE_AREA_M2;
+    Some(format!(
+        "Affected area: {hit} of {} tiles ({area_m2:.0} m²) - blast damage; equipment anchored there is out",
+        cols.columns.len()
+    ))
+}
+
+/// One 16 m gameplay tile in square metres.
+const TILE_AREA_M2: f32 = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY
+    * crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+
 /// "Provides: …" from a site's zone emitter strengths (what an operational site stamps onto the
 /// strategic overlay); `None` when it emits nothing.
 fn zone_role_line(z: crate::strategic::ZoneEmitter) -> Option<String> {
@@ -180,4 +236,36 @@ fn zone_role_line(z: crate::strategic::ZoneEmitter) -> Option<String> {
     .map(|(tag, v)| format!("{tag} {:.0}%", v * 100.0))
     .collect();
     (!parts.is_empty()).then(|| format!("Provides to its zone: {}", parts.join(", ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hazards_are_independent_and_scoped_to_the_site() {
+        let mut book = FloodSiteReadinessBook::default();
+        book.depth_by_tile.insert((9, 9), 8.0);
+        book.depth_by_tile.insert((0, 0), FLOOD_ROUTE_DEPTH_M);
+        let mut fire = SiteFireState::default();
+        let tiles = [IVec2::ZERO, IVec2::X];
+        assert!(hazard_lines(Some(&fire), Some(&book), &tiles).is_empty());
+        fire.integrity = 0.75;
+        book.depth_by_tile.insert((1, 0), 1.25);
+        let lines = hazard_lines(Some(&fire), Some(&book), &tiles);
+        assert!(lines[0].contains("75%"));
+        assert!(lines[1].contains("1/2") && lines[1].contains("1.25 m"));
+    }
+
+    #[test]
+    fn damaged_area_line_counts_tiles_area_and_cause() {
+        assert_eq!(damaged_area_line(&SiteColumnIntegrity::full(12)), None);
+        let mut cols = SiteColumnIntegrity::full(12);
+        cols.columns[0] = 0.5;
+        cols.columns[3] = 0.0;
+        cols.columns[7] = 0.998;
+        let line = damaged_area_line(&cols).unwrap();
+        assert!(line.starts_with("Affected area: 3 of 12 tiles (768 m²)"), "{line}");
+        assert!(line.contains("blast damage"), "{line}");
+    }
 }

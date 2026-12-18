@@ -28,6 +28,7 @@ from .paths import repo_root
 from .study_plan import BAYS_PER_TILE, catalog_rows, export_plan
 from .surface_rules import generate_maps
 from . import study_equipment
+from . import study_export_extent
 
 # Engine limits mirrored from src/construction/voxel_massing.rs (checked by tests).
 MASSING_FLOORS_MAX = 4
@@ -151,6 +152,61 @@ def massing_columns(study, origin=(0, 0)):
     return cols
 
 
+def role_compatibility(study):
+    """One advisory verdict shared by role preview and the game test report."""
+    row = study.catalog_id
+    status = PARTLY
+    detail = "Unlinked art draft. Choose a role for catalogue placement."
+    if row:
+        status = ERROR
+        if row not in catalog_rows():
+            detail = f"Linked row {row} is not in the game catalog"
+        else:
+            try:
+                data = json.loads((repo_root()/"assets/configs/buildings"/f"{row}.json")
+                                  .read_text(encoding="utf-8"))
+                want = (data["building_size_x"], data["building_size_y"])
+            except (OSError, ValueError, TypeError, KeyError):
+                detail = f"Cannot read the game footprint for {row}. Check the catalogue."
+            else:
+                have = footprint_tiles(study)
+                if want == have:
+                    status = READS
+                    detail = f"{row} · {have[0]} × {have[1]} tiles match"
+                else:
+                    detail = (f"Placement conflict. {row} expects {want[0]} × {want[1]} tiles. "
+                              f"This lot covers {have[0]} × {have[1]}. Choose another role or "
+                              "revise a copy in Plan. Linking keeps the lot unchanged.")
+    return dict(name="Game building", status=status, detail=detail, plan="")
+
+
+def export_coverage(study):
+    """Game export rows: exported extent and padding, limit violations, Studio-only slots."""
+    rows = []
+    try:
+        extent = study_export_extent.extent_from_study(study)
+    except ValueError as error:
+        return [dict(name="Game export", status=ERROR, detail=str(error), plan="PAR-0")]
+    ox, oy = extent.origin
+    pad = extent.padding
+    rows.append(dict(name="Game export", status=READS,
+                     detail=(f"{extent.tiles[0]} × {extent.tiles[1]} tiles, {extent.occupied_tiles} occupied · "
+                             f"origin bay {ox + 1},{oy + 1} · padding {pad['x_far']} bays east, "
+                             f"{pad['y_rear']} bays rear · lot {extent.lot[0]} × {extent.lot[1]} bays"),
+                     plan=""))
+    limits = study_export_extent.limits_report(extent)
+    for v in limits["violations"]:
+        rows.append(dict(name=f"Limit {v['id']}", status=ERROR if v["blocks_export"] else PARTLY,
+                         detail=f"{v['reason']} ({v['frame']} {v['at']})" if v["at"] else v["reason"],
+                         plan="PAR-0"))
+    for slot in study_export_extent.studio_only(study_export_extent.slot_trace(study)):
+        loc = slot["location"]
+        rows.append(dict(name=f"Studio-only {slot['preview']}", status=MISSING,
+                         detail=f"{slot['label']}. No game reader. Prepare a compatible copy before export.",
+                         plan="X5 wall finish reader", bay=(loc["x"], loc["y"])))
+    return rows
+
+
 def coverage(study, run=None):
     """Rows of dict(name, status, detail, plan) for the Test in game section.
 
@@ -173,27 +229,8 @@ def coverage(study, run=None):
                                 f"The green reference stops at {MASSING_FLOORS_MAX} floors.", plan="SEI-2 bay massing"))
     else:
         rows.append(dict(name="Height", status=READS, detail=detail, plan=""))
-    if study.catalog_id:
-        if study.catalog_id not in catalog_rows():
-            rows.append(dict(name="Game building", status=ERROR,
-                             detail=f"Linked row {study.catalog_id} is not in the game catalog", plan=""))
-        else:
-            data = json.loads((repo_root()/"assets/configs/buildings"/f"{study.catalog_id}.json")
-                              .read_text(encoding="utf-8"))
-            want = (data.get("building_size_x"), data.get("building_size_y"))
-            have = footprint_tiles(study)
-            if tuple(want) != have:
-                rows.append(dict(name="Game building", status=ERROR,
-                                 detail=f"{study.catalog_id} is {want[0]} × {want[1]} tiles; this design covers "
-                                        f"{have[0]} × {have[1]}. Match the size on the Plan page or edit the row",
-                                 plan=""))
-            else:
-                rows.append(dict(name="Game building", status=READS,
-                                 detail=f"{study.catalog_id} · {have[0]} × {have[1]} tiles match", plan=""))
-    else:
-        rows.append(dict(name="Game building", status=PARTLY,
-                         detail="Not linked. The game cannot place it until it is linked to a catalog row",
-                         plan=""))
+    rows.append(role_compatibility(study))
+    rows.extend(export_coverage(study))
     package_fields = (run or {}).get("package_fields") or {}
     if study.equipment:
         rejected = study_equipment.review(study)
@@ -261,6 +298,10 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
     ``strike`` is a warhead id from warheads_v1.ron (default None: no strike). The engine hits the
     built copy at plot slot ``strike_copy``, or the last built copy when it is None.
     """
+    if getattr(study, "wall_finishes", ()):
+        reason = study_export_extent.studio_only_reason(study_export_extent.slot_trace(study))
+        raise ValueError("Local wall sections require a Studio-only draft. Clear them on a copy before game testing. "
+                         + reason)
     strike = strike_request(strike, strike_copy)
     out = run_dir(name)
     out.mkdir(parents=True, exist_ok=True)
@@ -579,3 +620,43 @@ def report(name, study, rows, run=None):
         lines += ["", "## Engine gaps this design hits", ""]
         lines += [f"- {r['name']} ({r['detail']}) → {r['plan']}" for r in gaps]
     return "\n".join(lines) + "\n"
+
+
+# ---- PAR-0 asymmetric refinery fixture --------------------------------------------------------
+# Canonical design: 14 x 11 occupied bays padded to 16 x 12 (4 x 3 tiles), shifted by ``offset``
+# into a larger lot. Mirrored by tools/mcp/python/tests/fixtures/par0_refinery_v1.json for the
+# Rust lane. Coordinates below are canonical package bays before the offset.
+PAR0_NOTCH = {(x, y) for x in range(8, 12) for y in range(0, 4)}
+PAR0_COURT = ({(x, y) for x in range(4, 8) for y in range(4, 8)}
+              | {(x, y) for x in range(8, 10) for y in range(5, 8)}
+              | {(x, 8) for x in range(4, 10)})
+PAR0_WING = {(x, y) for x in range(12, 14) for y in range(8, 12)}
+PAR0_TANK = "bullet_tank"
+
+
+def par0_refinery_bays():
+    """Built canonical bays: row y = 0 stays empty (rear padding), x 14-15 pad the east wing."""
+    main = {(x, y) for y in range(1, 12) for x in range(12)} - PAR0_NOTCH - PAR0_COURT
+    return sorted(main | PAR0_WING, key=lambda p: (p[1], p[0]))
+
+
+def par0_refinery_study(offset=(1, 0), lot=(19, 13)):
+    """L-shaped refinery lot for PAR-0 (plan_artist_parity_v2.md, "Ordered integration" item 1).
+
+    Fully empty interior tile (1, 1); mixed courtyard tiles (2, 1), (1, 2), (2, 2); a mixed east
+    wing tile (3, 2); a primary street door; a quarter-turned bullet tank crossing the tile boundary
+    x = 8; a second identical tank; a vessel finish; a roof stack with one outlet; blank lot margins.
+    """
+    from .design_study import Study
+
+    ox, oy = offset
+    if ox < 0 or oy < -1 or lot[0] < 14 + ox or lot[1] < 12 + oy:
+        raise ValueError("The PAR-0 building needs 14 x 11 bays inside the lot")
+    at = lambda x, y: (x + ox, y + oy)
+    return Study(shape="Custom", width=lot[0], depth=lot[1], floors=2, density=0, occupancy=0,
+                 catalog_id="industrial_fuel_refinery",
+                 edits=tuple((*at(x, y), 2) for x, y in par0_refinery_bays()),
+                 features=((*at(5, 11), "Door"),), primary_door=at(5, 11),
+                 equipment=((*at(6, 8), PAR0_TANK, 1), (*at(9, 5), PAR0_TANK, 0),
+                            (*at(1, 1), "stack_chimney_1u", 0)),
+                 finishes=((*at(6, 8), PAR0_TANK, "paint_white_vessel_01"),))

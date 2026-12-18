@@ -97,6 +97,9 @@ fn commit(app: &mut App, owner: Entity, archetype: SiteArchetype, catalog: &str,
         catalog_id: Some(catalog.into()),
         placement: None,
         start_built: built,
+        package_revision: 0,
+        recall_from: None,
+        recall_reason: None,
     });
 }
 

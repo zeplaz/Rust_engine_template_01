@@ -321,6 +321,9 @@ pub fn hookup_commands(
                 catalog_id: Some(yard_catalog(*kind).into()),
                 placement: None,
                 start_built: source == PowerLineSource::Prebuilt,
+                package_revision: 0,
+                recall_from: None,
+                recall_reason: None,
             }),
             HookupAction::Line { points, voltage } => lines.push(PowerLineRequest {
                 owner_slot,

@@ -48,6 +48,12 @@ SIDECAR_TRUTH = (
 )
 
 
+def _record_text(rec: ModuleRecord) -> str:
+    row = rec.index_row or {}
+    return " ".join(str(v) for v in (rec.module_id, row.get("archetype"), row.get("category"),
+                                     row.get("batch_id"), row.get("family")) if v)
+
+
 class CatalogPanel(ttk.Frame):
     def __init__(self, master: tk.Misc, state: SuiteState, *, on_select) -> None:
         super().__init__(master, padding=4)
@@ -57,6 +63,11 @@ class CatalogPanel(ttk.Frame):
         self._landscape_preset_ids: list[str] = []
         self._current: ModuleRecord | None = None
         self._row_photos: dict[str, ImageTk.PhotoImage] = {}
+        # Studio landing (W "Production destinations"): filter words and the pre-landing selection.
+        self._landing_words: list[str] | None = None
+        self._landing_note = ""
+        self._landing_before: tuple | None = None
+        self._landing_ctx = None
         self._build()
         self.refresh_list()
 
@@ -223,6 +234,10 @@ class CatalogPanel(ttk.Frame):
         batch_filter = None if batch == "(all)" else batch
         category_filter = None if category == "(all)" else category
         self._records = list_modules(batch_id=batch_filter, category=category_filter)
+        if self._landing_words is not None:
+            from .studio_landing import filter_rows
+
+            self._records, self._landing_note = filter_rows(self._records, self._landing_words, _record_text)
         for w in self._list_inner.winfo_children():
             w.destroy()
         self._row_photos.clear()
@@ -236,6 +251,45 @@ class CatalogPanel(ttk.Frame):
         self.category_combo["values"] = ["(all)", *categories]
         if self._records:
             self._select_record(self._records[0])
+
+    # -- Studio landing: kits filtered by the draft's asset and family; Apply returns a copy + change list
+    def land(self, ctx):
+        from .studio_landing import Landing, terms
+
+        self._landing_ctx = ctx
+        self._landing_before = (self._current.module_id if self._current else None,
+                                list(self.state.selected_module_ids))
+        self._landing_words = terms(ctx)
+        self.refresh_list()
+        facts = [self._landing_note]
+        if self._current is not None:
+            facts.append(f"Selected kit: {self._current.module_id} · previews and metadata on the right")
+        landing = Landing(scope=f"Building kits for {ctx.asset}" + (f" · family {ctx.family}" if ctx.family else ""),
+                          facts=facts, apply_label="Apply to a copy")
+        if not self._records:
+            landing.unavailable.append("Kit library is empty · bake modules or press Reindex, then Refresh")
+            landing.apply_reason = "No kit to use: the library is empty"
+        return landing
+
+    def landing_value(self):
+        if self._current is None or self._landing_ctx is None:
+            return None
+        mid = self._current.module_id
+        changes = [] if self._landing_before and self._landing_before[0] == mid else [f"use kit module {mid}"]
+        return {"copy_of": self._landing_ctx.asset, "module_id": mid,
+                "changes": changes or [f"keep kit module {mid}"]}
+
+    def end_landing(self, action):
+        before, narrowed = self._landing_before, self._landing_words is not None
+        self._landing_words, self._landing_ctx, self._landing_before = None, None, None
+        if not narrowed:
+            return
+        self.refresh_list()
+        if action == "cancel" and before:
+            previous = next((r for r in self._records if r.module_id == before[0]), None)
+            if previous is not None:
+                self._select_record(previous)
+            self.state.selected_module_ids = before[1]
 
     def _refresh_landscape_presets(self) -> None:
         listed = list_landscape_presets()

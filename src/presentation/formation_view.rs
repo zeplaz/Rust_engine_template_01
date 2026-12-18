@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
-use crate::combat::{Formation, FormationDestroyed, FormationMember, UnitKind};
+use crate::combat::{
+    member_count_for_kind, Formation, FormationDestroyed, FormationMember, UnitKind,
+};
 
 /// Near-zoom gate: below this px/tile the front overlay APP-6 symbols own the read.
 pub const FORMATION_VEHICLE_PX_MIN: f32 = 8.0;
@@ -118,6 +120,43 @@ fn faction_tint(slot: u8) -> Color {
     Color::srgba(c[0], c[1], c[2], 1.0)
 }
 
+/// How many member bodies to draw for this strength. Full strength keeps the
+/// kind's 2–4 bodies; losses drop bodies, never below one while the formation lives.
+#[must_use]
+pub fn visible_body_count(kind: UnitKind, strength: f32) -> u8 {
+    let full = member_count_for_kind(kind);
+    if !strength.is_finite() || strength <= 0.0 {
+        return 0;
+    }
+    let keep = (f32::from(full) * strength.clamp(0.0, 1.0)).ceil() as u8;
+    keep.clamp(1, full)
+}
+
+fn slot_rank(seed: u64, slot_id: u8) -> u64 {
+    seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        .wrapping_add(u64::from(slot_id).wrapping_mul(0xBF58_476D_1CE4_E5B9))
+        ^ seed.rotate_left(17)
+}
+
+/// Seeded losses: the same formation and strength always hide the same slots.
+#[must_use]
+pub fn member_body_visible(kind: UnitKind, slot_id: u8, strength: f32, seed: u64) -> bool {
+    let full = member_count_for_kind(kind);
+    if slot_id >= full {
+        return false;
+    }
+    let keep = visible_body_count(kind, strength);
+    if keep == 0 {
+        return false;
+    }
+    if keep >= full {
+        return true;
+    }
+    let mut ranked: Vec<(u64, u8)> = (0..full).map(|slot| (slot_rank(seed, slot), slot)).collect();
+    ranked.sort_unstable();
+    ranked.iter().take(keep as usize).any(|(_, slot)| *slot == slot_id)
+}
+
 /// Sync member vehicle/squad sprites near zoom; despawn when zoomed out or member gone.
 pub fn sync_formation_presentation(
     mut commands: Commands,
@@ -143,7 +182,20 @@ pub fn sync_formation_presentation(
         _ => VehicleLightingKey::Midday,
     };
 
-    let live: std::collections::HashSet<Entity> = members.iter().map(|(e, _)| e).collect();
+    let live: std::collections::HashSet<Entity> = members
+        .iter()
+        .filter(|(_, member)| {
+            formations.get(member.formation).is_ok_and(|formation| {
+                member_body_visible(
+                    formation.kind,
+                    member.slot_id,
+                    formation.strength,
+                    member.formation.to_bits(),
+                )
+            })
+        })
+        .map(|(e, _)| e)
+        .collect();
     let stale: Vec<Entity> = index
         .by_member
         .keys()
@@ -163,6 +215,14 @@ pub fn sync_formation_presentation(
         let Ok(formation) = formations.get(member.formation) else {
             continue;
         };
+        if !member_body_visible(
+            formation.kind,
+            member.slot_id,
+            formation.strength,
+            member.formation.to_bits(),
+        ) {
+            continue;
+        }
         let xz = member.tile.as_vec2() + Vec2::splat(0.5);
         let facing = member_facing(formation, member);
         let phase = phase_for(formation);
@@ -345,5 +405,53 @@ mod tests {
         assert!(FORMATION_VEHICLE_PX_MIN >= 4.0);
         let f = Formation::new(0, UnitKind::Armor, IVec2::ZERO);
         assert_eq!(phase_for(&f), VisualActionPhase::Idle);
+    }
+
+    #[test]
+    fn full_strength_keeps_two_to_four_bodies_without_fillers() {
+        assert_eq!(visible_body_count(UnitKind::Artillery, 1.0), 2);
+        assert_eq!(visible_body_count(UnitKind::Armor, 1.0), 3);
+        assert_eq!(visible_body_count(UnitKind::Infantry, 1.0), 4);
+        for kind in [UnitKind::Artillery, UnitKind::Armor, UnitKind::Infantry] {
+            let full = member_count_for_kind(kind);
+            assert!((2..=4).contains(&full), "{kind:?} {full}");
+            for slot in 0..full {
+                assert!(member_body_visible(kind, slot, 1.0, 7));
+            }
+            assert!(!member_body_visible(kind, full, 1.0, 7), "no filler bodies");
+        }
+    }
+
+    #[test]
+    fn strength_losses_are_seeded_and_keep_one_body() {
+        let seed = 0xA11C_E5u64;
+        let half = visible_body_count(UnitKind::Infantry, 0.5);
+        assert_eq!(half, 2);
+        let first: Vec<u8> = (0..4)
+            .filter(|slot| member_body_visible(UnitKind::Infantry, *slot, 0.5, seed))
+            .collect();
+        let again: Vec<u8> = (0..4)
+            .filter(|slot| member_body_visible(UnitKind::Infantry, *slot, 0.5, seed))
+            .collect();
+        assert_eq!(first, again);
+        assert_eq!(first.len(), 2);
+        assert_eq!(visible_body_count(UnitKind::Armor, 0.1), 1);
+        assert_eq!(visible_body_count(UnitKind::Infantry, 0.0), 0);
+        let other: Vec<u8> = (0..4)
+            .filter(|slot| member_body_visible(UnitKind::Infantry, *slot, 0.5, seed ^ 1))
+            .collect();
+        assert_eq!(other.len(), 2);
+    }
+
+    #[test]
+    fn posture_and_engagement_change_the_member_phase() {
+        let mut hold = Formation::new(0, UnitKind::Armor, IVec2::ZERO);
+        assert_eq!(phase_for(&hold), VisualActionPhase::Idle);
+        hold.engaged = true;
+        assert_eq!(phase_for(&hold), VisualActionPhase::Alert);
+        hold.posture = crate::combat::Posture::Attack;
+        assert_eq!(phase_for(&hold), VisualActionPhase::Move);
+        hold.posture = crate::combat::Posture::Retreat;
+        assert_eq!(phase_for(&hold), VisualActionPhase::Damaged);
     }
 }

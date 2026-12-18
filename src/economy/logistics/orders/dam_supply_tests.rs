@@ -56,6 +56,9 @@ fn dam_site_receives_its_material_bill() {
         catalog_id: Some("dam_embankment_v1".to_string()),
         placement: None,
         start_built: false,
+        package_revision: 0,
+        recall_from: None,
+        recall_reason: None,
     });
     for _ in 0..400 {
         frame(&mut app);
@@ -119,6 +122,9 @@ fn dam_finishes_without_over_delivery() {
         catalog_id: Some("dam_embankment_v1".to_string()),
         placement: None,
         start_built: false,
+        package_revision: 0,
+        recall_from: None,
+        recall_reason: None,
     });
     let mut done = false;
     for _ in 0..20_000 {

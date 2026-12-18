@@ -10,6 +10,13 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 
 | Keyword | Status | Read this | Code owner | Tickets |
 |:---|:---|:---|:---|:---|
+| Artist v2 handoff, clearance, sign strokes, promotion and scaling | Partial | [handoff](handoff/artist_v2_handoff.md) | DesignLab, study_equipment, study_wall_pick, operations_panel, studio_facade | ART-AUTHOR, ART-PLACE, PK-5, PAR-0 |
+| Plan, Role, Equipment, Operations | Direction adopted | [four layers](plan_artist_review_v2.md#building-design-direction) and [runtime](plan_artist_parity_v2.md#operating-roles-after-placement) | Studio, construction, economy | ART-AUTHOR, ART-PLACE |
+| Toolbox, layout, preview refresh, quality | Proposed | [workspace checks](plan_artist_workflow_v2.md#toolboxes-and-layout) | design_lab.py, plan_canvas.py | ART-AUTHOR |
+| Artist review, refinery acceptance scenario | Direction adopted | [priority](plan_artist_review_v2.md#pickup-order) | Studio and game owners | ART-AUTHOR, ART-PLACE, PAR-0, PK-2 |
+| Draft rotation, resize, facade and equipment picking | Partial | [workflow](plan_artist_workflow_v2.md#pickup-order) | design_lab.py, plan_canvas.py | PK-2, PK-9 |
+| Plan masks, gameplay links and equipment damage | Partial | [parity](plan_artist_parity_v2.md#where-the-layout-loses-authority) | studio_package.rs, construction | PAR-0, PK-0 |
+| Simulation charts, instrument design, HTML reports | Proposed | [inventory](plan_artist_charts_v2.md#coverage-and-decisions) | tools/sim_review, src/gui | Artist review |
 | Command Studio (public Artist Studio) | Proposed | [brief §1](../../prompts/designer_questions/command_stduio_dplomfeed.md#1-operator-intent-cleaned-up-from-the-notes) · [plan](plan_command_studio_v1.md) | `tools/mcp/art_pipeline_suite/` | CSP-NAME |
 | Studio package (building) | In code | [SEI-0](plan_studio_engine_ingest_v1.md#sei-0-decision-adopted-by-operator-2026-12-17) | `src/render/pixel_world/studio_package.rs` | SEI-1 |
 | Package manifest, revision, content hash (SHA-256) | Adopted (decision pending) | [parity slices](plan_engine_studio_parity_v1.md#slices) · brief C4 | `sha2` dep; `studio_promote.py` | PAR-REV |
@@ -76,6 +83,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Radar coverage | Shipped | [air defence](plan_air_defense_v1.md) | `combat/air_defense/coverage.rs` | AD-9, AD-11 |
 | Jammer, jamming | Missing | brief C14 | none | GN-JAM |
 | Street lamps | In code | [lamps](plan_street_lamps_art_requests_v1.md) | `render/pixel_world/street_lamps.rs` | SL-LAMP |
+| Ruin, rubble clearing, destroyed building, Clear button, rubble to depot | In code | [board RUIN-1](coder_todos_v1.md#ruin-1-turn-fully-destroyed-buildings-into-ruins-that-players-clear-with-trucks) | `construction/ruin.rs`, `gui/hud/ruin_card.rs` | RUIN-1 |
 | Delivery priority, site priority 1–15, truck share | In code | [board LOG-PRIO](coder_todos_v1.md#log-prio-player-delivery-priority-115-per-site-trucks-shared-on-a-curve) | `economy/logistics/orders/sim.rs` | LOG-PRIO |
 
 ## Process and rules (pointers only)

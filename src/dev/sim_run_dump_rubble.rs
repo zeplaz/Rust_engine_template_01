@@ -51,6 +51,7 @@ pub fn dump_rubble_section(
             "max_dig_m": max_dig_m,
             "net_volume_m3": ground.net_volume_m3(),
             "debris_blocked_tiles": debris.as_ref().map_or(0, |d| d.blocked.len()),
+            "ruin_blocked_tiles": debris.as_ref().map_or(0, |d| d.ruins.len()),
             "top_tiles_x_z_m": top_tiles,
         }),
     );

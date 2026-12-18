@@ -29,6 +29,8 @@ pub enum SiteRole {
     Unit,
     /// Rail freight yard (RD-7): trains load and unload here.
     Yard,
+    /// A ruin being cleared (RUIN-1): its rubble is hauled off to a depot.
+    Ruin,
 }
 
 impl SiteRole {
@@ -41,6 +43,7 @@ impl SiteRole {
             Self::Plant => "plant",
             Self::Unit => "unit",
             Self::Yard => "yard",
+            Self::Ruin => "ruin",
         }
     }
 }

@@ -1258,6 +1258,7 @@ fn build_site(
     column_frac: Option<&[f32]>,
     night_factor: f32,
     supply: PowerLightState,
+    coarse: bool,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -1310,7 +1311,7 @@ fn build_site(
     // the ground there.
     let gone = |t: &IVec2| col_frac.get(t).is_some_and(|f| *f <= BROKEN_COLUMN_GONE_FRAC);
     if let Some(facade) = Facade::new(packages, planned, fp, site, progress, field, lo) {
-        facade.draw(buf, &tiles, &col_frac, dim, night_factor, supply, site.phase);
+        facade.draw(buf, &tiles, &col_frac, dim, night_factor, supply, site.phase, coarse);
         return;
     }
     let top_of = |t: &IVec2| -> f32 {
@@ -1534,7 +1535,8 @@ pub(crate) fn sync_pixel_world_sites(
     // rebuild and was despawn/respawn remeshing the whole site layer each tick (blink).
     let night_rev = night.as_ref().map_or(0, |n| n.revision);
     let night_factor = night.as_ref().map_or(0.0, |n| n.night_factor);
-    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev);
+    let coarse = cam.px_per_tile < 24.;
+    let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev ^ u64::from(coarse));
     key = mix64(key ^ lights.revision.rotate_left(17) ^ u64::from(crate::render::night_read_active(night_factor)));
     for (e, planned, site, fp, dam, cols, damage, stage) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
@@ -1593,6 +1595,7 @@ pub(crate) fn sync_pixel_world_sites(
             fr.as_deref(),
             night_factor,
             supply,
+            coarse,
         );
         // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
         if dam.is_some_and(|d| d.powerhouse) {
@@ -3280,7 +3283,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(None, &mut buf, &planned, &site, 1.0, &fp, &field, None, Some(&[1.0, 0.0]), night, supply);
+            build_site(None, &mut buf, &planned, &site, 1.0, &fp, &field, None, Some(&[1.0, 0.0]), night, supply, false);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -3326,7 +3329,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, PowerLightState::Powered);
+            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, PowerLightState::Powered, false);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3337,7 +3340,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, PowerLightState::Powered);
+            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, PowerLightState::Powered, false);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))

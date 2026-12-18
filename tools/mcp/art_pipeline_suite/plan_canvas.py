@@ -3,8 +3,9 @@ from dataclasses import asdict
 import tkinter as tk
 
 from rust_engine_mcp.study_geometry import resolved_features, entrance_sides
-from rust_engine_mcp.design_study import YARD_PLAN, yard_fills
+from rust_engine_mcp.design_study import YARD_PLAN, yard_contours, yard_fills
 from rust_engine_mcp import study_equipment
+from rust_engine_mcp.study_plan import paint_bay
 
 from .study_damage import damaged_heights
 
@@ -19,6 +20,10 @@ STRIKE = "#ff5a48"
 EQUIP = "#9fd3ff"
 EQUIP_BAD = "#ff7a6b"
 CLEAR_MARK = "#8ea3ba"
+HELD = "#e8b04a"
+LOCK = "#f2f5f8"
+# Restrained per-fill pattern over the region tint (Tk stipple), instead of dots.
+YARD_PATTERN = {"Trees": ("#1d4a25", "gray25"), "Pool": ("#2c6f96", "gray50"), "Paved": ("#d6d2c4", "gray12")}
 
 
 def mix(a, b, t):
@@ -60,6 +65,20 @@ def draw_icon(canvas, kind, cx, cy, r, tags=()):
         canvas.create_text(cx, cy, text=SYMBOL.get(kind, "?"), fill=ICON, font=("Segoe UI", 9, "bold"), tags=tags)
 
 
+def held_reasons(study, heights):
+    """Open bays kept at Ground by a leftover item: {bay: reason}. Shared by plan and draft hover."""
+    if study.courtyard == "Ground" and not study.yard:
+        return {}
+    override = {(x,y):k for x,y,k in study.yard}
+    out = {}
+    for row in (*study.features, *study.zones, *study.lights):
+        p = (row[0], row[1])
+        if (p not in heights and 0 <= p[0] < study.width and 0 <= p[1] < study.depth
+                and override.get(p, study.courtyard) != "Ground"):
+            out.setdefault(p, f"Held at Ground by leftover {row[2]}. Clear it to restore {override.get(p, study.courtyard)}.")
+    return out
+
+
 class PlanCanvas(tk.Canvas):
     def __init__(self, parent, paint):
         super().__init__(parent, bg="#111c29", highlightthickness=0, width=160, height=160, cursor="crosshair")
@@ -73,11 +92,31 @@ class PlanCanvas(tk.Canvas):
         self.turn = 0
         self.on_rotate = None
         self.on_finish = None
-        # Esc, or a right click with nothing to remove, drops the current tool (set by the Studio).
+        self.lighting_mode = False
+        self.on_inspect = None
+        self.equip_color = None
+        self.picked = None
+        self.layer = 0
+        self.press = None
         self.on_drop_tool = None
         # Drag a placed piece: on_move(index, x, y) commits; drag holds (index, grab offset).
         self.on_move = None
         self.drag = None
+        # Brush stroke: bays visited this stroke, whether it already holds an undo step, refusals.
+        self.stroke = None
+        self.stroke_open = False
+        self.stroke_blocked = {}
+        self.through = False
+        self.on_lock = None
+        # Shell hooks: status line on hover, Ctrl+click multi-select, brush letters, zoom/pan.
+        self.on_hover = None
+        self.on_select_toggle = None
+        self.on_brush_key = None
+        self.brush_keys = {}
+        self.selection = set()
+        self.highlighted_cells = set()
+        self.on_wall_pick = None
+        self.nav = None
         self.bind("<B1-Motion>", self.drag_motion)
         self.bind("<ButtonRelease-1>", self.drag_release)
         self.cursor = (0,0)
@@ -87,9 +126,16 @@ class PlanCanvas(tk.Canvas):
         self.bind("<Motion>", self.hover)
         self.bind("<Leave>",lambda _:self.delete("hover"))
         self.bind("<Key>", self.key)
+        self.bind("<Tab>", self.cycle)
         self.configure(takefocus=True)
 
     def update_plan(self, study, brush, damage="Intact", offset=(0, 0), selected=None, fracs=None, strikes=()):
+        if self.study != study or getattr(self, "brush", None) != brush:
+            self.drag = self.press = None
+            self.layer = 0
+        if self.picked not in study.equipment or self.lighting_mode or self.strike_mode:
+            self.picked = None
+        self.cursor = min(self.cursor[0], study.width-1), min(self.cursor[1], study.depth-1)
         self.study,self.brush,self.damage = study,brush,damage
         self.selected = selected
         self.strikes = strikes
@@ -109,7 +155,12 @@ class PlanCanvas(tk.Canvas):
         self.zones = {(x,y):z for x,y,z in study.zones}
         self.cleared = {(x,y) for x,y,k in study.features if k == "Clear"}
         self.yard = yard_fills(study, self.heights)
-        self.yard_marks = {(x,y) for x,y,_ in study.yard}
+        self.yard_regions = yard_contours(self.yard)
+        self.yard_region = {c: r for r in self.yard_regions for c in r["cells"]}
+        self.yard_held = self.held_reasons(study)
+        self.locks = set(study.locks)
+        self.yard_marks = {(x,y):k for x,y,k in study.yard}
+        self.features = {(x,y):k for x,y,k in study.features}
         try:
             self.kit = study_equipment.library()[1]
             self.bad_pieces = {(b["x"], b["y"], b["piece_id"]): b["reason"] for b in study_equipment.review(study)}
@@ -123,8 +174,9 @@ class PlanCanvas(tk.Canvas):
         self.delete("all")
         w,h = self.winfo_width(),self.winfo_height()
         nx,ny = self.study.width,self.study.depth
-        p = max(1,min((w-24)//nx,(h-150)//ny))
-        ox,oy = (w-p*nx)//2, (h-p*ny)//2-22
+        zoom, (panx, pany) = self.nav.state() if self.nav else (1.0, (0, 0))
+        p = max(1,int(min((w-24)//nx,(h-150)//ny)*zoom))
+        ox,oy = (w-p*nx)//2+panx, (h-p*ny)//2-22+pany
         self.grid_box = ox,oy,p
         self.create_text(12,16,text=f"PLAN    {nx} × {ny} bays    ·    {nx*4} × {ny*4} m",fill="#70e0c3",anchor="w",font=("Segoe UI",9,"bold"))
         self.create_text(w/2,oy-12,text=f"{nx*4} m",fill="#b6c6dc")
@@ -145,15 +197,13 @@ class PlanCanvas(tk.Canvas):
                     used_yard.add(ground)
                 self.create_rectangle(i,j,i+p,j+p,fill=fill,outline="#101923")
                 if not n:
-                    if ground == "Trees" and p>=14:
-                        r = p*.16
-                        for u,v in ((.32,.35),(.66,.6)):
-                            self.create_oval(i+p*u-r,j+p*v-r,i+p*u+r,j+p*v+r,fill="#1d4a25",outline="")
-                    elif ground == "Pool" and p>=10:
-                        self.create_rectangle(i+p*.2,j+p*.2,i+p*.8,j+p*.8,fill="#2c6f96",outline="#d6d2c4")
-                    if (x,y) in self.yard_marks and p>=14:
-                        # Painted with a courtyard brush (differs from the panel's fill).
-                        self.create_oval(i+3,j+3,i+8,j+8,fill="#c7d9ef",outline="")
+                    if ground in YARD_PATTERN:
+                        colour, stipple = YARD_PATTERN[ground]
+                        self.create_rectangle(i+1,j+1,i+p-1,j+p-1,fill=colour,stipple=stipple,outline="")
+                    elif (x,y) in self.yard_held:
+                        # Held apart: a leftover item keeps this open bay at Ground.
+                        self.create_line(i+3,j+p-3,i+p-3,j+3,fill=HELD,width=2,tags="yard_held")
+                        self.create_rectangle(i+2,j+2,i+p-2,j+p-2,outline=HELD,dash=(2,3),tags="yard_held")
                     continue
                 if zone:
                     used_zones.add(zone)
@@ -190,6 +240,8 @@ class PlanCanvas(tk.Canvas):
                     a,b = p*.2,p*.8
                     line = ((p-2,a,p-2,b),(a,p-2,b,p-2),(2,a,2,b),(a,2,b,2))[side]
                     self.create_line(i+line[0],j+line[1],i+line[2],j+line[3],fill=DOOR,width=4)
+        self.draw_yard_contours(ox,oy,p)
+        self.draw_locks(ox,oy,p)
         # Each group is the width of one gameplay tile if aligned at local origin.
         for x in range(4,nx,4):
             self.create_line(ox+x*p,oy,ox+x*p,oy+ny*p,fill="#8da6bd",dash=(3,4))
@@ -203,14 +255,97 @@ class PlanCanvas(tk.Canvas):
             self.create_line(cx-8,cy,cx+8,cy,fill=STRIKE,width=3)
             self.create_line(cx,cy-8,cx,cy+8,fill=STRIKE,width=3)
         self.draw_equipment(ox,oy,p)
+        self.draw_stroke_blocked()
+        self.highlight_pick()
+        self.draw_selection()
+        self.draw_highlights()
         if self.study.equipment:
             used_features.add("Equipment")
         self.create_text(w/2,oy+p*ny+12,text="STREET",fill="#ffce83")
         self.legend(w,oy+p*ny+34,used_features,used_zones,lost,used_yard)
         info = ("Strike mode   ·   left click places an impact, right click removes the nearest"
-                if self.strike_mode else (self.brush+" brush" if self.brush else "No tool   ·   pick a brush above")) + (
+                if self.strike_mode else (self.brush+" brush" if self.brush else "Inspect   ·   click a piece to edit")) + (
                 "" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
         self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info")
+
+    def held_reasons(self, study):
+        return held_reasons(study, self.heights)
+
+    def draw_yard_contours(self, ox, oy, p):
+        """One closed outline per connected courtyard region, plus its holes."""
+        for region in self.yard_regions:
+            for loop in (*region["outer"], *region["holes"]):
+                pts = [c for x, y in loop + loop[:1] for c in (ox+x*p, oy+y*p)]
+                self.create_line(*pts, fill="#c7d9ef", width=2, tags="yard_bounds")
+        self.tag_raise("yard_bounds")
+
+    def draw_locks(self, ox, oy, p):
+        """Locked bays: a small padlock square in the lower-right corner. Generators keep these bays."""
+        if p < 10:
+            return
+        for x, y in self.locks:
+            if x < self.study.width and y < self.study.depth:
+                i, j, k = ox+x*p+p, oy+y*p+p, max(3, p//7)
+                self.create_rectangle(i-2*k-2, j-2*k-2, i-2, j-2, fill="#101923", outline=LOCK, tags="locks")
+                self.create_line(i-2*k, j-2*k-2, i-2*k, j-3*k, i-4, j-3*k, i-4, j-2*k-2, fill=LOCK, tags="locks")
+
+    def highlight_cells(self, cells):
+        """Keep review marks across redraws until explicitly replaced or cleared."""
+        self.highlighted_cells = {tuple(c) for c in cells}
+        self.draw_highlights()
+
+    def draw_highlights(self):
+        self.delete("review_highlights")
+        if not hasattr(self, "grid_box"):
+            return
+        ox, oy, p = self.grid_box
+        for x, y in self.highlighted_cells:
+            self.create_rectangle(ox+x*p+2, oy+y*p+2, ox+(x+1)*p-2, oy+(y+1)*p-2,
+                                  outline=STRIKE, width=3, tags="review_highlights")
+
+    def draw_selection(self):
+        """Ctrl+click multi-selection, shared with the draft view."""
+        self.delete("selection")
+        if not hasattr(self, "grid_box"):
+            return
+        ox,oy,p = self.grid_box
+        for x,y in self.selection:
+            self.create_rectangle(ox+x*p+3,oy+y*p+3,ox+(x+1)*p-3,oy+(y+1)*p-3,outline=LIGHT_PICKED,
+                                  width=2,dash=(4,2),tags="selection")
+
+    def through_result(self):
+        """Shift paint-through: what the armed brush would do to the layer beneath the piece."""
+        brush = getattr(self, "brush", "")
+        if not brush or brush == "Select" or brush.startswith(study_equipment.BRUSH_PREFIX):
+            return "pick a plan brush to paint beneath"
+        cell = self.cursor
+        try:
+            after = paint_bay(self.study, *cell, brush, False, turn=self.turn)
+        except ValueError as exc:
+            return f"refused: {exc}"
+        if after == self.study:
+            return "no change"
+        before_h, after_h = self.heights.get(cell, 0), after.heights().get(cell, 0)
+        if before_h != after_h:
+            return f"result {before_h} → {after_h} floors"
+        return f"result: {brush} painted beneath"
+
+    def show_clips(self, rows):
+        """Outline every bay a pending shrink would cut (full equipment spans); [] clears."""
+        self.delete("clips")
+        ox, oy, p = self.grid_box
+        for x, y in {c for r in rows for c in r["cells"]}:
+            self.create_rectangle(ox+x*p+1, oy+y*p+1, ox+(x+1)*p-1, oy+(y+1)*p-1, outline=STRIKE,
+                                  dash=(3, 2), width=2, tags="clips")
+
+    def draw_stroke_blocked(self):
+        """Bays a brush stroke could not change, with a red cross until the next stroke."""
+        self.delete("stroke_blocked")
+        ox, oy, p = self.grid_box
+        for x, y in self.stroke_blocked:
+            i, j = ox+x*p, oy+y*p
+            self.create_line(i+3, j+3, i+p-3, j+p-3, fill=EQUIP_BAD, width=2, tags="stroke_blocked")
+            self.create_line(i+p-3, j+3, i+3, j+p-3, fill=EQUIP_BAD, width=2, tags="stroke_blocked")
 
     def draw_equipment(self, ox, oy, p):
         """Each placed piece as one block over its bays; red dashes when it no longer fits."""
@@ -251,7 +386,36 @@ class PlanCanvas(tk.Canvas):
                               width=3, dash=(6, 3), tags="hover")
         return problem or f"Moving {study_equipment.piece_label(pid)}  ·  release to drop"
 
+    def highlight_pick(self):
+        self.delete("picked")
+        if self.picked and self.picked[2] in self.kit:
+            self.outline_piece(self.picked, "picked")
+
+    def outline_piece(self, row, tag):
+        x,y,pid,turn = row
+        w,d = study_equipment.footprint(self.kit[pid],turn)
+        ox,oy,p = self.grid_box
+        self.create_rectangle(ox+x*p,oy+y*p,ox+(x+w)*p,oy+(y+d)*p,
+                              outline=LIGHT_PICKED,width=3,tags=tag)
+
+    def pick(self, index):
+        self.picked = None if index is None else self.study.equipment[index]
+        self.highlight_pick()
+
     def drag_motion(self, event):
+        if self.stroke is not None:
+            cell = self.cell(event)
+            if cell is not None:
+                self.cursor = cell
+                self.stroke_to(cell)
+            return
+        if self.press:
+            px,py,index,offset = self.press
+            # At overview scale a whole bay can be smaller than the mouse slop.
+            if self.cell(event) == self.cursor and max(abs(px-event.x),abs(py-event.y)) < 4:
+                return
+            self.drag = index,offset
+            self.press = None
         cell = self.cell(event)
         if cell is not None and cell != self.cursor:
             self.cursor = cell
@@ -259,18 +423,31 @@ class PlanCanvas(tk.Canvas):
 
     def cancel(self):
         """Esc: drop a piece being dragged (it stays where it was), else drop the current tool."""
-        if self.drag is not None:
-            self.drag = None
+        if self.stroke is not None:
+            self.stroke, self.stroke_open = None, False
+        if self.drag is not None or self.press:
+            self.drag = self.press = None
             self.delete("hover")
             self.describe()
+        elif self.picked:
+            self.pick(None)
         elif self.on_drop_tool:
             self.on_drop_tool()
 
     def drag_release(self, event):
+        self.stroke, self.stroke_open = None, False
+        pending = self.press
+        self.press = None
         if self.drag is None:
+            if pending and self.on_inspect and self.cell(event) == self.cursor:
+                self.on_inspect(pending[2])
             return
         index, (gx, gy) = self.drag
         self.drag = None
+        if self.cell(event) is None:
+            self.describe()
+            return
+        self.cursor = self.cell(event)
         x0, y0 = self.study.equipment[index][:2]
         x, y = self.cursor[0] - gx, self.cursor[1] - gy
         if (x, y) != (x0, y0) and self.on_move:
@@ -290,6 +467,15 @@ class PlanCanvas(tk.Canvas):
         ox, oy, p = self.grid_box
         w, d = study_equipment.footprint(piece, self.turn)
         problem = study_equipment.placement_problem(self.study, x, y, pid, self.turn)
+        radius = study_equipment.clearance_bays(self.study, piece)
+        if radius:
+            self.create_rectangle(ox+(x-radius)*p, oy+(y-radius)*p,
+                                  ox+(x+w+radius)*p, oy+(y+d+radius)*p,
+                                  outline=EQUIP_BAD if problem else "#e2b65f",
+                                  width=1, dash=(3, 4), tags="hover")
+        if self.equip_color:
+            self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p,
+                                  fill=self.equip_color, stipple="gray50", outline="", tags="hover")
         self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p, outline=EQUIP_BAD if problem else "#70e0c3",
                               width=3, dash=(6, 3), tags="hover")
         turn = f"turn {self.turn*90}°  (R rotates)"
@@ -344,29 +530,136 @@ class PlanCanvas(tk.Canvas):
         if 0<=x<self.study.width and 0<=y<self.study.depth:
             return x,y
 
+    def targets(self):
+        """Brush keys of authored layers. Generated decorations have no removable record."""
+        cell = self.cursor
+        lights = [r[2] for r in self.lights.get(cell,())]
+        if self.lighting_mode:
+            return lights
+        # Paint-through (Shift) skips the piece and targets the layers beneath it.
+        here = study_equipment.piece_at(self.study,*cell) if self.kit and not self.through else None
+        layers = [study_equipment.BRUSH_PREFIX + here[1][2]] if here else []
+        layers.extend(lights)
+        layers.extend(m[cell] for m in (self.features,self.zones,self.yard_marks) if cell in m)
+        if self.heights.get(cell):
+            layers.append("Height")
+        return layers
+
+    def cycle(self,event):
+        if self.study and not self.strike_mode and len(self.targets()) > 1:
+            self.layer = (self.layer+1) % len(self.targets())
+            self.describe()
+            return "break"
+
+    def stroke_brush(self):
+        """Brushes that paint along a drag: one undo step, each bay once."""
+        brush = getattr(self, "brush", "")
+        return bool(brush) and brush != "Select" and not brush.startswith(study_equipment.BRUSH_PREFIX) \
+            and not self.lighting_mode and not self.strike_mode
+
+    def stroke_to(self, cell):
+        """Continue a brush stroke onto a bay not yet visited in this stroke."""
+        if self.stroke is None or cell in self.stroke:
+            return
+        self.stroke.add(cell)
+        done = self.paint(*cell, False, stroke=self.stroke_open)
+        if done:
+            self.stroke_open = True
+        elif done is False:
+            self.stroke_blocked[cell] = "refused"
+        self.draw_stroke_blocked()
+
+    def activate(self,remove,event=None):
+        if self.strike_mode or self.drag:
+            return
+        layers = self.targets()
+        target = layers[self.layer % len(layers)] if layers else None
+        if remove:
+            if not target:
+                return
+            if target == "Height" and self.layer:
+                if self.heights[self.cursor] == 1 or layers[0].startswith(study_equipment.BRUSH_PREFIX):
+                    self.itemconfigure("info",text="Remove supported items before lowering this bay.")
+                    return
+            self.layer = 0
+            self.paint(*self.cursor, True, target=target)
+        elif target and target.startswith(study_equipment.BRUSH_PREFIX):
+            index,(px,py,_,_) = study_equipment.piece_at(self.study,*self.cursor)
+            self.pick(index)
+            if event:
+                self.press = event.x,event.y,index,(self.cursor[0]-px,self.cursor[1]-py)
+            elif self.on_inspect:
+                self.on_inspect(index)
+        else:
+            if self.picked:
+                self.pick(None)
+            if self.layer and layers and layers[0].startswith(study_equipment.BRUSH_PREFIX) and self.brush in ("Height","Clear"):
+                self.itemconfigure("info",text="Move the equipment before changing its support.")
+                return
+            done = self.paint(*self.cursor,False)
+            if event is not None and self.stroke_brush():
+                self.stroke, self.stroke_open = {self.cursor}, bool(done)
+                if done is False:
+                    self.stroke_blocked[self.cursor] = "refused"
+                    self.draw_stroke_blocked()
+        self.describe()
+
     def describe(self):
         x,y = self.cursor
         ox,oy,p = self.grid_box
         self.delete("hover")
         self.create_rectangle(ox+x*p,oy+y*p,ox+(x+1)*p,oy+(y+1)*p,outline="#70e0c3",width=2,tags="hover")
-        ghost = self.drag_ghost() or self.equipment_ghost()
-        here = study_equipment.piece_at(self.study, x, y) if self.kit else None
+        layers = self.targets()
+        target = layers[self.layer % len(layers)] if layers else None
+        here = study_equipment.piece_at(self.study, x, y) if target and target.startswith(study_equipment.BRUSH_PREFIX) else None
+        ghost = self.drag_ghost() or (None if here else self.equipment_ghost())
+        if here and not self.drag:
+            self.outline_piece(here[1],"hover")
         piece = None
         if here:
             _, (px, py, pid, _turn) = here
             piece = study_equipment.piece_label(pid) + (f" (no longer fits: {self.bad_pieces[(px, py, pid)]})"
                                                         if (px, py, pid) in self.bad_pieces else "")
-        info = [ghost, f"{x+1}, {y+1}",f"{self.heights.get(self.cursor,0)} floors", piece,
-                None if self.cursor in self.heights else self.yard.get(self.cursor,"Ground"),
+        action = "RMB: lower 1 floor" if target == "Height" else f"RMB: remove {piece or target}" if target else ""
+        if len(layers)>1:
+            action += " (Tab cycles)"
+        if self.through and study_equipment.piece_at(self.study, x, y):
+            action = f"Shift: through the piece · LMB {self.through_result()} · " + action
+            self.create_rectangle(ox+x*p+4,oy+y*p+4,ox+(x+1)*p-4,oy+(y+1)*p-4,outline=ICON,dash=(2,2),tags="hover")
+        info = [ghost, action, f"{x+1}, {y+1}",f"{self.heights.get(self.cursor,0)} floors",
+                self.yard_text(self.cursor),
+                "Locked" if self.cursor in self.locks else None,
                 self.props.get(self.cursor),self.zones.get(self.cursor),
                 ", ".join(r[2] for r in self.lights.get(self.cursor,()))]
         self.itemconfigure("info",text="  ·  ".join(filter(None,info)))
+        if self.on_hover:
+            self.on_hover(self.cursor, action)
+
+    def yard_text(self, cell):
+        """Region fill, area and holes, or why an open bay is held at Ground."""
+        if cell in self.heights:
+            return None
+        if cell in self.yard_held:
+            return self.yard_held[cell]
+        region = self.yard_region.get(cell)
+        if region is None:
+            return "Ground"
+        holes = len(region["holes"])
+        return (f"{region['fill']} · {region['area_m2']} m² region" +
+                (f" · {holes} hole{'s' if holes != 1 else ''}" if holes else ""))
 
     def hover(self,event):
         cell = self.cell(event)
+        through = bool(getattr(event, "state", 0) & 0x1)
+        if through != self.through:
+            self.through, self.layer = through, 0
         if cell is not None:
+            if cell != self.cursor:
+                self.layer = 0
             self.cursor = cell
             self.describe()
+        else:
+            self.delete("hover")
 
     def draw_bay_lights(self, x, y):
         """Authored lights: dots in their own colour along the top edge of one bay (own tag)."""
@@ -398,6 +691,15 @@ class PlanCanvas(tk.Canvas):
         return bays
 
     def click(self,event):
+        if self.on_wall_pick and event.num == 1:
+            cell = self.cell(event)
+            if cell is not None:
+                ox, oy, p = self.grid_box
+                x, y = cell
+                dx, dy = (event.x-ox)/p-x, (event.y-oy)/p-y
+                side = min(range(4), key=lambda i: (1-dx, 1-dy, dx, dy)[i])
+                self.on_wall_pick(x, y, side)
+            return
         if self.strike_mode and self.on_strike:
             ox,oy,p = self.grid_box
             xm,ym = (event.x-ox)/p*4,(event.y-oy)/p*4
@@ -406,32 +708,52 @@ class PlanCanvas(tk.Canvas):
                 self.on_strike(round(xm,1),round(ym,1),event.num==3)
             return
         cell = self.cell(event)
-        if cell is None and event.num == 3 and self.on_drop_tool:
-            self.on_drop_tool()  # right click off the grid steps out of the tool
+        if cell is not None and event.num == 1 and getattr(event, "state", 0) & 0x4 and self.on_select_toggle:
+            # Ctrl+click adds or removes a bay from the shared selection; never paints.
+            self.focus_set()
+            self.cursor = cell
+            self.on_select_toggle(cell)
+            self.describe()
             return
         if cell is not None:
             self.focus_set()
+            if cell != self.cursor:
+                self.layer = 0
             self.cursor = cell
-            here = study_equipment.piece_at(self.study, *cell) if self.kit and event.num == 1 else None
-            if here and getattr(self, "brush", "").startswith(study_equipment.BRUSH_PREFIX):
-                # Left press on a placed piece with an equipment brush picks it up instead of placing.
-                index, (px, py, _pid, _turn) = here
-                self.drag = index, (cell[0] - px, cell[1] - py)
-            else:
-                self.paint(*cell, event.num==3)
-            self.describe()
+            self.through = bool(getattr(event, "state", 0) & 0x1)
+            if self.stroke_blocked:
+                self.stroke_blocked = {}
+                self.draw_stroke_blocked()
+            self.activate(event.num==3,event)
 
     def key(self,event):
+        if self.strike_mode:
+            return
+        if event.keysym in ("Shift_L", "Shift_R"):
+            # Keyboard paint-through: hold Shift, then Space, Enter or Delete.
+            self.through, self.layer = True, 0
+            self.describe()
+            return
+        self.through = bool(getattr(event, "state", 0) & 0x1)
+        letter = event.keysym.lower() if len(event.keysym) == 1 else ""
+        if letter in self.brush_keys and self.on_brush_key and not (getattr(event, "state", 0) & 0x4):
+            self.on_brush_key(self.brush_keys[letter])
+            return "break"
         dx,dy = {"Left":(-1,0),"Right":(1,0),"Up":(0,-1),"Down":(0,1)}.get(event.keysym,(0,0))
+        if dx or dy:
+            self.layer = 0
         self.cursor = (min(self.study.width-1,max(0,self.cursor[0]+dx)),
                        min(self.study.depth-1,max(0,self.cursor[1]+dy)))
-        if event.keysym in ("r","R") and self.on_rotate:
+        if not self.lighting_mode and event.keysym in ("r","R") and self.on_rotate:
             self.on_rotate()
-        if event.keysym in ("f","F") and self.on_finish:
+        if not self.lighting_mode and event.keysym in ("f","F") and self.on_finish:
             self.on_finish(*self.cursor)
+        if not self.lighting_mode and event.keysym in ("l","L") and self.on_lock:
+            self.on_lock(*self.cursor)
         if event.keysym == "Escape":
             self.cancel()
             return
         if event.keysym in ("space","Return","Delete","BackSpace"):
-            self.paint(*self.cursor,event.keysym in ("Delete","BackSpace"))
+            self.activate(event.keysym in ("Delete","BackSpace"))
+            return "break"
         self.describe()

@@ -347,7 +347,7 @@ impl<'a> Facade<'a> {
     /// PK-5: one placed kit piece. Base is the roof when every bay under it is built to one
     /// height, else grade. The five starter pieces keep their prop silhouettes; every other piece
     /// draws its primitive recipe as boxes. Body colour: resolved module, else damage class.
-    fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>, dim: f32) {
+    fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>, dim: f32, coarse: bool) {
         let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
         let under: Vec<u32> = (0..d)
             .flat_map(|j| (0..w).map(move |i| (p.x + i, p.y + j)))
@@ -365,7 +365,28 @@ impl<'a> Facade<'a> {
             return;
         }
         let body = module.unwrap_or_else(|| kit_rgb(p.piece.damage));
-        for b in equipment_kits::piece_boxes(&p.piece, p.turn) {
+        let boxes = equipment_kits::piece_boxes(&p.piece, p.turn);
+        if coarse && !boxes.is_empty() {
+            let mut bounds = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+            let mut height: f32 = 0.;
+            for b in &boxes {
+                bounds[0] = bounds[0].min(b.rect[0]);
+                bounds[1] = bounds[1].min(b.rect[1]);
+                bounds[2] = bounds[2].max(b.rect[2]);
+                bounds[3] = bounds[3].max(b.rect[3]);
+                height = height.max(b.z[1]);
+            }
+            let (lo, hi) = self.rect(
+                p.x as f32 + bounds[0] / BAY_M,
+                p.y as f32 + bounds[1] / BAY_M,
+                p.x as f32 + bounds[2] / BAY_M,
+                p.y as f32 + bounds[3] / BAY_M,
+            );
+            column(buf, lo.x, lo.y, hi.x, hi.y, base, base + height * self.upm,
+                shade(body, dim, 1.), shade(body, dim * 0.8, 1.));
+            return;
+        }
+        for b in boxes {
             let (lo, hi) = self.rect(
                 p.x as f32 + b.rect[0] / BAY_M,
                 p.y as f32 + b.rect[1] / BAY_M,
@@ -421,6 +442,7 @@ impl<'a> Facade<'a> {
         night: f32,
         supply: PowerLightState,
         phase: SiteConstructionPhase,
+        coarse: bool,
     ) {
         let mask = &self.package.masks[match supply {
             PowerLightState::Powered => 0,
@@ -470,7 +492,7 @@ impl<'a> Facade<'a> {
             for p in &self.package.equipment {
                 let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
                 if tiles.contains(&tile) && damage.get(&tile).copied().unwrap_or(1.) >= 0.999 {
-                    self.draw_piece(buf, p, &floors, dim);
+                    self.draw_piece(buf, p, &floors, dim, coarse);
                 }
             }
         }
@@ -671,6 +693,7 @@ mod tests {
             0.,
             PowerLightState::Powered,
             SiteConstructionPhase::Operational,
+            false,
         );
         buf
     }
@@ -795,6 +818,20 @@ mod tests {
     }
 
     #[test]
+    fn coarse_equipment_keeps_height_and_reduces_geometry() {
+        let pkg = with_equipment(&[("fired_heater", 2, 0, 1)]);
+        let f = facade(&pkg, 0);
+        let piece = &pkg.equipment[0];
+        let mut fine = MeshBuf::default();
+        let mut coarse = MeshBuf::default();
+        f.draw_piece(&mut fine, piece, &HashMap::new(), 1., false);
+        f.draw_piece(&mut coarse, piece, &HashMap::new(), 1., true);
+        assert!(!coarse.positions.is_empty());
+        assert!(coarse.positions.len() < fine.positions.len());
+        assert!((top_of(&coarse) - top_of(&fine)).abs() < 1e-5);
+    }
+
+    #[test]
     fn ground_piece_stands_on_grade_inside_its_rotated_footprint_for_every_turn() {
         // Flare stack (1x1, 45 m) on open bay (0, 0); heater (2x3) turned once at (2, 0) -> 3x2.
         let pkg = with_equipment(&[("flare_stack", 0, 0, 0), ("fired_heater", 2, 0, 1)]);
@@ -912,7 +949,7 @@ mod tests {
         assert!(above_roof(&draw(&facade(&door, 0), &footprint(0), &HashMap::new())).is_empty());
         // Unfinished shells carry no equipment.
         let mut buf = MeshBuf::default();
-        facade(&pkg, 0).draw(&mut buf, &footprint(0), &HashMap::new(), 1., 0., PowerLightState::Powered, SiteConstructionPhase::UnderConstruction);
+        facade(&pkg, 0).draw(&mut buf, &footprint(0), &HashMap::new(), 1., 0., PowerLightState::Powered, SiteConstructionPhase::UnderConstruction, false);
         assert!(above_roof(&buf).is_empty());
     }
 
@@ -1017,6 +1054,59 @@ mod tests {
             assert!(boxes.iter().filter(|b| b.min != pick.min).all(|b| (b.hi - low).abs() < 1e-6));
             // Boxes outside the owned tiles drop out.
             assert!(f.pick_boxes(|t| t != tile).iter().all(|b| b.min.floor().as_ivec2() != tile));
+        }
+    }
+
+    // ---- D1 Damage under the PK-0 origin rule ----
+
+    /// Positions the tank adds over the bare package for the same tiles and damage.
+    fn tank_extra(pkg: &StudioPackage, bare: &StudioPackage, turns: u8, finishes: &BTreeMap<String, [Vec2; 4]>, tiles: &HashSet<IVec2>, damage: &HashMap<IVec2, f32>) -> usize {
+        let mut f = facade(pkg, turns);
+        f.finishes = finishes;
+        let with = draw(&f, tiles, damage).positions.len();
+        let without = draw(&facade(bare, turns), tiles, damage).positions.len();
+        with - without
+    }
+
+    #[test]
+    fn damage_follows_the_origin_rule_intact_partial_origin_distal_and_repaired() {
+        // Bullet tank (1x3) turned once = 3x1 bays from (2, 0): bays 2..3 in tile 0, bay 4 in
+        // tile 1. The origin (corner) bay is (2, 0).
+        let pkg = with_equipment(&[("bullet_tank", 2, 0, 1)]);
+        assert_eq!(pkg.equipment.len(), 1, "the shared placement check accepts it");
+        let bare = with_equipment(&[]);
+        let finished = BTreeMap::from([("paint_white_vessel_01".to_owned(), [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y])]);
+        for turns in 0..4u8 {
+            let f = facade(&pkg, turns);
+            let origin = f.cell_min(2, 0).floor().as_ivec2();
+            let distal = f.cell_min(4, 0).floor().as_ivec2();
+            assert_ne!(origin, distal, "turn {turns}: the tank crosses a tile boundary");
+            let tiles = footprint(turns);
+            let intact = tank_extra(&pkg, &bare, turns, &NO_FINISHES, &tiles, &HashMap::new());
+            assert!(intact > 0, "turn {turns}: intact tank draws");
+            // Partial damage on the origin tile hides the piece.
+            let partial = HashMap::from([(origin, 0.5)]);
+            assert_eq!(tank_extra(&pkg, &bare, turns, &NO_FINISHES, &tiles, &partial), 0, "turn {turns}: partial origin");
+            // Origin destroyed (tile gone) hides it.
+            let mut gone = tiles.clone();
+            gone.remove(&origin);
+            assert_eq!(tank_extra(&pkg, &bare, turns, &NO_FINISHES, &gone, &HashMap::new()), 0, "turn {turns}: origin gone");
+            // Distal tile destroyed: the adopted origin rule keeps the whole piece (no staged look).
+            let distal_hit = HashMap::from([(distal, 0.0)]);
+            assert_eq!(tank_extra(&pkg, &bare, turns, &NO_FINISHES, &tiles, &distal_hit), intact, "turn {turns}: distal");
+            // Repaired: back to full health draws exactly the intact mesh.
+            let repaired = HashMap::from([(origin, 1.0)]);
+            assert_eq!(tank_extra(&pkg, &bare, turns, &NO_FINISHES, &tiles, &repaired), intact, "turn {turns}: repaired");
+            // Finish (and turn = camera view) never change whether the piece shows: visibility
+            // reads only owned tiles and their health. Draw takes `&self` and writes only the
+            // mesh buffer, so presentation inputs cannot raise a gameplay incident.
+            assert!(tank_extra(&pkg, &bare, turns, &finished, &tiles, &HashMap::new()) > 0);
+            assert_eq!(tank_extra(&pkg, &bare, turns, &finished, &tiles, &partial), 0);
+            assert_eq!(
+                draw(&f, &tiles, &partial).positions,
+                draw(&f, &tiles, &partial).positions,
+                "deterministic for the same inputs"
+            );
         }
     }
 }

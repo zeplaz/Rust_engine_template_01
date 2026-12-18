@@ -23,6 +23,7 @@
         (tag: "Oil", class: "Liquid", consumers: ["Plant", "Depot"], notes: "Petroleum chain crude"),
         (tag: "Fuel", class: "Liquid", consumers: ["Front", "Formation", "Depot", "Construction"], notes: "Catalog spelling; front draw"),
         (tag: "Labour", class: "Personnel", consumers: ["Plant"], notes: "FacilityInputs synonym; not order-sim draw"),
+        (tag: "Rubble", class: "Bulk", consumers: ["Depot"], notes: "RUIN-1: cleared from ruins, tipped at depots"),
         (tag: "Electricity", class: "Bulk", consumers: ["Plant"], notes: "Semantic only — FacilityInputs power, not cargo loop"),
 
         // --- Front sustainment aggregates ---

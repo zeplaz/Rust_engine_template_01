@@ -526,6 +526,9 @@ mod tests {
             catalog_id: None,
             placement: None,
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         app.world_mut().write_message(CommitConstructionSiteEvent {
             site_id: SiteId::UNASSIGNED,
@@ -537,6 +540,9 @@ mod tests {
             catalog_id: None,
             placement: None,
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         app.update();
         let recorded = app.world().resource::<AiConstructionIntent>();

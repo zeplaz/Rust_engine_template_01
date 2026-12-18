@@ -360,6 +360,9 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
                     catalog_id: Some("freight_yard_v1".into()),
                     placement: None,
                     start_built: false,
+                    package_revision: 0,
+                    recall_from: None,
+                    recall_reason: None,
                 });
             }
             let track = |y: IVec2| y.as_vec2() + Vec2::new(4.0, 4.5);

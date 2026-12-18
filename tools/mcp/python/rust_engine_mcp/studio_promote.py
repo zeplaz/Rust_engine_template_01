@@ -6,11 +6,13 @@ import json
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 from PIL import Image
 
 from .paths import repo_root
+from . import study_export_extent as extent_mod
 
 
 def _check_png(path: Path, size: tuple[int, int] | None = None) -> None:
@@ -135,6 +137,38 @@ def install(export: str | Path, catalog_id: str) -> tuple[Path, dict | None]:
 
     Returns the package directory and the `studio_tags` change ({"before", "after"}) or None.
     """
+    result = install_report(export, catalog_id)
+    return result["package"], result["studio_tags"]
+
+
+def _rename(source: Path, destination: Path, attempts: int = 5) -> None:
+    """Atomic folder move. Windows scanners briefly lock fresh files, so retry a few times."""
+    for attempt in range(attempts):
+        try:
+            source.rename(destination)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.05 * (attempt + 1))
+
+
+def _catalog_tiles(row_path: Path):
+    try:
+        row = json.loads(row_path.read_text(encoding="utf-8"))
+        return [int(row["building_size_x"]), int(row["building_size_y"])]
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def install_report(export: str | Path, catalog_id: str) -> dict:
+    """``install`` with the full promotion result.
+
+    Keys: ``package``, ``studio_tags``, ``extent`` (lot, exported origin, padding, tile mask,
+    reserved open areas, dropped margin rows), ``limits`` (game limits and violations),
+    ``catalog_tiles`` and ``fits_catalog`` (canonical tiles against the row's building size).
+    The package is written in canonical coordinates (study_export_extent).
+    """
     source = Path(export)
     root = repo_root()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", catalog_id):
@@ -145,17 +179,29 @@ def install(export: str | Path, catalog_id: str) -> tuple[Path, dict | None]:
     if not source.name.startswith("study_") or not source.is_dir():
         raise ValueError("Choose the study_* directory from a Studio Building export")
 
+    recipe = source/"recipe.json"
+    if recipe.is_file():
+        unsupported = extent_mod.recipe_studio_only(json.loads(recipe.read_text(encoding="utf-8")))
+        if unsupported:
+            raise ValueError("Local wall finishes, openings and signs have no game reader. "
+                             + extent_mod.studio_only_reason(unsupported))
     layout_path = source/"building_bays.json"
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     if layout.get("schema") != "artist_bays_v1" or not layout.get("cells"):
         raise ValueError("Invalid artist_bays_v1 building layout")
     check_yard(layout)
+    extent = extent_mod.extent_from_layout(layout)
+    limits = extent_mod.limits_report(extent, equipment_review=layout.get("equipment_review") or ())
+    if not limits["ok"]:
+        first = next(v for v in limits["violations"] if v["blocks_export"])
+        raise ValueError(f"{first['id']}: {first['reason']} at {first['at']}")
+    layout, notes = extent_mod.canonical_layout(layout, extent)
     shares = catalog_tag_shares(layout)
     emission = layout["emission"]
     mask_size = (len(layout["cells"]), 4 * max(cell["floors"] for cell in layout["cells"]) + 1)
     if emission["lamp_row"] != mask_size[1] - 1:
         raise ValueError("Invalid lamp row in Studio emission layout")
-    files = [layout_path]
+    files = []
     for state in ("powered", "brownout", "off"):
         name = f"emission_{state}.png"
         if emission["maps"].get(state) != name:
@@ -177,9 +223,14 @@ def install(export: str | Path, catalog_id: str) -> tuple[Path, dict | None]:
         package.mkdir()
         for path in files:
             shutil.copyfile(path, package/path.name)
+        (package/layout_path.name).write_text(json.dumps(layout, indent=2), encoding="utf-8")
         write_frontage(layout, package)
-        package.rename(destination)
-    return destination, update_catalog_tags(row_path, shares)
+        _rename(package, destination)
+    catalog_tiles = _catalog_tiles(row_path)
+    return dict(package=destination, studio_tags=update_catalog_tags(row_path, shares),
+                extent=extent_mod.promotion_summary(extent, notes), limits=limits,
+                catalog_tiles=catalog_tiles,
+                fits_catalog=None if catalog_tiles is None else catalog_tiles == list(extent.tiles))
 
 
 def main() -> int:
@@ -188,10 +239,17 @@ def main() -> int:
     parser.add_argument("catalog_row", help="Building catalog row ID")
     args = parser.parse_args()
     try:
-        destination, change = install(args.export, args.catalog_row)
+        result = install_report(args.export, args.catalog_row)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
+    destination, change, extent = result["package"], result["studio_tags"], result["extent"]
     print(destination)
+    print(f"exported origin {extent['origin']} (lot bays), padding {extent['padding']}, "
+          f"{extent['tiles'][0]} x {extent['tiles'][1]} tiles, {extent['occupied_tiles']} occupied")
+    if result["fits_catalog"] is False:
+        print(f"{args.catalog_row}: catalogue size {result['catalog_tiles']} differs from the exported tiles")
+    for row in result["limits"]["violations"]:
+        print(f"{row['id']}: {row['reason']} {row['at']}")
     if change is None:
         print(f"{args.catalog_row}: studio_tags unchanged")
     else:

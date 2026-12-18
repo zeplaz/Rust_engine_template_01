@@ -94,10 +94,46 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 30](#wave-30) · Command Studio single-player packages · CSP-PRICE, CSP-LIVE, CSP-SAVE, CSP-RIGHTS
 - [Wave 31](#wave-31) · Build menu and trade contracts · CSP-MENU, CSP-TRADE, CAT-7
 - [Wave 32](#wave-32) · Requests and network (later) · CSP-REQ, CSP-NET
+- [Wave 33](#wave-33) · Ruins and rubble clearing · RUIN-1
 
 ## Wave 1
 
 Power ownership and independent checks
+
+### [ART-AUTHOR] Protect Plan, integrate Roles and Materials, and restore draft navigation
+- **Track:** B | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
+- **2026-12-18 follow-up.** Persistent Plan highlights, plan and draft wall selection, freehand signs and revision-checked promotion. At 1280×720 and 150% the extra action row keeps Undo reachable but reduces the preview height. Check that a role discrepancy returns to the same court and changing a finish leaves its entrance usable. Six scale captures in debug_runs/studio_scaling. [Run notes](handoff/artist_v2_handoff.md#integration-results)
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite`, `tools/mcp/python/rust_engine_mcp`, `tools/mcp/python/tests`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs` → `pub fn props(`
+- **Hard Constraints (Bevy 0.20):** P0. Preserve adopted PK-0, PAR and SEI contracts. Use a copy of the staged project.
+- **Acceptance & Verification Gate:** Walk all eight [authoring workstreams](plan_artist_workflow_v2.md#pickup-order). Keep the plan on resize, role changes and return from all 15 destinations. Verify brush persistence, rotated picking, courtyard extent, finish and sign round trips, and facade section identity. Keep PK-2 and PK-9 edits serialized.
+- **Design direction 12-18:** Verify the [toolboxes, layout and refresh checks](plan_artist_workflow_v2.md#toolboxes-and-layout) with the refinery. Record timings, scaling captures and all 15 return paths.
+- **Design review:** Show conflicts before committing. Preserve usable gaps even where a rectangle would be simpler. Check the [refinery scenario](plan_artist_review_v2.md#one-acceptance-scenario).
+- **Verification 12-18:** 161 tests passed with Python 3.14 pytest -q -rs under tools/mcp/python/tests covering study_*, design_lab*, design_study*, material_studio*, game_test*, studio_navigation, studio_windows, studio_promote*, studio_outlets* and plan_canvas*. Tcl runtime copied to ignored debug_runs for widget tests. Named destinations and back navigation checked programmatically. Catalog editors still operate separately. Local wall finishes persist and render in Studio. Game installation refuses unsupported overrides. Full destination-by-destination visual review and runtime wall reader remain open.
+
+- **Code 12-18 (artist v2):** Passes A–D landed uncommitted; see [handoff](handoff/artist_v2_handoff.md) for evidence and the remaining integration, acceptance and combined test round.
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- studio footprint placement_tiles
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [ART-PLACE] Resolve game placement from authored occupied cells
+- **Track:** B | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
+- **2026-12-18 follow-up.** Wrapped Studio/placement subset passed 279 tests across all filters. Preserve open courts and allow cancellation before commitment. Check the highlighted blocked entrance against the committed mask and verify the same court remains accessible after reload. [Run notes](handoff/artist_v2_handoff.md#integration-results)
+- **Subsystem Scope:** `src/construction/preview_commit_guard.rs` | **Edit Scope:** `src/construction/preview_commit_guard.rs`, `src/construction/build_interaction.rs`, `src/construction/checked_site_commit.rs`, `src/strategic/site/validation.rs`
+- **Contract / Entry Points:** `src/construction/preview_commit_guard.rs` → `pub fn placement_tiles(`
+- **Hard Constraints (Bevy 0.20):** P0. Preserve adopted PK-0, PAR and SEI contracts. Use a copy of the staged project.
+- **Acceptance & Verification Gate:** Follow [game parity](plan_artist_parity_v2.md#ordered-integration). Compare all eight poses across preview, commit and reload with a hollow refinery. Keep yard access and ports clear. Check cost, role, damage and revision against PAR-0. Track any unsupported refit or schema change separately.
+- **Design direction 12-18:** Use the [four-layer boundaries](plan_artist_parity_v2.md#operating-roles-after-placement) to distinguish placement, role compatibility, installed capacity and measured output. Record unsupported game readers separately.
+- **Design review:** Show conflicts before committing. Preserve usable gaps even where a rectangle would be simpler. Check the [refinery scenario](plan_artist_review_v2.md#one-acceptance-scenario).
+- **Verification 12-18:** Wrapped cargo test -p proc_A_dine01 --lib -- studio equipment_kit footprint building_definitions site_upgrade placement_tests preview_commit_guard site::validation passed 113, failed 0. Covers sparse road, slope, water and occupancy. Unrelated warnings in dam_look.rs and formation_view.rs. Direct unchecked events, full asymmetric save/reload, equipment health and modular refit remain outside this evidence.
+- **Playcheck 12-18:** Wrapped playcheck.py --scene studio --ticks 200 --min-secs 20 --frame 150 without fixture (085720) scored 52 pass, 8 fail (construction, economy and weather), 49 skip. With --no-build and RUST_ENGINE_STUDIO_PLOT plus RUST_ENGINE_STUDIO_MASSING from game_test.prepare (p0_asymmetric_refinery/run_hwn9okaw, quarter turn, fired heater), 085805 scored 60 pass, 0 fail, 49 skip. Engine loaded 60 bays, texture and 1/1 piece. Powered and short states observed. Catalog copies still report 3x3. This does not prove variant save or equipment-driven production. Wrapper CIM unavailable, checked free RAM separately before launching.
+
+- **Code 12-18 (artist v2):** Passes A–D landed uncommitted; see [handoff](handoff/artist_v2_handoff.md) for evidence and the remaining integration, acceptance and combined test round.
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- studio footprint placement_tiles
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
 
 ### [LOG-HUD-TOGGLE] Make the bottom Logistics tab open and close its window
 - **Track:** C | **Wave:** 1 | **Status:** [REVIEW] | **Depends On:** None
@@ -124,6 +160,32 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [ART-CELL-ROUND] Decide how 4 m bays become game cells on mixed tiles
+- **Track:** A | **Wave:** 1 | **Status:** [PROPOSED] | **Depends On:** None
+- **Decision needed:** Recommend conservative rounding: a tile with any structural bay is occupied; a tile with only yard, court or door-approach bays is reserved-open (walkable, not buildable by others, not counted in cost); origin is the lot's south-west bay after the export offset from `studio_promote.py`; rounding happens once in the variant mask and every reader (preview, commit, AI siting, pathing, demolition) reads that mask. Sources: [parity decisions](plan_artist_parity_v2.md#decisions-for-review-before-changing-contracts) row 1, [workflow game boundary](plan_artist_workflow_v2.md#equipment-and-game-meaning), `building_definitions.rs` → `read_studio_variant`.
+- **Subsystem Scope:** `src/construction/preview_commit_guard.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/preview_commit_guard.rs`, `src/construction/building_definitions.rs` → `pub fn placement_tiles(`, `fn read_studio_variant(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Construction and pathing owners agree. No second footprint on the role. Never fill holes with the bounding box.
+- **Acceptance & Verification Gate:** Record the rule, the reserved-open representation and the pathing reader. Smallest test: an L refinery with a mixed courtyard tile at four turns gives identical occupied and reserved sets in preview, commit and reload. Play check: walk through the court and fail to place a neighbour on it.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [ART-WALL-READ] Decide the game reader for local wall sections and signs
+- **Track:** A | **Wave:** 1 | **Status:** [PROPOSED] | **Depends On:** None
+- **Decision needed:** Under PAR-SCHEMA, recommend an optional `wall_sections` package key under the adopted PAR-SCHEMA limits file: rows `(x, y, storey, face, style, material, sign_ref)` in model coordinates, read by `studio_facade.rs` after the base facade, absent = today; signs as atlas references only (no runtime fonts). Until adopted, Studio keeps them Studio-only and installs a compatible copy. Sources: [Damage and Materials](plan_artist_workflow_v2.md#damage-and-materials), [parity Facade and signs row](plan_artist_parity_v2.md#where-the-layout-loses-authority), `study_wall_finish.py`.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs` → `fn load(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Presentation only. One atlas. Old packages unchanged.
+- **Acceptance & Verification Gate:** Record key, limits, fallback and damage visibility. Smallest test: a package with one section and one sign round-trips Studio → package → reader with identical face IDs at four turns.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
@@ -998,6 +1060,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [PAR-0] Map every Studio ↔ engine path and feature reader
 - **Track:** C | **Wave:** 5 | **Status:** [OPEN] | **Depends On:** None
+- **2026-12-18 follow-up.** Six refinery model tests exercise rotation, edits, access, export, damage and rollback. Fire integrity and water depth are separate site readings. Neither is evidence of blast tile loss. Check that the player can distinguish a flooded yard from destroyed equipment before revising the layout. Runtime throughput and wall readers remain decision-gated. [Run notes](handoff/artist_v2_handoff.md#integration-results)
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/python/rust_engine_mcp/game_test.py` → `pub(super) fn refresh_packages(`
 - **Hard Constraints (Bevy 0.20):** Read-only. Report into the parity plan through the integrator. No code edits.
@@ -1100,6 +1163,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [PK-5] Draw Studio equipment and connectors in game
 - **Track:** B | **Wave:** 6 | **Status:** [PARTIAL] | **Depends On:** PK-0, SEI-6P
+- **2026-12-18 follow-up.** Below 24 px/tile, simplify non-starter equipment to a single volume. This preserves height and footprint while reducing detail. Check that zooming across the band restores detail and never restores a destroyed origin. Geometry and hazard tests passed in the 279-test run. Connector and GLB work remains open. [Run notes](handoff/artist_v2_handoff.md#integration-results)
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_facade.rs`, `src/render/pixel_world/layers.rs`
 - **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/layers.rs` → `pub(crate) fn emitter_props(&self, id: &str) -> Option<Vec<(u32, u32, u32, String)>>`, `fn push_ad_building_props(`
 - **Hard Constraints (Bevy 0.20):** Presentation only. One draw path: GLB from `ProceduralModuleRegistry`, else primitive recipe, else proxy. Outlets merge into the FB-5 table, keyed by catalog and outlet ID. No global schedule or FlatBuffers edits.
@@ -1416,6 +1480,45 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [ART-DMG-TIER] Decide staged equipment damage beyond the origin rule
+- **Track:** A | **Wave:** 7 | **Status:** [PROPOSED] | **Depends On:** PK-0
+- **Decision needed:** Recommend derived visual tiers (intact ≥ 0.999, impaired ≥ 0.5, wrecked > 0, removed) from the minimum health of the tiles under the piece, keeping the PK-0 origin rule for removal and incidents. Presentation only; no per-part health or save change. Sources: [workflow damage](plan_artist_workflow_v2.md#damage-and-materials), [parity damage](plan_artist_parity_v2.md#decisions-for-review-before-changing-contracts), `studio_facade.rs` → `draw_piece`.
+- **Subsystem Scope:** `src/render/pixel_world/studio_facade.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_facade.rs` → `fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece,`
+- **Hard Constraints (Bevy 0.20):** Design gate. PK-0 amendment. Simulation owns health and incidents; pixels never infer production loss.
+- **Acceptance & Verification Gate:** Record tier thresholds and fallback art. Smallest test: a distal strike on a two-bay tank shows impaired in Studio preview and game; an origin strike removes it in both.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [ART-OPS-LIMIT] Decide the per-stage limiting-output readout
+- **Track:** A | **Wave:** 7 | **Status:** [PROPOSED] | **Depends On:** PK-7
+- **Decision needed:** Recommend that the economy owner publishes, per site and recipe, supply, staffed capacity, usable power and output room in recipe batches per tick on an immutable view; the plant card names the tightest bound and equally limiting stages; missing samples show unavailable, never zero. Sources: [operating roles](plan_artist_parity_v2.md#operating-roles-after-placement), PK-7.
+- **Subsystem Scope:** `src/gui/hud/plant_info_card.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/gui/hud/plant_info_card.rs` → `pub fn sync_facility_info_card_system(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Sim → View → UI. UI issues requests only. No throughput from decoration.
+- **Acceptance & Verification Gate:** Record owner, units and window. Smallest test: the disconnect/restore/fill/clear refinery experiment shows the limiting stage matching delivered fuel at each step.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [ART-TILE-LIMIT] Decide whether to raise the 6×6 tile limit
+- **Track:** A | **Wave:** 7 | **Status:** [PROPOSED] | **Depends On:** None
+- **Decision needed:** Recommend keeping 6×6 until an audit of fixed-size arrays, rotations, placement cost, AI search, pathfinding, utilities, serialization and render culling is recorded; then raise through the PAR-SCHEMA limits file only. Sources: [ordered integration item 3](plan_artist_parity_v2.md#ordered-integration).
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs` → `fn read_studio_variant(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Old definitions stay readable.
+- **Acceptance & Verification Gate:** Record the audit table. Smallest test: a 7-tile variant is rejected with its size today and accepted after the change with every listed reader covered.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
@@ -1912,6 +2015,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/construction/site_upgrade.rs`, `src/gui/hud/plant_info_card.rs` → `pub fn validate_powerhouse_upgrade(`, `pub fn powerhouse_bill(from: &str, to: &str, registry: &BuildingDefinitionRegistry) -> Vec<WorksMaterial>`, `pub fn execute_site_upgrade_requests_system(`, `pub fn sync_facility_info_card_system(`
 - **Hard Constraints (Bevy 0.20):** One funnel: a refit is a `SiteUpgradeRequest` drained by `execute_site_upgrade_requests_system`, like the powerhouse upgrade; UI only sends the request. Load never changes a site's revision here (recall on load is CSP-SAVE-REV; withdrawn art is PAR-REVDRAW). PAR-PKG dependency dropped 2026-12-17: refit needs revision ids, not the crate. ≤ 8 params per system. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Per the [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17) rule 4. Generalise the powerhouse path: the target lookup in `validate_powerhouse_upgrade` becomes a refit target list (the newest `published` revision of the site's variant, a sibling variant of the same role with identical footprint cells, or a `retired` variant's `replaced_by`); withdrawn and recalled revisions are never targets. Under the [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17): a target with the **same profile** is a look update, free and immediate (only `package_revision` changes, no works); a target with a **different profile** is the works order below. Bill from `powerhouse_bill` (cost difference, minimum 1; the construction owner may add a minimum refit share); `complete_site_upgrades_system` swaps the site's definition id. The info card lists the change (looks, power, workers, doors) and the bill before commit, shows "revision n available" on outdated sites, "art updated: revision n withdrawn (reason)" on a withdrawn pin, and the `SiteRecallNote` after a recall. Tests: a same-profile refit changes only the look, at no cost; a refit to a new profile moves power with it; a different-footprint target is refused; withdrawn and recalled revisions are not offered; save mid-refit and load keeps the works; card text for available, withdrawn and recalled. Trade-off: a paid, visible update against silent drift. Play check: the [refit play check](plan_building_catalog_v1.md#design-review).
+- **Artist v2 12-18:** Modular refit from the [parity plan](plan_artist_parity_v2.md#ordered-integration) item 6 lands here: preview added and removed reservations, displaced connections, cost and downtime; reject a blocked refit atomically; keep the prior pinned revision and reservation set on failure.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_upgrade
@@ -3243,4 +3347,22 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib wire_format
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+## Wave 33
+
+Ruins and rubble clearing
+
+### [RUIN-1] Turn fully destroyed buildings into ruins that players clear with trucks
+- **Track:** B | **Wave:** 33 | **Status:** [IN CODE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/ruin.rs` | **Edit Scope:** `src/construction/ruin.rs`, `src/gui/hud/ruin_card.rs`, `src/render/pixel_world/ruin.rs`
+- **Contract / Entry Points:** `src/construction/ruin.rs` → `pub fn spawn_ruins_from_destroyed_sites_system(`, `pub fn drive_ruin_clearing_system(`, `pub fn dump_rubble_at_sinks_system(`
+- **Hard Constraints (Bevy 0.20):** A building (not a dam) that the demolish funnel removes with wreckage spawns one `Ruin` entity instead of a ground heap. Its rubble (t) is the concrete and steel built into it, or 20 t per tile without a bill. A ruin blocks transit only through `DebrisRouteBlockBook::ruins`, published from `RuinBook`. It is no logistics site until a player clears it. The Clear button sends `RuinClearRequest`. The ruin then becomes a `SiteRole::Ruin` site whose starting stock is its rubble. One one-off `Rubble` run goes to the owner's nearest depot, which tips the rubble on arrival. The ruin despawns when no rubble is on it or on a truck. Ruins and their clear orders persist in the destruction overlay.
+- **Design trade-off:** Agency: the player decides which ruins to clear and when, and pays for it in truck time. A ruin left standing keeps a street closed. Room: an uncleared ruin closes its footprint to roads and units. Clearing it reopens the space. Readability: the card shows what the building was and the tonnes left. The voxel pile shrinks as trucks load. Alternative rejected: keeping the DW-2 ground heap, which water and road systems poll every frame, with no clear order or progress.
+- **Acceptance & Verification Gate:** Unit and app tests cover the rubble bill, ruin spawn, gating of cancelled builds and dams, tile blocking and release, sink choice, the clear decision table, a real order-sim haul to despawn, depot tipping and the save round trip. **Play check:** blast a player building in PlayQuad and see a rubble pile that trucks route around. Click it and press Clear. Trucks haul it to the depot, the pile shrinks, and the tiles reopen when it is gone. **Remaining:** building placement is not yet refused on ruin tiles. No dedicated dump building exists (depots are the sink). The 2D map has no ruin marker.
+- **Verification 12-18:** Wrapped `cargo test --lib -- ruin destruction_overlay rubble debris_block` passed 42 (including `a_cleared_ruin_is_hauled_to_the_depot_and_despawns` and `destruction_write_then_hydrate_round_trip_across_apps` with a ruin). The full lib suite passed 3137 with 8 failures, all in `fire_visual_extract` (missing `SiteOperatingFrame` in `tick_exhaust_particles`). They are unrelated to this change. No playcheck has been run yet.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ruin
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
 ```

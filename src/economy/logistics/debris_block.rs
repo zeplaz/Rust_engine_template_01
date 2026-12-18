@@ -18,22 +18,31 @@ pub const DEBRIS_ROUTE_RUBBLE_M: f32 = 1.0;
 /// Crater depth (m) at which a road or rail tile is blocked.
 pub const DEBRIS_ROUTE_CRATER_M: f32 = 1.5;
 
-/// Tile keys (`t{x}_{z}`) impassable because the ground was heaped or dug out.
+/// Tile keys (`t{x}_{z}`) impassable because the ground was heaped or dug out, or a ruin stands
+/// on them (RUIN-1).
 #[derive(Resource, Clone, Debug, Default)]
 pub struct DebrisRouteBlockBook {
+    /// Ground rubble and craters ([`publish_debris_route_blocks_system`]).
     pub blocked: HashSet<String>,
+    /// Ruin footprints ([`publish_ruin_route_blocks_system`]).
+    pub ruins: HashSet<String>,
     pub revision: u64,
 }
 
 impl DebrisRouteBlockBook {
     #[must_use]
     pub fn blocks_key(&self, key: &str) -> bool {
-        self.blocked.contains(key)
+        self.blocked.contains(key) || self.ruins.contains(key)
     }
 
     #[must_use]
     pub fn blocks_tile(&self, x: i32, z: i32) -> bool {
-        self.blocked.contains(&format!("t{x}_{z}"))
+        self.blocks_key(&format!("t{x}_{z}"))
+    }
+
+    /// Every blocked tile key, ground debris and ruins alike.
+    pub fn blocked_keys(&self) -> impl Iterator<Item = &String> {
+        self.blocked.iter().chain(self.ruins.difference(&self.blocked))
     }
 }
 
@@ -100,6 +109,32 @@ pub fn publish_debris_route_blocks_system(
     if changed.is_empty() {
         return;
     }
+    blocks.revision = blocks.revision.wrapping_add(1);
+    if let Some(dirty) = dirty.as_mut() {
+        dirty.keys.extend(changed);
+    }
+}
+
+/// Follow [`RuinBook`](crate::construction::ruin::RuinBook) into the book's ruin section: a ruin
+/// blocks every tile of its footprint until it is cleared. Dirties the tiles that changed.
+/// Narrow: ruin book in, ruin section + dirty keys out (ground debris is the other section).
+pub fn publish_ruin_route_blocks_system(
+    ruins: Option<Res<crate::construction::ruin::RuinBook>>,
+    mut blocks: ResMut<DebrisRouteBlockBook>,
+    mut dirty: Option<ResMut<LogisticsRouteDirtyTiles>>,
+    mut seen: Local<Option<u64>>,
+) {
+    let Some(ruins) = ruins else { return };
+    if *seen == Some(ruins.revision) {
+        return;
+    }
+    *seen = Some(ruins.revision);
+    let next: HashSet<String> = ruins.tiles.keys().map(|t| tile_key(t.x, t.y)).collect();
+    if next == blocks.ruins {
+        return;
+    }
+    let changed: Vec<String> = blocks.ruins.symmetric_difference(&next).cloned().collect();
+    blocks.ruins = next;
     blocks.revision = blocks.revision.wrapping_add(1);
     if let Some(dirty) = dirty.as_mut() {
         dirty.keys.extend(changed);
@@ -181,6 +216,36 @@ mod tests {
         });
         app.update();
         assert!(!app.world().resource::<DebrisRouteBlockBook>().blocks_tile(20, 20));
+    }
+
+    #[test]
+    fn a_ruin_blocks_its_tiles_until_cleared() {
+        let mut app = App::new();
+        app.init_resource::<crate::construction::ruin::RuinBook>()
+            .init_resource::<DebrisRouteBlockBook>()
+            .init_resource::<LogisticsRouteDirtyTiles>()
+            .add_systems(Update, publish_ruin_route_blocks_system);
+        {
+            let mut book = app.world_mut().resource_mut::<crate::construction::ruin::RuinBook>();
+            book.tiles.insert(IVec2::new(4, 5), Entity::PLACEHOLDER);
+            book.revision = 1;
+        }
+        app.update();
+        let blocks = app.world().resource::<DebrisRouteBlockBook>();
+        assert!(blocks.blocks_tile(4, 5));
+        assert!(!blocks.blocks_tile(5, 5));
+        assert_eq!(blocks.blocked_keys().count(), 1);
+        assert!(app.world().resource::<LogisticsRouteDirtyTiles>().keys.contains("t4_5"));
+        let rev = blocks.revision;
+        {
+            let mut book = app.world_mut().resource_mut::<crate::construction::ruin::RuinBook>();
+            book.tiles.clear();
+            book.revision = 2;
+        }
+        app.update();
+        let blocks = app.world().resource::<DebrisRouteBlockBook>();
+        assert!(!blocks.blocks_tile(4, 5), "cleared ruin reopens the tile");
+        assert!(blocks.revision > rev);
     }
 
     #[test]

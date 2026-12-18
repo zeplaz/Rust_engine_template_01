@@ -8,6 +8,7 @@
 //! | [`GroundDeltaBook`] rubble / crater height deltas | terrain (`GroundDeformOp::Grade` through the queue; `drain_ground_deform_system` stays the sole height writer) |
 //! | [`SiteColumnIntegrity`] / [`DestructibleDamage`] / [`DamBody`] damage | construction (components on the re-committed site entity, matched by `site_id`) |
 //! | [`DestructionMaskBook`] non-intact cells | render mask owner (`DestructionMaskBook::restore_sparse`) |
+//! | [`Ruin`] entities (RUIN-1) and whether each is being cleared | construction (`ruin::spawn_ruin`) |
 //!
 //! Hydrate reads the file once per bundle dir ([`load_destruction_overlay_on_bundle_dir`]) and
 //! each slice system consumes only its own slice, so no system touches two domains.
@@ -29,6 +30,12 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::construction::rubble::DamColumnsRestored;
+use crate::construction::ruin::{
+    archetype_from_save_key, archetype_save_key, spawn_ruin, Ruin, RuinClearing,
+};
+use crate::construction::destruction::SiteMaterial;
+use crate::economy::logistics::orders::OwnerId;
+use crate::strategic::{BuildSiteTile, SiteArchetype};
 use crate::construction::{
     BlastCraterBook, DamBody, DestructibleDamage, DestructibleDamageStage, SiteColumnIntegrity,
 };
@@ -109,6 +116,60 @@ pub struct SavedSiteDestruction {
     pub dam: Option<SavedDamBody>,
 }
 
+/// One ruin (RUIN-1): footprint, what it was, rubble left, and who was clearing it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedRuin {
+    pub tiles: Vec<(i32, i32)>,
+    pub origin: (u32, u32),
+    /// [`archetype_save_key`].
+    pub former: String,
+    #[serde(default)]
+    pub catalog_id: Option<String>,
+    /// [`SiteMaterial::tint_id`].
+    pub material: u8,
+    pub pile_height_m: f32,
+    pub rubble_total: u32,
+    pub rubble_left: u32,
+    /// Owner slot of the trucks clearing it, when a clear was ordered.
+    #[serde(default)]
+    pub clearing_owner: Option<u8>,
+}
+
+/// Ruins sorted by origin (stable file across saves).
+#[must_use]
+pub fn capture_ruins<'a>(ruins: impl Iterator<Item = (&'a Ruin, Option<&'a RuinClearing>)>) -> Vec<SavedRuin> {
+    let mut out: Vec<SavedRuin> = ruins
+        .map(|(r, c)| SavedRuin {
+            tiles: r.tiles.iter().map(|t| (t.x, t.y)).collect(),
+            origin: (r.origin.x, r.origin.z),
+            former: archetype_save_key(r.former),
+            catalog_id: r.former_catalog_id.clone(),
+            material: r.material.tint_id(),
+            pile_height_m: r.pile_height_m,
+            rubble_total: r.rubble_total,
+            rubble_left: r.rubble_left,
+            clearing_owner: c.map(|c| c.owner.0),
+        })
+        .collect();
+    out.sort_by_key(|r| (r.origin.1, r.origin.0));
+    out
+}
+
+/// The ruin a saved row describes (unknown archetype / material fall back to housing / brick).
+#[must_use]
+pub fn ruin_from_saved(saved: &SavedRuin) -> Ruin {
+    Ruin {
+        tiles: saved.tiles.iter().map(|&(x, y)| IVec2::new(x, y)).collect(),
+        origin: BuildSiteTile { x: saved.origin.0, z: saved.origin.1 },
+        former: archetype_from_save_key(&saved.former).unwrap_or(SiteArchetype::CivilHousing),
+        former_catalog_id: saved.catalog_id.clone(),
+        material: SiteMaterial::from_tint_id(saved.material).unwrap_or(SiteMaterial::Brick),
+        pile_height_m: saved.pile_height_m,
+        rubble_total: saved.rubble_total,
+        rubble_left: saved.rubble_left.min(saved.rubble_total),
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct DestructionOverlaySnapshot {
     pub schema_version: u32,
@@ -120,6 +181,8 @@ pub struct DestructionOverlaySnapshot {
     pub mask: SavedDestructionMask,
     #[serde(default)]
     pub sites: Vec<SavedSiteDestruction>,
+    #[serde(default)]
+    pub ruins: Vec<SavedRuin>,
 }
 
 #[must_use]
@@ -313,6 +376,7 @@ pub fn write_destruction_overlay_on_save_flush(
         Option<&SiteColumnIntegrity>,
         Option<&DamBody>,
     )>,
+    ruins: Query<(&Ruin, Option<&RuinClearing>)>,
 ) {
     if !flush.0 {
         return;
@@ -323,6 +387,7 @@ pub fn write_destruction_overlay_on_save_flush(
         ground: ground.map(|b| capture_ground_delta(&b)).unwrap_or_default(),
         mask: mask.map(|b| capture_destruction_mask(&b)).unwrap_or_default(),
         sites: capture_site_destruction(&sites),
+        ruins: capture_ruins(ruins.iter()),
     };
     let path = settings.bundle_dir.join(DESTRUCTION_OVERLAY_REL_PATH);
     if let Err(e) = write_destruction_overlay_ron(&path, &snap) {
@@ -343,6 +408,7 @@ pub struct DestructionOverlayHydrateState {
     ground: Option<SavedGroundDelta>,
     mask: Option<SavedDestructionMask>,
     sites: Option<Vec<SavedSiteDestruction>>,
+    ruins: Option<Vec<SavedRuin>>,
     site_wait_ticks: u32,
     sites_resolved_tick: Option<u64>,
 }
@@ -356,6 +422,7 @@ impl DestructionOverlayHydrateState {
             && self.ground.is_none()
             && self.mask.is_none()
             && self.sites.is_none()
+            && self.ruins.is_none()
     }
 }
 
@@ -403,6 +470,25 @@ pub fn load_destruction_overlay_on_bundle_dir(
     state.ground = Some(snap.ground);
     state.mask = Some(snap.mask);
     state.sites = Some(snap.sites);
+    state.ruins = Some(snap.ruins);
+}
+
+/// Construction slice (RUIN-1): the saved ruins replace whatever ruins the world has, each still
+/// being cleared if it was (its logistics site rebinds to the saved stock and orders).
+pub fn hydrate_ruins_from_destruction_overlay(
+    mut commands: Commands,
+    mut state: ResMut<DestructionOverlayHydrateState>,
+    existing: Query<Entity, With<Ruin>>,
+) {
+    let Some(saved) = state.ruins.take() else {
+        return;
+    };
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    for row in &saved {
+        spawn_ruin(&mut commands, ruin_from_saved(row), row.clearing_owner.map(OwnerId));
+    }
 }
 
 /// Construction slice: crater tiles + counters.
@@ -623,6 +709,31 @@ mod tests {
     }
 
     #[test]
+    fn ruins_round_trip_through_the_overlay() {
+        let ruin = Ruin {
+            tiles: vec![IVec2::new(3, 4), IVec2::new(4, 4)],
+            origin: BuildSiteTile { x: 3, z: 4 },
+            former: SiteArchetype::PowerPlant,
+            former_catalog_id: Some("coal_plant".into()),
+            material: SiteMaterial::Concrete,
+            pile_height_m: 4.2,
+            rubble_total: 300,
+            rubble_left: 120,
+        };
+        let clearing = RuinClearing::new(OwnerId::PLAYER);
+        let saved = capture_ruins([(&ruin, Some(&clearing)), (&ruin, None)].into_iter());
+        assert_eq!(saved[0].clearing_owner, Some(0));
+        assert_eq!(ruin_from_saved(&saved[0]), ruin);
+        let text = ron::to_string(&saved[0]).unwrap();
+        let back: SavedRuin = ron::from_str(&text).unwrap();
+        assert_eq!(ruin_from_saved(&back), ruin);
+        // An overlay written before ruins existed still loads.
+        let old = "(schema_version: 1)";
+        let snap: DestructionOverlaySnapshot = ron::from_str(old).unwrap();
+        assert!(snap.ruins.is_empty());
+    }
+
+    #[test]
     fn stage_rank_round_trips() {
         for s in [
             DestructibleDamageStage::Intact,
@@ -719,6 +830,7 @@ mod tests {
                 columns: Some(vec![1.0, 0.25]),
                 dam: None,
             }],
+            ruins: Vec::new(),
         };
         let path = dir.join(DESTRUCTION_OVERLAY_REL_PATH);
         write_destruction_overlay_ron(&path, &snap).expect("write");
@@ -790,6 +902,18 @@ mod tests {
             DestructibleDamage { stage: DestructibleDamageStage::Collapsed, held_micros: 0 },
         ));
         a.world_mut().spawn((ConstructionSite { archetype: SiteArchetype::Factory, ..site(4) }, footprint(1)));
+        // A ruin half cleared by the player's trucks (RUIN-1).
+        let ruin = Ruin {
+            tiles: vec![IVec2::new(30, 30), IVec2::new(31, 30)],
+            origin: BuildSiteTile { x: 30, z: 30 },
+            former: SiteArchetype::Factory,
+            former_catalog_id: Some("cement_kiln".into()),
+            material: SiteMaterial::Brick,
+            pile_height_m: 2.4,
+            rubble_total: 280,
+            rubble_left: 140,
+        };
+        a.world_mut().spawn((ruin.clone(), RuinClearing::new(OwnerId::PLAYER)));
         a.add_systems(
             Update,
             write_destruction_overlay_on_save_flush.after(GroundDeformSet::Drain),
@@ -847,6 +971,7 @@ mod tests {
                 hydrate_ground_delta_from_destruction_overlay
                     .before(GroundDeformSet::Drain),
                 hydrate_site_destruction_from_destruction_overlay,
+                hydrate_ruins_from_destruction_overlay,
                 hydrate_destruction_mask_from_destruction_overlay,
             )
                 .chain(),
@@ -861,6 +986,10 @@ mod tests {
         }
 
         assert!(b.world().resource::<DestructionOverlayHydrateState>().is_complete());
+
+        let mut ruins = b.world_mut().query::<(&Ruin, Option<&RuinClearing>)>();
+        let back: Vec<(Ruin, bool)> = ruins.iter(b.world()).map(|(r, c)| (r.clone(), c.is_some())).collect();
+        assert_eq!(back, vec![(ruin, true)], "the ruin and its clear order come back");
 
         let book = b.world().resource::<BlastCraterBook>();
         assert_eq!(book.tiles.iter().copied().collect::<Vec<_>>(), vec![(10, 10), (11, 10)]);
@@ -931,6 +1060,7 @@ mod tests {
             ground: capture_ground_delta(app.world().resource::<GroundDeltaBook>()),
             mask: SavedDestructionMask::default(),
             sites: Vec::new(),
+            ruins: Vec::new(),
         };
         write_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH), &snap).unwrap();
         // Same-session reload: reset the latch, hydrate again onto the already-deformed ground.

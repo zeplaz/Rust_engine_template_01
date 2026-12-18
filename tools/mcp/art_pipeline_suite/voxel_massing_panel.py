@@ -363,3 +363,29 @@ class VoxelMassingPanel(ttk.Frame):
             payload_path=rel,
         )
         self._log(f"Massing: StudioTask param_frame {task['task_id']} queued")
+
+    # -- Studio landing: presentation scope, tile units and conversion losses; never stands in for the plan
+    def land(self, ctx):
+        from .studio_landing import Landing, plan_losses, plan_scope
+
+        self._landing_base = [sp.get() for sp in self._cells]
+        landing = Landing(scope="Massing preview (presentation only, never sim occupation)",
+                          facts=["Units: tile columns × floors 1–4 · the massing file records no metric scale",
+                                 plan_scope(ctx)])
+        if ctx.plan_bays:
+            w, d = ctx.plan_bays
+            dropped = max(0, w*d - 9)
+            clamp = f" · heights above 4 storeys clamp (draft max {ctx.max_storeys})" if ctx.max_storeys > 4 else ""
+            landing.facts.append(f"Conversion losses into the 3 × 3 debug grid: {dropped} of {w*d} bays{clamp}; "
+                                 "not carried: " + (", ".join(plan_losses(ctx, kept=("bay heights",))) or "nothing else"))
+        landing.unavailable.append("The 3 × 3 debug grid never loads from or replaces the authored plan")
+        landing.apply_reason = "Massing is exported to its own JSON; nothing returns to the plan"
+        return landing
+
+    def end_landing(self, action):
+        base = getattr(self, "_landing_base", None)
+        if action == "cancel" and base is not None:
+            for sp, value in zip(self._cells, base):
+                sp.delete(0, "end")
+                sp.insert(0, value)
+        self._landing_base = None

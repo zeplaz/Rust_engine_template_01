@@ -6,7 +6,157 @@
 
 use bevy::prelude::IVec2;
 
-use crate::strategic::{SitePlacementValidation, TileOccupationBook};
+use crate::strategic::{CommittedPlacementSnapshot, SitePlacementValidation, TileOccupationBook};
+
+/// Both pending rows and the ghost store unrotated dimensions. Site events use world bounds.
+pub(super) fn site_bounds(
+    mut bounds: crate::strategic::FootprintTiles,
+    turns: u8,
+) -> crate::strategic::FootprintTiles {
+    if let Some((width, depth)) = oriented_footprint(bounds.width, bounds.depth, turns) {
+        bounds.width = width;
+        bounds.depth = depth;
+    }
+    bounds
+}
+
+/// Snapshot cells are already mirrored, rotated and translated. Only legacy placements
+/// without an authored mask need their full world-space rectangle probed.
+///
+/// ART-PLACE: the one resolved footprint. Preview, checked commit and the site commit funnel
+/// (via [`super::build_commit::resolve_commit_footprint`]) all read occupied cells here, so a
+/// courtyard hole is never filled with the bounding box.
+pub fn placement_tiles(
+    origin: crate::strategic::BuildSiteTile,
+    bounds: crate::strategic::FootprintTiles,
+    placement: Option<&CommittedPlacementSnapshot>,
+) -> Vec<IVec2> {
+    if let Some(snapshot) = placement {
+        let tiles: Vec<_> = snapshot.weights.iter()
+            .filter_map(|&(tile, weight)| (weight > 0.0).then_some(tile))
+            .collect();
+        if !tiles.is_empty() {
+            return tiles;
+        }
+    }
+    footprint_rect_tiles(origin.x as i32, origin.z as i32, bounds.width, bounds.depth)
+}
+
+/// Error prefix when an authored mask and the site/catalog envelope disagree.
+pub const FOOTPRINT_MASK_MISMATCH_ERROR: &str = "footprint_mask_mismatch";
+
+/// Coordinates listed per mismatch message (the rest is counted).
+const MISMATCH_LIST_CAP: usize = 8;
+
+fn list_tiles(tiles: &[IVec2]) -> String {
+    let mut out: Vec<String> = tiles
+        .iter()
+        .take(MISMATCH_LIST_CAP)
+        .map(|t| format!("({},{})", t.x, t.y))
+        .collect();
+    if tiles.len() > MISMATCH_LIST_CAP {
+        out.push(format!("+{} more", tiles.len() - MISMATCH_LIST_CAP));
+    }
+    out.join(" ")
+}
+
+/// Mask vs envelope check. Never stretches or crops: returns an error naming the offending
+/// world coordinates instead.
+///
+/// * `matrix` — the catalog/variant mask (unrotated), when one is known. Its cell count must equal
+///   `width * depth`, and its quarter-turned size must equal the world `bounds`.
+/// * `placement` — the committed snapshot; every occupied cell must lie inside `bounds` at `origin`.
+#[must_use]
+pub fn footprint_mask_mismatch(
+    origin: crate::strategic::BuildSiteTile,
+    bounds: crate::strategic::FootprintTiles,
+    matrix: Option<&super::building_catalog::FootprintMatrix>,
+    turns: u8,
+    placement: Option<&CommittedPlacementSnapshot>,
+) -> Option<String> {
+    let (ox, oz) = (origin.x as i32, origin.z as i32);
+    let inside = |t: IVec2| {
+        t.x >= ox && t.y >= oz && t.x < ox + bounds.width as i32 && t.y < oz + bounds.depth as i32
+    };
+    if let Some(m) = matrix {
+        let expected = (m.width as usize) * (m.depth as usize);
+        if m.cells.len() != expected {
+            let tail: Vec<IVec2> = (m.cells.len().min(expected)..m.cells.len().max(expected))
+                .map(|i| {
+                    let w = m.width.max(1) as usize;
+                    IVec2::new((i % w) as i32, (i / w) as i32)
+                })
+                .collect();
+            return Some(format!(
+                "{FOOTPRINT_MASK_MISMATCH_ERROR}: mask {}x{} carries {} cells, expected {}; local cells {}",
+                m.width, m.depth, m.cells.len(), expected, list_tiles(&tail)
+            ));
+        }
+        if let Some((w, d)) = oriented_footprint(m.width, m.depth, turns) {
+            if (w, d) != (bounds.width, bounds.depth) {
+                let mask_rect = footprint_rect_tiles(ox, oz, w, d);
+                let site_rect = footprint_rect_tiles(ox, oz, bounds.width, bounds.depth);
+                let outside: Vec<IVec2> =
+                    mask_rect.iter().copied().filter(|t| !site_rect.contains(t)).collect();
+                let uncovered: Vec<IVec2> =
+                    site_rect.iter().copied().filter(|t| !mask_rect.contains(t)).collect();
+                return Some(format!(
+                    "{FOOTPRINT_MASK_MISMATCH_ERROR}: mask {}x{} at turn {} is {w}x{d}, site is {}x{}; mask outside site {}; site outside mask {}",
+                    m.width, m.depth, turns % 4, bounds.width, bounds.depth,
+                    list_tiles(&outside), list_tiles(&uncovered)
+                ));
+            }
+        }
+    }
+    if let Some(snapshot) = placement {
+        let outside: Vec<IVec2> = snapshot
+            .weights
+            .iter()
+            .filter(|&&(tile, weight)| weight > 0.0 && !inside(tile))
+            .map(|&(tile, _)| tile)
+            .collect();
+        if !outside.is_empty() {
+            return Some(format!(
+                "{FOOTPRINT_MASK_MISMATCH_ERROR}: {} occupied cells outside site {}x{} at ({ox},{oz}): {}",
+                outside.len(), bounds.width, bounds.depth, list_tiles(&outside)
+            ));
+        }
+    }
+    None
+}
+
+/// Marks the report when the mask and envelope disagree. Does not write occupation.
+pub fn apply_mask_mismatch_reject(report: &mut SitePlacementValidation, mismatch: Option<String>) -> bool {
+    let Some(message) = mismatch else {
+        return false;
+    };
+    report.valid = false;
+    report.allows_commit = false;
+    if !report.errors.iter().any(|e| e == &message) {
+        report.errors.push(message);
+    }
+    true
+}
+
+pub(super) fn apply_weighted_overlap_reject(
+    report: &mut SitePlacementValidation,
+    book: &TileOccupationBook,
+    snapshot: &CommittedPlacementSnapshot,
+) {
+    if !snapshot.weights.iter().any(|&(_, weight)| weight > 0.0) {
+        report.valid = false;
+        report.allows_commit = false;
+        if !report.errors.iter().any(|e| e == "empty_placement_mask") {
+            report.errors.push("empty_placement_mask".to_string());
+        }
+    } else if book.would_overlap(&snapshot.weights) {
+        report.valid = false;
+        report.allows_commit = false;
+        if !report.errors.iter().any(|e| e == "weighted_overlap") {
+            report.errors.push("weighted_overlap".to_string());
+        }
+    }
+}
 
 /// Marks a zero-size footprint. Does not write occupation or pending rows.
 #[must_use]
@@ -259,6 +409,51 @@ mod tests {
             strategic_score: 1.0,
             errors: Vec::new(),
             warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn studio_masks_keep_open_cells_across_water_and_occupation_probes() {
+        use crate::construction::building_catalog::{BuildingFamily, FootprintMatrix};
+        use crate::construction::parametric_commit::parametric_placement_snapshot;
+
+        let origin = BuildSiteTile { x: 11, z: 17 };
+        let bounds = FootprintTiles { width: 3, depth: 2 };
+        let matrix = FootprintMatrix {
+            width: 3,
+            depth: 2,
+            cells: vec![1, 1, 1, 1, 0, 0],
+        };
+        for turns in 0..4 {
+            for mirror in [false, true] {
+                let snapshot = parametric_placement_snapshot(
+                    &matrix, BuildingFamily::Industry, origin, turns, mirror, None,
+                );
+                let world = site_bounds(bounds, turns);
+                let dimensions = if turns % 2 == 0 { (3, 2) } else { (2, 3) };
+                assert_eq!((world.width, world.depth), dimensions);
+                let rect = placement_tiles(origin, world, None);
+                let tiles = placement_tiles(origin, world, Some(&snapshot));
+                assert_eq!(rect.len(), 6);
+                assert_eq!(tiles.len(), 4);
+                assert!(tiles.iter().all(|tile| rect.contains(tile)));
+                let gap = *rect.iter().find(|tile| !tiles.contains(tile)).unwrap();
+                assert!(!land_building_blocked_on_water(None, &tiles, |x, z| {
+                    IVec2::new(x, z) == gap
+                }));
+                assert!(land_building_blocked_on_water(None, &tiles, |x, z| {
+                    IVec2::new(x, z) == tiles[0]
+                }));
+                let mut book = TileOccupationBook::default();
+                book.apply_site(SiteId(10), &[(gap, 1.0)]);
+                let mut report = open_report();
+                apply_weighted_overlap_reject(&mut report, &book, &snapshot);
+                assert!(report.allows_commit);
+                book.apply_site(SiteId(11), &[(tiles[0], 1.0)]);
+                apply_weighted_overlap_reject(&mut report, &book, &snapshot);
+                assert!(!report.allows_commit);
+                assert!(report_is_footprint_occupied(&report));
+            }
         }
     }
 

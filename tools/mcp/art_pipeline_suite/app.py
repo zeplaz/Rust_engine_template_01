@@ -230,7 +230,9 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._window_menu = tk.Menu(self._window_btn, tearoff=False)
         self._window_btn.configure(menu=self._window_menu)
         self._window_btn.pack(side=tk.RIGHT, padx=4)
-        ttk.Button(bar, text="Create", command=self._open_design_lab).pack(side=tk.RIGHT, padx=4)
+        self._draft_back = ttk.Button(bar, text="Create", command=self._return_to_draft)
+        self._draft_back.pack(side=tk.RIGHT, padx=4)
+        self.bind("<Alt-Left>", self._back_from_tools, add="+")
         ttk.Button(bar, text="Toolboxes", command=lambda:self._show_section("toolboxes")).pack(side=tk.RIGHT)
         ttk.Button(bar, text="Designs", command=lambda:self._show_section("library")).pack(side=tk.RIGHT)
 
@@ -253,16 +255,130 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._lab.editor()
         self._lab.focus_set()
 
+    def _back_from_tools(self, event):
+        if self._tools.winfo_ismapped() and getattr(self, "_draft_origin", None):
+            self._return_to_draft()
+            return "break"
+
+    def _return_to_draft(self, action="back"):
+        origin = getattr(self, "_draft_origin", None)
+        if not origin:
+            return self._open_design_lab()
+        self._finish_landing(action)
+        # Keep the actual form alive, including unapplied role choices and brush.
+        self._draft_origin = None
+        self._tools.pack_forget()
+        self._lab.pack(fill="both", expand=True)
+        self.title("Artist Studio  /  " + origin[0])
+        target = origin[1]
+        if target is None or not target.winfo_exists() or target.winfo_toplevel() != self:
+            target = self._lab
+        target.focus_set()
+
     def open_tools(self, lane, index):
+        focus = self.focus_get()
         if not self._tools_ready:
             self._lab.status.set("Loading production tools…")
             self.update_idletasks()
             self._build_tools()
             self._lab.status.set("")
+        destination = index
+        if isinstance(index, str):
+            destination = getattr(getattr(self, index, None), "_aps_tab_root", None)
+        try:
+            if destination is None:
+                raise ValueError("Panel is unavailable")
+            self._go_to(lane, destination)
+        except (tk.TclError, ValueError) as exc:
+            self._lab.status.set(f"Cannot open {index} in {lane}. {exc}")
+            return
+        origin = self._lab.step if self._lab.section == "Create" else self._lab.section
+        self._draft_origin = (origin, focus)
+        self._draft_back.configure(text=f"‹ Back to {origin}")
         self._lab.pack_forget()
         self._tools.pack(fill="both", expand=True)
-        self.title("Artist Studio  /  Production tools")
-        self._go_to(lane, index)
+        self.title(f"Artist Studio  /  {self._lab.kind}  /  {self.notebook.tab(destination, 'text')}  /  Separate catalog workspace")
+        self.notebook.focus_set()
+        self._land(index)
+
+    # ------------------------------------------------------------------ landing contract
+    def _land(self, attr):
+        """Hand the destination a read-only draft context and show its landing strip."""
+        from . import studio_landing as sl
+        from .design_lab import TOOLS
+
+        self.landing_result = None
+        self._landing = None
+        panel = getattr(self, attr, None) if isinstance(attr, str) else None
+        title = next((t for t, (_lane, a) in TOOLS.items() if a == attr), None)
+        if panel is None or title is None:
+            return None
+        ctx = sl.context_for(self._lab, title, job=self._job_snapshot())
+        try:
+            landing = panel.land(ctx) if hasattr(panel, "land") else sl.fallback_landing(ctx)
+        except (OSError, ValueError, KeyError, tk.TclError) as exc:
+            landing = sl.Landing(scope=title, unavailable=[f"Could not load this tool for the draft: {exc}"],
+                                 apply_reason="The tool failed to load; Cancel or Back returns to the draft")
+        bars = self.__dict__.setdefault("_landing_bars", {})
+        bar = bars.get(attr)
+        root = panel._aps_tab_root
+        if bar is None or not bar.winfo_exists():
+            first = root.winfo_children()[0]
+            bar = bars[attr] = sl.LandingBar(root, self._return_to_draft, self._retry_last_job)
+            bar.pack(side=tk.TOP, fill=tk.X, before=first)
+        elif not bar.winfo_manager():
+            bar.pack(side=tk.TOP, fill=tk.X, before=root.winfo_children()[0])
+        can_retry = ctx.group == sl.DELIVERY and bool(ctx.job) and ctx.job.get("state") in ("FAILED", "CANCELLED")
+        bar.show(ctx, landing, can_retry=can_retry)
+        self._landing = (attr, panel, bar, ctx, landing)
+        return landing
+
+    def _finish_landing(self, action):
+        """Return Apply (reference or copy with change list), Cancel or Back to the Studio."""
+        from .studio_landing import LandingResult
+
+        landing = getattr(self, "_landing", None)
+        if not landing:
+            return None
+        self._landing = None
+        attr, panel, bar, ctx, info = landing
+        value = None
+        if action == "apply" and not info.apply_reason and hasattr(panel, "landing_value"):
+            value = panel.landing_value()
+            if value is None:
+                action = "back"
+        elif action == "apply":
+            action = "back"
+        if hasattr(panel, "end_landing"):
+            panel.end_landing(action)
+        bar.pack_forget()
+        result = self.landing_result = LandingResult(ctx.title, action, value)
+        accept = getattr(self._lab, "accept_landing", None)
+        if callable(accept):
+            accept(result)
+        else:
+            self._lab.status.set(result.describe())
+        return result
+
+    def _job_snapshot(self):
+        job = self.jobs.active_job() if self._tools_ready else None
+        job = job or getattr(self, "_last_job", None)
+        if job is None:
+            return None
+        return dict(label=job.label, state=job.state.name, step_index=job.step_index,
+                    step_count=job.step_count, summary=job.result.summary if job.result else "")
+
+    def _retry_last_job(self):
+        request = getattr(self, "_last_job_request", None)
+        if not request:
+            return None
+        label, worker, on_done = request
+        job_id = self._start_job(label, worker, on_done=on_done)
+        if self._landing:
+            attr = self._landing[0]
+            self._landing = None
+            self._land(attr)
+        return job_id
 
     def _show_window_menu(self, _event=None):
         if not self._tools.winfo_ismapped():
@@ -271,7 +387,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._window_menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height(), 0)
         return "break"
 
-    def _go_to(self, lane: str, index: int) -> None:
+    def _go_to(self, lane: str, index: int | tk.Widget) -> None:
         self._apply_lane(lane)
         self.notebook.select(index)
         self.notebook.focus_set()
@@ -560,9 +676,11 @@ class ArtPipelineSuiteApp(tk.Tk):
             self._log("Another job is running — wait or Cancel")
             return None
         orig_text = button.cget("text") if button else None
+        self._last_job_request = (label, worker, on_done)
         if button:
             button.configure(state=tk.DISABLED, text=f"⟳ {button_label or label}…")
         def _done(record: JobRecord) -> None:
+            self._last_job = record
             self.job_strip.sync(None)
             if button:
                 button.configure(state=tk.NORMAL, text=button_label or orig_text or label)

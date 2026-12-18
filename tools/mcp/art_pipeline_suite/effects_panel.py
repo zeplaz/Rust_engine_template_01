@@ -65,3 +65,34 @@ class EffectsPanel(ttk.Frame):
             self._lane_banner.configure(
                 text="Buildings lane — assign EffectSpecs to scenario trigger markers when honest."
             )
+
+    # -- Studio landing: keep the selected surface and channel; Apply returns an effect reference
+    def land(self, ctx):
+        from .studio_landing import Landing
+
+        self._landing_ctx = ctx
+        self._landing_base = self.library.selected_effect_id()
+        landing = Landing(scope=f"Effect for {ctx.surface or 'the draft surface'} · channel {ctx.channel or 'Lit'}",
+                          apply_label="Use effect")
+        landing.facts.append(f"Selected: {self._landing_base or 'none'} · previews are thumbs and captures")
+        landing.unavailable.append("Effects do not draw on the Studio draft; assigning to a scenario marker stays here")
+        if not self.library._entries:
+            landing.unavailable.append("Effect library is empty · register EffectSpecs first")
+            landing.apply_reason = "No effects to choose from"
+        return landing
+
+    def landing_value(self):
+        ctx = getattr(self, "_landing_ctx", None)
+        eid = self.library.selected_effect_id()
+        if ctx is None or not eid:
+            return None
+        return {"effect_ref": eid, "surface": ctx.surface, "channel": ctx.channel}
+
+    def end_landing(self, action):
+        lib = self.library
+        if action == "cancel" and getattr(self, "_landing_base", None) != lib.selected_effect_id():
+            lib._selected_id = self._landing_base
+            lib._rebuild_tree()
+            if self._landing_base is None:
+                lib._tree.selection_remove(*lib._tree.selection())
+        self._landing_ctx = self._landing_base = None

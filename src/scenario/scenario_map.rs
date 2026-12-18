@@ -280,6 +280,9 @@ pub fn apply_scenario_map_initial_sites(
             // A map's initial sites are its existing buildings (town, plant, base), not build
             // orders: they used to start Planned and pull the player's concrete off the dam.
             start_built: site.start_built,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         };
         if site.owner_slot == 0 {
             commit.write(event);

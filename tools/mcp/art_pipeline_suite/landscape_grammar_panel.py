@@ -207,3 +207,13 @@ class LandscapeGrammarPanel(ttk.Frame):
         self._on_log(f"grammar validate · {pid} · {report.status}")
 
         return ok
+
+    # -- Studio landing: stays in landscape context with preset, validation and output
+    def land(self, ctx):
+        from .studio_landing import landscape_landing
+
+        landing = landscape_landing(ctx, self.state, "rules")
+        if not self.state.selected_landscape_preset_id:
+            landing.unavailable.append("Rules need a preset · choose one in Build landscapes")
+        landing.apply_reason = "Rules are saved to the grammar file; nothing returns to the draft"
+        return landing

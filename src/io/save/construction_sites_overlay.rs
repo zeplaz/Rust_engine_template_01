@@ -12,12 +12,16 @@ use crate::io::save::manifest::OverlaySnapshotRef;
 use crate::strategic::{
     BuildSiteTile, CommitConstructionSiteEvent, ConstructionSite, FootprintTiles, LayerType, PlannedSite,
     SiteArchetype, SiteConstructionBook, SiteConstructionPhase, SiteConstructionStatus,
-    SiteFootprint, SiteId, SiteResourceManifest,
+    SiteFootprint, SiteId, SitePackagePin, SiteRecallNote, SiteResourceManifest,
 };
 
 pub const CONSTRUCTION_SITES_OVERLAY_NAME: &str = "construction_sites";
 pub const CONSTRUCTION_SITES_OVERLAY_REL_PATH: &str = "overlays/construction_sites.ron";
 pub const CONSTRUCTION_SITES_SCHEMA_V1: u32 = 1;
+
+fn default_package_revision() -> u32 {
+    1
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ConstructionSitesOverlaySnapshot {
@@ -37,6 +41,13 @@ pub struct SavedConstructionSite {
     pub footprint_d: u32,
     pub layer: String,
     pub catalog_id: Option<String>,
+    /// Looks pin. Legacy saves without the field load as revision 1.
+    #[serde(default = "default_package_revision")]
+    pub package_revision: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_from: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_reason: Option<String>,
     /// Presence indicates a committed placement, including an unrotated one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quarter_turns: Option<u8>,
@@ -67,17 +78,36 @@ impl SavedConstructionSite {
             width: self.footprint_w.max(1),
             depth: self.footprint_d.max(1),
         };
-        let mut catalog_id = self.catalog_id.as_deref();
-        if let (Some(registry), Some(id)) = (catalog, catalog_id) {
-            if registry.get(id).is_none() {
-                if let Some(base) = studio_variant_base_id(id).filter(|base| registry.get(base).is_some()) {
-                    catalog_id = Some(base);
+        let mut catalog_id = self.catalog_id.clone();
+        let mut package_revision = self.package_revision.max(1);
+        let mut recall_from = self.recall_from;
+        let mut recall_reason = self.recall_reason.clone();
+        if let (Some(registry), Some(id)) = (catalog, catalog_id.clone()) {
+            if registry.get(&id).is_none() {
+                let package = crate::construction::building_definitions::studio_package_id(&id);
+                if let Some(pin) = registry.variant_pins.get(package) {
+                    catalog_id = Some(pin.live_profile_id.clone());
+                    package_revision = pin.live_revision.max(1);
+                } else if let Some(base) = studio_variant_base_id(package)
+                    .filter(|base| registry.get(base).is_some())
+                {
+                    catalog_id = Some(base.to_owned());
+                }
+            } else {
+                let (profile, revision) = registry.resolve_placement(&id, package_revision);
+                catalog_id = Some(profile);
+                package_revision = revision;
+                if let Some((fix, fix_rev, reason)) = registry.recall_fix(&id, package_revision) {
+                    catalog_id = Some(fix);
+                    recall_from = Some(package_revision);
+                    recall_reason = Some(reason);
+                    package_revision = fix_rev;
                 }
             }
         }
         let placement = self.quarter_turns.map(|turns| {
             let turns = turns % 4;
-            let definition = catalog_id.and_then(|id| catalog?.get(id));
+            let definition = catalog_id.as_deref().and_then(|id| catalog?.get(id));
             let (width, depth) = if turns % 2 == 0 {
                 (footprint.width, footprint.depth)
             } else {
@@ -85,8 +115,11 @@ impl SavedConstructionSite {
             };
             let fallback;
             let family = definition.map(|d| d.family).unwrap_or_default();
+            let same_package = catalog_id.as_deref().map(crate::construction::building_definitions::studio_package_id)
+                == self.catalog_id.as_deref().map(crate::construction::building_definitions::studio_package_id);
             let matrix = if let Some(definition) = definition.filter(|d| {
-                self.occupied_offsets.is_none() && catalog_id == self.catalog_id.as_deref()
+                self.occupied_offsets.is_none()
+                    && same_package
                     && (d.footprint.width, d.footprint.depth) == (width, depth)
             }) {
                 &definition.footprint
@@ -100,8 +133,18 @@ impl SavedConstructionSite {
                 let cells: Vec<_> = placement.weights.iter().copied().filter(|(tile, _)| {
                     occupied.contains(&(tile.x as u32 - origin.x, tile.y as u32 - origin.z))
                 }).collect();
-                if !cells.is_empty() && cells.len() == offsets.len() {
+                if cells.len() == offsets.len() {
                     placement.weights = cells;
+                } else {
+                    // Never refill holes with the envelope: keep the saved cells that still fit.
+                    warn!(
+                        target: "save::sites",
+                        "site {}: {} of {} saved cells fit the {}x{} envelope",
+                        self.site_id, cells.len(), offsets.len(), footprint.width, footprint.depth
+                    );
+                    if !cells.is_empty() {
+                        placement.weights = cells;
+                    }
                 }
             }
             placement
@@ -113,9 +156,12 @@ impl SavedConstructionSite {
             origin,
             footprint,
             layer: parse_layer(&self.layer),
-            catalog_id: catalog_id.map(str::to_owned),
+            catalog_id,
             placement,
             start_built: parse_site_phase(&self.phase).is_built(),
+            package_revision,
+            recall_from,
+            recall_reason,
         }
     }
 }
@@ -129,10 +175,12 @@ impl ConstructionSitesOverlaySnapshot {
             Option<&BuildingDefinitionRef>,
             Option<&SiteResourceManifest>,
             Option<&PlannedSite>,
+            Option<&SitePackagePin>,
+            Option<&SiteRecallNote>,
         )>,
     ) -> Self {
         let mut rows = Vec::new();
-        for (site, footprint, def, manifest, planned) in sites.iter() {
+        for (site, footprint, def, manifest, planned, pin, recall) in sites.iter() {
             let Some(origin) = footprint.tiles.iter().copied().reduce(|a, b| IVec2::new(a.x.min(b.x), a.y.min(b.y)))
             else {
                 continue;
@@ -143,10 +191,18 @@ impl ConstructionSitesOverlaySnapshot {
                 .copied()
                 .reduce(|a, b| IVec2::new(a.x.max(b.x), a.y.max(b.y)))
                 .unwrap_or(origin);
-            let width = (max.x - origin.x + 1).max(1) as u32;
-            let depth = (max.y - origin.y + 1).max(1) as u32;
-            let m = manifest.cloned().unwrap_or_default();
+            let mut width = (max.x - origin.x + 1).max(1) as u32;
+            let mut depth = (max.y - origin.y + 1).max(1) as u32;
+            let mut origin = origin;
             let placement = planned.and_then(|site| site.placement.as_ref());
+            // ART-PLACE: a masked site's footprint lists only occupied cells, so its bounding box
+            // can be smaller than the committed envelope. Save the envelope the commit used.
+            if let Some(site) = planned.filter(|_| placement.is_some()) {
+                origin = IVec2::new(site.origin.x as i32, site.origin.z as i32);
+                width = site.footprint.width.max(1);
+                depth = site.footprint.depth.max(1);
+            }
+            let m = manifest.cloned().unwrap_or_default();
             rows.push(SavedConstructionSite {
                 site_id: site.site_id,
                 archetype: format!("{:?}", site.archetype),
@@ -158,6 +214,13 @@ impl ConstructionSitesOverlaySnapshot {
                 footprint_d: depth,
                 layer: format!("{:?}", footprint.layer),
                 catalog_id: def.map(|d| d.catalog_id.clone()),
+                package_revision: pin.map(|pin| pin.package_revision).unwrap_or(1).max(1),
+                recall_from: recall
+                    .map(|note| note.from_revision)
+                    .or_else(|| pin.and_then(|pin| pin.recall_from)),
+                recall_reason: recall
+                    .map(|note| note.reason.clone())
+                    .or_else(|| pin.and_then(|pin| pin.recall_reason.clone())),
                 quarter_turns: placement.map(|placement| placement.rotation_quarter_turns),
                 mirror_x: placement.is_some_and(|placement| placement.mirror_x),
                 occupied_offsets: placement.and_then(|p| {
@@ -265,6 +328,8 @@ pub fn write_construction_sites_overlay_on_save_flush(
         Option<&BuildingDefinitionRef>,
         Option<&SiteResourceManifest>,
         Option<&PlannedSite>,
+        Option<&SitePackagePin>,
+        Option<&SiteRecallNote>,
     )>,
 ) {
     if !flush.0 {
@@ -315,12 +380,24 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
         return;
     };
     let mut missing = std::collections::HashSet::new();
+    let mut recalls: std::collections::BTreeMap<(String, u32, u32, String), u32> =
+        std::collections::BTreeMap::new();
     for row in &snap.sites {
         let commit = row.commit_event(catalog.as_deref());
-        if let (Some(id), Some(base)) = (&row.catalog_id, &commit.catalog_id) {
-            if id != base && missing.insert(id) {
-                warn!(target: "save::sites", "missing variant {id}, restoring {base} with saved footprint");
+        if let (Some(id), Some(restored)) = (&row.catalog_id, &commit.catalog_id) {
+            let saved_pkg = crate::construction::building_definitions::studio_package_id(id);
+            let restored_pkg = crate::construction::building_definitions::studio_package_id(restored);
+            if saved_pkg != restored_pkg && missing.insert(id) {
+                warn!(target: "save::sites", "missing variant {id}, restoring {restored} with saved footprint");
             }
+        }
+        if let (Some(from), Some(reason), Some(id)) =
+            (commit.recall_from, commit.recall_reason.clone(), commit.catalog_id.as_deref())
+        {
+            let variant = crate::construction::building_definitions::studio_package_id(id).to_owned();
+            *recalls
+                .entry((variant, from, commit.package_revision, reason))
+                .or_insert(0) += 1;
         }
         commits.write(commit);
         if let Some(book) = book.as_mut() {
@@ -353,6 +430,12 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
                 manifest.consumed_machinery = row.consumed_machinery;
             }
         }
+    }
+    for ((variant, from, to, reason), count) in recalls {
+        info!(
+            target: "save::sites",
+            "recalled {variant}: {count} site(s) {from} -> {to}: {reason}"
+        );
     }
     state.hydrated = true;
 }
@@ -429,6 +512,8 @@ mod tests {
                 Option<&BuildingDefinitionRef>,
                 Option<&SiteResourceManifest>,
                 Option<&PlannedSite>,
+                Option<&SitePackagePin>,
+                Option<&SiteRecallNote>,
             )>>::new(&mut world);
             let saved = ConstructionSitesOverlaySnapshot::capture(&query.get(&world).unwrap());
             let text = ron::to_string(&saved).unwrap();
@@ -439,6 +524,78 @@ mod tests {
                 assert_eq!((restored.footprint.width, restored.footprint.depth), (depth, width));
                 assert_eq!(restored.placement.unwrap().weights, expected);
                 catalog.by_id.remove(&id);
+            }
+        }
+    }
+
+    #[test]
+    fn footprint_hollow_asymmetric_mask_and_revision_survive_save_reload() {
+        // 5 x 3 with an empty interior tile (1,1), a notch (4,0) and a fully empty last column
+        // so the occupied bounding box is smaller than the committed envelope.
+        let matrix = FootprintMatrix {
+            width: 5,
+            depth: 3,
+            cells: vec![1, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1, 1, 1, 0],
+        };
+        let origin = BuildSiteTile { x: 30, z: 12 };
+        for turns in [1u8, 2, 3] {
+            for mirror in [false, true] {
+                let placement = parametric_placement_snapshot(
+                    &matrix, crate::construction::BuildingFamily::Industry, origin, turns, mirror, None,
+                );
+                let mask: Vec<IVec2> = placement.weights.iter().map(|(t, _)| *t).collect();
+                let footprint = if turns % 2 == 0 {
+                    FootprintTiles { width: 5, depth: 3 }
+                } else {
+                    FootprintTiles { width: 3, depth: 5 }
+                };
+                let mut world = World::new();
+                world.spawn((
+                    ConstructionSite {
+                        site_id: 9,
+                        owner: Entity::PLACEHOLDER,
+                        archetype: SiteArchetype::Factory,
+                        phase: SiteConstructionPhase::Operational,
+                        operational_readiness: 1.0,
+                    },
+                    SiteFootprint { tiles: mask.clone(), layer: LayerType::Surface },
+                    PlannedSite {
+                        site_id: SiteId(9),
+                        archetype: SiteArchetype::Factory,
+                        origin,
+                        footprint,
+                        layer: LayerType::Surface,
+                        catalog_id: None,
+                        placement: Some(placement.clone()),
+                    },
+                    SitePackagePin { package_revision: 3, recall_from: None, recall_reason: None },
+                ));
+                let mut query = bevy::ecs::system::SystemState::<Query<(
+                    &ConstructionSite,
+                    &SiteFootprint,
+                    Option<&BuildingDefinitionRef>,
+                    Option<&SiteResourceManifest>,
+                    Option<&PlannedSite>,
+                    Option<&SitePackagePin>,
+                    Option<&SiteRecallNote>,
+                )>>::new(&mut world);
+                let saved = ConstructionSitesOverlaySnapshot::capture(&query.get(&world).unwrap());
+                let text = ron::to_string(&saved).unwrap();
+                let loaded: ConstructionSitesOverlaySnapshot = ron::from_str(&text).unwrap();
+                let restored = loaded.sites[0].commit_event(None);
+                assert_eq!(restored.origin, origin, "turn {turns} mirror {mirror}");
+                assert_eq!(
+                    (restored.footprint.width, restored.footprint.depth),
+                    (footprint.width, footprint.depth)
+                );
+                assert_eq!(restored.package_revision, 3);
+                let back = restored.placement.unwrap();
+                assert_eq!((back.rotation_quarter_turns, back.mirror_x), (turns, mirror));
+                let mut got: Vec<IVec2> = back.weights.iter().map(|(t, _)| *t).collect();
+                let mut want = mask.clone();
+                got.sort_by_key(|t| (t.x, t.y));
+                want.sort_by_key(|t| (t.x, t.y));
+                assert_eq!(got, want, "holes stay open after reload");
             }
         }
     }
@@ -467,6 +624,8 @@ mod tests {
             Option<&BuildingDefinitionRef>,
             Option<&SiteResourceManifest>,
             Option<&PlannedSite>,
+            Option<&SitePackagePin>,
+            Option<&SiteRecallNote>,
         )>>::new(&mut world);
         for turns in 0..4 {
             row.quarter_turns = Some(turns);

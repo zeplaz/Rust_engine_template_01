@@ -282,3 +282,16 @@ class LandscapeStatesPanel(ttk.Frame):
         if 0 <= idx < len(self._burn_preview_enums):
             return self._burn_preview_enums[idx]
         return None
+
+    # -- Studio landing: stays in landscape context with a state comparison
+    def land(self, ctx):
+        from .studio_landing import landscape_landing
+
+        burn = self.selected_burn_preview_enum()
+        rows = len(self._tree.get_children())
+        comparison = f"intact vs {burn} across {rows} catalog rows" if burn else f"{rows} catalog rows, no burn frame chosen"
+        landing = landscape_landing(ctx, self.state, "states", comparison=comparison)
+        if not rows:
+            landing.unavailable.append("Vegetation catalog is empty · nothing to compare")
+        landing.apply_reason = "States are validated for baking here; nothing returns to the draft"
+        return landing

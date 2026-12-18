@@ -111,3 +111,21 @@ def list_shapes():
         except (ValueError, TypeError, KeyError, OSError):
             continue
     return dict(sorted(result.items(), key=lambda item: item[0].casefold()))
+
+
+ALIGNMENTS = ("Origin corner", "Street centre")
+
+
+def align_shape(edits, width, depth, lot_width, lot_depth, alignment="Origin corner"):
+    """Place a saved shape on a lot at its authored size. Never scales.
+
+    ``Origin corner`` keeps the shape's upper-left at bay 1,1; ``Street centre`` centres it
+    across the lot and puts its street edge on the lot's street edge.
+    """
+    if width > lot_width or depth > lot_depth:
+        raise ValueError(f"Expand the lot to at least {width} × {depth} bays before applying this shape.")
+    if alignment not in ALIGNMENTS:
+        raise ValueError("Choose how the shape lines up with the lot.")
+    dx, dy = ((0, 0) if alignment == "Origin corner"
+              else ((lot_width - width) // 2, lot_depth - depth))
+    return tuple((x + dx, y + dy, h) for x, y, h in edits)

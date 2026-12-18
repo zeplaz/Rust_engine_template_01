@@ -523,6 +523,9 @@ fn run_economy_brain(
         catalog_id: Some(want.catalog_id.clone()),
         placement: None,
         start_built: false,
+        package_revision: 0,
+        recall_from: None,
+        recall_reason: None,
     });
     reserved.extend(footprint_tiles(origin, fp, 0));
     c.next_build_tick = now.saturating_add(c.build_cooldown_ticks);

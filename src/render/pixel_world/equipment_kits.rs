@@ -110,6 +110,27 @@ pub(crate) struct Piece {
     /// Finish of platforms, legs and frame decks.
     #[serde(default)]
     pub trim_material: Option<String>,
+    /// Kit ports (plan position checked at placement by the shared construction check).
+    #[serde(default)]
+    pub ports: Vec<crate::construction::studio_entrance::EquipmentPortSpec>,
+}
+
+impl Piece {
+    /// Placement view for the shared check
+    /// ([`crate::construction::studio_entrance::equipment_row_problems`]).
+    pub(crate) fn spec(&self) -> crate::construction::studio_entrance::EquipmentSpec {
+        use crate::construction::studio_entrance::EquipmentMount;
+        crate::construction::studio_entrance::EquipmentSpec {
+            piece_id: self.piece_id.clone(),
+            footprint_bays: self.footprint_bays,
+            mount: match self.mount {
+                Mount::Ground => EquipmentMount::Ground,
+                Mount::Roof => EquipmentMount::Roof,
+                Mount::Either => EquipmentMount::Either,
+            },
+            ports: self.ports.clone(),
+        }
+    }
 }
 
 /// Material profile id as the kit and package may name it (folder-safe).

@@ -282,6 +282,14 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
                 errors.append(f"{pid}: damage class {p.get('damage')} is unknown")
             if p.get("mount") not in MOUNTS:
                 errors.append(f"{pid}: mount {p.get('mount')} is unknown")
+            clearance = p.get("studio_clearance_bays")
+            if clearance is not None and (type(clearance) is not int or clearance < 0):
+                errors.append(f"{pid}: studio clearance must be a nonnegative bay count")
+            capacity = p.get("studio_capacity")
+            if capacity is not None and (not isinstance(capacity, dict)
+                    or not isinstance(capacity.get("value"), (float, int))
+                    or capacity["value"] <= 0 or not capacity.get("unit")):
+                errors.append(f"{pid}: studio capacity needs a positive value and unit")
             # PK-9 finishes: body, trim and per-part materials name textured registry profiles.
             used = [("material", p.get("material")), ("trim_material", p.get("trim_material"))]
             used += [(f"part {i} material", part.get("material"))
@@ -289,6 +297,11 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
             for where, mat in used:
                 if mat is not None and mat not in finishes():
                     errors.append(f"{pid}: {where} {mat} is not a textured material profile")
+    for pid, piece in pieces.items():
+        for attachment in piece.get("studio_attachments", []):
+            target = attachment.get("piece_id")
+            if target not in pieces or target == pid:
+                errors.append(f"{pid}: invalid studio attachment {target}")
     for fam, kit in kits.items():
         for r in kit.get("recipes", []):
             name, target = _variant(r["target"])

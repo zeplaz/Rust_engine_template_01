@@ -317,17 +317,44 @@ impl StudioPackage {
             (!self.is_door_bay(b) && !row).then_some((b, hint))
         })
     }
-    /// Resolve `equipment_rows` against the kit book. Unknown pieces and rows that leave the plot
-    /// are skipped, and so are the outlets the Studio derived for them over open ground.
-    /// Returns (drawn, skipped).
+    /// Per-row placement problems from the shared construction check (rotated bounds, overlap,
+    /// mount, flat roof, door approach, ports); `None` = the row may stand. The render package and
+    /// the construction gates call the same pure function, so they never disagree.
+    pub fn equipment_problems(&self, kits: &super::equipment_kits::EquipmentKitBook) -> Vec<Option<String>> {
+        use crate::construction::studio_entrance as se;
+        let specs: std::collections::HashMap<String, se::EquipmentSpec> = self
+            .equipment_rows
+            .iter()
+            .filter_map(|r| kits.pieces.get(&r.piece_id))
+            .map(|p| (p.piece_id.clone(), p.spec()))
+            .collect();
+        let floors: std::collections::HashMap<(u32, u32), u32> =
+            self.cells.iter().map(|c| ((c.x, c.y), c.floors)).collect();
+        let approaches = se::door_approach_bays(
+            self.cells
+                .iter()
+                .filter_map(|c| c.door_hint.as_ref().and(c.entrance_face).map(|f| (c.x, c.y, f))),
+        );
+        let rows: Vec<se::EquipmentRowRef<'_>> = self
+            .equipment_rows
+            .iter()
+            .map(|r| se::EquipmentRowRef { piece_id: &r.piece_id, x: r.x, y: r.y, turn: r.turn })
+            .collect();
+        let plot = se::EquipmentPlot { size: self.size, floors: &floors, approaches: &approaches, tile_mask: None };
+        se::equipment_row_problems(&plot, &rows, &specs)
+    }
+    /// Resolve `equipment_rows` against the kit book. Rows the shared placement check rejects
+    /// (unknown piece, off the plot, overlap, mount, door approach, ports) are skipped, and so are
+    /// the outlets the Studio derived for them over open ground. Returns (drawn, skipped).
     pub fn resolve_equipment(&mut self, kits: &super::equipment_kits::EquipmentKitBook) -> (u32, u32) {
+        let problems = self.equipment_problems(kits);
         let mut placed = Vec::new();
         let mut dropped = Vec::new();
-        for row in &self.equipment_rows {
-            let fits = kits.pieces.get(&row.piece_id).filter(|piece| {
-                let (w, d) = super::equipment_kits::footprint(piece, row.turn);
-                row.x + w <= self.size.x && row.y + d <= self.size.y
-            });
+        for (row, problem) in self.equipment_rows.iter().zip(&problems) {
+            if let Some(reason) = problem {
+                debug!(target: "studio_plot", "equipment row skipped: {reason}");
+            }
+            let fits = kits.pieces.get(&row.piece_id).filter(|_| problem.is_none());
             match fits {
                 Some(piece) => placed.push(PlacedPiece {
                     piece: piece.clone(),
@@ -352,8 +379,11 @@ impl StudioPackage {
     }
     pub fn local_point(&self, x: f32, y: f32, turns: u8, mirror: bool) -> Vec2 {
         // Rotate about the padded commit footprint so partial tiles stay in their occupied column.
+        // Missing rows are padded at the rear (-y), like the canonical export, so the street row
+        // stays on the front tile edge and a draft draws where its promoted copy does.
         let w = (self.size.x.div_ceil(4) * 4) as f32;
         let d = (self.size.y.div_ceil(4) * 4) as f32;
+        let y = y + crate::construction::studio_entrance::rear_pad_bays(self.size.y) as f32;
         let x = if mirror { w - x } else { x };
         (match turns % 4 {
             0 => Vec2::new(x, y),
@@ -486,12 +516,18 @@ pub(crate) struct StudioPackageBook {
     pub(super) finishes: BTreeMap<String, [Vec2; 4]>,
 }
 impl StudioPackageBook {
+    fn package(&self, id: &str) -> Option<&StudioPackage> {
+        self.packages.get(id).or_else(|| {
+            self.packages
+                .get(crate::construction::building_definitions::studio_package_id(id))
+        })
+    }
     pub(super) fn get(&self, id: &str) -> Option<&StudioPackage> {
-        self.packages.get(id)
+        self.package(id)
     }
     /// Painted roof props as `(bay x, bay y, floors, hint)` for exhaust outlets.
     pub(crate) fn emitter_props(&self, id: &str) -> Option<Vec<(u32, u32, u32, String)>> {
-        let pkg = self.packages.get(id)?;
+        let pkg = self.package(id)?;
         Some(
             pkg.props()
                 .map(|(b, hint)| (b.x, b.y, b.floors, hint.to_owned()))
@@ -506,11 +542,11 @@ impl StudioPackageBook {
         turns: u8,
         mirror: bool,
     ) -> Option<Vec2> {
-        Some(self.packages.get(id)?.local_point(x, y, turns, mirror))
+        Some(self.package(id)?.local_point(x, y, turns, mirror))
     }
     /// Authored FB-5 outlet table. `None` means the package still uses `prop_hint`.
     pub(crate) fn exported_outlets(&self, id: &str) -> Option<&[OutletAnchor]> {
-        self.packages.get(id)?.outlets.as_deref()
+        self.package(id)?.outlets.as_deref()
     }
 }
 pub(super) fn refresh_packages(
@@ -940,5 +976,209 @@ mod tests {
             Vec2::new(1.375, 0.875)
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- D3 Pose: quarter turns transform area corners, directions and ports once ----
+
+    fn posed(size: UVec2, built: impl Fn(u32, u32) -> bool) -> StudioPackage {
+        let mut cells = Vec::new();
+        for y in 0..size.y {
+            for x in 0..size.x {
+                if built(x, y) {
+                    let n = cells.len() as u32;
+                    cells.push(bay(x, y, n, false));
+                }
+            }
+        }
+        StudioPackage {
+            bays: Value::Null,
+            cells,
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout { size, spans: Vec::new() },
+            size,
+            masks: std::array::from_fn(|_| RgbImage::new(1, 1)),
+            uv: [Vec2::ZERO; 4],
+            outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
+        }
+    }
+
+    /// Tile mask of the package (tile occupied when any bay in it is built).
+    fn mask_of(pkg: &StudioPackage) -> crate::construction::FootprintMatrix {
+        let (w, d) = (pkg.size.x.div_ceil(4), pkg.size.y.div_ceil(4));
+        let mut m = crate::construction::FootprintMatrix::from_size(w, d, false);
+        let pad = crate::construction::studio_entrance::rear_pad_bays(pkg.size.y);
+        for c in &pkg.cells {
+            m.cells[(((c.y + pad) / 4) * w + c.x / 4) as usize] = 1;
+        }
+        m
+    }
+
+    fn quarter(v: Vec2, turns: u8) -> Vec2 {
+        (0..turns).fold(v, |v, _| Vec2::new(-v.y, v.x))
+    }
+
+    /// Every built bay lands in the tile the commit snapshot occupies for that turn; area corners
+    /// stay in the rotated padded envelope; a +x step turns exactly `turns` quarter turns; a kit
+    /// port lands inside its piece's posed rectangle.
+    fn assert_pose(pkg: &StudioPackage, label: &str) {
+        let mask = mask_of(pkg);
+        let spec = crate::construction::studio_entrance::EquipmentSpec {
+            piece_id: "tank".into(),
+            footprint_bays: (1, 3),
+            mount: crate::construction::studio_entrance::EquipmentMount::Ground,
+            ports: vec![crate::construction::studio_entrance::EquipmentPortSpec { id: "fill".into(), local_m: (2.0, 0.0, 2.0) }],
+        };
+        for turns in 0..4u8 {
+            let snap = crate::construction::parametric_placement_snapshot(
+                &mask,
+                crate::construction::BuildingFamily::Industry,
+                crate::strategic::BuildSiteTile { x: 0, z: 0 },
+                turns,
+                false,
+                None,
+            );
+            let occupied: std::collections::HashSet<IVec2> = snap.weights.iter().map(|(t, _)| *t).collect();
+            let drawn: std::collections::HashSet<IVec2> = pkg
+                .cells
+                .iter()
+                .map(|c| pkg.local_point(c.x as f32 + 0.5, c.y as f32 + 0.5, turns, false).floor().as_ivec2())
+                .collect();
+            assert_eq!(drawn, occupied, "{label} turn {turns}: drawn tiles vs commit mask");
+            let env = if turns % 2 == 0 { Vec2::new(mask.width as f32, mask.depth as f32) } else { Vec2::new(mask.depth as f32, mask.width as f32) };
+            for (x, y) in [(0., 0.), (pkg.size.x as f32, 0.), (pkg.size.x as f32, pkg.size.y as f32), (0., pkg.size.y as f32)] {
+                let p = pkg.local_point(x, y, turns, false);
+                assert!(p.x >= -1e-5 && p.y >= -1e-5 && p.x <= env.x + 1e-5 && p.y <= env.y + 1e-5, "{label} turn {turns}: corner ({x},{y}) -> {p}");
+            }
+            let o = pkg.local_point(1.0, 1.0, turns, false);
+            let step_x = pkg.local_point(2.0, 1.0, turns, false) - o;
+            let step_y = pkg.local_point(1.0, 2.0, turns, false) - o;
+            assert!((step_x - quarter(Vec2::new(0.25, 0.), turns)).length() < 1e-5, "{label} turn {turns}: +x {step_x}");
+            assert!((step_y - quarter(Vec2::new(0., 0.25), turns)).length() < 1e-5, "{label} turn {turns}: +y {step_y}");
+            // A tank turned `piece_turn` at bay (0, 0): its port, posed by the piece then the
+            // package, lies inside the posed piece rectangle (one transform each, never twice).
+            for piece_turn in 0..4u8 {
+                let (w, d) = spec.footprint(piece_turn);
+                let (px, py) = spec.rotate_local(2.0, 0.0, piece_turn);
+                let port = pkg.local_point(px / 4.0, py / 4.0, turns, false);
+                let a = pkg.local_point(0.0, 0.0, turns, false);
+                let b = pkg.local_point(w as f32, d as f32, turns, false);
+                let (lo, hi) = (a.min(b), a.max(b));
+                assert!(port.x >= lo.x - 1e-5 && port.y >= lo.y - 1e-5 && port.x <= hi.x + 1e-5 && port.y <= hi.y + 1e-5,
+                    "{label} turn {turns} piece turn {piece_turn}: port {port} outside {lo}..{hi}");
+            }
+        }
+    }
+
+    #[test]
+    fn pose_asymmetric_partial_tile_variant_maps_bays_corners_directions_and_ports_once() {
+        // 6 x 5 bays (rear-padded to 8 x 8 -> 2 x 2 tiles): an L with tile (1, 0) empty.
+        let pkg = posed(UVec2::new(6, 5), |x, y| x < 2 || y == 4);
+        assert_eq!(mask_of(&pkg).cells, vec![1, 0, 1, 1]);
+        assert_pose(&pkg, "6x5 partial");
+    }
+
+    #[test]
+    fn pose_exact_size_variant_maps_bays_corners_directions_and_ports_once() {
+        // 8 x 4 bays = 2 x 1 tiles exactly; asymmetric built pattern inside.
+        let pkg = posed(UVec2::new(8, 4), |x, y| x < 3 || y == 3);
+        assert_eq!(mask_of(&pkg).cells, vec![1, 1]);
+        assert_pose(&pkg, "8x4 exact");
+        // Exact size: the area corners land exactly on the rotated envelope corners.
+        for turns in 0..4u8 {
+            let corners: Vec<Vec2> = [(0., 0.), (8., 0.), (8., 4.), (0., 4.)]
+                .into_iter()
+                .map(|(x, y)| pkg.local_point(x, y, turns, false))
+                .collect();
+            let env = if turns % 2 == 0 { Vec2::new(2., 1.) } else { Vec2::new(1., 2.) };
+            for c in [Vec2::ZERO, Vec2::new(env.x, 0.), env, Vec2::new(0., env.y)] {
+                assert!(corners.iter().any(|p| (*p - c).length() < 1e-5), "turn {turns}: corner {c} missing in {corners:?}");
+            }
+        }
+    }
+
+    /// A canonical package (lot 6 x 5 padded at the rear to 8 x 8, every bay key shifted +3 in
+    /// y) and the unpadded draft draw doors, equipment, outlets and yard at identical world
+    /// positions at every turn, and both load.
+    #[test]
+    fn padded_canonical_package_keeps_doors_equipment_outlets_and_yard_together() {
+        let shift = 3u32;
+        let raw = |dy: u32, width: u32, depth: u32| {
+            let built = |x: u32, y: u32| x < 2 || y == 4;
+            let mut cells = Vec::new();
+            for y in 0..5u32 {
+                for x in 0..6u32 {
+                    if built(x, y) {
+                        let n = cells.len() as u32;
+                        let door = x == 1 && y == 4;
+                        cells.push(serde_json::json!({
+                            "x": x, "y": y + dy, "column": n, "floors": 2, "bay_in_tile": [x % 4, (y + dy) % 4],
+                            "entrance_face": if door { Some(1) } else { None },
+                            "door_hint": if door { Some("door_shop") } else { None },
+                        }));
+                    }
+                }
+            }
+            serde_json::json!({
+                "schema": "artist_bays_v1", "bay_m": 4, "storey_m": 3, "tile_m": 16,
+                "width": width, "depth": depth, "cells": cells,
+                "entrance_review": {"span": 1},
+                "equipment": [{"piece_id": "bullet_tank", "x": 3, "y": 1 + dy, "turn": 1}],
+                "outlets": [{"outlet_id": format!("bullet_tank_03_{:02}_vent", 1 + dy), "kind": "vent_heat", "local_m": [14.0, 2.0, 6.0 + 4.0 * dy as f32], "particles_per_s": 2.0}],
+                "yard": {"seed": 5, "cells": [[4, 2 + dy, "paved"]]},
+                "emission": {"lamp_row": 8, "maps": {}}
+            })
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "studio-padded-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let kits = super::super::equipment_kits::EquipmentKitBook::load_default();
+        let mut loaded = Vec::new();
+        for (label, dy, w, d) in [("exact", 0u32, 6u32, 5u32), ("padded", shift, 8, 8)] {
+            let sub = dir.join(label);
+            std::fs::create_dir_all(&sub).unwrap();
+            let mut layout = raw(dy, w, d);
+            let n = layout["cells"].as_array().unwrap().len() as u32;
+            for state in ["powered", "brownout", "off"] {
+                let name = format!("emission_{state}.png");
+                RgbImage::new(n, 9).save(sub.join(&name)).unwrap();
+                layout["emission"]["maps"][state] = Value::String(name);
+            }
+            std::fs::write(sub.join("building_bays.json"), layout.to_string()).unwrap();
+            let (mut pkg, _) = StudioPackage::load(&sub).unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(pkg.resolve_equipment(&kits), (1, 0), "{label}: tank resolves");
+            assert_eq!(pkg.outlets.as_ref().map(Vec::len), Some(1), "{label}: outlet kept");
+            assert_eq!(pkg.doors.spans, vec![(1, 1, 1)], "{label}: street door");
+            loaded.push(pkg);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (exact, padded) = (&loaded[0], &loaded[1]);
+        let shift_f = shift as f32;
+        for turns in 0..4u8 {
+            let offset = padded.local_point(0.0, shift_f, turns, false) - exact.local_point(0.0, 0.0, turns, false);
+            let same = |p: (f32, f32)| {
+                let a = exact.local_point(p.0, p.1, turns, false) + offset;
+                let b = padded.local_point(p.0, p.1 + shift_f, turns, false);
+                assert!((a - b).length() < 1e-5, "turn {turns}: ({},{}) exact {a} vs padded {b}", p.0, p.1);
+            };
+            let door = exact.doors.spans[0];
+            same((door.1 as f32 + 0.5, 4.5));
+            let (t, tp) = (&exact.equipment[0], &padded.equipment[0]);
+            assert_eq!((t.x, t.y + shift), (tp.x, tp.y));
+            same((t.x as f32, t.y as f32));
+            let (o, op) = (&exact.outlets.as_ref().unwrap()[0], &padded.outlets.as_ref().unwrap()[0]);
+            assert!((op.local_m[2] - o.local_m[2] - 4.0 * shift_f).abs() < 1e-5);
+            same((o.local_m[0] / 4.0, o.local_m[2] / 4.0));
+            let (y, yp) = (exact.yard[0], padded.yard[0]);
+            assert_eq!((y.x, y.y + shift), (yp.x, yp.y));
+            same((y.x as f32 + 0.5, y.y as f32 + 0.5));
+            // The draft is padded at the rear like the canonical export: identical world
+            // positions, not just the same shape.
+            assert!(offset.length() < 1e-5, "turn {turns}: draft vs canonical offset {offset}");
+        }
     }
 }

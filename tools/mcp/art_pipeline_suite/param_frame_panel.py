@@ -180,3 +180,26 @@ class ParamFramePanel(ttk.Frame):
             return
         self._log(f"param-frame StudioTask queued {task.get('task_id')}")
         self._refresh_frame_preview()
+    # -- Studio landing: scope and units labelled; the authored plan is never replaced
+    def land(self, ctx):
+        import copy
+
+        from .studio_landing import Landing, plan_losses, plan_scope
+
+        self._landing_base = copy.deepcopy(self._frame)
+        lost = plan_losses(ctx)
+        landing = Landing(
+            scope=f"Parametric frame {self._frame.get('frame_id') or '(unnamed)'} · shared file {self._save_path().name}",
+            facts=[f"Units: grammar steps are ordinal (no lengths) · {plan_scope(ctx)}",
+                   "Conversion losses if a frame stood in for the plan: " + (", ".join(lost) if lost else "none")],
+            apply_label="Apply")
+        landing.unavailable.append("A frame does not replace the authored plan; Save frame JSON keeps it beside the draft")
+        landing.apply_reason = "Nothing from a frame is written to the plan"
+        return landing
+
+    def end_landing(self, action):
+        base = getattr(self, "_landing_base", None)
+        if action == "cancel" and base is not None and base != self._frame:
+            self._frame = base
+            self._refresh_frame_preview()
+        self._landing_base = None

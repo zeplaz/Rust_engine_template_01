@@ -518,3 +518,39 @@ class VehicleFamiliesPanel(ttk.Frame):
             self._detail.set(" · ".join(bits))
         if self._on_select:
             self._on_select(family_id)
+
+    # -- Studio landing: preserve the selected vehicle; vehicle and texture flows stay independent
+    def land(self, ctx):
+        from .studio_landing import Landing
+
+        self._landing_base = self.state.selected_vehicle_family_id
+        landing = Landing(scope="Vehicle families", apply_label="Use vehicle")
+        known = {f["family_id"] for f in self._families}
+        if ctx.vehicle and ctx.vehicle in known and ctx.vehicle != self._landing_base:
+            self._tree.selection_set(ctx.vehicle)
+            self._tree.see(ctx.vehicle)
+            self._on_tree_select()
+        elif ctx.vehicle and ctx.vehicle not in known:
+            landing.unavailable.append(f"Vehicle {ctx.vehicle} is not on disk, in the spec or in the engine catalog; "
+                                       "the previous selection is kept")
+        sel = self.state.selected_vehicle_family_id
+        landing.facts += [f"Selected vehicle: {sel or 'none'} · sheet frame {ctx.sheet_frame + 1} · metadata in Inspect vehicle sheets",
+                          f"{ctx.asset} is unchanged: vehicle sheets and texture drafts stay independent"]
+        if not self._families:
+            landing.unavailable.append("No vehicle families found · add atlases or the family spec, then Refresh")
+            landing.apply_reason = "No vehicles to choose from"
+        return landing
+
+    def landing_value(self):
+        sel = self.state.selected_vehicle_family_id
+        return {"vehicle_family": sel} if sel else None
+
+    def end_landing(self, action):
+        base = getattr(self, "_landing_base", None)
+        if action == "cancel" and base != self.state.selected_vehicle_family_id:
+            self.state.selected_vehicle_family_id = base
+            if base and self._tree.exists(base):
+                self._tree.selection_set(base)
+            elif not base:
+                self._tree.selection_remove(*self._tree.selection())
+        self._landing_base = None

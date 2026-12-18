@@ -17,6 +17,40 @@ def _rust(path):
     return (repo_root()/path).read_text(encoding="utf-8")
 
 
+def test_draft_camera_preserves_model_and_reprojects_yard_and_lamps():
+    from dataclasses import asdict
+    s = lab.Study(shape="Custom", width=7, depth=5, edits=((0, 0, 2),),
+                  courtyard="Paved", lights=(pv.default_light(0, 0, "Floodlight"),))
+    before = asdict(s)
+    maps = generate_maps(s.surface, 256)
+    frames = []
+    for turns in range(5):
+        state = pv.PreviewState(view_turns=turns)
+        frame, anchors = lab.building_scene(s, maps, state, inspect_yard=True)
+        frames.append(frame.tobytes())
+        lamp = next(a for a in anchors if a["kind"] == "flood")
+        probe = frame.info["yard_probe"]
+        u = probe.unit
+        for axis, vector in (("ex", (1,0)), ("ey", (0,1))):
+            x, y = lab.view_xy(*vector, turns)
+            assert lamp[axis] == pytest.approx(((x-y)*u, (x+y)*u/2))
+        x, y = lab.view_xy(5.5, 3.5, turns)
+        assert probe.at(probe.ox+(x-y)*u, probe.oy+(x+y)*u/2) == ((5,3), "Paved", 34*16)
+        assert probe.at(-2, 0) is None
+        assert asdict(s) == before
+    assert len(set(frames)) == 4
+    assert frames[0] == frames[4]
+
+
+def test_yard_components_exclude_holes_and_diagonal_contacts():
+    yard = {(x, y): "Paved" for x in range(3) for y in range(3) if (x, y) != (1, 1)}
+    yard[3,3] = "Paved"
+    yard[1,1] = "Grass"
+    areas = lab.yard_regions(yard)
+    assert areas[0,0] == 8 * 16
+    assert areas[1,1] == areas[3,3] == 16
+
+
 def test_operating_states_reuse_engine_states_and_constants():
     lights = _rust("src/render/pixel_world/power_lights.rs")
     assert re.search(rf"WARNING_BLINK_PERIOD_S: f32 = {pv.WARNING_BLINK_PERIOD_S}", lights)
@@ -163,7 +197,8 @@ def test_export_carries_lights_and_tag_areas(tmp_path):
     assert lights[0]["pulse_hz"] == pytest.approx(0.83) and lights[0]["active_when"] == "Warning"
     tags = tag_review(s)
     assert tags["Workshop"]["floor_area_m2"] == 2*2*16 and tags["Workshop"]["read_by_game"] is False
-    assert "APS-TAG-SIM" in tag_note(s)
+    assert "Role & Game Link" in tag_note(s)
+    assert "promotion" in tag_note(s)
     path = tmp_path/"pkg"
     path.mkdir()
     lab.write_study(s, 256, path, "Building")

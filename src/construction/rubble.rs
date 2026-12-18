@@ -1,9 +1,10 @@
 //! DW-2 — a destroyed structure becomes rubble in the ground, not a building.
 //!
 //! PLAN-DESTROY-PRESENTATION-v1 Tier 1 (sim truth) via the DW-1 ground delta: when the demolish
-//! funnel announces a destroyed standing site ([`SiteDestroyed`], cause-gated: an undone
-//! placement or a cancelled build leaves nothing) its footprint gets a rubble heap holding the
-//! collapsed structure volume (footprint area x height x the material's solid fraction). A dam
+//! funnel announces a destroyed dam ([`SiteDestroyed`], cause-gated: an undone placement or a
+//! cancelled build leaves nothing) its embankment washes out as ground heaps holding the
+//! collapsed volume (footprint area x height x the material's solid fraction). Other buildings
+//! leave a ruin entity instead (RUIN-1, [`super::ruin`]). A dam
 //! column that fails (integrity at collapse) drops its own rubble at its foot. The DEBRIS-FX
 //! particle burst covers the moment; the heap is what stays. Water routes around the heap through
 //! the bed follow, and DW-5 can wash it downstream.
@@ -161,8 +162,8 @@ impl DamGround<'_> {
     }
 }
 
-/// Remember what every standing site would collapse from; when the funnel announces one destroyed
-/// with a wreckage-leaving cause, heap its rubble on its footprint. Dams keep their own account:
+/// Remember what every standing site would collapse from; when the funnel announces a dam
+/// destroyed with a wreckage-leaving cause, wash its rubble out. Dams keep their own account:
 /// the remembered height already discounts the columns that failed (and heaped) earlier.
 pub fn rubble_from_destroyed_sites_system(
     sites: Query<(Entity, &ConstructionSite, &SiteFootprint, Option<&super::DamBody>)>,
@@ -207,9 +208,8 @@ pub fn rubble_from_destroyed_sites_system(
             for op in breached_dam_rubble_ops(&ev.tiles, height, ev.material, downstream) {
                 queue.push(op);
             }
-        } else if let Some(op) = rubble_heap_op(&ev.tiles, height, ev.material) {
-            queue.push(op);
         }
+        // A building's wreckage is its ruin (RUIN-1, `super::ruin`), not a ground heap.
     }
     standing.retain(|e, _| seen.contains(e));
     dams_seen.retain(|e| seen.contains(e));
@@ -463,8 +463,9 @@ mod tests {
         assert!(app.world().resource::<crate::sim::effects::SimEffectQueue>().pending.is_empty());
     }
 
+    /// A destroyed building leaves a ruin entity (RUIN-1), not a ground heap.
     #[test]
-    fn destroyed_standing_site_heaps_rubble_once() {
+    fn destroyed_building_leaves_no_ground_heap() {
         let mut app = rubble_app();
         let e = spawn_site(&mut app, IVec2::new(10, 10), None);
         app.update();
@@ -472,7 +473,7 @@ mod tests {
         announce(&mut app, e, DestroyCause::Fire);
         app.update();
         app.update();
-        assert_eq!(heaps(&app), 1);
+        assert_eq!(heaps(&app), 0);
     }
 
     /// A building that was burning when it fell leaves rubble that burns; one that was not does not.

@@ -1,6 +1,6 @@
 //! Runtime building defs from `assets/configs/buildings/*.json` (Round 3-A).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -247,16 +247,105 @@ impl BuildingDefinition {
     }
 }
 
+/// One published or historical Studio revision and the profile it pins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VariantRevision {
+    pub revision: u32,
+    pub profile: u32,
+    pub status: String,
+    pub reason: Option<String>,
+    pub fix_revision: Option<u32>,
+}
+
+/// Live placement pin for a Studio variant or a role row that grew revisions.
+#[derive(Clone, Debug, Default)]
+pub struct VariantPin {
+    pub live_profile_id: String,
+    pub live_revision: u32,
+    pub revisions: Vec<VariantRevision>,
+}
+
 #[derive(Resource, Debug, Default)]
 pub struct BuildingDefinitionRegistry {
     pub by_id: HashMap<String, BuildingDefinition>,
+    /// Pinned `-p<k>` definitions. Kept out of `by_id` so menus and package scans stay on bare ids.
+    pub profile_defs: HashMap<String, BuildingDefinition>,
+    pub variant_pins: HashMap<String, VariantPin>,
     /// `INDUSTRIAL-GOV-01` — productive industry rows missing `supply_chain_role` / `utility_role`.
     pub governance_violations: Vec<String>,
 }
 
 impl BuildingDefinitionRegistry {
     pub fn get(&self, id: &str) -> Option<&BuildingDefinition> {
-        self.by_id.get(id)
+        self.by_id
+            .get(id)
+            .or_else(|| self.profile_defs.get(id))
+            .or_else(|| {
+                self.variant_pins.get(id).and_then(|pin| {
+                    self.profile_defs
+                        .get(&pin.live_profile_id)
+                        .or_else(|| self.by_id.get(id))
+                })
+            })
+    }
+
+    /// Bare or profile id → `(profile catalog id, package revision)` for a new placement or save load.
+    #[must_use]
+    pub fn resolve_placement(&self, id: &str, saved_revision: u32) -> (String, u32) {
+        if let Some((bare, _)) = split_profile_id(id) {
+            let revision =             if saved_revision == 0 {
+                self.variant_pins
+                    .get(bare)
+                    .and_then(|pin| {
+                        pin.revisions
+                            .iter()
+                            .filter(|row| profile_id(bare, row.profile) == id)
+                            .filter(|row| row.status == "published")
+                            .max_by_key(|row| row.revision)
+                            .or_else(|| {
+                                pin.revisions
+                                    .iter()
+                                    .filter(|row| profile_id(bare, row.profile) == id)
+                                    .max_by_key(|row| row.revision)
+                            })
+                            .map(|row| row.revision)
+                    })
+                    .unwrap_or(1)
+            } else {
+                saved_revision
+            };
+            return (id.to_owned(), revision.max(1));
+        }
+        if let Some(pin) = self.variant_pins.get(id) {
+            let revision = if saved_revision == 0 {
+                pin.live_revision
+            } else {
+                saved_revision
+            };
+            if let Some(row) = pin.revisions.iter().find(|row| row.revision == revision) {
+                return (profile_id(id, row.profile), revision);
+            }
+            return (pin.live_profile_id.clone(), pin.live_revision.max(1));
+        }
+        (id.to_owned(), saved_revision.max(1))
+    }
+
+    /// Recalled revision → `(fix profile id, fix revision, reason)`.
+    #[must_use]
+    pub fn recall_fix(&self, id: &str, revision: u32) -> Option<(String, u32, String)> {
+        let bare = split_profile_id(id).map(|(bare, _)| bare).unwrap_or(id);
+        let pin = self.variant_pins.get(bare)?;
+        let row = pin.revisions.iter().find(|row| row.revision == revision)?;
+        if row.status != "recalled" {
+            return None;
+        }
+        let fix = row.fix_revision?;
+        let fix_row = pin.revisions.iter().find(|item| item.revision == fix)?;
+        Some((
+            profile_id(bare, fix_row.profile),
+            fix,
+            row.reason.clone().unwrap_or_else(|| "recalled".into()),
+        ))
     }
 
     /// Process identity for an exact definition lookup, preserving legacy callers' unknown IDs.
@@ -265,7 +354,7 @@ impl BuildingDefinitionRegistry {
     }
 
     pub fn intent_preview(&self, id: &str) -> Option<BuildingIntentPreview> {
-        self.by_id.get(id).map(intent_from_definition)
+        self.get(id).map(intent_from_definition)
     }
 
     /// Player-visible roles whose declared subcategory is in `category`, sorted by display name.
@@ -765,6 +854,28 @@ struct StudioVariantBayDimensions {
     depth: u32,
 }
 
+/// `<definition_id>-p<k>` profile id used by pinned placements.
+#[must_use]
+pub fn profile_id(definition_id: &str, profile: u32) -> String {
+    format!("{definition_id}-p{profile}")
+}
+
+/// Split a profile id into the bare definition id and profile number.
+#[must_use]
+pub fn split_profile_id(id: &str) -> Option<(&str, u32)> {
+    let (bare, suffix) = id.rsplit_once("-p")?;
+    if bare.is_empty() || suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok().map(|profile| (bare, profile))
+}
+
+/// Folder key for Studio packages and frontage: profile ids resolve to the bare definition.
+#[must_use]
+pub fn studio_package_id(id: &str) -> &str {
+    split_profile_id(id).map(|(bare, _)| bare).unwrap_or(id)
+}
+
 /// Parse the base component of a persistent Studio variant ID.
 #[must_use]
 pub fn studio_variant_base_id(id: &str) -> Option<&str> {
@@ -774,6 +885,53 @@ pub fn studio_variant_base_id(id: &str) -> Option<&str> {
             && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
     };
     (valid(base) && valid(suffix)).then_some(base)
+}
+
+/// ART-PLACE: validate a Studio variant mask against its package bays. Never stretches or crops;
+/// the error names the offending tile or bay coordinates.
+fn studio_variant_mask_error(w: u32, d: u32, cells: &[u8], bays: (u32, u32)) -> Option<String> {
+    if !(1..=6).contains(&w) || !(1..=6).contains(&d) {
+        return Some(format!("footprint {w}x{d} tiles is outside 1..=6 per axis"));
+    }
+    if (w * 4, d * 4) != bays {
+        let (bw, bd) = bays;
+        let mut edges = Vec::new();
+        if bw != w * 4 {
+            edges.push(format!("bay column x={} (tile x={})", bw.min(w * 4), bw.min(w * 4) / 4));
+        }
+        if bd != d * 4 {
+            edges.push(format!("bay row z={} (tile z={})", bd.min(d * 4), bd.min(d * 4) / 4));
+        }
+        return Some(format!(
+            "footprint {w}x{d} tiles needs {}x{} bays, package has {bw}x{bd}; first mismatch at {}",
+            w * 4,
+            d * 4,
+            edges.join(", ")
+        ));
+    }
+    let expected = (w * d) as usize;
+    if cells.len() != expected {
+        let i = cells.len().min(expected);
+        return Some(format!(
+            "footprint {w}x{d} needs {expected} cells, mask has {}; first mismatch at tile ({},{})",
+            cells.len(),
+            i as u32 % w,
+            i as u32 / w
+        ));
+    }
+    let bad: Vec<String> = cells
+        .iter()
+        .enumerate()
+        .filter(|(_, &c)| c > 1)
+        .map(|(i, c)| format!("({},{})={c}", i as u32 % w, i as u32 / w))
+        .collect();
+    if !bad.is_empty() {
+        return Some(format!("mask cells must be 0 or 1: {}", bad.join(" ")));
+    }
+    if !cells.contains(&1) {
+        return Some(format!("footprint {w}x{d} has no occupied tile"));
+    }
+    None
 }
 
 fn read_studio_variant(
@@ -793,16 +951,7 @@ fn read_studio_variant(
     let StudioVariantFootprint { w, d, cells } = raw.footprint;
     let bays: StudioVariantBayDimensions =
         serde_json::from_slice(&read("building_bays.json")?).map_err(|err| err.to_string())?;
-    if !(1..=6).contains(&w)
-        || !(1..=6).contains(&d)
-        || w * 4 != bays.width
-        || d * 4 != bays.depth
-        || (w * d) as usize != cells.len()
-        || cells.iter().any(|&cell| cell > 1)
-        || !cells.contains(&1)
-    {
-        return Err("invalid footprint or dimensions do not match package bays".into());
-    }
+    studio_variant_mask_error(w, d, &cells, (bays.width, bays.depth)).map_or(Ok(()), Err)?;
     if !raw.height_m.is_finite() || raw.height_m <= 0.0 || raw.display_name.trim().is_empty() {
         return Err("invalid display name or height".into());
     }
@@ -839,6 +988,200 @@ fn read_studio_variant(
     Ok(def)
 }
 
+fn parse_profile_number(value: &serde_json::Value) -> Option<u32> {
+    if let Some(n) = value.as_u64() {
+        return u32::try_from(n).ok().filter(|n| *n > 0);
+    }
+    let text = value.as_str()?;
+    let digits = text.strip_prefix('p').unwrap_or(text);
+    digits.parse().ok().filter(|n| *n > 0)
+}
+
+fn file_sha256(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let bytes = fs::read(path).ok()?;
+    Some(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn untagged_power(def: &BuildingDefinition) -> f32 {
+    let share = if def.utility_share.is_finite() {
+        def.utility_share.max(0.0)
+    } else {
+        0.0
+    };
+    def.power_consumption / (1.0 + share)
+}
+
+fn apply_sim_profile(def: &mut BuildingDefinition, role: &BuildingDefinition, profile: &serde_json::Value) {
+    let share = |key: &str| {
+        profile
+            .get(key)
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+            .clamp(0.0, 1.0)
+    };
+    let utility = share("utility");
+    let workshop = share("workshop");
+    let storage = share("storage");
+    let reinforced = share("reinforced");
+    def.power_consumption = studio_power_consumption(untagged_power(role), utility);
+    def.workers_required = studio_workers_required(role.is_productive, workshop);
+    def.output_buffer_cap = studio_output_buffer_cap(storage);
+    def.reinforced_share = reinforced;
+    def.utility_share = utility;
+}
+
+fn load_revision_rows(package: &Path) -> Vec<(VariantRevision, Option<String>)> {
+    let Ok(text) = fs::read_to_string(package.join("revisions.json")) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        warn!("Studio {}: revisions.json is invalid", package.display());
+        return Vec::new();
+    };
+    let rows = value
+        .as_array()
+        .cloned()
+        .or_else(|| value.get("revisions").and_then(|v| v.as_array()).cloned())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for row in rows {
+        let Some(revision) = row.get("revision").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok())
+        else {
+            continue;
+        };
+        let profile = row
+            .get("profile")
+            .and_then(parse_profile_number)
+            .unwrap_or(1);
+        out.push((
+            VariantRevision {
+                revision,
+                profile,
+                status: row
+                    .get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("published")
+                    .to_owned(),
+                reason: row.get("reason").and_then(|v| v.as_str()).map(str::to_owned),
+                fix_revision: row
+                    .get("fix_revision")
+                    .and_then(|v| v.as_u64())
+                    .and_then(|n| u32::try_from(n).ok()),
+            },
+            row.get("profile_sha256")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned),
+        ));
+    }
+    out
+}
+
+fn load_sim_profile(package: &Path, revision: u32, expect_hash: Option<&str>) -> Option<serde_json::Value> {
+    let path = package.join(format!("rev_{revision}")).join("sim_profile.json");
+    if !path.is_file() {
+        return None;
+    }
+    if let Some(expect) = expect_hash {
+        match file_sha256(&path) {
+            Some(got) if got.eq_ignore_ascii_case(expect) => {}
+            _ => {
+                warn!(
+                    "Studio {}: revision {revision} sim_profile.json failed its hash",
+                    package.display()
+                );
+                return None;
+            }
+        }
+    }
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    (value.get("schema").and_then(|v| v.as_str()) == Some("sim_profile_v1")).then_some(value)
+}
+
+fn register_variant_profiles(
+    registry: &mut BuildingDefinitionRegistry,
+    package: &Path,
+    variant: &BuildingDefinition,
+) {
+    let bare = variant.id.clone();
+    let Some(role) = registry.by_id.get(&variant.base_catalog_id).cloned() else {
+        return;
+    };
+    let rows = load_revision_rows(package);
+    let revisions: Vec<VariantRevision> = if rows.is_empty() {
+        vec![VariantRevision {
+            revision: 1,
+            profile: 1,
+            status: "published".into(),
+            reason: None,
+            fix_revision: None,
+        }]
+    } else {
+        rows.iter().map(|(row, _)| row.clone()).collect()
+    };
+    let mut profiles: BTreeMap<u32, BuildingDefinition> = BTreeMap::new();
+    for (row, hash) in rows.iter().map(|(row, hash)| (row, hash.as_deref())).chain(
+        rows.is_empty()
+            .then_some((&revisions[0], None))
+            .into_iter(),
+    ) {
+        if profiles.contains_key(&row.profile) {
+            continue;
+        }
+        let loaded = load_sim_profile(package, row.revision, hash);
+        if !rows.is_empty() && loaded.is_none() {
+            warn!(
+                "Studio {}: revision {} sim_profile skipped",
+                package.display(),
+                row.revision
+            );
+            continue;
+        }
+        let mut def = variant.clone();
+        def.id = profile_id(&bare, row.profile);
+        if let Some(profile) = loaded {
+            apply_sim_profile(&mut def, &role, &profile);
+        }
+        profiles.insert(row.profile, def);
+    }
+    if profiles.is_empty() {
+        let mut def = variant.clone();
+        def.id = profile_id(&bare, 1);
+        profiles.insert(1, def);
+    }
+    let live = revisions
+        .iter()
+        .filter(|row| row.status == "published")
+        .max_by_key(|row| row.revision)
+        .or_else(|| revisions.iter().max_by_key(|row| row.revision));
+    let Some(live) = live else {
+        return;
+    };
+    let live_profile = if profiles.contains_key(&live.profile) {
+        live.profile
+    } else {
+        *profiles.keys().next().unwrap_or(&1)
+    };
+    if let Some(live_def) = profiles.get(&live_profile) {
+        let mut bare_def = live_def.clone();
+        bare_def.id = bare.clone();
+        registry.by_id.insert(bare.clone(), bare_def);
+    }
+    for (k, def) in profiles {
+        registry.profile_defs.insert(profile_id(&bare, k), def);
+    }
+    registry.variant_pins.insert(
+        bare,
+        VariantPin {
+            live_profile_id: profile_id(&variant.id, live_profile),
+            live_revision: live.revision,
+            revisions,
+        },
+    );
+}
+
 fn register_studio_variants(registry: &mut BuildingDefinitionRegistry, studio_dir: &Path) {
     let Ok(packages) = fs::read_dir(studio_dir) else {
         return;
@@ -849,7 +1192,10 @@ fn register_studio_variants(registry: &mut BuildingDefinitionRegistry, studio_di
             continue;
         }
         match read_studio_variant(registry, &package) {
-            Ok(def) => { registry.by_id.insert(def.id.clone(), def); }
+            Ok(def) => {
+                registry.by_id.insert(def.id.clone(), def.clone());
+                register_variant_profiles(registry, &package, &def);
+            }
             Err(err) => warn!("Skipping Studio variant {}: {err}", package.display()),
         }
     }
@@ -862,7 +1208,7 @@ pub fn load_building_definitions_from_dir(dir: impl AsRef<Path>) -> BuildingDefi
     load_building_definitions(dir, &studio_dir)
 }
 
-fn load_building_definitions(dir: &Path, studio_dir: &Path) -> BuildingDefinitionRegistry {
+pub(crate) fn load_building_definitions(dir: &Path, studio_dir: &Path) -> BuildingDefinitionRegistry {
     let mut registry = BuildingDefinitionRegistry::default();
     register_builtin_apartments(&mut registry);
 
@@ -931,7 +1277,13 @@ pub fn init_building_definition_registry(
     if let Some(modules) = modules {
         attach_procedural_glb_paths(&mut registry, &modules);
     }
-    commands.insert_resource(super::studio_entrance::StudioEntrances::load(registry.by_id.keys().cloned()));
+    let specs = super::studio_entrance::EquipmentSpecBook::load_default();
+    commands.insert_resource(
+        super::studio_entrance::StudioEntrances::load(registry.by_id.keys().cloned()).with_equipment_verdicts(
+            super::studio_entrance::StudioEquipmentVerdicts::load(&registry, &specs),
+        ),
+    );
+    commands.insert_resource(specs);
     commands.init_resource::<super::studio_entrance::DoorApproachBook>();
     commands.insert_resource(registry);
 }
@@ -1215,6 +1567,122 @@ mod tests {
         }
         assert!(registry.get(&format!("{BASE}.broken")).is_none());
         assert_eq!(registry.intent_preview(BASE).unwrap().footprint.cells, base.footprint.cells);
+    }
+
+    #[test]
+    fn studio_variant_mask_mismatch_names_coordinates() {
+        assert_eq!(studio_variant_mask_error(3, 2, &[1, 0, 1, 1, 1, 1], (12, 8)), None);
+        let bays = studio_variant_mask_error(3, 2, &[1; 6], (12, 12)).unwrap();
+        assert!(bays.contains("package has 12x12") && bays.contains("bay row z=8 (tile z=2)"), "{bays}");
+        let short = studio_variant_mask_error(3, 2, &[1, 1, 1, 1], (12, 8)).unwrap();
+        assert!(short.contains("mask has 4") && short.contains("tile (1,1)"), "{short}");
+        let long = studio_variant_mask_error(2, 2, &[1; 5], (8, 8)).unwrap();
+        assert!(long.contains("tile (0,2)"), "{long}");
+        let wild = studio_variant_mask_error(3, 2, &[1, 1, 1, 1, 2, 1], (12, 8)).unwrap();
+        assert!(wild.contains("(1,1)=2"), "{wild}");
+        assert!(studio_variant_mask_error(7, 1, &[1; 7], (28, 4)).unwrap().contains("outside 1..=6"));
+        assert!(studio_variant_mask_error(2, 1, &[0, 0], (8, 4)).unwrap().contains("no occupied tile"));
+    }
+
+    #[test]
+    fn studio_hollow_variant_reports_its_own_mask_not_the_base_size() {
+        use serde_json::json;
+
+        const BASE: &str = "industrial_fuel_refinery";
+        let studio_dir = std::env::temp_dir().join(format!(
+            "studio-hollow-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let id = format!("{BASE}.courtyard");
+        let package = studio_dir.join(&id);
+        fs::create_dir_all(&package).unwrap();
+        // 4 x 3 with an empty interior tile and a notch.
+        let cells = vec![1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1];
+        fs::write(
+            package.join("library.json"),
+            json!({
+                "variant_id": id, "base_catalog_id": BASE, "display_name": "courtyard",
+                "footprint": { "w": 4, "d": 3, "cells": cells },
+                "height_m": 12.0
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(package.join("building_bays.json"), json!({ "width": 16, "depth": 12 }).to_string())
+            .unwrap();
+        let registry = load_building_definitions(&default_buildings_dir(), &studio_dir);
+        fs::remove_dir_all(studio_dir).unwrap();
+        let base = registry.get(BASE).unwrap();
+        for lookup in [id.clone(), registry.resolve_placement(&id, 0).0] {
+            let def = registry.get(&lookup).unwrap();
+            assert_eq!((def.footprint.width, def.footprint.depth), (4, 3), "{lookup}");
+            assert_eq!(def.footprint.cells, cells, "{lookup} keeps its holes");
+            assert_ne!(
+                (def.footprint.width, def.footprint.depth),
+                (base.footprint.width, base.footprint.depth)
+            );
+            let preview = registry.intent_preview(&lookup).unwrap();
+            assert_eq!((preview.footprint.width, preview.footprint.depth), (4, 3));
+            assert_eq!(preview.footprint.occupied_count(), 10);
+        }
+    }
+
+    /// Roles row (plan_artist_parity_v2): which tag-derived values each Studio layer inherits
+    /// or recomputes, and that a tag share is never applied twice.
+    ///
+    /// | value | catalog row | Studio variant | `-p<k>` profile |
+    /// |---|---|---|---|
+    /// | power | `studio_power_consumption(raw, utility)` | inherits | recomputes from `untagged_power(role)` |
+    /// | workers | `studio_workers_required(productive, workshop)` | inherits | recomputes |
+    /// | output buffer | `studio_output_buffer_cap(storage)` | inherits | recomputes |
+    #[test]
+    fn studio_roles_inherit_on_variants_and_recompute_once_on_profiles() {
+        const BASE: &str = "industrial_fuel_refinery";
+        let registry = load_building_definitions_from_dir(default_buildings_dir());
+        let mut role = registry.get(BASE).unwrap().clone();
+        // A role row promoted with 50 % utility, workshop and storage shares.
+        role.power_consumption = studio_power_consumption(40.0, 0.5);
+        role.utility_share = 0.5;
+        role.is_productive = true;
+        role.workers_required = studio_workers_required(true, 0.5);
+        role.output_buffer_cap = studio_output_buffer_cap(0.5);
+        assert!((untagged_power(&role) - 40.0).abs() < 1e-4, "utility undone exactly once");
+
+        // Variant: `base.clone()` -> every value inherited unchanged.
+        let variant = role.clone();
+        assert_eq!(variant.power_consumption, role.power_consumption);
+        assert_eq!(variant.workers_required, role.workers_required);
+        assert_eq!(variant.output_buffer_cap, role.output_buffer_cap);
+
+        // Profile with the same shares reproduces the role (no second application) ...
+        let same = serde_json::json!({"utility": 0.5, "workshop": 0.5, "storage": 0.5});
+        let mut def = variant.clone();
+        apply_sim_profile(&mut def, &role, &same);
+        assert!((def.power_consumption - role.power_consumption).abs() < 1e-4);
+        assert_eq!(def.workers_required, role.workers_required);
+        assert!((def.output_buffer_cap - role.output_buffer_cap).abs() < 1e-3);
+        // ... applying it again is idempotent ...
+        apply_sim_profile(&mut def, &role, &same);
+        assert!((def.power_consumption - 60.0).abs() < 1e-4);
+        // ... and different shares replace the role's, never stack on them.
+        let other = serde_json::json!({"utility": 0.25, "workshop": 0.0, "storage": 1.0});
+        apply_sim_profile(&mut def, &role, &other);
+        assert!((def.power_consumption - 50.0).abs() < 1e-4, "40 x 1.25, not 60 x 1.25");
+        assert_eq!(def.workers_required, 4);
+        assert!((def.output_buffer_cap - studio_output_buffer_cap(1.0)).abs() < 1e-3);
+        assert!((def.utility_share - 0.25).abs() < 1e-6);
+    }
+
+    /// Canonical promoted packages pad the lot to whole tiles (6 x 5 bays -> 8 x 8); the variant
+    /// reader accepts only the padded size.
+    #[test]
+    fn studio_variant_accepts_the_padded_canonical_package_only() {
+        assert_eq!(studio_variant_mask_error(2, 2, &[1, 1, 1, 0], (8, 8)), None);
+        assert!(studio_variant_mask_error(2, 2, &[1, 1, 1, 0], (6, 5)).is_some());
     }
 
     #[test]

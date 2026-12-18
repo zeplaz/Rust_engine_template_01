@@ -422,7 +422,19 @@ class VariantsPanel(ttk.Frame):
         if not self._data:
             return
         filt = self._reaction_filter_value()
-        for idx, entry in enumerate(self._data.get("variants") or []):
+        words = getattr(self, "_landing_words", None)
+        variants = self._data.get("variants") or []
+        shown = None
+        if words is not None:
+            from .studio_landing import filter_rows
+
+            rows, self._landing_note = filter_rows(
+                range(len(variants)), words,
+                lambda i: " ".join(str(variants[i].get(k) or "") for k in ("variant_key", "archetype_id", "tags")))
+            shown = set(rows)
+        for idx, entry in enumerate(variants):
+            if shown is not None and idx not in shown:
+                continue
             event_id = entry.get("reaction_event_id")
             if filt == "__base__" and event_id:
                 continue
@@ -468,6 +480,47 @@ class VariantsPanel(ttk.Frame):
         else:
             self._set_status("No variant rows match this reaction filter.", ok=None)
         self.preview_selected_variant(force=True)
+
+    # -- Studio landing: variants for the draft's asset and family; Apply returns a copy + change list
+    def land(self, ctx):
+        from .studio_landing import Landing, snapshot_copy, terms
+
+        self._landing_ctx = ctx
+        self._landing_base = snapshot_copy(self._data)
+        self._landing_words = terms(ctx)
+        self._landing_note = ""
+        self._refresh_list()
+        landing = Landing(scope=f"Variants for {ctx.asset}" + (f" · family {ctx.family}" if ctx.family else ""),
+                          apply_label="Apply to a copy")
+        if not self._data or not (self._data.get("variants") or []):
+            landing.unavailable.append("No variant set loaded · New from assembly or Load example first")
+            landing.apply_reason = "Load or create a variant set first"
+            return landing
+        landing.facts.append(self._landing_note)
+        if self._display_indices:
+            self.variant_list.selection_set(0)
+            self.on_variant_select()
+        key = self.state.selected_variant_key
+        landing.facts.append(f"Comparison: {key or 'no variant'} beside the base session in the preview")
+        return landing
+
+    def landing_value(self):
+        from .studio_landing import change_list, snapshot_copy
+
+        ctx = getattr(self, "_landing_ctx", None)
+        if ctx is None or not self._data:
+            return None
+        changes = change_list(getattr(self, "_landing_base", None) or {}, self._data)
+        return {"copy_of": ctx.asset, "variant_key": self.state.selected_variant_key,
+                "variant_set": snapshot_copy(self._data), "changes": changes or ["no edits · copy matches the set"]}
+
+    def end_landing(self, action):
+        base = getattr(self, "_landing_base", None)
+        if action == "cancel" and base != self._data:
+            self._data = base
+            self.state.variant_set_data = base
+        self._landing_ctx = self._landing_base = self._landing_words = None
+        self._refresh_list()
 
     def _current_archetype_id(self) -> str:
         snap = self.state.assembly_snapshot_data or {}

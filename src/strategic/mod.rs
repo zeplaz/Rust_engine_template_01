@@ -247,6 +247,8 @@ pub use site::{
     SiteNetworkAttachment,
     SiteOperationalStats,
     SitePlacementValidation,
+    SitePackagePin,
+    SiteRecallNote,
     SiteResourceManifest,
     SiteTerrainValidation,
     ZoneEmitter,

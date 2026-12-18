@@ -236,6 +236,9 @@
         // Floating-roof crude tank inside its bund.
         (
             piece_id: "crude_tank_floating",
+            studio_clearance_bays: 1,
+            studio_capacity: Some((value: 707.0, unit: "m3")),
+            studio_attachments: [(piece_id: "loading_rack")],
             families: ["refinery", "oil_well", "logistics"],
             footprint_bays: (3, 3),
             game_height_m: 10.0,
@@ -259,6 +262,9 @@
         // Four cone-roof product tanks in one bunded pen.
         (
             piece_id: "product_tank_pen",
+            studio_clearance_bays: 1,
+            studio_capacity: Some((value: 471.0, unit: "m3")),
+            studio_attachments: [(piece_id: "loading_rack")],
             families: ["refinery", "chemical", "logistics"],
             footprint_bays: (3, 3),
             game_height_m: 8.5,
@@ -289,6 +295,8 @@
         // Truck or rail loading gantry.
         (
             piece_id: "loading_rack",
+            studio_clearance_bays: 1,
+            studio_attachments: [(piece_id: "product_tank_pen"), (piece_id: "crude_tank_floating")],
             families: ["refinery", "chemical", "logistics"],
             footprint_bays: (2, 4),
             game_height_m: 8.0,

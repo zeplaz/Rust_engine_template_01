@@ -5,16 +5,17 @@ import math
 from pathlib import Path
 from uuid import uuid4
 
-from PIL import ImageFilter, Image, ImageDraw, ImageEnhance
+from PIL import ImageFilter, Image, ImageDraw, ImageEnhance, ImageChops
 
 from .paths import repo_root
-from .study_geometry import (bays, openings, resolved_features, entrance_sides, DOOR_STYLES,
+from .study_geometry import (bays, resolved_features, entrance_sides, DOOR_STYLES,
                              FEATURE_TYPES, emission_scale)
 from .study_shapes import SHAPES, base_heights
 from .study_preview import (PreviewState, check_lights, default_light, light_level, night_strength,
                             upgrade_light, light_heading, heading_vector, AIMED, POWER_OPERATING, wall_light_slots,
                             warning_on, broken_block_top, GONE_FRAC, LIGHT_TYPES)
 from .surface_rules import Surface, generate_maps, relight
+from .study_wall_finish import Finish, local_openings, read_finish, sign_patch, wall_texture
 
 ZONES = ("Utility room", "Storage", "Workshop", "Reinforced")
 POWER = ("Powered", "Brownout", "Off")
@@ -64,8 +65,24 @@ class Study:
     equipment: tuple[tuple[int, int, str, int], ...] = ()
     # PK-9 finish overrides per placed piece: (x, y, piece_id, material profile id).
     finishes: tuple[tuple[int, int, str, str], ...] = ()
+    # Local (x, y, storey, face), independent of camera and retained if a wall goes dormant.
+    wall_finishes: tuple[tuple[int, int, int, int, Finish], ...] = ()
+    # Bays the generator must leave exactly as authored (height, paint and any piece over them).
+    locks: tuple[tuple[int, int], ...] = ()
+    # C3 stable equipment identity: (instance id, x, y, piece_id, turn) per placed piece, and finish
+    # overrides keyed by instance id. ``finishes`` stays the coordinate-keyed export mirror (study_instances).
+    equipment_ids: tuple[tuple[str, int, int, str, int], ...] = ()
+    instance_finishes: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self):
+        seen_walls = set()
+        for x, y, z, side, finish in self.wall_finishes:
+            key = (x,y,z,side)
+            if (any(type(i) is not int for i in key) or not isinstance(finish, Finish)
+                    or not (0 <= x < 24 and 0 <= y < 24 and 0 <= z < 12 and 0 <= side < 4)
+                    or key in seen_walls):
+                raise ValueError("Invalid or duplicate local wall finish")
+            seen_walls.add(key)
         if not isinstance(self.shape_name,str) or len(self.shape_name)>100:
             raise ValueError("Invalid saved shape name")
         # The engine registers every non-underscore *.json stem, dots included (….example).
@@ -81,6 +98,10 @@ class Study:
                 if (type(x) is not int or type(y) is not int or not 0 <= x < 24
                         or not 0 <= y < 24 or kind not in names):
                     raise ValueError("Invalid cell feature")
+        if (len(self.locks) > 576 or len(set(self.locks)) != len(self.locks)
+                or any(not isinstance(p, tuple) or len(p) != 2 or any(type(v) is not int or not 0 <= v < 24 for v in p)
+                       for p in self.locks)):
+            raise ValueError("Invalid bay lock")
         if len(self.equipment) > 200:
             raise ValueError("Too many equipment pieces")
         for row in self.equipment:
@@ -89,6 +110,8 @@ class Study:
                     or not isinstance(row[2], str) or not 0 < len(row[2]) <= 64
                     or any(not (c.isascii() and (c.isalnum() or c == "_")) for c in row[2])):
                 raise ValueError("Invalid equipment piece")
+        from .study_instances import check_fields as _check_instances
+        _check_instances(self)
         if len(self.finishes) > 200:
             raise ValueError("Too many equipment finishes")
         for row in self.finishes:
@@ -150,6 +173,82 @@ def yard_fills(study, heights=None):
             if fill != "Ground":
                 out[x, y] = fill
     return out
+
+
+def yard_regions(yard):
+    """Area in square metres for each edge-connected patch of the same finish."""
+    remaining = set(yard)
+    areas = {}
+    while remaining:
+        seed = remaining.pop()
+        cells = [seed]
+        for x, y in cells:
+            for neighbour in ((x-1,y), (x+1,y), (x,y-1), (x,y+1)):
+                if neighbour in remaining and yard[neighbour] == yard[seed]:
+                    cells.append(neighbour)
+                    remaining.remove(neighbour)
+        areas.update(dict.fromkeys(cells, 16 * len(cells)))
+    return areas
+
+
+# Clockwise boundary edges (+y down) with the region on the right: top, right, bottom, left.
+_EDGES = (((0, -1), (0, 0), (1, 0)), ((1, 0), (1, 0), (1, 1)),
+          ((0, 1), (1, 1), (0, 1)), ((-1, 0), (0, 1), (0, 0)))
+
+
+def _loops(cells):
+    """Closed corner loops around an edge-connected cell set. Outer loops run clockwise."""
+    out = {}
+    for x, y in cells:
+        for (dx, dy), a, b in _EDGES:
+            if (x+dx, y+dy) not in cells:
+                out.setdefault((x+a[0], y+a[1]), []).append((x+b[0], y+b[1]))
+    loops = []
+    while out:
+        start = min(out)
+        loop, here, prev = [start], start, None
+        while True:
+            options = out[here]
+            if len(options) > 1 and prev is not None:
+                # Diagonal contact: turn so cells touching only at a corner get separate loops.
+                hx, hy = here[0]-prev[0], here[1]-prev[1]
+                options.sort(key=lambda q: hx*(q[1]-here[1]) - hy*(q[0]-here[0]))
+            nxt = options.pop(0)
+            if not options:
+                del out[here]
+            prev, here = here, nxt
+            if here == start:
+                break
+            loop.append(here)
+        loops.append(loop)
+    return loops
+
+
+def _signed_area(loop):
+    return sum(a[0]*b[1] - b[0]*a[1] for a, b in zip(loop, loop[1:] + loop[:1])) / 2
+
+
+def yard_contours(yard):
+    """Connected courtyard regions (same fill, edge contact) with outline and hole loops.
+
+    Each row: dict(fill, cells, area_m2, outer=[loops], holes=[loops]). Loops are corner points
+    in bay units. Diagonal contact makes separate regions. Cheap enough to run per plan draw.
+    """
+    remaining, regions = set(yard), []
+    while remaining:
+        seed = min(remaining)
+        remaining.discard(seed)
+        cells = [seed]
+        for x, y in cells:
+            for n in ((x-1, y), (x+1, y), (x, y-1), (x, y+1)):
+                if n in remaining and yard[n] == yard[seed]:
+                    cells.append(n)
+                    remaining.discard(n)
+        loops = _loops(set(cells))
+        regions.append(dict(fill=yard[seed], cells=sorted(cells), area_m2=16*len(cells),
+                            outer=[l for l in loops if _signed_area(l) > 0],
+                            holes=[l for l in loops if _signed_area(l) < 0]))
+    return regions
 
 
 def yard_hash(seed, x, y, k=0):
@@ -234,18 +333,88 @@ def standing_heights(heights, view):
     return eff, broken
 
 
-def wall_bays(heights, rules, eff, broken):
+def view_xy(x, y, turns):
+    """Rotate a local offset about the lot centre in plan coordinates (+y down)."""
+    return ((x, y), (-y, x), (-x, -y), (y, -x))[turns % 4]
+
+
+@dataclass(frozen=True)
+class DraftView:
+    """Forward and inverse projection of one rendered draft (640 px frame). View only, never saved."""
+    ox: float
+    oy: float
+    unit: float
+    turns: int
+    width: int
+    depth: int
+
+    def project(self, x, y, z=0.0):
+        """Frame pixel for plan point (x, y) in bays at z storeys."""
+        sx, sy = view_xy(x, y, self.turns)
+        return self.ox + self.unit*(sx-sy), self.oy + self.unit*((sx+sy)*.5 - z*.8)
+
+    def ground(self, px, py, z=0.0):
+        """Plan point (bays, unrounded) under a frame pixel on the plane z storeys up."""
+        u = (px-self.ox) / (2*self.unit)
+        v = (py-self.oy) / self.unit + z*.8
+        return view_xy(v+u, v-u, -self.turns)
+
+    def bay_at(self, px, py, heights):
+        """The roof or ground bay under a pixel. The tallest surface covering the pixel wins."""
+        for z in sorted({h for h in heights.values() if h > 0}, reverse=True):
+            cell = tuple(map(math.floor, self.ground(px, py, z)))
+            if heights.get(cell) == z:
+                return cell
+        cell = tuple(map(math.floor, self.ground(px, py)))
+        return cell if 0 <= cell[0] < self.width and 0 <= cell[1] < self.depth else None
+
+    def outline(self, x, y, z=0.0):
+        return [self.project(x+i, y+j, z) for i, j in ((0, 0), (1, 0), (1, 1), (0, 1))]
+
+    def extent_m(self):
+        """(across, deep) metres as displayed: the lot dimensions swap on odd quarter turns."""
+        w, d = self.width*4, self.depth*4
+        return (d, w) if self.turns % 2 else (w, d)
+
+
+@dataclass(frozen=True)
+class YardProbe:
+    """Inverse ground projection for a rendered draft. Never part of a saved Study."""
+    ox: float
+    oy: float
+    unit: float
+    turns: int
+    yard: dict
+    areas: dict
+    covered: Image.Image
+
+    def at(self, px, py):
+        if not (0 <= px < self.covered.width and 0 <= py < self.covered.height):
+            return None
+        if self.covered.getpixel((int(px), int(py))):
+            return None
+        u = (px-self.ox) / (2*self.unit)
+        v = (py-self.oy) / self.unit
+        cell = tuple(map(math.floor, view_xy(v+u, v-u, -self.turns)))
+        if cell in self.yard:
+            return cell, self.yard[cell], self.areas[cell]
+        return None
+
+
+def wall_bays(heights, rules, eff, broken, turns=0):
     """Visible facade bays as (x, y, z, side, door, lit, torn) in draw order.
 
     A face shows where its neighbour stands lower. A face that only shows because the
     neighbour broke is torn: the scorched inner wall the blast exposed.
     """
     rooms = {(x,y,z,side): (door,lit) for x,y,z,side,door,lit in bays(heights, rules)}
-    for x, y in sorted(heights, key=lambda p: sum(p)):
+    for x, y in sorted(heights, key=lambda p: sum(view_xy(*p, turns))):
         if (x, y) in broken:
             continue
         h = heights[x, y]
-        for side, (dx, dy) in enumerate(((1,0), (0,1))):
+        for facing in (0, 1):
+            side = (facing - turns) % 4
+            dx, dy = view_xy(1, 0, side)
             nb = (x+dx, y+dy)
             for z in range(int(eff.get(nb, 0)), h):
                 if (x, y, z, side) in rooms:
@@ -255,7 +424,7 @@ def wall_bays(heights, rules, eff, broken):
                 yield x, y, z, side, door, lit, z < heights.get(nb, 0)
 
 
-def building_scene(s, maps, view=None):
+def building_scene(s, maps, view=None, *, inspect_yard=False):
     """Static axonometric study plus anchors for the animated overlay. Draw far bays first."""
     view = view or PreviewState()
     state = view.state
@@ -279,11 +448,14 @@ def building_scene(s, maps, view=None):
     tops = [max(v[2] for _, q in quads for v in q) / 3 for _, quads in equipment_preview(s, heights) if quads]
     floors = max([floors, *tops])
     unit = min(1140/(s.width+s.depth), 960/((s.width+s.depth)*.5+floors*.8))
-    ox = 640-(s.width-s.depth)*unit/2
-    oy = 560+unit*(floors*.4-(s.width+s.depth)*.25)
+    turns = view.view_turns % 4
+    mx, my = view_xy(s.width/2, s.depth/2, turns)
+    ox = 640-(mx-my)*unit
+    oy = 560+unit*(floors*.4-(mx+my)*.5)
     anchors = []
 
     def point(x, y, z):
+        x, y = view_xy(x, y, turns)
         return (round(ox+unit*(x-y)), round(oy+unit*((x+y)*.5-z*.8)))
 
     def diamond(x, y, z):
@@ -292,8 +464,11 @@ def building_scene(s, maps, view=None):
     def anchor(kind, x, y, z, **extra):
         px, py = point(x, y, z)
         # Screen step (640 px frame) for one bay along local +x and +y, to aim beams.
-        anchors.append(dict(kind=kind, at=(px/2, py/2), unit=unit/2, ex=(unit/2, unit/4),
-                            ey=(-unit/2, unit/4), **extra))
+        def step(axis):
+            dx, dy = view_xy(*axis, turns)
+            return (dx-dy)*unit/2, (dx+dy)*unit/4
+        anchors.append(dict(kind=kind, at=(px/2, py/2), unit=unit/2, ex=step((1,0)),
+                            ey=step((0,1)), **extra))
 
     yard = yard_fills(s, heights)
     ground = draw_yard(yard, s, point, diamond, result.size) if yard else None
@@ -316,6 +491,8 @@ def building_scene(s, maps, view=None):
         lit = ground.convert("RGB")
         dim = ImageEnhance.Brightness(lit).enhance({"Day": .62, "Dusk": .55, "Night": .5}[s.sky])
         result.paste(Image.composite(dim, lit, shade_mask), mask=ground.getchannel("A"))
+        if inspect_yard:
+            before = result.resize((640, 560), Image.Resampling.NEAREST)
 
     for cx, cy, radius in view.craters:
         # Impact: a scorched crater at the hit and the warhead's blast radius on the ground.
@@ -328,9 +505,10 @@ def building_scene(s, maps, view=None):
 
     fixtures = wall_light_slots(heights, s.lights)
 
-    def wall(side, door, lit, torn, plain=False):
+    def wall(side, door, lit, torn, plain=False, finish=None):
         # 4 x 3 metre facade bay, with 2 metre surface repeats.
-        tile = maps["albedo"].resize((80, 80), Image.Resampling.LANCZOS)
+        source = wall_texture(finish.surface) if finish and finish.surface != s.surface else maps["albedo"]
+        tile = source.resize((80, 80), Image.Resampling.LANCZOS)
         patch = Image.new("RGB", (160, 120))
         for i in (0, 80):
             for j in (0, 80):
@@ -339,17 +517,22 @@ def building_scene(s, maps, view=None):
         pen.rectangle((0, 0, 159, 8), "#b6b4aa")
         pen.rectangle((0, 9, 159, 14), "#49474a")
         glass = "#41617a" if day else "#24374f"
-        spans, top, bottom = openings(s.facade, door, s.door)
+        spans, top, bottom = local_openings(s, finish, door)
+        mode = finish.window if finish and not door else "Inherited"
         if plain:
             # A wall lamp or sign hangs here instead of a window.
             spans, lit = [], False
         for left, right in spans:
             pen.rectangle((left-5, top-5, right+5, bottom+4), "#242d36")
             pen.rectangle((left, top, right, bottom), glass)
-            if s.facade == "Arcade" and not door:
+            if mode == "Gabled":
+                pen.polygon([(left,top),(80,14),(right,top)],glass,"#313942",width=3)
+            if mode == "Inherited" and s.facade == "Arcade" and not door:
                 pen.pieslice((left, 16, right, 46), 180, 360, glass, "#313942", 4)
             pen.rectangle((left-6, bottom, right+6, bottom+5), "#d8d2bc")
-        shade = ambient+key*max(0, sun[side])
+        if finish and (finish.sign or finish.pixels):
+            patch.paste(sign_patch(finish).resize((114,12),Image.Resampling.LANCZOS),(23,1))
+        shade = ambient+key*max(0, sun[side % 2] * (1 if side < 2 else -1))
         patch = ImageEnhance.Brightness(patch).enhance(shade)
         pen = ImageDraw.Draw(patch)
         if torn:
@@ -362,6 +545,9 @@ def building_scene(s, maps, view=None):
             pen.line([(0, 4), (30, 18), (52, 9), (88, 26), (120, 12), (159, 30)], "#4b3b31", 5)
             return patch
         for left, right in spans:
+            if mode == "Infill":
+                pen.rectangle((left,top,right,bottom-1),"#887c70")
+                continue
             if lit:
                 pen.rectangle((left, top, right, bottom-1), "#936735" if emission<1 else "#ffd593")
             if door and s.door!="Shop":
@@ -378,6 +564,8 @@ def building_scene(s, maps, view=None):
                               ("#936735" if emission<1 else "#ffd593") if lit else glass)
                 pen.rectangle((left-6,top-9,right+6,top-2),"#c39158")
                 continue
+            if mode in ("Single","Paired","Gabled","Ribbon"):
+                continue
             for i in range(left+25, right, 26):
                 pen.line((i, top, i, bottom), "#28333c", 4)
             pen.line((left, top+18, right, top+18), "#28333c", 3)
@@ -385,10 +573,12 @@ def building_scene(s, maps, view=None):
 
     def rubble(x, y, top):
         """Jagged masonry block, engine rubble colour, lit like a wall."""
-        lo_x = min(eff.get((x+1, y), 0), top)
-        lo_y = min(eff.get((x, y+1), 0), top)
-        for side, lo, quad in ((0, lo_x, ((1,0),(1,1))), (1, lo_y, ((1,1),(0,1)))):
-            shade = (ambient+key*max(0, sun[side]))*(.9 if side else .75)
+        for facing in (0,1):
+            side = (facing-turns) % 4
+            dx, dy = view_xy(1,0,side)
+            lo = min(eff.get((x+dx,y+dy),0),top)
+            quad = (((1,0),(1,1)),((1,1),(0,1)),((0,1),(0,0)),((0,0),(1,0)))[side]
+            shade = (ambient+key*max(0, sun[0]*dx+sun[1]*dy))*(.9 if side%2 else .75)
             colour = tuple(round(c*shade) for c in RUBBLE)
             (ax, ay), (bx, by) = quad
             draw.polygon([point(x+ax,y+ay,lo), point(x+bx,y+by,lo),
@@ -407,17 +597,17 @@ def building_scene(s, maps, view=None):
     lights_at = {}
     for row in s.lights:
         lights_at.setdefault((row[0], row[1]), []).append(row)
-    exposed = entrance_sides(heights, rules)
     cache = {}
     walls = {}
-    for x, y, z, side, door, lit, torn in wall_bays(heights, rules, eff, broken):
+    overrides = {(x,y,z,side): finish for x,y,z,side,finish in s.wall_finishes}
+    for x, y, z, side, door, lit, torn in wall_bays(heights, rules, eff, broken, turns):
         walls.setdefault((x, y), []).append((z, side, door, lit, torn))
     trees = [p for p, fill in yard.items() if fill == "Trees"]
-    pieces = equipment_preview(s, heights, broken)
-    order = [(sum(p), 0, p) for p in (*heights, *trees)] + [(key, 1, i) for i, (key, _) in enumerate(pieces)]
+    pieces = equipment_preview(s, heights, broken, turns=turns)
+    order = [(sum(view_xy(*p, turns)), 0, p) for p in (*heights, *trees)] + [(key, 1, i) for i, (key, _) in enumerate(pieces)]
     for _, kind, item in sorted(order, key=lambda r: (r[0], r[1])):
         if kind == 1:
-            draw_piece(draw, pieces[item][1], point, sun, ambient, key)
+            draw_piece(draw, pieces[item][1], point, sun, ambient, key, turns)
             continue
         x, y = item
         if (x, y) not in heights:
@@ -429,16 +619,18 @@ def building_scene(s, maps, view=None):
         h = heights[x, y]
         for z, side, door, lit, torn in walls.get((x, y), ()):
             plain = not door and not torn and (x, y, z, side) in fixtures
-            k = side, door, lit, torn, plain
+            finish = None if torn else overrides.get((x,y,z,side))
+            k = side, door, lit, torn, plain, finish
             if k not in cache:
-                patch = wall(side, door, lit, torn, plain).convert("RGBA")
-                slope = -.5 if side == 0 else .5
-                offset = -.5*unit if side == 0 else 0
+                patch = wall(*k).convert("RGBA")
+                facing = (side+turns) % 4
+                slope = -.5 if facing == 0 else .5
+                offset = -.5*unit if facing == 0 else 0
                 cache[k] = patch.transform((math.ceil(unit), math.ceil(1.3*unit)),
                     Image.Transform.AFFINE, (160/unit, 0, 0, -slope*150/unit, 150/unit, offset*150/unit),
                     Image.Resampling.BILINEAR)
-            px, py = point(x, y, z+1)
-            result.paste(cache[k], (px if side == 0 else px-round(unit), py+round(.5*unit)), cache[k])
+            px, py = diamond(x, y, z+1)[-turns]
+            result.paste(cache[k], (px if (side+turns)%4 == 0 else px-round(unit), py+round(.5*unit)), cache[k])
         roof = diamond(x, y, h)
         draw.polygon(roof, fill={"Day":"#939fa5","Dusk":"#69717c","Night":"#35445a"}[s.sky],
                      outline={"Day":"#88959b","Dusk":"#626b76","Night":"#303f55"}[s.sky])
@@ -464,8 +656,9 @@ def building_scene(s, maps, view=None):
             def vent(z):
                 return [point(x+i, y+j, h+z) for i,j in ((.2,.3),(.8,.3),(.8,.7),(.2,.7))]
             base, top = vent(0), vent(.24)
-            draw.polygon([base[1],base[2],top[2],top[1]], "#394651")
-            draw.polygon([base[2],base[3],top[3],top[2]], "#54636f")
+            for edge, colour in ((1, "#394651"), (2, "#54636f")):
+                i, j = (edge-turns)%4, (edge+1-turns)%4
+                draw.polygon([base[i],base[j],top[j],top[i]], colour)
             draw.polygon(top, "#c99047" if feature=="Transformer" else "#bbc4c5" if day else "#637385")
             if feature == "AC":
                 for i in (.33, .67):
@@ -505,14 +698,15 @@ def building_scene(s, maps, view=None):
                 draw.rectangle((cx-unit*.09, cy-unit*.16, cx+unit*.09, cy), "#2c333b")
                 anchor("light", x+.5, y+.5, h+1.38, light=row, index=index, size=.07)
             else:
-                # Wall lamps and signs hang on the visible street or east face of the bay.
-                side = 1 if eff.get((x, y+1), 0) < 1 else 0 if eff.get((x+1, y), 0) < 1 else None
-                if side is None:
-                    side = exposed.get((x, y), 1)
-                fx, fy = (x+.5, y+1) if side == 1 else (x+1, y+.5)
+                from .study_preview import wall_light_face
+                side = wall_light_face(heights, x, y)
+                if (side+turns)%4 > 1:
+                    continue
+                dx, dy = view_xy(1,0,side)
+                fx, fy = x+.5+dx*.5, y+.5+dy*.5
                 z = .72 if kind == "Wall lamp" else max(.4, h-.35)
                 if kind == "Sign":
-                    span = ((x+.15, y+1), (x+.85, y+1)) if side == 1 else ((x+1, y+.15), (x+1, y+.85))
+                    span = [(fx+dy*t, fy-dx*t) for t in (-.35,.35)]
                     p, q = point(*span[0], z), point(*span[1], z)
                     draw.line((p, q), "#1e2329", max(4, round(unit*.12)))
                     anchors.append(dict(kind="sign", at=(p[0]/2, p[1]/2), to=(q[0]/2, q[1]/2),
@@ -526,12 +720,20 @@ def building_scene(s, maps, view=None):
         # The game's own red warning lamp (power_lights.rs): on a clear bay of the tallest part,
         # toward the viewer so equipment does not hide it.
         clear = [p for p in standing if p not in features and p not in lights_at] or standing
-        x, y = max(clear, key=lambda p: (heights[p], p[0]+p[1]))
+        x, y = max(clear, key=lambda p: (heights[p], sum(view_xy(*p, turns))))
         anchor("warning", x+.5, y+.5, heights[x, y]+.35)
-    return result.resize((640, 560), Image.Resampling.LANCZOS), anchors
+    frame = result.resize((640, 560), Image.Resampling.LANCZOS)
+    frame.info["draft_view"] = DraftView(ox/2, oy/2, unit/2, turns, s.width, s.depth)
+    if inspect_yard and yard:
+        # Reject hits hidden by walls, trees or equipment, before smoothing edge pixels.
+        after = result.resize(frame.size, Image.Resampling.NEAREST)
+        covered = ImageChops.difference(before, after).convert("L")
+        frame.info["yard_probe"] = YardProbe(ox/2, oy/2, unit/2, turns, yard,
+                                             yard_regions(yard), covered)
+    return frame, anchors
 
 
-def equipment_preview(s, heights, broken=()):
+def equipment_preview(s, heights, broken=(), turns=0):
     """(depth key, quads) per placed piece that fits. Drawn after every bay it covers."""
     from .study_equipment import library, cells, piece_quads, review, STOREY_M, finish_for
     try:
@@ -545,17 +747,18 @@ def equipment_preview(s, heights, broken=()):
         if piece is None or (x, y, pid) in bad:
             continue
         covered = cells(piece, x, y, turn)
-        if any(c in broken for c in covered):
+        # PK-0 removal follows the origin bay, even for a rotated multi-bay unit.
+        if (x, y) in broken:
             continue
         built = [heights.get(c, 0) for c in covered]
         base = STOREY_M * max(built) if all(built) else 0.0
-        far = max(cx + cy for cx, cy in covered)
+        far = max(sum(view_xy(cx,cy,turns)) for cx, cy in covered)
         finish = finish_for(s, x, y, pid)
         out.append((far + .5, list(piece_quads(piece, x, y, turn, base, finish=finish or True))))
     return out
 
 
-def draw_piece(draw, quads, point, sun, ambient, key):
+def draw_piece(draw, quads, point, sun, ambient, key, turns=0):
     """Flat-shaded quads in bay units (Blender metres / 4, storeys / 3), far faces first."""
     def project(v):
         return point(v[0] / 4, -v[1] / 4, v[2] / 3)
@@ -569,7 +772,7 @@ def draw_piece(draw, quads, point, sun, ambient, key):
         nx, ny, nz = nx / length, ny / length, nz / length
         # Winding is not guaranteed by the shape helpers, so light both sides alike.
         light = ambient + key * min(1.0, abs(nx * sun[0] - ny * sun[1]) * .8 + abs(nz) * .5)
-        depth = sum(v[0] - v[1] for v in quad) / len(quad) + sum(v[2] for v in quad) / len(quad) * .01
+        depth = sum(sum(view_xy(v[0],-v[1],turns)) + .01*v[2] for v in quad) / len(quad)
         if isinstance(mat, str):
             from .study_equipment import finish_rgb
             base = finish_rgb(mat)
@@ -605,11 +808,10 @@ def draw_yard(yard, s, point, diamond, size):
     for (x, y), fill in sorted(yard.items(), key=lambda kv: sum(kv[0])):
         if fill in ("Grass", "Trees"):
             pen.polygon(diamond(x, y, 0), fill=_tone("Grass", s.sky))
+            # Restrained mown-strip pattern instead of speckle dots; the phase follows the seed.
             dark = _tone("Canopy", s.sky)
-            for k in range(6):
-                u, v = yard_hash(seed, x, y, 20+k), yard_hash(seed, x, y, 40+k)
-                cx, cy = point(x+.1+.8*u, y+.1+.8*v, 0)
-                pen.ellipse((cx-2, cy-1, cx+2, cy+1), fill=dark)
+            shift = .25 + .5*yard_hash(seed, x, y, 20)
+            pen.line((point(x+shift, y+.08, 0), point(x+shift, y+.92, 0)), dark, 1)
             continue
         pen.polygon(diamond(x, y, 0), fill=_tone("Coping" if fill == "Pool" else "Paved", s.sky))
         if fill == "Paved":
@@ -635,6 +837,11 @@ def draw_yard(yard, s, point, diamond, size):
             u = yard_hash(seed, x, y, 7)
             a, b = point(x+lo_x+.2+.3*u, y+lo_y+.3, 0), point(x+lo_x+.45+.3*u, y+lo_y+.3, 0)
             pen.line((a, b), "#a9d7ea", 1)
+    # Region contours (outlines and holes), the same loops the plan draws.
+    for region in yard_contours(yard):
+        for loop in (*region["outer"], *region["holes"]):
+            pts = [point(x, y, 0) for x, y in loop]
+            pen.line(pts + pts[:1], _tone("Coping", s.sky), 3, joint="curve")
     return layer
 
 
@@ -800,7 +1007,10 @@ def read_project(path: Path):
         raise ValueError("Select an Artist Studio recipe.json")
     rules = dict(raw["rules"])
     rules["surface"] = Surface(**rules["surface"])
-    for key in ("edits","features","zones","lights","yard","equipment","finishes"):
+    rules["wall_finishes"] = tuple((x,y,z,side,read_finish(row))
+                                   for x,y,z,side,row in rules.get("wall_finishes", ()))
+    for key in ("edits","features","zones","lights","yard","equipment","finishes","locks",
+                "equipment_ids","instance_finishes"):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
     if rules.get("primary_door") is not None:
         rules["primary_door"] = tuple(rules["primary_door"])

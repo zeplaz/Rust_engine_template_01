@@ -278,6 +278,9 @@ pub fn ai_power_grid_system(
                     catalog_id: Some(AI_PLANT_CATALOG.into()),
                     placement: None,
                     start_built: false,
+                    package_revision: 0,
+                    recall_from: None,
+                    recall_reason: None,
                 });
             }
             PowerStep::Hookup(action) => {

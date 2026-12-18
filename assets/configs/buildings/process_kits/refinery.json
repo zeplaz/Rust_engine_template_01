@@ -917,6 +917,16 @@
     },
     {
       "piece_id": "crude_tank_floating",
+      "studio_clearance_bays": 1,
+      "studio_capacity": {
+        "value": 707.0,
+        "unit": "m3"
+      },
+      "studio_attachments": [
+        {
+          "piece_id": "loading_rack"
+        }
+      ],
       "families": [
         "refinery",
         "oil_well",
@@ -997,6 +1007,16 @@
     },
     {
       "piece_id": "product_tank_pen",
+      "studio_clearance_bays": 1,
+      "studio_capacity": {
+        "value": 471.0,
+        "unit": "m3"
+      },
+      "studio_attachments": [
+        {
+          "piece_id": "loading_rack"
+        }
+      ],
       "families": [
         "refinery",
         "chemical",
@@ -1175,6 +1195,15 @@
     },
     {
       "piece_id": "loading_rack",
+      "studio_clearance_bays": 1,
+      "studio_attachments": [
+        {
+          "piece_id": "product_tank_pen"
+        },
+        {
+          "piece_id": "crude_tank_floating"
+        }
+      ],
       "families": [
         "refinery",
         "chemical",

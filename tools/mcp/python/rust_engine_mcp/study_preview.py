@@ -250,6 +250,8 @@ class PreviewState:
     # Strike impacts in local metres with their blast radius: (x_m, y_m, radius_m).
     craters: tuple = ()
     effects: bool = True
+    # Clockwise quarter turns of the display only, deliberately outside Study.
+    view_turns: int = 0
 
     @property
     def state(self):

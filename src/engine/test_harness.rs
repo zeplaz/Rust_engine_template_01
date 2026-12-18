@@ -1765,6 +1765,9 @@ fn seed_playquad_ne_build_order_once(
             catalog_id: Some(pilot.catalog_id.clone()),
             placement: None,
             start_built: false,
+            package_revision: 0,
+            recall_from: None,
+            recall_reason: None,
         });
         info!(
             target: "test_harness::playquad",

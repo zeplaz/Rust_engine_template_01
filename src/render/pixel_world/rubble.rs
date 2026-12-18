@@ -18,7 +18,7 @@ pub const RUBBLE_MIN_LOOSE_M: f32 = 0.75;
 const RUBBLE_MAX_CHUNKS: u32 = 6;
 
 /// Chunk colours: concrete, darker concrete, stone, earth-stained block (top, side).
-const LOOKS: [([f32; 4], [f32; 4]); 4] = [
+pub(crate) const LOOKS: [([f32; 4], [f32; 4]); 4] = [
     ([0.62, 0.61, 0.58, 1.0], [0.48, 0.47, 0.45, 1.0]),
     ([0.50, 0.49, 0.47, 1.0], [0.38, 0.37, 0.36, 1.0]),
     ([0.55, 0.50, 0.44, 1.0], [0.42, 0.38, 0.33, 1.0]),
