@@ -1,0 +1,266 @@
+{
+  "abm_site_v1": {
+    "building_size_x": 5,
+    "building_size_y": 5,
+    "building_height": 6,
+    "construction_cost": 72000
+  },
+  "aluminum_alumina_refinery": {
+    "building_size_x": 5,
+    "building_size_y": 4,
+    "building_height": 2,
+    "construction_cost": 3200
+  },
+  "aluminum_bauxite_mine": {
+    "building_size_x": 4,
+    "building_size_y": 4,
+    "building_height": 1,
+    "construction_cost": 1200
+  },
+  "aluminum_fabrication_plant": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 1800
+  },
+  "aluminum_smelter1": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 2500
+  },
+  "concrete_aggregate_mine": {
+    "building_size_x": 3,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 600
+  },
+  "concrete_basic_production_plant": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 1000
+  },
+  "concrete_cement_kiln": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 2,
+    "construction_cost": 2200
+  },
+  "concrete_cement_kiln_geopolymer": {
+    "building_size_x": 3,
+    "building_size_y": 3,
+    "building_height": 2,
+    "construction_cost": 1800
+  },
+  "concrete_mixer_geopolymer": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 850
+  },
+  "concrete_mixer_plant": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 900
+  },
+  "concrete_production_plant_copy": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 1000
+  },
+  "dam_arch_v1": {
+    "building_size_x": 6,
+    "building_size_y": 2,
+    "building_height": 5,
+    "construction_cost": 55000
+  },
+  "dam_embankment_hydro_v1": {
+    "building_size_x": 12,
+    "building_size_y": 2,
+    "building_height": 3,
+    "construction_cost": 46000
+  },
+  "dam_embankment_v1": {
+    "building_size_x": 12,
+    "building_size_y": 2,
+    "building_height": 3,
+    "construction_cost": 28000
+  },
+  "dam_gravity_hydro_v1": {
+    "building_size_x": 10,
+    "building_size_y": 2,
+    "building_height": 4,
+    "construction_cost": 60000
+  },
+  "dam_gravity_v1": {
+    "building_size_x": 10,
+    "building_size_y": 2,
+    "building_height": 4,
+    "construction_cost": 42000
+  },
+  "dam_weir_v1": {
+    "building_size_x": 6,
+    "building_size_y": 1,
+    "building_height": 1,
+    "construction_cost": 6000
+  },
+  "freight_yard_v1": {
+    "building_size_x": 8,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 1600
+  },
+  "gas_turbine_cc": {
+    "building_size_x": 5,
+    "building_size_y": 4,
+    "building_height": 3,
+    "construction_cost": 14000
+  },
+  "grid_distribution_transformer": {
+    "building_size_x": 2,
+    "building_size_y": 2,
+    "building_height": 2,
+    "construction_cost": 800
+  },
+  "grid_substation": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 2,
+    "construction_cost": 2400
+  },
+  "industrial_fuel_refinery": {
+    "building_size_x": 3,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 1100
+  },
+  "industrial_machinery_works": {
+    "building_size_x": 3,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 1000
+  },
+  "industrial_metal_mine": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 700
+  },
+  "industrial_oil_well": {
+    "building_size_x": 2,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 500
+  },
+  "industrial_steel_mill": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 1400
+  },
+  "logistics_rail_warehouse": {
+    "building_size_x": 6,
+    "building_size_y": 5,
+    "building_height": 1,
+    "construction_cost": 1100
+  },
+  "logistics_storage_warehouse": {
+    "building_size_x": 5,
+    "building_size_y": 4,
+    "building_height": 1,
+    "construction_cost": 850
+  },
+  "materials_import_terminal": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 600
+  },
+  "missile_body_plant": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 2400
+  },
+  "missile_seeker_plant": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 1600
+  },
+  "missile_warhead_plant": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 1800
+  },
+  "new_building": {
+    "building_size_x": 1,
+    "building_size_y": 1,
+    "building_height": 1,
+    "construction_cost": 100
+  },
+  "nuclear_plant_pwr": {
+    "building_size_x": 6,
+    "building_size_y": 6,
+    "building_height": 4,
+    "construction_cost": 48000
+  },
+  "radar_early_warning_v1": {
+    "building_size_x": 3,
+    "building_size_y": 3,
+    "building_height": 8,
+    "construction_cost": 18000
+  },
+  "sam_site_medium_v1": {
+    "building_size_x": 5,
+    "building_size_y": 5,
+    "building_height": 4,
+    "construction_cost": 48000
+  },
+  "shorad_site_v1": {
+    "building_size_x": 4,
+    "building_size_y": 4,
+    "building_height": 2,
+    "construction_cost": 22000
+  },
+  "solar_field_pv": {
+    "building_size_x": 8,
+    "building_size_y": 8,
+    "building_height": 1,
+    "construction_cost": 9000
+  },
+  "uas_battery_plant": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 1400
+  },
+  "uas_fiber_plant": {
+    "building_size_x": 3,
+    "building_size_y": 2,
+    "building_height": 1,
+    "construction_cost": 1200
+  },
+  "uas_final_assembly": {
+    "building_size_x": 4,
+    "building_size_y": 3,
+    "building_height": 1,
+    "construction_cost": 2200
+  },
+  "utilities_coal_plant": {
+    "building_size_x": 6,
+    "building_size_y": 5,
+    "building_height": 3,
+    "construction_cost": 12000
+  },
+  "wind_turbine_class_iii": {
+    "building_size_x": 2,
+    "building_size_y": 2,
+    "building_height": 4,
+    "construction_cost": 2200
+  }
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import bmesh
@@ -17,14 +18,16 @@ _GREYBOX_TINTS: dict[str, tuple[float, float, float, float]] = {
 }
 _DEFAULT_TINT = (0.5, 0.5, 0.5, 1.0)
 
-_PROFILE_METALLIC: dict[str, float] = {
-    "steel_door_01": 0.85,
-    "steel_door_warehouse_01": 0.88,
-    "steel_corner_01": 0.85,
-    "steel_panel_01": 0.85,
-    "roof_metal_01": 0.9,
-    "roof_metal_shed_01": 0.9,
-}
+def _profile_metallic(repo: Path | None, profile_id: str | None) -> float:
+    """Metallic for a profile, read from the registry (single source of truth). Default 0.0."""
+    if repo is None or not profile_id:
+        return 0.0
+    path = repo / "assets" / "materials" / "profiles" / "material_profiles_v1.json"
+    if not path.is_file():
+        return 0.0
+    rows = json.loads(path.read_text(encoding="utf-8")).get("profiles", {})
+    row = rows.get(profile_id) or {}
+    return float(row.get("metallic") or 0.0)
 
 
 def _infer_category(obj_name: str) -> str:
@@ -81,7 +84,7 @@ def _image_node(nodes, images: bpy.types.Image, *, label: str, non_color: bool =
     return node
 
 
-def _build_pbr_material(profile_id: str, tex: dict[str, Path], *, study=False) -> bpy.types.Material:
+def _build_pbr_material(profile_id: str, tex: dict[str, Path], *, metallic: float = 0.0, study=False) -> bpy.types.Material:
     mat_name = f"pbr_{profile_id}"
     mat = bpy.data.materials.get(mat_name)
     if mat is not None and not study:
@@ -123,7 +126,6 @@ def _build_pbr_material(profile_id: str, tex: dict[str, Path], *, study=False) -
         links.new(normal_tex.outputs["Color"], normal_map.inputs["Color"])
         links.new(normal_map.outputs["Normal"], bsdf.inputs["Normal"])
 
-    metallic = _PROFILE_METALLIC.get(profile_id, 0.0)
     bsdf.inputs["Metallic"].default_value = metallic
     if "metallic" in tex:
         metal = bpy.data.images.load(str(tex["metallic"]), check_existing=True)
@@ -175,7 +177,9 @@ def apply_material_profile_to_meshes(
     mode = "pbr_profile" if tex else "greybox"
     mat = None
     if mode == "pbr_profile" and tex is not None and material_profile is not None:
-        mat = _build_pbr_material(material_profile, tex)
+        mat = _build_pbr_material(
+            material_profile, tex, metallic=_profile_metallic(repo, material_profile)
+        )
 
     for obj in mesh_objects:
         if getattr(obj, "type", None) != "MESH":
@@ -200,7 +204,9 @@ def apply_materials(*, material_profile: str | None = None, repo_root: Path | No
     mode = "pbr_profile" if tex else "greybox"
     mat = None
     if mode == "pbr_profile" and tex is not None and material_profile is not None:
-        mat = _build_pbr_material(material_profile, tex)
+        mat = _build_pbr_material(
+            material_profile, tex, metallic=_profile_metallic(repo, material_profile)
+        )
 
     meshes = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     return apply_material_profile_to_meshes(

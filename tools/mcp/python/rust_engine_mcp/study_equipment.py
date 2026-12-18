@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import process_kits
+from .equipment_variants import CLEARANCE_OVERRIDE
 from .paths import repo_root
 from .study_geometry import SIDES, _box, _round_body, entrance_sides
 
@@ -37,6 +38,17 @@ STARTER_PIECES = {"prop_vent": "Vent", "stack_chimney_1u": "Smokestack", "prop_t
 def _library(stamp: tuple) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     kits = process_kits.load_kits()
     pieces = {p["piece_id"]: p for kit in kits.values() for p in kit["pieces"]}
+    variants: dict[str, list[str]] = {}
+    for pid, piece in pieces.items():
+        if base := piece.get("studio_variant_of"):
+            variants.setdefault(base, []).append(pid)
+    for kit in kits.values():
+        for recipe in kit["recipes"]:
+            for unit in recipe["required"] + recipe["optional"]:
+                unit["pieces"].extend(variant for pid in list(unit["pieces"]) for variant in variants.get(pid, []))
+            rules = recipe.get("keep_out", [])
+            rules.extend(dict(rule, piece_id=variant) for rule in list(rules)
+                         for variant in variants.get(rule["piece_id"], []))
     return kits, pieces
 
 
@@ -52,8 +64,17 @@ def piece_label(piece_id: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _recipe_target(catalog_id: str) -> str:
+    if not catalog_id or Path(catalog_id).name != catalog_id:
+        return catalog_id
+    from .study_role_link import catalog_row
+    row = catalog_row(catalog_id) or {}
+    return row.get("equipment_recipe_id") or catalog_id
+
+
 def family_for(catalog_id: str) -> str | None:
     kits, _ = library()
+    catalog_id = _recipe_target(catalog_id)
     for fam, kit in kits.items():
         for recipe in kit["recipes"]:
             if recipe["target"] == {"Catalog": catalog_id}:
@@ -63,6 +84,7 @@ def family_for(catalog_id: str) -> str | None:
 
 def recipe_for(catalog_id: str, family: str | None = None) -> dict[str, Any] | None:
     kits, _ = library()
+    catalog_id = _recipe_target(catalog_id)
     for kit in kits.values():
         for recipe in kit["recipes"]:
             if recipe["target"] == {"Catalog": catalog_id}:
@@ -138,13 +160,20 @@ def _others(study, pieces, skip_index: int | None = None):
     return taken
 
 
-def clearance_bays(study, piece: dict) -> int:
-    """Recipe rules override the optional Studio piece clearance."""
-    recipe = recipe_for(study.catalog_id) if study.catalog_id else None
+def clearance_rule(piece: dict, recipe: dict | None) -> tuple[int, str]:
+    """Resolve per-variant override, recipe clearance, then kit default."""
+    if CLEARANCE_OVERRIDE in piece:
+        return piece[CLEARANCE_OVERRIDE], "variant override"
+    pid = piece.get("studio_variant_of", piece["piece_id"])
     for rule in (recipe or {}).get("keep_out", []):
-        if rule["piece_id"] == piece["piece_id"]:
-            return rule["radius_bays"]
-    return piece.get("studio_clearance_bays", 0)
+        if rule["piece_id"] == pid:
+            return rule["radius_bays"], "linked recipe"
+    return piece.get("studio_clearance_bays", 0), "kit default"
+
+
+def clearance_bays(study, piece: dict) -> int:
+    recipe = recipe_for(study.catalog_id) if study.catalog_id else None
+    return clearance_rule(piece, recipe)[0]
 
 
 def clearance_cells(covered, radius: int) -> set[tuple[int, int]]:
@@ -228,9 +257,10 @@ def placement_problem(study, x: int, y: int, piece_id: str, turn: int, skip_inde
         other_level = max((layout.heights.get(c, 0) for c in other_cells), default=0)
         if other_level != level:
             continue
-        if (halo.intersection(other_cells)
-                or set(covered).intersection(clearance_cells(other_cells, clearance_bays(study, other)))):
+        if set(covered).intersection(clearance_cells(other_cells, clearance_bays(study, other))):
             return f"{name} violates clearance for {piece_label(other_id)}."
+        if halo.intersection(other_cells):
+            return f"{piece_label(other_id)} occupies the clearance around {name}."
     return None
 
 
@@ -403,13 +433,27 @@ def export_rows(study, prop_modules: dict[str, str], *, problems=None) -> list[d
 
     Painted features also keep ``prop_hint`` on their cell so the game draws them before PK-5.
     """
+    from .study_instances import ensure_export_ids, instances, reconcile
+
+    study = reconcile(study)
     heights = study.heights()
     bad = {(r["x"], r["y"], r["piece_id"]) for r in (review(study) if problems is None else problems)}
-    rows = [dict(piece_id=pid, x=x, y=y, turn=turn, variant=None, material=finish_for(study, x, y, pid))
-            for x, y, pid, turn in study.equipment if (x, y, pid) not in bad]
+    finishes = dict(study.instance_finishes)
+    placed = instances(study)
+    used_ids = {iid for iid, _ in placed}
+    rows = [dict(instance_id=iid, piece_id=pid, x=x, y=y, turn=turn, variant=None, material=finishes.get(iid))
+            for iid, (x, y, pid, turn) in placed if (x, y, pid) not in bad]
     for x, y, kind in study.features:
         if kind in prop_modules and (x, y) in heights:
-            rows.append(dict(piece_id=prop_modules[kind], x=x, y=y, turn=0, variant=None, material=None))
+            base_id = iid = f"paint_{x:02d}_{y:02d}"
+            suffix = 1
+            while iid in used_ids:
+                iid = f"{base_id}_{suffix}"
+                suffix += 1
+            used_ids.add(iid)
+            rows.append(dict(instance_id=iid, piece_id=prop_modules[kind], x=x, y=y, turn=0,
+                             variant=None, material=None))
+    ensure_export_ids(rows)
     return sorted(rows, key=lambda r: (r["y"], r["x"], r["piece_id"]))
 
 

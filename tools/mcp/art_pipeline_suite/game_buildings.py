@@ -1,12 +1,4 @@
-"""Artist Studio page: Game buildings.
-
-The game places *game buildings*: one JSON row each in ``assets/configs/buildings``. A row sets
-what the simulation does with the building (footprint, storeys, build cost, power, workers,
-production). A Studio *design* sets how it looks and links to one row. This page lists the rows,
-explains each field in game terms, shows what the engine derives from them, and saves edits or
-new rows through ``rust_engine_mcp.game_catalog`` (fields the engine does not read stay as they
-are). Saving changes the game's catalog, so it asks first and names the fields that change.
-"""
+"""Edit catalog roles and find the Studio designs that reference them."""
 from __future__ import annotations
 
 import tkinter as tk
@@ -18,26 +10,16 @@ from rust_engine_mcp.studio_projects import list_projects
 from .aps_tooltips import bind_aps_tooltip
 from .scrollable import ScrollableFrame
 
-STEPS = (
-    ("1  Game building", "A row in the game catalog. It sets what the game simulates: footprint, "
-     "storeys, build cost, power, workers and production. Edit it on this page."),
-    ("2  Design", "How the building looks: plan, materials, lights. Made on Create. "
-     "A design changes nothing in the game by itself."),
-    ("3  Link", "A design names one game building. The Studio then shows that row's real power, "
-     "footprint and damage while you design. The link never changes the row."),
-    ("4  In game", "The game reads catalog rows when it starts: restart it after saving. Design "
-     "art reaches the game by promotion (card APS-PROMO-MASK), which is not automatic yet."),
-)
 GROUPS = (
-    ("Identity", (("asset_name", "Name"), ("description", "Description"), ("segment", "Segment"),
-                  ("library_subcategory", "Menu placement"), ("library_visibility", "Shown to"))),
-    ("Footprint and build", (("building_size_x", "Width · tiles"), ("building_size_y", "Depth · tiles"),
-                             ("building_height", "Storeys"), ("construction_cost", "Build cost"))),
-    ("Power", (("power_consumption", "Draws · units"), ("power_generation", "Generates · MW"),
+    ("Identity", (("asset_name", "Name"), ("description", "Description"), ("segment", "Segment"))),
+    ("Merchandising", (("library_subcategory", "Library category"), ("library_visibility", "Role visibility"))),
+    ("Construction", ((gc.COST_RATE, "Cost per tile-floor (16 bay floors)"),)),
+    ("Power", (("power_consumption", "Power draw (role units)"), ("power_generation", "Power generation (MW)"),
                ("is_power", "Power building"), ("utility_role", "Utility role"))),
-    ("Production", (("is_productive", "Productive (4 workers)"), ("supply_chain_role", "Supply-chain role"),
-                    ("produces_resources", "Produces"), ("consumes_resources", "Consumes"),
-                    ("concrete_type", "Concrete type"))),
+    ("Production recipe", (("equipment_recipe_id", "Equipment recipe (stock role)"),
+                           ("is_productive", "Productive"), ("supply_chain", "Supply chain"),
+                           ("supply_chain_role", "Chain step"), ("consumes_resources", "Inputs"),
+                           ("produces_resources", "Outputs"), ("concrete_type", "Concrete type"))),
 )
 
 
@@ -68,40 +50,44 @@ class GameBuildingsPage:
         BG, CARD, MUTED = self.t["BG"], self.t["CARD"], self.t["MUTED"]
         head = tk.Frame(page, bg=BG)
         head.pack(fill="x", pady=(0, 8))
-        label(head, "Roles · game buildings", size=20, bold=True).pack(side="left")
-        new = button(head, "+  New game building", self.start_new, primary=True)
+        label(head, "Building roles", size=20, bold=True).pack(side="left")
+        new = button(head, "New role", self.start_new, primary=True)
         new.pack(side="right")
         bind_aps_tooltip(new, "studio_gb_new")
-        dup = button(head, "Duplicate selected", self.duplicate)
+        dup = button(head, "Duplicate role", self.duplicate)
         dup.pack(side="right", padx=6)
         bind_aps_tooltip(dup, "studio_gb_new")
-        steps = tk.Frame(page, bg=BG)
-        steps.pack(fill="x", pady=(0, 12))
-        for i, (title, text) in enumerate(STEPS):
-            steps.columnconfigure(i, weight=1, uniform="step")
-            box = tk.Frame(steps, bg=CARD, padx=12, pady=8)
-            box.grid(row=0, column=i, sticky="nsew", padx=(0, 6))
-            label(box, title, bold=True, size=11).pack(fill="x")
-            label(box, text, color=MUTED, size=9, wraplength=250, justify="left").pack(fill="x", pady=(4, 0))
         body = tk.Frame(page, bg=BG)
         body.pack(fill="both", expand=True)
         left = tk.Frame(body, bg=CARD, padx=10, pady=10)
         left.pack(side="left", fill="y")
         label(left, "Roles", bold=True).pack(fill="x")
         self.search = tk.StringVar(self.lab)
-        entry = ttk.Entry(left, textvariable=self.search, width=34)
+        entry = ttk.Entry(left, textvariable=self.search, width=23)
         entry.pack(fill="x", pady=(4, 6))
         bind_aps_tooltip(entry, "studio_gb_search")
         self.search.trace_add("write", lambda *_: self.fill_list())
-        self.listbox = tk.Listbox(left, width=44, height=24, activestyle="none", exportselection=False,
+        list_frame = tk.Frame(left, bg=CARD)
+        list_frame.pack(fill="both", expand=True)
+        self.listbox = tk.Listbox(list_frame, width=29, height=14, activestyle="none", exportselection=False,
                                   bg=self.t["ACTIVE"], fg=self.t["INK"], selectbackground=self.t["ACCENT"],
                                   selectforeground=BG, highlightthickness=0, relief="flat")
-        self.listbox.pack(fill="both", expand=True)
+        self.listbox.pack(side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.listbox.yview)
+        scroll.pack(side="right", fill="y")
+        self.listbox.configure(yscrollcommand=scroll.set)
         self.listbox.bind("<<ListboxSelect>>", self.list_pick)
-        label(left, "●  linked to a design", color=MUTED, size=9).pack(fill="x", pady=(6, 0))
+        label(left, "Search by role or design name", color=MUTED, size=9).pack(fill="x", pady=(6, 0))
         self.fill_list()
-        self.area = ScrollableFrame(body)
-        self.area.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        self.tabs = ttk.Notebook(body)
+        self.tabs.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        self.area = ScrollableFrame(self.tabs)
+        self.design_area = ScrollableFrame(self.tabs)
+        self.tabs.add(self.area, text="Role editor")
+        self.tabs.add(self.design_area, text="Authored designs")
+        self.design_area._canvas.configure(bg=BG)
+        self.designs_panel = tk.Frame(self.design_area.interior, bg=CARD, padx=12, pady=10)
+        self.designs_panel.pack(fill="x")
         self.area._canvas.configure(bg=BG)
         # The scroll interior is a ttk frame; the form needs a tk frame with a background.
         self.form = tk.Frame(self.area.interior, bg=BG, padx=4)
@@ -125,10 +111,11 @@ class GameBuildingsPage:
             if rid not in self.names:
                 continue
             name = self.names[rid]
-            if text and text not in rid.lower() and text not in name.lower():
+            designs = self.links.get(rid, [])
+            if text and not any(text in value.lower() for value in (rid, name, *(name for _, name in designs))):
                 continue
-            mark = "●" if rid in self.links else "  "
-            self.listbox.insert("end", f"{mark} {name}  ·  {rid}")
+            label = f"{name}  ({len(designs)})" if designs else name
+            self.listbox.insert("end", label)
             self.shown.append(rid)
         if self.rid in self.shown:
             self.listbox.selection_set(self.shown.index(self.rid))
@@ -159,13 +146,14 @@ class GameBuildingsPage:
         self.base = gc.read_row(rid)
         self.work = dict(self.base)
         self.draw_form()
+        self.fill_list()
 
     def start_new(self, copy_of=None):
         if not self.confirm_discard():
             return
         rid = simpledialog.askstring(
-            "New game building",
-            "Id for the new game building (file name; lower case, digits and _ ).\n"
+            "New role",
+            "Id for the new role (file name; lower case, digits and _ ).\n"
             "The game uses it as the catalog id, so pick one that will not change.",
             parent=self.lab)
         if not rid:
@@ -180,6 +168,7 @@ class GameBuildingsPage:
         self.rid, self.new = rid, True
         self.base = {}
         self.work = gc.new_row(copy_of)
+        self.tabs.select(self.area)
         self.draw_form()
 
     def duplicate(self):
@@ -193,34 +182,41 @@ class GameBuildingsPage:
         for child in self.form.winfo_children():
             child.destroy()
         self.vars = {}
+        self.production_rows = {}
+        self.visible_production = None
+        self.initial_values = {}
+        self.initial_work = dict(self.work)
         top = tk.Frame(self.form, bg=BG)
         top.pack(fill="x")
         self.title = label(top, "", size=16, bold=True)
         self.title.pack(side="left")
-        self.save_button = button(top, "Save to game", self.save, primary=True)
+        self.save_button = button(top, "Save role", self.save, primary=True)
         self.save_button.pack(side="right")
         bind_aps_tooltip(self.save_button, "studio_gb_save")
         button(top, "Revert", self.revert).pack(side="right", padx=6)
         label(self.form, f"assets / configs / buildings / {self.rid}.json"
               + ("   ·   new, not saved yet" if self.new else ""), color=MUTED, size=9).pack(fill="x")
+        label(self.form, "The role supplies simulation settings and Library defaults. "
+              "Plan sets published footprint and height. Build cost uses the number of occupied bay floors "
+              "and the role's rate per 16 bay floors.", color=MUTED, wraplength=460,
+              justify="left").pack(fill="x", pady=(8, 0))
         cols = tk.Frame(self.form, bg=BG)
         cols.pack(fill="x", pady=(10, 0))
         for i, (group, fields) in enumerate(GROUPS):
             cols.columnconfigure(i % 2, weight=1, uniform="col")
             box = tk.Frame(cols, bg=CARD, padx=12, pady=10)
-            box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0, 8), pady=(0, 8))
+            box.grid(row=i // 2, column=i % 2, columnspan=2 if group == "Production recipe" else 1, sticky="nsew", padx=(0, 8), pady=(0, 8))
             label(box, group.upper(), color=MUTED, size=9, bold=True).pack(fill="x")
             for key, title in fields:
-                self.field(box, key, title)
-        lower = tk.Frame(self.form, bg=BG)
-        lower.pack(fill="x")
-        lower.columnconfigure(0, weight=1, uniform="col")
-        lower.columnconfigure(1, weight=1, uniform="col")
-        self.derived = tk.Frame(lower, bg=CARD, padx=12, pady=10)
-        self.derived.grid(row=0, column=0, sticky="nsew", padx=(0, 8))
-        links = tk.Frame(lower, bg=CARD, padx=12, pady=10)
-        links.grid(row=0, column=1, sticky="nsew", padx=(0, 8))
-        self.draw_links(links)
+                line = self.field(box, key, title)
+                if group == "Production recipe" and key not in {"is_productive", "equipment_recipe_id"}:
+                    self.production_rows[key] = line
+            if group == "Production recipe":
+                self.resource_hint = label(box, "Use comma-separated resource names.", color=MUTED, size=9)
+        self.update_production()
+        self.derived = tk.Frame(self.form, bg=CARD, padx=12, pady=10)
+        self.derived.pack(fill="x")
+        self.draw_links(self.designs_panel)
         self.refresh()
 
     def field(self, box, key, title):
@@ -237,37 +233,55 @@ class GameBuildingsPage:
                                     activeforeground=self.t["INK"], anchor="w", relief="flat")
             widget.pack(fill="x")
         else:
-            label(line, title, width=18).pack(side="left")
+            label(line, title).pack(anchor="w")
             if kind == "list":
                 var = tk.StringVar(self.lab, ", ".join(value or []))
-                widget = ttk.Entry(line, textvariable=var, width=30)
+                widget = ttk.Entry(line, textvariable=var, width=16)
             elif kind == "choice":
                 var = tk.StringVar(self.lab, value or "")
                 widget = ttk.Combobox(line, textvariable=var, values=("",) + self.roles[key],
-                                      state="readonly", width=28)
+                                      state="readonly", width=16)
             elif key == "segment":
                 var = tk.StringVar(self.lab, value or "")
-                widget = ttk.Combobox(line, textvariable=var, values=self.known["segment"], width=28)
+                widget = ttk.Combobox(line, textvariable=var, values=self.known["segment"], width=16)
             elif kind in ("int", "float"):
                 var = tk.StringVar(self.lab, f"{value:g}" if kind == "float" else str(value))
-                top = 64 if key.startswith("building_size") else 99 if key == "building_height" else 10**7
-                widget = ttk.Spinbox(line, from_=0, to=top, increment=1, textvariable=var, width=12)
+                widget = ttk.Spinbox(line, from_=1 if key == gc.COST_RATE else 0,
+                                     to=2**32 - 1 if key == gc.COST_RATE else 10**7, increment=1, textvariable=var, width=12)
             else:
                 var = tk.StringVar(self.lab, value or "")
-                widget = ttk.Entry(line, textvariable=var, width=30)
-            widget.pack(side="left", fill="x", expand=True)
+                widget = ttk.Entry(line, textvariable=var, width=16)
+            widget.pack(fill="x")
         bind_aps_tooltip(widget, tip)
         self.vars[key] = var
+        self.initial_values[key] = var.get()
         var.trace_add("write", lambda *_: self.read_form())
-        if key == "consumes_resources":
-            label(box, "Comma-separated. In use: " + ", ".join(self.known["resources"]), color=self.t["MUTED"],
-                  size=9, wraplength=330, justify="left").pack(fill="x")
+        return line
+
+    def update_production(self):
+        fields = gc.production_fields(self.rid, self.work)
+        if fields == self.visible_production:
+            return
+        self.visible_production = fields
+        for key, line in self.production_rows.items():
+            line.pack_forget()
+            if key in fields:
+                line.pack(fill="x", pady=3)
+        self.resource_hint.pack_forget()
+        if "consumes_resources" in fields:
+            self.resource_hint.pack(fill="x")
 
     def read_form(self):
         errors = []
         for key, var in self.vars.items():
             kind, default = gc.ENGINE_FIELDS[key]
             raw = var.get()
+            if raw == self.initial_values[key]:
+                if key in self.initial_work:
+                    self.work[key] = self.initial_work[key]
+                else:
+                    self.work.pop(key, None)
+                continue
             if kind == "bool":
                 value = bool(raw)
             elif kind == "list":
@@ -290,6 +304,7 @@ class GameBuildingsPage:
                 self.work.pop(key, None)
             else:
                 self.work[key] = value
+        self.update_production()
         self.refresh(errors)
 
     def refresh(self, bad=()):
@@ -300,13 +315,10 @@ class GameBuildingsPage:
         changed = gc.changed_fields(self.base, self.work) if not self.new else ["new"]
         self.title.configure(text=f"{name}" + ("   •   unsaved" if changed else ""))
         d = gc.derive(self.rid, self.work)
-        label(self.derived, "WHAT THE GAME MAKES OF IT", color=self.t["MUTED"], size=9, bold=True).pack(fill="x")
+        label(self.derived, "BASE ROLE IN GAME", color=self.t["MUTED"], size=9, bold=True).pack(fill="x")
         lines = (
             ("Kind", f"{d['archetype']}  ·  {d['family']} family"),
-            ("Footprint", f"{d['footprint_tiles'][0]} × {d['footprint_tiles'][1]} tiles  =  "
-                          f"{d['footprint_m'][0]} × {d['footprint_m'][1]} m"),
             ("Workers", str(d["workers"])),
-            ("Build time", f"{d['construction_ticks']} sim ticks"),
             ("Grid load", f"{d['load_mw']:g} MW" if d["load_mw"] else "none"),
             ("Generates", f"{d['generation_mw']:g} MW" if d["generation_mw"] else "none"),
         )
@@ -319,31 +331,27 @@ class GameBuildingsPage:
         for text in problems:
             label(self.derived, "⚠  " + text, color=self.t["WARN"], size=9, wraplength=330,
                   justify="left").pack(fill="x", pady=(4, 0))
-        if not problems:
-            label(self.derived, "✓  The game reads this row without warnings.", color=self.t["ACCENT"],
-                  size=9).pack(fill="x", pady=(4, 0))
-        extra = [k for k in self.work if k not in gc.ENGINE_FIELDS]
-        if extra:
-            label(self.derived, f"{len(extra)} other fields ({', '.join(extra[:6])}{' …' if len(extra) > 6 else ''}) "
-                  "are kept as they are; the building loader does not read them.", color=self.t["MUTED"],
-                  size=9, wraplength=330, justify="left").pack(fill="x", pady=(6, 0))
         blocked = bool(bad or gc.check_row(self.rid, self.work)) or not changed
         self.save_button.configure(state="disabled" if blocked else "normal")
 
     def draw_links(self, box):
         label, button = self.t["label"], self.t["button"]
-        label(box, "LINKED DESIGNS", color=self.t["MUTED"], size=9, bold=True).pack(fill="x")
+        for child in box.winfo_children():
+            child.destroy()
+        title = self.work.get("asset_name") or self.rid
+        label(box, f"Designs using {title}", size=14, bold=True).pack(fill="x")
+        label(box, self.rid, color=self.t["MUTED"], size=9).pack(fill="x")
         designs = self.links.get(self.rid, [])
         if not designs:
-            label(box, "No design links to this game building yet.", color=self.t["MUTED"], size=9).pack(fill="x")
+            label(box, "No saved Studio designs reference this role.", color=self.t["MUTED"], size=9).pack(fill="x")
         for path, name in designs:
             row = tk.Frame(box, bg=box.cget("bg"))
             row.pack(fill="x", pady=1)
-            label(row, name[:34]).pack(side="left")
-            button(row, "Open", lambda p=path, n=name: self.lab.load_path(p, n), padx=6, pady=2).pack(side="right")
+            label(row, name, wraplength=320, justify="left").pack(side="left")
+            button(row, "Open Plan", lambda p=path, n=name: self.open_design(p, n), padx=6, pady=2).pack(side="right")
         actions = tk.Frame(box, bg=box.cget("bg"))
         actions.pack(fill="x", pady=(8, 0))
-        make = button(actions, "New design from this building", lambda: self.lab.import_game_building(self.rid))
+        make = button(actions, "Start design with this role", self.start_design)
         make.pack(fill="x")
         bind_aps_tooltip(make, "studio_game_import")
         draft = self.lab.drafts.get("Building")
@@ -351,13 +359,25 @@ class GameBuildingsPage:
         if name and draft is not None:
             here = draft.catalog_id == self.rid
             link = button(actions, f"Linked: {name[:24]}" if here else f"Link open design “{name[:20]}” here",
-                          lambda: self.lab.link_design(self.rid), selected=here)
+                          self.link_draft, selected=here)
             link.pack(fill="x", pady=(4, 0))
-            if here:
+            if here or self.new:
                 link.configure(state="disabled")
             bind_aps_tooltip(link, "studio_game_building")
         if self.new:
             make.configure(state="disabled")
+
+    def open_design(self, path, name):
+        if self.confirm_discard():
+            self.lab.load_path(path, name)
+
+    def start_design(self):
+        if self.confirm_discard():
+            self.lab.import_game_building(self.rid)
+
+    def link_draft(self):
+        if self.confirm_discard():
+            self.lab.link_design(self.rid)
 
     # ---- save -------------------------------------------------------------------------------
     def revert(self):
@@ -372,7 +392,7 @@ class GameBuildingsPage:
         if not changes:
             return
         msg = (f"Write assets/configs/buildings/{self.rid}.json?\n\n"
-               f"{'Creates a new game building.' if self.new else 'Changes: ' + ', '.join(changes)}\n\n"
+               f"{'Creates a new role.' if self.new else 'Changes: ' + ', '.join(changes)}\n\n"
                "The game reads catalog rows when it starts, so restart it to see the change. "
                "Undo with git if needed.")
         if not messagebox.askyesno("Save to game catalog", msg, parent=self.lab):
@@ -387,4 +407,3 @@ class GameBuildingsPage:
         self.known = gc.known_values()
         self.lab.status.set(f"Saved {self.rid} to the game catalog. Restart the game to load it.")
         self.open_row(self.rid)
-        self.fill_list()

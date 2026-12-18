@@ -20,6 +20,10 @@ def entrance_sides(heights, rules):
     """Doorways require an exposed ground-level wall. Side 1 faces the street."""
     if not heights:
         return {}
+    explicit = rules.get("doors")
+    if explicit is not None:
+        return {(x, y): face for x, y, face in explicit if (x, y) in heights
+                and (x + SIDES[face][0], y + SIDES[face][1]) not in heights}
     painted = {(x,y): kind for x,y,kind in rules.get("features", ()) if (x,y) in heights}
     entrances = {}
     for (x,y), kind in painted.items():

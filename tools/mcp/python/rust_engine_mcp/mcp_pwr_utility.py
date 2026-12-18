@@ -615,7 +615,9 @@ def refresh_substation_qc_witness(*, repo: Path | None = None) -> dict[str, Any]
     validate_status = _asset_glb_status(glb_rel, repo=root)
     verts = _glb_vertex_count(glb_rel, repo=root)
     catalog = json.loads((root / "assets/configs/buildings" / f"{SUBSTATION_CATALOG_ID}.json").read_text())
-    footprint_ok = catalog.get("building_size_x") == 4 and catalog.get("building_size_y") == 3
+    from .legacy_plans import starter_plan
+    plan = starter_plan(root, SUBSTATION_CATALOG_ID, catalog)
+    footprint_ok = plan.get("building_size_x") == 4 and plan.get("building_size_y") == 3
     teach_tier = verts is not None and verts < 200
     verdict = "PASS_WITH_NOTES" if teach_tier else "PASS"
     machine_green = (
@@ -659,7 +661,9 @@ def refresh_transformer_qc_witness(*, repo: Path | None = None) -> dict[str, Any
     validate_status = _asset_glb_status(glb_rel, repo=root)
     verts = _glb_vertex_count(glb_rel, repo=root)
     catalog = json.loads((root / "assets/configs/buildings" / f"{TRANSFORMER_CATALOG_ID}.json").read_text())
-    footprint_ok = catalog.get("building_size_x") == 2 and catalog.get("building_size_y") == 2
+    from .legacy_plans import starter_plan
+    plan = starter_plan(root, TRANSFORMER_CATALOG_ID, catalog)
+    footprint_ok = plan.get("building_size_x") == 2 and plan.get("building_size_y") == 2
     lod0 = root / "assets/models/modules/prop_transformer_lod0_run001/model.glb"
     supersedes = lod0.is_file() and (root / glb_rel).is_file()
     geometry_ok = verts is not None and verts >= 200

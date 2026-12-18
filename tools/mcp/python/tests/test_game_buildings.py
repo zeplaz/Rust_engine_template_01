@@ -17,9 +17,8 @@ def test_derive_mirrors_engine_inference():
     dam = gc.derive("dam_gravity_v1", gc.read_row("dam_gravity_v1"))
     assert dam["archetype"] == "Dam" and dam["family"] == "Civic" and dam["load_mw"] == 0
     shed = gc.derive("x", dict(gc.TEMPLATE))
-    assert shed["archetype"] == "CivilHousing" and shed["construction_ticks"] == 34
-    shop = gc.derive("x", dict(gc.TEMPLATE, building_size_x=3))
-    assert shop["family"] == "Retail"
+    assert shed["archetype"] == "CivilHousing"
+    assert gc.derive("x", dict(gc.TEMPLATE, building_size_x=3))["family"] == "Residential"
     mill = gc.derive("x", dict(gc.TEMPLATE, is_productive=True, segment="Industrial", building_size_x=3))
     assert mill["workers"] == 4 and any("supply-chain role" in w for w in mill["warnings"])
     assert any("'dam'" in w for w in gc.derive("x", dict(gc.TEMPLATE, asset_name="Adam works"))["warnings"])
@@ -28,17 +27,47 @@ def test_derive_mirrors_engine_inference():
     assert any("storage_warehouse" in w for w in store["warnings"])
 
 
-def test_menu_placement_is_declared_and_new_rows_start_dev():
-    """CAT-2: a player row needs a known library_subcategory; new and copied rows start dev."""
+def test_menu_placement_is_declared_and_new_rows_start_hidden():
+    """CAT-2: a player row needs a known library_subcategory; new and copied rows start hidden."""
     subs = gc.role_choices()["library_subcategory"]
     assert "logistics.warehouses" in subs and "defense.air_defense" in subs
-    assert gc.TEMPLATE["library_visibility"] == "dev"
+    assert gc.TEMPLATE["library_visibility"] == "hidden"
     assert not any("menu placement" in e for e in gc.check_row("x", dict(gc.TEMPLATE)))
     player = dict(gc.TEMPLATE, library_visibility="player")
     assert any("menu placement" in e for e in gc.check_row("x", player))
     assert any("not in library_taxonomy" in e for e in gc.check_row("x", dict(player, library_subcategory="industry.nope")))
     assert gc.check_row("x", dict(player, library_subcategory="industry.refineries")) == []
-    assert gc.new_row("industrial_fuel_refinery")["library_visibility"] == "dev"
+    assert gc.new_row("industrial_fuel_refinery")["library_visibility"] == "hidden"
+
+
+def test_role_rate_and_legacy_free_templates():
+    for row in (gc.new_row(), gc.new_row("industrial_fuel_refinery")):
+        assert row["role_only"] is True
+        assert not set(gc.LEGACY_BUILD_FIELDS) & row.keys()
+        assert type(row[gc.COST_RATE]) is int and row[gc.COST_RATE] > 0
+    assert gc.new_row()[gc.COST_RATE] == 100
+    for invalid in (None, 0, -1, 2**32, 1.5, True):
+        assert gc.check_row("draft", dict(gc.TEMPLATE, **{gc.COST_RATE: invalid}))
+
+
+def test_duplicate_stock_role_defaults_to_its_equipment_recipe():
+    recipe_ids = gc.role_choices()["equipment_recipe_id"]
+    assert "industrial_fuel_refinery" in recipe_ids
+    assert gc.new_row().get("equipment_recipe_id") is None
+    assert gc.new_row("industrial_fuel_refinery")["equipment_recipe_id"] == "industrial_fuel_refinery"
+
+
+def test_production_controls_follow_the_effective_role():
+    assert gc.production_fields("draft", {}) == set()
+    assert {"supply_chain", "consumes_resources", "produces_resources"} <= gc.production_fields(
+        "draft", {"is_productive": True}
+    )
+    assert "concrete_portland" in gc.role_choices()["supply_chain"]
+    assert "concrete_type" in gc.production_fields("concrete_mixer_plant", {})
+    assert "concrete_type" in gc.production_fields("draft", {"supply_chain_role": "integrated_plant"})
+    assert "concrete_type" not in gc.production_fields(
+        "concrete_mixer_plant", {"supply_chain_role": "cement_kiln", "concrete_type": "Geopolymer"}
+    )
 
 
 def test_check_and_write_keep_unknown_fields(tmp_path, monkeypatch):
@@ -52,10 +81,10 @@ def test_check_and_write_keep_unknown_fields(tmp_path, monkeypatch):
         gc.write_row("test_shed", row, new=True)
     saved = json.loads((tmp_path/"test_shed.json").read_text(encoding="utf-8"))
     assert saved["sound_class"] == "Machinery" and "supply_chain_role" not in saved
-    edited = dict(saved, building_height=4)
+    edited = dict(saved, power_consumption=4)
     gc.write_row("test_shed", edited, new=False)
     assert list(json.loads((tmp_path/"test_shed.json").read_text(encoding="utf-8"))) == list(saved)
-    assert gc.changed_fields(saved, edited) == ["building_height"]
+    assert gc.changed_fields(saved, edited) == ["power_consumption"]
 
 
 @pytest.fixture
@@ -90,12 +119,15 @@ def test_page_edits_and_links_without_touching_the_catalog(lab, tmp_path, monkey
     page = lab.game_page
     assert page.rid == "concrete_mixer_plant" and lab.section == "Game buildings"
     assert str(page.save_button.cget("state")) == "disabled"      # nothing changed yet
-    page.vars["building_height"].set("9")
+    assert not {"building_height", "building_size_x", "building_size_y", "construction_cost"} & page.vars.keys()
+    assert page.production_rows["concrete_type"].winfo_manager() == "pack"
+    original = gc.read_row("concrete_mixer_plant")
+    page.vars[gc.COST_RATE].set("450")
     lab.update()
     assert str(page.save_button.cget("state")) == "normal"
     monkeypatch.setattr(messagebox, "askyesno", lambda *a, **k: True)
     page.save()
-    assert gc.read_row("concrete_mixer_plant")["building_height"] == 9
+    assert gc.read_row("concrete_mixer_plant") == dict(original, **{gc.COST_RATE: 450})
     # Link the open design: the design changes, the catalog row does not.
     before = (tmp_path/"concrete_mixer_plant.json").read_text(encoding="utf-8")
     lab.link_design("concrete_mixer_plant")
@@ -103,6 +135,12 @@ def test_page_edits_and_links_without_touching_the_catalog(lab, tmp_path, monkey
     assert lab.drafts["Building"].catalog_id == "concrete_mixer_plant"
     assert (tmp_path/"concrete_mixer_plant.json").read_text(encoding="utf-8") == before
     page = lab.game_page
+    page.links["concrete_mixer_plant"] = [(tmp_path/"project.json", "West works courtyard")]
+    page.draw_links(page.designs_panel)
+    page.tabs.select(page.design_area)
+    assert page.tabs.tab(page.design_area, "text") == "Authored designs"
+    page.search.set("west works")
+    assert page.shown == ["concrete_mixer_plant"]
     page.search.set("dam")
     lab.update()
     assert page.shown and all("dam" in r or "Dam" in gc.read_row(r).get("asset_name", "") for r in page.shown)

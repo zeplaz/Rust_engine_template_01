@@ -27,6 +27,10 @@ def _rows(mapping):
     return tuple((x,y,value) for (x,y),value in sorted(mapping.items()))
 
 
+def _street_frontage(heights, point, face):
+    return face == 1 and point[1] == max((y for _, y in heights), default=-1)
+
+
 def _equipment_cells(study):
     if not study.equipment:
         return set()
@@ -53,7 +57,7 @@ def resize_lot(study, width, depth):
     occupied = set(old) | _equipment_cells(study)
     if study.primary_door is not None:
         occupied.add(study.primary_door)
-    for layer in (study.features, study.zones, study.lights, study.finishes, study.wall_finishes):
+    for layer in (study.features, study.zones, study.lights, study.finishes, study.wall_finishes, study.doors or ()):
         occupied.update((row[0], row[1]) for row in layer)
     occupied.update((x, y) for x, y, fill in study.yard if fill != "Ground")
     occupied.update(study.locks)
@@ -113,6 +117,8 @@ def lot_clips(study, width, depth, ox=0, oy=0):
                 rows.append(dict(kind=state + kind, x=x, y=y, label=name, cells=[(x, y)]))
     rows += [dict(kind="wall finish", x=x, y=y, label=f"storey {z+1} face {side}", cells=[(x, y)])
              for x, y, z, side, _ in study.wall_finishes if out(x, y)]
+    rows += [dict(kind="door", x=x, y=y, label=f"face {face}", cells=[(x, y)])
+             for x, y, face in study.doors or () if out(x, y)]
     rows += [dict(kind="lock", x=x, y=y, label="locked bay", cells=[(x, y)]) for x, y in study.locks if out(x, y)]
     rows += [dict(kind="inactive edit", x=x, y=y, label=f"{h} floors", cells=[(x, y)])
              for x, y, h in study.edits if h and out(x, y) and (x, y) not in heights]
@@ -151,11 +157,17 @@ def crop_lot(study, width, depth, ox=0, oy=0):
     One result, so the Studio records one undo step. Regrowth starts empty. Refuses an empty
     building and any crop that leaves a kept piece newly unplaceable (split support, blocked door).
     """
+    from .study_instances import reconcile
+
+    study = reconcile(study)
     inside = _window(width, depth, ox, oy)
     keep = lambda rows: _shift(tuple(r for r in rows if inside(r[0], r[1])), -ox, -oy)
     lost = _clipped_pieces(study, width, depth, ox, oy)
     equipment = tuple(r for r in study.equipment if r[:3] not in lost)
     kept = {r[:3] for r in equipment}
+    equipment_ids = tuple((iid, x - ox, y - oy, pid, turn) for iid, x, y, pid, turn in study.equipment_ids
+                          if (x, y, pid) in kept)
+    kept_ids = {row[0] for row in equipment_ids}
     heights = {(x - ox, y - oy): h for (x, y), h in study.heights().items() if inside(x, y)}
     if not heights:
         raise ValueError(f"Cropping to {width} × {depth} bays leaves no floors. Keep at least one bay.")
@@ -163,10 +175,15 @@ def crop_lot(study, width, depth, ox=0, oy=0):
     door = (door[0] - ox, door[1] - oy) if door is not None and inside(*door) else None
     trimmed = replace(study, width=min(width, study.width - ox), depth=min(depth, study.depth - oy),
                       shape="Custom", shape_name=origin_name(study), edits=_rows(heights), primary_door=door,
+                      doors=None if study.doors is None else keep(study.doors),
                       features=keep(study.features), zones=keep(study.zones), lights=keep(study.lights),
                       yard=keep(study.yard), wall_finishes=keep(study.wall_finishes),
                       locks=tuple((x - ox, y - oy) for x, y in study.locks if inside(x, y)),
-                      equipment=keep(equipment), finishes=keep(tuple(f for f in study.finishes if f[:3] in kept)))
+                      equipment=keep(equipment), finishes=keep(tuple(f for f in study.finishes if f[:3] in kept)),
+                      equipment_ids=equipment_ids,
+                      instance_finishes=tuple(f for f in study.instance_finishes if f[0] in kept_ids))
+    if door is not None and not _street_frontage(heights, door, 1):
+        trimmed = replace(trimmed, primary_door=None)
     before = {(r["x"] - ox, r["y"] - oy, r["piece_id"]) for r in study_equipment.review(study)}
     broken = [r for r in study_equipment.review(trimmed) if (r["x"], r["y"], r["piece_id"]) not in before]
     if broken:
@@ -186,6 +203,13 @@ def protect_paint(source, candidate):
     for x, y, _ in (*source.features, *source.zones):
         if (x, y) in old and (x, y) not in new:
             edits[x, y] = old[x, y]
+    if source.doors is not None:
+        for (x, y), face in entrance_sides(old, asdict(source)).items():
+            if (x, y) not in new:
+                edits[x, y] = old[x, y]
+            dx, dy = SIDES[face]
+            if (x + dx, y + dy) in new:
+                edits[x + dx, y + dy] = 0
     for x, y, fill in source.yard:
         if fill != "Ground" and (x, y) not in old and (x, y) in new:
             edits[x, y] = 0
@@ -229,6 +253,53 @@ def protect_equipment(source, candidate):
     return result
 
 
+def edit_door(study, x, y, *, remove=False, face=None, move_from=None):
+    """Edit one ground-floor entrance, materializing the legacy door layout on first edit."""
+    if not (0 <= x < study.width and 0 <= y < study.depth):
+        raise ValueError("Choose a bay inside the plot.")
+    point = (x, y)
+    heights = study.heights()
+    active = entrance_sides(heights, asdict(study))
+    doors = active.copy() if study.doors is None else {(i, j): f for i, j, f in study.doors}
+    primary = study.primary_door
+    if remove:
+        if point not in doors:
+            return study
+        doors.pop(point)
+        if primary == point:
+            primary = None
+    else:
+        if point not in heights:
+            raise ValueError("Doors need a built bay. Choose a perimeter or courtyard wall.")
+        if move_from is not None and move_from not in active:
+            raise ValueError("Select an existing entrance to move.")
+        if move_from is not None and move_from != point and point in doors:
+            raise ValueError("That bay already has an entrance.")
+        exposed = [side for side in (1, 0, 2, 3) if (x + SIDES[side][0], y + SIDES[side][1]) not in heights]
+        if face is None:
+            preferred = doors.get(move_from if move_from is not None else point)
+            face = preferred if preferred in exposed else next(iter(exposed), None)
+        if type(face) is not int or face not in exposed:
+            raise ValueError("Doors need an exposed edge. Choose an open wall face.")
+        dx, dy = SIDES[face]
+        approach = (x + dx, y + dy)
+        if study_equipment.piece_at(study, *approach) is not None:
+            raise ValueError("Move the equipment blocking this entrance approach.")
+        if 0 <= approach[0] < study.width and 0 <= approach[1] < study.depth:
+            yard = {(i, j): fill for i, j, fill in study.yard}
+            if yard.get(approach, study.courtyard) == "Pool":
+                raise ValueError("Choose a dry approach or change the pool bay before placing the entrance.")
+        if move_from is not None:
+            doors.pop(move_from)
+            if primary == move_from:
+                primary = point if _street_frontage(heights, point, face) else None
+        doors[point] = face
+        if primary == point and not _street_frontage(heights, point, face):
+            primary = None
+    return replace(study, doors=_rows(doors), primary_door=primary,
+                   features=tuple(row for row in study.features if row[2] != "Door"))
+
+
 def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
     if not (0 <= x < study.width and 0 <= y < study.depth):
         return study
@@ -237,6 +308,8 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
         return study_equipment.place(study, x, y, brush[len(study_equipment.BRUSH_PREFIX):], turn, remove, finish)
     if brush == "Clear":
         return clear_bay(study, x, y, remove)
+    if brush == "Door":
+        return edit_door(study, x, y, remove=remove)
     heights = study.heights()
     point = x,y
     height = heights.get(point,0)
@@ -251,6 +324,9 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
             yard.pop(point,None)
         else:
             yard[point] = brush
+        if (study.doors is not None and yard.get(point, study.courtyard) == "Pool"
+                and point in study_equipment.door_approaches(study, heights)):
+            raise ValueError("Keep the entrance approach clear of pools.")
         return replace(study,yard=_rows(yard))
     if brush in LIGHT_KINDS:
         if not height:
@@ -271,10 +347,14 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
             zones.pop(point,None)
             features.pop(point,None)
             study = replace(study,lights=tuple(r for r in study.lights if (r[0],r[1]) != point))
+            if study.doors is not None:
+                study = replace(study, doors=tuple(r for r in study.doors if r[:2] != point))
             if study.primary_door == point:
                 study = replace(study, primary_door=None)
         edits[point] = value
         if not height:
+            if study.doors is not None and point in study_equipment.door_approaches(study, heights):
+                raise ValueError("Move the entrance before building in its approach bay.")
             # A new bay covers the ground; its courtyard override no longer applies.
             study = replace(study,yard=_rows({p:k for p,k in yard.items() if p != point}))
     elif not height:
@@ -287,11 +367,7 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
     elif brush in FEATURE_TYPES:
         if remove:
             features.pop(point,None)
-            if brush=="Door" and study.primary_door == point:
-                study = replace(study, primary_door=None)
         else:
-            if brush=="Door" and all((x+dx,y+dy) in heights for dx,dy in SIDES):
-                raise ValueError("Doors need an exposed edge. Pick a perimeter or courtyard bay.")
             features[point] = brush
     else:
         raise ValueError("Choose a brush.")
@@ -312,7 +388,9 @@ def clear_bay(study, x, y, remove=False):
             return study
         features.pop(point)
         return replace(study, features=_rows(features))
+    study = edit_door(study, x, y, remove=True)
     built = point in study.heights()
+    features = {(i, j): k for i, j, k in study.features}
     features.pop(point, None)
     if built:
         features[point] = "Clear"
@@ -329,8 +407,10 @@ def clear_bay(study, x, y, remove=False):
 def inactive_edits(study):
     heights = study.heights()
     entries = entrance_sides(heights,asdict(study))
-    return [(x,y,tag) for x,y,tag in (*study.features,*study.zones,*((r[0],r[1],r[2]) for r in study.lights))
+    rows = [(x,y,tag) for x,y,tag in (*study.features,*study.zones,*((r[0],r[1],r[2]) for r in study.lights))
             if (x,y) not in heights or (tag=="Door" and (x,y) not in entries)]
+    rows.extend((x, y, "Door") for x, y, face in (study.doors or ()) if entries.get((x, y)) != face)
+    return rows
 
 
 def entrance_review(study):
@@ -338,7 +418,10 @@ def entrance_review(study):
     heights = study.heights()
     entries = entrance_sides(heights,asdict(study))
     module = DOOR_MODULES[study.door]
-    review = dict(module=module, count=len(entries), span=None, blocked=[], available=False)
+    street = [point for point, face in sorted(entries.items()) if _street_frontage(heights, point, face)]
+    primary = study.primary_door if study.primary_door in street else None
+    review = dict(module=module, count=len(entries), span=None, blocked=[], available=False,
+                  primary=list(primary) if primary is not None else None, street=[list(p) for p in street])
     try:
         path = repo_root()/"assets/configs/buildings/_module_index.json"
         catalog = json.loads(path.read_text(encoding="utf-8"))["entries"]
@@ -358,10 +441,6 @@ def entrance_review(study):
                 length += 1
         if length < span:
             review["blocked"].append([x,y])
-    street = [(x, y) for (x, y), face in sorted(entries.items()) if face == 1]
-    primary = study.primary_door if study.primary_door in street else None
-    review["primary"] = list(primary) if primary else None
-    review["street"] = [list(p) for p in street]
     return review
 
 
@@ -387,10 +466,18 @@ def grid_roles():
     return found[0], found[1]
 
 
-def catalog_rows():
+def catalog_rows(folder=None):
     """Building catalog rows the engine registers (file stems, skipping _index files)."""
-    folder = repo_root()/"assets/configs/buildings"
-    return tuple(sorted(p.stem for p in folder.glob("*.json") if not p.name.startswith("_")))
+    folder = folder or repo_root()/"assets/configs/buildings"
+    def is_role(path):
+        if path.name.startswith("_"):
+            return False
+        try:
+            row = json.loads(path.read_text(encoding="utf-8"))
+            return isinstance(row, dict) and any(k in row for k in ("role_only", "building_size_x", "is_building"))
+        except (OSError, ValueError):
+            return False
+    return tuple(sorted(p.stem for p in folder.glob("*.json") if is_role(p)))
 
 
 def power_note(review):
@@ -520,7 +607,8 @@ def export_plan(study, out):
                           local_tile=[x//4,y//4],bay_in_tile=[x%4,y%4],
                           zone=zones.get((x,y)),feature=prop,prop_hint=PROP_MODULES.get(prop),
                           entrance_face=side,door_hint=DOOR_MODULES[study.door] if side is not None else None,
-                          **({"primary": True} if study.primary_door == (x, y) and side == 1 else {})))
+                          **({"primary": True} if study.primary_door == (x, y)
+                             and _street_frontage(heights, (x, y), side) else {})))
     # Red = windows, green = exterior lamps, blue = entrance glazing.
     # The top row beyond all floors carries the roof lamp channel.
     rows = max(heights.values())*4
@@ -569,22 +657,27 @@ BAYS_PER_TILE = 4  # One 16 m game tile holds four 4 m studio bays.
 def catalog_building(row):
     """Start a studio design from a game catalog row (assets/configs/buildings/<row>.json).
 
-    The footprint comes from building_size_x/y in 16 m tiles, storeys from building_height,
+    A matching starter plan is optional. A new role can start from an editable blank block,
     and the design keeps the row as catalog_id so Game checks read its real load.
     Returns (name, study, notes); notes say what was clamped to the studio's limits.
     """
     if row not in catalog_rows():
         raise ValueError(f"{row} is not a building in the game catalog")
     data = json.loads((repo_root()/"assets/configs/buildings"/f"{row}.json").read_text(encoding="utf-8"))
-    tiles_x, tiles_y = data.get("building_size_x"), data.get("building_size_y")
+    from .legacy_plans import starter_plan
+    starter = starter_plan(repo_root(), row, data)
+    tiles_x, tiles_y = starter.get("building_size_x"), starter.get("building_size_y")
     if not tiles_x or not tiles_y:
-        raise ValueError(f"{row} has no building size")
+        if data.get("role_only"):
+            return (str(data.get("asset_name") or row)[:80], Study(shape="Block", catalog_id=row),
+                    ["New editable plan. The role imposes no dimensions."])
+        raise ValueError(f"{row} has no starter plan")
     notes = []
     width, depth = tiles_x*BAYS_PER_TILE, tiles_y*BAYS_PER_TILE
     if width > 24 or depth > 24:
         notes.append(f"Game footprint {tiles_x} × {tiles_y} tiles ({width*4} × {depth*4} m) is larger "
                      "than the studio's 24 bays. Imported at the limit.")
-    floors = int(data.get("building_height") or 1)
+    floors = int(starter.get("building_height") or 1)
     if not 1 <= floors <= 12:
         notes.append(f"building_height {floors} is outside 1–12 storeys. Imported as {min(12,max(1,floors))}.")
     study = Study(shape="Block", width=min(24,max(2,width)), depth=min(24,max(2,depth)),
@@ -601,10 +694,8 @@ def catalog_choices():
             data = json.loads((repo_root()/"assets/configs/buildings"/f"{row}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        x, y = data.get("building_size_x"), data.get("building_size_y")
-        if not x or not y:
-            continue
-        out.append((row, f"{data.get('asset_name') or row}  ·  {x} × {y} tiles  ·  {row}"))
+        if data.get("role_only") or data.get("building_size_x"):
+            out.append((row, f"{data.get('asset_name') or row}  ·  {row}"))
     return tuple(out)
 
 

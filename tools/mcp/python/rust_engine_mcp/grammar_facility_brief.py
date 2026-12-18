@@ -77,6 +77,8 @@ def _find_chain_step(
 
 
 def _catalog_summary(catalog: dict[str, Any], catalog_id: str) -> dict[str, Any]:
+    from .legacy_plans import starter_plan
+    plan = starter_plan(repo_root(), catalog_id, catalog)
     power = float(catalog.get("power_consumption") or 0)
     gen = float(catalog.get("power_generation") or 0)
     utility = catalog.get("utility_role")
@@ -91,8 +93,8 @@ def _catalog_summary(catalog: dict[str, Any], catalog_id: str) -> dict[str, Any]
         "power_consumption": power,
         "power_generation": gen,
         "footprint": {
-            "w": int(catalog.get("building_size_x") or 0),
-            "d": int(catalog.get("building_size_y") or 0),
+            "w": int(plan.get("building_size_x") or 0),
+            "d": int(plan.get("building_size_y") or 0),
         },
         "produces": produces,
         "consumes": consumes,

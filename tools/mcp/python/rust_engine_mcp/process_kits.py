@@ -22,6 +22,7 @@ from .paths import repo_root
 
 KIT_DIR = Path("assets/configs/buildings/process_kits")
 BAY_M = 4.0
+MAX_VARIANT_CLEARANCE_BAYS = 12
 TILE_BAYS = 4
 
 SHAPES = {"Column", "Drum", "Sphere", "Box", "Lattice", "Stack", "Dome", "Cone", "Group"}
@@ -164,7 +165,12 @@ def load_kits(root: Path | None = None) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for path in kit_files(root):
         body = parse_ron(path.read_text(encoding="utf-8"))
-        out[body["family"]] = body
+        family = body["family"]
+        if family in out:
+            out[family]["pieces"].extend(body["pieces"])
+            out[family]["recipes"].extend(body["recipes"])
+        else:
+            out[family] = body
     return out
 
 
@@ -285,6 +291,12 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
             clearance = p.get("studio_clearance_bays")
             if clearance is not None and (type(clearance) is not int or clearance < 0):
                 errors.append(f"{pid}: studio clearance must be a nonnegative bay count")
+            variant_clearance = p.get("studio_variant_clearance_bays")
+            if "studio_variant_clearance_bays" in p and (
+                    not p.get("studio_variant_of") or type(variant_clearance) is not int
+                    or not 0 <= variant_clearance <= MAX_VARIANT_CLEARANCE_BAYS):
+                errors.append(f"{pid}: variant clearance needs a base piece and a radius from 0 to "
+                              f"{MAX_VARIANT_CLEARANCE_BAYS} bays")
             capacity = p.get("studio_capacity")
             if capacity is not None and (not isinstance(capacity, dict)
                     or not isinstance(capacity.get("value"), (float, int))

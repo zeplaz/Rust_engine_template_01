@@ -1,14 +1,13 @@
 """Game building catalog: read, check and write the rows the engine registers.
 
-A *game building* is one JSON file in ``assets/configs/buildings`` (file stem = id). The engine
-loads every non-underscore file at start-up (``load_building_definitions_from_dir``) and reads only
+A *catalog role* is one JSON file in ``assets/configs/buildings`` (file stem = id). The engine
+reads the catalog at start-up (``load_building_definitions_from_dir``) and reads only
 the fields in ``ENGINE_FIELDS``; everything else in a row is kept untouched on save.
 ``derive`` mirrors ``file_to_definition`` / ``infer_archetype`` / ``infer_family`` /
 ``check_industrial_governance`` in ``src/construction/building_definitions.rs`` so the Studio can
 say what the game will make of a row before anyone runs the game.
 
-A *design* (Studio project) is how a building looks. It links to one game building through
-``Study.catalog_id``; the link is read-only and never changes the catalog.
+A Studio design owns its authored Plan and references a role through ``Study.catalog_id``.
 """
 from __future__ import annotations
 
@@ -20,7 +19,9 @@ from .paths import repo_root
 
 BUILDINGS_DIR = "assets/configs/buildings"
 ID = re.compile(r"[a-z0-9][a-z0-9_]*(\.[a-z0-9_]+)*")
-TILE_M = 16
+COST_RATE = "construction_cost_per_tile_floor"
+DEFAULT_COST_RATE = 100
+LEGACY_BUILD_FIELDS = ("building_size_x", "building_size_y", "building_height", "construction_cost")
 
 # Field -> (kind, default) for what BuildingDefinitionFile deserializes. Order = editor order.
 ENGINE_FIELDS = {
@@ -31,11 +32,15 @@ ENGINE_FIELDS = {
     "building_size_y": ("int", 1),
     "building_height": ("int", 0),
     "construction_cost": ("int", 0),
+    COST_RATE: ("int", DEFAULT_COST_RATE),
     "power_consumption": ("float", 0.0),
     "power_generation": ("float", 0.0),
+    "role_only": ("bool", False),
     "is_power": ("bool", False),
     "utility_role": ("choice", None),
     "is_productive": ("bool", False),
+    "equipment_recipe_id": ("choice", None),
+    "supply_chain": ("choice", None),
     "supply_chain_role": ("choice", None),
     "produces_resources": ("list", []),
     "consumes_resources": ("list", []),
@@ -47,6 +52,7 @@ ENGINE_FIELDS = {
 }
 VISIBILITIES = ("player", "dev", "hidden")
 TAXONOMY = "assets/configs/buildings/library_taxonomy.ron"
+SUPPLY_CHAINS = "assets/configs/industrial_supply_chains.json"
 CONCRETE_TYPES = ("Limecrete", "Portland", "Geopolymer", "Gypsum")
 
 # A new row starts from the fields the engine reads plus the bookkeeping keys every row carries.
@@ -57,13 +63,11 @@ TEMPLATE = {
     "description": "",
     "is_building": True,
     # CAT-0 rule 6: a role proposed from the Studio stays out of player menus until signed off.
-    "library_visibility": "dev",
+    "library_visibility": "hidden",
+    "role_only": True,
     "is_power": False,
     "is_productive": False,
-    "building_size_x": 1,
-    "building_size_y": 1,
-    "building_height": 2,
-    "construction_cost": 100,
+    COST_RATE: DEFAULT_COST_RATE,
     "power_generation": 0.0,
     "power_consumption": 0.0,
     "produces_resources": [],
@@ -77,7 +81,8 @@ def folder() -> Path:
 
 
 def row_ids() -> tuple[str, ...]:
-    return tuple(sorted(p.stem for p in folder().glob("*.json") if not p.name.startswith("_")))
+    from .study_plan import catalog_rows
+    return catalog_rows(folder())
 
 
 def read_row(row_id: str) -> dict:
@@ -104,9 +109,45 @@ def role_choices() -> dict[str, tuple[str, ...]]:
     except (OSError, IndexError):
         utility = ()
     # "dam" is matched by infer_archetype directly, not by UtilityInfrastructureRole.
-    return dict(supply_chain_role=supply, utility_role=tuple(dict.fromkeys(utility + ("dam",))),
+    return dict(equipment_recipe_id=equipment_recipe_ids(), supply_chain=supply_chain_ids(), supply_chain_role=supply, utility_role=tuple(dict.fromkeys(utility + ("dam",))),
                 concrete_type=CONCRETE_TYPES, library_subcategory=subcategory_ids(),
                 library_visibility=VISIBILITIES)
+
+
+def equipment_recipe_ids() -> tuple[str, ...]:
+    from .study_equipment import library
+
+    kits, _ = library()
+    return tuple(sorted({recipe["target"]["Catalog"]
+                         for kit in kits.values() for recipe in kit["recipes"]
+                         if "Catalog" in recipe["target"]}))
+
+
+def supply_chain_ids() -> tuple[str, ...]:
+    try:
+        chains = json.loads((repo_root()/SUPPLY_CHAINS).read_text(encoding="utf-8"))["chains"]
+    except (OSError, ValueError, KeyError):
+        return ()
+    return tuple(chains)
+
+
+def production_fields(row_id: str, row: dict) -> set[str]:
+    """Catalog controls relevant to the role, including existing legacy process declarations."""
+    supply = row.get("supply_chain_role")
+    if supply not in role_choices()["supply_chain_role"]:
+        if row_id in {"concrete_mixer_plant", "concrete_mixer_geopolymer"}:
+            supply = "concrete_mixer"
+        elif row_id in {"concrete_basic_production_plant", "concrete_production_plant_copy"}:
+            supply = "integrated_plant"
+    concrete = supply in {"concrete_mixer", "integrated_plant"}
+    process = concrete or any(row.get(key) for key in (
+        "is_productive", "supply_chain", "supply_chain_role", "produces_resources", "consumes_resources",
+        "is_power", "utility_role", "power_generation",
+    ))
+    fields = {"supply_chain", "supply_chain_role", "produces_resources", "consumes_resources"} if process else set()
+    if concrete:
+        fields.add("concrete_type")
+    return fields
 
 
 def subcategory_ids() -> tuple[str, ...]:
@@ -143,7 +184,7 @@ def _power_units() -> float | None:
 
 
 def derive(row_id: str, row: dict) -> dict:
-    """What the engine makes of a row: archetype, family, workers, build time, load, warnings."""
+    """Simulation classification, staffing, power and warnings for a role."""
     roles = role_choices()
     name = (row.get("asset_name") or row.get("description") or row_id)
     low = name.lower()
@@ -163,6 +204,8 @@ def derive(row_id: str, row: dict) -> dict:
     elif (("water plant" in low or "waterworks" in low or ("water" in low and not produces))
           and any(c.lower() == "water" for c in consumes) and power_use > 20.0):
         archetype = "WaterPlant"
+    elif row.get("role_only"):
+        archetype = "CivilHousing" if str(row.get("segment", "")).lower() == "civilian" else "Factory"
     elif sx <= 2 and sy <= 2 and not produces:
         archetype = "CivilHousing"
     else:
@@ -172,8 +215,6 @@ def derive(row_id: str, row: dict) -> dict:
     if family is None:
         family = ("Retail" if str(row.get("segment", "")).lower() == "civilian" and not produces
                   else "Industry")
-    cost = max(1, int(row.get("construction_cost") or 0))
-    height = max(0, int(row.get("building_height") or 0))
     warnings = []
     supply = row.get("supply_chain_role")
     if row.get("is_productive") and family == "Industry" and archetype != "PowerPlant" \
@@ -191,9 +232,7 @@ def derive(row_id: str, row: dict) -> dict:
     units = _power_units()
     load = round(max(power_use/units, 0.01), 3) if units and power_use > 0 and utility != "dam" else 0.0
     return dict(archetype=archetype, family=family, display_name=name,
-                footprint_tiles=(sx, sy), footprint_m=(sx*TILE_M, sy*TILE_M),
                 workers=4 if row.get("is_productive") else 0,
-                construction_ticks=max(30, cost//10) + height*2,
                 load_mw=load, generation_mw=float(row.get("power_generation") or 0), warnings=warnings)
 
 
@@ -204,6 +243,10 @@ def check_row(row_id: str, row: dict) -> list[str]:
         errors.append("Id: lower-case letters, digits and _ only, not starting with _ .")
     for key, (kind, _) in ENGINE_FIELDS.items():
         value = row.get(key)
+        if key == COST_RATE and key in row:
+            if type(value) is not int or not 1 <= value <= 2**32 - 1:
+                errors.append(f"{COST_RATE} must be a whole number from 1 to {2**32 - 1}.")
+            continue
         if value is None:
             continue
         if kind == "int" and (type(value) is not int or value < 0):
@@ -247,9 +290,14 @@ def write_row(row_id: str, row: dict, *, new: bool) -> Path:
         raise ValueError(f"A game building with id {row_id} already exists.")
     if not new and not path.exists():
         raise ValueError(f"{row_id} is not in the catalog.")
-    clean = {k: v for k, v in row.items() if not (k in ("utility_role", "supply_chain_role", "concrete_type",
-                                                         "library_subcategory", "library_visibility")
-                                                    and v in (None, ""))}
+    previous = {} if new else read_row(row_id)
+    optional = {"utility_role", "equipment_recipe_id", "supply_chain", "supply_chain_role", "concrete_type", "library_subcategory",
+                "library_visibility"}
+    clean = {
+        key: value for key, value in row.items()
+        if key not in optional or value not in (None, "")
+        or (key in previous and previous[key] == value)
+    }
     path.write_text(json.dumps(clean, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
     return path
 
@@ -258,7 +306,13 @@ def new_row(copy_of: str | None = None) -> dict:
     if copy_of:
         row = read_row(copy_of)
         row["asset_name"] = f"{row.get('asset_name') or copy_of} copy"
-        row["library_visibility"] = "dev"  # a copy stays out of player menus until signed off
+        row["library_visibility"] = "hidden"
+        row["role_only"] = True
+        row.setdefault(COST_RATE, DEFAULT_COST_RATE)
+        if not row.get("equipment_recipe_id") and copy_of in equipment_recipe_ids():
+            row["equipment_recipe_id"] = copy_of
+        for key in LEGACY_BUILD_FIELDS:
+            row.pop(key, None)
         return row
     return dict(TEMPLATE)
 

@@ -231,7 +231,7 @@ def test_library_imports_a_game_building_for_editing(lab, monkeypatch, tmp_path)
     assert path.is_file() and tmp_path in path.parents
     study, kind = read_project(path)
     assert kind == "Building" and study == lab.draft
-    assert "Imported Terminal ABM site" in lab.status.get()
+    assert "Started Terminal ABM site" in lab.status.get()
 
     lab.library()
     settle(lab)

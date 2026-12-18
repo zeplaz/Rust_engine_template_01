@@ -190,11 +190,10 @@ TOOLTIPS: dict[str, str] = {
     "studio_gb_description": "Shown when the name is empty, and in tooltips.",
     "studio_gb_segment": "Economic segment. 'Civilian' with no products makes a Retail building. Menu placement is set separately.",
     "studio_gb_library_subcategory": "Where the building appears in the game build menu (category.subcategory from library_taxonomy.ron).",
-    "studio_gb_library_visibility": "player: in build menus. dev: editor and test tools only. hidden: never listed. New buildings start as dev.",
-    "studio_gb_building_size_x": "Footprint width in 16 m game tiles (1–64). The Studio plan has four 4 m bays per tile.",
-    "studio_gb_building_size_y": "Footprint depth in 16 m game tiles (1–64).",
-    "studio_gb_building_height": "Storeys. Adds two sim ticks per storey to the build time.",
-    "studio_gb_construction_cost": "Build cost. Build time is cost ÷ 10 ticks (at least 30) plus two per storey.",
+    "studio_gb_library_visibility": "player: in build menus. dev: editor and test tools only. hidden: never listed. New roles start hidden.",
+    "studio_gb_construction_cost_per_tile_floor": (
+        "Build cost rate for published designs. One tile-floor contains 16 bay floors."
+    ),
     "studio_gb_power_consumption": (
         "Power drawn, in catalog units. The game divides by consumption_units_per_mw "
         "(power_ratings.ron) to get grid load in MW."

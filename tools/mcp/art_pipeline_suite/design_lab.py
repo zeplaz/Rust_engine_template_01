@@ -139,6 +139,7 @@ class DesignLab(tk.Frame):
         self.pins = {}
         self.exports = {}
         self.busy = False
+        self.role_workspace = None
         self.vars = {}
         self.status = tk.StringVar(self)
         self.trace = tk.StringVar(self)
@@ -969,6 +970,10 @@ class DesignLab(tk.Frame):
         for host in (self.steps,self.panel):
             for child in host.winfo_children():
                 child.destroy()
+        role_workspace = getattr(self, "role_workspace", None)
+        if role_workspace is not None:
+            role_workspace.destroy()
+            self.role_workspace = None
         self.vars = {}
         self.host = self.panel
         self.groups = {}
@@ -1046,8 +1051,35 @@ class DesignLab(tk.Frame):
             self.host = self.panel
             self.panel_group("Entrance")
             self.field("Entrance","door",DOOR_STYLES)
-            self.note("Doors need a free edge. One street entrance is automatic.")
+            self.note("Click near an exposed wall to choose the door face. Green arrows show open approaches, red arrows show obstructions. Right-click with Door to remove only the entrance.")
+            from rust_engine_mcp.study_geometry import entrance_sides
+            entries = entrance_sides(self.draft.heights(), asdict(self.draft))
+            door_cells = list(entries)
+            explicit = {(row[0], row[1]) for row in (getattr(self.draft, "doors", None) or ())}
+            if getattr(self.draft, "doors", None) is None:
+                explicit = {(x, y) for x, y, k in self.draft.features if k == "Door"}
+            door_list = ttk.Combobox(self.host, state="readonly", values=[
+                f"Bay {x+1},{y+1} / {('east', 'street', 'west', 'rear')[entries[(x,y)]]}"
+                + (" / automatic" if (x,y) not in explicit else "") for x, y in door_cells])
+            door_list.pack(fill="x", pady=4)
+            if door_cells:
+                door_list.current(0)
+            def selected_door():
+                i = door_list.current()
+                return door_cells[i] if 0 <= i < len(door_cells) else None
+            def door_mode(move=False):
+                self.set_brush("Door")
+                self.door_move_from = selected_door() if move else None
+                self.status.set("Click an exposed edge to move the selected door." if move else "Click an exposed edge to add a door. Right click removes only a door.")
+            button(self.host, "Add door", door_mode).pack(fill="x", pady=2)
+            button(self.host, "Move selected door", lambda: door_mode(True),
+                   state="normal" if door_cells else "disabled").pack(fill="x", pady=2)
+            button(self.host, "Remove selected door", lambda: self.edit_plan_door(*(selected_door() or (0,0)), remove=True),
+                   state="normal" if door_cells else "disabled").pack(fill="x", pady=2)
+            self.plan.on_door_edit = self.edit_plan_door
             doors = [tuple(p) for p in entrance_review(self.draft).get("street") or ()]
+            if not doors:
+                self.note("No street entrance. Add a door on the street edge to anchor the driveway.")
             if doors:
                 labels = ("Nearest centre",) + tuple(f"Bay {x+1},{y+1}" for x, y in doors)
                 pick = ttk.Combobox(self.host, state="readonly", values=labels)
@@ -1352,6 +1384,7 @@ class DesignLab(tk.Frame):
                               strikes=self.preview_state().craters if striking else ())
 
     def set_brush(self,kind):
+        self.door_move_from = None
         self.brush.set(kind)
         for key,item in self.palette_buttons.items():
             item.configure(bg=ACTIVE if key==kind else CARD,fg=ACCENT if key==kind else INK,
@@ -1743,6 +1776,19 @@ class DesignLab(tk.Frame):
         if self.flush():
             open_shape_editor(self,self.draft,self.use_shape)
 
+    def edit_plan_door(self, x, y, *, remove=False, face=None):
+        from rust_engine_mcp.study_plan import edit_door
+        if not self.flush():
+            return
+        try:
+            candidate = edit_door(self.draft, x, y, remove=remove, face=face,
+                                  move_from=None if remove else getattr(self, "door_move_from", None))
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.door_move_from = None
+        self.commit(candidate, rebuild=True)
+
     def paint(self,x,y,remove=False,target=None,stroke=False):
         """True when the design changed, False when refused or nothing to do."""
         if not self.flush():
@@ -1791,6 +1837,18 @@ class DesignLab(tk.Frame):
         return self.shell.effective_center() == "Plan only"
 
     def layout_preview(self,event=None):
+        role_workspace = getattr(self, "role_workspace", None)
+        if self.kind == "Building" and self.step == GAME and role_workspace is not None:
+            self.plan.place_forget()
+            self.view_controls.place(relx=.5, rely=1, anchor="s", y=-2)
+            wide = self.stage_area.winfo_width() >= 760
+            if wide:
+                self.canvas.place(relx=0, rely=0, x=0, y=0, relwidth=.43, relheight=1, width=-6, height=0)
+                role_workspace.place(relx=.43, rely=0, x=6, y=0, relwidth=.57, relheight=1, width=-6, height=0)
+            else:
+                self.canvas.place(relx=0, rely=0, x=0, y=0, relwidth=1, relheight=.32, width=0, height=-4)
+                role_workspace.place(relx=0, x=0, rely=.32, y=4, relwidth=1, relheight=.68, width=0, height=-4)
+            return
         if self.kind == "Building":
             self.view_controls.place(relx=.5, rely=1, anchor="s", y=-2)
         else:
@@ -2131,7 +2189,7 @@ class DesignLab(tk.Frame):
         self._library_art_requests()
         game = tk.Frame(self.page,bg=CARD,padx=16,pady=10)
         game.pack(fill="x",pady=(14,0))
-        label(game,"Start from a game building",size=13,bold=True).pack(side="left",padx=(0,14))
+        label(game,"Start from a role",size=13,bold=True).pack(side="left",padx=(0,14))
         choices = catalog_choices()
         self.game_choice = ttk.Combobox(game,state="readonly",width=58,values=[t for _,t in choices])
         if choices:
@@ -2142,7 +2200,7 @@ class DesignLab(tk.Frame):
         copy.pack(side="left",padx=10)
         bind_aps_tooltip(copy,"studio_game_import")
         bind_aps_tooltip(self.game_choice,"studio_game_import")
-        label(game,"Copies its footprint and storeys into a new design linked to it. The game is not changed.",
+        label(game,"Starts a linked design. Edit the plan freely without changing the role.",
               color=MUTED,wraplength=300,justify="left").pack(side="left")
         row = tk.Frame(self.page,bg=BG)
         row.pack(fill="x",pady=(20,4))
@@ -2405,7 +2463,14 @@ class DesignLab(tk.Frame):
             from .role_workspace import build_role_workspace
         except ImportError:
             return self.build_role_panel()
-        return build_role_workspace(self, self.panel)
+        # Keep the draft visible beside a spacious, independently scrolling review.
+        self.role_workspace = ScrollableFrame(self.stage_area)
+        self.role_workspace._canvas.configure(bg=CARD)
+        host = tk.Frame(self.role_workspace.interior, bg=CARD, padx=16, pady=12)
+        host.pack(fill="both", expand=True)
+        result = build_role_workspace(self, host)
+        self.layout_preview()
+        return result
 
     def build_role_panel(self):
         """Compare before applying. The candidate never enters the automatic field flush."""
@@ -2529,7 +2594,7 @@ class DesignLab(tk.Frame):
             messagebox.showerror("Could not import building",str(exc),parent=self)
             return
         self.activate("Building", study, path, name)
-        self.status.set(" ".join([f"Imported {name} from the game catalog.", *notes]))
+        self.status.set(" ".join([f"Started {name} with the selected role.", *notes]))
 
     def open_recipe(self):
         path = filedialog.askopenfilename(parent=self,filetypes=[("Draft or exported recipe","*.json")])

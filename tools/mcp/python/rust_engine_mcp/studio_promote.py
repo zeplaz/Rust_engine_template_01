@@ -161,12 +161,26 @@ def _catalog_tiles(row_path: Path):
         return None
 
 
-def install_report(export: str | Path, catalog_id: str) -> dict:
+def equipment_instance_ids(rows, *, strict: bool) -> list:
+    """Studio instance IDs of equipment rows, in row order.
+
+    With ``strict`` (a variant install), rows must each carry a unique ID; otherwise the
+    install is refused. Without it, a missing ID is listed as None.
+    """
+    ids = [r.get("instance_id") for r in rows]
+    if strict and rows and (any(not i for i in ids) or len(set(ids)) != len(ids)):
+        raise ValueError("Re-export the design: equipment rows need unique instance IDs.")
+    return ids
+
+
+def install_report(export: str | Path, catalog_id: str, *, variant: str | None = None,
+                   display_name: str = "") -> dict:
     """``install`` with the full promotion result.
 
     Keys: ``package``, ``studio_tags``, ``extent`` (lot, exported origin, padding, tile mask,
     reserved open areas, dropped margin rows), ``limits`` (game limits and violations),
-    ``catalog_tiles`` and ``fits_catalog`` (canonical tiles against the row's building size).
+    ``catalog_tiles`` and ``fits_catalog`` (canonical tiles against the row's building size),
+    ``instance_ids`` (Studio equipment IDs in row order).
     The package is written in canonical coordinates (study_export_extent).
     """
     source = Path(export)
@@ -176,6 +190,9 @@ def install_report(export: str | Path, catalog_id: str) -> dict:
     row_path = root/"assets/configs/buildings"/f"{catalog_id}.json"
     if not row_path.is_file():
         raise ValueError(f"Unknown building catalog row {catalog_id!r}")
+    role = json.loads(row_path.read_text(encoding="utf-8"))
+    if role.get("role_only") and variant is None:
+        variant = source.name
     if not source.name.startswith("study_") or not source.is_dir():
         raise ValueError("Choose the study_* directory from a Studio Building export")
 
@@ -189,6 +206,9 @@ def install_report(export: str | Path, catalog_id: str) -> dict:
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     if layout.get("schema") != "artist_bays_v1" or not layout.get("cells"):
         raise ValueError("Invalid artist_bays_v1 building layout")
+    if variant is not None and layout.get("equipment_review"):
+        problem = layout["equipment_review"][0]
+        raise ValueError(f"Resolve equipment at bay {problem['x']+1},{problem['y']+1}: {problem['reason']}")
     check_yard(layout)
     extent = extent_mod.extent_from_layout(layout)
     limits = extent_mod.limits_report(extent, equipment_review=layout.get("equipment_review") or ())
@@ -197,6 +217,7 @@ def install_report(export: str | Path, catalog_id: str) -> dict:
         raise ValueError(f"{first['id']}: {first['reason']} at {first['at']}")
     layout, notes = extent_mod.canonical_layout(layout, extent)
     shares = catalog_tag_shares(layout)
+    instance_ids = equipment_instance_ids(layout.get("equipment", ()), strict=variant is not None)
     emission = layout["emission"]
     mask_size = (len(layout["cells"]), 4 * max(cell["floors"] for cell in layout["cells"]) + 1)
     if emission["lamp_row"] != mask_size[1] - 1:
@@ -215,31 +236,53 @@ def install_report(export: str | Path, catalog_id: str) -> dict:
 
     parent = root/"assets/buildings/studio"
     parent.mkdir(parents=True, exist_ok=True)
-    destination = parent/catalog_id
+    package_id = catalog_id
+    if variant is not None:
+        package_id = f"{catalog_id}.{variant}"
+        if extent_mod.variant_base_id(package_id) != catalog_id or re.search(r"-p\d+$", variant):
+            raise ValueError("Choose a variant ID using letters, digits, _ or - without a profile suffix.")
+        height = max(c["floors"] for c in layout["cells"]) * layout["storey_m"]
+        library = extent_mod.variant_library(extent, package_id, catalog_id,
+                                             display_name.strip() or package_id, height)
+        issues = extent_mod.variant_problems(library, package_id, extent.size, [catalog_id])
+        if issues:
+            raise ValueError(issues[0]["reason"])
+    destination = parent/package_id
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"Studio package already exists at {destination}")
     with tempfile.TemporaryDirectory(prefix=".promote_", dir=parent) as staging:
-        package = Path(staging)/catalog_id
+        package = Path(staging)/package_id
         package.mkdir()
+        if variant is not None:
+            (package/"library.json").write_text(json.dumps(library, indent=2), encoding="utf-8")
+            revision = package/"rev_1"
+            revision.mkdir()
+            from .study_operations import installed_profile
+            placed = [(r["x"], r["y"], r["piece_id"], r["turn"]) for r in layout.get("equipment", ())]
+            profile = dict(schema="sim_profile_v1", **shares,
+                           **installed_profile(catalog_id, placed, set()))
+            (revision/"sim_profile.json").write_text(json.dumps(profile, sort_keys=True, separators=(",", ":")), encoding="utf-8")
         for path in files:
             shutil.copyfile(path, package/path.name)
         (package/layout_path.name).write_text(json.dumps(layout, indent=2), encoding="utf-8")
         write_frontage(layout, package)
         _rename(package, destination)
     catalog_tiles = _catalog_tiles(row_path)
-    return dict(package=destination, studio_tags=update_catalog_tags(row_path, shares),
+    return dict(package=destination, studio_tags=update_catalog_tags(row_path, shares) if variant is None else None,
                 extent=extent_mod.promotion_summary(extent, notes), limits=limits,
                 catalog_tiles=catalog_tiles,
-                fits_catalog=None if catalog_tiles is None else catalog_tiles == list(extent.tiles))
+                fits_catalog=None if catalog_tiles is None else catalog_tiles == list(extent.tiles),
+                instance_ids=instance_ids)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("export", type=Path, help="Path to the Studio exports/study_* directory")
     parser.add_argument("catalog_row", help="Building catalog row ID")
+    parser.add_argument("--variant", help="Unique design suffix for the selected role")
     args = parser.parse_args()
     try:
-        result = install_report(args.export, args.catalog_row)
+        result = install_report(args.export, args.catalog_row, variant=args.variant)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     destination, change, extent = result["package"], result["studio_tags"], result["extent"]

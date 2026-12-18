@@ -73,6 +73,8 @@ class Study:
     # overrides keyed by instance id. ``finishes`` stays the coordinate-keyed export mirror (study_instances).
     equipment_ids: tuple[tuple[str, int, int, str, int], ...] = ()
     instance_finishes: tuple[tuple[str, str], ...] = ()
+    # Local (x, y, face). None keeps legacy automatic entrances, while () explicitly has none.
+    doors: tuple[tuple[int, int, int], ...] | None = None
 
     def __post_init__(self):
         seen_walls = set()
@@ -128,6 +130,13 @@ class Study:
             if (not isinstance(self.primary_door, tuple) or len(self.primary_door) != 2
                     or any(type(v) is not int for v in self.primary_door)):
                 raise ValueError("Primary door must be a bay coordinate")
+        if self.doors is not None:
+            seen_doors = set()
+            for x, y, face in self.doors:
+                if (any(type(v) is not int for v in (x, y, face)) or not 0 <= x < 24
+                        or not 0 <= y < 24 or not 0 <= face < 4 or (x, y) in seen_doors):
+                    raise ValueError("An authored door needs a unique bay and a face from 0 to 3")
+                seen_doors.add((x, y))
         for key, choices in (("door", DOOR_STYLES), ("power", POWER), ("shape", SHAPES), ("facade", FACADES), ("body", BODIES),
                              ("stripe", ("Amber", "Ivory", "Coral", "None")), ("sky", SKIES),
                              ("courtyard", YARD_FILLS)):
@@ -1014,6 +1023,8 @@ def read_project(path: Path):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
     if rules.get("primary_door") is not None:
         rules["primary_door"] = tuple(rules["primary_door"])
+    if rules.get("doors") is not None:
+        rules["doors"] = tuple(tuple(row) for row in rules["doors"])
     rules["lights"] = tuple(upgrade_light(row) for row in rules["lights"])
     rules = migrate_lamps(rules)
     study = Study(**rules)

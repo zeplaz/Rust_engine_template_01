@@ -1,0 +1,160 @@
+"""Local facade studies. Face IDs stay in model coordinates, independent of camera yaw."""
+from dataclasses import asdict, dataclass
+from functools import lru_cache
+import json
+
+from PIL import Image, ImageDraw, ImageFont
+from .study_geometry import bays, openings
+from .surface_rules import Surface, generate_maps, relight
+
+WINDOWS = ("Inherited", "Blank", "Single", "Paired", "Divided", "Ribbon", "Gabled", "Infill")
+SIDES = ("East", "South", "West", "North")
+SCOPES = ("Section", "Brush", "Elevation", "Building")
+
+
+def sign_stroke(start, end):
+    """Rasterize a stroke between two grid indices on the 16 by 8 sign."""
+    if any(type(i) is not int or not 0 <= i < 128 for i in (start, end)):
+        raise ValueError("Sign pixels outside 16 x 8")
+    x, y = start % 16, start // 16
+    ex, ey = end % 16, end // 16
+    steps = max(abs(ex - x), abs(ey - y))
+    if not steps:
+        return (start,)
+    return tuple(round(x + (ex - x) * n / steps) + 16 * round(y + (ey - y) * n / steps)
+                 for n in range(steps + 1))
+
+
+@dataclass(frozen=True)
+class Finish:
+    surface: Surface
+    window: str = "Inherited"
+    sign: str = ""
+    pixels: tuple[int, ...] = ()
+
+    def __post_init__(self):
+        if self.window not in WINDOWS or not isinstance(self.sign, str) or len(self.sign) > 16:
+            raise ValueError("Choose an opening and at most 16 characters of sign text")
+        if not self.sign.isascii() or (self.sign and not self.sign.isprintable()):
+            raise ValueError("The built-in sign font supports printable ASCII")
+        if any(type(i) is not int or not 0 <= i < 128 for i in self.pixels):
+            raise ValueError("Sign pixels outside 16 x 8")
+
+
+def faces(study):
+    return {(x, y, z, side): door for x, y, z, side, door, _ in bays(study.heights(), asdict(study))}
+
+
+def targets(keys, key, scope):
+    """An elevation is coplanar. A parallel courtyard wall is a separate elevation."""
+    if key not in keys or scope not in SCOPES:
+        raise ValueError("Choose an exposed wall")
+    if scope == "Building":
+        return set(keys)
+    if scope == "Elevation":
+        axis = key[3] % 2
+        return {k for k in keys if k[3] == key[3] and k[axis] == key[axis]}
+    return {key}
+
+
+def encode(layers):
+    return json.dumps({"format": "studio.wall-study.v1", "faces": [
+        {"key": k, **asdict(v)} for k, v in sorted(layers.items())
+    ]}, indent=2)
+
+
+def decode(text):
+    data = json.loads(text)
+    if not isinstance(data, dict) or data.get("format") != "studio.wall-study.v1":
+        raise ValueError("Select a Studio wall study")
+    result = {}
+    for row in data["faces"]:
+        key = tuple(row["key"])
+        if (len(key) != 4 or any(type(i) is not int or i < 0 for i in key)
+                or key[3] >= 4 or key in result):
+            raise ValueError("Invalid or duplicate wall")
+        result[key] = read_finish(row)
+    return result
+
+
+def read_finish(row):
+    return Finish(Surface(**row["surface"]), row["window"], row["sign"], tuple(row["pixels"]))
+
+
+def wall_texture(surface):
+    return _maps(surface)["albedo"]
+
+
+def local_openings(study, finish, door):
+    if door or not finish or finish.window == "Inherited":
+        return openings(study.facade, door, study.door)
+    spans = {"Blank": [], "Single": [(46,114)], "Paired": [(16,70),(90,144)],
+             "Divided": [(22,138)], "Ribbon": [(0,160)], "Gabled": [(38,122)],
+             "Infill": [(36,124)]}[finish.window]
+    top, bottom = (48,81) if finish.window == "Ribbon" else (34,96)
+    return spans, top, bottom
+
+
+def sign_patch(finish):
+    panel = Image.new("RGB", (229,23), "#14262c")
+    draw = ImageDraw.Draw(panel)
+    draw.rectangle((0,0,228,22),outline="#d7c4a4")
+    draw.text((55,4),finish.sign,"#ffdb82",font=ImageFont.load_default())
+    for i in finish.pixels:
+        x,y = 9+i%16*2, 3+i//16*2
+        draw.rectangle((x,y,x+1,y+1),"#ffdb82")
+    return panel
+
+
+@lru_cache(maxsize=12)
+def _maps(surface):
+    return generate_maps(surface, 256)
+
+
+@lru_cache(maxsize=12)
+def _lit(surface, azimuth):
+    return relight(_maps(surface), azimuth, surface.relief_mm).resize((320, 240)).convert("RGB")
+
+
+def sample(study, finish, door, channel="Lit"):
+    """Openings and graphics only affect Lit. Other channels show source maps."""
+    if channel != "Lit":
+        return _maps(finish.surface)[channel.lower()].convert("RGB").resize((320, 240))
+    img = _lit(finish.surface, study.azimuth).copy()
+    draw = ImageDraw.Draw(img)
+    mode = finish.window
+    spans, top, bottom = local_openings(study, finish, door)
+    trim, glass = "#d7c4a4", "#233f50"
+    for a,b in spans:
+        left, right = 2*a, 2*b
+        fill = "#39404a" if door else "#887c70" if mode == "Infill" else glass
+        draw.rectangle((left,2*top,right,2*bottom), fill, trim, 4)
+        if not door and mode == "Gabled":
+            draw.polygon([(left,70),(160,26),(right,70)], glass)
+            draw.line([(left,70),(160,26),(right,70)],trim,5)
+        if not door and mode == "Divided":
+            for x in range(left+58, right, 58):
+                draw.line((x,68,x,192),trim,4)
+            draw.line((left,125,right,125),trim,4)
+    if finish.sign or finish.pixels:
+        img.paste(sign_patch(finish),(46,2))
+    return img
+
+
+def orphaned_walls(study):
+    """Local wall finishes whose face no longer exists after a geometry change, sorted.
+
+    They stay in the draft (a regrown wall picks them up again) but do not render or export.
+    """
+    live = faces(study)
+    return sorted(row[:4] for row in study.wall_finishes if row[:4] not in live)
+
+
+def orphan_note(study, limit=4):
+    rows = orphaned_walls(study)
+    if not rows:
+        return ""
+    where = ", ".join(f"bay {x+1},{y+1} storey {z+1} {SIDES[side]}" for x, y, z, side in rows[:limit])
+    more = f" and {len(rows) - limit} more" if len(rows) > limit else ""
+    return (f"{len(rows)} local wall finish{'es' if len(rows) != 1 else ''} no longer "
+            f"match a wall: {where}{more}. Restore the wall or reset them.")

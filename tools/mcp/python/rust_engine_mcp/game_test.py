@@ -162,21 +162,9 @@ def role_compatibility(study):
         if row not in catalog_rows():
             detail = f"Linked row {row} is not in the game catalog"
         else:
-            try:
-                data = json.loads((repo_root()/"assets/configs/buildings"/f"{row}.json")
-                                  .read_text(encoding="utf-8"))
-                want = (data["building_size_x"], data["building_size_y"])
-            except (OSError, ValueError, TypeError, KeyError):
-                detail = f"Cannot read the game footprint for {row}. Check the catalogue."
-            else:
-                have = footprint_tiles(study)
-                if want == have:
-                    status = READS
-                    detail = f"{row} · {have[0]} × {have[1]} tiles match"
-                else:
-                    detail = (f"Placement conflict. {row} expects {want[0]} × {want[1]} tiles. "
-                              f"This lot covers {have[0]} × {have[1]}. Choose another role or "
-                              "revise a copy in Plan. Linking keeps the lot unchanged.")
+            limits = study_export_extent.study_limits(study)
+            status = READS if limits["ok"] else ERROR
+            detail = limits["reason"] or f"{row}: authored export extent {limits['tiles']} tiles within game limits"
     return dict(name="Game building", status=status, detail=detail, plan="")
 
 
@@ -343,7 +331,7 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
     return out, expected
 
 
-def command(build=False, *, artifact_dir=None):
+def command(build=False, *, artifact_dir=None, scenario=None):
     """The heavy-job command line. The massing path goes in the environment (see ``environment``)."""
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/heavy.ps1", sys.executable, "tools/sim_review/playcheck.py",
            "--scene", SCENE, "--view", "voxel", "--frame", str(CAPTURE_FRAME),
@@ -352,6 +340,8 @@ def command(build=False, *, artifact_dir=None):
         cmd.append("--no-build")
     if artifact_dir is not None:
         cmd.extend(("--artifact-dir", str(artifact_dir)))
+    if scenario is not None:
+        cmd.extend(("--scenario", str(scenario)))
     return cmd
 
 
@@ -532,7 +522,18 @@ def dump_findings(data, expected, folder):
     clock, reading = clock_finding(data, requested)
     findings.append(clock)
     # package_fields lets coverage() mark rows the engine now draws (e.g. prop_hint: "read").
-    return findings, dict(package_storeys=storeys, clock=reading, package_fields=fields,
+    operations = data.get("studio_operations")
+    samples = []
+    if isinstance(operations, dict) and isinstance(operations.get("sites"), list):
+        for sample in operations["sites"]:
+            if (isinstance(sample, dict) and sample.get("catalog_id") == catalog_id
+                    and isinstance(sample.get("tick"), int)
+                    and isinstance(sample.get("ticks"), int) and sample["ticks"] > 0
+                    and isinstance(operations.get("tick"), int)
+                    and 0 <= operations["tick"] - sample["tick"] <= sample["ticks"]
+                    and isinstance(sample.get("produced_by_tag"), dict)):
+                samples.append(sample)
+    return findings, dict(operations=samples, package_storeys=storeys, clock=reading, package_fields=fields,
                           clock_requested=None if requested is None else clock_text(requested))
 
 
@@ -660,3 +661,25 @@ def par0_refinery_study(offset=(1, 0), lot=(19, 13)):
                  equipment=((*at(6, 8), PAR0_TANK, 1), (*at(9, 5), PAR0_TANK, 0),
                             (*at(1, 1), "stack_chimney_1u", 0)),
                  finishes=((*at(6, 8), PAR0_TANK, "paint_white_vessel_01"),))
+
+
+# ---- refinery outage study: the artist's Fuel-refinery project plus twin hydrocrackers ----------
+# The saved project (no hydrocracker, lot full) is copied, widened east by an open yard strip, and
+# two hydrocrackers are placed there. The saved project file is never written.
+REFINERY_PROJECT = "assets/staging/artist_studio/Building/Fuel-refinery-e39cac92/project.json"
+OUTAGE_YARD_BAYS = 9
+OUTAGE_HYDROCRACKERS = ((1, 1), (1, 6))  # (x, y) from the yard strip's west edge, turn 0
+
+
+def refinery_outage_study(project=REFINERY_PROJECT):
+    """The artist's refinery with two hydrocrackers in a new east yard strip (outage scenario)."""
+    from dataclasses import replace
+    from .design_study import read_project
+
+    study = read_project(repo_root()/project)[0]
+    west = study.width
+    yard = tuple((x, y, 0) for y in range(study.depth) for x in range(west, west + OUTAGE_YARD_BAYS))
+    study = replace(study, width=west + OUTAGE_YARD_BAYS, edits=study.edits + yard)
+    for dx, y in OUTAGE_HYDROCRACKERS:
+        study = study_equipment.place(study, west + dx, y, "hydrocracker", 0)
+    return study

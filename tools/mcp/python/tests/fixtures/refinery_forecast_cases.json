@@ -1,0 +1,93 @@
+[
+ {
+  "grade": "LightSweet",
+  "kg": 1000000,
+  "stages": [],
+  "expect": {
+   "Gasoline": 300000,
+   "Diesel": 250000,
+   "JetFuel": 120000,
+   "Residue": 330000,
+   "processed": 1000000
+  }
+ },
+ {
+  "grade": "LightSweet",
+  "kg": 1000000,
+  "stages": [
+   "hydrocracking"
+  ],
+  "expect": {
+   "Gasoline": 316500,
+   "Diesel": 349000,
+   "JetFuel": 169500,
+   "Residue": 165000,
+   "processed": 1000000
+  }
+ },
+ {
+  "grade": "LightSour",
+  "kg": 500000,
+  "stages": [
+   "hydrotreating",
+   "sulfur_recovery",
+   "hydrocracking",
+   "reforming"
+  ],
+  "expect": {
+   "Gasoline": 153050,
+   "Diesel": 177000,
+   "JetFuel": 83500,
+   "Residue": 86450,
+   "processed": 500000
+  }
+ },
+ {
+  "grade": "HeavySweet",
+  "kg": 123457,
+  "stages": [
+   "coking",
+   "catalytic_cracking"
+  ],
+  "expect": {
+   "Gasoline": 49599,
+   "Diesel": 30844,
+   "JetFuel": 8641,
+   "Residue": 34373,
+   "processed": 123457
+  }
+ },
+ {
+  "grade": "HeavySour",
+  "kg": 777777,
+  "stages": [
+   "hydrotreating",
+   "sulfur_recovery",
+   "hydrocracking",
+   "catalytic_cracking",
+   "coking",
+   "reforming"
+  ],
+  "expect": {
+   "Gasoline": 237414,
+   "Diesel": 308319,
+   "JetFuel": 123666,
+   "Residue": 108378,
+   "processed": 777777
+  }
+ },
+ {
+  "grade": "HeavySour",
+  "kg": 1000000,
+  "stages": [
+   "hydrocracking"
+  ],
+  "expect": {
+   "Gasoline": 0,
+   "Diesel": 0,
+   "JetFuel": 0,
+   "Residue": 0,
+   "processed": 0
+  }
+ }
+]

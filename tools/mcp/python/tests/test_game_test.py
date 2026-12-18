@@ -35,12 +35,12 @@ def test_massing_is_tallest_bay_per_16_m_tile_capped_at_the_engine_limit():
     assert [c["weight"] for c in cols] == [1.0, 0.5]
 
 
-def test_coverage_flags_gaps_and_size_mismatch():
+def test_coverage_flags_gaps_with_authored_extent():
     s = Study(shape="Block", width=8, depth=6, floors=6, catalog_id="new_building",
               lights=(default_light(1, 1, "Beacon"),), features=((1, 1, "Smokestack"),))
     rows = {r["name"]: r for r in gt.coverage(s)}
     assert rows["Height"]["status"] == gt.PARTLY
-    assert rows["Game building"]["status"] == gt.ERROR
+    assert rows["Game building"]["status"] == gt.READS
     assert rows["Lights"]["status"] == gt.READS
     assert rows["Painted equipment"]["status"] == gt.MISSING
     assert rows["Effects (smoke, steam, fans)"]["status"] == gt.PARTLY
@@ -345,3 +345,24 @@ def test_isolated_game_review_reports_refused_equipment_and_rejects_changed_pack
     (folder / "building_bays.json").write_text("{}", encoding="utf-8")
     assert any(row["name"] == "Run mismatch" and row["status"] == gt.ERROR
                for row in gt.read_run(folder, expected, "")["findings"])
+
+
+def test_command_appends_scenario_only_when_given():
+    assert "--scenario" not in gt.command()
+    cmd = gt.command(scenario="a/b.scenario.ron")
+    assert cmd[cmd.index("--scenario") + 1] == "a/b.scenario.ron"
+    assert cmd[cmd.index("--scene") + 1] == "studio"
+
+
+def test_refinery_outage_study_exports_the_hydrocracker_ids_and_matches_the_scenario(tmp_path, monkeypatch):
+    monkeypatch.setattr(gt, "run_dir", lambda name: tmp_path)
+    study = gt.refinery_outage_study()
+    out, expected = gt.prepare(study, "refinery_outage_plot")
+    assert expected["catalog_id"] == "industrial_fuel_refinery" and not expected["equipment_rejected"]
+    rows = json.loads((out/"building_bays.json").read_text(encoding="utf-8"))["equipment"]
+    assert sum(r["piece_id"] == "hydrocracker" for r in rows) == 2  # project units and roof props stay
+    assert {r["instance_id"] for r in rows if r["piece_id"] == "hydrocracker"} == {"eq011", "eq012"}
+    scenario = (repo_root()/"assets/scenarios/tests/refinery_outage_plot.scenario.ron").read_text(encoding="utf-8")
+    assert "initial_sites" not in scenario.replace("no initial_sites", "")
+    for iid in ("eq011", "eq012"):
+        assert f'catalog_id: "industrial_fuel_refinery", instance_id: "{iid}"' in scenario

@@ -255,6 +255,16 @@ class PlanCanvas(tk.Canvas):
             self.create_line(cx-8,cy,cx+8,cy,fill=STRIKE,width=3)
             self.create_line(cx,cy-8,cx,cy+8,fill=STRIKE,width=3)
         self.draw_equipment(ox,oy,p)
+        # Draw last so the neighbouring bay and its equipment cannot cover the arrow.
+        for (x, y), side in self.entries.items():
+            sx, sy = ((1,0),(0,1),(-1,0),(0,-1))[side]
+            ax, ay = x + sx, y + sy
+            blocked = ((ax, ay) in self.heights or self.yard.get((ax, ay), "").lower() == "pool"
+                       or study_equipment.piece_at(self.study, ax, ay) is not None)
+            cx, cy = ox + (x + .5)*p, oy + (y + .5)*p
+            self.create_line(cx + sx*p*.52, cy + sy*p*.52, cx + sx*p*.9, cy + sy*p*.9,
+                             fill="#ef786b" if blocked else "#78c995", width=2,
+                             arrow="last", tags="door_approach")
         self.draw_stroke_blocked()
         self.highlight_pick()
         self.draw_selection()
@@ -570,6 +580,9 @@ class PlanCanvas(tk.Canvas):
         self.draw_stroke_blocked()
 
     def activate(self,remove,event=None):
+        if getattr(self, "brush", "") == "Door" and getattr(self, "on_door_edit", None):
+            self.on_door_edit(*self.cursor, remove=remove)
+            return
         if self.strike_mode or self.drag:
             return
         layers = self.targets()
@@ -708,6 +721,17 @@ class PlanCanvas(tk.Canvas):
                 self.on_strike(round(xm,1),round(ym,1),event.num==3)
             return
         cell = self.cell(event)
+        if cell is not None and getattr(self, "brush", "") == "Door" and getattr(self, "on_door_edit", None):
+            x, y = cell
+            ox, oy, p = self.grid_box
+            dx, dy = (event.x-ox)/p-x, (event.y-oy)/p-y
+            exposed = [i for i, (sx, sy) in enumerate(((1,0),(0,1),(-1,0),(0,-1)))
+                       if (x+sx, y+sy) not in self.heights]
+            self.focus_set()
+            self.cursor = cell
+            face = min(exposed, key=lambda i: (1-dx,1-dy,dx,dy)[i]) if exposed else None
+            self.on_door_edit(x, y, remove=event.num == 3, face=face)
+            return
         if cell is not None and event.num == 1 and getattr(event, "state", 0) & 0x4 and self.on_select_toggle:
             # Ctrl+click adds or removes a bay from the shared selection; never paints.
             self.focus_set()
