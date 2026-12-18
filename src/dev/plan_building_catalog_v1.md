@@ -156,7 +156,7 @@ Waves are board waves ([board](coder_todos_v1.md#wave-directory)). Children of t
 | **CAT-4** | B | 8 | Publish backend (Python): content-hash exports, `rev_<n>/` with manifest, `revisions.json` status, `revision` and lineage in `library.json`, the new revision / new variant / replaces choice, `retired` and `replaced_by`, withdraw, recall to a named fix, `forked_from` helper | LIB-3 |
 | **CAT-5** | B | 13 | Studio *Designs* page: search, filters, thumbnails, status, *Appears in game as*, lineage line, plus the Publish button, *Withdraw*/*Recall* actions and fork buttons (moved from CAT-4) | CAT-4, LIB-3 |
 | **CAT-6** | B | 8 | Roles page creates `dev` roles; no flip to `player` before CSP-PRICE is adopted (the CSP-PRICE dependency was dropped: a `dev` role never reaches players) | CAT-2 |
-| **CAT-7** | A (later) | 33 | Player-made variants through Command Studio: user library folder, quarantine and validation before a variant enters `BuildingLibrary` | CAT-4, CSP-LIVE, CSP-RIGHTS |
+| **CAT-7** | A (later) | 31 | Player-made variants through Command Studio: user library folder, quarantine and validation before a variant enters `BuildingLibrary` | CAT-4, CSP-LIVE, CSP-RIGHTS |
 | **CAT-8** | C | — | **Done 2026-12-17.** `BuildingSetManifest` archived; palette registry and types index kept with named consumers; PILOT-RES issued | CAT-0 |
 | **CAT-9** | B | 12 | Refit: order a placed site to the newest revision or a same-footprint sibling variant through the `site_upgrade.rs` works path; info card shows the change, the bill, withdrawn and recall notes | CAT-4, CSP-SAVE-REV |
 
@@ -177,7 +177,7 @@ Revision slices split from the parity and Command Studio tracks (2026-12-17), so
 4. **After CAT-2:** LIB-2 (wave 6, remove its *Resume when*), CAT-6 (wave 8). LIB-2 plus CAT-2 unblock CAT-3 (wave 9).
 5. **After LIB-3:** CAT-4 (wave 8, Python) unblocks CAT-5 (wave 13) and, with CSP-SAVE-REV, CAT-9 (wave 12).
 6. **After PAR-PIN and LIB-1:** CSP-SAVE-REV (wave 9) unblocks CAT-9 (wave 12) and PAR-REVDRAW (wave 13).
-7. **Later, unchanged:** PAR-PKG (30, needs PAR-SCHEMA and PAR-CRATE), PAR-READY (31), CSP-SAVE (32: hash, rights, pruning), CAT-7 (33, needs CSP-LIVE and CSP-RIGHTS). Pulling these earlier needs PAR-SCHEMA and PAR-CRATE moved out of third-path wave 29, which is an operator sequencing call.
+7. **Ungated 2026-12-17 (operator):** PAR-SCHEMA and PAR-CRATE moved to wave 7 (decisions), CS-0 and PAR-0 to wave 5, PAR-NUM to 10, PAR-PKG to 14, PAR-READY to 15. Still later: CSP-SAVE (30: hash, rights, pruning) and CAT-7 (31, needs CSP-LIVE and CSP-RIGHTS).
 
 ## Out of scope
 

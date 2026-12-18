@@ -6,7 +6,7 @@
 | **Status** | **ADOPTED** by operator 2026-12-17 (limits rule and crate track included) · PAR-0, PAR-NUM, PAR-PKG, PAR-READY OPEN in wave order · PAR-REV ADOPTED 2026-12-17 (pinned revisions, refit), split 2026-12-17 into PAR-REVDIR (wave 4), PAR-PIN (A, wave 6, ADOPTED 2026-12-17: split simulation profile), CSP-SAVE-REV (wave 9), PAR-REVDRAW (wave 13) so revisions do not wait for PAR-PKG · PAR-SCHEMA, PAR-CRATE await their Track A decisions (PAR-CRATE also CS-0) |
 | **Gate for** | [PLAN-COMMAND-STUDIO-v1](plan_command_studio_v1.md): every CSP build card depends on **PAR-READY** |
 | **Builds on** | [Studio ingest](plan_studio_engine_ingest_v1.md) (SEI-*, top priority) — this plan does not duplicate SEI cards |
-| **Board** | [Waves 29–31](coder_todos_v1.md#wave-29) · PAR-* cards |
+| **Board** | PAR-* cards in waves 4–15 (moved earlier 2026-12-17 by operator: PAR-0, CS-0 wave 5; PAR-SCHEMA, PAR-CRATE wave 7; PAR-NUM 10; PAR-PKG 14; PAR-READY 15); PAR-REV in [wave 29](coder_todos_v1.md#wave-29) |
 | **Crates** | Pilot leaf crate for [crate split](plan_crate_split_v1.md) (PAR-CRATE, PAR-PKG) |
 | **Keywords** | [keyword index](keyword_index_v1.md#engine--studio-parity) |
 
@@ -58,16 +58,16 @@ Not in this plan: moving `construction`, `render` or `gui` wholesale (CS-3…CS-
 
 | Slice | Track | Wave | Depends on | What done looks like |
 |:---|:---|:---|:---|:---|
-| **PAR-0** Loop and capability map | C, read-only | 29 | None | One table in this plan: each Studio-authored field → export key → engine reader → dump row → status (Reads / Partly / Not in engine). Each path gets its writer and direction, with any reverse flow marked for removal. |
-| **PAR-SCHEMA** One package schema and limits | A | 29 | None | Decision: versioned `artist_bays_v1` JSON schema under `tools/mcp/schemas/` and one limits file both sides read (storeys, lights, spot slots, masks, footprint). The engine validates, the Studio shows the engine verdict, and an unknown version is rejected with a reason. |
+| **PAR-0** Loop and capability map | C, read-only | 5 | None | One table in this plan: each Studio-authored field → export key → engine reader → dump row → status (Reads / Partly / Not in engine). Each path gets its writer and direction, with any reverse flow marked for removal. |
+| **PAR-SCHEMA** One package schema and limits | A | 7 | None | Decision: versioned `artist_bays_v1` JSON schema under `tools/mcp/schemas/` and one limits file both sides read (storeys, lights, spot slots, masks, footprint). The engine validates, the Studio shows the engine verdict, and an unknown version is rejected with a reason. |
 | **PAR-REV** Revisions and content hash | A | 29 | None | Decision: on-disk revision layout under `assets/buildings/studio/<catalog_id>/`, SHA-256 via `sha2` over the package files, `revision` and `parent_sha256` in a manifest. Promote writes a new revision instead of refusing. No machine paths. Absorbs the former CSP-HASH. |
-| **PAR-NUM** Shared numbers fixture | C | 29 | None | One golden fixture of tag shares → engine numbers, tested by Rust (`building_definitions::`) and Python (Studio promote tags). The Studio displays the resulting power demand, workers and buffer. |
-| **PAR-CRATE** Studio seam crate boundary | A | 29 | CS-0 | Decision: inventory of the 31 files, the `studio_package` leaf crate contents and dependencies, the check binary interface the Studio calls, shim strategy, and which back-edges go to CS-3. |
+| **PAR-NUM** Shared numbers fixture | C | 10 | None | One golden fixture of tag shares → engine numbers, tested by Rust (`building_definitions::`) and Python (Studio promote tags). The Studio displays the resulting power demand, workers and buffer. |
+| **PAR-CRATE** Studio seam crate boundary | A | 7 | CS-0 | Decision: inventory of the 31 files, the `studio_package` leaf crate contents and dependencies, the check binary interface the Studio calls, shim strategy, and which back-edges go to CS-3. |
 | **PAR-REVDIR** Load revision folders | B | 4 | SEI-1 | Split from PAR-PKG. `refresh_packages` reads `rev_<n>/`, verifies the manifest SHA-256 (existing `sha2`), reads `revisions.json` status, adds `get_revision` with the withdrawn fallback; a flat folder is legacy revision 1. Two revisions report both hashes. |
 | **PAR-PIN** Pinned simulation inputs | A | 6 | None | **Adopted 2026-12-17:** each revision is split into looks and a hashed simulation profile; one derived definition per distinct profile (`<definition_id>-p<k>`), computed from the current role row plus the profile's inputs. See [PAR-PIN decision](#par-pin-decision-adopted-by-operator-2026-12-17). |
 | **PAR-REVDRAW** Draw the pinned revision | B | 13 | PAR-REVDIR, CSP-SAVE-REV | Each placed site draws its pinned revision; a withdrawn one draws the nearest working art (rule 7). |
-| **PAR-PKG** Build the package leaf crate | B | 30 | PAR-CRATE, PAR-SCHEMA | `crates/studio_package/` holds DTOs, limits, verdicts, manifest and hash (moving PAR-REVDIR's hash code behind a shim). Render, construction and the catalog read it. `studio_promote.py` calls `studio_package_check`. The limits fixture passes in Rust and Python. |
-| **PAR-READY** Readiness gate | C, read-only | 31 | PAR-0, PAR-NUM, PAR-PKG | One Studio comparison round on `--test studio`: every SEI feature row reads **Reads**, no **Problem** rows. The PAR-0 map has no Partly or Not-in-engine row unless a card owns it. Record the run ID. |
+| **PAR-PKG** Build the package leaf crate | B | 14 | PAR-CRATE, PAR-SCHEMA | `crates/studio_package/` holds DTOs, limits, verdicts, manifest and hash (moving PAR-REVDIR's hash code behind a shim). Render, construction and the catalog read it. `studio_promote.py` calls `studio_package_check`. The limits fixture passes in Rust and Python. |
+| **PAR-READY** Readiness gate | C, read-only | 15 | PAR-0, PAR-NUM, PAR-PKG | One Studio comparison round on `--test studio`: every SEI feature row reads **Reads**, no **Problem** rows. The PAR-0 map has no Partly or Not-in-engine row unless a card owns it. Record the run ID. |
 
 ## PAR-REV decision (adopted by operator, 2026-12-17)
 
