@@ -49,3 +49,4 @@ buildlog.txt
 assets/staging/preview_*/
 assets/staging/study_*/
 assets/staging/artist_studio/**/exports/
+.studio_tcl/
