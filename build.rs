@@ -60,6 +60,10 @@ fn scan_dir(dir: &Path, offenders: &mut Vec<String>) {
         if path.is_dir() {
             scan_dir(&path, offenders);
         } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            // Watch each scanned file instead of the whole package: without any rerun-if-changed,
+            // Cargo reruns this script (and rebuilds the crate) when any repository file changes.
+            // A new file is reached when its parent `mod` line changes, which reruns the scan.
+            println!("cargo:rerun-if-changed={}", path.display());
             if is_legacy_path(&path) {
                 continue;
             }
@@ -80,6 +84,7 @@ fn scan_dir(dir: &Path, offenders: &mut Vec<String>) {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     if env::var_os("CARGO_FEATURE_RESEARCH_LMODELS").is_some() {
         println!("cargo:warning=feature `research_lmodels`: `engine::lmodels` is a stub — linfa crates are optional deps only and are not wired; replace the stub when implementing ML integration.");
     }

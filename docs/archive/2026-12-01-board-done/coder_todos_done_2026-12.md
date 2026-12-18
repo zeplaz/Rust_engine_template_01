@@ -8,6 +8,10 @@ Older closed work: [`2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_
 
 ---
 
+## [BUILD-RERUN] Rebuild the crate only when Rust source changes · [DONE] 2026-12-17
+
+`build.rs` prints `cargo:rerun-if-changed=build.rs` and one line per scanned `.rs` file (legacy skips included). Measured under `tools/heavy.ps1`: no-op `cargo build` 0.8 s (was 48–62 s); touching `src/dev/plan_crate_split_v1.md` then `cargo build -v` shows `Fresh proc_A_dine01`, 0.6 s (was 45–60 s); touching a `.rs` file reruns the scan and rechecks (11.8 s); `// NodeBundle` added to a scanned file fails the build with the banned-import message, and the restored file checks clean.
+
 ## [CS-0] Measure the rebuild baseline · [DONE] 2026-12-17
 
 Measured under `tools/heavy.ps1` with the lock held, rustc 1.100.0, dev profile (crate opt 1, deps opt 3), 8 jobs. Check: no-op 10–12 s, crate-cold 43 s, after edit 10 s. Build: crate-cold 377 s (lib front end 77 s, codegen 269 s; three bins link ~30 s in parallel), after edit 45–46 s (lib 25 s, bins ~18 s). Lib test harness from cold 248 s. A fully cold dependency build was not run (shared target). Finding: `build.rs` has no `rerun-if-changed`, so any repository file change rebuilds the crate (45–60 s "no-op" builds); issued BUILD-RERUN. Table in [plan_crate_split_v1.md](../../../src/dev/plan_crate_split_v1.md#cs-0-baseline-measured-2026-12-17).

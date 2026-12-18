@@ -64,7 +64,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 2](#wave-2) · Grid baseline, feedback and truck contracts · SEI-1, SEI-PLOT-STRIKE, APS-PROMO-DOOR, APS-TAG-SIM, FB-4, FB-5, PG-13, PG-14, TRK-1, ROOM-1, AD-9, AD-11, DR-3, PERF-DAM, DAM-LOOK, AIR-STILLS
 - [Wave 3](#wave-3) · Fuel evidence and truck queues · SEI-YARD, SEI-TWILIGHT, SEI-CLOCK, SEI-2, SEI-3, SEI-8, PG-16, TRK-2
 - [Wave 4](#wave-4) · Overload, lights, recovery and road contact · SEI-4, SEI-6P, PG-17, PG-18, PG-19, TRK-3, PK-0, PAR-REVDIR
-- [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-5, FA-7, DF-WATER, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2, PK-1, PK-7, PK-CHEM, LIB-0, PILOT-RES, BUILD-RERUN, PAR-0
+- [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-5, FA-7, DF-WATER, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2, PK-1, PK-7, PK-CHEM, LIB-0, PILOT-RES, PAR-0
 - [Wave 6](#wave-6) · Operating effects and long-run checks · FB-6, TRK-4, FA-6, DF-LONG, RD-10, TY-3, PK-2, PK-5, PK-6, LIB-1, LIB-2, LIB-3, CAT-0, PAR-PIN
 - [Wave 7](#wave-7) · Yards, rail blocks and visual checks · FB-7, RL-2, TY-1, TY-4, TY-5, SAVE-8, WATER-LAB, LOD-HALO, SHORE, FB-8, FIRE-DIAL, F7-F8, RND-02, PK-8, CAT-2, PAR-SCHEMA, PAR-CRATE, CSP-NAME
 - [Wave 8](#wave-8) · Clock and bounded subsystem work · PH-1, TY-LOTS, RL-1, DX-3, U-3, APS-V1, FEAT-13, PK-3, PK-4, CAT-4, CAT-6
@@ -973,19 +973,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pilot_catalog
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
-### [BUILD-RERUN] Rebuild the crate only when Rust source changes
-- **Track:** C | **Wave:** 5 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `build.rs` | **Edit Scope:** `build.rs`
-- **Contract / Entry Points:** `build.rs` → `fn main()`, `fn scan_dir(dir: &Path, offenders: &mut Vec<String>)`
-- **Hard Constraints (Bevy 0.20):** Found by CS-0 (2026-12-17). `build.rs` prints no `cargo:rerun-if-changed`, so any non-ignored file change in the repository (docs, board, assets, tools) reruns it and rebuilds the library and binaries: 45–60 s with no Rust change. Keep the banned-import check exactly as it is. No `Cargo.toml` edit.
-- **Acceptance & Verification Gate:** `build.rs` prints `cargo:rerun-if-changed=build.rs` and one `cargo:rerun-if-changed=<path>` per `.rs` file `scan_dir` reads (legacy skips included, so un-marking one reruns the scan). Evidence: edit `src/dev/coder_todos_v1.md` only, then `cargo build -p proc_A_dine01 -v` shows the library `Fresh` and finishes in about the no-op check time; edit one `.rs` file and the scan reruns; add `NodeBundle` to a scanned file and the build fails with the banned-import message. Record before/after times in the [CS-0 baseline](plan_crate_split_v1.md#cs-0-baseline-measured-2026-12-17).
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo build -p proc_A_dine01 -v
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
