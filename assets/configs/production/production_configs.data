@@ -44,7 +44,7 @@ BuildingType::FuelStation
     output: [Knowledge, 0.02]
     storage: [(in_capacity, 10)(out_capacity, 50)]
 
-    whitelist: [Food,Water,Fuel,Human]
+    whitelist: [Food,Water,Diesel,Human]
     blacklist: [all] 
     radius: [15]
 
@@ -68,7 +68,7 @@ BuildingType::Burocracy
 
 
 BuildingType::PowerPlant
-    input: [(Labour, 10.0),(Water,20), (Coal, 13.0)||(Fuel,15)||(Oil,30)||(Wood,40)]
+    input: [(Labour, 10.0),(Water,20), (Coal, 13.0)||(Diesel,15)||(Oil,30)||(Wood,40)]
     output: [(Electrcity, 500.0)]
 
     storage: [(in_capacity, 50)(out_capacity.1)]
@@ -140,7 +140,7 @@ FactoryType::Fertilizer
 
 FactoryType::Refinery
     input: [(Labour, 2.0), (Oil, 3.0), (Electrcity, 32.0)]
-    output: [(Fuel, 2.0), (Chemicals, 1.0)]
+    output: [(Diesel, 2.0), (Chemicals, 1.0)]
 
 //speicalized factory types. 
 

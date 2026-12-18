@@ -11,7 +11,7 @@
           "catalog_id": "concrete_aggregate_mine",
           "power_consumption": 18,
           "produces": ["Gravel", "Limestone"],
-          "consumes": ["Labour", "Fuel"]
+          "consumes": ["Labour", "Diesel"]
         },
         {
           "role": "cement_kiln",
@@ -70,7 +70,7 @@
           "catalog_id": "aluminum_bauxite_mine",
           "power_consumption": 22,
           "produces": ["Bauxite"],
-          "consumes": ["Labour", "Fuel", "Water"]
+          "consumes": ["Labour", "Diesel", "Water"]
         },
         {
           "role": "alumina_refinery",
@@ -129,7 +129,7 @@
           "role": "fuel_refinery",
           "catalog_id": "industrial_fuel_refinery",
           "power_consumption": 40,
-          "produces": ["Fuel"],
+          "produces": ["Gasoline", "Diesel", "JetFuel"],
           "consumes": ["Oil", "Labour", "Electricity"]
         }
       ]

@@ -133,6 +133,19 @@
         "roughness": "assets/materials/textures/roof_metal_01/roughness.png"
       }
     },
+    "roof_metal_shed_01": {
+      "generator": "steel",
+      "seed": 1771,
+      "metallic": 0.9,
+      "roughness_base": 0.38,
+      "category": "industrial/steel",
+      "label": "Roof Metal Shed 01",
+      "textures": {
+        "albedo": "assets/materials/textures/roof_metal_shed_01/albedo.png",
+        "normal": "assets/materials/textures/roof_metal_shed_01/normal.png",
+        "roughness": "assets/materials/textures/roof_metal_shed_01/roughness.png"
+      }
+    },
     "metal_roof_01": {
       "generator": "steel",
       "seed": 42011,

@@ -1,0 +1,22 @@
+// Illustrative game values, metric, mass basis. Product shares are per thousand kg. No live economy activation.
+// First three cuts are Gasoline, Diesel, JetFuel. Remainder stays in Residue.
+// api_gravity is degrees API; sulfur_mg_per_kg is the sulfur mass fraction;
+// density_kg_m3 is at 15 C and must match round(999.0 * 141.5 / (api + 131.5)) within 2 kg/m3.
+// `sour` is the treatment gate (hydrotreating + sulfur recovery) and must agree with sulfur:
+// sour <=> sulfur_mg_per_kg >= 5000. Both loaders reject a mismatch.
+(
+    version: 2,
+    grades: [
+        (grade: LightSweet, cuts: [300, 250, 120], sour: false, api_gravity: 38.0, sulfur_mg_per_kg: 3000, density_kg_m3: 834),
+        (grade: LightSour, cuts: [270, 240, 110], sour: true, api_gravity: 36.0, sulfur_mg_per_kg: 18000, density_kg_m3: 844),
+        (grade: HeavySweet, cuts: [150, 180, 70], sour: false, api_gravity: 22.0, sulfur_mg_per_kg: 4000, density_kg_m3: 921),
+        (grade: HeavySour, cuts: [120, 160, 60], sour: true, api_gravity: 20.0, sulfur_mg_per_kg: 28000, density_kg_m3: 933),
+    ],
+    // Each conversion stage draws from the remaining pool, in declared order.
+    upgrades: [
+        (stage: "hydrocracking", cuts: [50, 300, 150]),
+        (stage: "catalytic_cracking", cuts: [350, 70, 0]),
+        (stage: "coking", cuts: [120, 80, 0]),
+        (stage: "reforming", cuts: [90, 0, 0]),
+    ],
+)

@@ -1,4 +1,7 @@
 // PK-1 process kit: refinery. Source of truth; run `python -m rust_engine_mcp.process_kits --write` after edits.
+// Equipment numbers per installed unit (game design values): workers_required = staff; power_draw = same units as
+// BuildingDefinition.power_consumption; rated_capacity_per_tick = resource units per sim tick (None = no rate);
+// install_cost = construction cost units; install_labour = work units (build ticks = max(labour, 30)).
 // Oil refinery units. Optional units say which products a plant can make (PK-7).
 // Game sizes are what the engine draws (4 m bays); reference sizes are real units, kept for proportion.
 (
@@ -8,6 +11,11 @@
         // Crude distillation (atmospheric) column with overhead condenser.
         (
             piece_id: "cdu_column",
+            workers_required: 6,
+            power_draw: 10,
+            rated_capacity_per_tick: Some(4.0),
+            install_cost: 40,
+            install_labour: 12,
             families: ["refinery"],
             footprint_bays: (2, 2),
             game_height_m: 40.0,
@@ -34,6 +42,11 @@
         // Vacuum distillation.
         (
             piece_id: "vdu_column",
+            workers_required: 3,
+            power_draw: 6,
+            rated_capacity_per_tick: Some(3.0),
+            install_cost: 30,
+            install_labour: 8,
             families: ["refinery"],
             footprint_bays: (2, 2),
             game_height_m: 28.0,
@@ -56,6 +69,11 @@
         // Box furnace with its own stack.
         (
             piece_id: "fired_heater",
+            workers_required: 2,
+            power_draw: 4,
+            rated_capacity_per_tick: None,
+            install_cost: 15,
+            install_labour: 4,
             families: ["refinery"],
             footprint_bays: (2, 3),
             game_height_m: 35.0,
@@ -81,6 +99,11 @@
         // Three reactors, high-pressure separator, compressor shed.
         (
             piece_id: "hydrocracker",
+            workers_required: 4,
+            power_draw: 8,
+            rated_capacity_per_tick: Some(2.0),
+            install_cost: 50,
+            install_labour: 12,
             families: ["refinery"],
             footprint_bays: (3, 4),
             game_height_m: 26.0,
@@ -108,6 +131,11 @@
         // Fluid catalytic cracker: reactor and regenerator in a steel structure.
         (
             piece_id: "fcc_unit",
+            workers_required: 4,
+            power_draw: 8,
+            rated_capacity_per_tick: Some(2.0),
+            install_cost: 50,
+            install_labour: 12,
             families: ["refinery"],
             footprint_bays: (4, 4),
             game_height_m: 50.0,
@@ -137,6 +165,11 @@
         // Catalytic reformer: reactor row beside its heater.
         (
             piece_id: "reformer",
+            workers_required: 3,
+            power_draw: 4,
+            rated_capacity_per_tick: Some(1.5),
+            install_cost: 30,
+            install_labour: 8,
             families: ["refinery"],
             footprint_bays: (2, 4),
             game_height_m: 16.0,
@@ -162,6 +195,11 @@
         ),
         (
             piece_id: "hydrotreater",
+            workers_required: 3,
+            power_draw: 4,
+            rated_capacity_per_tick: Some(2.0),
+            install_cost: 25,
+            install_labour: 6,
             families: ["refinery"],
             footprint_bays: (2, 3),
             game_height_m: 20.0,
@@ -186,6 +224,11 @@
         // Coke drum pair on a tall frame with a cutting derrick.
         (
             piece_id: "delayed_coker",
+            workers_required: 4,
+            power_draw: 6,
+            rated_capacity_per_tick: Some(1.5),
+            install_cost: 40,
+            install_labour: 10,
             families: ["refinery"],
             footprint_bays: (3, 3),
             game_height_m: 60.0,
@@ -212,6 +255,11 @@
         ),
         (
             piece_id: "sulfur_recovery",
+            workers_required: 2,
+            power_draw: 2,
+            rated_capacity_per_tick: Some(2.0),
+            install_cost: 20,
+            install_labour: 5,
             families: ["refinery"],
             footprint_bays: (2, 2),
             game_height_m: 40.0,
@@ -236,6 +284,11 @@
         // Floating-roof crude tank inside its bund.
         (
             piece_id: "crude_tank_floating",
+            workers_required: 1,
+            power_draw: 0,
+            rated_capacity_per_tick: None,
+            install_cost: 15,
+            install_labour: 3,
             studio_clearance_bays: 1,
             studio_capacity: Some((value: 707.0, unit: "m3")),
             studio_attachments: [(piece_id: "loading_rack")],
@@ -262,6 +315,11 @@
         // Four cone-roof product tanks in one bunded pen.
         (
             piece_id: "product_tank_pen",
+            workers_required: 1,
+            power_draw: 0,
+            rated_capacity_per_tick: None,
+            install_cost: 15,
+            install_labour: 3,
             studio_clearance_bays: 1,
             studio_capacity: Some((value: 471.0, unit: "m3")),
             studio_attachments: [(piece_id: "loading_rack")],
@@ -295,6 +353,11 @@
         // Truck or rail loading gantry.
         (
             piece_id: "loading_rack",
+            workers_required: 2,
+            power_draw: 1,
+            rated_capacity_per_tick: None,
+            install_cost: 10,
+            install_labour: 3,
             studio_clearance_bays: 1,
             studio_attachments: [(piece_id: "product_tank_pen"), (piece_id: "crude_tank_floating")],
             families: ["refinery", "chemical", "logistics"],

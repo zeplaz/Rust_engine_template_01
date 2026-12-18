@@ -8,13 +8,11 @@
     "supply_chain_role": "materials_producer",
     "is_building": true,
     "is_productive": true,
-    "building_size_x": 3,
-    "building_size_y": 2,
-    "building_height": 1,
-    "construction_cost": 700,
+    "role_only": true,
+    "construction_cost_per_tile_floor": 117,
     "power_generation": 0,
     "power_consumption": 20,
     "produces_resources": ["Metal"],
-    "consumes_resources": ["Labour", "Fuel"],
+    "consumes_resources": ["Labour", "Diesel"],
     "version": "1.0.0"
 }

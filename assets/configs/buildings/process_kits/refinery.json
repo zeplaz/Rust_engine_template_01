@@ -4,6 +4,11 @@
   "pieces": [
     {
       "piece_id": "cdu_column",
+      "workers_required": 6,
+      "power_draw": 10,
+      "rated_capacity_per_tick": 4.0,
+      "install_cost": 40,
+      "install_labour": 12,
       "families": [
         "refinery"
       ],
@@ -101,6 +106,11 @@
     },
     {
       "piece_id": "vdu_column",
+      "workers_required": 3,
+      "power_draw": 6,
+      "rated_capacity_per_tick": 3.0,
+      "install_cost": 30,
+      "install_labour": 8,
       "families": [
         "refinery"
       ],
@@ -164,6 +174,11 @@
     },
     {
       "piece_id": "fired_heater",
+      "workers_required": 2,
+      "power_draw": 4,
+      "rated_capacity_per_tick": null,
+      "install_cost": 15,
+      "install_labour": 4,
       "families": [
         "refinery"
       ],
@@ -252,6 +267,11 @@
     },
     {
       "piece_id": "hydrocracker",
+      "workers_required": 4,
+      "power_draw": 8,
+      "rated_capacity_per_tick": 2.0,
+      "install_cost": 50,
+      "install_labour": 12,
       "families": [
         "refinery"
       ],
@@ -383,6 +403,11 @@
     },
     {
       "piece_id": "fcc_unit",
+      "workers_required": 4,
+      "power_draw": 8,
+      "rated_capacity_per_tick": 2.0,
+      "install_cost": 50,
+      "install_labour": 12,
       "families": [
         "refinery"
       ],
@@ -509,6 +534,11 @@
     },
     {
       "piece_id": "reformer",
+      "workers_required": 3,
+      "power_draw": 4,
+      "rated_capacity_per_tick": 1.5,
+      "install_cost": 30,
+      "install_labour": 8,
       "families": [
         "refinery"
       ],
@@ -629,6 +659,11 @@
     },
     {
       "piece_id": "hydrotreater",
+      "workers_required": 3,
+      "power_draw": 4,
+      "rated_capacity_per_tick": 2.0,
+      "install_cost": 25,
+      "install_labour": 6,
       "families": [
         "refinery"
       ],
@@ -721,6 +756,11 @@
     },
     {
       "piece_id": "delayed_coker",
+      "workers_required": 4,
+      "power_draw": 6,
+      "rated_capacity_per_tick": 1.5,
+      "install_cost": 40,
+      "install_labour": 10,
       "families": [
         "refinery"
       ],
@@ -839,6 +879,11 @@
     },
     {
       "piece_id": "sulfur_recovery",
+      "workers_required": 2,
+      "power_draw": 2,
+      "rated_capacity_per_tick": 2.0,
+      "install_cost": 20,
+      "install_labour": 5,
       "families": [
         "refinery"
       ],
@@ -917,6 +962,11 @@
     },
     {
       "piece_id": "crude_tank_floating",
+      "workers_required": 1,
+      "power_draw": 0,
+      "rated_capacity_per_tick": null,
+      "install_cost": 15,
+      "install_labour": 3,
       "studio_clearance_bays": 1,
       "studio_capacity": {
         "value": 707.0,
@@ -1007,6 +1057,11 @@
     },
     {
       "piece_id": "product_tank_pen",
+      "workers_required": 1,
+      "power_draw": 0,
+      "rated_capacity_per_tick": null,
+      "install_cost": 15,
+      "install_labour": 3,
       "studio_clearance_bays": 1,
       "studio_capacity": {
         "value": 471.0,
@@ -1195,6 +1250,11 @@
     },
     {
       "piece_id": "loading_rack",
+      "workers_required": 2,
+      "power_draw": 1,
+      "rated_capacity_per_tick": null,
+      "install_cost": 10,
+      "install_labour": 3,
       "studio_clearance_bays": 1,
       "studio_attachments": [
         {

@@ -8,12 +8,10 @@
     "supply_chain_role": "bauxite_mine",
     "is_building": true,
     "is_productive": true,
-    "building_size_x": 4,
-    "building_size_y": 4,
-    "building_height": 1,
-    "construction_cost": 1200,
+    "role_only": true,
+    "construction_cost_per_tile_floor": 75,
     "power_consumption": 22,
     "produces_resources": ["Bauxite"],
-    "consumes_resources": ["Labour", "Fuel", "Water"],
+    "consumes_resources": ["Labour", "Diesel", "Water"],
     "version": "1.0.0"
 }

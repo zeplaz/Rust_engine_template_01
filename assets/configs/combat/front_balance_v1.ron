@@ -101,7 +101,7 @@
          draw_kg_per_s: (ammunition: 0.150, fuel: 0.030, rations: 0.008, engineering: 0.002),
          wind_drift_coef: 0.45, max_wind_mps: 28.0),
         (kind: Recon,       firepower: 0.4, range_m: 600.0,  control_radius_m: 250.0, speed_mps: 9.0,  toe_personnel: 120,
-         draw_kg_per_s: (ammunition: 0.005, fuel: 0.020, rations: 0.003, engineering: 0.001)),
+         draw_kg_per_s: (ammunition: 0.005, fuel: 0.020, rations: 0.003, engineering: 0.001, jet_fuel: 0.004)),
         (kind: Engineer,    firepower: 0.5, range_m: 300.0,  control_radius_m: 200.0, speed_mps: 1.5,  toe_personnel: 350,
          draw_kg_per_s: (ammunition: 0.006, fuel: 0.010, rations: 0.007, engineering: 0.040)),
         (kind: AirDefense,  firepower: 0.6, range_m: 3000.0, control_radius_m: 100.0, speed_mps: 5.0,  toe_personnel: 200,

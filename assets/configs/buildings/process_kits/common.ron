@@ -109,6 +109,10 @@
         // Mechanical-draft cooling tower, one fan per cell.
         (
             piece_id: "cooling_cells",
+            workers_required: 1,
+            power_draw: 3,
+            install_cost: 10,
+            install_labour: 3,
             families: ["common", "refinery", "chemical", "power", "metals"],
             footprint_bays: (2, 4),
             game_height_m: 12.0,
@@ -140,6 +144,10 @@
         // Keep a clear ring; recipes set the radius.
         (
             piece_id: "flare_stack",
+            workers_required: 0,
+            power_draw: 0,
+            install_cost: 8,
+            install_labour: 2,
             families: ["common", "refinery", "chemical", "oil_well"],
             footprint_bays: (1, 1),
             game_height_m: 45.0,
