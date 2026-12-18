@@ -1,6 +1,6 @@
 # PLAN-STUDIO-PROCESS-KITS-v1 · Equipment kits for Studio buildings
 
-**Status:** PK-0 and LIB-0 ADOPTED 2026-12-17; B/C slices open · **Owner:** Studio tools (`tools/mcp/art_pipeline_suite/`, `rust_engine_mcp/study_*`), render/pixel_world (package read, drawing), MCP art lane (GLB pieces), economy (optional unit effects) · **Parent:** [Studio ingest](plan_studio_engine_ingest_v1.md) · **Board:** PK-*
+**Status:** PK-0 and LIB-0 ADOPTED 2026-12-17 · PK-7 adopted 2026-12-18 (partial); B/C slices open · **Owner:** Studio tools (`tools/mcp/art_pipeline_suite/`, `rust_engine_mcp/study_*`), render/pixel_world (package read, drawing), MCP art lane (GLB pieces), economy (optional unit effects) · **Parent:** [Studio ingest](plan_studio_engine_ingest_v1.md) · **Board:** PK-*
 
 ## Product stance (operator)
 
@@ -161,6 +161,26 @@ House pieces: chimney (exists as prop), porch, veranda, dormer, bay window, gara
 
 **Issues:** LIB-1 (`base_catalog_id`, derived definitions, placement and save), LIB-2 (window), LIB-3 (promote writes records and thumbnails). PK-7 later replaces rule 4.
 
+## PK-7 decision (adopted by operator directive, 2026-12-18)
+
+Recorded by the integrator after the operator directed implementation of the [refinery handoff](handoff/studio_engine_refinery_v1.md#first-pass-and-the-pk-7-boundary). Unverified until the joint session; reopen only on conflicting evidence.
+
+**Evidence.** `propagate_resource_flow_system` (`economy/resource_flow.rs`) is the only refinery output writer: `add_production` fills `ResourceFlowNode.production` in list order, every output at the same rate. `ResourceType` has `Oil` and `Fuel`; the tag `"Diesel"` already maps to `Fuel`. `StudioEquipmentState` sits on the site entity that also carries `ResourceFlowNode`, with no writer. `BuildingDamageInfo` has no writer either; site damage and repair use owner-drained queues (`SiteRepairQueue`, `SimEffectQueue`).
+
+**Decision.**
+1. **Products.** `ResourceType` gains `Gasoline`, `Diesel` and `JetFuel`. `Fuel` is removed; `Diesel` carries `#[serde(alias = "Fuel")]`, and the cargo and tag normalizers map `"Fuel"`/`"fuel"` to `Diesel`. This is one explicit consumer mapping (construction, depots, fronts, road wear and gensets burn diesel), not a split of old stock. `Oil` stays ungraded crude in the live economy. `Residue` is an accounted tag buffer, never discarded.
+2. **Basis.** Petroleum stocks and forecasts use whole kilograms. Grade records carry API gravity, sulfur in mg/kg and density in kg/m³ at 15 °C; volume is derived, never stored.
+3. **Refinery output.** A placed refinery has a feed grade (default `LightSweet`, scenario-owned) and output shares per 1000 kg from the shared cascade in `economy/refinery_forecast.rs`, computed from the stages its online equipment provides. `add_production` uses those shares for that node only; nodes without shares are unchanged. Missing required or sour-treatment stages stop the plant with a reason; no stage means no output, never a guessed one.
+4. **Equipment health.** One writer: `apply_studio_equipment_requests_system` in `StudioEquipmentSet::Apply`, after `SimControlSystemSet::AdvanceSimTick`, gated by `in_simulation_or_editor`, drains `StudioEquipmentRequestQueue` (damage, repair; site entity plus instance ID, applied in queue order, clamped, idempotent at zero). Operating state derives from health permille: 700+ online, 300–699 derated (capacity = health), 1–299 offline, 0 destroyed. Building damage stays separate; nothing is subtracted twice.
+5. **Ordering.** Equipment apply → refinery share recompute (only for sites whose equipment state or feed grade changed) → resource flow. Readers (plant card, dump) see immutable state after the step.
+6. **Still inherited.** Power, workers and cost still follow LIB-0 rule 4; only refinery products follow installed units.
+
+**Invariant.** One writer for equipment health, one for refinery shares, one for production. UI and Studio never write them.
+
+**Failure behaviour.** An unknown instance ID in a request is dropped and logged once. A refinery without shares falls back to no output with reason "No process data", never generic fuel. A save naming `Fuel` loads as `Diesel`.
+
+**Verification (joint session).** Two identical hydrocrackers keep separate health; offline one, Diesel and JetFuel shares change and the sibling keeps running; sour feed without hydrotreating stops output with a reason; Python and Rust cascades agree on the shared fixture; an old save with `Fuel` loads as `Diesel`.
+
 ## Slices
 
 | ID | Track | What | Depends on |
@@ -172,7 +192,7 @@ House pieces: chimney (exists as prop), porch, veranda, dormer, bay window, gara
 | **PK-4** | B | Kit review in *Review & export* and starter layouts | PK-2 |
 | **PK-5** | B | Engine reads `equipment` and `connectors`, draws GLB → primitive → proxy, rotation, damage drop, outlets merged into the FB-5 table | PK-0, SEI-6P |
 | **PK-6** | B | Blender geometry jobs and promotion for the first pieces: distillation column, fired heater, floating-roof tank, flare, cooling cells, pipe rack segment, conveyor gallery, pumpjack, rotary kiln, house porch and dormer | PK-1 |
-| **PK-7** | A | Optional units as catalog effects (products, power, workers), inert until the economy owner signs, following the APS-TAG-SIM pattern | PK-0, APS-TAG-SIM |
+| **PK-7** | A | Optional units as catalog effects (products, power, workers), inert until the economy owner signs, following the APS-TAG-SIM pattern · decision adopted 2026-12-18, implementation partial | PK-0, APS-TAG-SIM |
 | **PK-8** | B | Residential and shop kits, terrace and flat starters | PK-2 |
 | **PK-9** | B | Finishes: generated equipment material profiles, kit body/trim/part materials, Studio finish picker, engine atlas slots tiled every 4 m | PK-5 |
 | **LIB-0** | A | Library taxonomy and variant record: category, subcategory, catalog role, footprint, thumbnail; who writes it (promote tool) and who reads it (construction, build library UI) | PK-0 |

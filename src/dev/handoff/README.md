@@ -1,5 +1,9 @@
 # Handoff index (2026-12-17)
 
+- [Studio and engine refinery handoff](studio_engine_refinery_v1.md) · Individual equipment health, graded crude, separate fuels, construction and measured operations. Proposed, pending joint verification. First pass carries equipment IDs into sites and saves; live economy stays on generic Fuel until PK-7.
+- [Big test round 2026-12-18](test_round_2026-12-18.md) · Every uncommitted change, grouped, with the commands and play checks for one joint round.
+
+
 ## Low-cost worker pickup
 
 **Done 12-17:** GRID-CUT, AIR-DRIFT, PIPE-ISOLATION, REL-DIRECTION, GRID-TARGETS, VEIL-ISOLATION and SEED-REBIND (11 new tests, focused run 32/32). Findings and gaps are on each parent card (PG-20, FEAT-6, FEAT-15, FEAT-16, PG-SAMPLE, FEAT-5, FEAT-14); entry in the [done log](../../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md).

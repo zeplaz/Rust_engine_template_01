@@ -10,6 +10,8 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 
 | Keyword | Status | Read this | Code owner | Tickets |
 |:---|:---|:---|:---|:---|
+| Refinery, petroleum, crude grades, gasoline, diesel, jet fuel, individual equipment health and operations | Adopted (PK-7), partial | [Studio and engine handoff](handoff/studio_engine_refinery_v1.md) · [PK-7 decision](plan_studio_process_kits_v1.md#pk-7-decision-adopted-by-operator-directive-2026-12-18) | Studio, construction, economy, damage and logistics | PK-7, ART-AUTHOR, ART-PLACE, PAR-0 |
+| Equipment health, damage equipment, StudioEquipmentRequestQueue, RefineryOperation, Gasoline, Diesel, JetFuel, Residue, isolate, repair job, feed grade, aim unit, market draw, JetFuel sortie | In code, tested 2026-12-18; sign-off pending | [implementation pass](handoff/studio_engine_refinery_v1.md#first-pass-and-the-pk-7-boundary) | `construction/studio_equipment_state.rs`, `economy/refinery_operation.rs`, `construction/studio_equipment_repair.rs`, `gui/fire_control/targeting.rs` | PK-7 |
 | Artist v2 handoff, clearance, sign strokes, promotion and scaling | Partial | [handoff](handoff/artist_v2_handoff.md) | DesignLab, study_equipment, study_wall_pick, operations_panel, studio_facade | ART-AUTHOR, ART-PLACE, PK-5, PAR-0 |
 | Plan, Role, Equipment, Operations | Direction adopted | [four layers](plan_artist_review_v2.md#building-design-direction) and [runtime](plan_artist_parity_v2.md#operating-roles-after-placement) | Studio, construction, economy | ART-AUTHOR, ART-PLACE |
 | Toolbox, layout, preview refresh, quality | Proposed | [workspace checks](plan_artist_workflow_v2.md#toolboxes-and-layout) | design_lab.py, plan_canvas.py | ART-AUTHOR |
@@ -84,6 +86,8 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Jammer, jamming | Missing | brief C14 | none | GN-JAM |
 | Street lamps | In code | [lamps](plan_street_lamps_art_requests_v1.md) | `render/pixel_world/street_lamps.rs` | SL-LAMP |
 | Ruin, rubble clearing, destroyed building, Clear button, rubble to depot | In code | [board RUIN-1](coder_todos_v1.md#ruin-1-turn-fully-destroyed-buildings-into-ruins-that-players-clear-with-trucks) | `construction/ruin.rs`, `gui/hud/ruin_card.rs` | RUIN-1 |
+| Flaky fortify test, dropped deployment order, parallel test failure | Open | [board TEST-FORT](coder_todos_v1.md#test-fort-find-why-the-fortify-order-is-dropped-under-the-parallel-test-run) | `combat/formation.rs`, `combat/orders.rs` | TEST-FORT |
+| Refinery outage study on the Studio plot, studio facade fit, open yard edge | Verified 2026-12-18 | [test round](handoff/test_round_2026-12-18.md#results-2026-12-18) | `tools/sim_review/refinery_outage_plot.py`, `render/pixel_world/studio_facade.rs` | PK-7 |
 | Delivery priority, site priority 1–15, truck share | In code | [board LOG-PRIO](coder_todos_v1.md#log-prio-player-delivery-priority-115-per-site-trucks-shared-on-a-curve) | `economy/logistics/orders/sim.rs` | LOG-PRIO |
 
 ## Process and rules (pointers only)

@@ -95,6 +95,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 31](#wave-31) · Build menu and trade contracts · CSP-MENU, CSP-TRADE, CAT-7
 - [Wave 32](#wave-32) · Requests and network (later) · CSP-REQ, CSP-NET
 - [Wave 33](#wave-33) · Ruins and rubble clearing · RUIN-1
+- [Wave 34](#wave-34) · Combat test stability (fold into the combat and formation overhaul) · TEST-FORT
 
 ## Wave 1
 
@@ -102,6 +103,7 @@ Power ownership and independent checks
 
 ### [ART-AUTHOR] Protect Plan, integrate Roles and Materials, and restore draft navigation
 - **Track:** B | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
+- **2026-12-18 implementation pending joint verification.** Role editor and design links, plan-based compatibility, editable equipment variants, capacity and clearance. Door editing records explicit wall faces and supports removal of the automatic entry. Move a blocked door, undo and reopen the draft. Play check: save a 1×1 flare with independent clearance, compare linked roles and return to the same bay. Smaller clearances trade open yard space against equipment separation. User deferred all builds, tests and board validation. Keep partial.
 - **2026-12-18 follow-up.** Persistent Plan highlights, plan and draft wall selection, freehand signs and revision-checked promotion. At 1280×720 and 150% the extra action row keeps Undo reachable but reduces the preview height. Check that a role discrepancy returns to the same court and changing a finish leaves its entrance usable. Six scale captures in debug_runs/studio_scaling. [Run notes](handoff/artist_v2_handoff.md#integration-results)
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite`, `tools/mcp/python/rust_engine_mcp`, `tools/mcp/python/tests`
 - **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs` → `pub fn props(`
@@ -119,6 +121,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [ART-PLACE] Resolve game placement from authored occupied cells
 - **Track:** B | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
+- **2026-12-18 implementation pending joint verification.** Role-only definitions and legacy plans separated. Studio variant registration checks equipment before placement, including recipe or variant clearance, same-level conflicts and door approaches. A conflicting package is rejected before registration. Test both row orders, explicit zero and a rotated rectangular piece. Authored bay floors set price, exposed edges and decks drive cargo and labour. Review the same role with two plans and compare preview, bill and framing progress. Smaller designs save materials but can limit equipment clearance. User deferred all builds, tests and board validation. Keep partial.
 - **2026-12-18 follow-up.** Wrapped Studio/placement subset passed 279 tests across all filters. Preserve open courts and allow cancellation before commitment. Check the highlighted blocked entrance against the committed mask and verify the same court remains accessible after reload. [Run notes](handoff/artist_v2_handoff.md#integration-results)
 - **Subsystem Scope:** `src/construction/preview_commit_guard.rs` | **Edit Scope:** `src/construction/preview_commit_guard.rs`, `src/construction/build_interaction.rs`, `src/construction/checked_site_commit.rs`, `src/strategic/site/validation.rs`
 - **Contract / Entry Points:** `src/construction/preview_commit_guard.rs` → `pub fn placement_tiles(`
@@ -1035,7 +1038,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [PK-7] Let optional process units change catalog outputs
-- **Track:** A | **Wave:** 5 | **Status:** [PROPOSED] | **Depends On:** PK-0, APS-TAG-SIM
+- **Track:** A | **Wave:** 5 | **Status:** [PARTIAL] | **Depends On:** PK-0, APS-TAG-SIM
+- **2026-12-18 handoff.** [Studio and engine refinery plan](handoff/studio_engine_refinery_v1.md). Pair individual equipment condition with grade-aware imports and separate gasoline, diesel and jet fuel. Compare a spare line against occupied land and service cost. Observe one instance offline, remaining output, reserve drawdown and recovery. Economy sign-off and joint verification pending.
+- **First pass (2026-12-18, unverified).** Studio instance IDs reach placed sites and saves; the Studio planner compares four grades and one unit outage. Live economy still uses generic Fuel; forecast code has no callers. Boundary and remaining work: [first pass](handoff/studio_engine_refinery_v1.md#first-pass-and-the-pk-7-boundary).
+- **Implementation (2026-12-18, unverified).** Decision adopted under operator directive; steps 1–6 landed uncompiled. Evidence and gaps: [implementation pass](handoff/studio_engine_refinery_v1.md#first-pass-and-the-pk-7-boundary). Close only after the joint session.
+- **Second pass (2026-12-18, unverified).** Outlets, unit-driven numbers, isolate/repair/feed controls, component aiming and a reference scenario landed uncompiled. Round: [big test round](handoff/test_round_2026-12-18.md).
+- **Test round (2026-12-18).** Compiled; `--lib` 3207 passed (only TEST-FORT intermittent), Python 834 passed. The outage study runs on the Studio plot with the artist's Fuel-refinery project plus hydrocrackers eq011 and eq012 (`python tools/sim_review/refinery_outage_plot.py --run`): baseline Diesel/Gasoline/JetFuel/Residue 349/316/169/166 ‰, one unit down unchanged, both down 250/300/120/330 ‰, repaired back to baseline. Screenshot shows the full facade and yard units. Still open: economy sign-off, save/reload and old-Fuel-save checks, lamps on open-yard-edge designs, re-export of `pk7_twin_hc`, big-map power. [Results](handoff/test_round_2026-12-18.md#results-2026-12-18).
 - **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/construction/building_definitions.rs` → `pub fn studio_power_consumption(base: f32, utility_share: f32) -> f32`
 - **Hard Constraints (Bevy 0.20):** Design gate. The economy owner signs each effect; inert until then. The sim never reads the render-side book. No global schedule or FlatBuffers edits.
@@ -3359,10 +3367,28 @@ Ruins and rubble clearing
 - **Contract / Entry Points:** `src/construction/ruin.rs` → `pub fn spawn_ruins_from_destroyed_sites_system(`, `pub fn drive_ruin_clearing_system(`, `pub fn dump_rubble_at_sinks_system(`
 - **Hard Constraints (Bevy 0.20):** A building (not a dam) that the demolish funnel removes with wreckage spawns one `Ruin` entity instead of a ground heap. Its rubble (t) is the concrete and steel built into it, or 20 t per tile without a bill. A ruin blocks transit only through `DebrisRouteBlockBook::ruins`, published from `RuinBook`. It is no logistics site until a player clears it. The Clear button sends `RuinClearRequest`. The ruin then becomes a `SiteRole::Ruin` site whose starting stock is its rubble. One one-off `Rubble` run goes to the owner's nearest depot, which tips the rubble on arrival. The ruin despawns when no rubble is on it or on a truck. Ruins and their clear orders persist in the destruction overlay.
 - **Design trade-off:** Agency: the player decides which ruins to clear and when, and pays for it in truck time. A ruin left standing keeps a street closed. Room: an uncleared ruin closes its footprint to roads and units. Clearing it reopens the space. Readability: the card shows what the building was and the tonnes left. The voxel pile shrinks as trucks load. Alternative rejected: keeping the DW-2 ground heap, which water and road systems poll every frame, with no clear order or progress.
-- **Acceptance & Verification Gate:** Unit and app tests cover the rubble bill, ruin spawn, gating of cancelled builds and dams, tile blocking and release, sink choice, the clear decision table, a real order-sim haul to despawn, depot tipping and the save round trip. **Play check:** blast a player building in PlayQuad and see a rubble pile that trucks route around. Click it and press Clear. Trucks haul it to the depot, the pile shrinks, and the tiles reopen when it is gone. **Remaining:** building placement is not yet refused on ruin tiles. No dedicated dump building exists (depots are the sink). The 2D map has no ruin marker.
-- **Verification 12-18:** Wrapped `cargo test --lib -- ruin destruction_overlay rubble debris_block` passed 42 (including `a_cleared_ruin_is_hauled_to_the_depot_and_despawns` and `destruction_write_then_hydrate_round_trip_across_apps` with a ruin). The full lib suite passed 3137 with 8 failures, all in `fire_visual_extract` (missing `SiteOperatingFrame` in `tick_exhaust_particles`). They are unrelated to this change. No playcheck has been run yet.
+- **Acceptance & Verification Gate:** Unit and app tests cover the rubble bill, ruin spawn, gating of cancelled builds and dams, tile blocking and release, sink choice, the clear decision table, a real order-sim haul to despawn, depot tipping and the save round trip. **Play check:** blast a player building in PlayQuad and see a rubble pile that trucks route around. Click it and press Clear. Trucks haul it to the depot, the pile shrinks, and the tiles reopen when it is gone. Nothing is built on a ruin. `commit_construction_site_system` refuses a footprint covering one (`footprint_on_ruin`). The build ghost shows `footprint_on_ruin`, which the HUD reads as "A ruin stands here — click it and press Clear…". **Remaining:** no dedicated dump building exists (depots are the sink). The 2D map has no ruin marker.
+- **Verification 12-18:** Wrapped `cargo test --lib -- ruin destruction_overlay rubble debris_block` passed 42 (including `a_cleared_ruin_is_hauled_to_the_depot_and_despawns` and `destruction_write_then_hydrate_round_trip_across_apps` with a ruin). The full lib suite passed 3137 with 8 failures, all in `fire_visual_extract` (missing `SiteOperatingFrame` in `tick_exhaust_particles`). They are unrelated to this change. No playcheck has been run yet. **Placement block (12-18):** the code and tests are written (`the_commit_funnel_builds_nothing_on_a_ruin`, `a_footprint_touching_a_ruin_is_refused`, `ruin_error_tells_the_player_to_clear_it`). They are not compiled yet: `build.rs` rejects a banned `crate::entities::damages::` import in a concurrent edit of `manufacturing_plugin.rs`.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ruin
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
+```
+
+## Wave 34
+
+Combat test stability. Fold into the combat and formation overhaul.
+
+### [TEST-FORT] Find why the fortify order is dropped under the parallel test run
+- **Track:** C | **Wave:** 34 | **Status:** [OPEN] | **Depends On:** None
+- **2026-12-18 handoff.** `combat::formation::tests::fortify_order_digs_in_over_time_and_queues_construction_rows` passes alone and fails in about half of full parallel `--lib` runs with `digging takes time, got 0 (posture Hold, target None, engaged false, fortify false)`. The Fortify `DeploymentOrder` is dropped, not delayed: waiting 11 ticks did not help. Only rejection paths leave that state: `UnknownTheater` and `NothingToHold` in `src/combat/orders.rs`. Refused: ordering `execute_deployment_orders_system.after(derive_theaters_system)`, which makes 108 Update cycles in `strategic::sim::tests::strategic_bundle_runs_coupling_and_settlement_growth`. No combat test writes asset files. Combat and formation code was not changed in the PK-7 round; the failure message was extended.
+- **Subsystem Scope:** `src/combat/orders.rs` | **Edit Scope:** `src/combat/formation.rs`, `src/combat/orders.rs`, `src/combat/theater.rs`
+- **Contract / Entry Points:** `src/combat/orders.rs` → `pub fn execute_deployment_orders_system(`
+- **Hard Constraints (Bevy 0.20):** No new schedule cycles. Fix the cause, not the wait. If the overhaul replaces deployment orders, retire this card with it.
+- **Acceptance & Verification Gate:** Print `DeploymentOutcomes` in the failure message first, to name the rejection. Trace why it depends on parallel tests: theater id churn in `assign_stable_ids`, process-wide statics, asset reads, map iteration order. Done when the full `--lib` passes three runs in a row and the root cause is recorded with file:line.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::formation::tests::fortify_order
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad
 ```
