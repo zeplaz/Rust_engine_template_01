@@ -3,7 +3,7 @@
 | Field | Value |
 |:---|:---|
 | **Id** | **PLAN-ENGINE-STUDIO-PARITY-v1** |
-| **Status** | **ADOPTED** by operator 2026-12-17 (limits rule and crate track included) · PAR-0, PAR-NUM, PAR-PKG, PAR-READY OPEN in wave order · PAR-REV ADOPTED 2026-12-17 (pinned revisions, refit), split 2026-12-17 into PAR-REVDIR (wave 4), PAR-PIN (A, wave 6, ADOPTED 2026-12-17: split simulation profile), CSP-SAVE-REV (wave 9), PAR-REVDRAW (wave 13) so revisions do not wait for PAR-PKG · PAR-SCHEMA, PAR-CRATE await their Track A decisions (PAR-CRATE also CS-0) |
+| **Status** | **ADOPTED** by operator 2026-12-17 (limits rule and crate track included) · PAR-0, PAR-NUM, PAR-PKG, PAR-READY OPEN in wave order · PAR-REV ADOPTED 2026-12-17 (pinned revisions, refit), split 2026-12-17 into PAR-REVDIR (wave 4), PAR-PIN (A, wave 6, ADOPTED 2026-12-17: split simulation profile), CSP-SAVE-REV (wave 9), PAR-REVDRAW (wave 13) so revisions do not wait for PAR-PKG · PAR-SCHEMA ADOPTED 2026-12-17 · PAR-CRATE awaits its Track A decision and CS-0 |
 | **Gate for** | [PLAN-COMMAND-STUDIO-v1](plan_command_studio_v1.md): every CSP build card depends on **PAR-READY** |
 | **Builds on** | [Studio ingest](plan_studio_engine_ingest_v1.md) (SEI-*, top priority) — this plan does not duplicate SEI cards |
 | **Board** | PAR-* cards in waves 4–15 (moved earlier 2026-12-17 by operator: PAR-0, CS-0 wave 5; PAR-SCHEMA, PAR-CRATE wave 7; PAR-NUM 10; PAR-PKG 14; PAR-READY 15); PAR-REV in [wave 29](coder_todos_v1.md#wave-29) |
@@ -59,7 +59,7 @@ Not in this plan: moving `construction`, `render` or `gui` wholesale (CS-3…CS-
 | Slice | Track | Wave | Depends on | What done looks like |
 |:---|:---|:---|:---|:---|
 | **PAR-0** Loop and capability map | C, read-only | 5 | None | One table in this plan: each Studio-authored field → export key → engine reader → dump row → status (Reads / Partly / Not in engine). Each path gets its writer and direction, with any reverse flow marked for removal. |
-| **PAR-SCHEMA** One package schema and limits | A | 7 | None | Decision: versioned `artist_bays_v1` JSON schema under `tools/mcp/schemas/` and one limits file both sides read (storeys, lights, spot slots, masks, footprint). The engine validates, the Studio shows the engine verdict, and an unknown version is rejected with a reason. |
+| **PAR-SCHEMA** One package schema and limits | A | 7 | None | **Adopted 2026-12-17.** `tools/mcp/schemas/artist_bays_v1.schema.json`, one limits file `assets/configs/buildings/studio_package_limits_v1.json` enforced only by the package crate, stable verdict ids, unknown versions rejected. See [PAR-SCHEMA decision](#par-schema-decision-adopted-by-operator-2026-12-17). |
 | **PAR-REV** Revisions and content hash | A | 29 | None | Decision: on-disk revision layout under `assets/buildings/studio/<catalog_id>/`, SHA-256 via `sha2` over the package files, `revision` and `parent_sha256` in a manifest. Promote writes a new revision instead of refusing. No machine paths. Absorbs the former CSP-HASH. |
 | **PAR-NUM** Shared numbers fixture | C | 10 | None | One golden fixture of tag shares → engine numbers, tested by Rust (`building_definitions::`) and Python (Studio promote tags). The Studio displays the resulting power demand, workers and buffer. |
 | **PAR-CRATE** Studio seam crate boundary | A | 7 | CS-0 | Decision: inventory of the 31 files, the `studio_package` leaf crate contents and dependencies, the check binary interface the Studio calls, shim strategy, and which back-edges go to CS-3. |
@@ -68,6 +68,23 @@ Not in this plan: moving `construction`, `render` or `gui` wholesale (CS-3…CS-
 | **PAR-REVDRAW** Draw the pinned revision | B | 13 | PAR-REVDIR, CSP-SAVE-REV | Each placed site draws its pinned revision; a withdrawn one draws the nearest working art (rule 7). |
 | **PAR-PKG** Build the package leaf crate | B | 14 | PAR-CRATE, PAR-SCHEMA | `crates/studio_package/` holds DTOs, limits, verdicts, manifest and hash (moving PAR-REVDIR's hash code behind a shim). Render, construction and the catalog read it. `studio_promote.py` calls `studio_package_check`. The limits fixture passes in Rust and Python. |
 | **PAR-READY** Readiness gate | C, read-only | 15 | PAR-0, PAR-NUM, PAR-PKG | One Studio comparison round on `--test studio`: every SEI feature row reads **Reads**, no **Problem** rows. The PAR-0 map has no Partly or Not-in-engine row unless a card owns it. Record the run ID. |
+
+## PAR-SCHEMA decision (adopted by operator, 2026-12-17)
+
+Adopted as recommended. Scope: the package layout file (`building_bays.json`) and the limits. Revision folders, `manifest.json`, `revisions.json`, the hash recipe and `sim_profile.json` are already fixed by PAR-REV and PAR-PIN.
+
+1. **Schema file.** `tools/mcp/schemas/artist_bays_v1.schema.json` (JSON Schema, beside the other Studio schemas) describes `building_bays.json`. The version field is the existing top-level `"schema": "artist_bays_v1"`. A future incompatible change is a new file and a new value (`artist_bays_v2`); additive optional fields stay in v1.
+2. **Limits file.** One file, `assets/configs/buildings/studio_package_limits_v1.json`: storeys (12), light pool (24), spot slots (4, of which 2 shadowed), mask rules, footprint bounds and the accepted schema versions. JSON, not RON, because the Studio also reads it to *show* the caps; only the package crate (PAR-PKG) *enforces* it. Cost bounds join it later (CSP-PRICE).
+3. **Owner.** The `studio_package` crate loads and enforces the limits. The Studio calls its `studio_package_check` binary for verdicts instead of re-implementing checks (limits rule 3); it may read the file only for display.
+4. **Verdicts.** Each failure has one stable id and one reason sentence, for example `limit.storeys`, `limit.light_pool`, `limit.spot_slots`, `limit.masks`, `limit.footprint`, `schema.version`. Every surface shows the same id and reason (limits rule 2).
+5. **Unknown version.** A package whose `schema` is not listed in the limits file is rejected with `schema.version` and the value it found; it never loads by "whatever parses".
+6. **Until PAR-PKG lands,** today's literals in `studio_package.rs` and the Python export checks stay; PAR-PKG moves them into the limits file in one change. A limit literal left outside the file afterwards is a parity bug (limits rule 4).
+
+**Invariant.** One limits file; one enforcing validator; one verdict id and reason per failure on every surface.
+
+**Failure behaviour.** A rejected package is logged once with its verdict, the building draws engine geometry, and the `studio_package` dump lists the verdict; the Studio shows the same verdict on export and on *Test in game*.
+
+**Verification.** In PAR-PKG: the crate loads one valid package and rejects one with `schema: "artist_bays_v9"` (`schema.version`) and one over the light pool (`limit.light_pool`); the Python test runs the same fixture through `studio_package_check`. Play check: the [limits play check](#rule-limits-bubble-up-together).
 
 ## PAR-REV decision (adopted by operator, 2026-12-17)
 

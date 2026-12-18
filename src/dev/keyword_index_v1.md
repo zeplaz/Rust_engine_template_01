@@ -38,7 +38,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 |:---|:---|:---|:---|:---|
 | Parity, readiness gate | Adopted | [parity plan](plan_engine_studio_parity_v1.md) | — | PAR-READY |
 | Studio ↔ engine loop map, capability map | Adopted, open | [parity gaps](plan_engine_studio_parity_v1.md#where-parity-breaks-today-2026-12-17-trace) | read-only | PAR-0 |
-| Package schema (`artist_bays_v1`), limits (storeys, light pool, masks) | Adopted | [parity slices](plan_engine_studio_parity_v1.md#slices) | `studio_package.rs` → `fn load(` | PAR-SCHEMA |
+| Package schema (`artist_bays_v1`), limits (storeys, light pool, masks) | Adopted | [PAR-SCHEMA decision](plan_engine_studio_parity_v1.md#par-schema-decision-adopted-by-operator-2026-12-17) | `studio_package.rs` → `fn load(` | PAR-SCHEMA |
 | Promote revisions (pinned, `rev_<n>/`, SHA-256 manifest) | Adopted (PAR-REV) | [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17) | `rust_engine_mcp/studio_promote.py` | PAR-REV |
 | Shared tag numbers fixture (power, workers, buffer) | Adopted, open | [parity slices](plan_engine_studio_parity_v1.md#slices) | `building_definitions.rs` `studio_*` fns | PAR-NUM |
 | Limits bubble up together (one source, same verdict every layer) | Adopted | [parity rule](plan_engine_studio_parity_v1.md#rule-limits-bubble-up-together) | `studio_package` crate (planned) | PAR-SCHEMA, PAR-PKG |
