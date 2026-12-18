@@ -46,6 +46,13 @@ line (stalls always log). Grep `hitch` in any run log. `PERF=1` adds the per-fra
 
 `sim_run_dump.json` is **counts only** — no `green`. The Python matrix is the verdict.
 
+`--scene studio` scores the Studio plot under the dump scene `StudioPlot`. The matrix
+skips rows that require open water, live vegetation, a seeded fire lifecycle, a starter HQ,
+an actively producing plant at the sample tick, a served freight network, or faction AI and
+combat. World, site, production totals, weather, and applicable tracking checks still run.
+The matrix uses `unless_scene` for these exclusions. Multi-run pass rates use only runs
+that scored the row.
+
 `*_live.json` writers are **off** (every profile). Do not treat fixture JSON as a run.
 
 ### PlayQuad + voxel view + weather + massing → score (V2 D3)

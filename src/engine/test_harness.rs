@@ -1696,7 +1696,7 @@ fn seed_playquad_ne_build_order_once(
         );
     }
 
-    let catalog = crate::construction::pilot_catalog::PilotCatalog::load_from_disk();
+    let catalog = crate::construction::pilot_catalog::PilotCatalog::shared();
     // Generic pick: grammar pilots first, then the rest; one site per catalog id.
     let mut pilots: Vec<&crate::construction::pilot_catalog::ResolvedPilotEntry> =
         catalog.grammar_pilots().collect();

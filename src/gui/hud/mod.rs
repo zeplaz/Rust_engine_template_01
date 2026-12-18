@@ -57,6 +57,7 @@ pub mod power_grid_copy;
 pub mod power_node_hover;
 pub mod context_tray_build_egui;
 pub mod growth_approve_panel;
+mod blueprint_presets;
 
 pub use dock_shell::{
     HudCommandShellLayout, HudDockShellPlugin, HudOverlayTrayState,
@@ -91,7 +92,6 @@ pub use context_tray::{
     collapse_context_tray_on_escape, ContextTrayBodyLine, ContextTrayBodyRoot, ContextTrayPlugin,
     ContextTrayToggleButton, ContextTrayToggleLabel,
     ContextTrayRoot, ContextTrayState, ContextTrayTab, ContextTrayTabButton, ContextTrayTabLabel,
-    LogisticsVehicleChip, LogisticsVehicleChipIcon, LogisticsVehicleChipLabel, LogisticsVehicleChipRow,
     ObjectivesTrayButton, CONTEXT_TRAY_BODY_H_PX, CONTEXT_TRAY_PEEK_BODY_H_PX, CONTEXT_TRAY_TAB_H_PX,
 };
 pub use layout::{
@@ -137,6 +137,7 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             AirDefenseSiteCardPlugin,
             AirThreatEdgePillsPlugin,
             blocked_haul::BlockedHaulPlugin,
+            blueprint_presets::BlueprintPresetsPlugin,
         ));
     }
 }

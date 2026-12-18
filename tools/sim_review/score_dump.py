@@ -37,15 +37,20 @@ def _build(dump: dict) -> str:
     return str(dump.get("build") or ("debug" if dump.get("debug", True) else "release"))
 
 
-def _scene_ok(row: dict, dump: dict) -> bool:
+def _skip_reason(row: dict, dump: dict) -> str | None:
     want_build = row.get("when_build")
     if want_build and _build(dump) not in want_build:
-        return False
+        return "scene / build filter"
     want = row.get("when_scene")
-    if not want:
-        return True
-    scene = ((dump.get("launch") or {}).get("test_scene")) or ""
-    return scene in want
+    excluded = row.get("unless_scene")
+    if not want and not excluded:
+        return None
+    scene = (dump.get("launch") or {}).get("test_scene") or ""
+    if want and scene not in want:
+        return "scene / build filter"
+    if excluded and scene in excluded:
+        return f"not applicable to {scene}"
+    return None
 
 
 def _eval_rule(rule: str, dump: dict) -> tuple[bool, str]:
@@ -134,9 +139,10 @@ def score(dump: dict, matrix: dict) -> dict:
     for row in matrix.get("rows") or []:
         rid = row.get("id", "?")
         note = row.get("note", "")
-        if not _scene_ok(row, dump):
+        skip_reason = _skip_reason(row, dump)
+        if skip_reason:
             skipped += 1
-            rows_out.append({"id": rid, "status": "skip", "note": "scene / build filter"})
+            rows_out.append({"id": rid, "status": "skip", "note": skip_reason})
             continue
         try:
             if "rule" in row:
@@ -419,11 +425,15 @@ def score_multi(dumps: list[dict], matrix: dict) -> dict:
     """Aggregate per-metric mean/stdev/min/max/n/stderr across dumps (T6)."""
     per_id: dict[str, list[float]] = {}
     pass_counts: dict[str, int] = {}
+    scored_counts: dict[str, int] = {}
     n = len(dumps)
     for dump in dumps:
         result = score(dump, matrix)
         for row in result.get("rows") or []:
             rid = str(row.get("id"))
+            if row.get("status") == "skip":
+                continue
+            scored_counts[rid] = scored_counts.get(rid, 0) + 1
             if row.get("status") == "pass":
                 pass_counts[rid] = pass_counts.get(rid, 0) + 1
             val = _as_float(row.get("actual"))
@@ -444,7 +454,7 @@ def score_multi(dumps: list[dict], matrix: dict) -> dict:
             "max": max(vals),
             "n": len(vals),
             "stderr": stderr,
-            "pass_rate": pass_counts.get(rid, 0) / n if n else 0.0,
+            "pass_rate": pass_counts.get(rid, 0) / scored_counts[rid],
         }
     return {
         "schema": "sim_review_multi_v1",
@@ -543,7 +553,8 @@ def main(argv: list[str] | None = None) -> int:
     (out / "dashboard.html").write_text(_html(result, dump), encoding="utf-8")
     print(result["summary"])
     for row in result["rows"]:
-        print(f"  {row['status']:4}  {row['id']:28}  {row.get('actual')}")
+        detail = row["note"] if row["status"] == "skip" else row.get("actual")
+        print(f"  {row['status']:4}  {row['id']:28}  {detail}")
     print(f"wrote {out / 'dashboard.html'}")
     return 0 if result["status"] == "pass" else 1
 

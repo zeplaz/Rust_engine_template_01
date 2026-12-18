@@ -171,6 +171,13 @@ fn footprint_from_entry(
 }
 
 impl PilotCatalog {
+    /// Process-wide immutable catalog. Asset load failures are retained in `load_errors`.
+    #[must_use]
+    pub fn shared() -> &'static Self {
+        static CATALOG: OnceLock<PilotCatalog> = OnceLock::new();
+        CATALOG.get_or_init(Self::load_from_disk)
+    }
+
     #[must_use]
     pub fn load_from_disk() -> Self {
         let mut catalog = Self::default();
@@ -298,7 +305,7 @@ pub fn load_site_zone_grid_cached(rel_path: &str) -> Option<SiteZoneGrid> {
 
 #[must_use]
 pub fn site_zone_grid_for_arch_dna_preset(preset: &str) -> Option<SiteZoneGrid> {
-    let catalog = PilotCatalog::load_from_disk();
+    let catalog = PilotCatalog::shared();
     let entry = catalog.by_arch_dna_preset(preset)?;
     let rel = entry.site_json_path.as_deref()?;
     load_site_zone_grid_cached(rel)

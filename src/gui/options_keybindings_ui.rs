@@ -226,7 +226,7 @@ fn slot_label(slot: BindingSlot) -> &'static str {
         BindingSlot::ToggleOptions => "Options / keybindings",
         BindingSlot::AiExplainability => "AI explainability",
         BindingSlot::CycleLogistics => "Cycle logistics focus",
-        BindingSlot::LogisticsTargets => "Logistics targets",
+        BindingSlot::LogisticsTargets => "Logistics",
         BindingSlot::ScenarioScriptPanel => "Scenario script",
         BindingSlot::CommandLeftStack => "Command left stack",
         BindingSlot::CycleBuildPlanningTool => "Cycle build tool",

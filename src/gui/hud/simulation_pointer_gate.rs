@@ -256,7 +256,6 @@ type PointerBlockingPanelRoots = Or<(
     With<crate::gui::ai_explainability_ui::AiExplainabilityBevyRoot>,
     With<crate::gui::options_keybindings_ui::KeybindingsBevyRoot>,
     With<crate::gui::logistics_orders_panel::LogisticsOrdersBevyRoot>,
-    With<crate::gui::logistics_targets_panel::LogisticsTargetsBevyRoot>,
     With<crate::gui::world_presentation_mode::WorldPresentationToggleRoot>,
     With<crate::gui::front_controls::FrontSelectionPanelRoot>,
     With<crate::gui::hud::sim_build_picker_panel::SimBuildPickerPanelRoot>,

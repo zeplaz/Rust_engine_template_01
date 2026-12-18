@@ -5,7 +5,7 @@ use std::path::Path;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::construction::building_definitions::BuildingDefinitionRegistry;
+use crate::construction::building_definitions::{studio_variant_base_id, BuildingDefinitionRegistry};
 use crate::construction::{parametric_placement_snapshot, FootprintMatrix};
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::io::save::manifest::OverlaySnapshotRef;
@@ -42,6 +42,10 @@ pub struct SavedConstructionSite {
     pub quarter_turns: Option<u8>,
     #[serde(default)]
     pub mirror_x: bool,
+    /// Occupied offsets in world orientation for a non-rectangular placement.
+    /// Keep these across subsequent saves even after a variant disappears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occupied_offsets: Option<Vec<(u32, u32)>>,
     pub concrete_required: f32,
     pub steel_required: f32,
     pub fuel_required: f32,
@@ -63,22 +67,44 @@ impl SavedConstructionSite {
             width: self.footprint_w.max(1),
             depth: self.footprint_d.max(1),
         };
+        let mut catalog_id = self.catalog_id.as_deref();
+        if let (Some(registry), Some(id)) = (catalog, catalog_id) {
+            if registry.get(id).is_none() {
+                if let Some(base) = studio_variant_base_id(id).filter(|base| registry.get(base).is_some()) {
+                    catalog_id = Some(base);
+                }
+            }
+        }
         let placement = self.quarter_turns.map(|turns| {
             let turns = turns % 4;
-            let definition = self.catalog_id.as_deref().and_then(|id| catalog?.get(id));
+            let definition = catalog_id.and_then(|id| catalog?.get(id));
             let (width, depth) = if turns % 2 == 0 {
                 (footprint.width, footprint.depth)
             } else {
                 (footprint.depth, footprint.width)
             };
             let fallback;
-            let (matrix, family) = if let Some(definition) = definition.filter(|d| (d.footprint.width, d.footprint.depth) == (width, depth)) {
-                (&definition.footprint, definition.family)
+            let family = definition.map(|d| d.family).unwrap_or_default();
+            let matrix = if let Some(definition) = definition.filter(|d| {
+                self.occupied_offsets.is_none() && catalog_id == self.catalog_id.as_deref()
+                    && (d.footprint.width, d.footprint.depth) == (width, depth)
+            }) {
+                &definition.footprint
             } else {
                 fallback = FootprintMatrix::from_size(width, depth, true);
-                (&fallback, Default::default())
+                &fallback
             };
-            parametric_placement_snapshot(matrix, family, origin, turns, self.mirror_x, None)
+            let mut placement = parametric_placement_snapshot(matrix, family, origin, turns, self.mirror_x, None);
+            if let Some(offsets) = &self.occupied_offsets {
+                let occupied: std::collections::HashSet<_> = offsets.iter().copied().collect();
+                let cells: Vec<_> = placement.weights.iter().copied().filter(|(tile, _)| {
+                    occupied.contains(&(tile.x as u32 - origin.x, tile.y as u32 - origin.z))
+                }).collect();
+                if !cells.is_empty() && cells.len() == offsets.len() {
+                    placement.weights = cells;
+                }
+            }
+            placement
         });
         CommitConstructionSiteEvent {
             site_id: SiteId(self.site_id),
@@ -87,7 +113,7 @@ impl SavedConstructionSite {
             origin,
             footprint,
             layer: parse_layer(&self.layer),
-            catalog_id: self.catalog_id.clone(),
+            catalog_id: catalog_id.map(str::to_owned),
             placement,
             start_built: parse_site_phase(&self.phase).is_built(),
         }
@@ -134,6 +160,13 @@ impl ConstructionSitesOverlaySnapshot {
                 catalog_id: def.map(|d| d.catalog_id.clone()),
                 quarter_turns: placement.map(|placement| placement.rotation_quarter_turns),
                 mirror_x: placement.is_some_and(|placement| placement.mirror_x),
+                occupied_offsets: placement.and_then(|p| {
+                    (p.weights.len() < width as usize * depth as usize).then(|| {
+                        p.weights.iter().map(|(tile, _)| {
+                            ((tile.x - origin.x) as u32, (tile.y - origin.y) as u32)
+                        }).collect()
+                    })
+                }),
                 concrete_required: m.concrete_required,
                 steel_required: m.steel_required,
                 fuel_required: m.fuel_required,
@@ -281,8 +314,15 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
         bevy::log::warn!(target: "save::sites", "bad overlay {}", path.display());
         return;
     };
+    let mut missing = std::collections::HashSet::new();
     for row in &snap.sites {
-        commits.write(row.commit_event(catalog.as_deref()));
+        let commit = row.commit_event(catalog.as_deref());
+        if let (Some(id), Some(base)) = (&row.catalog_id, &commit.catalog_id) {
+            if id != base && missing.insert(id) {
+                warn!(target: "save::sites", "missing variant {id}, restoring {base} with saved footprint");
+            }
+        }
+        commits.write(commit);
         if let Some(book) = book.as_mut() {
             book.by_site.insert(
                 SiteId(row.site_id),
@@ -321,8 +361,7 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
 mod tests {
     use super::*;
 
-    #[test]
-    fn placement_roundtrips_all_rotations_and_defaults_legacy_rows() {
+    fn legacy_row() -> SavedConstructionSite {
         let legacy = r#"(
             site_id: 7, archetype: "Factory", phase: "Operational",
             operational_readiness: 1.0, origin_x: 10, origin_z: 20,
@@ -332,9 +371,94 @@ mod tests {
             delivered_fuel: 0.0, delivered_machinery: 0.0, consumed_concrete: 0.0,
             consumed_steel: 0.0, consumed_fuel: 0.0, consumed_machinery: 0.0,
         )"#;
-        let mut row: SavedConstructionSite = ron::from_str(legacy).unwrap();
+        ron::from_str(legacy).unwrap()
+    }
+
+    #[test]
+    fn variant_roundtrip_preserves_occupied_cells_when_package_is_removed() {
+        use crate::construction::building_definitions::{
+            default_buildings_dir, load_building_definitions_from_dir,
+        };
+        let mut catalog = load_building_definitions_from_dir(default_buildings_dir());
+        let base = "aluminum_alumina_refinery";
+        for (name, width, depth) in [("compact", 2, 3), ("wide", 5, 4)] {
+            let id = format!("{base}.{name}");
+            let mut def = catalog.get(base).unwrap().clone();
+            def.id = id.clone();
+            def.footprint = FootprintMatrix::from_size(width, depth, true);
+            def.footprint.cells[1] = 0;
+            catalog.by_id.insert(id.clone(), def);
+            let mut row = legacy_row();
+            row.footprint_w = depth;
+            row.footprint_d = width;
+            row.quarter_turns = Some(1);
+            row.mirror_x = true;
+            row.catalog_id = Some(id.clone());
+            let commit = row.commit_event(Some(&catalog));
+            let expected = commit.placement.as_ref().unwrap().weights.clone();
+            assert_eq!(expected.len(), (width * depth - 1) as usize);
+            let mut world = World::new();
+            world.spawn((
+                ConstructionSite {
+                    site_id: commit.site_id.0,
+                    owner: commit.owner,
+                    archetype: commit.archetype,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                SiteFootprint {
+                    tiles: (10..10 + depth as i32)
+                        .flat_map(|x| (20..20 + width as i32).map(move |z| IVec2::new(x, z)))
+                        .collect(),
+                    layer: commit.layer,
+                },
+                BuildingDefinitionRef { catalog_id: id.clone() },
+                PlannedSite {
+                    site_id: commit.site_id,
+                    archetype: commit.archetype,
+                    origin: commit.origin,
+                    footprint: commit.footprint,
+                    layer: commit.layer,
+                    catalog_id: commit.catalog_id,
+                    placement: commit.placement,
+                },
+            ));
+            let mut query = bevy::ecs::system::SystemState::<Query<(
+                &ConstructionSite,
+                &SiteFootprint,
+                Option<&BuildingDefinitionRef>,
+                Option<&SiteResourceManifest>,
+                Option<&PlannedSite>,
+            )>>::new(&mut world);
+            let saved = ConstructionSitesOverlaySnapshot::capture(&query.get(&world).unwrap());
+            let text = ron::to_string(&saved).unwrap();
+            let loaded: ConstructionSitesOverlaySnapshot = ron::from_str(&text).unwrap();
+            for expected_id in [id.as_str(), base] {
+                let restored = loaded.sites[0].commit_event(Some(&catalog));
+                assert_eq!(restored.catalog_id.as_deref(), Some(expected_id));
+                assert_eq!((restored.footprint.width, restored.footprint.depth), (depth, width));
+                assert_eq!(restored.placement.unwrap().weights, expected);
+                catalog.by_id.remove(&id);
+            }
+        }
+    }
+
+    #[test]
+    fn placement_roundtrips_all_rotations_and_defaults_legacy_rows() {
+        let mut row = legacy_row();
         assert!(row.commit_event(None).placement.is_none());
         assert!(!row.mirror_x);
+        let legacy_commit = row.commit_event(None);
+        let legacy_site = PlannedSite {
+            site_id: legacy_commit.site_id,
+            archetype: legacy_commit.archetype,
+            origin: legacy_commit.origin,
+            footprint: legacy_commit.footprint,
+            layer: legacy_commit.layer,
+            catalog_id: legacy_commit.catalog_id,
+            placement: legacy_commit.placement,
+        };
+        assert_eq!(legacy_site.rotation_quarter_turns(), 0);
 
         let mut world = World::new();
         let mut query = bevy::ecs::system::SystemState::<Query<(

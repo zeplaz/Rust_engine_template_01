@@ -298,7 +298,7 @@ pub fn publish_power_attach_book_system(
         let def = def_ref
             .zip(defs.registry.as_deref())
             .and_then(|(r, reg)| reg.get(r.catalog_id.as_str()));
-        let role = def.and_then(|def| UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role));
+        let role = def.and_then(|def| UtilityInfrastructureRole::resolve(def.base_catalog_id.as_str(), def.utility_role));
         let bridge = role.is_some_and(|r| r != UtilityInfrastructureRole::PowerPlant);
         // A knocked-out sub/xfmr stops conducting across its yard (PG-6).
         let knocked_out = bridge && ids.iter().any(|id| destroyed.contains(id));

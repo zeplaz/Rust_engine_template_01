@@ -120,3 +120,53 @@ def test_power_review_reads_game_load_not_markers(tmp_path):
     export_plan(replace(painted, catalog_id="abm_site_v1"), out)
     layout = json.loads((out/"building_bays.json").read_text(encoding="utf-8"))
     assert layout["power_review"]["load_mw"] == review["load_mw"]
+
+
+def test_clear_brush_erases_a_bay_and_marks_built_ones():
+    from rust_engine_mcp import study_equipment as se
+    from rust_engine_mcp.design_study import Study
+    s = Study(shape="Block", width=8, depth=6, floors=3, catalog_id="industrial_fuel_refinery")
+    s = paint_bay(s, 1, 1, "Vent")
+    s = paint_bay(s, 1, 1, "Storage")
+    s = paint_bay(s, 1, 1, "Clear")
+    assert s.features == ((1, 1, "Clear"),) and s.zones == ()
+    assert paint_bay(s, 1, 1, "Clear", remove=True).features == ()
+    # Open bay: courtyard fill and the equipment piece over it go; no mark, no refusal.
+    s = replace(s, edits=tuple((x, y, 0) for x in range(8) for y in range(3, 6)))
+    s = paint_bay(s, 2, 4, "Paved")
+    s = paint_bay(s, 4, 3, se.BRUSH_PREFIX + "flare_stack")
+    s = paint_bay(paint_bay(s, 2, 4, "Clear"), 4, 3, "Clear")
+    assert s.yard == () and s.equipment == ()
+    assert (2, 4, "Clear") not in s.features
+
+
+def test_generated_designs_vary_and_plants_get_their_units():
+    from rust_engine_mcp.study_plan import catalog_building
+    from rust_engine_mcp.study_variants import generate_design
+    from rust_engine_mcp import study_equipment as se
+    _, s, _ = catalog_building("industrial_fuel_refinery")
+    designs = [generate_design(s, seed) for seed in range(6)]
+    assert generate_design(s, 3) == designs[3]  # same seed, same design
+    assert len({(d.shape, d.floors, d.surface.material) for d in designs}) >= 4
+    for d in designs:
+        assert (d.width, d.depth, d.catalog_id) == (s.width, s.depth, s.catalog_id)
+        assert se.review(d) == []  # every generated unit fits
+        assert not se.summary(d)["missing"], se.summary(d)
+    plain = generate_design(lab.Study(shape="Block", width=8, depth=6, floors=3), 1)
+    assert plain.equipment == () and plain.floors >= 3  # no kit family: commercial profile, no units
+
+
+def test_compact_refinery_search_is_deterministic_and_explains_impossible_plots():
+    from rust_engine_mcp import study_equipment as se, study_variants as sv
+
+    compact = lab.Study(shape="Block", width=8, depth=8, catalog_id="industrial_fuel_refinery")
+    for seed in range(20):
+        candidate = sv.generate_design(compact, seed)
+        assert candidate == sv.generate_design(compact, seed)
+        assert se.review(candidate) == []
+        assert not se.summary(candidate)["missing"]
+
+    tiny = replace(compact, width=2, depth=2)
+    candidate = sv.generate_design(tiny, 0)
+    assert se.summary(candidate)["missing"]
+    assert "Required units without a valid placement" in sv.describe(candidate)

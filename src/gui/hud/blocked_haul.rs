@@ -1,4 +1,4 @@
-//! FEAT-11 Blocked hauls: the Logistics tray tab names where hauls are blocked and suggests a
+//! FEAT-11 Blocked hauls: the Logistics drawer names where hauls are blocked and suggests a
 //! reroute only while the logistics predicate [`reroute_recommended`] agrees.
 //!
 //! A brief peak never prompts: the predicate must hold for [`BLOCKED_HOLD_S`] of sim time. The
@@ -16,8 +16,6 @@
 
 use bevy::prelude::*;
 
-use super::context_tray::{ContextTrayBodyLine, ContextTrayState, ContextTrayTab};
-use super::live_data::HudInfoLiveData;
 use crate::economy::logistics::orders::plugin::LogisticsOrdersSnapshotRes;
 use crate::economy::logistics::LogisticsDiagnostics;
 use crate::gui::ui_gates::in_simulation_or_editor;
@@ -165,7 +163,7 @@ fn spot_label(spot: Option<&BlockedSpot>) -> String {
     }
 }
 
-/// Tray line for the current phase; `None` while clear or only watching.
+/// Logistics notice for the current phase; `None` while clear or only watching.
 #[must_use]
 pub fn format_blocked_haul_line(p: &BlockedHaulPrompt) -> Option<String> {
     if !p.available {
@@ -173,10 +171,8 @@ pub fn format_blocked_haul_line(p: &BlockedHaulPrompt) -> Option<String> {
     }
     match p.phase {
         BlockedHaulPhase::Prompt { .. } => Some(format!(
-            "HAULS BLOCKED · {}\ncongestion {:.2} + damage {:.2} · reroute recommended",
-            spot_label(p.spot.as_ref()),
-            p.congestion,
-            p.edge_damage
+            "Hauls blocked · {} · reroute recommended",
+            spot_label(p.spot.as_ref())
         )),
         BlockedHaulPhase::Recovering { .. } if p.delivered_since_prompt == 0 => Some(format!(
             "hauls easing · {} · no deliveries yet",
@@ -188,20 +184,6 @@ pub fn format_blocked_haul_line(p: &BlockedHaulPrompt) -> Option<String> {
         )),
         BlockedHaulPhase::Clear | BlockedHaulPhase::Watching { .. } => None,
     }
-}
-
-/// Logistics tray body: the base readout plus the blocked-haul line when one applies.
-#[must_use]
-pub fn format_logistics_tray_body(live: &HudInfoLiveData, prompt: Option<&BlockedHaulPrompt>) -> String {
-    let mut body = format!(
-        "LOGISTICS  ·  congest {:.2}\nstock {:.2}\ntransport edges {}",
-        live.logistics_congestion, live.logistics_stockpile, live.transport_edges
-    );
-    if let Some(line) = prompt.and_then(format_blocked_haul_line) {
-        body.push('\n');
-        body.push_str(&line);
-    }
-    body
 }
 
 /// The road that scores worst on the predicate inputs: `(edge, congestion 0..1, damage 0..1)`.
@@ -273,31 +255,13 @@ pub fn track_blocked_haul_system(
     prompt.step(&sample);
 }
 
-fn sync_logistics_tray_body_system(
-    tray: Res<ContextTrayState>,
-    live: Option<Res<HudInfoLiveData>>,
-    prompt: Option<Res<BlockedHaulPrompt>>,
-    mut body_q: Query<&mut Text, With<ContextTrayBodyLine>>,
-) {
-    if tray.active_tab != ContextTrayTab::Logistics {
-        return;
-    }
-    let Some(live) = live.as_deref() else { return };
-    let body = format_logistics_tray_body(live, prompt.as_deref());
-    for mut text in &mut body_q {
-        crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
-    }
-}
-
 pub struct BlockedHaulPlugin;
 
 impl Plugin for BlockedHaulPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockedHaulPrompt>().add_systems(
             Update,
-            (track_blocked_haul_system, sync_logistics_tray_body_system)
-                .chain()
-                .run_if(in_simulation_or_editor),
+            track_blocked_haul_system.run_if(in_simulation_or_editor),
         );
     }
 }
@@ -444,13 +408,5 @@ mod tests {
         assert!(!spot.proof);
     }
 
-    #[test]
-    fn tray_body_keeps_the_base_readout() {
-        let live = HudInfoLiveData { logistics_congestion: 0.7, transport_edges: 12, ..Default::default() };
-        let p = run(&[at(0.0, 0.7, 0.6, 0), at(31.0, 0.7, 0.6, 0)]);
-        let body = format_logistics_tray_body(&live, Some(&p));
-        assert!(body.starts_with("LOGISTICS  ·  congest 0.70"));
-        assert!(body.contains("transport edges 12"));
-        assert!(body.contains("HAULS BLOCKED"));
-    }
+
 }

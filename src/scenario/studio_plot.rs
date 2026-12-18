@@ -926,6 +926,89 @@ mod tests {
     /// The Studio's default refinery run: 5 × 4 tiles, half turn (no axis swap).
     const REFINERY: (u32, u32) = (5, 4);
 
+    #[test]
+    fn studio_plot_commits_rotated_copies_and_separate_feeds() {
+        use crate::construction::building_definitions::{
+            default_buildings_dir, load_building_definitions_from_dir,
+        };
+        use crate::strategic::CommitConstructionSiteEvent;
+
+        let catalog_id = "aluminum_alumina_refinery";
+        let mut app = App::new();
+        app.insert_resource(StudioPlotScene {
+            stamp: 1,
+            catalog_id: Some(catalog_id.into()),
+            footprint: REFINERY,
+            quarter_turns: 1,
+            ..Default::default()
+        })
+        .insert_resource(load_building_definitions_from_dir(default_buildings_dir()))
+        .init_resource::<crate::systems::sim_control::TimeOfDayRequest>()
+        .add_message::<CommitConstructionSiteEvent>()
+        .add_message::<PowerLineRequest>()
+        .add_systems(Update, seed_studio_plot_sites_system);
+        app.update();
+
+        let commits: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<CommitConstructionSiteEvent>>()
+            .drain()
+            .collect();
+        let lines: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<PowerLineRequest>>()
+            .drain()
+            .collect();
+        assert_eq!(commits.len(), 7);
+        assert_eq!(lines.len(), 2);
+        let slots = plot_slots((REFINERY.1, REFINERY.0), PLOT_SIDE);
+        for (slot, origin) in slots.into_iter().skip(1) {
+            let copy = commits
+                .iter()
+                .find(|commit| commit.origin == origin)
+                .unwrap();
+            assert_eq!(copy.catalog_id.as_deref(), Some(catalog_id));
+            assert_eq!(copy.start_built, slot != PlotSlot::UnderConstruction);
+            assert_eq!((copy.footprint.width, copy.footprint.depth), (4, 5));
+            assert_eq!(copy.placement.as_ref().unwrap().rotation_quarter_turns, 1);
+
+            let feed = match slot {
+                PlotSlot::Served => Some("gas_turbine_cc"),
+                PlotSlot::Brownout => Some("wind_turbine_class_iii"),
+                _ => None,
+            };
+            let matching_lines: Vec<_> = lines
+                .iter()
+                .filter(|line| {
+                    let load = line.points_m[0] / TILE_METRES_GAMEPLAY;
+                    load.x >= (origin.x + copy.footprint.width - 1) as f32
+                        && load.x < (origin.x + copy.footprint.width + 1) as f32
+                        && load.y >= origin.z as f32
+                        && load.y < (origin.z + copy.footprint.depth) as f32
+                })
+                .collect();
+            assert_eq!(
+                matching_lines.len(),
+                usize::from(feed.is_some()),
+                "{slot:?}"
+            );
+            if let Some(feed) = feed {
+                let plant = commits
+                    .iter()
+                    .find(|commit| commit.catalog_id.as_deref() == Some(feed))
+                    .unwrap();
+                assert!(plant.start_built);
+                assert!(plant.placement.is_some());
+                let line = matching_lines[0];
+                assert_eq!(line.source, PowerLineSource::Prebuilt);
+                assert_eq!(line.voltage, VoltageClass::High);
+                let plant_end = line.points_m[1] / TILE_METRES_GAMEPLAY;
+                assert!((plant_end.x - plant.origin.x as f32).abs() < 0.1);
+                assert_eq!(plant_end.y, plant.origin.z as f32 + 0.5);
+            }
+        }
+    }
+
     fn strike_app(
         strike: Option<StudioPlotStrike>,
         phase: crate::strategic::SiteConstructionPhase,

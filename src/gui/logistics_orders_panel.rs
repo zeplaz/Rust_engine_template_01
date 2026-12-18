@@ -1,28 +1,34 @@
 //! Logistics orders panel — Bevy UI for standing lines / one-off runs
 //! (PLAN-LOGISTICS-ORDERS-v1 §6). Presentation only: reads [`LogisticsOrdersSnapshotRes`],
-//! writes [`LogisticsOrderRequest`]. Toggle: **Shift + logistics-targets key** (default Shift+F6).
+//! writes [`LogisticsOrderRequest`]. F6 toggles the drawer; Shift+F6 opens the order form.
 //!
 //! Every button carries a [`PanelAction`]; [`apply_panel_action`] is the single pure funnel from
-//! a click to draft edits / [`LogisticsOrderCommand`]s, so the whole command path is headless-testable.
+//! a widget activation to draft edits / [`LogisticsOrderCommand`]s, so the whole command path is headless-testable.
 
 use std::hash::{Hash, Hasher};
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
+use bevy::ecs::system::ParamSet;
 use crate::gui::DeprecatedInteraction;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy::ui_widgets::Button;
+use bevy::window::PrimaryWindow;
+use bevy::ui_widgets::{Activate, Button};
+use bevy::input_focus::{FocusCause, InputFocus};
 use bevy::ui::{FocusPolicy, RelativeCursorPosition};
 
 use crate::economy::logistics::orders::{
-    best_source_for, suggest_lines_for_unserved, AdvisorGap, CargoClassMask, CargoKind,
+    best_source_for, suggest_lines_for_unserved, AdvisorGap, CargoKind,
     ConsumerKind, DemandHealth, DemandRow, LogisticsOrderCommand, LogisticsOrderRequest,
     LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OrderId, OrderRow, OrderStatus, OwnerId,
     Priority, SiteId, SiteRole, SiteRow, site_priority_share, SITE_PRIORITY_DEFAULT,
     SITE_PRIORITY_MAX, SITE_PRIORITY_MIN,
 };
 use crate::gui::input_bindings::InputBindings;
-use crate::gui::panel_presence::PanelPresence;
+use crate::gui::hud::blocked_haul::{BlockedHaulPrompt, format_blocked_haul_line};
+use crate::gui::hud::{ContextTrayTab, ContextTrayTabButton};
+use crate::gui::logistics_focus::HudLogisticsFocus;
+use crate::entities::production::core::LogisticsSiteRoot;
 use crate::gui::style::widgets::{button_colors, UiButton, UiButtonLabel, UiButtonVariant};
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::ui_gates::in_simulation_or_editor;
@@ -37,11 +43,11 @@ const LIST_CAP: usize = 40;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OrdersTab {
-    /// Order form (the default: players come here to issue orders).
-    #[default]
     New,
     Runs,
     Lines,
+    /// Start with the supply problems the player can act on.
+    #[default]
     Demands,
     Fleet,
     Sites,
@@ -107,18 +113,23 @@ pub struct LogisticsOrdersPanelState {
     pub show_finished: bool,
     /// Keep order routes on the map while the panel is closed.
     pub always_show_routes: bool,
-    /// Dev seeding (Sites tab): amount added per click.
-    pub seed_amount: u32,
     /// Mirror of `AutoSupplyPolicy::enabled(draft.owner)` (the policy resource is the authority).
     pub auto_supply: bool,
 }
 
 impl LogisticsOrdersPanelState {
-    fn seed(&self) -> u32 {
-        if self.seed_amount == 0 {
-            100
+    pub(crate) fn toggle(&mut self, section: Option<OrdersTab>) {
+        if let Some(section) = section {
+            self.visible = !self.visible || self.tab != section;
+            self.tab = section;
         } else {
-            self.seed_amount
+            self.visible = !self.visible;
+        }
+    }
+
+    pub(crate) fn close(&mut self) {
+        if self.visible {
+            self.visible = false;
         }
     }
 
@@ -362,17 +373,17 @@ fn priority_cycle(p: Priority) -> Priority {
     }
 }
 
-/// Order rows of one kind that still need the player's attention (waiting / starving).
+/// Waiting orders and stockouts for the owner shown in the Logistics drawer.
 #[must_use]
-pub fn attention_count(snap: &LogisticsOrdersSnapshot) -> usize {
+pub fn attention_count(snap: &LogisticsOrdersSnapshot, owner: OwnerId) -> usize {
     snap.orders
         .iter()
-        .filter(|o| matches!(o.status, OrderStatus::Waiting(_)))
+        .filter(|o| o.owner == owner && matches!(o.status, OrderStatus::Waiting(_)))
         .count()
         + snap
             .demands
             .iter()
-            .filter(|d| d.health == DemandHealth::Starving)
+            .filter(|d| d.owner == owner && d.health == DemandHealth::Starving)
             .count()
 }
 
@@ -443,32 +454,6 @@ fn stock_of<'a>(site: &'a SiteRow, cargo: &str) -> Option<&'a crate::economy::lo
     site.stock.iter().find(|r| r.cargo == cargo)
 }
 
-/// Vehicles the Fleet tab can add for development.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DevVehicle {
-    Truck,
-    Tanker,
-    TroopCarrier,
-}
-
-impl DevVehicle {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Truck => "+ truck",
-            Self::Tanker => "+ tanker",
-            Self::TroopCarrier => "+ troop carrier",
-        }
-    }
-
-    const fn spec(self) -> (CargoClassMask, u32, f32) {
-        match self {
-            Self::Truck => (CargoClassMask::FREIGHT, 10, 12.0),
-            Self::Tanker => (CargoClassMask::TANKER, 20, 11.0),
-            Self::TroopCarrier => (CargoClassMask::TROOP, 12, 15.0),
-        }
-    }
-}
-
 /// Everything a panel button can do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PanelAction {
@@ -499,11 +484,9 @@ pub enum PanelAction {
         cargo: String,
         kind: DraftKind,
     },
-    SeedDelta(i32),
-    AddStock(SiteId),
-    AddVehicle(DevVehicle),
     /// Set a site's delivery priority (clamped to 1..=15 by the sim).
     SitePriority(SiteId, u8),
+    TrackSite(Entity),
 }
 
 fn step(value: u32, delta: i32, min: u32, max: u32) -> u32 {
@@ -541,7 +524,8 @@ pub fn apply_panel_action(
 ) -> Vec<LogisticsOrderCommand> {
     let mut out = Vec::new();
     match action {
-        PanelAction::Close => state.visible = false,
+        PanelAction::Close => state.close(),
+        PanelAction::TrackSite(_) => {},
         PanelAction::Tab(t) => state.tab = t,
         PanelAction::Kind(k) => state.draft.kind = k,
         PanelAction::Source(id) => {
@@ -632,43 +616,25 @@ pub fn apply_panel_action(
                 None => state.fail("demand no longer exists"),
             }
         }
-        PanelAction::SeedDelta(d) => state.seed_amount = step(state.seed(), d, 1, 100_000),
-        PanelAction::AddStock(site) => {
-            let cargo = state.draft.cargo.trim().to_string();
-            if cargo.is_empty() {
-                state.fail("pick a cargo to seed");
-            } else {
-                let amount = state.seed();
-                state.ok(format!("seeded {amount} {cargo}"));
-                out.push(LogisticsOrderCommand::AddStock {
-                    site,
-                    cargo: CargoKind::new(cargo),
-                    amount,
-                });
-            }
-        }
-        PanelAction::AddVehicle(kind) => {
-            match snap.sites_of(state.draft.owner, SiteRole::Depot).next() {
-                Some(home) => {
-                    let (class_mask, capacity_units, speed_mps) = kind.spec();
-                    state.ok(format!("added {} at {}", kind.label().trim_start_matches("+ "), home.name));
-                    out.push(LogisticsOrderCommand::AddVehicle {
-                        owner: state.draft.owner,
-                        home: home.id,
-                        class_mask,
-                        capacity_units,
-                        speed_mps,
-                    });
-                }
-                None => state.fail("no depot to host a vehicle"),
-            }
-        }
+
     }
     out
 }
 
 #[derive(Component)]
 pub struct LogisticsOrdersBevyRoot;
+
+#[derive(Component)]
+struct OrdersPanelContent;
+
+#[derive(Component)]
+struct OrdersPanelScroll;
+
+#[derive(Component)]
+struct OrdersPanelHaulNotice;
+
+#[derive(Component)]
+struct OrdersPanelSitePicker;
 
 /// A panel button; clicking sends its [`PanelAction`] through [`apply_panel_action`].
 #[derive(Component, Clone, Debug, PartialEq)]
@@ -696,16 +662,20 @@ impl Plugin for LogisticsOrdersPanelPlugin {
             .resource_mut::<crate::economy::logistics::orders::AutoSupplyPolicy>()
             .player_default = false;
         app.init_resource::<LogisticsOrdersPanelState>()
+            .init_resource::<HudLogisticsFocus>()
+            .add_observer(activate_logistics_order_action)
             .add_systems(
                 Update,
                 // Clicks before the rebuild: a rebuild respawns the buttons, which would eat a
                 // press that landed this frame.
                 (
                     toggle_logistics_orders_panel,
-                    logistics_orders_panel_clicks,
                     sync_auto_supply_mirror,
                     sync_logistics_orders_bevy_panel,
                     logistics_orders_panel_scroll,
+                    position_orders_panel,
+                    sync_orders_haul_notice,
+                    sync_orders_site_picker,
                 )
                     .chain()
                     .run_if(in_simulation_or_editor),
@@ -717,10 +687,14 @@ fn toggle_logistics_orders_panel(
     keys: Res<ButtonInput<KeyCode>>,
     bindings: Res<InputBindings>,
     mut state: ResMut<LogisticsOrdersPanelState>,
+    mut tray: Option<ResMut<crate::gui::hud::context_tray::ContextTrayState>>,
 ) {
-    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-    if shift && keys.just_pressed(bindings.toggle_logistics_targets_panel) {
-        state.visible = !state.visible;
+    if keys.just_pressed(bindings.toggle_logistics_targets_panel) {
+        let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        state.toggle(shift.then_some(OrdersTab::New));
+        if let Some(tray) = tray.as_mut() {
+            tray.panel_state.collapse_unpinned();
+        }
     }
 }
 
@@ -805,7 +779,7 @@ fn label(parent: &mut ChildSpawnerCommands<'_>, look: &Look, text: impl Into<Str
 }
 
 fn heading(parent: &mut ChildSpawnerCommands<'_>, look: &Look, text: &str) {
-    label(parent, look, format!("── {text} ──"), look.p.bevy_accent_terminal());
+    label(parent, look, text, look.p.bevy_accent_terminal());
 }
 
 #[derive(Clone, Copy)]
@@ -835,7 +809,7 @@ fn button(
             state,
             Button,
             Node {
-                padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
+                padding: UiRect::axes(Val::Px(8.0), Val::Px(4.0)),
                 border: UiRect::all(Val::Px(1.0)),
                 ..default()
             },
@@ -955,27 +929,14 @@ fn build_header(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Logist
             r,
             look,
             format!(
-                "Logistics orders · attention {} · fleet {} free / {}",
-                attention_count(snap),
+                "{} need attention · {} of {} vehicles available",
+                attention_count(snap, state.draft.owner),
                 fleet.free,
                 fleet.total
             ),
             look.text_color(),
         );
-        button(r, look, "x", PanelAction::Close, BtnStyle::Act);
     });
-    label(
-        root,
-        look,
-        format!(
-            "Draft: {:?} · {} → {} · {}",
-            state.draft.kind,
-            site_label(snap, state.draft.source),
-            site_label(snap, state.draft.sink),
-            state.draft.cargo
-        ),
-        look.muted(),
-    );
     if let Some(err) = &state.last_error {
         label(root, look, format!("! {err}"), look.danger());
     }
@@ -991,24 +952,23 @@ fn build_tabs(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Logistic
     let live = |standing: bool| {
         snap.orders
             .iter()
-            .filter(|o| o.standing == standing && !o.status.is_terminal())
+            .filter(|o| o.owner == state.draft.owner && o.standing == standing && !o.status.is_terminal())
             .count()
     };
     let starving = snap
         .demands
         .iter()
-        .filter(|d| d.health == DemandHealth::Starving)
+        .filter(|d| d.owner == state.draft.owner && d.health == DemandHealth::Starving)
         .count();
     let demands = if starving > 0 {
-        format!("Demands ({starving}!)")
+        format!("Supply needs ({starving} urgent)")
     } else {
-        format!("Demands ({})", snap.demands.len())
+        "Supply needs".to_string()
     };
     let tabs = [
-        (OrdersTab::New, "New order".to_string()),
-        (OrdersTab::Runs, format!("Runs ({})", live(false))),
-        (OrdersTab::Lines, format!("Lines ({})", live(true))),
         (OrdersTab::Demands, demands),
+        (OrdersTab::Runs, format!("Deliveries ({})", live(false))),
+        (OrdersTab::Lines, format!("Supply lines ({})", live(true))),
         (OrdersTab::Fleet, "Fleet".to_string()),
         (OrdersTab::Sites, "Sites".to_string()),
         (OrdersTab::Priorities, "Priorities".to_string()),
@@ -1022,6 +982,10 @@ fn build_tabs(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Logistic
 
 fn build_new_order(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &LogisticsOrdersPanelState, snap: &LogisticsOrdersSnapshot) {
     let draft = &state.draft;
+    if draft.source.is_some() || draft.sink.is_some() {
+        label(root, look, format!("{} → {}", site_label(snap, draft.source), site_label(snap, draft.sink)),
+            look.text_color());
+    }
     wrap_row(root, |r| {
         button(r, look, "Supply line", PanelAction::Kind(DraftKind::Line), BtnStyle::Pick(draft.kind == DraftKind::Line));
         button(r, look, "Supply run", PanelAction::Kind(DraftKind::Run), BtnStyle::Pick(draft.kind == DraftKind::Run));
@@ -1049,7 +1013,7 @@ fn build_new_order(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Log
             Some(r) => format!("{} · {} {}", s.name, r.on_hand, r.unit),
             None => format!("{} · no {cargo}", s.name),
         },
-        "no depot or plant holds stock — seed one on the Sites tab",
+        "No depot or plant has stock available.",
     );
     let sinks = sink_sites(snap, draft.owner, draft.source);
     site_pick_row(
@@ -1194,7 +1158,8 @@ fn build_orders_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Lo
         PanelAction::ToggleShowFinished,
         BtnStyle::Pick(state.show_finished),
     );
-    let rows = visible_orders(snap, standing, state.show_finished);
+    let mut rows = visible_orders(snap, standing, state.show_finished);
+    rows.retain(|row| row.owner == state.draft.owner);
     if rows.is_empty() {
         label(
             root,
@@ -1213,9 +1178,10 @@ fn build_orders_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Lo
 }
 
 fn build_demands_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &LogisticsOrdersPanelState, snap: &LogisticsOrdersSnapshot) {
-    heading(root, look, "Demands");
-    if snap.demands.is_empty() {
-        label(root, look, "No site publishes a draw demand yet.", look.muted());
+    heading(root, look, "Supply needs");
+    let mut needs: Vec<_> = snap.demands.iter().filter(|d| d.owner == state.draft.owner).collect();
+    if needs.is_empty() {
+        label(root, look, "No sites are requesting supplies.", look.muted());
     }
     button(
         root,
@@ -1243,7 +1209,8 @@ fn build_demands_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &L
         let name = snap.site(*site).map_or("?", |s| s.name.as_str());
         label(root, look, format!("{name}: no depot holds {cargo}"), look.warn());
     }
-    for d in &snap.demands {
+    needs.sort_by_key(|d| (std::cmp::Reverse(d.health.severity()), d.served_by != 0));
+    for d in needs {
         card(root, look, |c| {
             label(
                 c,
@@ -1302,26 +1269,14 @@ fn build_demands_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &L
     }
 }
 
-fn build_fleet_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &LogisticsOrdersSnapshot) {
+fn build_fleet_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &LogisticsOrdersSnapshot, owner: OwnerId) {
     heading(root, look, "Fleet");
-    for f in &snap.fleets {
-        label(
-            root,
-            look,
-            format!(
-                "Faction {}: {} vehicles · {} free · {} busy · {} units capacity",
-                f.owner.0, f.total, f.free, f.busy, f.capacity_total
-            ),
-            look.text_color(),
-        );
+    let fleet = snap.fleet(owner);
+    if fleet.total == 0 {
+        label(root, look, "No vehicles are assigned to logistics.", look.muted());
     }
-    wrap_row(root, |r| {
-        label(r, look, "Dev:", look.muted());
-        for kind in [DevVehicle::Truck, DevVehicle::Tanker, DevVehicle::TroopCarrier] {
-            button(r, look, kind.label(), PanelAction::AddVehicle(kind), BtnStyle::Act);
-        }
-    });
-    for v in snap.vehicles.iter().take(LIST_CAP) {
+    let vehicles: Vec<_> = snap.vehicles.iter().filter(|v| v.owner == owner).collect();
+    for v in vehicles.iter().take(LIST_CAP) {
         let at = snap.site(v.at).map_or("?", |s| s.name.as_str());
         let job = match (v.order, &v.cargo) {
             (Some(o), Some(c)) => format!("#{} {} {}", o.0, v.load, c),
@@ -1329,28 +1284,26 @@ fn build_fleet_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
         };
         label(root, look, format!("veh {} cap {} · {} · near {at} {job}", v.id.0, v.capacity_units, v.phase), look.muted());
     }
-    if snap.vehicles.len() > LIST_CAP {
-        label(root, look, format!("+{} more", snap.vehicles.len() - LIST_CAP), look.muted());
+    if vehicles.len() > LIST_CAP {
+        label(root, look, format!("{} more vehicles", vehicles.len() - LIST_CAP), look.muted());
     }
 }
 
 fn build_sites_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &LogisticsOrdersPanelState, snap: &LogisticsOrdersSnapshot) {
-    heading(root, look, "Sites");
-    stepper(
-        root,
-        look,
-        "Dev seed",
-        format!("{} {}", state.seed(), state.draft.cargo.trim()),
-        PanelAction::SeedDelta,
-        [10, 100],
-    );
-    for s in snap.sites.iter().take(LIST_CAP) {
+    root.spawn((OrdersPanelSitePicker, Node {
+        flex_direction: FlexDirection::Column,
+        row_gap: Val::Px(4.0),
+        flex_shrink: 0.0,
+        ..default()
+    }));
+    heading(root, look, "Stock and order endpoints");
+    let sites: Vec<_> = snap.sites.iter().filter(|s| s.owner == state.draft.owner).collect();
+    for s in sites.iter().take(LIST_CAP) {
         card(root, look, |c| {
             label(c, look, format!("{} · {} · faction {} · tile {},{}", s.name, s.role.label(), s.owner.0, s.tile[0], s.tile[1]), look.text_color());
             wrap_row(c, |r| {
-                button(r, look, "+ stock", PanelAction::AddStock(s.id), BtnStyle::Act);
-                button(r, look, "from", PanelAction::Source(s.id), BtnStyle::Pick(state.draft.source == Some(s.id)));
-                button(r, look, "to", PanelAction::Sink(s.id), BtnStyle::Pick(state.draft.sink == Some(s.id)));
+                button(r, look, "Use as source", PanelAction::Source(s.id), BtnStyle::Pick(state.draft.source == Some(s.id)));
+                button(r, look, "Use as destination", PanelAction::Sink(s.id), BtnStyle::Pick(state.draft.sink == Some(s.id)));
             });
             for r in &s.stock {
                 label(
@@ -1362,8 +1315,8 @@ fn build_sites_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Log
             }
         });
     }
-    if snap.sites.len() > LIST_CAP {
-        label(root, look, format!("+{} more sites", snap.sites.len() - LIST_CAP), look.muted());
+    if sites.len() > LIST_CAP {
+        label(root, look, format!("{} more sites", sites.len() - LIST_CAP), look.muted());
     }
 }
 
@@ -1385,17 +1338,18 @@ pub fn priority_share_fraction(sites: &[&SiteRow], site: SiteId) -> f32 {
     if total == 0 { 0.0 } else { own as f32 / total as f32 }
 }
 
-fn build_priorities_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &LogisticsOrdersSnapshot) {
+fn build_priorities_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &LogisticsOrdersSnapshot, owner: OwnerId) {
     heading(root, look, "Delivery priority");
     label(
         root,
         look,
         format!(
-            "{SITE_PRIORITY_MIN} = last, {SITE_PRIORITY_MAX} = first, {SITE_PRIORITY_DEFAULT} = normal. Higher sites get more trucks, lower ones still get some."
+            "Higher priority gives a site a larger share of available trucks. Normal is {SITE_PRIORITY_DEFAULT}."
         ),
         look.muted(),
     );
-    let rows = receiving_sites(snap);
+    let mut rows = receiving_sites(snap);
+    rows.retain(|site| site.owner == owner);
     if rows.is_empty() {
         label(root, look, "No site is waiting for deliveries yet.", look.muted());
         return;
@@ -1412,7 +1366,7 @@ fn build_priorities_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: 
                     button(r, look, text, PanelAction::SitePriority(s.id, p), BtnStyle::Pick(s.priority == p));
                 }
             });
-            label(c, look, format!("{} · about {:.0}% of trucks", s.role.label(), share * 100.0), look.muted());
+            label(c, look, format!("{} · estimated truck share {:.0}%", s.role.label(), share * 100.0), look.muted());
             progress_bar(c, look, share, look.p.bevy_accent_terminal());
         });
     }
@@ -1425,130 +1379,276 @@ fn build_footer(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Logist
     button(
         root,
         look,
-        "keep routes on map when closed",
+        "Keep routes visible after closing",
         PanelAction::ToggleAlwaysRoutes,
         BtnStyle::Pick(state.always_show_routes),
     );
     if !snap.events.is_empty() {
-        heading(root, look, "Recent");
+        heading(root, look, "Recent logistics activity");
         for e in snap.events.iter().rev().take(5) {
             label(root, look, format!("t{} {}", e.tick, e.text), look.muted());
         }
     }
 }
 
-fn spawn_orders_panel(
-    commands: &mut Commands,
-    state: &LogisticsOrdersPanelState,
-    snap: &LogisticsOrdersSnapshot,
-    palette: &UiPalette,
-    font: &Handle<Font>,
-    scroll: Vec2,
-) {
-    let look = Look {
-        tf: TextFont::from_font_size(11.5).with_font(font.clone()),
-        p: palette,
-    };
-    commands
+fn spawn_orders_panel(commands: &mut Commands, look: &Look) -> Entity {
+    let root = commands
         .spawn((
             LogisticsOrdersBevyRoot,
             Node {
                 position_type: PositionType::Absolute,
-                top: Val::Px(64.0),
-                left: Val::Px(380.0),
-                width: Val::Px(470.0),
-                max_height: Val::Vh(86.0),
                 padding: UiRect::all(Val::Px(10.0)),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(6.0),
                 border: UiRect::all(Val::Px(1.0)),
-                border_radius: BorderRadius::ZERO,
-                overflow: Overflow::scroll_y(),
                 ..default()
             },
-            ScrollPosition(scroll),
             RelativeCursorPosition::default(),
-            BackgroundColor(palette.bevy_hud_panel_fill()),
-            BorderColor::all(palette.bevy_wire_magenta()),
+            BackgroundColor(look.p.bevy_hud_panel_fill()),
+            BorderColor {
+                bottom: look.p.bevy_accent_terminal(),
+                ..BorderColor::all(look.p.bevy_border_subtle())
+            },
             FocusPolicy::Block,
-            crate::gui::hud::panel_drag::HudPanelDrag::default(),
             ZIndex(955),
         ))
-        .with_children(|root| {
-            build_header(root, &look, state, snap);
-            build_tabs(root, &look, state, snap);
-            match state.tab {
-                OrdersTab::New => build_new_order(root, &look, state, snap),
-                OrdersTab::Runs => build_orders_tab(root, &look, state, snap, false),
-                OrdersTab::Lines => build_orders_tab(root, &look, state, snap, true),
-                OrdersTab::Demands => build_demands_tab(root, &look, state, snap),
-                OrdersTab::Fleet => build_fleet_tab(root, &look, snap),
-                OrdersTab::Sites => build_sites_tab(root, &look, state, snap),
-                OrdersTab::Priorities => build_priorities_tab(root, &look, snap),
-            }
-            build_footer(root, &look, state, snap);
+        .id();
+    commands.entity(root).with_children(|root| {
+        root.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            align_items: AlignItems::Center,
+            flex_shrink: 0.0,
+            ..default()
+        }).with_children(|bar| {
+            heading(bar, look, "Logistics");
+            wrap_row(bar, |actions| {
+                button(actions, look, "New order", PanelAction::Tab(OrdersTab::New), BtnStyle::Act);
+                button(actions, look, "Close", PanelAction::Close, BtnStyle::Act);
+            });
         });
+        root.spawn((OrdersPanelHaulNotice, Text::new(""), look.tf.clone(), TextColor(look.warn())));
+    });
+    root
 }
 
-#[allow(clippy::too_many_arguments)]
+fn refresh_orders_panel(
+    commands: &mut Commands,
+    root: Entity,
+    content: Option<Entity>,
+    look: &Look,
+    state: &LogisticsOrdersPanelState,
+    snap: &LogisticsOrdersSnapshot,
+    scroll: Vec2,
+) {
+    if let Some(content) = content {
+        commands.entity(content).despawn();
+    }
+    commands.entity(root).with_children(|root| {
+        root.spawn((OrdersPanelContent, Node {
+            flex_direction: FlexDirection::Column,
+            min_height: Val::Px(0.0),
+            row_gap: Val::Px(6.0),
+            ..default()
+        })).with_children(|content| {
+            content.spawn(Node {
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                flex_shrink: 0.0,
+                ..default()
+            }).with_children(|header| {
+                build_header(header, look, state, snap);
+                build_tabs(header, look, state, snap);
+            });
+            content.spawn((
+                OrdersPanelScroll,
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: Val::Px(6.0),
+                    min_height: Val::Px(0.0),
+                    overflow: Overflow::scroll_y(),
+                    ..default()
+                },
+                RelativeCursorPosition::default(),
+                ScrollPosition(scroll),
+            )).with_children(|body| {
+                match state.tab {
+                    OrdersTab::New => build_new_order(body, look, state, snap),
+                    OrdersTab::Runs => build_orders_tab(body, look, state, snap, false),
+                    OrdersTab::Lines => build_orders_tab(body, look, state, snap, true),
+                    OrdersTab::Demands => build_demands_tab(body, look, state, snap),
+                    OrdersTab::Fleet => build_fleet_tab(body, look, snap, state.draft.owner),
+                    OrdersTab::Sites => build_sites_tab(body, look, state, snap),
+                    OrdersTab::Priorities => build_priorities_tab(body, look, snap, state.draft.owner),
+                }
+                build_footer(body, look, state, snap);
+            });
+        });
+    });
+}
+
+fn orders_panel_bounds(window_size: Vec2, tray_height: f32) -> (Vec2, f32) {
+    let left = crate::gui::in_game_hud::CONTEXT_TRAY_LEFT_INSET_PX;
+    let width = (window_size.x - left - 12.0).clamp(1.0, 660.0);
+    let available_height = (window_size.y - tray_height - 64.0).max(1.0);
+    (Vec2::new(width, available_height.min(window_size.y * 0.58)), left)
+}
+
+fn position_orders_panel(
+    windows: Query<&Window, With<PrimaryWindow>>,
+    tray: Res<crate::gui::hud::context_tray::ContextTrayState>,
+    mut roots: Query<&mut Node, With<LogisticsOrdersBevyRoot>>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let rail = crate::gui::hud::simulation_pointer_gate::context_tray_chrome_height(&tray);
+    let (size, left) = orders_panel_bounds(Vec2::new(window.width(), window.height()), rail);
+    let geometry = (Val::Px(left), Val::Px(rail), Val::Px(size.x), Val::Px(size.y));
+    for mut node in &mut roots {
+        if (node.left, node.bottom, node.width, node.max_height) != geometry {
+            (node.left, node.bottom, node.width, node.max_height) = geometry;
+        }
+    }
+}
+
+fn sync_orders_haul_notice(
+    prompt: Option<Res<BlockedHaulPrompt>>,
+    mut labels: Query<(&mut Text, &mut Node), With<OrdersPanelHaulNotice>>,
+) {
+    if labels.is_empty() {
+        return;
+    }
+    let notice = prompt.as_deref().and_then(format_blocked_haul_line);
+    for (mut text, mut node) in &mut labels {
+        let display = if notice.is_some() { Display::Flex } else { Display::None };
+        if node.display != display {
+            node.display = display;
+        }
+        crate::gui::style::widgets::set_text_if_changed(&mut text, notice.as_deref().unwrap_or_default().to_string());
+    }
+}
+
+fn sync_orders_site_picker(
+    mut commands: Commands,
+    picker: Query<Entity, With<OrdersPanelSitePicker>>,
+    sites: Query<(Entity, Option<&Name>), With<LogisticsSiteRoot>>,
+    focus: Res<HudLogisticsFocus>,
+    palette: Res<UiPalette>,
+    mono: Res<CmdUiMonoFont>,
+    mut previous: Local<Option<(Entity, Option<Entity>, Vec<(Entity, String)>)>>,
+) {
+    let Ok(picker) = picker.single() else {
+        *previous = None;
+        return;
+    };
+    let mut rows: Vec<_> = sites.iter().map(|(entity, name)| {
+        (entity, name.map_or_else(|| "Supply hub".to_string(), ToString::to_string))
+    }).collect();
+    rows.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let key = (picker, focus.tracked_entity, rows);
+    if previous.as_ref() == Some(&key) {
+        return;
+    }
+    let look = Look {
+        tf: TextFont::from_font_size(12.0).with_font(mono.0.clone()),
+        p: &palette,
+    };
+    commands.entity(picker).despawn_related::<Children>().with_children(|panel| {
+        heading(panel, &look, "Track a supply hub");
+        if key.2.is_empty() {
+            label(panel, &look, "No supply hubs are available to track.", look.muted());
+        }
+        wrap_row(panel, |row| {
+            for (entity, name) in &key.2 {
+                button(row, &look, name.clone(), PanelAction::TrackSite(*entity),
+                    BtnStyle::Pick(key.1 == Some(*entity)));
+            }
+        });
+    });
+    *previous = Some(key);
+}
+
 fn sync_logistics_orders_bevy_panel(
     mut commands: Commands,
     state: Res<LogisticsOrdersPanelState>,
     snap: Option<Res<LogisticsOrdersSnapshotRes>>,
     palette: Res<UiPalette>,
     mono: Res<CmdUiMonoFont>,
-    mut presence: ResMut<PanelPresence>,
-    roots: Query<(Entity, &ScrollPosition), With<LogisticsOrdersBevyRoot>>,
+    mut window: ParamSet<(
+        Query<Entity, With<LogisticsOrdersBevyRoot>>,
+        Query<Entity, With<OrdersPanelContent>>,
+        Query<&ScrollPosition, With<OrdersPanelScroll>>,
+        Query<&LogisticsOrdersAction>,
+        Query<(Entity, &ContextTrayTabButton)>,
+    )>,
     mut stamp: Local<OrdersPanelStamp>,
+    mut focus: Option<ResMut<InputFocus>>,
 ) {
-    presence.logistics_orders_root = !roots.is_empty();
-    let Some(snap) = snap else {
-        for (e, _) in &roots {
-            commands.entity(e).despawn();
-        }
-        presence.logistics_orders_root = false;
-        stamp.key = 0;
-        return;
-    };
-
+    let root = window.p0().single().ok();
     if !state.visible {
-        for (e, _) in &roots {
-            commands.entity(e).despawn();
+        if let Some(root) = root {
+            if let Some(focus) = focus.as_mut() {
+                if focus.get().is_some_and(|entity| window.p3().contains(entity)) {
+                    if let Some((button, _)) = window.p4().iter().find(|(_, tab)| tab.0 == ContextTrayTab::Logistics) {
+                        focus.set(button, FocusCause::Navigated);
+                    } else {
+                        focus.clear();
+                    }
+                }
+            }
+            commands.entity(root).despawn();
         }
-        presence.logistics_orders_root = false;
         stamp.key = 0;
         return;
     }
 
-    let next = panel_stamp(&snap.0, state.as_ref());
+    let empty = LogisticsOrdersSnapshot::default();
+    let snapshot = snap.as_deref().map_or(&empty, |snap| &snap.0);
+    let next = panel_stamp(snapshot, state.as_ref());
     stamp.frames = stamp.frames.saturating_add(1);
-    if !roots.is_empty() && stamp.key == next {
-        return;
-    }
-    // Live numbers (stock, trips) refresh twice a second; a click on the panel rebuilds at once.
-    if !roots.is_empty() && !state.is_changed() && stamp.frames < ORDERS_PANEL_DATA_REFRESH_FRAMES {
+    if root.is_some() && (stamp.key == next
+        || (!state.is_changed() && stamp.frames < ORDERS_PANEL_DATA_REFRESH_FRAMES))
+    {
         return;
     }
     stamp.frames = 0;
-    // Keep the scroll offset across rebuilds unless the player changed tab.
-    if let Some((_, pos)) = roots.iter().next() {
+    if let Ok(pos) = window.p2().single() {
         stamp.scroll = pos.0;
     }
     if stamp.tab != Some(state.tab) {
         stamp.scroll = Vec2::ZERO;
         stamp.tab = Some(state.tab);
     }
-    for (e, _) in &roots {
-        commands.entity(e).despawn();
+    let content = window.p1().single().ok();
+    let old_focus = focus.as_deref().and_then(InputFocus::get).and_then(|entity| {
+        let actions = window.p3();
+        let action = actions.get(entity).ok()?.0.clone();
+        (action != PanelAction::Close).then_some((entity, action))
+    });
+    let look = Look {
+        tf: TextFont::from_font_size(12.0).with_font(mono.0.clone()),
+        p: &palette,
+    };
+    let root = root.unwrap_or_else(|| spawn_orders_panel(&mut commands, &look));
+    refresh_orders_panel(&mut commands, root, content, &look, state.as_ref(), snapshot, stamp.scroll);
+    if let Some((entity, action)) = old_focus {
+        commands.queue(move |world: &mut World| {
+            if world.get_resource::<InputFocus>().and_then(InputFocus::get) != Some(entity) {
+                return;
+            }
+            let mut controls = world.query::<(Entity, &LogisticsOrdersAction)>();
+            let successor = controls.iter(world).find(|(_, control)| control.0 == action)
+                .or_else(|| controls.iter(world).find(|(_, control)| control.0 == PanelAction::Close))
+                .map(|(entity, _)| entity);
+            if let Some(successor) = successor {
+                world.resource_mut::<InputFocus>().set(successor, FocusCause::Navigated);
+            }
+        });
     }
-    spawn_orders_panel(&mut commands, state.as_ref(), &snap.0, &palette, &mono.0, stamp.scroll);
     stamp.key = next;
-    presence.logistics_orders_root = true;
 }
 
 fn logistics_orders_panel_scroll(
     mut wheel: MessageReader<MouseWheel>,
-    mut roots: Query<(&RelativeCursorPosition, &mut ScrollPosition), With<LogisticsOrdersBevyRoot>>,
+    mut roots: Query<(&RelativeCursorPosition, &mut ScrollPosition), With<OrdersPanelScroll>>,
 ) {
     let mut dy = 0.0;
     for ev in wheel.read() {
@@ -1577,34 +1677,102 @@ fn sync_auto_supply_mirror(
     }
 }
 
-fn logistics_orders_panel_clicks(
+fn activate_logistics_order_action(
+    event: On<Activate>,
     mut state: ResMut<LogisticsOrdersPanelState>,
     mut policy: ResMut<crate::economy::logistics::orders::AutoSupplyPolicy>,
     snap: Option<Res<LogisticsOrdersSnapshotRes>>,
     mut requests: MessageWriter<LogisticsOrderRequest>,
-    buttons: Query<(&DeprecatedInteraction, &LogisticsOrdersAction), Changed<DeprecatedInteraction>>,
+    buttons: Query<&LogisticsOrdersAction>,
+    sites: Query<(), With<LogisticsSiteRoot>>,
+    mut focus: ResMut<HudLogisticsFocus>,
 ) {
-    let empty = LogisticsOrdersSnapshot::default();
-    let snap = snap.as_deref().map_or(&empty, |s| &s.0);
-    for (interaction, action) in &buttons {
-        if *interaction != DeprecatedInteraction::Pressed {
-            continue;
+    let Ok(action) = buttons.get(event.entity) else { return };
+    if !state.visible {
+        return;
+    }
+    match action.0 {
+        PanelAction::TrackSite(entity) => {
+            if sites.contains(entity) {
+                focus.tracked_entity = Some(entity);
+            }
         }
-        if action.0 == PanelAction::ToggleAutoSupply {
+        PanelAction::ToggleAutoSupply => {
             let owner = state.draft.owner;
             let on = !policy.enabled(owner);
             policy.set(owner, on);
-            state.ok(if on { "Auto-supply on" } else { "Auto-supply off" });
-            continue;
+            state.ok(if on { "Auto-supply enabled" } else { "Auto-supply disabled" });
         }
-        for cmd in apply_panel_action(&mut state, snap, action.0.clone()) {
-            requests.write(LogisticsOrderRequest(cmd));
+        _ => {
+            let empty = LogisticsOrdersSnapshot::default();
+            let snap = snap.as_deref().map_or(&empty, |s| &s.0);
+            if state.tab == OrdersTab::Sites
+                && matches!(action.0, PanelAction::Source(_) | PanelAction::Sink(_))
+            {
+                state.tab = OrdersTab::New;
+            }
+            for cmd in apply_panel_action(&mut state, snap, action.0.clone()) {
+                requests.write(LogisticsOrderRequest(cmd));
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn logistics_drawer_fits_directly_above_the_bottom_tray() {
+        for size in [Vec2::new(1280.0, 720.0), Vec2::new(1920.0, 1080.0)] {
+            let (panel, left) = orders_panel_bounds(size, 90.0);
+            assert_eq!(left, crate::gui::in_game_hud::CONTEXT_TRAY_LEFT_INSET_PX);
+            assert!(left + panel.x < size.x);
+            assert!(size.y - 90.0 - panel.y >= 64.0);
+        }
+    }
+
+    #[test]
+    fn logistics_shortcut_and_close_preserve_the_order_draft() {
+        let mut state = LogisticsOrdersPanelState::default();
+        assert_eq!(state.tab, OrdersTab::Demands);
+        state.toggle(None);
+        state.draft.cargo = "cement".to_string();
+        state.toggle(Some(OrdersTab::New));
+        assert!(state.visible);
+        assert_eq!(state.tab, OrdersTab::New);
+        apply_panel_action(&mut state, &LogisticsOrdersSnapshot::default(), PanelAction::Close);
+        assert!(!state.visible);
+        state.toggle(None);
+        assert_eq!(state.draft.cargo, "cement");
+    }
+
+    #[test]
+    fn logistics_drawer_uses_one_root_accepts_close_and_restores_launcher_focus() {
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrdersPanelState>()
+            .init_resource::<HudLogisticsFocus>()
+            .init_resource::<crate::economy::logistics::orders::AutoSupplyPolicy>()
+            .init_resource::<UiPalette>()
+            .init_resource::<InputFocus>()
+            .insert_resource(CmdUiMonoFont(Handle::default()))
+            .add_message::<LogisticsOrderRequest>()
+            .add_observer(activate_logistics_order_action)
+            .add_systems(Update, sync_logistics_orders_bevy_panel);
+        let launcher = app.world_mut().spawn(ContextTrayTabButton(ContextTrayTab::Logistics)).id();
+        app.world_mut().resource_mut::<LogisticsOrdersPanelState>().toggle(None);
+        app.update();
+
+        let world = app.world_mut();
+        let mut roots = world.query_filtered::<Entity, With<LogisticsOrdersBevyRoot>>();
+        let root = roots.single(world).unwrap();
+        let mut controls = world.query::<(Entity, &LogisticsOrdersAction)>();
+        let close = controls.iter(world).find(|(_, control)| control.0 == PanelAction::Close).unwrap().0;
+        world.trigger(Activate { entity: close });
+        assert!(!world.resource::<LogisticsOrdersPanelState>().visible);
+        world.resource_mut::<InputFocus>().set(close, FocusCause::Navigated);
+        app.update();
+        assert!(app.world().get_entity(root).is_err());
+        assert_eq!(app.world().resource::<InputFocus>().get(), Some(launcher));
+    }
     use super::*;
     use crate::economy::logistics::orders::{SiteRow, StockRow};
 

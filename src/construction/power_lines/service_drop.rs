@@ -176,7 +176,7 @@ fn site_takes_service_drop(planned: &PlannedSite, registry: Option<&BuildingDefi
     let role = registry
         .and_then(|r| r.get(id))
         .map_or_else(|| UtilityInfrastructureRole::resolve(id, None), |d| {
-            UtilityInfrastructureRole::resolve(d.id.as_str(), d.utility_role)
+            UtilityInfrastructureRole::resolve(d.base_catalog_id.as_str(), d.utility_role)
         });
     role.is_none()
 }

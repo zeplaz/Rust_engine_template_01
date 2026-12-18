@@ -62,7 +62,7 @@ pub fn register_utility_buildings_on_graph_system(
             continue;
         };
         let Some(role) =
-            UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role)
+            UtilityInfrastructureRole::resolve(def.base_catalog_id.as_str(), def.utility_role)
         else {
             continue;
         };

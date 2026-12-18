@@ -89,6 +89,6 @@ Choose **Day** (12:00), **Dusk** (17:00, low warm sun before sunset) or **Night*
 
 **Run game test** launches the small Studio plot. **Compare day, dusk and night** runs all three in order with the same view. Choose a shot under **Last game run** and click its thumbnail for the full image. Clear **Close view of power states** to include the reference massing and generator sites. Select **Build the game first** after engine changes. Only the first comparison run builds.
 
-Each capture, report and simulation dump stays in its own folder under `debug_runs/studio_game_test/`. Repeating the same settings replaces that result. **Copy engine gap report** copies the selected run. A powered and a short feed are possible on high-demand industrial rows. The grid can fully serve or shed other loads, so check actual power states in the dump.
+Each capture, report and simulation dump stays in its own run folder under `debug_runs/studio_game_test/`, including repeats with the same settings. **Copy engine gap report** copies the selected run. Review lists refused process-equipment bays and compares the exported count with the engine's loaded and skipped counts. Check the reported power states when comparing the supplied and short feeds.
 
 For normal play, run `python -m rust_engine_mcp.studio_promote <study_directory> <catalog_id>` from `tools/mcp/python`. This installs a new package and its construction frontage under `assets/buildings/studio/<catalog_id>/`. The command refuses to overwrite an existing package.

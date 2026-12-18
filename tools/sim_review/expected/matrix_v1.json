@@ -35,6 +35,7 @@
     },
     {
       "id": "water.has_open",
+      "unless_scene": ["StudioPlot"],
       "path": "counts.water_open_cells",
       "op": "gt",
       "expect": 0
@@ -48,6 +49,7 @@
     },
     {
       "id": "trees.on_land",
+      "unless_scene": ["StudioPlot"],
       "rule": "veg_not_only_water",
       "note": "Live veg cells exist and are not only the water class."
     },
@@ -63,6 +65,7 @@
     },
     {
       "id": "fire.heat_seen",
+      "unless_scene": ["StudioPlot"],
       "path": "fire.heat_cells.max",
       "op": "gt",
       "expect": 0,
@@ -70,6 +73,7 @@
     },
     {
       "id": "fire.ignited",
+      "unless_scene": ["StudioPlot"],
       "path": "fire.ignited_cells_cum",
       "op": "gt",
       "expect": 0,
@@ -77,6 +81,7 @@
     },
     {
       "id": "fire.spreads",
+      "unless_scene": ["StudioPlot"],
       "path": "fire.burning_cells.max",
       "op": "gt",
       "expect_path": "fire.burning_cells.first",
@@ -84,6 +89,7 @@
     },
     {
       "id": "fire.burns_out",
+      "unless_scene": ["StudioPlot"],
       "path": "fire.burning_cells.last",
       "op": "lt",
       "expect_path": "fire.burning_cells.max",
@@ -91,6 +97,7 @@
     },
     {
       "id": "fire.leaves_burnt",
+      "unless_scene": ["StudioPlot"],
       "path": "fire.burnt_cells.max",
       "op": "gt",
       "expect": 0,
@@ -105,6 +112,7 @@
     },
     {
       "id": "fire.wind_elongation",
+      "unless_scene": ["StudioPlot"],
       "path": "fire.length_breadth.max",
       "op": "gte",
       "expect": 1.0,
@@ -174,6 +182,7 @@
     },
     {
       "id": "construction.starter_hq",
+      "unless_scene": ["StudioPlot"],
       "path": "construction.hq_present",
       "op": "gte",
       "expect": 1,
@@ -194,6 +203,7 @@
     },
     {
       "id": "economy.plant_operational",
+      "unless_scene": ["StudioPlot"],
       "path": "economy.plants_operational",
       "op": "gte",
       "expect": 1,
@@ -222,6 +232,7 @@
     },
     {
       "id": "logistics.orders",
+      "unless_scene": ["StudioPlot"],
       "path": "logistics.orders_total",
       "op": "gte",
       "expect": 1,
@@ -229,12 +240,14 @@
     },
     {
       "id": "logistics.standing_lines",
+      "unless_scene": ["StudioPlot"],
       "path": "logistics.standing_lines",
       "op": "gte",
       "expect": 1
     },
     {
       "id": "logistics.deliveries",
+      "unless_scene": ["StudioPlot"],
       "path": "logistics.deliveries_completed",
       "op": "gt",
       "expect": 0,
@@ -242,12 +255,14 @@
     },
     {
       "id": "logistics.delivered_units",
+      "unless_scene": ["StudioPlot"],
       "path": "logistics.delivered_units",
       "op": "gt",
       "expect": 0
     },
     {
       "id": "logistics.unserved_draw",
+      "unless_scene": ["StudioPlot"],
       "path": "logistics.unserved_draw_demands",
       "op": "lte",
       "note": "No draw demand left without a serving line.",
@@ -255,33 +270,39 @@
     },
     {
       "id": "ai.roster",
+      "unless_scene": ["StudioPlot"],
       "rule": "ai_roster",
       "note": "At least one AI faction slot exists."
     },
     {
       "id": "ai.each_decided",
+      "unless_scene": ["StudioPlot"],
       "rule": "ai_each_decided",
       "note": "Every AI slot made >=1 decision."
     },
     {
       "id": "ai.each_issued_order",
+      "unless_scene": ["StudioPlot"],
       "rule": "ai_each_issued_order",
       "note": "Every AI slot issued >=1 order."
     },
     {
       "id": "combat.fronts",
+      "unless_scene": ["StudioPlot"],
       "path": "combat.front_segments",
       "op": "gte",
       "expect": 1
     },
     {
       "id": "combat.formations",
+      "unless_scene": ["StudioPlot"],
       "path": "combat.formations",
       "op": "gte",
       "expect": 1
     },
     {
       "id": "combat.engaged",
+      "unless_scene": ["StudioPlot"],
       "path": "combat.engaged_formations_series.max",
       "op": "gte",
       "expect": 1,
@@ -289,6 +310,7 @@
     },
     {
       "id": "combat.orders_resolved",
+      "unless_scene": ["StudioPlot"],
       "path": "combat.deployment_orders_resolved_ok",
       "op": "gte",
       "expect": 1,
@@ -296,6 +318,7 @@
     },
     {
       "id": "combat.territory_changed",
+      "unless_scene": ["StudioPlot"],
       "path": "combat.territory_change_cells",
       "op": "gt",
       "expect": 0,

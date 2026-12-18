@@ -21,9 +21,8 @@ use crate::construction::ToolContext;
 use crate::gui::hud::{
     BuildRailRoot, BuildRailToolLabel,
     BuildRailToolSlot, ContextTrayBodyLine, ContextTrayBodyRoot,
-    ContextTrayRoot, ContextTrayTab, ContextTrayTabButton, ContextTrayTabLabel, IconId,
-    LogisticsVehicleChip, LogisticsVehicleChipIcon, LogisticsVehicleChipLabel,
-    LogisticsVehicleChipRow, PetroleumPanelTabIcon, PetroleumPanelTabLabel, PetroleumPanelTabRoot,
+    ContextTrayRoot, ContextTrayTab, ContextTrayTabButton, ContextTrayTabLabel,
+    PetroleumPanelTabIcon, PetroleumPanelTabLabel, PetroleumPanelTabRoot,
     MapViewportFrameInset,
     MinimapChromeRoot, MinimapChromeTitleBar,
     MinimapChromeTitleText, MinimapGpuImageNode, OpsStripAlertBadge, OpsStripAlertBadgeText,
@@ -1220,7 +1219,7 @@ fn spawn_simulation_command_shell(
                             ContextTrayTab::Engineering,
                             ContextTrayTab::Air,
                         ] {
-                            tabs.spawn((
+                            let mut tab_button = tabs.spawn((
                                 Button,
                                 Node {
                                     padding: UiRect::axes(
@@ -1237,8 +1236,13 @@ fn spawn_simulation_command_shell(
                                 BackgroundColor(Color::NONE),
                                 BorderColor::all(Color::NONE),
                                 ContextTrayTabButton(tab),
-                            ))
-                            .with_children(|b| {
+                            ));
+                            if tab == ContextTrayTab::Logistics {
+                                tab_button
+                                    .insert(bevy::ui_widgets::ActivateOnPress)
+                                    .observe(crate::gui::hud::context_tray::activate_logistics_tray_tab);
+                            }
+                            tab_button.with_children(|b| {
                                 b.spawn((
                                     Text::new(tab.label()),
                                     TextFont::from_font_size(crate::gui::style::UiSpacing::TYPE_BODY)
@@ -1405,61 +1409,6 @@ fn spawn_simulation_command_shell(
                                 TextColor(palette.bevy_secondary_text()),
                                 PetroleumPanelTabLabel,
                             ));
-                        });
-                        body.spawn((
-                            Node {
-                                width: Val::Percent(100.0),
-                                flex_direction: FlexDirection::Row,
-                                align_items: AlignItems::FlexStart,
-                                justify_content: JustifyContent::FlexStart,
-                                column_gap: Val::Px(6.0),
-                                flex_shrink: 0.0,
-                                display: Display::None,
-                                ..default()
-                            },
-                            Visibility::Hidden,
-                            LogisticsVehicleChipRow,
-                            Name::new("logistics_vehicle_chips"),
-                        ))
-                        .with_children(|row| {
-                            for (id, label) in [
-                                (IconId::Truck, "Truck"),
-                                (IconId::Ural, "Ural"),
-                                (IconId::Bus, "Bus"),
-                            ] {
-                                row.spawn((
-                                    Button,
-                                    Node {
-                                        flex_direction: FlexDirection::Column,
-                                        align_items: AlignItems::Center,
-                                        row_gap: Val::Px(2.0),
-                                        padding: UiRect::axes(Val::Px(4.0), Val::Px(3.0)),
-                                        border: UiRect::all(Val::Px(1.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(palette.bevy_hud_panel_fill()),
-                                    BorderColor::all(palette.bevy_sub_phosphor().with_alpha(0.65)),
-                                    LogisticsVehicleChip(id),
-                                ))
-                                .with_children(|chip| {
-                                    chip.spawn((
-                                        Node {
-                                            width: Val::Px(24.0),
-                                            height: Val::Px(24.0),
-                                            flex_shrink: 0.0,
-                                            ..default()
-                                        },
-                                        LogisticsVehicleChipIcon,
-                                        bevy::ui::widget::ImageNode::default(),
-                                    ));
-                                    chip.spawn((
-                                        Text::new(label),
-                                        TextFont::from_font_size(9.0).with_font(font.clone()),
-                                        TextColor(palette.bevy_text_muted()),
-                                        LogisticsVehicleChipLabel,
-                                    ));
-                                });
-                            }
                         });
                         // Primary readable body — wraps inside the tray; not pushed below the clip.
                         body.spawn((

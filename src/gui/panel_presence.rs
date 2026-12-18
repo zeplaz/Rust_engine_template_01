@@ -9,8 +9,6 @@ use bevy::prelude::*;
 pub struct PanelPresence {
     pub diagnostics_root: bool,
     pub keybindings_root: bool,
-    pub logistics_orders_root: bool,
-    pub logistics_targets_root: bool,
     pub power_hover_root: bool,
     pub power_repair_list_root: bool,
     pub build_toolbox_root: bool,

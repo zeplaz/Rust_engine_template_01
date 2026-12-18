@@ -4,9 +4,28 @@ use bevy::prelude::*;
 
 use crate::strategic::SiteArchetype;
 
+use super::blueprint_preset::{pending_entry_from_preset, BlueprintPresetEntryR8};
 use super::build_state::BuildPlacementPreview;
 use super::path_feedback::ConstructionPathFeedback;
-use super::pending_construction::PendingConstructionQueue;
+use super::pending_construction::{
+    PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind,
+};
+
+/// Player-captured blueprints for the current play session.
+#[derive(Resource, Default)]
+pub struct SessionBlueprintPresets(Vec<PendingBuildBlueprint>);
+
+impl SessionBlueprintPresets {
+    pub fn entries(&self) -> &[PendingBuildBlueprint] {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlueprintPresetSelection {
+    Session(PendingBuildBlueprint),
+    Imported(BlueprintPresetEntryR8),
+}
 
 #[derive(Message, Clone, Debug)]
 pub enum ConstructionQueueIntent {
@@ -21,6 +40,8 @@ pub enum ConstructionQueueIntent {
     Remove {
         index: usize,
     },
+    CaptureBlueprintPreset(PendingBuildBlueprint),
+    QueueBlueprintPreset(BlueprintPresetSelection),
     /// **BQ-128-APPLY-001** — apply imported Wave S preset to ghost (no queue / no commit).
     ApplyImportedPreset {
         preset_index: usize,
@@ -104,6 +125,7 @@ pub fn apply_construction_queue_intents(
     mut strip: ResMut<super::BuildStripState>,
     imported: Option<Res<crate::io::save::WaveSImportedBlueprints>>,
     mut intents: MessageReader<ConstructionQueueIntent>,
+    mut session_presets: Option<ResMut<SessionBlueprintPresets>>,
 ) {
     for intent in intents.read() {
         match intent {
@@ -119,6 +141,40 @@ pub fn apply_construction_queue_intents(
                 }
             }
             ConstructionQueueIntent::Remove { index } => pending.remove_at(*index),
+            ConstructionQueueIntent::CaptureBlueprintPreset(entry) => {
+                let Some(store) = session_presets.as_mut() else {
+                    continue;
+                };
+                if entry.kind == PendingEntryKind::BuildSite && pending.entries.contains(entry) {
+                    let mut saved = entry.clone();
+                    saved.approved = false;
+                    if !store.0.contains(&saved) {
+                        store.0.push(saved);
+                    }
+                }
+            }
+            ConstructionQueueIntent::QueueBlueprintPreset(selection) => {
+                let mut entry = match selection {
+                    BlueprintPresetSelection::Session(entry)
+                        if session_presets
+                            .as_ref()
+                            .is_some_and(|store| store.0.contains(entry)) =>
+                    {
+                        entry.clone()
+                    }
+                    BlueprintPresetSelection::Imported(entry)
+                        if imported
+                            .as_ref()
+                            .and_then(|store| store.collection.as_ref())
+                            .is_some_and(|collection| collection.presets.contains(entry)) =>
+                    {
+                        pending_entry_from_preset(entry)
+                    }
+                    _ => continue,
+                };
+                entry.approved = false;
+                pending.push(entry);
+            }
             ConstructionQueueIntent::ApplyImportedPreset { preset_index } => {
                 let Some(collection) = imported.as_ref().and_then(|w| w.collection.as_ref()) else {
                     continue;

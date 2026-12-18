@@ -235,7 +235,7 @@ pub(crate) fn sync_sim_play_crosshair(
 
 fn repair_visible(base: &BaseState, tray: &ContextTrayState) -> bool {
     matches!(base, BaseState::Simulation)
-        && tray.active_tab == ContextTrayTab::Logistics
+        && tray.active_tab == ContextTrayTab::Engineering
         && tray.panel_state.shows_content()
 }
 

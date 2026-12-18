@@ -150,7 +150,7 @@ pub struct InputBindings {
     pub toggle_ai_explainability: KeyCode,
     pub cycle_logistics_focus: KeyCode,
     pub toggle_logistics_targets_panel: KeyCode,
-    /// Scenario script runner (`scenario_script_panel`, Editor). Default **F10**; logistics targets panel uses **F6** to avoid clash.
+    /// Scenario script runner (`scenario_script_panel`, Editor). Default **F10**; Logistics uses **F6** to avoid clash.
     pub toggle_scenario_script_panel: KeyCode,
     /// Collapse / expand the left command context stack (Bevy HUD panel under the operations strip).
     pub toggle_command_left_stack: KeyCode,

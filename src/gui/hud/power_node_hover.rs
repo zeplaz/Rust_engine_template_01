@@ -110,7 +110,7 @@ pub fn footprint_center_world(footprint: &SiteFootprint) -> Vec3 {
 pub fn is_utility_hover_catalog(catalog_id: &str, registry: &BuildingDefinitionRegistry) -> bool {
     registry
         .get(catalog_id)
-        .and_then(|d| UtilityInfrastructureRole::resolve(&d.id, d.utility_role))
+        .and_then(|d| UtilityInfrastructureRole::resolve(&d.base_catalog_id, d.utility_role))
         .is_some_and(|r| matches!(r, UtilityInfrastructureRole::Transformer | UtilityInfrastructureRole::Substation))
 }
 
@@ -245,7 +245,7 @@ pub fn build_hover_card(
 ) -> Option<PowerNodeHoverCard> {
     let catalog_id = planned.catalog_id.as_deref()?;
     let def = registry.get(catalog_id)?;
-    let role = UtilityInfrastructureRole::resolve(&def.id, def.utility_role)?;
+    let role = UtilityInfrastructureRole::resolve(&def.base_catalog_id, def.utility_role)?;
     if !matches!(
         role,
         UtilityInfrastructureRole::Transformer | UtilityInfrastructureRole::Substation

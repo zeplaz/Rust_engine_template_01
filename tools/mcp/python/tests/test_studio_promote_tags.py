@@ -1,11 +1,29 @@
 """APS-TAG-SIM: promotion writes Studio use tag shares into the catalog row `studio_tags`."""
 import json
+from pathlib import Path
 
 from PIL import Image
 
 from rust_engine_mcp import studio_promote
 from rust_engine_mcp.design_study import Study
 from rust_engine_mcp.study_plan import export_plan, tag_review
+
+
+def test_promoted_tag_numbers_match_engine():
+    path = Path(__file__).parent / "fixtures" / "studio_tag_numbers.json"
+    cases = json.loads(path.read_text(encoding="utf-8"))
+    assert cases
+    for case in cases:
+        layout = {"usage_tags": {
+            label: {"share": case["tags"].get(key, 0)}
+            for label, key in (("Utility room", "utility"), ("Workshop", "workshop"), ("Storage", "storage"))
+        }}
+        tags = studio_promote.catalog_tag_shares(layout)
+        assert tags == case["tags"]
+        assert case["base"] * (1 + tags.get("utility", 0)) == case["power"]
+        workers = 4 + int(8 * tags.get("workshop", 0) + 0.5) if case["productive"] else 0
+        assert workers == case["workers"]
+        assert 200 * (1 + 2 * tags.get("storage", 0)) == case["buffer"]
 
 
 def _setup(tmp_path, monkeypatch, study, row_text="{}", catalog_id="new_building"):

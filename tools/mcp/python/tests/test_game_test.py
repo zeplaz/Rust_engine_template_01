@@ -42,7 +42,7 @@ def test_coverage_flags_gaps_and_size_mismatch():
     assert rows["Height"]["status"] == gt.PARTLY
     assert rows["Game building"]["status"] == gt.ERROR
     assert rows["Lights"]["status"] == gt.READS
-    assert rows["Equipment (smokestack, tank, transformer…)"]["status"] == gt.MISSING
+    assert rows["Painted equipment"]["status"] == gt.MISSING
     assert rows["Effects (smoke, steam, fans)"]["status"] == gt.PARTLY
     assert rows["Entrances and doors"]["status"] == gt.PARTLY
     assert rows["Albedo"]["status"] == gt.READS
@@ -303,9 +303,9 @@ def test_equipment_row_follows_the_dump_prop_hint(tmp_path, state, status):
                              "massing_studio_override": {"max": 1}},
             "studio_package": {"new_building": {"albedo": "read", "prop_hint": state}}}
     findings, extra = gt.dump_findings(data, dict(columns=4, floors_max=2, catalog_id="new_building"), folder)
-    assert next(f for f in findings if f["name"] == "Equipment")["status"] == status
+    assert next(f for f in findings if f["name"] == "Painted equipment")["status"] == status
     run = dict(findings=findings, capture=None, **extra)
-    name = "Equipment (smokestack, tank, transformer…)"
+    name = "Painted equipment"
     row = next(r for r in gt.coverage(study, run) if r["name"] == name)
     assert row["status"] == status
     text = gt.report("Props", study, gt.coverage(study, run), run)
@@ -313,3 +313,35 @@ def test_equipment_row_follows_the_dump_prop_hint(tmp_path, state, status):
     assert (name in gaps) == (state == "ignored")
     # Without a run the row stays a gap.
     assert next(r for r in gt.coverage(study) if r["name"] == name)["status"] == gt.MISSING
+
+
+def test_isolated_game_review_reports_refused_equipment_and_rejects_changed_package(tmp_path, monkeypatch):
+    monkeypatch.setattr(gt, "run_dir", lambda name: tmp_path / name)
+    study = Study(shape="Block", width=12, depth=12, floors=1, catalog_id="industrial_fuel_refinery",
+                  equipment=((2, 2, "fired_heater", 1), (4, 7, "crude_tank_floating", 1),
+                             (6, 2, "crude_tank_floating", 1)))
+    folder, expected = gt.prepare(study, "refinery", isolated=True)
+    second, _ = gt.prepare(study, "refinery", isolated=True)
+    assert folder != second
+    assert expected["equipment_exported"] == 0
+    assert len(expected["equipment_rejected"]) == 3
+    assert all("open ground" in row["reason"] for row in expected["equipment_rejected"])
+    layout = json.loads((folder / "building_bays.json").read_text(encoding="utf-8"))
+    assert layout["kit_summary"]["present"] == []
+    assert layout["outlets"] == []
+    data = {
+        "launch": {"test_scene": "StudioPlot"},
+        "presentation": {"massing_columns": {"max": expected["columns"]}, "massing_floors_max": {"max": 1},
+                         "massing_studio_override": {"max": 1}},
+        "studio_package": {"industrial_fuel_refinery": {
+            "cells": "read", "prop_hint": "read", "equipment": {"read": 0, "skipped": 0},
+        }},
+    }
+    (folder / "sim_run_dump.json").write_text(json.dumps(data), encoding="utf-8")
+    result = gt.read_run(folder, expected, "")
+    process = next(row for row in result["findings"] if row["name"] == "Process equipment")
+    assert process["status"] == gt.PARTLY
+    assert "0 exported · 3 rejected before export · 0 loaded" in process["detail"]
+    (folder / "building_bays.json").write_text("{}", encoding="utf-8")
+    assert any(row["name"] == "Run mismatch" and row["status"] == gt.ERROR
+               for row in gt.read_run(folder, expected, "")["findings"])

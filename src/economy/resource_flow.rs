@@ -154,7 +154,7 @@ pub fn flow_node_from_definition(def: &BuildingDefinition) -> ResourceFlowNode {
     let base_power = def.power_consumption / (1.0 + def.utility_share.clamp(0.0, 1.0));
     let throughput_limit = (base_power / 10.0).max(1.0);
     ResourceFlowNode {
-        catalog_id: def.id.clone(),
+        catalog_id: def.base_catalog_id.clone(),
         inventory: HashMap::new(),
         buffer_by_tag: HashMap::new(),
         throughput_limit,
@@ -224,14 +224,13 @@ pub fn register_resource_flow_nodes_system(
     >,
 ) {
     for (entity, def_ref) in &q {
-        // P2/P3: discrete UAS plants use ManufacturingOutputBuffers — skip flow double-count.
-        if crate::entities::production::core::catalog_is_discrete_mfg_plant(def_ref.catalog_id.as_str())
-        {
-            continue;
-        }
         let Some(def) = registry_buildings.get(def_ref.catalog_id.as_str()) else {
             continue;
         };
+        // P2/P3: discrete UAS plants use ManufacturingOutputBuffers — skip flow double-count.
+        if crate::entities::production::core::catalog_is_discrete_mfg_plant(&def.base_catalog_id) {
+            continue;
+        }
         let node = flow_node_from_definition(def);
         commands.entity(entity).insert((
             node,
@@ -663,6 +662,28 @@ mod tests {
         let node = flow_node_from_definition(def);
         assert!(node.consumption.iter().any(|r| r.tag == "Alumina"));
         assert!(node.production.iter().any(|r| r.tag == "Aluminum"));
+    }
+
+    #[test]
+    fn refinery_variant_links_to_its_base_process_chain() {
+        const VARIANT: &str = "industrial_fuel_refinery.compact";
+        let mut app = flow_test_app();
+        let mut registry = app
+            .world_mut()
+            .resource_mut::<crate::construction::BuildingDefinitionRegistry>();
+        let mut def = registry.get("industrial_fuel_refinery").unwrap().clone();
+        def.id = VARIANT.into();
+        def.supply_chain_role = None;
+        registry.by_id.insert(def.id.clone(), def);
+
+        let well = spawn_operational(&mut app, "industrial_oil_well", 1, BuildSiteTile { x: 0, z: 0 });
+        let refinery = spawn_operational(&mut app, VARIANT, 2, BuildSiteTile { x: 5, z: 0 });
+        step(&mut app);
+        let membership = app.world()
+            .get::<crate::economy::supply_chain::IndustrialSupplyChainMembership>(refinery)
+            .unwrap();
+        assert_eq!(membership.chain_id, "petroleum");
+        assert!(flow_edge_exists(app.world().resource::<ResourceFlowRegistry>(), well, refinery));
     }
 
     #[test]

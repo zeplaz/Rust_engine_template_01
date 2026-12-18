@@ -66,7 +66,7 @@ pub fn site_grid_role(registry: Option<&BuildingDefinitionRegistry>, catalog_id:
     let Some(def) = catalog_id.and_then(|id| registry?.get(id)) else {
         return SiteGridRole::Other;
     };
-    match UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role) {
+    match UtilityInfrastructureRole::resolve(def.base_catalog_id.as_str(), def.utility_role) {
         Some(UtilityInfrastructureRole::PowerPlant) => SiteGridRole::Plant,
         Some(UtilityInfrastructureRole::Substation) => SiteGridRole::Yard(YardKind::Substation),
         Some(UtilityInfrastructureRole::Transformer) => SiteGridRole::Yard(YardKind::Transformer),

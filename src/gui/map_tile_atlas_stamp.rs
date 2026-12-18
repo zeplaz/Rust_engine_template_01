@@ -219,8 +219,21 @@ pub fn resolve_atlas_entry_for_planned_site<'a>(
     planned: &PlannedSite,
     spec: Option<&ProceduralBuildingSpec>,
 ) -> Option<&'a crate::construction::procedural::TileAtlasEntry> {
+    resolve_atlas_entry_with_pilots(
+        registry,
+        planned,
+        spec,
+        crate::construction::PilotCatalog::shared(),
+    )
+}
+
+fn resolve_atlas_entry_with_pilots<'a>(
+    registry: &'a TileAtlasRegistry,
+    planned: &PlannedSite,
+    spec: Option<&ProceduralBuildingSpec>,
+    pilots: &crate::construction::PilotCatalog,
+) -> Option<&'a crate::construction::procedural::TileAtlasEntry> {
     if let Some(catalog_id) = planned.catalog_id.as_deref() {
-        let pilots = crate::construction::PilotCatalog::load_from_disk();
         if catalog_id.starts_with("pilot:") && pilots.by_catalog_id(catalog_id).is_some() {
             if let Some(entry) = registry.atlas_for_tile_id(RAIL_WAREHOUSE_PILOT_TILE_ID) {
                 return Some(entry);
@@ -444,6 +457,42 @@ pub fn apply_atlas_stamps_to_rgba_subregion(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pilot_catalog_resolver_matches_disk_catalog() {
+        use crate::strategic::{BuildSiteTile, FootprintTiles, LayerType, SiteArchetype, SiteId};
+        let disk = crate::construction::PilotCatalog::load_from_disk();
+        assert!(disk.load_errors.is_empty(), "{:?}", disk.load_errors);
+        assert!(!disk.pilots.is_empty());
+        let registry = crate::construction::procedural::load_tile_atlas_registry();
+        for pilot in &disk.pilots {
+            assert_eq!(
+                crate::construction::PilotCatalog::shared()
+                    .by_catalog_id(&pilot.catalog_id)
+                    .map(|entry| &entry.id),
+                Some(&pilot.id)
+            );
+            let planned = PlannedSite {
+                site_id: SiteId::UNASSIGNED,
+                origin: BuildSiteTile { x: 0, z: 0 },
+                footprint: FootprintTiles { width: 1, depth: 1 },
+                archetype: SiteArchetype::Factory,
+                layer: LayerType::Surface,
+                catalog_id: Some(pilot.catalog_id.clone()),
+                placement: None,
+            };
+            let expected = resolve_atlas_entry_with_pilots(&registry, &planned, None, &disk);
+            let actual = resolve_atlas_entry_for_planned_site(&registry, &planned, None);
+            if let Some(atlas) = registry.atlas_for_tile_id(RAIL_WAREHOUSE_PILOT_TILE_ID) {
+                assert_eq!(actual.map(|entry| &entry.atlas_id), Some(&atlas.atlas_id));
+            }
+            assert_eq!(
+                actual.map(|entry| &entry.atlas_id),
+                expected.map(|entry| &entry.atlas_id),
+                "{}", pilot.catalog_id
+            );
+        }
+    }
 
     #[test]
     fn stamp_cpu_blit_gated_on_fallback_authority() {

@@ -647,6 +647,26 @@ mod day_cycle_tests {
     use super::*;
 
     #[test]
+    fn requested_clock_face_wraps_and_continues_at_current_day_length() {
+        let mut app = App::new();
+        let len = SIM_DAY_LENGTH_DEFAULT_SECS;
+        let micros = 2 * len * 1_000_000;
+        app.init_resource::<SimControlState>()
+            .init_resource::<TimeOfDayRequest>()
+            .insert_resource(SimTimeMicros(micros))
+            .insert_resource(SimDayClock::at(micros, len))
+            .add_systems(Update, (anchor_time_of_day_request, publish_sim_day_clock).chain());
+        app.world_mut().resource_mut::<TimeOfDayRequest>().set(SIM_DAY_SECS + 22 * 3600);
+        app.update();
+        app.world_mut().resource_mut::<SimTimeMicros>().0 += len * 1_000_000 / 24;
+        app.update();
+        let clock = app.world().resource::<SimDayClock>();
+        assert_eq!(clock.day(), 3);
+        assert!((clock.time_of_day() - 23.0 / 24.0).abs() < 1e-9);
+        assert_eq!(app.world().resource::<TimeOfDayRequest>().pending_secs(), None);
+    }
+
+    #[test]
     fn setting_22_00_keeps_the_day_and_publishes_darkness() {
         let mut app = App::new();
         let micros = 2 * SIM_DAY_LENGTH_DEFAULT_SECS * 1_000_000;

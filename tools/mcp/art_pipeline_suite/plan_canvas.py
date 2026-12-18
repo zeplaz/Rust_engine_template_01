@@ -18,6 +18,7 @@ LIGHT_KEY = "#ffdb38"
 STRIKE = "#ff5a48"
 EQUIP = "#9fd3ff"
 EQUIP_BAD = "#ff7a6b"
+CLEAR_MARK = "#8ea3ba"
 
 
 def mix(a, b, t):
@@ -72,6 +73,8 @@ class PlanCanvas(tk.Canvas):
         self.turn = 0
         self.on_rotate = None
         self.on_finish = None
+        # Esc, or a right click with nothing to remove, drops the current tool (set by the Studio).
+        self.on_drop_tool = None
         # Drag a placed piece: on_move(index, x, y) commits; drag holds (index, grab offset).
         self.on_move = None
         self.drag = None
@@ -104,6 +107,7 @@ class PlanCanvas(tk.Canvas):
         self.props = resolved_features(self.heights,rules)
         self.entries = entrance_sides(self.heights,rules)
         self.zones = {(x,y):z for x,y,z in study.zones}
+        self.cleared = {(x,y) for x,y,k in study.features if k == "Clear"}
         self.yard = yard_fills(study, self.heights)
         self.yard_marks = {(x,y) for x,y,_ in study.yard}
         try:
@@ -154,6 +158,12 @@ class PlanCanvas(tk.Canvas):
                 if zone:
                     used_zones.add(zone)
                     self.create_rectangle(i+2,j+2,i+p-2,j+p-2,outline=ZONE[zone],width=2 if p>=20 else 1)
+                if (x,y) in self.cleared and p>=10:
+                    # Clear mark: generated roof equipment skips this bay.
+                    k = p*.22
+                    self.create_line(i+k,j+k,i+p-k,j+p-k,fill=CLEAR_MARK,width=2)
+                    self.create_line(i+p-k,j+k,i+k,j+p-k,fill=CLEAR_MARK,width=2)
+                    used_features.add("Clear")
                 left = self.standing.get((x,y),n)
                 if left<n:
                     lost = True
@@ -198,7 +208,7 @@ class PlanCanvas(tk.Canvas):
         self.create_text(w/2,oy+p*ny+12,text="STREET",fill="#ffce83")
         self.legend(w,oy+p*ny+34,used_features,used_zones,lost,used_yard)
         info = ("Strike mode   ·   left click places an impact, right click removes the nearest"
-                if self.strike_mode else self.brush+" brush") + (
+                if self.strike_mode else (self.brush+" brush" if self.brush else "No tool   ·   pick a brush above")) + (
                 "" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
         self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info")
 
@@ -247,6 +257,15 @@ class PlanCanvas(tk.Canvas):
             self.cursor = cell
             self.describe()
 
+    def cancel(self):
+        """Esc: drop a piece being dragged (it stays where it was), else drop the current tool."""
+        if self.drag is not None:
+            self.drag = None
+            self.delete("hover")
+            self.describe()
+        elif self.on_drop_tool:
+            self.on_drop_tool()
+
     def drag_release(self, event):
         if self.drag is None:
             return
@@ -288,6 +307,8 @@ class PlanCanvas(tk.Canvas):
             items.append(("light", "Lights"))
         if "Equipment" in features:
             items.append(("equipment", "Process equipment"))
+        if "Clear" in features:
+            items.append(("clear", "Cleared (no generated equipment)"))
         if lost:
             items.append(("lost", "Floors lost"))
         x = 14
@@ -307,6 +328,9 @@ class PlanCanvas(tk.Canvas):
                 self.create_oval(x+2, y-4, x+10, y+4, fill=LIGHT_KEY, outline=LIGHT_RIM, tags="legend")
             elif kind == "equipment":
                 self.create_rectangle(x, y-6, x+12, y+6, outline=EQUIP, width=2, fill="#16283b", tags="legend")
+            elif kind == "clear":
+                self.create_line(x+1, y-5, x+11, y+5, fill=CLEAR_MARK, width=2, tags="legend")
+                self.create_line(x+11, y-5, x+1, y+5, fill=CLEAR_MARK, width=2, tags="legend")
             elif kind == "lost":
                 self.create_rectangle(x, y-6, x+12, y+6, fill="#8f2d2d", outline="", tags="legend")
             else:
@@ -382,6 +406,9 @@ class PlanCanvas(tk.Canvas):
                 self.on_strike(round(xm,1),round(ym,1),event.num==3)
             return
         cell = self.cell(event)
+        if cell is None and event.num == 3 and self.on_drop_tool:
+            self.on_drop_tool()  # right click off the grid steps out of the tool
+            return
         if cell is not None:
             self.focus_set()
             self.cursor = cell
@@ -402,6 +429,9 @@ class PlanCanvas(tk.Canvas):
             self.on_rotate()
         if event.keysym in ("f","F") and self.on_finish:
             self.on_finish(*self.cursor)
+        if event.keysym == "Escape":
+            self.cancel()
+            return
         if event.keysym in ("space","Return","Delete","BackSpace"):
             self.paint(*self.cursor,event.keysym in ("Delete","BackSpace"))
         self.describe()

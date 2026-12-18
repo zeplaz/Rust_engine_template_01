@@ -173,8 +173,12 @@ pub fn studio_output_buffer_cap(storage_share: f32) -> f32 {
 #[derive(Debug, Clone)]
 pub struct BuildingDefinition {
     pub id: String,
+    /// Process identity shared by all Studio variants of this building.
+    pub base_catalog_id: String,
     pub display_name: String,
     pub footprint: FootprintMatrix,
+    /// Authored Studio variant height in metres.
+    pub studio_height_m: Option<f32>,
     pub construction_cost: u32,
     pub construction_time_ticks: u32,
     pub power_consumption: f32,
@@ -253,6 +257,11 @@ pub struct BuildingDefinitionRegistry {
 impl BuildingDefinitionRegistry {
     pub fn get(&self, id: &str) -> Option<&BuildingDefinition> {
         self.by_id.get(id)
+    }
+
+    /// Process identity for an exact definition lookup, preserving legacy callers' unknown IDs.
+    pub fn process_catalog_id<'a>(&'a self, id: &'a str) -> &'a str {
+        self.get(id).map_or(id, |def| def.base_catalog_id.as_str())
     }
 
     pub fn intent_preview(&self, id: &str) -> Option<BuildingIntentPreview> {
@@ -472,9 +481,11 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         );
     }
     BuildingDefinition {
+        base_catalog_id: id.clone(),
         id: id.clone(),
         display_name,
         footprint: FootprintMatrix::from_size(w, d, true),
+        studio_height_m: None,
         construction_cost: raw.construction_cost.max(1),
         construction_time_ticks: (raw.construction_cost / 10).max(30)
             + raw.building_height.saturating_mul(2),
@@ -552,9 +563,11 @@ fn register_mock_shapes_from_ron(registry: &mut BuildingDefinitionRegistry) {
         };
         let id = format!("mock:{}", shape.id);
         let def = BuildingDefinition {
+            base_catalog_id: id.clone(),
             id: id.clone(),
             display_name: shape.label,
             footprint,
+            studio_height_m: None,
             construction_cost: 1,
             construction_time_ticks: 1,
             power_consumption: 0.0,
@@ -597,12 +610,14 @@ fn register_mock_shapes_from_ron(registry: &mut BuildingDefinitionRegistry) {
 fn register_pilot_catalog_from_ron(registry: &mut BuildingDefinitionRegistry) {
     use super::pilot_catalog::{pilot_building_registration, PilotCatalog};
 
-    let catalog = PilotCatalog::load_from_disk();
+    let catalog = PilotCatalog::shared();
     for pilot in &catalog.pilots {
         let (display_name, cost, time, power, workers, site_archetype, family, is_productive) =
             pilot_building_registration(pilot);
         let def = BuildingDefinition {
+            base_catalog_id: pilot.catalog_id.clone(),
             id: pilot.catalog_id.clone(),
+            studio_height_m: None,
             display_name,
             footprint: pilot.footprint.clone(),
             construction_cost: cost,
@@ -659,7 +674,9 @@ fn register_builtin_apartments(registry: &mut BuildingDefinitionRegistry) {
         let mut preview = super::building_catalog::default_preview_for_apartment(form);
         preview.catalog_id = Some(id.into());
         let def = BuildingDefinition {
+            base_catalog_id: id.into(),
             id: id.into(),
+            studio_height_m: None,
             display_name: preview.label.clone(),
             footprint: preview.footprint.clone(),
             construction_cost: preview.construction_cost,
@@ -723,12 +740,132 @@ impl BuildingDefinitionRegistry {
     }
 }
 
+#[derive(Deserialize)]
+struct StudioVariantFile {
+    variant_id: String,
+    base_catalog_id: String,
+    display_name: String,
+    footprint: StudioVariantFootprint,
+    height_m: f32,
+    category: Option<String>,
+    subcategory: Option<String>,
+    thumbnail: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StudioVariantFootprint {
+    w: u32,
+    d: u32,
+    cells: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+struct StudioVariantBayDimensions {
+    width: u32,
+    depth: u32,
+}
+
+/// Parse the base component of a persistent Studio variant ID.
+#[must_use]
+pub fn studio_variant_base_id(id: &str) -> Option<&str> {
+    let (base, suffix) = id.split_once('.')?;
+    let valid = |part: &str| {
+        part.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    (valid(base) && valid(suffix)).then_some(base)
+}
+
+fn read_studio_variant(
+    registry: &BuildingDefinitionRegistry,
+    package: &Path,
+) -> Result<BuildingDefinition, String> {
+    let read = |name| fs::read(package.join(name)).map_err(|err| format!("{name}: {err}"));
+    let raw: StudioVariantFile =
+        serde_json::from_slice(&read("library.json")?).map_err(|err| err.to_string())?;
+    if package.file_name().and_then(|name| name.to_str()) != Some(raw.variant_id.as_str())
+        || studio_variant_base_id(&raw.variant_id) != Some(raw.base_catalog_id.as_str())
+        || registry.get(&raw.variant_id).is_some()
+    {
+        return Err("invalid or duplicate variant ID".into());
+    }
+    let base = registry.get(&raw.base_catalog_id).ok_or("unknown base catalog ID")?;
+    let StudioVariantFootprint { w, d, cells } = raw.footprint;
+    let bays: StudioVariantBayDimensions =
+        serde_json::from_slice(&read("building_bays.json")?).map_err(|err| err.to_string())?;
+    if !(1..=6).contains(&w)
+        || !(1..=6).contains(&d)
+        || w * 4 != bays.width
+        || d * 4 != bays.depth
+        || (w * d) as usize != cells.len()
+        || cells.iter().any(|&cell| cell > 1)
+        || !cells.contains(&1)
+    {
+        return Err("invalid footprint or dimensions do not match package bays".into());
+    }
+    if !raw.height_m.is_finite() || raw.height_m <= 0.0 || raw.display_name.trim().is_empty() {
+        return Err("invalid display name or height".into());
+    }
+    let footprint = FootprintMatrix { width: w, depth: d, cells };
+    let from_area = u64::from(base.footprint.occupied_count().max(1));
+    let to_area = u64::from(footprint.occupied_count());
+    let scale = |n| {
+        let scaled = (u64::from(n) * to_area).div_ceil(from_area);
+        scaled.clamp(1, u64::from(u32::MAX)) as u32
+    };
+
+    let mut def = base.clone();
+    def.id = raw.variant_id;
+    def.display_name = raw.display_name;
+    def.studio_height_m = Some(raw.height_m);
+    def.footprint = footprint;
+    def.construction_cost = scale(base.construction_cost);
+    def.construction_time_ticks = scale(base.construction_time_ticks);
+    if let (Some(category), Some(subcategory)) = (raw.category, raw.subcategory) {
+        let subcategory = if subcategory.contains('.') {
+            subcategory
+        } else {
+            format!("{category}.{subcategory}")
+        };
+        if category_of(&subcategory) == category {
+            def.library_subcategory = Some(subcategory);
+        }
+    }
+    if !raw.thumbnail.as_deref().is_some_and(|name| {
+        Path::new(name).file_name().is_some_and(|file| file == name) && package.join(name).is_file()
+    }) {
+        warn!("Studio variant {} has no thumbnail; using a plain card", def.id);
+    }
+    Ok(def)
+}
+
+fn register_studio_variants(registry: &mut BuildingDefinitionRegistry, studio_dir: &Path) {
+    let Ok(packages) = fs::read_dir(studio_dir) else {
+        return;
+    };
+    for entry in packages.flatten() {
+        let package = entry.path();
+        if !package.join("library.json").is_file() {
+            continue;
+        }
+        match read_studio_variant(registry, &package) {
+            Ok(def) => { registry.by_id.insert(def.id.clone(), def); }
+            Err(err) => warn!("Skipping Studio variant {}: {err}", package.display()),
+        }
+    }
+}
+
 #[must_use]
 pub fn load_building_definitions_from_dir(dir: impl AsRef<Path>) -> BuildingDefinitionRegistry {
+    let dir = dir.as_ref();
+    let studio_dir = dir.join("../../buildings/studio");
+    load_building_definitions(dir, &studio_dir)
+}
+
+fn load_building_definitions(dir: &Path, studio_dir: &Path) -> BuildingDefinitionRegistry {
     let mut registry = BuildingDefinitionRegistry::default();
     register_builtin_apartments(&mut registry);
 
-    let dir = dir.as_ref();
     let Ok(entries) = fs::read_dir(dir) else {
         return registry;
     };
@@ -761,6 +898,7 @@ pub fn load_building_definitions_from_dir(dir: impl AsRef<Path>) -> BuildingDefi
     }
     register_mock_shapes_from_ron(&mut registry);
     register_pilot_catalog_from_ron(&mut registry);
+    register_studio_variants(&mut registry, studio_dir);
     registry
 }
 
@@ -1017,6 +1155,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn studio_variant_footprints_preserve_base_process_and_scale_construction() {
+        use serde_json::json;
+
+        const BASE: &str = "industrial_fuel_refinery";
+        let studio_dir = std::env::temp_dir().join(format!(
+            "studio-variants-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        for (suffix, w, d, bays_w) in [("compact", 2, 2, 8), ("wide", 6, 5, 24), ("broken", 2, 3, 12)] {
+            let id = format!("{BASE}.{suffix}");
+            let package = studio_dir.join(&id);
+            fs::create_dir_all(&package).unwrap();
+            fs::write(
+                package.join("library.json"),
+                json!({
+                    "variant_id": id, "base_catalog_id": BASE, "display_name": suffix,
+                    "footprint": { "w": w, "d": d, "cells": vec![1; (w * d) as usize] },
+                    "height_m": 9.0
+                })
+                .to_string(),
+            )
+            .unwrap();
+            fs::write(
+                package.join("building_bays.json"),
+                json!({ "width": bays_w, "depth": d * 4 }).to_string(),
+            )
+            .unwrap();
+        }
+        let registry = load_building_definitions(&default_buildings_dir(), &studio_dir);
+        fs::remove_dir_all(studio_dir).unwrap();
+
+        let base = registry.get(BASE).unwrap();
+        assert_eq!(base.id, base.base_catalog_id);
+        for (suffix, area) in [("compact", 4), ("wide", 30)] {
+            let id = format!("{BASE}.{suffix}");
+            let def = registry.get(&id).unwrap();
+            let preview = registry.intent_preview(&id).unwrap();
+            assert_eq!(preview.catalog_id.as_deref(), Some(id.as_str()));
+            assert_eq!(preview.footprint.occupied_count(), area);
+            assert_eq!(def.studio_height_m, Some(9.0));
+            assert_eq!(registry.process_catalog_id(&id), BASE);
+            assert_eq!(def.power_consumption, base.power_consumption);
+            assert_eq!(def.workers_required, base.workers_required);
+            let flow = crate::economy::resource_flow::flow_node_from_definition(def);
+            assert_eq!(flow.catalog_id, BASE);
+            let role = super::super::supply_chain_role::IndustrialSupplyChainRole::resolve(
+                &def.base_catalog_id,
+                def.supply_chain_role,
+            );
+            assert_eq!(role, Some(super::super::supply_chain_role::IndustrialSupplyChainRole::FuelRefinery));
+            let base_area = base.footprint.occupied_count();
+            assert_eq!(def.construction_cost, (base.construction_cost * area).div_ceil(base_area));
+            assert_eq!(def.construction_time_ticks, (base.construction_time_ticks * area).div_ceil(base_area));
+        }
+        assert!(registry.get(&format!("{BASE}.broken")).is_none());
+        assert_eq!(registry.intent_preview(BASE).unwrap().footprint.cells, base.footprint.cells);
+    }
+
+    #[test]
     fn governance_catches_productive_industry_without_role() {
         let raw = BuildingDefinitionFile {
             asset_name: "Bad Mega Factory".into(),
@@ -1094,6 +1295,30 @@ mod tests {
                 .expect("plant def");
             assert_eq!(def.footprint.width, 3);
             assert_eq!(def.site_archetype, SiteArchetype::Factory);
+        }
+    }
+
+    #[test]
+    fn studio_tag_numbers_match_promoted_catalog() {
+        #[derive(serde::Deserialize, Debug)]
+        struct Case {
+            tags: StudioTagShares,
+            base: f32,
+            productive: bool,
+            power: f32,
+            workers: u32,
+            buffer: f32,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../tools/mcp/python/tests/fixtures/studio_tag_numbers.json"
+        ))
+        .unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let tags = &case.tags;
+            assert_eq!(studio_power_consumption(case.base, tags.utility), case.power, "{case:?}");
+            assert_eq!(studio_workers_required(case.productive, tags.workshop), case.workers, "{case:?}");
+            assert_eq!(studio_output_buffer_cap(tags.storage), case.buffer, "{case:?}");
         }
     }
 

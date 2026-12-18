@@ -183,14 +183,13 @@ pub fn activate_industrial_facilities_system(
             registry.as_ref(),
         );
         // MFG-03 / P2 — node + output buffers when blueprint has a discrete tag.
+        let process_id = registry.process_catalog_id(&def_ref.catalog_id);
         let mut entity_cmds = commands.entity(entity);
         entity_cmds.insert((IndustrialFacilityActivated, utility));
-        if crate::entities::production::core::catalog_id_allows_manufacturing_node(
-            def_ref.catalog_id.as_str(),
-        ) {
+        if crate::entities::production::core::catalog_id_allows_manufacturing_node(process_id) {
             if let Some((mfg, buffers)) = mfg_blueprints
                 .as_deref()
-                .and_then(|bp| manufacturing_bundle_for_catalog(def_ref.catalog_id.as_str(), bp))
+                .and_then(|bp| manufacturing_bundle_for_catalog(process_id, bp))
             {
                 entity_cmds.insert(mfg);
                 if let Some(buf) = buffers {
@@ -198,7 +197,7 @@ pub fn activate_industrial_facilities_system(
                 }
                 // DR-3: final-assembly plants start on owa_prop_g1 until retool.
                 if let Some(line) = crate::entities::production::core::uas_assembly_line_for_catalog(
-                    def_ref.catalog_id.as_str(),
+                    process_id,
                 ) {
                     entity_cmds.insert(line);
                 }

@@ -60,6 +60,8 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 
 ## Wave directory
 
+- [Studio authoring pass](plan_studio_authoring_pass_v1.md#ordered-work) · Start STU-REVIEW and STU-PERF in Wave 1. Follow with STU-GEN, STU-WORKFLOW and STU-FAST. Pick up LOG-HUD-TOGGLE before LOG-HUD-LAYOUT.
+
 - [Wave 1](#wave-1) · Power ownership and independent checks · SEI-0, SEI-CLEAR, SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT, APS-PROMO-MASK, FB-3, OPS-WATCH, PG-20, PG-11, UI-7, FA-PAUSE, RL-10
 - [Wave 2](#wave-2) · Grid baseline, feedback and truck contracts · SEI-1, SEI-PLOT-STRIKE, APS-PROMO-DOOR, APS-TAG-SIM, FB-4, FB-5, PG-13, PG-14, TRK-1, ROOM-1, AD-9, AD-11, DR-3, PERF-DAM, DAM-LOOK, AIR-STILLS
 - [Wave 3](#wave-3) · Fuel evidence and truck queues · SEI-YARD, SEI-TWILIGHT, SEI-CLOCK, SEI-2, SEI-3, SEI-8, PG-16, TRK-2
@@ -69,7 +71,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 7](#wave-7) · Yards, rail blocks and visual checks · FB-7, RL-2, TY-1, TY-4, TY-5, SAVE-8, WATER-LAB, LOD-HALO, SHORE, FB-8, FIRE-DIAL, F7-F8, RND-02, PK-8, CAT-2, PAR-SCHEMA, PAR-CRATE, CSP-NAME
 - [Wave 8](#wave-8) · Clock and bounded subsystem work · PH-1, TY-LOTS, RL-1, DX-3, U-3, APS-V1, FEAT-13, PK-3, PK-4, CAT-4, CAT-6
 - [Wave 9](#wave-9) · Active fields, vehicles and town display · PH-3, RL-3, DX-4, U-4, U-5, TOWN-9, CAT-3, CSP-SAVE-REV
-- [Wave 10](#wave-10) · Water, junctions and studio tools · FB-9, PH-4, RL-4, ROAD-MESH, APS-S1, FEAT-11, PG-6, PAR-NUM
+- [Wave 10](#wave-10) · Water, junctions and studio tools · FB-9, PH-4, RL-4, ROAD-MESH, APS-S1, FEAT-11, PG-6
 - [Wave 11](#wave-11) · Attention, machinery, queues and presets · FB-10, PH-6, RL-5, APS-S2, RPC-3-001, FEAT-8
 - [Wave 12](#wave-12) · Terrain, rail and vehicle tooling · WS-1, RL-6, RL-8, U-6, FEAT-9, CAT-9, RAIL-SHOPS
 - [Wave 13](#wave-13) · Residency, species and street edges · WS-2, RL-7, FEAT-14, FEAT-18, PAR-REVDRAW, CAT-5
@@ -96,6 +98,20 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 ## Wave 1
 
 Power ownership and independent checks
+
+### [LOG-HUD-TOGGLE] Make the bottom Logistics tab open and close its window
+- **Track:** C | **Wave:** 1 | **Status:** [REVIEW] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/hud/context_tray.rs` | **Edit Scope:** `src/gui/hud/context_tray.rs`, `src/gui/logistics_orders_panel.rs`
+- **Contract / Entry Points:** `src/gui/hud/context_tray.rs` → `fn context_tray_tab_click_system(`
+- **Hard Constraints (Bevy 0.20):** Reuse the existing owners and contracts in the [authoring plan](plan_studio_authoring_pass_v1.md). No global schedule or schema changes.
+- **Acceptance & Verification Gate:** Visible state drives the toggle and tab indication. Verify two presses, switching tray tabs, shortcut and window close, and a dragged window near the bottom rail. Leave the logistics simulation unchanged.
+- **Verification 12-17:** The tab toggles the existing window state and reads it for its underline. The ECS test opens Logistics, switches the tray to Intel and closes with Logistics. The wrapped logistics suite passed 232 tests with one ignored. PlayQuad `20261217_211213_debug` did not establish the complete live interaction. Stop desktop click testing per operator request.
+- **Verification 12-17 (unified drawer):** The bottom tab, F6 and Esc now drive one `LogisticsOrdersPanelState`; the separate F6 site picker (`LogisticsTargetsPanelPlugin`) is folded into the drawer's Sites tab, and Esc closes the drawer before collapsing the tray. Wrapped `cargo test --lib -- logistics context_tray blocked_haul sim_hud_esc_cascade …` passed 298 with one ignored. **Remaining:** a person checks two presses, tray-tab switch, F6/Esc close and a dragged drawer near the bottom rail in a live PlayQuad run.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib context_tray
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
+```
 
 ### [SEI-0] Define the Studio package and placed-site rotation contract
 - **Track:** A | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
@@ -125,7 +141,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [SEI-PLOT-POWER] Power the Studio plot: served, brownout and idle copies
-- **Track:** B | **Wave:** 1 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 1 | **Status:** [IN CODE] | **Depends On:** None
+- **Verification 12-18 UTC:** Wrapped cargo test -p proc_A_dine01 --lib -- building_definitions:: studio_plot:: day_cycle_tests construction_sites_overlay passed 34/34. Studio refinery at 22:00, playcheck --scene studio --view voxel --frame 300 --ticks 200 --min-secs 20 --secs 300 --no-build, round 20261217_204943_debug, 60 pass / 0 fail / 49 skip. Rotated copies and isolated line requests passed. Log shows served powered, brownout short and idle unpowered. Check play-zoom readability and courtyard captures.
 - **Integration 12-17:** Two rows and separate gas/wind feeds use actual dispatch. Fast-forward ends on plant output or after 1,200 steps. Compare served, short and unattached copies on an unranked high-demand row. A priority-shed load can skip Short. See [implementation review](plan_studio_engine_ingest_v1.md#implementation-review-2026-12-17).
 - **Verification 12-17:** [Studio handoff](handoff/studio_ingest_2026-12-17.md) tracks SEI-PLOT-POWER, NIGHT, ROT, 1–4 and entrance work. 28 focused Rust and 17 Python tests passed. Refinery playcheck recorded 1 powered, 1 short and 2 unpowered. Verify the three courtyard shots and promoted driveway before closing.
 - **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`
@@ -139,7 +156,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [SEI-NIGHT] Let a test set the time of day
-- **Track:** B | **Wave:** 1 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 1 | **Status:** [IN CODE] | **Depends On:** None
+- **Verification 12-18 UTC:** Shared SEI-PLOT-POWER run passed. Wrapping 46:00 to 22:00 preserves the day and advances to 23:00. Frame 300 cannot verify first-frame lamps.
 - **Subsystem Scope:** `src/systems/sim_control.rs` | **Edit Scope:** `src/systems/sim_control.rs`, `src/scenario/scenario_steps.rs`, `src/scenario/script_host.rs`
 - **Contract / Entry Points:** `src/systems/sim_control.rs`, `src/scenario/scenario_steps.rs`, `src/scenario/script_host.rs` → `pub fn advance(&mut self, sim_time_micros: u64, day_length_secs: u64)`
 - **Hard Constraints (Bevy 0.20):** Sim control stays the only clock writer (`publish_sim_day_clock`). Apply the request before AdvanceSimTick and re-anchor `SimDayClock` like the day-length change. Leave the save overlay to CLOCK-BOUNDARY. No global schedule or FlatBuffers edits.
@@ -151,7 +169,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [SEI-ROT] Keep placed-building rotation through save and the Studio plot
-- **Track:** B | **Wave:** 1 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** B | **Wave:** 1 | **Status:** [IN CODE] | **Depends On:** None
+- **Verification 12-18 UTC:** Shared SEI-PLOT-POWER run passed all rotation and legacy overlay tests. A rotated plot alone cannot verify player save and reload. Check facing after reload.
 - **Subsystem Scope:** `src/io/save/construction_sites_overlay.rs` | **Edit Scope:** `src/io/save/construction_sites_overlay.rs`, `src/strategic/site/components.rs`
 - **Contract / Entry Points:** `src/io/save/construction_sites_overlay.rs`, `src/strategic/site/components.rs`, `src/construction/parametric_commit.rs` → `pub fn try_hydrate_construction_sites_on_bundle_dir(`
 - **Hard Constraints (Bevy 0.20):** SEI-0 contract. `PlannedSite.placement` stays the one stored rotation, written only at commit. Restore through `CommitConstructionSiteEvent` with a placement built by `parametric_placement_snapshot`. Legacy saves without the field load at rotation 0. No global schedule or FlatBuffers edits.
@@ -277,6 +296,19 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 2
 
 Grid baseline, feedback contract and capture review
+
+### [LOG-HUD-LAYOUT] Redesign the Logistics window for orders and supply decisions
+- **Track:** C | **Wave:** 2 | **Status:** [PARTIAL] | **Depends On:** LOG-HUD-TOGGLE
+- **Subsystem Scope:** `src/gui/logistics_orders_panel.rs` | **Edit Scope:** `src/gui/logistics_orders_panel.rs`
+- **Contract / Entry Points:** `src/gui/logistics_orders_panel.rs` → `fn spawn_orders_panel(`, `fn sync_logistics_orders_bevy_panel(`
+- **Hard Constraints (Bevy 0.20):** Reuse the existing owners and contracts in the [authoring plan](plan_studio_authoring_pass_v1.md). No global schedule or schema changes.
+- **Acceptance & Verification Gate:** Maintain a visible header, responsive bounds and a scrollable detail area. Lead with action and cause. Preserve keyboard focus, position and scroll on refresh. Playcheck with blocked demand and priority changes at 1280 × 720 and a larger resolution.
+- **Verification 12-17:** Astra 6.3 reviewed the panel. The window title and Close button stay mounted, details scroll independently, and dragged bounds reserve space above the tray. The 1280 × 720 and 1920 × 1080 bounds test passed. Live busy-network and refreshed detail-control focus evidence pending. 12-17 unification: one drawer carries Orders, Standing lines, Demands, Fleet, Sites (site tracking from the old F6 picker) and Priorities; the header uses the subtle border with an accent underline and the blocked-haul notice reads as a Logistics notice. Same 298-test wrapped run passed.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics_orders_panel
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
+```
 
 ### [SEI-1] Load, validate and promote Studio packages
 - **Track:** B | **Wave:** 2 | **Status:** [OPEN] | **Depends On:** None
@@ -964,18 +996,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ec
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
-### [PILOT-RES] Load the pilot catalog once instead of every frame
-- **Track:** B | **Wave:** 5 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/construction/pilot_catalog.rs` | **Edit Scope:** `src/construction/pilot_catalog.rs`, `src/gui/map_tile_atlas_stamp.rs`
-- **Contract / Entry Points:** `src/construction/pilot_catalog.rs`, `src/gui/map_tile_atlas_stamp.rs` → `pub fn load_from_disk() -> Self`, `pub fn site_zone_grid_for_arch_dna_preset(preset: &str) -> Option<SiteZoneGrid>`, `pub fn resolve_atlas_entry_for_planned_site<'a>(`
-- **Hard Constraints (Bevy 0.20):** Found by the CAT-8 classification 2026-12-17. `resolve_atlas_entry_for_planned_site` calls `PilotCatalog::load_from_disk()` (RON parse plus mock-shape index) for every site with a `catalog_id`, every frame, through `sync_procedural_tile_primary_active` (`world_representation.rs`) and `stamp_request_for_site` (`render/tile_world_fallback.rs`); `site_zone_grid_for_arch_dna_preset` repeats the pattern. Load once at Startup into a `PilotCatalog` resource (or a `OnceLock`) and pass `&PilotCatalog` in. Same output; no disk reads per frame. ≤ 8 params per system.
-- **Acceptance & Verification Gate:** No call to `load_from_disk` outside Startup or tests (grep). Tests: the resolver returns the same entry with a passed catalog as with the old path for every pilot id. Record a before/after `PerfScope` frame time in a studio playcheck with pilot sites placed.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pilot_catalog
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
 ### [PAR-0] Map every Studio ↔ engine path and feature reader
 - **Track:** C | **Wave:** 5 | **Status:** [OPEN] | **Depends On:** None
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Read only`
@@ -1083,7 +1103,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_facade.rs`, `src/render/pixel_world/layers.rs`
 - **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/layers.rs` → `pub(crate) fn emitter_props(&self, id: &str) -> Option<Vec<(u32, u32, u32, String)>>`, `fn push_ad_building_props(`
 - **Hard Constraints (Bevy 0.20):** Presentation only. One draw path: GLB from `ProceduralModuleRegistry`, else primitive recipe, else proxy. Outlets merge into the FB-5 table, keyed by catalog and outlet ID. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** An `equipment` row wins over `prop_hint` on the same bay (PK-2 exports painted features both ways), so nothing draws twice. Placed equipment and connectors follow the package at four rotations, drop on broken tiles and collapse to silhouettes at far zoom. `dump_studio_package` lists `equipment` and `connectors` as read or fallback. Tests: piece to module, primitive fallback, rotation, damage drop. Play check per the [design review](plan_studio_process_kits_v1.md#design-review). **2026-12-17:** new `equipment_kits.rs` (`EquipmentKitBook` resource, inserted at plugin build): parses `process_kits/*.ron` per family (a broken file logs and leaves the others), pieces to rotated boxes (`piece_boxes`: columns/stacks/cones/domes/spheres as crossed boxes, drums by axis, lattice frames with decks, groups). `StudioPackage` reads `equipment` rows (`parse_equipment`, ≤200, in grid, turn 0-3), `resolve_equipment` against the book (unknown piece or off-plot row skipped with its derived outlets); outlets over open ground are kept when they belong to a placed piece; `props()` drops a `prop_hint` that a row on the same bay replaces. `Facade::draw_piece` (`studio_facade.rs`): roof base when every bay under the piece is built to one height, else grade; starter pieces keep their prop silhouette; colour from the resolved module, else damage class; a broken or gone origin tile hides the piece; unfinished shells carry none. Report gains `equipment {read, skipped, module, primitive}` and `connectors` (`absent`/`ignored`). Tests: `cargo test --lib pixel_world::` 152 passed (4 kit-book tests incl. every shipped piece inside its footprint and height at four turns; 3 facade tests: grade piece in its rotated footprint for every turn, roof piece on the roof and hidden by damage, row replaces `prop_hint` and unknown piece skipped). Play check (studio scene, refinery draft with CDU column, fired heater turned once, floating-roof tank, flare, cooling cells, roof vent): no failed rows; dump `equipment` read 6, skipped 0, module 1, primitive 5; capture shows the pieces on all four slot copies. **Remaining:** connectors (the Studio does not export any yet; read as `ignored` when present); far-zoom silhouette collapse; GLB draw path (today a resolved module only tints the primitive). Touched outside the edit scope: one `mod` line and the `EquipmentKitBook` insert in `pixel_world/mod.rs`; two empty fields in the `power_lights.rs` test package.
+- **Acceptance & Verification Gate:** An `equipment` row wins over `prop_hint` on the same bay (PK-2 exports painted features both ways), so nothing draws twice. Placed equipment and connectors follow the package at four rotations, drop on broken tiles and collapse to silhouettes at far zoom. `dump_studio_package` lists `equipment` and `connectors` as read or fallback. Tests: piece to module, primitive fallback, rotation, damage drop. Play check per the [design review](plan_studio_process_kits_v1.md#design-review). **2026-12-17:** new `equipment_kits.rs` (`EquipmentKitBook` resource, inserted at plugin build): parses `process_kits/*.ron` per family (a broken file logs and leaves the others), pieces to rotated boxes (`piece_boxes`: columns/stacks/cones/domes/spheres as crossed boxes, drums by axis, lattice frames with decks, groups). `StudioPackage` reads `equipment` rows (`parse_equipment`, ≤200, in grid, turn 0-3), `resolve_equipment` against the book (unknown piece or off-plot row skipped with its derived outlets); outlets over open ground are kept when they belong to a placed piece; `props()` drops a `prop_hint` that a row on the same bay replaces. `Facade::draw_piece` (`studio_facade.rs`): roof base when every bay under the piece is built to one height, else grade; starter pieces keep their prop silhouette; colour from the resolved module, else damage class; a broken or gone origin tile hides the piece; unfinished shells carry none. Report gains `equipment {read, skipped, module, primitive}` and `connectors` (`absent`/`ignored`). Tests: `cargo test --lib pixel_world::` 152 passed (4 kit-book tests incl. every shipped piece inside its footprint and height at four turns; 3 facade tests: grade piece in its rotated footprint for every turn, roof piece on the roof and hidden by damage, row replaces `prop_hint` and unknown piece skipped). Play check (studio scene, refinery draft with CDU column, fired heater turned once, floating-roof tank, flare, cooling cells, roof vent): no studio row fails (the matrix's 23 AI/combat/fire/logistics/water/tree rows fail in every studio-scene run because that scene has none of them); dump `equipment` read 6, skipped 0, module 1, primitive 5; capture shows the pieces on all four slot copies. **Remaining:** connectors (the Studio does not export any yet; read as `ignored` when present); far-zoom silhouette collapse; GLB draw path (today a resolved module only tints the primitive). Touched outside the edit scope: one `mod` line and the `EquipmentKitBook` insert in `pixel_world/mod.rs`; two empty fields in the `power_lights.rs` test package.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
@@ -1112,18 +1132,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
-### [LIB-1] Place buildings with the footprint of the chosen variant
-- **Track:** B | **Wave:** 6 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `src/construction/supply_chain_role.rs`, `src/economy/resource_flow.rs`
-- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/construction/supply_chain_role.rs` → `fn file_to_definition(`, `pub fn from_catalog_id(catalog_id: &str) -> Option<Self>`
-- **Hard Constraints (Bevy 0.20):** Single execute funnel; preview never mutates gameplay. Catalog size is the fallback. Saves carry the variant ID. Implements the adopted [LIB-0 decision](plan_studio_process_kits_v1.md#lib-0-decision-adopted-by-operator-2026-12-17) rules 1–4; no new decision. SEI-1 dependency dropped 2026-12-17: this card edits construction only and tests with a hand-written `library.json` fixture. Competing edit: CAT-2 is changing `building_definitions.rs` (in progress 2026-12-17); rebase onto it before starting. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Per the [LIB-0 draft](plan_studio_process_kits_v1.md#lib-0-decision-adopted-by-operator-2026-12-17): derived definitions with `base_catalog_id`, every process reader switched to it, cost scaled by area. Ghost, validity, reservation, commit and save use the variant footprint; a save naming a missing variant loads as its base. Two refinery variants of different size place, save and load with their own footprints. Start at `file_to_definition` (derived definition = base row plus the `library.json` footprint, display name and height) and `load_building_definitions_from_dir` (scan `assets/buildings/studio/*/library.json`); `IndustrialSupplyChainRole::from_catalog_id` callers switch to `base_catalog_id`. Tests: footprint from variant, fallback, save round trip.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
@@ -1328,6 +1336,19 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pa
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
 
+### [PK-9] Give equipment generated finishes in the Studio and in game
+- **Track:** B | **Wave:** 7 | **Status:** [PARTIAL] | **Depends On:** PK-5
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_facade.rs`, `tools/mcp/python/rust_engine_mcp/material_textures.py`, `tools/mcp/python/rust_engine_mcp/study_equipment.py`, `assets/materials`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_facade.rs` → `pub(crate) fn box_finish<'a>(piece: &'a Piece, b: &KitBox, row_override: Option<&'a str>) -> Option<&'a str>`
+- **Hard Constraints (Bevy 0.20):** Presentation only. Seeded procedural textures; no AI art. One atlas (the Studio package atlas); no new material pipeline. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Drums, columns, pipes, towers, tanks and frames read as clad, painted, weathered, grated or cast in the Studio preview and in game; the artist can change a piece's finish and see it in plan, preview and game. **2026-12-17:** `material_textures.py` gains five tinted generators (cladding, paint, weathered, grating, formwork) and nine profiles (`EQUIPMENT_FINISHES`: insulation cladding, paint white/grey/oxide red/machinery green, refractory casing, weathered steel, steel grating, concrete shell), registered in `material_profiles_v1.json` with albedo/normal/roughness under `assets/materials/textures/`; existing 16 profiles unchanged; APS tree gains *Industrial → Process equipment*. Kits: every piece has `material` and `trim_material`, parts may carry their own (heater stack, tank bund, kiln piers, lattice frames); foliage stays untextured; `process_kits` checks every finish is a textured profile (0 problems). Studio: `Study.finishes` `(x, y, piece_id, material)` kept through place/move/remove and saved; *Finish* picker, **F** on the piece under the cursor, plan swatch, preview coloured by finish; package rows export `material`. Engine: `EquipmentRow.material`, `Piece.material/trim_material`, `Part.material`; `box_finish` (part → row override → body; trim for trim); `StudioPackageBook.finishes` atlas slots; `textured_box` tiles faces every 4 m with the slot UVs; report `finishes {textured, flat}`. Tests: `cargo test --lib pixel_world::` 154 passed (finish resolution + every kit finish has an albedo; textured piece stays in its slot and tiles); `test_study_equipment.py`, `test_process_kits.py` pass; Studio suite 215 passed, 1 skipped. Touched outside the scope: `studio_package.rs` (row field, atlas slots, report), `design_study.py` (`finishes` field, preview colour), `design_lab.py` / `plan_canvas.py` (picker, F, swatch), `process_kits.py` (finish check), kit RON/JSON. Play check (studio scene, refinery draft, flare overridden to oxide red): dump `finishes {textured: 15, flat: 0}`, `equipment` read 6; capture `debug_runs/studio_game_test/pk9_refinery_finishes/` shows the clad column with grating bands, refractory heater with weathered stack, white floating-roof tank, galvanised cooling cells and the red flare on every slot copy. The same 23 matrix rows fail as in every studio-scene run (AI, combat, fire, logistics, water, trees: absent from that scene); no studio row fails. **Remaining:** normal and roughness maps are generated but the pixel-world material samples albedo only; connectors (PK-3) will reuse the finishes.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_equipment.py -q
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
 ### [PK-8] Add house, flat and shop kits with starters
 - **Track:** B | **Wave:** 7 | **Status:** [PROPOSED] | **Depends On:** PK-2
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/design_study.py`
@@ -1373,7 +1394,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [PAR-CRATE] Decide the Studio seam crate boundary
 - **Track:** A | **Wave:** 7 | **Status:** [PLANNING] | **Depends On:** None
-- **Worker prep:** Classify the 31 `src/**/*.rs` files that mention `studio` as pure package data, sim reader, presentation reader or harness, and list sim → presentation edges on that seam, within 120 words.
+- **Inventory 12-18:** `rg -l studio src -g '*.rs'` found 26 files. Simulation and adapters include construction/{build_interaction,building_definitions,demolish,driveway,mod,studio_entrance,voxel_massing}, strategic/site/systems and economy/resource_flow. Harness includes construction/build_readability_harness, dev/{sim_run_dump,sim_run_dump_massing}, engine/{engine_with_worldgen,launch_args,test_harness} and scenario/{mod,studio_plot}. Presentation includes presentation/vehicle_atlas, render/particle_domains/exhaust and render/pixel_world/{camera,equipment_kits,layers,mod,power_lights,studio_facade,studio_package}. Pure package data is embedded in studio_package. That reader imports construction’s DoorLayout. No sim → presentation import appeared in matching lines.
+- **Decision needed:** Move shared package records including DoorLayout and validation to the leaf, retaining Bevy adapters and re-exports at the current paths? See `studio_package.rs` and `construction/studio_entrance.rs`. Keep one parser so game and CLI reject the same invalid package.
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/construction/studio_entrance.rs`, `src/dev/plan_crate_split_v1.md` → `pub(super) fn refresh_packages(`
 - **Hard Constraints (Bevy 0.20):** Design gate. Follows the crate split direction (core → sim → client). Creates only the `studio_package` leaf; every other move stays with CS-1…CS-7. No Bevy in the leaf.
@@ -1615,6 +1637,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [TOWN-9] Town growth
 - **Track:** C | **Wave:** 9 | **Status:** [PARTIAL] | **Depends On:** None
+- **Resume when:** Scope covers registration, controls and projection. The inspector alone has no registered pressure display. Trace `DistrictBook` and `DevelopmentPressureBook` in settlement/district.rs through the HUD tray (hud/dock_shell.rs) and minimap_shell.rs mask. Independent switches allow comparison but can obscure streets. Verify each layer alone, combined and reset with the same district in view.
 - **Subsystem Scope:** `src/strategic/settlement/growth.rs` | **Edit Scope:** `src/gui/construction_growth_inspector.rs`
 - **Contract / Entry Points:** `src/strategic/settlement/growth.rs`, `src/gui/construction_growth_inspector.rs` → `pub fn growth_proposal_tick_system(district_book: Res<DistrictBook>, pressure_book: Res<DevelopmentPressureBook>, saturation_book: Res<MarketSaturationBook>, mut queue: ResMut<GrowthProposalQueue>)`
 - **Hard Constraints (Bevy 0.20):** Keep the change local. Consume published state only. No global schedule or FlatBuffers edits.
@@ -1748,19 +1771,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib no
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
-### [PAR-NUM] Share one fixture for Studio tag numbers
-- **Track:** C | **Wave:** 10 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `tools/mcp/python/tests/test_studio_promote_tags.py`
-- **Contract / Entry Points:** `src/construction/building_definitions.rs` → `pub fn studio_power_consumption(` · `pub fn studio_workers_required(` · `pub fn studio_output_buffer_cap(`
-- **Hard Constraints (Bevy 0.20):** Tests only plus the fixture. No change to the formulas. Tags stay catalog multipliers (APS-TAG-SIM).
-- **Acceptance & Verification Gate:** One golden table (shares → power demand, workers, buffer) read by a Rust unit test in `building_definitions.rs` and by the Python promote-tags test. Both pass with nonzero counts. Record where the Studio should show the numbers (follow-up for the Studio page, not this card).
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib building_definitions::
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_studio_promote_tags.py -q
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
 ## Wave 11
 
 Attention, machinery, queues and presets
@@ -1826,18 +1836,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib tile_world_fallback::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
-### [FEAT-8] Blueprint presets · S–M
-- **Track:** B | **Wave:** 11 | **Status:** [OPEN] | **Depends On:** None
-- **Subsystem Scope:** `src/construction/blueprint_preset.rs` | **Edit Scope:** `src/gui`
-- **Contract / Entry Points:** `src/construction/blueprint_preset.rs`, `src/construction/pending_construction.rs`, `src/gui/hud/context_tray.rs` → `fn pending_entry_from_preset(entry: &BlueprintPresetEntryR8) -> PendingBuildBlueprint` · `pub fn on_tab_pressed(&mut self, tab: ContextTrayTab)`
-- **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Use the preset store for capture and browse. Apply through construction execution only. Verify cancel changes nothing and apply happens once. Keep the store and execute queue read-only from the UI except for submitting intent.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib blueprint_preset
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
 ```
 
 ## Wave 12
@@ -3107,7 +3105,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [GN-JAM] Define a simulated jammer for the SEAD loop
 - **Track:** A | **Wave:** 29 | **Status:** [PROPOSED] | **Depends On:** None
-- **Worker prep:** Trace radar coverage writers and readers (`publish_air_coverage_system`, `AirCoverageSnapshot`, REV-FRONT presentation) and return the owner, the smallest jammer effect on coverage and one test, within 120 words.
+- **Trace 12-18:** `air_defense/mod.rs` runs `publish_air_coverage_system` after the picture publisher and AdvanceSimTick. Only coverage.rs writes AirCoverageSnapshot. Consumers include picture.rs and gui/hud/air_defense_hud.rs. A change invisible to the site fingerprint and terrain epoch could leave stale coverage.
+- **Decision needed:** Represent a temporary game effect by omitting the affected site's contribution in that publisher and invalidating the snapshot on both transitions? Verify overlap survives, expiry restores coverage on a due step and unknown stays distinct from confirmed disabled. Confirm the REV-FRONT reader before implementation.
 - **Subsystem Scope:** `src/combat/air_defense/coverage.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/combat/air_defense/coverage.rs` → `pub fn publish_air_coverage_system(`
 - **Hard Constraints (Bevy 0.20):** Design gate. One writer for coverage. Presentation shows confirmed-disabled vs unknown, never hidden state.

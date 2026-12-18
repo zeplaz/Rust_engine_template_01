@@ -33,6 +33,8 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
     if brush.startswith(study_equipment.BRUSH_PREFIX):
         # Left click puts the piece's corner here; right click removes the piece under the cursor.
         return study_equipment.place(study, x, y, brush[len(study_equipment.BRUSH_PREFIX):], turn, remove, finish)
+    if brush == "Clear":
+        return clear_bay(study, x, y, remove)
     heights = study.heights()
     point = x,y
     height = heights.get(point,0)
@@ -90,6 +92,34 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
     else:
         raise ValueError("Choose a brush.")
     return replace(study,edits=_rows(edits),features=_rows(features),zones=_rows(zones))
+
+
+def clear_bay(study, x, y, remove=False):
+    """Clear brush: erase everything painted on a bay except its floors.
+
+    Left click removes the bay's feature, use tag, lights, courtyard fill and any equipment piece
+    over it; a built bay also keeps a Clear mark so generated roof equipment skips it. Right click
+    lifts the Clear mark only.
+    """
+    point = (x, y)
+    features = {(i, j): k for i, j, k in study.features}
+    if remove:
+        if features.get(point) != "Clear":
+            return study
+        features.pop(point)
+        return replace(study, features=_rows(features))
+    built = point in study.heights()
+    features.pop(point, None)
+    if built:
+        features[point] = "Clear"
+    zones = {(i, j): k for i, j, k in study.zones if (i, j) != point}
+    yard = {(i, j): k for i, j, k in study.yard if (i, j) != point}
+    lights = tuple(r for r in study.lights if (r[0], r[1]) != point)
+    study = replace(study, features=_rows(features), zones=_rows(zones), yard=_rows(yard), lights=lights,
+                    primary_door=None if study.primary_door == point else study.primary_door)
+    if study_equipment.piece_at(study, x, y) is not None:
+        study = study_equipment.place(study, x, y, "", remove=True)
+    return study
 
 
 def inactive_edits(study):
@@ -305,6 +335,8 @@ def export_plan(study, out):
         name = f"emission_{state}.png"
         mask.point(lambda n: round(n*value/255)).save(out/name)
         maps[state] = name
+    equipment_review = study_equipment.review(study)
+    equipment = study_equipment.export_rows(study, PROP_MODULES, problems=equipment_review)
     layout = dict(schema="artist_bays_v1", bay_m=4, storey_m=3, tile_m=16,
                   origin="local upper left, +x right, +y toward street, before site rotation",
                   width=study.width,
@@ -312,10 +344,10 @@ def export_plan(study, out):
                   entrance_review=entrance_review(study),
                   power_review=power_review(study),
                   lights=export_lights(study),
-                  outlets=export_outlets(study) + study_equipment.export_outlets(study),
-                  equipment=study_equipment.export_rows(study, PROP_MODULES),
-                  equipment_review=study_equipment.review(study),
-                  kit_summary=study_equipment.summary(study),
+                  outlets=export_outlets(study) + study_equipment.export_outlets(study, problems=equipment_review),
+                  equipment=equipment,
+                  equipment_review=equipment_review,
+                  kit_summary=study_equipment.summary(study, rows=equipment),
                   usage_tags=tag_review(study),
                   emission=dict(maps=maps, channels=["windows","roof lamps","entrances"],
                                 row="4 * floor + face", faces=["east","south","west","north"],

@@ -228,6 +228,9 @@ class DesignLab(tk.Frame):
         # PK-9 finish for the next placement and for F on a placed piece; "Kit default" = none.
         self.equip_finish = tk.StringVar(self, study_equipment.finish_label(None))
         self.plan.on_finish = self.apply_finish
+        self.plan.on_drop_tool = self.drop_tool
+        # Esc anywhere in the Studio window (not only with the plan focused) steps out of the tool.
+        self.winfo_toplevel().bind("<Escape>", self.escape, add="+")
         self.plan.on_rotate = self.rotate_equipment
         self.plan.on_move = self.move_equipment
         self.canvas = tk.Canvas(self.stage_area, bg=STAGE_BG, highlightthickness=0, width=240, height=240)
@@ -681,6 +684,7 @@ class DesignLab(tk.Frame):
                 else:
                     self.commit(replace(self.draft,shape=name,shape_name="",edits=()),True)
             chooser.bind("<<ComboboxSelected>>",pick_shape)
+            self.action("Review a generated design…", self.generate_design)
             self.action("Edit shape / save preset…",self.shape_editor)
             self.field("Width · bays","width",(2,24))
             self.field("Length · bays","depth",(2,24))
@@ -690,6 +694,7 @@ class DesignLab(tk.Frame):
                     self.field("Wing · bays","wing",(1,5))
                 self.field("Setback","setback",(0,3))
                 self.action("Reset height edits",lambda:self.commit(replace(self.draft,edits=()),True))
+            self.note("Choose a seed and review the candidate before applying. Undo restores the previous design.")
             self.note("Height brush: left click adds a floor, right click removes one. Dashed lines mark 16 m. Selecting a preset replaces heights. Undo restores them.")
             self.host = self.panel
             self.panel_group("Entrance & façade")
@@ -780,7 +785,7 @@ class DesignLab(tk.Frame):
         if not final and self.step not in (PLAN,"Lighting"):
             tk.Frame(self.panel, height=1, bg=ACTIVE).pack(fill="x", pady=12)
             self.field("Seed","seed",(0,999999))
-            self.action("Try another seed", self.next_seed)
+            self.action("Try another surface seed", self.next_seed)
         if final:
             self.review()
         self.refresh()
@@ -917,9 +922,30 @@ class DesignLab(tk.Frame):
         for key,item in self.palette_buttons.items():
             item.configure(bg=ACTIVE if key==kind else CARD,fg=ACCENT if key==kind else INK,
                            font=("Segoe UI",10,"bold" if key==kind else "normal"))
+        if not kind.startswith(study_equipment.BRUSH_PREFIX) and hasattr(self, "equip_piece"):
+            self.equip_piece.set("")
         self.update_plan_canvas()
-        self.status.set("Select brush   /   Left click a bay to edit its light" if kind=="Select" else
-                        f"{kind} brush   /   Left click to paint   ·   Right click to remove")
+        self.status.set("No tool   /   Pick a brush above   ·   Esc or right click steps out of a tool" if not kind else
+                        "Select brush   /   Left click a bay to edit its light" if kind=="Select" else
+                        f"{kind} brush   /   Left click to paint   ·   Right click to remove   ·   Esc drops the tool")
+
+    def escape(self, event):
+        if event.widget is self.plan or not self.winfo_ismapped() or not self.on_plan():
+            return  # the plan's own key handler already ran, or the plan is not showing
+        if event.widget.winfo_class() in ("TCombobox", "Entry", "TEntry", "Text", "Spinbox"):
+            return
+        self.plan.cancel()
+
+    def drop_tool(self):
+        """Esc or an empty right click: step out of the current brush (light selection first)."""
+        if self.light_sel is not None:
+            self.light_sel = None
+            if self.light_list is not None and self.light_list.winfo_exists():
+                self.light_list.selection_clear(0, "end")
+            self.update_plan_canvas()
+            self.status.set("Light deselected   /   Esc again drops the brush")
+            return
+        self.set_brush("")
 
     # ---- Lighting step: authored lights -------------------------------------------------
 
@@ -1202,6 +1228,30 @@ class DesignLab(tk.Frame):
         self.commit(replace(self.draft, lights=tuple(lights)))
         self.refresh_light_panel()
 
+    def generate_design(self):
+        """Review a seed and candidate before adding one change to the undo stack."""
+        if not self.flush():
+            return
+        from rust_engine_mcp import study_variants
+        seed = simpledialog.askinteger("Generate a design", "Design seed", parent=self,
+                                       initialvalue=getattr(self, "design_seed", 0) + 1,
+                                       minvalue=0, maxvalue=999_999_999)
+        if seed is None:
+            return
+        try:
+            study = study_variants.generate_design(self.draft, seed)
+        except ValueError as exc:
+            self.status.set(f"Generator: {exc}")
+            return
+        detail = study_variants.describe(study)
+        previous = study_variants.describe(self.draft)
+        if not messagebox.askyesno("Apply generated design?",
+                                  f"Current\n{previous}\n\nSeed {seed}\n{detail}", parent=self):
+            return
+        self.design_seed = seed
+        self.commit(study, True)
+        self.status.set(f"Design seed {seed} · {detail.splitlines()[0]} · Undo restores the last design")
+
     def generate_details(self):
         if self.flush():
             self.vars["detail_seed"].set((self.draft.detail_seed+1)%1000000)
@@ -1228,10 +1278,21 @@ class DesignLab(tk.Frame):
             else:
                 self.status.set("No light in that bay. Pick a light type to add one.")
             return
+        if not brush:
+            if remove:
+                return
+            self.status.set("No tool   /   Pick a brush above to paint the plan")
+            return
         try:
             study = paint_bay(self.draft,x,y,brush,remove,turn=self.equip_turn,finish=self.current_finish())
         except ValueError as exc:
+            if remove:
+                self.drop_tool()  # nothing this brush could remove here: step out of the tool
+                return
             self.status.set(str(exc))
+            return
+        if remove and study == self.draft:
+            self.drop_tool()
             return
         if brush in LIGHT_KINDS:
             match = [i for i,row in enumerate(study.lights) if row[:3]==(x,y,brush)]

@@ -420,6 +420,20 @@ def run_one(
     return lines, scored
 
 
+def save_run_artifacts(folder: Path, started: float) -> None:
+    """Keep this run's evidence while playcheck still owns the shared outputs."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for source, name in (
+        (_DUMP, "sim_run_dump.json"),
+        (_OUT / "playcheck_run.log", "game.log"),
+        (_CAPTURES / "tactical_rtt_live.png", "game_capture.png"),
+        (_OUT / "matrix.json", "matrix.json"),
+        (_OUT / "dashboard.html", "dashboard.html"),
+    ):
+        if source.is_file() and source.stat().st_mtime >= started:
+            shutil.copy2(source, folder / name)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-build", action="store_true")
@@ -451,12 +465,15 @@ def main() -> None:
                     help="also render review charts for this run: all, or perf,dam_flood,logistics,ecology_flood,power,overview,network,economy,chain,rail,air_defense,construction,water_layers "
                          "(off by default: pick the charts the question needs)")
     ap.add_argument("--exe", help="run this binary instead (implies --no-build)")
+    ap.add_argument("--artifact-dir", type=Path, help="keep the single run's dump, log, and capture here")
     ap.add_argument("--min-secs", type=int, default=None,
                     help="run at least this long (default 360 s: with opt-level 1 both builds reach --ticks in ~1 min, "
                          "before game-time loops such as weather solves and production have run)")
     a = ap.parse_args()
     min_secs = a.min_secs if a.min_secs is not None else 360
     n_seeds = max(1, int(a.seeds))
+    if a.artifact_dir and n_seeds != 1:
+        ap.error("--artifact-dir requires a single run")
     frame = default_capture_frame(a.scene, a.frame)
     capture_view = a.view
     if capture_view is None and a.scene.strip().lower() in (
@@ -525,6 +542,8 @@ def main() -> None:
         md += capture_notes()
         text = "\n".join(md)
         (_OUT / "playcheck_summary.md").write_text(text, encoding="utf-8")
+        if a.artifact_dir:
+            save_run_artifacts(a.artifact_dir, t0)
         print(text)
         return
 

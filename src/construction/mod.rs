@@ -255,7 +255,8 @@ pub use construction_pipeline::{
 };
 pub use construction_queue_intent::{
     apply_construction_queue_intents, sync_construction_queue_panel_view,
-    ConstructionBlueprintImportUi, ConstructionQueueIntent, ConstructionQueuePanelEntryView,
+    BlueprintPresetSelection, ConstructionBlueprintImportUi, ConstructionQueueIntent,
+    ConstructionQueuePanelEntryView, SessionBlueprintPresets,
     ConstructionQueuePanelView,
 };
 
@@ -530,6 +531,7 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<crate::gui::hud::power_node_hover::PowerNodeHoverState>()
             .add_systems(Startup, hydro_coupling::register_construction_hydro_coupling_bridge)
             .add_message::<ConstructionQueueIntent>()
+            .init_resource::<SessionBlueprintPresets>()
             .add_systems(
                 Update,
                 (

@@ -515,6 +515,7 @@ pub const FREIGHT_YARD_CATALOG_IDS: [&str; 2] = ["freight_yard_v1", "logistics_r
 /// and gets the freight train it comes with.
 pub fn tag_freight_yards_as_order_sites(
     mut commands: Commands,
+    registry: Option<Res<crate::construction::BuildingDefinitionRegistry>>,
     sites: Query<(
         Entity,
         &crate::strategic::ConstructionSite,
@@ -524,8 +525,11 @@ pub fn tag_freight_yards_as_order_sites(
     slots: Query<&FactionSlot>,
 ) {
     for (entity, site, def, existing) in sites {
+        let process_id = registry.as_ref().map_or(def.catalog_id.as_str(), |registry| {
+            registry.process_catalog_id(&def.catalog_id)
+        });
         if site.phase != crate::strategic::SiteConstructionPhase::Operational
-            || !FREIGHT_YARD_CATALOG_IDS.contains(&def.catalog_id.as_str())
+            || !FREIGHT_YARD_CATALOG_IDS.contains(&process_id)
         {
             continue;
         }

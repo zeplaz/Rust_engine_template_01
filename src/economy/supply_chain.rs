@@ -45,7 +45,7 @@ fn building_type_for_def(def: &BuildingDefinition) -> BuildingType {
     if let Some(ct) = def.concrete_type {
         return BuildingType::FactoryType(FactoryType::ConcreteType(ct));
     }
-    let id = def.id.to_lowercase();
+    let id = def.base_catalog_id.to_lowercase();
     if id.contains("concrete") {
         BuildingType::FactoryType(FactoryType::ConcreteType(ConcreteType::Portland))
     } else if id.contains("aluminum") || id.contains("smelter") || id.contains("bauxite") {
@@ -56,7 +56,7 @@ fn building_type_for_def(def: &BuildingDefinition) -> BuildingType {
 }
 
 fn insert_utility_runtime(commands: &mut Commands, entity: Entity, def: &BuildingDefinition) {
-    let utility = UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role)
+    let utility = UtilityInfrastructureRole::resolve(def.base_catalog_id.as_str(), def.utility_role)
         .expect("utility_role required");
     let building = Building {
         building_type: BuildingType::Generic,
@@ -143,13 +143,13 @@ fn insert_utility_runtime(commands: &mut Commands, entity: Entity, def: &Buildin
 
 /// Attach runtime components for this catalog row's supply-chain role.
 pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def: &BuildingDefinition) {
-    if UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role).is_some() {
+    if UtilityInfrastructureRole::resolve(def.base_catalog_id.as_str(), def.utility_role).is_some() {
         insert_utility_runtime(commands, entity, def);
         return;
     }
 
     let power = def.power_consumption;
-    let role = match IndustrialSupplyChainRole::resolve(def.id.as_str(), def.supply_chain_role) {
+    let role = match IndustrialSupplyChainRole::resolve(def.base_catalog_id.as_str(), def.supply_chain_role) {
         Some(r) => r,
         None => {
             if power > 0.0 {
@@ -321,7 +321,7 @@ mod tests {
         ] {
             let d = reg.get(id).expect(id);
             assert!(
-                IndustrialSupplyChainRole::resolve(d.id.as_str(), d.supply_chain_role).is_some(),
+                IndustrialSupplyChainRole::resolve(d.base_catalog_id.as_str(), d.supply_chain_role).is_some(),
                 "{id} should resolve a role"
             );
             assert!(d.power_consumption > 0.0, "{id} needs power_consumption");
@@ -338,7 +338,7 @@ mod tests {
         ] {
             let d = reg.get(id).expect(id);
             assert_eq!(
-                IndustrialSupplyChainRole::resolve(d.id.as_str(), d.supply_chain_role),
+                IndustrialSupplyChainRole::resolve(d.base_catalog_id.as_str(), d.supply_chain_role),
                 Some(role)
             );
             assert_eq!(d.supply_chain.as_deref(), Some("missile_assembly"));
@@ -352,7 +352,7 @@ mod tests {
         let d = reg.get("concrete_mixer_geopolymer").expect("def");
         assert_eq!(d.concrete_type, Some(ConcreteType::Geopolymer));
         assert_eq!(
-            IndustrialSupplyChainRole::resolve(d.id.as_str(), d.supply_chain_role),
+            IndustrialSupplyChainRole::resolve(d.base_catalog_id.as_str(), d.supply_chain_role),
             Some(IndustrialSupplyChainRole::ConcreteMixer)
         );
     }

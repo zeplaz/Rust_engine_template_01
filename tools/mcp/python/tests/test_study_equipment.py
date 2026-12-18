@@ -275,3 +275,31 @@ def test_preview_colours_follow_the_finish():
     assert a.tobytes() != b.tobytes()
     r, g, _ = se.finish_rgb("paint_oxide_red_01")
     assert r > g + 40
+
+
+def test_escape_and_empty_right_click_drop_the_tool(lab):
+    lab.select("Building", "Plan")
+    settle(lab)
+    lab.commit(open_refinery(), rebuild=True)
+    settle(lab)
+    lab.set_brush("Vent")
+    lab.plan.key(type("E", (), dict(keysym="Escape"))())
+    assert lab.brush.get() == ""
+    info = " ".join(lab.plan.itemcget(i, "text") for i in lab.plan.find_withtag("info"))
+    assert "No tool" in info
+    before = lab.draft
+    lab.paint(1, 1)
+    assert lab.draft == before and "Pick a brush" in lab.status.get()
+    # Right click where the brush has nothing to remove steps out of it too.
+    lab.set_brush("Vent")
+    lab.paint(1, 1, remove=True)
+    assert lab.brush.get() == ""
+    # Esc while dragging a piece only drops the drag; the piece stays.
+    s = equip(lab.draft, 3, 7, "fired_heater", 1)
+    lab.commit(s, rebuild=True)
+    settle(lab)
+    lab.set_brush(se.BRUSH_PREFIX + "fired_heater")
+    lab.plan.drag = (0, (0, 0))
+    lab.plan.key(type("E", (), dict(keysym="Escape"))())
+    assert lab.plan.drag is None and lab.brush.get() == se.BRUSH_PREFIX + "fired_heater"
+    assert lab.draft.equipment == ((3, 7, "fired_heater", 1),)

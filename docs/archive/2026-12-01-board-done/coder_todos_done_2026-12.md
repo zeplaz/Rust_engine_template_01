@@ -350,3 +350,74 @@ Commit context: power-grid R1–R4 landed (`b67f0aa7`). Detail for older rows st
 | GRID-TARGETS **DONE** | PG-SAMPLE | `sample_grid_every_strike_resolves_to_one_named_target` |
 | VEIL-ISOLATION **DONE** | FEAT-5 | `marker_refresh_with_no_sites_or_formations_keeps_samples_empty`, `marker_refresh_leaves_seeded_veil_and_ew_samples_unchanged` |
 | SEED-REBIND **DONE** | FEAT-14 | `seed_rebind_uses_authored_seed_each_time_and_restores_salt` |
+
+## 2026-12-17 — Studio plan tools
+
+### [STU-1] **DONE** Fix the Studio plan tools: design generator, Clear brush, Esc
+- **Track:** C | **Wave:** 7 | **Status:** [DONE] | **Depends On:** PK-2
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/study_variants.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/plan_canvas.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub fn props(&self) -> impl Iterator<Item = (&Bay, &str)> + '_`
+- **Hard Constraints (Bevy 0.20):** Studio tools only; the engine side is read-only. Seeded, repeatable output.
+- **Acceptance & Verification Gate:** Operator report 2026-12-17: the seed generator only gave plain square brick boxes and seemed to refresh everything; Clear did nothing on bays; Esc or right click should step out of the current tool. **2026-12-17:** cause 1: *Try another seed* changed only `surface.seed` and *Generate new details* only reshuffled roof props; neither touched massing (map regeneration is 0.09 s and the scene render 0.05 s, so the refresh was the panel rebuild, not slow work). New `study_variants.generate_design(study, seed)` behind *Generate a design* (Plan → Shape): per building type (industrial, residential, commercial from the kit family and catalog id) it varies shape, storeys, wings, setback, façade, entrance and surface material; process plants keep a back block and lay out their required units (and up to two optional) on the yard; same seed same design; undo steps back; the old button is now *Try another surface seed*. Cause 2: Clear only wrote a hidden marker on built bays and refused open bays; `clear_bay` now erases the bay's feature, tag, lights, yard fill and any piece over it, marks built bays (✕ on the plan and in the legend) so generated equipment skips them, right click lifts the mark. Esc (plan or anywhere in the Studio window outside text fields) drops a drag, then a light selection, then the brush; a right click with nothing to remove, or off the grid, drops the brush; "No tool" shows on the plan. Tests: `test_study_plan.py` (Clear erases and marks; designs vary, fit and include every required unit), `test_study_equipment.py` (Esc and empty right click drop the tool; Esc during a drag keeps the piece); Studio suite 215 passed, 1 skipped. Contact sheet: `debug_runs/studio_design_variants.png` (three refinery seeds).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_plan.py -q
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [PAR-NUM] **DONE** Share one fixture for Studio tag numbers
+- **Track:** C | **Wave:** 10 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `tools/mcp/python/tests/test_studio_promote_tags.py`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs` → `pub fn studio_power_consumption(` · `pub fn studio_workers_required(` · `pub fn studio_output_buffer_cap(`
+- **Hard Constraints (Bevy 0.20):** Tests only plus the fixture. No change to the formulas. Tags stay catalog multipliers (APS-TAG-SIM).
+- **Acceptance & Verification Gate:** One golden table (shares → power demand, workers, buffer) read by a Rust unit test in `building_definitions.rs` and by the Python promote-tags test. Both pass with nonzero counts. Record where the Studio should show the numbers (follow-up for the Studio page, not this card).
+- **Verified 12-18 UTC:** Five shared cases in tools/mcp/python/tests/fixtures/studio_tag_numbers.json. Wrapped pytest below passed 7/7. Wrapped cargo test -p proc_A_dine01 --lib -- building_definitions:: studio_plot:: day_cycle_tests construction_sites_overlay passed 34/34. Studio refinery at 22:00, playcheck --scene studio --view voxel --frame 300 --ticks 200 --min-secs 20 --secs 300 --no-build, round 20261217_204943_debug, 60 pass / 0 fail / 49 skip.
+- **Studio follow-up:** Show demand, workers and buffer beside use-tag shares in Review & export before promotion.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib building_definitions::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_studio_promote_tags.py -q
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## 2026-12-17 — Construction batch (pilot catalog, variants, presets)
+
+### [PILOT-RES] **DONE** Load the pilot catalog once instead of every frame
+- **Track:** B | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/pilot_catalog.rs` | **Edit Scope:** `src/construction/pilot_catalog.rs`, `src/gui/map_tile_atlas_stamp.rs`
+- **Contract / Entry Points:** `src/construction/pilot_catalog.rs`, `src/gui/map_tile_atlas_stamp.rs` → `pub fn load_from_disk() -> Self`, `pub fn site_zone_grid_for_arch_dna_preset(preset: &str) -> Option<SiteZoneGrid>`, `pub fn resolve_atlas_entry_for_planned_site<'a>(`
+- **Hard Constraints (Bevy 0.20):** Found by the CAT-8 classification 2026-12-17. `resolve_atlas_entry_for_planned_site` calls `PilotCatalog::load_from_disk()` (RON parse plus mock-shape index) for every site with a `catalog_id`, every frame, through `sync_procedural_tile_primary_active` (`world_representation.rs`) and `stamp_request_for_site` (`render/tile_world_fallback.rs`); `site_zone_grid_for_arch_dna_preset` repeats the pattern. Load once at Startup into a `PilotCatalog` resource (or a `OnceLock`) and pass `&PilotCatalog` in. Same output; no disk reads per frame. ≤ 8 params per system.
+- **Acceptance & Verification Gate:** No call to `load_from_disk` outside Startup or tests (grep). Tests: the resolver returns the same entry with a passed catalog as with the old path for every pilot id. Record a before/after `PerfScope` frame time in a studio playcheck with pilot sites placed.
+- **Verified 12-17:** `PilotCatalog::shared()` loads once through a `OnceLock`; production resolvers take `&PilotCatalog`. Grep: `load_from_disk` appears only inside `shared()` and `#[cfg(test)]` modules (`build_readability_harness`, `site_zone_grid`, `map_tile_atlas_stamp`, `pilot_catalog`). Parity test covers every pilot id. Studio pilot scene `PerfScope` frame time before 4.4 ms avg (p95 4.7, `debug_runs/pilot_res_before.log`) → after 3.4 ms avg (p95 3.7, `debug_runs/pilot_res_after.log`). Wrapped focused suite 298 passed, 1 ignored. Studio playcheck round `20261217_213304_debug`: 0 panics, 0 errors, no failed rows.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pilot_catalog
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [LIB-1] **DONE** Place buildings with the footprint of the chosen variant
+- **Track:** B | **Wave:** 6 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `src/construction/supply_chain_role.rs`, `src/economy/resource_flow.rs`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/construction/supply_chain_role.rs` → `fn file_to_definition(`, `pub fn from_catalog_id(catalog_id: &str) -> Option<Self>`
+- **Hard Constraints (Bevy 0.20):** Single execute funnel; preview never mutates gameplay. Catalog size is the fallback. Saves carry the variant ID. Implements the adopted [LIB-0 decision](plan_studio_process_kits_v1.md#lib-0-decision-adopted-by-operator-2026-12-17) rules 1–4; no new decision. SEI-1 dependency dropped 2026-12-17: this card edits construction only and tests with a hand-written `library.json` fixture. Competing edit: CAT-2 is changing `building_definitions.rs` (in progress 2026-12-17); rebase onto it before starting. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Per the [LIB-0 draft](plan_studio_process_kits_v1.md#lib-0-decision-adopted-by-operator-2026-12-17): derived definitions with `base_catalog_id`, every process reader switched to it, cost scaled by area. Ghost, validity, reservation, commit and save use the variant footprint; a save naming a missing variant loads as its base. Two refinery variants of different size place, save and load with their own footprints. Start at `file_to_definition` (derived definition = base row plus the `library.json` footprint, display name and height) and `load_building_definitions_from_dir` (scan `assets/buildings/studio/*/library.json`); `IndustrialSupplyChainRole::from_catalog_id` callers switch to `base_catalog_id`. Tests: footprint from variant, fallback, save round trip.
+- **Verified 12-17:** `file_to_definition` derives variant rows (base row plus `library.json` footprint, name and height) with `base_catalog_id`; process readers (supply chain role, resource flow, power, activation, concrete batch, building attach) key on the base id; construction cost and time scale by occupied area, rounded up. Saves carry the variant id; a missing variant loads as its base. Tests: two refinery footprints place, save and load with their own footprints (incl. rotated, open cell), invalid package dimensions fall back, petroleum chain links, power shedding priority. Wrapped focused suite 298 passed, 1 ignored. Studio playcheck round `20261217_213304_debug`: 0 panics, 0 errors, no failed rows.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+### [FEAT-8] **DONE** Blueprint presets · S–M
+- **Track:** B | **Wave:** 11 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/blueprint_preset.rs` | **Edit Scope:** `src/gui`
+- **Contract / Entry Points:** `src/construction/blueprint_preset.rs`, `src/construction/pending_construction.rs`, `src/gui/hud/context_tray.rs` → `fn pending_entry_from_preset(entry: &BlueprintPresetEntryR8) -> PendingBuildBlueprint` · `pub fn on_tab_pressed(&mut self, tab: ContextTrayTab)`
+- **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Use the preset store for capture and browse. Apply through construction execution only. Verify cancel changes nothing and apply happens once. Keep the store and execute queue read-only from the UI except for submitting intent.
+- **Verified 12-17:** Build tray (`src/gui/hud/blueprint_presets.rs`) captures the latest staged building into `SessionBlueprintPresets`, browses captured and imported presets, and adds one as an unapproved queue entry through `ConstructionQueueIntent` only. Regression `blueprint_preset_cancel_and_single_apply_through_queue_owner`: cancel leaves queue and store unchanged; apply adds exactly one entry. Wrapped focused suite 298 passed, 1 ignored; `cargo check --all-targets` clean of new warnings. Visual playcheck round `20261217_214358_debug`: 0 panics, 0 errors, 0 warnings, 42 pass; one fail `perf.debug.p95_ms` 33.3 ms vs 32 ms budget (avg 15.5 ms), outside this card's code path (earlier seed-77 debug runs today were 66–93 ms). Captures are session-only (not saved).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib blueprint_preset
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
+```

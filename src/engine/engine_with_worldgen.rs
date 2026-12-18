@@ -7,7 +7,7 @@ use crate::gui::{
     },
     AppShellPlugin, BaseMenuPlugin, BuildPlanningPlugin,
     GameplayCapturePlugin, InGameHudPlugin, InGamePauseMenuPlugin, KeybindingsOptionsPlugin,
-    LogisticsTargetsPanelPlugin,
+    LogisticsOrdersPanelPlugin,
     hud::HudDockShellPlugin,
     MapCameraPlugin, CameraFocusDebugPlugin, SplashPlugin,
     ViewAuthorityPlugin,
@@ -267,7 +267,7 @@ impl Plugin for EnginePlugin {
             .add_plugins(InGamePauseMenuPlugin)
             .add_plugins(HudDockShellPlugin)
             .add_plugins(BuildPlanningPlugin)
-            .add_plugins(LogisticsTargetsPanelPlugin)
+            .add_plugins(LogisticsOrdersPanelPlugin)
             // World generation editor + runtime.
             .add_plugins(WorldGenToolsPlugin)
             // Production stack.

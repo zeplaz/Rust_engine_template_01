@@ -1,0 +1,7 @@
+[
+  {"tags": {}, "base": 40, "productive": true, "power": 40, "workers": 4, "buffer": 200},
+  {"tags": {"utility": 0.25, "workshop": 0.5, "storage": 0.125}, "base": 40, "productive": true, "power": 50, "workers": 8, "buffer": 250},
+  {"tags": {"workshop": 0.062, "storage": 0.5}, "base": 20, "productive": true, "power": 20, "workers": 4, "buffer": 400},
+  {"tags": {"workshop": 0.063}, "base": 20, "productive": true, "power": 20, "workers": 5, "buffer": 200},
+  {"tags": {"workshop": 1}, "base": 0, "productive": false, "power": 0, "workers": 0, "buffer": 200}
+]

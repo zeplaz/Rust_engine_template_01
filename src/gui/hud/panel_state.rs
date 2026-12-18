@@ -111,6 +111,7 @@ pub fn hud_panel_escape_collapse_system(
     keybindings: Option<Res<crate::gui::options_keybindings_ui::KeybindingsUiState>>,
     mut fire_ui: Option<ResMut<crate::combat::fire_mission::FireControlUiState>>,
     mut esc_frame: ResMut<HudEscCascadeFrame>,
+    mut logistics: Option<ResMut<crate::gui::LogisticsOrdersPanelState>>,
 ) {
     // ECS-10: sole writer of the per-frame Esc witness; resolve from pre-mutation state.
     // CQ-06: same key as pause toggle / capture cancel (`InputBindings::cancel_keybinding_capture`).
@@ -127,7 +128,8 @@ pub fn hud_panel_escape_collapse_system(
         shell.picker.open,
         shell.road_sheet.open,
         fire_claims,
-        sim_hud_trays_expanded(&shell.context_tray, &shell.tray, &shell.layout),
+        logistics.as_ref().is_some_and(|drawer| drawer.visible)
+            || sim_hud_trays_expanded(&shell.context_tray, &shell.tray, &shell.layout),
     );
     esc_frame.set_if_neq(HudEscCascadeFrame {
         handled_by: Some(handler),
@@ -159,6 +161,12 @@ pub fn hud_panel_escape_collapse_system(
             return;
         }
         EscCascadeHandler::TrayCollapse => {}
+    }
+    if let Some(drawer) = logistics.as_mut() {
+        if drawer.visible {
+            drawer.close();
+            return;
+        }
     }
     super::context_tray::collapse_context_tray_on_escape(&mut shell.context_tray);
     shell.tray.tray_panel_state.collapse_unpinned();

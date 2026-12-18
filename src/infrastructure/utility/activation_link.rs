@@ -215,7 +215,7 @@ pub fn initial_utility_power_connected(
     let Some(def) = registry.get(catalog_id) else {
         return false;
     };
-    UtilityInfrastructureRole::resolve(def.id.as_str(), def.utility_role).is_some()
+    UtilityInfrastructureRole::resolve(def.base_catalog_id.as_str(), def.utility_role).is_some()
         || def.id.to_ascii_lowercase().contains("plant")
         || def.id.to_ascii_lowercase().contains("substation")
 }

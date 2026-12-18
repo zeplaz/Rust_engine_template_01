@@ -24,7 +24,7 @@ _RUNNER = ThreadPoolExecutor(max_workers=1)
 
 
 def _run_game(folder, build):
-    proc = subprocess.run(gt.command(build), cwd=repo_root(), env=gt.environment(folder, os.environ),
+    proc = subprocess.run(gt.command(build, artifact_dir=folder), cwd=repo_root(), env=gt.environment(folder, os.environ),
                           capture_output=True, text=True, errors="replace", timeout=2400)
     return (proc.stdout or "") + "\n" + (proc.stderr or "")
 
@@ -49,7 +49,8 @@ def _capture_series(study, name, views, level, build, close, strike, facings=Fal
         folder, expected = gt.prepare(study, f"{gt.slug(name)[:26]}_{preset}_{level}_{angle.strip()}{turns}_{int(close)}"
                                       + (f"_{strike}" if strike else ""),
                                       time_of_day_secs=gt.LIGHT_TIMES[preset],
-                                      light_percent=level, quarter_turns=turns, close=close, strike=strike)
+                                      light_percent=level, quarter_turns=turns, close=close, strike=strike,
+                                      isolated=True)
         try:
             log = _run_game(folder, build and index == 0)
         except (OSError, subprocess.SubprocessError) as exc:
@@ -117,6 +118,16 @@ class GameTestSection:
                    wraplength=225, justify="left").pack(fill="x")
         detail = item["detail"] + (f"  ({item['plan']})" if item.get("plan") else "")
         u["label"](body, detail, color=u["MUTED"], size=9, wraplength=225, justify="left").pack(fill="x")
+        if bay := item.get("bay"):
+            u["button"](body, "Show on plan", lambda: self.show_bay(bay)).pack(anchor="w", pady=(2, 0))
+
+    def show_bay(self, bay):
+        lab = self.lab
+        if lab.flush():
+            lab.select("Building", "Plan")
+            lab.plan.cursor = bay
+            lab.plan.describe()
+            lab.plan.focus_set()
 
     def fill(self):
         for child in self.frame.winfo_children():
@@ -266,9 +277,15 @@ class GameTestSection:
                     lab.game_shots = {}
                 lab.game_shots[kind] = shots
                 lab.game_runs[kind] = shots[-1]
-                problems = sum(f["status"] == gt.ERROR for shot in shots for f in shot["run"]["findings"])
-                lab.status.set(f"Game test finished · {problems} problem(s)" if problems
-                               else f"Game test passed · {len(shots)} run(s)")
+                findings = [f for shot in shots for f in shot["run"]["findings"]]
+                problems = sum(f["status"] == gt.ERROR for f in findings)
+                partial = any(f["name"] == "Process equipment" and f["status"] == gt.PARTLY for f in findings)
+                if problems:
+                    lab.status.set(f"Game test finished · {problems} problem(s)")
+                elif partial:
+                    lab.status.set("Game test finished · review missing process equipment")
+                else:
+                    lab.status.set(f"Game test passed · {len(shots)} run(s)")
             except Exception as exc:
                 lab.status.set(f"Game test failed · {exc}")
             # Redraw only the section on screen now (the page may have been rebuilt meanwhile).

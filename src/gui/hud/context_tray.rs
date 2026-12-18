@@ -1,17 +1,16 @@
 //! Bottom context tray: underlined tab row + header-right Objectives / View / collapse (UI-3).
-//! Peek → expand body; Logistics vehicle chips.
+//! Peek and expand informational tabs; Logistics opens its docked work area.
 
 use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
-use bevy::ui_widgets::Button;
+use bevy::input_focus::{FocusCause, InputFocus};
+use bevy::ui_widgets::{Activate, Button};
+use crate::gui::logistics_orders_panel::LogisticsOrdersPanelState;
 use crate::gui::ui_gates::in_simulation_or_editor;
 use crate::gui::UiPalette;
 use crate::gui::style::UiSpacing;
 use super::live_data::HudInfoLiveData;
 use super::panel_state::HudPanelState;
-use super::icon_atlas::{IconAtlasManifest, IconAtlasUi, IconId};
-
-use super::build_rail::{build_rail_icon_tint};
 
 pub struct ContextTrayPlugin;
 
@@ -26,7 +25,7 @@ impl Plugin for ContextTrayPlugin {
                 sync_context_tray_visibility_system,
                 sync_engineering_tray_overview_system,
                 sync_context_tray_tab_chrome_system,
-                sync_logistics_vehicle_chips_system,
+                sync_logistics_tab_label_system,
                 context_tray_toggle_click_system,
                 sync_context_tray_toggle_label,
             )
@@ -166,19 +165,6 @@ pub struct ContextTrayTabLabel;
 #[derive(Component)]
 pub struct ContextTrayBodyRoot;
 
-/// P4-VEH-01 — vehicle silhouette chips in context tray Logistics tab.
-#[derive(Component)]
-pub struct LogisticsVehicleChipRow;
-
-#[derive(Component, Clone, Copy)]
-pub struct LogisticsVehicleChip(pub IconId);
-
-#[derive(Component)]
-pub struct LogisticsVehicleChipIcon;
-
-#[derive(Component)]
-pub struct LogisticsVehicleChipLabel;
-
 pub(crate) fn open_alerts_tray(tray: &mut ContextTrayState) {
     tray.panel_state = HudPanelState::Expanded;
     tray.active_tab = ContextTrayTab::Alerts;
@@ -212,7 +198,7 @@ fn context_tray_tab_click_system(
     mut tray: ResMut<ContextTrayState>,
     mut player_log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
     mut eng_window: Option<ResMut<crate::research::EngineeringWindowRequest>>,
-    mut orders_window: Option<ResMut<crate::gui::logistics_orders_panel::LogisticsOrdersPanelState>>,
+    mut logistics: Option<ResMut<LogisticsOrdersPanelState>>,
 ) {
     for (interaction, tab) in &q {
         if *interaction == DeprecatedInteraction::Pressed {
@@ -221,12 +207,11 @@ fn context_tray_tab_click_system(
                     tray.panel_state,
                     HudPanelState::Expanded | HudPanelState::Pinned | HudPanelState::Peek
                 );
-            // Logistics is managed in its window (orders, fleet, delivery priorities), not in the
-            // tray strip: the tab opens it, a second press closes it again.
             if tab.0 == ContextTrayTab::Logistics {
-                if let Some(w) = orders_window.as_mut() {
-                    w.visible = !(already && w.visible);
-                }
+                continue;
+            }
+            if let Some(logistics) = logistics.as_mut() {
+                logistics.close();
             }
             tray.on_tab_pressed(tab.0);
             if tab.0 == ContextTrayTab::Events {
@@ -241,6 +226,27 @@ fn context_tray_tab_click_system(
                 }
             }
         }
+    }
+}
+
+/// The Logistics tab uses the widget's activation event, shared by pointer and keyboard.
+pub(crate) fn activate_logistics_tray_tab(
+    event: On<Activate>,
+    tabs: Query<&ContextTrayTabButton>,
+    state: Res<State<crate::engine::BaseState>>,
+    mut logistics: ResMut<LogisticsOrdersPanelState>,
+    mut tray: ResMut<ContextTrayState>,
+    mut focus: Option<ResMut<InputFocus>>,
+) {
+    if !in_simulation_or_editor(state)
+        || !tabs.get(event.entity).is_ok_and(|tab| tab.0 == ContextTrayTab::Logistics)
+    {
+        return;
+    }
+    logistics.toggle(None);
+    tray.panel_state.collapse_unpinned();
+    if let Some(focus) = focus.as_mut() {
+        focus.set(event.entity, FocusCause::Navigated);
     }
 }
 
@@ -333,10 +339,7 @@ fn sync_context_tray_visibility_system(
                 d.fracture_mean,
                 d.theater_faction_slots
             ),
-            ContextTrayTab::Logistics => {
-                // Filled by `blocked_haul::sync_logistics_tray_body_system` (FEAT-11).
-                String::new()
-            }
+            ContextTrayTab::Logistics => String::new(),
             ContextTrayTab::Build => {
                 let pending = d.pending_total;
                 let unapproved = d.pending_unapproved;
@@ -401,7 +404,7 @@ fn sync_context_tray_visibility_system(
         };
         if !matches!(
             tray.active_tab,
-            ContextTrayTab::Engineering | ContextTrayTab::Air | ContextTrayTab::Logistics
+            ContextTrayTab::Engineering | ContextTrayTab::Air
         ) {
             for mut text in &mut body_q {
                 crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
@@ -419,6 +422,7 @@ fn sync_context_tray_visibility_system(
 
 fn sync_context_tray_tab_chrome_system(
     tray: Res<ContextTrayState>,
+    orders_window: Option<Res<crate::gui::logistics_orders_panel::LogisticsOrdersPanelState>>,
     palette: Res<UiPalette>,
     mut tabs: Query<
         (
@@ -434,7 +438,11 @@ fn sync_context_tray_tab_chrome_system(
 ) {
     // UI-3: tabs are a flat row; active = accent underline only (no chip outline).
     for (btn, mut bg, mut border, mut node, children) in &mut tabs {
-        let selected = btn.0 == tray.active_tab;
+        let selected = if btn.0 == ContextTrayTab::Logistics {
+            orders_window.as_ref().is_some_and(|window| window.visible)
+        } else {
+            btn.0 == tray.active_tab
+        };
         *bg = BackgroundColor(Color::NONE);
         if selected {
             *border = BorderColor {
@@ -458,48 +466,22 @@ fn sync_context_tray_tab_chrome_system(
     }
 }
 
-/// P4-VEH-01: TRUCK / URAL / BUS chips when Logistics context tray tab is active.
-fn sync_logistics_vehicle_chips_system(
-    tray: Res<ContextTrayState>,
-    palette: Res<UiPalette>,
-    atlas_ui: Option<Res<IconAtlasUi>>,
-    manifests: Res<Assets<IconAtlasManifest>>,
-    mut rows: Query<(&mut Visibility, &mut Node), With<LogisticsVehicleChipRow>>,
-    chips: Query<(&LogisticsVehicleChip, &DeprecatedInteraction, &Children)>,
-    mut icons: Query<
-        &mut bevy::ui::widget::ImageNode,
-        (With<LogisticsVehicleChipIcon>, Without<LogisticsVehicleChipRow>),
-    >,
+fn sync_logistics_tab_label_system(
+    logistics: Option<Res<LogisticsOrdersPanelState>>,
+    snapshot: Option<Res<crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
+    tabs: Query<(&ContextTrayTabButton, &Children)>,
+    mut labels: Query<&mut Text, With<ContextTrayTabLabel>>,
 ) {
-    let show = tray.active_tab == ContextTrayTab::Logistics
-        && matches!(
-            tray.panel_state,
-            HudPanelState::Peek | HudPanelState::Expanded | HudPanelState::Pinned
-        );
-    // Display::None — Visibility::Hidden still reserves flex space and shoves body text off-screen.
-    for (mut vis, mut node) in &mut rows {
-        if show {
-            *vis = Visibility::Visible;
-            node.display = Display::Flex;
-        } else {
-            *vis = Visibility::Hidden;
-            node.display = Display::None;
-        }
-    }
-    let Some(atlas) = atlas_ui.as_ref() else {
-        return;
-    };
-    if !show {
-        return;
-    }
-    for (chip, interaction, children) in &chips {
-        let Some(node) = atlas.image_node_for_id(&manifests, chip.0) else {
-            continue;
-        };
-        let tint = build_rail_icon_tint(&palette, interaction, false);
-        for child in children.iter() {
-            if let Ok(mut icon) = icons.get_mut(child) {
-                *icon = node.clone().with_color(tint);
+    let count = logistics.as_deref().zip(snapshot.as_deref()).map_or(0, |(drawer, snapshot)| {
+        crate::gui::logistics_orders_panel::attention_count(&snapshot.0, drawer.draft.owner)
+    });
+    for (tab, children) in &tabs {
+        if tab.0 == ContextTrayTab::Logistics {
+            for child in children.iter() {
+                if let Ok(mut label) = labels.get_mut(child) {
+                    let text = if count == 0 { "Logistics".to_string() } else { format!("Logistics ({count})") };
+                    crate::gui::style::widgets::set_text_if_changed(&mut label, text);
+                }
             }
         }
     }
@@ -549,6 +531,32 @@ fn sync_context_tray_toggle_label(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logistics_activation_has_one_open_state_and_does_not_select_a_tray_body() {
+        let mut app = App::new();
+        app.insert_resource(State::new(crate::engine::BaseState::Simulation))
+            .init_resource::<ContextTrayState>()
+            .init_resource::<LogisticsOrdersPanelState>()
+            .add_systems(Update, context_tray_tab_click_system);
+        let logistics = app.world_mut()
+            .spawn(ContextTrayTabButton(ContextTrayTab::Logistics))
+            .observe(activate_logistics_tray_tab)
+            .id();
+        app.world_mut().trigger(Activate { entity: logistics });
+        assert!(app.world().resource::<LogisticsOrdersPanelState>().visible);
+        assert_eq!(app.world().resource::<ContextTrayState>().active_tab, ContextTrayTab::Alerts);
+        assert_eq!(app.world().resource::<ContextTrayState>().panel_state, HudPanelState::Collapsed);
+        app.world_mut().trigger(Activate { entity: logistics });
+        assert!(!app.world().resource::<LogisticsOrdersPanelState>().visible);
+
+        app.world_mut().trigger(Activate { entity: logistics });
+        app.world_mut().spawn((ContextTrayTabButton(ContextTrayTab::Intel), DeprecatedInteraction::Pressed));
+        app.update();
+        assert!(!app.world().resource::<LogisticsOrdersPanelState>().visible);
+        assert_eq!(app.world().resource::<ContextTrayState>().active_tab, ContextTrayTab::Intel);
+    }
+
     #[test]
     fn context_tray_cycle_collapsed_peek_expanded() {
         let mut tray = ContextTrayState::default();

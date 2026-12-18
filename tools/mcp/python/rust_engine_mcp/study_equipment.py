@@ -8,6 +8,7 @@ invents sizes. Package rows follow the adopted PK-0 contract.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -127,8 +128,7 @@ def rotate_facing(facing: str, turn: int) -> str:
     return FACING_TURN[(FACING_TURN.index(facing) + turn) % 4]
 
 
-def _others(study, skip_index: int | None = None):
-    _, pieces = library()
+def _others(study, pieces, skip_index: int | None = None):
     taken: dict[tuple[int, int], str] = {}
     for i, (x, y, pid, turn) in enumerate(study.equipment):
         if i == skip_index or pid not in pieces:
@@ -146,23 +146,38 @@ def door_approaches(study, heights=None) -> set[tuple[int, int]]:
     return {(x + SIDES[face][0], y + SIDES[face][1]) for (x, y), face in entrance_sides(heights, asdict(study)).items()}
 
 
-def placement_problem(study, x: int, y: int, piece_id: str, turn: int, skip_index: int | None = None) -> str | None:
+@dataclass(frozen=True)
+class PlacementLayout:
+    pieces: dict
+    heights: dict
+    features: set
+    approaches: set
+
+    @classmethod
+    def from_study(cls, study):
+        _, pieces = library()
+        heights = study.heights()
+        features = {(x, y) for x, y, _ in study.features}
+        return cls(pieces, heights, features, door_approaches(study, heights))
+
+
+def placement_problem(study, x: int, y: int, piece_id: str, turn: int, skip_index: int | None = None,
+                      *, layout: PlacementLayout | None = None) -> str | None:
     """Why this piece cannot stand here, in plain words, or None when it can."""
-    _, pieces = library()
-    piece = pieces.get(piece_id)
+    layout = layout or PlacementLayout.from_study(study)
+    piece = layout.pieces.get(piece_id)
     if piece is None:
         return f"{piece_id} is not in the kit library."
-    heights = study.heights()
     covered = cells(piece, x, y, turn)
     w, d = footprint(piece, turn)
     name = piece_label(piece_id)
     if any(not (0 <= cx < study.width and 0 <= cy < study.depth) for cx, cy in covered):
         return f"{name} needs {w} × {d} bays from here and runs off the plot."
-    taken = _others(study, skip_index)
+    taken = _others(study, layout.pieces, skip_index)
     clash = next((taken[c] for c in covered if c in taken), None)
     if clash:
         return f"{name} overlaps {piece_label(clash)}."
-    built = [heights.get(c, 0) for c in covered]
+    built = [layout.heights.get(c, 0) for c in covered]
     mount = piece["mount"]
     on_roof = all(built)
     on_ground = not any(built)
@@ -174,11 +189,9 @@ def placement_problem(study, x: int, y: int, piece_id: str, turn: int, skip_inde
         return f"{name} cannot straddle a roof edge. Put it all on the roof or all on the ground."
     if on_roof and len(set(built)) > 1:
         return f"{name} needs a flat roof: every bay under it at the same height."
-    if on_roof:
-        features = {(fx, fy) for fx, fy, _ in study.features}
-        if any(c in features for c in covered):
-            return f"{name} overlaps painted equipment on the roof."
-    if on_ground and any(c in door_approaches(study, heights) for c in covered):
+    if on_roof and any(c in layout.features for c in covered):
+        return f"{name} overlaps painted equipment on the roof."
+    if on_ground and any(c in layout.approaches for c in covered):
         return f"{name} would block a door. Keep the bay in front of each entrance clear."
     return None
 
@@ -277,8 +290,11 @@ def piece_at(study, x: int, y: int) -> tuple[int, tuple] | None:
 def review(study) -> list[dict[str, Any]]:
     """Placed pieces that no longer fit (floors changed, door moved, kit edited), with the reason."""
     out = []
+    if not study.equipment:
+        return out
+    layout = PlacementLayout.from_study(study)
     for i, (x, y, pid, turn) in enumerate(study.equipment):
-        problem = placement_problem(study, x, y, pid, turn, skip_index=i)
+        problem = placement_problem(study, x, y, pid, turn, skip_index=i, layout=layout)
         if problem:
             out.append(dict(x=x, y=y, piece_id=pid, turn=turn, reason=problem))
     return out
@@ -289,13 +305,13 @@ def _base_m(study, piece, x, y, turn, heights) -> float:
     return STOREY_M * max(built) if all(built) else 0.0
 
 
-def export_rows(study, prop_modules: dict[str, str]) -> list[dict[str, Any]]:
+def export_rows(study, prop_modules: dict[str, str], *, problems=None) -> list[dict[str, Any]]:
     """Package ``equipment`` rows (PK-0): placed pieces that fit, plus the five painted features.
 
     Painted features also keep ``prop_hint`` on their cell so the game draws them before PK-5.
     """
     heights = study.heights()
-    bad = {(r["x"], r["y"], r["piece_id"]) for r in review(study)}
+    bad = {(r["x"], r["y"], r["piece_id"]) for r in (review(study) if problems is None else problems)}
     rows = [dict(piece_id=pid, x=x, y=y, turn=turn, variant=None, material=finish_for(study, x, y, pid))
             for x, y, pid, turn in study.equipment if (x, y, pid) not in bad]
     for x, y, kind in study.features:
@@ -304,11 +320,11 @@ def export_rows(study, prop_modules: dict[str, str]) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda r: (r["y"], r["x"], r["piece_id"]))
 
 
-def export_outlets(study) -> list[dict[str, Any]]:
+def export_outlets(study, *, problems=None) -> list[dict[str, Any]]:
     """Kit outlets of placed pieces in package local metres (X, Y up, Z), rotated once."""
     _, pieces = library()
     heights = study.heights()
-    bad = {(r["x"], r["y"], r["piece_id"]) for r in review(study)}
+    bad = {(r["x"], r["y"], r["piece_id"]) for r in (review(study) if problems is None else problems)}
     out = []
     for x, y, pid, turn in sorted(study.equipment):
         if (x, y, pid) in bad or pid not in pieces:
@@ -323,14 +339,14 @@ def export_outlets(study) -> list[dict[str, Any]]:
     return out
 
 
-def summary(study) -> dict[str, Any]:
+def summary(study, *, rows=None) -> dict[str, Any]:
     """Required and optional units present for the design's catalog row."""
-    _, pieces = library()
     recipe = recipe_for(study.catalog_id) if study.catalog_id else None
-    placed = {pid for _, _, pid, _ in study.equipment} | {
-        m for _, _, k in study.features for m, f in STARTER_PIECES.items() if f == k}
     if recipe is None:
         return dict(recipe=None, missing=[], present=[], optional=[])
+    if rows is None:
+        rows = export_rows(study, {feature: piece for piece, feature in STARTER_PIECES.items()})
+    placed = {row["piece_id"] for row in rows}
     missing = [u["name"] for u in recipe["required"] if not placed & set(u["pieces"])]
     present = [u["name"] for u in recipe["required"] if placed & set(u["pieces"])]
     optional = [u["name"] for u in recipe["optional"] if placed & set(u["pieces"])]

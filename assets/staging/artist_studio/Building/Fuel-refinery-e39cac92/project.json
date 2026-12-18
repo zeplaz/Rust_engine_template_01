@@ -1,0 +1,137 @@
+{
+  "schema": "artist_study_v1",
+  "asset": "Building",
+  "name": "Fuel refinery",
+  "rules": {
+    "surface": {
+      "material": "Kiln brick",
+      "seed": 42,
+      "columns": 4,
+      "rows": 8,
+      "joint": 7,
+      "relief_mm": 12,
+      "wear": 28,
+      "stagger": 50
+    },
+    "shape": "Tower on podium",
+    "shape_name": "",
+    "width": 12,
+    "depth": 12,
+    "floors": 1,
+    "wing": 2,
+    "setback": 0,
+    "facade": "Loft",
+    "body": "Box truck",
+    "bays": 6,
+    "axles": 2,
+    "stripe": "Amber",
+    "sky": "Day",
+    "azimuth": 245,
+    "occupancy": 55,
+    "power": "Powered",
+    "door": "Service",
+    "primary_door": null,
+    "density": 10,
+    "detail_seed": 42,
+    "features": [
+      [
+        5,
+        5,
+        "Clear"
+      ],
+      [
+        6,
+        5,
+        "Clear"
+      ],
+      [
+        6,
+        8,
+        "Clear"
+      ],
+      [
+        6,
+        9,
+        "Clear"
+      ],
+      [
+        6,
+        10,
+        "Clear"
+      ],
+      [
+        7,
+        6,
+        "Clear"
+      ],
+      [
+        7,
+        8,
+        "Clear"
+      ],
+      [
+        8,
+        4,
+        "Clear"
+      ],
+      [
+        8,
+        5,
+        "Clear"
+      ],
+      [
+        8,
+        9,
+        "Clear"
+      ],
+      [
+        10,
+        4,
+        "Clear"
+      ],
+      [
+        10,
+        5,
+        "Clear"
+      ]
+    ],
+    "zones": [
+      [
+        8,
+        3,
+        "Reinforced"
+      ],
+      [
+        10,
+        4,
+        "Reinforced"
+      ]
+    ],
+    "edits": [],
+    "catalog_id": "industrial_fuel_refinery",
+    "lights": [],
+    "courtyard": "Ground",
+    "yard": [],
+    "equipment": [
+      [
+        2,
+        2,
+        "fired_heater",
+        1
+      ],
+      [
+        4,
+        7,
+        "crude_tank_floating",
+        1
+      ],
+      [
+        6,
+        2,
+        "crude_tank_floating",
+        1
+      ]
+    ],
+    "finishes": []
+  }
+}

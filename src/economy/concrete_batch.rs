@@ -23,6 +23,7 @@ pub struct ConcreteBatchRegistered;
 
 pub fn register_concrete_batch_on_activation_system(
     mut commands: Commands,
+    registry: Option<Res<crate::construction::BuildingDefinitionRegistry>>,
     q: Query<
         (Entity, &crate::economy::activation::BuildingDefinitionRef),
         (
@@ -32,7 +33,9 @@ pub fn register_concrete_batch_on_activation_system(
     >,
 ) {
     for (entity, def_ref) in &q {
-        let id = def_ref.catalog_id.as_str();
+        let id = registry.as_ref().map_or(def_ref.catalog_id.as_str(), |registry| {
+            registry.process_catalog_id(&def_ref.catalog_id)
+        });
         if id.contains("mixer") || id.contains("integrated") || id.contains("concrete_basic") {
             commands.entity(entity).insert((
                 ConcreteBatchState {

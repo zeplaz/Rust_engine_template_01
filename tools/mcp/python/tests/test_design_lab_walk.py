@@ -44,6 +44,44 @@ def settle(lab, seconds: float = 20.0) -> None:
     lab.update()
 
 
+def test_generated_candidate_cancel_then_apply_is_one_undo(lab, monkeypatch):
+    from art_pipeline_suite import design_lab
+
+    lab.select("Building", "Plan")
+    settle(lab)
+    original = lab.draft
+    past = len(lab.history["Building"])
+    monkeypatch.setattr(design_lab.simpledialog, "askinteger", lambda *args, **kwargs: 12)
+    monkeypatch.setattr(design_lab.messagebox, "askyesno", lambda *args, **kwargs: False)
+    lab.generate_design()
+    assert lab.draft == original
+    assert len(lab.history["Building"]) == past
+
+    monkeypatch.setattr(design_lab.messagebox, "askyesno", lambda *args, **kwargs: True)
+    lab.generate_design()
+    settle(lab)
+    assert lab.draft != original
+    assert len(lab.history["Building"]) == past + 1
+    lab.travel(False)
+    assert lab.draft == original
+
+
+def test_equipment_review_jumps_to_refused_bay_without_editing(lab):
+    from rust_engine_mcp.design_study import Study
+
+    lab.select("Building", "Review & export")
+    study = Study(shape="Block", width=12, depth=12, floors=1,
+                  equipment=((2, 2, "fired_heater", 1),), catalog_id="industrial_fuel_refinery")
+    lab.commit(study, True)
+    settle(lab)
+    section = lab.game_test_section
+    row = next(row for row in section.rows if row.get("bay"))
+    section.show_bay(row["bay"])
+    assert lab.step == "Plan"
+    assert lab.plan.cursor == (2, 2)
+    assert lab.draft == study
+
+
 def test_game_row_and_damage_preview_walk(lab) -> None:
     from art_pipeline_suite.study_damage import STAGES
 
@@ -341,7 +379,8 @@ def test_light_edits_touch_only_the_overlay_one_bay_and_the_control(lab) -> None
     assert not lab.errors, lab.errors
 
 
-def test_review_page_tests_the_design_in_game_and_redraws_only_its_section(lab, monkeypatch, tmp_path) -> None:
+@pytest.mark.parametrize("partial", [False, True])
+def test_review_page_tests_the_design_in_game_and_redraws_only_its_section(lab, monkeypatch, tmp_path, partial) -> None:
     """Review & export · Test in game: engine coverage rows, a (stubbed) game run, section-only redraw."""
     from art_pipeline_suite import game_test_panel as panel
     from rust_engine_mcp import game_test as gt
@@ -353,8 +392,10 @@ def test_review_page_tests_the_design_in_game_and_redraws_only_its_section(lab, 
     assert any(r["name"] == "Height" for r in section.rows)
     monkeypatch.setattr(gt, "run_dir", lambda name: tmp_path/"run")
     monkeypatch.setattr(panel, "_run_game", lambda folder, build: "ok")
-    monkeypatch.setattr(gt, "read_run", lambda folder, expected, log: dict(
-        findings=[dict(status=gt.READS, name="Height", detail="all columns")], capture=None))
+    findings = [dict(status=gt.READS, name="Height", detail="all columns")]
+    if partial:
+        findings.append(dict(status=gt.PARTLY, name="Process equipment", detail="1 refused"))
+    monkeypatch.setattr(gt, "read_run", lambda folder, expected, log: dict(findings=findings, capture=None))
     rebuilds = []
     lab.rebuild = lambda *a, **k: rebuilds.append(1)
     section.run()
@@ -363,8 +404,12 @@ def test_review_page_tests_the_design_in_game_and_redraws_only_its_section(lab, 
         lab.update()
         time.sleep(0.02)
     assert lab.game_runs["Building"]["run"]["findings"][0]["name"] == "Height"
-    assert (tmp_path/"run"/"report.md").is_file()
-    assert (tmp_path/"run"/"massing_preview.json").is_file()
-    assert (tmp_path/"run"/"studio_plot.json").is_file()
+    folder = lab.game_runs["Building"]["folder"]
+    assert folder.parent == tmp_path/"run"
+    assert (folder/"report.md").is_file()
+    assert (folder/"massing_preview.json").is_file()
+    assert (folder/"studio_plot.json").is_file()
     assert rebuilds == [] and lab.game_test_job is None
     assert lab.game_test_section is section and section.frame.winfo_exists()
+    expected = "review missing process equipment" if partial else "Game test passed"
+    assert expected in lab.status.get()

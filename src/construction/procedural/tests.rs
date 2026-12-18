@@ -118,6 +118,8 @@ fn attach_paths_from_procedural_module_id_field() {
         "test_proc_building".into(),
         crate::construction::BuildingDefinition {
             id: "test_proc_building".into(),
+            base_catalog_id: "test_proc_building".into(),
+            studio_height_m: None,
             display_name: "Test".into(),
             footprint: crate::construction::FootprintMatrix::from_size(1, 1, true),
             construction_cost: 1,

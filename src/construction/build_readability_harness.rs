@@ -94,7 +94,7 @@ pub fn seed_build_readability_harness_once(
     }
     *done = true;
 
-    let catalog = PilotCatalog::load_from_disk();
+    let catalog = PilotCatalog::shared();
     // Prefer non-rect shape QA (L/T/O); else first grammar pilot — never hardcode warehouse id.
     let pilot = catalog
         .non_rect_shape_pilot()

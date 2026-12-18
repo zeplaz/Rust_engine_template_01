@@ -14,17 +14,20 @@ Everything here is presentation only: the massing file says ``sim_occupation: fa
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
-import time
 import sys
+import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from .paths import repo_root
 from .study_plan import BAYS_PER_TILE, catalog_rows, export_plan
 from .surface_rules import generate_maps
+from . import study_equipment
 
 # Engine limits mirrored from src/construction/voxel_massing.rs (checked by tests).
 MASSING_FLOORS_MAX = 4
@@ -70,8 +73,9 @@ FEATURES = (
             lambda s: _count(sum(1 for f in s.features if f[2] in ("Smokestack", "Vent", "Tank", "Transformer", "AC")), "emitter")
             if any(f[2] in ("Smokestack", "Vent", "Tank", "Transformer", "AC") for f in s.features) else "",
             "SEI-5 effects", dump="outlets"),
-    Feature("Equipment (smokestack, tank, transformer…)", MISSING,
-            lambda s: _count(len(s.features), "item") if s.features else "", "SEI-6 equipment & doors",
+    Feature("Painted equipment", MISSING,
+            lambda s: _count(n, "item") if (n := sum(row[2] in study_equipment.STARTER_PIECES.values()
+                                                   for row in s.features)) else "", "SEI-6 equipment & doors",
             dump="prop_hint"),
     Feature("Entrances and doors", PARTLY,
             lambda s: f"{s.door} entry appearance", "SEI-6 equipment & doors"),
@@ -191,6 +195,14 @@ def coverage(study, run=None):
                          detail="Not linked. The game cannot place it until it is linked to a catalog row",
                          plan=""))
     package_fields = (run or {}).get("package_fields") or {}
+    if study.equipment:
+        rejected = study_equipment.review(study)
+        rows.append(dict(name="Process equipment", status=PARTLY,
+                         detail=f"{len(study.equipment) - len(rejected)} of {len(study.equipment)} placements "
+                                "ready to export", plan="PK-5"))
+        for row in rejected:
+            rows.append(dict(name=f"Bay {row['x'] + 1}, {row['y'] + 1}", status=PARTLY,
+                             detail=row["reason"], plan="PK-5", bay=(row["x"], row["y"])))
     for f in FEATURES:
         used = f.used(study)
         if not used:
@@ -243,7 +255,7 @@ def strike_request(warhead, copy=None):
 
 
 def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_turns=0, close=False,
-            strike=None, strike_copy=None):
+            strike=None, strike_copy=None, isolated=False):
     """Write massing and the renderer's Studio package beside its plot request.
 
     ``strike`` is a warhead id from warheads_v1.ron (default None: no strike). The engine hits the
@@ -252,6 +264,8 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
     strike = strike_request(strike, strike_copy)
     out = run_dir(name)
     out.mkdir(parents=True, exist_ok=True)
+    if isolated:
+        out = Path(tempfile.mkdtemp(prefix="run_", dir=out))
     cols = massing_columns(study)
     (out/"massing_preview.json").write_text(json.dumps(dict(
         schema_version=1, title=f"studio:{slug(name)}", presentation_only=True, sim_occupation=False,
@@ -259,6 +273,8 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
         indent=2), encoding="utf-8")
     linked = study.catalog_id if study.catalog_id in catalog_rows() else None
     export_plan(study, out)
+    package_bytes = (out/"building_bays.json").read_bytes()
+    package = json.loads(package_bytes)
     generate_maps(study.surface, size=256)["albedo"].save(out/"albedo.png")
     plot = dict(catalog_id=linked, footprint=list(footprint_tiles(study)))
     if time_of_day_secs is None:
@@ -278,18 +294,23 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
     else:
         (out/"capture_focus.txt").unlink(missing_ok=True)
     expected = dict(columns=len(cols), floors_max=max(c["floors"] for c in cols),
-                    floors_sum=sum(c["floors"] for c in cols), catalog_id=linked, started=time.time())
+                    floors_sum=sum(c["floors"] for c in cols), catalog_id=linked, started=time.time(),
+                    package_hash=hashlib.sha256(package_bytes).hexdigest(),
+                    equipment_exported=len(package.get("equipment", [])),
+                    equipment_rejected=package.get("equipment_review", []), isolated=isolated)
     (out/"expected.json").write_text(json.dumps(expected), encoding="utf-8")
     return out, expected
 
 
-def command(build=False):
+def command(build=False, *, artifact_dir=None):
     """The heavy-job command line. The massing path goes in the environment (see ``environment``)."""
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "tools/heavy.ps1", sys.executable, "tools/sim_review/playcheck.py",
            "--scene", SCENE, "--view", "voxel", "--frame", str(CAPTURE_FRAME),
            "--ticks", str(TARGET_SIM_STEPS), "--min-secs", "20", "--secs", "300"]
     if not build:
         cmd.append("--no-build")
+    if artifact_dir is not None:
+        cmd.extend(("--artifact-dir", str(artifact_dir)))
     return cmd
 
 
@@ -442,13 +463,30 @@ def dump_findings(data, expected, folder):
         else:
             names = dict(cells="Bay detail", emission="Emission masks", albedo="Albedo",
                          lights="Lights", door_hint="Door appearance", usage_tags="Use tags",
-                         prop_hint="Equipment", outlets="Emitter anchors")
+                         prop_hint="Painted equipment", outlets="Emitter anchors")
             statuses = dict(read=READS, ignored=MISSING, fallback=PARTLY)
             for field, label in names.items():
                 state = package.get(field)
                 if state in statuses:
                     fields[field] = state
                     findings.append(dict(status=statuses[state], name=label, detail=f"{catalog_id} · {state}"))
+    if "equipment_exported" in expected:
+        exported = expected["equipment_exported"]
+        rejected = expected.get("equipment_rejected", [])
+        if exported or rejected:
+            equipment = package.get("equipment")
+            loaded = equipment.get("read") if isinstance(equipment, dict) else None
+            skipped = equipment.get("skipped") if isinstance(equipment, dict) else None
+            detail = f"{exported} exported · {len(rejected)} rejected before export"
+            if loaded is None:
+                detail += " · engine count unavailable"
+            else:
+                detail += f" · {loaded} loaded · {skipped} skipped by engine"
+            status = READS if loaded == exported and not rejected and skipped == 0 else PARTLY
+            findings.append(dict(status=status, name="Process equipment", detail=detail))
+            for row in rejected:
+                findings.append(dict(status=PARTLY, name=f"Rejected bay {row['x'] + 1}, {row['y'] + 1}",
+                                     detail=row["reason"]))
     requested = requested_time(folder)
     clock, reading = clock_finding(data, requested)
     findings.append(clock)
@@ -464,10 +502,12 @@ def read_run(folder, expected, run_log):
     extra = dict(package_storeys=None, clock=None, clock_requested=None, package_fields={},
                  plot_power={}, plot_strike=None)
     text = run_log or ""
-    game_log = root/"debug_runs"/"sim_review"/"playcheck_run.log"
+    isolated = expected.get("isolated", False)
+    game_log = folder/"game.log" if isolated else root/"debug_runs"/"sim_review"/"playcheck_run.log"
     if game_log.is_file() and game_log.stat().st_mtime >= expected["started"]:
         text += "\n" + game_log.read_text(encoding="utf-8", errors="replace")
-        shutil.copy2(game_log, folder/"game.log")
+        if not isolated:
+            shutil.copy2(game_log, folder/"game.log")
     errors, warnings = log_problems(text)
     diagnostics = plot_diagnostics(text)
     extra["plot_power"] = diagnostics["power"]
@@ -492,20 +532,32 @@ def read_run(folder, expected, run_log):
         findings.append(dict(status=ERROR, name="Engine error", detail=message[:240]))
     for message in warnings[:6]:
         findings.append(dict(status=PARTLY, name="Engine warning", detail=message[:240]))
-    dump = root/"debug_runs"/"sim_run_dump.json"
+    dump = folder/"sim_run_dump.json" if isolated else root/"debug_runs"/"sim_run_dump.json"
     if not dump.is_file() or dump.stat().st_mtime < expected["started"]:
         findings.append(dict(status=ERROR, name="No result",
                              detail="The game wrote no fresh dump: it did not reach the simulation. See game.log"))
     else:
         data = json.loads(dump.read_text(encoding="utf-8"))
-        found, extra = dump_findings(data, expected, folder)
-        findings += found
-        shutil.copy2(dump, folder/"sim_run_dump.json")
-    capture = root/"debug_runs"/"captures"/"tactical_rtt_live.png"
+        hash_expected = expected.get("package_hash")
+        package_path = folder/"building_bays.json"
+        changed = hash_expected and (not package_path.is_file()
+                                     or hashlib.sha256(package_path.read_bytes()).hexdigest() != hash_expected)
+        wrong_scene = isolated and (data.get("launch") or {}).get("test_scene") != "StudioPlot"
+        if changed or wrong_scene:
+            findings.append(dict(status=ERROR, name="Run mismatch",
+                                 detail="The package changed during the run." if changed
+                                 else "The saved dump does not identify the Studio plot."))
+        else:
+            found, extra = dump_findings(data, expected, folder)
+            findings += found
+        if not isolated:
+            shutil.copy2(dump, folder/"sim_run_dump.json")
+    capture = folder/"game_capture.png" if isolated else root/"debug_runs"/"captures"/"tactical_rtt_live.png"
     shot = None
     if capture.is_file() and capture.stat().st_mtime >= expected["started"]:
         shot = folder/"game_capture.png"
-        shutil.copy2(capture, shot)
+        if not isolated:
+            shutil.copy2(capture, shot)
     elif not any(f["status"] == ERROR for f in findings):
         findings.append(dict(status=PARTLY, name="No picture", detail="The game did not save a capture"))
     return dict(findings=findings, capture=shot, **extra)

@@ -187,6 +187,7 @@ pub(crate) fn resolve_overload_shed_rank(
         .and_then(|site| site.catalog_id.as_deref())
         .filter(|id| !id.is_empty());
     let def = catalog_id.and_then(|id| registry.get(id));
+    let catalog_id = catalog_id.map(|id| registry.process_catalog_id(id));
     let supply = catalog_id.and_then(|id| {
         IndustrialSupplyChainRole::resolve(id, def.and_then(|row| row.supply_chain_role))
     });
@@ -339,6 +340,8 @@ mod tests {
     ) -> BuildingDefinition {
         BuildingDefinition {
             id: id.into(),
+            base_catalog_id: id.into(),
+            studio_height_m: None,
             display_name: id.into(),
             footprint: FootprintMatrix { width: 1, depth: 1, cells: vec![1] },
             construction_cost: 1,
@@ -416,6 +419,19 @@ mod tests {
             role: R::AluminumFabrication,
         };
         assert_eq!(resolve_overload_shed_rank(&registry, None, Some(&member)), Some(0));
+    }
+
+    #[test]
+    fn variant_shed_rank_uses_base_role_fallback() {
+        let mut registry = BuildingDefinitionRegistry::default();
+        let variant_id = "aluminum_smelter1.compact";
+        let mut row = catalog_def(variant_id, None, None);
+        row.base_catalog_id = "aluminum_smelter1".into();
+        registry.by_id.insert(row.id.clone(), row);
+        assert_eq!(
+            resolve_overload_shed_rank(&registry, Some(&planned(variant_id)), None),
+            Some(1),
+        );
     }
 
     #[test]
