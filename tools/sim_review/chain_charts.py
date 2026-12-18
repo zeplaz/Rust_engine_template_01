@@ -317,7 +317,7 @@ def supply_colour(s: float):
     return plt.get_cmap("RdYlGn")(max(0.0, min(1.0, s)))
 
 
-MINI_CARGO = ["Concrete", "Steel", "Fuel"]
+MINI_CARGO = ["Concrete", "Steel", "Diesel"]
 MINI_CAP_MIN = 30.0        # depot bars saturate at this many minutes of stock
 CALLOUT_TILES = 3.0        # front supply points closer than this share one callout
 GRID_NEAR_TILES = 3.0      # an endpoint is "on" a power building within this distance

@@ -1,0 +1,98 @@
+{
+  "schema": "artist_bays_v1",
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "width": 24,
+  "depth": 20,
+  "cells": [
+    {
+      "x": 22,
+      "y": 18,
+      "floors": 1,
+      "entrance_face": null,
+      "door_hint": null,
+      "column": 0,
+      "local_tile": [
+        5,
+        4
+      ],
+      "bay_in_tile": [
+        2,
+        2
+      ]
+    }
+  ],
+  "equipment": [
+    {
+      "instance_id": "eq001",
+      "piece_id": "cdu_column",
+      "x": 0,
+      "y": 0,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq002",
+      "piece_id": "fired_heater",
+      "x": 3,
+      "y": 0,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq003",
+      "piece_id": "hydrotreater",
+      "x": 14,
+      "y": 0,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq004",
+      "piece_id": "sulfur_recovery",
+      "x": 17,
+      "y": 0,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq005",
+      "piece_id": "cooling_cells",
+      "x": 21,
+      "y": 0,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq006",
+      "piece_id": "hydrocracker",
+      "x": 6,
+      "y": 0,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq007",
+      "piece_id": "hydrocracker",
+      "x": 10,
+      "y": 0,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq008",
+      "piece_id": "crude_tank_floating",
+      "x": 1,
+      "y": 6,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq009",
+      "piece_id": "product_tank_pen",
+      "x": 7,
+      "y": 6,
+      "turn": 0
+    },
+    {
+      "instance_id": "eq010",
+      "piece_id": "flare_stack",
+      "x": 16,
+      "y": 12,
+      "turn": 0
+    }
+  ]
+}

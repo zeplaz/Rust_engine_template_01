@@ -34,7 +34,7 @@ HURT = {"Damaged", "Offline", "Abandoned"}
 PHASE_COLOUR = {"Planned": SLATE, "Surveying": "#a0aec0", "Clearing": "#d69e2e", "Foundation": AMBER,
                 "UnderConstruction": TEAL, "Provisioning": "#38b2ac", "Operational": GREEN,
                 "Damaged": RED, "Offline": "#9b2c2c", "Abandoned": "#4a5568"}
-MATERIALS = ["Concrete", "Steel", "Fuel", "Machinery"]
+MATERIALS = ["Concrete", "Steel", "Diesel", "Machinery"]
 
 
 def delivered_ratio(s: dict) -> float:

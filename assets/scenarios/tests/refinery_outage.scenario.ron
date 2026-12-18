@@ -1,0 +1,79 @@
+(
+    schema_version: 2,
+    // Purpose: PK-7 reference for refinery unit outages on a variant with two identical hydrocrackers
+    // (instance ids eq006 and eq007). Catalog id "industrial_fuel_refinery.pk7_twin_hc" is the Studio
+    // variant at assets/buildings/studio/industrial_fuel_refinery.pk7_twin_hc.
+    //
+    // Expected observations (for the dump and the plant info card, not verified by this file):
+    //   - Baseline: both hydrocrackers online; planned and measured products agree.
+    //   - Step 1, damage eq006 by 1000 permille: eq006 reports offline (OperatingState 0). The
+    //     hydrocracking stage stays live through eq007, product shares are unchanged, and capacity
+    //     is limited by the remaining unit.
+    //   - Step 2, also damage eq007: the hydrocracking stage has no live unit, so the Diesel and
+    //     JetFuel shares drop.
+    //   - Repair eq006 and eq007 (1000 each): both return to full health and the baseline shares
+    //     come back within the usual per-tick tolerance.
+    //
+    // Layout (bays, 24x20): cdu eq001 (0,0), fired_heater eq002 (3,0), hydrotreater eq003 (14,0),
+    // sulfur_recovery eq004 (17,0), cooling_cells eq005 (21,0), hydrocracker eq006 (6,0) and eq007
+    // (10,0), crude tank eq008 (1,6), product tank pen eq009 (7,6), flare eq010 (16,12).
+    //
+    // Known gaps:
+    //   - Labour is not expressed by any step. Power follows the map's prebuilt grid, as in
+    //     dam_flood_df1. Labour follows whatever the faction start provides.
+    //   - Footprint, origin and terrain for the refinery are not checked against the map.
+    //     A playcheck must confirm the site is placeable.
+    //   - Ticks are relative (SimAdvance). WaitUntilTick is absolute, so it is used only for the
+    //     opening settle.
+    metadata: (
+        id: "refinery_outage",
+        display_name: "Refinery outage: one hydrocracker offline, then repaired",
+        author: Some("PLAN-PK-7-REFERENCE"),
+        description: Some("Oil well and refinery wired to a prebuilt grid. Baseline, damage one hydrocracker instance, outage interval, repair, final interval."),
+    ),
+    map: Some((
+        faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
+        relations: Some("assets/configs/scenario/relations_default_v1.ron"),
+        initial_sites: [
+            // Power for the refinery and the well (same plant and well pattern as dam_flood_df1).
+            (origin: (360, 280), width: 6, depth: 6, archetype: "PowerPlant", catalog_id: Some("nuclear_plant_pwr")),
+            // The nuclear plant waits on research; the coal plant is the working source (as in df1).
+            (origin: (368, 292), width: 4, depth: 4, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant")),
+            // Oil feed: one well, the same industry tile as the test scenarios.
+            (origin: (384, 280), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            // Reference refinery. Twin-hydrocracker variant, 6x5 tiles; confirm placement in playcheck.
+            (origin: (392, 296), width: 6, depth: 5, archetype: "Factory", catalog_id: Some("industrial_fuel_refinery.pk7_twin_hc")),
+        ],
+        camera: Some((center: (380, 290), pad_tiles: 72.0)),
+        // Map-start plants and industry come wired (no hand-laid grid).
+        prebuilt_power_grid: true,
+    )),
+    steps: [
+        WaitUntilTick(tick: 30),
+        Log(message: "REFINERY-OUTAGE: wait for the refinery and well to operate"),
+        WaitUntilSiteOperational(catalog_id: "industrial_fuel_refinery.pk7_twin_hc", max_ticks: Some(12000)),
+        WaitUntilSiteOperational(catalog_id: "industrial_oil_well", max_ticks: Some(12000)),
+        // Baseline: all units online.
+        MarkStage(name: "RefineryBaseline"),
+        SimAdvance(ticks: 120),
+        // Outage 1: hydrocracker eq006 loses 1000 permille; eq007 keeps the stage live.
+        Log(message: "REFINERY-OUTAGE: DamageEquipment hydrocracker eq006 by 1000"),
+        DamageEquipment(catalog_id: "industrial_fuel_refinery.pk7_twin_hc", instance_id: "eq006", amount: 1000),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryOutage"),
+        // Outage 2: eq007 also goes down; the hydrocracking stage has no live unit.
+        Log(message: "REFINERY-OUTAGE: DamageEquipment hydrocracker eq007 by 1000"),
+        DamageEquipment(catalog_id: "industrial_fuel_refinery.pk7_twin_hc", instance_id: "eq007", amount: 1000),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryOutageBoth"),
+        // Repair both instances.
+        Log(message: "REFINERY-OUTAGE: RepairEquipment eq006 and eq007 by 1000"),
+        RepairEquipment(catalog_id: "industrial_fuel_refinery.pk7_twin_hc", instance_id: "eq006", amount: 1000),
+        RepairEquipment(catalog_id: "industrial_fuel_refinery.pk7_twin_hc", instance_id: "eq007", amount: 1000),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryRepair"),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryRestored"),
+        Log(message: "REFINERY-OUTAGE: timeline complete"),
+    ],
+)

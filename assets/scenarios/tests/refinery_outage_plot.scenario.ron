@@ -1,0 +1,64 @@
+(
+    schema_version: 2,
+    // Purpose: the refinery outage timeline for the Studio test plot (`--test studio --scenario <this file>`),
+    // not the big generated world. The plot (src/scenario/studio_plot.rs) commits copies of the linked
+    // catalog row and starts their feeds and power, so this file has no initial_sites and no map.
+    // Run it through tools/sim_review/refinery_outage_plot.py. The study is the artist's Fuel-refinery
+    // Studio project (game_test.refinery_outage_study) widened east by an open yard strip holding two
+    // hydrocrackers, instance ids eq011 and eq012.
+    //
+    // Expected observations (for the dump and the plant info card, not verified by this file):
+    //   - Baseline: both hydrocrackers online; planned and measured products agree.
+    //   - Step 1, damage eq011 by 1000 permille: eq011 reports offline (OperatingState 0). The
+    //     hydrocracking stage stays live through eq012, product shares are unchanged, and capacity
+    //     is limited by the remaining unit.
+    //   - Step 2, also damage eq012: the hydrocracking stage has no live unit, so the Diesel and
+    //     JetFuel shares drop.
+    //   - Repair eq011 and eq012 (1000 each): both return to full health and the baseline shares
+    //     come back within the usual per-tick tolerance.
+    //
+    // Layout (bays, 24x11): the project's own units eq004-eq010 (hydrotreater, product tank pen,
+    // crude tank, fired heater, CDU, cooling cells, flare) plus hydrocrackers eq011 (16,1) and
+    // eq012 (16,6) in the yard strip.
+    //
+    // Known gaps:
+    //   - Labour is not expressed by any step. Power comes from the plot's own feeds.
+    //   - Several copies of the refinery exist on the plot; the steps target the catalog id, and the
+    //     check that each copy carries the package's instance ids is in the runner's notes.
+    //   - Ticks are relative (SimAdvance). WaitUntilTick is absolute, so it is used only for the
+    //     opening settle.
+    metadata: (
+        id: "refinery_outage_plot",
+        display_name: "Refinery outage on the Studio plot: one hydrocracker offline, then repaired",
+        author: Some("PLAN-PK-7-REFERENCE"),
+        description: Some("Studio test plot refinery. Baseline, damage one hydrocracker instance, outage interval, repair, final interval."),
+    ),
+    map: None,
+    steps: [
+        WaitUntilTick(tick: 30),
+        Log(message: "REFINERY-OUTAGE: wait for the refinery to operate"),
+        WaitUntilSiteOperational(catalog_id: "industrial_fuel_refinery", max_ticks: Some(12000)),
+        // Baseline: all units online.
+        MarkStage(name: "RefineryBaseline"),
+        SimAdvance(ticks: 120),
+        // Outage 1: hydrocracker eq011 loses 1000 permille; eq012 keeps the stage live.
+        Log(message: "REFINERY-OUTAGE: DamageEquipment hydrocracker eq011 by 1000"),
+        DamageEquipment(catalog_id: "industrial_fuel_refinery", instance_id: "eq011", amount: 1000),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryOutage"),
+        // Outage 2: eq012 also goes down; the hydrocracking stage has no live unit.
+        Log(message: "REFINERY-OUTAGE: DamageEquipment hydrocracker eq012 by 1000"),
+        DamageEquipment(catalog_id: "industrial_fuel_refinery", instance_id: "eq012", amount: 1000),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryOutageBoth"),
+        // Repair both instances.
+        Log(message: "REFINERY-OUTAGE: RepairEquipment eq011 and eq012 by 1000"),
+        RepairEquipment(catalog_id: "industrial_fuel_refinery", instance_id: "eq011", amount: 1000),
+        RepairEquipment(catalog_id: "industrial_fuel_refinery", instance_id: "eq012", amount: 1000),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryRepair"),
+        SimAdvance(ticks: 120),
+        MarkStage(name: "RefineryRestored"),
+        Log(message: "REFINERY-OUTAGE: timeline complete"),
+    ],
+)
