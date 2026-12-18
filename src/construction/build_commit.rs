@@ -34,6 +34,7 @@ pub fn queue_commit_construction_site(
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     });
 }
 
@@ -141,6 +142,7 @@ pub(crate) mod tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         }
     }
 

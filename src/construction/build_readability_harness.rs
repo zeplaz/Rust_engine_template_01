@@ -53,6 +53,7 @@ pub(crate) fn arm_catalog_pilot_ghost(
         family: BuildingFamily::Industry,
         footprint: pilot.footprint.clone(),
         construction_cost: 0,
+        construction_materials: None,
         construction_time_ticks: 0,
         power_consumption: 0.0,
         workers_required: 0,

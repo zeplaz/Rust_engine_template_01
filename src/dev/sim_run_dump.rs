@@ -380,6 +380,7 @@ impl Plugin for SimRunDumpPlugin {
             .init_resource::<SimDumpArm>()
             .add_systems(Startup, super::sim_run_dump_water_layers::clear_water_layers_dir_system)
             .init_resource::<super::sim_run_dump_power::PowerStageSnapBook>()
+            .init_resource::<super::sim_run_dump_operations::OperationsStageSnapBook>()
             .init_resource::<super::sim_run_dump_chain::ChainHistory>()
             .add_systems(
                 Last,
@@ -388,7 +389,7 @@ impl Plugin for SimRunDumpPlugin {
                         .after(crate::render::probes::frame_hitch::detect_frame_hitches),
                     arm_sim_dump.after(sample_frame_time),
                     (
-                        r::dump_series_sections,
+                        (r::dump_series_sections, super::sim_run_dump_operations::dump_operations),
                         r::dump_construction_section,
                         r::dump_vegetation_section,
                         r::dump_canopy_section,
@@ -427,6 +428,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_power::dump_power_section,
                         super::sim_run_dump_power::dump_power_flow_section,
                         super::sim_run_dump_power::dump_power_stages_section,
+                        super::sim_run_dump_operations::dump_operations_stages_section,
                     )
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
@@ -434,6 +436,7 @@ impl Plugin for SimRunDumpPlugin {
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),
                     super::sim_run_dump_power::snap_power_stages_on_mark_system,
+                    super::sim_run_dump_operations::snap_operations_stages_on_mark_system,
                     super::sim_run_dump_ecology_flood::dump_ecology_flood_section
                         .in_set(SimDumpSet)
                         .after(arm_sim_dump),

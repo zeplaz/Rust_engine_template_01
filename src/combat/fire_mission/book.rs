@@ -69,6 +69,18 @@ pub enum StrikePackageIntent {
         position: [f32; 2],
         area_radius: f32,
     },
+    /// `AddTarget` snapped onto one equipment unit (position is the unit rect centre).
+    AddTargetAimed {
+        package_id: String,
+        position: [f32; 2],
+        aim: super::types::AimedUnit,
+    },
+    /// Set or clear (`None`) the equipment unit aim on an existing, unlocked row.
+    SetTargetAim {
+        package_id: String,
+        target_id: String,
+        aim: Option<super::types::AimedUnit>,
+    },
     UpdateTarget {
         package_id: String,
         target_id: String,
@@ -220,6 +232,41 @@ fn apply_one(book: &mut StrikePackageBook, intent: StrikePackageIntent) {
                     entry.target_mode = super::types::TargetMode::Zone;
                 }
                 p.targets.push(entry);
+            }
+        }
+        StrikePackageIntent::AddTargetAimed {
+            package_id,
+            position,
+            aim,
+        } => {
+            let before = book.get(&package_id).map_or(0, |p| p.targets.len());
+            apply_one(
+                book,
+                StrikePackageIntent::AddTarget {
+                    package_id: package_id.clone(),
+                    position,
+                    area_radius: 0.0,
+                },
+            );
+            if let Some(p) = book.get_mut(&package_id) {
+                if p.targets.len() > before {
+                    if let Some(t) = p.targets.last_mut() {
+                        t.target_instance = Some(aim);
+                    }
+                }
+            }
+        }
+        StrikePackageIntent::SetTargetAim {
+            package_id,
+            target_id,
+            aim,
+        } => {
+            if let Some(p) = book.get_mut(&package_id) {
+                if let Some(t) = p.targets.iter_mut().find(|t| t.target_id == target_id) {
+                    if !t.row_status.is_locked() {
+                        t.target_instance = aim;
+                    }
+                }
             }
         }
         StrikePackageIntent::UpdateTarget {

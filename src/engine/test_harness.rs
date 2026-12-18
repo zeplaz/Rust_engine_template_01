@@ -108,6 +108,8 @@ pub struct TestWorldHarness {
     pub dam_flood_seeded: bool,
     /// DamFlood play props: authored river inject, road, formations, camera (one-shot).
     pub dam_flood_play_props: bool,
+    /// `--scenario <non-dam path>`: file loaded into the script host (one-shot latch).
+    pub launch_scenario_loaded: bool,
 }
 
 impl TestWorldHarness {
@@ -120,6 +122,7 @@ impl TestWorldHarness {
     pub fn reset_dam_flood_latches(&mut self) {
         self.dam_flood_seeded = false;
         self.dam_flood_play_props = false;
+        self.launch_scenario_loaded = false;
         // DamFloodValleyAuthorLatch is a separate resource — cleared where scene swaps.
     }
 }
@@ -163,6 +166,7 @@ impl Default for TestWorldHarness {
             playquad_rain_requested: false,
             dam_flood_seeded: false,
             dam_flood_play_props: false,
+            launch_scenario_loaded: false,
         }
     }
 }
@@ -322,6 +326,7 @@ impl Plugin for TestHarnessPlugin {
                     request_playquad_wet_phase_once,
                     seed_dam_flood_valley_once,
                     seed_dam_flood_play_props_once.after(seed_dam_flood_valley_once),
+                    load_launch_scenario_once,
                 )
                     .after(apply_test_scene_defaults)
                     .run_if(in_state(BaseState::Simulation)),
@@ -1768,6 +1773,7 @@ fn seed_playquad_ne_build_order_once(
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         info!(
             target: "test_harness::playquad",
@@ -1814,24 +1820,14 @@ fn seed_dam_flood_valley_once(
         .as_ref()
         .and_then(|l| l.scenario_path.as_deref())
         .unwrap_or("assets/scenarios/tests/dam_flood_df1.scenario.ron");
-    if let Ok(text) = std::fs::read_to_string(scenario_path) {
-        match ron::from_str::<crate::scenario::ScenarioFileV1>(&text) {
-            Ok(file) => {
-                crate::scenario::remember_scenario_map(&file, &mut loaded_map);
-                if let Some(map) = loaded_map.0.clone() {
-                    crate::scenario::apply_scenario_map_initial_sites(
-                        &map,
-                        &mut commands,
-                        &mut commit,
-                    );
-                }
-                script.load_script(file);
-                info!(target: "test_harness::dam_flood", "loaded {scenario_path}");
-            }
-            Err(err) => {
-                warn!(target: "test_harness::dam_flood", "scenario parse failed: {err}");
-            }
-        }
+    if std::path::Path::new(scenario_path).exists() {
+        load_scenario_file_session(
+            scenario_path,
+            &mut loaded_map,
+            &mut commands,
+            &mut commit,
+            &mut script,
+        );
     }
 
     info!(
@@ -1840,6 +1836,68 @@ fn seed_dam_flood_valley_once(
         fixture.id,
         fixture.river_baseflow_m3s
     );
+}
+
+/// Shared scenario-file load: parse RON, remember map, commit `initial_sites`, load the script.
+/// Used by the DamFlood harness and [`load_launch_scenario_once`].
+fn load_scenario_file_session(
+    scenario_path: &str,
+    loaded_map: &mut crate::scenario::LoadedScenarioMap,
+    commands: &mut Commands,
+    commit: &mut MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
+    script: &mut crate::scenario::script_host::EngineScriptHost,
+) -> bool {
+    let text = match std::fs::read_to_string(scenario_path) {
+        Ok(t) => t,
+        Err(err) => {
+            warn!(target: "test_harness::scenario", "scenario read failed {scenario_path}: {err}");
+            return false;
+        }
+    };
+    match ron::from_str::<crate::scenario::ScenarioFileV1>(&text) {
+        Ok(file) => {
+            crate::scenario::remember_scenario_map(&file, loaded_map);
+            if let Some(map) = loaded_map.0.clone() {
+                crate::scenario::apply_scenario_map_initial_sites(&map, commands, commit);
+            }
+            script.load_script(file);
+            info!(target: "test_harness::scenario", "loaded {scenario_path}");
+            true
+        }
+        Err(err) => {
+            warn!(target: "test_harness::scenario", "scenario parse failed {scenario_path}: {err}");
+            false
+        }
+    }
+}
+
+/// `--scenario <non-dam path>` loads that file once on the Visual world or, with `--test studio`,
+/// on the small Studio plot (steps only; the plot places its own sites). DamFlood and WaterLab load
+/// their own. Same gate/schedule as the dam harness loader.
+fn load_launch_scenario_once(
+    scene: Option<Res<ActiveTestScene>>,
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
+    mut harness: ResMut<TestWorldHarness>,
+    chunks: Query<&Chunk>,
+    mut commands: Commands,
+    mut commit: MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
+    mut script: ResMut<crate::scenario::script_host::EngineScriptHost>,
+    mut loaded_map: ResMut<crate::scenario::LoadedScenarioMap>,
+) {
+    if harness.launch_scenario_loaded || !harness.defaults_applied || chunks.is_empty() {
+        return;
+    }
+    if !scene.is_some_and(|s| matches!(s.0, TestScene::Visual | TestScene::StudioPlot)) {
+        return;
+    }
+    let Some(launch) = launch else { return };
+    if crate::scenario::dam_flood_session_active(Some(&launch)) {
+        return;
+    }
+    let Some(path) = launch.scenario_path.as_deref() else { return };
+    // One attempt per world: a finished or failed script must never re-commit the initial sites.
+    harness.launch_scenario_loaded = true;
+    load_scenario_file_session(path, &mut loaded_map, &mut commands, &mut commit, &mut script);
 }
 
 /// DamFlood playability: map formations + camera (roads from scenario Place/LinkCorridor).

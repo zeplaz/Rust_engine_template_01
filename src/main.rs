@@ -87,6 +87,7 @@ fn main() {
             playquad_rain_requested: false,
             dam_flood_seeded: false,
             dam_flood_play_props: false,
+            launch_scenario_loaded: false,
         });
     }
     app.add_plugins(EnginePlugin).run();

@@ -7,8 +7,12 @@ pub mod facility_report;
 #[cfg(test)]
 mod game_loop_e2e;
 pub mod logistics;
+pub mod petroleum_inventory;
+pub mod refinery_forecast;
+pub mod refinery_operation;
 pub mod logistics_bridge;
 pub mod resource_flow;
+pub mod production_metrics;
 pub mod site_placement;
 pub mod spatial_district;
 pub mod supply_chain;

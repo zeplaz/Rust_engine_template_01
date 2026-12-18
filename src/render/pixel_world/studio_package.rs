@@ -103,6 +103,9 @@ pub(crate) struct EquipmentRow {
     /// PK-9 finish override for the piece body; `None` = kit finish.
     #[serde(default)]
     pub material: Option<String>,
+    /// Studio instance ID (PK-7); `None` for packages exported before IDs. Presentation only here; simulation state is keyed in construction.
+    #[serde(default)]
+    pub instance_id: Option<String>,
 }
 /// An equipment row whose piece the kit book knows and whose footprint fits the plot.
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +115,8 @@ pub(crate) struct PlacedPiece {
     pub y: u32,
     pub turn: u8,
     pub material: Option<String>,
+    /// Studio instance ID (PK-7); `None` for packages exported before IDs. Presentation only here; simulation state is keyed in construction.
+    pub instance_id: Option<String>,
 }
 /// Outlet ids the Studio derives for a placed piece: `<piece>_<xx>_<yy>_<outlet>`.
 fn equipment_outlet_prefix(row: &EquipmentRow) -> String {
@@ -362,6 +367,7 @@ impl StudioPackage {
                     y: row.y,
                     turn: row.turn,
                     material: row.material.clone(),
+                    instance_id: row.instance_id.clone(),
                 }),
                 None => dropped.push(equipment_outlet_prefix(row)),
             }

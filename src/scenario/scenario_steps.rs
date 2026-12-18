@@ -254,6 +254,19 @@ pub enum ScenarioStep {
         owner_slot: u8,
         factor: f32,
     },
+    /// Damage one Studio equipment instance on the site placed from `catalog_id`
+    /// (request queue; applied by the equipment-state writer). Handler: `equipment_step`.
+    DamageEquipment {
+        catalog_id: String,
+        instance_id: String,
+        amount: u16,
+    },
+    /// Repair one Studio equipment instance on the site placed from `catalog_id`.
+    RepairEquipment {
+        catalog_id: String,
+        instance_id: String,
+        amount: u16,
+    },
 }
 
 fn default_tie_stand_built() -> bool {

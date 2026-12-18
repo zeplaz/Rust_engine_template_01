@@ -183,9 +183,16 @@ pub fn activate_industrial_facilities_system(
             registry.as_ref(),
         );
         // MFG-03 / P2 — node + output buffers when blueprint has a discrete tag.
-        let process_id = registry.process_catalog_id(&def_ref.catalog_id);
+        let definition = registry.get(&def_ref.catalog_id);
+        let process_id = definition.map_or(def_ref.catalog_id.as_str(),
+            crate::economy::supply_chain::production_catalog_id_for_def);
         let mut entity_cmds = commands.entity(entity);
         entity_cmds.insert((IndustrialFacilityActivated, utility));
+        if let Some(capacity) = definition.and_then(|def| def.installed_capacity_per_tick) {
+            entity_cmds.insert(crate::entities::production::core::InstalledProductionCapacity(
+                if capacity.is_finite() { capacity.max(0.0) } else { 0.0 },
+            ));
+        }
         if crate::entities::production::core::catalog_id_allows_manufacturing_node(process_id) {
             if let Some((mfg, buffers)) = mfg_blueprints
                 .as_deref()

@@ -400,6 +400,7 @@ pub fn execute_blast_intents_system(
                     .and_then(|id| reg.get(id))
                     .map_or(0.0, |d| reinforced_column_floor(d.reinforced_share))
             });
+            // PK-7: equipment damage is enqueued by studio_equipment_blast::enqueue_studio_equipment_blast_damage_system.
             let n = footprint.tiles.len().max(1);
             let hit_frac = *hit as f32 / n as f32;
             let peak_loss = ((*mean_dmg / gate) * profile.dam_peak_loss_scale).clamp(0.0, 1.0);

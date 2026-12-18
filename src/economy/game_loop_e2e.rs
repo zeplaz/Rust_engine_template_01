@@ -166,6 +166,7 @@ fn place(app: &mut App, catalog_id: &str, x: u32, z: u32) {
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     });
 }
 
@@ -309,8 +310,8 @@ fn building_logistics_construction_production_logistics_loop_closes() {
     // 7. Everything except concrete is now gone from the HQ: the concrete chain (aggregate mine,
     // cement kiln, concrete mixer) has to be built from the terminal's output and then feed
     // itself: gravel and limestone from the mine, cement from the kiln, water / chemicals / coal /
-    // fuel from the terminal, with no top-ups.
-    for tag in ["Steel", "Fuel", "Machinery", "Cement", "Gravel", "Limestone", "Coal", "Water", "Chemicals"] {
+    // diesel from the terminal, with no top-ups.
+    for tag in ["Steel", "Diesel", "Machinery", "Cement", "Gravel", "Limestone", "Coal", "Water", "Chemicals"] {
         depot_stock(&mut app, depot, tag, 0);
     }
     frames(&mut app, 2);

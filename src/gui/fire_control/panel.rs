@@ -130,6 +130,8 @@ enum FireAction {
     CancelWxOverride,
     SetVolley { package_id: String, target_id: String, volley: u32 },
     SetContinuous { package_id: String, target_id: String, continuous: bool },
+    /// Clear an equipment-unit snap, keeping the position as an area aim.
+    AimAtArea { package_id: String, target_id: String },
 }
 
 #[derive(Resource, Debug, Default)]
@@ -349,6 +351,16 @@ fn apply_fire_actions(
                     area_radius: None,
                 });
             }
+            FireAction::AimAtArea {
+                package_id,
+                target_id,
+            } => {
+                intents.push(StrikePackageIntent::SetTargetAim {
+                    package_id: package_id.clone(),
+                    target_id: target_id.clone(),
+                    aim: None,
+                });
+            }
         }
     }
 }
@@ -386,6 +398,7 @@ fn rebuild_fire_control_panel(
             p.weather_override.hash(&mut h);
             for t in &p.targets {
                 t.target_id.hash(&mut h);
+                t.target_instance.is_some().hash(&mut h);
             }
         }
         snap.0.assets.len().hash(&mut h);
@@ -1511,7 +1524,13 @@ fn build_editor(
                 let (d0, d1) = domain_cells(pkg.domain_type, &t.domain_params);
                 let cells = [
                     format!("#{:02}", t.priority_index),
-                    format!("{} ({:.0},{:.0})", t.target_id, t.position[0], t.position[1]),
+                    match &t.target_instance {
+                        Some(a) => format!(
+                            "{} ({:.0},{:.0}) Aim: {} {}",
+                            t.target_id, t.position[0], t.position[1], a.piece_label, a.instance_id
+                        ),
+                        None => format!("{} ({:.0},{:.0})", t.target_id, t.position[0], t.position[1]),
+                    },
                     format!("x{}", t.volley_size),
                     if t.continuous { "CONT" } else { "ONCE" }.to_string(),
                     d0,
@@ -1523,6 +1542,7 @@ fn build_editor(
                 let volley = t.volley_size;
                 let continuous = t.continuous;
                 let locked = t.row_status.is_locked();
+                let has_aim = t.target_instance.is_some();
                 spawn_sheet_row(grid, look, pt, false, |row| {
                     for (col, text) in cols.iter().zip(cells.iter()) {
                         sheet_cell(
@@ -1557,6 +1577,18 @@ fn build_editor(
                     ))
                     .with_children(|actions| {
                         if !locked {
+                            if has_aim {
+                                chip(
+                                    actions,
+                                    look,
+                                    font,
+                                    "Aim at area",
+                                    FireAction::AimAtArea {
+                                        package_id: pkg_id.clone(),
+                                        target_id: tid.clone(),
+                                    },
+                                );
+                            }
                             chip(
                                 actions,
                                 look,

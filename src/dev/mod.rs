@@ -11,6 +11,7 @@ pub mod perf_scope_frame_log;
 pub mod system_span_timing;
 pub mod test_run_instrumentation;
 pub mod sim_run_dump;
+pub mod sim_run_dump_operations;
 pub mod sim_run_dump_atmosphere;
 pub mod sim_run_dump_fidelity;
 pub mod sim_run_dump_weather;

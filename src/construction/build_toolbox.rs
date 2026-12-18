@@ -648,14 +648,14 @@ mod tests {
     #[test]
     fn short_depot_stock_disables_and_names_the_shortfall() {
         use std::collections::BTreeMap;
-        let bill: Vec<(&'static str, u32)> = vec![("Steel", 48), ("Fuel", 24)];
+        let bill: Vec<(&'static str, u32)> = vec![("Steel", 48), ("Diesel", 24)];
         let rich: BTreeMap<String, u32> =
-            [("Steel".to_string(), 100), ("Fuel".to_string(), 30)].into_iter().collect();
+            [("Steel".to_string(), 100), ("Diesel".to_string(), 30)].into_iter().collect();
         let poor: BTreeMap<String, u32> = [("Steel".to_string(), 12)].into_iter().collect();
         assert!(affordability(&bill, Some(&rich)).affordable);
         let a = affordability(&bill, Some(&poor));
         assert!(!a.affordable);
-        assert!(a.text.contains("Steel 12/48") && a.text.contains("Fuel 0/24"), "{}", a.text);
+        assert!(a.text.contains("Steel 12/48") && a.text.contains("Diesel 0/24"), "{}", a.text);
         // No depot yet (editor / before HQ): never gated.
         assert!(affordability(&bill, None).affordable);
     }

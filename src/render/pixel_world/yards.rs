@@ -482,7 +482,7 @@ mod tests {
         assert_eq!(PileKind::of("Gravel"), PileKind::Heap);
         assert_eq!(PileKind::of("Cement"), PileKind::Pallets);
         assert_eq!(PileKind::of("Steel"), PileKind::Beams);
-        assert_eq!(PileKind::of("Fuel"), PileKind::Drums);
+        assert_eq!(PileKind::of("Diesel"), PileKind::Drums);
         assert_eq!(PileKind::of("Machinery"), PileKind::Crates);
     }
 }

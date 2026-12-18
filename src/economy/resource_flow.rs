@@ -119,8 +119,9 @@ pub fn resource_type_from_tag(tag: &str) -> Option<ResourceType> {
         "Chemicals" => Some(ResourceType::Chemicals),
         "Electronics" => Some(ResourceType::Electronics),
         "Energy" => Some(ResourceType::Energy),
-        "Fuel" => Some(ResourceType::Fuel),
-        "Diesel" => Some(ResourceType::Fuel),
+        "Fuel" | "fuel" | "Diesel" => Some(ResourceType::Diesel),
+        "Gasoline" => Some(ResourceType::Gasoline),
+        "JetFuel" => Some(ResourceType::JetFuel),
         "Ammunition" => Some(ResourceType::Ammunition),
         "WarSupply" => Some(ResourceType::WarSupply),
         "Knowledge" => Some(ResourceType::Knowledge),
@@ -152,14 +153,18 @@ pub fn flow_node_from_definition(def: &BuildingDefinition) -> ResourceFlowNode {
     // Throughput follows the catalog's base draw: a Utility room share (APS-TAG-SIM) raises
     // demand only, so divide it back out.
     let base_power = def.power_consumption / (1.0 + def.utility_share.clamp(0.0, 1.0));
-    let throughput_limit = (base_power / 10.0).max(1.0);
+    let throughput_limit = def.installed_capacity_per_tick
+        .map(|capacity| if capacity.is_finite() { capacity.max(0.0) } else { 0.0 })
+        .unwrap_or_else(|| (base_power / 10.0).max(1.0));
     ResourceFlowNode {
         catalog_id: def.base_catalog_id.clone(),
         inventory: HashMap::new(),
         buffer_by_tag: HashMap::new(),
         throughput_limit,
-        production: rates_from_tags(&def.produces, 1.0),
-        consumption: rates_from_tags(&def.consumes, 1.0),
+        production: rates_from_tags(&def.produces,
+            if def.installed_capacity_per_tick.is_some() { throughput_limit } else { 1.0 }),
+        consumption: rates_from_tags(&def.consumes,
+            if def.installed_capacity_per_tick.is_some() { throughput_limit } else { 1.0 }),
         output_buffer_cap: sanitize_output_buffer_cap(def.output_buffer_cap),
     }
 }
@@ -228,7 +233,8 @@ pub fn register_resource_flow_nodes_system(
             continue;
         };
         // P2/P3: discrete UAS plants use ManufacturingOutputBuffers — skip flow double-count.
-        if crate::entities::production::core::catalog_is_discrete_mfg_plant(&def.base_catalog_id) {
+        if crate::entities::production::core::catalog_is_discrete_mfg_plant(
+            crate::economy::supply_chain::production_catalog_id_for_def(def)) {
             continue;
         }
         let node = flow_node_from_definition(def);
@@ -369,6 +375,65 @@ fn add_production(
     !node.production.is_empty() && full == node.production.len()
 }
 
+/// Output tags in the order of `RefineryOperation::shares_permille`.
+pub const REFINERY_OUTPUT_TAGS: [&str; 4] = ["Gasoline", "Diesel", "JetFuel", "Residue"];
+
+struct RefineryStep {
+    /// Some output with a positive share has no room left: the plant stands idle.
+    full: bool,
+    /// Crude was not the limit (a starved plant decays its output scale).
+    fed: bool,
+}
+
+/// One refinery step. Batch = cap * capacity, scaled down to the tightest output buffer and to the
+/// crude on hand. Crude drawn equals the product written, so mass is conserved; nothing is discarded.
+/// No shares (all zero) means no output and no draw.
+fn refinery_batch_step(
+    node: &mut ResourceFlowNode,
+    scale: f32,
+    op: &crate::economy::refinery_operation::RefineryOperation,
+    produced_by_tag: &mut std::collections::BTreeMap<String, f32>,
+) -> RefineryStep {
+    let share_sum: u32 = op.shares_permille.iter().map(|s| u32::from(*s)).sum();
+    if share_sum == 0 {
+        return RefineryStep { full: false, fed: true };
+    }
+    let cap = node.throughput_limit * scale * f32::from(op.capacity_permille.min(1000)) / 1000.0;
+    let buffer_cap = node.output_buffer_cap;
+    let mut room_batch = f32::INFINITY;
+    for (tag, share) in REFINERY_OUTPUT_TAGS.iter().zip(op.shares_permille) {
+        if share == 0 {
+            continue;
+        }
+        let have = match resource_type_from_tag(tag) {
+            Some(rt) => node.inventory.get(&rt).copied().unwrap_or(0.0),
+            None => node.buffer_by_tag.get(*tag).copied().unwrap_or(0.0),
+        };
+        room_batch = room_batch.min((buffer_cap - have).max(0.0) * 1000.0 / f32::from(share));
+    }
+    if room_batch <= f32::EPSILON {
+        return RefineryStep { full: true, fed: true };
+    }
+    let oil = node.inventory.get(&ResourceType::Oil).copied().unwrap_or(0.0);
+    let want = cap.max(0.0).min(room_batch);
+    let batch = want.min(oil);
+    if batch > 0.0 {
+        node.inventory.insert(ResourceType::Oil, oil - batch);
+        for (tag, share) in REFINERY_OUTPUT_TAGS.iter().zip(op.shares_permille) {
+            let amount = batch * f32::from(share) / 1000.0;
+            if amount <= 0.0 {
+                continue;
+            }
+            *produced_by_tag.entry((*tag).to_owned()).or_insert(0.0) += amount;
+            match resource_type_from_tag(tag) {
+                Some(rt) => *node.inventory.entry(rt).or_insert(0.0) += amount,
+                None => *node.buffer_by_tag.entry((*tag).to_owned()).or_insert(0.0) += amount,
+            }
+        }
+    }
+    RefineryStep { full: false, fed: oil + f32::EPSILON >= want }
+}
+
 fn try_consume(node: &mut ResourceFlowNode, scale: f32) -> bool {
     let mut ok = true;
     for rate in &node.consumption {
@@ -426,15 +491,19 @@ pub fn transfer_along_edge(
 pub fn propagate_resource_flow_system(
     clock: Res<SimStepClock>,
     mut witness: ResMut<ResourceFlowSimStats>,
+    mut measurements: Option<ResMut<crate::economy::production_metrics::FlowProductionMeasurements>>,
     mut nodes: Query<(
         Entity,
         &mut ResourceFlowNode,
         &mut FacilityFlowState,
         Option<&crate::economy::facility_inputs::FacilityInputs>,
+        Option<&crate::economy::refinery_operation::RefineryOperation>,
     )>,
 ) {
+    if clock.due == 0 { return; }
+    if let Some(metrics) = measurements.as_deref_mut() { metrics.by_entity.clear(); }
     for _ in 0..clock.due {
-        propagate_resource_flow_step(&mut witness, &mut nodes);
+        propagate_resource_flow_step(&mut witness, &mut nodes, measurements.as_deref_mut(), clock.steps, clock.due);
     }
 }
 
@@ -445,21 +514,58 @@ fn propagate_resource_flow_step(
         &mut ResourceFlowNode,
         &mut FacilityFlowState,
         Option<&crate::economy::facility_inputs::FacilityInputs>,
+        Option<&crate::economy::refinery_operation::RefineryOperation>,
     )>,
+    mut measurements: Option<&mut crate::economy::production_metrics::FlowProductionMeasurements>,
+    tick: u64,
+    ticks: u32,
 ) {
     // Freight moves via [`InTransitLedger`](crate::economy::logistics::InTransitLedger) — no teleport.
-    for (_, mut node, mut state, inputs) in nodes.iter_mut() {
+    for (entity, mut node, mut state, inputs, refinery) in nodes.iter_mut() {
+        let mut produced = std::collections::BTreeMap::new();
         // Workforce and power cap output; material starvation decays `output_scale` on top.
         let supply = inputs.map_or(1.0, crate::economy::facility_inputs::FacilityInputs::factor);
-        state.output_full = add_production(
-            &mut node,
-            state.output_scale * supply,
-            &mut witness.produced_by_tag,
-        );
-        // A plant with nowhere to put product stands idle: it draws no inputs and does not starve.
-        // Inputs are drawn at the rate output runs: an unstaffed / unpowered plant (supply 0)
-        // makes nothing and must not burn its buffer either.
-        let fed = state.output_full || try_consume(&mut node, state.output_scale * supply);
+        let snapshot = |node: &ResourceFlowNode| -> Vec<(String, f32)> {
+            node.consumption.iter()
+                .filter(|rate| !crate::economy::facility_inputs::is_supply_input_tag(&rate.tag))
+                .map(|rate| (rate.tag.clone(), crate::economy::facility_report::node_amount(node, &rate.tag)))
+                .collect()
+        };
+        let (before, fed) = if let Some(op) = refinery {
+            // Refinery with shares: crude is drawn inside the batch so Oil in equals product out.
+            let before = snapshot(&node);
+            let step = refinery_batch_step(&mut node, state.output_scale * supply, op, &mut produced);
+            state.output_full = step.full;
+            (before, step.fed)
+        } else {
+            state.output_full = add_production(
+                &mut node,
+                state.output_scale * supply,
+                &mut produced,
+            );
+            // A plant with nowhere to put product stands idle: it draws no inputs and does not starve.
+            // Inputs are drawn at the rate output runs: an unstaffed / unpowered plant (supply 0)
+            // makes nothing and must not burn its buffer either.
+            let before = snapshot(&node);
+            let fed = state.output_full || try_consume(&mut node, state.output_scale * supply);
+            (before, fed)
+        };
+        for (tag, amount) in &produced {
+            *witness.produced_by_tag.entry(tag.clone()).or_default() += amount;
+        }
+        if let Some(metrics) = measurements.as_deref_mut() {
+            let row = metrics.by_entity.entry(entity).or_default();
+            row.tick = tick;
+            row.ticks = ticks;
+            for (tag, amount) in produced {
+                *row.produced_by_tag.entry(tag).or_default() += amount;
+            }
+            let consumed = row.consumed_by_tag.get_or_insert_with(Default::default);
+            for (tag, amount) in before {
+                let debit = (amount - crate::economy::facility_report::node_amount(&node, &tag)).max(0.0);
+                *consumed.entry(tag).or_default() += debit;
+            }
+        }
         state.starved = !fed;
         if !fed {
             state.output_scale = (state.output_scale * 0.85).max(0.1);
@@ -534,7 +640,9 @@ pub struct ResourceFlowPlugin;
 impl Plugin for ResourceFlowPlugin {
     fn build(&self, app: &mut App) {
         crate::systems::sim_control::ensure_sim_step_clock(app);
-        app.init_resource::<ResourceFlowRegistry>()
+        app.add_plugins(crate::economy::refinery_operation::RefineryOperationPlugin);
+        app.init_resource::<crate::economy::production_metrics::FlowProductionMeasurements>()
+            .init_resource::<ResourceFlowRegistry>()
             .init_resource::<ResourceFlowSimStats>()
             .add_message::<crate::entities::production::power::GridOverloadEvent>()
             .add_systems(
@@ -643,6 +751,37 @@ mod tests {
             .resource_mut::<crate::systems::sim_control::SimTimeMicros>()
             .0 += crate::systems::sim_control::SIM_STEP_MICROS;
         app.update();
+    }
+
+    #[test]
+    fn refinery_batch_scales_to_tightest_buffer_and_balances_oil() {
+        use crate::economy::refinery_operation::RefineryOperation;
+        let mut node = ResourceFlowNode {
+            catalog_id: "industrial_fuel_refinery".into(),
+            inventory: HashMap::from([(ResourceType::Oil, 100.0)]),
+            buffer_by_tag: HashMap::from([("Residue".to_owned(), 190.0)]),
+            throughput_limit: 40.0,
+            production: Vec::new(),
+            consumption: Vec::new(),
+            output_buffer_cap: 200.0,
+        };
+        let op = RefineryOperation { shares_permille: [300, 250, 120, 330], ..Default::default() };
+        let mut produced = std::collections::BTreeMap::new();
+        let step = refinery_batch_step(&mut node, 1.0, &op, &mut produced);
+        // Residue room 10 at a 330 share limits the batch to 10 * 1000 / 330.
+        let batch = 10.0 * 1000.0 / 330.0;
+        let made: f32 = produced.values().sum();
+        assert!(!step.full && step.fed);
+        assert!((made - batch).abs() < 1e-3, "made {made}");
+        let oil_drawn = 100.0 - node.inventory[&ResourceType::Oil];
+        assert!((oil_drawn - made).abs() < 1e-3, "oil {oil_drawn} vs {made}");
+        assert!(node.buffer_by_tag["Residue"] <= 200.0 + 1e-3);
+        // A completely full Residue buffer idles the plant and draws no crude.
+        node.buffer_by_tag.insert("Residue".into(), 200.0);
+        let oil = node.inventory[&ResourceType::Oil];
+        let step = refinery_batch_step(&mut node, 1.0, &op, &mut produced);
+        assert!(step.full);
+        assert_eq!(node.inventory[&ResourceType::Oil], oil);
     }
 
     #[test]

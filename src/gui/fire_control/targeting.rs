@@ -7,7 +7,13 @@ use crate::combat::fire_mission::{
     DeployState, FireCapable, FireControlSnapshotRes, FireControlUiState, RowStatus,
     StrikePackageBook, StrikePackageIntent, StrikePackageIntentQueue,
 };
+use crate::combat::fire_mission::AimedUnit;
+use crate::construction::building_definitions::BuildingDefinitionRegistry;
 use crate::construction::cursor_world_on_map;
+use crate::construction::studio_entrance::EquipmentSpecBook;
+use crate::construction::studio_equipment_blast::{site_unit_rects, unit_at_point};
+use crate::construction::studio_equipment_state::StudioEquipmentState;
+use crate::strategic::PlannedSite;
 use crate::gui::hud::simulation_pointer_gate::SimulationMapPointerGate;
 use crate::gui::in_game_hud::SimulationMapViewport;
 use crate::gui::input_bindings::InputBindings;
@@ -60,6 +66,8 @@ impl Plugin for FireControlTargetingPlugin {
                 (
                     toggle_targeting_mode_system,
                     fire_control_map_click_system,
+                    fire_control_unit_snap_system
+                        .before(crate::combat::fire_mission::apply_strike_package_intents_system),
                     publish_fire_control_map_chrome_system,
                     sync_targeting_map_pill,
                 )
@@ -254,6 +262,80 @@ fn fire_control_map_click_system(
         drag.start_xz = None;
         drag.current_xz = None;
         chrome.area_preview = None;
+    }
+}
+
+/// Rewrites fresh point `AddTarget` intents that land inside an equipment unit's bay rect into
+/// `AddTargetAimed` (position snapped to the rect centre). Damage stays geometric.
+///
+/// The player's own sites (`ConstructionSite.owner` == `LocalPlayerOwner`) never snap. Known gap:
+/// there is no viewer-scoped visibility writer, so any foreign site with `StudioEquipmentState`
+/// snaps, never exposing more than the piece type name.
+fn fire_control_unit_snap_system(
+    mut intents: ResMut<StrikePackageIntentQueue>,
+    registry: Option<Res<BuildingDefinitionRegistry>>,
+    specs: Option<Res<EquipmentSpecBook>>,
+    player_owner: Option<Res<crate::ai::faction::LocalPlayerOwner>>,
+    sites: Query<
+        (Entity, &PlannedSite, Option<&crate::strategic::ConstructionSite>),
+        With<StudioEquipmentState>,
+    >,
+) {
+    if !intents
+        .intents
+        .iter()
+        .any(|i| matches!(i, StrikePackageIntent::AddTarget { area_radius, .. } if *area_radius <= 0.0))
+    {
+        return;
+    }
+    let (Some(registry), Some(specs)) = (registry, specs) else {
+        return;
+    };
+    let local = player_owner.as_ref().and_then(|o| o.0);
+    let mut ordered: Vec<_> = sites
+        .iter()
+        .filter(|(_, _, cs)| !matches!((local, cs), (Some(me), Some(cs)) if cs.owner == me))
+        .map(|(e, s, _)| (e, s))
+        .collect();
+    ordered.sort_by_key(|(e, _)| *e);
+    let per_site: Vec<_> = ordered
+        .iter()
+        .map(|(e, s)| (*e, site_unit_rects(s, &registry, &specs)))
+        .collect();
+    for intent in intents.intents.iter_mut() {
+        let StrikePackageIntent::AddTarget {
+            package_id,
+            position,
+            area_radius,
+        } = intent
+        else {
+            continue;
+        };
+        if *area_radius > 0.0 {
+            continue;
+        }
+        let point = Vec2::new(position[0], position[1]);
+        for (entity, rects) in &per_site {
+            let hit = unit_at_point(
+                point,
+                rects.iter().map(|(id, _, lo, hi)| (id.as_str(), *lo, *hi)),
+            );
+            let Some(id) = hit else { continue };
+            let Some((_, piece, lo, hi)) = rects.iter().find(|r| r.0 == id) else {
+                continue;
+            };
+            let c = (*lo + *hi) * 0.5;
+            *intent = StrikePackageIntent::AddTargetAimed {
+                package_id: package_id.clone(),
+                position: [c.x, c.y],
+                aim: AimedUnit {
+                    site_bits: entity.to_bits(),
+                    instance_id: id.to_string(),
+                    piece_label: piece.clone(),
+                },
+            };
+            break;
+        }
     }
 }
 

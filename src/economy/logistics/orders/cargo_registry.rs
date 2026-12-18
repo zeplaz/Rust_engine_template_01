@@ -74,6 +74,17 @@ impl CargoKindRegistry {
         self.by_id.contains_key(&StringId::new(tag))
     }
 
+    /// Declared consumers of `tag` (empty when unregistered).
+    #[must_use]
+    pub fn consumers_of(&self, tag: &str) -> &[String] {
+        self.get(tag).map_or(&[], |r| r.consumers.as_slice())
+    }
+
+    #[must_use]
+    pub fn has_consumer(&self, tag: &str, consumer: &str) -> bool {
+        self.consumers_of(tag).iter().any(|c| c == consumer)
+    }
+
     /// Registry class if known; else [`CargoKind::class`] heuristic.
     #[must_use]
     pub fn class_of(&self, cargo: &CargoKind) -> CargoClass {
@@ -177,13 +188,24 @@ mod tests {
     fn embedded_has_drone_airframe_and_fuel() {
         let reg = parse_file(EMBEDDED).unwrap();
         assert!(reg.contains("drone_airframe"));
-        assert!(reg.contains("Fuel"));
+        assert!(reg.contains("Diesel"));
         assert!(reg.contains("personnel"));
         assert!(reg.contains("missile_body"));
         assert_eq!(reg.get("Oil").unwrap().class, CargoClass::Liquid);
         assert_eq!(reg.get("ammo").unwrap().class, CargoClass::Munitions);
         assert_eq!(reg.get("missile_body").unwrap().class, CargoClass::Munitions);
         assert_eq!(reg.table_id, "cargo_kinds_v1");
+    }
+
+    #[test]
+    fn market_consumes_surplus_refinery_fuels() {
+        let reg = parse_file(EMBEDDED).unwrap();
+        for tag in ["Gasoline", "JetFuel", "Residue"] {
+            assert!(reg.has_consumer(tag, "Market"), "{tag}");
+            assert!(reg.has_consumer(tag, "Depot"), "{tag}");
+        }
+        assert!(!reg.has_consumer("Diesel", "Market"));
+        assert!(reg.consumers_of("no_such_tag").is_empty());
     }
 
     #[test]
@@ -209,9 +231,9 @@ mod tests {
             assert!(std::ptr::eq(a.get(&row_a.tag).unwrap(), a.get_by_id(*id).unwrap()));
         }
         // Heap-distinct string with equal content resolves to the same row.
-        let owned = String::from("Fuel");
-        assert_eq!(a.get(&owned).unwrap().tag, "Fuel");
-        assert_eq!(a.get_by_id(StringId::new("Fuel")).unwrap().class, a.get("Fuel").unwrap().class);
+        let owned = String::from("Diesel");
+        assert_eq!(a.get(&owned).unwrap().tag, "Diesel");
+        assert_eq!(a.get_by_id(StringId::new("Diesel")).unwrap().class, a.get("Diesel").unwrap().class);
         assert!(a.get_by_id(StringId::new("no_such_cargo_tag")).is_none());
     }
 

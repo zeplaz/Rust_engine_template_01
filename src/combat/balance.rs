@@ -267,12 +267,15 @@ pub struct DrawRates {
     pub fuel: f32,
     pub rations: f32,
     pub engineering: f32,
+    /// Aviation fuel for drone-capable kinds (`JetFuel` cargo); 0 for everything else.
+    #[serde(default)]
+    pub jet_fuel: f32,
 }
 
 impl DrawRates {
     #[must_use]
     pub fn total(&self) -> f32 {
-        self.ammunition + self.fuel + self.rations + self.engineering
+        self.ammunition + self.fuel + self.rations + self.engineering + self.jet_fuel
     }
 }
 

@@ -316,11 +316,11 @@ fn default_rail_materials() -> Vec<(String, f32)> {
 fn default_tier_materials(tier: RoadTier) -> Vec<(String, f32)> {
     let m: &[(&str, f32)] = match tier {
         RoadTier::Track => &[],
-        RoadTier::Dirt => &[("Fuel", 0.02)],
-        RoadTier::Gravel => &[("Gravel", 0.6), ("Fuel", 0.03)],
-        RoadTier::Paved => &[("Gravel", 0.8), ("Cement", 0.1), ("Fuel", 0.05)],
+        RoadTier::Dirt => &[("Diesel", 0.02)],
+        RoadTier::Gravel => &[("Gravel", 0.6), ("Diesel", 0.03)],
+        RoadTier::Paved => &[("Gravel", 0.8), ("Cement", 0.1), ("Diesel", 0.05)],
         RoadTier::Concrete => &[("Gravel", 0.6), ("Concrete", 1.2), ("Steel", 0.05)],
-        RoadTier::Motorway => &[("Gravel", 1.5), ("Concrete", 2.5), ("Steel", 0.15), ("Fuel", 0.1)],
+        RoadTier::Motorway => &[("Gravel", 1.5), ("Concrete", 2.5), ("Steel", 0.15), ("Diesel", 0.1)],
     };
     m.iter().map(|(c, q)| ((*c).to_owned(), *q)).collect()
 }

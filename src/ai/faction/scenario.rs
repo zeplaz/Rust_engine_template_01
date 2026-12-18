@@ -165,14 +165,16 @@ fn run(seed: u64, frames: u32) -> Outcome {
     Outcome { history, orders_seen, app, faction, formations, theater }
 }
 
-fn site_of(out: &mut Outcome) -> Option<(Entity, String)> {
+/// The faction's site built from `catalog_id`. The AI may run several sites at once and the
+/// query yields them in ECS order, so match the site to the logged Build rather than taking the first.
+fn site_of(out: &mut Outcome, catalog_id: &str) -> Option<Entity> {
     let world = out.app.world_mut();
     let faction = out.faction;
     world
         .query::<(Entity, &ConstructionSite, &BuildingDefinitionRef)>()
         .iter(world)
-        .find(|(_, s, _)| s.owner == faction)
-        .map(|(e, _, d)| (e, d.catalog_id.clone()))
+        .find(|(_, s, d)| s.owner == faction && d.catalog_id == catalog_id)
+        .map(|(e, _, _)| e)
 }
 
 #[test]
@@ -180,16 +182,18 @@ fn ai_faction_builds_supplies_produces_and_deploys() {
     let mut out = run(7, FRAMES);
 
     // 1. It placed a building through the commit funnel.
-    let (site, catalog_id) = site_of(&mut out).expect("the AI committed a construction site");
-    let log = out.app.world().resource::<FactionAiDecisionLog>();
-    let build = out
+    let (build, catalog_id) = out
         .history
         .iter()
         .flat_map(|r| r.orders.iter())
-        .find(|(o, _)| matches!(o, AiOrder::Build { .. }))
+        .find_map(|(o, outcome)| match o {
+            AiOrder::Build { catalog_id, .. } => Some((outcome.clone(), catalog_id.clone())),
+            _ => None,
+        })
         .expect("a Build order was logged");
-    assert_eq!(build.1, OrderOutcome::Submitted { api: API_CONSTRUCTION_COMMIT });
-    assert!(matches!(&build.0, AiOrder::Build { catalog_id: id, .. } if *id == catalog_id));
+    assert_eq!(build, OrderOutcome::Submitted { api: API_CONSTRUCTION_COMMIT });
+    let site = site_of(&mut out, &catalog_id).expect("the AI committed a site for its first Build");
+    let log = out.app.world().resource::<FactionAiDecisionLog>();
     assert!(
         out.history
             .iter()

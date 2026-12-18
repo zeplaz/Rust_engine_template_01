@@ -318,6 +318,7 @@ pub fn execute_demolish_at_tile(
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         // DESTROY-T2: mark footprint destroyed before despawn (same-frame GPU collapse).
         // VD-0: cancel / undo of an unbuilt site must not stamp DESTROYED (no wreckage).

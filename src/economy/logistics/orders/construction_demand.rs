@@ -1,7 +1,7 @@
 //! Construction sites as draw-demand consumers (plan §4, LO-8).
 //!
 //! A site under construction publishes one draw demand per material its
-//! [`SiteResourceManifest`] still needs (`Concrete`, `Steel`, `Fuel`, `Machinery`). Materials on
+//! [`SiteResourceManifest`] still needs (`Concrete`, `Steel`, `Diesel`, `Machinery`). Materials on
 //! hand at the site *are* the delivered amount: [`sync_construction_site_demands_system`] is the
 //! sole production writer of `SiteResourceManifest::delivered_*`. When the site leaves
 //! `UnderConstruction` its demands are retracted and the materials are consumed into the building.
@@ -27,7 +27,7 @@ use super::plugin::LogisticsOrdersSnapshotRes;
 
 /// Manifest materials and their cargo tags. Same vocabulary as the industrial catalog
 /// (`produces_resources`), so a plant making `Concrete` supplies the sites that need `Concrete`.
-pub const CONSTRUCTION_MATERIALS: [&str; 4] = ["Concrete", "Steel", "Fuel", "Machinery"];
+pub const CONSTRUCTION_MATERIALS: [&str; 4] = ["Concrete", "Steel", "Diesel", "Machinery"];
 
 /// `(required, delivered)` for one material of a manifest.
 #[must_use]
@@ -35,7 +35,7 @@ pub fn manifest_material(m: &SiteResourceManifest, tag: &str) -> (f32, f32) {
     match tag {
         "Concrete" => (m.concrete_required, m.delivered_concrete),
         "Steel" => (m.steel_required, m.delivered_steel),
-        "Fuel" => (m.fuel_required, m.delivered_fuel),
+        "Diesel" => (m.fuel_required, m.delivered_fuel),
         "Machinery" => (m.machinery_required, m.delivered_machinery),
         _ => (0.0, 0.0),
     }
@@ -47,7 +47,7 @@ pub fn manifest_consumed(m: &SiteResourceManifest, tag: &str) -> f32 {
     match tag {
         "Concrete" => m.consumed_concrete,
         "Steel" => m.consumed_steel,
-        "Fuel" => m.consumed_fuel,
+        "Diesel" => m.consumed_fuel,
         "Machinery" => m.consumed_machinery,
         _ => 0.0,
     }
@@ -57,7 +57,7 @@ fn set_delivered(m: &mut SiteResourceManifest, tag: &str, value: f32) {
     match tag {
         "Concrete" => m.delivered_concrete = value,
         "Steel" => m.delivered_steel = value,
-        "Fuel" => m.delivered_fuel = value,
+        "Diesel" => m.delivered_fuel = value,
         "Machinery" => m.delivered_machinery = value,
         _ => {}
     }

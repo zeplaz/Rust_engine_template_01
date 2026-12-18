@@ -427,6 +427,7 @@ pub fn build_apply_occupancy_reject_system(
     occupation: Option<Res<crate::strategic::TileOccupationBook>>,
     pending: Option<Res<PendingConstructionQueue>>,
     mut preview: ResMut<BuildPlacementPreview>,
+    ruins: Option<Res<super::ruin::RuinBook>>,
 ) {
     if placement_path_tools_skip(&strip, &tool) {
         return;
@@ -434,6 +435,21 @@ pub fn build_apply_occupancy_reject_system(
     let Some(origin) = ghost.origin else {
         return;
     };
+    // RUIN-1: nothing is built on a ruin until it is cleared.
+    if let Some(ruins) = ruins.as_deref().filter(|r| !r.tiles.is_empty()) {
+        let snapshot = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
+        let tiles = match snapshot.as_ref() {
+            Some(s) => s.weights.iter().filter(|(_, w)| *w > 0.0).map(|(t, _)| *t).collect(),
+            None => super::preview_commit_guard::oriented_rect_tiles(
+                origin.x as i32,
+                origin.z as i32,
+                ghost.footprint.width,
+                ghost.footprint.depth,
+                ghost.rotation_quarter_turns,
+            ),
+        };
+        super::preview_commit_guard::apply_ruin_reject(&mut preview.report, ruins, &tiles);
+    }
     let Some(book) = occupation.as_deref() else {
         return;
     };

@@ -21,6 +21,7 @@ pub mod ruin_card;
 pub mod vehicle_info_card;
 pub mod yard_card_section;
 pub mod site_priority_card_section;
+pub mod refinery_ops_card;
 pub mod sim_hud_esc_cascade;
 pub mod minimap_topology_legend;
 pub mod tool_help;
@@ -139,6 +140,7 @@ impl bevy::prelude::Plugin for SimHudPlugin {
             AirThreatEdgePillsPlugin,
             blocked_haul::BlockedHaulPlugin,
             blueprint_presets::BlueprintPresetsPlugin,
+            refinery_ops_card::RefineryOpsCardPlugin,
         ));
     }
 }

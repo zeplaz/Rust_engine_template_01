@@ -445,8 +445,13 @@ mod tests {
         let o = DeploymentOrder { formation: e, kind: DeploymentKind::Fortify(theater), issued_by: 0, priority: 0 };
         app.world_mut().resource_mut::<DeploymentOrderQueue>().enqueue(o).unwrap();
         tick(&mut app, 2);
-        let early = app.world().entity(e).get::<Formation>().unwrap().dug_in;
-        assert!(early > 0.0 && early < 1.0, "digging takes time, got {early}");
+        let f0 = app.world().entity(e).get::<Formation>().unwrap();
+        let early = f0.dug_in;
+        assert!(
+            early > 0.0 && early < 1.0,
+            "digging takes time, got {early} (posture {:?}, target {:?}, engaged {}, fortify {})",
+            f0.posture, f0.target, f0.engaged, f0.fortify
+        );
         tick(&mut app, 900);
         let f = app.world().entity(e).get::<Formation>().unwrap();
         assert!(f.fortify && f.dug_in >= 1.0, "dug in: {}", f.dug_in);

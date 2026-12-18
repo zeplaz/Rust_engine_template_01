@@ -100,6 +100,7 @@ fn commit(app: &mut App, owner: Entity, archetype: SiteArchetype, catalog: &str,
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     });
 }
 

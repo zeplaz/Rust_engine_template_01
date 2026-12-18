@@ -526,6 +526,7 @@ fn run_economy_brain(
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     });
     reserved.extend(footprint_tiles(origin, fp, 0));
     c.next_build_tick = now.saturating_add(c.build_cooldown_ticks);

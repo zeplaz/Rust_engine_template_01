@@ -896,17 +896,40 @@ pub fn step_drone_missions_system(
     refresh_dump(&w.book, &mut w.dump);
 }
 
+/// JetFuel (order-sim units, tonnes) a front spends per launched drone sortie.
+pub const JET_FUEL_PER_SORTIE: u32 = 1;
+
 /// DR-1: enqueue drone flights from successful sorties (separate system — SystemParam budget).
 pub fn apply_drone_sortie_launches_system(
     mut launch_q: ResMut<DroneSortieLaunchQueue>,
     catalog: Option<Res<super::air_vehicle_catalog::AirVehicleCatalog>>,
     mut flights: Option<ResMut<super::ballistics::FlightLaunchQueue>>,
     mut audio: Option<ResMut<crate::audio::AudioOneShotQueue>>,
+    mut fuel_pool: ResMut<super::front_stock_pool::FrontStockPoolFrame>,
+    mut stock_requests: MessageWriter<crate::economy::logistics::orders::LogisticsOrderRequest>,
+    mut warned_short: Local<bool>,
 ) {
     if launch_q.pending.is_empty() {
         return;
     }
     let launches = std::mem::take(&mut launch_q.pending);
+    // Each launched sortie burns JetFuel from its side's front stock. A shortfall is logged once and
+    // the sortie still flies this pass; a later pass may gate sorties on JetFuel.
+    for launch in &launches {
+        let took = fuel_pool.pool.consume_tag_up_to(
+            launch.faction_slot,
+            "JetFuel",
+            JET_FUEL_PER_SORTIE,
+            &mut stock_requests,
+        );
+        if took < JET_FUEL_PER_SORTIE && !*warned_short {
+            *warned_short = true;
+            warn!(
+                "drone sortie for faction {} flew without JetFuel in front stock (not gated yet)",
+                launch.faction_slot
+            );
+        }
+    }
     let Some(flights) = flights.as_mut() else {
         return;
     };
@@ -1292,6 +1315,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<DroneSortieLaunchQueue>()
+            .init_resource::<super::super::front_stock_pool::FrontStockPoolFrame>()
+            .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             .init_resource::<FlightLaunchQueue>()
             .init_resource::<FlightKillQueue>()
             .init_resource::<FlightGuideQueue>()
@@ -1341,6 +1366,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<DroneSortieLaunchQueue>()
+            .init_resource::<super::super::front_stock_pool::FrontStockPoolFrame>()
+            .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             .init_resource::<FlightLaunchQueue>()
             .init_resource::<FlightKillQueue>()
             .init_resource::<FlightGuideQueue>()

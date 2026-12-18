@@ -158,7 +158,7 @@ pub fn powerhouse_bill(from: &str, to: &str, registry: &BuildingDefinitionRegist
     [
         ("Concrete", m.concrete_required),
         ("Steel", m.steel_required),
-        ("Fuel", m.fuel_required),
+        ("Diesel", m.fuel_required),
         ("Machinery", m.machinery_required),
     ]
     .into_iter()
@@ -388,7 +388,7 @@ mod tests {
         let bill = powerhouse_bill("dam_embankment_v1", "dam_embankment_hydro_v1", &reg);
         // 46000 - 28000 = 18000 -> concrete 3600, steel 1440, fuel 720, machinery 360.
         let get = |c: &str| bill.iter().find(|m| m.cargo == c).map_or(0.0, |m| m.needed);
-        assert_eq!((get("Concrete"), get("Steel"), get("Fuel"), get("Machinery")), (3600.0, 1440.0, 720.0, 360.0));
+        assert_eq!((get("Concrete"), get("Steel"), get("Diesel"), get("Machinery")), (3600.0, 1440.0, 720.0, 360.0));
     }
 
     #[test]

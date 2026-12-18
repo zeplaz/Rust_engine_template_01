@@ -281,6 +281,7 @@ pub fn ai_power_grid_system(
                     package_revision: 0,
                     recall_from: None,
                     recall_reason: None,
+                    equipment_state: None,
                 });
             }
             PowerStep::Hookup(action) => {

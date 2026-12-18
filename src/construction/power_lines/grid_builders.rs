@@ -324,6 +324,7 @@ pub fn hookup_commands(
                 package_revision: 0,
                 recall_from: None,
                 recall_reason: None,
+                equipment_state: None,
             }),
             HookupAction::Line { points, voltage } => lines.push(PowerLineRequest {
                 owner_slot,

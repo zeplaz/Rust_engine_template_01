@@ -327,7 +327,105 @@ impl EquipmentSpec {
 
 #[derive(Deserialize)]
 struct EquipmentSpecFile {
-    pieces: Vec<EquipmentSpec>,
+    pieces: Vec<KitPlacement>,
+    #[serde(default)]
+    recipes: Vec<KitRecipe>,
+}
+
+// Kit metadata stays with the construction reader. Render geometry has no say in clearance.
+#[derive(Deserialize)]
+struct KitPlacement {
+    piece_id: String,
+    footprint_bays: (u32, u32),
+    mount: EquipmentMount,
+    #[serde(default)]
+    ports: Vec<EquipmentPortSpec>,
+    #[serde(default)]
+    studio_variant_of: String,
+    #[serde(default)]
+    studio_clearance_bays: u32,
+    #[serde(default, deserialize_with = "explicit_radius")]
+    studio_variant_clearance_bays: Option<u32>,
+    #[serde(default)]
+    workers_required: u32,
+    #[serde(default)]
+    power_draw: f32,
+    #[serde(default)]
+    rated_capacity_per_tick: Option<f32>,
+    #[serde(default)]
+    install_cost: u32,
+    #[serde(default)]
+    install_labour: u32,
+}
+
+/// Per-unit equipment numbers from the kit (game design values; Studio reads the same file).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EquipmentNumbers {
+    pub workers_required: u32,
+    /// Same units as `BuildingDefinition.power_consumption`.
+    pub power_draw: f32,
+    /// Resource units per sim tick; `None` means the unit has no rate.
+    pub rated_capacity_per_tick: Option<f32>,
+    pub install_cost: u32,
+    pub install_labour: u32,
+}
+
+fn explicit_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+struct KitRecipe {
+    target: RecipeTarget,
+    #[serde(default)]
+    keep_out: Vec<KeepOut>,
+    #[serde(default)]
+    required: Vec<KitStage>,
+    #[serde(default)]
+    optional: Vec<KitStage>,
+}
+
+#[derive(Deserialize)]
+struct KitStage {
+    name: String,
+    pieces: Vec<String>,
+}
+
+/// Process stages a kit recipe names for one catalog id: stage name and the piece ids that
+/// provide it. Read by the economy (sim side); never from the render-side kit book.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KitStages {
+    pub required: Vec<(String, Vec<String>)>,
+    pub optional: Vec<(String, Vec<String>)>,
+}
+
+impl KitStages {
+    /// Stage name that `piece_id` provides, if any.
+    #[must_use]
+    pub fn stage_of(&self, piece_id: &str) -> Option<&str> {
+        self.required.iter().chain(&self.optional)
+            .find(|(_, pieces)| pieces.iter().any(|p| p == piece_id))
+            .map(|(name, _)| name.as_str())
+    }
+}
+
+#[derive(Deserialize)]
+enum RecipeTarget {
+    Catalog(String),
+    Subcategory(serde::de::IgnoredAny),
+}
+
+#[derive(Deserialize)]
+struct KeepOut {
+    piece_id: String,
+    radius_bays: u32,
+}
+
+#[derive(Debug)]
+struct Clearance {
+    source: String,
+    default: u32,
+    override_bays: Option<u32>,
 }
 
 /// Piece placement specs by id (construction side). A file that fails to parse is reported and
@@ -335,10 +433,28 @@ struct EquipmentSpecFile {
 #[derive(Resource, Default, Debug)]
 pub struct EquipmentSpecBook {
     pub pieces: HashMap<String, EquipmentSpec>,
+    clearances: HashMap<String, Clearance>,
+    recipes: HashMap<String, HashMap<String, u32>>,
+    kit_stages: HashMap<String, KitStages>,
+    numbers: HashMap<String, EquipmentNumbers>,
     pub errors: Vec<String>,
 }
 
 impl EquipmentSpecBook {
+    /// Required and optional process stages of the kit recipe for a base catalog id.
+    #[must_use]
+    pub fn kit_stages(&self, catalog_id: &str) -> Option<&KitStages> {
+        self.kit_stages.get(catalog_id)
+    }
+
+    /// Install cost and labour summed over placed piece ids (unknown ids add nothing).
+    #[must_use]
+    pub fn install_totals<'a>(&self, piece_ids: impl IntoIterator<Item = &'a str>) -> (u32, u32) {
+        piece_ids.into_iter().filter_map(|id| self.numbers.get(id)).fold((0, 0), |(c, l), n| {
+            (c.saturating_add(n.install_cost), l.saturating_add(n.install_labour))
+        })
+    }
+
     pub fn load_dir(dir: &std::path::Path) -> Self {
         let mut book = Self::default();
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -357,10 +473,38 @@ impl EquipmentSpecBook {
                 .and_then(|t| ron::from_str::<EquipmentSpecFile>(&t).map_err(|e| e.to_string()))
             {
                 Ok(file) => {
+                    for recipe in file.recipes {
+                        if let RecipeTarget::Catalog(id) = recipe.target {
+                            if !recipe.required.is_empty() || !recipe.optional.is_empty() {
+                                let conv = |v: Vec<KitStage>| v.into_iter().map(|s| (s.name, s.pieces)).collect();
+                                book.kit_stages.insert(id.clone(), KitStages {
+                                    required: conv(recipe.required),
+                                    optional: conv(recipe.optional),
+                                });
+                            }
+                            book.recipes.insert(id, recipe.keep_out.into_iter()
+                                .map(|rule| (rule.piece_id, rule.radius_bays)).collect());
+                        }
+                    }
                     for piece in file.pieces {
                         let (w, d) = piece.footprint_bays;
                         if (1..=24).contains(&w) && (1..=24).contains(&d) {
-                            book.pieces.insert(piece.piece_id.clone(), piece);
+                            let id = piece.piece_id;
+                            book.numbers.insert(id.clone(), EquipmentNumbers {
+                                workers_required: piece.workers_required,
+                                power_draw: piece.power_draw,
+                                rated_capacity_per_tick: piece.rated_capacity_per_tick,
+                                install_cost: piece.install_cost,
+                                install_labour: piece.install_labour,
+                            });
+                            book.clearances.insert(id.clone(), Clearance {
+                                source: if piece.studio_variant_of.is_empty() { id.clone() } else { piece.studio_variant_of },
+                                default: piece.studio_clearance_bays,
+                                override_bays: piece.studio_variant_clearance_bays,
+                            });
+                            book.pieces.insert(id.clone(), EquipmentSpec {
+                                piece_id: id, footprint_bays: (w, d), mount: piece.mount, ports: piece.ports,
+                            });
                         }
                     }
                 }
@@ -442,7 +586,7 @@ pub fn equipment_row_problems(
                 return Some(format!("{at}: piece is not in the kit library"));
             };
             let (w, d) = spec.footprint(row.turn);
-            if row.turn > 3 || row.x + w > plot.size.x || row.y + d > plot.size.y {
+            if row.turn > 3 || row.x.saturating_add(w) > plot.size.x || row.y.saturating_add(d) > plot.size.y {
                 return Some(format!(
                     "{at}: needs {w}x{d} bays and runs off the {}x{} plot",
                     plot.size.x, plot.size.y
@@ -525,6 +669,82 @@ struct RowForEquipment {
     x: u32,
     y: u32,
     turn: u8,
+}
+
+impl EquipmentSpecBook {
+    /// Validate the immutable design once, before registering any playable revision.
+    /// All quarter turns and reflections preserve this square distance in bay space.
+    pub(super) fn validate_clearance(
+        &self, layout: &serde_json::Value, role: &str, recipe_id: Option<&str>,
+        mask: &super::building_catalog::FootprintMatrix,
+    ) -> Result<(), String> {
+        if layout.get("equipment").is_none() {
+            return Ok(());
+        }
+        let plan = BaysForEquipment::deserialize(layout).map_err(|e| e.to_string())?;
+        let rules = self.recipes.get(recipe_id.unwrap_or(role));
+        if recipe_id.is_some() && rules.is_none() {
+            return Err(format!("unknown equipment recipe for {role}"));
+        }
+        let floors: HashMap<_, _> = plan.cells.iter().map(|c| ((c.x, c.y), c.floors)).collect();
+        let approaches = door_approach_bays(plan.cells.iter().filter_map(|c| {
+            c.entrance_face.map(|face| (c.x, c.y, face))
+        }));
+        let plot = EquipmentPlot {
+            size: UVec2::new(plan.width, plan.depth),
+            floors: &floors,
+            approaches: &approaches,
+            tile_mask: Some(mask),
+        };
+        let rows: Vec<_> = plan.equipment.iter().map(|r| EquipmentRowRef {
+            piece_id: &r.piece_id, x: r.x, y: r.y, turn: r.turn,
+        }).collect();
+        if let Some(reason) = equipment_row_problems(&plot, &rows, &self.pieces).into_iter().flatten().next() {
+            return Err(reason);
+        }
+        let mut occupied = HashMap::<(u32, u32, u32), &str>::new();
+        let mut reserved = HashMap::<(u32, u32, u32), (&str, u32)>::new();
+        for r in &plan.equipment {
+            let id = r.piece_id.as_str();
+            let Some(spec) = self.pieces.get(id) else {
+                return Err(format!("cannot resolve clearance for unknown piece {id}"));
+            };
+            let rule = &self.clearances[id];
+            let radius = rule.override_bays
+                .or_else(|| rules.and_then(|m| m.get(&rule.source).copied()))
+                .unwrap_or(rule.default);
+            let (w, d) = spec.footprint(r.turn);
+            if radius > 12 || r.turn > 3 || r.x.saturating_add(w) > plan.width
+                || r.y.saturating_add(d) > plan.depth {
+                return Err(format!("invalid clearance or placement for {id} at ({},{})", r.x, r.y));
+            }
+            let level = floors.get(&(r.x, r.y)).copied().unwrap_or(0);
+            for y in r.y..r.y + d {
+                for x in r.x..r.x + w {
+                    if let Some((other, gap)) = reserved.get(&(x, y, level)) {
+                        return Err(format!("{id} at ({x},{y}) enters {other} clearance ({gap} bays)"));
+                    }
+                }
+            }
+            for y in r.y.saturating_sub(radius)..(r.y + d + radius).min(plan.depth) {
+                for x in r.x.saturating_sub(radius)..(r.x + w + radius).min(plan.width) {
+                    let key = (x, y, level);
+                    if (r.x..r.x + w).contains(&x) && (r.y..r.y + d).contains(&y) {
+                        occupied.insert(key, id);
+                        continue;
+                    }
+                    if level == 0 && floors.get(&(x, y)).copied().unwrap_or(0) > 0 {
+                        return Err(format!("{id} needs {radius} clear bays, building at ({x},{y})"));
+                    }
+                    if let Some(other) = occupied.get(&key) {
+                        return Err(format!("{other} at ({x},{y}) enters {id} clearance ({radius} bays)"));
+                    }
+                    reserved.insert(key, (id, radius));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Package-level verdict from raw `building_bays.json`: the first equipment problem against

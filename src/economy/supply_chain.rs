@@ -41,17 +41,42 @@ pub fn electrical_from_power_units(power_consumption: f32) -> ElectricalComponen
     }
 }
 
-fn building_type_for_def(def: &BuildingDefinition) -> BuildingType {
-    if let Some(ct) = def.concrete_type {
-        return BuildingType::FactoryType(FactoryType::ConcreteType(ct));
+/// Canonical recipe adapter for explicitly authored roles; exact legacy catalogs remain valid.
+pub fn production_catalog_id_for_def(def: &BuildingDefinition) -> &str {
+    use IndustrialSupplyChainRole as R;
+    match R::resolve(&def.base_catalog_id, def.supply_chain_role) {
+        Some(R::UasBattery) => "uas_battery_plant",
+        Some(R::UasFiber) => "uas_fiber_plant",
+        Some(R::UasFinalAssembly) => "uas_final_assembly",
+        Some(R::MissileSeeker) => "missile_seeker_plant",
+        Some(R::MissileWarhead) => "missile_warhead_plant",
+        Some(R::MissileBodyPlant) => "missile_body_plant",
+        Some(R::ConcreteMixer | R::IntegratedPlant) => "concrete_mixer_plant",
+        Some(R::AggregateMine) => "concrete_aggregate_mine",
+        Some(R::CementKiln) => "concrete_cement_kiln",
+        Some(R::BauxiteMine) => "aluminum_bauxite_mine",
+        Some(R::AluminaRefinery) => "aluminum_alumina_refinery",
+        Some(R::AluminumSmelter) => "aluminum_smelter1",
+        Some(R::AluminumFabrication) => "aluminum_fabrication_plant",
+        _ => &def.base_catalog_id,
     }
-    let id = def.base_catalog_id.to_lowercase();
-    if id.contains("concrete") {
-        BuildingType::FactoryType(FactoryType::ConcreteType(ConcreteType::Portland))
-    } else if id.contains("aluminum") || id.contains("smelter") || id.contains("bauxite") {
-        BuildingType::FactoryType(FactoryType::MetalProcessing)
-    } else {
-        BuildingType::Generic
+}
+
+fn building_type_for_def(def: &BuildingDefinition) -> BuildingType {
+    let role = IndustrialSupplyChainRole::resolve(&def.base_catalog_id, def.supply_chain_role);
+    match role {
+        Some(IndustrialSupplyChainRole::ConcreteMixer | IndustrialSupplyChainRole::IntegratedPlant) => {
+            BuildingType::FactoryType(FactoryType::ConcreteType(
+                def.concrete_type.unwrap_or(ConcreteType::Portland),
+            ))
+        }
+        Some(IndustrialSupplyChainRole::BauxiteMine
+            | IndustrialSupplyChainRole::AluminaRefinery
+            | IndustrialSupplyChainRole::AluminumSmelter
+            | IndustrialSupplyChainRole::AluminumFabrication) => {
+            BuildingType::FactoryType(FactoryType::MetalProcessing)
+        }
+        _ => BuildingType::Generic,
     }
 }
 
@@ -149,6 +174,8 @@ pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def:
     }
 
     let power = def.power_consumption;
+    let installed_capacity = def.installed_capacity_per_tick
+        .map(|capacity| if capacity.is_finite() { capacity.max(0.0) } else { 0.0 });
     let role = match IndustrialSupplyChainRole::resolve(def.base_catalog_id.as_str(), def.supply_chain_role) {
         Some(r) => r,
         None => {
@@ -181,7 +208,7 @@ pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def:
             commands.entity(entity).insert((
                 AggregateMineRuntime {
                     deposit_quality: 0.75,
-                    extraction_rate: 1.0,
+                    extraction_rate: installed_capacity.unwrap_or(1.0),
                 },
                 building,
                 electrical,
@@ -191,7 +218,7 @@ pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def:
             commands.entity(entity).insert((
                 CementKilnRuntime {
                     temperature: 900.0,
-                    capacity: 100.0,
+                    capacity: installed_capacity.unwrap_or(100.0),
                     efficiency: 0.85,
                 },
                 building,
@@ -201,7 +228,7 @@ pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def:
         IndustrialSupplyChainRole::ConcreteMixer => {
             commands.entity(entity).insert((
                 ConcreteMixerRuntime {
-                    capacity: 80.0,
+                    capacity: installed_capacity.unwrap_or(80.0),
                     mixing_efficiency: 0.9,
                 },
                 building,
@@ -212,11 +239,11 @@ pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def:
             commands.entity(entity).insert((
                 CementKilnRuntime {
                     temperature: 900.0,
-                    capacity: 100.0,
+                    capacity: installed_capacity.unwrap_or(100.0),
                     efficiency: 0.85,
                 },
                 ConcreteMixerRuntime {
-                    capacity: 80.0,
+                    capacity: installed_capacity.unwrap_or(80.0),
                     mixing_efficiency: 0.9,
                 },
                 building,
@@ -278,7 +305,7 @@ pub fn insert_supply_chain_runtime(commands: &mut Commands, entity: Entity, def:
             commands.entity(entity).insert((
                 AluminumFabricationPlantRuntime {
                     production_line_type: FabricationLineType::Extrusion,
-                    alloy_mixing_capacity: 50.0,
+                    alloy_mixing_capacity: installed_capacity.unwrap_or(50.0),
                     product_quality: 0.92,
                     scrap_rate: 0.05,
                 },
@@ -307,6 +334,24 @@ mod tests {
     use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
     use crate::construction::IndustrialSupplyChainRole;
 
+    #[test]
+    fn concrete_classification_requires_a_mixing_role() {
+        let reg = load_building_definitions_from_dir(default_buildings_dir());
+        let mut def = reg.get("concrete_mixer_geopolymer").expect("mixer").clone();
+        assert!(matches!(building_type_for_def(&def), BuildingType::FactoryType(
+            FactoryType::ConcreteType(ConcreteType::Geopolymer))));
+        for role in [None, Some(IndustrialSupplyChainRole::CementKiln),
+            Some(IndustrialSupplyChainRole::AggregateMine), Some(IndustrialSupplyChainRole::FuelRefinery)] {
+            def.base_catalog_id = "unrelated_concrete_smelter".into();
+            def.supply_chain_role = role;
+            assert!(matches!(building_type_for_def(&def), BuildingType::Generic));
+        }
+        def.base_catalog_id = "concrete_basic_production_plant".into();
+        def.supply_chain_role = None;
+        assert!(matches!(building_type_for_def(&def), BuildingType::FactoryType(
+            FactoryType::ConcreteType(ConcreteType::Geopolymer))));
+        assert!(reg.get("concrete_cement_kiln_geopolymer").expect("kiln").concrete_type.is_none());
+    }
     #[test]
     fn supply_chain_catalog_covers_concrete_and_aluminum_steps() {
         let reg = load_building_definitions_from_dir(default_buildings_dir());

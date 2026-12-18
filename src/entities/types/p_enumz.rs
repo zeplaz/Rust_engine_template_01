@@ -16,7 +16,10 @@ pub enum ResourceType {
     Chemicals,
     Electronics,
     Energy,
-    Fuel,
+    Gasoline,
+    #[serde(alias = "Fuel")]
+    Diesel,
+    JetFuel,
     Ammunition,
     WarSupply,
     Knowledge,

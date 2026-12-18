@@ -106,6 +106,9 @@ fn map_error_token(raw: &str) -> String {
         "stock_still_in_transit" => {
             crate::gui::hud::sim_hud_copy::REASON_STOCK_IN_TRANSIT.to_string()
         }
+        "footprint_on_ruin" => {
+            "A ruin stands here — click it and press Clear, then build once the rubble is hauled away.".into()
+        }
         x if x.starts_with("out_") => format!("Operational constraint: {}", x.replace('_', " ")),
         _ => format!("Cannot place: {}", raw.replace('_', " ")),
     }
@@ -154,6 +157,18 @@ mod tests {
             d.iter().any(|x| x.message.contains("Logistics reach")),
             "{d:?}"
         );
+    }
+
+    #[test]
+    fn ruin_error_tells_the_player_to_clear_it() {
+        let v = SitePlacementValidation {
+            valid: false,
+            allows_commit: false,
+            errors: vec![crate::construction::ruin::FOOTPRINT_ON_RUIN_ERROR.into()],
+            ..Default::default()
+        };
+        let msg = primary_validation_message(&v).expect("reason");
+        assert!(msg.contains("ruin") && msg.contains("Clear"), "{msg}");
     }
 
     #[test]

@@ -191,6 +191,20 @@ pub struct TargetEntry {
     pub continuous: bool,
     pub row_status: RowStatus,
     pub domain_params: DomainParams,
+    /// Equipment unit the player snapped this aim to (damage stays geometric; this only
+    /// records intent and the label shown in the panel).
+    #[serde(default)]
+    pub target_instance: Option<AimedUnit>,
+}
+
+/// One visible equipment unit on a placed site picked as aim point.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AimedUnit {
+    /// `Entity::to_bits()` of the site entity.
+    pub site_bits: u64,
+    pub instance_id: String,
+    /// Piece type name only (no further internals).
+    pub piece_label: String,
 }
 
 impl TargetEntry {
@@ -216,6 +230,7 @@ impl TargetEntry {
             continuous: false,
             row_status: RowStatus::Waiting,
             domain_params: DomainParams::for_domain(domain),
+            target_instance: None,
         }
     }
 

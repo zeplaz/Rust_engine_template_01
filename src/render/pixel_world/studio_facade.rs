@@ -167,9 +167,17 @@ impl<'a> Facade<'a> {
         let min = fp.tiles.iter().copied().reduce(IVec2::min)?;
         let max = fp.tiles.iter().copied().reduce(IVec2::max)?;
         let turns = plan.rotation_quarter_turns();
-        if !package.fits((max - min + IVec2::ONE).as_uvec2(), turns) {
+        // A design whose edge tiles hold only open yard occupies fewer tiles than its package
+        // covers; measure it by the committed rectangle instead, so it keeps its facade.
+        let planned_min = IVec2::new(plan.origin.x as i32, plan.origin.z as i32);
+        let planned_size = UVec2::new(plan.footprint.width, plan.footprint.depth);
+        let min = if package.fits((max - min + IVec2::ONE).as_uvec2(), turns) {
+            min
+        } else if package.fits(planned_size, turns) {
+            planned_min
+        } else {
             return None;
-        }
+        };
         let ground = fp
             .tiles
             .iter()
@@ -806,7 +814,7 @@ mod tests {
         pkg.cells[0].prop_hint = None;
         pkg.equipment_rows = rows
             .iter()
-            .map(|&(id, x, y, turn)| super::super::super::studio_package::EquipmentRow { piece_id: id.into(), x, y, turn, material: None })
+            .map(|&(id, x, y, turn)| super::super::super::studio_package::EquipmentRow { piece_id: id.into(), x, y, turn, material: None, instance_id: None })
             .collect();
         let kits = equipment_kits::EquipmentKitBook::load_default();
         pkg.resolve_equipment(&kits);
@@ -866,8 +874,8 @@ mod tests {
     fn equipment_row_replaces_the_matching_prop_hint_and_unknown_pieces_are_skipped() {
         let mut pkg = equipped("prop_vent", false);
         pkg.equipment_rows = vec![
-            super::super::super::studio_package::EquipmentRow { piece_id: "prop_vent".into(), x: 5, y: 1, turn: 0, material: None },
-            super::super::super::studio_package::EquipmentRow { piece_id: "no_such_piece".into(), x: 0, y: 0, turn: 0, material: None },
+            super::super::super::studio_package::EquipmentRow { piece_id: "prop_vent".into(), x: 5, y: 1, turn: 0, material: None, instance_id: None },
+            super::super::super::studio_package::EquipmentRow { piece_id: "no_such_piece".into(), x: 0, y: 0, turn: 0, material: None, instance_id: None },
         ];
         assert_eq!(pkg.props().count(), 0, "the row wins over prop_hint");
         let kits = equipment_kits::EquipmentKitBook::load_default();

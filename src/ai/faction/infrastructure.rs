@@ -363,6 +363,7 @@ fn carry_out(slot: u8, owner: Entity, action: &InfraAction, inputs: &InfraInputs
                     package_revision: 0,
                     recall_from: None,
                     recall_reason: None,
+                    equipment_state: None,
                 });
             }
             let track = |y: IVec2| y.as_vec2() + Vec2::new(4.0, 4.5);

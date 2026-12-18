@@ -59,6 +59,7 @@ fn dam_site_receives_its_material_bill() {
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     });
     for _ in 0..400 {
         frame(&mut app);
@@ -103,7 +104,7 @@ fn dam_finishes_without_over_delivery() {
     start.factions[0].stockpile = vec![
         crate::ai::faction::start::StockLine { cargo: "Concrete".into(), amount: 5600 + 40 },
         crate::ai::faction::start::StockLine { cargo: "Steel".into(), amount: 2240 + 40 },
-        crate::ai::faction::start::StockLine { cargo: "Fuel".into(), amount: 1120 + 40 },
+        crate::ai::faction::start::StockLine { cargo: "Diesel".into(), amount: 1120 + 40 },
         crate::ai::faction::start::StockLine { cargo: "Machinery".into(), amount: 560 + 40 },
     ];
     app.insert_resource(start);
@@ -125,6 +126,7 @@ fn dam_finishes_without_over_delivery() {
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     });
     let mut done = false;
     for _ in 0..20_000 {

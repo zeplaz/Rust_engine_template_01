@@ -464,6 +464,7 @@ mod tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         };
         record_demolish_execution(&mut history, vec![ev.clone()]);
         match &history.undo_stack[0] {

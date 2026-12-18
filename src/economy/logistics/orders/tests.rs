@@ -775,7 +775,7 @@ fn advisor_picks_stocked_nearest_source_and_reports_gaps() {
     stock(&mut sim, DEPOT, ammo(), 500);
     stock(&mut sim, SITE, ammo(), 500);
     demand(&mut sim, FRONT, ammo(), 40, 10, 10, Priority::Critical);
-    demand(&mut sim, FRONT, CargoKind::new("fuel"), 20, 5, 0, Priority::Low);
+    demand(&mut sim, FRONT, CargoKind::new("diesel"), 20, 5, 0, Priority::Low);
     let meta = meta_for(
         &sim,
         &[
@@ -802,7 +802,7 @@ fn advisor_picks_stocked_nearest_source_and_reports_gaps() {
         advice.gaps,
         vec![AdvisorGap::NoSourceWithStock {
             site: FRONT,
-            cargo: "fuel".into()
+            cargo: "diesel".into()
         }]
     );
     // Applying the advice serves the demand.
@@ -812,7 +812,7 @@ fn advisor_picks_stocked_nearest_source_and_reports_gaps() {
     let snap = build_snapshot(&sim, &meta, &d);
     assert!(snap
         .unserved_demands(OwnerId::PLAYER)
-        .all(|r| r.cargo == "fuel"));
+        .all(|r| r.cargo == "diesel"));
 }
 
 #[test]
@@ -1207,7 +1207,7 @@ mod app {
             app.update();
         }
         let src = app.world().resource::<LogisticsSiteRegistry>().site_of(depot).unwrap();
-        for (tag, n) in [("Concrete", 300), ("Steel", 100), ("Fuel", 50), ("Machinery", 30)] {
+        for (tag, n) in [("Concrete", 300), ("Steel", 100), ("Diesel", 50), ("Machinery", 30)] {
             send(
                 &mut app,
                 LogisticsOrderCommand::SetStock {

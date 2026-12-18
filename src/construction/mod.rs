@@ -13,6 +13,10 @@ mod build_tool_authority;
 mod build_toolbox;
 mod building_catalog;
 pub mod building_definitions;
+pub mod studio_equipment_blast;
+pub mod studio_equipment_repair;
+pub mod studio_equipment_state;
+pub mod studio_estimate;
 pub(crate) mod studio_entrance;
 pub mod footprint_tile_instances;
 mod map_egui_projection;
@@ -533,6 +537,42 @@ impl Plugin for BuildPlanningPlugin {
             .add_systems(Startup, hydro_coupling::register_construction_hydro_coupling_bridge)
             .add_message::<ConstructionQueueIntent>()
             .init_resource::<SessionBlueprintPresets>()
+            .init_resource::<studio_equipment_state::StudioEquipmentRequestQueue>()
+            .init_resource::<studio_equipment_repair::StudioEquipmentRepairBook>()
+            .add_message::<studio_equipment_repair::StudioEquipmentCommand>()
+            .add_systems(
+                Update,
+                (
+                    studio_equipment_repair::handle_studio_equipment_commands_system,
+                    studio_equipment_repair::progress_studio_equipment_repairs_system
+                        .run_if(crate::systems::sim_control::sim_step_due),
+                    studio_equipment_repair::publish_studio_equipment_repair_demands_system
+                        .run_if(crate::systems::sim_control::sim_step_due),
+                )
+                    .chain()
+                    .before(studio_equipment_state::StudioEquipmentSet::Apply)
+                    .run_if(in_simulation_or_editor),
+            )
+            .configure_sets(
+                Update,
+                studio_equipment_state::StudioEquipmentSet::Apply
+                    .after(crate::systems::sim_control::SimControlSystemSet::AdvanceSimTick),
+            )
+            .add_systems(
+                Update,
+                studio_equipment_state::apply_studio_equipment_requests_system
+                    .in_set(studio_equipment_state::StudioEquipmentSet::Apply)
+                    .run_if(in_simulation_or_editor),
+            )
+            .add_systems(
+                Update,
+                studio_equipment_blast::enqueue_studio_equipment_blast_damage_system
+                    .before(studio_equipment_state::StudioEquipmentSet::Apply)
+                    .after(blast::execute_blast_intents_system)
+                    .run_if(in_simulation_or_editor)
+                    .run_if(resource_exists::<BuildingDefinitionRegistry>)
+                    .run_if(resource_exists::<studio_entrance::EquipmentSpecBook>),
+            )
             .add_systems(
                 Update,
                 (

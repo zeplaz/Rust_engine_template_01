@@ -33,10 +33,12 @@ pub fn register_concrete_batch_on_activation_system(
     >,
 ) {
     for (entity, def_ref) in &q {
-        let id = registry.as_ref().map_or(def_ref.catalog_id.as_str(), |registry| {
-            registry.process_catalog_id(&def_ref.catalog_id)
-        });
-        if id.contains("mixer") || id.contains("integrated") || id.contains("concrete_basic") {
+        use crate::construction::IndustrialSupplyChainRole as Role;
+        let role = registry.as_ref()
+            .and_then(|registry| registry.get(&def_ref.catalog_id))
+            .and_then(|def| Role::resolve(&def.base_catalog_id, def.supply_chain_role))
+            .or_else(|| Role::from_catalog_id(&def_ref.catalog_id));
+        if matches!(role, Some(Role::ConcreteMixer | Role::IntegratedPlant)) {
             commands.entity(entity).insert((
                 ConcreteBatchState {
                     volume_m3: 8.0,

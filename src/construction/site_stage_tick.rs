@@ -6,6 +6,7 @@ use crate::construction::site_stage::SiteStageProgress;
 use crate::construction::site_stage_transitions::{
     next_site_stage, phase_progress_step, saturating_phase_progress,
 };
+use crate::construction::BuildingDefinitionRegistry;
 use crate::strategic::{
     ConstructionSite,
     PlannedSite, SiteConstructionBook, SiteConstructionPhase, SiteId,
@@ -37,6 +38,7 @@ pub fn init_site_stage_progress_for_planned_sites(
 /// ratio (`SiteResourceManifest::delivered_ratio`, filled by logistics), so a starved site stalls
 /// and carries [`SiteMaterialStarved`] until the missing material arrives. Sites without a bill
 /// (ratio 1) build on the clock alone.
+/// Authored plans set the framing duration. Site preparation keeps its phase-specific pace.
 pub fn advance_site_construction_tick_system(
     mut commands: Commands,
     clock: Res<SimStepClock>,
@@ -49,12 +51,26 @@ pub fn advance_site_construction_tick_system(
         Has<SiteMaterialStarved>,
     )>,
     mut book: ResMut<SiteConstructionBook>,
+    catalog: Option<Res<BuildingDefinitionRegistry>>,
 ) {
     for (entity, mut site, planned, mut stage, mut manifest, was_starved) in &mut q {
+        let framing_ticks = planned
+            .catalog_id
+            .as_deref()
+            .and_then(|id| catalog.as_deref()?.get(id))
+            .filter(|definition| definition.construction_materials.is_some())
+            .map(|definition| definition.construction_time_ticks.max(1));
         // Steps run per site in order; a site that changes phase keeps stepping in its new phase.
         let mut held_last: Option<SiteMaterialStarved> = None;
         for _ in 0..clock.due {
-            held_last = advance_site_one_step(&mut site, planned, &mut stage, manifest.as_deref_mut(), &mut book);
+            held_last = advance_site_one_step(
+                &mut site,
+                planned,
+                &mut stage,
+                manifest.as_deref_mut(),
+                framing_ticks,
+                &mut book,
+            );
         }
         match (held_last, was_starved) {
             (Some(starved), _) => {
@@ -74,6 +90,7 @@ fn advance_site_one_step(
     planned: &PlannedSite,
     stage: &mut SiteStageProgress,
     manifest: Option<&mut SiteResourceManifest>,
+    framing_ticks: Option<u32>,
     book: &mut SiteConstructionBook,
 ) -> Option<SiteMaterialStarved> {
     if matches!(
@@ -87,7 +104,10 @@ fn advance_site_one_step(
         return None;
     }
 
-    let dt = phase_progress_step(site.phase);
+    let dt = match (site.phase, framing_ticks) {
+        (SiteConstructionPhase::UnderConstruction, Some(ticks)) => 1.0 / ticks as f32,
+        _ => phase_progress_step(site.phase),
+    };
     if dt <= 0.0 {
         return None;
     }
@@ -205,6 +225,7 @@ mod tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         app.update();
         let world = app.world_mut();
@@ -235,6 +256,7 @@ mod tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         app.update();
 

@@ -366,6 +366,30 @@ pub fn note_plot_stamp_system(
 }
 
 /// Commit the catalog copies through the construction funnel, one per slot after the design.
+/// Before the copies are committed, register the draft's equipment IDs under the linked catalog
+/// row, so the copies carry the draft's units (health, refinery stages, outage steps). Once.
+pub fn register_plot_draft_equipment_system(
+    plot: Res<StudioPlotScene>,
+    mut registry: ResMut<BuildingDefinitionRegistry>,
+    mut done: Local<bool>,
+) {
+    if *done || plot.sites_seeded || plot.stamp == 0 {
+        return;
+    }
+    *done = true;
+    let (Some(catalog_id), Some(bays)) = (plot.catalog_id.as_deref(), plot.design_bays.as_ref()) else {
+        return;
+    };
+    match crate::construction::studio_equipment_state::parse_equipment_instances(bays) {
+        Ok(instances) if !instances.is_empty() => {
+            info!(target: "studio_plot", "draft equipment: {} units on {catalog_id}", instances.len());
+            registry.set_draft_equipment(catalog_id, instances);
+        }
+        Ok(_) => {}
+        Err(err) => warn!(target: "studio_plot", "draft equipment ignored: {err}"),
+    }
+}
+
 pub fn seed_studio_plot_sites_system(
     mut plot: ResMut<StudioPlotScene>,
     mut commands: Commands,
@@ -475,6 +499,7 @@ pub fn seed_studio_plot_sites_system(
                         package_revision: 0,
                         recall_from: None,
                         recall_reason: None,
+                        equipment_state: None,
                     });
                     let edge = if transposed { Vec2::Y } else { Vec2::X };
                     let load = (tile.as_vec2() + Vec2::splat(0.5) + edge * 0.5)
@@ -508,6 +533,7 @@ pub fn seed_studio_plot_sites_system(
             package_revision,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         };
         // Same resolver as the commit funnel: a mismatch is logged with coordinates, never sent.
         if let Err(err) = crate::construction::resolve_commit_footprint(&mut event, Some(&*registry)) {
@@ -908,6 +934,7 @@ impl Plugin for StudioPlotPlugin {
                 (
                     request_flat_plot_system,
                     note_plot_stamp_system,
+                    register_plot_draft_equipment_system,
                     seed_studio_plot_sites_system,
                     arm_studio_plot_view_system,
                     log_studio_plot_power_system,
@@ -1402,6 +1429,7 @@ mod tests {
                 package_revision: 1,
                 recall_from: None,
                 recall_reason: None,
+                equipment_state: None,
             };
             let tiles = crate::construction::resolve_commit_footprint(&mut ev, None).expect("resolves");
             assert_eq!(tiles.len(), want.len(), "turn {turns}: exactly the mask");

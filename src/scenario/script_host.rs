@@ -132,6 +132,15 @@ impl EngineScriptHost {
     }
 }
 
+/// Does a placed site's catalog id answer a scenario's `want`? Pinned placements store a
+/// profile id (`<id>-p<k>`), so the bare definition id matches too.
+#[must_use]
+pub fn scenario_catalog_matches(placed: Option<&str>, want: &str) -> bool {
+    placed.is_some_and(|id| {
+        id == want || crate::construction::building_definitions::studio_package_id(id) == want
+    })
+}
+
 /// Release a front `WaitUntilSiteOperational` once a site with that catalog id is Operational.
 /// Narrow system (scenario host + sites); `drain_script_steps` only blocks on the step.
 pub fn gate_wait_until_site_operational_system(
@@ -149,10 +158,16 @@ pub fn gate_wait_until_site_operational_system(
     let (want, max_ticks) = (catalog_id.clone(), *max_ticks);
     let tick = clock.map_or(0, |c| c.steps);
     let since = tick.saturating_sub(*started.get_or_insert(tick));
-    let phase = sites
-        .iter()
-        .find(|(_, planned)| planned.catalog_id.as_deref() == Some(want.as_str()))
-        .map(|(site, _)| site.phase);
+    // Any matching site counts (the Studio plot lays several copies, one left under construction).
+    let mut phase = None;
+    for (site, planned) in &sites {
+        if scenario_catalog_matches(planned.catalog_id.as_deref(), &want) {
+            phase = Some(site.phase);
+            if site.phase == crate::strategic::SiteConstructionPhase::Operational {
+                break;
+            }
+        }
+    }
     let done = phase == Some(crate::strategic::SiteConstructionPhase::Operational);
     let timed_out = max_ticks.is_some_and(|m| since >= m);
     if done || timed_out {
@@ -337,7 +352,12 @@ pub fn drain_script_steps(
     }
     if matches!(
         host.pending_steps.front(),
-        Some(ScenarioStep::SetPlantFuel { .. } | ScenarioStep::ScaleLoadDemand { .. })
+        Some(
+            ScenarioStep::SetPlantFuel { .. }
+                | ScenarioStep::ScaleLoadDemand { .. }
+                | ScenarioStep::DamageEquipment { .. }
+                | ScenarioStep::RepairEquipment { .. }
+        )
     ) {
         return;
     }
@@ -367,6 +387,8 @@ pub fn drain_script_steps(
         | ScenarioStep::OperateSwitch { .. }
         | ScenarioStep::SetPlantFuel { .. }
         | ScenarioStep::ScaleLoadDemand { .. }
+        | ScenarioStep::DamageEquipment { .. }
+        | ScenarioStep::RepairEquipment { .. }
         | ScenarioStep::HookupGrid { .. } => {}
         ScenarioStep::SetSimSpeed { speed } => {
             sim_control.speed = speed.clamp(0.0, 1000.0);
@@ -450,6 +472,7 @@ pub fn drain_script_steps(
                 package_revision: 0,
                 recall_from: None,
                 recall_reason: None,
+                equipment_state: None,
             }));
             host.execution_log.push(format!(
                 "CommitSite: origin=({},{}) {}x{} archetype={archetype:?}",
@@ -634,6 +657,15 @@ mod tests {
     use super::*;
     use crate::scenario::scenario_steps::ScenarioStep;
     use crate::scenario::scenario_types::{ScenarioFileV1, ScenarioMetadata};
+
+    #[test]
+    fn scenario_catalog_matches_pinned_profile_ids() {
+        let want = "industrial_fuel_refinery.pk7_twin_hc";
+        assert!(scenario_catalog_matches(Some(want), want));
+        assert!(scenario_catalog_matches(Some("industrial_fuel_refinery.pk7_twin_hc-p1"), want));
+        assert!(!scenario_catalog_matches(Some("industrial_fuel_refinery-p1"), want));
+        assert!(!scenario_catalog_matches(None, want));
+    }
 
     #[test]
     fn dam_scene_timeline_wait_until_tick_stays_pending() {

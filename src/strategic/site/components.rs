@@ -113,6 +113,24 @@ impl Default for SiteResourceManifest {
 }
 
 impl SiteResourceManifest {
+    /// The authored structural quantities, or the legacy catalog bill when no plan is present.
+    #[must_use]
+    pub fn for_construction(
+        cost: u32,
+        materials: Option<crate::construction::studio_estimate::StudioMaterials>,
+    ) -> Self {
+        let Some(materials) = materials else {
+            return Self::bill_for_construction_cost(cost);
+        };
+        Self {
+            concrete_required: materials.concrete as f32,
+            steel_required: materials.steel as f32,
+            fuel_required: materials.fuel as f32,
+            machinery_required: materials.machinery as f32,
+            ..Self::default()
+        }
+    }
+
     /// Smallest delivered / required over the materials with a bill; 1 without a bill.
     /// Progressive construction can only reach this fraction: the scarcest material limits it.
     #[must_use]
@@ -135,7 +153,7 @@ impl SiteResourceManifest {
         [
             ("Concrete", self.concrete_required, self.delivered_concrete),
             ("Steel", self.steel_required, self.delivered_steel),
-            ("Fuel", self.fuel_required, self.delivered_fuel),
+            ("Diesel", self.fuel_required, self.delivered_fuel),
             ("Machinery", self.machinery_required, self.delivered_machinery),
         ]
         .into_iter()

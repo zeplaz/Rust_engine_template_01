@@ -1,6 +1,6 @@
 //! Spine P5 — ground UnitKind personnel restock (toe_personnel deficit → front PublishDemand).
 //!
-//! Four sustainment tags (`ammo` / `Fuel` / `rations` / `engineering`) stay on FC-6
+//! Four sustainment tags (`ammo` / `Diesel` / `rations` / `engineering`) stay on FC-6
 //! [`super::supply`]. This module only closes the `personnel` cargo loop:
 //! deficit publish → ConsumeStock → credits applied inside [`super::resolve::combat_resolve_system`]
 //! (sole writer of [`Formation::strength`]).

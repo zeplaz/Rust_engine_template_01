@@ -58,7 +58,7 @@ pub fn categorize_resources() -> HashMap<ResourceCategory, Vec<ResourceType>> {
 
     resource_categories.insert(
         ResourceCategory::Energy,
-        vec![ResourceType::Energy, ResourceType::Fuel, ResourceType::Electricity],
+        vec![ResourceType::Energy, ResourceType::Gasoline, ResourceType::Diesel, ResourceType::JetFuel, ResourceType::Electricity],
     );
 
     resource_categories.insert(

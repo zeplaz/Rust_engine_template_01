@@ -381,6 +381,24 @@ pub fn apply_rect_occupancy_reject(
     true
 }
 
+/// Marks the preview report when the footprint covers a ruin (RUIN-1). Reads the ruin book only.
+pub fn apply_ruin_reject(
+    report: &mut SitePlacementValidation,
+    ruins: &super::ruin::RuinBook,
+    tiles: &[IVec2],
+) -> bool {
+    if !super::ruin::footprint_on_ruin(ruins, tiles) {
+        return false;
+    }
+    report.valid = false;
+    report.allows_commit = false;
+    let e = super::ruin::FOOTPRINT_ON_RUIN_ERROR;
+    if !report.errors.iter().any(|x| x == e) {
+        report.errors.push(e.to_string());
+    }
+    true
+}
+
 #[must_use]
 pub fn report_is_footprint_occupied(report: &SitePlacementValidation) -> bool {
     report

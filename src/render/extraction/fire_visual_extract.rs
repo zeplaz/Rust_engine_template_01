@@ -1204,6 +1204,8 @@ mod vt1_full_world_fire_extract_tests {
         app.init_resource::<WorldLodMap>();
         app.init_resource::<WorldRepresentationFrame>();
         app.init_resource::<RepresentationResult>();
+        // FireVisualFramePlugin pulls in the exhaust particle domain, which reads the site operating frame.
+        app.init_resource::<crate::presentation::SiteOperatingFrame>();
         app.add_plugins(FireVisualFramePlugin);
         app
     }

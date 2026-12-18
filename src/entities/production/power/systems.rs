@@ -227,8 +227,8 @@ pub fn thermal_fuel_cover(
     };
     let tags: &[&str] = match plant_type {
         Coal => &["Coal"],
-        Oil => &["Oil", "Fuel", "Diesel"],
-        Gas => &["Fuel", "Gas", "NaturalGas"],
+        Oil => &["Oil", "Diesel"],
+        Gas => &["Gas", "NaturalGas", "Diesel"],
         Biomass => &["Wood", "Biomass"],
         _ => return 1.0,
     };
@@ -345,10 +345,12 @@ mod tests {
             display_name: id.into(),
             footprint: FootprintMatrix { width: 1, depth: 1, cells: vec![1] },
             construction_cost: 1,
+            construction_materials: None,
             construction_time_ticks: 1,
             power_consumption: 1.0,
             power_generation: 0.0,
             workers_required: 0,
+            installed_capacity_per_tick: None,
             site_archetype: SiteArchetype::Factory,
             family: BuildingFamily::Industry,
             produces: Vec::new(),

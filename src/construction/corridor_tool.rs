@@ -387,7 +387,7 @@ impl CorridorPathSummary {
         self.bridge_materials.iter().map(|(c, n)| format!("{c} {n:.0}")).collect::<Vec<_>>().join(", ")
     }
 
-    /// Whole bill as "Gravel 300, Fuel 15" ("-" when free).
+    /// Whole bill as "Gravel 300, Diesel 15" ("-" when free).
     #[must_use]
     pub fn bill_line(&self) -> String {
         if self.materials.is_empty() {

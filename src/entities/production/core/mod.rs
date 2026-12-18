@@ -13,7 +13,7 @@ pub use building_core::*;
 pub use logistics_site::*;
 pub use resources::*;
 pub use manufacturing::{
-    is_deployable_staging_buffer_tag, ManufacturingBlueprint, ManufacturingDomain,
+    is_deployable_staging_buffer_tag, InstalledProductionCapacity, ManufacturingBlueprint, ManufacturingDomain,
     ManufacturingNode, ManufacturingOutputBuffers, BUFFER_TAG_DRAGON_TEETH_UNIT,
     BUFFER_TAG_MINE_UNIT, MFG_DRAGON_TEETH_V1, MFG_MINE_UNIT_V1,
 };

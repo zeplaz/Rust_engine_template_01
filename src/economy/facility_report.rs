@@ -158,7 +158,7 @@ pub fn facility_report_lines(
                 let bill: Vec<String> = [
                     ("Concrete", m.concrete_required, m.delivered_concrete),
                     ("Steel", m.steel_required, m.delivered_steel),
-                    ("Fuel", m.fuel_required, m.delivered_fuel),
+                    ("Diesel", m.fuel_required, m.delivered_fuel),
                     ("Machinery", m.machinery_required, m.delivered_machinery),
                 ]
                 .into_iter()

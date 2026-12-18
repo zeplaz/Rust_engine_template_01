@@ -92,6 +92,22 @@ pub const DEPOT_STOCKPILE_TARGET: u32 = 2000;
 /// The depot reorders from its plants below this.
 pub const DEPOT_STOCKPILE_REORDER: u32 = 1500;
 
+/// Placeholder civil-market draw (units per simulated minute) a depot burns for each cargo whose
+/// registry consumers include `"Market"`. Sized near one refinery's per-product output per minute
+/// so a single refinery cannot fill the depot and stall; replace with real town / air-ops demand.
+pub const MARKET_DRAW_PER_MIN: u32 = 30;
+
+/// Draw a depot publishes for `tag`: the market placeholder when the registry lists a `Market`
+/// consumer, otherwise 0 (pure stockpile).
+#[must_use]
+pub fn depot_draw_rate_per_min(reg: Option<&super::cargo_registry::CargoKindRegistry>, tag: &str) -> u32 {
+    if reg.is_some_and(|r| r.has_consumer(tag, "Market")) {
+        MARKET_DRAW_PER_MIN
+    } else {
+        0
+    }
+}
+
 /// Depot stockpile demands this system published, `(depot, cargo)`.
 #[derive(Resource, Debug, Default)]
 pub struct DepotStockDemandBook {
@@ -107,6 +123,7 @@ pub fn sync_depot_stock_demands_system(
     snapshot: Res<super::plugin::LogisticsOrdersSnapshotRes>,
     construction: Res<ConstructionDemandBook>,
     mut book: ResMut<DepotStockDemandBook>,
+    cargo_reg: Option<Res<super::cargo_registry::CargoKindRegistry>>,
     plants: Query<(&LogisticsOrderSiteId, &LogisticsOrderSite, &ResourceFlowNode)>,
     mut requests: MessageWriter<LogisticsOrderRequest>,
 ) {
@@ -140,7 +157,7 @@ pub fn sync_depot_stock_demands_system(
             consumer: ConsumerKind::Depot,
             buffer_target: DEPOT_STOCKPILE_TARGET,
             reorder_point: DEPOT_STOCKPILE_REORDER,
-            draw_rate_per_min: 0,
+            draw_rate_per_min: depot_draw_rate_per_min(cargo_reg.as_deref(), tag),
             priority: Priority::Low,
         }));
     }
@@ -153,4 +170,20 @@ pub fn sync_depot_stock_demands_system(
         }
     }
     book.published = want;
+}
+
+#[cfg(test)]
+mod depot_market_tests {
+    use super::*;
+    use crate::economy::logistics::orders::cargo_registry::CargoKindRegistry;
+
+    #[test]
+    fn market_tags_draw_and_others_do_not() {
+        let reg = CargoKindRegistry::default();
+        for tag in ["Gasoline", "JetFuel", "Residue"] {
+            assert_eq!(depot_draw_rate_per_min(Some(&reg), tag), MARKET_DRAW_PER_MIN, "{tag}");
+        }
+        assert_eq!(depot_draw_rate_per_min(Some(&reg), "Diesel"), 0);
+        assert_eq!(depot_draw_rate_per_min(None, "Gasoline"), 0);
+    }
 }

@@ -92,6 +92,7 @@ pub fn formation_draw<'a>(
         total.fuel += d.fuel * w;
         total.rations += d.rations * w;
         total.engineering += d.engineering * w;
+        total.jet_fuel += d.jet_fuel * w;
     }
     any.then_some(total)
 }
@@ -108,14 +109,21 @@ pub fn front_draw_kg_per_s(theater: &Theater, balance: &FrontBalance, draw: Opti
             fuel: i.fuel * units,
             rations: i.rations * units,
             engineering: i.engineering * units,
+            jet_fuel: i.jet_fuel * units,
         }
     })
 }
 
-/// `(cargo tag, kg/s)` per supply class; `Fuel` in the catalog spelling, so depot fuel serves
+/// `(cargo tag, kg/s)` per supply class; `Diesel` in the catalog spelling, so depot diesel serves
 /// fronts (`fuel` is the pre-catalog tag).
-fn draw_by_tag(d: &DrawRates) -> [(&'static str, f32); 4] {
-    [("ammo", d.ammunition), ("Fuel", d.fuel), ("rations", d.rations), ("engineering", d.engineering)]
+fn draw_by_tag(d: &DrawRates) -> [(&'static str, f32); 5] {
+    [
+        ("ammo", d.ammunition),
+        ("Diesel", d.fuel),
+        ("rations", d.rations),
+        ("engineering", d.engineering),
+        ("JetFuel", d.jet_fuel),
+    ]
 }
 
 /// `(cargo tag, buffer target in tonnes)` for a front held by `side` in `theater`: `buffer_s` of the

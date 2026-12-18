@@ -20,13 +20,12 @@ impl Plugin for ConcreteRuntimePlugin {
 }
 
 fn cement_kiln_runtime_system(
-    config: Res<ConcreteProductionConfig>,
     mut query: Query<&mut CementKilnRuntime>,
 ) {
     for mut kiln in &mut query {
         kiln.efficiency = kiln.efficiency.clamp(0.0, 1.0);
         kiln.temperature = kiln.temperature.max(0.0);
-        kiln.capacity = kiln.capacity.max(config.electricity_per_ton * 0.1);
+        kiln.capacity = kiln.capacity.max(0.0);
     }
 }
 

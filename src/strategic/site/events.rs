@@ -30,4 +30,6 @@ pub struct CommitConstructionSiteEvent {
     /// Set when load remapped a recalled revision; capture writes the note back.
     pub recall_from: Option<u32>,
     pub recall_reason: Option<String>,
+    /// Condition preserved when restoring a site from a save.
+    pub equipment_state: Option<crate::construction::studio_equipment_state::StudioEquipmentState>,
 }

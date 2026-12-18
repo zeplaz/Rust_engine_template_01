@@ -153,6 +153,7 @@ mod tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         app.update();
 
@@ -196,6 +197,7 @@ mod tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         app.update();
         let world = app.world_mut();
@@ -240,6 +242,7 @@ mod tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         app.update();
 

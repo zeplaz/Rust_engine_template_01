@@ -130,6 +130,7 @@ pub fn growth_pending_commit_event(
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     })
 }
 

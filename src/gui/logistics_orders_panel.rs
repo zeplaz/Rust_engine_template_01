@@ -34,7 +34,7 @@ use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::ui_gates::in_simulation_or_editor;
 
 /// Cargo offered in the picker besides whatever the source currently stocks.
-pub const COMMON_CARGO: &[&str] = &["ammo", "fuel", "personnel", "Cement", "Steel", "food"];
+pub const COMMON_CARGO: &[&str] = &["ammo", "diesel", "personnel", "Cement", "Steel", "food"];
 
 /// Site buttons shown per picker before the rest is folded into "+N more" (Sites tab has all).
 const PICKER_CAP: usize = 12;

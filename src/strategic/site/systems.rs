@@ -81,6 +81,7 @@ pub fn commit_construction_site_system(
     side: SiteCommitSideEffects,
     settlement: SiteCommitSettlement,
     entrances: Option<Res<crate::construction::studio_entrance::StudioEntrances>>,
+    ruins: Option<Res<crate::construction::ruin::RuinBook>>,
 ) {
     let SiteCommitBooks {
         mut book,
@@ -124,6 +125,14 @@ pub fn commit_construction_site_system(
                 continue;
             }
         };
+        // RUIN-1: a ruin holds its footprint until it is cleared.
+        if ruins.as_deref().is_some_and(|r| crate::construction::ruin::footprint_on_ruin(r, &tiles)) {
+            warn!(
+                "commit_construction_site: footprint on a ruin rejected at {:?} ({:?})",
+                ev.origin, ev.catalog_id
+            );
+            continue;
+        }
         let placed_doors = ev.catalog_id.as_ref().and_then(|cid| {
             let key = crate::construction::building_definitions::studio_package_id(cid);
             let layout = entrances.as_ref().and_then(|book| book.0.get(key))?;
@@ -245,7 +254,10 @@ pub fn commit_construction_site_system(
             .as_deref()
             .and_then(|cid| buildings.as_deref().and_then(|b| b.get(cid)))
             .map_or_else(SiteResourceManifest::default, |def| {
-                SiteResourceManifest::bill_for_construction_cost(def.construction_cost)
+                SiteResourceManifest::for_construction(
+                    def.construction_cost,
+                    def.construction_materials,
+                )
             });
         let manifest = if ev.start_built { manifest.as_built() } else { manifest };
         let mut entity = commands.spawn((
@@ -287,6 +299,16 @@ pub fn commit_construction_site_system(
             entity.insert(doors);
         }
         if let Some(cid) = ev.catalog_id.clone() {
+            let instances = buildings.as_deref().map_or(&[][..], |registry| {
+                registry.equipment_instances(&cid)
+            });
+            let mut equipment = crate::construction::studio_equipment_state::StudioEquipmentState::new(instances);
+            if let Some(saved) = &ev.equipment_state {
+                equipment.restore_condition(saved);
+            }
+            if !instances.is_empty() {
+                entity.insert(equipment);
+            }
             entity.insert(BuildingDefinitionRef { catalog_id: cid });
         }
         entity.insert(crate::strategic::SitePackagePin {
@@ -483,6 +505,7 @@ mod studio_frontage_tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         app.update();
         let world = app.world_mut();
@@ -568,6 +591,7 @@ mod studio_frontage_tests {
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         });
         app.update();
         let count = app

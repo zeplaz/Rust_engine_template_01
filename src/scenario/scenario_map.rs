@@ -283,6 +283,7 @@ pub fn apply_scenario_map_initial_sites(
             package_revision: 0,
             recall_from: None,
             recall_reason: None,
+            equipment_state: None,
         };
         if site.owner_slot == 0 {
             commit.write(event);

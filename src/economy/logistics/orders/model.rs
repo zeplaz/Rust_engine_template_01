@@ -33,14 +33,14 @@ impl OwnerId {
 pub struct CargoKind(pub String);
 
 impl CargoKind {
-    /// Pre-catalog-vocabulary construction tags (saves from before `Concrete`/`Steel`/`Fuel`/
+    /// Pre-catalog-vocabulary construction tags (saves from before `Concrete`/`Steel`/`Diesel`/
     /// `Machinery`) mapped to the catalog spelling; `None` for every other tag.
     #[must_use]
     pub fn legacy_catalog_spelling(&self) -> Option<CargoKind> {
         let fixed = match self.0.as_str() {
             "concrete" => "Concrete",
             "steel" => "Steel",
-            "fuel" => "Fuel",
+            "fuel" | "Fuel" => "Diesel",
             "machinery" => "Machinery",
             _ => return None,
         };
@@ -63,7 +63,7 @@ impl CargoKind {
         let t = self.0.to_ascii_lowercase();
         if matches!(t.as_str(), "personnel" | "men" | "troops" | "crew" | "workers") {
             CargoClass::Personnel
-        } else if matches!(t.as_str(), "fuel" | "water" | "oil" | "diesel") {
+        } else if matches!(t.as_str(), "fuel" | "water" | "oil" | "diesel" | "gasoline" | "jetfuel") {
             CargoClass::Liquid
         } else if matches!(t.as_str(), "ammo" | "munitions" | "shells" | "explosives")
             || t.starts_with("drone_airframe")

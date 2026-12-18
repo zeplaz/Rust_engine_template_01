@@ -83,3 +83,7 @@ pub struct ManufacturingNode {
     /// Live rate this tick (`throughput_target × local_efficiency`).
     pub current_throughput: f32,
 }
+
+/// Placed authored recipe capacity in output units per simulation tick.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct InstalledProductionCapacity(pub f32);

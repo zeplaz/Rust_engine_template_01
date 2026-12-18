@@ -46,6 +46,8 @@ impl Plugin for ScenarioRunnerPlugin {
                 super::operate_switch::resolve_pending_normally_open_tie_system,
                 super::set_plant_fuel::run_set_plant_fuel_step_system,
                 super::scale_load_demand::run_scale_load_demand_step_system,
+                super::equipment_step::run_equipment_step_system
+                    .before(crate::construction::studio_equipment_state::StudioEquipmentSet::Apply),
                 super::hookup_grid::run_hookup_grid_step_system,
                 drain_script_steps,
             )
@@ -53,6 +55,7 @@ impl Plugin for ScenarioRunnerPlugin {
                 .in_set(ScenarioScriptSystemSet::DrainScenarioSteps),
         );
         app.init_resource::<super::operate_switch::PendingNormallyOpenTie>();
+        app.init_resource::<crate::construction::studio_equipment_state::StudioEquipmentRequestQueue>();
         app.add_systems(
             Update,
             (

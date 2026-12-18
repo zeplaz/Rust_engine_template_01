@@ -157,11 +157,12 @@ pub fn update_facility_inputs_system(
     flow: Option<Res<PowerFlowBook>>,
     mut nodes: Query<(
         Entity,
-        &ResourceFlowNode,
+        Option<&ResourceFlowNode>,
+        Option<&crate::economy::activation::BuildingDefinitionRef>,
         Option<&Transform>,
         Option<&UtilityConnection>,
         Option<&mut FacilityInputs>,
-    )>,
+    ), Or<(With<ResourceFlowNode>, With<crate::entities::production::core::ManufacturingNode>)>>,
 ) {
     let towns = towns.as_deref().filter(|t| !t.towns.is_empty());
     let workers_of = |catalog_id: &str| -> f32 {
@@ -174,9 +175,9 @@ pub fn update_facility_inputs_system(
     // Workforce demand per nearest in-range town (facilities share their town's pool).
     let mut demand_by_town: Vec<(String, f32)> = Vec::new();
     if let Some(book) = towns {
-        for (_, node, t, _, _) in &nodes {
+        for (_, node, def_ref, t, _, _) in &nodes {
             if let Some(town) = nearest_town(book, t) {
-                let w = workers_of(&node.catalog_id);
+                let w = workers_of(def_ref.map(|row| row.catalog_id.as_str()).or_else(|| node.map(|node| node.catalog_id.as_str())).unwrap_or(""));
                 match demand_by_town.iter_mut().find(|(id, _)| *id == town.id.0) {
                     Some((_, d)) => *d += w,
                     None => demand_by_town.push((town.id.0.clone(), w)),
@@ -185,8 +186,8 @@ pub fn update_facility_inputs_system(
         }
     }
 
-    for (entity, node, t, conn, current) in &mut nodes {
-        let workers = workers_of(&node.catalog_id);
+    for (entity, node, def_ref, t, conn, current) in &mut nodes {
+        let workers = workers_of(def_ref.map(|row| row.catalog_id.as_str()).or_else(|| node.map(|node| node.catalog_id.as_str())).unwrap_or(""));
         let town = towns.and_then(|book| nearest_town(book, t)).map(|town| {
             let at = t.map_or(Vec2::ZERO, |t| Vec2::new(t.translation.x, t.translation.z));
             (town.name.clone(), (town.center_tile.as_vec2() * METRES_PER_TILE).distance(at))

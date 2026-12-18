@@ -8,6 +8,7 @@
 //! - `prompts/designer_questions/production_economy/spec/01_data_model_manifest.md`
 //! - `prompts/designer_questions/production_economy/implementation_questions_v1.md` §12–13.
 
+use crate::entities::damages as entity_damages;
 use bevy::prelude::*;
 use std::collections::HashMap;
 
@@ -209,12 +210,16 @@ impl Plugin for ManufacturingCorePlugin {
         crate::systems::sim_control::ensure_sim_step_clock(app);
         app.insert_resource(default_production_manifest())
             .init_resource::<ManufacturingBlueprintRegistry>()
+            .init_resource::<crate::economy::production_metrics::ManufacturingProductionMeasurements>()
             .add_systems(
                 Update,
                 (
                     super::uas_line::tick_uas_assembly_retool_system
                         .after(SimControlSystemSet::AdvanceSimTick),
                     tick_manufacturing_nodes
+                        // Reads last tick's `FacilityInputs` factor: manufacturing runs before
+                        // FreightDispatch, which runs before `update_facility_inputs_system`, so
+                        // ordering it after facility inputs would close a schedule cycle.
                         .after(super::uas_line::tick_uas_assembly_retool_system),
                     operational_maintenance_timer_tick,
                 ),
@@ -233,16 +238,23 @@ pub fn tick_manufacturing_nodes(
     attention: Option<Res<crate::systems::sim_attention::SimAttentionFrame>>,
     research: Option<Res<crate::research::ResearchCapabilityBook>>,
     mut design_points: Option<ResMut<crate::research::DesignPointBook>>,
+    mut measurements: Option<ResMut<crate::economy::production_metrics::ManufacturingProductionMeasurements>>,
     mut nodes: Query<(
+        Entity,
         &mut ManufacturingNode,
         Option<&mut ManufacturingOutputBuffers>,
         Option<&super::uas_line::UasAssemblyLine>,
+        Option<&super::manufacturing::InstalledProductionCapacity>,
+        Option<&crate::economy::facility_inputs::FacilityInputs>,
+        Option<&Operational>,
+        Option<&entity_damages::BuildingDamageInfo>,
     )>,
 ) {
     let mut scale = clock.due as f32;
     if scale <= 0.0 {
         return;
     }
+    if let Some(metrics) = measurements.as_deref_mut() { metrics.by_entity.clear(); }
     // FIDELITY-1: throttle MFG when player theater inactive.
     if let Some(a) = attention.as_ref() {
         let tier = if a.player_theater_active {
@@ -257,14 +269,20 @@ pub fn tick_manufacturing_nodes(
         .map(|b| b.yield_mul(crate::research::ids::MANUF_UAS_ASSEMBLY))
         .unwrap_or(1.0);
     let sim_step = clock.steps;
-    for (mut node, buffers, uas_line) in nodes.iter_mut() {
+    for (entity, mut node, buffers, uas_line, installed_capacity, inputs, operational, damage) in nodes.iter_mut() {
+        if let Some(metrics) = measurements.as_deref_mut() {
+            metrics.by_entity.insert(entity, crate::economy::production_metrics::ProductionMeasurement {
+                tick: clock.steps, ticks: clock.due, ..Default::default()
+            });
+        }
         // DR-3: retool pauses output (line still exists; active id switches after countdown).
         if uas_line.is_some_and(|l| l.is_retooling()) {
             node.current_throughput = 0.0;
             continue;
         }
         let bp = blueprints.get(node.blueprint_id.as_str());
-        let target = bp.map(|b| b.throughput_target).unwrap_or(1.0);
+        let target = installed_capacity.map(|capacity| capacity.0)
+            .unwrap_or_else(|| bp.map(|b| b.throughput_target).unwrap_or(1.0));
         let stream =
             crate::research::EngineeringStream::from_blueprint_id(node.blueprint_id.as_str());
         let recipe = design_points
@@ -282,7 +300,20 @@ pub fn tick_manufacturing_nodes(
         let toward = 1.0;
         node.local_efficiency = eff + (toward - eff) * 0.02 * scale;
         node.current_throughput =
-            target * node.local_efficiency.clamp(0.05, 1.25) * yield_mul;
+            target * node.local_efficiency.clamp(0.05, 1.25) * yield_mul
+                * inputs.map_or(1.0, crate::economy::facility_inputs::FacilityInputs::factor)
+                * operational.map_or(1.0, |op| {
+                    if matches!(op.operational_status,
+                        crate::entities::components::OperationalStatus::Standby
+                        | crate::entities::components::OperationalStatus::Operational) {
+                        op.maintenance_level.clamp(0.0, 1.0)
+                    } else { 0.0 }
+                })
+                * damage.map_or(1.0, |damage| {
+                    damage.structural_integrity.clamp(0.0, 1.0)
+                        .min((1.0 - damage.machinery_damage).clamp(0.0, 1.0))
+                        .min(damage.electrical_connection_quality.clamp(0.0, 1.0))
+                });
 
         let Some(tag) = bp.and_then(|b| b.output_buffer_tag.as_deref()) else {
             continue;
@@ -294,10 +325,14 @@ pub fn tick_manufacturing_nodes(
         // Fail bias bleeds a fraction of credit (parts/quality loss).
         let kept = credit * (1.0 - recipe.failure_rate * 0.35).clamp(0.2, 1.0);
         buffers.credit(tag, kept);
+        if let Some(row) = measurements.as_deref_mut().and_then(|metrics| metrics.by_entity.get_mut(&entity)) {
+            row.produced_by_tag.insert(tag.to_string(), kept);
+        }
         // DR-3: also credit the active air-vehicle catalog id so generations mix in plant stock.
         if let Some(line) = uas_line {
             if !line.active_catalog_id.is_empty() {
                 buffers.credit(&line.active_catalog_id, kept);
+                // Product identity is an alias of the same output, not a second produced quantity.
             }
         }
         // Learning curve: stamp a batch when at least one whole unit is credited.

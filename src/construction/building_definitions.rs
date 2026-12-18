@@ -63,6 +63,12 @@ struct BuildingDefinitionFile {
     #[serde(default)]
     construction_cost: u32,
     #[serde(default)]
+    construction_cost_per_tile_floor: Option<u32>,
+    #[serde(default)]
+    role_only: bool,
+    #[serde(default)]
+    equipment_recipe_id: Option<String>,
+    #[serde(default)]
     power_generation: f32,
     #[serde(default)]
     power_consumption: f32,
@@ -180,6 +186,9 @@ pub struct BuildingDefinition {
     /// Authored Studio variant height in metres.
     pub studio_height_m: Option<f32>,
     pub construction_cost: u32,
+    pub construction_materials: Option<super::studio_estimate::StudioMaterials>,
+    /// None preserves unrated recipes. A missing required stage has zero capacity.
+    pub installed_capacity_per_tick: Option<f32>,
     pub construction_time_ticks: u32,
     pub power_consumption: f32,
     pub power_generation: f32,
@@ -267,6 +276,10 @@ pub struct VariantPin {
 
 #[derive(Resource, Debug, Default)]
 pub struct BuildingDefinitionRegistry {
+    /// Process templates are available to the Studio compiler, never directly placeable.
+    role_templates: HashMap<String, BuildingDefinitionFile>,
+    equipment_specs: super::studio_entrance::EquipmentSpecBook,
+    equipment_by_design: HashMap<String, Vec<super::studio_equipment_state::StudioEquipmentInstance>>,
     pub by_id: HashMap<String, BuildingDefinition>,
     /// Pinned `-p<k>` definitions. Kept out of `by_id` so menus and package scans stay on bare ids.
     pub profile_defs: HashMap<String, BuildingDefinition>,
@@ -276,6 +289,21 @@ pub struct BuildingDefinitionRegistry {
 }
 
 impl BuildingDefinitionRegistry {
+    /// A pinned profile uses its package's immutable instance identities.
+    /// Studio test plot only: the draft under test defines this row's units for the session, so
+    /// health, refinery stages, blasts and repairs all read the draft's equipment.
+    pub fn set_draft_equipment(
+        &mut self,
+        id: &str,
+        instances: Vec<super::studio_equipment_state::StudioEquipmentInstance>,
+    ) {
+        self.equipment_by_design.insert(studio_package_id(id).to_owned(), instances);
+    }
+
+    pub fn equipment_instances(&self, id: &str) -> &[super::studio_equipment_state::StudioEquipmentInstance] {
+        self.equipment_by_design.get(studio_package_id(id)).map(Vec::as_slice).unwrap_or_default()
+    }
+
     pub fn get(&self, id: &str) -> Option<&BuildingDefinition> {
         self.by_id
             .get(id)
@@ -385,6 +413,7 @@ pub fn intent_from_definition(def: &BuildingDefinition) -> BuildingIntentPreview
         family: def.family,
         footprint: def.footprint.clone(),
         construction_cost: def.construction_cost,
+        construction_materials: def.construction_materials,
         construction_time_ticks: def.construction_time_ticks,
         power_consumption: def.power_consumption,
         workers_required: def.workers_required,
@@ -433,6 +462,7 @@ pub fn intent_from_archetype(
             true,
         ),
         construction_cost: 500,
+        construction_materials: None,
         construction_time_ticks: 20,
         power_consumption: 10.0,
         workers_required: 2,
@@ -515,7 +545,12 @@ fn infer_archetype(raw: &BuildingDefinitionFile, name_lower: &str) -> SiteArchet
     {
         return SiteArchetype::WaterPlant;
     }
-    if raw.building_size_x <= 2 && raw.building_size_y <= 2 && raw.produces_resources.is_empty() {
+    let housing = if raw.role_only {
+        raw.segment.eq_ignore_ascii_case("civilian")
+    } else {
+        raw.building_size_x <= 2 && raw.building_size_y <= 2
+    };
+    if housing && raw.produces_resources.is_empty() {
         return SiteArchetype::CivilHousing;
     }
     SiteArchetype::Factory
@@ -576,6 +611,8 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         footprint: FootprintMatrix::from_size(w, d, true),
         studio_height_m: None,
         construction_cost: raw.construction_cost.max(1),
+        construction_materials: None,
+        installed_capacity_per_tick: None,
         construction_time_ticks: (raw.construction_cost / 10).max(30)
             + raw.building_height.saturating_mul(2),
         power_consumption: studio_power_consumption(raw.power_consumption, tags.utility),
@@ -590,7 +627,16 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
             .supply_chain_role
             .as_deref()
             .and_then(super::supply_chain_role::IndustrialSupplyChainRole::from_json_role),
-        concrete_type: raw.concrete_type.as_deref().and_then(parse_concrete_type),
+        concrete_type: matches!(
+            super::supply_chain_role::IndustrialSupplyChainRole::resolve(
+                &id,
+                raw.supply_chain_role.as_deref().and_then(
+                    super::supply_chain_role::IndustrialSupplyChainRole::from_json_role,
+                ),
+            ),
+            Some(super::supply_chain_role::IndustrialSupplyChainRole::ConcreteMixer
+                | super::supply_chain_role::IndustrialSupplyChainRole::IntegratedPlant)
+        ).then(|| raw.concrete_type.as_deref().and_then(parse_concrete_type)).flatten(),
         utility_role: raw
             .utility_role
             .as_deref()
@@ -658,6 +704,8 @@ fn register_mock_shapes_from_ron(registry: &mut BuildingDefinitionRegistry) {
             footprint,
             studio_height_m: None,
             construction_cost: 1,
+            construction_materials: None,
+            installed_capacity_per_tick: None,
             construction_time_ticks: 1,
             power_consumption: 0.0,
             power_generation: 0.0,
@@ -710,6 +758,8 @@ fn register_pilot_catalog_from_ron(registry: &mut BuildingDefinitionRegistry) {
             display_name,
             footprint: pilot.footprint.clone(),
             construction_cost: cost,
+            construction_materials: None,
+            installed_capacity_per_tick: None,
             construction_time_ticks: time,
             power_consumption: power,
             power_generation: 0.0,
@@ -769,6 +819,8 @@ fn register_builtin_apartments(registry: &mut BuildingDefinitionRegistry) {
             display_name: preview.label.clone(),
             footprint: preview.footprint.clone(),
             construction_cost: preview.construction_cost,
+            construction_materials: None,
+            installed_capacity_per_tick: None,
             construction_time_ticks: preview.construction_time_ticks,
             power_consumption: preview.power_consumption,
             power_generation: 0.0,
@@ -852,6 +904,35 @@ struct StudioVariantFootprint {
 struct StudioVariantBayDimensions {
     width: u32,
     depth: u32,
+    cells: Option<Vec<StudioFloorColumn>>,
+}
+
+#[derive(Deserialize)]
+struct StudioFloorColumn {
+    x: u32,
+    y: u32,
+    floors: u32,
+}
+
+impl StudioVariantBayDimensions {
+    fn floor_bays(&self, mask: &[u8]) -> Result<Option<u64>, String> {
+        let Some(columns) = &self.cells else { return Ok(None) };
+        let mut seen = std::collections::HashSet::new();
+        let mut total = 0_u64;
+        for c in columns {
+            if c.x >= self.width || c.y >= self.depth || c.floors == 0
+                || !seen.insert((c.x, c.y))
+                || mask.get(((c.y / 4) * (self.width / 4) + c.x / 4) as usize) != Some(&1)
+            {
+                return Err(format!("invalid or duplicate floor column at ({},{})", c.x, c.y));
+            }
+            total += u64::from(c.floors);
+        }
+        if total == 0 {
+            return Err("empty Studio floor plan".into());
+        }
+        Ok(Some(total))
+    }
 }
 
 /// `<definition_id>-p<k>` profile id used by pinned placements.
@@ -937,7 +1018,7 @@ fn studio_variant_mask_error(w: u32, d: u32, cells: &[u8], bays: (u32, u32)) -> 
 fn read_studio_variant(
     registry: &BuildingDefinitionRegistry,
     package: &Path,
-) -> Result<BuildingDefinition, String> {
+) -> Result<(BuildingDefinition, Vec<super::studio_equipment_state::StudioEquipmentInstance>), String> {
     let read = |name| fs::read(package.join(name)).map_err(|err| format!("{name}: {err}"));
     let raw: StudioVariantFile =
         serde_json::from_slice(&read("library.json")?).map_err(|err| err.to_string())?;
@@ -947,29 +1028,51 @@ fn read_studio_variant(
     {
         return Err("invalid or duplicate variant ID".into());
     }
-    let base = registry.get(&raw.base_catalog_id).ok_or("unknown base catalog ID")?;
+    let role = registry.role_templates.get(&raw.base_catalog_id);
+    let legacy = registry.get(&raw.base_catalog_id);
+    if role.is_none() && legacy.is_none() {
+        return Err("unknown base catalog ID".into());
+    }
     let StudioVariantFootprint { w, d, cells } = raw.footprint;
-    let bays: StudioVariantBayDimensions =
+    let layout: serde_json::Value =
         serde_json::from_slice(&read("building_bays.json")?).map_err(|err| err.to_string())?;
+    let bays: StudioVariantBayDimensions =
+        serde_json::from_value(layout.clone()).map_err(|err| err.to_string())?;
     studio_variant_mask_error(w, d, &cells, (bays.width, bays.depth)).map_or(Ok(()), Err)?;
     if !raw.height_m.is_finite() || raw.height_m <= 0.0 || raw.display_name.trim().is_empty() {
         return Err("invalid display name or height".into());
     }
     let footprint = FootprintMatrix { width: w, depth: d, cells };
-    let from_area = u64::from(base.footprint.occupied_count().max(1));
-    let to_area = u64::from(footprint.occupied_count());
-    let scale = |n| {
-        let scaled = (u64::from(n) * to_area).div_ceil(from_area);
-        scaled.clamp(1, u64::from(u32::MAX)) as u32
+    registry.equipment_specs.validate_clearance(
+        &layout, &raw.base_catalog_id, role.and_then(|r| r.equipment_recipe_id.as_deref()), &footprint,
+    )?;
+    let mut def = match role {
+        Some(row) => file_to_definition(raw.base_catalog_id.clone(), row.clone()),
+        None => legacy.ok_or("unknown role")?.clone(),
     };
-
-    let mut def = base.clone();
     def.id = raw.variant_id;
     def.display_name = raw.display_name;
     def.studio_height_m = Some(raw.height_m);
     def.footprint = footprint;
-    def.construction_cost = scale(base.construction_cost);
-    def.construction_time_ticks = scale(base.construction_time_ticks);
+    if bays.floor_bays(&def.footprint.cells)?.is_some() {
+        let rate = role.and_then(|r| r.construction_cost_per_tile_floor).unwrap_or(100).max(1);
+        let placed = super::studio_equipment_state::parse_equipment_instances(&layout)?;
+        let equipment = registry.equipment_specs.install_totals(placed.iter().map(|i| i.piece_id.as_str()));
+        let estimate = super::studio_estimate::estimate(&layout, rate, equipment)?;
+        def.construction_cost = estimate.cost;
+        def.construction_time_ticks = estimate.ticks;
+        def.construction_materials = Some(estimate.materials);
+    } else {
+        // Dimension-only legacy packages have no per-bay quantities.
+        let base = legacy.ok_or("a new role requires an authored floor plan")?;
+        let from_area = u64::from(base.footprint.occupied_count().max(1));
+        let to_area = u64::from(def.footprint.occupied_count());
+        let scale = |n: u32| {
+            (u64::from(n) * to_area).div_ceil(from_area).clamp(1, u64::from(u32::MAX)) as u32
+        };
+        def.construction_cost = scale(base.construction_cost);
+        def.construction_time_ticks = scale(base.construction_time_ticks);
+    }
     if let (Some(category), Some(subcategory)) = (raw.category, raw.subcategory) {
         let subcategory = if subcategory.contains('.') {
             subcategory
@@ -985,7 +1088,8 @@ fn read_studio_variant(
     }) {
         warn!("Studio variant {} has no thumbnail; using a plain card", def.id);
     }
-    Ok(def)
+    let instances = super::studio_equipment_state::parse_equipment_instances(&layout)?;
+    Ok((def, instances))
 }
 
 fn parse_profile_number(value: &serde_json::Value) -> Option<u32> {
@@ -1026,8 +1130,14 @@ fn apply_sim_profile(def: &mut BuildingDefinition, role: &BuildingDefinition, pr
     let workshop = share("workshop");
     let storage = share("storage");
     let reinforced = share("reinforced");
-    def.power_consumption = studio_power_consumption(untagged_power(role), utility);
-    def.workers_required = studio_workers_required(role.is_productive, workshop);
+    let equipment_power = profile.get("equipment_power").and_then(|v| v.as_f64())
+        .map(|v| v as f32).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
+    def.power_consumption = studio_power_consumption(untagged_power(role), utility) + equipment_power;
+    let extra = profile.get("equipment_workers").and_then(|v| v.as_u64())
+        .and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+    def.workers_required = studio_workers_required(role.is_productive, workshop).saturating_add(extra);
+    def.installed_capacity_per_tick = profile.get("installed_capacity_per_tick")
+        .and_then(|v| v.as_f64()).map(|v| v as f32).filter(|n| n.is_finite() && *n >= 0.0);
     def.output_buffer_cap = studio_output_buffer_cap(storage);
     def.reinforced_share = reinforced;
     def.utility_share = utility;
@@ -1106,9 +1216,8 @@ fn register_variant_profiles(
     variant: &BuildingDefinition,
 ) {
     let bare = variant.id.clone();
-    let Some(role) = registry.by_id.get(&variant.base_catalog_id).cloned() else {
-        return;
-    };
+    // Use the unmodified resolved variant for every revision, never a sibling profile.
+    let role = variant;
     let rows = load_revision_rows(package);
     let revisions: Vec<VariantRevision> = if rows.is_empty() {
         vec![VariantRevision {
@@ -1142,7 +1251,7 @@ fn register_variant_profiles(
         let mut def = variant.clone();
         def.id = profile_id(&bare, row.profile);
         if let Some(profile) = loaded {
-            apply_sim_profile(&mut def, &role, &profile);
+            apply_sim_profile(&mut def, role, &profile);
         }
         profiles.insert(row.profile, def);
     }
@@ -1192,7 +1301,8 @@ fn register_studio_variants(registry: &mut BuildingDefinitionRegistry, studio_di
             continue;
         }
         match read_studio_variant(registry, &package) {
-            Ok(def) => {
+            Ok((def, instances)) => {
+                registry.equipment_by_design.insert(def.id.clone(), instances);
                 registry.by_id.insert(def.id.clone(), def.clone());
                 register_variant_profiles(registry, &package, &def);
             }
@@ -1210,7 +1320,28 @@ pub fn load_building_definitions_from_dir(dir: impl AsRef<Path>) -> BuildingDefi
 
 pub(crate) fn load_building_definitions(dir: &Path, studio_dir: &Path) -> BuildingDefinitionRegistry {
     let mut registry = BuildingDefinitionRegistry::default();
+    registry.equipment_specs = super::studio_entrance::EquipmentSpecBook::load_dir(&dir.join("process_kits"));
     register_builtin_apartments(&mut registry);
+    // Legacy placements retain their saved IDs. A role alone never creates a rectangle.
+    let legacy = dir.join("_legacy_plans.json");
+    #[derive(Deserialize)]
+    struct LegacyPlan {
+        #[serde(default = "default_one")]
+        building_size_x: u32,
+        #[serde(default = "default_one")]
+        building_size_y: u32,
+        #[serde(default)]
+        building_height: u32,
+        #[serde(default)]
+        construction_cost: u32,
+    }
+    let plans: HashMap<String, LegacyPlan> = match fs::read(&legacy) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+            warn!("Invalid legacy plans {}: {err}", legacy.display());
+            HashMap::new()
+        }),
+        Err(_) => HashMap::new(),
+    };
 
     let Ok(entries) = fs::read_dir(dir) else {
         return registry;
@@ -1236,11 +1367,26 @@ pub(crate) fn load_building_definitions(dir: &Path, studio_dir: &Path) -> Buildi
             .and_then(|s| s.to_str())
             .unwrap_or(file_name)
             .to_string();
+        let role_only = raw.role_only;
+        registry.role_templates.insert(id.clone(), raw.clone());
+        if role_only {
+            if let Some(plan) = plans.get(&id) {
+                let mut legacy = raw.clone();
+                legacy.role_only = false;
+                legacy.building_size_x = plan.building_size_x;
+                legacy.building_size_y = plan.building_size_y;
+                legacy.building_height = plan.building_height;
+                legacy.construction_cost = plan.construction_cost;
+                registry.by_id.insert(id.clone(), file_to_definition(id.clone(), legacy));
+            }
+        }
         let def = file_to_definition(id, raw);
         if let Some(msg) = check_industrial_governance(&def) {
             registry.governance_violations.push(msg);
         }
-        registry.by_id.insert(def.id.clone(), def);
+        if !role_only {
+            registry.by_id.insert(def.id.clone(), def);
+        }
     }
     register_mock_shapes_from_ron(&mut registry);
     register_pilot_catalog_from_ron(&mut registry);
@@ -1277,7 +1423,7 @@ pub fn init_building_definition_registry(
     if let Some(modules) = modules {
         attach_procedural_glb_paths(&mut registry, &modules);
     }
-    let specs = super::studio_entrance::EquipmentSpecBook::load_default();
+    let specs = std::mem::take(&mut registry.equipment_specs);
     commands.insert_resource(
         super::studio_entrance::StudioEntrances::load(registry.by_id.keys().cloned()).with_equipment_verdicts(
             super::studio_entrance::StudioEquipmentVerdicts::load(&registry, &specs),
@@ -1355,11 +1501,11 @@ pub mod menu_rows {
         if p.catalog_id.is_none() {
             return Vec::new();
         }
-        let m = SiteResourceManifest::bill_for_construction_cost(p.construction_cost);
+        let m = SiteResourceManifest::for_construction(p.construction_cost, p.construction_materials);
         [
             ("Concrete", m.concrete_required),
             ("Steel", m.steel_required),
-            ("Fuel", m.fuel_required),
+            ("Diesel", m.fuel_required),
             ("Machinery", m.machinery_required),
         ]
         .into_iter()
@@ -1570,6 +1716,15 @@ mod tests {
     }
 
     #[test]
+    fn studio_floor_measure_ignores_padding_and_checks_mask() {
+        let bays: StudioVariantBayDimensions = serde_json::from_str(
+            r#"{"width":8,"depth":4,"cells":[{"x":0,"y":0,"floors":3},{"x":3,"y":1,"floors":1}]}"#,
+        ).unwrap();
+        assert_eq!(bays.floor_bays(&[1, 0]).unwrap(), Some(4));
+        assert!(bays.floor_bays(&[0, 1]).is_err());
+    }
+
+    #[test]
     fn studio_variant_mask_mismatch_names_coordinates() {
         assert_eq!(studio_variant_mask_error(3, 2, &[1, 0, 1, 1, 1, 1], (12, 8)), None);
         let bays = studio_variant_mask_error(3, 2, &[1; 6], (12, 12)).unwrap();
@@ -1697,6 +1852,9 @@ mod tests {
             building_size_y: 4,
             building_height: 1,
             construction_cost: 100,
+            role_only: false,
+            equipment_recipe_id: None,
+            construction_cost_per_tile_floor: None,
             power_generation: 0.0,
             power_consumption: 50.0,
             produces_resources: vec!["Concrete".into()],

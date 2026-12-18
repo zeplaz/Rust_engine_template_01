@@ -3,6 +3,9 @@
 use std::path::Path;
 
 use bevy::prelude::*;
+use crate::construction::studio_equipment_state::StudioEquipmentState;
+use crate::economy::petroleum_inventory::CrudeGrade;
+use crate::economy::refinery_operation::{PendingRefineryFeeds, RefineryOperation};
 use serde::{Deserialize, Serialize};
 
 use crate::construction::building_definitions::{studio_variant_base_id, BuildingDefinitionRegistry};
@@ -57,6 +60,12 @@ pub struct SavedConstructionSite {
     /// Keep these across subsequent saves even after a variant disappears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occupied_offsets: Option<Vec<(u32, u32)>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub equipment_state: Option<StudioEquipmentState>,
+    /// Refinery feed grade; absent in older saves (loads as the default, LightSweet).
+    /// Queued repair jobs are not saved: no materials are consumed before work starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refinery_feed: Option<CrudeGrade>,
     pub concrete_required: f32,
     pub steel_required: f32,
     pub fuel_required: f32,
@@ -162,6 +171,7 @@ impl SavedConstructionSite {
             package_revision,
             recall_from,
             recall_reason,
+            equipment_state: self.equipment_state.clone(),
         }
     }
 }
@@ -177,10 +187,11 @@ impl ConstructionSitesOverlaySnapshot {
             Option<&PlannedSite>,
             Option<&SitePackagePin>,
             Option<&SiteRecallNote>,
+            Option<&StudioEquipmentState>,
         )>,
     ) -> Self {
         let mut rows = Vec::new();
-        for (site, footprint, def, manifest, planned, pin, recall) in sites.iter() {
+        for (site, footprint, def, manifest, planned, pin, recall, equipment) in sites.iter() {
             let Some(origin) = footprint.tiles.iter().copied().reduce(|a, b| IVec2::new(a.x.min(b.x), a.y.min(b.y)))
             else {
                 continue;
@@ -231,6 +242,8 @@ impl ConstructionSitesOverlaySnapshot {
                     })
                 }),
                 concrete_required: m.concrete_required,
+                equipment_state: equipment.cloned(),
+                refinery_feed: None,
                 steel_required: m.steel_required,
                 fuel_required: m.fuel_required,
                 machinery_required: m.machinery_required,
@@ -330,12 +343,19 @@ pub fn write_construction_sites_overlay_on_save_flush(
         Option<&PlannedSite>,
         Option<&SitePackagePin>,
         Option<&SiteRecallNote>,
+        Option<&StudioEquipmentState>,
     )>,
+    refineries: Query<(&ConstructionSite, &RefineryOperation)>,
 ) {
     if !flush.0 {
         return;
     }
-    let snap = ConstructionSitesOverlaySnapshot::capture(&sites);
+    let mut snap = ConstructionSitesOverlaySnapshot::capture(&sites);
+    for (site, op) in &refineries {
+        if let Some(row) = snap.sites.iter_mut().find(|row| row.site_id == site.site_id) {
+            row.refinery_feed = Some(op.feed);
+        }
+    }
     let path = settings.bundle_dir.join(CONSTRUCTION_SITES_OVERLAY_REL_PATH);
     if let Err(e) = write_construction_sites_ron(&path, &snap) {
         bevy::log::warn!(target: "save::sites", "write {}: {e}", path.display());
@@ -355,8 +375,13 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
     mut state: ResMut<ConstructionSitesHydrateState>,
     mut commits: MessageWriter<CommitConstructionSiteEvent>,
     mut book: Option<ResMut<SiteConstructionBook>>,
-    mut sites: Query<(&mut ConstructionSite, Option<&mut SiteResourceManifest>)>,
+    mut sites: Query<(
+        &mut ConstructionSite,
+        Option<&mut SiteResourceManifest>,
+        Option<&mut StudioEquipmentState>,
+    )>,
     catalog: Option<Res<BuildingDefinitionRegistry>>,
+    mut pending_feeds: Option<ResMut<PendingRefineryFeeds>>,
 ) {
     let Some(settings) = settings else {
         return;
@@ -400,6 +425,9 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
                 .or_insert(0) += 1;
         }
         commits.write(commit);
+        if let (Some(feed), Some(pending)) = (row.refinery_feed, pending_feeds.as_mut()) {
+            pending.0.insert(row.site_id, feed);
+        }
         if let Some(book) = book.as_mut() {
             book.by_site.insert(
                 SiteId(row.site_id),
@@ -411,10 +439,13 @@ pub fn try_hydrate_construction_sites_on_bundle_dir(
         }
     }
     // Patch live site components that already exist (same-session reload).
-    for (mut site, manifest) in &mut sites {
+    for (mut site, manifest, equipment) in &mut sites {
         if let Some(row) = snap.sites.iter().find(|r| r.site_id == site.site_id) {
             site.phase = parse_site_phase(&row.phase);
             site.operational_readiness = row.operational_readiness;
+            if let (Some(mut equipment), Some(saved)) = (equipment, &row.equipment_state) {
+                equipment.restore_condition(saved);
+            }
             if let Some(mut manifest) = manifest {
                 manifest.concrete_required = row.concrete_required;
                 manifest.steel_required = row.steel_required;
@@ -514,6 +545,7 @@ mod tests {
                 Option<&PlannedSite>,
                 Option<&SitePackagePin>,
                 Option<&SiteRecallNote>,
+                Option<&StudioEquipmentState>,
             )>>::new(&mut world);
             let saved = ConstructionSitesOverlaySnapshot::capture(&query.get(&world).unwrap());
             let text = ron::to_string(&saved).unwrap();
@@ -578,6 +610,7 @@ mod tests {
                     Option<&PlannedSite>,
                     Option<&SitePackagePin>,
                     Option<&SiteRecallNote>,
+                    Option<&StudioEquipmentState>,
                 )>>::new(&mut world);
                 let saved = ConstructionSitesOverlaySnapshot::capture(&query.get(&world).unwrap());
                 let text = ron::to_string(&saved).unwrap();
@@ -626,6 +659,7 @@ mod tests {
             Option<&PlannedSite>,
             Option<&SitePackagePin>,
             Option<&SiteRecallNote>,
+            Option<&StudioEquipmentState>,
         )>>::new(&mut world);
         for turns in 0..4 {
             row.quarter_turns = Some(turns);

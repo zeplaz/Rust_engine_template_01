@@ -164,6 +164,7 @@ fn construction_ai_commit_candidate_system(
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
+        equipment_state: None,
     });
 }
 
