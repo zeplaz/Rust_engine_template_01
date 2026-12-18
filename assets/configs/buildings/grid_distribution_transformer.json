@@ -1,4 +1,5 @@
 {
+    "library_subcategory": "utilities.grid",
     "asset_name": "Distribution transformer",
     "asset_type": "Building",
     "segment": "Utilities",

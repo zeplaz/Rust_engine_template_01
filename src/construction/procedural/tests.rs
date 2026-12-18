@@ -152,6 +152,8 @@ fn attach_paths_from_procedural_module_id_field() {
             output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
             reinforced_share: 0.0,
             utility_share: 0.0,
+            library_visibility: crate::construction::library_taxonomy::LibraryVisibility::Player,
+            library_subcategory: None,
         },
     );
     attach_procedural_glb_paths(&mut buildings, &modules);

@@ -28,6 +28,19 @@ def test_derive_mirrors_engine_inference():
     assert any("storage_warehouse" in w for w in store["warnings"])
 
 
+def test_menu_placement_is_declared_and_new_rows_start_dev():
+    """CAT-2: a player row needs a known library_subcategory; new and copied rows start dev."""
+    subs = gc.role_choices()["library_subcategory"]
+    assert "logistics.warehouses" in subs and "defense.air_defense" in subs
+    assert gc.TEMPLATE["library_visibility"] == "dev"
+    assert not any("menu placement" in e for e in gc.check_row("x", dict(gc.TEMPLATE)))
+    player = dict(gc.TEMPLATE, library_visibility="player")
+    assert any("menu placement" in e for e in gc.check_row("x", player))
+    assert any("not in library_taxonomy" in e for e in gc.check_row("x", dict(player, library_subcategory="industry.nope")))
+    assert gc.check_row("x", dict(player, library_subcategory="industry.refineries")) == []
+    assert gc.new_row("industrial_fuel_refinery")["library_visibility"] == "dev"
+
+
 def test_check_and_write_keep_unknown_fields(tmp_path, monkeypatch):
     monkeypatch.setattr(gc, "folder", lambda: tmp_path)
     assert gc.check_row("Bad Id", gc.TEMPLATE)

@@ -10,6 +10,7 @@ from .study_geometry import bays, entrance_sides, resolved_features, emission_sc
 from .design_study import ZONES, YARD_FILLS, Study
 from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
 from .paths import repo_root
+from . import study_equipment
 
 
 DOOR_MODULES = {
@@ -26,9 +27,12 @@ def _rows(mapping):
     return tuple((x,y,value) for (x,y),value in sorted(mapping.items()))
 
 
-def paint_bay(study, x, y, brush, remove=False):
+def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
     if not (0 <= x < study.width and 0 <= y < study.depth):
         return study
+    if brush.startswith(study_equipment.BRUSH_PREFIX):
+        # Left click puts the piece's corner here; right click removes the piece under the cursor.
+        return study_equipment.place(study, x, y, brush[len(study_equipment.BRUSH_PREFIX):], turn, remove, finish)
     heights = study.heights()
     point = x,y
     height = heights.get(point,0)
@@ -308,7 +312,10 @@ def export_plan(study, out):
                   entrance_review=entrance_review(study),
                   power_review=power_review(study),
                   lights=export_lights(study),
-                  outlets=export_outlets(study),
+                  outlets=export_outlets(study) + study_equipment.export_outlets(study),
+                  equipment=study_equipment.export_rows(study, PROP_MODULES),
+                  equipment_review=study_equipment.review(study),
+                  kit_summary=study_equipment.summary(study),
                   usage_tags=tag_review(study),
                   emission=dict(maps=maps, channels=["windows","roof lamps","entrances"],
                                 row="4 * floor + face", faces=["east","south","west","north"],

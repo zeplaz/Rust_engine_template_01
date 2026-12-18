@@ -20,6 +20,15 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Derived cost of authored buildings | Proposed | brief Q1 · [plan](plan_command_studio_v1.md#slices) | `construction/building_definitions.rs` | CSP-PRICE |
 | Package in saves | Proposed | brief C10 | `src/io/save/manifest.rs` | CSP-SAVE |
 | Blueprint, blueprint provenance, rights (use / source / trade) | Shipped (local) / Proposed | brief §4 | `construction/blueprint_preset.rs` | CSP-RIGHTS |
+| Equipment kits, process units (refinery columns, crackers, tank farms, pipe racks, conveyors, house parts) | Adopted (PK-0) | [process kits](plan_studio_process_kits_v1.md#kits-by-family) · [decision](plan_studio_process_kits_v1.md#pk-0-decision-adopted-by-operator-2026-12-17) | `studio_package.rs` `PropKind`, `study_plan.py` `PROP_MODULES` | PK-0…PK-8, PK-CHEM |
+| Building library, variant footprint, `base_catalog_id`, build menu subcategories | Adopted (LIB-0) | [building library](plan_studio_process_kits_v1.md#building-library-in-game) · [decision](plan_studio_process_kits_v1.md#lib-0-decision-adopted-by-operator-2026-12-17) | `gui/hud/sim_build_picker_sheet.rs` `BuildPickerCategory` | LIB-0…LIB-3 |
+| Building catalog: role, design, variant, Building Library, parts, revision, lineage, menu visibility | Adopted (CAT-0) | [vocabulary](plan_building_catalog_v1.md#the-vocabulary-one-word-per-thing) · [decision](plan_building_catalog_v1.md#cat-0-decision-adopted-by-operator-2026-12-17) | `construction/building_definitions.rs`, `rust_engine_mcp/studio_promote.py` | CAT-0…CAT-9 |
+| Refit, pinned revisions, publish as new revision or new variant, retired / replaced_by, withdrawn (broken art), recalled (faulty sim data) | Adopted (PAR-REV) | [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17) · [revision rule](plan_building_catalog_v1.md#revision-rule) | `construction/site_upgrade.rs`, `rust_engine_mcp/studio_promote.py` | PAR-REV, PAR-PIN, PAR-REVDIR, CSP-SAVE-REV, PAR-REVDRAW, CAT-4, CAT-9 |
+| Simulation profile, `sim_profile.json`, `profile_sha256`, `-p<k>` definitions, pinned numbers, free look update | Adopted (PAR-PIN) | [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17) | `construction/building_definitions.rs`, `rust_engine_mcp/studio_promote.py` | PAR-PIN, CAT-4, CSP-SAVE-REV, CAT-9, PAR-REVDRAW |
+| Ecology rail slot (firebreak, tree planting, earthworks), Shops and logistics slot | Proposed | board RAIL-SHOPS | `construction/build_strip.rs` `ToolContext`, `gui/hud/build_rail.rs` | RAIL-SHOPS |
+| Catalog pickup order (which CAT / LIB / PAR card next) | Adopted | [pickup order](plan_building_catalog_v1.md#pickup-order) | — | LIB-1, CAT-*, PAR-PIN |
+| Pilot catalog per-frame disk load | Proposed | board PILOT-RES | `construction/pilot_catalog.rs`, `gui/map_tile_atlas_stamp.rs` | PILOT-RES |
+| Library taxonomy file, `library_visibility`, `library_subcategory`, menu placement validator | In code (CAT-2) | [CAT-0 decision](plan_building_catalog_v1.md#cat-0-decision-adopted-by-operator-2026-12-17) | `construction/library_taxonomy.rs`, `tools/validators/building_library.py` | CAT-2 |
 | Art request (agent → Studio Library) | In code | [art requests](plan_street_lamps_art_requests_v1.md) | `rust_engine_mcp/art_request.py` | ART-REQ |
 | In-match request (player → faction) | Proposed | brief §1.3 · C6 | `src/ai/faction/orders.rs` | CSP-REQ |
 
@@ -30,7 +39,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Parity, readiness gate | Adopted | [parity plan](plan_engine_studio_parity_v1.md) | — | PAR-READY |
 | Studio ↔ engine loop map, capability map | Adopted, open | [parity gaps](plan_engine_studio_parity_v1.md#where-parity-breaks-today-2026-12-17-trace) | read-only | PAR-0 |
 | Package schema (`artist_bays_v1`), limits (storeys, light pool, masks) | Adopted | [parity slices](plan_engine_studio_parity_v1.md#slices) | `studio_package.rs` → `fn load(` | PAR-SCHEMA |
-| Promote revisions (refuses existing destination today) | Adopted | [parity slices](plan_engine_studio_parity_v1.md#slices) | `rust_engine_mcp/studio_promote.py` | PAR-REV |
+| Promote revisions (pinned, `rev_<n>/`, SHA-256 manifest) | Adopted (PAR-REV) | [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17) | `rust_engine_mcp/studio_promote.py` | PAR-REV |
 | Shared tag numbers fixture (power, workers, buffer) | Adopted, open | [parity slices](plan_engine_studio_parity_v1.md#slices) | `building_definitions.rs` `studio_*` fns | PAR-NUM |
 | Limits bubble up together (one source, same verdict every layer) | Adopted | [parity rule](plan_engine_studio_parity_v1.md#rule-limits-bubble-up-together) | `studio_package` crate (planned) | PAR-SCHEMA, PAR-PKG |
 | `studio_package` leaf crate, `studio_package_check` binary | Adopted | [crate track](plan_engine_studio_parity_v1.md#crate-reorganization-along-the-way) | `crates/studio_package/` (planned) | PAR-CRATE, PAR-PKG |
@@ -62,6 +71,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Radar coverage | Shipped | [air defence](plan_air_defense_v1.md) | `combat/air_defense/coverage.rs` | AD-9, AD-11 |
 | Jammer, jamming | Missing | brief C14 | none | GN-JAM |
 | Street lamps | In code | [lamps](plan_street_lamps_art_requests_v1.md) | `render/pixel_world/street_lamps.rs` | SL-LAMP |
+| Delivery priority, site priority 1–15, truck share | In code | [board LOG-PRIO](coder_todos_v1.md#log-prio-player-delivery-priority-115-per-site-trucks-shared-on-a-curve) | `economy/logistics/orders/sim.rs` | LOG-PRIO |
 
 ## Process and rules (pointers only)
 

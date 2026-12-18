@@ -1,0 +1,328 @@
+{
+  "family": "logistics",
+  "compression": 1.0,
+  "pieces": [
+    {
+      "piece_id": "gantry_crane",
+      "families": [
+        "logistics"
+      ],
+      "footprint_bays": [
+        2,
+        6
+      ],
+      "game_height_m": 14.0,
+      "reference_size_m": [
+        8.0,
+        24.0,
+        15.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Lattice": {
+                "w": 7.0,
+                "d": 22.0,
+                "h": 14.0
+              }
+            },
+            "offset_m": [
+              4.0,
+              12.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "rail",
+          "kind": "Rail",
+          "local_m": [
+            4.0,
+            0.0,
+            0.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "paint_oxide_red_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "silo_battery",
+      "families": [
+        "logistics",
+        "cement"
+      ],
+      "footprint_bays": [
+        2,
+        2
+      ],
+      "game_height_m": 18.0,
+      "reference_size_m": [
+        8.0,
+        8.0,
+        18.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 3.6,
+                "h": 18.0,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              2.0,
+              2.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 3.6,
+                "h": 18.0,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              6.0,
+              2.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 3.6,
+                "h": 18.0,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              2.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 3.6,
+                "h": 18.0,
+                "platforms": 0
+              }
+            },
+            "offset_m": [
+              6.0,
+              6.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "fill",
+          "kind": "Conveyor",
+          "local_m": [
+            4.0,
+            4.0,
+            18.0
+          ],
+          "facing": "Up"
+        },
+        {
+          "id": "draw",
+          "kind": "Conveyor",
+          "local_m": [
+            4.0,
+            0.0,
+            1.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "Tank",
+      "mount": "Ground",
+      "material": "concrete_shell_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "canopy",
+      "families": [
+        "logistics"
+      ],
+      "footprint_bays": [
+        2,
+        3
+      ],
+      "game_height_m": 5.0,
+      "reference_size_m": [
+        8.0,
+        12.0,
+        5.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 7.0,
+                "d": 11.0,
+                "h": 5.0
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [],
+      "outlets": [],
+      "lights": [],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "steel_panel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "truck_scale",
+      "families": [
+        "logistics",
+        "cement",
+        "metals"
+      ],
+      "footprint_bays": [
+        1,
+        2
+      ],
+      "game_height_m": 0.4,
+      "reference_size_m": [
+        3.0,
+        8.0,
+        0.4
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Box": {
+                "w": 3.0,
+                "d": 7.0,
+                "h": 0.4
+              }
+            },
+            "offset_m": [
+              2.0,
+              4.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [],
+      "outlets": [],
+      "lights": [],
+      "damage": "Building",
+      "mount": "Ground",
+      "material": "concrete_grey_01",
+      "trim_material": "steel_grating_01"
+    }
+  ],
+  "recipes": [
+    {
+      "target": {
+        "Catalog": "logistics_rail_warehouse"
+      },
+      "required": [],
+      "optional": [
+        {
+          "name": "crane",
+          "pieces": [
+            "gantry_crane"
+          ]
+        },
+        {
+          "name": "canopy",
+          "pieces": [
+            "canopy"
+          ]
+        },
+        {
+          "name": "weighing",
+          "pieces": [
+            "truck_scale"
+          ]
+        },
+        {
+          "name": "bulk",
+          "pieces": [
+            "silo_battery"
+          ]
+        }
+      ],
+      "connectors_allowed": [
+        "Conveyor",
+        "RailSpur",
+        "Cable"
+      ],
+      "keep_out": []
+    },
+    {
+      "target": {
+        "Catalog": "logistics_storage_warehouse"
+      },
+      "required": [],
+      "optional": [
+        {
+          "name": "canopy",
+          "pieces": [
+            "canopy"
+          ]
+        },
+        {
+          "name": "weighing",
+          "pieces": [
+            "truck_scale"
+          ]
+        },
+        {
+          "name": "bulk",
+          "pieces": [
+            "silo_battery"
+          ]
+        },
+        {
+          "name": "tanks",
+          "pieces": [
+            "prop_tank"
+          ]
+        }
+      ],
+      "connectors_allowed": [
+        "Conveyor",
+        "Cable"
+      ],
+      "keep_out": []
+    }
+  ]
+}

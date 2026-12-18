@@ -1,0 +1,134 @@
+// PK-1 process kit: oil_well. Source of truth; run `python -m rust_engine_mcp.process_kits --write` after edits.
+// Oil field equipment around a wellhead.
+// Game sizes are what the engine draws (4 m bays); reference sizes are real units, kept for proportion.
+(
+    family: "oil_well",
+    compression: 0.6,
+    pieces: [
+        // Beam pump; the beam animates with output.
+        (
+            piece_id: "pumpjack",
+            families: ["oil_well"],
+            footprint_bays: (1, 2),
+            game_height_m: 7.0,
+            reference_size_m: (3.0, 12.0, 9.0),
+            primitive: Group([
+                (shape: Box(w: 1.5, d: 1.5, h: 1.0), offset_m: (2.0, 1.5, 0.0), material: Some("concrete_pad_01")),
+                (shape: Lattice(w: 1.2, d: 5.0, h: 7.0), offset_m: (2.0, 4.5, 0.0), material: Some("steel_grating_01")),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "flow", kind: Pipe, local_m: (2.0, 0.0, 0.5), facing: South),
+            ],
+            outlets: [],
+            lights: [],
+            damage: OpenFrame,
+            mount: Ground,
+            material: Some("paint_machinery_green_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "wellhead_tree",
+            families: ["oil_well"],
+            footprint_bays: (1, 1),
+            game_height_m: 2.5,
+            reference_size_m: (1.0, 1.0, 2.5),
+            primitive: Group([
+                (shape: Column(d: 0.6, h: 2.5, platforms: 0), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "flow", kind: Pipe, local_m: (2.0, 2.0, 1.0), facing: East),
+            ],
+            outlets: [],
+            lights: [],
+            damage: PressureVessel,
+            mount: Ground,
+            material: Some("paint_oxide_red_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "separator_drum",
+            families: ["oil_well"],
+            footprint_bays: (1, 2),
+            game_height_m: 2.6,
+            reference_size_m: (3.0, 10.0, 3.5),
+            primitive: Group([
+                (shape: Drum(d: 1.6, l: 6.0, axis: Y, lift_m: 1.0), offset_m: (2.0, 4.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "in", kind: Pipe, local_m: (2.0, 0.0, 1.8), facing: South),
+                (id: "oil", kind: Pipe, local_m: (2.0, 8.0, 1.8), facing: North),
+            ],
+            outlets: [],
+            lights: [],
+            damage: PressureVessel,
+            mount: Ground,
+            material: Some("paint_white_vessel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "tank_battery",
+            families: ["oil_well"],
+            footprint_bays: (2, 3),
+            game_height_m: 5.0,
+            reference_size_m: (12.0, 30.0, 8.0),
+            primitive: Group([
+                (shape: Column(d: 3.0, h: 5.0, platforms: 0), offset_m: (4.0, 2.0, 0.0)),
+                (shape: Column(d: 3.0, h: 5.0, platforms: 0), offset_m: (4.0, 6.0, 0.0)),
+                (shape: Column(d: 3.0, h: 5.0, platforms: 0), offset_m: (4.0, 10.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "in", kind: Pipe, local_m: (0.0, 6.0, 1.0), facing: West),
+                (id: "out", kind: Pipe, local_m: (8.0, 6.0, 1.0), facing: East),
+            ],
+            outlets: [],
+            lights: [],
+            damage: Tank,
+            mount: Ground,
+            material: Some("paint_grey_vessel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "test_flare",
+            families: ["oil_well"],
+            footprint_bays: (1, 1),
+            game_height_m: 10.0,
+            reference_size_m: (0.6, 0.6, 15.0),
+            primitive: Group([
+                (shape: Stack(d: 0.4, h: 10.0), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [],
+            outlets: [
+                (outlet_id: "flare", kind: "flare", local_m: (2.0, 2.0, 10.0), particles_per_s: 2.0),
+            ],
+            lights: [],
+            damage: OpenFrame,
+            mount: Ground,
+            material: Some("weathered_steel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+    ],
+    recipes: [
+        (
+            target: Catalog("industrial_oil_well"),
+            required: [
+                (name: "wellhead", pieces: ["pumpjack", "wellhead_tree"]),
+                (name: "storage", pieces: ["tank_battery"]),
+            ],
+            optional: [
+                (name: "separation", pieces: ["separator_drum"]),
+                (name: "flare", pieces: ["test_flare", "flare_stack"]),
+                (name: "pumping", pieces: ["pump_house"]),
+            ],
+            connectors_allowed: [PipeRun, Cable],
+            keep_out: [
+                (piece_id: "test_flare", radius_bays: 2),
+                (piece_id: "flare_stack", radius_bays: 3),
+            ],
+        ),
+    ],
+)

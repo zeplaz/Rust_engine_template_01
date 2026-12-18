@@ -1,0 +1,499 @@
+{
+  "family": "chemical",
+  "compression": 0.35,
+  "pieces": [
+    {
+      "piece_id": "reactor_stirred",
+      "families": [
+        "chemical"
+      ],
+      "footprint_bays": [
+        1,
+        1
+      ],
+      "game_height_m": 8.0,
+      "reference_size_m": [
+        4.0,
+        4.0,
+        10.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 2.6,
+                "h": 8.0,
+                "platforms": 1
+              }
+            },
+            "offset_m": [
+              2.0,
+              2.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "feed",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            2.0,
+            6.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "out",
+          "kind": "Pipe",
+          "local_m": [
+            2.0,
+            0.0,
+            1.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "paint_white_vessel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "reactor_tubular",
+      "families": [
+        "chemical"
+      ],
+      "footprint_bays": [
+        2,
+        3
+      ],
+      "game_height_m": 8.0,
+      "reference_size_m": [
+        15.0,
+        40.0,
+        12.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Lattice": {
+                "w": 6.0,
+                "d": 11.0,
+                "h": 8.0
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              0.0
+            ],
+            "material": "steel_grating_01"
+          },
+          {
+            "shape": {
+              "Drum": {
+                "d": 2.0,
+                "l": 10.0,
+                "axis": "Y",
+                "lift_m": 3.0
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "feed",
+          "kind": "Pipe",
+          "local_m": [
+            4.0,
+            0.0,
+            4.0
+          ],
+          "facing": "South"
+        },
+        {
+          "id": "out",
+          "kind": "Pipe",
+          "local_m": [
+            4.0,
+            12.0,
+            4.0
+          ],
+          "facing": "North"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "insulation_cladding_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "distillation_train",
+      "families": [
+        "chemical"
+      ],
+      "footprint_bays": [
+        2,
+        4
+      ],
+      "game_height_m": 30.0,
+      "reference_size_m": [
+        20.0,
+        60.0,
+        60.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 1.6,
+                "h": 18.0,
+                "platforms": 3
+              }
+            },
+            "offset_m": [
+              4.0,
+              2.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 2.0,
+                "h": 24.0,
+                "platforms": 4
+              }
+            },
+            "offset_m": [
+              4.0,
+              6.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 2.4,
+                "h": 30.0,
+                "platforms": 5
+              }
+            },
+            "offset_m": [
+              4.0,
+              10.0,
+              0.0
+            ]
+          },
+          {
+            "shape": {
+              "Column": {
+                "d": 1.8,
+                "h": 14.0,
+                "platforms": 2
+              }
+            },
+            "offset_m": [
+              4.0,
+              14.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "feed",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            2.0,
+            2.0
+          ],
+          "facing": "West"
+        },
+        {
+          "id": "products",
+          "kind": "Pipe",
+          "local_m": [
+            8.0,
+            14.0,
+            2.0
+          ],
+          "facing": "East"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "insulation_cladding_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "pressure_sphere",
+      "families": [
+        "chemical",
+        "refinery"
+      ],
+      "footprint_bays": [
+        2,
+        2
+      ],
+      "game_height_m": 8.0,
+      "reference_size_m": [
+        16.0,
+        16.0,
+        18.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Sphere": {
+                "d": 6.0,
+                "legs_m": 2.0
+              }
+            },
+            "offset_m": [
+              4.0,
+              4.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "fill",
+          "kind": "Pipe",
+          "local_m": [
+            4.0,
+            0.0,
+            1.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "paint_white_vessel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "bullet_tank",
+      "families": [
+        "chemical",
+        "refinery"
+      ],
+      "footprint_bays": [
+        1,
+        3
+      ],
+      "game_height_m": 3.4,
+      "reference_size_m": [
+        4.0,
+        30.0,
+        5.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Drum": {
+                "d": 2.4,
+                "l": 10.0,
+                "axis": "Y",
+                "lift_m": 1.0
+              }
+            },
+            "offset_m": [
+              2.0,
+              6.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "fill",
+          "kind": "Pipe",
+          "local_m": [
+            2.0,
+            0.0,
+            2.0
+          ],
+          "facing": "South"
+        }
+      ],
+      "outlets": [],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "paint_white_vessel_01",
+      "trim_material": "steel_grating_01"
+    },
+    {
+      "piece_id": "scrubber_tower",
+      "families": [
+        "chemical",
+        "metals",
+        "power"
+      ],
+      "footprint_bays": [
+        1,
+        1
+      ],
+      "game_height_m": 16.0,
+      "reference_size_m": [
+        4.0,
+        4.0,
+        30.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Column": {
+                "d": 2.0,
+                "h": 16.0,
+                "platforms": 2
+              }
+            },
+            "offset_m": [
+              2.0,
+              2.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "gas",
+          "kind": "Pipe",
+          "local_m": [
+            0.0,
+            2.0,
+            2.0
+          ],
+          "facing": "West"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "scrubber",
+          "kind": "pipe_steam",
+          "local_m": [
+            2.0,
+            2.0,
+            16.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [],
+      "damage": "PressureVessel",
+      "mount": "Ground",
+      "material": "paint_grey_vessel_01",
+      "trim_material": "steel_grating_01"
+    }
+  ],
+  "recipes": [
+    {
+      "target": {
+        "Subcategory": "Chemicals"
+      },
+      "required": [
+        {
+          "name": "reaction",
+          "pieces": [
+            "reactor_stirred",
+            "reactor_tubular"
+          ]
+        },
+        {
+          "name": "separation",
+          "pieces": [
+            "distillation_train"
+          ]
+        },
+        {
+          "name": "storage",
+          "pieces": [
+            "pressure_sphere",
+            "bullet_tank",
+            "product_tank_pen"
+          ]
+        }
+      ],
+      "optional": [
+        {
+          "name": "scrubbing",
+          "pieces": [
+            "scrubber_tower"
+          ]
+        },
+        {
+          "name": "cooling",
+          "pieces": [
+            "cooling_cells"
+          ]
+        },
+        {
+          "name": "flare",
+          "pieces": [
+            "flare_stack"
+          ]
+        },
+        {
+          "name": "loading",
+          "pieces": [
+            "loading_rack"
+          ]
+        }
+      ],
+      "connectors_allowed": [
+        "PipeRun",
+        "PipeRack",
+        "Cable",
+        "RailSpur"
+      ],
+      "keep_out": [
+        {
+          "piece_id": "flare_stack",
+          "radius_bays": 3
+        },
+        {
+          "piece_id": "pressure_sphere",
+          "radius_bays": 1
+        }
+      ]
+    }
+  ]
+}

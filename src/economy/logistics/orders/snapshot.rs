@@ -75,6 +75,8 @@ pub struct SiteRow {
     pub world_xz: [f32; 2],
     pub tile: [i32; 2],
     pub stock: Vec<StockRow>,
+    /// Player delivery priority, 1..=15 (default 8).
+    pub priority: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -358,6 +360,7 @@ pub fn build_snapshot_with_forecast(
             role: m.role,
             world_xz: m.world_xz,
             stock,
+            priority: sim.site_priority(id),
         });
     }
     let site_ids: Vec<SiteId> = snap.sites.iter().map(|s| s.id).collect();

@@ -1,4 +1,5 @@
 {
+    "library_subcategory": "defense.air_defense",
     "asset_name": "Medium SAM site",
     "asset_type": "Building",
     "segment": "Military",

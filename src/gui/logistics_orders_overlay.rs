@@ -136,6 +136,7 @@ mod tests {
 
     fn site(id: u32, x: f32) -> SiteRow {
         SiteRow {
+            priority: 8,
             id: SiteId(id),
             name: format!("S{id}"),
             owner: OwnerId::PLAYER,

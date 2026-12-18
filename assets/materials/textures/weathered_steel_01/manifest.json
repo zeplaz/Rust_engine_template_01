@@ -1,0 +1,11 @@
+{
+  "profile_id": "weathered_steel_01",
+  "seed": 51007,
+  "generator": "weathered",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/weathered_steel_01/albedo.png",
+    "normal": "assets/materials/textures/weathered_steel_01/normal.png",
+    "roughness": "assets/materials/textures/weathered_steel_01/roughness.png"
+  }
+}

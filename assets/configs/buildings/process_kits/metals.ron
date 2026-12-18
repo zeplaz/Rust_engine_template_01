@@ -1,0 +1,264 @@
+// PK-1 process kit: metals. Source of truth; run `python -m rust_engine_mcp.process_kits --write` after edits.
+// Alumina refinery, aluminium smelter and steel mill.
+// Game sizes are what the engine draws (4 m bays); reference sizes are real units, kept for proportion.
+(
+    family: "metals",
+    compression: 0.35,
+    pieces: [
+        // Bayer digesters.
+        (
+            piece_id: "digester_row",
+            families: ["metals"],
+            footprint_bays: (2, 4),
+            game_height_m: 14.0,
+            reference_size_m: (20.0, 60.0, 30.0),
+            primitive: Group([
+                (shape: Column(d: 2.4, h: 14.0, platforms: 1), offset_m: (4.0, 2.0, 0.0)),
+                (shape: Column(d: 2.4, h: 14.0, platforms: 1), offset_m: (4.0, 6.0, 0.0)),
+                (shape: Column(d: 2.4, h: 14.0, platforms: 1), offset_m: (4.0, 10.0, 0.0)),
+                (shape: Column(d: 2.4, h: 14.0, platforms: 1), offset_m: (4.0, 14.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "slurry", kind: Pipe, local_m: (0.0, 2.0, 2.0), facing: West),
+                (id: "out", kind: Pipe, local_m: (8.0, 14.0, 2.0), facing: East),
+            ],
+            outlets: [],
+            lights: [],
+            damage: PressureVessel,
+            mount: Ground,
+            material: Some("insulation_cladding_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "settling_tank",
+            families: ["metals"],
+            footprint_bays: (3, 3),
+            game_height_m: 5.0,
+            reference_size_m: (40.0, 40.0, 12.0),
+            primitive: Group([
+                (shape: Column(d: 10.0, h: 5.0, platforms: 0), offset_m: (6.0, 6.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "in", kind: Pipe, local_m: (0.0, 6.0, 4.0), facing: West),
+                (id: "out", kind: Pipe, local_m: (12.0, 6.0, 1.0), facing: East),
+            ],
+            outlets: [],
+            lights: [],
+            damage: Tank,
+            mount: Ground,
+            material: Some("paint_grey_vessel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "calciner",
+            families: ["metals"],
+            footprint_bays: (1, 3),
+            game_height_m: 25.0,
+            reference_size_m: (8.0, 40.0, 50.0),
+            primitive: Group([
+                (shape: Drum(d: 2.0, l: 10.0, axis: Y, lift_m: 2.0), offset_m: (2.0, 5.5, 0.0)),
+                (shape: Stack(d: 1.0, h: 25.0), offset_m: (2.0, 11.0, 0.0), material: Some("weathered_steel_01")),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "in", kind: Conveyor, local_m: (2.0, 0.0, 3.0), facing: South),
+            ],
+            outlets: [
+                (outlet_id: "stack", kind: "stack_smoke", local_m: (2.0, 11.0, 25.0), particles_per_s: 4.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Ground,
+            material: Some("refractory_casing_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        // Long smelting hall with roof vents.
+        (
+            piece_id: "potline_hall",
+            families: ["metals"],
+            footprint_bays: (3, 10),
+            game_height_m: 10.0,
+            reference_size_m: (40.0, 400.0, 20.0),
+            primitive: Group([
+                (shape: Box(w: 11.0, d: 39.0, h: 10.0), offset_m: (6.0, 20.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "power", kind: Power, local_m: (0.0, 20.0, 8.0), facing: West),
+                (id: "alumina", kind: Conveyor, local_m: (12.0, 2.0, 6.0), facing: East),
+            ],
+            outlets: [
+                (outlet_id: "roof_0", kind: "vent_heat", local_m: (6.0, 6.0, 10.0), particles_per_s: 3.0),
+                (outlet_id: "roof_1", kind: "vent_heat", local_m: (6.0, 14.0, 10.0), particles_per_s: 3.0),
+                (outlet_id: "roof_2", kind: "vent_heat", local_m: (6.0, 22.0, 10.0), particles_per_s: 3.0),
+                (outlet_id: "roof_3", kind: "vent_heat", local_m: (6.0, 30.0, 10.0), particles_per_s: 3.0),
+                (outlet_id: "roof_4", kind: "vent_heat", local_m: (6.0, 36.0, 10.0), particles_per_s: 3.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Ground,
+            material: Some("steel_panel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "rectifier_yard",
+            families: ["metals", "power"],
+            footprint_bays: (2, 2),
+            game_height_m: 6.0,
+            reference_size_m: (30.0, 30.0, 10.0),
+            primitive: Group([
+                (shape: Lattice(w: 7.0, d: 7.0, h: 6.0), offset_m: (4.0, 4.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "grid", kind: Power, local_m: (0.0, 4.0, 5.0), facing: West),
+                (id: "dc", kind: Power, local_m: (8.0, 4.0, 5.0), facing: East),
+            ],
+            outlets: [],
+            lights: [],
+            damage: OpenFrame,
+            mount: Ground,
+            material: Some("steel_grating_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "blast_furnace",
+            families: ["metals"],
+            footprint_bays: (3, 3),
+            game_height_m: 40.0,
+            reference_size_m: (40.0, 40.0, 100.0),
+            primitive: Group([
+                (shape: Lattice(w: 11.0, d: 11.0, h: 40.0), offset_m: (6.0, 6.0, 0.0), material: Some("steel_grating_01")),
+                (shape: Column(d: 6.0, h: 30.0, platforms: 3), offset_m: (6.0, 6.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "burden", kind: Conveyor, local_m: (6.0, 0.0, 30.0), facing: South),
+                (id: "iron", kind: Pipe, local_m: (12.0, 6.0, 1.0), facing: East),
+            ],
+            outlets: [
+                (outlet_id: "top_gas", kind: "flare", local_m: (6.0, 6.0, 40.0), particles_per_s: 3.0),
+            ],
+            lights: [
+                (kind: Warning, local_m: (6.0, 6.0, 40.0)),
+            ],
+            damage: OpenFrame,
+            mount: Ground,
+            material: Some("refractory_casing_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "hot_blast_stoves",
+            families: ["metals"],
+            footprint_bays: (1, 4),
+            game_height_m: 30.0,
+            reference_size_m: (12.0, 45.0, 45.0),
+            primitive: Group([
+                (shape: Column(d: 3.0, h: 30.0, platforms: 0), offset_m: (2.0, 2.5, 0.0)),
+                (shape: Column(d: 3.0, h: 30.0, platforms: 0), offset_m: (2.0, 8.0, 0.0)),
+                (shape: Column(d: 3.0, h: 30.0, platforms: 0), offset_m: (2.0, 13.5, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "blast", kind: Pipe, local_m: (4.0, 8.0, 10.0), facing: East),
+            ],
+            outlets: [],
+            lights: [],
+            damage: PressureVessel,
+            mount: Ground,
+            material: Some("paint_grey_vessel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "coke_ovens",
+            families: ["metals"],
+            footprint_bays: (2, 5),
+            game_height_m: 45.0,
+            reference_size_m: (20.0, 120.0, 100.0),
+            primitive: Group([
+                (shape: Box(w: 7.0, d: 17.0, h: 10.0), offset_m: (4.0, 8.5, 0.0)),
+                (shape: Stack(d: 2.0, h: 45.0), offset_m: (4.0, 18.5, 0.0), material: Some("weathered_steel_01")),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "coal", kind: Conveyor, local_m: (4.0, 0.0, 9.0), facing: South),
+            ],
+            outlets: [
+                (outlet_id: "battery", kind: "stack_smoke", local_m: (4.0, 8.5, 10.0), particles_per_s: 5.0),
+                (outlet_id: "stack", kind: "stack_smoke", local_m: (4.0, 18.5, 45.0), particles_per_s: 6.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Ground,
+            material: Some("brick_red_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        // Basic oxygen converter shop.
+        (
+            piece_id: "converter_shop",
+            families: ["metals"],
+            footprint_bays: (3, 4),
+            game_height_m: 28.0,
+            reference_size_m: (40.0, 60.0, 60.0),
+            primitive: Group([
+                (shape: Box(w: 11.0, d: 15.0, h: 28.0), offset_m: (6.0, 8.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "iron", kind: Pipe, local_m: (0.0, 8.0, 2.0), facing: West),
+            ],
+            outlets: [
+                (outlet_id: "roof", kind: "vent_heat", local_m: (6.0, 8.0, 28.0), particles_per_s: 6.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Ground,
+            material: Some("steel_panel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+    ],
+    recipes: [
+        (
+            target: Catalog("aluminum_alumina_refinery"),
+            required: [
+                (name: "digestion", pieces: ["digester_row"]),
+                (name: "settling", pieces: ["settling_tank"]),
+                (name: "calcining", pieces: ["calciner"]),
+            ],
+            optional: [
+                (name: "storage", pieces: ["silo_pair", "prop_tank"]),
+            ],
+            connectors_allowed: [PipeRun, PipeRack, Conveyor, Cable],
+            keep_out: [],
+        ),
+        (
+            target: Catalog("aluminum_smelter1"),
+            required: [
+                (name: "potline", pieces: ["potline_hall"]),
+                (name: "power", pieces: ["rectifier_yard"]),
+            ],
+            optional: [
+                (name: "fume_treatment", pieces: ["scrubber_tower"]),
+                (name: "storage", pieces: ["silo_pair"]),
+            ],
+            connectors_allowed: [Conveyor, Cable],
+            keep_out: [],
+        ),
+        (
+            target: Catalog("industrial_steel_mill"),
+            required: [
+                (name: "ironmaking", pieces: ["blast_furnace"]),
+                (name: "stoves", pieces: ["hot_blast_stoves"]),
+                (name: "steelmaking", pieces: ["converter_shop"]),
+            ],
+            optional: [
+                (name: "coking", pieces: ["coke_ovens"]),
+                (name: "cooling", pieces: ["cooling_cells"]),
+            ],
+            connectors_allowed: [PipeRun, Conveyor, RailSpur, Cable],
+            keep_out: [],
+        ),
+    ],
+)

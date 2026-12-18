@@ -44,7 +44,7 @@ pub fn draw_residential_submenu(registry: &BuildingDefinitionRegistry) -> Vec<Me
     rows
 }
 
-/// Catalog rows of one family, sorted by display name, skipping `builtin:*` / `mock:*` stand-ins.
+/// Player-visible catalog rows of one family, sorted by display name, skipping `builtin:*` forms.
 pub(super) fn push_family(
     rows: &mut Vec<MenuRow>,
     registry: &BuildingDefinitionRegistry,
@@ -54,8 +54,9 @@ pub(super) fn push_family(
     let mut defs: Vec<_> = registry
         .ids_by_family(family)
         .into_iter()
-        .filter(|id| !id.starts_with("builtin:") && !id.starts_with("mock:"))
+        .filter(|id| !id.starts_with("builtin:"))
         .filter_map(|id| registry.get(id))
+        .filter(|d| d.is_player_visible())
         .collect();
     defs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
     for def in defs {

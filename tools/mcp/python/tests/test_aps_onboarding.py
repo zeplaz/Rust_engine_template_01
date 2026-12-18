@@ -44,7 +44,7 @@ def test_onboarding_prefs_roundtrip(tmp_path, monkeypatch) -> None:
 
 # --- P5.6 first-run content (real, not just the seen-flag) ---
 
-EXPECTED_STEP_NAMES = ("Catalog", "Materials", "Effects", "Assembly", "Variants", "Atlas")
+EXPECTED_STEP_NAMES = ("Parts", "Materials", "Effects", "Assembly", "Variants", "Atlas")
 
 
 def test_onboarding_greeting_covers_six_named_steps() -> None:

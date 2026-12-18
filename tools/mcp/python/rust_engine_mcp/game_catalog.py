@@ -41,7 +41,12 @@ ENGINE_FIELDS = {
     "consumes_resources": ("list", []),
     "concrete_type": ("choice", None),
     "required_research_ids": ("list", []),
+    # CAT-0: declared menu placement and who sees the role (``library_taxonomy.ron``).
+    "library_subcategory": ("choice", None),
+    "library_visibility": ("choice", "player"),
 }
+VISIBILITIES = ("player", "dev", "hidden")
+TAXONOMY = "assets/configs/buildings/library_taxonomy.ron"
 CONCRETE_TYPES = ("Limecrete", "Portland", "Geopolymer", "Gypsum")
 
 # A new row starts from the fields the engine reads plus the bookkeeping keys every row carries.
@@ -51,6 +56,8 @@ TEMPLATE = {
     "segment": "Civilian",
     "description": "",
     "is_building": True,
+    # CAT-0 rule 6: a role proposed from the Studio stays out of player menus until signed off.
+    "library_visibility": "dev",
     "is_power": False,
     "is_productive": False,
     "building_size_x": 1,
@@ -98,7 +105,17 @@ def role_choices() -> dict[str, tuple[str, ...]]:
         utility = ()
     # "dam" is matched by infer_archetype directly, not by UtilityInfrastructureRole.
     return dict(supply_chain_role=supply, utility_role=tuple(dict.fromkeys(utility + ("dam",))),
-                concrete_type=CONCRETE_TYPES)
+                concrete_type=CONCRETE_TYPES, library_subcategory=subcategory_ids(),
+                library_visibility=VISIBILITIES)
+
+
+def subcategory_ids() -> tuple[str, ...]:
+    """``<category>.<sub>`` ids from the shared taxonomy file, in menu order (same file the engine reads)."""
+    try:
+        text = (repo_root()/TAXONOMY).read_text(encoding="utf-8")
+    except OSError:
+        return ()
+    return tuple(re.findall(r'id:\s*"([a-z0-9_]+\.[a-z0-9_]+)"', text))
 
 
 def known_values() -> dict[str, tuple[str, ...]]:
@@ -204,6 +221,15 @@ def check_row(row_id: str, row: dict) -> list[str]:
             errors.append(f"{key} must be 1–64 tiles.")
     if not str(row.get("asset_name") or "").strip():
         errors.append("Name is required.")
+    visibility = row.get("library_visibility") or "player"
+    if visibility not in VISIBILITIES:
+        errors.append(f"library_visibility must be one of {', '.join(VISIBILITIES)}.")
+    sub = row.get("library_subcategory") or ""
+    known = subcategory_ids()
+    if sub and known and sub not in known:
+        errors.append(f"Menu placement {sub} is not in library_taxonomy.ron.")
+    if visibility == "player" and not sub:
+        errors.append("A player building needs a menu placement (library_subcategory).")
     return errors
 
 
@@ -221,7 +247,8 @@ def write_row(row_id: str, row: dict, *, new: bool) -> Path:
         raise ValueError(f"A game building with id {row_id} already exists.")
     if not new and not path.exists():
         raise ValueError(f"{row_id} is not in the catalog.")
-    clean = {k: v for k, v in row.items() if not (k in ("utility_role", "supply_chain_role", "concrete_type")
+    clean = {k: v for k, v in row.items() if not (k in ("utility_role", "supply_chain_role", "concrete_type",
+                                                         "library_subcategory", "library_visibility")
                                                     and v in (None, ""))}
     path.write_text(json.dumps(clean, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
     return path
@@ -231,6 +258,7 @@ def new_row(copy_of: str | None = None) -> dict:
     if copy_of:
         row = read_row(copy_of)
         row["asset_name"] = f"{row.get('asset_name') or copy_of} copy"
+        row["library_visibility"] = "dev"  # a copy stays out of player menus until signed off
         return row
     return dict(TEMPLATE)
 

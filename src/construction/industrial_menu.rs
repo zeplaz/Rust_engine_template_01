@@ -1,10 +1,9 @@
-//! Industrial building submenu — catalog-backed picks grouped by supply chain
-//! (row model; Bevy paints it).
+//! Industrial building submenu — player-visible roles declared under `industry.*`
+//! (`library_subcategory`), grouped by supply chain (row model; Bevy paints it).
 
 use std::collections::BTreeMap;
 
 use super::build_tool_authority::BuildingArchetypeId;
-use super::building_catalog::BuildingFamily;
 use super::building_definitions::menu_rows::{MenuItem, MenuRow};
 use super::building_definitions::{
     intent_from_archetype, intent_from_definition, BuildingDefinition, BuildingDefinitionRegistry,
@@ -27,11 +26,7 @@ pub fn draw_industrial_submenu(registry: &BuildingDefinitionRegistry) -> Vec<Men
 
     let mut by_chain: BTreeMap<String, Vec<&BuildingDefinition>> = BTreeMap::new();
     let mut unchained: Vec<&BuildingDefinition> = Vec::new();
-    for id in registry.ids_by_family(BuildingFamily::Industry) {
-        if id.starts_with("builtin:") || id.starts_with("mock:") {
-            continue;
-        }
-        let Some(def) = registry.get(id) else { continue };
+    for def in registry.player_defs_in_category("industry") {
         match def.supply_chain.as_ref() {
             Some(chain) => by_chain.entry(chain.clone()).or_default().push(def),
             None => unchained.push(def),
@@ -90,7 +85,6 @@ mod tests {
             })
             .collect();
         for expect in [
-            "materials import terminal",
             "oil well",
             "fuel refinery",
             "metal ore mine",
@@ -110,5 +104,18 @@ mod tests {
                 "industrial list missing {expect}: {labels:?}"
             );
         }
+        // CAT-2: declared placement keeps other categories, dev rows and pilots out.
+        for absent in ["sam site", "warehouse", "import terminal", "new building", "copy"] {
+            assert!(
+                !labels.iter().any(|l| l.contains(absent)),
+                "{absent} must not be in the industrial list: {labels:?}"
+            );
+        }
+        let pilot_listed = rows.iter().any(|r| match r {
+            MenuRow::Item(i) => matches!(&i.pick, crate::construction::building_definitions::menu_rows::MenuPick::Building(_, p)
+                if p.catalog_id.as_deref().is_some_and(|id| id.starts_with("pilot:") || id.starts_with("mock:"))),
+            _ => false,
+        });
+        assert!(!pilot_listed, "pilot or mock rows leaked into the industrial list");
     }
 }

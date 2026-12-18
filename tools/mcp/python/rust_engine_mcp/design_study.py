@@ -60,6 +60,10 @@ class Study:
     # Fill for every open bay inside the grid, and per-bay overrides (x, y, fill).
     courtyard: str = "Ground"
     yard: tuple[tuple[int, int, str], ...] = ()
+    # PK-2 process equipment: (x, y, piece_id, quarter turns clockwise). Pieces come from the kit library.
+    equipment: tuple[tuple[int, int, str, int], ...] = ()
+    # PK-9 finish overrides per placed piece: (x, y, piece_id, material profile id).
+    finishes: tuple[tuple[int, int, str, str], ...] = ()
 
     def __post_init__(self):
         if not isinstance(self.shape_name,str) or len(self.shape_name)>100:
@@ -77,6 +81,21 @@ class Study:
                 if (type(x) is not int or type(y) is not int or not 0 <= x < 24
                         or not 0 <= y < 24 or kind not in names):
                     raise ValueError("Invalid cell feature")
+        if len(self.equipment) > 200:
+            raise ValueError("Too many equipment pieces")
+        for row in self.equipment:
+            if (len(row) != 4 or any(type(v) is not int for v in (row[0], row[1], row[3]))
+                    or not (0 <= row[0] < 24 and 0 <= row[1] < 24 and 0 <= row[3] < 4)
+                    or not isinstance(row[2], str) or not 0 < len(row[2]) <= 64
+                    or any(not (c.isascii() and (c.isalnum() or c == "_")) for c in row[2])):
+                raise ValueError("Invalid equipment piece")
+        if len(self.finishes) > 200:
+            raise ValueError("Too many equipment finishes")
+        for row in self.finishes:
+            if (len(row) != 4 or any(type(v) is not int for v in row[:2])
+                    or any(not isinstance(v, str) or not 0 < len(v) <= 64
+                           or any(not (c.isascii() and (c.isalnum() or c == "_")) for c in v) for v in row[2:])):
+                raise ValueError("Invalid equipment finish")
         if len(self.edits) > 576:
             raise ValueError("Too many plan edits")
         for x, y, h in self.edits:
@@ -256,6 +275,9 @@ def building_scene(s, maps, view=None):
     sun = (math.cos(a), -math.sin(a))
     # Frame on the intact building so damage stages compare at the same scale.
     floors = max(heights.values()) + (2 if "Smokestack" in features.values() else 0)
+    # Equipment can stand far above the roof (a 40 m column is 13 storeys).
+    tops = [max(v[2] for _, q in quads for v in q) / 3 for _, quads in equipment_preview(s, heights) if quads]
+    floors = max([floors, *tops])
     unit = min(1140/(s.width+s.depth), 960/((s.width+s.depth)*.5+floors*.8))
     ox = 640-(s.width-s.depth)*unit/2
     oy = 560+unit*(floors*.4-(s.width+s.depth)*.25)
@@ -391,7 +413,13 @@ def building_scene(s, maps, view=None):
     for x, y, z, side, door, lit, torn in wall_bays(heights, rules, eff, broken):
         walls.setdefault((x, y), []).append((z, side, door, lit, torn))
     trees = [p for p, fill in yard.items() if fill == "Trees"]
-    for x, y in sorted((*heights, *trees), key=lambda p: sum(p)):
+    pieces = equipment_preview(s, heights, broken)
+    order = [(sum(p), 0, p) for p in (*heights, *trees)] + [(key, 1, i) for i, (key, _) in enumerate(pieces)]
+    for _, kind, item in sorted(order, key=lambda r: (r[0], r[1])):
+        if kind == 1:
+            draw_piece(draw, pieces[item][1], point, sun, ambient, key)
+            continue
+        x, y = item
         if (x, y) not in heights:
             draw_trees(draw, s, x, y, point, unit)
             continue
@@ -501,6 +529,55 @@ def building_scene(s, maps, view=None):
         x, y = max(clear, key=lambda p: (heights[p], p[0]+p[1]))
         anchor("warning", x+.5, y+.5, heights[x, y]+.35)
     return result.resize((640, 560), Image.Resampling.LANCZOS), anchors
+
+
+def equipment_preview(s, heights, broken=()):
+    """(depth key, quads) per placed piece that fits. Drawn after every bay it covers."""
+    from .study_equipment import library, cells, piece_quads, review, STOREY_M, finish_for
+    try:
+        _, kit = library()
+    except Exception:  # A broken kit file must not stop the preview.
+        return []
+    bad = {(r["x"], r["y"], r["piece_id"]) for r in review(s)}
+    out = []
+    for x, y, pid, turn in s.equipment:
+        piece = kit.get(pid)
+        if piece is None or (x, y, pid) in bad:
+            continue
+        covered = cells(piece, x, y, turn)
+        if any(c in broken for c in covered):
+            continue
+        built = [heights.get(c, 0) for c in covered]
+        base = STOREY_M * max(built) if all(built) else 0.0
+        far = max(cx + cy for cx, cy in covered)
+        finish = finish_for(s, x, y, pid)
+        out.append((far + .5, list(piece_quads(piece, x, y, turn, base, finish=finish or True))))
+    return out
+
+
+def draw_piece(draw, quads, point, sun, ambient, key):
+    """Flat-shaded quads in bay units (Blender metres / 4, storeys / 3), far faces first."""
+    def project(v):
+        return point(v[0] / 4, -v[1] / 4, v[2] / 3)
+    faces = []
+    for mat, quad in quads:
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = quad[0], quad[1], quad[2]
+        nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay)
+        ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az)
+        nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        length = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
+        nx, ny, nz = nx / length, ny / length, nz / length
+        # Winding is not guaranteed by the shape helpers, so light both sides alike.
+        light = ambient + key * min(1.0, abs(nx * sun[0] - ny * sun[1]) * .8 + abs(nz) * .5)
+        depth = sum(v[0] - v[1] for v in quad) / len(quad) + sum(v[2] for v in quad) / len(quad) * .01
+        if isinstance(mat, str):
+            from .study_equipment import finish_rgb
+            base = finish_rgb(mat)
+        else:
+            base = (150, 156, 160) if mat == 1 else (92, 98, 104)
+        faces.append((depth, [project(v) for v in quad], tuple(min(255, round(c * light)) for c in base)))
+    for _, poly, colour in sorted(faces, key=lambda f: f[0]):
+        draw.polygon(poly, fill=colour, outline=tuple(round(c * .8) for c in colour))
 
 
 YARD_TONES = {
@@ -723,7 +800,7 @@ def read_project(path: Path):
         raise ValueError("Select an Artist Studio recipe.json")
     rules = dict(raw["rules"])
     rules["surface"] = Surface(**rules["surface"])
-    for key in ("edits","features","zones","lights","yard"):
+    for key in ("edits","features","zones","lights","yard","equipment","finishes"):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
     if rules.get("primary_door") is not None:
         rules["primary_door"] = tuple(rules["primary_door"])

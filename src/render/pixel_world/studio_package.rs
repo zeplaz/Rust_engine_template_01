@@ -93,6 +93,30 @@ pub(super) struct YardCell {
     /// Seeded planting on `trees` cells, never next to a door.
     pub tree: bool,
 }
+/// One `equipment` row as exported by the Studio (PK-0): bay of the rotated footprint's corner.
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EquipmentRow {
+    pub piece_id: String,
+    pub x: u32,
+    pub y: u32,
+    pub turn: u8,
+    /// PK-9 finish override for the piece body; `None` = kit finish.
+    #[serde(default)]
+    pub material: Option<String>,
+}
+/// An equipment row whose piece the kit book knows and whose footprint fits the plot.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlacedPiece {
+    pub piece: super::equipment_kits::Piece,
+    pub x: u32,
+    pub y: u32,
+    pub turn: u8,
+    pub material: Option<String>,
+}
+/// Outlet ids the Studio derives for a placed piece: `<piece>_<xx>_<yy>_<outlet>`.
+fn equipment_outlet_prefix(row: &EquipmentRow) -> String {
+    format!("{}_{:02}_{:02}_", row.piece_id, row.x, row.y)
+}
 /// One FB-3 outlet row exported by the Studio package.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct OutletAnchor {
@@ -113,6 +137,10 @@ pub(super) struct StudioPackage {
     pub uv: [Vec2; 4],
     /// `None` when the package has no outlet table; `Some` is the authored list, even if empty.
     pub outlets: Option<Vec<OutletAnchor>>,
+    /// Valid `equipment` rows as read (piece ids not yet checked against the kit book).
+    pub equipment_rows: Vec<EquipmentRow>,
+    /// Rows resolved against [`super::equipment_kits::EquipmentKitBook`]; drawn by the facade.
+    pub equipment: Vec<PlacedPiece>,
 }
 /// Validates the optional `yard` block: in-grid, off building bays, unique, known fill.
 fn parse_yard(
@@ -171,6 +199,32 @@ fn parse_yard(
 pub(super) fn yard_hash(seed: u64, x: u32, y: u32) -> u64 {
     super::layers::mix64(seed ^ super::layers::mix64((u64::from(x) << 32) | u64::from(y)))
 }
+/// One finish albedo at atlas slot size; `None` (flat colour) when missing or unreadable.
+fn load_finish(id: &str) -> Option<RgbaImage> {
+    let path = super::equipment_kits::finish_albedo(id)?;
+    match image::open(&path) {
+        Ok(img) => Some(img.resize_exact(128, 128, imageops::FilterType::Triangle).to_rgba8()),
+        Err(e) => {
+            warn!(target: "studio_plot", "Equipment finish {id}: {e}, drawing a flat colour");
+            None
+        }
+    }
+}
+/// Keep valid `equipment` rows (in-grid corner, quarter turn 0-3, plain id). Others are skipped.
+fn parse_equipment(bays: &Value, size: UVec2) -> Vec<EquipmentRow> {
+    let Some(rows) = bays.get("equipment").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| serde_json::from_value::<EquipmentRow>(row.clone()).ok())
+        .filter(|r| {
+            r.x < size.x && r.y < size.y && r.turn < 4 && !r.piece_id.is_empty() && r.piece_id.len() <= 64
+                && r.piece_id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                && r.material.as_deref().is_none_or(super::equipment_kits::valid_finish_id)
+        })
+        .take(200)
+        .collect()
+}
 const OUTLET_KINDS: [&str; 5] = [
     "stack_smoke",
     "pipe_steam",
@@ -179,7 +233,8 @@ const OUTLET_KINDS: [&str; 5] = [
     "flare",
 ];
 /// Keep valid FB-3 outlet rows. Invalid rows are skipped; a non-array table is ignored.
-fn parse_outlets(bays: &Value, size: UVec2, cells: &[Bay]) -> Option<Vec<OutletAnchor>> {
+fn parse_outlets(bays: &Value, size: UVec2, cells: &[Bay], equipment: &[EquipmentRow]) -> Option<Vec<OutletAnchor>> {
+    let prefixes: Vec<String> = equipment.iter().map(equipment_outlet_prefix).collect();
     let rows = bays.get("outlets")?.as_array()?;
     let built: std::collections::HashSet<_> = cells.iter().map(|c| (c.x, c.y)).collect();
     let mut seen = std::collections::HashSet::new();
@@ -221,7 +276,8 @@ fn parse_outlets(bays: &Value, size: UVec2, cells: &[Bay]) -> Option<Vec<OutletA
             || bay_y < 0.0
             || bay_x as u32 >= size.x
             || bay_y as u32 >= size.y
-            || !built.contains(&(bay_x as u32, bay_y as u32))
+            || (!built.contains(&(bay_x as u32, bay_y as u32))
+                && !prefixes.iter().any(|p| id.starts_with(p.as_str())))
         {
             continue;
         }
@@ -257,8 +313,42 @@ impl StudioPackage {
     pub fn props(&self) -> impl Iterator<Item = (&Bay, &str)> + '_ {
         self.cells.iter().filter_map(move |b| {
             let hint = b.prop_hint.as_deref().filter(|h| !h.is_empty())?;
-            (!self.is_door_bay(b)).then_some((b, hint))
+            let row = self.equipment_rows.iter().any(|r| r.x == b.x && r.y == b.y && r.piece_id == hint);
+            (!self.is_door_bay(b) && !row).then_some((b, hint))
         })
+    }
+    /// Resolve `equipment_rows` against the kit book. Unknown pieces and rows that leave the plot
+    /// are skipped, and so are the outlets the Studio derived for them over open ground.
+    /// Returns (drawn, skipped).
+    pub fn resolve_equipment(&mut self, kits: &super::equipment_kits::EquipmentKitBook) -> (u32, u32) {
+        let mut placed = Vec::new();
+        let mut dropped = Vec::new();
+        for row in &self.equipment_rows {
+            let fits = kits.pieces.get(&row.piece_id).filter(|piece| {
+                let (w, d) = super::equipment_kits::footprint(piece, row.turn);
+                row.x + w <= self.size.x && row.y + d <= self.size.y
+            });
+            match fits {
+                Some(piece) => placed.push(PlacedPiece {
+                    piece: piece.clone(),
+                    x: row.x,
+                    y: row.y,
+                    turn: row.turn,
+                    material: row.material.clone(),
+                }),
+                None => dropped.push(equipment_outlet_prefix(row)),
+            }
+        }
+        if let Some(outlets) = self.outlets.as_mut() {
+            let built: std::collections::HashSet<_> = self.cells.iter().map(|c| (c.x, c.y)).collect();
+            outlets.retain(|o| {
+                let bay = ((o.local_m[0] / 4.0) as u32, (o.local_m[2] / 4.0) as u32);
+                built.contains(&bay) || !dropped.iter().any(|p| o.id.starts_with(p.as_str()))
+            });
+        }
+        let counts = (placed.len() as u32, dropped.len() as u32);
+        self.equipment = placed;
+        counts
     }
     pub fn local_point(&self, x: f32, y: f32, turns: u8, mirror: bool) -> Vec2 {
         // Rotate about the padded commit footprint so partial tiles stay in their occupied column.
@@ -327,7 +417,8 @@ impl StudioPackage {
         let doors = crate::construction::studio_entrance::DoorLayout::parse(serde_json::json!({
             "width": size.x, "depth": size.y, "cells": bays["cells"], "span": bays["entrance_review"]["span"]
         }))?;
-        let outlets = parse_outlets(&bays, size, &cells);
+        let equipment_rows = parse_equipment(&bays, size);
+        let outlets = parse_outlets(&bays, size, &cells, &equipment_rows);
         let (yard_seed, yard) = parse_yard(&bays["yard"], size, &cells, &doors)?;
         let rows = cells.iter().map(|c| c.floors).max().ok_or("empty layout")? * 4;
         if bays["emission"]["lamp_row"] != rows {
@@ -373,6 +464,8 @@ impl StudioPackage {
                 masks,
                 uv: [Vec2::ZERO; 4],
                 outlets,
+                equipment_rows,
+                equipment: Vec::new(),
             },
             texture,
         ))
@@ -389,6 +482,8 @@ pub(crate) struct StudioPackageBook {
     pub(crate) reports: BTreeMap<String, Value>,
     /// Prop hint -> registry module, for every hint any package uses (missing = proxy).
     pub(super) prop_modules: BTreeMap<String, PropModule>,
+    /// PK-9 finish id -> atlas slot UVs, for every finish a placed piece uses (missing = flat colour).
+    pub(super) finishes: BTreeMap<String, [Vec2; 4]>,
 }
 impl StudioPackageBook {
     pub(super) fn get(&self, id: &str) -> Option<&StudioPackage> {
@@ -424,13 +519,15 @@ pub(super) fn refresh_packages(
     mut images: ResMut<Assets<Image>>,
     scene: Option<Res<crate::engine::test_harness::ActiveTestScene>>,
     modules: Option<Res<crate::construction::ProceduralModuleRegistry>>,
+    kits: Option<Res<super::equipment_kits::EquipmentKitBook>>,
 ) {
     let Some(reg) = reg else { return };
     // The harness activates its test scene after the catalog can already be loaded.
     let preview_active = scene
         .as_ref()
         .is_some_and(|s| matches!(s.0, crate::engine::TestScene::StudioPlot));
-    let modules_changed = modules.as_ref().is_some_and(|m| m.is_changed());
+    let modules_changed = modules.as_ref().is_some_and(|m| m.is_changed())
+        || kits.as_ref().is_some_and(|k| k.is_changed());
     if !reg.is_changed()
         && !modules_changed
         && book.revision != 0
@@ -444,6 +541,8 @@ pub(super) fn refresh_packages(
         ..default()
     };
     let mut textures = Vec::new();
+    // PK-9 finishes used by placed pieces, each loaded once into its own atlas slot.
+    let mut finish_textures: BTreeMap<String, Option<RgbaImage>> = BTreeMap::new();
     let preview = preview_active
         .then(|| std::env::var_os(crate::scenario::studio_plot::STUDIO_PLOT_ENV))
         .flatten()
@@ -474,8 +573,28 @@ pub(super) fn refresh_packages(
             continue;
         }
         match StudioPackage::load(&dir) {
-            Ok((package, texture)) => {
-                info!(target: "studio_plot", "Studio package {id}: {} bays, texture={}", package.cells.len(), texture.is_some());
+            Ok((mut package, texture)) => {
+                let (drawn, skipped) = kits.as_deref().map_or((0, package.equipment_rows.len() as u32), |k| package.resolve_equipment(k));
+                let (mut kit_module, mut kit_primitive) = (0u32, 0u32);
+                for placed in &package.equipment {
+                    let key = placed.piece.module_id.clone().unwrap_or_else(|| placed.piece.piece_id.clone());
+                    match modules.as_deref().and_then(|m| resolve_prop_module(&key, m)) {
+                        Some(module) => {
+                            kit_module += 1;
+                            next.prop_modules.insert(key, module);
+                        }
+                        None => kit_primitive += 1,
+                    }
+                }
+                let (mut textured, mut flat) = (0u32, 0u32);
+                for placed in &package.equipment {
+                    let used = super::equipment_kits::piece_finishes(&placed.piece).into_iter().chain(placed.material.as_deref());
+                    for finish in used {
+                        let image = finish_textures.entry(finish.to_owned()).or_insert_with(|| load_finish(finish));
+                        if image.is_some() { textured += 1 } else { flat += 1 }
+                    }
+                }
+                info!(target: "studio_plot", "Studio package {id}: {} bays, texture={}, equipment {drawn} drawn / {skipped} skipped", package.cells.len(), texture.is_some());
                 let (mut resolved, mut proxy) = (0u32, 0u32);
                 for (_, hint) in package.props() {
                     let module = modules.as_deref().and_then(|m| resolve_prop_module(hint, m));
@@ -484,7 +603,7 @@ pub(super) fn refresh_packages(
                         next.prop_modules.insert(hint.to_owned(), module);
                     }
                 }
-                next.reports.insert(id.clone(),serde_json::json!({"cells":"read","emission":"read","albedo":if texture.is_some(){"read"}else{"fallback"},"lights":if package.bays["lights"].is_array(){"read"}else{"fallback"},"yard":if package.bays["yard"].is_object(){"read"}else{"fallback"},"door_hint":"read","usage_tags":"ignored","prop_hint":if proxy == 0 {"read"} else {"fallback"},"outlets":if package.outlets.is_some(){"read"}else{"fallback"},"prop_modules":{"module":resolved,"proxy":proxy}}));
+                next.reports.insert(id.clone(),serde_json::json!({"cells":"read","emission":"read","albedo":if texture.is_some(){"read"}else{"fallback"},"lights":if package.bays["lights"].is_array(){"read"}else{"fallback"},"yard":if package.bays["yard"].is_object(){"read"}else{"fallback"},"door_hint":"read","usage_tags":"ignored","prop_hint":if proxy == 0 {"read"} else {"fallback"},"outlets":if package.outlets.is_some(){"read"}else{"fallback"},"prop_modules":{"module":resolved,"proxy":proxy},"equipment":{"read":drawn,"skipped":skipped,"module":kit_module,"primitive":kit_primitive},"connectors":if package.bays.get("connectors").is_some(){"ignored"}else{"absent"},"finishes":{"textured":textured,"flat":flat}}));
                 if let Some(texture) = texture {
                     textures.push((id.clone(), texture))
                 }
@@ -500,18 +619,29 @@ pub(super) fn refresh_packages(
         }
     }
     if !next.packages.is_empty() {
-        // Slot zero is white for legacy vertices with UV (0,0).
-        let stride = ((textures.len() + 1) as f32).sqrt().ceil() as u32;
+        // Slot zero is white for legacy vertices with UV (0,0). Package albedos first, then finishes.
+        let finishes: Vec<(String, RgbaImage)> =
+            finish_textures.into_iter().filter_map(|(id, tex)| Some((id, tex?))).collect();
+        let stride = ((textures.len() + finishes.len() + 1) as f32).sqrt().ceil() as u32;
         let side = stride * 128;
         let mut atlas = RgbaImage::from_pixel(side, side, image::Rgba([255; 4]));
-        for (i, (id, tex)) in textures.into_iter().enumerate() {
-            let n = i as u32 + 1;
+        let slot = |n: u32| {
             let (x, y) = (n % stride * 128, n / stride * 128);
+            let uv = [(0, 127), (127, 127), (127, 0), (0, 0)].map(|(u, v)| {
+                (Vec2::new((x + u) as f32, (y + v) as f32) + Vec2::splat(0.5)) / side as f32
+            });
+            (x, y, uv)
+        };
+        let packages = textures.len();
+        for (i, (id, tex)) in textures.into_iter().enumerate() {
+            let (x, y, uv) = slot(i as u32 + 1);
             imageops::replace(&mut atlas, &tex, x.into(), y.into());
-            next.packages.get_mut(&id).unwrap().uv =
-                [(0, 127), (127, 127), (127, 0), (0, 0)].map(|(u, v)| {
-                    (Vec2::new((x + u) as f32, (y + v) as f32) + Vec2::splat(0.5)) / side as f32
-                });
+            next.packages.get_mut(&id).unwrap().uv = uv;
+        }
+        for (i, (id, tex)) in finishes.into_iter().enumerate() {
+            let (x, y, uv) = slot((packages + i) as u32 + 1);
+            imageops::replace(&mut atlas, &tex, x.into(), y.into());
+            next.finishes.insert(id, uv);
         }
         // Slot zero is untextured white. The companion map holds a linear
         // intensity ramp inside that slot. Legacy UV (0,0) stays black.
@@ -744,6 +874,8 @@ mod tests {
             masks: std::array::from_fn(|_| RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
             outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
         };
         let at: Vec<_> = package.props().map(|(b, h)| (b.x, b.y, h)).collect();
         // x=1 hinted door, x=3 empty hint, x=5..6 street door span.

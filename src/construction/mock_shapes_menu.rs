@@ -4,6 +4,7 @@
 use super::build_tool_authority::BuildingArchetypeId;
 use super::building_definitions::menu_rows::{MenuItem, MenuRow};
 use super::building_definitions::{intent_from_definition, BuildingDefinitionRegistry};
+use super::library_taxonomy::LibraryVisibility;
 
 /// Rows for the mock-shape category.
 #[must_use]
@@ -33,5 +34,28 @@ pub fn draw_mock_shapes_submenu(registry: &BuildingDefinitionRegistry) -> Vec<Me
             )),
         )));
     }
+    push_dev_rows(&mut rows, registry);
     rows
+}
+
+/// CAT-2: every other `dev` role (grammar pilots, draft and copied rows) stays reachable here,
+/// in the editor, and never in player menus.
+fn push_dev_rows(rows: &mut Vec<MenuRow>, registry: &BuildingDefinitionRegistry) {
+    let mut defs: Vec<_> = registry
+        .by_id
+        .values()
+        .filter(|d| d.library_visibility == LibraryVisibility::Dev && !d.id.starts_with("mock:"))
+        .collect();
+    if defs.is_empty() {
+        return;
+    }
+    defs.sort_by(|a, b| a.id.cmp(&b.id));
+    rows.push(MenuRow::Section("Dev rows (pilots, drafts)".into()));
+    for def in defs {
+        rows.push(MenuRow::Item(MenuItem::building(
+            BuildingArchetypeId::Factory,
+            intent_from_definition(def),
+            Some(format!("{} [{}]", def.display_name, def.id)),
+        )));
+    }
 }

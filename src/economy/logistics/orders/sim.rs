@@ -204,6 +204,12 @@ pub enum LogisticsOrderCommand {
         order: OrderId,
         priority: Priority,
     },
+    /// Player delivery priority of a receiving site, 1..=15 (clamped). Trucks are shared out by
+    /// [`site_priority_share`]: a higher site gets more of the fleet, a lower one still some.
+    SetSitePriority {
+        site: SiteId,
+        priority: u8,
+    },
     /// Upsert keyed by `(site, cargo)` — fronts may republish every tick.
     PublishDemand {
         site: SiteId,
@@ -250,6 +256,14 @@ pub struct LogisticsOrderSim {
     pub config: SimConfig,
     pub tick: Tick,
     pub sites: BTreeMap<SiteId, String>,
+    /// Player delivery priority per site; a missing row is [`SITE_PRIORITY_DEFAULT`].
+    #[serde(default)]
+    pub site_priority: BTreeMap<SiteId, u8>,
+    /// Vehicles recently sent per order (×1000, all rows decay ×15/16 per vehicle sent): the
+    /// weighted-fair memory that spreads trucks by site priority across ticks, independent of
+    /// trip length. Not persisted.
+    #[serde(skip)]
+    pub recent_sends: BTreeMap<OrderId, u64>,
     pub stock: StockLedger,
     pub vehicles: BTreeMap<VehicleId, Vehicle>,
     pub orders: BTreeMap<OrderId, Order>,
@@ -445,6 +459,7 @@ impl LogisticsOrderSim {
                     return CommandOutcome::Rejected(format!("unknown site {}", site.0));
                 }
                 self.fail_orders_touching(site);
+                self.site_priority.remove(&site);
                 self.demands.retain(|(s, _), _| *s != site);
                 self.stock.entries.retain(|(s, _), _| *s != site);
                 CommandOutcome::Ok
@@ -641,6 +656,18 @@ impl LogisticsOrderSim {
             }),
             C::SetPriority { order, priority } => {
                 self.with_live_order(order, |o| o.priority = priority)
+            }
+            C::SetSitePriority { site, priority } => {
+                if !self.sites.contains_key(&site) {
+                    return CommandOutcome::Rejected(format!("unknown site {}", site.0));
+                }
+                let p = priority.clamp(SITE_PRIORITY_MIN, SITE_PRIORITY_MAX);
+                if p == SITE_PRIORITY_DEFAULT {
+                    self.site_priority.remove(&site);
+                } else {
+                    self.site_priority.insert(site, p);
+                }
+                CommandOutcome::Ok
             }
             C::PublishDemand {
                 site,
@@ -1367,6 +1394,19 @@ impl LogisticsOrderSim {
         self.base_weight(o) + aging + if starving { self.config.starving_bonus } else { 0 }
     }
 
+    /// Player delivery priority of `site` (1..=15).
+    #[must_use]
+    pub fn site_priority(&self, site: SiteId) -> u8 {
+        self.site_priority.get(&site).copied().unwrap_or(SITE_PRIORITY_DEFAULT)
+    }
+
+    /// Fleet share of an order: its sink's priority curve. Orders are served weighted-fair on
+    /// this share (see [`Self::allocate`]), so trucks spread over every order that wants one, with
+    /// more going to higher sites; order weight (priority, aging, starving) breaks ties.
+    fn order_share(&self, o: &Order) -> u64 {
+        u64::from(site_priority_share(self.site_priority(o.sink)))
+    }
+
     /// Cargo classes per owner that the truck reserve guards: those of `High`+ orders whose sink
     /// is short (demand Low / Starving), or that have no demand (one-off runs).
     fn reserve_guarded_classes(&self) -> BTreeMap<OwnerId, BTreeSet<CargoClass>> {
@@ -1509,12 +1549,41 @@ impl LogisticsOrderSim {
         let (mut pool, compatible) = self.free_pool();
         let guarded = self.reserve_guarded_classes();
 
-        // Round-robin: one vehicle per order per round. Within a tick vehicles and stock only
-        // get consumed, so an order that could not be served drops out of later rounds.
-        let mut pending = order_ids.clone();
+        // Equal site priorities: round-robin, one vehicle per order per round in rank order (as
+        // before priorities). Mixed priorities: weighted-fair on vehicles sent recently,
+        // `(recent + 1) / share` (ties: rank), so a higher site draws more of the fleet, never all
+        // of it, and trucks freeing one per tick still split by the curve. The memory counts
+        // sends, not vehicles on the road, and decays per send, so long hauls are not punished.
+        // Within a tick vehicles and stock only get consumed, so an order that could not be
+        // served drops out of the tick.
+        const SHARE_SCALE: u64 = 1 << 20;
+        const SEND: u64 = 1000;
+        let share: BTreeMap<OrderId, u64> = order_ids
+            .iter()
+            .map(|id| (*id, self.order_share(&self.orders[id]).max(1)))
+            .collect();
+        let mixed = share.values().any(|v| Some(v) != share.values().next());
+        self.recent_sends.retain(|id, v| share.contains_key(id) && *v > 0);
+        let mut sent_now: BTreeMap<OrderId, u64> = BTreeMap::new();
+        let mut pending: Vec<(usize, OrderId)> = order_ids.iter().copied().enumerate().collect();
         while !pending.is_empty() {
-            let mut next = Vec::new();
-            for &id in &pending {
+            let pos = pending
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (rank, id))| {
+                    let now = sent_now.get(id).copied().unwrap_or(0);
+                    let key = if mixed {
+                        let recent = self.recent_sends.get(id).copied().unwrap_or(0);
+                        (recent + (now + 1) * SEND) * SHARE_SCALE / share[id]
+                    } else {
+                        now
+                    };
+                    (key, *rank)
+                })
+                .map(|(pos, _)| pos)
+                .expect("non-empty");
+            let (rank, id) = pending.swap_remove(pos);
+            {
                 let need = match self.need(id) {
                     Ok(n) => n,
                     Err(r) => {
@@ -1598,9 +1667,15 @@ impl LogisticsOrderSim {
                 *held.entry(id).or_default() += 1;
                 served.insert(id);
                 reason.insert(id, None);
-                next.push(id);
+                *sent_now.entry(id).or_default() += 1;
+                if mixed {
+                    for v in self.recent_sends.values_mut() {
+                        *v = *v * 15 / 16;
+                    }
+                    *self.recent_sends.entry(id).or_default() += SEND;
+                }
+                pending.push((rank, id));
             }
-            pending = next;
         }
 
         // Status + aging.

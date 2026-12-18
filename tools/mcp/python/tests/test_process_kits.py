@@ -1,0 +1,87 @@
+"""PK-1: the process kit library parses, validates and has current JSON mirrors."""
+from __future__ import annotations
+
+import copy
+
+import pytest
+
+from rust_engine_mcp import process_kits as pk
+
+
+@pytest.fixture(scope="module")
+def kits():
+    return pk.load_kits()
+
+
+def test_every_kit_file_is_valid_and_mirrored(kits):
+    assert pk.validate(kits, pk.catalog_ids()) == []
+    assert pk.stale_mirrors() == []
+
+
+def test_each_family_ships_and_recipes_name_existing_pieces(kits):
+    assert {"common", "refinery", "oil_well", "chemical", "power", "cement", "metals", "logistics", "residential"} <= set(kits)
+    pieces = {p["piece_id"] for k in kits.values() for p in k["pieces"]}
+    for kit in kits.values():
+        for recipe in kit["recipes"]:
+            for unit in recipe["required"] + recipe["optional"]:
+                assert set(unit["pieces"]) <= pieces, unit
+
+
+def test_refinery_recipe_has_the_main_units(kits):
+    recipe = next(r for r in kits["refinery"]["recipes"] if r["target"] == {"Catalog": "industrial_fuel_refinery"})
+    required = {u["name"] for u in recipe["required"]}
+    optional = {u["name"] for u in recipe["optional"]}
+    assert {"distillation", "heating", "storage", "flare", "cooling"} <= required
+    assert {"hydrocracking", "catalytic_cracking", "reforming", "coking"} <= optional
+
+
+def test_required_refinery_units_fit_the_base_plot(kits):
+    """The smallest piece of each required unit fits the 3x3-tile (12x12-bay) catalog plot."""
+    pieces = {p["piece_id"]: p for k in kits.values() for p in k["pieces"]}
+    recipe = kits["refinery"]["recipes"][0]
+    area = sum(min(pieces[p]["footprint_bays"][0] * pieces[p]["footprint_bays"][1] for p in u["pieces"]) for u in recipe["required"])
+    assert area <= 12 * 12 // 2
+
+
+def test_starter_features_keep_their_studio_ids(kits):
+    common = {p["piece_id"]: p for p in kits["common"]["pieces"]}
+    for hint in ("prop_vent", "stack_chimney_1u", "prop_tank", "prop_transformer", "prop_ac"):
+        assert common[hint]["module_id"] == hint
+
+
+def test_parser_reads_the_serde_subset():
+    body = pk.parse_ron('( a: Some(1.5), b: None, c: [Pipe, Column(d: 2.0, h: 3.0)], t: (1, 2), g: Group([(x: 1)]) )')
+    assert body == {"a": 1.5, "b": None, "c": ["Pipe", {"Column": {"d": 2.0, "h": 3.0}}], "t": [1, 2], "g": {"Group": [{"x": 1}]}}
+    with pytest.raises(pk.KitError):
+        pk.parse_ron("( a: 1 ) junk")
+
+
+def _broken(kits, family, piece_id, **change):
+    out = copy.deepcopy(kits)
+    piece = next(p for p in out[family]["pieces"] if p["piece_id"] == piece_id)
+    piece.update(change)
+    return out
+
+
+@pytest.mark.parametrize(
+    "change, words",
+    [
+        ({"footprint_bays": [1, 1]}, "spills outside"),
+        ({"game_height_m": 90.0}, "primitive top"),
+        ({"damage": "Wobbly"}, "damage class"),
+        ({"ports": [{"id": "x", "kind": "Pipe", "local_m": [30.0, 0.0, 0.0], "facing": "West"}]}, "outside the piece"),
+        ({"outlets": [{"outlet_id": "x", "kind": "glitter", "local_m": [1.0, 1.0, 1.0], "particles_per_s": 1}]}, "outlet kind"),
+    ],
+)
+def test_validator_catches_bad_pieces(kits, change, words):
+    problems = pk.validate(_broken(kits, "refinery", "cdu_column", **change))
+    assert any(words in p for p in problems), problems
+
+
+def test_validator_catches_missing_pieces_and_catalog_rows(kits):
+    out = copy.deepcopy(kits)
+    out["refinery"]["recipes"][0]["required"].append({"name": "ghost", "pieces": ["no_such_piece"]})
+    out["refinery"]["recipes"][0]["target"] = {"Catalog": "no_such_catalog"}
+    problems = pk.validate(out, pk.catalog_ids())
+    assert any("missing piece no_such_piece" in p for p in problems)
+    assert any("no catalog row no_such_catalog" in p for p in problems)

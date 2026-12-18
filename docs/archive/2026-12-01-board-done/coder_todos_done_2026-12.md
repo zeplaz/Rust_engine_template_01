@@ -8,6 +8,14 @@ Older closed work: [`2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_
 
 ---
 
+## [CAT-1] Rename menus, Studio pages and docs to the catalog vocabulary · [DONE] 2026-12-17
+
+Studio top bar *Library* → *Designs*, *Game buildings* → *Roles* (section keys unchanged), APS buildings tab *Catalog* → *Parts* (`app.py`, `domain_router.py`, onboarding step and test), Roles page headings, `studio_gb_segment` tooltip. Glossary rows in `src/dev/codebase_index_v1.md`. Studio pytest 269 passed, 1 skipped. The Ecology rail slot remainder became RAIL-SHOPS (operator: Shops and logistics get their own slot; Ecology keeps firebreak and future land tools).
+
+## [CAT-8] Retire or wire unused catalog indexes · [DONE] 2026-12-17
+
+Cleanup-intelligence classification, recorded in [`docs/archive/2026-12-17-catalog-cleanup/MOVED_LOG.json`](../2026-12-17-catalog-cleanup/MOVED_LOG.json). `BuildingSetManifest` (`src/construction/building_set.rs`) was a dormant Rust reader with no caller: archived; `_building_sets.ron` stays for MCP `grammar_build_set.py`. `PaletteCatalogRegistry` kept, consumer FEAT-9 (and FEAT-18). `_building_types_index.json` kept, consumer the asset_tools Transport page (tool-only). Side finding issued as PILOT-RES (pilot catalog parsed from disk per site per frame). `cargo test -p proc_A_dine01 --lib -- construction:: sim_build_picker entities::production::power ai::faction economy::` → 770 passed, 0 failed.
+
 ## [DX-3A] Shared GPU culling interface · [DONE] 2026-12-16
 
 Architecture review only. [Contract](../../../src/dev/plan_destruction_render_extras_v1.md#dx-3a-shared-gpu-culling-contract-2026-12-16) defines typed adapters, visibility, lifecycle, fallback and timing. Wave 8 reserves the shader directory for DX-3 with only the two named files permitted. Implementation and matched captures remain with DX-3.

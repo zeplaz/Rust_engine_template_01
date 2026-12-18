@@ -1,4 +1,5 @@
 {
+    "library_subcategory": "logistics.yards",
     "asset_name": "Freight yard",
     "asset_type": "Building",
     "segment": "Industrial",

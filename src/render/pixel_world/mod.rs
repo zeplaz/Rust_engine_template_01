@@ -34,6 +34,7 @@ mod yards;
 mod measure;
 mod layers;
 pub(crate) mod studio_package;
+pub(crate) mod equipment_kits;
 mod fire;
 mod power;
 pub mod power_lights;
@@ -148,6 +149,7 @@ impl Plugin for PixelWorldViewPlugin {
         app.insert_resource(PixelWorldCulling::from_env());
         app.init_resource::<layers::PixelWorldSitePickBoxes>();
         app.init_resource::<roads::PixelWorldRoadSurface>();
+        app.insert_resource(equipment_kits::EquipmentKitBook::load_default());
         app.init_resource::<studio_package::StudioPackageBook>()
             .add_systems(PostUpdate, studio_package::refresh_packages
                 .before(PixelWorldViewSet::BuildingSupply)

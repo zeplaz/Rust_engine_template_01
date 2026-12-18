@@ -1,0 +1,11 @@
+{
+  "profile_id": "steel_grating_01",
+  "seed": 51008,
+  "generator": "grating",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/steel_grating_01/albedo.png",
+    "normal": "assets/materials/textures/steel_grating_01/normal.png",
+    "roughness": "assets/materials/textures/steel_grating_01/roughness.png"
+  }
+}

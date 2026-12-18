@@ -212,6 +212,7 @@ fn context_tray_tab_click_system(
     mut tray: ResMut<ContextTrayState>,
     mut player_log: Option<ResMut<crate::sim::effects::PlayerEventLog>>,
     mut eng_window: Option<ResMut<crate::research::EngineeringWindowRequest>>,
+    mut orders_window: Option<ResMut<crate::gui::logistics_orders_panel::LogisticsOrdersPanelState>>,
 ) {
     for (interaction, tab) in &q {
         if *interaction == DeprecatedInteraction::Pressed {
@@ -220,6 +221,13 @@ fn context_tray_tab_click_system(
                     tray.panel_state,
                     HudPanelState::Expanded | HudPanelState::Pinned | HudPanelState::Peek
                 );
+            // Logistics is managed in its window (orders, fleet, delivery priorities), not in the
+            // tray strip: the tab opens it, a second press closes it again.
+            if tab.0 == ContextTrayTab::Logistics {
+                if let Some(w) = orders_window.as_mut() {
+                    w.visible = !(already && w.visible);
+                }
+            }
             tray.on_tab_pressed(tab.0);
             if tab.0 == ContextTrayTab::Events {
                 if let Some(log) = player_log.as_mut() {

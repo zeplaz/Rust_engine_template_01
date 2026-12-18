@@ -31,6 +31,14 @@ Paths below start at the repository root. Each row points to a definition. Read 
 
 ## Construction, networks and economy
 
+| Building catalog (CAT-0 vocabulary) | Definition | Ownership |
+|---|---|---|
+| Role (was "catalog row") | assets/configs/buildings/<role_id>.json → src/construction/building_definitions.rs `BuildingDefinition` | `init_building_definition_registry` inserts `BuildingDefinitionRegistry`. The role owns the process (inputs, outputs, power, workers), `library_visibility` and `library_subcategory`. |
+| Building Library taxonomy | assets/configs/buildings/library_taxonomy.ron → src/construction/library_taxonomy.rs `LibraryTaxonomy`, `LibraryVisibility` | Menu placement is declared, never inferred. `BuildingDefinitionRegistry::player_defs_in_category` and `menu_rows::category_section` feed the sim picker and editor toolbox. Checked by `tools/validators/building_library.py`. |
+| Design, export, variant | assets/staging/artist_studio/Building/ (design) · assets/buildings/studio/<definition_id>/ (variant package) | Studio owns designs and exports; promote writes variants. See [plan_building_catalog_v1.md](plan_building_catalog_v1.md#the-vocabulary-one-word-per-thing). |
+| Parts (was "module library", APS "Catalog" tab) | assets/configs/buildings/_module_index.ron → src/construction/procedural/module_index.rs `ProceduralModuleRegistry` | MCP art lane registers GLB parts; not buildings. |
+| Tile states (was tile "variants") | assets/configs/buildings/_variant_catalog.ron → src/construction/procedural/tile_variant_resolver.rs `VariantCatalog` | Conditions of a drawn tile (clean, burning, under construction), not building variants. |
+
 | Streetscape presentation | Definition | Ownership |
 |---|---|---|
 | District palette | src/construction/procedural/palette_catalog.rs | init_palette_catalog_registry inserts PaletteCatalogRegistry. resolve_palette_variation selects ResolvedPaletteVariation from the lot seed, module and palette. |

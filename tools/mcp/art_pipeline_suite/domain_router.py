@@ -14,7 +14,7 @@ PREFS_REL = "debug_runs/aps_ui_prefs.json"
 
 FLOW_CAVEAT = "Every button here runs the same tools the build pipeline uses."
 
-BUILDINGS_TAB_LABELS = ("Catalog", "Materials", "Effects", "Assembly", "Variants", "Atlas")
+BUILDINGS_TAB_LABELS = ("Parts", "Materials", "Effects", "Assembly", "Variants", "Atlas")
 LANDSCAPE_TAB_LABELS = ("Presets", "Grammar", "States", "Atlas")
 VEHICLES_TAB_LABELS = ("Families", "Workspace")
 
@@ -35,7 +35,7 @@ AUTHORITY_BY_LANE: dict[str, str] = {
 
 PIPELINE_STEPS_BY_LANE: dict[str, tuple[tuple[str, str], ...]] = {
     ArtDomain.BUILDINGS.value: (
-        ("catalog", "Catalog"),
+        ("catalog", "Parts"),
         ("materials", "Materials"),
         ("effects", "Effects"),
         ("assembly", "Assembly"),

@@ -1347,6 +1347,8 @@ mod tests {
             masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
             outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
         };
         let mut building = BuildingPowerLight {
             broken_roof: vec![],

@@ -125,7 +125,16 @@ fn category_rows(
     match category {
         BuildToolboxAction::ZoneResidential => draw_residential_submenu(registry),
         BuildToolboxAction::Commercial => draw_commercial_submenu(registry),
-        BuildToolboxAction::Industrial => draw_industrial_submenu(registry),
+        BuildToolboxAction::Industrial => {
+            // The editor has no Logistics or Defense tab yet (CAT-3 moves both menus onto
+            // `BuildingLibrary`); list those declared roles under Industrial meanwhile.
+            use super::build_tool_authority::BuildingArchetypeId;
+            use super::building_definitions::menu_rows::category_section;
+            let mut rows = draw_industrial_submenu(registry);
+            rows.extend(category_section(registry, "logistics", "Logistics", BuildingArchetypeId::Depot));
+            rows.extend(category_section(registry, "defense", "Air defense", BuildingArchetypeId::Factory));
+            rows
+        }
         BuildToolboxAction::Utilities => draw_utilities_submenu(registry),
         BuildToolboxAction::MockShapes => draw_mock_shapes_submenu(registry),
         _ => Vec::new(),

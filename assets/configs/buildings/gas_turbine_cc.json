@@ -1,4 +1,5 @@
 {
+    "library_subcategory": "utilities.power",
     "asset_name": "Gas combined-cycle (500 MW)",
     "asset_type": "Building",
     "segment": "Utilities",

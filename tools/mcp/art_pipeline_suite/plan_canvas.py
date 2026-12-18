@@ -4,6 +4,7 @@ import tkinter as tk
 
 from rust_engine_mcp.study_geometry import resolved_features, entrance_sides
 from rust_engine_mcp.design_study import YARD_PLAN, yard_fills
+from rust_engine_mcp import study_equipment
 
 from .study_damage import damaged_heights
 
@@ -15,6 +16,8 @@ LIGHT_RIM = "#0b1119"
 LIGHT_PICKED = "#70e0c3"
 LIGHT_KEY = "#ffdb38"
 STRIKE = "#ff5a48"
+EQUIP = "#9fd3ff"
+EQUIP_BAD = "#ff7a6b"
 
 
 def mix(a, b, t):
@@ -65,6 +68,15 @@ class PlanCanvas(tk.Canvas):
         self.strike_mode = False
         self.strikes = ()
         self.study = None
+        # Process equipment: quarter turns for the next placement; on_rotate is set by the Studio.
+        self.turn = 0
+        self.on_rotate = None
+        self.on_finish = None
+        # Drag a placed piece: on_move(index, x, y) commits; drag holds (index, grab offset).
+        self.on_move = None
+        self.drag = None
+        self.bind("<B1-Motion>", self.drag_motion)
+        self.bind("<ButtonRelease-1>", self.drag_release)
         self.cursor = (0,0)
         self.bind("<Configure>", self.draw)
         self.bind("<Button-1>", self.click)
@@ -94,6 +106,11 @@ class PlanCanvas(tk.Canvas):
         self.zones = {(x,y):z for x,y,z in study.zones}
         self.yard = yard_fills(study, self.heights)
         self.yard_marks = {(x,y) for x,y,_ in study.yard}
+        try:
+            self.kit = study_equipment.library()[1]
+            self.bad_pieces = {(b["x"], b["y"], b["piece_id"]): b["reason"] for b in study_equipment.review(study)}
+        except Exception:  # A broken kit file must not stop the plan.
+            self.kit, self.bad_pieces = {}, {}
         self.draw()
 
     def draw(self, event=None):
@@ -175,12 +192,89 @@ class PlanCanvas(tk.Canvas):
             self.create_oval(cx-rr*1.35,cy-rr*1.35,cx+rr*1.35,cy+rr*1.35,outline=STRIKE,dash=(1,4))
             self.create_line(cx-8,cy,cx+8,cy,fill=STRIKE,width=3)
             self.create_line(cx,cy-8,cx,cy+8,fill=STRIKE,width=3)
+        self.draw_equipment(ox,oy,p)
+        if self.study.equipment:
+            used_features.add("Equipment")
         self.create_text(w/2,oy+p*ny+12,text="STREET",fill="#ffce83")
         self.legend(w,oy+p*ny+34,used_features,used_zones,lost,used_yard)
         info = ("Strike mode   ·   left click places an impact, right click removes the nearest"
                 if self.strike_mode else self.brush+" brush") + (
                 "" if self.damage=="Intact" else f"   ·   {self.damage} preview, red = floors lost")
         self.create_text(12,h-18,anchor="w",fill="#c7d9ef",text=info,tags="info")
+
+    def draw_equipment(self, ox, oy, p):
+        """Each placed piece as one block over its bays; red dashes when it no longer fits."""
+        for x, y, pid, turn in self.study.equipment:
+            piece = self.kit.get(pid)
+            if piece is None:
+                continue
+            w, d = study_equipment.footprint(piece, turn)
+            bad = (x, y, pid) in self.bad_pieces
+            colour = EQUIP_BAD if bad else EQUIP
+            i, j = ox + x*p, oy + y*p
+            self.create_rectangle(i+2, j+2, i+w*p-2, j+d*p-2, outline=colour, width=2 if p >= 14 else 1,
+                                  dash=(5, 3) if bad else (), tags="equipment")
+            # Finish swatch in the corner: the override, else the kit body material.
+            finish = study_equipment.finish_for(self.study, x, y, pid) or piece.get("material")
+            if finish and p >= 10:
+                s = max(5, min(12, p // 2))
+                self.create_rectangle(i+4, j+4, i+4+s, j+4+s, outline=colour,
+                                      fill="#%02x%02x%02x" % study_equipment.finish_rgb(finish), tags="equipment")
+            name = study_equipment.piece_label(pid)
+            if w*p >= 28 and d*p >= 14:
+                words = name if len(name)*6 < w*p - 6 else "".join(part[0] for part in name.split()).upper()
+                self.create_text(i + w*p/2, j + d*p/2, text=words, fill=colour, width=max(20, w*p - 6),
+                                 font=("Segoe UI", 9, "bold"), tags="equipment")
+
+    def drag_ghost(self):
+        """While dragging: the moved footprint at the cursor, red with the reason when it cannot go there."""
+        if self.drag is None:
+            return None
+        index, (gx, gy) = self.drag
+        x0, y0, pid, turn = self.study.equipment[index]
+        piece = self.kit.get(pid)
+        x, y = self.cursor[0] - gx, self.cursor[1] - gy
+        ox, oy, p = self.grid_box
+        w, d = study_equipment.footprint(piece, turn)
+        problem = study_equipment.placement_problem(self.study, x, y, pid, turn, skip_index=index)
+        self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p, outline=EQUIP_BAD if problem else "#70e0c3",
+                              width=3, dash=(6, 3), tags="hover")
+        return problem or f"Moving {study_equipment.piece_label(pid)}  ·  release to drop"
+
+    def drag_motion(self, event):
+        cell = self.cell(event)
+        if cell is not None and cell != self.cursor:
+            self.cursor = cell
+            self.describe()
+
+    def drag_release(self, event):
+        if self.drag is None:
+            return
+        index, (gx, gy) = self.drag
+        self.drag = None
+        x0, y0 = self.study.equipment[index][:2]
+        x, y = self.cursor[0] - gx, self.cursor[1] - gy
+        if (x, y) != (x0, y0) and self.on_move:
+            self.on_move(index, x, y)
+        self.describe()
+
+    def equipment_ghost(self):
+        """Footprint of the selected piece at the cursor, green when it fits and red with the reason when not."""
+        brush = getattr(self, "brush", "")
+        if not brush.startswith(study_equipment.BRUSH_PREFIX):
+            return None
+        pid = brush[len(study_equipment.BRUSH_PREFIX):]
+        piece = self.kit.get(pid)
+        if piece is None:
+            return f"{pid} is not in the kit library"
+        x, y = self.cursor
+        ox, oy, p = self.grid_box
+        w, d = study_equipment.footprint(piece, self.turn)
+        problem = study_equipment.placement_problem(self.study, x, y, pid, self.turn)
+        self.create_rectangle(ox+x*p, oy+y*p, ox+(x+w)*p, oy+(y+d)*p, outline=EQUIP_BAD if problem else "#70e0c3",
+                              width=3, dash=(6, 3), tags="hover")
+        turn = f"turn {self.turn*90}°  (R rotates)"
+        return problem or f"{study_equipment.piece_label(pid)}  {w} × {d} bays  ·  {piece['game_height_m']:g} m  ·  {turn}"
 
     def legend(self, w, y, features, zones, lost, yard=()):
         """Key for what this plan shows: entrances, painted tags, equipment, courtyard and damage."""
@@ -192,6 +286,8 @@ class PlanCanvas(tk.Canvas):
             items.append(("icon", "Door"))
         if "Light" in features:
             items.append(("light", "Lights"))
+        if "Equipment" in features:
+            items.append(("equipment", "Process equipment"))
         if lost:
             items.append(("lost", "Floors lost"))
         x = 14
@@ -209,6 +305,8 @@ class PlanCanvas(tk.Canvas):
                                       outline="", tags="legend")
             elif kind == "light":
                 self.create_oval(x+2, y-4, x+10, y+4, fill=LIGHT_KEY, outline=LIGHT_RIM, tags="legend")
+            elif kind == "equipment":
+                self.create_rectangle(x, y-6, x+12, y+6, outline=EQUIP, width=2, fill="#16283b", tags="legend")
             elif kind == "lost":
                 self.create_rectangle(x, y-6, x+12, y+6, fill="#8f2d2d", outline="", tags="legend")
             else:
@@ -227,7 +325,14 @@ class PlanCanvas(tk.Canvas):
         ox,oy,p = self.grid_box
         self.delete("hover")
         self.create_rectangle(ox+x*p,oy+y*p,ox+(x+1)*p,oy+(y+1)*p,outline="#70e0c3",width=2,tags="hover")
-        info = [f"{x+1}, {y+1}",f"{self.heights.get(self.cursor,0)} floors",
+        ghost = self.drag_ghost() or self.equipment_ghost()
+        here = study_equipment.piece_at(self.study, x, y) if self.kit else None
+        piece = None
+        if here:
+            _, (px, py, pid, _turn) = here
+            piece = study_equipment.piece_label(pid) + (f" (no longer fits: {self.bad_pieces[(px, py, pid)]})"
+                                                        if (px, py, pid) in self.bad_pieces else "")
+        info = [ghost, f"{x+1}, {y+1}",f"{self.heights.get(self.cursor,0)} floors", piece,
                 None if self.cursor in self.heights else self.yard.get(self.cursor,"Ground"),
                 self.props.get(self.cursor),self.zones.get(self.cursor),
                 ", ".join(r[2] for r in self.lights.get(self.cursor,()))]
@@ -280,13 +385,23 @@ class PlanCanvas(tk.Canvas):
         if cell is not None:
             self.focus_set()
             self.cursor = cell
-            self.paint(*cell, event.num==3)
+            here = study_equipment.piece_at(self.study, *cell) if self.kit and event.num == 1 else None
+            if here and getattr(self, "brush", "").startswith(study_equipment.BRUSH_PREFIX):
+                # Left press on a placed piece with an equipment brush picks it up instead of placing.
+                index, (px, py, _pid, _turn) = here
+                self.drag = index, (cell[0] - px, cell[1] - py)
+            else:
+                self.paint(*cell, event.num==3)
             self.describe()
 
     def key(self,event):
         dx,dy = {"Left":(-1,0),"Right":(1,0),"Up":(0,-1),"Down":(0,1)}.get(event.keysym,(0,0))
         self.cursor = (min(self.study.width-1,max(0,self.cursor[0]+dx)),
                        min(self.study.depth-1,max(0,self.cursor[1]+dy)))
+        if event.keysym in ("r","R") and self.on_rotate:
+            self.on_rotate()
+        if event.keysym in ("f","F") and self.on_finish:
+            self.on_finish(*self.cursor)
         if event.keysym in ("space","Return","Delete","BackSpace"):
             self.paint(*self.cursor,event.keysym in ("Delete","BackSpace"))
         self.describe()

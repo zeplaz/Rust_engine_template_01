@@ -13,7 +13,7 @@ use crate::construction::building_definitions::menu_rows::{
 };
 use crate::economy::logistics::orders::LogisticsOrdersSnapshotRes;
 use crate::construction::{
-    ActiveBuildTool, BuildStripState, BuildTool, BuildingDefinitionRegistry, BuildingFamily,
+    ActiveBuildTool, BuildStripState, BuildTool, BuildingDefinitionRegistry,
     DefenseKind, PendingConstructionQueue, RailType, RoadTier, ToolContext,
 };
 use crate::engine::states::BaseState;
@@ -199,36 +199,16 @@ fn from_menu(rows: Vec<MenuRow>) -> Vec<PickerRow> {
         .collect()
 }
 
-fn family_rows(
+/// Player-visible roles declared under one library category (CAT-2), as one section.
+fn library_rows(
     registry: &BuildingDefinitionRegistry,
-    family: BuildingFamily,
+    category: &str,
     archetype: crate::construction::BuildingArchetypeId,
     section: &str,
 ) -> Vec<PickerRow> {
-    let mut defs: Vec<_> = registry
-        .ids_by_family(family)
-        .into_iter()
-        .filter(|id| !id.starts_with("builtin:") && !id.starts_with("mock:"))
-        .filter_map(|id| registry.get(id))
-        .collect();
-    defs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
-    if defs.is_empty() {
-        return Vec::new();
-    }
-    let mut rows = vec![PickerRow::Section(section.to_string())];
-    for def in defs {
-        let menu = MenuItem::building(
-            archetype,
-            crate::construction::building_definitions::intent_from_definition(def),
-            None,
-        );
-        rows.push(PickerRow::Item {
-            label: menu.label.clone(),
-            detail: menu.detail.clone(),
-            action: PickerAction::Menu(menu),
-        });
-    }
-    rows
+    from_menu(crate::construction::building_definitions::menu_rows::category_section(
+        registry, category, section, archetype,
+    ))
 }
 
 fn category_rows(
@@ -254,7 +234,7 @@ fn category_rows(
         }
         BuildPickerCategory::Zone => {
             let mut rows = from_menu(crate::construction::draw_residential_submenu(registry));
-            rows.extend(family_rows(registry, BuildingFamily::Civic, Arch::Housing, "Civic"));
+            rows.extend(library_rows(registry, "civic", Arch::Housing, "Civic"));
             rows
         }
         BuildPickerCategory::Utilities => {
@@ -262,36 +242,41 @@ fn category_rows(
         }
         BuildPickerCategory::Shapes => {
             let mut rows = from_menu(crate::construction::draw_commercial_submenu(registry));
-            rows.extend(family_rows(registry, BuildingFamily::Logistics, Arch::Depot, "Logistics"));
+            rows.extend(library_rows(registry, "logistics", Arch::Depot, "Logistics"));
             rows
         }
-        BuildPickerCategory::Defense => vec![
-            PickerRow::Note(PICKER_DEFENSE_LEAD.into()),
-            PickerRow::Section(PICKER_SECTION_WALLS.into()),
-            item(
-                PICKER_ROW_DEFENSIVE_WALL,
-                PICKER_ROW_CAPTION_DEFENSIVE_WALL,
-                PickerAction::Defense(DefenseKind::DefensiveWall),
-            ),
-            PickerRow::Section(PICKER_SECTION_TRENCHES.into()),
-            item(PICKER_ROW_TRENCH_LINE, "", PickerAction::Defense(DefenseKind::TrenchLine)),
-            PickerRow::Section(PICKER_SECTION_FORTIFICATION.into()),
-            item(PICKER_ROW_BUNKER, "", PickerAction::Defense(DefenseKind::Bunker)),
-            PickerRow::Section(PICKER_SECTION_DEPLOYABLES.into()),
-            item(
-                PICKER_ROW_DRAGON_TEETH,
-                PICKER_ROW_CAPTION_DRAGON_TEETH,
-                PickerAction::Defense(DefenseKind::DragonTeeth),
-            ),
-            item(
-                PICKER_ROW_MINEFIELD,
-                PICKER_ROW_CAPTION_MINEFIELD,
-                PickerAction::Defense(DefenseKind::Minefield),
-            ),
-            PickerRow::Section("Editing".into()),
-            item(PICKER_ROW_DEMOLISH, "", PickerAction::Demolish),
-            PickerRow::Note(PICKER_DEFENSE_FOOTER_HINT.into()),
-        ],
+        BuildPickerCategory::Defense => {
+            let mut rows = vec![
+                PickerRow::Note(PICKER_DEFENSE_LEAD.into()),
+                PickerRow::Section(PICKER_SECTION_WALLS.into()),
+                item(
+                    PICKER_ROW_DEFENSIVE_WALL,
+                    PICKER_ROW_CAPTION_DEFENSIVE_WALL,
+                    PickerAction::Defense(DefenseKind::DefensiveWall),
+                ),
+                PickerRow::Section(PICKER_SECTION_TRENCHES.into()),
+                item(PICKER_ROW_TRENCH_LINE, "", PickerAction::Defense(DefenseKind::TrenchLine)),
+                PickerRow::Section(PICKER_SECTION_FORTIFICATION.into()),
+                item(PICKER_ROW_BUNKER, "", PickerAction::Defense(DefenseKind::Bunker)),
+                PickerRow::Section(PICKER_SECTION_DEPLOYABLES.into()),
+                item(
+                    PICKER_ROW_DRAGON_TEETH,
+                    PICKER_ROW_CAPTION_DRAGON_TEETH,
+                    PickerAction::Defense(DefenseKind::DragonTeeth),
+                ),
+                item(
+                    PICKER_ROW_MINEFIELD,
+                    PICKER_ROW_CAPTION_MINEFIELD,
+                    PickerAction::Defense(DefenseKind::Minefield),
+                ),
+            ];
+            // Catalog defense roles (SAM, SHORAD, ABM, radar) by declared placement.
+            rows.extend(library_rows(registry, "defense", Arch::Factory, "Air defense"));
+            rows.push(PickerRow::Section("Editing".into()));
+            rows.push(item(PICKER_ROW_DEMOLISH, "", PickerAction::Demolish));
+            rows.push(PickerRow::Note(PICKER_DEFENSE_FOOTER_HINT.into()));
+            rows
+        }
     }
 }
 
@@ -653,6 +638,35 @@ mod tests {
         assert!(!action.is_selected(&tool));
         action.apply(&mut tool, &mut pending);
         assert!(action.is_selected(&tool));
+    }
+
+    /// CAT-2 play-check rows: the SAM site is under Defense, warehouses under Logistics (the
+    /// Shapes slot), and no pilot, mock or dev row is in any player tab.
+    #[test]
+    fn declared_placement_reaches_defense_and_logistics_tabs() {
+        use crate::construction::building_definitions::menu_rows::MenuPick;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/configs/buildings");
+        let reg = crate::construction::building_definitions::load_building_definitions_from_dir(&dir);
+        let ids = |cat| -> Vec<String> {
+            category_rows(cat, &reg)
+                .iter()
+                .filter_map(|r| match r {
+                    PickerRow::Item { action: PickerAction::Menu(m), .. } => match &m.pick {
+                        MenuPick::Building(_, p) => p.catalog_id.clone(),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(ids(BuildPickerCategory::Defense).iter().any(|i| i == "sam_site_medium_v1"));
+        assert!(ids(BuildPickerCategory::Shapes).iter().any(|i| i == "logistics_rail_warehouse"));
+        for cat in BuildPickerCategory::all() {
+            for id in ids(cat) {
+                let d = reg.get(&id).expect("listed row exists");
+                assert!(d.is_player_visible(), "{cat:?} lists non-player row {id}");
+            }
+        }
     }
 
     /// The Power tab lists every catalog building with a power role (plants, grid, dams), each

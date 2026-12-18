@@ -1,0 +1,49 @@
+// Building Library taxonomy (LIB-0 rule 5, CAT-0). Menu placement is declared here and on each
+// role row (`library_subcategory`), never guessed in UI code. Order here is menu order.
+// Subcategory ids are `<category>.<subcategory>`; a role row names one of them.
+// Read by the engine (`construction::library_taxonomy`) and the Studio (`game_catalog.py`).
+(
+    categories: [
+        (id: "residential", label: "Residential", subcategories: [
+            (id: "residential.houses", label: "Houses"),
+            (id: "residential.flats", label: "Flats"),
+        ]),
+        (id: "shops", label: "Shops", subcategories: [
+            (id: "shops.retail", label: "Retail"),
+        ]),
+        (id: "civic", label: "Civic", subcategories: [
+            (id: "civic.services", label: "Services"),
+        ]),
+        (id: "industry", label: "Industry", subcategories: [
+            (id: "industry.refineries", label: "Refineries"),
+            (id: "industry.chemicals", label: "Chemicals"),
+            (id: "industry.extraction", label: "Extraction"),
+            (id: "industry.cement", label: "Cement"),
+            (id: "industry.metals", label: "Metals"),
+            (id: "industry.manufacturing", label: "Manufacturing"),
+            (id: "industry.arms", label: "Arms"),
+        ]),
+        (id: "utilities", label: "Utilities", subcategories: [
+            (id: "utilities.power", label: "Power"),
+            (id: "utilities.grid", label: "Grid"),
+            (id: "utilities.dams", label: "Dams and hydro"),
+            (id: "utilities.water", label: "Water"),
+        ]),
+        (id: "logistics", label: "Logistics", subcategories: [
+            (id: "logistics.warehouses", label: "Warehouses"),
+            (id: "logistics.terminals", label: "Terminals"),
+            (id: "logistics.yards", label: "Yards"),
+        ]),
+        (id: "transport", label: "Transport", subcategories: [
+            (id: "transport.roads", label: "Roads"),
+            (id: "transport.rail", label: "Rail"),
+        ]),
+        (id: "defense", label: "Defense", subcategories: [
+            (id: "defense.air_defense", label: "Air defense"),
+            (id: "defense.fortification", label: "Fortification"),
+        ]),
+        (id: "shapes", label: "Shapes", subcategories: [
+            (id: "shapes.test", label: "Test shapes"),
+        ]),
+    ],
+)

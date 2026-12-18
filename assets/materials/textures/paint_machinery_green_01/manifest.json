@@ -1,0 +1,11 @@
+{
+  "profile_id": "paint_machinery_green_01",
+  "seed": 51005,
+  "generator": "paint",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/paint_machinery_green_01/albedo.png",
+    "normal": "assets/materials/textures/paint_machinery_green_01/normal.png",
+    "roughness": "assets/materials/textures/paint_machinery_green_01/roughness.png"
+  }
+}

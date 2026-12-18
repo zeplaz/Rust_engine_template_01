@@ -1,0 +1,277 @@
+"""PK-2: place kit equipment in the Studio, export it in the package and preview it."""
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import asdict, replace
+
+import pytest
+
+from rust_engine_mcp import study_equipment as se
+from rust_engine_mcp.design_study import Study, building_image, generate_maps, read_project, write_study
+from rust_engine_mcp.study_geometry import study_quads
+from rust_engine_mcp.study_plan import catalog_building, export_plan, paint_bay
+
+
+def open_refinery():
+    """The 3x3-tile refinery with floors only on the back five rows; the street half is open ground."""
+    _, study, _ = catalog_building("industrial_fuel_refinery")
+    keep = {(x, y): h for (x, y), h in study.heights().items() if y < 5}
+    edits = tuple((x, y, 0) for x in range(study.width) for y in range(study.depth) if (x, y) not in keep)
+    return replace(study, edits=edits)
+
+
+def equip(study, x, y, pid, turn=0):
+    return paint_bay(study, x, y, se.BRUSH_PREFIX + pid, turn=turn)
+
+
+def test_palette_follows_the_catalog_family():
+    groups = dict(se.palette("industrial_fuel_refinery"))
+    assert "cdu_column" in groups["Required"] and "hydrocracker" in groups["Optional"]
+    assert not any(p in se.STARTER_PIECES for ids in groups.values() for p in ids)
+    assert se.palette("") == []
+    # A design with no catalog row picks a family; its only recipe (Chemicals) supplies the groups.
+    assert "reactor_stirred" in dict(se.palette("", "chemical"))["Required"]
+
+
+def test_rotation_turns_footprint_points_and_facings():
+    piece = se.library()[1]["fired_heater"]  # 2 x 3 bays
+    assert se.footprint(piece, 0) == (2, 3) and se.footprint(piece, 1) == (3, 2)
+    assert se.rotate_point(piece, 0.0, 0.0, 1) == (12.0, 0.0)  # upper-left goes to upper-right, clockwise
+    assert se.rotate_point(piece, 0.0, 0.0, 4) == (0.0, 0.0)
+    assert se.rotate_facing("West", 1) == "North" and se.rotate_facing("Up", 3) == "Up"
+
+
+def test_placement_rules_refuse_in_plain_words():
+    s = open_refinery()
+    s = equip(s, 1, 6, "cdu_column")
+    for args, words in (
+        ((2, 6, "vdu_column"), "overlaps"),
+        ((10, 10, "fired_heater"), "runs off the plot"),
+        ((0, 0, "cdu_column"), "open ground"),
+        ((5, 6, "prop_vent"), "roof"),
+    ):
+        with pytest.raises(ValueError, match=words):
+            equip(s, *args)
+    door = replace(open_refinery(), features=((4, 4, "Door"),))
+    with pytest.raises(ValueError, match="block a door"):
+        equip(door, 4, 5, "flare_stack")
+    roof = equip(open_refinery(), 0, 0, "lift_overrun")
+    assert roof.equipment == ((0, 0, "lift_overrun", 0),)
+
+
+def test_right_click_removes_the_piece_under_the_cursor():
+    s = equip(open_refinery(), 1, 6, "cdu_column")
+    assert paint_bay(s, 2, 7, se.BRUSH_PREFIX + "anything", remove=True).equipment == ()
+
+
+def test_review_flags_pieces_that_no_longer_fit():
+    s = equip(open_refinery(), 1, 6, "cdu_column")
+    built = replace(s, edits=tuple(e for e in s.edits if (e[0], e[1]) != (1, 6)))  # floors return under it
+    assert [r["piece_id"] for r in se.review(built)] == ["cdu_column"]
+    assert se.export_rows(built, {}) == []
+
+
+def test_package_export_carries_equipment_outlets_and_kit_summary(tmp_path):
+    s = open_refinery()
+    s = equip(s, 1, 6, "cdu_column")
+    s = equip(s, 3, 7, "fired_heater", turn=1)
+    s = equip(s, 11, 11, "flare_stack")
+    s = replace(s, features=((0, 0, "Vent"),))
+    export_plan(s, tmp_path)
+    pkg = json.loads((tmp_path / "building_bays.json").read_text())
+    rows = {(r["piece_id"], r["x"], r["y"], r["turn"]) for r in pkg["equipment"]}
+    assert ("fired_heater", 3, 7, 1) in rows and ("prop_vent", 0, 0, 0) in rows  # painted features too
+    stack = next(o for o in pkg["outlets"] if o["outlet_id"] == "fired_heater_03_07_stack")
+    # Heater stack at kit (4, 10.8, 35) turned once inside a 12 x 8 m footprint: x = 12 - 10.8, y = 4; Y is up.
+    assert stack["local_m"] == [pytest.approx(4 * 3 + 1.2), 35.0, pytest.approx(4 * 7 + 4.0)]
+    assert {o["kind"] for o in pkg["outlets"]} >= {"stack_smoke", "flare"}
+    assert pkg["kit_summary"]["missing"] == ["storage", "cooling"]
+    assert pkg["equipment_review"] == []
+
+
+def test_recipe_round_trip_keeps_equipment(tmp_path):
+    s = equip(open_refinery(), 1, 6, "cdu_column")
+    write_study(s, 256, tmp_path)
+    loaded, kind = read_project(tmp_path / "recipe.json")
+    assert kind == "Building" and loaded.equipment == s.equipment
+
+
+def test_bad_equipment_rows_are_refused():
+    for row in ((30, 0, "x", 0), (0, 0, "../x", 0), (0, 0, "x", 4)):
+        with pytest.raises(ValueError):
+            Study(equipment=(row,))
+
+
+def test_preview_and_blender_quads_draw_the_primitives():
+    s = equip(open_refinery(), 1, 6, "cdu_column")
+    rules = asdict(s)
+    columns = [dict(x=x, y=y, floors=h) for (x, y), h in s.heights().items()]
+    with_piece = list(study_quads(columns, rules))
+    without = list(study_quads(columns, dict(rules, equipment=())))
+    extra = len(with_piece) - len(without)
+    assert extra > 20
+    # The building is 5 m at most; only the 40 m column reaches 40 m.
+    assert max(v[2] for _, q in without for v in q) < 20
+    assert max(v[2] for _, q in with_piece for v in q) == pytest.approx(40.0)
+    image = building_image(s, generate_maps(s.surface, 256))
+    plain = building_image(replace(s, equipment=()), generate_maps(s.surface, 256))
+    assert image.tobytes() != plain.tobytes()
+
+
+# ---------------------------------------------------------------- Studio window
+
+tk = pytest.importorskip("tkinter")
+
+
+@pytest.fixture
+def lab():
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk unavailable: {exc}")
+    root.withdraw()
+    from art_pipeline_suite.design_lab import DesignLab
+
+    errors: list[BaseException] = []
+    root.report_callback_exception = lambda typ, value, tb: errors.append(value)
+    widget = DesignLab(root)
+    widget.pack(fill="both", expand=True)
+    widget.errors = errors
+    try:
+        yield widget
+    finally:
+        settle(widget)
+        root.destroy()
+
+
+def settle(lab, seconds: float = 20.0) -> None:
+    deadline = time.perf_counter() + seconds
+    while lab.running or lab.timer:
+        lab.update()
+        assert not lab.errors, lab.errors
+        assert time.perf_counter() < deadline
+        time.sleep(0.01)
+    lab.update()
+
+
+def test_studio_palette_places_rotates_and_shows_ghost(lab):
+    lab.select("Building", "Plan")
+    settle(lab)
+    lab.commit(open_refinery(), rebuild=True)  # rebuild syncs the form, so flush() keeps the design
+    settle(lab)
+    assert lab.equip_family.get() == "refinery"
+    choice = next(t for t, p in lab.equip_choices.items() if p == "fired_heater")
+    assert choice.startswith("Required")
+    lab.equip_piece.set(choice)
+    lab.pick_equipment()
+    assert lab.brush.get() == se.BRUSH_PREFIX + "fired_heater"
+    lab.rotate_equipment()
+    assert lab.plan.turn == 1
+    lab.plan.cursor = (3, 7)
+    lab.plan.describe()
+    info = " ".join(lab.plan.itemcget(i, "text") for i in lab.plan.find_withtag("info"))
+    assert "3 × 2 bays" in info and "90°" in info
+    lab.paint(3, 7)
+    settle(lab)
+    assert lab.draft.equipment == ((3, 7, "fired_heater", 1),)
+    assert lab.plan.find_withtag("equipment")
+    assert "Needs:" in lab.equip_note.cget("text") and "distillation" in lab.equip_note.cget("text")
+    lab.plan.cursor = (0, 0)
+    lab.plan.describe()
+    info = " ".join(lab.plan.itemcget(i, "text") for i in lab.plan.find_withtag("info"))
+    assert "open ground" in info
+    # Drag: press on the heater (grabbed one bay in), move two bays right, release.
+    def at(x, y):
+        ox, oy, p = lab.plan.grid_box
+        return type("E", (), dict(x=ox + x*p + p//2, y=oy + y*p + p//2, num=1))()
+    lab.plan.click(at(4, 7))
+    assert lab.draft.equipment == ((3, 7, "fired_heater", 1),)  # pressing a piece never places another
+    lab.plan.drag_motion(at(6, 7))
+    info = " ".join(lab.plan.itemcget(i, "text") for i in lab.plan.find_withtag("info"))
+    assert "Moving Fired heater" in info
+    lab.plan.drag_release(at(6, 7))
+    settle(lab)
+    assert lab.draft.equipment == ((5, 7, "fired_heater", 1),)
+    lab.plan.click(at(6, 7))
+    lab.plan.drag_motion(at(11, 7))
+    lab.plan.drag_release(at(11, 7))
+    settle(lab)
+    assert lab.draft.equipment == ((5, 7, "fired_heater", 1),)  # off the plot: refused, piece stays
+    assert "runs off the plot" in lab.status.get()
+    # Finish: F paints the piece under the cursor; Kit default clears it again.
+    assert "Paint oxide red" in lab.finish_ids
+    lab.equip_finish.set("Paint oxide red")
+    lab.plan.cursor = (6, 7)
+    lab.plan.key(type("E", (), dict(keysym="f"))())
+    settle(lab)
+    assert lab.draft.finishes == ((5, 7, "fired_heater", "paint_oxide_red_01"),)
+    lab.equip_finish.set("Kit default")
+    lab.plan.key(type("E", (), dict(keysym="F"))())
+    settle(lab)
+    assert lab.draft.finishes == ()
+    lab.paint(6, 8, remove=True)
+    settle(lab)
+    assert lab.draft.equipment == ()
+
+
+def test_move_keeps_turn_and_checks_rules():
+    s = equip(equip(open_refinery(), 1, 6, "cdu_column"), 5, 6, "flare_stack")
+    moved = se.move(s, 0, 2, 8)
+    assert (2, 8, "cdu_column", 0) in moved.equipment
+    with pytest.raises(ValueError, match="overlaps"):
+        se.move(s, 0, 4, 5)
+
+
+# ---------------------------------------------------------------- PK-9 finishes
+
+def test_kit_pieces_name_textured_finishes_and_parts_keep_their_own():
+    from rust_engine_mcp import process_kits
+    pieces = se.library()[1]
+    assert pieces["cdu_column"]["material"] == "insulation_cladding_01"
+    heater = pieces["fired_heater"]
+    assert heater["material"] == "refractory_casing_01"
+    assert heater["primitive"]["Group"][1]["material"] == "weathered_steel_01"  # its stack
+    assert pieces["hedge"]["material"] is None  # foliage stays untextured
+    for p in pieces.values():
+        for m in (p["material"], p["trim_material"]):
+            assert m is None or m in process_kits.finishes()
+
+
+def test_finish_override_follows_place_move_remove_and_exports():
+    s = equip(open_refinery(), 1, 6, "cdu_column")
+    assert se.finish_for(s, 1, 6, "cdu_column") is None
+    s = se.set_finish(s, 1, 6, "cdu_column", "paint_oxide_red_01")
+    with pytest.raises(ValueError, match="not an equipment finish"):
+        se.set_finish(s, 1, 6, "cdu_column", "no_such_finish")
+    s = se.move(s, 0, 4, 6)
+    assert s.finishes == ((4, 6, "cdu_column", "paint_oxide_red_01"),)
+    row = [r for r in se.export_rows(s, {}) if r["piece_id"] == "cdu_column"][0]
+    assert row["material"] == "paint_oxide_red_01"
+    s = paint_bay(s, 5, 7, se.BRUSH_PREFIX + "cdu_column", remove=True)
+    assert s.equipment == () and s.finishes == ()
+    s = paint_bay(s, 1, 6, se.BRUSH_PREFIX + "fired_heater", finish="paint_grey_vessel_01")
+    assert se.finish_for(s, 1, 6, "fired_heater") == "paint_grey_vessel_01"
+    back = read_project_roundtrip(s)
+    assert back.finishes == s.finishes
+
+
+def read_project_roundtrip(s):
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "recipe.json"
+        path.write_text(json.dumps(dict(schema="artist_study_v1", rules=asdict(s))), encoding="utf-8")
+        return read_project(path)[0]
+
+
+def test_preview_colours_follow_the_finish():
+    s = equip(open_refinery(), 1, 6, "cdu_column")
+    quads = list(se.piece_quads(se.library()[1]["cdu_column"], 1, 6, 0, 0.0, finish=True))
+    assert {m for m, _ in quads} == {"insulation_cladding_01", "steel_grating_01"}
+    red = se.set_finish(s, 1, 6, "cdu_column", "paint_oxide_red_01")
+    a = building_image(s, generate_maps(s.surface, 256))
+    b = building_image(red, generate_maps(s.surface, 256))
+    assert a.tobytes() != b.tobytes()
+    r, g, _ = se.finish_rgb("paint_oxide_red_01")
+    assert r > g + 40

@@ -1,0 +1,11 @@
+{
+  "profile_id": "insulation_cladding_01",
+  "seed": 51001,
+  "generator": "cladding",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/insulation_cladding_01/albedo.png",
+    "normal": "assets/materials/textures/insulation_cladding_01/normal.png",
+    "roughness": "assets/materials/textures/insulation_cladding_01/roughness.png"
+  }
+}

@@ -14,6 +14,8 @@ from .paths import repo_root
 
 
 def _category_for_profile(profile_id: str) -> str:
+    if profile_id in EQUIPMENT_FINISHES:
+        return "industrial/equipment"
     tokens = {part for part in re.split(r"[^a-z0-9]+", profile_id.lower()) if part}
     if tokens & {"steel", "metal"}:
         return "industrial/steel"
@@ -45,6 +47,8 @@ class ProfileDef:
     seed: int
     metallic: float = 0.0
     roughness_base: float = 0.65
+    # Base colour for generators that take one (paint, cladding, weathered); None = generator default.
+    tint: tuple[float, float, float] | None = None
 
 
 PILOT_PROFILES: dict[str, ProfileDef] = {
@@ -64,7 +68,23 @@ PILOT_PROFILES: dict[str, ProfileDef] = {
     "warning_paint_yellow_01": ProfileDef("warning_paint_yellow_01", "concrete", 43003, 0.0, 0.55),
     "concrete_pad_01": ProfileDef("concrete_pad_01", "concrete", 43004, 0.0, 0.86),
     "ceramic_insulator_01": ProfileDef("ceramic_insulator_01", "concrete", 43005, 0.0, 0.35),
+    # Process equipment finishes (PK-9). One tile covers 4 m x 4 m, the engine's repeat.
+    "insulation_cladding_01": ProfileDef("insulation_cladding_01", "cladding", 51001, 0.7, 0.35),
+    "paint_white_vessel_01": ProfileDef("paint_white_vessel_01", "paint", 51002, 0.2, 0.5, (0.86, 0.86, 0.83)),
+    "paint_grey_vessel_01": ProfileDef("paint_grey_vessel_01", "paint", 51003, 0.25, 0.5, (0.58, 0.6, 0.62)),
+    "paint_oxide_red_01": ProfileDef("paint_oxide_red_01", "paint", 51004, 0.15, 0.6, (0.52, 0.22, 0.16)),
+    "paint_machinery_green_01": ProfileDef("paint_machinery_green_01", "paint", 51005, 0.15, 0.55, (0.3, 0.44, 0.34)),
+    "refractory_casing_01": ProfileDef("refractory_casing_01", "paint", 51006, 0.3, 0.7, (0.26, 0.26, 0.27)),
+    "weathered_steel_01": ProfileDef("weathered_steel_01", "weathered", 51007, 0.5, 0.75),
+    "steel_grating_01": ProfileDef("steel_grating_01", "grating", 51008, 0.8, 0.45),
+    "concrete_shell_01": ProfileDef("concrete_shell_01", "formwork", 51009, 0.0, 0.9),
 }
+
+EQUIPMENT_FINISHES = (
+    "insulation_cladding_01", "paint_white_vessel_01", "paint_grey_vessel_01", "paint_oxide_red_01",
+    "paint_machinery_green_01", "refractory_casing_01", "weathered_steel_01", "steel_grating_01",
+    "concrete_shell_01",
+)
 
 
 def profiles_registry_path() -> Path:
@@ -88,6 +108,7 @@ def write_registry() -> Path:
                 "seed": p.seed,
                 "metallic": p.metallic,
                 "roughness_base": p.roughness_base,
+                **({"tint": list(p.tint)} if p.tint else {}),
                 "category": _category_for_profile(pid),
                 "label": pid.replace("_", " ").title(),
                 "textures": {
@@ -182,6 +203,145 @@ def _gen_steel(rng: random.Random, size: int) -> Image.Image:
     return img
 
 
+def _tile_noise(rng: random.Random, size: int, cells: int) -> list[list[float]]:
+    """Smooth value noise in [0, 1] that wraps at the tile edge (``cells`` lattice steps per tile)."""
+    grid = [[rng.random() for _ in range(cells)] for _ in range(cells)]
+    step = size / cells
+    out = []
+    for y in range(size):
+        gy, fy = divmod(y / step, 1.0)
+        y0, y1 = int(gy) % cells, (int(gy) + 1) % cells
+        sy = fy * fy * (3 - 2 * fy)
+        row = []
+        for x in range(size):
+            gx, fx = divmod(x / step, 1.0)
+            x0, x1 = int(gx) % cells, (int(gx) + 1) % cells
+            sx = fx * fx * (3 - 2 * fx)
+            top = grid[y0][x0] + (grid[y0][x1] - grid[y0][x0]) * sx
+            bottom = grid[y1][x0] + (grid[y1][x1] - grid[y1][x0]) * sx
+            row.append(top + (bottom - top) * sy)
+        out.append(row)
+    return out
+
+
+def _put(px, x: int, y: int, c) -> None:
+    px[x, y] = tuple(int(max(0.0, min(1.0, v)) * 255) for v in c)
+
+
+def _gen_cladding(rng: random.Random, size: int, tint=None) -> Image.Image:
+    """Aluminium insulation jacket: 1 m lap bands with a strap at each seam, one vertical overlap."""
+    base = tint or (0.74, 0.76, 0.78)
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    sheen = _tile_noise(rng, size, 4)
+    band = size // 4
+    shade = [rng.uniform(-0.03, 0.03) for _ in range(4)]
+    lap_x = int(size * 0.37)
+    line = max(1, size // 256)
+    for y in range(size):
+        k, v = divmod(y, band)
+        for x in range(size):
+            d = (sheen[y][x] - 0.5) * 0.08 + shade[k]
+            if v < 3 * line:
+                d -= 0.22  # strap and lap shadow
+            elif v < 5 * line:
+                d += 0.08  # lit lap edge
+            if abs(x - lap_x) <= line:
+                d -= 0.07
+            _put(px, x, y, (base[0] + d, base[1] + d, base[2] + d))
+    return img
+
+
+def _gen_paint(rng: random.Random, size: int, tint=None) -> Image.Image:
+    """Painted plate: 2 m courses with weld beads, staggered vertical welds, faint run streaks."""
+    base = tint or (0.6, 0.6, 0.6)
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    mottle = _tile_noise(rng, size, 8)
+    course = size // 2
+    line = max(1, size // 200)
+    streaks = [(rng.randrange(size), rng.randrange(size), rng.randrange(size // 10, size // 4)) for _ in range(10)]
+    streak = [[0.0] * size for _ in range(size)]
+    for sx, sy, n in streaks:
+        for dy in range(n):
+            for dx in (-1, 0, 1):
+                streak[(sy + dy) % size][(sx + dx) % size] += 0.05 * (1 - dy / n)
+    for y in range(size):
+        k, v = divmod(y, course)
+        seam_x = (0.25 if k % 2 else 0.75) * size
+        for x in range(size):
+            d = (mottle[y][x] - 0.5) * 0.06
+            if v < line:
+                d -= 0.12
+            elif v < 2 * line:
+                d += 0.06
+            if abs(x - seam_x) <= line:
+                d -= 0.08
+            r = streak[y][x]
+            _put(px, x, y, (base[0] + d - r * 0.6, base[1] + d - r, base[2] + d - r * 1.3))
+    return img
+
+
+def _gen_weathered(rng: random.Random, size: int, tint=None) -> Image.Image:
+    """Weathered steel: rust blotches over dark plate, vertical streaking, 2 m plate seams."""
+    rust = tint or (0.46, 0.27, 0.16)
+    steel = (0.24, 0.23, 0.22)
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    blot = _tile_noise(rng, size, 6)
+    fine = _tile_noise(rng, size, 24)
+    streak_x = [rng.random() * 0.1 - 0.05 for _ in range(size)]
+    line = max(1, size // 200)
+    for y in range(size):
+        for x in range(size):
+            t = max(0.0, min(1.0, (blot[y][x] - 0.35) * 2.2 + (fine[y][x] - 0.5) * 0.4 + streak_x[x]))
+            c = [steel[i] + (rust[i] - steel[i]) * t for i in range(3)]
+            if y % (size // 2) < line:
+                c = [v - 0.08 for v in c]
+            _put(px, x, y, c)
+    return img
+
+
+def _gen_grating(rng: random.Random, size: int, tint=None) -> Image.Image:
+    """Galvanised grating and frame steel: bearing bars every 1/32 tile, cross bars every 1/8."""
+    bar = tint or (0.62, 0.64, 0.66)
+    gap = (0.16, 0.17, 0.18)
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    sheen = _tile_noise(rng, size, 4)
+    pitch, cross = max(4, size // 32), max(8, size // 8)
+    thick = max(1, pitch // 3)
+    for y in range(size):
+        for x in range(size):
+            on = x % pitch < thick or y % cross < thick
+            d = (sheen[y][x] - 0.5) * 0.06
+            c = bar if on else gap
+            _put(px, x, y, (c[0] + d, c[1] + d, c[2] + d))
+    return img
+
+
+def _gen_formwork(rng: random.Random, size: int, tint=None) -> Image.Image:
+    """Cast concrete shell: 1.33 m lift lines, panel seams every 2 m, tie holes, soft staining."""
+    base = tint or (0.6, 0.6, 0.57)
+    img = Image.new("RGB", (size, size))
+    px = img.load()
+    stain = _tile_noise(rng, size, 5)
+    lift, panel = size // 3, size // 2
+    line = max(1, size // 256)
+    hole = max(1, size // 160)
+    for y in range(size):
+        for x in range(size):
+            d = (stain[y][x] - 0.5) * 0.1 + (rng.random() - 0.5) * 0.04
+            if y % lift < line:
+                d -= 0.1
+            if x % panel < line:
+                d -= 0.05
+            if (y % lift - lift // 2) ** 2 + (x % (panel // 2) - panel // 4) ** 2 <= hole * hole:
+                d -= 0.18
+            _put(px, x, y, (base[0] + d, base[1] + d, base[2] + d))
+    return img
+
+
 def _normal_from_albedo(albedo: Image.Image, *, strength: float = 2.2) -> Image.Image:
     """Lightweight height-from-luminance normal map (Tier-2; replace with authored maps later)."""
     grey = albedo.convert("L")
@@ -216,6 +376,14 @@ _GENERATORS: dict[str, Callable[[random.Random, int], Image.Image]] = {
     "wood": _gen_wood,
     "steel": _gen_steel,
 }
+# Generators that take a base colour (``ProfileDef.tint``).
+_TINTED: dict[str, Callable[..., Image.Image]] = {
+    "cladding": _gen_cladding,
+    "paint": _gen_paint,
+    "weathered": _gen_weathered,
+    "grating": _gen_grating,
+    "formwork": _gen_formwork,
+}
 
 
 def _roughness_map(albedo: Image.Image, base: float, rng: random.Random) -> Image.Image:
@@ -234,6 +402,9 @@ def _roughness_map(albedo: Image.Image, base: float, rng: random.Random) -> Imag
 def generate_profile(profile: ProfileDef, *, size: int = SIZE) -> dict[str, str]:
     rng = random.Random(profile.seed)
     gen = _GENERATORS.get(profile.generator)
+    if gen is None and profile.generator in _TINTED:
+        tinted = _TINTED[profile.generator]
+        gen = lambda r, n: tinted(r, n, profile.tint)  # noqa: E731
     if gen is None:
         raise ValueError(f"Unknown generator {profile.generator!r}")
 
@@ -241,9 +412,9 @@ def generate_profile(profile: ProfileDef, *, size: int = SIZE) -> dict[str, str]
     out_dir.mkdir(parents=True, exist_ok=True)
 
     albedo = gen(rng, size)
-    if profile.generator == "steel":
+    if profile.generator in ("steel", "cladding", "grating"):
         normal = _normal_from_albedo(albedo, strength=1.8)
-    elif profile.generator in ("brick", "concrete", "wood"):
+    elif profile.generator in ("brick", "concrete", "wood", "formwork", "paint", "weathered"):
         normal = _normal_from_albedo(albedo, strength=1.6)
     else:
         normal = Image.new("RGB", (size, size), NORMAL_FLAT)

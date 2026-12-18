@@ -1,0 +1,189 @@
+// PK-1 process kit: common. Source of truth; run `python -m rust_engine_mcp.process_kits --write` after edits.
+// Pieces shared by several families. The first five are the SEI-6P Studio features.
+// Game sizes are what the engine draws (4 m bays); reference sizes are real units, kept for proportion.
+(
+    family: "common",
+    compression: 1.0,
+    pieces: [
+        // Starter features (SEI-6P): same ids as the Studio prop hints.
+        (
+            piece_id: "prop_vent",
+            families: ["common", "refinery", "chemical", "power", "metals", "logistics", "residential"],
+            footprint_bays: (1, 1),
+            game_height_m: 1.4,
+            reference_size_m: (1.2, 1.2, 1.4),
+            primitive: Group([
+                (shape: Box(w: 1.2, d: 1.2, h: 1.4), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: Some("prop_vent"),
+            ports: [],
+            outlets: [
+                (outlet_id: "vent", kind: "vent_heat", local_m: (2.0, 2.0, 1.4), particles_per_s: 2.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Roof,
+            material: Some("galvanized_steel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "stack_chimney_1u",
+            families: ["common", "refinery", "chemical", "power", "cement", "metals", "residential"],
+            footprint_bays: (1, 1),
+            game_height_m: 8.0,
+            reference_size_m: (1.2, 1.2, 8.0),
+            primitive: Group([
+                (shape: Stack(d: 1.2, h: 8.0), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: Some("stack_chimney_1u"),
+            ports: [],
+            outlets: [
+                (outlet_id: "stack", kind: "stack_smoke", local_m: (2.0, 2.0, 8.0), particles_per_s: 4.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Either,
+            material: Some("weathered_steel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "prop_tank",
+            families: ["common", "refinery", "chemical", "metals", "logistics"],
+            footprint_bays: (1, 1),
+            game_height_m: 3.0,
+            reference_size_m: (2.6, 2.6, 3.0),
+            primitive: Group([
+                (shape: Column(d: 2.6, h: 3.0, platforms: 0), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: Some("prop_tank"),
+            ports: [
+                (id: "out", kind: Pipe, local_m: (2.0, 0.6, 0.5), facing: South),
+            ],
+            outlets: [],
+            lights: [],
+            damage: Tank,
+            mount: Either,
+            material: Some("paint_white_vessel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "prop_transformer",
+            families: ["common", "refinery", "chemical", "power", "cement", "metals", "logistics"],
+            footprint_bays: (1, 1),
+            game_height_m: 2.6,
+            reference_size_m: (2.4, 1.8, 2.6),
+            primitive: Group([
+                (shape: Box(w: 2.4, d: 1.8, h: 2.6), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: Some("prop_transformer"),
+            ports: [
+                (id: "feed", kind: Power, local_m: (2.0, 2.0, 2.6), facing: Up),
+            ],
+            outlets: [],
+            lights: [],
+            damage: Building,
+            mount: Either,
+            material: Some("paint_grey_vessel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "prop_ac",
+            families: ["common", "residential", "logistics"],
+            footprint_bays: (1, 1),
+            game_height_m: 1.0,
+            reference_size_m: (1.4, 1.0, 1.0),
+            primitive: Group([
+                (shape: Box(w: 1.4, d: 1.0, h: 1.0), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: Some("prop_ac"),
+            ports: [],
+            outlets: [
+                (outlet_id: "ac", kind: "vent_heat", local_m: (2.0, 2.0, 1.0), particles_per_s: 1.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Roof,
+            material: Some("galvanized_steel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        // Mechanical-draft cooling tower, one fan per cell.
+        (
+            piece_id: "cooling_cells",
+            families: ["common", "refinery", "chemical", "power", "metals"],
+            footprint_bays: (2, 4),
+            game_height_m: 12.0,
+            reference_size_m: (14.0, 40.0, 14.0),
+            primitive: Group([
+                (shape: Box(w: 7.0, d: 15.0, h: 9.0), offset_m: (4.0, 8.0, 0.0)),
+                (shape: Column(d: 3.0, h: 3.0, platforms: 0), offset_m: (4.0, 2.5, 9.0)),
+                (shape: Column(d: 3.0, h: 3.0, platforms: 0), offset_m: (4.0, 6.2, 9.0)),
+                (shape: Column(d: 3.0, h: 3.0, platforms: 0), offset_m: (4.0, 9.8, 9.0)),
+                (shape: Column(d: 3.0, h: 3.0, platforms: 0), offset_m: (4.0, 13.5, 9.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "supply", kind: Pipe, local_m: (0.0, 8.0, 2.0), facing: West),
+                (id: "return", kind: Pipe, local_m: (8.0, 8.0, 2.0), facing: East),
+            ],
+            outlets: [
+                (outlet_id: "fan_0", kind: "cooling_vapour", local_m: (4.0, 2.5, 12.0), particles_per_s: 6.0),
+                (outlet_id: "fan_1", kind: "cooling_vapour", local_m: (4.0, 6.2, 12.0), particles_per_s: 6.0),
+                (outlet_id: "fan_2", kind: "cooling_vapour", local_m: (4.0, 9.8, 12.0), particles_per_s: 6.0),
+                (outlet_id: "fan_3", kind: "cooling_vapour", local_m: (4.0, 13.5, 12.0), particles_per_s: 6.0),
+            ],
+            lights: [],
+            damage: Building,
+            mount: Ground,
+            material: Some("galvanized_steel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        // Keep a clear ring; recipes set the radius.
+        (
+            piece_id: "flare_stack",
+            families: ["common", "refinery", "chemical", "oil_well"],
+            footprint_bays: (1, 1),
+            game_height_m: 45.0,
+            reference_size_m: (1.2, 1.2, 90.0),
+            primitive: Group([
+                (shape: Stack(d: 0.8, h: 45.0), offset_m: (2.0, 2.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "relief", kind: Pipe, local_m: (2.0, 2.0, 1.0), facing: West),
+            ],
+            outlets: [
+                (outlet_id: "flare", kind: "flare", local_m: (2.0, 2.0, 45.0), particles_per_s: 4.0),
+            ],
+            lights: [
+                (kind: Beacon, local_m: (2.0, 2.0, 45.0)),
+            ],
+            damage: OpenFrame,
+            mount: Ground,
+            material: Some("weathered_steel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+        (
+            piece_id: "pump_house",
+            families: ["common", "refinery", "chemical", "oil_well", "power"],
+            footprint_bays: (1, 2),
+            game_height_m: 4.0,
+            reference_size_m: (6.0, 12.0, 5.0),
+            primitive: Group([
+                (shape: Box(w: 3.5, d: 7.0, h: 4.0), offset_m: (2.0, 4.0, 0.0)),
+            ]),
+            module_id: None,
+            ports: [
+                (id: "in", kind: Pipe, local_m: (0.0, 4.0, 1.0), facing: West),
+                (id: "out", kind: Pipe, local_m: (4.0, 4.0, 1.0), facing: East),
+            ],
+            outlets: [],
+            lights: [],
+            damage: Building,
+            mount: Ground,
+            material: Some("steel_panel_01"),
+            trim_material: Some("steel_grating_01"),
+        ),
+    ],
+    recipes: [
+    ],
+)

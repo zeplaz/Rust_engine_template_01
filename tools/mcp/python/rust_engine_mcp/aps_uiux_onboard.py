@@ -19,7 +19,7 @@ ONBOARDING_INTRO = (
     "the Next step line up top always tells you what to do."
 )
 ONBOARDING_STEPS: tuple[tuple[str, str], ...] = (
-    ("Catalog", "Pick a building module to start from."),
+    ("Parts", "Pick a building part (wall, roof, door, prop) to start from."),
     ("Materials", "Choose or make the surfaces it is built from."),
     ("Effects", "Browse EffectSpecs, check preview honesty, assign to scenario markers."),
     ("Assembly", "Combine module + materials into one saved building."),

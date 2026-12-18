@@ -1,0 +1,11 @@
+{
+  "profile_id": "paint_grey_vessel_01",
+  "seed": 51003,
+  "generator": "paint",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/paint_grey_vessel_01/albedo.png",
+    "normal": "assets/materials/textures/paint_grey_vessel_01/normal.png",
+    "roughness": "assets/materials/textures/paint_grey_vessel_01/roughness.png"
+  }
+}

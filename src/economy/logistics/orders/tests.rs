@@ -1781,3 +1781,65 @@ fn loaded_truck_gives_up_a_trip_whose_road_broke_and_serves_a_reachable_order() 
     }
     assert_eq!(sim.orders[&reachable].stats.delivered, 10, "freed truck works the open road");
 }
+
+/// Site priority 1..=15: a high site draws more of the fleet, a low one still gets trucks.
+#[test]
+fn site_priority_spreads_fleet_by_curve() {
+    let (mut sim, d) = world();
+    for _ in 0..10 {
+        truck(&mut sim, OwnerId::PLAYER, 10);
+    }
+    stock(&mut sim, DEPOT, cement(), 100_000);
+    let high = run(&mut sim, cement(), SITE, 10_000);
+    let low = run(&mut sim, cement(), FRONT, 10_000);
+    ok(sim.apply(LogisticsOrderCommand::SetSitePriority { site: SITE, priority: 15 }));
+    ok(sim.apply(LogisticsOrderCommand::SetSitePriority { site: FRONT, priority: 4 }));
+    sim.tick(&d);
+    let (h, l) = (sim.vehicles_on(high), sim.vehicles_on(low));
+    assert_eq!(h + l, 10, "every truck works");
+    assert!(h > l, "priority 15 site gets more trucks: {h} vs {l}");
+    assert!(l >= 1, "priority 4 site still gets a truck");
+    assert_eq!(sim.site_priority(SITE), 15);
+}
+
+#[test]
+fn site_priority_clamps_resets_and_rejects_unknown_site() {
+    let (mut sim, _) = world();
+    ok(sim.apply(LogisticsOrderCommand::SetSitePriority { site: SITE, priority: 99 }));
+    assert_eq!(sim.site_priority(SITE), SITE_PRIORITY_MAX);
+    ok(sim.apply(LogisticsOrderCommand::SetSitePriority { site: SITE, priority: SITE_PRIORITY_DEFAULT }));
+    assert!(sim.site_priority.is_empty(), "default is not stored");
+    assert!(matches!(
+        sim.apply(LogisticsOrderCommand::SetSitePriority { site: SiteId(99), priority: 3 }),
+        CommandOutcome::Rejected(_)
+    ));
+    ok(sim.apply(LogisticsOrderCommand::SetSitePriority { site: SITE, priority: 2 }));
+    ok(sim.apply(LogisticsOrderCommand::RemoveSite { site: SITE }));
+    assert!(sim.site_priority.is_empty(), "removed site drops its priority");
+}
+
+#[test]
+fn site_priority_share_curve_is_monotonic_and_centred() {
+    assert_eq!(site_priority_share(SITE_PRIORITY_DEFAULT), 100);
+    for p in SITE_PRIORITY_MIN..SITE_PRIORITY_MAX {
+        assert!(site_priority_share(p + 1) > site_priority_share(p));
+    }
+    assert_eq!(site_priority_share(0), site_priority_share(1));
+}
+
+/// One truck freeing up trip after trip: the curve still holds across ticks (high gets most
+/// trips, low is not shut out).
+#[test]
+fn site_priority_spreads_a_single_truck_over_time() {
+    let (mut sim, d) = world();
+    truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 100_000);
+    let high = run(&mut sim, cement(), SITE, 10_000);
+    let low = run(&mut sim, cement(), FRONT, 10_000);
+    ok(sim.apply(LogisticsOrderCommand::SetSitePriority { site: SITE, priority: 15 }));
+    ok(sim.apply(LogisticsOrderCommand::SetSitePriority { site: FRONT, priority: 4 }));
+    step(&mut sim, &d, 3_000);
+    let (h, l) = (sim.orders[&high].stats.trips_done, sim.orders[&low].stats.trips_done);
+    assert!(l >= 1, "low site still served: {h} vs {l}");
+    assert!(h >= 2 * l, "high site gets most trips: {h} vs {l}");
+}

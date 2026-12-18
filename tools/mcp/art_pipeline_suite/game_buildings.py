@@ -29,7 +29,8 @@ STEPS = (
      "art reaches the game by promotion (card APS-PROMO-MASK), which is not automatic yet."),
 )
 GROUPS = (
-    ("Identity", (("asset_name", "Name"), ("description", "Description"), ("segment", "Segment"))),
+    ("Identity", (("asset_name", "Name"), ("description", "Description"), ("segment", "Segment"),
+                  ("library_subcategory", "Menu placement"), ("library_visibility", "Shown to"))),
     ("Footprint and build", (("building_size_x", "Width · tiles"), ("building_size_y", "Depth · tiles"),
                              ("building_height", "Storeys"), ("construction_cost", "Build cost"))),
     ("Power", (("power_consumption", "Draws · units"), ("power_generation", "Generates · MW"),
@@ -67,7 +68,7 @@ class GameBuildingsPage:
         BG, CARD, MUTED = self.t["BG"], self.t["CARD"], self.t["MUTED"]
         head = tk.Frame(page, bg=BG)
         head.pack(fill="x", pady=(0, 8))
-        label(head, "Game buildings", size=20, bold=True).pack(side="left")
+        label(head, "Roles · game buildings", size=20, bold=True).pack(side="left")
         new = button(head, "+  New game building", self.start_new, primary=True)
         new.pack(side="right")
         bind_aps_tooltip(new, "studio_gb_new")
@@ -86,7 +87,7 @@ class GameBuildingsPage:
         body.pack(fill="both", expand=True)
         left = tk.Frame(body, bg=CARD, padx=10, pady=10)
         left.pack(side="left", fill="y")
-        label(left, "Catalog", bold=True).pack(fill="x")
+        label(left, "Roles", bold=True).pack(fill="x")
         self.search = tk.StringVar(self.lab)
         entry = ttk.Entry(left, textvariable=self.search, width=34)
         entry.pack(fill="x", pady=(4, 6))

@@ -111,7 +111,7 @@ mod tests {
     use crate::economy::logistics::routes::TruckRoute;
 
     fn site(id: u32, role: SiteRole) -> SiteRow {
-        SiteRow { id: SiteId(id), name: String::new(), owner: OwnerId(0), role, world_xz: [0.0, 0.0], tile: [0, 0], stock: vec![] }
+        SiteRow { priority: 8, id: SiteId(id), name: String::new(), owner: OwnerId(0), role, world_xz: [0.0, 0.0], tile: [0, 0], stock: vec![] }
     }
 
     fn line(id: u32, source: u32, sink: u32) -> OrderRow {

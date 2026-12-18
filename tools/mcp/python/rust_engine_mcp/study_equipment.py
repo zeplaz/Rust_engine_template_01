@@ -1,0 +1,451 @@
+"""PK-2 Studio process equipment: palette, placement, review, package export and preview quads.
+
+Placed pieces live on ``Study.equipment`` as ``(x, y, piece_id, turn)``: the bay of the rotated
+footprint's upper-left corner and clockwise quarter turns seen from above (+x right, +y toward
+the street). Piece records come from the PK-1 kit library (``process_kits``); this module never
+invents sizes. Package rows follow the adopted PK-0 contract.
+"""
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from . import process_kits
+from .paths import repo_root
+from .study_geometry import SIDES, _box, _round_body, entrance_sides
+
+BRUSH_PREFIX = "Equip:"
+BAY_M, STOREY_M = 4.0, 3.0
+FACING_TURN = ("North", "East", "South", "West")
+ACRONYMS = {"cdu": "CDU", "vdu": "VDU", "fcc": "FCC", "hrsg": "HRSG", "gt": "GT", "ac": "AC", "1u": ""}
+OUTLET_COLOURS = {
+    "stack_smoke": [0.34, 0.35, 0.37, 1.0],
+    "pipe_steam": [0.86, 0.9, 0.94, 1.0],
+    "cooling_vapour": [0.9, 0.92, 0.95, 1.0],
+    "vent_heat": [0.82, 0.68, 0.42, 1.0],
+    "flare": [1.0, 0.55, 0.2, 1.0],
+}
+# The five SEI-6P features keep their own brushes; the game draws them from prop_hint today.
+STARTER_PIECES = {"prop_vent": "Vent", "stack_chimney_1u": "Smokestack", "prop_tank": "Tank",
+                  "prop_transformer": "Transformer", "prop_ac": "AC"}
+
+
+@lru_cache(maxsize=4)
+def _library(stamp: tuple) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    kits = process_kits.load_kits()
+    pieces = {p["piece_id"]: p for kit in kits.values() for p in kit["pieces"]}
+    return kits, pieces
+
+
+def library() -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """(kits by family, pieces by id); reloads when a kit file changes."""
+    files = process_kits.kit_files()
+    return _library(tuple((p.name, p.stat().st_mtime_ns) for p in files))
+
+
+def piece_label(piece_id: str) -> str:
+    words = [ACRONYMS.get(w, w) for w in piece_id.split("_") if w != "prop"]
+    text = " ".join(w for w in words if w)
+    return text[:1].upper() + text[1:]
+
+
+def family_for(catalog_id: str) -> str | None:
+    kits, _ = library()
+    for fam, kit in kits.items():
+        for recipe in kit["recipes"]:
+            if recipe["target"] == {"Catalog": catalog_id}:
+                return fam
+    return None
+
+
+def recipe_for(catalog_id: str, family: str | None = None) -> dict[str, Any] | None:
+    kits, _ = library()
+    for kit in kits.values():
+        for recipe in kit["recipes"]:
+            if recipe["target"] == {"Catalog": catalog_id}:
+                return recipe
+    if family:
+        recipes = kits.get(family, {}).get("recipes", [])
+        return recipes[0] if len(recipes) == 1 else None
+    return None
+
+
+def families() -> list[str]:
+    kits, _ = library()
+    return [f for f in kits if f != "common"]
+
+
+def palette(catalog_id: str = "", family: str | None = None) -> list[tuple[str, list[str]]]:
+    """Groups of piece ids for the picker: required units, optional units, then the rest of the family.
+
+    ``family`` overrides the catalog row's family (a design with no catalog row picks one).
+    The five starter features are left out: they keep their own brushes.
+    """
+    _, pieces = library()
+    fam = family or family_for(catalog_id)
+    if fam is None:
+        return []
+    recipe = recipe_for(catalog_id, fam)
+    groups: list[tuple[str, list[str]]] = []
+    seen: set[str] = set()
+    if recipe:
+        for title, units in (("Required", recipe["required"]), ("Optional", recipe["optional"])):
+            ids = [p for u in units for p in u["pieces"] if p not in seen and p not in STARTER_PIECES]
+            seen.update(ids)
+            if ids:
+                groups.append((title, ids))
+    rest = [pid for pid, p in pieces.items() if fam in p["families"] and pid not in seen and pid not in STARTER_PIECES]
+    if rest:
+        groups.append(("More pieces" if groups else "Pieces", rest))
+    return groups
+
+
+def footprint(piece: dict[str, Any], turn: int) -> tuple[int, int]:
+    w, d = piece["footprint_bays"]
+    return (d, w) if turn % 2 else (w, d)
+
+
+def cells(piece: dict[str, Any], x: int, y: int, turn: int) -> list[tuple[int, int]]:
+    w, d = footprint(piece, turn)
+    return [(x + i, y + j) for j in range(d) for i in range(w)]
+
+
+def rotate_point(piece: dict[str, Any], lx: float, ly: float, turn: int) -> tuple[float, float]:
+    """Kit-local metres -> rotated local metres inside the rotated footprint (clockwise turns)."""
+    w, d = (v * BAY_M for v in piece["footprint_bays"])
+    for _ in range(turn % 4):
+        lx, ly = d - ly, lx
+        w, d = d, w
+    return lx, ly
+
+
+def rotate_facing(facing: str, turn: int) -> str:
+    if facing == "Up":
+        return facing
+    return FACING_TURN[(FACING_TURN.index(facing) + turn) % 4]
+
+
+def _others(study, skip_index: int | None = None):
+    _, pieces = library()
+    taken: dict[tuple[int, int], str] = {}
+    for i, (x, y, pid, turn) in enumerate(study.equipment):
+        if i == skip_index or pid not in pieces:
+            continue
+        for c in cells(pieces[pid], x, y, turn):
+            taken[c] = pid
+    return taken
+
+
+def door_approaches(study, heights=None) -> set[tuple[int, int]]:
+    """The open bay in front of every entrance. Equipment never stands there."""
+    from dataclasses import asdict
+
+    heights = heights or study.heights()
+    return {(x + SIDES[face][0], y + SIDES[face][1]) for (x, y), face in entrance_sides(heights, asdict(study)).items()}
+
+
+def placement_problem(study, x: int, y: int, piece_id: str, turn: int, skip_index: int | None = None) -> str | None:
+    """Why this piece cannot stand here, in plain words, or None when it can."""
+    _, pieces = library()
+    piece = pieces.get(piece_id)
+    if piece is None:
+        return f"{piece_id} is not in the kit library."
+    heights = study.heights()
+    covered = cells(piece, x, y, turn)
+    w, d = footprint(piece, turn)
+    name = piece_label(piece_id)
+    if any(not (0 <= cx < study.width and 0 <= cy < study.depth) for cx, cy in covered):
+        return f"{name} needs {w} × {d} bays from here and runs off the plot."
+    taken = _others(study, skip_index)
+    clash = next((taken[c] for c in covered if c in taken), None)
+    if clash:
+        return f"{name} overlaps {piece_label(clash)}."
+    built = [heights.get(c, 0) for c in covered]
+    mount = piece["mount"]
+    on_roof = all(built)
+    on_ground = not any(built)
+    if mount == "Ground" and not on_ground:
+        return f"{name} stands on open ground. Pick open bays or remove floors first."
+    if mount == "Roof" and not on_roof:
+        return f"{name} goes on a roof. Every bay under it needs floors."
+    if mount == "Either" and not (on_roof or on_ground):
+        return f"{name} cannot straddle a roof edge. Put it all on the roof or all on the ground."
+    if on_roof and len(set(built)) > 1:
+        return f"{name} needs a flat roof: every bay under it at the same height."
+    if on_roof:
+        features = {(fx, fy) for fx, fy, _ in study.features}
+        if any(c in features for c in covered):
+            return f"{name} overlaps painted equipment on the roof."
+    if on_ground and any(c in door_approaches(study, heights) for c in covered):
+        return f"{name} would block a door. Keep the bay in front of each entrance clear."
+    return None
+
+
+def place(study, x: int, y: int, piece_id: str, turn: int = 0, remove: bool = False, finish: str | None = None):
+    """Add a piece with its corner at (x, y), or remove the piece covering (x, y).
+
+    ``finish`` is a material profile that replaces the kit's body material (None = kit default).
+    """
+    from dataclasses import replace
+
+    _, pieces = library()
+    if remove:
+        keep = tuple(row for row in study.equipment
+                     if row[2] not in pieces or (x, y) not in cells(pieces[row[2]], row[0], row[1], row[3]))
+        kept = {(r[0], r[1], r[2]) for r in keep}
+        return replace(study, equipment=keep, finishes=tuple(f for f in study.finishes if f[:3] in kept))
+    problem = placement_problem(study, x, y, piece_id, turn % 4)
+    if problem:
+        raise ValueError(problem)
+    if finish is not None and finish not in finish_choices():
+        raise ValueError(f"{finish} is not an equipment finish.")
+    study = replace(study, equipment=tuple(sorted((*study.equipment, (x, y, piece_id, turn % 4)))))
+    return set_finish(study, x, y, piece_id, finish)
+
+
+def finish_for(study, x: int, y: int, piece_id: str) -> str | None:
+    """The finish override on a placed piece, or None for the kit default."""
+    return next((f[3] for f in study.finishes if f[:3] == (x, y, piece_id)), None)
+
+
+def set_finish(study, x: int, y: int, piece_id: str, finish: str | None):
+    """Set or clear (None) the finish override of the piece placed at (x, y)."""
+    from dataclasses import replace
+
+    rows = tuple(f for f in study.finishes if f[:3] != (x, y, piece_id))
+    if finish is not None:
+        if finish not in finish_choices():
+            raise ValueError(f"{finish} is not an equipment finish.")
+        rows = tuple(sorted((*rows, (x, y, piece_id, finish))))
+    return replace(study, finishes=rows)
+
+
+def finish_choices() -> list[str]:
+    """Textured material profiles a piece may wear: equipment finishes first, then the rest."""
+    from .material_textures import EQUIPMENT_FINISHES
+
+    known = process_kits.finishes()
+    return [m for m in EQUIPMENT_FINISHES if m in known] + sorted(known - set(EQUIPMENT_FINISHES))
+
+
+def finish_label(material: str | None) -> str:
+    if not material:
+        return "Kit default"
+    words = [w for w in material.split("_") if not w.isdigit()]
+    return " ".join(words).capitalize()
+
+
+@lru_cache(maxsize=64)
+def finish_rgb(material: str | None) -> tuple[int, int, int]:
+    """Mean albedo colour of a finish, for plan blocks and the shaded preview."""
+    from PIL import Image
+
+    if not material:
+        return (150, 156, 160)
+    path = repo_root() / "assets/materials/textures" / material / "albedo.png"
+    try:
+        with Image.open(path) as im:
+            return tuple(im.convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0)))
+    except OSError:
+        return (150, 156, 160)
+
+
+def move(study, index: int, x: int, y: int):
+    """Move placed piece ``index`` so its corner sits at (x, y); same turn, same rules as placing."""
+    from dataclasses import replace
+
+    old = study.equipment[index]
+    problem = placement_problem(study, x, y, old[2], old[3], skip_index=index)
+    if problem:
+        raise ValueError(problem)
+    rows = list(study.equipment)
+    rows[index] = (x, y, old[2], old[3])
+    finishes = tuple(sorted((x, y, f[2], f[3]) if f[:3] == old[:3] else f for f in study.finishes))
+    return replace(study, equipment=tuple(sorted(rows)), finishes=finishes)
+
+
+def piece_at(study, x: int, y: int) -> tuple[int, tuple] | None:
+    _, pieces = library()
+    for i, row in enumerate(study.equipment):
+        if row[2] in pieces and (x, y) in cells(pieces[row[2]], row[0], row[1], row[3]):
+            return i, row
+    return None
+
+
+def review(study) -> list[dict[str, Any]]:
+    """Placed pieces that no longer fit (floors changed, door moved, kit edited), with the reason."""
+    out = []
+    for i, (x, y, pid, turn) in enumerate(study.equipment):
+        problem = placement_problem(study, x, y, pid, turn, skip_index=i)
+        if problem:
+            out.append(dict(x=x, y=y, piece_id=pid, turn=turn, reason=problem))
+    return out
+
+
+def _base_m(study, piece, x, y, turn, heights) -> float:
+    built = [heights.get(c, 0) for c in cells(piece, x, y, turn)]
+    return STOREY_M * max(built) if all(built) else 0.0
+
+
+def export_rows(study, prop_modules: dict[str, str]) -> list[dict[str, Any]]:
+    """Package ``equipment`` rows (PK-0): placed pieces that fit, plus the five painted features.
+
+    Painted features also keep ``prop_hint`` on their cell so the game draws them before PK-5.
+    """
+    heights = study.heights()
+    bad = {(r["x"], r["y"], r["piece_id"]) for r in review(study)}
+    rows = [dict(piece_id=pid, x=x, y=y, turn=turn, variant=None, material=finish_for(study, x, y, pid))
+            for x, y, pid, turn in study.equipment if (x, y, pid) not in bad]
+    for x, y, kind in study.features:
+        if kind in prop_modules and (x, y) in heights:
+            rows.append(dict(piece_id=prop_modules[kind], x=x, y=y, turn=0, variant=None, material=None))
+    return sorted(rows, key=lambda r: (r["y"], r["x"], r["piece_id"]))
+
+
+def export_outlets(study) -> list[dict[str, Any]]:
+    """Kit outlets of placed pieces in package local metres (X, Y up, Z), rotated once."""
+    _, pieces = library()
+    heights = study.heights()
+    bad = {(r["x"], r["y"], r["piece_id"]) for r in review(study)}
+    out = []
+    for x, y, pid, turn in sorted(study.equipment):
+        if (x, y, pid) in bad or pid not in pieces:
+            continue
+        piece = pieces[pid]
+        base = _base_m(study, piece, x, y, turn, heights)
+        for o in piece.get("outlets", []):
+            lx, ly = rotate_point(piece, o["local_m"][0], o["local_m"][1], turn)
+            out.append(dict(outlet_id=f"{pid}_{x:02d}_{y:02d}_{o['outlet_id']}", kind=o["kind"],
+                            local_m=[round(BAY_M * x + lx, 3), round(base + o["local_m"][2], 3), round(BAY_M * y + ly, 3)],
+                            particles_per_s=o["particles_per_s"], color_srgba=OUTLET_COLOURS[o["kind"]]))
+    return out
+
+
+def summary(study) -> dict[str, Any]:
+    """Required and optional units present for the design's catalog row."""
+    _, pieces = library()
+    recipe = recipe_for(study.catalog_id) if study.catalog_id else None
+    placed = {pid for _, _, pid, _ in study.equipment} | {
+        m for _, _, k in study.features for m, f in STARTER_PIECES.items() if f == k}
+    if recipe is None:
+        return dict(recipe=None, missing=[], present=[], optional=[])
+    missing = [u["name"] for u in recipe["required"] if not placed & set(u["pieces"])]
+    present = [u["name"] for u in recipe["required"] if placed & set(u["pieces"])]
+    optional = [u["name"] for u in recipe["optional"] if placed & set(u["pieces"])]
+    return dict(recipe=recipe["target"], missing=missing, present=present, optional=optional)
+
+
+# ------------------------------------------------------------------ preview geometry
+
+def _cylinder(mat, cx, cy, z, r, h, taper=1.0):
+    yield from _round_body(mat, cx, cy, z, r, h, taper)
+
+
+def _drum(mat, cx, cy, z, d, length, along_x):
+    r = d / 2.0
+    ring = [(math.cos(i * math.pi / 6) * r, math.sin(i * math.pi / 6) * r) for i in range(12)]
+    half = length / 2.0
+    def at(u, a, b):
+        return (cx + u, cy + a, z + r + b) if along_x else (cx + a, cy + u, z + r + b)
+    for i in range(12):
+        (a0, b0), (a1, b1) = ring[i - 1], ring[i]
+        yield mat, [at(-half, a0, b0), at(-half, a1, b1), at(half, a1, b1), at(half, a0, b0)]
+    for end in (-half, half):
+        for i in range(0, 12, 2):
+            yield mat, [at(end, 0, 0), at(end, *ring[i - 1]), at(end, *ring[i]), at(end, *ring[(i + 1) % 12])]
+
+
+def _lattice(cx, cy, z, w, d, h):
+    t = 0.3
+    for px, py in ((cx - w / 2, cy - d / 2), (cx + w / 2 - t, cy - d / 2), (cx - w / 2, cy + d / 2 - t), (cx + w / 2 - t, cy + d / 2 - t)):
+        yield from _box(1, px, py, z, t, t, h)
+    level = 0.0
+    while level <= h:
+        top = min(level, h - t)
+        yield from _box(2, cx - w / 2, cy - d / 2, z + top, w, t, t)
+        yield from _box(2, cx - w / 2, cy + d / 2 - t, z + top, w, t, t)
+        yield from _box(2, cx - w / 2, cy - d / 2, z + top, t, d, t)
+        yield from _box(2, cx + w / 2 - t, cy - d / 2, z + top, t, d, t)
+        level += 6.0
+
+
+def _shape_quads(shape, cx, cy, z, turn):
+    """Quads for one primitive centred at (cx, cy) in Blender X/Y, base at z."""
+    name, body = next(iter(shape.items()))
+    odd = turn % 2 == 1
+    if name in ("Column", "Stack"):
+        r = body["d"] / 2.0
+        yield from _cylinder(1, cx, cy, z, r, body["h"], 0.92 if name == "Stack" else 1.0)
+        n = int(body.get("platforms", 0))
+        for k in range(1, n + 1):
+            yield from _cylinder(2, cx, cy, z + body["h"] * k / (n + 1), r * 1.3, 0.2)
+    elif name == "Cone":
+        top = body.get("top_d", 0.0) or body["d"] * 0.05
+        yield from _cylinder(1, cx, cy, z, body["d"] / 2.0, body["h"], top / body["d"])
+    elif name == "Dome":
+        r, h = body["d"] / 2.0, body["h"]
+        for k in range(3):
+            lo, hi = math.cos(math.pi / 2 * k / 3), math.cos(math.pi / 2 * (k + 1) / 3)
+            yield from _cylinder(1, cx, cy, z + h * k / 3, r * lo, h / 3, max(hi, 0.05) / lo)
+    elif name == "Sphere":
+        r, legs = body["d"] / 2.0, body.get("legs_m", 0.0)
+        for k in range(-3, 3):
+            a, b = math.pi / 2 * k / 3, math.pi / 2 * (k + 1) / 3
+            lo, hi = max(math.cos(a), 0.05), max(math.cos(b), 0.05)
+            yield from _cylinder(1, cx, cy, z + legs + r + r * math.sin(a), r * lo, r * (math.sin(b) - math.sin(a)), hi / lo)
+        if legs:
+            for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                yield from _box(2, cx + dx * r * 0.6 - 0.15, cy + dy * r * 0.6 - 0.15, z, 0.3, 0.3, legs + r)
+    elif name == "Drum":
+        along_x = (body.get("axis", "X") == "X") != odd
+        yield from _drum(1, cx, cy, z + body.get("lift_m", 0.0), body["d"], body["l"], along_x)
+        if body.get("lift_m", 0.0) > 0:
+            for u in (-0.3, 0.3):
+                ox, oy = (u * body["l"], 0.0) if along_x else (0.0, u * body["l"])
+                yield from _box(2, cx + ox - 0.3, cy + oy - 0.3, z, 0.6, 0.6, body["lift_m"] + body["d"] / 2)
+    elif name in ("Box", "Lattice"):
+        w, d = (body["d"], body["w"]) if odd else (body["w"], body["d"])
+        if name == "Box":
+            yield from _box(1, cx - w / 2, cy - d / 2, z, w, d, body["h"])
+        else:
+            yield from _lattice(cx, cy, z, w, d, body["h"])
+
+
+def piece_quads(piece, x: int, y: int, turn: int, base_m: float, finish: str | bool | None = None):
+    """Blender Z-up quads (material, corners) for one placed piece, from its primitive recipe.
+
+    Material is 1 (body) or 2 (trim). With ``finish`` it is the finish id instead: a string replaces
+    the kit body material, ``True`` keeps the kit's own (part material, else body; trim for trim).
+    """
+    for part in piece["primitive"]["Group"]:
+        lx, ly, lz = part["offset_m"]
+        rx, ry = rotate_point(piece, lx, ly, turn)
+        quads = _shape_quads(part["shape"], BAY_M * x + rx, -(BAY_M * y + ry), base_m + lz, turn)
+        if finish is None or finish is False:
+            yield from quads
+            continue
+        body = part.get("material") or (finish if isinstance(finish, str) else None) or piece.get("material")
+        trim = piece.get("trim_material")
+        for mat, quad in quads:
+            yield (body if mat == 1 else trim) or mat, quad
+
+
+def equipment_quads(rules: dict[str, Any], heights: dict[tuple[int, int], int]):
+    """Quads for every placed piece in a study's rules (``asdict(study)``)."""
+    try:
+        _, pieces = library()
+    except (OSError, process_kits.KitError):
+        return
+    for x, y, pid, turn in rules.get("equipment", ()):
+        piece = pieces.get(pid)
+        if piece is None:
+            continue
+        built = [heights.get(c, 0) for c in cells(piece, x, y, turn)]
+        base = STOREY_M * max(built) if all(built) else 0.0
+        yield from piece_quads(piece, x, y, turn, base)
+
+
+def kit_dir() -> Path:
+    return repo_root() / process_kits.KIT_DIR

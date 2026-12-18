@@ -1,5 +1,6 @@
 //! Shared geometry for picking and the site mesh. Local coordinates are 4 m bays.
-use super::super::studio_package::{yard_hash, Bay, PropKind, PropModule, YardCell, YardFill};
+use super::super::equipment_kits::{self, Damage};
+use super::super::studio_package::{yard_hash, Bay, PlacedPiece, PropKind, PropModule, YardCell, YardFill};
 use super::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -7,6 +8,8 @@ pub(super) struct Facade<'a> {
     pub package: &'a StudioPackage,
     /// Prop hint -> registry module (book-wide); a missing hint draws the proxy look.
     props: &'a BTreeMap<String, PropModule>,
+    /// PK-9 finish id -> atlas slot (book-wide); a missing finish draws a flat colour.
+    finishes: &'a BTreeMap<String, [Vec2; 4]>,
     origin: Vec2,
     turns: u8,
     mirror: bool,
@@ -44,6 +47,55 @@ fn proxy_rgb(kind: PropKind) -> [f32; 3] {
         PropKind::Transformer => [0.42, 0.45, 0.4],
         PropKind::Ac => [0.72, 0.73, 0.72],
         PropKind::Generic => [0.5, 0.5, 0.5],
+    }
+}
+/// Metres covered by one finish tile (the generator draws 4 m x 4 m).
+const FINISH_TILE_M: f32 = 4.0;
+/// Point inside an atlas slot: `s` along (0 left .. 1 right), `t` up (0 bottom .. 1 top).
+fn slot_uv(slot: &[Vec2; 4], s: f32, t: f32) -> Vec2 {
+    Vec2::new(slot[0].x + (slot[1].x - slot[0].x) * s, slot[0].y + (slot[3].y - slot[0].y) * t)
+}
+/// Quads tiling one face at [`FINISH_TILE_M`]: `corner(a, b)` maps face metres to a world point.
+fn tile_face(buf: &mut MeshBuf, len_a: f32, len_b: f32, n: Vec3, slot: &[Vec2; 4], c: [f32; 4], corner: impl Fn(f32, f32) -> Vec3) {
+    let steps = |len: f32| (len / FINISH_TILE_M).ceil().clamp(1., 64.) as u32;
+    let (na, nb) = (steps(len_a), steps(len_b));
+    for i in 0..na {
+        let (a0, a1) = (i as f32 * FINISH_TILE_M, ((i + 1) as f32 * FINISH_TILE_M).min(len_a));
+        for j in 0..nb {
+            let (b0, b1) = (j as f32 * FINISH_TILE_M, ((j + 1) as f32 * FINISH_TILE_M).min(len_b));
+            let (s1, t1) = ((a1 - a0) / FINISH_TILE_M, (b1 - b0) / FINISH_TILE_M);
+            buf.quad(
+                [corner(a0, b0), corner(a1, b0), corner(a1, b1), corner(a0, b1)],
+                n,
+                [slot_uv(slot, 0., 0.), slot_uv(slot, s1, 0.), slot_uv(slot, s1, t1), slot_uv(slot, 0., t1)],
+                c,
+            );
+        }
+    }
+}
+/// Open box (no bottom) textured with a finish slot repeating every 4 m. `lo`/`hi` are tactical
+/// corners in tiles, `z0`/`z1` display heights and `h_m` the height in metres.
+fn textured_box(buf: &mut MeshBuf, lo: Vec2, hi: Vec2, z0: f32, z1: f32, h_m: f32, slot: &[Vec2; 4], dim: f32) {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let (w_m, d_m) = ((hi.x - lo.x) / TILE_PER_M, (hi.y - lo.y) / TILE_PER_M);
+    let (top, side_x, side_y) = (shade([1.; 3], dim, 1.), shade([1.; 3], dim * 0.85, 1.), shade([1.; 3], dim * 0.72, 1.));
+    let at = |x: f32, y: f32, z: f32| p3(x, y, z);
+    let mx = |m: f32| lo.x + m * TILE_PER_M;
+    let my = |m: f32| lo.y + m * TILE_PER_M;
+    let mz = |m: f32| z0 + (z1 - z0) * (m / h_m.max(1e-3));
+    tile_face(buf, w_m, d_m, Vec3::Y, slot, top, |a, b| at(mx(a), my(b), z1));
+    tile_face(buf, w_m, h_m, Vec3::NEG_Z, slot, side_y, |a, b| at(mx(a), hi.y, mz(b)));
+    tile_face(buf, w_m, h_m, Vec3::Z, slot, side_y, |a, b| at(mx(w_m - a), lo.y, mz(b)));
+    tile_face(buf, d_m, h_m, Vec3::X, slot, side_x, |a, b| at(hi.x, my(d_m - a), mz(b)));
+    tile_face(buf, d_m, h_m, Vec3::NEG_X, slot, side_x, |a, b| at(lo.x, my(a), mz(b)));
+}
+/// Body colour of a kit piece with no resolved module, by its damage class.
+fn kit_rgb(damage: Damage) -> [f32; 3] {
+    match damage {
+        Damage::PressureVessel => [0.62, 0.64, 0.66],
+        Damage::Tank => [0.72, 0.72, 0.68],
+        Damage::OpenFrame => [0.46, 0.43, 0.38],
+        Damage::Building => [0.55, 0.55, 0.52],
     }
 }
 /// One box of a prop: centre offset and half extents in metres (local bay frame), height span
@@ -127,6 +179,7 @@ impl<'a> Facade<'a> {
         Some(Self {
             package,
             props: &book.prop_modules,
+            finishes: &book.finishes,
             atlas_side: book.atlas_side,
             origin: min.as_vec2(),
             turns,
@@ -260,8 +313,10 @@ impl<'a> Facade<'a> {
             .get(hint)
             .and_then(|m| m.rgb)
             .unwrap_or_else(|| proxy_rgb(kind));
-        let roof = self.top(b);
-        let (cx, cy) = (b.x as f32 + 0.5, b.y as f32 + 0.5);
+        self.draw_prop_at(buf, b.x as f32 + 0.5, b.y as f32 + 0.5, self.top(b), kind, body, dim);
+    }
+    /// A starter silhouette centred on local bay point `(cx, cy)` with its base at `roof`.
+    fn draw_prop_at(&self, buf: &mut MeshBuf, cx: f32, cy: f32, roof: f32, kind: PropKind, body: [f32; 3], dim: f32) {
         for ([dx, dy], [hx, hy], [lo_m, hi_m], is_body) in prop_parts(kind) {
             let (lo, hi) = self.rect(
                 cx + (dx - hx) / BAY_M,
@@ -284,6 +339,55 @@ impl<'a> Facade<'a> {
                 hi.y,
                 roof + lo_m * self.upm,
                 roof + hi_m * self.upm,
+                shade(rgb, dim, 1.),
+                shade(rgb, dim * 0.8, 1.),
+            );
+        }
+    }
+    /// PK-5: one placed kit piece. Base is the roof when every bay under it is built to one
+    /// height, else grade. The five starter pieces keep their prop silhouettes; every other piece
+    /// draws its primitive recipe as boxes. Body colour: resolved module, else damage class.
+    fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>, dim: f32) {
+        let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
+        let under: Vec<u32> = (0..d)
+            .flat_map(|j| (0..w).map(move |i| (p.x + i, p.y + j)))
+            .map(|c| floors.get(&c).copied().unwrap_or(0))
+            .collect();
+        let roof = under.iter().all(|f| *f > 0) && under.windows(2).all(|v| v[0] == v[1]);
+        let base = if roof { self.ground + self.storey * under[0] as f32 } else { self.ground };
+        let key = p.piece.module_id.as_deref().unwrap_or(&p.piece.piece_id);
+        let module = self.props.get(key).and_then(|m| m.rgb);
+        let kind = PropKind::from_hint(&p.piece.piece_id);
+        if kind != PropKind::Generic {
+            let body = module.unwrap_or_else(|| proxy_rgb(kind));
+            let (cx, cy) = (p.x as f32 + w as f32 / 2., p.y as f32 + d as f32 / 2.);
+            self.draw_prop_at(buf, cx, cy, base, kind, body, dim);
+            return;
+        }
+        let body = module.unwrap_or_else(|| kit_rgb(p.piece.damage));
+        for b in equipment_kits::piece_boxes(&p.piece, p.turn) {
+            let (lo, hi) = self.rect(
+                p.x as f32 + b.rect[0] / BAY_M,
+                p.y as f32 + b.rect[1] / BAY_M,
+                p.x as f32 + b.rect[2] / BAY_M,
+                p.y as f32 + b.rect[3] / BAY_M,
+            );
+            let slot = equipment_kits::box_finish(&p.piece, &b, p.material.as_deref())
+                .and_then(|f| self.finishes.get(f));
+            if let Some(slot) = slot {
+                let (z0, z1) = (base + b.z[0] * self.upm, base + b.z[1] * self.upm);
+                textured_box(buf, lo, hi, z0, z1, b.z[1] - b.z[0], slot, dim);
+                continue;
+            }
+            let rgb = if b.body { body } else { PROP_DARK_RGB };
+            column(
+                buf,
+                lo.x,
+                lo.y,
+                hi.x,
+                hi.y,
+                base + b.z[0] * self.upm,
+                base + b.z[1] * self.upm,
                 shade(rgb, dim, 1.),
                 shade(rgb, dim * 0.8, 1.),
             );
@@ -359,6 +463,14 @@ impl<'a> Facade<'a> {
             for (b, hint) in self.package.props() {
                 if heights.contains_key(&IVec2::new(b.x as i32, b.y as i32)) {
                     self.draw_prop(buf, b, hint, dim);
+                }
+            }
+            // Kit pieces: a broken or gone origin tile hides the piece (PK-0 damage rule).
+            let floors: HashMap<(u32, u32), u32> = self.package.cells.iter().map(|b| ((b.x, b.y), b.floors)).collect();
+            for p in &self.package.equipment {
+                let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
+                if tiles.contains(&tile) && damage.get(&tile).copied().unwrap_or(1.) >= 0.999 {
+                    self.draw_piece(buf, p, &floors, dim);
                 }
             }
         }
@@ -521,10 +633,13 @@ mod tests {
             masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
             outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
         }
     }
 
     static NO_PROPS: BTreeMap<String, PropModule> = BTreeMap::new();
+    static NO_FINISHES: BTreeMap<String, [Vec2; 4]> = BTreeMap::new();
 
     fn facade(package: &StudioPackage, turns: u8) -> Facade<'_> {
         with_props(package, &NO_PROPS, turns)
@@ -534,6 +649,7 @@ mod tests {
         Facade {
             package,
             props,
+            finishes: &NO_FINISHES,
             origin: Vec2::new(10., 20.),
             turns,
             mirror: false,
@@ -659,6 +775,92 @@ mod tests {
         // Window rows 4 per floor + the roof lamp row.
         pkg.masks = std::array::from_fn(|_| image::RgbImage::new(1, 9));
         pkg
+    }
+
+    /// The 6x4 package with kit pieces from the shipped library placed by Studio rows.
+    fn with_equipment(rows: &[(&str, u32, u32, u8)]) -> StudioPackage {
+        let mut pkg = equipped("", false);
+        pkg.cells[0].prop_hint = None;
+        pkg.equipment_rows = rows
+            .iter()
+            .map(|&(id, x, y, turn)| super::super::super::studio_package::EquipmentRow { piece_id: id.into(), x, y, turn, material: None })
+            .collect();
+        let kits = equipment_kits::EquipmentKitBook::load_default();
+        pkg.resolve_equipment(&kits);
+        pkg
+    }
+
+    fn top_of(buf: &MeshBuf) -> f32 {
+        buf.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max)
+    }
+
+    #[test]
+    fn ground_piece_stands_on_grade_inside_its_rotated_footprint_for_every_turn() {
+        // Flare stack (1x1, 45 m) on open bay (0, 0); heater (2x3) turned once at (2, 0) -> 3x2.
+        let pkg = with_equipment(&[("flare_stack", 0, 0, 0), ("fired_heater", 2, 0, 1)]);
+        assert_eq!(pkg.equipment.len(), 2);
+        for turns in 0..4u8 {
+            let f = facade(&pkg, turns);
+            let buf = draw(&f, &footprint(turns), &HashMap::new());
+            assert!((top_of(&buf) - (1. + 45. / 16.)).abs() < 1e-3, "turn {turns}: 45 m flare, got {}", top_of(&buf));
+            let (lo, hi) = f.rect(0., 0., 1., 1.);
+            let flare: Vec<_> = buf.positions.iter().filter(|p| p[1] > 1. + 36. / 16.).collect();
+            assert!(!flare.is_empty());
+            assert!(flare.iter().all(|p| p[0] >= lo.x - 1e-4 && p[0] <= hi.x + 1e-4 && -p[2] >= lo.y - 1e-4 && -p[2] <= hi.y + 1e-4),
+                "turn {turns}: flare leaves its bay");
+            let lowest = buf.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+            assert!(lowest >= 1. - 1e-4, "nothing sinks below grade");
+        }
+    }
+
+    #[test]
+    fn roof_piece_sits_on_the_roof_and_damage_on_the_origin_tile_hides_it() {
+        // Lift overrun (1x1 roof piece, 3 m) on the 2-floor bay at (5, 1).
+        let pkg = with_equipment(&[("lift_overrun", 5, 1, 0)]);
+        let f = facade(&pkg, 0);
+        let buf = draw(&f, &footprint(0), &HashMap::new());
+        assert!((top_of(&buf) - (ROOF + 3. / 16.)).abs() < 1e-4, "got {}", top_of(&buf));
+        let tile = f.cell_min(5, 1).floor().as_ivec2();
+        let broken = draw(&f, &footprint(0), &HashMap::from([(tile, 0.5)]));
+        assert!(above_roof(&broken).is_empty());
+    }
+
+    #[test]
+    fn equipment_row_replaces_the_matching_prop_hint_and_unknown_pieces_are_skipped() {
+        let mut pkg = equipped("prop_vent", false);
+        pkg.equipment_rows = vec![
+            super::super::super::studio_package::EquipmentRow { piece_id: "prop_vent".into(), x: 5, y: 1, turn: 0, material: None },
+            super::super::super::studio_package::EquipmentRow { piece_id: "no_such_piece".into(), x: 0, y: 0, turn: 0, material: None },
+        ];
+        assert_eq!(pkg.props().count(), 0, "the row wins over prop_hint");
+        let kits = equipment_kits::EquipmentKitBook::load_default();
+        assert_eq!(pkg.resolve_equipment(&kits), (1, 1));
+        let buf = draw(&facade(&pkg, 0), &footprint(0), &HashMap::new());
+        // Still one vent silhouette (starter look), not two.
+        let vent_top = ROOF + 1.1 / 16.;
+        assert!((top_of(&buf) - vent_top).abs() < 1e-4, "got {}", top_of(&buf));
+    }
+
+    #[test]
+    fn finished_piece_samples_its_atlas_slot_tiled_every_four_metres() {
+        // Flare stack: 45 m weathered steel, no trim boxes. A slot spanning UV 0.5..1.0.
+        let pkg = with_equipment(&[("flare_stack", 0, 0, 0)]);
+        let slot = [Vec2::new(0.5, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.5), Vec2::new(0.5, 0.5)];
+        let finishes = BTreeMap::from([("weathered_steel_01".to_owned(), slot)]);
+        let mut f = facade(&pkg, 1);
+        f.finishes = &finishes;
+        let buf = draw(&f, &footprint(1), &HashMap::new());
+        // Walls of the untextured test package keep UV (0,0); every piece vertex lies in the slot.
+        let piece: Vec<_> = buf.uvs.iter().filter(|uv| **uv != [0.0, 0.0]).collect();
+        assert!(!piece.is_empty());
+        assert!(piece.iter().all(|uv| (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[0]) && (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[1])),
+            "every vertex stays in the slot");
+        // A 45 m side face splits into 12 tiles (11 full + 1 of 1 m): many more quads than one box.
+        let plain = draw(&facade(&pkg, 1), &footprint(1), &HashMap::new());
+        assert!(buf.positions.len() > plain.positions.len() * 4, "{} vs {}", buf.positions.len(), plain.positions.len());
+        assert!((top_of(&buf) - top_of(&plain)).abs() < 1e-4, "same silhouette height");
+        // Without the slot the piece falls back to the flat look.
+        assert!(plain.uvs.iter().all(|uv| uv == &[0.0, 0.0]));
     }
 
     /// Roof of the 2-floor test bay: ground 1 + 2 storeys of 3 m.

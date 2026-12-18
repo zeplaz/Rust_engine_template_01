@@ -11,6 +11,7 @@ use crate::entities::types::s_flagz::ConcreteType;
 use crate::strategic::SiteArchetype;
 
 use super::build_tool_authority::BuildingArchetypeId;
+use super::library_taxonomy::{category_of, LibraryVisibility};
 use super::building_catalog::{
     ApartmentForm, BuildingFamily, BuildingIntentPreview, FootprintMatrix,
 };
@@ -95,6 +96,12 @@ struct BuildingDefinitionFile {
     /// APS-TAG-SIM: Studio use-tag floor shares written by promotion (absent = all zero).
     #[serde(default)]
     studio_tags: StudioTagShares,
+    /// CAT-0: who sees this role in build menus (absent = `player`).
+    #[serde(default)]
+    library_visibility: LibraryVisibility,
+    /// CAT-0 / LIB-0: menu placement, `<category>.<sub>` from `library_taxonomy.ron`.
+    #[serde(default)]
+    library_subcategory: Option<String>,
 }
 
 fn default_one() -> u32 {
@@ -216,6 +223,24 @@ pub struct BuildingDefinition {
     /// Utility room floor share (0..1). Already folded into `power_consumption`; flow throughput
     /// divides it back out so extra plant rooms raise demand, not output.
     pub utility_share: f32,
+    /// CAT-0: who sees this role in build menus.
+    pub library_visibility: LibraryVisibility,
+    /// CAT-0 / LIB-0: declared menu placement (`<category>.<sub>`); menus never infer it.
+    pub library_subcategory: Option<String>,
+}
+
+impl BuildingDefinition {
+    /// Listed in player build menus.
+    #[must_use]
+    pub fn is_player_visible(&self) -> bool {
+        self.library_visibility == LibraryVisibility::Player
+    }
+
+    /// Category part of the declared subcategory (`logistics` for `logistics.warehouses`).
+    #[must_use]
+    pub fn library_category(&self) -> Option<&str> {
+        self.library_subcategory.as_deref().map(category_of)
+    }
 }
 
 #[derive(Resource, Debug, Default)]
@@ -232,6 +257,18 @@ impl BuildingDefinitionRegistry {
 
     pub fn intent_preview(&self, id: &str) -> Option<BuildingIntentPreview> {
         self.by_id.get(id).map(intent_from_definition)
+    }
+
+    /// Player-visible roles whose declared subcategory is in `category`, sorted by display name.
+    #[must_use]
+    pub fn player_defs_in_category(&self, category: &str) -> Vec<&BuildingDefinition> {
+        let mut defs: Vec<_> = self
+            .by_id
+            .values()
+            .filter(|d| d.is_player_visible() && d.library_category() == Some(category))
+            .collect();
+        defs.sort_by(|a, b| a.display_name.cmp(&b.display_name).then_with(|| a.id.cmp(&b.id)));
+        defs
     }
 
     pub fn ids_by_family(&self, family: BuildingFamily) -> Vec<&str> {
@@ -272,11 +309,17 @@ pub fn intent_from_archetype(
         BuildingArchetypeId::PowerPlant | BuildingArchetypeId::WaterPlant => BuildingFamily::Power,
         BuildingArchetypeId::Dam => BuildingFamily::Civic,
     };
-    if let Some(id) = registry
-        .ids_by_family(family)
-        .into_iter()
-        .find(|id| !id.starts_with("builtin:"))
-        .or_else(|| registry.ids_by_family(family).first().copied())
+    // CAT-2: a generic pick resolves to a player-visible row, in a stable order (the map is
+    // unordered); dev rows (pilots, mocks, drafts) are a last resort.
+    let mut ids = registry.ids_by_family(family);
+    ids.sort_unstable();
+    let visible = |id: &&str| registry.get(id).is_some_and(BuildingDefinition::is_player_visible);
+    if let Some(id) = ids
+        .iter()
+        .copied()
+        .find(|id| !id.starts_with("builtin:") && visible(id))
+        .or_else(|| ids.iter().copied().find(|id| !id.starts_with("builtin:")))
+        .or_else(|| ids.first().copied())
     {
         if let Some(p) = registry.intent_preview(id) {
             return p;
@@ -476,6 +519,8 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         output_buffer_cap: studio_output_buffer_cap(tags.storage),
         reinforced_share: tags.reinforced,
         utility_share: tags.utility,
+        library_visibility: raw.library_visibility,
+        library_subcategory: raw.library_subcategory.clone(),
     }
 }
 
@@ -542,6 +587,8 @@ fn register_mock_shapes_from_ron(registry: &mut BuildingDefinitionRegistry) {
             output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
             reinforced_share: 0.0,
             utility_share: 0.0,
+            library_visibility: LibraryVisibility::Dev,
+            library_subcategory: Some("shapes.test".into()),
         };
         registry.by_id.insert(id, def);
     }
@@ -594,6 +641,8 @@ fn register_pilot_catalog_from_ron(registry: &mut BuildingDefinitionRegistry) {
             output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
             reinforced_share: 0.0,
             utility_share: 0.0,
+            library_visibility: LibraryVisibility::Dev,
+            library_subcategory: None,
         };
         registry.by_id.insert(def.id.clone(), def);
     }
@@ -645,6 +694,8 @@ fn register_builtin_apartments(registry: &mut BuildingDefinitionRegistry) {
             output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
             reinforced_share: 0.0,
             utility_share: 0.0,
+            library_visibility: LibraryVisibility::Player,
+            library_subcategory: Some("residential.flats".into()),
         };
         registry.by_id.insert(def.id.clone(), def);
     }
@@ -760,6 +811,26 @@ pub mod menu_rows {
     use std::collections::BTreeMap;
 
     pub use super::super::industrial_menu::draw_industrial_submenu as industrial_rows;
+
+    /// One section of player-visible roles declared under `category` (CAT-2), sorted by name.
+    /// Empty when the category has no rows, so callers can append it unconditionally.
+    #[must_use]
+    pub fn category_section(
+        registry: &super::BuildingDefinitionRegistry,
+        category: &str,
+        section: &str,
+        archetype: BuildingArchetypeId,
+    ) -> Vec<MenuRow> {
+        let defs = registry.player_defs_in_category(category);
+        if defs.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = vec![MenuRow::Section(section.to_string())];
+        rows.extend(defs.into_iter().map(|d| {
+            MenuRow::Item(MenuItem::building(archetype, super::intent_from_definition(d), None))
+        }));
+        rows
+    }
 
     #[derive(Clone, Debug)]
     pub enum MenuPick {
@@ -972,6 +1043,8 @@ mod tests {
             dam_kind: None,
             required_research_ids: Vec::new(),
             studio_tags: StudioTagShares::default(),
+            library_visibility: LibraryVisibility::Player,
+            library_subcategory: None,
         };
         let def = file_to_definition("test_bad_mega".into(), raw);
         assert_eq!(def.family, BuildingFamily::Industry);
@@ -1096,5 +1169,28 @@ mod tests {
         let partial: BuildingDefinitionFile = serde_json::from_str(&partial_text).expect("partial row");
         assert_eq!(partial.studio_tags.utility, 0.0);
         assert_eq!(partial.studio_tags.storage, 1.0);
+    }
+
+    /// CAT-2: every player-visible role declares a subcategory the taxonomy knows; test and
+    /// draft rows are `dev`; the known misplacements now sit in their declared category.
+    #[test]
+    fn player_roles_declare_a_known_subcategory() {
+        use crate::construction::library_taxonomy::{LibraryTaxonomy, LibraryVisibility, LIBRARY_TAXONOMY_RON};
+        let tax = LibraryTaxonomy::load(repo_asset_path(LIBRARY_TAXONOMY_RON)).expect("taxonomy");
+        let reg = load_building_definitions_from_dir(default_buildings_dir());
+        for d in reg.by_id.values().filter(|d| d.is_player_visible()) {
+            let sub = d.library_subcategory.as_deref().unwrap_or_else(|| panic!("{} has no library_subcategory", d.id));
+            assert!(tax.has_subcategory(sub), "{}: unknown subcategory {sub}", d.id);
+        }
+        let cat = |id: &str| reg.get(id).and_then(|d| d.library_category().map(str::to_string));
+        assert_eq!(cat("logistics_rail_warehouse").as_deref(), Some("logistics"));
+        assert_eq!(cat("sam_site_medium_v1").as_deref(), Some("defense"));
+        assert_eq!(cat("radar_early_warning_v1").as_deref(), Some("defense"));
+        for id in ["new_building", "concrete_production_plant_copy"] {
+            assert_eq!(reg.get(id).map(|d| d.library_visibility), Some(LibraryVisibility::Dev), "{id}");
+        }
+        assert!(reg.by_id.values().filter(|d| d.id.starts_with("pilot:") || d.id.starts_with("mock:")).all(|d| !d.is_player_visible()));
+        let logistics: Vec<_> = reg.player_defs_in_category("logistics").iter().map(|d| d.id.as_str()).collect();
+        assert!(logistics.contains(&"logistics_storage_warehouse"), "{logistics:?}");
     }
 }

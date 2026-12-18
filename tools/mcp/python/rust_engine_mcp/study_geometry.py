@@ -172,6 +172,9 @@ def study_quads(columns, rules):
                 yield from _box(1, X+(3.84 if dx==1 else 0), Y+(3.84 if dy==-1 else 0),
                                 Z, .16 if dx else 4, .16 if dy else 4, .28)
         yield from _rooftop(features.get((x,y)),X,Y,Z)
+    # PK-2 process equipment from the kit library's primitive recipes.
+    from .study_equipment import equipment_quads
+    yield from equipment_quads(rules, heights)
     # Always keep the same emissive faces across power states. The shader controls intensity.
     style = rules.get("door","Service")
     from .study_preview import wall_light_slots

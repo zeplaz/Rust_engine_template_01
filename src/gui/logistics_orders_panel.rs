@@ -18,10 +18,12 @@ use crate::economy::logistics::orders::{
     best_source_for, suggest_lines_for_unserved, AdvisorGap, CargoClassMask, CargoKind,
     ConsumerKind, DemandHealth, DemandRow, LogisticsOrderCommand, LogisticsOrderRequest,
     LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OrderId, OrderRow, OrderStatus, OwnerId,
-    Priority, SiteId, SiteRole, SiteRow,
+    Priority, SiteId, SiteRole, SiteRow, site_priority_share, SITE_PRIORITY_DEFAULT,
+    SITE_PRIORITY_MAX, SITE_PRIORITY_MIN,
 };
 use crate::gui::input_bindings::InputBindings;
 use crate::gui::panel_presence::PanelPresence;
+use crate::gui::style::widgets::{button_colors, UiButton, UiButtonLabel, UiButtonVariant};
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::ui_gates::in_simulation_or_editor;
 
@@ -43,6 +45,8 @@ pub enum OrdersTab {
     Demands,
     Fleet,
     Sites,
+    /// Delivery priority 1..=15 of every receiving site, highest first.
+    Priorities,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -498,6 +502,8 @@ pub enum PanelAction {
     SeedDelta(i32),
     AddStock(SiteId),
     AddVehicle(DevVehicle),
+    /// Set a site's delivery priority (clamped to 1..=15 by the sim).
+    SitePriority(SiteId, u8),
 }
 
 fn step(value: u32, delta: i32, min: u32, max: u32) -> u32 {
@@ -588,6 +594,12 @@ pub fn apply_panel_action(
             }
             Err(e) => state.fail(e),
         },
+        PanelAction::SitePriority(site, priority) => {
+            let priority = priority.clamp(SITE_PRIORITY_MIN, SITE_PRIORITY_MAX);
+            let name = snap.site(site).map_or("site", |s| s.name.as_str());
+            state.ok(format!("{name}: priority {priority}"));
+            out.push(LogisticsOrderCommand::SetSitePriority { site, priority });
+        }
         PanelAction::Pause(order) => out.push(LogisticsOrderCommand::Pause { order }),
         PanelAction::Resume(order) => out.push(LogisticsOrderCommand::Resume { order }),
         PanelAction::Cancel(order) => out.push(LogisticsOrderCommand::Cancel { order }),
@@ -736,6 +748,7 @@ fn panel_stamp(snap: &LogisticsOrdersSnapshot, state: &LogisticsOrdersPanelState
         (d.on_hand, d.inbound, d.served_by, d.health.severity()).hash(&mut h);
     }
     for s in &snap.sites {
+        s.priority.hash(&mut h);
         for r in &s.stock {
             (r.on_hand, r.reserved_out, r.inbound).hash(&mut h);
         }
@@ -810,14 +823,16 @@ fn button(
     action: PanelAction,
     style: BtnStyle,
 ) {
-    let (bg, border) = match style {
-        BtnStyle::Pick(true) => (look.p.bevy_button_idle(), look.p.bevy_accent_terminal()),
-        BtnStyle::Pick(false) => (look.p.bevy_hud_panel_fill(), look.p.bevy_wire_magenta()),
-        BtnStyle::Act => (look.p.bevy_button_idle(), look.p.bevy_accent_action()),
+    // Shared kit paint: hover / pressed / selected follow `UiButton` (UiWidgetsPlugin).
+    let state = match style {
+        BtnStyle::Pick(on) => UiButton::new(UiButtonVariant::Tab).selected(on),
+        BtnStyle::Act => UiButton::new(UiButtonVariant::Normal),
     };
+    let (bg, border, fg) = button_colors(look.p, &state, DeprecatedInteraction::None);
     parent
         .spawn((
             LogisticsOrdersAction(action),
+            state,
             Button,
             Node {
                 padding: UiRect::axes(Val::Px(5.0), Val::Px(2.0)),
@@ -828,7 +843,7 @@ fn button(
             BorderColor::all(border),
         ))
         .with_children(|b| {
-            b.spawn((Text::new(text), look.tf.clone(), TextColor(look.text_color())));
+            b.spawn((UiButtonLabel, Text::new(text), look.tf.clone(), TextColor(fg)));
         });
 }
 
@@ -996,6 +1011,7 @@ fn build_tabs(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Logistic
         (OrdersTab::Demands, demands),
         (OrdersTab::Fleet, "Fleet".to_string()),
         (OrdersTab::Sites, "Sites".to_string()),
+        (OrdersTab::Priorities, "Priorities".to_string()),
     ];
     wrap_row(root, |r| {
         for (tab, text) in tabs {
@@ -1351,6 +1367,60 @@ fn build_sites_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Log
     }
 }
 
+/// Sites that receive deliveries: anything with a draw demand or the sink of a live order.
+#[must_use]
+pub fn receiving_sites(snap: &LogisticsOrdersSnapshot) -> Vec<&SiteRow> {
+    let mut ids: std::collections::BTreeSet<SiteId> = snap.demands.iter().map(|d| d.site).collect();
+    ids.extend(snap.orders.iter().filter(|o| !o.status.is_terminal()).map(|o| o.sink));
+    let mut rows: Vec<&SiteRow> = snap.sites.iter().filter(|s| ids.contains(&s.id)).collect();
+    rows.sort_by(|a, b| b.priority.cmp(&a.priority).then_with(|| a.name.cmp(&b.name)).then(a.id.0.cmp(&b.id.0)));
+    rows
+}
+
+/// Expected share of trucks per site from the priority curve alone, over `sites` (0..1).
+#[must_use]
+pub fn priority_share_fraction(sites: &[&SiteRow], site: SiteId) -> f32 {
+    let total: u32 = sites.iter().map(|s| site_priority_share(s.priority)).sum();
+    let own = sites.iter().find(|s| s.id == site).map_or(0, |s| site_priority_share(s.priority));
+    if total == 0 { 0.0 } else { own as f32 / total as f32 }
+}
+
+fn build_priorities_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &LogisticsOrdersSnapshot) {
+    heading(root, look, "Delivery priority");
+    label(
+        root,
+        look,
+        format!(
+            "{SITE_PRIORITY_MIN} = last, {SITE_PRIORITY_MAX} = first, {SITE_PRIORITY_DEFAULT} = normal. Higher sites get more trucks, lower ones still get some."
+        ),
+        look.muted(),
+    );
+    let rows = receiving_sites(snap);
+    if rows.is_empty() {
+        label(root, look, "No site is waiting for deliveries yet.", look.muted());
+        return;
+    }
+    for s in rows.iter().take(LIST_CAP) {
+        let share = priority_share_fraction(&rows, s.id);
+        card(root, look, |c| {
+            wrap_row(c, |r| {
+                label(r, look, format!("{:<22}", s.name), look.text_color());
+                button(r, look, "-", PanelAction::SitePriority(s.id, s.priority.saturating_sub(1).max(SITE_PRIORITY_MIN)), BtnStyle::Act);
+                label(r, look, format!("{:>2}", s.priority), look.p.bevy_accent_terminal());
+                button(r, look, "+", PanelAction::SitePriority(s.id, (s.priority + 1).min(SITE_PRIORITY_MAX)), BtnStyle::Act);
+                for (text, p) in [("low", 4u8), ("normal", SITE_PRIORITY_DEFAULT), ("high", 12), ("top", SITE_PRIORITY_MAX)] {
+                    button(r, look, text, PanelAction::SitePriority(s.id, p), BtnStyle::Pick(s.priority == p));
+                }
+            });
+            label(c, look, format!("{} · about {:.0}% of trucks", s.role.label(), share * 100.0), look.muted());
+            progress_bar(c, look, share, look.p.bevy_accent_terminal());
+        });
+    }
+    if rows.len() > LIST_CAP {
+        label(root, look, format!("+{} more", rows.len() - LIST_CAP), look.muted());
+    }
+}
+
 fn build_footer(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &LogisticsOrdersPanelState, snap: &LogisticsOrdersSnapshot) {
     button(
         root,
@@ -1414,6 +1484,7 @@ fn spawn_orders_panel(
                 OrdersTab::Demands => build_demands_tab(root, &look, state, snap),
                 OrdersTab::Fleet => build_fleet_tab(root, &look, snap),
                 OrdersTab::Sites => build_sites_tab(root, &look, state, snap),
+                OrdersTab::Priorities => build_priorities_tab(root, &look, snap),
             }
             build_footer(root, &look, state, snap);
         });
@@ -1539,6 +1610,7 @@ mod tests {
 
     fn site(id: u32, role: SiteRole) -> SiteRow {
         SiteRow {
+            priority: 8,
             id: SiteId(id),
             name: format!("S{id}"),
             owner: OwnerId::PLAYER,

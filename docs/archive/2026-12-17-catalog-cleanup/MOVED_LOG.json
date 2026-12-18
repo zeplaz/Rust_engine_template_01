@@ -1,0 +1,22 @@
+{
+  "schema": "archive_moved_log_v1",
+  "phase": "CAT-8",
+  "archive_root": "docs/archive/2026-12-17-catalog-cleanup",
+  "moved_at": "2026-12-17T00:00:00+00:00",
+  "dry_run": false,
+  "moved_count": 1,
+  "skipped_missing": [],
+  "moved": [
+    {
+      "from": "src/construction/building_set.rs",
+      "to": "docs/archive/2026-12-17-catalog-cleanup/src/construction/building_set.rs",
+      "bucket": "dormant_rust_reader",
+      "reason": "BuildingSetManifest, arch_dna_f_function and BUILDING_SETS_RON had no Rust caller; the RON file stays, read by tools/mcp/python/rust_engine_mcp/grammar_build_set.py (APS-GRAM-TIER-001)."
+    }
+  ],
+  "kept": [
+    {"path": "src/construction/procedural/palette_catalog.rs", "consumer": "FEAT-9 (district palette atlas cells), FEAT-18; MCP city_palette_g2.py"},
+    {"path": "assets/configs/buildings/_building_types_index.json", "consumer": "src/utils/asset_tools Transport page (repo_paths.py, transport_page.py); tool-only, no Rust reader"},
+    {"path": "assets/configs/buildings/_building_sets.ron", "consumer": "tools/mcp/python/rust_engine_mcp/grammar_build_set.py"}
+  ]
+}

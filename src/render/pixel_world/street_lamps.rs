@@ -134,6 +134,17 @@ impl StreetLampStyleBook {
     pub fn style(&self, id: &str, tier: RoadTier) -> StreetLampStyle {
         self.by_id.get(id).cloned().unwrap_or_else(|| StreetLampStyle::for_tier(tier))
     }
+
+    /// Every style for a picker: the road-tier styles from light to heavy, then pack extras by id.
+    #[must_use]
+    pub fn ordered(&self) -> Vec<&StreetLampStyle> {
+        const TIERS: [&str; 4] = ["gravel", "paved", "concrete", "motorway"];
+        let mut out: Vec<&StreetLampStyle> = TIERS.iter().filter_map(|id| self.by_id.get(*id)).collect();
+        let mut extra: Vec<&StreetLampStyle> = self.by_id.values().filter(|s| !TIERS.contains(&s.id.as_str())).collect();
+        extra.sort_by(|a, b| a.id.cmp(&b.id));
+        out.extend(extra);
+        out
+    }
 }
 
 /// One drawn lit stretch with the road condition lamps read.
@@ -458,13 +469,6 @@ pub(crate) fn drain_street_lamp_strokes(
     }
 }
 
-/// Next style in the shared pack cycle.
-#[must_use]
-pub fn next_style_id(current: Option<&str>) -> String {
-    const STYLES: [&str; 4] = ["gravel", "paved", "concrete", "motorway"];
-    let i = STYLES.iter().position(|s| Some(*s) == current).unwrap_or(1);
-    STYLES[(i + 1) % STYLES.len()].to_string()
-}
 
 /// Player-facing lamp read for one committed stretch.
 #[must_use]
@@ -606,6 +610,13 @@ mod tests {
     }
 
     #[test]
+    fn picker_lists_tier_styles_light_to_heavy() {
+        let book = StreetLampStyleBook::default();
+        let ids: Vec<&str> = book.ordered().iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["gravel", "paved", "concrete", "motorway"]);
+    }
+
+    #[test]
     fn style_pack_overrides_paved_spacing() {
         let path = Path::new(STYLE_PACK_PATH);
         if !path.is_file() {
@@ -640,6 +651,5 @@ mod tests {
     fn lamp_run_label_reads_washout_and_residue() {
         assert_eq!(lamp_run_label(Some(&corridor(0.9, true, false, false)), None, false), "Lamps: washed out / missing");
         assert_eq!(lamp_run_label(Some(&corridor(0.0, false, false, false)), None, true), "Lamps: burnt-out posts, dark until relit");
-        assert_eq!(next_style_id(Some("paved")), "concrete");
     }
 }

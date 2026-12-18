@@ -19,6 +19,7 @@ pub mod road_info_card;
 pub mod power_line_card;
 pub mod vehicle_info_card;
 pub mod yard_card_section;
+pub mod site_priority_card_section;
 pub mod sim_hud_esc_cascade;
 pub mod minimap_topology_legend;
 pub mod tool_help;

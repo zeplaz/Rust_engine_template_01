@@ -232,7 +232,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         self._window_btn.pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="Create", command=self._open_design_lab).pack(side=tk.RIGHT, padx=4)
         ttk.Button(bar, text="Toolboxes", command=lambda:self._show_section("toolboxes")).pack(side=tk.RIGHT)
-        ttk.Button(bar, text="Library", command=lambda:self._show_section("library")).pack(side=tk.RIGHT)
+        ttk.Button(bar, text="Designs", command=lambda:self._show_section("library")).pack(side=tk.RIGHT)
 
     def _show_section(self, page):
         self._open_design_lab()
@@ -411,7 +411,7 @@ class ArtPipelineSuiteApp(tk.Tk):
         job_kw = {"start_job": self._start_job}
         nb = self._notebook_buildings
         self.catalog = self._add_scrollable_tab(
-            nb, CatalogPanel, "Catalog", state=self.state, on_select=self._on_catalog_select
+            nb, CatalogPanel, "Parts", state=self.state, on_select=self._on_catalog_select
         )
         bind_aps_tooltip(self.catalog, "tab_catalog")
         self.materials = self._add_scrollable_tab(

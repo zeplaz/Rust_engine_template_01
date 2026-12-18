@@ -501,6 +501,7 @@ mod tests {
 
     fn site(id: u32, x_tiles: f32, gravel: u32) -> SiteRow {
         SiteRow {
+            priority: 8,
             id: SiteId(id),
             name: format!("s{id}"),
             owner: OwnerId::PLAYER,

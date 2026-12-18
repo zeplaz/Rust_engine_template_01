@@ -5,15 +5,19 @@
 //! Pick: the shared map cursor (`FrontMapCursor`, fed by the ortho pick in 2D and by the voxel
 //! ray pick, which hits bridge decks, in 3D). Writes only [`HudRoadFocus`]. Read-only otherwise.
 
+use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
-use bevy::ui_widgets::Button;
 
 use crate::construction::{find_edge_id_for_segment, ActiveBuildTool, CorridorNetwork};
 use crate::gui::DeprecatedInteraction;
 use crate::render::pixel_world::street_lamps::{
-    lamp_run_label, next_style_id, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook,
-    StreetLampStroke, StreetLampStrokeQueue,
+    lamp_run_label, StreetLampCorridorBook, StreetLampPaintBook, StreetLampResidualBook, StreetLampStroke,
+    StreetLampStrokeQueue, StreetLampStyle, StreetLampStyleBook,
+};
+use crate::gui::style::widgets::{
+    spawn_button, spawn_section_header, ui_button_fired, UiButton, UiButtonLabel, UiButtonVariant, UiKit,
+    UiTooltip, FONT_SMALL, GAP,
 };
 use crate::strategic::BuildSiteTile;
 use crate::systems::transport::TransportEdgeDirectory;
@@ -159,7 +163,12 @@ pub fn sync_road_report_system(
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
 pub struct HudRoadLampReport {
     pub line: String,
+    /// Transport edge of the stretch; `None` = no lamp run to edit (controls are disabled).
     pub edge: Option<u64>,
+    /// Painted style id; `None` = the road type's own style.
+    pub style: Option<String>,
+    pub removed: bool,
+    pub night_hours: bool,
 }
 
 fn tile_of(t: IVec2) -> BuildSiteTile {
@@ -175,13 +184,25 @@ pub fn sync_road_lamp_report_system(
     residual: Option<Res<StreetLampResidualBook>>,
     mut report: ResMut<HudRoadLampReport>,
 ) {
-    let next = focus.segment.and_then(|(a, b)| {
-        let edge = directory.as_deref().and_then(|d| find_edge_id_for_segment(d, tile_of(a), tile_of(b)))?;
-        let corridor = corridors.as_deref().and_then(|c| c.rows.iter().find(|r| r.edge == edge.0));
-        let paint_row = paint.as_deref().and_then(|p| p.by_edge.get(&edge.0));
-        let burnt = residual.as_deref().is_some_and(|r| r.burnt.get(&edge.0) == Some(&true));
-        Some(HudRoadLampReport { line: lamp_run_label(corridor, paint_row, burnt), edge: Some(edge.0) })
-    }).unwrap_or_default();
+    let next = focus
+        .segment
+        .map(|(a, b)| {
+            let Some(edge) = directory.as_deref().and_then(|d| find_edge_id_for_segment(d, tile_of(a), tile_of(b))) else {
+                // Say so instead of leaving dead buttons.
+                return HudRoadLampReport { line: "Lamps: no lamp run on this stretch yet".into(), ..default() };
+            };
+            let corridor = corridors.as_deref().and_then(|c| c.rows.iter().find(|r| r.edge == edge.0));
+            let paint_row = paint.as_deref().and_then(|p| p.by_edge.get(&edge.0));
+            let burnt = residual.as_deref().is_some_and(|r| r.burnt.get(&edge.0) == Some(&true));
+            HudRoadLampReport {
+                line: lamp_run_label(corridor, paint_row, burnt),
+                edge: Some(edge.0),
+                style: paint_row.and_then(|p| p.style.clone()),
+                removed: paint_row.is_some_and(|p| p.removed),
+                night_hours: paint_row.is_some_and(|p| p.hours.is_some()),
+            }
+        })
+        .unwrap_or_default();
     if *report != next {
         *report = next;
     }
@@ -200,12 +221,94 @@ pub struct RoadLampCardText;
 pub enum RoadLampCardButton {
     Strip,
     Restore,
-    Restyle,
+    /// Open / close the style picker.
+    PickStyle,
     NightHours,
     Relight,
 }
 
+/// Style picker row under the lamp buttons (hidden until "Lamp style" is pressed).
+#[derive(Component)]
+pub struct RoadLampStylePicker;
+
+/// One style choice in the picker: a drawn lamp with its name, height and spacing.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct RoadLampStyleSwatch(pub String);
+
+fn srgba(c: [f32; 4]) -> Color {
+    Color::srgba(c[0], c[1], c[2], c[3])
+}
+
+/// Spawn one style swatch: a small drawing of the lamp (pole to scale, bulb in its colour).
+fn spawn_style_swatch(parent: &mut ChildSpawnerCommands<'_>, kit: &UiKit, style: &StreetLampStyle) {
+    // 6 px per metre of pole, so a motorway mast stands visibly taller than a gravel post.
+    let pole_px = (style.pole_h_m * 6.0).clamp(18.0, 52.0);
+    let bulb_px = (style.bulb_half * 80.0).clamp(4.0, 8.0);
+    parent
+        .spawn((
+            bevy::ui_widgets::Button,
+            UiButton::new(UiButtonVariant::Tab),
+            RoadLampStyleSwatch(style.id.clone()),
+            UiTooltip(format!(
+                "{} lamps: {:.1} m posts every {:.0} m, on from {:.0}% night",
+                style.id,
+                style.pole_h_m,
+                style.spacing_m,
+                style.on_from_night * 100.0
+            )),
+            Node {
+                width: Val::Px(62.0),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                padding: UiRect::all(Val::Px(GAP)),
+                border: UiRect::all(Val::Px(1.0)),
+                row_gap: Val::Px(2.0),
+                ..default()
+            },
+        ))
+        .with_children(|sw| {
+            // Night-sky plate with the lamp standing on it.
+            sw.spawn((
+                Node {
+                    width: Val::Px(40.0),
+                    height: Val::Px(60.0),
+                    flex_direction: FlexDirection::Column,
+                    justify_content: JustifyContent::FlexEnd,
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                BackgroundColor(kit.palette.bevy_bg_deep()),
+            ))
+            .with_children(|plate| {
+                // Glow, bulb, arm-less post, ground strip.
+                plate.spawn((
+                    Node { width: Val::Px(bulb_px * 3.0), height: Val::Px(bulb_px * 1.5), ..default() },
+                    BackgroundColor(srgba([style.colour[0], style.colour[1], style.colour[2], 0.25])),
+                ));
+                plate.spawn((
+                    Node { width: Val::Px(bulb_px), height: Val::Px(bulb_px), ..default() },
+                    BackgroundColor(srgba(style.colour)),
+                ));
+                plate.spawn((
+                    Node { width: Val::Px(2.0), height: Val::Px(pole_px), ..default() },
+                    BackgroundColor(Color::srgb(0.55, 0.56, 0.58)),
+                ));
+                plate.spawn((
+                    Node { width: Val::Percent(100.0), height: Val::Px(3.0), ..default() },
+                    BackgroundColor(Color::srgb(0.25, 0.25, 0.27)),
+                ));
+            });
+            sw.spawn((UiButtonLabel, Text::new(style.id.clone()), kit.text_font(FONT_SMALL), TextColor(kit.palette.bevy_primary_text())));
+            sw.spawn((
+                Text::new(format!("{:.0} m · /{:.0} m", style.pole_h_m, style.spacing_m)),
+                kit.text_font(FONT_SMALL),
+                TextColor(kit.palette.bevy_text_muted()),
+            ));
+        });
+}
+
 /// Spawn / update / despawn the card from [`HudRoadReport`] (same look as the plant info card).
+#[allow(clippy::too_many_arguments)]
 pub fn sync_road_info_card_system(
     mut commands: Commands,
     report: Res<HudRoadReport>,
@@ -214,6 +317,7 @@ pub fn sync_road_info_card_system(
     palette: Option<Res<UiPalette>>,
     mono: Option<Res<CmdUiMonoFont>>,
     placements: Res<crate::gui::hud::panel_drag::HudCardPlacements>,
+    styles: Option<Res<StreetLampStyleBook>>,
 ) {
     if report.0.is_empty() {
         for e in &roots {
@@ -231,6 +335,9 @@ pub fn sync_road_info_card_system(
     let (Some(palette), Some(mono)) = (palette, mono) else {
         return;
     };
+    let kit = UiKit::new(&palette, mono.0.clone());
+    let default_styles = StreetLampStyleBook::default();
+    let styles = styles.as_deref().unwrap_or(&default_styles);
     // Movable like every info card; reopens where the player left it.
     let (anchor, drag, right, top) = placements.card("road_card", Vec2::new(12.0, 120.0));
     commands
@@ -266,35 +373,48 @@ pub fn sync_road_info_card_system(
                 font.clone(),
                 TextColor(palette.bevy_primary_text()),
             ));
+            spawn_section_header(root, &kit, "STREET LAMPS");
             root.spawn((
                 RoadLampCardText,
                 Text::new(""),
                 font.clone(),
                 TextColor(palette.bevy_primary_text()),
             ));
-            for (label, which) in [
-                ("Strip lamps", RoadLampCardButton::Strip),
-                ("Restore lamps", RoadLampCardButton::Restore),
-                ("Next lamp style", RoadLampCardButton::Restyle),
-                ("Night hours", RoadLampCardButton::NightHours),
-                ("Relight this run", RoadLampCardButton::Relight),
-            ] {
-                root.spawn((
-                    which,
-                    Button,
-                    Node {
-                        padding: UiRect::axes(Val::Px(8.0), Val::Px(3.0)),
-                        border: UiRect::all(Val::Px(1.0)),
-                        align_self: AlignSelf::FlexStart,
-                        ..default()
-                    },
-                    BorderColor::all(palette.bevy_border_subtle()),
-                    BackgroundColor(palette.bevy_hud_panel_fill()),
-                ))
-                .with_children(|b| {
-                    b.spawn((Text::new(label), font.clone(), TextColor(palette.bevy_primary_text())));
-                });
-            }
+            root.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Val::Px(GAP),
+                row_gap: Val::Px(GAP),
+                ..default()
+            })
+            .with_children(|row| {
+                for (label, which, tip) in [
+                    ("Lamp style…", RoadLampCardButton::PickStyle, "Choose how this stretch's lamps look"),
+                    ("Night hours", RoadLampCardButton::NightHours, "Light only 18:00–06:00 (toggle)"),
+                    ("Strip", RoadLampCardButton::Strip, "Remove the lamps from this stretch"),
+                    ("Restore", RoadLampCardButton::Restore, "Put stripped or punched lamps back"),
+                    ("Relight", RoadLampCardButton::Relight, "Relight burnt-out posts after a rebuild"),
+                ] {
+                    spawn_button(row, &kit, label, UiButton::new(UiButtonVariant::Normal).disabled(true), which)
+                        .insert(UiTooltip(tip.into()));
+                }
+            });
+            root.spawn((
+                RoadLampStylePicker,
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Row,
+                    flex_wrap: FlexWrap::Wrap,
+                    column_gap: Val::Px(GAP),
+                    row_gap: Val::Px(GAP),
+                    ..default()
+                },
+            ))
+            .with_children(|picker| {
+                for style in styles.ordered() {
+                    spawn_style_swatch(picker, &kit, style);
+                }
+            });
         });
 }
 
@@ -310,33 +430,74 @@ pub fn sync_road_lamp_card_text_system(
     }
 }
 
-/// Road-card lamp strokes. Presentation only: they write the stroke queue, never sim.
-pub fn road_lamp_card_button_system(
-    buttons: Query<(&DeprecatedInteraction, &RoadLampCardButton), Changed<DeprecatedInteraction>>,
+/// Lamp button / swatch states from [`HudRoadLampReport`]: disabled without a lamp run, the
+/// current style and the night-hours toggle shown selected, the style button lit while the picker
+/// is open.
+pub fn sync_road_lamp_controls_system(
     lamps: Res<HudRoadLampReport>,
-    paint: Option<Res<StreetLampPaintBook>>,
+    pickers: Query<&Node, With<RoadLampStylePicker>>,
+    mut buttons: Query<(&RoadLampCardButton, &mut UiButton), Without<RoadLampStyleSwatch>>,
+    mut swatches: Query<(&RoadLampStyleSwatch, &mut UiButton), Without<RoadLampCardButton>>,
+) {
+    let open = pickers.iter().any(|n| n.display != Display::None);
+    let none = lamps.edge.is_none();
+    for (which, mut b) in &mut buttons {
+        let (selected, disabled) = match which {
+            RoadLampCardButton::PickStyle => (open, none || lamps.removed),
+            RoadLampCardButton::NightHours => (lamps.night_hours, none || lamps.removed),
+            RoadLampCardButton::Strip => (false, none || lamps.removed),
+            RoadLampCardButton::Restore => (false, none),
+            RoadLampCardButton::Relight => (false, none || lamps.removed),
+        };
+        b.set(selected, disabled);
+    }
+    for (swatch, mut b) in &mut swatches {
+        b.set(lamps.style.as_deref() == Some(swatch.0.as_str()), none);
+    }
+}
+
+/// Road-card lamp strokes and the style picker. Presentation only: strokes go to the lamp stroke
+/// queue, never to sim; the picker is this card's own layout.
+pub fn road_lamp_card_button_system(
+    buttons: Query<(&DeprecatedInteraction, &RoadLampCardButton, &UiButton), Changed<DeprecatedInteraction>>,
+    swatches: Query<(&DeprecatedInteraction, &RoadLampStyleSwatch, &UiButton), Changed<DeprecatedInteraction>>,
+    mut pickers: Query<&mut Node, With<RoadLampStylePicker>>,
+    lamps: Res<HudRoadLampReport>,
     mut queue: Option<ResMut<StreetLampStrokeQueue>>,
 ) {
     let (Some(edge), Some(queue)) = (lamps.edge, queue.as_mut()) else {
         return;
     };
-    for (interaction, which) in &buttons {
-        if *interaction != DeprecatedInteraction::Pressed {
+    let mut set_picker = |open: bool| {
+        for mut n in &mut pickers {
+            let d = if open { Display::Flex } else { Display::None };
+            if n.display != d {
+                n.display = d;
+            }
+        }
+    };
+    for (interaction, which, state) in &buttons {
+        if !ui_button_fired(interaction, state) {
             continue;
         }
-        let paint_row = paint.as_deref().and_then(|p| p.by_edge.get(&edge));
         match which {
             RoadLampCardButton::Strip => queue.push(StreetLampStroke::RemoveRun { edge }),
             RoadLampCardButton::Restore => queue.push(StreetLampStroke::RestoreRun { edge }),
-            RoadLampCardButton::Restyle => queue.push(StreetLampStroke::SetStyle {
-                edge,
-                style: next_style_id(paint_row.and_then(|p| p.style.as_deref())),
-            }),
+            RoadLampCardButton::PickStyle => {
+                let open = state.selected;
+                set_picker(!open);
+            }
             RoadLampCardButton::NightHours => {
-                let hours = if paint_row.and_then(|p| p.hours).is_some() { None } else { Some((18, 6)) };
+                let hours = if lamps.night_hours { None } else { Some((18, 6)) };
                 queue.push(StreetLampStroke::SetHours { edge, hours });
             }
             RoadLampCardButton::Relight => queue.push(StreetLampStroke::Relight { edge }),
+        }
+    }
+    for (interaction, swatch, state) in &swatches {
+        if ui_button_fired(interaction, state) {
+            queue.push(StreetLampStroke::SetStyle { edge, style: swatch.0.clone() });
+            set_picker(false);
         }
     }
 }

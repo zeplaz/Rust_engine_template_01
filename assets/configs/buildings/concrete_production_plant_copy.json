@@ -1,4 +1,6 @@
 {
+    "library_subcategory": "industry.cement",
+    "library_visibility": "dev",
     "asset_name": "Concrete Production Plant (Copy)",
     "asset_type": "Building",
     "segment": "Civilian",

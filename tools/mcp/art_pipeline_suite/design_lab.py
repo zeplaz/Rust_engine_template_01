@@ -28,6 +28,7 @@ from rust_engine_mcp.study_plan import (paint_bay, inactive_edits, entrance_revi
                                         power_note, catalog_rows, catalog_building, catalog_choices,
                                         tag_note, yard_held_bays, clear_yard_leftovers, outlet_note)
 from rust_engine_mcp.study_geometry import DOOR_STYLES
+from rust_engine_mcp import study_equipment
 from rust_engine_mcp.design_study import ZONES, YARD_FILLS
 
 CHANNELS = ("Lit", "Albedo", "Normal", "Height", "Depth", "Bump", "Roughness", "Metallic", "AO", "ORM")
@@ -163,9 +164,11 @@ class DesignLab(tk.Frame):
         header.pack(fill="x")
         label(header, "Artist Studio", size=15, bold=True).pack(side="left", padx=(0,22))
         self.navigation = {}
+        # CAT-1 vocabulary: section keys stay stable; the words shown are Designs and Roles.
+        shown = {"Library": "Designs", "Game buildings": "Roles"}
         for title, fn in (("Library",self.library),("Create",self.editor),("Street lamps",self.street_lamps),
                           ("Game buildings",self.game_buildings),("Toolboxes",self.toolboxes)):
-            item = button(header,title,fn)
+            item = button(header,shown.get(title,title),fn)
             item.pack(side="left",padx=2)
             self.navigation[title] = item
         self.file_actions = tk.Frame(header,bg=BG)
@@ -217,6 +220,16 @@ class DesignLab(tk.Frame):
         self.stage_area.pack(fill="both",expand=True)
         self.stage_area.bind("<Configure>",self.layout_preview)
         self.plan = PlanCanvas(self.stage_area,self.paint)
+        # PK-2 process equipment: next placement's quarter turns and the kit family shown.
+        self.equip_turn = 0
+        self.equip_family = tk.StringVar(self, "")
+        self.equip_piece = tk.StringVar(self, "")
+        self.equip_note = None
+        # PK-9 finish for the next placement and for F on a placed piece; "Kit default" = none.
+        self.equip_finish = tk.StringVar(self, study_equipment.finish_label(None))
+        self.plan.on_finish = self.apply_finish
+        self.plan.on_rotate = self.rotate_equipment
+        self.plan.on_move = self.move_equipment
         self.canvas = tk.Canvas(self.stage_area, bg=STAGE_BG, highlightthickness=0, width=240, height=240)
         self.canvas.bind("<Configure>", self.draw)
         bar = tk.Frame(preview, bg=BG)
@@ -446,6 +459,120 @@ class DesignLab(tk.Frame):
                     elif kind in YARD_FILLS:
                         bind_aps_tooltip(item, "studio_courtyard_brush")
                     self.palette_buttons[kind] = item
+        if rows is BRUSH_ROWS:
+            self.build_equipment_row()
+
+    def build_equipment_row(self):
+        """Kit pieces for this design's building family: required units first, then optional, then the rest."""
+        try:
+            families = study_equipment.families()
+            own = study_equipment.family_for(self.draft.catalog_id) if self.draft.catalog_id else None
+        except Exception as exc:  # A broken kit file disables the palette, never the Studio.
+            row = tk.Frame(self.brush_bar, bg=BG)
+            row.pack(fill="x", pady=1)
+            label(row, f"PROCESS EQUIPMENT   kit library unreadable: {exc}", size=9, color=WARN).pack(side="left", padx=10)
+            return
+        # A different linked building resets the family; a manual pick sticks while the link stays.
+        if getattr(self, "equip_family_for", None) != self.draft.catalog_id or self.equip_family.get() not in families:
+            self.equip_family.set(own or "")
+            self.equip_family_for = self.draft.catalog_id
+        row = tk.Frame(self.brush_bar, bg=BG)
+        row.pack(fill="x", pady=1)
+        label(row, "PROCESS EQUIPMENT", size=9, bold=True, color=MUTED).pack(side="left", padx=(10,4))
+        fam = ttk.Combobox(row, values=families, textvariable=self.equip_family, state="readonly", width=12)
+        fam.pack(side="left", padx=(0,4))
+        fam.bind("<<ComboboxSelected>>", lambda _e: self.build_brush_bar(BRUSH_ROWS))
+        self.equip_choices = {}
+        for title, ids in study_equipment.palette(self.draft.catalog_id, self.equip_family.get() or None):
+            for pid in ids:
+                piece = study_equipment.library()[1][pid]
+                w, d = piece["footprint_bays"]
+                text = f"{title} · {study_equipment.piece_label(pid)}   {w}×{d} · {piece['game_height_m']:g} m"
+                self.equip_choices[text] = pid
+        picker = ttk.Combobox(row, values=list(self.equip_choices), textvariable=self.equip_piece,
+                              state="readonly", width=44)
+        picker.pack(side="left", padx=(0,4))
+        picker.bind("<<ComboboxSelected>>", lambda _e: self.pick_equipment())
+        current = self.brush.get()
+        if current.startswith(study_equipment.BRUSH_PREFIX):
+            pid = current[len(study_equipment.BRUSH_PREFIX):]
+            match = [t for t, p in self.equip_choices.items() if p == pid]
+            self.equip_piece.set(match[0] if match else "")
+        else:
+            self.equip_piece.set("")
+        if not self.equip_choices:
+            picker.configure(state="disabled")
+            self.equip_piece.set("Pick a family, or link a game building")
+        button(row, "Rotate (R)", self.rotate_equipment, padx=7, pady=3).pack(side="left", padx=(0,6))
+        self.finish_ids = {study_equipment.finish_label(None): None}
+        self.finish_ids.update({study_equipment.finish_label(m): m for m in study_equipment.finish_choices()})
+        label(row, "Finish", size=9, color=MUTED).pack(side="left", padx=(0,3))
+        finish = ttk.Combobox(row, values=list(self.finish_ids), textvariable=self.equip_finish, state="readonly", width=20)
+        finish.pack(side="left", padx=(0,6))
+        finish.bind("<<ComboboxSelected>>", lambda _e: self.status.set(
+            f"Finish {self.equip_finish.get()}   /   new pieces wear it   ·   F paints the piece under the cursor"))
+        self.equip_note = label(row, "", size=9, color=MUTED)
+        self.equip_note.pack(side="left")
+        self.refresh_equipment_note()
+
+    def pick_equipment(self):
+        pid = self.equip_choices.get(self.equip_piece.get())
+        if pid:
+            self.set_brush(study_equipment.BRUSH_PREFIX + pid)
+            self.status.set(f"{study_equipment.piece_label(pid)}   /   Left click puts its corner on a bay   ·   "
+                            "Right click removes a piece   ·   R rotates   ·   F paints the finish")
+
+    def move_equipment(self, index, x, y):
+        if not self.flush():
+            return
+        try:
+            study = study_equipment.move(self.draft, index, x, y)
+        except (ValueError, IndexError) as exc:
+            self.status.set(str(exc))
+            return
+        self.commit(study)
+
+    def current_finish(self):
+        return getattr(self, "finish_ids", {}).get(self.equip_finish.get())
+
+    def apply_finish(self, x, y):
+        """F: give the piece under (x, y) the picked finish (Kit default clears the override)."""
+        if not self.flush():
+            return
+        hit = study_equipment.piece_at(self.draft, x, y)
+        if hit is None:
+            self.status.set("No equipment piece under the cursor.")
+            return
+        _, (px, py, pid, _turn) = hit
+        try:
+            study = study_equipment.set_finish(self.draft, px, py, pid, self.current_finish())
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.commit(study)
+        self.status.set(f"{study_equipment.piece_label(pid)} finish: {self.equip_finish.get()}")
+
+    def rotate_equipment(self):
+        self.equip_turn = (self.equip_turn + 1) % 4
+        self.plan.turn = self.equip_turn
+        if self.brush.get().startswith(study_equipment.BRUSH_PREFIX):
+            self.plan.describe()
+        self.status.set(f"Equipment turned {self.equip_turn*90}°")
+
+    def refresh_equipment_note(self):
+        if self.equip_note is None or not self.equip_note.winfo_exists():
+            return
+        try:
+            info = study_equipment.summary(self.draft)
+            bad = study_equipment.review(self.draft)
+        except Exception:
+            return
+        parts = []
+        if info["recipe"]:
+            parts.append("Needs: " + ", ".join(info["missing"]) if info["missing"] else "All required units placed")
+        if bad:
+            parts.append(f"{len(bad)} piece{'s' if len(bad) > 1 else ''} no longer fit")
+        self.equip_note.configure(text="   ·   ".join(parts), fg=WARN if (info["missing"] or bad) else MUTED)
 
     def yard_held_note(self, study, inactive=None):
         """Warn when leftover items keep open bays at Ground; offer to clear just those items."""
@@ -779,6 +906,8 @@ class DesignLab(tk.Frame):
         light = self.draft.lights[self.light_sel] if self.light_sel is not None else None
         striking = self.damage.get() == STRIKES
         self.plan.strike_mode, self.plan.on_strike = striking, self.strike
+        self.plan.turn = self.equip_turn
+        self.refresh_equipment_note()
         self.plan.update_plan(self.draft,self.brush.get(),self.damage.get(),self.damage_offset,light,
                               fracs=(self.damage_fracs() or {}) if striking else None,
                               strikes=self.preview_state().craters if striking else ())
@@ -1100,7 +1229,7 @@ class DesignLab(tk.Frame):
                 self.status.set("No light in that bay. Pick a light type to add one.")
             return
         try:
-            study = paint_bay(self.draft,x,y,brush,remove)
+            study = paint_bay(self.draft,x,y,brush,remove,turn=self.equip_turn,finish=self.current_finish())
         except ValueError as exc:
             self.status.set(str(exc))
             return

@@ -14,7 +14,8 @@
         { "id": "steel", "label": "Steel", "sort_order": 1 },
         { "id": "corrugated", "label": "Corrugated", "sort_order": 2 },
         { "id": "concrete", "label": "Concrete", "sort_order": 3 },
-        { "id": "metal_roof", "label": "Metal Roof", "sort_order": 4 }
+        { "id": "metal_roof", "label": "Metal Roof", "sort_order": 4 },
+        { "id": "equipment", "label": "Process equipment", "sort_order": 5 }
       ]
     },
     {

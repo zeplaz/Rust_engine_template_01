@@ -1,0 +1,11 @@
+{
+  "profile_id": "refractory_casing_01",
+  "seed": 51006,
+  "generator": "paint",
+  "size": 512,
+  "paths": {
+    "albedo": "assets/materials/textures/refractory_casing_01/albedo.png",
+    "normal": "assets/materials/textures/refractory_casing_01/normal.png",
+    "roughness": "assets/materials/textures/refractory_casing_01/roughness.png"
+  }
+}

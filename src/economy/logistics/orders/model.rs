@@ -182,6 +182,25 @@ impl Priority {
     }
 }
 
+/// Player-set delivery priority of a site (receiving building): 1 = least urgent, 15 = most.
+pub const SITE_PRIORITY_MIN: u8 = 1;
+pub const SITE_PRIORITY_MAX: u8 = 15;
+/// Every site starts here; at the default the fleet is shared as before priorities existed.
+pub const SITE_PRIORITY_DEFAULT: u8 = 8;
+
+/// Fleet share weight per site priority step: ×1.15 a step, 100 at the default (8).
+/// Priority 15 draws about 7× the trucks of priority 1 — more, never all: with ten trucks a
+/// 15 and a 4 split about 8 / 2.
+const SITE_PRIORITY_SHARE: [u32; SITE_PRIORITY_MAX as usize] =
+    [38, 43, 50, 57, 66, 76, 87, 100, 115, 132, 152, 175, 201, 231, 266];
+
+/// Share weight of `priority` (clamped to 1..=15).
+#[must_use]
+pub fn site_priority_share(priority: u8) -> u32 {
+    let p = priority.clamp(SITE_PRIORITY_MIN, SITE_PRIORITY_MAX);
+    SITE_PRIORITY_SHARE[usize::from(p - 1)]
+}
+
 /// Per-site, per-cargo stock. `available` feeds pickups; `projected` feeds demand evaluation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StockEntry {

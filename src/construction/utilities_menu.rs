@@ -4,7 +4,6 @@ use crate::gui::hud::power_hud_icon_atlas::{PowerHudIconAtlasManifest, PowerHudI
 use crate::infrastructure::VoltageClass;
 
 use super::build_tool_authority::BuildingArchetypeId;
-use super::building_catalog::BuildingFamily;
 use super::building_definitions::menu_rows::{MenuItem, MenuPick, MenuRow};
 use super::building_definitions::{
     intent_from_archetype, intent_from_definition, BuildingDefinitionRegistry,
@@ -34,23 +33,22 @@ pub fn draw_utilities_submenu(registry: &BuildingDefinitionRegistry) -> Vec<Menu
         let mut defs: Vec<_> = registry
             .by_id
             .values()
-            .filter(|d| !d.id.starts_with("builtin:") && !d.id.starts_with("mock:"))
+            .filter(|d| d.is_player_visible() && d.library_category() == Some("utilities"))
             .filter(|d| keep(d))
             .collect();
         defs.sort_by(|a, b| a.display_name.cmp(&b.display_name));
         defs
     };
-    let kind = |d: &super::building_definitions::BuildingDefinition| d.power_kind.clone().unwrap_or_default();
-    let is_dam = |d: &super::building_definitions::BuildingDefinition| d.site_archetype == crate::strategic::SiteArchetype::Dam;
-    let is_grid = |d: &super::building_definitions::BuildingDefinition| matches!(kind(d).as_str(), "substation" | "transformer");
+    // CAT-2: sections come from the declared subcategory, not from names or power kinds.
+    let sub = |d: &super::building_definitions::BuildingDefinition, want: &str| d.library_subcategory.as_deref() == Some(want);
+    let is_dam = |d: &super::building_definitions::BuildingDefinition| sub(d, "utilities.dams");
+    let is_grid = |d: &super::building_definitions::BuildingDefinition| sub(d, "utilities.grid");
     let as_row = |d: &super::building_definitions::BuildingDefinition, archetype: BuildingArchetypeId| {
         MenuRow::Item(MenuItem::building(archetype, intent_from_definition(d), None))
     };
 
     // Generation: every power-family plant (a hydro powerhouse comes with its dam, below).
-    let plants = catalog(&|d| {
-        d.family == BuildingFamily::Power && !is_dam(d) && !is_grid(d) && !d.id.contains("hydro")
-    });
+    let plants = catalog(&|d| sub(d, "utilities.power"));
     if !plants.is_empty() {
         rows.push(MenuRow::Section("Generation".into()));
         rows.extend(plants.into_iter().map(|d| as_row(d, BuildingArchetypeId::PowerPlant)));

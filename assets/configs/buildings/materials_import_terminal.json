@@ -1,4 +1,5 @@
 {
+    "library_subcategory": "logistics.terminals",
     "asset_name": "Materials import terminal",
     "asset_type": "Building",
     "segment": "Industrial",

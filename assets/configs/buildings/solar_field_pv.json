@@ -1,4 +1,5 @@
 {
+    "library_subcategory": "utilities.power",
     "asset_name": "Solar PV field (150 MW AC)",
     "asset_type": "Building",
     "segment": "Utilities",

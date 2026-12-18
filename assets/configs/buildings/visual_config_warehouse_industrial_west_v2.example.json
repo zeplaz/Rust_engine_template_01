@@ -1,4 +1,5 @@
 {
+  "library_visibility": "hidden",
   "schema_version": 1,
   "tile_id": "warehouse_industrial",
   "atlas_id": "warehouse_industrial_west_v2",
