@@ -1,6 +1,6 @@
 # PLAN-CRATE-SPLIT-v1 — split `proc_A_dine01` into workspace crates
 
-**State:** PROPOSED 2026-12-03 · **CS-0 OPEN** 2026-12-17 (operator, unblocks parity PAR-CRATE) · **Owner:** coder (planner for phase cuts) · **Goal:** an edit rebuilds only
+**State:** PROPOSED 2026-12-03 · **CS-0 DONE** 2026-12-17 ([baseline](#cs-0-baseline-measured-2026-12-17)) · **Owner:** coder (planner for phase cuts) · **Goal:** an edit rebuilds only
 the crate it lives in, not 314 k lines.
 
 ## Why
@@ -75,6 +75,24 @@ client → `render` / `ui`) only once each block is acyclic inside.
 ## Pilot leaf from the parity plan (added 2026-12-17)
 
 [PLAN-ENGINE-STUDIO-PARITY-v1](plan_engine_studio_parity_v1.md#crate-reorganization-along-the-way) creates the first workspace crate, `crates/studio_package/`. It is a Bevy-free leaf with package DTOs, limits, verdicts, manifest and SHA-256, plus a `studio_package_check` binary for the Studio. PAR-CRATE (after CS-0) decides it and PAR-PKG builds it. It proves the workspace layout, `tools/heavy.ps1`, test discovery and CI on a small crate before CS-1. It is a sibling of `engine_core`, not part of it. Sim → presentation edges found on the Studio seam are handed to CS-3 as named items.
+
+### CS-0 baseline (measured 2026-12-17)
+
+Fixed setup: Windows 10, 8 cores, 16 GB, `CARGO_BUILD_JOBS=8` (`tools/heavy.ps1`, lock held for the whole run), rustc 1.100.0 stable, `dev` profile with `proc_A_dine01` at opt-level 1 and dependencies at opt-level 3, `rust-lld`, default features, incremental on. 355 k lines in 1,247 files (render 65 k, gui 58 k, construction 46 k, systems 43 k). Dependencies were warm throughout; "crate-cold" means `cargo clean -p proc_A_dine01` first. A fully cold build (all ~700 dependencies) was not measured: it would empty the shared target folder under the other sessions. The edit steps touched a file's modified time (no content change), so the front end reuses most incremental work: treat them as the lower bound of a one-line edit.
+
+| Step | Wall time | Notes |
+|:--|--:|:--|
+| `cargo check`, nothing to do | 10–12 s | Fingerprint log: nothing dirty. Cargo overhead on this machine |
+| `cargo check`, crate-cold | 43 s | Front end only |
+| `cargo check` after an edit in `construction/` | 10 s | Same in `render/`: one crate, so the module does not matter |
+| `cargo build`, crate-cold | 377 s | Library 346 s (front end 77 s, code generation 269 s), then three binaries link in parallel at about 30 s each |
+| `cargo build` after an edit in `construction/` or `render/` | 45–46 s | Build script reruns; library 25 s (front end 16 s, code generation 9 s); three binaries relink at about 18 s each in parallel |
+| `cargo build`, "nothing to do" | 48–62 s | **Not a no-op**, see below |
+| `cargo test --lib --no-run` after the crate-cold build | 248 s | The test harness is its own full code generation of the crate |
+
+**Finding: every file change in the repository rebuilds the crate.** `build.rs` (the banned-import scan) prints no `cargo:rerun-if-changed`, so Cargo reruns it whenever any non-ignored file in the package changes: a plan or board edit under `src/dev/`, Studio staging under `assets/`, tools, saves. A rerun marks the library dirty ("info of dependency `proc_A_dine01` changed"), costing the 25 s library rebuild plus the binary links (45–60 s) with no Rust change. With several sessions editing docs and assets, this is most "no-op" builds. Fix: print `cargo:rerun-if-changed` for `build.rs` and for each `.rs` file the scan reads (a new file is reached once its parent `mod` line changes, which reruns the scan). Card BUILD-RERUN.
+
+**What this says for the split.** After an edit, front end and code generation are similar in size (16 s vs 9 s incremental; 77 s vs 269 s from cold), and the binaries' links add about 18 s. A crate split pays mainly on code generation and on not recompiling the 110 k lines of render and gui for a sim edit; it does not cut the 10 s Cargo overhead. CS-7 re-measures the same steps. PAR-CRATE can now be decided: the `studio_package` leaf is small and Bevy-free, so its cost is mostly the extra link unit.
 
 ## Phases
 

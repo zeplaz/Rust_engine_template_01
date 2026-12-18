@@ -8,6 +8,10 @@ Older closed work: [`2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_
 
 ---
 
+## [CS-0] Measure the rebuild baseline · [DONE] 2026-12-17
+
+Measured under `tools/heavy.ps1` with the lock held, rustc 1.100.0, dev profile (crate opt 1, deps opt 3), 8 jobs. Check: no-op 10–12 s, crate-cold 43 s, after edit 10 s. Build: crate-cold 377 s (lib front end 77 s, codegen 269 s; three bins link ~30 s in parallel), after edit 45–46 s (lib 25 s, bins ~18 s). Lib test harness from cold 248 s. A fully cold dependency build was not run (shared target). Finding: `build.rs` has no `rerun-if-changed`, so any repository file change rebuilds the crate (45–60 s "no-op" builds); issued BUILD-RERUN. Table in [plan_crate_split_v1.md](../../../src/dev/plan_crate_split_v1.md#cs-0-baseline-measured-2026-12-17).
+
 ## [CAT-1] Rename menus, Studio pages and docs to the catalog vocabulary · [DONE] 2026-12-17
 
 Studio top bar *Library* → *Designs*, *Game buildings* → *Roles* (section keys unchanged), APS buildings tab *Catalog* → *Parts* (`app.py`, `domain_router.py`, onboarding step and test), Roles page headings, `studio_gb_segment` tooltip. Glossary rows in `src/dev/codebase_index_v1.md`. Studio pytest 269 passed, 1 skipped. The Ecology rail slot remainder became RAIL-SHOPS (operator: Shops and logistics get their own slot; Ecology keeps firebreak and future land tools).
