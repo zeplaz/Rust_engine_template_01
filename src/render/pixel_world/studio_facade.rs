@@ -1,8 +1,14 @@
 //! Shared geometry for picking and the site mesh. Local coordinates are 4 m bays.
 use super::super::equipment_kits::{self, Damage};
 use super::super::studio_package::{parse_connectors, yard_hash, Bay, ConnectorKind, ConnectorRow, PlacedPiece, PropKind, PropModule, WallStyle, YardCell, YardFill};
+use super::super::{DestructionMaskBook, MASK_DESTROYED};
 use super::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+use bevy::world_serialization::WorldAssetRoot;
+
+use crate::construction::procedural::ProceduralModuleRegistry;
+use crate::render::extraction::{scene_for_module, ProceduralModuleSceneCatalog, ProceduralModuleVisualPolicy};
 
 pub(super) struct Facade<'a> {
     pub package: &'a StudioPackage,
@@ -21,6 +27,27 @@ pub(super) struct Facade<'a> {
     atlas_side: f32,
     /// Valid `connectors` rows from the package, drawn between equipment ports (PK-3).
     connectors: Vec<ConnectorRow>,
+}
+
+/// One resolved GLB spawn for a placed equipment piece (world pose in voxel display units).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StudioEquipmentGlbSpawn {
+    pub module_id: String,
+    pub instance_id: Option<String>,
+    /// World translation in voxel display units (`tile_to_world3` space).
+    pub translation: Vec3,
+    /// Yaw about +Y (radians) matching the facade's site + piece quarter turns.
+    pub yaw: f32,
+}
+
+/// Marks a spawned Studio-equipment GLB module scene in the voxel view. Carries the module and the
+/// Studio instance id so selection/condition can resolve to the authoritative equipment instance;
+/// this scene is presentation-only and never mutates simulation state.
+#[derive(Component, Clone, Debug)]
+pub struct StudioEquipmentGlb {
+    pub module_id: String,
+    pub instance_id: Option<String>,
+    pub site: Entity,
 }
 /// Horizontal display units per metre (tile = 16 m, validated by the package loader).
 const TILE_PER_M: f32 = 1.0 / 16.0;
@@ -437,13 +464,13 @@ impl<'a> Facade<'a> {
     /// height, else grade. The five starter pieces keep their prop silhouettes; every other piece
     /// draws its primitive recipe as boxes. Body colour: resolved module, else damage class.
     fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>, dim: f32, coarse: bool) {
+        // GLB-SPAWN: a piece with a resolved module id is drawn by the GLB spawn system, never as
+        // a primitive, so the two paths do not double-draw the same equipment instance.
+        if self.piece_glb_key(p).is_some() {
+            return;
+        }
+        let base = self.piece_base(p, floors);
         let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
-        let under: Vec<u32> = (0..d)
-            .flat_map(|j| (0..w).map(move |i| (p.x + i, p.y + j)))
-            .map(|c| floors.get(&c).copied().unwrap_or(0))
-            .collect();
-        let roof = under.iter().all(|f| *f > 0) && under.windows(2).all(|v| v[0] == v[1]);
-        let base = if roof { self.ground + self.storey * under[0] as f32 } else { self.ground };
         let key = p.piece.module_id.as_deref().unwrap_or(&p.piece.piece_id);
         let module = self.props.get(key).and_then(|m| m.rgb);
         let kind = PropKind::from_hint(&p.piece.piece_id);
@@ -502,6 +529,54 @@ impl<'a> Facade<'a> {
                 shade(rgb, dim * 0.8, 1.),
             );
         }
+    }
+    /// The kit `module_id` of a piece whose GLB resolves through the registry stylepack path.
+    /// `None` means the piece keeps its primitive/proxy look.
+    fn piece_glb_key<'p>(&self, p: &'p PlacedPiece) -> Option<&'p str> {
+        let id = p.piece.module_id.as_deref()?;
+        self.props.contains_key(id).then_some(id)
+    }
+    /// Base height of a piece: the roof when every bay under it is built to one height, else grade.
+    fn piece_base(&self, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>) -> f32 {
+        let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
+        let under: Vec<u32> = (0..d)
+            .flat_map(|j| (0..w).map(move |i| (p.x + i, p.y + j)))
+            .map(|c| floors.get(&c).copied().unwrap_or(0))
+            .collect();
+        let roof = under.iter().all(|f| *f > 0) && under.windows(2).all(|v| v[0] == v[1]);
+        if roof { self.ground + self.storey * under[0] as f32 } else { self.ground }
+    }
+    /// GLB spawn records for placed pieces that resolve to a GLB module and whose origin tile is
+    /// intact. Mirrors the visibility rule in [`Self::draw`] so a GLB and its primitive never both
+    /// draw, and a broken/gone origin tile drops the GLB exactly like the primitive.
+    pub fn equipment_glb_spawns(
+        &self,
+        tiles: &HashSet<IVec2>,
+        damage: &HashMap<IVec2, f32>,
+        floors: &HashMap<(u32, u32), u32>,
+    ) -> Vec<StudioEquipmentGlbSpawn> {
+        let mut out = Vec::new();
+        for p in &self.package.equipment {
+            let Some(module_id) = self.piece_glb_key(p) else {
+                continue;
+            };
+            let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
+            if !tiles.contains(&tile) || damage.get(&tile).copied().unwrap_or(1.0) < 0.999 {
+                continue;
+            }
+            let (w, d) = equipment_kits::footprint(&p.piece, p.turn);
+            let (cx, cy) = (p.x as f32 + w as f32 / 2., p.y as f32 + d as f32 / 2.);
+            let base = self.piece_base(p, floors);
+            let center = self.point(cx, cy);
+            let yaw = ((self.turns + p.turn) % 4) as f32 * std::f32::consts::FRAC_PI_2;
+            out.push(StudioEquipmentGlbSpawn {
+                module_id: module_id.to_owned(),
+                instance_id: p.instance_id.clone(),
+                translation: Vec3::new(center.x, base, -center.y),
+                yaw,
+            });
+        }
+        out
     }
     /// One straight connector span between two bay points: a box along its dominant axis at
     /// `lo_m..hi_m` above grade (tactical height converts through `self.upm`).
@@ -810,6 +885,150 @@ impl<'a> Facade<'a> {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Render-only inputs for the Studio equipment GLB spawn (one domain: site representation).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct StudioGlbSpawnInputs<'w> {
+    catalog: Res<'w, ProceduralModuleSceneCatalog>,
+    registry: Res<'w, ProceduralModuleRegistry>,
+    visual: Res<'w, ProceduralModuleVisualPolicy>,
+    packages: Res<'w, StudioPackageBook>,
+    field: Res<'w, PixelWorldTerrainField>,
+    mask: Option<Res<'w, DestructionMaskBook>>,
+}
+
+/// Despawn-and-respawn cache for spawned Studio-equipment GLB scene children.
+#[derive(Default)]
+pub(crate) struct StudioEquipmentGlbState {
+    entities: Vec<Entity>,
+    key: Option<u64>,
+}
+
+/// Spawn the real GLB module mesh for Studio equipment pieces that resolve a `module_id`, on the
+/// voxel layer, at the same bay/rotation/base the primitive would use. A piece without a resolved
+/// module keeps its primitive (drawn by [`Facade::draw_piece`]); a broken origin tile drops the GLB
+/// exactly like the primitive. Presentation only: this spawns scene children and never writes sim.
+pub(crate) fn sync_studio_equipment_glbs(
+    mut commands: Commands,
+    mode: Option<Res<WorldPresentationMode>>,
+    cam: Res<PixelWorldCameraFrame>,
+    inputs: StudioGlbSpawnInputs,
+    sites: Query<(
+        Entity,
+        &PlannedSite,
+        &ConstructionSite,
+        &SiteFootprint,
+        Option<&crate::construction::DamBody>,
+        Option<&crate::construction::SiteColumnIntegrity>,
+        Option<&crate::construction::DestructibleDamage>,
+        Option<&crate::construction::SiteStageProgress>,
+        Option<&SitePackagePin>,
+    )>,
+    mut state: Local<StudioEquipmentGlbState>,
+) {
+    let StudioGlbSpawnInputs { catalog, registry, visual, packages, field, mask } = inputs;
+    if !visual.meshes_active || !pixel_world_on(&mode, &cam, &field) {
+        for e in state.entities.drain(..) {
+            commands.entity(e).despawn();
+        }
+        state.key = None;
+        return;
+    }
+
+    // Per-footprint-tile remaining structure (mirrors `sync_pixel_world_sites`): dam column crest
+    // → per-column integrity → staged collapse.
+    let col_fracs = |dam: Option<&crate::construction::DamBody>,
+                     cols: Option<&crate::construction::SiteColumnIntegrity>,
+                     dmg: Option<&crate::construction::DestructibleDamage>,
+                     tiles: &[IVec2]|
+     -> Option<Vec<f32>> {
+        if let Some(d) = dam {
+            return Some(d.column_integrity.iter().map(|i| crate::construction::dam_column_crest_fraction(*i)).collect());
+        }
+        if let Some(c) = cols {
+            if c.columns.len() == tiles.len() {
+                return Some(c.columns.clone());
+            }
+        }
+        dmg.and_then(|d| damage_stage_column_fracs(d.stage, tiles))
+    };
+
+    let mut key = packages.revision ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision);
+    for (entity, _planned, site, fp, dam, cols, damage, _stage, pin) in &sites {
+        let dmg = col_fracs(dam, cols, damage, &fp.tiles)
+            .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
+        key = mix64(
+            key ^ dmg
+                ^ entity.to_bits()
+                ^ ((site.phase as u64) << 48)
+                ^ (pin.map_or(0, |p| u64::from(p.package_revision)) << 32),
+        );
+    }
+    if state.key == Some(key) {
+        return;
+    }
+    state.key = Some(key);
+    for e in state.entities.drain(..) {
+        commands.entity(e).despawn();
+    }
+
+    for (entity, planned, site, fp, dam, cols, damage, stage, pin) in &sites {
+        if !props_visible(site.phase) {
+            continue;
+        }
+        let Some(facade) = Facade::new(
+            Some(packages.as_ref()),
+            pin.map(|p| p.package_revision),
+            planned,
+            fp,
+            site,
+            stage.map_or(0.0, |s| s.progress),
+            field.as_ref(),
+            0.0,
+        ) else {
+            continue;
+        };
+        // Owned, mask-filtered footprint tiles (same rule as `build_site`).
+        let tiles: HashSet<IVec2> = fp
+            .tiles
+            .iter()
+            .copied()
+            .filter(|t| mask.as_deref().is_none_or(|m| m.cell(t.x, t.y) < MASK_DESTROYED))
+            .collect();
+        let col_damage: HashMap<IVec2, f32> = match col_fracs(dam, cols, damage, &fp.tiles) {
+            Some(f) if f.len() == fp.tiles.len() => fp.tiles.iter().copied().zip(f).collect(),
+            _ => HashMap::new(),
+        };
+        let floors: HashMap<(u32, u32), u32> =
+            facade.package.cells.iter().map(|b| ((b.x, b.y), b.floors)).collect();
+        let upm = field.units_per_metre.max(1e-4);
+        for spawn in facade.equipment_glb_spawns(&tiles, &col_damage, &floors) {
+            let Some(scene) = scene_for_module(&catalog, &registry, &spawn.module_id).cloned() else {
+                continue;
+            };
+            let e = commands
+                .spawn((
+                    WorldAssetRoot(scene),
+                    Transform {
+                        translation: spawn.translation,
+                        rotation: Quat::from_rotation_y(spawn.yaw),
+                        scale: Vec3::splat(upm),
+                    },
+                    Visibility::Inherited,
+                    layer(),
+                    Pickable::IGNORE,
+                    crate::render::mig_a_static_bulk_bundle(),
+                    StudioEquipmentGlb {
+                        module_id: spawn.module_id,
+                        instance_id: spawn.instance_id,
+                        site: entity,
+                    },
+                ))
+                .id();
+            state.entities.push(e);
         }
     }
 }
@@ -1528,5 +1747,96 @@ mod tests {
                 "deterministic for the same inputs"
             );
         }
+    }
+
+    fn glb_floors(pkg: &StudioPackage) -> HashMap<(u32, u32), u32> {
+        pkg.cells.iter().map(|b| ((b.x, b.y), b.floors)).collect()
+    }
+
+    #[test]
+    fn starter_piece_with_resolved_module_spawns_a_glb_at_its_bay() {
+        let pkg = with_equipment(&[("prop_vent", 5, 1, 0)]);
+        assert_eq!(pkg.equipment[0].piece.module_id.as_deref(), Some("prop_vent"));
+        let props = BTreeMap::from([(
+            "prop_vent".to_owned(),
+            PropModule { module_id: "prop_vent".into(), rgb: None },
+        )]);
+        let floors = glb_floors(&pkg);
+        for turns in 0..4u8 {
+            let f = with_props(&pkg, &props, turns);
+            let spawns = f.equipment_glb_spawns(&footprint(turns), &HashMap::new(), &floors);
+            assert_eq!(spawns.len(), 1, "turn {turns}");
+            assert_eq!(spawns[0].module_id, "prop_vent");
+            // Bay centre maps through the facade's `point` and stands on the 2-floor roof.
+            let center = f.point(5.5, 1.5);
+            assert_eq!(spawns[0].translation, Vec3::new(center.x, ROOF, -center.y));
+        }
+    }
+
+    #[test]
+    fn piece_without_a_module_keeps_its_primitive() {
+        let pkg = with_equipment(&[("cdu_column", 0, 0, 0)]);
+        assert!(pkg.equipment[0].piece.module_id.is_none());
+        let f = facade(&pkg, 0);
+        let floors = glb_floors(&pkg);
+        assert!(f.equipment_glb_spawns(&footprint(0), &HashMap::new(), &floors).is_empty());
+        // The primitive recipe still draws.
+        let mut buf = MeshBuf::default();
+        f.draw_piece(&mut buf, &pkg.equipment[0], &floors, 1., false);
+        assert!(!buf.positions.is_empty());
+    }
+
+    #[test]
+    fn glb_piece_rotation_follows_site_and_piece_turns() {
+        let pkg = with_equipment(&[("prop_transformer", 5, 1, 1)]);
+        let props = BTreeMap::from([(
+            "prop_transformer".to_owned(),
+            PropModule { module_id: "prop_transformer".into(), rgb: None },
+        )]);
+        let floors = glb_floors(&pkg);
+        for turns in 0..4u8 {
+            let f = with_props(&pkg, &props, turns);
+            let spawns = f.equipment_glb_spawns(&footprint(turns), &HashMap::new(), &floors);
+            assert_eq!(spawns.len(), 1, "turn {turns}");
+            let expected = ((turns + 1) % 4) as f32 * std::f32::consts::FRAC_PI_2;
+            assert!((spawns[0].yaw - expected).abs() < 1e-5, "turn {turns}");
+        }
+    }
+
+    #[test]
+    fn glb_piece_drops_when_its_origin_tile_breaks() {
+        let pkg = with_equipment(&[("prop_tank", 5, 1, 0)]);
+        let props = BTreeMap::from([(
+            "prop_tank".to_owned(),
+            PropModule { module_id: "prop_tank".into(), rgb: None },
+        )]);
+        let f = with_props(&pkg, &props, 0);
+        let floors = glb_floors(&pkg);
+        let tiles = footprint(0);
+        assert_eq!(f.equipment_glb_spawns(&tiles, &HashMap::new(), &floors).len(), 1);
+        let origin = f.cell_min(5, 1).floor().as_ivec2();
+        for frac in [0.5f32, 0.0] {
+            let damage = HashMap::from([(origin, frac)]);
+            assert!(f.equipment_glb_spawns(&tiles, &damage, &floors).is_empty(), "frac {frac}");
+        }
+        let mut gone = tiles.clone();
+        gone.remove(&origin);
+        assert!(f.equipment_glb_spawns(&gone, &HashMap::new(), &floors).is_empty());
+    }
+
+    #[test]
+    fn glb_backed_piece_is_not_drawn_as_a_primitive() {
+        let pkg = with_equipment(&[("prop_vent", 5, 1, 0)]);
+        let props = BTreeMap::from([(
+            "prop_vent".to_owned(),
+            PropModule { module_id: "prop_vent".into(), rgb: None },
+        )]);
+        let floors = glb_floors(&pkg);
+        let mut glb = MeshBuf::default();
+        with_props(&pkg, &props, 0).draw_piece(&mut glb, &pkg.equipment[0], &floors, 1., false);
+        assert!(glb.positions.is_empty(), "GLB-backed piece draws no primitive");
+        let mut primitive = MeshBuf::default();
+        facade(&pkg, 0).draw_piece(&mut primitive, &pkg.equipment[0], &floors, 1., false);
+        assert!(!primitive.positions.is_empty(), "unresolved piece keeps its primitive");
     }
 }

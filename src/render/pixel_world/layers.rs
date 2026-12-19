@@ -29,6 +29,7 @@ use super::studio_package::{StudioPackageBook, StudioPackage};
 #[path = "studio_facade.rs"]
 mod studio_facade;
 use studio_facade::Facade;
+pub(crate) use studio_facade::sync_studio_equipment_glbs;
 use super::water_gpu::WaterSheetBound;
 use super::PIXEL_WORLD_RENDER_LAYER;
 use crate::construction::{derive_massing_floors, ConstructionVisualRequests, FootprintTileColorKind};

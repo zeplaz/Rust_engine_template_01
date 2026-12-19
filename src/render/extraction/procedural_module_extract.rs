@@ -81,3 +81,25 @@ pub fn scene_for_module<'a>(
         .resolve_module_id(module_id)
         .and_then(|entry| scene_for_resolved_entry(catalog, entry))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::construction::procedural::load_procedural_module_registry;
+
+    #[test]
+    fn scene_for_module_resolves_starter_equipment_and_keeps_unknown_unresolved() {
+        let registry = load_procedural_module_registry();
+        assert!(registry.load_errors.is_empty(), "{:?}", registry.load_errors);
+        let mut catalog = ProceduralModuleSceneCatalog::default();
+        // Populate exactly as `load_procedural_module_scenes` does: stylepack-visible job ids.
+        for entry in registry.entries.iter().filter(|e| e.visible_in_stylepack()) {
+            catalog.scenes.insert(entry.job_id.clone(), Handle::<WorldAsset>::default());
+        }
+        for id in ["prop_vent", "prop_tank", "prop_transformer", "prop_ac", "stack_chimney_1u"] {
+            assert!(scene_for_module(&catalog, &registry, id).is_some(), "{id}");
+        }
+        // A module id with no stylepack-visible entry and no catalog handle falls back to `None`.
+        assert!(scene_for_module(&catalog, &registry, "missing_module_xyz").is_none());
+    }
+}
