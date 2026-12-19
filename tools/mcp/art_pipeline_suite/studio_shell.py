@@ -287,8 +287,12 @@ def piece_rows(study, row, mode):
     return rows
 
 
-def selection_rows(study, cells, picked=None, brush=""):
-    """Inspector rows for the selection: a placed instance, the armed library default, or bays."""
+def selection_rows(study, cells, picked=None, brush="", cursor=False):
+    """Inspector rows for the selection: a placed instance, the armed library default, or bays.
+
+    ``cursor=True`` labels a single uncommitted cursor bay rather than a selection, so a bare
+    pointer position is never reported as "affected".
+    """
     if picked:
         return piece_rows(study, picked, "Placed instance")
     if brush.startswith(study_equipment.BRUSH_PREFIX):
@@ -300,7 +304,9 @@ def selection_rows(study, cells, picked=None, brush=""):
     heights = study.heights()
     zones = {(x, y): z for x, y, z in study.zones}
     floors = [heights.get(c, 0) for c in cells]
-    rows = [("Selection", f"{len(cells)} bay{'s' if len(cells) != 1 else ''} affected")]
+    head = ("Cursor bay" if cursor and len(cells) == 1
+            else f"{len(cells)} bay{'s' if len(cells) != 1 else ''} affected")
+    rows = [("Selection", head)]
     if len(cells) == 1:
         rows.append(("Where", bay_metres(cells[0])))
     rows += [("Height", _mixed(floors, " storeys")),
@@ -534,6 +540,21 @@ class StudioShell:
             self.set_center("Split")
 
     # -- selection shared by plan and draft
+    def focus_bay(self, cell):
+        """Select a reported bay so the plan and inspector show the same target."""
+        plan = self.lab.plan
+        if not (0 <= cell[0] < self.lab.draft.width and 0 <= cell[1] < self.lab.draft.depth):
+            return False
+        self.ensure_plan_visible()
+        plan.pick(None)
+        self.selection = {tuple(cell)}
+        plan.cursor = tuple(cell)
+        self.cursor_known = True
+        self.refresh_inspector()
+        plan.describe()
+        plan.focus_set()
+        return True
+
     def toggle_select(self, cell):
         self.selection ^= {cell}
         self.refresh_inspector()
@@ -651,12 +672,24 @@ class StudioShell:
             return
         if not inspector.winfo_manager():
             inspector.pack(fill="x", before=lab.scroll, pady=(0, SPACE[2]))
+        picked = getattr(lab.plan, "picked", None)
+        brush = lab.brush.get() if lab.on_plan() else ""
+        cursor_known = lab.plan.study is not None or self.cursor_known
+        if picked:
+            source, cells, cursor = "Placed equipment", (), False
+        elif lab.on_plan() and brush.startswith(study_equipment.BRUSH_PREFIX):
+            source, cells, cursor = "Equipment library default", (), False
+        elif self.selection:
+            source, cells, cursor = f"Selected bays ({len(self.selection)})", self.selection, False
+        elif cursor_known:
+            source, cells, cursor = "Cursor bay", [lab.plan.cursor], True
+        else:
+            source, cells, cursor = "Nothing selected", (), False
         try:
-            rows = selection_rows(lab.draft, self.selection or [lab.plan.cursor], lab.plan.picked,
-                                  lab.brush.get() if lab.on_plan() else "")
+            rows = selection_rows(lab.draft, cells, picked, brush, cursor=cursor)
         except (KeyError, ValueError, OSError) as exc:
             rows = [("Selection", f"Unavailable · {exc}")]
-        inspector.show(rows)
+        inspector.show([("Selection source", source), *rows])
         lab.plan.selection = set(self.selection)
         if lab.plan.study is not None and lab.plan.winfo_exists():
             lab.plan.draw_selection()

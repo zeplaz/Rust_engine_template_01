@@ -9,6 +9,7 @@ from rust_engine_mcp.studio_projects import list_projects
 
 from .aps_tooltips import bind_aps_tooltip
 from .scrollable import ScrollableFrame
+from .studio_shell import explain_disabled
 
 GROUPS = (
     ("Identity", (("asset_name", "Name"), ("description", "Description"), ("segment", "Segment"))),
@@ -62,6 +63,7 @@ class GameBuildingsPage:
         left = tk.Frame(body, bg=CARD, padx=10, pady=10)
         left.pack(side="left", fill="y")
         label(left, "Roles", bold=True).pack(fill="x")
+        label(left, "Search by role or design name", color=MUTED, size=9).pack(fill="x", pady=(4, 0))
         self.search = tk.StringVar(self.lab)
         entry = ttk.Entry(left, textvariable=self.search, width=23)
         entry.pack(fill="x", pady=(4, 6))
@@ -77,7 +79,6 @@ class GameBuildingsPage:
         scroll.pack(side="right", fill="y")
         self.listbox.configure(yscrollcommand=scroll.set)
         self.listbox.bind("<<ListboxSelect>>", self.list_pick)
-        label(left, "Search by role or design name", color=MUTED, size=9).pack(fill="x", pady=(6, 0))
         self.fill_list()
         self.tabs = ttk.Notebook(body)
         self.tabs.pack(side="left", fill="both", expand=True, padx=(12, 0))
@@ -319,8 +320,8 @@ class GameBuildingsPage:
         lines = (
             ("Kind", f"{d['archetype']}  ·  {d['family']} family"),
             ("Workers", str(d["workers"])),
-            ("Grid load", f"{d['load_mw']:g} MW" if d["load_mw"] else "none"),
-            ("Generates", f"{d['generation_mw']:g} MW" if d["generation_mw"] else "none"),
+            ("Grid load", f"{d['load_mw']:g} MW"),
+            ("Generates", f"{d['generation_mw']:g} MW"),
         )
         for k, v in lines:
             row = tk.Frame(self.derived, bg=self.derived.cget("bg"))
@@ -363,9 +364,14 @@ class GameBuildingsPage:
             link.pack(fill="x", pady=(4, 0))
             if here or self.new:
                 link.configure(state="disabled")
+                explain_disabled(link, "This role is already linked to the open design." if here
+                                 else "Save the new role before linking it.",
+                                 self.lab.status_line.show_hint)
             bind_aps_tooltip(link, "studio_game_building")
         if self.new:
             make.configure(state="disabled")
+            explain_disabled(make, "Save the new role before starting a design.",
+                             self.lab.status_line.show_hint)
 
     def open_design(self, path, name):
         if self.confirm_discard():

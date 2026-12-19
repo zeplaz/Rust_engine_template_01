@@ -26,7 +26,10 @@ _RUNNER = ThreadPoolExecutor(max_workers=1)
 def _run_game(folder, build):
     proc = subprocess.run(gt.command(build, artifact_dir=folder), cwd=repo_root(), env=gt.environment(folder, os.environ),
                           capture_output=True, text=True, errors="replace", timeout=2400)
-    return (proc.stdout or "") + "\n" + (proc.stderr or "")
+    log = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    if proc.returncode:
+        log += f"\nERROR game process exited with code {proc.returncode}"
+    return log
 
 
 NO_STRIKE = "No strike"
@@ -125,9 +128,7 @@ class GameTestSection:
         lab = self.lab
         if lab.flush():
             lab.select("Building", "Plan")
-            lab.plan.cursor = bay
-            lab.plan.describe()
-            lab.plan.focus_set()
+            lab.shell.focus_bay(bay)
 
     def fill(self):
         for child in self.frame.winfo_children():
@@ -139,11 +140,16 @@ class GameTestSection:
                    "the real game with it to catch errors and missing engine features.",
                    color=u["MUTED"], wraplength=250, justify="left").pack(fill="x", pady=(2, 6))
         last = lab.game_runs.get(lab.kind)
-        self.rows = gt.coverage(study, last["run"] if last and last["study"] == study else None)
+        u["label"](self.frame, "Design capabilities", bold=True).pack(fill="x", pady=(8, 2))
+        u["label"](self.frame, "Expected support before running the game.", color=u["MUTED"],
+                   size=9, wraplength=250, justify="left").pack(fill="x")
+        self.rows = gt.coverage(study)
         for item in self.rows:
             self.row(item)
         if last:
             u["label"](self.frame, "Last game run", bold=True).pack(fill="x", pady=(10, 2))
+            u["label"](self.frame, "Run findings include loader hints. Missing measurements remain unknown.",
+                       color=u["MUTED"], size=9, wraplength=250, justify="left").pack(fill="x")
             shots = getattr(lab, "game_shots", {}).get(lab.kind, [])
             self.thumbs = []
             if len(shots) > 1:
@@ -188,9 +194,13 @@ class GameTestSection:
         u["label"](self.frame, "Time and facing", bold=True).pack(fill="x", pady=(8, 2))
         controls = tk.Frame(self.frame, bg=self.frame.cget("bg"))
         controls.pack(fill="x")
-        for variable, choices in ((self.preset, tuple(gt.LIGHT_TIMES)), (self.angle, ("0°", "90°", "180°", "270°"))):
-            ttk.Combobox(controls, state="readonly", textvariable=variable,
-                         values=choices, width=8).pack(side="left", fill="x", expand=True)
+        for title, variable, choices in (("Time preset", self.preset, tuple(gt.LIGHT_TIMES)),
+                                          ("Facing", self.angle, ("0°", "90°", "180°", "270°"))):
+            field = tk.Frame(controls, bg=controls.cget("bg"))
+            field.pack(side="left", fill="x", expand=True, padx=2)
+            u["label"](field, title, size=9).pack(fill="x")
+            ttk.Combobox(field, state="readonly", textvariable=variable,
+                         values=choices, width=8).pack(fill="x", expand=True)
         u["label"](self.frame, "Sun and ambient light (%)", size=9).pack(fill="x", pady=(4, 0))
         tk.Scale(self.frame, from_=0, to=200, resolution=10, orient="horizontal",
                  variable=self.level, bg=self.frame.cget("bg"), fg=u["INK"],
@@ -279,13 +289,21 @@ class GameTestSection:
                 lab.game_runs[kind] = shots[-1]
                 findings = [f for shot in shots for f in shot["run"]["findings"]]
                 problems = sum(f["status"] == gt.ERROR for f in findings)
-                partial = any(f["name"] == "Process equipment" and f["status"] == gt.PARTLY for f in findings)
-                if problems:
-                    lab.status.set(f"Game test finished · {problems} problem(s)")
-                elif partial:
-                    lab.status.set("Game test finished · review missing process equipment")
+                partial = sum(f["status"] == gt.PARTLY for f in findings)
+                ignored = sum(f["status"] == gt.MISSING for f in findings)
+                unmeasured = sum(f["status"] == gt.NOT_IN_DUMP for f in findings)
+                if problems or partial or ignored or unmeasured:
+                    summary = " · ".join(filter(None, (
+                        f"{problems} problem(s)" if problems else "",
+                        f"{partial} partly" if partial else "",
+                        f"{ignored} ignored" if ignored else "",
+                        f"{unmeasured} unmeasured" if unmeasured else "",
+                    )))
+                elif findings:
+                    summary = f"{len(shots)} run(s), all findings read clean"
                 else:
-                    lab.status.set(f"Game test passed · {len(shots)} run(s)")
+                    summary = "no findings"
+                lab.status.set(f"Game test finished · {summary}. Review the run below.")
             except Exception as exc:
                 lab.status.set(f"Game test failed · {exc}")
             # Redraw only the section on screen now (the page may have been rebuilt meanwhile).

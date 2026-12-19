@@ -16,13 +16,15 @@ from rust_engine_mcp.design_study import (
 from rust_engine_mcp.study_preview import (BEHAVIOURS, HZ_SCALE, LIGHT_KINDS, LIGHT_TYPES, LIGHT_WHEN,
                                            OPERATING, OPERATING_NAMES, PULSE_CHZ, PreviewState, AIMED, SWIVELS, ARC_DEG, RPM, heading_vector)
 from rust_engine_mcp.surface_rules import PALETTES, generate_maps, relight
-from rust_engine_mcp.studio_projects import list_projects, new_project, projects_root, save_project
+from rust_engine_mcp.studio_projects import (design_records, filter_designs, list_projects,
+                                             new_project, placement_for, project_design_id,
+                                             projects_root, save_project)
 from .scrollable import ScrollableFrame
 from .shape_library import list_shapes, open_shape_editor
 from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons
 from .studio_shell import CONTROL_EDGE
 from .studio_shell import (BRUSH_KEYS, CENTER_MODES, Inspector, StatusLine, StudioShell, ViewNav,
-                           brush_caption, coalesce, explain_disabled, group_of)
+                           brush_caption, brush_key, coalesce, explain_disabled, group_of)
 from .study_damage import (STAGES, breaking_offset, damage_note, tile_fractions, strike_fractions,
                            strike_note, warheads)
 from .aps_tooltips import bind_aps_tooltip
@@ -168,6 +170,7 @@ class DesignLab(tk.Frame):
         self.paths = {}
         self.names = {}
         self.section = ""
+        self._design_query = ""
         self.title_var = tk.StringVar(self)
         header = tk.Frame(self, bg=BG, padx=16, pady=10)
         header.pack(fill="x")
@@ -739,11 +742,13 @@ class DesignLab(tk.Frame):
                     cell = tk.Frame(row, bg=BG)
                     if kind in ZONE_COLOURS:
                         tk.Frame(cell, bg=ZONE_COLOURS[kind], width=5).pack(side="left", fill="y")
-                    item = button(cell, kind or "Inspect", lambda k=kind: self.set_brush(k),
+                    key = brush_key(kind)
+                    caption = (kind or "Inspect") + (f"   [{key}]" if key else "")
+                    item = button(cell, caption, lambda k=kind: self.set_brush(k),
                                   selected=self.brush.get()==kind, padx=2, pady=3, wraplength=0)
                     item.pack(fill="both", expand=True)
                     # Measure the actual scaled font before choosing a column.
-                    text_width = int(item.tk.call("font", "measure", item.cget("font"), kind or "Inspect"))
+                    text_width = int(item.tk.call("font", "measure", item.cget("font"), caption))
                     span = 2 if text_width + 14 > 108 else 1
                     if span == 2 and slot % 2:
                         slot += 1
@@ -1080,6 +1085,8 @@ class DesignLab(tk.Frame):
             doors = [tuple(p) for p in entrance_review(self.draft).get("street") or ()]
             if not doors:
                 self.note("No street entrance. Add a door on the street edge to anchor the driveway.")
+            if self.draft.access is not None:
+                doors = door_cells
             if doors:
                 labels = ("Nearest centre",) + tuple(f"Bay {x+1},{y+1}" for x, y in doors)
                 pick = ttk.Combobox(self.host, state="readonly", values=labels)
@@ -1092,9 +1099,16 @@ class DesignLab(tk.Frame):
                 def set_primary(_event=None, options=doors, box=pick):
                     index = box.current()
                     primary = None if index <= 0 else options[index - 1]
-                    self.commit(replace(self.draft, primary_door=primary), True)
+                    access = self.draft.access
+                    if access is not None:
+                        ident = next((i for i,x,y,f in access.doors if (x,y) == primary), "")
+                        access = replace(access, primary_door_id=ident)
+                    self.commit(replace(self.draft, primary_door=primary, access=access), True)
                 pick.bind("<<ComboboxSelected>>", set_primary)
-                self.note("Primary door leads the driveway. Other painted street doors stay usable if the primary approach is blocked.")
+                self.note("Primary door is a preference. Road ties and routes are authored separately."
+                          if self.draft.access is not None else
+                          "Primary door leads the driveway. Other painted street doors stay usable if the primary approach is blocked.")
+            self.access_controls()
             self.host = self.panel
             self.panel_group("Courtyard")
             bind_aps_tooltip(self.field("Open bays","courtyard",YARD_FILLS), "studio_courtyard")
@@ -1226,6 +1240,142 @@ class DesignLab(tk.Frame):
                       ("\nDraft changed since export" if s!=saved else ""))
             self.action("Open export folder", lambda: os.startfile(folder))
             self.action("Copy recipe path", lambda: self.copy_path(folder))
+        # CAT-5: publishing a design is a Review & export action, and the panel says plainly
+        # where the design will appear in the game library (or why it cannot be published).
+        if self.kind == "Building":
+            self.host = self.panel
+            placement = placement_for(s.catalog_id)
+            if placement["ok"]:
+                self.note(f"Appears in game as\n{placement['path']}")
+                self.action("Publish…", self.publish_command)
+            else:
+                self.note(f"Publish blocked · {placement['reason']}")
+
+    def ask_choice(self, title, prompt, options):
+        """Blocking choice dialog; returns the selected option label, or None on Cancel."""
+        result = []
+        win = tk.Toplevel(self)
+        win.title(title)
+        win.transient(self.winfo_toplevel())
+        win.grab_set()
+        label(win, prompt, wraplength=380, justify="left").pack(padx=16, pady=(14, 8))
+        for option in options:
+            button(win, option, lambda o=option: (result.append(o), win.destroy()),
+                   anchor="w").pack(fill="x", padx=16, pady=3)
+        button(win, "Cancel", lambda: win.destroy(), padx=10, pady=5).pack(padx=16, pady=(6, 12))
+        self.wait_window(win)
+        return result[0] if result else None
+
+    def ask_publish_mode(self):
+        """new revision / new variant / new variant that replaces, or None to cancel."""
+        choice = self.ask_choice(
+            "Publish design",
+            "Publish this design as:\n\n"
+            "New revision — append a revision to the existing package.\n"
+            "New variant — create a new sibling variant.\n"
+            "New variant that replaces — create a new variant and retire an existing one.",
+            ("New revision", "New variant", "New variant that replaces"))
+        return {"New revision": "revision", "New variant": "variant",
+                "New variant that replaces": "replace"}.get(choice)
+
+    def publish_design(self, mode="revision", variant="", replace=""):
+        """CAT-5: publish the open Building draft through CAT-4's ``studio_promote.publish``.
+
+        Returns CAT-4's result dict (``package``, ``revision``, ``profile``, …). The role's menu
+        placement is checked first, then the draft is exported and handed to ``publish``.
+        """
+        from rust_engine_mcp import studio_promote
+        placement = placement_for(self.draft.catalog_id)
+        if not placement["ok"]:
+            raise ValueError(placement["reason"])
+        if not self.flush():
+            raise ValueError("Finish the highlighted edit before publishing.")
+        project = self.paths.get(self.kind)
+        if project is None or not project.is_file():
+            if not self.save_draft():
+                raise ValueError("Save the design before publishing.")
+            project = self.paths[self.kind]
+        folder = stage(self.draft, int(self.size.get()), self.kind, project)
+        result = studio_promote.publish(
+            folder, self.draft.catalog_id, mode=mode, variant=variant, replace=replace,
+            display_name=self.names.get(self.kind, ""),
+            design_id=project_design_id(project),
+            forked_from=self.draft.forked_from or None)
+        self.exports[self.kind] = folder, self.draft, int(self.size.get())
+        return result
+
+    def publish_command(self):
+        """Review & export → Publish: choose a mode, then publish the current draft."""
+        from rust_engine_mcp import studio_promote
+        if self.busy:
+            self.status.set("Wait for the current export to finish.")
+            return
+        placement = placement_for(self.draft.catalog_id)
+        if not placement["ok"]:
+            messagebox.showerror("Publish", placement["reason"], parent=self)
+            return
+        mode = self.ask_publish_mode()
+        if not mode:
+            return
+        variant = replace_id = ""
+        if mode in ("variant", "replace"):
+            variant = simpledialog.askstring("New variant", "Variant ID (letters, digits, _ or -):",
+                                             parent=self)
+            if not variant:
+                return
+            if mode == "replace":
+                replace_id = simpledialog.askstring(
+                    "Replacement", "Existing variant ID this new variant replaces:", parent=self)
+                if not replace_id:
+                    return
+        try:
+            result = self.publish_design(mode, variant, replace_id)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            messagebox.showerror("Publish", str(exc), parent=self)
+            return
+        message = f"Published {result['package']} revision {result['revision']} profile {result['profile']}"
+        if result.get("retired"):
+            message += f" · retired {result['retired']}"
+        self.status.set(message)
+        self.rebuild()
+
+    def withdraw_command(self, package):
+        """Withdraw a published revision (CAT-4's ``studio_promote.withdraw``)."""
+        from rust_engine_mcp import studio_promote
+        reason = simpledialog.askstring(
+            "Withdraw revision",
+            f"Withdraw {package['package_id']} revision {package['revision']}.\nReason (broken art):",
+            parent=self)
+        if not reason or not reason.strip():
+            return
+        try:
+            studio_promote.withdraw(package["package_id"], package["revision"], reason)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            messagebox.showerror("Withdraw", str(exc), parent=self)
+            return
+        self.status.set(f"{package['package_id']} revision {package['revision']} withdrawn")
+        self.library()
+
+    def recall_command(self, package):
+        """Recall a published revision to a fix revision of the same variant (CAT-4)."""
+        from rust_engine_mcp import studio_promote
+        fix = simpledialog.askinteger(
+            "Recall revision",
+            f"Recall {package['package_id']} revision {package['revision']}.\n"
+            "Fix revision (same variant):", parent=self, minvalue=1)
+        if fix is None:
+            return
+        reason = simpledialog.askstring("Recall revision", "Reason (faulty simulation data):",
+                                        parent=self)
+        if not reason or not reason.strip():
+            return
+        try:
+            studio_promote.recall(package["package_id"], package["revision"], fix, reason)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            messagebox.showerror("Recall", str(exc), parent=self)
+            return
+        self.status.set(f"{package['package_id']} revision {package['revision']} recalled to {fix}")
+        self.library()
 
     def preset(self,event):
         for key,value in zip(("columns","rows","joint","stagger"),SURFACES[event.widget.get()]):
@@ -1372,6 +1522,12 @@ class DesignLab(tk.Frame):
         return self.kind=="Building" and self.step in (PLAN,LIGHTING)
 
     def update_plan_canvas(self):
+        self.plan.on_access_click = self.access_click if self.kind == "Building" else None
+        self.plan.access_work = getattr(self, "access_work", {})
+        self.plan.on_door_edit = self.edit_plan_door if self.kind == "Building" else None
+        self.plan.on_door_move = self.edit_plan_door if self.kind == "Building" else None
+        self.plan.on_door_preview = self.preview_plan_door if self.kind == "Building" else None
+        self.plan.brush = self.brush.get()
         self.plan.on_wall_pick = self.pick_plan_wall if self.kind == "Building" and self.step == "Materials" else None
         light = self.draft.lights[self.light_sel] if self.light_sel is not None else None
         striking = self.damage.get() == STRIKES
@@ -1384,7 +1540,11 @@ class DesignLab(tk.Frame):
                               strikes=self.preview_state().craters if striking else ())
 
     def set_brush(self,kind):
+        self.access_work = {}
+        self.plan.access_work = {}
+        self.plan.door_press = None
         self.door_move_from = None
+        self.plan.door_face = None
         self.brush.set(kind)
         for key,item in self.palette_buttons.items():
             item.configure(bg=ACTIVE if key==kind else CARD,fg=ACCENT if key==kind else INK,
@@ -1776,15 +1936,212 @@ class DesignLab(tk.Frame):
         if self.flush():
             open_shape_editor(self,self.draft,self.use_shape)
 
-    def edit_plan_door(self, x, y, *, remove=False, face=None):
-        from rust_engine_mcp.study_plan import edit_door
+    def access_controls(self):
+        from rust_engine_mcp.study_plan import enable_access, access_problems, access_status
+        self.host = self.panel
+        self.panel_group("Road access")
+        if self.draft.access is None:
+            self.note("Legacy frontage is active. Enable access to author road ties, paths and service areas.")
+            self.action("Author road access", lambda: self.commit(enable_access(self.draft), True))
+            return
+        self.note("Choose a tool, then click bays on the plan. Esc cancels an unfinished path or area.")
+        self.action("Road tie", lambda: self.start_access_tool("Road tie"))
+        self.action("Connect tie to target", self.start_access_route)
+        self.action("Loading / parking area", lambda: self.start_access_tool("Service area"))
+        self.action("Reserve open bay", lambda: self.start_access_tool("Reserved open"))
+        self.action("Finish path or area", self.finish_access_work)
+        self.action("Manage access objects", self.manage_access)
+        errors = access_problems(self.draft)
+        lines = [" / ".join(errors)] if errors else []
+        status = access_status(self.draft)
+        if status:
+            missing = []
+            if status["unconnected_doors"]:
+                n = len(status["unconnected_doors"])
+                missing.append(f"{n} door{'s' if n != 1 else ''} not yet tied to a road")
+            if status["unconnected_pads"]:
+                n = len(status["unconnected_pads"])
+                missing.append(f"{n} service area{'s' if n != 1 else ''} not yet reached by a path")
+            if status["unused_ties"]:
+                n = len(status["unused_ties"])
+                missing.append(f"{n} road tie{'s' if n != 1 else ''} without a path")
+            if status["blocked_doors"]:
+                n = len(status["blocked_doors"])
+                missing.append(f"{n} door approach{'es' if n != 1 else ''} blocked")
+            if missing:
+                lines.append(" · ".join(missing))
+        self.note((" / ".join(lines) + ". Road contact is checked in game.") if lines
+                  else "Access geometry connected. Road contact is checked in game.")
+
+    def start_access_tool(self, mode):
+        self.set_brush(mode)
+        self.plan.picked = None
+        self.status.set(f"{mode} / click bays on the plan")
+
+    def choose_access(self, title, labels):
+        if not labels:
+            self.status.set("No matching access objects yet.")
+            return None
+        options = "\n".join(f"{i+1}. {label}" for i,label in enumerate(labels))
+        index = simpledialog.askinteger(title, options, parent=self, minvalue=1, maxvalue=len(labels))
+        return None if index is None else index-1
+
+    def start_access_route(self):
+        a = self.draft.access
+        if not a or not a.ties:
+            self.status.set("Add a road tie first.")
+            return
+        i = self.choose_access("Select road tie", [f"{r[3]} / {r[4]} / {r[1]+1},{r[2]+1}" for r in a.ties])
+        if i is None:
+            return
+        targets = [(r[0], f"Door {r[1]+1},{r[2]+1}") for r in a.doors]
+        targets += [(r[0], r[1]) for r in a.pads]
+        j = self.choose_access("Select door or service area", [r[1] for r in targets])
+        if j is None:
+            return
+        self.start_access_tool("Access path")
+        tie = a.ties[i]
+        self.access_work = dict(tie=tie[0], target=targets[j][0], cells=[])
+        self.plan.access_work = self.access_work
+        self.status.set("Click adjacent bays from the tie toward the target, then finish.")
+
+    def access_click(self, mode, cell, face, remove):
+        from rust_engine_mcp.study_plan import access_id
+        if not self.flush() or self.draft.access is None:
+            return
+        a = self.draft.access
+        x,y = cell
+        if mode == "Road tie":
+            if remove:
+                self.status.set("Use Manage access objects to remove a tie.")
+                return
+            dx,dy = ((1,0),(0,1),(-1,0),(0,-1))[face]
+            if 0 <= x+dx < self.draft.width and 0 <= y+dy < self.draft.depth:
+                self.status.set("Road ties must face outward from the lot edge.")
+                return
+            if any((r[1],r[2],r[3]) == (x,y,face) for r in a.ties):
+                self.status.set("A tie already exists on that edge.")
+                return
+            if cell in self.draft.heights() and not any((r[1],r[2],r[3]) == (x,y,face) for r in a.doors):
+                self.status.set("Choose a clear edge or a coincident door face.")
+                return
+            vehicle = messagebox.askyesnocancel("Road tie service", "Vehicle access? Choose No for pedestrian.", parent=self)
+            if vehicle is None:
+                return
+            row = (access_id("tie"),x,y,face,"vehicle" if vehicle else "pedestrian",not a.ties)
+            self.commit(replace(self.draft, access=replace(a, ties=a.ties+(row,))), True)
+        elif mode == "Reserved open":
+            cells = set(a.reserved_open)
+            if remove:
+                cells.discard(cell)
+            elif cell in self.draft.heights():
+                self.status.set("Reserved space must be open.")
+                return
+            else:
+                cells.add(cell)
+            self.commit(replace(self.draft, access=replace(a, reserved_open=tuple(sorted(cells)))))
+        elif mode == "Access path":
+            work = getattr(self, "access_work", {})
+            if "tie" not in work:
+                self.status.set("Select a tie and target with Connect tie to target.")
+                return
+            cells = work["cells"]
+            tie = next(r for r in a.ties if r[0] == work["tie"])
+            if remove:
+                if cells:
+                    cells.pop()
+            elif not cells:
+                if cell != (tie[1],tie[2]):
+                    self.status.set("Start the path at the selected tie.")
+                    return
+                cells.append(cell)
+            elif abs(cells[-1][0]-x)+abs(cells[-1][1]-y) == 1 and cell not in self.draft.heights():
+                cells.append(cell)
+            else:
+                self.status.set("Choose an adjacent open bay.")
+                return
+            self.plan.draw()
+        elif mode == "Service area":
+            cells = self.access_work.setdefault("cells", [])
+            if remove and cell in cells:
+                cells.remove(cell)
+            elif not remove and cell not in self.draft.heights() and cell not in cells:
+                cells.append(cell)
+            self.plan.access_work = self.access_work
+            self.plan.draw()
+
+    def finish_access_work(self):
+        from rust_engine_mcp.study_plan import access_id, access_problems
+        a = self.draft.access
+        work = getattr(self, "access_work", {})
+        if not a:
+            return
+        cells = tuple(work.get("cells", ()))
+        if self.brush.get() == "Access path" and "tie" in work:
+            row = (access_id("route"),work["tie"],work["target"],cells)
+            candidate = replace(self.draft, access=replace(a, routes=a.routes+(row,)))
+            errors = access_problems(candidate)
+            if any(f"Route {row[0]}" in e for e in errors):
+                self.status.set(next(e for e in errors if f"Route {row[0]}" in e))
+                return
+        elif self.brush.get() == "Service area" and cells:
+            parking = messagebox.askyesnocancel("Service area", "Parking area? Choose No for loading.", parent=self)
+            if parking is None:
+                return
+            row = (access_id("pad"),"parking" if parking else "loading",cells)
+            candidate = replace(self.draft, access=replace(a, pads=a.pads+(row,)))
+            errors = access_problems(candidate)
+            if any(f"Pad {row[0]}" in e for e in errors):
+                self.status.set(next(e for e in errors if f"Pad {row[0]}" in e))
+                return
+        else:
+            self.status.set("Choose a path or service area first.")
+            return
+        self.set_brush("")
+        self.commit(candidate, True)
+
+    def manage_access(self):
+        a = self.draft.access
+        if not a:
+            return
+        rows = [("tie",r[0],f"Road tie {r[1]+1},{r[2]+1} / {r[4]}") for r in a.ties]
+        rows += [("route",r[0],f"Path / {r[1]} → {r[2]}") for r in a.routes]
+        rows += [("pad",r[0],f"{r[1]} / {len(r[2])} bays") for r in a.pads]
+        i = self.choose_access("Manage access", [r[2] for r in rows])
+        if i is None:
+            return
+        kind,ident,_ = rows[i]
+        if kind == "tie":
+            primary = messagebox.askyesnocancel("Road tie", "Make primary? Choose No to remove.", parent=self)
+            if primary is None:
+                return
+            ties = tuple((r[:5]+(r[0] == ident,)) if primary else r for r in a.ties if primary or r[0] != ident)
+            routes = a.routes if primary else tuple(r for r in a.routes if r[1] != ident)
+            a = replace(a, ties=ties, routes=routes)
+        elif messagebox.askyesno("Remove access object", "Remove selected object and its connections?", parent=self):
+            if kind == "route":
+                a = replace(a, routes=tuple(r for r in a.routes if r[0] != ident))
+            else:
+                a = replace(a, pads=tuple(r for r in a.pads if r[0] != ident),
+                            routes=tuple(r for r in a.routes if r[2] != ident))
+        else:
+            return
+        self.commit(replace(self.draft, access=a), True)
+
+    def preview_plan_door(self, x, y, face):
+        from rust_engine_mcp.study_plan import door_edit_preview
+        _, cells, reason = door_edit_preview(self.draft, x, y, face=face,
+                                              move_from=self.plan.door_press or getattr(self, "door_move_from", None))
+        return cells, reason
+
+    def edit_plan_door(self, x, y, *, remove=False, face=None, move_from=None):
+        from rust_engine_mcp.study_plan import door_edit_preview
         if not self.flush():
             return
-        try:
-            candidate = edit_door(self.draft, x, y, remove=remove, face=face,
-                                  move_from=None if remove else getattr(self, "door_move_from", None))
-        except ValueError as exc:
-            self.status.set(str(exc))
+        candidate, _, reason = door_edit_preview(self.draft, x, y, remove=remove, face=face,
+                                                 move_from=None if remove else (move_from or getattr(self, "door_move_from", None)))
+        if reason:
+            self.status.set(reason)
             return
         self.door_move_from = None
         self.commit(candidate, rebuild=True)
@@ -2202,38 +2559,90 @@ class DesignLab(tk.Frame):
         bind_aps_tooltip(self.game_choice,"studio_game_import")
         label(game,"Starts a linked design. Edit the plan freely without changing the role.",
               color=MUTED,wraplength=300,justify="left").pack(side="left")
-        row = tk.Frame(self.page,bg=BG)
+        self.designs_area = tk.Frame(self.page,bg=BG)
+        self.designs_area.pack(fill="both",expand=True)
+        self._render_designs()
+        if self.paths or self.draft != self.saved[self.kind]:
+            button(header,"Resume "+self.names.get(self.kind,self.kind)[:25],self.editor,selected=True).pack(side="right",padx=8)
+
+    def _status_colour(self, status):
+        return {"draft": MUTED, "exported": INK, "published": ACCENT, "out of date": WARN}.get(status, MUTED)
+
+    def _set_search(self, query):
+        self._design_query = (query or "").strip()
+        self._render_designs()
+
+    def _render_designs(self):
+        """Searchable design list: name, role, category, style pack and status."""
+        area = getattr(self, "designs_area", None)
+        if area is None or not area.winfo_exists():
+            return
+        for child in area.winfo_children():
+            child.destroy()
+        row = tk.Frame(area,bg=BG)
         row.pack(fill="x",pady=(20,4))
         label(row,"Your designs",size=16,bold=True).pack(side="left")
         button(row,"Open library folder",self.show_root).pack(side="right")
-        label(self.page,"Saved in assets / staging / artist_studio    ·    Each design keeps its own exports folder.",
+        search = tk.Frame(area,bg=BG)
+        search.pack(fill="x",pady=(0,6))
+        label(search,"Search").pack(side="left")
+        var = tk.StringVar(self, getattr(self,"_design_query",""))
+        box = ttk.Entry(search, textvariable=var, width=44)
+        box.pack(side="left",padx=8)
+        box.bind("<KeyRelease>", lambda _e, v=var: self._set_search(v.get()))
+        button(search,"Clear",lambda: self._set_search("")).pack(side="left")
+        label(area,"Saved in assets / staging / artist_studio    ·    Search filters name, role, category, style pack and status.",
               color=MUTED).pack(fill="x",pady=(0,8))
-        area = ScrollableFrame(self.page)
-        area.pack(fill="both",expand=True)
-        area._canvas.configure(bg=BG,height=160)
-        projects = list_projects()
-        for _,path,kind,name in projects:
-            row = tk.Frame(area.interior,bg=CARD,padx=12,pady=6)
-            row.pack(fill="x",pady=(0,2))
-            label(row,kind,width=11,color=ACCENT,bold=True).pack(side="left")
-            button(row,"Edit",lambda p=path,n=name:self.load_path(p,n)).pack(side="right")
-            button(row,"Folder",lambda p=path:os.startfile(p.parent)).pack(side="right")
-            if (path.parent/"exports").is_dir():
-                button(row,"Exports",lambda p=path:os.startfile(p.parent/"exports")).pack(side="right")
-            dirty = path==self.paths.get(kind) and self.drafts[kind]!=self.saved[kind]
-            active = path==self.paths.get(kind)
-            label(row,name+("   •   Open" if active else "")+("   •   Unsaved" if dirty else ""),size=11).pack(side="left")
-            try:
-                linked = read_project(path)[0].catalog_id
-            except (OSError,ValueError,KeyError,TypeError):
-                linked = ""
-            if linked:
-                label(row,"linked to game building · "+linked,color=MUTED).pack(side="left",padx=12)
-        if not projects:
-            label(self.page,"No saved designs yet. Choose New building, New texture or New vehicle above.",
-                  color=MUTED).pack(before=area,fill="x",pady=10)
-        if self.paths or self.draft != self.saved[self.kind]:
-            button(header,"Resume "+self.names.get(self.kind,self.kind)[:25],self.editor,selected=True).pack(side="right",padx=8)
+        scroll = ScrollableFrame(area)
+        scroll.pack(fill="both",expand=True)
+        scroll._canvas.configure(bg=BG,height=160)
+        dirty = {self.paths[k] for k in self.paths
+                 if self.paths[k] is not None and self.drafts[k] != self.saved[k]}
+        records = filter_designs(design_records(dirty=dirty), getattr(self,"_design_query",""))
+        for record in records:
+            self._library_design_row(scroll.interior, record)
+        if not records:
+            empty = tk.Frame(scroll.interior, bg=BG)
+            empty.pack(fill="x", pady=10)
+            label(empty, "No saved designs match this search." if getattr(self,"_design_query","").strip()
+                  else "No saved designs yet. Choose New building, New texture or New vehicle above.",
+                  color=MUTED).pack(fill="x")
+
+    def _library_design_row(self, parent, record):
+        """One design row, then a nested row per published revision (Withdraw / Recall)."""
+        path = record["path"]
+        kind = record["kind"]
+        name = record["name"]
+        row = tk.Frame(parent,bg=CARD,padx=12,pady=6)
+        row.pack(fill="x",pady=(0,2))
+        label(row,kind,width=11,color=ACCENT,bold=True).pack(side="left")
+        button(row,"Edit",lambda p=path,n=name:self.load_path(p,n)).pack(side="right")
+        button(row,"Folder",lambda p=path:os.startfile(p.parent)).pack(side="right")
+        if (path.parent/"exports").is_dir():
+            button(row,"Exports",lambda p=path:os.startfile(p.parent/"exports")).pack(side="right")
+        active = path == self.paths.get(kind)
+        dirty = active and self.drafts[kind] != self.saved[kind]
+        label(row,name,size=11).pack(side="left")
+        label(row,record["status"],color=self._status_colour(record["status"]),bold=True).pack(side="left",padx=10)
+        if active:
+            label(row,"Open" + (" · Unsaved" if dirty else ""),color=MUTED).pack(side="left",padx=6)
+        details = []
+        if record["catalog_id"]:
+            details.append("role · " + record["catalog_id"])
+        if record["placement"]:
+            details.append("appears in game as " + record["placement"])
+        elif record["placement_reason"]:
+            details.append(record["placement_reason"])
+        if record["forked_from"]:
+            details.append("forked from " + record["forked_from"][:8])
+        label(row,"   ·   ".join(details),color=MUTED).pack(side="left",padx=12)
+        for package in record["packages"]:
+            rev = tk.Frame(parent,bg=ACTIVE,padx=12,pady=3)
+            rev.pack(fill="x",pady=(0,2),padx=(22,0))
+            label(rev,f"{package['package_id']}  ·  revision {package['revision']}  ·  {package['profile']}",
+                  color=ACCENT).pack(side="left")
+            button(rev,"Recall…",lambda p=package: self.recall_command(p)).pack(side="right",padx=4)
+            button(rev,"Withdraw…",lambda p=package: self.withdraw_command(p)).pack(side="right")
 
     def _library_art_requests(self):
         from rust_engine_mcp import art_request
@@ -2374,7 +2783,11 @@ class DesignLab(tk.Frame):
                 return False
         try:
             if path is None or copy:
-                path = new_project(kind,name,self.drafts[kind])
+                draft = self.drafts[kind]
+                # CAT-5: a copy records its lineage through CAT-4's Study.fork helper.
+                if copy and path is not None:
+                    draft = draft.fork(from_id=project_design_id(path))
+                path = new_project(kind,name,draft)
                 self.paths[kind],self.names[kind] = path,name.strip()
                 self.exports.pop(kind,None)
             else:

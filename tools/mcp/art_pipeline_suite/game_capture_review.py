@@ -27,6 +27,8 @@ def open_capture_review(parent: tk.Misc, shots: Iterable[dict[str, Any]]) -> tk.
     body.pack(fill="both", expand=True)
     tk.Label(body, text="Game captures", bg=aps_theme.COLOR_PANEL_BG, fg=aps_theme.COLOR_TEXT_BODY,
              font=aps_theme.FONT_SECTION).pack(anchor="w", pady=(0, aps_theme.GAP_SM))
+    tk.Label(body, text="Select a capture to enlarge. Press Esc to close.", bg=aps_theme.COLOR_PANEL_BG,
+             fg=aps_theme.COLOR_TEXT_HINT, font=aps_theme.FONT_SMALL).pack(anchor="w", pady=(0, aps_theme.GAP_SM))
     grid = tk.Frame(body, bg=aps_theme.COLOR_PANEL_BG)
     grid.pack(fill="both", expand=True)
     photos: list[ImageTk.PhotoImage] = []

@@ -139,6 +139,8 @@ def build_operations(lab, host):
     frame = tk.Frame(host, bg=host.cget("bg"))
     frame.pack(fill="x", pady=(8, 0))
     label(frame, "Operations", bold=True).pack(fill="x")
+    label(frame, "Design forecast · based on the linked role and installed equipment", size=9, color=MUTED,
+          wraplength=250, justify="left").pack(fill="x")
     lab.operations_label = label(frame, result["label"], size=8, color=MUTED, wraplength=250, justify="left")
     lab.operations_label.pack(fill="x")
     label(frame, result["headline"], size=9, color=WARN if result["primary"] else MUTED, wraplength=250,
@@ -148,8 +150,8 @@ def build_operations(lab, host):
               wraplength=250, justify="left").pack(fill="x")
     recipe = result["recipe"]
     q = result["quantities"]
-    price = result["construction"] if result["construction"] is not None else "link a role"
-    label(frame, f"Build cost {price}  ·  {q['ticks']} ticks\n"
+    price = result["construction"] if result["construction"] is not None else "link a role to forecast"
+    label(frame, f"Build cost · {price}  ·  {q['ticks']} ticks\n"
           f"Labour {q['labour']} work units\nConcrete {q['concrete']}  ·  Steel {q['steel']}\n"
           f"Construction fuel {q['fuel']}  ·  Machinery {q['machinery']}",
           size=9, wraplength=250, justify="left").pack(fill="x")

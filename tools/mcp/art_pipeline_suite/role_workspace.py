@@ -15,6 +15,8 @@ from rust_engine_mcp import study_role_link as link
 from rust_engine_mcp.study_plan import catalog_rows, power_note, power_review
 from rust_engine_mcp.study_role import process_note
 
+from .studio_shell import explain_disabled
+
 HIGHLIGHT = "#ff5a48"
 MINI = 236
 
@@ -32,7 +34,7 @@ def show_in_plan(lab, cells):
     plan = getattr(lab, "plan", None)
     if plan is None or not cells:
         return
-    plan.cursor = tuple(cells[0])
+    lab.shell.focus_bay(tuple(cells[0]))
 
     def mark():
         if not plan.winfo_exists():
@@ -139,7 +141,9 @@ def build_role_workspace(lab, host):
     lab.role_preview.pack(fill="x", pady=2)
     lab.role_unlink = button(actions, "Unlink", unlink, state="normal" if current else "disabled")
     lab.role_unlink.pack(fill="x", pady=2)
-    button(actions, "Return to plan", lambda: lab.select("Building", PLAN)).pack(fill="x", pady=2)
+    if not current:
+        explain_disabled(lab.role_unlink, "Nothing is linked to unlink.", lab.status_line.show_hint)
+    button(actions, "Return to Plan", lambda: lab.select("Building", PLAN)).pack(fill="x", pady=2)
     button(actions, "Save variant", lambda: lab.save_draft(copy=True)).pack(fill="x", pady=2)
     button(actions, "Start from role template (new draft)", template).pack(fill="x", pady=2)
     lab.role_feedback = label(host, "", size=9, color=MUTED, wraplength=250, justify="left")

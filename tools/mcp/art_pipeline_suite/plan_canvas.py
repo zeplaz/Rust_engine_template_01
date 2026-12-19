@@ -22,6 +22,9 @@ EQUIP_BAD = "#ff7a6b"
 CLEAR_MARK = "#8ea3ba"
 HELD = "#e8b04a"
 LOCK = "#f2f5f8"
+# Prospective edit target (pointer position) is bright cyan, kept distinct from the
+# committed-selection teal LIGHT_PICKED so hover and selected never read as the same state.
+HOVER = "#6ee7ff"
 # Restrained per-fill pattern over the region tint (Tk stipple), instead of dots.
 YARD_PATTERN = {"Trees": ("#1d4a25", "gray25"), "Pool": ("#2c6f96", "gray50"), "Paved": ("#d6d2c4", "gray12")}
 
@@ -81,7 +84,8 @@ def held_reasons(study, heights):
 
 class PlanCanvas(tk.Canvas):
     def __init__(self, parent, paint):
-        super().__init__(parent, bg="#111c29", highlightthickness=0, width=160, height=160, cursor="crosshair")
+        super().__init__(parent, bg="#111c29", highlightthickness=2, highlightbackground="#111c29",
+                         highlightcolor=LIGHT_PICKED, width=160, height=160, cursor="crosshair")
         self.paint = paint
         # Strike mode: clicks place an impact point (metres) instead of painting.
         self.on_strike = None
@@ -116,6 +120,15 @@ class PlanCanvas(tk.Canvas):
         self.selection = set()
         self.highlighted_cells = set()
         self.on_wall_pick = None
+        self.on_door_edit = None
+        self.on_door_preview = None
+        self.door_face = None
+        self.door_press = None
+        self.on_door_move = None
+        self.on_access_click = None
+        self.access_work = {}
+        self.wall_face = None
+        self._describe_key = None
         self.nav = None
         self.bind("<B1-Motion>", self.drag_motion)
         self.bind("<ButtonRelease-1>", self.drag_release)
@@ -133,7 +146,9 @@ class PlanCanvas(tk.Canvas):
         if self.study != study or getattr(self, "brush", None) != brush:
             self.drag = self.press = None
             self.layer = 0
-        if self.picked not in study.equipment or self.lighting_mode or self.strike_mode:
+        # A picked piece survives page/tool switches; only a removed piece or an explicit
+        # strike preview drops it, so one selected object is preserved on return.
+        if self.picked and (self.picked not in study.equipment or self.strike_mode):
             self.picked = None
         self.cursor = min(self.cursor[0], study.width-1), min(self.cursor[1], study.depth-1)
         self.study,self.brush,self.damage = study,brush,damage
@@ -152,6 +167,9 @@ class PlanCanvas(tk.Canvas):
         rules = asdict(study)
         self.props = resolved_features(self.heights,rules)
         self.entries = entrance_sides(self.heights,rules)
+        from rust_engine_mcp.study_plan import door_module_span, door_spans
+        span = door_module_span(study.door)
+        self.door_spans = door_spans(study, span)[0] if span and span > 0 else {}
         self.zones = {(x,y):z for x,y,z in study.zones}
         self.cleared = {(x,y) for x,y,k in study.features if k == "Clear"}
         self.yard = yard_fills(study, self.heights)
@@ -167,11 +185,16 @@ class PlanCanvas(tk.Canvas):
         except Exception:  # A broken kit file must not stop the plan.
             self.kit, self.bad_pieces = {}, {}
         self.draw()
+        # Keep the hover target and its info line correct after undo, resize, brush or page
+        # changes, where no fresh pointer event would otherwise refresh them.
+        if self.winfo_ismapped():
+            self.describe()
 
     def draw(self, event=None):
         if self.study is None:
             return
         self.delete("all")
+        self._describe_key = None
         w,h = self.winfo_width(),self.winfo_height()
         nx,ny = self.study.width,self.study.depth
         zoom, (panx, pany) = self.nav.state() if self.nav else (1.0, (0, 0))
@@ -235,12 +258,15 @@ class PlanCanvas(tk.Canvas):
                 if self.lights.get((x,y)):
                     self.draw_bay_lights(x,y)
                     used_features.add("Light")
-                side = self.entries.get((x,y))
-                if side is not None:
-                    a,b = p*.2,p*.8
+                sides = {self.entries[anchor] for anchor, cells in self.door_spans.items() if (x,y) in cells}
+                if (x,y) in self.entries:
+                    sides.add(self.entries[x,y])
+                for side in sides:
+                    a,b = 1,p-1
                     line = ((p-2,a,p-2,b),(a,p-2,b,p-2),(2,a,2,b),(a,2,b,2))[side]
                     self.create_line(i+line[0],j+line[1],i+line[2],j+line[3],fill=DOOR,width=4)
         self.draw_yard_contours(ox,oy,p)
+        self.draw_access(ox,oy,p)
         self.draw_locks(ox,oy,p)
         # Each group is the width of one gameplay tile if aligned at local origin.
         for x in range(4,nx,4):
@@ -413,6 +439,13 @@ class PlanCanvas(tk.Canvas):
         self.highlight_pick()
 
     def drag_motion(self, event):
+        if self.door_press is not None:
+            cell = self.cell(event)
+            if cell is not None:
+                self.cursor = cell
+                self.door_face = self.pointer_door_face(event, cell)
+                self.describe()
+            return
         if self.stroke is not None:
             cell = self.cell(event)
             if cell is not None:
@@ -433,6 +466,11 @@ class PlanCanvas(tk.Canvas):
 
     def cancel(self):
         """Esc: drop a piece being dragged (it stays where it was), else drop the current tool."""
+        if self.door_press is not None:
+            self.door_press = None
+            self.delete("hover")
+            self.describe()
+            return
         if self.stroke is not None:
             self.stroke, self.stroke_open = None, False
         if self.drag is not None or self.press:
@@ -445,6 +483,15 @@ class PlanCanvas(tk.Canvas):
             self.on_drop_tool()
 
     def drag_release(self, event):
+        if self.door_press is not None:
+            source, self.door_press = self.door_press, None
+            cell = self.cell(event)
+            if cell is not None and self.on_door_move:
+                face = self.pointer_door_face(event, cell)
+                if cell != source or face != self.entries.get(source):
+                    self.on_door_move(*cell, face=face, move_from=source)
+            self.describe()
+            return
         self.stroke, self.stroke_open = None, False
         pending = self.press
         self.press = None
@@ -580,8 +627,14 @@ class PlanCanvas(tk.Canvas):
         self.draw_stroke_blocked()
 
     def activate(self,remove,event=None):
+        if self.brush in ("Road tie", "Access path", "Service area", "Reserved open") and self.on_access_click:
+            face = self.door_face if self.door_face is not None else self.first_door_face()
+            self.on_access_click(self.brush, self.cursor, face, remove)
+            return
         if getattr(self, "brush", "") == "Door" and getattr(self, "on_door_edit", None):
-            self.on_door_edit(*self.cursor, remove=remove)
+            face = self.door_face if self.door_face is not None else self.first_door_face()
+            target = self.door_anchor(self.cursor, face) if remove else self.cursor
+            self.on_door_edit(*target, remove=remove, face=face)
             return
         if self.strike_mode or self.drag:
             return
@@ -618,10 +671,47 @@ class PlanCanvas(tk.Canvas):
         self.describe()
 
     def describe(self):
+        key = (id(self.study), self.cursor, getattr(self, "brush", ""), self.door_face,
+               getattr(self, "wall_face", None), self.through,
+               self.layer, frozenset(self.selection), self.lighting_mode, self.strike_mode,
+               self.door_press is not None, self.drag is not None, bool(self.on_wall_pick))
+        if key == self._describe_key:
+            return
+        self._describe_key = key
         x,y = self.cursor
         ox,oy,p = self.grid_box
         self.delete("hover")
-        self.create_rectangle(ox+x*p,oy+y*p,ox+(x+1)*p,oy+(y+1)*p,outline="#70e0c3",width=2,tags="hover")
+        if self.on_wall_pick:
+            self.describe_wall(x, y, ox, oy, p)
+            return
+        self.create_rectangle(ox+x*p,oy+y*p,ox+(x+1)*p,oy+(y+1)*p,outline=HOVER,width=2,tags="hover")
+        if self.selection:
+            self.create_text(12, 34, anchor="w", fill=LIGHT_PICKED,
+                             text=f"{len(self.selection)} selected / Ctrl+click toggles", tags="hover")
+        if self.brush in ("Road tie", "Access path", "Service area", "Reserved open"):
+            hints = {"Road tie":"Choose an outward lot edge",
+                     "Access path":"Click adjacent open bays / right click backtracks",
+                     "Service area":"Click area bays / right click removes",
+                     "Reserved open":"Click to reserve / right click clears"}
+            self.itemconfigure("info", text=f"{self.brush} / {hints[self.brush]} / Esc cancels")
+            return
+        if self.brush == "Door" and self.on_door_preview:
+            face = self.door_face
+            if face is None:
+                face = self.first_door_face()
+            cells, reason = self.on_door_preview(x, y, face)
+            color = "#ef786b" if reason else DOOR
+            for cx, cy in cells or ((x, y),):
+                self.create_rectangle(ox+cx*p+2, oy+cy*p+2, ox+(cx+1)*p-2, oy+(cy+1)*p-2,
+                                      outline=color, width=3, dash=(3, 2), tags="hover")
+            if face is not None:
+                a, b = p*.15, p*.85
+                line = ((p-2,a,p-2,b),(a,p-2,b,p-2),(2,a,2,b),(a,2,b,2))[face]
+                self.create_line(ox+x*p+line[0], oy+y*p+line[1], ox+x*p+line[2], oy+y*p+line[3],
+                                 fill=color, width=5, tags="hover")
+            label = ("east", "south", "west", "north")[face] if face is not None else "no exposed face"
+            self.itemconfigure("info", text=f"{self.study.door} / {label} / {reason or 'R cycles exposed faces'}")
+            return
         layers = self.targets()
         target = layers[self.layer % len(layers)] if layers else None
         here = study_equipment.piece_at(self.study, x, y) if target and target.startswith(study_equipment.BRUSH_PREFIX) else None
@@ -648,6 +738,20 @@ class PlanCanvas(tk.Canvas):
         if self.on_hover:
             self.on_hover(self.cursor, action)
 
+    def describe_wall(self, x, y, ox, oy, p):
+        """Materials wall picking: highlight the hovered bay edge and name its face."""
+        face = getattr(self, "wall_face", None)
+        if face is None:
+            self.create_rectangle(ox+x*p, oy+y*p, ox+(x+1)*p, oy+(y+1)*p,
+                                  outline=HOVER, width=2, tags="hover")
+            return
+        a, b = p*.1, p*.9
+        line = ((p-2, a, p-2, b), (a, p-2, b, p-2), (2, a, 2, b), (a, 2, b, 2))[face]
+        self.create_line(ox+x*p+line[0], oy+y*p+line[1], ox+x*p+line[2], oy+y*p+line[3],
+                         fill=HOVER, width=5, tags="hover")
+        label = ("east", "south", "west", "north")[face]
+        self.itemconfigure("info", text=f"Pick wall / {label} face of bay {x+1}, {y+1}")
+
     def yard_text(self, cell):
         """Region fill, area and holes, or why an open bay is held at Ground."""
         if cell in self.heights:
@@ -661,18 +765,75 @@ class PlanCanvas(tk.Canvas):
         return (f"{region['fill']} · {region['area_m2']} m² region" +
                 (f" · {holes} hole{'s' if holes != 1 else ''}" if holes else ""))
 
+    def first_door_face(self):
+        x, y = self.cursor
+        return next((i for i, (dx, dy) in enumerate(((1,0),(0,1),(-1,0),(0,-1)))
+                     if (x+dx, y+dy) not in self.heights), None)
+
+    def draw_access(self, ox, oy, p):
+        access = self.study.access
+        if access is None:
+            return
+        def box(c, color, dash=None):
+            x,y = c
+            self.create_rectangle(ox+x*p+3,oy+y*p+3,ox+(x+1)*p-3,oy+(y+1)*p-3,
+                                  outline=color,width=2,dash=dash or (),tags="access")
+        for x,y in access.reserved_open:
+            box((x,y), "#b2a5ff", (2,3))
+        for _,kind,cells in access.pads:
+            for c in cells:
+                box(c, "#56d6bd" if kind == "parking" else "#74aaff")
+        for _,_,_,cells in access.routes:
+            self.access_line(cells, ox, oy, p, "#78c995")
+        for _,x,y,face,service,primary in access.ties:
+            dx,dy = ((1,0),(0,1),(-1,0),(0,-1))[face]
+            box((x,y), "#ffdc75" if primary else "#78c995")
+            cx,cy = ox+(x+.5)*p,oy+(y+.5)*p
+            self.create_line(cx,cy,cx+dx*p*.45,cy+dy*p*.45,arrow="last",fill="#78c995",width=2,tags="access")
+        for c in self.access_work.get("cells", ()):
+            box(c, "#ffffff", (3,2))
+        self.access_line(self.access_work.get("cells", ()), ox, oy, p, "#ffffff")
+
+    def access_line(self, cells, ox, oy, p, color):
+        if len(cells) == 1:
+            x,y = cells[0]
+            self.create_oval(ox+(x+.35)*p,oy+(y+.35)*p,ox+(x+.65)*p,oy+(y+.65)*p,
+                             fill=color,outline="",tags="access")
+        elif cells:
+            coords = [v for x,y in cells for v in (ox+(x+.5)*p,oy+(y+.5)*p)]
+            self.create_line(*coords,fill=color,width=3,arrow="last",tags="access")
+
+    def pointer_side(self, event, cell):
+        """Which bay edge the pointer is nearest (0 east, 1 south, 2 west, 3 north)."""
+        ox, oy, p = self.grid_box
+        x, y = cell
+        dx, dy = (event.x-ox)/p-x, (event.y-oy)/p-y
+        return min(range(4), key=lambda i: (1-dx, 1-dy, dx, dy)[i])
+
+    def pointer_door_face(self, event, cell):
+        return self.pointer_side(event, cell)
+
+    def door_anchor(self, cell, face):
+        return next((anchor for anchor, cells in self.door_spans.items()
+                     if cell in cells and self.entries[anchor] == face), cell)
+
     def hover(self,event):
         cell = self.cell(event)
         through = bool(getattr(event, "state", 0) & 0x1)
         if through != self.through:
             self.through, self.layer = through, 0
         if cell is not None:
+            if self.on_wall_pick:
+                self.wall_face = self.pointer_side(event, cell)
+            elif self.brush in ("Door", "Road tie"):
+                self.door_face = self.pointer_door_face(event, cell)
             if cell != self.cursor:
                 self.layer = 0
             self.cursor = cell
             self.describe()
         else:
             self.delete("hover")
+            self._describe_key = None
 
     def draw_bay_lights(self, x, y):
         """Authored lights: dots in their own colour along the top edge of one bay (own tag)."""
@@ -704,14 +865,25 @@ class PlanCanvas(tk.Canvas):
         return bays
 
     def click(self,event):
+        cell = self.cell(event)
+        if cell is not None and event.num == 1 and getattr(event, "state", 0) & 0x4 and self.on_select_toggle:
+            self.focus_set()
+            self.cursor = cell
+            self.on_select_toggle(cell)
+            self.describe()
+            return
+        if cell is not None and self.brush in ("Road tie", "Access path", "Service area", "Reserved open") and self.on_access_click:
+            self.focus_set()
+            self.cursor = cell
+            face = self.pointer_door_face(event, cell) if self.brush == "Road tie" else None
+            self.on_access_click(self.brush, cell, face, event.num == 3)
+            return
         if self.on_wall_pick and event.num == 1:
             cell = self.cell(event)
             if cell is not None:
-                ox, oy, p = self.grid_box
+                self.focus_set()
                 x, y = cell
-                dx, dy = (event.x-ox)/p-x, (event.y-oy)/p-y
-                side = min(range(4), key=lambda i: (1-dx, 1-dy, dx, dy)[i])
-                self.on_wall_pick(x, y, side)
+                self.on_wall_pick(x, y, self.pointer_side(event, cell))
             return
         if self.strike_mode and self.on_strike:
             ox,oy,p = self.grid_box
@@ -720,24 +892,18 @@ class PlanCanvas(tk.Canvas):
                 self.focus_set()
                 self.on_strike(round(xm,1),round(ym,1),event.num==3)
             return
-        cell = self.cell(event)
         if cell is not None and getattr(self, "brush", "") == "Door" and getattr(self, "on_door_edit", None):
             x, y = cell
-            ox, oy, p = self.grid_box
-            dx, dy = (event.x-ox)/p-x, (event.y-oy)/p-y
-            exposed = [i for i, (sx, sy) in enumerate(((1,0),(0,1),(-1,0),(0,-1)))
-                       if (x+sx, y+sy) not in self.heights]
             self.focus_set()
             self.cursor = cell
-            face = min(exposed, key=lambda i: (1-dx,1-dy,dx,dy)[i]) if exposed else None
-            self.on_door_edit(x, y, remove=event.num == 3, face=face)
-            return
-        if cell is not None and event.num == 1 and getattr(event, "state", 0) & 0x4 and self.on_select_toggle:
-            # Ctrl+click adds or removes a bay from the shared selection; never paints.
-            self.focus_set()
-            self.cursor = cell
-            self.on_select_toggle(cell)
-            self.describe()
+            face = self.door_face = self.pointer_door_face(event, cell)
+            target = self.door_anchor(cell, face) if event.num == 3 else cell
+            anchor = self.door_anchor(cell, face)
+            if event.num == 1 and self.entries.get(anchor) == face and self.on_door_move:
+                self.door_press = anchor
+                self.describe()
+                return
+            self.on_door_edit(*target, remove=event.num == 3, face=face)
             return
         if cell is not None:
             self.focus_set()
@@ -753,6 +919,13 @@ class PlanCanvas(tk.Canvas):
     def key(self,event):
         if self.strike_mode:
             return
+        if self.brush == "Door" and event.keysym in ("r", "R"):
+            x, y = self.cursor
+            faces = [i for i, (dx, dy) in enumerate(((1,0),(0,1),(-1,0),(0,-1)))
+                     if (x+dx, y+dy) not in self.heights]
+            self.door_face = faces[(faces.index(self.door_face)+1) % len(faces)] if self.door_face in faces else next(iter(faces), None)
+            self.describe()
+            return "break"
         if event.keysym in ("Shift_L", "Shift_R"):
             # Keyboard paint-through: hold Shift, then Space, Enter or Delete.
             self.through, self.layer = True, 0
@@ -766,6 +939,7 @@ class PlanCanvas(tk.Canvas):
         dx,dy = {"Left":(-1,0),"Right":(1,0),"Up":(0,-1),"Down":(0,1)}.get(event.keysym,(0,0))
         if dx or dy:
             self.layer = 0
+            self.door_face = None
         self.cursor = (min(self.study.width-1,max(0,self.cursor[0]+dx)),
                        min(self.study.depth-1,max(0,self.cursor[1]+dy)))
         if not self.lighting_mode and event.keysym in ("r","R") and self.on_rotate:

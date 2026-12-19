@@ -295,6 +295,7 @@ def open_library(lab, index=None, *, unit=None):
                  pid=old[2] if old else lab.brush.get().removeprefix(se.BRUSH_PREFIX))
     visible = []
     label(left, "REPLACE MODEL · same family" if old else "PROCESS EQUIPMENT", size=9, color=MUTED, bold=True).pack(fill="x")
+    label(left, "Equipment family", size=9, color=MUTED).pack(fill="x")
     ttk.Combobox(left, textvariable=family, values=fam_values, state="readonly").pack(fill="x", pady=4)
     if not old:
         filters = tk.Frame(left, bg=BG)

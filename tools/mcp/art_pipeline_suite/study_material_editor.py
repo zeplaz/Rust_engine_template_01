@@ -70,6 +70,8 @@ def open_editor(lab, presets, channels, face=None):
     local = ttk.Frame(panel)
     local.pack(fill="x")
     ttk.Label(panel, textvariable=source, wraplength=330, justify="left").pack(anchor="w", pady=(6, 0))
+    ttk.Label(panel, text="Select a wall on the plan to inspect its finish.", wraplength=330,
+              justify="left").pack(anchor="w", pady=(4, 0))
     ttk.Label(panel, text="Affected before Apply").pack(anchor="w", pady=(6, 0))
     affected = tk.Listbox(panel, height=6, width=44, exportselection=False)
     affected.pack(fill="x")
@@ -330,7 +332,7 @@ def open_editor(lab, presets, channels, face=None):
     button(local,"Load texture",texture)
     button(local,"Apply locally",lambda: paint(active))
     button(bar,"Reset scope",lambda: paint(active,reset=True))
-    button(bar,"Clear all",clear)
+    button(bar,"Clear overrides",clear)
     button(bar,"Reset orphans",reset_orphans)
     button(bar,"Before / after",compare)
     button(bar,"Undo",restore)
