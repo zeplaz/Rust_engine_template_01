@@ -969,11 +969,9 @@ pub fn studio_variant_base_id(id: &str) -> Option<&str> {
 }
 
 /// ART-PLACE: validate a Studio variant mask against its package bays. Never stretches or crops;
-/// the error names the offending tile or bay coordinates.
+/// the error names the offending tile or bay coordinates. The fixed 6-tile-per-axis cap is gone
+/// (ART-TILE-LIMIT); the four-bays-per-tile invariant and the mask-vs-cells length check remain.
 fn studio_variant_mask_error(w: u32, d: u32, cells: &[u8], bays: (u32, u32)) -> Option<String> {
-    if !(1..=6).contains(&w) || !(1..=6).contains(&d) {
-        return Some(format!("footprint {w}x{d} tiles is outside 1..=6 per axis"));
-    }
     if (w * 4, d * 4) != bays {
         let (bw, bd) = bays;
         let mut edges = Vec::new();

@@ -1,0 +1,12 @@
+[package]
+name = "studio_package"
+version = "0.1.0"
+edition = "2021"
+description = "Bevy-free Studio package leaf: DTOs, limits, verdicts, manifest + SHA-256, rights."
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ron = "0.8"
+sha2 = "0.10"
+

@@ -51,7 +51,7 @@ class ShapeEditor(tk.Toplevel):
         self.depth = tk.StringVar(self, str(self.d))
         for title, var in (("Width", self.width), ("Depth", self.depth)):
             caption(size, title)
-            control = ttk.Spinbox(size, from_=2, to=24, width=4, textvariable=var,
+            control = ttk.Spinbox(size, from_=2, to=64, width=4, textvariable=var,
                                   command=self.resize_grid)
             control.pack(side="left", padx=(0, 10))
             control.bind("<Return>", lambda _: self.resize_grid())
@@ -118,10 +118,10 @@ class ShapeEditor(tk.Toplevel):
     def resize_grid(self):
         try:
             w, d = int(self.width.get()), int(self.depth.get())
-            if not (2 <= w <= 24 and 2 <= d <= 24):
+            if not (w >= 2 and d >= 2):
                 raise ValueError
         except ValueError:
-            self.feedback.set("Use 2–24 bays on each side.")
+            self.feedback.set("Use at least 2 bays on each side.")
             return False
         if (w, d) != (self.w, self.d):
             self.remember()

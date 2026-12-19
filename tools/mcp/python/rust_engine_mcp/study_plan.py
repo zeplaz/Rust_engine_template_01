@@ -961,15 +961,14 @@ def catalog_building(row):
                     ["New editable plan. The role imposes no dimensions."])
         raise ValueError(f"{row} has no starter plan")
     notes = []
-    width, depth = tiles_x*BAYS_PER_TILE, tiles_y*BAYS_PER_TILE
-    if width > 24 or depth > 24:
-        notes.append(f"Game footprint {tiles_x} × {tiles_y} tiles ({width*4} × {depth*4} m) is larger "
-                     "than the studio's 24 bays. Imported at the limit.")
+    width, depth = tiles_x * BAYS_PER_TILE, tiles_y * BAYS_PER_TILE
     floors = int(starter.get("building_height") or 1)
     if not 1 <= floors <= 12:
         notes.append(f"building_height {floors} is outside 1–12 storeys. Imported as {min(12,max(1,floors))}.")
-    study = Study(shape="Block", width=min(24,max(2,width)), depth=min(24,max(2,depth)),
-                  floors=min(12,max(1,floors)), setback=0, catalog_id=row)
+    # ART-TILE-LIMIT: import the full footprint extent instead of clipping to 24 bays. The total-bay
+    # budget is enforced at export by the shared check, never by silently cropping here.
+    study = Study(shape="Block", width=max(2, width), depth=max(2, depth),
+                  floors=min(12, max(1, floors)), setback=0, catalog_id=row)
     name = str(data.get("asset_name") or row).strip()[:80] or row
     return name, study, notes
 

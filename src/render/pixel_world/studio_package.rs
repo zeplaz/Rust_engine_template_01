@@ -1,4 +1,5 @@
 //! Render-only Studio interchange. Decode once per catalog change, before light extraction.
+extern crate studio_package as studio_pkg;
 use crate::construction::BuildingDefinitionRegistry;
 use bevy::{
     asset::RenderAssetUsages,
@@ -548,36 +549,21 @@ impl StudioPackage {
             &std::fs::read(dir.join("building_bays.json")).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
-        let dim = |k: &str| {
-            bays[k]
-                .as_u64()
-                .filter(|n| (2..=24).contains(n))
-                .map(|n| n as u32)
-                .ok_or("invalid dimensions")
-        };
-        let size = UVec2::new(dim("width")?, dim("depth")?);
-        if bays["schema"] != "artist_bays_v1"
-            || bays["bay_m"] != 4
-            || bays["storey_m"] != 3
-            || bays["tile_m"] != 16
-        {
-            return Err("unsupported bay layout".into());
+        // Limits, verdicts and the footprint budget come from the leaf crate's single validator
+        // (PAR-SCHEMA): the fixed 6-tile / 24-bay caps are gone, and the storeys / schema /
+        // light-pool / spot-slot / footprint-budget checks all live in `studio_package::check_bays`.
+        let limits = studio_pkg::Limits::load_or_default(Path::new(
+            "assets/configs/buildings/studio_package_limits_v1.json",
+        ));
+        let report = studio_pkg::check_bays(&bays, &limits);
+        if !report.ok {
+            let v = &report.verdicts[0];
+            return Err(format!("{}: {}", v.id, v.reason));
         }
+        let dim = |k: &str| bays[k].as_u64().map(|n| n as u32).ok_or("invalid dimensions");
+        let size = UVec2::new(dim("width")?, dim("depth")?);
         let cells: Vec<Bay> =
             serde_json::from_value(bays["cells"].clone()).map_err(|e| e.to_string())?;
-        let mut seen = std::collections::HashSet::new();
-        for (i, c) in cells.iter().enumerate() {
-            if c.column != i as u32
-                || c.x >= size.x
-                || c.y >= size.y
-                || c.bay_in_tile != [c.x % 4, c.y % 4]
-                || !(1..=12).contains(&c.floors)
-                || !seen.insert((c.x, c.y))
-                || c.entrance_face.is_some_and(|f| f > 3)
-            {
-                return Err(format!("invalid bay {i}"));
-            }
-        }
         if let Some(rows) = bays.get("lights") {
             for row in rows.as_array().ok_or("invalid light list")? {
                 let lamp: super::power_lights::AuthoredLightRow =

@@ -182,8 +182,9 @@ def test_mask_problems_mirror_the_engine_messages():
     assert p(2, 2, [1] * 5, (8, 8))[0]["at"] == [[0, 2]]
     wild = p(3, 2, [1, 1, 1, 1, 2, 1], (12, 8))[0]
     assert "(1,1)=2" in wild["reason"] and wild["at"] == [[1, 1]]
-    over = p(7, 1, [1] * 7, (28, 4))[0]
-    assert over["id"] == "limit.footprint" and [6, 0] in over["at"]
+    assert p(7, 1, [1] * 7, (28, 4)) == []       # seven tiles per axis is no longer capped
+    over = p(65, 65, [1] * (65 * 65), (260, 260))[0]
+    assert over["id"] == "limit.footprint" and "4096-bay budget" in over["reason"]
     assert "no occupied tile" in p(2, 1, [0, 0], (8, 4))[0]["reason"]
 
 
@@ -195,7 +196,8 @@ def test_study_limits_list_unknown_base_and_invalid_equipment():
     equip = report["violations"][1]
     assert equip["at"] == [[0, 0]] and not equip["blocks_export"] and equip["frame"] == "lot bay"
     assert not report["ok"] and report["reason"] == "unknown base catalog ID 'no_such_row'"
-    assert report["limits"]["tiles_per_axis"] == [1, 6] and report["limits"]["bays_per_tile"] == 4
+    assert report["limits"]["min_bays_per_axis"] == 2 and report["limits"]["bays_per_tile"] == 4
+    assert report["limits"]["max_total_bays"] == 4096
     ok = ee.study_limits(gt.par0_refinery_study(), base_catalog_id=BASE, known_rows={BASE})
     assert ok["ok"] and ok["violations"] == [] and ok["tiles"] == [4, 3]
 

@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rust-engine.local/schemas/artist_bays_v1.json",
+  "title": "ArtistBays",
+  "description": "A Studio building package layout (building_bays.json). The version field is the top-level `schema` value `artist_bays_v1`; a future incompatible change is a new file and a new value.",
+  "type": "object",
+  "required": ["schema", "bay_m", "storey_m", "tile_m", "width", "depth", "cells", "emission"],
+  "properties": {
+    "schema": { "const": "artist_bays_v1" },
+    "bay_m": { "const": 4 },
+    "storey_m": { "const": 3 },
+    "tile_m": { "const": 16 },
+    "width": { "type": "integer", "minimum": 2 },
+    "depth": { "type": "integer", "minimum": 2 },
+    "cells": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["x", "y", "floors", "column", "bay_in_tile"],
+        "properties": {
+          "x": { "type": "integer", "minimum": 0 },
+          "y": { "type": "integer", "minimum": 0 },
+          "floors": { "type": "integer", "minimum": 1 },
+          "column": { "type": "integer", "minimum": 0 },
+          "entrance_face": { "type": ["integer", "null"], "minimum": 0, "maximum": 3 },
+          "door_hint": { "type": ["string", "null"] },
+          "bay_in_tile": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "integer", "minimum": 0, "maximum": 3 }
+          },
+          "prop_hint": { "type": ["string", "null"] }
+        },
+        "additionalProperties": true
+      }
+    },
+    "emission": {
+      "type": "object",
+      "required": ["lamp_row", "maps"],
+      "properties": {
+        "lamp_row": { "type": "integer", "minimum": 0 },
+        "maps": { "type": "object" }
+      },
+      "additionalProperties": true
+    },
+    "lights": { "type": "array", "items": { "type": "object" } },
+    "yard": {
+      "type": "object",
+      "properties": {
+        "seed": { "type": "integer" },
+        "cells": { "type": "array", "items": { "type": "array", "minItems": 3, "maxItems": 3 } }
+      }
+    },
+    "equipment": { "type": "array", "items": { "type": "object" } },
+    "outlets": { "type": "array", "items": { "type": "object" } },
+    "connectors": { "type": "array", "items": { "type": "object" } },
+    "wall_sections": { "type": "array", "items": { "type": "object" } },
+    "entrance_review": { "type": "object" },
+    "access": { "type": "object" },
+    "usage_tags": { "type": "object" },
+    "inactive": { "type": "array" },
+    "equipment_review": { "type": "array" }
+  },
+  "additionalProperties": true
+}

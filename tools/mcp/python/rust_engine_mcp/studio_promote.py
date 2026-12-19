@@ -12,6 +12,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -243,6 +244,30 @@ REVISION_FILES = ("building_bays.json", "emission_powered.png", "emission_browno
 
 def package_path(package_id: str) -> Path:
     return repo_root() / STUDIO_PACKAGES / package_id
+
+
+def studio_package_check(package_dir: Path) -> dict | None:
+    """Run the leaf crate's `studio_package_check` on a package directory (PAR-SCHEMA rule 3).
+
+    Returns ``{"ok": bool, "verdicts": [...]}`` parsed from the binary's JSON, or ``None`` when
+    the binary has not been built (the Python-side ``limits_report`` still gates the export with
+    the same stable ids, so promotion never silently accepts a rejected package).
+    """
+    debug = repo_root() / "target" / "debug" / "studio_package_check.exe"
+    release = repo_root() / "target" / "release" / "studio_package_check.exe"
+    exe = debug if debug.is_file() else (release if release.is_file() else None)
+    if exe is None:
+        return None
+    try:
+        proc = subprocess.run([str(exe), str(package_dir)], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    try:
+        verdict = json.loads(proc.stdout.strip() or "{}")
+    except ValueError:
+        return None
+    verdict.setdefault("ok", proc.returncode == 0)
+    return verdict
 
 
 def _variant_id_ok(package_id: str, variant: str, catalog_id: str) -> None:
@@ -660,9 +685,13 @@ def install_report(export: str | Path, catalog_id: str, *, variant: str | None =
             write_frontage(data["layout"], package)
             _rename(package, destination)
     catalog_tiles = data["catalog_tiles"]
+    check_dir = destination
+    if not (check_dir / "building_bays.json").is_file():
+        check_dir = destination / "rev_1"
     return dict(package=destination,
                 studio_tags=update_catalog_tags(data["row_path"], data["shares"]) if variant is None else None,
                 extent=extent_mod.promotion_summary(data["extent"], data["notes"]), limits=data["limits"],
+                check=studio_package_check(check_dir),
                 catalog_tiles=catalog_tiles,
                 fits_catalog=None if catalog_tiles is None else catalog_tiles == list(data["extent"].tiles),
                 instance_ids=data["instance_ids"],
@@ -687,6 +716,10 @@ def _promote_cli(argv):
         print(f"{args.catalog_row}: catalogue size {result['catalog_tiles']} differs from the exported tiles")
     for row in result["limits"]["violations"]:
         print(f"{row['id']}: {row['reason']} {row['at']}")
+    check = result.get("check")
+    if check is not None:
+        for row in check.get("verdicts", ()):
+            print(f"{row['id']}: {row['reason']}")
     if change is None:
         print(f"{args.catalog_row}: studio_tags unchanged")
     else:

@@ -1,0 +1,19 @@
+{
+  "schema": "studio_package_limits_v1",
+  "storeys": 12,
+  "light_pool": 24,
+  "spot_slots": 4,
+  "spot_shadowed": 2,
+  "bay_m": 4,
+  "storey_m": 3,
+  "tile_m": 16,
+  "footprint": {
+    "min_bays_per_axis": 2,
+    "bays_per_tile": 4,
+    "max_total_bays": 4096
+  },
+  "masks": {
+    "rule": "row-major, cells 0 or 1, at least one occupied"
+  },
+  "accepted_schemas": ["artist_bays_v1"]
+}

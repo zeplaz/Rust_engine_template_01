@@ -1035,7 +1035,7 @@ class DesignLab(tk.Frame):
                             lambda _e: self.flush() and self.use_shape(stored.get(),*saved[stored.get()]))
             self.action("Generate complete design…", self.generate_design)
             self.action("Edit shape / save preset…",self.shape_editor)
-            self.lot_fields = [self.field("Width · bays","width",(2,24)), self.field("Length · bays","depth",(2,24))]
+            self.lot_fields = [self.field("Width · bays","width",(2,64)), self.field("Length · bays","depth",(2,64))]
             for widget in self.lot_fields:
                 # Typing is buffered: the lot changes on Enter, focus out, arrows or Resize lot.
                 widget.bind("<Return>", lambda _e: self.resize_lot_command(), add="+")
@@ -1397,7 +1397,7 @@ class DesignLab(tk.Frame):
     def resize_lot_command(self):
         """Commit the typed lot size. Shrinking over items asks first and defaults to Cancel."""
         pair = self.lot_pending() if self.kind == "Building" else None
-        if pair is None or not (2 <= pair[0] <= 24 and 2 <= pair[1] <= 24):
+        if pair is None or not (pair[0] >= 2 and pair[1] >= 2):
             return self.flush()
         rows = lot_clips(self.draft, *pair)
         if not rows:

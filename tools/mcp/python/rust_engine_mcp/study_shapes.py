@@ -13,8 +13,8 @@ SHAPES = (
 
 
 def _dimensions(width, depth):
-    if any(type(v) is not int or not 2 <= v <= 24 for v in (width, depth)):
-        raise ValueError("Use 2–24 bays on each side.")
+    if any(type(v) is not int or not v >= 2 for v in (width, depth)):
+        raise ValueError("Use at least 2 bays on each side.")
 
 
 def base_heights(shape, width, depth, floors, wing, setback):

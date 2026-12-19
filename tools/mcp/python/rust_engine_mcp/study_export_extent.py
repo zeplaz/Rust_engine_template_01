@@ -27,20 +27,44 @@ import copy
 from dataclasses import dataclass, field, replace
 from typing import Any, Iterable
 
-# ---- limits (one place on the Python side until PAR-PKG) ------------------------------------
+# ---- limits (PAR-PKG: the single limits file is read for display only; the crate enforces it) --
 BAYS_PER_TILE = 4
-TILES_PER_AXIS = (1, 6)          # studio_variant_mask_error: 1..=6 per axis
-PACKAGE_BAYS = (2, 24)           # StudioPackage::load dim(): 2..=24 per axis
 BAY_M = 4
 FACE_NAMES = ("East", "South", "West", "North")
 SIDES = ((1, 0), (0, 1), (-1, 0), (0, -1))   # study_geometry.SIDES (face 1 faces the street)
 
+_LIMITS_REL = "assets/configs/buildings/studio_package_limits_v1.json"
+
+
+def _limits_file() -> dict:
+    """The single limits file, read only for display (PAR-SCHEMA rule 3).
+
+    The fallback mirrors the crate's ``Limits::default()`` so tests that monkeypatch the repo
+    root still get the same values; the file is authoritative in production.
+    """
+    from .paths import repo_root
+    path = repo_root() / _LIMITS_REL
+    if path.is_file():
+        try:
+            import json as _json
+            return _json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return dict(storeys=12, light_pool=24, spot_slots=4, spot_shadowed=2, bay_m=4, storey_m=3,
+                tile_m=16, footprint=dict(min_bays_per_axis=2, bays_per_tile=4, max_total_bays=4096),
+                masks=dict(rule="row-major, cells 0 or 1, at least one occupied"),
+                accepted_schemas=["artist_bays_v1"])
+
 
 def game_limits() -> dict:
     """Exact limits the game applies to a Studio variant, for display before export."""
-    return dict(tiles_per_axis=list(TILES_PER_AXIS), bays_per_tile=BAYS_PER_TILE,
-                package_bays_per_axis=list(PACKAGE_BAYS), bay_m=BAY_M, tile_m=BAY_M * BAYS_PER_TILE,
-                mask="row-major, 0 or 1, at least one 1", base_catalog="known catalog row",
+    limits = _limits_file()
+    fp = limits["footprint"]
+    return dict(min_bays_per_axis=fp["min_bays_per_axis"], bays_per_tile=fp["bays_per_tile"],
+                max_total_bays=fp["max_total_bays"], storeys=limits["storeys"],
+                light_pool=limits["light_pool"], spot_slots=limits["spot_slots"],
+                bay_m=limits["bay_m"], tile_m=limits["bay_m"] * fp["bays_per_tile"],
+                mask=limits["masks"]["rule"], base_catalog="known catalog row",
                 street_row="street doors only on the last package row")
 
 
@@ -343,11 +367,19 @@ def _violation(vid: str, reason: str, at=None, *, blocks: bool = True, frame: st
 
 
 def variant_mask_problems(w: int, d: int, cells, bays: tuple[int, int]) -> list[dict]:
-    """``studio_variant_mask_error`` in Python: same order, same coordinates."""
-    if not (TILES_PER_AXIS[0] <= w <= TILES_PER_AXIS[1] and TILES_PER_AXIS[0] <= d <= TILES_PER_AXIS[1]):
-        at = [(x, z) for z in range(max(d, 0)) for x in range(max(w, 0))
-              if x >= TILES_PER_AXIS[1] or z >= TILES_PER_AXIS[1]][:16]
-        return [_violation("limit.footprint", f"footprint {w}x{d} tiles is outside 1..=6 per axis", at)]
+    """``studio_variant_mask_error`` in Python: same order, same coordinates.
+
+    The fixed 6-tile-per-axis cap is gone (ART-TILE-LIMIT); the four-bays-per-tile invariant, the
+    mask-vs-cells length check and a total-bay budget remain.
+    """
+    fp = _limits_file()["footprint"]
+    if w < 1 or d < 1:
+        return [_violation("limit.footprint", f"footprint {w}x{d} tiles has a non-positive axis")]
+    total_bays = w * d * fp["bays_per_tile"] * fp["bays_per_tile"]
+    if total_bays > fp["max_total_bays"]:
+        return [_violation("limit.footprint",
+                           f"footprint {w}x{d} tiles ({total_bays} bays) exceeds the "
+                           f"{fp['max_total_bays']}-bay budget")]
     if (w * 4, d * 4) != tuple(bays):
         bw, bd = bays
         at, edges = [], []
@@ -395,10 +427,6 @@ def limits_report(extent: ExportExtent | None, *, base_catalog_id: str | None = 
                 "Equipment stands in front of the street face. The game reads street doors only on the "
                 "last package row. Move it behind the street face or onto the roof.",
                 [extent.to_lot(*p) for p in extent.beyond_street], frame="lot bay"))
-        if not (PACKAGE_BAYS[0] <= extent.size[0] <= PACKAGE_BAYS[1]
-                and PACKAGE_BAYS[0] <= extent.size[1] <= PACKAGE_BAYS[1]):
-            violations.append(_violation("limit.footprint", f"package {extent.size[0]} × {extent.size[1]} bays "
-                                                            "is outside 2–24 per axis"))
     if base_catalog_id is not None:
         rows = set(known_rows or ())
         if base_catalog_id not in rows:

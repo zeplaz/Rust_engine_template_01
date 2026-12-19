@@ -1,24 +1,13 @@
 //! Construction receives only frontage geometry. The render package and masks stay in PixelWorld.
+extern crate studio_package as studio_pkg;
 use crate::strategic::{BuildSiteTile, FootprintTiles};
 use bevy::prelude::*;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Deserialize)]
-struct Cell {
-    x: u32,
-    y: u32,
-    entrance_face: Option<u32>,
-    #[serde(default)]
-    primary: bool,
-}
-#[derive(Deserialize)]
-struct Frontage {
-    width: u32,
-    depth: u32,
-    cells: Vec<Cell>,
-    span: Option<u32>,
-}
+// Pure frontage DTOs live in the Bevy-free `studio_package` leaf (PAR-PKG); the private `Frontage`
+// and `Cell` definitions are gone. `DoorLayout` below keeps only the Bevy-side placement adapter.
+pub use studio_pkg::frontage::{Cell, Frontage};
 
 #[derive(Clone, Debug, Deserialize)]
 struct AuthoredAccess {
@@ -412,7 +401,7 @@ impl DoorLayout {
             cells,
             span,
         } = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        if !(2..=24).contains(&width) || !(2..=24).contains(&depth) {
+        if width < 2 || depth < 2 {
             return Err("invalid frontage dimensions".into());
         }
         let mut occupied = HashSet::new();
