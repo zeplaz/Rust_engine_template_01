@@ -32,7 +32,7 @@ The loop map (former CSP-0) and the manifest/hash contract (former CSP-HASH) mov
 
 | Slice | Track | Wave | Depends on | What done looks like |
 |:---|:---|:---|:---|:---|
-| **CSP-NAME** Command Studio public scope | A | 7 | None | Operator decision: which Studio tabs ship, lore name, Blender optional or excluded, licence check. Internal schemas keep their names. |
+| **CSP-NAME** Command Studio public scope | A | 7 | None | Command Studio. Keep schema names. Ship standalone grammar and voxel export. Offer “Add Blender integration (recommended for custom geometry and materials)” with Skip and later setup. Run Blender separately after licence review. Missing add-on disables only Blender actions. Existing rust_engine_studio supports geometry jobs, handoffs and material import. Tabs and lore await operator selection. |
 | **GN-JAM** Jammer state for the SEAD loop | A | 29 | None | Contract for a simulated jammer (owner, effect on `publish_air_coverage_system`, confirmed vs unknown status) so REV-FRONT can show saturation → recon → hunter → advance. |
 | **CSP-PRICE** Derived cost | A | 30 | PAR-READY | A published formula from footprint, storeys, bays and tags to build cost and time. The Studio shows the same number before export (PAR-NUM fixture extended). |
 | **CSP-LIVE** Revision-aware reload | B | 30 | PAR-READY | `refresh_packages` verifies the PAR-REV hash and reloads when a revision changes while the game runs. A bad hash or invalid package logs once and keeps engine geometry. |

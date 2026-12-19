@@ -139,3 +139,19 @@ No new capture until a gameplay change lands and the hold permits it. Reuse one 
 ## Verification record
 
 Read-only commands used here include git status --short, git grep for base_catalog_id and damage, and Select-String on the indexed plans, promotion, variant loader and placement helper. No build or playtest for planning. After code changes run focused tests from the root through powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio, then the relevant construction tests and a serialized wrapped Studio scenario per docs/TESTING.md. Record actual test counts, fixture revision, eight orientation comparisons, failed imports, before/after captures and remaining omissions against PAR-READY. No parity claim follows from a successful load alone.
+
+## Extent audit
+
+2026-12-19 · ART-TILE-LIMIT · Static review. Remove both axis caps together. Preserve four bays per tile. Check products and shared allocation budgets before expanding masks or meshes. Reject with size and failed budget. Never crop. Profile dense and sparse variants before setting budgets.
+
+| Surface | Evidence and remaining check |
+|---|---|
+| Authoring | design_lab, shape_library and study_shapes enforce 24 bays. study_plan:971 clips imports. Preserve full dimensions or fail explicitly. |
+| Validation | study_export_extent duplicates both caps. building_definitions.rs:974 rejects seven tiles and studio_package.rs:554 rejects 28 bays. Switch together through PAR-PKG. |
+| Storage and rotation | building_catalog::FootprintMatrix uses u32 dimensions and Vec cells. No fixed 36-cell mask found in reviewed paths. Verify all four padded rotations in studio_package with a sparse asymmetric mask and door. |
+| Placement and cost | building_definitions scales by occupied area. Check overflow and verify holes remain usable and uncharged. |
+| AI | ai/faction/mod.rs:490 iterates candidate footprints plus margin. Measure failed searches on crowded land and verify rotated fit. |
+| Navigation | road_vehicles_motion reads footprint and staging. Route to the far entrance without crossing occupied cells. |
+| Utilities | utility/building_attach.rs:93 emits one rectangle per occupied tile. Check far edge attachment and courtyard exclusion. |
+| Saves | save/construction_sites_overlay stores u32 dimensions and swaps axes on odd turns. Round-trip old and enlarged definitions including mask identity. |
+| Rendering | pixel_world/layers.rs:344 uses camera GroundCullRect. Pan across chunk edges with origin offscreen and verify visible extremities persist. |
