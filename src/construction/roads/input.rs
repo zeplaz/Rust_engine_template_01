@@ -6,6 +6,7 @@
 //! modifier) and every stretch is judged live by [`check_corridor_path`]. Over a HUD panel the
 //! rubber band drops so the ghost stays at the last clicked point (not the panel edge).
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::construction::map_egui_projection::ConstructionMapProjection;
@@ -22,11 +23,14 @@ use crate::construction::build_tool_authority::{ActiveBuildTool, BuildTool};
 use crate::construction::construction_pipeline::ConstructionPlanQueue;
 use crate::construction::corridor_link::{CorridorLinkCommand, LinkKind};
 use crate::construction::corridor_tool::{
-    check_corridor_path, commit_corridor_path, mode_spec, summarize_path, CorridorToolKind, StretchCheck,
+    check_corridor_path, commit_corridor_path, mode_spec, summarize_path, CorridorToolKind,
+    StretchCheck, StretchVerdict,
 };
+use crate::construction::driveway::road_reservation_conflict;
 use crate::construction::path_feedback::ConstructionPathFeedback;
 use crate::construction::sessions::ActiveToolSession;
 use crate::construction::snap::{snap_placement, RoadSnapSettings, SnapTarget};
+use crate::construction::studio_entrance::DoorApproachBook;
 use crate::construction::terrain_conform::{conform_vec3, sample_height_norm};
 
 use super::placement::{ActiveRoadPlacement, RoadSegmentPreview};
@@ -116,6 +120,43 @@ pub fn sync_road_placement_width_from_tool(tool: Res<ActiveBuildTool>, mut place
     }
 }
 
+/// Construction world reads the road path preview needs (keeps the system ≤ 8 params while it
+/// also reads the live reservation book, ACCESS-ROAD-WRITE).
+#[derive(SystemParam)]
+pub struct RoadPathWorld<'w> {
+    pub roads: Res<'w, crate::construction::CorridorNetwork>,
+    pub approaches: Option<Res<'w, DoorApproachBook>>,
+}
+
+/// ACCESS-ROAD-WRITE: mark any road stretch whose tiles cross another site's protected access
+/// reservation as blocked, so the preview shows the reason and commit refuses to queue it (the
+/// commit path queues only [`StretchVerdict::buildable`] stretches, so marking here gates both).
+fn mark_reservation_blocked(
+    checks: &mut [StretchCheck],
+    kind: CorridorToolKind,
+    reservations: Option<&DoorApproachBook>,
+) {
+    if !matches!(kind, CorridorToolKind::Road(_)) {
+        return;
+    }
+    let Some(book) = reservations else {
+        return;
+    };
+    for check in checks.iter_mut() {
+        if !check.verdict.buildable() {
+            continue;
+        }
+        let tiles = crate::construction::site_staging::track_tiles(check.a, check.b);
+        if let Some(tile) = road_reservation_conflict(book, &tiles, None) {
+            check.verdict = StretchVerdict::Blocked(format!(
+                "road crosses a protected access reservation at ({},{})",
+                tile.x, tile.y
+            ));
+            check.bridge = None;
+        }
+    }
+}
+
 /// Live preview: snapped cursor, the placed path and the stretch to the cursor, each judged.
 #[allow(clippy::too_many_arguments)]
 pub fn update_road_path_preview_system(
@@ -123,11 +164,13 @@ pub fn update_road_path_preview_system(
     keys: Res<ButtonInput<KeyCode>>,
     pick: ConstructionMapPick,
     snap: Res<RoadSnapSettings>,
-    roads: Res<crate::construction::CorridorNetwork>,
+    world: RoadPathWorld,
     mut placement: ResMut<ActiveRoadPlacement>,
     mut feedback: ResMut<ConstructionPathFeedback>,
     water: WaterTileProbe,
 ) {
+    let RoadPathWorld { roads, approaches } = world;
+    let approaches = approaches.as_deref();
     let Some(kind) = corridor_tool_kind(tool.tool) else {
         if !placement.generated_segments.is_empty() || placement.cursor.is_some() {
             placement.clear_path();
@@ -217,6 +260,7 @@ pub fn update_road_path_preview_system(
         Vec::new()
     };
     crate::construction::corridor_tool::apply_bridge_choice(&mut checks, placement.bridge_choice);
+    mark_reservation_blocked(&mut checks, kind, approaches);
     let mut live_points = placement.control_points.clone();
     if let (Some(c), None) = (placement.cursor, placement.dragging) {
         if live_points.last().is_none_or(|l| Vec2::new(l.x - c.x, l.z - c.z).length() > 0.3) && !live_points.is_empty() {
@@ -230,6 +274,7 @@ pub fn update_road_path_preview_system(
         Vec::new()
     };
     crate::construction::corridor_tool::apply_bridge_choice(&mut live_checks, placement.bridge_choice);
+    mark_reservation_blocked(&mut live_checks, kind, approaches);
     let width = placement.width;
     let segs = live_checks
         .iter()
@@ -544,5 +589,42 @@ mod egr_tests {
             0,
             "an armed simulation road tick must not acquire an egui context"
         );
+    }
+
+    /// ACCESS-ROAD-WRITE: a freehand road stretch crossing another site's reserved open tile is
+    /// marked blocked with the tile named, a clear stretch stays buildable, and a firebreak
+    /// (not a road) is left alone.
+    #[test]
+    fn road_preview_marks_a_reservation_crossing_blocked() {
+        use super::mark_reservation_blocked;
+        use crate::construction::corridor_tool::{CorridorToolKind, StretchCheck, StretchVerdict};
+        use crate::construction::studio_entrance::DoorApproachBook;
+
+        let mut reservations = DoorApproachBook::default();
+        reservations.reserve(7, vec![IVec2::new(52, 51)]);
+
+        let road = CorridorToolKind::Road(RoadTier::Gravel);
+        let stretch = |a: Vec2, b: Vec2| StretchCheck {
+            a,
+            b,
+            length_m: a.distance(b) * 16.0,
+            verdict: StretchVerdict::Ok,
+            bridge: None,
+        };
+
+        let mut crossing = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        mark_reservation_blocked(&mut crossing, road, Some(&reservations));
+        match &crossing[0].verdict {
+            StretchVerdict::Blocked(why) => assert!(why.contains("(52,51)"), "names the tile: {why}"),
+            v => panic!("crossing must be blocked, got {v:?}"),
+        }
+
+        let mut clear = vec![stretch(Vec2::new(50.5, 50.5), Vec2::new(54.5, 50.5))];
+        mark_reservation_blocked(&mut clear, road, Some(&reservations));
+        assert!(clear[0].verdict.buildable(), "clear stretch stays buildable");
+
+        let mut break_ = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        mark_reservation_blocked(&mut break_, CorridorToolKind::Firebreak, Some(&reservations));
+        assert!(break_[0].verdict.buildable(), "a firebreak is not a road");
     }
 }

@@ -746,4 +746,34 @@ mod placement_tests {
         assert!(report.warnings.iter().any(|w| w == "authored_access_missing_service"), "{report:?}");
         assert!(!report.errors.iter().any(|e| e == "network_access"), "{report:?}");
     }
+
+    /// ACCESS-ROAD-WRITE: the road placement rule and the placement network gate agree on the same
+    /// reservation geometry — a compatible tie approach is never reserved (the connection survives),
+    /// while a road across the reserved courtyard is flagged.
+    #[test]
+    fn road_reservation_rule_agrees_with_the_placement_gate() {
+        use crate::construction::driveway::road_reservation_conflict;
+        use crate::construction::studio_entrance::DoorApproachBook;
+        let access = vehicle_tie_at(Vec2::new(50.5, 50.5), Vec2::X);
+        let net = road_at(IVec2::new(55, 50));
+        // The tie approach tile (just outside the lot edge) is not reserved: a driveway connects
+        // there without crossing a reservation.
+        let approach = access.ties[0].approach().floor().as_ivec2();
+        let mut book = DoorApproachBook::default();
+        book.reserve(7, vec![IVec2::new(52, 51)]); // the site's own courtyard, off the approach
+        assert_eq!(road_reservation_conflict(&book, &[approach], None), None);
+        // A road across the reserved courtyard is flagged — the later road cannot overwrite it.
+        assert_eq!(
+            road_reservation_conflict(&book, &[IVec2::new(52, 51)], None),
+            Some(IVec2::new(52, 51))
+        );
+        // The site's tie still reaches the road: the compatible endpoint connection is unaffected.
+        let ctx = PlacementWorldContext::with_world(None, Some(&net))
+            .with_authored_access(Some(&access));
+        assert!(validate_network_access_for_site(
+            BuildSiteTile { x: 50, z: 50 },
+            FootprintTiles { width: 1, depth: 1 },
+            ctx,
+        ));
+    }
 }

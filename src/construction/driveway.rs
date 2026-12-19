@@ -17,7 +17,7 @@ use crate::strategic::{
     SiteConstructionPhase, SiteFootprint,
 };
 use super::site_staging::{authored_service_paths, SiteStagingArea};
-use super::studio_entrance::{PlacedAccess, SiteEntrances};
+use super::studio_entrance::{DoorApproachBook, PlacedAccess, SiteEntrances};
 
 /// Farthest road (tiles) a driveway is laid to. Matches the trucks' off-road reach; farther
 /// than this the building needs a real road (player / AI decision), not a driveway.
@@ -46,6 +46,35 @@ fn box_distance(p: Vec2, lo: Vec2, hi: Vec2) -> f32 {
 
 fn tile_centre(p: Vec2) -> Vec2 {
     p.floor() + Vec2::splat(0.5)
+}
+
+/// Whether a road tile belongs to another site's **protected access reservation**. `self_site`
+/// exempts the site whose own connection is being routed: its own reservation is its approach,
+/// never a conflict (the driveway road avoids its own courtyard through the reserved set, while
+/// the service apron through it is not road). A freehand road passes `None`, so it conflicts with
+/// every reservation.
+///
+/// This is the single reservation-read predicate that road preview and road commit both consult
+/// (ACCESS-ROAD-WRITE): [`DoorApproachBook`] is written only by site commit/demolish, and every
+/// road placement reads it through this function — never a re-derived or stale copy.
+#[must_use]
+pub fn reserved_by_other(
+    book: Option<&DoorApproachBook>,
+    self_site: Option<u64>,
+) -> impl Fn(IVec2) -> bool + '_ {
+    move |tile| book.is_some_and(|b| b.reserved_by(tile).is_some_and(|owner| Some(owner) != self_site))
+}
+
+/// Whether a road placed over `road_tiles` would overwrite a **protected access reservation**,
+/// returning the first offending tile (see [`reserved_by_other`] for the exact read rule).
+#[must_use]
+pub fn road_reservation_conflict(
+    book: &DoorApproachBook,
+    road_tiles: &[IVec2],
+    self_site: Option<u64>,
+) -> Option<IVec2> {
+    let reserved = reserved_by_other(Some(book), self_site);
+    road_tiles.iter().copied().find(|tile| reserved(*tile))
 }
 
 /// Junctions on ordinary roads. Using existing nodes gives the corridor builder a shared
@@ -1006,5 +1035,94 @@ mod tests {
         assert!(segment_crosses_box(Vec2::new(51.5, 53.5), Vec2::new(51.5, 40.5), lo, hi));
         assert!(!segment_crosses_box(Vec2::new(51.5, 53.5), Vec2::new(51.5, 59.5), lo, hi));
         assert!(!segment_crosses_box(Vec2::new(49.5, 49.5), Vec2::new(49.5, 59.5), lo, hi), "along the west wall");
+    }
+
+    /// ACCESS-ROAD-WRITE P0: a road across a committed site's reserved open tile is rejected, and
+    /// a road clear of it is not.
+    #[test]
+    fn road_reservation_conflict_flags_a_crossing_road() {
+        let mut book = DoorApproachBook::default();
+        let court = IVec2::new(52, 51);
+        book.reserve(7, vec![court]);
+        assert_eq!(
+            road_reservation_conflict(&book, &[IVec2::new(51, 51), court, IVec2::new(53, 51)], None),
+            Some(court),
+            "a road through the reserved court must be flagged"
+        );
+        assert_eq!(
+            road_reservation_conflict(&book, &[IVec2::new(51, 50), IVec2::new(53, 50)], None),
+            None,
+            "a road clear of the reservation is legal"
+        );
+    }
+
+    /// ACCESS-ROAD-WRITE P4: the site's own connection (its driveway) may touch its own
+    /// reservation, so a compatible endpoint connection stays possible; a freehand road (no self
+    /// site) conflicts with every reservation.
+    #[test]
+    fn road_reservation_conflict_exempts_the_connecting_site() {
+        let mut book = DoorApproachBook::default();
+        let court = IVec2::new(52, 51);
+        book.reserve(7, vec![court]);
+        assert_eq!(road_reservation_conflict(&book, &[court], None), Some(court));
+        assert_eq!(road_reservation_conflict(&book, &[court], Some(7)), None);
+        // Another site's reservation still blocks a driveway, never silently paved over.
+        let other = IVec2::new(60, 60);
+        book.reserve(9, vec![other]);
+        assert_eq!(road_reservation_conflict(&book, &[other], Some(7)), Some(other));
+    }
+
+    /// ACCESS-ROAD-WRITE: demolish releases the reservation, so a later road may use the tile.
+    #[test]
+    fn demolish_release_clears_the_reservation() {
+        let mut book = DoorApproachBook::default();
+        let court = IVec2::new(52, 51);
+        book.reserve(7, vec![court]);
+        assert_eq!(road_reservation_conflict(&book, &[court], None), Some(court));
+        book.release(7);
+        assert_eq!(road_reservation_conflict(&book, &[court], None), None);
+    }
+
+    /// ACCESS-ROAD-WRITE: the reservation is re-derived from the authored access object on save
+    /// and reload, so the read rule keeps protecting the same open tile across a round-trip.
+    #[test]
+    fn reservation_round_trips_through_reload_geometry() {
+        use crate::construction::studio_entrance::DoorLayout;
+        let plan = || serde_json::json!({
+            "width": 12, "depth": 8, "cells": [{"x": 0, "y": 0}],
+            "access": {"version": 1, "lot": [0, 0, 12, 8],
+                "doors": [], "ties": [], "routes": [], "pads": [],
+                "reserved_open": [[9, 5]]}
+        });
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let fp = FootprintTiles { width: 3, depth: 2 };
+        let tiles = DoorLayout::parse(plan())
+            .expect("saved access parses")
+            .placed(origin, fp, 0, false)
+            .expect("placed")
+            .authored_access()
+            .expect("authored")
+            .reserved_open_tiles
+            .clone();
+        assert_eq!(tiles, vec![IVec2::new(52, 51)]);
+
+        let mut book = DoorApproachBook::default();
+        book.reserve(7, tiles.clone());
+        assert_eq!(road_reservation_conflict(&book, &tiles, None), Some(IVec2::new(52, 51)));
+
+        // Reload: re-parse the same saved access; the geometry is identical, so the reservation
+        // is re-reserved exactly and the rule still protects it.
+        let reloaded = DoorLayout::parse(plan())
+            .expect("reloaded access parses")
+            .placed(origin, fp, 0, false)
+            .expect("replaced")
+            .authored_access()
+            .expect("authored")
+            .reserved_open_tiles
+            .clone();
+        assert_eq!(reloaded, tiles);
+        book.release(7);
+        book.reserve(7, reloaded);
+        assert_eq!(road_reservation_conflict(&book, &[IVec2::new(52, 51)], None), Some(IVec2::new(52, 51)));
     }
 }

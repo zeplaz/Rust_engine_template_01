@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::bridges::BridgeBook;
@@ -15,6 +16,7 @@ use super::corridor_tool::{
 };
 use super::terrain_conform::{live_height_grid_ready, sample_height_norm};
 use super::site_staging::{AuthoredServicePath, service_path_usable};
+use super::studio_entrance::DoorApproachBook;
 use super::ConstructionPlanQueue;
 use crate::infrastructure::RoadTier;
 use crate::systems::sim_control::SimStepClock;
@@ -511,10 +513,34 @@ pub fn attempt_link_commit(
     water_m: &dyn Fn(IVec2) -> f32,
     map_tiles: UVec2,
 ) -> u32 {
+    attempt_link_commit_guarded(intent, network, queue, ground_m, water_m, map_tiles, None)
+}
+
+/// [`attempt_link_commit`] with the live reservation read: `reservations` is the committed
+/// [`DoorApproachBook`], so the exact reservation geometry preview and commit consult is the same
+/// (ACCESS-ROAD-WRITE). A road is never partially built through a protected reservation.
+#[allow(clippy::too_many_arguments)]
+pub fn attempt_link_commit_guarded(
+    intent: &mut CorridorLinkIntent,
+    network: &CorridorNetwork,
+    queue: &mut ConstructionPlanQueue,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    map_tiles: UVec2,
+    reservations: Option<&DoorApproachBook>,
+) -> u32 {
     if intent.authored.is_some() {
-        return attempt_authored_driveway(intent, network, queue, ground_m, water_m, map_tiles);
+        return attempt_authored_driveway(intent, network, queue, ground_m, water_m, map_tiles, reservations);
     }
     let reach = intent.reach_tiles;
+    // A link's own driveway site may touch its own reservation (its approach); every other
+    // reservation reads as a keep-out wall so routing goes round it, never across it.
+    let self_site = intent.driveway_site;
+    let reserved = super::driveway::reserved_by_other(reservations, self_site);
+    let ground = |p: Vec2| {
+        let h = ground_m(p);
+        if reserved(p.floor().as_ivec2()) { h + SITE_KEEP_OUT_RISE_M } else { h }
+    };
     // Use prior attempt count (tick increments only on no-progress passes).
     let start = if intent.attempts > 0 || intent.last_queued > 0 {
         farthest_linked_toward(network, intent.from, intent.to, intent.kind.is_rail(), reach)
@@ -542,7 +568,7 @@ pub fn attempt_link_commit(
         intent.to,
         intent.kind,
         intent.attempts,
-        ground_m,
+        &ground,
         water_m,
         network,
         map_tiles,
@@ -573,7 +599,7 @@ pub fn attempt_link_commit(
                     to,
                     intent.kind,
                     intent.attempts,
-                    ground_m,
+                    &ground,
                     water_m,
                     network,
                     map_tiles,
@@ -597,7 +623,19 @@ pub fn attempt_link_commit(
         intent.pending_spans.clear();
         return 0;
     };
-    record_link_path(intent, network, queue, ground_m, water_m, map_tiles, path, kind, note)
+    // ACCESS-ROAD-WRITE: reject the whole route (never partial) if it would still cross a
+    // protected reservation after routing — the assist grid can clip a thin reserved tile.
+    if !super::driveway::access_path_clear(&path, &reserved) {
+        intent.gaps = vec![LinkGap {
+            reason: "road crosses a protected access reservation".into(),
+            a: [start.x, start.y],
+            b: [intent.to.x, intent.to.y],
+        }];
+        intent.last_queued = 0;
+        intent.pending_spans.clear();
+        return 0;
+    }
+    record_link_path(intent, network, queue, &ground, water_m, map_tiles, path, kind, note)
 }
 
 fn attempt_authored_driveway(
@@ -607,11 +645,16 @@ fn attempt_authored_driveway(
     ground: &dyn Fn(Vec2) -> f32,
     water: &dyn Fn(IVec2) -> f32,
     map: UVec2,
+    reservations: Option<&DoorApproachBook>,
 ) -> u32 {
     use super::driveway::{access_path_clear, authored_road_candidates, DRIVEWAY_MAX_TILES};
     let authored = intent.authored.as_mut().expect("authored driveway");
+    // ACCESS-ROAD-WRITE: read the live reservation book, not only the queue-time snapshot, so a
+    // driveway never paves another site's yard/court/approach committed after this intent opened.
+    let self_site = intent.driveway_site;
+    let reserved_other = super::driveway::reserved_by_other(reservations, self_site);
     let blocked = |t: IVec2| t.cmplt(IVec2::ZERO).any()
-        || t.x >= map.x as i32 || t.y >= map.y as i32 || authored.blocked.contains(&t);
+        || t.x >= map.x as i32 || t.y >= map.y as i32 || authored.blocked.contains(&t) || reserved_other(t);
     let dry = |t: IVec2| blocked(t) || water(t) >= crate::systems::water::WET_DEPTH_M;
     let road_blocked = |t: IVec2| blocked(t) || authored.reserved.contains(&t);
     let route_ground = |p: Vec2| ground(p) + if road_blocked(p.floor().as_ivec2()) { SITE_KEEP_OUT_RISE_M } else { 0.0 };
@@ -1087,16 +1130,25 @@ fn in_box((lo, hi): (Vec2, Vec2), p: Vec2) -> bool {
     p.cmpge(lo).all() && p.cmple(hi).all()
 }
 
+/// Construction reads the link tick consults. Grouped so the tick system stays within the
+/// ≤ 8 param rule while it reads the live reservation book (ACCESS-ROAD-WRITE).
+#[derive(SystemParam)]
+pub struct CorridorLinkTickReads<'w> {
+    pub network: Res<'w, CorridorNetwork>,
+    pub bridges: Option<Res<'w, BridgeBook>>,
+    pub reservations: Option<Res<'w, DoorApproachBook>>,
+}
+
 pub fn tick_corridor_link_intents_system(
     mut book: ResMut<CorridorLinkBook>,
     mut queue: ResMut<ConstructionPlanQueue>,
-    network: Res<CorridorNetwork>,
-    bridges: Option<Res<BridgeBook>>,
+    reads: CorridorLinkTickReads,
     clock: Option<Res<SimStepClock>>,
     params: Option<Res<WorldGenParams>>,
     heights: Option<Res<WorldGenDenseTerrainCache>>,
     water: WaterTileProbe,
 ) {
+    let CorridorLinkTickReads { network, bridges, reservations } = reads;
     let step = clock.as_ref().map_or(0, |c| c.steps);
     let (Some(params),) = (params,) else {
         return;
@@ -1105,6 +1157,7 @@ pub fn tick_corridor_link_intents_system(
         return;
     }
     let bridges = bridges.as_deref();
+    let reservations = reservations.as_deref();
     // Always refresh connection / bind segments (cheap).
     for intent in &mut book.intents {
         bind_pending_segments(intent, &network);
@@ -1166,7 +1219,7 @@ pub fn tick_corridor_link_intents_system(
             }
             continue;
         }
-        let _queued = attempt_link_commit(intent, &network, &mut queue, &ground, &wet, map);
+        let _queued = attempt_link_commit_guarded(intent, &network, &mut queue, &ground, &wet, map, reservations);
         // Count an attempt only when gaps remain (blocked / no route). A fully legal queue
         // (or near-goal wait) must not race the attempt cap while works are still building.
         if !intent.gaps.is_empty() {
@@ -1437,6 +1490,54 @@ mod tests {
         // The two turns sit on opposite sides of the axis.
         assert!((path[1].y - 10.5) * (path[2].y - 10.5) < 0.0, "{path:?}");
         assert!(route_ladder(from, to, LinkKind::Rail, 0, &mut |_, _| None).is_none());
+    }
+
+    /// ACCESS-ROAD-WRITE: a later road (link) is routed round another site's protected reservation
+    /// — the reserved tile reads as a keep-out wall, never paved across.
+    #[test]
+    fn a_link_road_goes_round_another_sites_reservation_not_across_it() {
+        let mut book = CorridorLinkBook::default();
+        enqueue_link_request(
+            &mut book,
+            CorridorLinkRequest {
+                owner_slot: 0,
+                kind: LinkKind::Road(RoadTier::Gravel),
+                from: Vec2::new(5.5, 40.5),
+                to: Vec2::new(60.5, 40.5),
+            },
+        );
+        // Another site reserves a yard tile straight across the line.
+        let reserved_tile = IVec2::new(33, 40);
+        let mut reservations = DoorApproachBook::default();
+        reservations.reserve(7, vec![reserved_tile]);
+        let flat = |_: Vec2| 100.0;
+        let dry = |_: IVec2| 0.0;
+        let net = CorridorNetwork::default();
+        let mut queue = ConstructionPlanQueue::default();
+        let n = attempt_link_commit_guarded(
+            &mut book.intents[0],
+            &net,
+            &mut queue,
+            &flat,
+            &dry,
+            UVec2::new(128, 128),
+            Some(&reservations),
+        );
+        assert!(n > 0, "a way round exists: {:?}", book.intents[0].gaps);
+        for &(ax, az, bx, bz) in &book.intents[0].pending_spans {
+            let (a, b) = (
+                Vec2::new(ax as f32 + 0.5, az as f32 + 0.5),
+                Vec2::new(bx as f32 + 0.5, bz as f32 + 0.5),
+            );
+            for k in 0..=40 {
+                let p = a.lerp(b, k as f32 / 40.0);
+                assert_ne!(
+                    p.floor().as_ivec2(),
+                    reserved_tile,
+                    "span {a}..{b} crosses the reservation at {p}"
+                );
+            }
+        }
     }
 
     #[test]
