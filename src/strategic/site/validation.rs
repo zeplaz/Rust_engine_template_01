@@ -2,6 +2,8 @@
 
 use bevy::prelude::{IVec2, Query};
 
+use crate::construction::driveway::authored_tie_reaches_network;
+use crate::construction::studio_entrance::{AccessService, PlacedAccess};
 use crate::construction::CorridorNetwork;
 use crate::strategic::build_order::BuildSiteTile;
 use crate::strategic::network_flow::sample_network_flow_at_world_tile;
@@ -14,7 +16,7 @@ use super::resources::FootprintTiles;
 
 /// Max rise/run across a footprint before terrain rejects (≈19°).
 pub const MAX_SITE_GRADE: f32 = 0.35;
-/// Chebyshev tiles from footprint to a road node for logistics access.
+/// Chebyshev tiles from footprint to a road node for logistics access (legacy sites only).
 pub const ROAD_ACCESS_TILES: i32 = 16;
 
 /// Optional live world probes for placement gates (W3 #10).
@@ -24,6 +26,9 @@ pub struct PlacementWorldContext<'a> {
     pub corridors: Option<&'a CorridorNetwork>,
     pub max_grade: f32,
     pub road_access_tiles: i32,
+    /// Authored access (Studio sites carrying a `ties` object). When [`Some`], the network gate
+    /// switches from the legacy [`ROAD_ACCESS_TILES`] radius to tie-to-network connectivity.
+    pub authored_access: Option<&'a PlacedAccess>,
 }
 
 impl Default for PlacementWorldContext<'_> {
@@ -33,6 +38,7 @@ impl Default for PlacementWorldContext<'_> {
             corridors: None,
             max_grade: MAX_SITE_GRADE,
             road_access_tiles: ROAD_ACCESS_TILES,
+            authored_access: None,
         }
     }
 }
@@ -48,7 +54,17 @@ impl<'a> PlacementWorldContext<'a> {
             corridors,
             max_grade: MAX_SITE_GRADE,
             road_access_tiles: ROAD_ACCESS_TILES,
+            authored_access: None,
         }
+    }
+
+    /// Set the authored access for a placement probe. Callers that resolve a Studio site's
+    /// [`PlacedAccess`] pass it here so the network gate evaluates tie-to-network connectivity
+    /// instead of the legacy tile radius.
+    #[must_use]
+    pub fn with_authored_access(mut self, access: Option<&'a PlacedAccess>) -> Self {
+        self.authored_access = access;
+        self
     }
 }
 
@@ -62,14 +78,19 @@ pub fn validate_terrain_for_site(
     terrain_grade_ok(origin, footprint, ctx).unwrap_or(true)
 }
 
-/// Network gate: road node within [`ROAD_ACCESS_TILES`] (pass if no roads exist yet).
+/// Network gate: legacy sites require a road node within [`ROAD_ACCESS_TILES`]; authored sites
+/// require a compatible vehicle tie-to-network connection (see [`PlacementWorldContext::authored_access`]).
+/// Passes when there are no roads yet (so the first building is not soft-locked).
 #[must_use]
 pub fn validate_network_access_for_site(
     origin: BuildSiteTile,
     footprint: FootprintTiles,
     ctx: PlacementWorldContext<'_>,
 ) -> bool {
-    road_access_ok(origin, footprint, ctx, None).unwrap_or(true)
+    matches!(
+        road_access_ok(origin, footprint, ctx, None),
+        RoadAccessVerdict::Connected | RoadAccessVerdict::NoRoads
+    )
 }
 
 /// Legacy combined bool; prefer [`evaluate_site_placement_stubs`] for scores + warnings.
@@ -193,15 +214,20 @@ fn evaluate_cells(
     }
 
     match road_access_ok(origin, footprint, ctx, cells) {
-        Some(true) => {
+        RoadAccessVerdict::Connected => {
             v.logistics_score = v.logistics_score.max(0.6);
         }
-        Some(false) => {
+        RoadAccessVerdict::Blocked => {
             v.valid = false;
             v.logistics_score = 0.0;
             v.errors.push("network_access".into());
         }
-        None => {
+        RoadAccessVerdict::MissingService => {
+            // Valid authored geometry with no way for trucks in (or no tie at all): report the gap,
+            // never claim a link, and never fall back to the legacy radius gate.
+            v.warnings.push("authored_access_missing_service".into());
+        }
+        RoadAccessVerdict::NoRoads => {
             v.warnings.push("network_gate_no_corridors".into());
         }
     }
@@ -288,13 +314,65 @@ fn sample_elev01(dense: &WorldGenDenseTerrainCache, x: u32, z: u32) -> Option<f3
     dense.elevation.get(i).copied()
 }
 
+/// Network-access verdict for a site footprint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoadAccessVerdict {
+    /// A road node is reachable (legacy radius, or an authored tie-to-network).
+    Connected,
+    /// Roads exist but the site cannot reach them. Hard reject (`network_access`).
+    Blocked,
+    /// Authored site that cannot be serviced: no vehicle tie, or no usable road to reach. The
+    /// report carries a missing-service warning and never claims a link; placement is not blocked.
+    MissingService,
+    /// No roads committed at all (or no corridor network): cannot judge, pass so the first
+    /// building is not soft-locked.
+    NoRoads,
+}
+
 fn road_access_ok(
     origin: BuildSiteTile,
     footprint: FootprintTiles,
     ctx: PlacementWorldContext<'_>,
     cells: Option<&[IVec2]>,
-) -> Option<bool> {
-    let net = ctx.corridors?;
+) -> RoadAccessVerdict {
+    let Some(net) = ctx.corridors else {
+        return RoadAccessVerdict::NoRoads;
+    };
+    if let Some(access) = ctx.authored_access {
+        return authored_road_access(access, net);
+    }
+    legacy_road_access(origin, footprint, ctx, net, cells)
+}
+
+/// Authored sites: actual compatible tie-to-network connectivity, independent of any tile radius.
+fn authored_road_access(access: &PlacedAccess, net: &CorridorNetwork) -> RoadAccessVerdict {
+    let has_vehicle_tie = access.ties.iter().any(|tie| tie.service == AccessService::Vehicle);
+    if !has_vehicle_tie {
+        // Draft without a vehicle tie: no way for trucks to reach a service point.
+        return RoadAccessVerdict::MissingService;
+    }
+    if !roads_exist(net) {
+        // Valid ties but no road yet: disconnected. A road can arrive later; never pretend
+        // connected and never fall back to the legacy radius gate.
+        return RoadAccessVerdict::MissingService;
+    }
+    if authored_tie_reaches_network(access, net) {
+        RoadAccessVerdict::Connected
+    } else {
+        // Roads are present but no vehicle tie reaches a usable road: the tie is blocked or points
+        // away. Never fall back to the legacy radius gate.
+        RoadAccessVerdict::Blocked
+    }
+}
+
+/// Legacy sites: the established [`ROAD_ACCESS_TILES`] Chebyshev radius gate.
+fn legacy_road_access(
+    origin: BuildSiteTile,
+    footprint: FootprintTiles,
+    ctx: PlacementWorldContext<'_>,
+    net: &CorridorNetwork,
+    cells: Option<&[IVec2]>,
+) -> RoadAccessVerdict {
     let road_nodes: Vec<_> = net
         .segments
         .iter()
@@ -303,7 +381,7 @@ fn road_access_ok(
         .collect();
     if road_nodes.is_empty() {
         // No roads committed yet — do not soft-lock the first HQ / depot.
-        return None;
+        return RoadAccessVerdict::NoRoads;
     }
     let reach = ctx.road_access_tiles.max(1);
     let w = footprint.width.max(1);
@@ -311,19 +389,31 @@ fn road_access_ok(
     let reachable = |tx: u32, tz: u32| {
         road_nodes.iter().any(|n| tx.abs_diff(n.x).max(tz.abs_diff(n.z)) <= reach as u32)
     };
-    if let Some(occupied) = cells {
-        return Some(occupied.iter().any(|p| reachable(p.x as u32, p.y as u32)));
+    let connected = if let Some(occupied) = cells {
+        occupied.iter().any(|p| reachable(p.x as u32, p.y as u32))
+    } else {
+        (0..d).any(|dz| {
+            (0..w).any(|dx| reachable(origin.x.saturating_add(dx), origin.z.saturating_add(dz)))
+        })
+    };
+    if connected {
+        RoadAccessVerdict::Connected
+    } else {
+        RoadAccessVerdict::Blocked
     }
-    Some((0..d).any(|dz| {
-        (0..w).any(|dx| reachable(origin.x.saturating_add(dx), origin.z.saturating_add(dz)))
-    }))
+}
+
+fn roads_exist(net: &CorridorNetwork) -> bool {
+    net.segments
+        .iter()
+        .any(|s| !s.kind.is_rail() && !s.nodes.is_empty())
 }
 
 #[cfg(test)]
 mod placement_tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::prelude::{App, MinimalPlugins};
+    use bevy::prelude::{App, MinimalPlugins, Vec2};
 
     #[test]
     fn world_tile_eval_allows_commit_when_no_world_probes() {
@@ -414,9 +504,9 @@ mod placement_tests {
         assert!(near);
         let origin = BuildSiteTile { x: 83, z: 100 };
         let bounds = FootprintTiles { width: 2, depth: 2 };
-        assert_eq!(road_access_ok(origin, bounds, ctx, None), Some(true));
+        assert_eq!(road_access_ok(origin, bounds, ctx, None), RoadAccessVerdict::Connected);
         let left = [IVec2::new(83, 100), IVec2::new(83, 101)];
-        assert_eq!(road_access_ok(origin, bounds, ctx, Some(&left)), Some(false));
+        assert_eq!(road_access_ok(origin, bounds, ctx, Some(&left)), RoadAccessVerdict::Blocked);
     }
 
     /// ART-PLACE G3: an L wing against a road. The resolved mask (not its bounding box) decides
@@ -459,15 +549,15 @@ mod placement_tests {
             let far = road(outward);
             let mut ctx = PlacementWorldContext::with_world(None, Some(&far));
             ctx.road_access_tiles = 1;
-            assert_eq!(road_access_ok(origin, bounds, ctx, None), Some(true), "turn {turns}");
-            assert_eq!(road_access_ok(origin, bounds, ctx, Some(&cells)), Some(false), "turn {turns}");
+            assert_eq!(road_access_ok(origin, bounds, ctx, None), RoadAccessVerdict::Connected, "turn {turns}");
+            assert_eq!(road_access_ok(origin, bounds, ctx, Some(&cells)), RoadAccessVerdict::Blocked, "turn {turns}");
             // A road along the wing (opposite the corner) passes.
             let opposite = IVec2::new(82 - corner.x, 82 - corner.y);
             let wing = opposite - (outward - corner);
             let near = road(wing);
             let mut ctx = PlacementWorldContext::with_world(None, Some(&near));
             ctx.road_access_tiles = 1;
-            assert_eq!(road_access_ok(origin, bounds, ctx, Some(&cells)), Some(true), "turn {turns} wing {wing:?}");
+            assert_eq!(road_access_ok(origin, bounds, ctx, Some(&cells)), RoadAccessVerdict::Connected, "turn {turns} wing {wing:?}");
         }
     }
 
@@ -514,5 +604,146 @@ mod placement_tests {
         let mut near = PlacementWorldContext::with_world(None, Some(&near_road));
         near.road_access_tiles = 1;
         assert!(near.evaluate_placement(origin, bounds, None, Some(&snap)).allows_commit);
+    }
+
+    /// A short ordinary (gravel) road spanning two tiles east from `tile`, so the driveway owner's
+    /// connected-component geometry sees a usable road node.
+    fn road_at(tile: IVec2) -> CorridorNetwork {
+        use crate::construction::{CorridorKind, CorridorSegment};
+        use crate::infrastructure::RoadTier;
+        let mut net = CorridorNetwork::default();
+        net.segments.push(CorridorSegment {
+            id: 1,
+            kind: CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 },
+            nodes: vec![
+                BuildSiteTile { x: tile.x as u32, z: tile.y as u32 },
+                BuildSiteTile { x: (tile.x + 1) as u32, z: tile.y as u32 },
+            ],
+            bridge_pref: None,
+            charged: false,
+            owner_slot: 0,
+        });
+        net
+    }
+
+    /// Minimal authored access whose single vehicle tie approaches `from` facing `facing` and
+    /// routes to a door, so `authored_service_paths` resolves one service path from `from`.
+    fn vehicle_tie_at(from: Vec2, facing: Vec2) -> PlacedAccess {
+        use crate::construction::studio_entrance::{PlacedDoor, PlacedRoute, PlacedTie};
+        // `tie.point` sits one sub-tile inside the lot edge so `tie.approach()` lands on `from`.
+        let point = from - facing * 0.125;
+        PlacedAccess {
+            doors: vec![PlacedDoor {
+                id: "door".into(),
+                span: [Vec2::ZERO, Vec2::ONE],
+                facing,
+                primary: true,
+            }],
+            ties: vec![PlacedTie {
+                id: "tie".into(),
+                point,
+                facing,
+                service: AccessService::Vehicle,
+                primary: true,
+            }],
+            routes: vec![PlacedRoute {
+                id: "route".into(),
+                tie_id: "tie".into(),
+                target_id: "door".into(),
+                cells: vec![],
+            }],
+            pads: vec![],
+            reserved_open_tiles: vec![],
+        }
+    }
+
+    /// Authored access with no vehicle tie (a draft: reserved open space only).
+    fn draft_without_tie() -> PlacedAccess {
+        PlacedAccess {
+            doors: vec![],
+            ties: vec![],
+            routes: vec![],
+            pads: vec![],
+            reserved_open_tiles: vec![IVec2::new(1, 1)],
+        }
+    }
+
+    /// ACCESS-PROX P0: a valid authored tie pointing at a road 40 tiles away (beyond the 16-tile
+    /// legacy radius) connects, while the same footprint without authored access is rejected.
+    #[test]
+    fn authored_approach_beyond_sixteen_tiles_is_accepted() {
+        let access = vehicle_tie_at(Vec2::new(50.5, 50.5), Vec2::X);
+        let net = road_at(IVec2::new(90, 50));
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let fp = FootprintTiles { width: 1, depth: 1 };
+
+        let legacy = PlacementWorldContext::with_world(None, Some(&net));
+        assert!(!validate_network_access_for_site(origin, fp, legacy), "legacy radius must reject 40 tiles");
+
+        let authored = PlacementWorldContext::with_world(None, Some(&net))
+            .with_authored_access(Some(&access));
+        assert!(validate_network_access_for_site(origin, fp, authored), "tie-to-network must accept beyond 16 tiles");
+        let report = authored.evaluate_placement(origin, fp, None, None);
+        assert!(report.allows_commit, "{report:?}");
+        assert!(!report.errors.iter().any(|e| e == "network_access"), "{report:?}");
+    }
+
+    /// ACCESS-PROX P0: a tie facing away from a road within the 16-tile radius is blocked, never
+    /// claimed connected by the legacy radius gate.
+    #[test]
+    fn blocked_authored_tie_within_radius_is_rejected() {
+        let access = vehicle_tie_at(Vec2::new(50.5, 50.5), Vec2::NEG_X);
+        let net = road_at(IVec2::new(55, 50));
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let fp = FootprintTiles { width: 1, depth: 1 };
+
+        let legacy = PlacementWorldContext::with_world(None, Some(&net));
+        assert!(validate_network_access_for_site(origin, fp, legacy), "legacy radius would claim the road");
+
+        let authored = PlacementWorldContext::with_world(None, Some(&net))
+            .with_authored_access(Some(&access));
+        assert!(!validate_network_access_for_site(origin, fp, authored), "tie facing away must not connect");
+        let report = authored.evaluate_placement(origin, fp, None, None);
+        assert!(!report.allows_commit, "{report:?}");
+        assert!(report.errors.iter().any(|e| e == "network_access"), "{report:?}");
+    }
+
+    /// ACCESS-PROX P0: an authored draft without a vehicle tie reports missing service, never
+    /// pretends connected via the legacy radius, and still allows placement (no hard block).
+    #[test]
+    fn authored_draft_without_tie_reports_missing_service() {
+        let access = draft_without_tie();
+        let net = road_at(IVec2::new(55, 50));
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let fp = FootprintTiles { width: 1, depth: 1 };
+
+        let legacy = PlacementWorldContext::with_world(None, Some(&net));
+        assert!(validate_network_access_for_site(origin, fp, legacy), "legacy radius would claim the road");
+
+        let authored = PlacementWorldContext::with_world(None, Some(&net))
+            .with_authored_access(Some(&access));
+        assert!(!validate_network_access_for_site(origin, fp, authored), "no tie means never connected");
+        let report = authored.evaluate_placement(origin, fp, None, None);
+        assert!(report.allows_commit, "missing service is not a placement error: {report:?}");
+        assert!(report.warnings.iter().any(|w| w == "authored_access_missing_service"), "{report:?}");
+        assert!(!report.errors.iter().any(|e| e == "network_access"), "{report:?}");
+    }
+
+    /// ACCESS-PROX P0: a valid authored tie with no road committed yet is disconnected — placeable,
+    /// reports missing service, and never pretends connected.
+    #[test]
+    fn planned_disconnected_authored_site_reports_missing_service() {
+        let access = vehicle_tie_at(Vec2::new(50.5, 50.5), Vec2::X);
+        let net = CorridorNetwork::default();
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let fp = FootprintTiles { width: 1, depth: 1 };
+
+        let authored = PlacementWorldContext::with_world(None, Some(&net))
+            .with_authored_access(Some(&access));
+        assert!(!validate_network_access_for_site(origin, fp, authored), "no road means never connected");
+        let report = authored.evaluate_placement(origin, fp, None, None);
+        assert!(report.allows_commit, "{report:?}");
+        assert!(report.warnings.iter().any(|w| w == "authored_access_missing_service"), "{report:?}");
+        assert!(!report.errors.iter().any(|e| e == "network_access"), "{report:?}");
     }
 }

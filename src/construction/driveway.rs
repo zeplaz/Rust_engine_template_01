@@ -17,7 +17,7 @@ use crate::strategic::{
     SiteConstructionPhase, SiteFootprint,
 };
 use super::site_staging::{authored_service_paths, SiteStagingArea};
-use super::studio_entrance::SiteEntrances;
+use super::studio_entrance::{PlacedAccess, SiteEntrances};
 
 /// Farthest road (tiles) a driveway is laid to. Matches the trucks' off-road reach; farther
 /// than this the building needs a real road (player / AI decision), not a driveway.
@@ -142,6 +142,21 @@ pub(super) fn authored_road_candidates(
     });
     roads.dedup();
     roads
+}
+
+/// Whether any authored vehicle tie reaches the usable road network.
+///
+/// This is the read-only placement gate mirror of [`attempt_authored_driveway`]: it resolves the
+/// same [`authored_service_paths`] (vehicle ties → loading pad or door) and checks each path's
+/// approach against the same [`authored_road_candidates`] geometry, so placement and execution
+/// agree on which tie can connect. It never fabricates a link and never falls back to a bare tile
+/// radius: an approach is connected only when a usable road junction sits in front of the tie and
+/// within the driveway reach.
+#[must_use]
+pub fn authored_tie_reaches_network(access: &PlacedAccess, network: &CorridorNetwork) -> bool {
+    authored_service_paths(access)
+        .iter()
+        .any(|path| !authored_road_candidates(path.waypoints[0], path.facing, network).is_empty())
 }
 
 /// Test every tile crossed by the polyline, including cells entered between samples.
