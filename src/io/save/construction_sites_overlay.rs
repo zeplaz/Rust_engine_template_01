@@ -701,6 +701,64 @@ mod tests {
         }
     }
 
+    #[derive(Resource, Default)]
+    struct HydratedRotation(Vec<Option<(u8, bool, usize)>>);
+
+    fn record_hydrated_rotation(
+        mut reader: MessageReader<CommitConstructionSiteEvent>,
+        mut seen: ResMut<HydratedRotation>,
+    ) {
+        for ev in reader.read() {
+            seen.0.push(ev.placement.as_ref().map(|p| {
+                (p.rotation_quarter_turns, p.mirror_x, p.weights.len())
+            }));
+        }
+    }
+
+    #[test]
+    fn hydrate_restores_facing_through_the_save_reload_path() {
+        // SEI-0 gap "Check facing after reload": exercise the real player save→reload path — the
+        // overlay RON written on flush, re-committed through `try_hydrate_construction_sites_on_bundle_dir`
+        // — not just the in-memory `capture` → `commit_event` round trip. The committed placement
+        // (rotation quarter turns + mirror, and its cells) must come back, not merely the footprint.
+        for (turns, mirror) in [(1u8, false), (2, true), (3, true)] {
+            let dir = std::env::temp_dir().join(format!(
+                "sei_rot_hydrate_{}_{}_{}",
+                std::process::id(),
+                turns,
+                mirror as u8
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let mut row = legacy_row();
+            row.footprint_w = 2;
+            row.footprint_d = 3;
+            row.quarter_turns = Some(turns);
+            row.mirror_x = mirror;
+            let snap = ConstructionSitesOverlaySnapshot {
+                schema_version: CONSTRUCTION_SITES_SCHEMA_V1,
+                sites: vec![row],
+            };
+            write_construction_sites_ron(&dir.join(CONSTRUCTION_SITES_OVERLAY_REL_PATH), &snap).unwrap();
+
+            let mut app = App::new();
+            app.add_message::<CommitConstructionSiteEvent>()
+                .insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir.clone() })
+                .init_resource::<ConstructionSitesHydrateState>()
+                .init_resource::<HydratedRotation>()
+                .add_systems(
+                    Update,
+                    (try_hydrate_construction_sites_on_bundle_dir, record_hydrated_rotation).chain(),
+                );
+            app.update();
+
+            let seen = &app.world().resource::<HydratedRotation>().0;
+            assert_eq!(seen, &vec![Some((turns, mirror, 6))], "turn {turns} mirror {mirror}");
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     #[test]
     fn archetype_roundtrip_names() {
         assert_eq!(parse_site_archetype("Dam"), SiteArchetype::Dam);
@@ -708,5 +766,270 @@ mod tests {
             parse_site_phase("Operational"),
             SiteConstructionPhase::Operational
         );
+    }
+
+    #[test]
+    fn equipment_health_isolation_and_refinery_feed_roundtrip() {
+        use crate::construction::studio_equipment_state::StudioEquipmentInstance;
+
+        let instances = vec![
+            StudioEquipmentInstance { instance_id: "cdu".into(), piece_id: "cdu_column".into(), x: 0, y: 0, turn: 0 },
+            StudioEquipmentInstance { instance_id: "hc1".into(), piece_id: "hydrocracker".into(), x: 1, y: 0, turn: 0 },
+        ];
+        let mut equipment = StudioEquipmentState::new(&instances);
+        equipment.apply_damage("hc1", 400);
+        equipment.set_isolated("cdu", true);
+
+        let mut row = legacy_row();
+        row.catalog_id = Some("industrial_fuel_refinery".into());
+        row.package_revision = 5;
+        row.equipment_state = Some(equipment.clone());
+        row.refinery_feed = Some(CrudeGrade::HeavySour);
+
+        let snap = ConstructionSitesOverlaySnapshot {
+            schema_version: CONSTRUCTION_SITES_SCHEMA_V1,
+            sites: vec![row],
+        };
+        let text = ron::to_string(&snap).unwrap();
+        let loaded: ConstructionSitesOverlaySnapshot = ron::from_str(&text).unwrap();
+        let saved = &loaded.sites[0];
+        // Feed grade and the looks pin survive the overlay round trip.
+        assert_eq!(saved.refinery_feed, Some(CrudeGrade::HeavySour));
+        assert_eq!(saved.package_revision, 5);
+
+        // The commit event carries the saved condition; the commit system restores only the IDs
+        // still present in the pinned design (replayed here via `restore_condition`).
+        let commit = saved.commit_event(None);
+        assert_eq!(commit.package_revision, 5);
+        let saved_state = commit.equipment_state.as_ref().unwrap();
+        let mut restored = StudioEquipmentState::new(&instances);
+        restored.restore_condition(saved_state);
+        assert_eq!(restored.health("hc1"), Some(600));
+        assert_eq!(restored.health("cdu"), Some(1000));
+        assert!(restored.is_isolated("cdu"));
+        assert!(!restored.is_isolated("hc1"));
+
+        // A design that no longer carries an instance drops its saved condition.
+        let mut fewer = StudioEquipmentState::new(&instances[..1]);
+        fewer.restore_condition(saved_state);
+        assert_eq!(fewer.health("cdu"), Some(1000));
+        assert_eq!(fewer.health("hc1"), None);
+        assert!(fewer.instances().all(|(id, _)| id == "cdu"));
+    }
+
+    #[test]
+    fn legacy_fuel_resource_type_loads_as_diesel() {
+        use crate::entities::types::p_enumz::ResourceType;
+
+        // Old saves and legacy text tables wrote the generic `Fuel`; both read as Diesel.
+        assert_eq!(ron::from_str::<ResourceType>("Fuel").unwrap(), ResourceType::Diesel);
+        assert_eq!(ron::from_str::<ResourceType>("Diesel").unwrap(), ResourceType::Diesel);
+        assert_eq!(
+            crate::economy::resource_flow::resource_type_from_tag("Fuel"),
+            Some(ResourceType::Diesel)
+        );
+    }
+
+    /// A registry whose `twin` variant has two published profiles (`p1` at power 40, `p2` at
+    /// power 60), mirroring what the loader derives from `revisions.json` + `sim_profile.json`.
+    fn pinned_registry() -> BuildingDefinitionRegistry {
+        use crate::construction::building_definitions::{
+            default_buildings_dir, load_building_definitions_from_dir, profile_id, VariantPin,
+            VariantRevision,
+        };
+        let mut registry = load_building_definitions_from_dir(default_buildings_dir());
+        let base = registry.get("industrial_fuel_refinery").expect("base role").clone();
+        let bare = "industrial_fuel_refinery.twin";
+        let mut p1 = base.clone();
+        p1.id = profile_id(bare, 1);
+        p1.power_consumption = 40.0;
+        let mut p2 = base.clone();
+        p2.id = profile_id(bare, 2);
+        p2.power_consumption = 60.0;
+        let mut bare_def = p2.clone();
+        bare_def.id = bare.to_owned();
+        registry.by_id.insert(bare.to_owned(), bare_def);
+        registry.profile_defs.insert(profile_id(bare, 1), p1);
+        registry.profile_defs.insert(profile_id(bare, 2), p2);
+        registry.variant_pins.insert(
+            bare.to_owned(),
+            VariantPin {
+                live_profile_id: profile_id(bare, 2),
+                live_revision: 2,
+                revisions: vec![
+                    VariantRevision {
+                        revision: 1,
+                        profile: 1,
+                        status: "published".into(),
+                        reason: None,
+                        fix_revision: None,
+                    },
+                    VariantRevision {
+                        revision: 2,
+                        profile: 2,
+                        status: "published".into(),
+                        reason: None,
+                        fix_revision: None,
+                    },
+                ],
+            },
+        );
+        registry
+    }
+
+    #[test]
+    fn site_saved_on_p1_keeps_p1_after_p2_publishes() {
+        let registry = pinned_registry();
+        let mut row = legacy_row();
+        row.catalog_id = Some("industrial_fuel_refinery.twin-p1".into());
+        row.package_revision = 1;
+        let commit = row.commit_event(Some(&registry));
+        assert_eq!(
+            commit.catalog_id.as_deref(),
+            Some("industrial_fuel_refinery.twin-p1"),
+            "the pinned profile id is preserved"
+        );
+        assert_eq!(commit.package_revision, 1);
+        let p1 = registry.get("industrial_fuel_refinery.twin-p1").unwrap();
+        let p2 = registry.get("industrial_fuel_refinery.twin-p2").unwrap();
+        assert_eq!(p1.power_consumption, 40.0, "p1's power is kept, not p2's");
+        assert_eq!(p2.power_consumption, 60.0);
+    }
+
+    #[test]
+    fn bare_legacy_id_loads_as_p1() {
+        let registry = pinned_registry();
+        let mut row = legacy_row();
+        row.catalog_id = Some("industrial_fuel_refinery.twin".into());
+        assert_eq!(row.package_revision, 1, "legacy save defaults the revision to 1");
+        let commit = row.commit_event(Some(&registry));
+        assert_eq!(
+            commit.catalog_id.as_deref(),
+            Some("industrial_fuel_refinery.twin-p1"),
+            "a bare legacy variant id loads as p1"
+        );
+        assert_eq!(commit.package_revision, 1);
+        assert_eq!(
+            registry.get("industrial_fuel_refinery.twin-p1").unwrap().power_consumption,
+            40.0
+        );
+    }
+
+    /// A registry whose `twin` variant has revision 2 `recalled` with `fix_revision` 3, so the
+    /// recall path can remap a saved site and carry the note across a second save.
+    fn recalled_registry() -> BuildingDefinitionRegistry {
+        use crate::construction::building_definitions::{
+            default_buildings_dir, load_building_definitions_from_dir, profile_id, VariantPin,
+            VariantRevision,
+        };
+        let mut registry = load_building_definitions_from_dir(default_buildings_dir());
+        let base = registry.get("industrial_fuel_refinery").expect("base role").clone();
+        let bare = "industrial_fuel_refinery.twin";
+        for (profile, power) in [(1u32, 40.0f32), (2, 60.0), (3, 70.0)] {
+            let mut def = base.clone();
+            def.id = profile_id(bare, profile);
+            def.power_consumption = power;
+            registry.profile_defs.insert(profile_id(bare, profile), def);
+        }
+        let mut bare_def = registry.profile_defs.get(&profile_id(bare, 3)).unwrap().clone();
+        bare_def.id = bare.to_owned();
+        registry.by_id.insert(bare.to_owned(), bare_def);
+        registry.variant_pins.insert(
+            bare.to_owned(),
+            VariantPin {
+                live_profile_id: profile_id(bare, 3),
+                live_revision: 3,
+                revisions: vec![
+                    VariantRevision {
+                        revision: 1,
+                        profile: 1,
+                        status: "published".into(),
+                        reason: None,
+                        fix_revision: None,
+                    },
+                    VariantRevision {
+                        revision: 2,
+                        profile: 2,
+                        status: "recalled".into(),
+                        reason: Some("blocked door".into()),
+                        fix_revision: Some(3),
+                    },
+                    VariantRevision {
+                        revision: 3,
+                        profile: 3,
+                        status: "published".into(),
+                        reason: None,
+                        fix_revision: None,
+                    },
+                ],
+            },
+        );
+        registry
+    }
+
+    #[test]
+    fn recalled_revision_remaps_to_fix_and_second_save_keeps_the_note() {
+        let registry = recalled_registry();
+
+        // A site saved on the recalled revision 2 loads on its fix revision 3's profile.
+        let mut row = legacy_row();
+        row.catalog_id = Some("industrial_fuel_refinery.twin-p2".into());
+        row.package_revision = 2;
+        let commit = row.commit_event(Some(&registry));
+        assert_eq!(
+            commit.catalog_id.as_deref(),
+            Some("industrial_fuel_refinery.twin-p3"),
+            "recalled revision remaps to its fix profile"
+        );
+        assert_eq!(commit.package_revision, 3);
+        assert_eq!(commit.recall_from, Some(2));
+        assert_eq!(commit.recall_reason.as_deref(), Some("blocked door"));
+
+        // The committed site carries the pin and note; capture writes them back out.
+        let mut world = World::new();
+        world.spawn((
+            ConstructionSite {
+                site_id: commit.site_id.0,
+                owner: commit.owner,
+                archetype: commit.archetype,
+                phase: SiteConstructionPhase::Operational,
+                operational_readiness: 1.0,
+            },
+            SiteFootprint {
+                tiles: vec![IVec2::new(10, 20), IVec2::new(11, 20)],
+                layer: commit.layer,
+            },
+            BuildingDefinitionRef { catalog_id: "industrial_fuel_refinery.twin-p3".into() },
+            SitePackagePin {
+                package_revision: 3,
+                recall_from: Some(2),
+                recall_reason: Some("blocked door".into()),
+            },
+            SiteRecallNote { from_revision: 2, to_revision: 3, reason: "blocked door".into() },
+        ));
+        let mut query = bevy::ecs::system::SystemState::<Query<(
+            &ConstructionSite,
+            &SiteFootprint,
+            Option<&BuildingDefinitionRef>,
+            Option<&SiteResourceManifest>,
+            Option<&PlannedSite>,
+            Option<&SitePackagePin>,
+            Option<&SiteRecallNote>,
+            Option<&StudioEquipmentState>,
+        )>>::new(&mut world);
+        let saved = ConstructionSitesOverlaySnapshot::capture(&query.get(&world).unwrap());
+        let row = &saved.sites[0];
+        assert_eq!(row.catalog_id.as_deref(), Some("industrial_fuel_refinery.twin-p3"));
+        assert_eq!(row.package_revision, 3);
+        assert_eq!(row.recall_from, Some(2));
+        assert_eq!(row.recall_reason.as_deref(), Some("blocked door"));
+
+        // A second save re-commits the already-fixed site without re-triggering a recall, but the
+        // note is preserved so the applied recall is still recorded.
+        let again = row.commit_event(Some(&registry));
+        assert_eq!(again.catalog_id.as_deref(), Some("industrial_fuel_refinery.twin-p3"));
+        assert_eq!(again.package_revision, 3);
+        assert_eq!(again.recall_from, Some(2));
+        assert_eq!(again.recall_reason.as_deref(), Some("blocked door"));
     }
 }
