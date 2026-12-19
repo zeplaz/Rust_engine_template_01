@@ -1,27 +1,33 @@
 //! Site upgrades through the construction funnel: **add a powerhouse to a built dam** (retrofit a
-//! storage / flood-control dam into a hydro dam).
+//! storage / flood-control dam into a hydro dam) and **refit a placed Studio building to a newer
+//! published revision** of its variant.
 //!
-//! tool (dam ops card button) → intent ([`SiteUpgradeQueue`]) → validation
-//! ([`validate_powerhouse_upgrade`]) → works ([`SiteUpgradeBook`] row with a material bill, hauled by
-//! trucks to a works site at the dam toe, the same kernel as corridor / power works) → build time →
-//! execute ([`complete_site_upgrades_system`]: the dam becomes its catalog's hydro variant,
-//! `DamBody::powerhouse` set, re-activated as a power plant). Only construction writes here; the
-//! dam's own phase never rolls back (it keeps holding water while the powerhouse is built).
+//! tool (dam ops / info card button) → intent ([`SiteUpgradeQueue`]) → validation
+//! ([`validate_powerhouse_upgrade`] / [`validate_refit`]) → works ([`SiteUpgradeBook`] row with a
+//! material bill, hauled by trucks to a works site, the same kernel as corridor / power works) →
+//! build time → execute ([`complete_site_upgrades_system`]: the dam becomes its catalog's hydro
+//! variant, `DamBody::powerhouse` set, or the site swaps its pinned profile definition id and
+//! revision and is re-activated as a facility). A refit to a revision with the same simulation
+//! profile is a free look update (only `SitePackagePin::package_revision` changes, no works); across
+//! profiles it is a paid works order. Only construction writes here; the dam's own phase never rolls
+//! back (it keeps holding water while the powerhouse is built).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
 
-use super::building_definitions::BuildingDefinitionRegistry;
+use super::building_definitions::{profile_id, studio_package_id, BuildingDefinitionRegistry};
 use super::corridor_works::{supply_works_bill, WorksBillRow, WorksMaterial, WorksSupplyPass};
 use super::dam_barrier::{dam_def_has_powerhouse, dam_powerhouse_tiles, DamBody};
 use crate::economy::activation::{BuildingDefinitionRef, IndustrialFacilityActivated};
 use crate::economy::logistics::orders::model::{OwnerId, SiteId};
 use crate::economy::logistics::orders::plugin::{
-    LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
+    FactionSlot, LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
 };
 use crate::economy::logistics::orders::snapshot::SiteRole;
-use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint};
+use crate::strategic::{
+    ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin,
+};
 use crate::systems::sim_control::SimStepClock;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -32,6 +38,11 @@ pub const POWERHOUSE_BUILD_S: f32 = 300.0;
 pub enum SiteUpgradeKind {
     /// Turbine hall + penstocks at the dam toe.
     Powerhouse,
+    /// Refresh the art of the currently pinned profile to this exact published revision (same
+    /// simulation profile — free and immediate, no works).
+    LookUpdate { from_revision: u32, to_revision: u32 },
+    /// Refit to a published revision whose simulation profile differs (a paid works order).
+    Refit { from_revision: u32, to_revision: u32 },
 }
 
 /// An ordered upgrade (player tool or AI): the intent the funnel validates.
@@ -167,12 +178,230 @@ pub fn powerhouse_bill(from: &str, to: &str, registry: &BuildingDefinitionRegist
     .collect()
 }
 
-/// Validate queued upgrade intents; valid ones open works (bill + works site at the toe).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SiteLookUpdate {
+    pub revision: u32,
+    pub blocked: Option<String>,
+}
+
+/// A resolved refit target: the newest `published` revision of a pinned site's variant and its
+/// profile catalog id. Withdrawn and recalled revisions are never targets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RefitTarget {
+    /// Catalog id (`<definition_id>-p<k>`) the site becomes when the refit completes.
+    pub to_catalog: String,
+    /// Target published revision.
+    pub to_revision: u32,
+    /// True when the target pins the same simulation profile (a free look update, not works).
+    pub same_profile: bool,
+}
+
+impl BuildingDefinitionRegistry {
+    /// The newest published revision of the current variant as a refit target. `None` when the
+    /// variant is unknown or the site is already on the newest published revision. Withdrawn and
+    /// recalled rows are skipped, so they are never offered.
+    pub(crate) fn site_refit_target(
+        &self,
+        catalog_id: &str,
+        pin: &SitePackagePin,
+    ) -> Option<RefitTarget> {
+        let package = studio_package_id(catalog_id);
+        let variant = self.variant_pins.get(package)?;
+        let from = variant.revisions.iter().find(|r| r.revision == pin.package_revision)?;
+        let to = variant.revisions.iter().filter(|r| r.status == "published").max_by_key(|r| r.revision)?;
+        if to.revision <= from.revision {
+            return None;
+        }
+        Some(RefitTarget {
+            to_catalog: profile_id(package, to.profile),
+            to_revision: to.revision,
+            same_profile: from.profile == to.profile,
+        })
+    }
+
+    /// The only in-place look update is the newest published revision of the current variant.
+    pub(crate) fn site_look_update(
+        &self,
+        catalog_id: &str,
+        pin: &SitePackagePin,
+    ) -> Option<SiteLookUpdate> {
+        let package = studio_package_id(catalog_id);
+        let target = self.site_refit_target(catalog_id, pin)?;
+        let from = self.variant_pins.get(package)?.revisions.iter().find(|r| r.revision == pin.package_revision)?;
+        let current_profile = profile_id(package, from.profile);
+        let blocked = if catalog_id != current_profile || !self.profile_defs.contains_key(catalog_id)
+            || !self.profile_defs.contains_key(&target.to_catalog)
+        {
+            Some("Pinned simulation profile is unavailable".into())
+        } else if !target.same_profile {
+            Some("This revision requires a paid refit".into())
+        } else {
+            None
+        };
+        Some(SiteLookUpdate { revision: target.to_revision, blocked })
+    }
+}
+
+/// Verify the invariant promised by same-profile publishing before changing the live art pin.
+/// The registry currently folds numbers into the profile definition but does not retain frontage.
+/// Read the two immutable profiles on command and fail closed on legacy or incomplete data.
+fn verify_look_update_profiles(
+    catalog_id: &str,
+    from: u32,
+    to: u32,
+) -> Result<(), String> {
+    let package = studio_package_id(catalog_id);
+    let folder = std::path::Path::new("assets/buildings/studio").join(package);
+    if !package.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || !package.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+    {
+        return Err("Studio package ID is invalid".into());
+    }
+    let read = |revision| {
+        let path = folder.join(format!("rev_{revision}")).join("sim_profile.json");
+        let profile = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        verified_look_profile(profile).ok_or_else(|| format!("Revision {revision} has no verified frontage"))
+    };
+    compare_look_profiles(read(from)?, read(to)?)
+}
+
+fn verified_look_profile(profile: Option<serde_json::Value>) -> Option<serde_json::Value> {
+    let profile = profile?;
+    if profile.get("schema")?.as_str()? != "sim_profile_v1" {
+        return None;
+    }
+    super::studio_entrance::DoorLayout::parse(profile.get("frontage")?.clone()).ok()?;
+    Some(profile)
+}
+
+fn compare_look_profiles(from: serde_json::Value, to: serde_json::Value) -> Result<(), String> {
+    if from.get("frontage") != to.get("frontage") {
+        return Err("Doors or access reservations change and require a paid refit".into());
+    }
+    if from != to {
+        return Err("Simulation inputs change and require a paid refit".into());
+    }
+    Ok(())
+}
+
+/// The placed footprint must still equal the catalog row's authored cells (a variant never changes
+/// footprint across revisions, and a refit to a different footprint is refused here).
+fn verify_placed_footprint(
+    footprint: &SiteFootprint,
+    planned: &PlannedSite,
+    catalog_id: &str,
+    registry: &BuildingDefinitionRegistry,
+) -> Result<(), String> {
+    let definition = registry.get(catalog_id).ok_or("Pinned simulation profile is unavailable")?;
+    if planned.catalog_id.as_deref() != Some(catalog_id)
+        || footprint.layer != planned.layer
+        || footprint.tiles.is_empty()
+    {
+        return Err("The placed footprint does not match the pinned site".into());
+    }
+    if let Some(error) = super::preview_commit_guard::footprint_mask_mismatch(
+        planned.origin, planned.footprint, Some(&definition.footprint),
+        planned.rotation_quarter_turns(), planned.placement.as_ref(),
+    ) {
+        return Err(error);
+    }
+    let expected = super::parametric_placement_snapshot(
+        &definition.footprint,
+        definition.family,
+        planned.origin,
+        planned.rotation_quarter_turns(),
+        planned.placement.as_ref().is_some_and(|p| p.mirror_x),
+        None,
+    );
+    let expected: HashSet<_> = expected.weights.into_iter().map(|(tile, _)| tile).collect();
+    let actual: HashSet<_> = footprint.tiles.iter().copied().collect();
+    if actual != expected || actual.len() != footprint.tiles.len() {
+        return Err("The revision does not fit the site's occupied cells".into());
+    }
+    Ok(())
+}
+
+fn validate_look_update(
+    site: &ConstructionSite,
+    footprint: &SiteFootprint,
+    planned: &PlannedSite,
+    catalog_id: &str,
+    pin: &SitePackagePin,
+    registry: &BuildingDefinitionRegistry,
+    kind: SiteUpgradeKind,
+) -> Result<u32, String> {
+    let SiteUpgradeKind::LookUpdate { from_revision, to_revision } = kind else {
+        return Err("Look update required".into());
+    };
+    if !site.phase.is_built() {
+        return Err("Finish building this site before updating its look".into());
+    }
+    if pin.package_revision != from_revision {
+        return Err("The site's pinned revision has changed".into());
+    }
+    let update = registry.site_look_update(catalog_id, pin).ok_or("No published update is available")?;
+    if update.revision != to_revision {
+        return Err("The published revision has changed".into());
+    }
+    if let Some(reason) = update.blocked {
+        return Err(reason);
+    }
+    verify_placed_footprint(footprint, planned, catalog_id, registry)?;
+    verify_look_update_profiles(catalog_id, from_revision, to_revision)?;
+    Ok(to_revision)
+}
+
+/// Validation for a cross-profile refit: a built site whose pinned revision can move to a newer
+/// published revision with a different simulation profile, on a footprint that still matches. On
+/// success returns the resolved target (profile catalog id + revision); any refusal is atomic (the
+/// caller leaves the site, its pin and its reservations untouched).
+fn validate_refit(
+    site: &ConstructionSite,
+    footprint: &SiteFootprint,
+    planned: &PlannedSite,
+    catalog_id: &str,
+    pin: &SitePackagePin,
+    registry: &BuildingDefinitionRegistry,
+    kind: SiteUpgradeKind,
+) -> Result<RefitTarget, String> {
+    let SiteUpgradeKind::Refit { from_revision, to_revision } = kind else {
+        return Err("Refit required".into());
+    };
+    if !site.phase.is_built() {
+        return Err("Finish building this site before refitting it".into());
+    }
+    if pin.package_revision != from_revision {
+        return Err("The site's pinned revision has changed".into());
+    }
+    let target = registry.site_refit_target(catalog_id, pin).ok_or("No refit target is available")?;
+    if target.to_revision != to_revision {
+        return Err("The published revision has changed".into());
+    }
+    if target.same_profile {
+        return Err("This revision is a free look update, not a paid refit".into());
+    }
+    if !registry.profile_defs.contains_key(&target.to_catalog) {
+        return Err("Pinned simulation profile is unavailable".into());
+    }
+    verify_placed_footprint(footprint, planned, catalog_id, registry)?;
+    Ok(target)
+}
+
+/// Drain upgrade intents. A verified look update writes the art pin; a cross-profile refit and a
+/// powerhouse both open a works order.
 pub fn execute_site_upgrade_requests_system(
     mut queue: ResMut<SiteUpgradeQueue>,
     mut book: ResMut<SiteUpgradeBook>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
-    sites: Query<(&ConstructionSite, &SiteFootprint, Option<&DamBody>, Option<&BuildingDefinitionRef>)>,
+    mut sites: Query<(
+        &ConstructionSite,
+        &SiteFootprint,
+        Option<&DamBody>,
+        Option<&BuildingDefinitionRef>,
+        Option<&PlannedSite>,
+        Option<&mut SitePackagePin>,
+    )>,
+    owners: Query<&FactionSlot>,
 ) {
     if queue.requests.is_empty() {
         return;
@@ -181,14 +410,72 @@ pub fn execute_site_upgrade_requests_system(
         return;
     };
     for req in std::mem::take(&mut queue.requests) {
-        let SiteUpgradeKind::Powerhouse = req.kind;
-        let Ok((site, fp, dam, def_ref)) = sites.get(req.site) else {
+        let Ok((site, fp, dam, def_ref, planned, pin)) = sites.get_mut(req.site) else {
             book.last_refusal = Some((req.site, "site is gone".into()));
             book.revision = book.revision.wrapping_add(1);
             continue;
         };
         let from = def_ref.map(|d| d.catalog_id.as_str());
         let busy = book.for_site(req.site).is_some();
+        if matches!(req.kind, SiteUpgradeKind::LookUpdate { .. }) {
+            let outcome = match (from, planned, pin) {
+                _ if busy => Err("Site works are already under way".into()),
+                _ if owners.get(site.owner).map_or(0, |slot| slot.0) != req.owner_slot =>
+                    Err("Site belongs to another faction".into()),
+                (Some(id), Some(planned), Some(mut pin)) => {
+                    validate_look_update(site, fp, planned, id, &pin, &registry, req.kind)
+                        .map(|revision| pin.package_revision = revision)
+                }
+                _ => Err("Site has no pinned Studio profile".into()),
+            };
+            book.last_refusal = outcome.err().map(|why| (req.site, why));
+            book.revision = book.revision.wrapping_add(1);
+            continue;
+        }
+        if matches!(req.kind, SiteUpgradeKind::Refit { .. }) {
+            match (from, planned, pin) {
+                (_, _, _) if busy =>
+                    book.last_refusal = Some((req.site, "Site works are already under way".into())),
+                (_, _, _) if owners.get(site.owner).map_or(0, |slot| slot.0) != req.owner_slot =>
+                    book.last_refusal = Some((req.site, "Site belongs to another faction".into())),
+                (Some(id), Some(planned), Some(pin)) => {
+                    match validate_refit(site, fp, planned, id, &pin, &registry, req.kind) {
+                        Err(why) => book.last_refusal = Some((req.site, why)),
+                        Ok(target) => {
+                            let at = if fp.tiles.is_empty() {
+                                Vec2::ZERO
+                            } else {
+                                fp.tiles.iter().map(|t| t.as_vec2() + Vec2::splat(0.5)).sum::<Vec2>()
+                                    / fp.tiles.len() as f32
+                            };
+                            let works_id = book.next_id;
+                            book.next_id += 1;
+                            let bill = powerhouse_bill(id, &target.to_catalog, &registry);
+                            book.works.insert(
+                                works_id,
+                                SiteUpgradeWorks {
+                                    id: works_id,
+                                    target: req.site,
+                                    kind: req.kind,
+                                    to_catalog: target.to_catalog,
+                                    owner: OwnerId(req.owner_slot),
+                                    at,
+                                    bill,
+                                    last_source: None,
+                                    site: None,
+                                    supplied: false,
+                                    build_left_s: POWERHOUSE_BUILD_S,
+                                },
+                            );
+                            book.last_refusal = None;
+                        }
+                    }
+                }
+                _ => book.last_refusal = Some((req.site, "Site has no pinned Studio profile".into())),
+            }
+            book.revision = book.revision.wrapping_add(1);
+            continue;
+        }
         match validate_powerhouse_upgrade(site, dam, from, busy, &registry) {
             Err(why) => book.last_refusal = Some((req.site, why)),
             Ok(to) => {
@@ -230,6 +517,15 @@ pub struct SiteUpgradeWorksSite {
     pub works_id: u64,
 }
 
+/// Works-site display name per upgrade kind (readout for the logistics list).
+fn works_site_name(w: &SiteUpgradeWorks) -> String {
+    match w.kind {
+        SiteUpgradeKind::Powerhouse => format!("Powerhouse works {}", w.id),
+        SiteUpgradeKind::Refit { .. } => format!("Refit works {}", w.id),
+        SiteUpgradeKind::LookUpdate { .. } => format!("Site upgrade works {}", w.id),
+    }
+}
+
 /// One works site per upgrade still taking material; despawned once supplied or dropped.
 pub fn sync_site_upgrade_works_sites_system(
     mut commands: Commands,
@@ -248,11 +544,12 @@ pub fn sync_site_upgrade_works_sites_system(
     }
     for w in book.works.values().filter(|w| !w.supplied && !have.contains(&w.id)) {
         let at_m = w.at * TILE_METRES_GAMEPLAY;
+        let name = works_site_name(w);
         commands.spawn((
-            Name::new(format!("Powerhouse works {}", w.id)),
+            Name::new(name.clone()),
             SiteUpgradeWorksSite { works_id: w.id },
             LogisticsOrderSite {
-                name: format!("Powerhouse works {}", w.id),
+                name,
                 owner: w.owner,
                 role: SiteRole::Construction,
                 position_m: Some([at_m.x, at_m.y]),
@@ -303,13 +600,18 @@ pub fn supply_site_upgrade_works_system(
 }
 
 /// Execute: once supplied and built, the dam becomes its hydro variant — `DamBody::powerhouse`
-/// set, catalog row swapped, facility re-activated (power plant + grid node). Drops works whose
-/// dam is gone.
+/// set, catalog row swapped, facility re-activated (power plant + grid node); a refit swaps the
+/// site's pinned profile definition id and revision and re-activates the facility. Drops works whose
+/// site is gone.
 pub fn complete_site_upgrades_system(
     mut commands: Commands,
     clock: Res<SimStepClock>,
     mut book: ResMut<SiteUpgradeBook>,
     mut dams: Query<(&mut DamBody, &mut BuildingDefinitionRef, &mut PlannedSite)>,
+    mut refits: Query<
+        (&mut BuildingDefinitionRef, &mut PlannedSite, &mut SitePackagePin),
+        Without<DamBody>,
+    >,
 ) {
     if book.works.is_empty() {
         return;
@@ -317,24 +619,51 @@ pub fn complete_site_upgrades_system(
     let dt_s = clock.step_micros.saturating_mul(u64::from(clock.due)) as f32 * 1e-6;
     let mut done = Vec::new();
     for w in book.works.values_mut() {
-        let Ok((mut body, mut def_ref, mut planned)) = dams.get_mut(w.target) else {
-            done.push(w.id);
-            continue;
-        };
-        if !w.supplied || dt_s <= 0.0 {
-            continue;
+        match w.kind {
+            SiteUpgradeKind::Powerhouse => {
+                let Ok((mut body, mut def_ref, mut planned)) = dams.get_mut(w.target) else {
+                    done.push(w.id);
+                    continue;
+                };
+                if !w.supplied || dt_s <= 0.0 {
+                    continue;
+                }
+                w.build_left_s -= dt_s;
+                if w.build_left_s > 0.0 {
+                    continue;
+                }
+                body.powerhouse = true;
+                body.powerhouse_integrity_01 = 1.0;
+                def_ref.catalog_id.clone_from(&w.to_catalog);
+                planned.catalog_id = Some(w.to_catalog.clone());
+                // Re-run facility activation with the hydro row (PowerPlant + utility connection).
+                commands.entity(w.target).remove::<IndustrialFacilityActivated>();
+                done.push(w.id);
+            }
+            SiteUpgradeKind::Refit { to_revision, .. } => {
+                let Ok((mut def_ref, mut planned, mut pin)) = refits.get_mut(w.target) else {
+                    done.push(w.id);
+                    continue;
+                };
+                if !w.supplied || dt_s <= 0.0 {
+                    continue;
+                }
+                w.build_left_s -= dt_s;
+                if w.build_left_s > 0.0 {
+                    continue;
+                }
+                def_ref.catalog_id.clone_from(&w.to_catalog);
+                planned.catalog_id = Some(w.to_catalog.clone());
+                pin.package_revision = to_revision;
+                // Re-run facility activation with the new profile's power / workers / storage.
+                commands.entity(w.target).remove::<IndustrialFacilityActivated>();
+                done.push(w.id);
+            }
+            SiteUpgradeKind::LookUpdate { .. } => {
+                // A look update never opens works; drop any stray row defensively.
+                done.push(w.id);
+            }
         }
-        w.build_left_s -= dt_s;
-        if w.build_left_s > 0.0 {
-            continue;
-        }
-        body.powerhouse = true;
-        body.powerhouse_integrity_01 = 1.0;
-        def_ref.catalog_id.clone_from(&w.to_catalog);
-        planned.catalog_id = Some(w.to_catalog.clone());
-        // Re-run facility activation with the hydro row (PowerPlant + utility connection).
-        commands.entity(w.target).remove::<IndustrialFacilityActivated>();
-        done.push(w.id);
     }
     if !done.is_empty() || dt_s > 0.0 {
         for id in done {
@@ -347,6 +676,7 @@ pub fn complete_site_upgrades_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::construction::building_definitions::{VariantPin, VariantRevision};
     use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
 
     fn operational_dam() -> ConstructionSite {
@@ -357,6 +687,265 @@ mod tests {
             phase: SiteConstructionPhase::Operational,
             operational_readiness: 1.0,
         }
+    }
+
+    fn look_registry() -> BuildingDefinitionRegistry {
+        use crate::construction::build_commit::tests::{hollow_wide, registry_with};
+        let mut registry = registry_with("test.look-p1", hollow_wide());
+        let def = registry.by_id.remove("test.look-p1").unwrap();
+        registry.profile_defs.insert(def.id.clone(), def);
+        let row = |revision, profile, status: &str| VariantRevision {
+            revision,
+            profile,
+            status: status.into(),
+            reason: None,
+            fix_revision: None,
+        };
+        registry.variant_pins.insert("test.look".into(), VariantPin {
+            live_profile_id: "test.look-p1".into(),
+            live_revision: 2,
+            revisions: vec![
+                row(1, 1, "published"),
+                row(2, 1, "published"),
+                row(3, 1, "withdrawn"),
+                row(4, 1, "recalled"),
+            ],
+        });
+        registry
+    }
+
+    fn look_pin() -> SitePackagePin {
+        SitePackagePin { package_revision: 1, recall_from: None, recall_reason: None }
+    }
+
+    fn refit_registry() -> BuildingDefinitionRegistry {
+        use crate::construction::build_commit::tests::registry_with;
+        let matrix = crate::construction::FootprintMatrix::from_size(2, 2, true);
+        let mut registry = registry_with("test.refit", matrix);
+        let base = registry.by_id.remove("test.refit").unwrap();
+        let mut p1 = base.clone();
+        p1.id = "test.refit-p1".into();
+        p1.power_consumption = 40.0;
+        p1.construction_cost = 400;
+        registry.profile_defs.insert(p1.id.clone(), p1);
+        let mut p2 = base.clone();
+        p2.id = "test.refit-p2".into();
+        p2.power_consumption = 60.0;
+        p2.construction_cost = 500;
+        registry.profile_defs.insert(p2.id.clone(), p2);
+        let row = |revision, profile, status: &str| VariantRevision {
+            revision,
+            profile,
+            status: status.into(),
+            reason: None,
+            fix_revision: None,
+        };
+        registry.variant_pins.insert("test.refit".into(), VariantPin {
+            live_profile_id: "test.refit-p2".into(),
+            live_revision: 2,
+            revisions: vec![
+                row(1, 1, "published"),
+                row(2, 2, "published"),
+            ],
+        });
+        registry
+    }
+
+    fn matching_placed(def: &crate::construction::BuildingDefinition) -> (SiteFootprint, PlannedSite) {
+        let origin = crate::strategic::BuildSiteTile { x: 0, z: 0 };
+        let tiles: Vec<IVec2> = super::super::parametric_placement_snapshot(
+            &def.footprint, def.family, origin, 0, false, None,
+        ).weights.into_iter().map(|(tile, _)| tile).collect();
+        let footprint = SiteFootprint { tiles, layer: crate::strategic::LayerType::Surface };
+        let planned = PlannedSite {
+            site_id: crate::strategic::SiteId(1),
+            origin,
+            footprint: crate::strategic::FootprintTiles { width: def.footprint.width, depth: def.footprint.depth },
+            archetype: SiteArchetype::Factory,
+            layer: crate::strategic::LayerType::Surface,
+            catalog_id: Some(def.id.clone()),
+            placement: None,
+        };
+        (footprint, planned)
+    }
+
+    fn site_upgrade_app(registry: BuildingDefinitionRegistry) -> App {
+        let mut app = App::new();
+        app.init_resource::<SiteUpgradeBook>()
+            .init_resource::<SiteUpgradeQueue>()
+            .insert_resource(registry)
+            .insert_resource(SimStepClock::default())
+            .add_systems(Update, (execute_site_upgrade_requests_system, complete_site_upgrades_system).chain());
+        app
+    }
+
+    fn spawn_pinned_site(
+        app: &mut App,
+        catalog_id: &str,
+        revision: u32,
+        footprint: SiteFootprint,
+        planned: PlannedSite,
+    ) -> Entity {
+        app.world_mut().spawn((
+            ConstructionSite {
+                site_id: 1,
+                owner: Entity::PLACEHOLDER,
+                archetype: SiteArchetype::Factory,
+                phase: SiteConstructionPhase::Operational,
+                operational_readiness: 1.0,
+            },
+            footprint,
+            BuildingDefinitionRef { catalog_id: catalog_id.into() },
+            planned,
+            SitePackagePin { package_revision: revision, recall_from: None, recall_reason: None },
+            IndustrialFacilityActivated,
+        )).id()
+    }
+
+    #[test]
+    fn look_update_only_offers_the_newest_published_target() {
+        let mut registry = look_registry();
+        let pin = look_pin();
+        assert_eq!(registry.site_look_update("test.look-p1", &pin), Some(SiteLookUpdate {
+            revision: 2, blocked: None,
+        }));
+        let mut variant = registry.variant_pins.remove("test.look").unwrap();
+        variant.revisions[1].profile = 2;
+        registry.variant_pins.insert("test.look".into(), variant);
+        assert!(registry.site_look_update("test.look-p1", &pin).unwrap().blocked.is_some());
+    }
+
+    #[test]
+    fn look_update_refuses_a_hole_shift_and_preserves_the_pin() {
+        let registry = look_registry();
+        let pin = look_pin();
+        let site = ConstructionSite { archetype: SiteArchetype::Factory, ..operational_dam() };
+        let planned = PlannedSite {
+            site_id: crate::strategic::SiteId(1),
+            origin: crate::strategic::BuildSiteTile { x: 0, z: 0 },
+            footprint: crate::strategic::FootprintTiles { width: 4, depth: 3 },
+            archetype: site.archetype,
+            layer: crate::strategic::LayerType::Surface,
+            catalog_id: Some("test.look-p1".into()),
+            placement: None,
+        };
+        let def = &registry.profile_defs["test.look-p1"];
+        let mut tiles = super::super::parametric_placement_snapshot(
+            &def.footprint, def.family, planned.origin, 0, false, None,
+        ).weights.into_iter().map(|(tile, _)| tile).collect::<Vec<_>>();
+        tiles[0] = IVec2::new(1, 1);
+        let footprint = SiteFootprint { tiles, layer: planned.layer };
+        let kind = SiteUpgradeKind::LookUpdate { from_revision: 1, to_revision: 2 };
+        let error = validate_look_update(&site, &footprint, &planned, "test.look-p1", &pin, &registry, kind)
+            .unwrap_err();
+        assert!(error.contains("occupied cells"));
+        assert_eq!(pin, look_pin());
+    }
+
+    #[test]
+    fn same_profile_refit_is_free_and_cross_profile_is_paid() {
+        let registry = look_registry();
+        let pin = look_pin();
+        let target = registry.site_refit_target("test.look-p1", &pin).unwrap();
+        assert!(target.same_profile, "same profile -> free look update");
+        assert_eq!(target.to_catalog, "test.look-p1", "same profile keeps the same definition id");
+        assert_eq!(target.to_revision, 2, "withdrawn and recalled revisions are skipped");
+        assert_eq!(registry.site_look_update("test.look-p1", &pin).unwrap().blocked, None, "free, not blocked");
+
+        let registry = refit_registry();
+        let target = registry.site_refit_target("test.refit-p1", &pin).unwrap();
+        assert!(!target.same_profile, "different profile -> paid works order");
+        assert_eq!(target.to_catalog, "test.refit-p2");
+        assert_eq!(
+            registry.site_look_update("test.refit-p1", &pin).unwrap().blocked.as_deref(),
+            Some("This revision requires a paid refit"),
+        );
+    }
+
+    #[test]
+    fn cross_profile_refit_opens_a_paid_works_order_and_swaps_the_profile() {
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let mut app = site_upgrade_app(registry);
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        {
+            let mut clock = app.world_mut().resource_mut::<SimStepClock>();
+            clock.step_micros = 1_000_000;
+            clock.due = 1;
+        }
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().requests.push(SiteUpgradeRequest {
+            site,
+            owner_slot: 0,
+            kind: SiteUpgradeKind::Refit { from_revision: 1, to_revision: 2 },
+        });
+        app.update();
+
+        let works_id = {
+            let w = app.world();
+            let works = w.resource::<SiteUpgradeBook>().for_site(site).expect("a works order opens");
+            assert_eq!(works.to_catalog, "test.refit-p2");
+            assert!(!works.bill.is_empty(), "a paid refit has a material bill");
+            assert_eq!(w.get::<SitePackagePin>(site).unwrap().package_revision, 1, "pin unchanged until complete");
+            assert_eq!(w.get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p1", "profile unchanged until complete");
+            works.id
+        };
+
+        {
+            let mut book = app.world_mut().resource_mut::<SiteUpgradeBook>();
+            let works = book.works.get_mut(&works_id).unwrap();
+            works.supplied = true;
+            works.build_left_s = 0.5;
+        }
+        app.update();
+
+        let w = app.world();
+        assert_eq!(w.get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p2", "profile swaps");
+        assert_eq!(w.get::<SitePackagePin>(site).unwrap().package_revision, 2, "revision pins to the target");
+        assert!(w.get::<IndustrialFacilityActivated>(site).is_none(), "re-activates with the new profile");
+        assert!(w.resource::<SiteUpgradeBook>().works.is_empty(), "works completes and clears");
+    }
+
+    #[test]
+    fn blocked_refit_rejects_atomically_leaving_the_site_intact() {
+        let registry = refit_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (mut footprint, planned) = matching_placed(&def);
+        footprint.tiles[0] = IVec2::new(99, 99);
+        let mut app = site_upgrade_app(registry);
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().requests.push(SiteUpgradeRequest {
+            site,
+            owner_slot: 0,
+            kind: SiteUpgradeKind::Refit { from_revision: 1, to_revision: 2 },
+        });
+        app.update();
+
+        let w = app.world();
+        assert!(w.resource::<SiteUpgradeBook>().works.is_empty(), "no works for a blocked refit");
+        assert_eq!(w.get::<SitePackagePin>(site).unwrap().package_revision, 1, "pin preserved");
+        assert_eq!(w.get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p1", "identity preserved");
+        assert!(w.get::<IndustrialFacilityActivated>(site).is_some(), "activation preserved");
+        let refusal = w.resource::<SiteUpgradeBook>().last_refusal.as_ref().expect("refusal recorded");
+        assert_eq!(refusal.0, site);
+        assert!(refusal.1.contains("occupied cells"), "{}", refusal.1);
+    }
+
+    #[test]
+    fn look_update_requires_equal_sim_inputs_and_known_access() {
+        let profile = serde_json::json!({
+            "schema": "sim_profile_v1",
+            "frontage": { "width": 4, "depth": 4, "cells": [] },
+            "utility": 0.2,
+        });
+        assert!(verified_look_profile(Some(profile.clone())).is_some());
+        assert_eq!(compare_look_profiles(profile.clone(), profile.clone()), Ok(()));
+        let mut different = profile.clone();
+        different["frontage"]["depth"] = 8.into();
+        assert!(compare_look_profiles(profile.clone(), different).unwrap_err().contains("access"));
+        let mut missing = profile;
+        missing.as_object_mut().unwrap().remove("frontage");
+        assert!(verified_look_profile(Some(missing)).is_none());
     }
 
     #[test]

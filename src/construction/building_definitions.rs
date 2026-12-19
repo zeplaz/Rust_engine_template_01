@@ -2044,4 +2044,162 @@ mod tests {
         let logistics: Vec<_> = reg.player_defs_in_category("logistics").iter().map(|d| d.id.as_str()).collect();
         assert!(logistics.contains(&"logistics_storage_warehouse"), "{logistics:?}");
     }
+
+    // ---- CSP-SAVE-REV fixtures -----------------------------------------------------------
+
+    fn temp_studio_root(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "studio-csp-rev-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    /// A placeable role row (not `role_only`) so a variant can inherit a concrete footprint
+    /// without an authored floor plan, exactly as the legacy plans path does.
+    fn write_role_row(dir: &Path, id: &str, power: f32) {
+        fs::write(
+            dir.join(format!("{id}.json")),
+            serde_json::json!({
+                "asset_name": id,
+                "segment": "Industrial",
+                "is_productive": true,
+                "role_only": false,
+                "building_size_x": 2,
+                "building_size_y": 2,
+                "construction_cost": 400,
+                "power_consumption": power,
+                "produces_resources": ["Concrete"],
+                "supply_chain_role": "concrete_mixer"
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    fn write_variant_package(studio_dir: &Path, id: &str, base: &str) -> PathBuf {
+        let package = studio_dir.join(id);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(
+            package.join("library.json"),
+            serde_json::json!({
+                "variant_id": id,
+                "base_catalog_id": base,
+                "display_name": id,
+                "footprint": { "w": 2, "d": 2, "cells": [1, 1, 1, 1] },
+                "height_m": 9.0
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            package.join("building_bays.json"),
+            serde_json::json!({ "width": 8, "depth": 8 }).to_string(),
+        )
+        .unwrap();
+        package
+    }
+
+    fn write_revision_rows(package: &Path, rows: &[serde_json::Value]) {
+        fs::write(
+            package.join("revisions.json"),
+            serde_json::json!({ "revisions": rows }).to_string(),
+        )
+        .unwrap();
+    }
+
+    fn write_sim_profile(package: &Path, revision: u32, profile: serde_json::Value) {
+        let rev = package.join(format!("rev_{revision}"));
+        fs::create_dir_all(&rev).unwrap();
+        fs::write(
+            rev.join("sim_profile.json"),
+            serde_json::to_string(&profile).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn two_revisions_one_profile_register_one_derived_definition() {
+        use serde_json::json;
+
+        let base_dir = temp_studio_root("one-profile");
+        fs::create_dir_all(&base_dir).unwrap();
+        write_role_row(&base_dir, "csp_rev_role", 40.0);
+        let studio_dir = base_dir.join("studio");
+        fs::create_dir_all(&studio_dir).unwrap();
+        let id = "csp_rev_role.twin";
+        let package = write_variant_package(&studio_dir, id, "csp_rev_role");
+        write_sim_profile(&package, 1, json!({ "schema": "sim_profile_v1", "utility": 0.5 }));
+        write_sim_profile(&package, 2, json!({ "schema": "sim_profile_v1", "utility": 0.5 }));
+        write_revision_rows(
+            &package,
+            &[
+                json!({ "revision": 1, "profile": "p1", "status": "published" }),
+                json!({ "revision": 2, "profile": "p1", "status": "published" }),
+            ],
+        );
+
+        let registry = load_building_definitions(&base_dir, &studio_dir);
+        fs::remove_dir_all(&base_dir).unwrap();
+
+        let pin = registry.variant_pins.get(id).expect("variant pin");
+        assert_eq!(pin.revisions.len(), 2, "two revisions share one profile");
+        assert_eq!(pin.live_revision, 2);
+        assert_eq!(pin.live_profile_id, profile_id(id, 1));
+        // One distinct profile -> exactly one `-p<k>` derived definition.
+        let derived: Vec<&String> = registry
+            .profile_defs
+            .keys()
+            .filter(|k| k.starts_with(&format!("{id}-p")))
+            .collect();
+        assert_eq!(derived.len(), 1, "one profile, one derived definition: {derived:?}");
+        assert_eq!(derived[0], &profile_id(id, 1));
+        // A new placement resolves the bare id to the newest published revision's profile.
+        assert_eq!(registry.resolve_placement(id, 0), (profile_id(id, 1), 2));
+    }
+
+    #[test]
+    fn role_row_power_change_reaches_both_profiles() {
+        use serde_json::json;
+
+        let base_dir = temp_studio_root("role-change");
+        fs::create_dir_all(&base_dir).unwrap();
+        write_role_row(&base_dir, "csp_rev_role", 40.0);
+        let studio_dir = base_dir.join("studio");
+        fs::create_dir_all(&studio_dir).unwrap();
+        let id = "csp_rev_role.twin";
+        let package = write_variant_package(&studio_dir, id, "csp_rev_role");
+        write_sim_profile(&package, 1, json!({ "schema": "sim_profile_v1", "utility": 0.0 }));
+        write_sim_profile(&package, 2, json!({ "schema": "sim_profile_v1", "utility": 0.5 }));
+        write_revision_rows(
+            &package,
+            &[
+                json!({ "revision": 1, "profile": "p1", "status": "published" }),
+                json!({ "revision": 2, "profile": "p2", "status": "published" }),
+            ],
+        );
+
+        let registry = load_building_definitions(&base_dir, &studio_dir);
+        let p1 = registry.get(&profile_id(id, 1)).expect("p1");
+        let p2 = registry.get(&profile_id(id, 2)).expect("p2");
+        assert!((p1.power_consumption - 40.0).abs() < 1e-4, "p1 power {}", p1.power_consumption);
+        assert!((p2.power_consumption - 60.0).abs() < 1e-4, "p2 power {}", p2.power_consumption);
+        assert_ne!(p1.power_consumption, p2.power_consumption, "different tags, different power");
+
+        // Balance patch: only the role row changes; both pinned profiles recompute from it.
+        write_role_row(&base_dir, "csp_rev_role", 50.0);
+        let patched = load_building_definitions(&base_dir, &studio_dir);
+        fs::remove_dir_all(&base_dir).unwrap();
+
+        let p1 = patched.get(&profile_id(id, 1)).expect("p1");
+        let p2 = patched.get(&profile_id(id, 2)).expect("p2");
+        assert!((p1.power_consumption - 50.0).abs() < 1e-4, "p1 after patch {}", p1.power_consumption);
+        assert!((p2.power_consumption - 75.0).abs() < 1e-4, "p2 after patch {}", p2.power_consumption);
+        // Bare legacy id loads as p1 revision 1; a new placement resolves the newest profile.
+        assert_eq!(patched.resolve_placement(id, 1), (profile_id(id, 1), 1));
+        assert_eq!(patched.resolve_placement(id, 0), (profile_id(id, 2), 2));
+    }
 }

@@ -389,7 +389,7 @@ pub fn build_refresh_placement_validation_system(
     preview.report = world.evaluate_placement(
         origin,
         super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns),
-        &overlay,
+        Some(&overlay),
         placement.as_ref(),
     );
 
@@ -435,34 +435,20 @@ pub fn build_apply_occupancy_reject_system(
     let Some(origin) = ghost.origin else {
         return;
     };
+    let bounds = super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns);
+    let snapshot = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
     // RUIN-1: nothing is built on a ruin until it is cleared.
     if let Some(ruins) = ruins.as_deref().filter(|r| !r.tiles.is_empty()) {
-        let snapshot = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
-        let tiles = match snapshot.as_ref() {
-            Some(s) => s.weights.iter().filter(|(_, w)| *w > 0.0).map(|(t, _)| *t).collect(),
-            None => super::preview_commit_guard::oriented_rect_tiles(
-                origin.x as i32,
-                origin.z as i32,
-                ghost.footprint.width,
-                ghost.footprint.depth,
-                ghost.rotation_quarter_turns,
-            ),
-        };
+        let tiles = super::preview_commit_guard::placement_tiles(origin, bounds, snapshot.as_ref());
         super::preview_commit_guard::apply_ruin_reject(&mut preview.report, ruins, &tiles);
     }
     let Some(book) = occupation.as_deref() else {
         return;
     };
-    if let Some(snapshot) = placement_snapshot_for_building(&tool, &registry, &ghost, origin) {
-        super::preview_commit_guard::apply_weighted_overlap_reject(&mut preview.report, book, &snapshot);
+    if let Some(snapshot) = snapshot.as_ref() {
+        super::preview_commit_guard::apply_weighted_overlap_reject(&mut preview.report, book, snapshot);
     } else if pending.is_some() {
-        let tiles = super::preview_commit_guard::oriented_rect_tiles(
-            origin.x as i32,
-            origin.z as i32,
-            ghost.footprint.width,
-            ghost.footprint.depth,
-            ghost.rotation_quarter_turns,
-        );
+        let tiles = super::preview_commit_guard::placement_tiles(origin, bounds, None);
         super::preview_commit_guard::apply_rect_occupancy_reject(
             &mut preview.report,
             book,
@@ -471,18 +457,18 @@ pub fn build_apply_occupancy_reject_system(
     }
 }
 
-/// Door-approach reject. Preview reads [`DoorApproachBook`] and never writes it.
+/// Check authored open access and legacy door approaches against current placement conditions.
 pub fn build_apply_door_approach_reject_system(
     tool: Res<ActiveBuildTool>,
-    strip: Res<BuildStripState>,
     ghost: Res<BuildGhostState>,
     approaches: Option<Res<super::studio_entrance::DoorApproachBook>>,
     entrances: Option<Res<super::studio_entrance::StudioEntrances>>,
     occupation: Option<Res<crate::strategic::TileOccupationBook>>,
+    corridors: Option<Res<CorridorNetwork>>,
     registry: Res<BuildingDefinitionRegistry>,
     mut preview: ResMut<BuildPlacementPreview>,
 ) {
-    if placement_path_tools_skip(&strip, &tool) {
+    if matches!(tool.tool, BuildTool::Road(_) | BuildTool::Rail(_) | BuildTool::PowerLine(_)) {
         return;
     }
     let Some(origin) = ghost.origin else {
@@ -490,7 +476,8 @@ pub fn build_apply_door_approach_reject_system(
     };
     // ART-PLACE G1 / PK-0: skipped equipment rows are a non-blocking warning naming each row
     // and its reason; the variant still places without them.
-    if let Some(cid) = tool.building_intent.as_ref().and_then(|i| i.catalog_id.as_deref()) {
+    let catalog_id = tool.building_intent.as_ref().and_then(|i| i.catalog_id.as_deref());
+    if let Some(cid) = catalog_id {
         if let Some(rows) = entrances.as_deref().and_then(|e| e.equipment_problem(cid)) {
             let line = format!("{}: {rows}", super::studio_entrance::EQUIPMENT_PLACEMENT_WARNING);
             if !preview.report.warnings.contains(&line) {
@@ -498,38 +485,32 @@ pub fn build_apply_door_approach_reject_system(
             }
         }
     }
-    let Some(book) = approaches.as_deref() else {
-        return;
-    };
-    // ART-PLACE: same world envelope, occupied cells and package key as the commit funnel.
     let bounds = super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns);
     let snapshot = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
     let tiles = super::preview_commit_guard::placement_tiles(origin, bounds, snapshot.as_ref());
-    let own = tool
-        .building_intent
-        .as_ref()
-        .and_then(|intent| intent.catalog_id.as_deref())
-        .and_then(|cid| {
-            let key = super::building_definitions::studio_package_id(cid);
-            let layout = entrances.as_ref()?.0.get(key)?;
-            layout.placed(
-                origin,
-                bounds,
-                ghost.rotation_quarter_turns,
-                ghost.mirror_x,
-            )
-        })
-        .map(|doors| doors.approach_tiles())
-        .unwrap_or_default();
-    if book.placement_blocked(&tiles, 0, &own, |tile| {
-        occupation
-            .as_ref()
-            .is_some_and(|occ| occ.weight_at(tile) > 0.001)
-    }) {
+    let issue = match super::preview_commit_guard::resolve_site_access(
+        entrances.as_deref(),
+        catalog_id,
+        origin,
+        bounds,
+        ghost.rotation_quarter_turns,
+        ghost.mirror_x,
+        &tiles,
+    ) {
+        Ok(access) => access.conflict(
+            &tiles,
+            0,
+            approaches.as_deref(),
+            occupation.as_deref(),
+            corridors.as_deref(),
+        ),
+        Err(error) => Some(error),
+    };
+    if let Some(error) = issue {
         preview.report.valid = false;
         preview.report.allows_commit = false;
-        if !preview.report.errors.iter().any(|e| e == "door_approach") {
-            preview.report.errors.push("door_approach".to_string());
+        if !preview.report.errors.contains(&error) {
+            preview.report.errors.push(error);
         }
     }
 }

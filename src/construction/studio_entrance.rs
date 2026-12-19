@@ -20,14 +20,392 @@ struct Frontage {
     span: Option<u32>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+struct AuthoredAccess {
+    version: u32,
+    lot: [i32; 4],
+    doors: Vec<AuthoredDoor>,
+    ties: Vec<AuthoredTie>,
+    routes: Vec<AuthoredRoute>,
+    pads: Vec<AuthoredPad>,
+    reserved_open: Vec<[i32; 2]>,
+    #[serde(skip)]
+    occupied: HashSet<IVec2>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct AuthoredDoor {
+    id: String,
+    x: i32,
+    y: i32,
+    face: usize,
+    span: i32,
+    #[serde(default)]
+    primary: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct AuthoredTie {
+    id: String,
+    x: i32,
+    y: i32,
+    face: usize,
+    service: AccessService,
+    #[serde(default)]
+    primary: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct AuthoredRoute {
+    id: String,
+    tie_id: String,
+    target_id: String,
+    cells: Vec<[i32; 2]>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct AuthoredPad {
+    id: String,
+    kind: AccessPadKind,
+    cells: Vec<[i32; 2]>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessService {
+    Pedestrian,
+    Vehicle,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessPadKind {
+    Parking,
+    Loading,
+}
+
+const NORMALS: [IVec2; 4] = [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y];
+
+fn span_tangent(face: usize) -> IVec2 {
+    if face.is_multiple_of(2) {
+        IVec2::Y
+    } else {
+        IVec2::X
+    }
+}
+
+impl AuthoredDoor {
+    fn bays(&self) -> impl Iterator<Item = IVec2> + '_ {
+        let first = IVec2::new(self.x, self.y);
+        (0..self.span).map(move |i| first + span_tangent(self.face) * i)
+    }
+}
+
+impl AuthoredAccess {
+    fn validate(&mut self, size: UVec2, frontage: &HashSet<(u32, u32)>) -> Result<(), String> {
+        let [x, y, w, h] = self.lot;
+        let lot_min = IVec2::new(x, y);
+        let lot_max = x
+            .checked_add(w)
+            .zip(y.checked_add(h))
+            .map(|(x, y)| IVec2::new(x, y));
+        let Some(lot_max) = lot_max.filter(|_| w > 0 && h > 0) else {
+            return Err("invalid access lot".into());
+        };
+        if self.version != 1 {
+            return Err(format!("unsupported access version {}", self.version));
+        }
+        let in_lot = |p: IVec2| p.cmpge(lot_min).all() && p.cmplt(lot_max).all();
+        let in_package = |p: IVec2| p.cmpge(IVec2::ZERO).all() && p.cmplt(size.as_ivec2()).all();
+        let occupied = |p: IVec2| frontage.contains(&(p.x as u32, p.y as u32));
+        let open = |p| in_lot(p) && in_package(p) && !occupied(p);
+
+        let mut ids = HashSet::new();
+        for id in self
+            .doors
+            .iter()
+            .map(|row| row.id.as_str())
+            .chain(self.ties.iter().map(|row| row.id.as_str()))
+            .chain(self.routes.iter().map(|row| row.id.as_str()))
+            .chain(self.pads.iter().map(|row| row.id.as_str()))
+        {
+            if id.trim().is_empty() || !ids.insert(id) {
+                return Err(format!("empty or duplicate access id {id:?}"));
+            }
+        }
+        let mut door_edges = HashSet::new();
+        for door in &self.doors {
+            let Some(&normal) = NORMALS.get(door.face) else {
+                return Err(format!("invalid face for access door {}", door.id));
+            };
+            if !(1..=size.max_element() as i32).contains(&door.span)
+                || !in_package(IVec2::new(door.x, door.y))
+                || !door.bays().all(|bay| {
+                    in_package(bay)
+                        && in_lot(bay)
+                        && occupied(bay)
+                        && !occupied(bay + normal)
+                        && door_edges.insert((bay, door.face))
+                })
+            {
+                return Err(format!(
+                    "blocked, overlapping or out-of-bounds access door {}",
+                    door.id
+                ));
+            }
+        }
+        let doors: HashMap<_, _> = self
+            .doors
+            .iter()
+            .map(|row| (row.id.as_str(), row))
+            .collect();
+        let mut tie_edges = HashSet::new();
+        for tie in &self.ties {
+            let Some(&normal) = NORMALS.get(tie.face) else {
+                return Err(format!("invalid face for access tie {}", tie.id));
+            };
+            let bay = IVec2::new(tie.x, tie.y);
+            if !in_package(bay)
+                || !in_lot(bay)
+                || in_lot(bay + normal)
+                || !tie_edges.insert((bay, tie.face))
+                || (occupied(bay) && !door_edges.contains(&(bay, tie.face)))
+            {
+                return Err(format!(
+                    "blocked, overlapping or off-edge access tie {}",
+                    tie.id
+                ));
+            }
+        }
+        let ties: HashMap<_, _> = self.ties.iter().map(|row| (row.id.as_str(), row)).collect();
+        let mut pad_bays = HashSet::new();
+        let mut pads = HashMap::new();
+        for pad in &self.pads {
+            let cells: HashSet<_> = pad.cells.iter().copied().map(IVec2::from_array).collect();
+            if cells.len() != pad.cells.len()
+                || !cells.iter().all(|&bay| open(bay) && pad_bays.insert(bay))
+                || !connected_bays(&cells)
+            {
+                return Err(format!(
+                    "blocked, overlapping or disconnected access pad {}",
+                    pad.id
+                ));
+            }
+            pads.insert(pad.id.as_str(), cells);
+        }
+        for route in &self.routes {
+            let Some(tie) = ties.get(route.tie_id.as_str()) else {
+                return Err(format!(
+                    "unknown tie {} for access route {}",
+                    route.tie_id, route.id
+                ));
+            };
+            let tie_bay = IVec2::new(tie.x, tie.y);
+            let door = doors.get(route.target_id.as_str());
+            let pad = pads.get(route.target_id.as_str());
+            let at_target = |bay| {
+                door.is_some_and(|door| door.bays().any(|b| b + NORMALS[door.face] == bay))
+                    || pad.is_some_and(|pad| NORMALS.iter().any(|&n| pad.contains(&(bay + n))))
+            };
+            let mut visited = HashSet::new();
+            let mut previous = tie_bay;
+            let valid = if route.cells.is_empty() {
+                door.is_some_and(|door| door.face == tie.face && door.bays().any(|b| b == tie_bay))
+            } else {
+                route.cells[0] == tie_bay.to_array()
+                    && route
+                        .cells
+                        .iter()
+                        .copied()
+                        .map(IVec2::from_array)
+                        .all(|bay| {
+                            let valid = open(bay)
+                                && !pad_bays.contains(&bay)
+                                && visited.insert(bay)
+                                && (bay == previous || NORMALS.contains(&(bay - previous)));
+                            previous = bay;
+                            valid
+                        })
+                    && at_target(previous)
+            };
+            if !valid {
+                return Err(format!("blocked or disconnected access route {}", route.id));
+            }
+        }
+        let mut reserved_bays = HashSet::new();
+        if !self
+            .reserved_open
+            .iter()
+            .copied()
+            .map(IVec2::from_array)
+            .all(|bay| open(bay) && reserved_bays.insert(bay))
+        {
+            return Err("blocked or duplicate reserved access bay".into());
+        }
+        self.doors
+            .sort_by(|a, b| (!a.primary, &a.id).cmp(&(!b.primary, &b.id)));
+        self.ties
+            .sort_by(|a, b| (!a.primary, &a.id).cmp(&(!b.primary, &b.id)));
+        self.occupied = frontage
+            .iter()
+            .map(|&(x, y)| IVec2::new(x as i32, y as i32))
+            .collect();
+        Ok(())
+    }
+
+    fn placed(&self, pose: AccessPose) -> PlacedAccess {
+        let doors = self
+            .doors
+            .iter()
+            .map(|door| {
+                let normal = NORMALS[door.face];
+                let first = IVec2::new(door.x, door.y) + normal.max(IVec2::ZERO);
+                let last = first + span_tangent(door.face) * door.span;
+                PlacedDoor {
+                    id: door.id.clone(),
+                    span: [pose.edge(first), pose.edge(last)],
+                    facing: pose.normal(normal),
+                    primary: door.primary,
+                }
+            })
+            .collect();
+        let ties = self
+            .ties
+            .iter()
+            .map(|tie| {
+                let normal = NORMALS[tie.face];
+                let first = IVec2::new(tie.x, tie.y) + normal.max(IVec2::ZERO);
+                PlacedTie {
+                    id: tie.id.clone(),
+                    point: (pose.edge(first) + pose.edge(first + span_tangent(tie.face))) * 0.5,
+                    facing: pose.normal(normal),
+                    service: tie.service,
+                    primary: tie.primary,
+                }
+            })
+            .collect();
+        let routes = self
+            .routes
+            .iter()
+            .map(|route| PlacedRoute {
+                id: route.id.clone(),
+                tie_id: route.tie_id.clone(),
+                target_id: route.target_id.clone(),
+                cells: route.cells.iter().map(|&bay| pose.center(bay)).collect(),
+            })
+            .collect();
+        let pads = self
+            .pads
+            .iter()
+            .map(|pad| PlacedPad {
+                id: pad.id.clone(),
+                kind: pad.kind,
+                cells: pad.cells.iter().map(|&bay| pose.center(bay)).collect(),
+            })
+            .collect();
+        let occupied_tiles: HashSet<_> = self.occupied.iter().map(|&bay| pose.tile(bay)).collect();
+        let mut reserved_open_tiles: Vec<_> = self
+            .reserved_open
+            .iter()
+            .chain(self.routes.iter().flat_map(|route| &route.cells))
+            .chain(self.pads.iter().flat_map(|pad| &pad.cells))
+            .map(|&bay| pose.tile(IVec2::from_array(bay)))
+            .filter(|tile| !occupied_tiles.contains(tile))
+            .collect();
+        reserved_open_tiles.sort_unstable_by_key(|tile| (tile.y, tile.x));
+        reserved_open_tiles.dedup();
+        PlacedAccess {
+            doors,
+            ties,
+            routes,
+            pads,
+            reserved_open_tiles,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct AccessPose {
+    origin: IVec2,
+    padded: IVec2,
+    turns: u8,
+    mirror: bool,
+}
+
+impl AccessPose {
+    fn bay(self, mut bay: IVec2, corner: i32) -> IVec2 {
+        let mut size = self.padded;
+        if self.mirror {
+            bay.x = size.x - corner - bay.x;
+        }
+        for _ in 0..self.turns % 4 {
+            bay = IVec2::new(size.y - corner - bay.y, bay.x);
+            size = IVec2::new(size.y, size.x);
+        }
+        bay
+    }
+
+    fn edge(self, bay: IVec2) -> Vec2 {
+        self.origin.as_vec2() + self.bay(bay, 0).as_vec2() / 4.
+    }
+
+    fn center(self, bay: [i32; 2]) -> Vec2 {
+        self.origin.as_vec2()
+            + (self.bay(IVec2::from_array(bay), 1).as_vec2() + Vec2::splat(0.5)) / 4.
+    }
+
+    fn tile(self, bay: IVec2) -> IVec2 {
+        self.origin + self.bay(bay, 1) / 4
+    }
+
+    fn normal(self, mut normal: IVec2) -> Vec2 {
+        if self.mirror {
+            normal.x = -normal.x;
+        }
+        for _ in 0..self.turns % 4 {
+            normal = IVec2::new(-normal.y, normal.x);
+        }
+        normal.as_vec2()
+    }
+}
+
+fn connected_bays(cells: &HashSet<IVec2>) -> bool {
+    let Some(&start) = cells.iter().next() else {
+        return false;
+    };
+    let mut remaining = cells.clone();
+    remaining.remove(&start);
+    let mut pending = vec![start];
+    while let Some(bay) = pending.pop() {
+        pending.extend(
+            NORMALS
+                .iter()
+                .map(|&n| bay + n)
+                .filter(|p| remaining.remove(p)),
+        );
+    }
+    remaining.is_empty()
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct DoorLayout {
     pub size: UVec2,
     // Anchor bay -> first reserved bay and contiguous width, in unrotated street coordinates.
     pub spans: Vec<(u32, u32, u32)>,
+    authored: Option<AuthoredAccess>,
 }
 impl DoorLayout {
+    pub(crate) fn new(size: UVec2, spans: Vec<(u32, u32, u32)>) -> Self {
+        Self { size, spans, authored: None }
+    }
+
     pub fn parse(value: serde_json::Value) -> Result<Self, String> {
+        let mut authored = value
+            .get("access")
+            .cloned()
+            .map(serde_json::from_value::<AuthoredAccess>)
+            .transpose()
+            .map_err(|e| format!("invalid access object: {e}"))?;
         let Frontage {
             width,
             depth,
@@ -42,6 +420,15 @@ impl DoorLayout {
             if c.x >= width || c.y >= depth || !occupied.insert((c.x, c.y)) {
                 return Err("invalid frontage cell".into());
             }
+        }
+        let size = UVec2::new(width, depth);
+        if let Some(access) = &mut authored {
+            access.validate(size, &occupied)?;
+            return Ok(Self {
+                size,
+                spans: Vec::new(),
+                authored,
+            });
         }
         let mut doors: Vec<_> = cells
             .iter()
@@ -69,8 +456,27 @@ impl DoorLayout {
             spans.push((c.x, first, n));
         }
         Ok(Self {
-            size: UVec2::new(width, depth),
+            size,
             spans,
+            authored: None,
+        })
+    }
+    pub(crate) fn has_authored_access(&self) -> bool {
+        self.authored.is_some()
+    }
+    pub(crate) fn authored_doors(
+        &self,
+    ) -> Option<impl Iterator<Item = (&str, IVec2, usize, i32, bool)>> {
+        self.authored.as_ref().map(|access| {
+            access.doors.iter().map(|door| {
+                (
+                    door.id.as_str(),
+                    IVec2::new(door.x, door.y),
+                    door.face,
+                    door.span,
+                    door.primary,
+                )
+            })
         })
     }
     pub fn placed(
@@ -88,8 +494,23 @@ impl DoorLayout {
             } else {
                 UVec2::new(d, w)
             }
-            || self.spans.is_empty()
         {
+            return None;
+        }
+        if let Some(access) = &self.authored {
+            let access = access.placed(AccessPose {
+                origin: IVec2::new(origin.x as i32, origin.z as i32),
+                padded: dims.as_ivec2() * 4,
+                turns,
+                mirror,
+            });
+            return Some(SiteEntrances {
+                spans: access.doors.iter().map(|door| door.span).collect(),
+                facing: access.doors.first().map_or(Vec2::ZERO, |door| door.facing),
+                authored: Some(access),
+            });
+        }
+        if self.spans.is_empty() {
             return None;
         }
         let start = Vec2::new(origin.x as f32, origin.z as f32);
@@ -116,6 +537,7 @@ impl DoorLayout {
         Some(SiteEntrances {
             spans,
             facing: [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X][turns as usize % 4],
+            authored: None,
         })
     }
 }
@@ -123,8 +545,65 @@ impl DoorLayout {
 pub struct SiteEntrances {
     pub spans: Vec<[Vec2; 2]>,
     pub facing: Vec2,
+    authored: Option<PlacedAccess>,
 }
-/// Tiles kept clear in front of painted Studio doors. Sole writers: site commit and demolish.
+
+#[derive(Debug)]
+pub struct PlacedAccess {
+    pub doors: Vec<PlacedDoor>,
+    pub ties: Vec<PlacedTie>,
+    pub routes: Vec<PlacedRoute>,
+    pub pads: Vec<PlacedPad>,
+    /// Open geometry touches these tiles. The placement owner excludes tiles occupied by
+    /// the final transformed footprint, including equipment.
+    pub reserved_open_tiles: Vec<IVec2>,
+}
+
+#[derive(Debug)]
+pub struct PlacedDoor {
+    pub id: String,
+    pub span: [Vec2; 2],
+    pub facing: Vec2,
+    pub primary: bool,
+}
+
+#[derive(Debug)]
+pub struct PlacedTie {
+    pub id: String,
+    pub point: Vec2,
+    pub facing: Vec2,
+    pub service: AccessService,
+    pub primary: bool,
+}
+
+impl PlacedTie {
+    /// Center of the tile containing the bay immediately outside the lot edge.
+    pub fn approach(&self) -> Vec2 {
+        access_tile_center(self.point, self.facing)
+    }
+}
+
+#[derive(Debug)]
+pub struct PlacedRoute {
+    pub id: String,
+    pub tie_id: String,
+    pub target_id: String,
+    /// Ordered bay centers in world tile units.
+    pub cells: Vec<Vec2>,
+}
+
+#[derive(Debug)]
+pub struct PlacedPad {
+    pub id: String,
+    pub kind: AccessPadKind,
+    /// Bay centers in world tile units.
+    pub cells: Vec<Vec2>,
+}
+
+fn access_tile_center(edge: Vec2, facing: Vec2) -> Vec2 {
+    (edge + facing * 0.125).floor() + Vec2::splat(0.5)
+}
+/// Open access tiles kept clear for Studio sites. Sole writers: site commit and demolish.
 #[derive(Resource, Default, Debug)]
 pub struct DoorApproachBook {
     by_site: HashMap<u64, Vec<IVec2>>,
@@ -156,8 +635,21 @@ impl DoorApproachBook {
             }
         }
     }
-    /// True when this footprint covers another site's approach, or this site's own
-    /// approaches sit on a reserved or occupied tile. Preview and commit share this check.
+    /// First tile where the new footprint covers another site's reservation or the new
+    /// reservation covers a reserved or occupied tile.
+    pub fn first_placement_conflict(
+        &self,
+        footprint: &[IVec2],
+        site_id: u64,
+        own_approaches: &[IVec2],
+        occupied: impl Fn(IVec2) -> bool,
+    ) -> Option<IVec2> {
+        let reserved = |tile| self.reserved_by(tile).is_some_and(|owner| owner != site_id);
+        footprint.iter().copied().find(|&tile| reserved(tile)).or_else(|| {
+            own_approaches.iter().copied().find(|&tile| reserved(tile) || occupied(tile))
+        })
+    }
+
     pub fn placement_blocked(
         &self,
         footprint: &[IVec2],
@@ -165,12 +657,7 @@ impl DoorApproachBook {
         own_approaches: &[IVec2],
         occupied: impl Fn(IVec2) -> bool,
     ) -> bool {
-        if self.footprint_hits_other(footprint, site_id) {
-            return true;
-        }
-        own_approaches.iter().copied().any(|tile| {
-            self.reserved_by(tile).is_some_and(|owner| owner != site_id) || occupied(tile)
-        })
+        self.first_placement_conflict(footprint, site_id, own_approaches, occupied).is_some()
     }
 }
 
@@ -190,9 +677,12 @@ pub fn footprint_tiles(origin: BuildSiteTile, fp: FootprintTiles) -> Vec<IVec2> 
     tiles
 }
 impl SiteEntrances {
-    /// Tile just outside the primary door span.
-    pub fn approach(&self) -> Vec2 {
-        self.approaches()[0]
+    pub fn authored_access(&self) -> Option<&PlacedAccess> {
+        self.authored.as_ref()
+    }
+    /// Tile just outside the primary door span, when the site has a door.
+    pub fn approach(&self) -> Option<Vec2> {
+        self.approaches().into_iter().next()
     }
     /// World tiles just outside each painted door span, primary first.
     pub fn approach_tiles(&self) -> Vec<IVec2> {
@@ -204,6 +694,21 @@ impl SiteEntrances {
     /// Tile just outside each door span, primary first (the order `DoorLayout::parse` resolved).
     /// A blocked primary driveway retries from these, never from a wall without a door.
     pub fn approaches(&self) -> Vec<Vec2> {
+        if let Some(access) = self.authored_access() {
+            let mut out = Vec::new();
+            for door in &access.doors {
+                let [a, b] = door.span;
+                let bay_count = ((b - a).length() * 4.) as usize;
+                for i in 0..bay_count {
+                    let edge = a.lerp(b, (i as f32 + 0.5) / bay_count as f32);
+                    let point = access_tile_center(edge, door.facing);
+                    if !out.contains(&point) {
+                        out.push(point);
+                    }
+                }
+            }
+            return out;
+        }
         let mut out: Vec<Vec2> = Vec::with_capacity(self.spans.len());
         for &[a, b] in &self.spans {
             let p = ((a + b) * 0.5 + self.facing * 0.5).floor() + Vec2::splat(0.5);
@@ -216,13 +721,45 @@ impl SiteEntrances {
 }
 
 #[derive(Resource, Default)]
-/// Studio package placement data construction owns: door layouts by package id (`.0`) and the
-/// equipment verdict per package id (`.1`, `Some` reason = placement rejected; see
-/// [`StudioEntrances::with_equipment_verdicts`]).
-pub struct StudioEntrances(pub(crate) HashMap<String, DoorLayout>, pub(crate) HashMap<String, String>);
+/// Layouts and placement verdicts keyed by Studio package id.
+pub struct StudioEntrances(
+    pub(crate) HashMap<String, DoorLayout>,
+    StudioPlacementVerdicts,
+);
+
+#[derive(Default)]
+struct StudioPlacementVerdicts {
+    access: HashMap<String, String>,
+    equipment: HashMap<String, String>,
+}
+
 impl StudioEntrances {
+    /// Register canonical access for the isolated StudioPlot run.
+    pub(crate) fn register_draft_access(
+        &mut self,
+        catalog_id: &str,
+        bays: &serde_json::Value,
+    ) -> Result<(), String> {
+        if bays.get("access").is_none() {
+            return Ok(());
+        }
+        let id = super::building_definitions::studio_package_id(catalog_id);
+        match DoorLayout::parse(bays.clone()) {
+            Ok(layout) => {
+                self.1.access.remove(id);
+                self.0.insert(id.to_owned(), layout);
+                Ok(())
+            }
+            Err(reason) => {
+                self.0.remove(id);
+                self.1.access.insert(id.to_owned(), reason.clone());
+                Err(reason)
+            }
+        }
+    }
+
     pub fn load(ids: impl Iterator<Item = String>) -> Self {
-        let mut layouts = HashMap::new();
+        let mut entrances = Self::default();
         for id in ids {
             if !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
                 || !id
@@ -237,23 +774,36 @@ impl StudioEntrances {
             if !path.is_file() {
                 continue;
             }
-            match std::fs::read(path)
+            let value: serde_json::Value = match std::fs::read(path)
                 .map_err(|e| e.to_string())
                 .and_then(|s| serde_json::from_slice(&s).map_err(|e| e.to_string()))
-                .and_then(DoorLayout::parse)
             {
-                Ok(layout) => {
-                    layouts.insert(id, layout);
+                Ok(value) => value,
+                Err(e) => {
+                    warn!("Studio frontage {id}: {e}");
+                    entrances.1.access.insert(id, e);
+                    continue;
                 }
-                Err(e) => warn!("Studio frontage {id}: {e}"),
+            };
+            let has_access = value.get("access").is_some();
+            match DoorLayout::parse(value) {
+                Ok(layout) => {
+                    entrances.0.insert(id, layout);
+                }
+                Err(e) => {
+                    warn!("Studio frontage {id}: {e}");
+                    if has_access {
+                        entrances.1.access.insert(id, e);
+                    }
+                }
             }
         }
-        Self(layouts, HashMap::new())
+        entrances
     }
     /// Add the equipment verdicts (one check at registry load; preview and commit read it).
     #[must_use]
     pub fn with_equipment_verdicts(mut self, verdicts: StudioEquipmentVerdicts) -> Self {
-        self.1 = verdicts.0;
+        self.1.equipment = verdicts.0;
         self
     }
     /// Skipped equipment rows (with reasons) for a catalog or profile id (`-p<k>` maps to its
@@ -261,6 +811,15 @@ impl StudioEntrances {
     #[must_use]
     pub fn equipment_problem(&self, catalog_id: &str) -> Option<&str> {
         self.1
+            .equipment
+            .get(super::building_definitions::studio_package_id(catalog_id))
+            .map(String::as_str)
+    }
+    /// Hard placement failure for a malformed authored access object.
+    #[must_use]
+    pub fn access_problem(&self, catalog_id: &str) -> Option<&str> {
+        self.1
+            .access
             .get(super::building_definitions::studio_package_id(catalog_id))
             .map(String::as_str)
     }
@@ -871,7 +1430,7 @@ mod tests {
                 .unwrap();
             assert_eq!(site.spans[0][0].distance(site.spans[0][1]), 0.5);
             assert_eq!(
-                site.approach(),
+                site.approach().unwrap(),
                 [
                     Vec2::new(5.5, 7.5),
                     Vec2::new(4.5, 6.5),
@@ -901,6 +1460,150 @@ mod tests {
         assert!(!book.footprint_hits_other(&[tiles[0]], 7));
         book.release(7);
         assert!(book.reserved_by(tiles[0]).is_none());
+    }
+
+    fn authored_layout() -> serde_json::Value {
+        serde_json::json!({
+            "width": 7, "depth": 9,
+            "cells": [
+                {"x": 2, "y": 3}, {"x": 2, "y": 4},
+                {"x": 4, "y": 8}, {"x": 5, "y": 8}
+            ],
+            "access": {
+                "version": 1,
+                "lot": [-1, 0, 8, 9],
+                "doors": [
+                    {"id": "edge", "x": 4, "y": 8, "face": 1, "span": 2},
+                    {"id": "court", "x": 2, "y": 3, "face": 0, "span": 2, "primary": true}
+                ],
+                "ties": [
+                    {"id": "service", "x": 6, "y": 4, "face": 0, "service": "vehicle"},
+                    {"id": "street", "x": 4, "y": 0, "face": 3, "service": "pedestrian", "primary": true},
+                    {"id": "direct", "x": 4, "y": 8, "face": 1, "service": "pedestrian"}
+                ],
+                "routes": [
+                    {"id": "walk", "tie_id": "street", "target_id": "court", "cells": [[4,0],[4,1],[4,2],[4,3],[3,3]]},
+                    {"id": "turn", "tie_id": "service", "target_id": "loading", "cells": [[6,4],[6,5]]},
+                    {"id": "threshold", "tie_id": "direct", "target_id": "edge", "cells": []}
+                ],
+                "pads": [{"id": "loading", "kind": "loading", "cells": [[6,6],[6,7]]}],
+                "reserved_open": [[0,1],[4,0]]
+            }
+        })
+    }
+
+    #[test]
+    fn authored_doors_ties_and_open_geometry_follow_all_eight_padded_poses() {
+        let layout = DoorLayout::parse(authored_layout()).unwrap();
+        let door_starts = [
+            (3., 3.),
+            (9., 3.),
+            (5., 9.),
+            (3., 5.),
+            (5., 3.),
+            (9., 5.),
+            (3., 9.),
+            (3., 3.),
+        ];
+        let tie_points = [
+            (4.5, 0.),
+            (12., 4.5),
+            (3.5, 12.),
+            (0., 3.5),
+            (3.5, 0.),
+            (12., 3.5),
+            (4.5, 12.),
+            (0., 4.5),
+        ];
+        let door_normals = [
+            Vec2::X,
+            Vec2::Y,
+            Vec2::NEG_X,
+            Vec2::NEG_Y,
+            Vec2::NEG_X,
+            Vec2::NEG_Y,
+            Vec2::X,
+            Vec2::Y,
+        ];
+        let reserved_tiles = [
+            [(1, 0), (1, 1)],
+            [(1, 1), (2, 1)],
+            [(0, 1), (0, 2)],
+            [(0, 0), (1, 0)],
+            [(0, 0), (0, 1)],
+            [(1, 0), (2, 0)],
+            [(1, 1), (1, 2)],
+            [(0, 1), (1, 1)],
+        ];
+        let origin = BuildSiteTile { x: 11, z: 20 };
+        let offset = Vec2::new(11., 20.);
+        for i in 0..8 {
+            let turns = i % 4;
+            let (width, depth) = if turns % 2 == 0 { (2, 3) } else { (3, 2) };
+            let site = layout
+                .placed(origin, FootprintTiles { width, depth }, turns as u8, i >= 4)
+                .unwrap();
+            let access = site.authored_access().unwrap();
+            let door = &access.doors[0];
+            assert_eq!(door.id, "court");
+            assert_eq!(door.facing, door_normals[i]);
+            assert_eq!(door.span[0], offset + Vec2::from(door_starts[i]) / 4.);
+            assert_eq!(door.span[0].distance(door.span[1]), 0.5);
+            let tie = &access.ties[0];
+            assert_eq!(tie.id, "street");
+            assert_eq!(tie.point, offset + Vec2::from(tie_points[i]) / 4.);
+            assert_eq!(access.routes[0].cells[0], tie.point - tie.facing * 0.125);
+            assert_eq!(access.pads[0].cells.len(), 2);
+            assert_eq!(
+                access.reserved_open_tiles,
+                reserved_tiles[i].map(|(x, y)| IVec2::new(11 + x, 20 + y)),
+                "pose {i}",
+            );
+        }
+    }
+
+    #[test]
+    fn authored_access_rejects_invalid_spans_ties_and_connectivity() {
+        for (pointer, replacement) in [
+            ("/access", serde_json::Value::Null),
+            ("/access/version", serde_json::json!(2)),
+            ("/access/doors/1/span", serde_json::json!(3)),
+            ("/access/ties/0/x", serde_json::json!(5)),
+            ("/access/ties/0/id", serde_json::json!("court")),
+            ("/access/routes/0/cells/2", serde_json::json!([5, 2])),
+            ("/access/routes/1/target_id", serde_json::json!("court")),
+            ("/access/routes/0/cells", serde_json::json!([])),
+            ("/access/pads/0/cells/1", serde_json::json!([6, 8])),
+            ("/access/reserved_open/0", serde_json::json!([2, 3])),
+        ] {
+            let mut invalid = authored_layout();
+            *invalid.pointer_mut(pointer).unwrap() = replacement;
+            assert!(DoorLayout::parse(invalid).is_err(), "accepted {pointer}");
+        }
+    }
+
+    #[test]
+    fn authored_empty_access_differs_from_a_legacy_layout_without_doors() {
+        let legacy = serde_json::json!({"width": 4, "depth": 4, "cells": []});
+        let mut authored = legacy.clone();
+        authored["access"] = serde_json::json!({
+            "version": 1, "lot": [0, 0, 4, 4], "doors": [], "ties": [], "routes": [],
+            "pads": [], "reserved_open": []
+        });
+        let origin = BuildSiteTile { x: 0, z: 0 };
+        let footprint = FootprintTiles { width: 1, depth: 1 };
+        assert!(
+            DoorLayout::parse(legacy)
+                .unwrap()
+                .placed(origin, footprint, 0, false)
+                .is_none()
+        );
+        let site = DoorLayout::parse(authored)
+            .unwrap()
+            .placed(origin, footprint, 0, false)
+            .unwrap();
+        assert!(site.authored_access().unwrap().ties.is_empty());
+        assert_eq!(site.approach(), None);
     }
     #[test]
     fn neighbour_footprint_or_blocked_approach_fails_the_shared_placement_check() {

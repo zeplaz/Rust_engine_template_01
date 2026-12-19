@@ -103,6 +103,7 @@ pub mod pilot_catalog;
 mod place_feedback;
 mod placement_debug;
 mod preview_commit_guard;
+pub(crate) use preview_commit_guard::resolve_site_access;
 pub use preview_commit_guard::{
     apply_dam_banks_reject, apply_water_footprint_reject, building_may_occupy_water,
     land_building_blocked_on_water, DAM_BANKS_ERROR, DAM_KIND_SITE_ERROR, WATER_FOOTPRINT_ERROR,

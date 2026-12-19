@@ -6,7 +6,103 @@
 
 use bevy::prelude::IVec2;
 
-use crate::strategic::{CommittedPlacementSnapshot, SitePlacementValidation, TileOccupationBook};
+use crate::strategic::{
+    BuildSiteTile, CommittedPlacementSnapshot, FootprintTiles, SitePlacementValidation,
+    TileOccupationBook,
+};
+
+use super::studio_entrance::{DoorApproachBook, SiteEntrances, StudioEntrances};
+use super::CorridorNetwork;
+
+pub(crate) struct PlacedSiteAccess {
+    pub entrances: Option<SiteEntrances>,
+    pub reserved_tiles: Vec<IVec2>,
+}
+
+/// Use the occupied structural/equipment mask to keep authored open reservations disjoint.
+/// Legacy frontage still reserves its historical exterior door approaches.
+pub(crate) fn resolve_site_access(
+    entrances: Option<&StudioEntrances>,
+    catalog_id: Option<&str>,
+    origin: BuildSiteTile,
+    bounds: FootprintTiles,
+    turns: u8,
+    mirror: bool,
+    occupied_tiles: &[IVec2],
+) -> Result<PlacedSiteAccess, String> {
+    let empty = PlacedSiteAccess {
+        entrances: None,
+        reserved_tiles: Vec::new(),
+    };
+    let (Some(entrances), Some(id)) = (entrances, catalog_id) else {
+        return Ok(empty);
+    };
+    if let Some(problem) = entrances.access_problem(id) {
+        return Err(format!("invalid_site_access: {problem}"));
+    }
+    let key = super::building_definitions::studio_package_id(id);
+    let Some(layout) = entrances.0.get(key) else {
+        return Ok(empty);
+    };
+    let Some(placed) = layout.placed(origin, bounds, turns, mirror) else {
+        if layout.has_authored_access() {
+            return Err("invalid_site_access: authored extent differs from placed footprint".into());
+        }
+        return Ok(empty);
+    };
+    let reserved_tiles = if let Some(authored) = placed.authored_access() {
+        authored.reserved_open_tiles
+            .iter()
+            .copied()
+            .filter(|tile| !occupied_tiles.contains(tile))
+            .collect()
+    } else {
+        placed.approach_tiles()
+    };
+    Ok(PlacedSiteAccess {
+        entrances: Some(placed),
+        reserved_tiles,
+    })
+}
+
+impl PlacedSiteAccess {
+    /// Shared read-only gate. Connection search owns whether an exterior tie can reach a road.
+    pub(crate) fn conflict(
+        &self,
+        occupied_tiles: &[IVec2],
+        site_id: u64,
+        book: Option<&DoorApproachBook>,
+        occupation: Option<&TileOccupationBook>,
+        corridors: Option<&CorridorNetwork>,
+    ) -> Option<String> {
+        let authored = self.entrances.as_ref()
+            .and_then(SiteEntrances::authored_access)
+            .is_some();
+        if let Some(tile) = book.and_then(|book| {
+            book.first_placement_conflict(occupied_tiles, site_id, &self.reserved_tiles, |tile| {
+                occupation.is_some_and(|occ| occ.weight_at(tile) > 0.001)
+            })
+        }) {
+            return Some(format!(
+                "door_approach: placement conflicts with access at ({},{})", tile.x, tile.y,
+            ));
+        }
+        if authored && !self.reserved_tiles.is_empty() {
+            if book.is_none() {
+                return Some("invalid_site_access: reservation book is missing".into());
+            }
+            if let Some(network) = corridors {
+                let roads = super::site_staging::road_tiles(network);
+                if let Some(tile) = self.reserved_tiles.iter().find(|tile| roads.contains(*tile)) {
+                    return Some(format!(
+                        "door_approach: a road crosses proposed access at ({},{})", tile.x, tile.y,
+                    ));
+                }
+            }
+        }
+        None
+    }
+}
 
 /// Both pending rows and the ghost store unrotated dimensions. Site events use world bounds.
 pub(super) fn site_bounds(
@@ -32,12 +128,9 @@ pub fn placement_tiles(
     placement: Option<&CommittedPlacementSnapshot>,
 ) -> Vec<IVec2> {
     if let Some(snapshot) = placement {
-        let tiles: Vec<_> = snapshot.weights.iter()
+        return snapshot.weights.iter()
             .filter_map(|&(tile, weight)| (weight > 0.0).then_some(tile))
             .collect();
-        if !tiles.is_empty() {
-            return tiles;
-        }
     }
     footprint_rect_tiles(origin.x as i32, origin.z as i32, bounds.width, bounds.depth)
 }
@@ -60,8 +153,7 @@ fn list_tiles(tiles: &[IVec2]) -> String {
     out.join(" ")
 }
 
-/// Mask vs envelope check. Never stretches or crops: returns an error naming the offending
-/// world coordinates instead.
+/// Reject an empty authored mask or a mask that disagrees with its envelope.
 ///
 /// * `matrix` — the catalog/variant mask (unrotated), when one is known. Its cell count must equal
 ///   `width * depth`, and its quarter-turned size must equal the world `bounds`.
@@ -92,6 +184,9 @@ pub fn footprint_mask_mismatch(
                 m.width, m.depth, m.cells.len(), expected, list_tiles(&tail)
             ));
         }
+        if m.occupied_count() == 0 {
+            return Some(EMPTY_PLACEMENT_MASK_ERROR.to_string());
+        }
         if let Some((w, d)) = oriented_footprint(m.width, m.depth, turns) {
             if (w, d) != (bounds.width, bounds.depth) {
                 let mask_rect = footprint_rect_tiles(ox, oz, w, d);
@@ -109,6 +204,9 @@ pub fn footprint_mask_mismatch(
         }
     }
     if let Some(snapshot) = placement {
+        if !snapshot.weights.iter().any(|&(_, weight)| weight > 0.0) {
+            return Some(EMPTY_PLACEMENT_MASK_ERROR.to_string());
+        }
         let outside: Vec<IVec2> = snapshot
             .weights
             .iter()
@@ -143,13 +241,7 @@ pub(super) fn apply_weighted_overlap_reject(
     book: &TileOccupationBook,
     snapshot: &CommittedPlacementSnapshot,
 ) {
-    if !snapshot.weights.iter().any(|&(_, weight)| weight > 0.0) {
-        report.valid = false;
-        report.allows_commit = false;
-        if !report.errors.iter().any(|e| e == "empty_placement_mask") {
-            report.errors.push("empty_placement_mask".to_string());
-        }
-    } else if book.would_overlap(&snapshot.weights) {
+    if book.would_overlap(&snapshot.weights) {
         report.valid = false;
         report.allows_commit = false;
         if !report.errors.iter().any(|e| e == "weighted_overlap") {
@@ -178,6 +270,7 @@ pub fn footprint_is_placeable(width: u32, depth: u32) -> bool {
 }
 
 pub const EMPTY_FOOTPRINT_ERROR: &str = "empty_footprint";
+const EMPTY_PLACEMENT_MASK_ERROR: &str = "empty_placement_mask";
 pub const FOOTPRINT_OCCUPIED_ERROR: &str = "footprint_occupied";
 pub const WATER_FOOTPRINT_ERROR: &str = "footprint_on_water";
 pub use super::dam_barrier::{DAM_BANKS_ERROR, DAM_KIND_SITE_ERROR};
@@ -657,6 +750,115 @@ mod tests {
             river
         ));
         assert!(report.allows_commit);
+    }
+
+    fn authored_entrances(cid: &str) -> crate::construction::studio_entrance::StudioEntrances {
+        use crate::construction::studio_entrance::DoorLayout;
+        let plan = serde_json::json!({
+            "width": 12, "depth": 8, "cells": [{"x": 0, "y": 0}],
+            "access": {"version": 1, "lot": [0, 0, 12, 8],
+                "doors": [], "ties": [], "routes": [],
+                "pads": [{"id": "yard", "kind": "loading", "cells": [[8, 0], [9, 0]]}],
+                "reserved_open": [[1, 1], [5, 1], [9, 5]]}
+        });
+        let mut entrances = crate::construction::studio_entrance::StudioEntrances::default();
+        entrances.0.insert(cid.into(), DoorLayout::parse(plan).unwrap());
+        entrances
+    }
+
+    /// ART-ACCESS-RESERVE: authored pads join `reserved_open` into the same open-tile reservation,
+    /// and the occupied mask wins on mixed tiles — the yard and court stay buildable with no floor
+    /// cost, while the structural (50,50) and equipment (51,50) tiles stay occupied.
+    #[test]
+    fn authored_pads_and_reserved_open_reserve_only_open_tiles() {
+        use crate::construction::building_catalog::{BuildingFamily, FootprintMatrix};
+        use crate::construction::parametric_commit::parametric_placement_snapshot;
+
+        const CID: &str = "art_place_pad_test";
+        let entrances = authored_entrances(CID);
+        let mask = FootprintMatrix { width: 3, depth: 2, cells: vec![1, 1, 0, 0, 0, 0] };
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let bounds = FootprintTiles { width: 3, depth: 2 };
+        let placement =
+            parametric_placement_snapshot(&mask, BuildingFamily::Industry, origin, 0, false, None);
+        let occupied: Vec<IVec2> = placement_tiles(origin, bounds, Some(&placement));
+
+        let access =
+            resolve_site_access(Some(&entrances), Some(CID), origin, bounds, 0, false, &occupied)
+                .unwrap();
+        // Pad bays (8,0),(9,0) -> tile (52,50); reserved_open bay (9,5) -> tile (52,51). Both are
+        // fully open, so both are reserved. The mixed bays on occupied tiles (50,50)/(51,50) drop.
+        assert_eq!(access.reserved_tiles.len(), 2, "{:?}", access.reserved_tiles);
+        assert!(access.reserved_tiles.contains(&IVec2::new(52, 50)), "{:?}", access.reserved_tiles);
+        assert!(access.reserved_tiles.contains(&IVec2::new(52, 51)), "{:?}", access.reserved_tiles);
+        assert!(occupied.iter().all(|tile| !access.reserved_tiles.contains(tile)));
+    }
+
+    /// ART-ACCESS-RESERVE: a missing or distant road is a disconnected service, not invalid
+    /// authored geometry, so it never blocks placement. Only a road crossing a reserved open tile,
+    /// or an authored extent that disagrees with the placed footprint, is invalid.
+    #[test]
+    fn disconnected_service_is_not_invalid_access_geometry() {
+        use crate::construction::building_catalog::{BuildingFamily, FootprintMatrix};
+        use crate::construction::parametric_commit::parametric_placement_snapshot;
+        use crate::construction::studio_entrance::{DoorApproachBook, DoorLayout, StudioEntrances};
+        use crate::construction::{CorridorKind, CorridorNetwork};
+        use crate::infrastructure::RoadTier;
+
+        const CID: &str = "art_place_disconnected_test";
+        // A single reserved open bay (9,5) -> tile (52,51); no pads, so exactly one court tile.
+        let plan = serde_json::json!({
+            "width": 12, "depth": 8, "cells": [{"x": 0, "y": 0}],
+            "access": {"version": 1, "lot": [0, 0, 12, 8],
+                "doors": [], "ties": [], "routes": [], "pads": [],
+                "reserved_open": [[9, 5]]}
+        });
+        let mut entrances = StudioEntrances::default();
+        entrances.0.insert(CID.into(), DoorLayout::parse(plan).unwrap());
+        let mask = FootprintMatrix { width: 3, depth: 2, cells: vec![1, 1, 0, 0, 0, 0] };
+        let origin = BuildSiteTile { x: 50, z: 50 };
+        let bounds = FootprintTiles { width: 3, depth: 2 };
+        let placement =
+            parametric_placement_snapshot(&mask, BuildingFamily::Industry, origin, 0, false, None);
+        let occupied: Vec<IVec2> = placement_tiles(origin, bounds, Some(&placement));
+        let access =
+            resolve_site_access(Some(&entrances), Some(CID), origin, bounds, 0, false, &occupied)
+                .unwrap();
+        let court = IVec2::new(52, 51);
+        assert_eq!(access.reserved_tiles, vec![court]);
+
+        // No corridor, or a corridor with no roads: disconnected, not a placement error.
+        assert!(access
+            .conflict(&occupied, 0, Some(&DoorApproachBook::default()), None, None)
+            .is_none());
+        let empty = CorridorNetwork::default();
+        assert!(access
+            .conflict(&occupied, 0, Some(&DoorApproachBook::default()), None, Some(&empty))
+            .is_none());
+
+        // A road across a reserved open tile is invalid geometry at placement time.
+        let mut road = CorridorNetwork::default();
+        road.add_segment(
+            CorridorKind::Road { tier: RoadTier::Gravel, lanes: 1 },
+            BuildSiteTile { x: 51, z: 51 },
+            BuildSiteTile { x: 53, z: 51 },
+        )
+        .expect("road crosses the reserved court");
+        assert!(access
+            .conflict(&occupied, 0, Some(&DoorApproachBook::default()), None, Some(&road))
+            .is_some());
+
+        // An authored extent that disagrees with the placed footprint is invalid, not disconnected.
+        let mismatched = resolve_site_access(
+            Some(&entrances),
+            Some(CID),
+            origin,
+            FootprintTiles { width: 2, depth: 2 },
+            0,
+            false,
+            &occupied,
+        );
+        assert!(mismatched.is_err());
     }
 
 }

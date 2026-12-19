@@ -13,6 +13,8 @@
 use bevy::prelude::*;
 
 use super::corridor_network::{CorridorKind, CorridorNetwork};
+use super::driveway::{access_path_clear, DRIVEWAY_TIER};
+use super::studio_entrance::{AccessPadKind, AccessService, PlacedAccess, SiteEntrances};
 use crate::strategic::SiteFootprint;
 use crate::systems::water::WaterTileProbe;
 
@@ -38,6 +40,69 @@ pub struct SiteStagingArea {
 pub struct SiteAccessTrack {
     pub tiles: Vec<IVec2>,
     pub network_revision: u64,
+    /// Authored continuous approach from the road junction to the unload point, in tiles.
+    pub waypoints: Vec<Vec2>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthoredServicePath {
+    pub facing: Vec2,
+    pub waypoints: Vec<Vec2>,
+    pub pad_tiles: Vec<IVec2>,
+}
+
+/// Resolve vehicle routes to a loading pad or a door approach. A parking pad alone cannot
+/// unload material; bay occupancy remains with the existing depot simulation.
+pub(super) fn authored_service_paths(access: &PlacedAccess) -> Vec<AuthoredServicePath> {
+    let mut paths = Vec::new();
+    let mut ties: Vec<_> = access.ties.iter().filter(|tie| tie.service == AccessService::Vehicle).collect();
+    ties.sort_unstable_by(|a, b| (!a.primary, &a.id).cmp(&(!b.primary, &b.id)));
+    for tie in ties {
+        let mut routes: Vec<_> = access.routes.iter().filter(|route| route.tie_id == tie.id).collect();
+        routes.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        for route in routes {
+            let mut from = tie.approach();
+            if (from - tie.point).dot(tie.facing) < 0.0 || access.reserved_open_tiles.contains(&from.floor().as_ivec2()) {
+                from += tie.facing;
+            }
+            let mut waypoints = vec![from, tie.point + tie.facing * 0.125];
+            waypoints.extend(&route.cells);
+            let mut pad_tiles = Vec::new();
+            if let Some(pad) = access.pads.iter().find(|pad| pad.id == route.target_id) {
+                if pad.kind != AccessPadKind::Loading {
+                    continue;
+                }
+                let Some(&last) = route.cells.last() else { continue };
+                // The reader guarantees a cardinal bay edge from the final route cell to the pad.
+                let Some(&unload) = pad.cells.iter().filter(|cell| last.distance(**cell) == 0.25)
+                    .min_by(|a, b| a.y.total_cmp(&b.y).then_with(|| a.x.total_cmp(&b.x))) else { continue };
+                waypoints.push(unload);
+                pad_tiles.extend(pad.cells.iter().map(|p| p.floor().as_ivec2()));
+            } else if !access.doors.iter().any(|door| door.id == route.target_id) {
+                continue;
+            }
+            waypoints.dedup();
+            pad_tiles.sort_unstable_by_key(|p| (p.y, p.x));
+            pad_tiles.dedup();
+            paths.push(AuthoredServicePath { facing: tie.facing, waypoints, pad_tiles });
+        }
+    }
+    paths
+}
+
+pub(super) fn service_path_usable(
+    path: &AuthoredServicePath,
+    blocked: impl Fn(IVec2) -> bool,
+    ground: impl Fn(Vec2) -> f32,
+) -> bool {
+    use super::corridor_tool::{mode_spec, CorridorToolKind};
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    let max_grade = mode_spec(CorridorToolKind::Road(DRIVEWAY_TIER)).max_grade;
+    !path.pad_tiles.iter().copied().any(&blocked)
+        && access_path_clear(&path.waypoints, blocked)
+        && path.waypoints.windows(2).all(|w| {
+            (ground(w[0]) - ground(w[1])).abs() <= max_grade * w[0].distance(w[1]) * TILE_METRES_GAMEPLAY
+        })
 }
 
 /// A depot's truck yard: the paved lot trucks park and queue in (tile units). Rows of bays run
@@ -187,14 +252,17 @@ pub fn track_tiles(from: Vec2, to: Vec2) -> Vec<IVec2> {
 /// Give each committed site its staging area (once, when the water data can say where is dry).
 pub fn attach_site_staging_area_system(
     mut commands: Commands,
-    sites: Query<(Entity, &SiteFootprint), Without<SiteStagingArea>>,
+    sites: Query<(Entity, &SiteFootprint, Option<&SiteEntrances>), Without<SiteStagingArea>>,
     water: WaterTileProbe,
     network: Option<Res<CorridorNetwork>>,
 ) {
     if sites.is_empty() || !water.ready() {
         return;
     }
-    for (e, fp) in &sites {
+    for (e, fp, entrances) in &sites {
+        if entrances.and_then(SiteEntrances::authored_access).is_some() {
+            continue;
+        }
         let centre = fp.tiles.iter().fold(Vec2::ZERO, |a, t| a + t.as_vec2()) / fp.tiles.len().max(1) as f32;
         let toward = network.as_deref().and_then(|n| nearest_road_node(n, centre));
         let unusable = |t: IVec2| t.x < 0 || t.y < 0 || water.is_water(t.x, t.y);
@@ -209,7 +277,7 @@ pub fn attach_site_staging_area_system(
 const DEPOT_RING_TILES: i32 = 2;
 
 /// Tiles under the built roads (straight between nodes).
-fn road_tiles(network: &CorridorNetwork) -> std::collections::HashSet<IVec2> {
+pub(super) fn road_tiles(network: &CorridorNetwork) -> std::collections::HashSet<IVec2> {
     let mut out = std::collections::HashSet::new();
     for s in network.segments.iter().filter(|s| matches!(s.kind, CorridorKind::Road { .. })) {
         for w in s.nodes.windows(2) {
@@ -595,13 +663,22 @@ pub fn grade_depot_yards_system(
 
 /// Cut / re-cut access tracks when roads change or a site gets its staging area.
 pub fn link_staging_to_roads_system(
+    mut commands: Commands,
     network: Option<Res<CorridorNetwork>>,
-    mut sites: Query<(&SiteStagingArea, &mut SiteAccessTrack)>,
+    mut legacy: Query<(&SiteStagingArea, &mut SiteAccessTrack, Option<&SiteEntrances>)>,
+    authored: Query<(Entity, &crate::strategic::PlannedSite, &SiteEntrances, Option<&SiteStagingArea>)>,
+    footprints: Query<&SiteFootprint>,
+    water: WaterTileProbe,
+    params: Option<Res<crate::terrain::generation::world_generator_enhanced::WorldGenParams>>,
+    links: Option<Res<super::corridor_link::CorridorLinkBook>>,
 ) {
     let Some(network) = network.as_deref() else {
         return;
     };
-    for (area, mut track) in &mut sites {
+    for (area, mut track, entrances) in &mut legacy {
+        if entrances.and_then(SiteEntrances::authored_access).is_some() {
+            continue;
+        }
         if track.network_revision == network.revision && (network.revision != 0 || !track.tiles.is_empty()) {
             continue;
         }
@@ -610,7 +687,40 @@ pub fn link_staging_to_roads_system(
             .map(|node| track_tiles(area.centre, node))
             .unwrap_or_default();
         if track.tiles != tiles || track.network_revision != network.revision {
-            *track = SiteAccessTrack { tiles, network_revision: network.revision };
+            *track = SiteAccessTrack { tiles, network_revision: network.revision, waypoints: Vec::new() };
+        }
+    }
+    let mut authored = authored.iter().filter_map(|(e, site, entrances, area)| {
+        entrances.authored_access()?;
+        Some((e, site.site_id.0, area))
+    }).peekable();
+    if authored.peek().is_none() {
+        return;
+    }
+    let occupied: std::collections::HashSet<_> = footprints.iter().flat_map(|fp| fp.tiles.iter().copied()).collect();
+    for (e, site_id, area) in authored {
+        let selected = params.as_deref().zip(links.as_deref()).and_then(|(params, links)| {
+            let link = links.intents.iter().find(|link| link.driveway_site == Some(site_id) && link.connected)?;
+            let authored = link.authored.as_ref()?;
+            let path = authored.paths.get(authored.selected?)?;
+            let blocked = |t: IVec2| t.cmplt(IVec2::ZERO).any()
+                || t.x >= params.width as i32 || t.y >= params.height as i32
+                || occupied.contains(&t) || water.is_water(t.x, t.y);
+            (!path.pad_tiles.iter().copied().any(blocked) && access_path_clear(&path.waypoints, blocked)).then_some(path)
+        });
+        let Some(path) = selected else {
+            if area.is_some() {
+                commands.entity(e).try_remove::<(SiteStagingArea, SiteAccessTrack)>();
+            }
+            continue;
+        };
+        let centre = *path.waypoints.last().expect("service path reaches an endpoint");
+        let mut tiles: Vec<_> = path.waypoints.windows(2).flat_map(|w| track_tiles(w[0], w[1])).collect();
+        tiles.dedup();
+        let next = SiteStagingArea { tiles: path.pad_tiles.clone(), centre };
+        let track = SiteAccessTrack { tiles, network_revision: network.revision, waypoints: path.waypoints.clone() };
+        if area != Some(&next) || legacy.get(e).map_or(true, |(_, old, _)| *old != track) {
+            commands.entity(e).try_insert((next, track));
         }
     }
 }
@@ -618,6 +728,66 @@ pub fn link_staging_to_roads_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn authored_staging_reaches_the_loading_bay_and_checks_the_connecting_tiles() {
+        use super::super::studio_entrance::{PlacedPad, PlacedRoute, PlacedTie};
+        let route_bay = Vec2::new(10.125, 10.125);
+        let unload_bay = route_bay + Vec2::Y * 0.25;
+        let mut access = PlacedAccess {
+            doors: vec![],
+            ties: vec![PlacedTie {
+                id: "truck".into(), point: route_bay - Vec2::X * 0.125,
+                facing: Vec2::NEG_X, service: AccessService::Vehicle, primary: true,
+            }],
+            routes: vec![PlacedRoute {
+                id: "apron".into(), tie_id: "truck".into(), target_id: "service".into(),
+                cells: vec![route_bay],
+            }],
+            pads: vec![PlacedPad { id: "service".into(), kind: AccessPadKind::Loading, cells: vec![unload_bay] }],
+            reserved_open_tiles: vec![IVec2::new(10, 10)],
+        };
+        let paths = authored_service_paths(&access);
+        let [path] = &paths[..] else { panic!("expected one loading approach") };
+        assert_eq!(path.waypoints.first(), Some(&Vec2::new(9.5, 10.5)));
+        assert_eq!(path.waypoints.last(), Some(&unload_bay));
+        assert!(service_path_usable(path, |_| false, |_| 0.0));
+        assert!(!service_path_usable(path, |t| t == IVec2::new(10, 10), |_| 0.0));
+        access.pads[0].kind = AccessPadKind::Parking;
+        assert!(authored_service_paths(&access).is_empty());
+        access.pads[0].kind = AccessPadKind::Loading;
+        access.ties[0].service = AccessService::Pedestrian;
+        assert!(authored_service_paths(&access).is_empty());
+    }
+
+    #[test]
+    fn authored_service_paths_order_vehicle_ties_primary_first_then_id() {
+        use super::super::studio_entrance::{PlacedDoor, PlacedRoute, PlacedTie};
+        let access = PlacedAccess {
+            doors: vec![PlacedDoor {
+                id: "door".into(), span: [Vec2::ZERO, Vec2::ONE], facing: Vec2::X, primary: true,
+            }],
+            ties: vec![
+                PlacedTie { id: "z_last".into(), point: Vec2::new(1.0, 1.0), facing: Vec2::X, service: AccessService::Vehicle, primary: false },
+                PlacedTie { id: "a_first".into(), point: Vec2::new(2.0, 2.0), facing: Vec2::X, service: AccessService::Vehicle, primary: true },
+                PlacedTie { id: "b_second".into(), point: Vec2::new(3.0, 3.0), facing: Vec2::X, service: AccessService::Vehicle, primary: false },
+                PlacedTie { id: "walk".into(), point: Vec2::new(4.0, 4.0), facing: Vec2::X, service: AccessService::Pedestrian, primary: true },
+            ],
+            routes: vec![
+                PlacedRoute { id: "r1".into(), tie_id: "z_last".into(), target_id: "door".into(), cells: vec![] },
+                PlacedRoute { id: "r2".into(), tie_id: "a_first".into(), target_id: "door".into(), cells: vec![] },
+                PlacedRoute { id: "r3".into(), tie_id: "b_second".into(), target_id: "door".into(), cells: vec![] },
+            ],
+            pads: vec![],
+            reserved_open_tiles: vec![],
+        };
+        let paths = authored_service_paths(&access);
+        // Pedestrian ties are skipped; vehicle ties resolve primary-first, then by id.
+        assert_eq!(paths.len(), 3, "{paths:?}");
+        assert_eq!(paths[0].waypoints[0], Vec2::new(2.5, 2.5), "primary tie leads");
+        assert_eq!(paths[1].waypoints[0], Vec2::new(3.5, 3.5), "then id order");
+        assert_eq!(paths[2].waypoints[0], Vec2::new(1.5, 1.5));
+    }
 
     fn rect(x0: i32, z0: i32, w: i32, d: i32) -> Vec<IVec2> {
         (z0..z0 + d).flat_map(|z| (x0..x0 + w).map(move |x| IVec2::new(x, z))).collect()

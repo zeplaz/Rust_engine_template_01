@@ -130,7 +130,7 @@ pub fn evaluate_site_placement_in_world(
     overlays: &Query<&ChunkStrategicOverlay>,
     ctx: PlacementWorldContext<'_>,
 ) -> SitePlacementValidation {
-    ctx.evaluate_placement(origin, footprint, overlays, None)
+    ctx.evaluate_placement(origin, footprint, Some(overlays), None)
 }
 
 impl PlacementWorldContext<'_> {
@@ -140,7 +140,7 @@ impl PlacementWorldContext<'_> {
         self,
         origin: BuildSiteTile,
         footprint: FootprintTiles,
-        overlays: &Query<&ChunkStrategicOverlay>,
+        overlays: Option<&Query<&ChunkStrategicOverlay>>,
         placement: Option<&super::parametric::CommittedPlacementSnapshot>,
     ) -> SitePlacementValidation {
         let cells = placement.map(|snapshot| {
@@ -164,7 +164,7 @@ impl PlacementWorldContext<'_> {
 fn evaluate_cells(
     origin: BuildSiteTile,
     footprint: FootprintTiles,
-    overlays: &Query<&ChunkStrategicOverlay>,
+    overlays: Option<&Query<&ChunkStrategicOverlay>>,
     ctx: PlacementWorldContext<'_>,
     cells: Option<&[IVec2]>,
 ) -> SitePlacementValidation {
@@ -206,18 +206,21 @@ fn evaluate_cells(
         }
     }
 
-    let sample = sample_network_flow_at_world_tile(
-        overlays,
-        IVec2::new(origin.x as i32, origin.z as i32),
-    );
-    let activity = sample.power_flow.abs()
-        + sample.logistics_flow.abs()
-        + sample.control_pressure.abs()
-        + sample.visibility.abs();
-    if activity > 1e-4 {
-        v.logistics_score = sample.logistics_flow.clamp(0.0, 1.0);
-        if sample.logistics_flow < 0.05 {
-            v.warnings.push("sparse_logistics_reach".into());
+    // Scripted requests only need the gates. Overlay flow affects preview scores and warnings.
+    if let Some(overlays) = overlays {
+        let sample = sample_network_flow_at_world_tile(
+            overlays,
+            IVec2::new(origin.x as i32, origin.z as i32),
+        );
+        let activity = sample.power_flow.abs()
+            + sample.logistics_flow.abs()
+            + sample.control_pressure.abs()
+            + sample.visibility.abs();
+        if activity > 1e-4 {
+            v.logistics_score = sample.logistics_flow.clamp(0.0, 1.0);
+            if sample.logistics_flow < 0.05 {
+                v.warnings.push("sparse_logistics_reach".into());
+            }
         }
     }
     v.allows_commit = v.valid && v.errors.is_empty();
@@ -466,5 +469,50 @@ mod placement_tests {
             ctx.road_access_tiles = 1;
             assert_eq!(road_access_ok(origin, bounds, ctx, Some(&cells)), Some(true), "turn {turns} wing {wing:?}");
         }
+    }
+
+    /// ART-PLACE G3 (AI terrain/road policy): the full evaluation entry point the AI and
+    /// checked-commit funnels use resolves the authored mask before scoring road access. A road
+    /// that reaches only the bounding box of a sparse footprint must not fabricate a connection.
+    #[test]
+    fn evaluate_placement_uses_the_mask_not_the_bounding_box_for_roads() {
+        use crate::construction::{
+            parametric_placement_snapshot, BuildingFamily, CorridorKind, CorridorNetwork,
+            CorridorSegment, FootprintMatrix,
+        };
+        use crate::infrastructure::RoadTier;
+        // L wing (3x3): z0 X.. z1 X.. z2 XXX. The empty inner corner is local (2,0) -> (42,40).
+        let l = FootprintMatrix { width: 3, depth: 3, cells: vec![1, 0, 0, 1, 0, 0, 1, 1, 1] };
+        let origin = BuildSiteTile { x: 40, z: 40 };
+        let bounds = FootprintTiles { width: 3, depth: 3 };
+        let snap = parametric_placement_snapshot(&l, BuildingFamily::Industry, origin, 0, false, None);
+        let road = |tile: IVec2| {
+            let mut net = CorridorNetwork::default();
+            net.segments.push(CorridorSegment {
+                id: 1,
+                kind: CorridorKind::Road { tier: RoadTier::default(), lanes: 2 },
+                nodes: vec![BuildSiteTile { x: tile.x as u32, z: tile.y as u32 }],
+                bridge_pref: None,
+                charged: false,
+                owner_slot: 0,
+            });
+            net
+        };
+        // A road just beyond the empty corner reaches the 3x3 rectangle but not the wing.
+        let outward = IVec2::new(43, 39);
+        let outward_road = road(outward);
+        let mut far = PlacementWorldContext::with_world(None, Some(&outward_road));
+        far.road_access_tiles = 1;
+        // Without a placement the bounding box would claim the road (the fabricated connection).
+        assert!(far.evaluate_placement(origin, bounds, None, None).allows_commit);
+        // With the resolved mask the same road is unreachable, so the report rejects clearly.
+        let report = far.evaluate_placement(origin, bounds, None, Some(&snap));
+        assert!(!report.allows_commit, "{report:?}");
+        assert!(report.errors.iter().any(|e| e == "network_access"), "{report:?}");
+        // A road along the occupied wing still passes.
+        let near_road = road(IVec2::new(39, 42));
+        let mut near = PlacementWorldContext::with_world(None, Some(&near_road));
+        near.road_access_tiles = 1;
+        assert!(near.evaluate_placement(origin, bounds, None, Some(&snap)).allows_commit);
     }
 }

@@ -14,6 +14,7 @@ use super::corridor_tool::{
     StretchCheck, StretchVerdict,
 };
 use super::terrain_conform::{live_height_grid_ready, sample_height_norm};
+use super::site_staging::{AuthoredServicePath, service_path_usable};
 use super::ConstructionPlanQueue;
 use crate::infrastructure::RoadTier;
 use crate::systems::sim_control::SimStepClock;
@@ -125,9 +126,19 @@ pub struct CorridorLinkIntent {
     /// Door approach tiles of a Studio site with painted doors, primary first. A blocked driveway
     /// retries from these only. Empty = legacy box-edge retarget.
     pub painted_approaches: Vec<Vec2>,
+    /// Authored driveways use service paths and exact road nodes for their endpoints.
+    pub authored: Option<AuthoredDriveway>,
     /// How the last queued route was found when the intent's own tier had none
     /// (e.g. "Dirt road", "switchback"). `None` = own tier, direct or lateral via.
     pub route_note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthoredDriveway {
+    pub paths: Vec<AuthoredServicePath>,
+    pub blocked: HashSet<IVec2>,
+    pub reserved: HashSet<IVec2>,
+    pub selected: Option<usize>,
 }
 
 /// Player / AI / scenario ask for a continuous corridor between two points.
@@ -168,6 +179,14 @@ pub enum CorridorLinkCommand {
         to: Vec2,
         /// Studio door approach tiles, primary first; depot and legacy callers leave this empty.
         painted_approaches: Vec<Vec2>,
+    },
+    AuthoredDriveway {
+        owner_slot: u8,
+        site_id: u64,
+        footprint: (Vec2, Vec2),
+        paths: Vec<AuthoredServicePath>,
+        blocked: HashSet<IVec2>,
+        reserved: HashSet<IVec2>,
     },
 }
 
@@ -492,6 +511,9 @@ pub fn attempt_link_commit(
     water_m: &dyn Fn(IVec2) -> f32,
     map_tiles: UVec2,
 ) -> u32 {
+    if intent.authored.is_some() {
+        return attempt_authored_driveway(intent, network, queue, ground_m, water_m, map_tiles);
+    }
     let reach = intent.reach_tiles;
     // Use prior attempt count (tick increments only on no-progress passes).
     let start = if intent.attempts > 0 || intent.last_queued > 0 {
@@ -575,6 +597,81 @@ pub fn attempt_link_commit(
         intent.pending_spans.clear();
         return 0;
     };
+    record_link_path(intent, network, queue, ground_m, water_m, map_tiles, path, kind, note)
+}
+
+fn attempt_authored_driveway(
+    intent: &mut CorridorLinkIntent,
+    network: &CorridorNetwork,
+    queue: &mut ConstructionPlanQueue,
+    ground: &dyn Fn(Vec2) -> f32,
+    water: &dyn Fn(IVec2) -> f32,
+    map: UVec2,
+) -> u32 {
+    use super::driveway::{access_path_clear, authored_road_candidates, DRIVEWAY_MAX_TILES};
+    let authored = intent.authored.as_mut().expect("authored driveway");
+    let blocked = |t: IVec2| t.cmplt(IVec2::ZERO).any()
+        || t.x >= map.x as i32 || t.y >= map.y as i32 || authored.blocked.contains(&t);
+    let dry = |t: IVec2| blocked(t) || water(t) >= crate::systems::water::WET_DEPTH_M;
+    let road_blocked = |t: IVec2| blocked(t) || authored.reserved.contains(&t);
+    let route_ground = |p: Vec2| ground(p) + if road_blocked(p.floor().as_ivec2()) { SITE_KEEP_OUT_RISE_M } else { 0.0 };
+    for (index, service) in authored.paths.iter().enumerate() {
+        if !service_path_usable(service, dry, ground) {
+            continue;
+        }
+        let from = service.waypoints[0];
+        for to in authored_road_candidates(from, service.facing, network) {
+            if from == to {
+                intent.from = from;
+                intent.to = to;
+                authored.selected = Some(index);
+                intent.gaps.clear();
+                return 0;
+            }
+            let route = route_ladder(from, to, intent.kind, intent.attempts, &mut |vias, kind| {
+                let mut path = build_link_path(from, to, vias, kind, &route_ground, water, network, map)?;
+                for p in &mut path {
+                    *p = p.floor() + Vec2::splat(0.5);
+                }
+                path.dedup();
+                let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
+                let first = path.get(1)?;
+                (length <= DRIVEWAY_MAX_TILES && (*first - from).dot(service.facing) >= 0.0
+                    && access_path_clear(&path, road_blocked)
+                    && check_corridor_path(&path, kind, ground, water, network, map)
+                        .iter().all(|check| check.verdict.buildable())).then_some(path)
+            });
+            if let Some((path, kind, note)) = route {
+                intent.from = from;
+                intent.to = to;
+                authored.selected = Some(index);
+                return record_link_path(intent, network, queue, ground, water, map, path, kind, note);
+            }
+        }
+    }
+    authored.selected = None;
+    intent.gaps = vec![LinkGap {
+        reason: "no usable vehicle tie reaches a road".into(),
+        a: intent.from.to_array(),
+        b: intent.to.to_array(),
+    }];
+    intent.last_queued = 0;
+    intent.pending_spans.clear();
+    0
+}
+
+fn record_link_path(
+    intent: &mut CorridorLinkIntent,
+    network: &CorridorNetwork,
+    queue: &mut ConstructionPlanQueue,
+    ground_m: &dyn Fn(Vec2) -> f32,
+    water_m: &dyn Fn(IVec2) -> f32,
+    map_tiles: UVec2,
+    path: Vec<Vec2>,
+    kind: CorridorToolKind,
+    note: Option<String>,
+) -> u32 {
+    let start = path[0];
     intent.route_note = note;
     let checks = check_corridor_path(&path, kind, ground_m, water_m, network, map_tiles);
     intent.gaps = gaps_from_checks(&checks)
@@ -689,7 +786,11 @@ fn pending_spans_outstanding(intent: &CorridorLinkIntent, network: &CorridorNetw
 }
 
 fn refresh_intent_connection(intent: &mut CorridorLinkIntent, network: &CorridorNetwork, bridges: Option<&BridgeBook>) {
-    let linked = corridor_ends_linked(
+    let authored_contact = intent.authored.as_ref().is_none_or(|a| {
+        a.selected.is_some() && super::driveway::road_junctions(network).any(|p| p == intent.from)
+            && super::driveway::road_junctions(network).any(|p| p == intent.to)
+    });
+    let linked = authored_contact && corridor_ends_linked(
         network,
         intent.from,
         intent.to,
@@ -761,7 +862,7 @@ fn bind_pending_segments(intent: &mut CorridorLinkIntent, network: &CorridorNetw
 /// Enqueue a new intent (dedupe same owner/kind/ends).
 pub fn enqueue_link_request(book: &mut CorridorLinkBook, req: CorridorLinkRequest) -> u64 {
     let hit = book.intents.iter().position(|i| {
-        i.owner_slot == req.owner_slot
+        i.authored.is_none() && i.owner_slot == req.owner_slot
             && i.kind == req.kind
             && i.from.distance(req.from) < 1.0
             && i.to.distance(req.to) < 1.0
@@ -800,6 +901,7 @@ pub fn enqueue_link_request(book: &mut CorridorLinkBook, req: CorridorLinkReques
         driveway_site: None,
         driveway_box: None,
         painted_approaches: Vec::new(),
+        authored: None,
         route_note: None,
     });
     book.bump();
@@ -882,6 +984,30 @@ pub fn apply_link_command(book: &mut CorridorLinkBook, cmd: CorridorLinkCommand)
         }
         CorridorLinkCommand::Driveway { owner_slot, site_id, footprint, kind, from, to, painted_approaches } => {
             enqueue_driveway(book, owner_slot, site_id, footprint, kind, from, to, painted_approaches);
+        }
+        CorridorLinkCommand::AuthoredDriveway { owner_slot, site_id, footprint, paths, blocked, reserved } => {
+            let data = AuthoredDriveway { paths, blocked, reserved, selected: None };
+            if let Some(intent) = book.intents.iter_mut().find(|i| i.driveway_site == Some(site_id)) {
+                if intent.authored.as_ref().is_some_and(|old| old.paths == data.paths && old.blocked == data.blocked && old.reserved == data.reserved) {
+                    return;
+                }
+                intent.authored = Some(data);
+                intent.reach_tiles = 0.0;
+                intent.phase = LinkPhase::Open;
+                intent.attempts = 0;
+                intent.pending_spans.clear();
+                intent.last_queued = 0;
+                intent.connected = false;
+                intent.gaps.clear();
+                book.bump();
+                return;
+            }
+            let from = data.paths.first().map_or(footprint.0, |path| path.waypoints[0]);
+            let id = enqueue_driveway(book, owner_slot, site_id, footprint, LinkKind::Road(super::driveway::DRIVEWAY_TIER), from, from, Vec::new());
+            if let Some(intent) = book.intents.iter_mut().find(|i| i.id == id) {
+                intent.authored = Some(data);
+                intent.reach_tiles = 0.0;
+            }
         }
     }
 }
@@ -1068,6 +1194,11 @@ pub fn rearm_corridor_links_on_loss_system(
     let mut changed = false;
     for intent in &mut book.intents {
         let was = intent.phase;
+        if network.is_changed() && intent.authored.is_some() && was == LinkPhase::Failed {
+            intent.phase = LinkPhase::Open;
+            intent.attempts = 0;
+            changed = true;
+        }
         // Drop segment ids that no longer exist.
         intent.segment_ids.retain(|id| network.segment(*id).is_some());
         refresh_intent_connection(intent, &network, bridges);
@@ -1206,6 +1337,7 @@ mod tests {
             driveway_site: None,
             driveway_box: None,
             painted_approaches: Vec::new(),
+            authored: None,
             route_note: None,
         };
         refresh_intent_connection(&mut intent, &CorridorNetwork::default(), None);

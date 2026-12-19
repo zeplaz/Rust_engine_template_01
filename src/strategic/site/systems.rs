@@ -82,6 +82,7 @@ pub fn commit_construction_site_system(
     settlement: SiteCommitSettlement,
     entrances: Option<Res<crate::construction::studio_entrance::StudioEntrances>>,
     ruins: Option<Res<crate::construction::ruin::RuinBook>>,
+    corridors: Option<Res<crate::construction::CorridorNetwork>>,
 ) {
     let SiteCommitBooks {
         mut book,
@@ -133,31 +134,38 @@ pub fn commit_construction_site_system(
             );
             continue;
         }
-        let placed_doors = ev.catalog_id.as_ref().and_then(|cid| {
-            let key = crate::construction::building_definitions::studio_package_id(cid);
-            let layout = entrances.as_ref().and_then(|book| book.0.get(key))?;
-            let (turns, mirror) = ev
-                .placement
-                .as_ref()
-                .map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
-            layout.placed(ev.origin, ev.footprint, turns, mirror)
-        });
-        if let Some(book) = door_approaches.as_ref() {
-            let own = placed_doors
-                .as_ref()
-                .map(crate::construction::studio_entrance::SiteEntrances::approach_tiles)
-                .unwrap_or_default();
-            if book.placement_blocked(&tiles, ev.site_id.0, &own, |tile| {
-                occupation_book
-                    .as_ref()
-                    .is_some_and(|occ| occ.weight_at(tile) > 0.001)
-            }) {
+        let (turns, mirror) = ev.placement.as_ref()
+            .map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
+        let access = match crate::construction::resolve_site_access(
+            entrances.as_deref(),
+            ev.catalog_id.as_deref(),
+            ev.origin,
+            ev.footprint,
+            turns,
+            mirror,
+            &tiles,
+        ) {
+            Ok(access) => access,
+            Err(error) => {
                 warn!(
-                    "commit_construction_site: door approach blocked at {:?}",
-                    ev.origin
+                    "commit_construction_site: {error} at {:?} ({:?})",
+                    ev.origin, ev.catalog_id,
                 );
                 continue;
             }
+        };
+        if let Some(error) = access.conflict(
+            &tiles,
+            ev.site_id.0,
+            door_approaches.as_deref(),
+            occupation_book.as_deref(),
+            corridors.as_deref(),
+        ) {
+            warn!(
+                "commit_construction_site: {error} at {:?} ({:?})",
+                ev.origin, ev.catalog_id,
+            );
+            continue;
         }
         if water.available()
             && crate::construction::land_building_blocked_on_water(
@@ -292,9 +300,9 @@ pub fn commit_construction_site_system(
             SiteConstructionRate::default(),
             emitter,
         ));
-        if let Some(doors) = placed_doors {
+        if let Some(doors) = access.entrances {
             if let Some(book) = door_approaches.as_mut() {
-                book.reserve(id.0, doors.approach_tiles());
+                book.reserve(id.0, access.reserved_tiles);
             }
             entity.insert(doors);
         }
@@ -453,6 +461,110 @@ mod studio_frontage_tests {
     const CID: &str = "studio_refinery_test";
     const ORIGIN: BuildSiteTile = BuildSiteTile { x: 50, z: 50 };
 
+    #[test]
+    fn authored_access_reserves_only_open_tiles_across_commit_demolish_and_restore() {
+        use crate::construction::studio_entrance::DoorApproachBook;
+        use bevy::ecs::system::SystemState;
+
+        let plan = serde_json::json!({
+            "width": 12, "depth": 8, "cells": [{"x": 0, "y": 0}],
+            "access": {"version": 1, "lot": [0, 0, 12, 8],
+                "doors": [], "ties": [], "routes": [], "pads": [],
+                "reserved_open": [[1, 1], [5, 1], [9, 5]]}
+        });
+        // Tile (0,0) has structure, (1,0) has equipment and (2,1) is fully open.
+        let mask = FootprintMatrix { width: 3, depth: 2, cells: vec![1, 1, 0, 0, 0, 0] };
+        let expected = [
+            [(2, 1), (0, 2), (0, 0), (1, 0)],
+            [(0, 1), (0, 0), (2, 0), (1, 2)],
+        ];
+        for mirror in [false, true] {
+            for turns in 0..4u8 {
+                let mut entrances = StudioEntrances::default();
+                entrances.0.insert(CID.into(), DoorLayout::parse(plan.clone()).unwrap());
+                let mut app = App::new();
+                app.init_resource::<SiteConstructionBook>()
+                    .init_resource::<SiteIdIssuer>()
+                    .init_resource::<TileOccupationBook>()
+                    .init_resource::<DoorApproachBook>()
+                    .insert_resource(entrances)
+                    .add_message::<CommitConstructionSiteEvent>()
+                    .add_systems(Update, commit_construction_site_system);
+                let (width, depth) = if turns % 2 == 0 { (3, 2) } else { (2, 3) };
+                let footprint = FootprintTiles { width, depth };
+                let placement = parametric_placement_snapshot(
+                    &mask, BuildingFamily::Industry, ORIGIN, turns, mirror, None,
+                );
+                let occupied: Vec<_> = placement.weights.iter().map(|&(tile, _)| tile).collect();
+                let (x, z) = expected[mirror as usize][usize::from(turns)];
+                let court = IVec2::new(ORIGIN.x as i32 + x, ORIGIN.z as i32 + z);
+                let preview = crate::construction::resolve_site_access(
+                    Some(app.world().resource::<StudioEntrances>()),
+                    Some(CID), ORIGIN, footprint, turns, mirror, &occupied,
+                ).unwrap();
+                assert_eq!(preview.reserved_tiles, [court]);
+                let mut road = CorridorNetwork::default();
+                road.add_segment(CorridorKind::Road { tier: RoadTier::Gravel, lanes: 1 },
+                    BuildSiteTile { x: court.x as u32 - 1, z: court.y as u32 },
+                    BuildSiteTile { x: court.x as u32 + 1, z: court.y as u32 },
+                ).expect("road crosses intended reservation");
+                assert!(preview.conflict(&occupied, 0,
+                    Some(app.world().resource::<DoorApproachBook>()), None, Some(&road),
+                ).is_some());
+
+                let event = CommitConstructionSiteEvent {
+                    site_id: SiteId::UNASSIGNED,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: SiteArchetype::Factory,
+                    origin: ORIGIN,
+                    footprint,
+                    layer: LayerType::Surface,
+                    catalog_id: Some(CID.into()),
+                    placement: Some(placement),
+                    start_built: false,
+                    package_revision: 0,
+                    recall_from: None,
+                    recall_reason: None,
+                    equipment_state: None,
+                };
+                app.insert_resource(road);
+                app.world_mut().write_message(event.clone());
+                app.update();
+                assert!(app.world().resource::<SiteConstructionBook>().by_site.is_empty());
+                assert!(app.world().resource::<DoorApproachBook>().reserved_by(court).is_none());
+                let _ = app.world_mut().remove_resource::<CorridorNetwork>();
+
+                app.world_mut().write_message(event.clone());
+                app.update();
+                let reservation = app.world().resource::<DoorApproachBook>();
+                let site = reservation.reserved_by(court).expect("court reserved");
+                assert!(occupied.iter().all(|&tile| reservation.reserved_by(tile).is_none()));
+                assert_eq!(app.world().resource::<TileOccupationBook>().weight_at(court), 0.0);
+
+                let world = app.world_mut();
+                type Sites<'w, 's> = Query<'w, 's, (
+                    Entity, &'static ConstructionSite, &'static PlannedSite,
+                    &'static SiteFootprint, Option<&'static BuildingDefinitionRef>,
+                )>;
+                let mut state: SystemState<(Commands, Sites, ResMut<TileOccupationBook>)> =
+                    SystemState::new(world);
+                let (mut commands, sites, mut occupation) = state.get_mut(world).unwrap();
+                let tile = occupied[0];
+                let (count, mut restored) = crate::construction::execute_demolish_at_tile(
+                    &mut commands, BuildSiteTile { x: tile.x as u32, z: tile.y as u32 },
+                    &sites, Some(&mut *occupation), None, false, None,
+                    crate::construction::destruction::DestroyCause::PlayerDemolish,
+                );
+                assert_eq!(count, 1);
+                state.apply(world);
+                assert!(world.resource::<DoorApproachBook>().reserved_by(court).is_none());
+                world.write_message(restored.pop().expect("site restore event"));
+                app.update();
+                assert_eq!(app.world().resource::<DoorApproachBook>().reserved_by(court), Some(site));
+            }
+        }
+    }
+
     /// Rotated footprint, plus the world tile a single local tile `(x, z)` of the unrotated 4 x 3
     /// plan lands on under the commit transform.
     fn rotated_tile(turns: u8, x: u32, z: u32) -> IVec2 {
@@ -548,7 +660,7 @@ mod studio_frontage_tests {
                 assert!((mid - tile).perp_dot(facing).abs() < 0.5, "turns {turns}: {span:?} off tile {tile}");
             }
             // Approach: the tile just outside the primary (bay 5) door.
-            let approach = doors.approach();
+            let approach = doors.approach().expect("primary legacy door approach");
             let painted = doors.approaches();
             assert_eq!(painted.len(), 2, "turns {turns}: one approach per door span");
             assert_eq!(approach, rotated_tile(turns, 1, 2).as_vec2() + Vec2::splat(0.5) + facing, "turns {turns}");

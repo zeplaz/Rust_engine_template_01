@@ -50,7 +50,10 @@ pub struct VoxelColumnRequest {
     pub weight: f32,
 }
 
-/// Max floors painted as stacked quads (readability / Ebbtide LOD band).
+/// Max floors painted as stacked quads (readability / Ebbtide LOD band). This caps the footprint
+/// massing derive ([`derive_massing_floors`]) and the ghost / water / tool-preview paths. A
+/// *placed* Studio package lifts separately to 12 storeys (`PACKAGE_FLOORS_MAX`, SEI-2) in
+/// `render/pixel_world/layers.rs::site_vertical_extent`, so package heights are not clamped here.
 pub const MASSING_FLOORS_MAX: u8 = 4;
 
 /// Below this screen px/tile, massing collapses to floors=1 (footprint grid read).

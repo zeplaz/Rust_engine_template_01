@@ -6,6 +6,7 @@
 //! turns it into an intent and builds it through the plan queue like any other link.
 
 use bevy::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 use super::corridor_link::{CorridorLinkCommand, LinkKind};
 use super::corridor_network::CorridorNetwork;
@@ -13,8 +14,10 @@ use crate::economy::logistics::orders::FactionSlot;
 use crate::infrastructure::RoadTier;
 use crate::strategic::{
     BuildSiteTile, ConstructionSite, FootprintTiles, PlannedSite, SiteArchetype,
-    SiteConstructionPhase,
+    SiteConstructionPhase, SiteFootprint,
 };
+use super::site_staging::{authored_service_paths, SiteStagingArea};
+use super::studio_entrance::SiteEntrances;
 
 /// Farthest road (tiles) a driveway is laid to. Matches the trucks' off-road reach; farther
 /// than this the building needs a real road (player / AI decision), not a driveway.
@@ -43,6 +46,118 @@ fn box_distance(p: Vec2, lo: Vec2, hi: Vec2) -> f32 {
 
 fn tile_centre(p: Vec2) -> Vec2 {
     p.floor() + Vec2::splat(0.5)
+}
+
+/// Junctions on ordinary roads. Using existing nodes gives the corridor builder a shared
+/// graph endpoint even on a diagonal span.
+pub(super) fn road_junctions(network: &CorridorNetwork) -> impl Iterator<Item = Vec2> + '_ {
+    network.segments.iter()
+        .filter(|s| !s.kind.is_rail() && !s.kind.limited_access())
+        .flat_map(|s| s.nodes.iter().map(|n| Vec2::new(n.x as f32 + 0.5, n.z as f32 + 0.5)))
+}
+
+/// Connected road components: each ordinary-road node tile maps to the node count of its connected
+/// component. A driveway that joins an isolated fragment strands trucks on a stub that reaches
+/// nowhere, so candidates are bounded to the usable (largest) connected network instead of any
+/// road within a Euclidean radius.
+fn road_component_sizes(network: &CorridorNetwork) -> HashMap<(u32, u32), usize> {
+    let mut adj: HashMap<(u32, u32), Vec<(u32, u32)>> = HashMap::new();
+    for (_, a, b) in network.road_spans().filter(|(s, _, _)| !s.kind.limited_access()) {
+        adj.entry((a.x, a.z)).or_default().push((b.x, b.z));
+        adj.entry((b.x, b.z)).or_default().push((a.x, a.z));
+    }
+    let mut sizes: HashMap<(u32, u32), usize> = HashMap::new();
+    let mut seen: HashSet<(u32, u32)> = HashSet::new();
+    for &start in adj.keys() {
+        if seen.contains(&start) {
+            continue;
+        }
+        let mut component = Vec::new();
+        let mut stack = vec![start];
+        seen.insert(start);
+        while let Some(node) = stack.pop() {
+            component.push(node);
+            for &next in adj.get(&node).into_iter().flatten() {
+                if seen.insert(next) {
+                    stack.push(next);
+                }
+            }
+        }
+        let size = component.len();
+        for node in component {
+            sizes.insert(node, size);
+        }
+    }
+    sizes
+}
+
+/// Ordinary-road node tiles on the largest connected component: the usable network a driveway must
+/// join. When every road is one connected graph (the normal case) this is every road node.
+fn usable_road_nodes(network: &CorridorNetwork) -> HashSet<(u32, u32)> {
+    let sizes = road_component_sizes(network);
+    let main = sizes.values().copied().max().unwrap_or(0);
+    sizes.into_iter().filter(|&(_, size)| size == main).map(|(node, _)| node).collect()
+}
+
+/// The ordinary-road node tile nearest `p` (a point on a road span), for mapping a candidate road
+/// point back to its connected component.
+fn nearest_road_node_tile(network: &CorridorNetwork, p: Vec2) -> Option<(u32, u32)> {
+    network
+        .road_spans()
+        .filter(|(s, _, _)| !s.kind.limited_access())
+        .flat_map(|(_, a, b)| [a, b])
+        .map(|n| {
+            let c = Vec2::new(n.x as f32 + 0.5, n.z as f32 + 0.5);
+            (c.distance_squared(p), (n.x, n.z))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, tile)| tile)
+}
+
+/// Candidate road junctions for a vehicle tie at `from` facing `facing`.
+///
+/// The search is bounded by the usable connected road network rather than a bare Euclidean radius
+/// (or a hardcoded direction): a junction is considered only when it sits on the largest connected
+/// road component (an isolated stub strands trucks), lies in front of the tie's facing, and is
+/// within the driveway's reach. The definitive bound — a legal, connected, buildable path respecting
+/// clearance, grade and right-of-way limits — is applied by the corridor owner when a candidate is
+/// committed, not by this geometry pre-filter.
+pub(super) fn authored_road_candidates(
+    from: Vec2,
+    facing: Vec2,
+    network: &CorridorNetwork,
+) -> Vec<Vec2> {
+    let usable = usable_road_nodes(network);
+    let key = |p: Vec2| (p.x.floor() as u32, p.y.floor() as u32);
+    let mut roads: Vec<_> = road_junctions(network)
+        .filter(|&road| {
+            (road - from).dot(facing) >= 0.0
+                && usable.contains(&key(road))
+                && from.distance(road) <= DRIVEWAY_MAX_TILES
+        })
+        .collect();
+    roads.sort_unstable_by(|a, b| {
+        from.distance_squared(*a).total_cmp(&from.distance_squared(*b))
+            .then_with(|| a.y.total_cmp(&b.y)).then_with(|| a.x.total_cmp(&b.x))
+    });
+    roads.dedup();
+    roads
+}
+
+/// Test every tile crossed by the polyline, including cells entered between samples.
+pub(super) fn access_path_clear(path: &[Vec2], blocked: impl Fn(IVec2) -> bool) -> bool {
+    if path.iter().any(|p| blocked(p.floor().as_ivec2())) {
+        return false;
+    }
+    path.windows(2).all(|w| {
+        let lo = w[0].min(w[1]).floor().as_ivec2();
+        let hi = w[0].max(w[1]).floor().as_ivec2();
+        (lo.y..=hi.y).all(|y| (lo.x..=hi.x).all(|x| {
+            let cell = IVec2::new(x, y);
+            let edge = cell.as_vec2();
+            !blocked(cell) || !segment_intersects_box(w[0], w[1], edge + Vec2::splat(1e-5), edge + Vec2::splat(1.0 - 1e-5))
+        }))
+    })
 }
 
 /// Footprint box `[lo, hi]` in tile units for a site at `origin`.
@@ -109,7 +224,10 @@ pub fn driveway_alternatives(lo: Vec2, hi: Vec2, network: &CorridorNetwork, n: u
 /// segment running along an edge or starting on it does not count).
 #[must_use]
 pub fn segment_crosses_box(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> bool {
-    let (lo, hi) = (lo + Vec2::splat(0.05), hi - Vec2::splat(0.05));
+    segment_intersects_box(a, b, lo + Vec2::splat(0.05), hi - Vec2::splat(0.05))
+}
+
+fn segment_intersects_box(a: Vec2, b: Vec2, lo: Vec2, hi: Vec2) -> bool {
     let d = b - a;
     let (mut t0, mut t1) = (0.0f32, 1.0f32);
     for (p, dp, l, h) in [(a.x, d.x, lo.x, hi.x), (a.y, d.y, lo.y, hi.y)] {
@@ -144,11 +262,18 @@ pub fn door_driveway_candidates(
     network: &CorridorNetwork,
     current: (Vec2, Vec2),
 ) -> Vec<(Vec2, Vec2)> {
+    let usable = usable_road_nodes(network);
     let mut out = Vec::new();
     for &from in approaches {
-        for (d, p) in nearest_road_points(from, from, network).into_iter().take(4) {
+        let mut kept = 0;
+        for (d, p) in nearest_road_points(from, from, network) {
             if d > DRIVEWAY_MAX_TILES {
                 break;
+            }
+            // Bound by the usable connected road network: a point on an isolated fragment is not
+            // a road trucks can reach the rest of the map through.
+            if nearest_road_node_tile(network, p).is_none_or(|n| !usable.contains(&n)) {
+                continue;
             }
             let to = tile_centre(p);
             let same = from.distance(current.0) < 0.5 && to.distance(current.1) < 1.0;
@@ -156,6 +281,10 @@ pub fn door_driveway_candidates(
                 continue;
             }
             out.push((from, to));
+            kept += 1;
+            if kept >= 4 {
+                break;
+            }
         }
     }
     out
@@ -200,30 +329,57 @@ pub fn archetype_takes_driveway(a: SiteArchetype) -> bool {
 /// `pending` and is re-checked whenever the road network changes. Structures that stand at map
 /// start (`Operational` on commit) keep the map's own roads.
 pub fn queue_driveways_for_new_sites_system(
-    added: Query<Entity, Added<PlannedSite>>,
+    added: Query<Entity, Or<(Added<PlannedSite>, Changed<SiteEntrances>)>>,
     sites: Query<(&PlannedSite, &ConstructionSite, Option<&super::studio_entrance::SiteEntrances>)>,
     slots: Query<&FactionSlot>,
     network: Res<CorridorNetwork>,
     mut out: MessageWriter<CorridorLinkCommand>,
     mut pending: Local<Vec<Entity>>,
+    geometry: Query<(Entity, Option<&SiteFootprint>, Option<&SiteEntrances>, Option<&SiteStagingArea>),
+        Or<(With<SiteFootprint>, With<SiteEntrances>, With<SiteStagingArea>)>>,
 ) {
     let before = pending.len();
     for e in &added {
-        let Ok((planned, site, _)) = sites.get(e) else { continue };
-        if site.phase != SiteConstructionPhase::Operational && archetype_takes_driveway(planned.archetype) {
+        let Ok((planned, site, entrances)) = sites.get(e) else { continue };
+        if (site.phase != SiteConstructionPhase::Operational || entrances.and_then(SiteEntrances::authored_access).is_some())
+            && archetype_takes_driveway(planned.archetype) && !pending.contains(&e) {
             pending.push(e);
         }
     }
-    if pending.len() == before && !network.is_changed() {
+    if pending.len() == before && added.is_empty() && !network.is_changed() {
         return;
     }
     pending.retain(|&e| {
         let Ok((planned, site, doors)) = sites.get(e) else {
             return false; // demolished / gone
         };
+        if let Some(access) = doors.and_then(SiteEntrances::authored_access) {
+            let mut blocked = HashSet::new();
+            for (other, fp, entrances, area) in &geometry {
+                if let Some(fp) = fp.filter(|fp| fp.layer == crate::strategic::LayerType::Surface) {
+                    blocked.extend(fp.tiles.iter().copied());
+                }
+                if other != e {
+                    if let Some(access) = entrances.and_then(SiteEntrances::authored_access) {
+                        blocked.extend(access.reserved_open_tiles.iter().copied());
+                    }
+                    if let Some(area) = area {
+                        blocked.extend(area.tiles.iter().copied());
+                    }
+                }
+            }
+            out.write(CorridorLinkCommand::AuthoredDriveway {
+                owner_slot: slots.get(site.owner).map_or(0, |s| s.0),
+                site_id: planned.site_id.0,
+                footprint: footprint_box(planned.origin, planned.footprint),
+                paths: authored_service_paths(access),
+                blocked,
+                reserved: access.reserved_open_tiles.iter().copied().collect(),
+            });
+            return true;
+        }
         let painted = doors.map_or_else(Vec::new, super::studio_entrance::SiteEntrances::approaches);
-        let plan = if let Some(doors) = doors {
-            let from = doors.approach();
+        let plan = if let Some(from) = doors.and_then(SiteEntrances::approach) {
             match nearest_road_points(from, from, &network).first() {
                 Some(&(d, _)) if d <= DRIVEWAY_TOUCH_TILES => DrivewayPlan::Touching,
                 Some(&(d, p)) if d <= DRIVEWAY_MAX_TILES => DrivewayPlan::Route { from, to: tile_centre(p) },
@@ -274,6 +430,212 @@ mod tests {
 
     const FP: FootprintTiles = FootprintTiles { width: 4, depth: 3 };
     const ORIGIN: BuildSiteTile = BuildSiteTile { x: 50, z: 50 };
+
+    #[test]
+    fn authored_driveway_tries_a_clear_alternative_after_a_road_arrives() {
+        use crate::construction::site_staging::AuthoredServicePath;
+        let primary = Vec2::new(60.5, 52.5);
+        let secondary = Vec2::new(48.5, 50.5);
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 1,
+            footprint: footprint_box(ORIGIN, FP),
+            paths: vec![
+                AuthoredServicePath { facing: Vec2::X, waypoints: vec![primary, primary - Vec2::X], pad_tiles: Vec::new() },
+                AuthoredServicePath { facing: Vec2::NEG_X, waypoints: vec![secondary, secondary + Vec2::X], pad_tiles: Vec::new() },
+            ],
+            blocked: HashSet::from([primary.floor().as_ivec2()]),
+            reserved: HashSet::new(),
+        });
+        let mut queue = ConstructionPlanQueue::default();
+        let flat = |_: Vec2| 100.0;
+        let dry = |_: IVec2| 0.0;
+        let map = UVec2::splat(128);
+        let intent = &mut book.intents[0];
+        let empty = CorridorNetwork::default();
+        assert_eq!(attempt_link_commit(intent, &empty, &mut queue, &flat, &dry, map), 0);
+        assert!(intent.authored.as_ref().unwrap().selected.is_none());
+        assert!(!intent.gaps.is_empty());
+
+        let net = net_with((48, 50), (35, 50));
+        assert_eq!(attempt_link_commit(intent, &net, &mut queue, &flat, &dry, map), 0);
+        assert_eq!(intent.from, secondary);
+        assert_eq!(intent.to, secondary);
+        assert_eq!(intent.authored.as_ref().unwrap().selected, Some(1));
+        assert!(intent.gaps.is_empty());
+    }
+
+    #[test]
+    fn authored_tie_connects_to_a_nearby_road() {
+        use crate::construction::site_staging::AuthoredServicePath;
+        let from = Vec2::new(50.5, 50.5);
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 2,
+            footprint: footprint_box(ORIGIN, FP),
+            paths: vec![AuthoredServicePath {
+                facing: Vec2::X,
+                waypoints: vec![from, from + Vec2::X * 0.125],
+                pad_tiles: Vec::new(),
+            }],
+            blocked: HashSet::new(),
+            reserved: HashSet::new(),
+        });
+        let mut queue = ConstructionPlanQueue::default();
+        let flat = |_: Vec2| 100.0;
+        let dry = |_: IVec2| 0.0;
+        let map = UVec2::splat(128);
+        let net = net_with((58, 50), (70, 50));
+        let intent = &mut book.intents[0];
+        let n = attempt_link_commit(intent, &net, &mut queue, &flat, &dry, map);
+        assert!(n > 0, "a tie in reach of a road queues its driveway: {:?}", intent.gaps);
+        assert_eq!(intent.authored.as_ref().unwrap().selected, Some(0));
+        assert!(intent.gaps.is_empty(), "{:?}", intent.gaps);
+        assert!((intent.to.x - 58.5).abs() < 0.01, "ends on the road junction: {}", intent.to);
+    }
+
+    #[test]
+    fn disconnected_authored_site_reports_missing_access_not_an_error() {
+        use crate::construction::site_staging::AuthoredServicePath;
+        let from = Vec2::new(50.5, 50.5);
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 3,
+            footprint: footprint_box(ORIGIN, FP),
+            paths: vec![AuthoredServicePath {
+                facing: Vec2::X,
+                waypoints: vec![from, from + Vec2::X * 0.125],
+                pad_tiles: Vec::new(),
+            }],
+            blocked: HashSet::new(),
+            reserved: HashSet::new(),
+        });
+        let mut queue = ConstructionPlanQueue::default();
+        let flat = |_: Vec2| 100.0;
+        let dry = |_: IVec2| 0.0;
+        let map = UVec2::splat(128);
+        let intent = &mut book.intents[0];
+        let n = attempt_link_commit(intent, &CorridorNetwork::default(), &mut queue, &flat, &dry, map);
+        assert_eq!(n, 0, "no road means nothing to connect to");
+        assert!(intent.authored.as_ref().unwrap().selected.is_none());
+        assert!(!intent.gaps.is_empty(), "missing access is reported, not a silent error");
+        assert!(intent.gaps[0].reason.contains("road"), "{:?}", intent.gaps);
+    }
+
+    #[test]
+    fn authored_blocked_primary_falls_back_to_an_alternative() {
+        use crate::construction::site_staging::AuthoredServicePath;
+        let primary = Vec2::new(50.5, 50.5);
+        let secondary = Vec2::new(50.5, 52.5);
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 4,
+            footprint: footprint_box(ORIGIN, FP),
+            paths: vec![
+                AuthoredServicePath { facing: Vec2::X, waypoints: vec![primary, primary + Vec2::X * 0.125], pad_tiles: Vec::new() },
+                AuthoredServicePath { facing: Vec2::NEG_X, waypoints: vec![secondary, secondary - Vec2::X * 0.125], pad_tiles: Vec::new() },
+            ],
+            blocked: HashSet::new(),
+            reserved: HashSet::new(),
+        });
+        let mut queue = ConstructionPlanQueue::default();
+        // A bank east of x=52 walls off the primary (+X) tie; the west stays flat for the secondary.
+        let bank = |p: Vec2| if p.x > 52.0 { 400.0 } else { 100.0 };
+        let dry = |_: IVec2| 0.0;
+        let map = UVec2::splat(128);
+        let net = net_with((30, 50), (70, 50));
+        let intent = &mut book.intents[0];
+        let n = attempt_link_commit(intent, &net, &mut queue, &bank, &dry, map);
+        assert!(n > 0, "{:?}", intent.gaps);
+        assert_eq!(intent.authored.as_ref().unwrap().selected, Some(1), "blocked primary retries the alternative");
+        assert_eq!(intent.from, secondary, "leaves the secondary tie");
+        assert!(intent.to.x < 50.0, "heads west, not into the bank: {}", intent.to);
+    }
+
+    #[test]
+    fn authored_tie_resolves_through_a_clear_loading_apron() {
+        use crate::construction::site_staging::AuthoredServicePath;
+        let from = Vec2::new(50.5, 50.5);
+        let apron = Vec2::new(51.5, 50.5);
+        let unload = Vec2::new(52.5, 50.5);
+        let pad_tile = unload.floor().as_ivec2();
+        let net = net_with((58, 50), (70, 50));
+        let flat = |_: Vec2| 100.0;
+        let dry = |_: IVec2| 0.0;
+        let map = UVec2::splat(128);
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 5,
+            footprint: footprint_box(ORIGIN, FP),
+            paths: vec![AuthoredServicePath {
+                facing: Vec2::X,
+                waypoints: vec![from, apron, unload],
+                pad_tiles: vec![pad_tile],
+            }],
+            blocked: HashSet::new(),
+            reserved: HashSet::new(),
+        });
+        let mut queue = ConstructionPlanQueue::default();
+        let n = attempt_link_commit(&mut book.intents[0], &net, &mut queue, &flat, &dry, map);
+        assert!(n > 0, "a clear apron reaches the loading bay and the road: {:?}", book.intents[0].gaps);
+        assert_eq!(book.intents[0].authored.as_ref().unwrap().selected, Some(0));
+        // A blocked apron tile makes the tie unusable: missing access, never a fabricated link.
+        let mut blocked_book = CorridorLinkBook::default();
+        apply_link_command(&mut blocked_book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 6,
+            footprint: footprint_box(ORIGIN, FP),
+            paths: vec![AuthoredServicePath {
+                facing: Vec2::X,
+                waypoints: vec![from, apron, unload],
+                pad_tiles: vec![pad_tile],
+            }],
+            blocked: HashSet::from([apron.floor().as_ivec2()]),
+            reserved: HashSet::new(),
+        });
+        let n = attempt_link_commit(&mut blocked_book.intents[0], &net, &mut queue, &flat, &dry, map);
+        assert_eq!(n, 0);
+        assert!(blocked_book.intents[0].authored.as_ref().unwrap().selected.is_none());
+        assert!(!blocked_book.intents[0].gaps.is_empty());
+    }
+
+    #[test]
+    fn authored_tie_prefers_the_connected_network_over_an_isolated_stub() {
+        use crate::construction::site_staging::AuthoredServicePath;
+        let from = Vec2::new(50.5, 50.5);
+        let mut book = CorridorLinkBook::default();
+        apply_link_command(&mut book, CorridorLinkCommand::AuthoredDriveway {
+            owner_slot: 0,
+            site_id: 7,
+            footprint: footprint_box(ORIGIN, FP),
+            paths: vec![AuthoredServicePath {
+                facing: Vec2::X,
+                waypoints: vec![from, from + Vec2::X * 0.125],
+                pad_tiles: Vec::new(),
+            }],
+            blocked: HashSet::new(),
+            reserved: HashSet::new(),
+        });
+        let mut queue = ConstructionPlanQueue::default();
+        let flat = |_: Vec2| 100.0;
+        let dry = |_: IVec2| 0.0;
+        let map = UVec2::splat(128);
+        let mut net = CorridorNetwork::default();
+        // An isolated stub close to the tie (in front, but a fragment trucks cannot leave).
+        net.add_segment(gravel(), BuildSiteTile { x: 52, z: 48 }, BuildSiteTile { x: 52, z: 44 }).expect("stub");
+        // The connected main network, further out.
+        net.add_segment(gravel(), BuildSiteTile { x: 58, z: 50 }, BuildSiteTile { x: 70, z: 50 }).expect("main");
+        net.add_segment(gravel(), BuildSiteTile { x: 70, z: 50 }, BuildSiteTile { x: 70, z: 80 }).expect("main 2");
+        let intent = &mut book.intents[0];
+        let n = attempt_link_commit(intent, &net, &mut queue, &flat, &dry, map);
+        assert!(n > 0, "{:?}", intent.gaps);
+        assert!((intent.to.x - 58.5).abs() < 0.01, "joins the main network, not the stub: {}", intent.to);
+    }
 
     #[test]
     fn a_driveway_moves_to_a_much_nearer_road_laid_later() {
@@ -528,7 +890,7 @@ mod tests {
             .unwrap()
             .placed(ORIGIN, FP, 0, false)
             .expect("4 x 3 tiles at turn 0");
-        let approach = doors.approach();
+        let approach = doors.approach().expect("legacy door");
         let mut app = App::new();
         app.add_message::<CorridorLinkCommand>()
             .insert_resource(net)
