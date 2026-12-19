@@ -82,7 +82,8 @@ pub use district::{
 pub use execute::{
     approve_all_growth_proposals_into_pending, approve_growth_proposal_into_pending,
     commit_growth_pending_to_funnel_system, commit_top_district_growth,
-    enqueue_approved_growth_proposal, growth_pending_commit_event, growth_site_at_town_center, growth_sites_for_towns,
+    enqueue_approved_growth_proposal, growth_catalog_snapshot, growth_pending_commit_event,
+    growth_site_at_town_center, growth_sites_for_towns,
     enqueue_generated_town_growth_once_system, enqueue_second_town_growth,
     enqueue_second_town_growth_system, enqueue_settlement_roads_once_system,
     enqueue_town_growth_once, TownRoadSkeletonGate,

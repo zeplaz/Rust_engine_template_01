@@ -14,8 +14,8 @@
 
 use bevy::prelude::IVec2;
 
-use crate::construction::BuildingDefinitionRegistry;
-use crate::strategic::SiteArchetype;
+use crate::construction::{parametric_placement_snapshot, BuildingDefinitionRegistry};
+use crate::strategic::{BuildSiteTile, CommittedPlacementSnapshot, SiteArchetype};
 use crate::economy::logistics::orders::construction_demand::CONSTRUCTION_MATERIALS;
 use crate::economy::logistics::orders::plant_demand::is_cargo_tag;
 use crate::economy::logistics::orders::{
@@ -287,6 +287,48 @@ pub fn choose_origin(
     best
 }
 
+/// Resolve a catalog row's authored occupancy mask into the same committed placement snapshot a
+/// player placement builds, so the AI scores and reserves the exact occupied cells (a courtyard,
+/// L, or hollow stays open) instead of the bounding-box broad phase. `None` when the catalog id is
+/// absent or the registry is unavailable; callers fall back to the legacy rectangle.
+#[must_use]
+pub fn catalog_placement_snapshot(
+    registry: Option<&BuildingDefinitionRegistry>,
+    catalog_id: &str,
+    origin: BuildSiteTile,
+    rotation_quarter_turns: u8,
+    mirror_x: bool,
+) -> Option<CommittedPlacementSnapshot> {
+    let def = registry.and_then(|reg| reg.get(catalog_id))?;
+    Some(parametric_placement_snapshot(
+        &def.footprint,
+        def.family,
+        origin,
+        rotation_quarter_turns,
+        mirror_x,
+        None,
+    ))
+}
+
+/// The world tiles a resolved placement mask occupies, dilated by `margin` tiles on every side.
+/// The economy brain uses this for its per-tick occupancy reservation so a sparse mask reserves its
+/// occupied cells (never the whole bounding box) while a solid mask keeps the historical rectangle.
+#[must_use]
+pub fn placement_mask_tiles(snapshot: &CommittedPlacementSnapshot, margin: i32) -> Vec<(i32, i32)> {
+    let mut out: Vec<(i32, i32)> = Vec::new();
+    for (tile, weight) in &snapshot.weights {
+        if *weight <= 0.0 {
+            continue;
+        }
+        for dy in -margin..=margin {
+            for dx in -margin..=margin {
+                out.push((tile.x + dx, tile.y + dy));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,5 +511,170 @@ mod tests {
         };
         assert_eq!(depot_anchor(&snap, OwnerId(1)), Some(IVec2::new(5, 6)));
         assert_eq!(depot_anchor(&snap, OwnerId(3)), None);
+    }
+
+    // --- AI-MASK-PLACE: the economy brain resolves the authored occupancy mask, never the
+    // bounding box, before terrain/reservation scoring (same gates the player reuses). ---
+
+    use crate::construction::{BuildingFamily, FootprintMatrix};
+    use crate::strategic::{FootprintTiles, PlacementWorldContext};
+    use crate::terrain::generation::WorldGenDenseTerrainCache;
+
+    const MASK_CID: &str = "ai_mask_place_test";
+
+    fn mask_dense(cliff: Option<(u32, u32)>) -> WorldGenDenseTerrainCache {
+        let mut elevation = vec![0.1_f32; 8 * 8];
+        if let Some((x, z)) = cliff {
+            elevation[(z * 8 + x) as usize] = 0.9;
+        }
+        WorldGenDenseTerrainCache {
+            width: 8,
+            height: 8,
+            elevation,
+            moisture: vec![0.0; 64],
+            temperature: vec![0.0; 64],
+            family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; 64],
+            region_index: vec![0; 64],
+        }
+    }
+
+    fn mask_registry(id: &str, matrix: FootprintMatrix) -> BuildingDefinitionRegistry {
+        let mut registry = crate::construction::building_definitions::load_building_definitions(
+            std::path::Path::new("__ai_mask_place_missing__"),
+            std::path::Path::new("__ai_mask_place_missing__"),
+        );
+        let mut def = registry.by_id.values().next().expect("builtin row").clone();
+        def.id = id.into();
+        def.base_catalog_id = id.into();
+        def.family = BuildingFamily::Industry;
+        def.footprint = matrix;
+        registry.by_id.insert(id.into(), def);
+        registry
+    }
+
+    /// A 3x1 sparse row (occupied at x=0 and x=2, hole at x=1) is accepted when the cliff sits
+    /// under the hole, while the bounding-box broad phase would reject it.
+    #[test]
+    fn ai_mask_cliff_hole_accepts_a_sparse_row() {
+        let mask = FootprintMatrix { width: 3, depth: 1, cells: vec![1, 0, 1] };
+        let dense = mask_dense(Some((1, 0))); // cliff under the hole
+        let ctx = PlacementWorldContext::with_world(Some(&dense), None);
+        let origin = BuildSiteTile { x: 0, z: 0 };
+        let bounds = FootprintTiles { width: 3, depth: 1 };
+        let snapshot = catalog_placement_snapshot(
+            Some(&mask_registry(MASK_CID, mask)),
+            MASK_CID,
+            origin,
+            0,
+            false,
+        )
+        .expect("mask resolves");
+        // Mask path probes only the two occupied (flat) cells.
+        assert!(ctx
+            .evaluate_placement(origin, bounds, None, Some(&snapshot))
+            .allows_commit);
+        // Bounding box probes the hole centre (the cliff) and must reject.
+        assert!(!ctx.evaluate_placement(origin, bounds, None, None).allows_commit);
+    }
+
+    /// The same sparse row is rejected when the cliff lies under an occupied cell.
+    #[test]
+    fn ai_mask_cliff_under_occupied_cell_rejects() {
+        let mask = FootprintMatrix { width: 3, depth: 1, cells: vec![1, 0, 1] };
+        let dense = mask_dense(Some((1, 0))); // cliff at world (1,0)
+        let ctx = PlacementWorldContext::with_world(Some(&dense), None);
+        // Origin (1,0): occupied cells are (1,0) [cliff] and (3,0) [flat].
+        let origin = BuildSiteTile { x: 1, z: 0 };
+        let bounds = FootprintTiles { width: 3, depth: 1 };
+        let snapshot = catalog_placement_snapshot(
+            Some(&mask_registry(MASK_CID, mask)),
+            MASK_CID,
+            origin,
+            0,
+            false,
+        )
+        .expect("mask resolves");
+        assert!(!ctx
+            .evaluate_placement(origin, bounds, None, Some(&snapshot))
+            .allows_commit);
+    }
+
+    /// A hollow 3x3 mask keeps its interior courtyard out of the resolved occupancy.
+    #[test]
+    fn ai_mask_courtyard_stays_usable() {
+        let hollow = FootprintMatrix { width: 3, depth: 3, cells: vec![1, 1, 1, 1, 0, 1, 1, 1, 1] };
+        let origin = BuildSiteTile { x: 10, z: 10 };
+        let snapshot = catalog_placement_snapshot(
+            Some(&mask_registry(MASK_CID, hollow)),
+            MASK_CID,
+            origin,
+            0,
+            false,
+        )
+        .expect("mask resolves");
+        let occupied: Vec<IVec2> = snapshot.weights.iter().map(|(t, _)| *t).collect();
+        assert_eq!(occupied.len(), 8, "the bounding box would claim 9 tiles");
+        assert!(!occupied.contains(&IVec2::new(11, 11)), "courtyard stays open");
+    }
+
+    /// A solid row's resolved mask is the full rectangle and its verdict is unchanged.
+    #[test]
+    fn ai_mask_solid_row_unchanged() {
+        let solid = FootprintMatrix::from_size(3, 2, true);
+        let origin = BuildSiteTile { x: 0, z: 0 };
+        let bounds = FootprintTiles { width: 3, depth: 2 };
+        let snapshot = catalog_placement_snapshot(
+            Some(&mask_registry(MASK_CID, solid)),
+            MASK_CID,
+            origin,
+            0,
+            false,
+        )
+        .expect("mask resolves");
+        let occupied: Vec<IVec2> = snapshot.weights.iter().map(|(t, _)| *t).collect();
+        assert_eq!(occupied.len(), 6);
+        let dense = mask_dense(None);
+        let ctx = PlacementWorldContext::with_world(Some(&dense), None);
+        assert_eq!(
+            ctx.evaluate_placement(origin, bounds, None, Some(&snapshot))
+                .allows_commit,
+            ctx.evaluate_placement(origin, bounds, None, None).allows_commit,
+            "solid rows keep the legacy rectangle verdict"
+        );
+    }
+
+    /// A courtyard left open by the resolved mask can be reserved as an approach and the shared
+    /// reservation read rule still protects it from a crossing road.
+    #[test]
+    fn ai_mask_reserved_approach_protected() {
+        use crate::construction::driveway::road_reservation_conflict;
+        use crate::construction::studio_entrance::DoorApproachBook;
+
+        let hollow = FootprintMatrix { width: 3, depth: 3, cells: vec![1, 1, 1, 1, 0, 1, 1, 1, 1] };
+        let origin = BuildSiteTile { x: 10, z: 10 };
+        let snapshot = catalog_placement_snapshot(
+            Some(&mask_registry(MASK_CID, hollow)),
+            MASK_CID,
+            origin,
+            0,
+            false,
+        )
+        .expect("mask resolves");
+        let occupied: Vec<IVec2> = snapshot.weights.iter().map(|(t, _)| *t).collect();
+        let court = IVec2::new(11, 11);
+        assert!(!occupied.contains(&court), "the mask keeps the courtyard open to reserve");
+
+        let mut book = DoorApproachBook::default();
+        book.reserve(7, vec![court]);
+        assert_eq!(
+            road_reservation_conflict(&book, &[IVec2::new(10, 11), court, IVec2::new(12, 11)], None),
+            Some(court),
+            "a road across the reserved approach is flagged"
+        );
+        assert_eq!(
+            road_reservation_conflict(&book, &[IVec2::new(10, 10), IVec2::new(12, 10)], None),
+            None,
+            "a road clear of the reservation stays legal"
+        );
     }
 }

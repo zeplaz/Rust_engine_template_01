@@ -3,13 +3,38 @@
 use bevy::prelude::*;
 
 use crate::construction::{
-    PendingBuildBlueprint, PendingConstructionQueue, PendingEntryKind,
+    parametric_placement_snapshot, BuildingDefinitionRegistry, PendingBuildBlueprint,
+    PendingConstructionQueue, PendingEntryKind,
 };
-use crate::strategic::{BuildSiteTile, FootprintTiles, LayerType, SiteArchetype};
+use crate::strategic::{
+    BuildSiteTile, CommittedPlacementSnapshot, FootprintTiles, LayerType, SiteArchetype,
+};
 
 use super::actors::{growth_actor_may_enqueue, BuildingUsage, GrowthActorLayer};
 use super::growth::{GrowthProposal, GrowthProposalQueue};
 use super::ids::ArchetypeId;
+
+/// Resolve a growth token's catalog mask into the same committed placement snapshot the player
+/// and AI build, so the settlement's commit carries the exact occupied cells (a courtyard stays
+/// open) instead of the bounding-box broad phase. `None` when the catalog id or registry is absent.
+#[must_use]
+pub fn growth_catalog_snapshot(
+    registry: Option<&BuildingDefinitionRegistry>,
+    catalog_id: &str,
+    origin: BuildSiteTile,
+    rotation_quarter_turns: u8,
+    mirror_x: bool,
+) -> Option<CommittedPlacementSnapshot> {
+    let def = registry.and_then(|reg| reg.get(catalog_id))?;
+    Some(parametric_placement_snapshot(
+        &def.footprint,
+        def.family,
+        origin,
+        rotation_quarter_turns,
+        mirror_x,
+        None,
+    ))
+}
 
 #[must_use]
 pub fn site_archetype_for_growth_proposal(proposal: &GrowthProposal) -> SiteArchetype {
@@ -105,11 +130,13 @@ pub fn commit_top_district_growth(
     approve_growth_proposal_into_pending(queue, idx, pending)
 }
 
-/// Approved growth blueprints enter the same commit message as player and AI placement.
+/// Approved growth blueprints enter the same commit message as player and AI placement, carrying
+/// the resolved occupancy mask (never the bounding box) when the catalog row is available.
 #[must_use]
 pub fn growth_pending_commit_event(
     owner: Entity,
     entry: &PendingBuildBlueprint,
+    registry: Option<&BuildingDefinitionRegistry>,
 ) -> Option<crate::strategic::CommitConstructionSiteEvent> {
     if !entry.approved || entry.kind != PendingEntryKind::BuildSite {
         return None;
@@ -117,6 +144,15 @@ pub fn growth_pending_commit_event(
     if !entry.label.starts_with("growth:") {
         return None;
     }
+    let placement = entry.catalog_id.as_deref().and_then(|catalog_id| {
+        growth_catalog_snapshot(
+            registry,
+            catalog_id,
+            entry.origin,
+            entry.rotation_quarter_turns,
+            entry.mirror_x,
+        )
+    });
     Some(crate::strategic::CommitConstructionSiteEvent {
         site_id: crate::strategic::SiteId::UNASSIGNED,
         owner,
@@ -125,7 +161,7 @@ pub fn growth_pending_commit_event(
         footprint: entry.footprint,
         layer: entry.layer,
         catalog_id: entry.catalog_id.clone(),
-        placement: None,
+        placement,
         start_built: false,
         package_revision: 0,
         recall_from: None,
@@ -342,6 +378,7 @@ pub fn enqueue_second_town_growth_system(
 
 pub fn commit_growth_pending_to_funnel_system(
     pending: Option<ResMut<PendingConstructionQueue>>,
+    registry: Option<Res<BuildingDefinitionRegistry>>,
     mut events: MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
 ) {
     let Some(mut pending) = pending else {
@@ -350,7 +387,7 @@ pub fn commit_growth_pending_to_funnel_system(
     let owner = Entity::PLACEHOLDER;
     let mut kept = Vec::new();
     for entry in pending.entries.drain(..) {
-        if let Some(event) = growth_pending_commit_event(owner, &entry) {
+        if let Some(event) = growth_pending_commit_event(owner, &entry, registry.as_deref()) {
             events.write(event);
         } else {
             kept.push(entry);
@@ -445,12 +482,12 @@ mod tests {
             reason_codes: Vec::new(),
             saturation_at_submit: 0.0,
         });
-        let event = growth_pending_commit_event(owner, &pending).expect("growth commits");
+        let event = growth_pending_commit_event(owner, &pending, None).expect("growth commits");
         assert_eq!(event.catalog_id.as_deref(), Some("shop"));
         assert_eq!(event.origin.x, 4);
         let mut player = pending.clone();
         player.label = "player".into();
-        assert!(growth_pending_commit_event(owner, &player).is_none());
+        assert!(growth_pending_commit_event(owner, &player, None).is_none());
     }
 
     #[test]
@@ -470,7 +507,7 @@ mod tests {
             .find(|d| d.town_id == town.id)
             .expect("district");
         let pending = growth_site_at_town_center(town, district);
-        let event = growth_pending_commit_event(Entity::PLACEHOLDER, &pending).expect("commit");
+        let event = growth_pending_commit_event(Entity::PLACEHOLDER, &pending, None).expect("commit");
         assert_eq!(event.origin.x, town.center_tile.x.max(0) as u32);
         assert_eq!(event.origin.z, town.center_tile.y.max(0) as u32);
         assert!(pending.label.starts_with("growth:"));
@@ -487,7 +524,7 @@ mod tests {
         assert_eq!(sites.len(), 4);
         let mut origins = Vec::new();
         for site in &sites {
-            let event = growth_pending_commit_event(Entity::PLACEHOLDER, site).expect("commit");
+            let event = growth_pending_commit_event(Entity::PLACEHOLDER, site, None).expect("commit");
             origins.push((event.origin.x, event.origin.z));
         }
         origins.sort_unstable();
@@ -624,7 +661,7 @@ mod tests {
     fn over_bare_growth_prefix_stays_queued() {
         let kept = labels_after_funnel("growth");
         assert_eq!(kept, vec!["growth".to_string()]);
-        assert!(growth_pending_commit_event(Entity::PLACEHOLDER, &labeled_growth("growth")).is_none());
+        assert!(growth_pending_commit_event(Entity::PLACEHOLDER, &labeled_growth("growth"), None).is_none());
     }
 
     #[test]
@@ -632,7 +669,178 @@ mod tests {
         let kept = labels_after_funnel("Growth:");
         assert_eq!(kept, vec!["Growth:".to_string()]);
         assert!(
-            growth_pending_commit_event(Entity::PLACEHOLDER, &labeled_growth("Growth:shop")).is_none()
+            growth_pending_commit_event(Entity::PLACEHOLDER, &labeled_growth("Growth:shop"), None).is_none()
         );
+    }
+
+    // --- AI-MASK-PLACE: settlement growth resolves the authored mask and agrees with player/AI. ---
+
+    use crate::construction::{parametric_placement_snapshot, BuildingFamily, FootprintMatrix};
+    use crate::strategic::{PlacementWorldContext, SiteId};
+    use crate::terrain::generation::WorldGenDenseTerrainCache;
+
+    const SETTLE_CID: &str = "settlement_mask_place_test";
+
+    fn settle_registry(id: &str, matrix: FootprintMatrix) -> BuildingDefinitionRegistry {
+        let mut registry = crate::construction::building_definitions::load_building_definitions(
+            std::path::Path::new("__settlement_mask_place_missing__"),
+            std::path::Path::new("__settlement_mask_place_missing__"),
+        );
+        let mut def = registry.by_id.values().next().expect("builtin row").clone();
+        def.id = id.into();
+        def.base_catalog_id = id.into();
+        def.family = BuildingFamily::Industry;
+        def.footprint = matrix;
+        registry.by_id.insert(id.into(), def);
+        registry
+    }
+
+    fn settle_entry(origin: BuildSiteTile, turns: u8, catalog: &str) -> PendingBuildBlueprint {
+        PendingBuildBlueprint {
+            kind: PendingEntryKind::BuildSite,
+            label: format!("growth:{catalog}"),
+            archetype: SiteArchetype::Factory,
+            origin,
+            footprint: FootprintTiles { width: 3, depth: 3 },
+            layer: LayerType::Surface,
+            rotation_quarter_turns: turns,
+            mirror_x: false,
+            approved: true,
+            catalog_id: Some(catalog.into()),
+        }
+    }
+
+    /// The settlement's commit event carries the resolved mask (courtyard open) for a sparse row
+    /// and the full rectangle for a solid row.
+    #[test]
+    fn settlement_growth_carries_the_resolved_mask() {
+        let hollow = FootprintMatrix { width: 3, depth: 3, cells: vec![1, 1, 1, 1, 0, 1, 1, 1, 1] };
+        let origin = BuildSiteTile { x: 10, z: 10 };
+        let registry = settle_registry(SETTLE_CID, hollow.clone());
+        let entry = settle_entry(origin, 0, SETTLE_CID);
+        let event = growth_pending_commit_event(Entity::PLACEHOLDER, &entry, Some(&registry))
+            .expect("growth commit");
+        let snapshot = event.placement.expect("resolved placement");
+        let occupied: Vec<IVec2> = snapshot.weights.iter().map(|(t, _)| *t).collect();
+        assert_eq!(occupied.len(), 8);
+        assert!(!occupied.contains(&IVec2::new(11, 11)), "courtyard stays open");
+
+        // Solid row: full rectangle, unchanged.
+        let solid = FootprintMatrix::from_size(3, 3, true);
+        let registry = settle_registry(SETTLE_CID, solid);
+        let event = growth_pending_commit_event(Entity::PLACEHOLDER, &entry, Some(&registry))
+            .expect("growth commit");
+        assert_eq!(event.placement.as_ref().map(|s| s.weights.len()), Some(9));
+    }
+
+    /// A courtyard left open by the settlement's resolved mask can be reserved as an approach and
+    /// the shared reservation read rule still protects it.
+    #[test]
+    fn settlement_reserved_approach_protected() {
+        use crate::construction::driveway::road_reservation_conflict;
+        use crate::construction::studio_entrance::DoorApproachBook;
+
+        let hollow = FootprintMatrix { width: 3, depth: 3, cells: vec![1, 1, 1, 1, 0, 1, 1, 1, 1] };
+        let origin = BuildSiteTile { x: 10, z: 10 };
+        let registry = settle_registry(SETTLE_CID, hollow.clone());
+        let event = growth_pending_commit_event(
+            Entity::PLACEHOLDER,
+            &settle_entry(origin, 0, SETTLE_CID),
+            Some(&registry),
+        )
+        .expect("growth commit");
+        let occupied: Vec<IVec2> = event
+            .placement
+            .as_ref()
+            .expect("placement")
+            .weights
+            .iter()
+            .map(|(t, _)| *t)
+            .collect();
+        let court = IVec2::new(11, 11);
+        assert!(!occupied.contains(&court));
+
+        let mut book = DoorApproachBook::default();
+        book.reserve(7, vec![court]);
+        assert_eq!(
+            road_reservation_conflict(&book, &[IVec2::new(10, 11), court, IVec2::new(12, 11)], None),
+            Some(court)
+        );
+        assert_eq!(
+            road_reservation_conflict(&book, &[IVec2::new(10, 10), IVec2::new(12, 10)], None),
+            None
+        );
+    }
+
+    /// Player, AI and settlement all resolve the same rotated hollow mask to the same occupied
+    /// cells, and the shared placement gates give the same verdict at every quarter turn.
+    #[test]
+    fn player_ai_settlement_rotated_mask_verdicts_agree() {
+        use crate::ai::faction::economy::catalog_placement_snapshot;
+        use crate::construction::resolve_commit_footprint;
+        use crate::strategic::CommitConstructionSiteEvent;
+
+        // 4x3 hollow: interior (1,1) open plus a notch at (3,0). Odd turns swap the envelope.
+        let hollow = FootprintMatrix {
+            width: 4,
+            depth: 3,
+            cells: vec![1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1],
+        };
+        let origin = BuildSiteTile { x: 20, z: 30 };
+        let registry = settle_registry(SETTLE_CID, hollow.clone());
+        let family = registry.get(SETTLE_CID).expect("row").family;
+
+        for turns in 0..4u8 {
+            let bounds = if turns % 2 == 0 {
+                FootprintTiles { width: 4, depth: 3 }
+            } else {
+                FootprintTiles { width: 3, depth: 4 }
+            };
+            let player = parametric_placement_snapshot(&hollow, family, origin, turns, false, None);
+            let ai = catalog_placement_snapshot(Some(&registry), SETTLE_CID, origin, turns, false)
+                .expect("ai mask");
+            let settlement = growth_catalog_snapshot(Some(&registry), SETTLE_CID, origin, turns, false)
+                .expect("settlement mask");
+            assert_eq!(ai.weights, player.weights, "turn {turns}");
+            assert_eq!(settlement.weights, player.weights, "turn {turns}");
+
+            // The player commit funnel resolves the same cells.
+            let mut ev = CommitConstructionSiteEvent {
+                site_id: SiteId::UNASSIGNED,
+                owner: Entity::PLACEHOLDER,
+                archetype: SiteArchetype::Factory,
+                origin,
+                footprint: bounds,
+                layer: LayerType::Surface,
+                catalog_id: Some(SETTLE_CID.into()),
+                placement: Some(player.clone()),
+                start_built: false,
+                package_revision: 0,
+                recall_from: None,
+                recall_reason: None,
+                equipment_state: None,
+            };
+            let funnel_tiles = resolve_commit_footprint(&mut ev, Some(&registry)).expect("mask fits");
+            let ai_tiles: Vec<IVec2> = ai.weights.iter().map(|(t, _)| *t).collect();
+            assert_eq!(funnel_tiles, ai_tiles, "turn {turns}");
+
+            // One flat world: all three resolutions pass the terrain/access gate identically.
+            let dense = WorldGenDenseTerrainCache {
+                width: 8,
+                height: 8,
+                elevation: vec![0.1_f32; 64],
+                moisture: vec![0.0; 64],
+                temperature: vec![0.0; 64],
+                family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; 64],
+                region_index: vec![0; 64],
+            };
+            let ctx = PlacementWorldContext::with_world(Some(&dense), None);
+            let vp = ctx.evaluate_placement(origin, bounds, None, Some(&player)).allows_commit;
+            let va = ctx.evaluate_placement(origin, bounds, None, Some(&ai)).allows_commit;
+            let vs = ctx.evaluate_placement(origin, bounds, None, Some(&settlement)).allows_commit;
+            assert_eq!(vp, va, "turn {turns}");
+            assert_eq!(va, vs, "turn {turns}");
+            assert!(vp, "turn {turns} flat world accepts");
+        }
     }
 }

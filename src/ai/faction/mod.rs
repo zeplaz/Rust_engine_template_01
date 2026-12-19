@@ -49,8 +49,9 @@ use crate::economy::logistics::orders::{
     SiteRole,
 };
 use crate::strategic::{
-    evaluate_site_placement_at_world_tile, BuildSiteTile, ChunkStrategicOverlay,
-    CommitConstructionSiteEvent, ConstructionSite, FootprintTiles, LayerType, SiteConstructionPhase, SiteFootprint,
+    BuildSiteTile, ChunkStrategicOverlay,
+    CommitConstructionSiteEvent, ConstructionSite, FootprintTiles, LayerType, PlacementWorldContext,
+    SiteConstructionPhase, SiteFootprint,
     SiteId, StrategicCommandQueue, StrategicFieldPipeline, StrategicRasterConfig,
 };
 use crate::systems::sim_control::{
@@ -486,8 +487,26 @@ fn run_economy_brain(
     let slot = c.slot;
     let fp = want.footprint;
     let mut rng = DetRng::for_decision(session, slot, now, rng::SALT_ECONOMY);
+    // ART-PLACE: resolve the catalog mask (not the bounding box) so the occupancy reservation and
+    // the placement gates see the exact occupied cells the player sees, while ranking stays a
+    // separate score on top of the hard validity report.
     let chosen = economy::choose_origin(anchor, &mut rng, |origin| {
-        if footprint_tiles(origin, fp, 1).any(|t| occupied.contains(&t)) {
+        let origin_tile = BuildSiteTile { x: origin.x as u32, z: origin.y as u32 };
+        let footprint = FootprintTiles { width: fp.0, depth: fp.1 };
+        let snapshot = economy::catalog_placement_snapshot(
+            world.catalog.as_deref(),
+            &want.catalog_id,
+            origin_tile,
+            0,
+            false,
+        );
+        let blocked = match snapshot.as_ref() {
+            Some(snap) => economy::placement_mask_tiles(snap, 1)
+                .iter()
+                .any(|t| occupied.contains(t)),
+            None => footprint_tiles(origin, fp, 1).any(|t| occupied.contains(&t)),
+        };
+        if blocked {
             return None;
         }
         let centre = origin + IVec2::new(fp.0 as i32 / 2, fp.1 as i32 / 2);
@@ -498,11 +517,11 @@ fn run_economy_brain(
             }
             bonus = 0.5 * own - 0.5 * threat;
         }
-        let report = evaluate_site_placement_at_world_tile(
-            BuildSiteTile { x: origin.x as u32, z: origin.y as u32 },
-            FootprintTiles { width: fp.0, depth: fp.1 },
-            world.raster.as_deref(),
-            &world.overlays,
+        let report = PlacementWorldContext::default().evaluate_placement(
+            origin_tile,
+            footprint,
+            Some(&world.overlays),
+            snapshot.as_ref(),
         );
         report
             .allows_commit
@@ -512,23 +531,35 @@ fn run_economy_brain(
         out.push("economy", format!("{} — no valid placement", want.subject), want.total, want.terms, None);
         return;
     };
+    let origin_tile = BuildSiteTile { x: origin.x as u32, z: origin.y as u32 };
+    let snapshot = economy::catalog_placement_snapshot(
+        world.catalog.as_deref(),
+        &want.catalog_id,
+        origin_tile,
+        0,
+        false,
+    );
+    let reserved_cells: Vec<(i32, i32)> = match snapshot.as_ref() {
+        Some(snap) => economy::placement_mask_tiles(snap, 0),
+        None => footprint_tiles(origin, fp, 0).collect(),
+    };
+    reserved.extend(reserved_cells);
     let Some(commits) = sinks.commits.as_deref_mut() else { return };
     commits.write(CommitConstructionSiteEvent {
         site_id: SiteId::UNASSIGNED,
         owner: entity,
         archetype: want.archetype,
-        origin: BuildSiteTile { x: origin.x as u32, z: origin.y as u32 },
+        origin: origin_tile,
         footprint: FootprintTiles { width: fp.0, depth: fp.1 },
         layer: LayerType::Surface,
         catalog_id: Some(want.catalog_id.clone()),
-        placement: None,
+        placement: snapshot,
         start_built: false,
         package_revision: 0,
         recall_from: None,
         recall_reason: None,
         equipment_state: None,
     });
-    reserved.extend(footprint_tiles(origin, fp, 0));
     c.next_build_tick = now.saturating_add(c.build_cooldown_ticks);
     let mut terms = want.terms;
     terms.push(ScoreTerm { label: "placement", input: placement_score, weight: 0.1 });
