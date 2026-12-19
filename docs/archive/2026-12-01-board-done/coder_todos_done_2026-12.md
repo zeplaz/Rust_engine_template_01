@@ -1006,3 +1006,64 @@ Overview, persistence and utilities
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
+
+## [PK-1] Write the kit library for industrial and residential families · [DONE] 2026-12-19
+
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **Acceptance & Verification Gate:** 9 family files, 74 pieces, 16 recipes, `process_kits` reports 0 problems (verified 2026-12-19); `test_process_kits`+`test_study_plan` 20 passed; Rust parse landed with PK-5.
+
+## [PK-2] Place multi-bay equipment from the Studio palette · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 6 | **Status:** [DONE] | **Depends On:** PK-1
+- **Acceptance & Verification Gate:** `study_equipment` palette/place/rotate/move/remove + drag walk; `test_study_equipment` 12 tests; Studio suite 178 passed, 1 skipped; engine cargo/playcheck lines run under PK-5.
+
+## [PK-3] Draw pipe racks and conveyors between equipment ports · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 8 | **Status:** [DONE] | **Depends On:** PK-2
+- **Acceptance & Verification Gate:** connector authoring (5 run kinds) + `connectors` export matching `ConnectorRow`; `test_study_geometry` 15 passed; end-to-end wiring in design_study/study_plan/design_lab.
+
+## [PAR-PKG] Build the studio_package leaf crate and switch readers · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 14 | **Status:** [DONE] | **Depends On:** None
+- **Acceptance & Verification Gate:** `crates/studio_package/` (DTOs, limits, verdicts, manifest/SHA-256, `studio_package_check` binary); limits file + schema; 6-tile/24-bay caps removed across Rust+Python; `cargo check` green; 10 leaf + 19 studio_package + 11 studio_entrance tests; playcheck green.
+
+## [ART-KIT-EDITOR] Polish footprint modifier and explicit publish-to-kit workflow · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 13 | **Status:** [DONE] | **Depends On:** None
+- **Acceptance & Verification Gate:** footprint/clearance editor + publish/replace (new-id, in-place overwrite disabled); `test_study_equipment_browser` 12 passed.
+
+## [ACCESS-PROX] Specialize road proximity for authored access sites · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 35 | **Status:** [DONE] | **Depends On:** ART-ACCESS-ROADS, ART-ACCESS-RESERVE
+- **Acceptance & Verification Gate:** `RoadAccessVerdict` tie-to-network + production wiring; `site::validation` 10 + `build_interaction` 5 + `checked_site_commit` 4 tests.
+
+## [GLB-SPAWN] Spawn real GLB module meshes for Studio equipment · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 35 | **Status:** [DONE] | **Depends On:** PK-5, SEI-6P
+- **Acceptance & Verification Gate:** hybrid GLB/primitive, one identity, no duplicate draw; `studio_facade` 30 tests.
+
+## [ACCESS-ROAD-WRITE] Protect private access reservations from later road placement · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 36 | **Status:** [DONE] | **Depends On:** ART-ACCESS-RESERVE, ACCESS-PROX
+- **Acceptance & Verification Gate:** reservation read rule + freehand road wiring; `driveway` 29 + `corridor_link` 14 + `road` 142 tests.
+
+## [CAT-9-SIBLING] Refit to sibling variants, replacements, and the player card UI · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 37 | **Status:** [DONE] | **Depends On:** CAT-9, CAT-4
+- **Acceptance & Verification Gate:** `replaced_by` lineage + refit bill preview + atomic rejection; `site_upgrade` 13 + `plant_info_card` 3 tests.
+
+## [AI-MASK-PLACE] Resolve the occupancy mask for AI and settlement placement · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 37 | **Status:** [DONE] | **Depends On:** ART-PLACE, ACCESS-PROX, ACCESS-ROAD-WRITE
+- **Acceptance & Verification Gate:** exact-cell mask resolution reused across player/AI/settlement; `faction` 109 + `settlement` 78 tests.
+
+## [ART-SIGN] Draw baked wall signs from the package sign reference · [DONE] 2026-12-19
+
+- **Track:** B | **Wave:** 36 | **Status:** [DONE] | **Depends On:** ART-WALL-WRITE, ART-WALL-GAME
+- **Acceptance & Verification Gate:** baked sign atlas slot on exact face/turns/damage + export/promote wiring; `studio_package` 20 + `studio_facade` 30 tests; `test_study_wall_finish` 34 passed.
+
+## [ART-TILE-LIMIT] Remove the fixed Studio footprint ceiling · [DONE] 2026-12-19
+
+- **Track:** A | **Wave:** 7 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-19):** TOP PRIORITY (Studio P0). Remove both fixed 6-tile and 24-bay ceilings together across authoring, import, export and game. Preserve four bays per tile. Replace silent import clipping with full extent preservation or explicit budget rejection. See [extent audit](plan_artist_parity_v2.md#extent-audit).
+- **Acceptance & Verification Gate:** caps removed through PAR-PKG; 7x1/7x3 sparse, old-save, over-budget extent tests green; playcheck green.
