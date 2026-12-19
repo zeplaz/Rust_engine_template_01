@@ -96,6 +96,53 @@ def variant_placement_problem(study, iid: str, piece: dict, x: int, y: int, turn
     return problem.replace(se.piece_label(pid), se.piece_label(piece["piece_id"])) if problem else None
 
 
+def publish_preview(study, base_pid: str, *, slug: str, width: int, depth: int,
+                    clearance_bays: int | None = None, rated_capacity_per_tick: float | None = None,
+                    workers_required: int | None = None, recipe=None, iid=None) -> dict:
+    """Resolve and explain the publish-as-variant target before committing anything.
+
+    Returns the source, target family/id, changed dimensions, effective clearance, capacity,
+    dependencies and destination, or ``{"problems": [...]}`` when publishing must stay disabled.
+    """
+    from . import equipment_variants as variants
+
+    kits, pieces = se.library()
+    base = pieces[base_pid]
+    family = variants.source_family(kits, base_pid)
+    problems = variants.publish_problems(
+        kits, family, base_pid, width, depth, clearance_bays=clearance_bays,
+        rated_capacity_per_tick=rated_capacity_per_tick, workers_required=workers_required, slug=slug)
+    if problems:
+        return dict(base_id=base_pid, family=family, problems=problems)
+    draft = variants.draft(base, width, depth, clearance_bays=clearance_bays,
+                           rated_capacity_per_tick=rated_capacity_per_tick,
+                           workers_required=workers_required)
+    target = variants.preview(kits, family, draft, slug)
+    old_w, old_d = base["footprint_bays"]
+    new_w, new_d = draft["footprint_bays"]
+    radius, source = se.clearance_rule(draft, recipe)
+    deps = variant_dependencies(study, draft, recipe=recipe, iid=iid)
+    return dict(
+        base_id=base_pid, family=family, target_id=target.piece["piece_id"],
+        dims=dict(old=(old_w, old_d), new=(new_w, new_d),
+                  old_m=(old_w * se.BAY_M, old_d * se.BAY_M), new_m=(new_w * se.BAY_M, new_d * se.BAY_M)),
+        height_m=float(draft["game_height_m"]),
+        clearance=dict(bays=radius, source=source),
+        capacity=draft.get("studio_capacity"),
+        rated_capacity_per_tick=draft.get("rated_capacity_per_tick"),
+        workers_required=draft.get("workers_required"),
+        dependencies=deps, destination=target.ron, mirror=target.mirror, problems=[])
+
+
+def replace_with_variant(study, iid: str, new_pid: str):
+    """Atomically reassign one instance to a published variant (new id, one undo step).
+
+    The old kit id is never touched: other pieces, saves and recipes keep pointing at it. Placement
+    is re-validated (overlap, mount, clearance) inside the shared ``revise`` funnel.
+    """
+    return edit_instance(study, iid, pid=new_pid)
+
+
 def card(study, pid: str, *, recipe=None, installed=None) -> dict:
     """Everything a library card shows for one piece."""
     pieces = se.library()[1]

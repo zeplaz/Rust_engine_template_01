@@ -1,10 +1,17 @@
-"""B2.5–B2.6 browser filters, cards, ghost and instance inspector edits."""
+"""B2.5–B2.6 browser filters, cards, ghost, instance inspector edits and variant publish."""
 from dataclasses import replace
+import json
+import os
+import shutil
+from pathlib import Path
 
 import pytest
 
+from rust_engine_mcp import equipment_variants as variants
+from rust_engine_mcp import process_kits as pk
 from rust_engine_mcp import study_equipment as se
 from rust_engine_mcp import study_equipment_browser as eb
+from rust_engine_mcp.paths import repo_root
 from rust_engine_mcp.study_instances import instances, row_of
 from rust_engine_mcp.study_plan import catalog_building
 
@@ -20,6 +27,22 @@ def draft():
 
 def ids(s):
     return {row[2]: iid for iid, row in instances(s)}
+
+
+def _workspace_tmp_dir() -> Path:
+    """A scratch directory inside the workspace.
+
+    The DSH sandbox denies reading the system temp and refuses subdirectories inside
+    ``tempfile.mkdtemp`` dirs, so allocate a top-level dir under the repo root instead.
+    """
+    for n in range(10000):
+        candidate = repo_root() / f".art_kit_tmp_{os.getpid()}_{n}"
+        try:
+            candidate.mkdir()
+        except FileExistsError:
+            continue
+        return candidate
+    raise RuntimeError("Could not allocate a scratch directory.")
 
 
 def test_filters_search_and_grouping():
@@ -91,3 +114,90 @@ def test_edit_reset_remove_keep_identity_and_label_change_kind():
     assert row_of(reset, cdu)[3] == 0 and eb.instance_card(reset, cdu)["finish"] is None
     gone = eb.remove_instance(reset, cdu)
     assert cdu not in {r[0] for r in gone.equipment_ids}
+
+
+# ------------------------------------------------------------------ footprint modifier + publish
+
+def test_editor_state_undo_redo_reset_and_cancel_preserve_source():
+    base = se.library()[1]["cdu_column"]
+    original = dict(base)
+    state = variants.EditorState(width=2, depth=2, radius=0, inherit=True, capacity="", workers="")
+    assert not state.changed()
+    state.edit(width=3, depth=4)
+    assert state.changed() and (state.width, state.depth) == (3, 4)
+    state.edit(radius=2, inherit=False)
+    state.undo()
+    assert (state.radius, state.inherit) == (0, True)
+    state.undo()
+    assert (state.width, state.depth) == (2, 2) and not state.changed()
+    state.redo()
+    state.redo()
+    assert (state.width, state.depth) == (3, 4) and state.radius == 2 and state.inherit is False
+    state.reset()
+    assert (state.width, state.depth) == (2, 2) and not state.changed()
+    # "Cancel" discards the draft: building one never mutates the source piece.
+    trial = variants.draft(base, 3, 4, clearance_bays=1, rated_capacity_per_tick=9.0, workers_required=3)
+    assert trial["piece_id"] == "cdu_column" and trial["footprint_bays"] == [3, 4]
+    assert base == original
+
+
+def test_resize_centres_and_invalid_shrink_is_refused():
+    kits = se.library()[0]
+    base = se.library()[1]["cdu_column"]  # 2 x 2 bays
+    enlarged = variants.draft(base, 3, 4)
+    assert enlarged["footprint_bays"] == [3, 4]
+    assert variants.geometry_fit(enlarged) is None
+    # Shrinking to 1 x 1 leaves the column and drum outside the footprint.
+    assert variants.geometry_fit(variants.draft(base, 1, 1)) is not None
+    problems = variants.publish_problems(kits, "refinery", "cdu_column", 1, 1, slug="tiny")
+    assert any("beyond" in p or "spills" in p for p in problems)
+    # Fixed-module pieces refuse to be resized at all.
+    with pytest.raises(ValueError, match="fixed module"):
+        variants.resize(se.library()[1]["prop_vent"], 2, 2)
+
+
+def test_publish_to_temporary_kit_dir_loads_ron_and_json_and_preserves_source():
+    tmp = _workspace_tmp_dir()
+    try:
+        kit_dir = tmp / "assets" / "configs" / "buildings" / "process_kits"
+        kit_dir.mkdir(parents=True)
+        shutil.copy(repo_root() / pk.KIT_DIR / "refinery.ron", kit_dir / "refinery.ron")
+        new_id = variants.save("cdu_column", "small", 3, 4, rated_capacity_per_tick=6.0,
+                               workers_required=8, root=tmp)
+        assert new_id == "cdu_column__small"
+        ron_path = kit_dir / f"zz_variant_{new_id}.ron"
+        json_path = ron_path.with_suffix(".json")
+        assert ron_path.exists() and json_path.exists()
+        ron_data = pk.parse_ron(ron_path.read_text(encoding="utf-8"))
+        json_data = json.loads(json_path.read_text(encoding="utf-8"))
+        assert ron_data == json_data
+        assert ron_data["family"] == "refinery"
+        piece = ron_data["pieces"][0]
+        assert piece["piece_id"] == new_id and piece["footprint_bays"] == [3, 4]
+        # The repository library keeps the old id and dimensions untouched.
+        base = se.library()[1]["cdu_column"]
+        assert base["piece_id"] == "cdu_column" and base["footprint_bays"] == [2, 2]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_publish_preview_reports_source_target_and_problems():
+    s = draft()
+    preview = eb.publish_preview(s, "cdu_column", slug="wide", width=4, depth=4, clearance_bays=1,
+                                 rated_capacity_per_tick=5.0, workers_required=4,
+                                 recipe=se.recipe_for(s.catalog_id) if s.catalog_id else None)
+    assert preview["problems"] == []
+    assert preview["base_id"] == "cdu_column" and preview["target_id"] == "cdu_column__wide"
+    assert preview["dims"]["old"] == (2, 2) and preview["dims"]["new"] == (4, 4)
+    assert preview["clearance"]["bays"] == 1
+    bad = eb.publish_preview(s, "cdu_column", slug="wide", width=1, depth=1)
+    assert bad["problems"]
+
+
+def test_replace_with_variant_is_atomic_and_keeps_old_id():
+    s = draft()
+    cdu = ids(s)["cdu_column"]
+    updated, same = eb.replace_with_variant(s, cdu, "vdu_column")
+    assert same == cdu and row_of(updated, cdu) == (3, 7, "vdu_column", 0)
+    assert (0, 7, "fired_heater", 0) in updated.equipment  # other instance untouched
+    assert "cdu_column" in se.library()[1]  # old kit id remains a live piece

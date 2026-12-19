@@ -88,9 +88,16 @@ def card_text(c) -> str:
     return "\n".join(lines)
 
 
-def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placement=None):
-    """Preview a centred footprint from above and save it with its own piece id."""
-    from .design_lab import BG, CARD, ACCENT, MUTED, WARN, label, button
+def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placement=None,
+                          replace_instance=None, study=None, iid=None):
+    """Edit footprint/clearance/capacity on a stable grid, then publish as a new kit variant.
+
+    Editing and publishing are separate: the grid and numeric controls never write a kit file.
+    ``Publish as kit variant`` is the only path that writes, and it always creates a new id.
+    ``replace_instance`` (instance mode) exposes an explicit atomic "Replace selected instance"
+    action after a successful publish; without it (library mode) publishing just selects the variant.
+    """
+    from .design_lab import BG, CARD, ACCENT, MUTED, WARN, INK, ACTIVE, label, button
 
     win = tk.Toplevel(parent, bg=BG)
     win.transient(parent)
@@ -106,142 +113,436 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
     win.bind("<Escape>", close)
     body = tk.Frame(win, bg=BG, padx=14, pady=12)
     body.pack(fill="both", expand=True)
-    label(body, "Click the grid or enter dimensions in 4 m bays.",
-          color=MUTED, size=9).pack(anchor="w")
-    width, depth = [tk.StringVar(win, str(n)) for n in piece["footprint_bays"]]
+
+    # Fixed grid geometry: origin and cell size never change while editing, so the footprint
+    # grows and shrinks in place instead of rescaling the whole view.
+    GRID, PAD = 320, 6
+    MAX_CELLS = variants.MAX_BAYS + 2 * variants.MAX_CLEARANCE_BAYS + 2
+    CELL = GRID / MAX_CELLS
+    ORIGIN = PAD + CELL * (variants.MAX_CLEARANCE_BAYS + 1)
+
+    def _num(value):
+        return "" if value is None else str(value)
+
     initial_radius, _ = se.clearance_rule(piece, recipe)
-    clearance = tk.StringVar(win, str(initial_radius))
-    inherit = tk.BooleanVar(win, variants.CLEARANCE_OVERRIDE not in piece)
-    edit_mode = tk.StringVar(win, "Footprint")
+    state = variants.EditorState(
+        width=piece["footprint_bays"][0], depth=piece["footprint_bays"][1],
+        radius=initial_radius, inherit=variants.CLEARANCE_OVERRIDE not in piece,
+        capacity=_num(piece.get("rated_capacity_per_tick")), workers=_num(piece.get("workers_required")))
+
+    width = tk.StringVar(win, str(state.width))
+    depth = tk.StringVar(win, str(state.depth))
+    clearance = tk.StringVar(win, str(state.radius))
+    inherit = tk.BooleanVar(win, state.inherit)
+    capacity = tk.StringVar(win, state.capacity)
+    workers = tk.StringVar(win, state.workers)
     name = tk.StringVar(win)
-    capacity = tk.StringVar(win, str(piece.get("rated_capacity_per_tick", "")))
-    workers = tk.StringVar(win, str(piece.get("workers_required", "")))
+    edit_mode = tk.StringVar(win, "Footprint")
+    published_pid = tk.StringVar(win, "")
+    syncing = {"on": False}
+    hover = {"x": -1, "y": -1}
+    drag = {"active": False}
+
+    def _set(var, value):
+        var.set(str(value))
+
+    def _sync_from_state():
+        syncing["on"] = True
+        try:
+            _set(width, state.width)
+            _set(depth, state.depth)
+            _set(clearance, state.radius)
+            inherit.set(state.inherit)
+            _set(capacity, state.capacity)
+            _set(workers, state.workers)
+        finally:
+            syncing["on"] = False
+
+    def _clearance_bays():
+        return None if state.inherit else state.radius
+
+    def _ops():
+        rated = float(capacity.get().strip()) if capacity.get().strip() else None
+        work = int(workers.get().strip()) if workers.get().strip() else None
+        return rated, work
+
+    label(body, "Click the grid, drag the corner handle, or use the steppers. Arrow keys nudge the focused grid.",
+          color=MUTED, size=9).pack(anchor="w")
+
+    canvas = tk.Canvas(body, width=GRID + 2 * PAD, height=GRID + 2 * PAD, bg=CARD,
+                       highlightthickness=1, highlightbackground=BG, takefocus=1)
+    canvas.pack(pady=(4, 0))
+    dims_text = label(body, "", size=9, color=ACCENT, bold=True)
+    dims_text.pack(fill="x")
+    clearance_text = label(body, "", size=9, color=MUTED)
+    clearance_text.pack(fill="x")
+    label(body, "Teal footprint · Purple clearance · Grey geometry · Amber ports · Red outlets · dashed = click target",
+          color=MUTED, size=8).pack(anchor="w", pady=(0, 4))
+
+    def _px(metres):
+        return ORIGIN + CELL * metres / se.BAY_M
+
+    def _py(metres):
+        return ORIGIN + CELL * metres / se.BAY_M
+
+    def _draw_grid():
+        for i in range(MAX_CELLS + 1):
+            p = PAD + i * CELL
+            canvas.create_line(p, PAD, p, PAD + GRID, fill=BG)
+            canvas.create_line(PAD, p, PAD + GRID, p, fill=BG)
+
+    def _draw_hover(w, d):
+        x, y = hover["x"], hover["y"]
+        if x < 0 or y < 0:
+            return
+        if edit_mode.get() == "Clearance":
+            r = max(0, -x, -y, x - w + 1, y - d + 1)
+            if r <= variants.MAX_CLEARANCE_BAYS:
+                canvas.create_rectangle(ORIGIN - r * CELL, ORIGIN - r * CELL,
+                                        ORIGIN + (w + r) * CELL, ORIGIN + (d + r) * CELL,
+                                        outline=ACCENT, dash=(2, 2), width=1)
+        elif 0 <= x < variants.MAX_BAYS and 0 <= y < variants.MAX_BAYS:
+            canvas.create_rectangle(ORIGIN, ORIGIN, ORIGIN + (x + 1) * CELL, ORIGIN + (y + 1) * CELL,
+                                    outline=ACCENT, dash=(2, 2), width=1)
+
+    def _draw_geometry(trial, w, d):
+        for part in trial["primitive"]["Group"]:
+            x0, y0, x1, y1, _ = se.process_kits.shape_extent(part["shape"], part["offset_m"])
+            fits = -0.01 <= x0 and -0.01 <= y0 and x1 <= w * se.BAY_M + 0.01 and y1 <= d * se.BAY_M + 0.01
+            canvas.create_rectangle(_px(x0), _py(y0), _px(x1), _py(y1),
+                                    fill=MUTED if fits else WARN, outline=BG, width=1)
+
+    def _draw_markers(trial):
+        for key, color in (("ports", WARN), ("outlets", "#f16a61")):
+            for marker in trial.get(key, []):
+                mx, my, _ = marker["local_m"]
+                x, y = _px(mx), _py(my)
+                canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill=color, outline=BG)
+
+    status = label(body, "", color=MUTED, size=9, wraplength=430, justify="left")
+    publish_problems_label = label(body, "", size=9, color=WARN, justify="left", wraplength=430)
+
+    def redraw(*_):
+        canvas.delete("all")
+        _draw_grid()
+        status.configure(text="")
+        radius_input.configure(state="disabled" if state.inherit else "normal")
+        w, d = state.width, state.depth
+        radius = _clearance_bays()
+        try:
+            trial = variants.draft(piece, w, d, clearance_bays=radius)
+        except ValueError as err:
+            dims_text.configure(text="")
+            clearance_text.configure(text="")
+            status.configure(text=str(err), fg=WARN)
+            _refresh_publish()
+            return
+        eff, source = se.clearance_rule(trial, recipe)
+        if eff:
+            canvas.create_rectangle(ORIGIN - eff * CELL, ORIGIN - eff * CELL,
+                                    ORIGIN + (w + eff) * CELL, ORIGIN + (d + eff) * CELL,
+                                    fill="#9275c5", stipple="gray25", outline="#9275c5", width=2)
+        _draw_hover(w, d)
+        _draw_geometry(trial, w, d)
+        canvas.create_rectangle(ORIGIN, ORIGIN, ORIGIN + w * CELL, ORIGIN + d * CELL,
+                                fill=ACTIVE, outline=ACCENT, width=2)
+        canvas.create_rectangle(ORIGIN + w * CELL - 4, ORIGIN + d * CELL - 4,
+                                ORIGIN + w * CELL + 4, ORIGIN + d * CELL + 4, fill=ACCENT, outline=BG)
+        _draw_markers(trial)
+        dims_text.configure(text=f"{w} × {d} bays · {w * se.BAY_M:g} × {d * se.BAY_M:g} m · "
+                                 f"{trial['game_height_m']:g} m tall")
+        clearance_text.configure(text=f"Clearance · {eff} bays ({eff * se.BAY_M:g} m) · {source}")
+        problems = []
+        fit = variants.geometry_fit(trial)
+        if fit:
+            problems.append(fit)
+        placement = check_placement(trial) if check_placement else None
+        if placement:
+            problems.append(placement)
+        if problems:
+            status.configure(text="\n".join(dict.fromkeys(problems)), fg=WARN)
+        else:
+            status.configure(text="Ready to publish." if name.get().strip() else "Enter a variant name to publish.",
+                             fg=MUTED)
+        _refresh_publish()
+
+    def _on_control_change(*_):
+        if syncing["on"]:
+            return
+        try:
+            w = int(width.get())
+            d = int(depth.get())
+            r = int(clearance.get())
+        except ValueError:
+            status.configure(text="Enter whole bay numbers.", fg=WARN)
+            _refresh_publish()
+            return
+        if state.edit(width=w, depth=d, radius=r, inherit=bool(inherit.get()),
+                      capacity=capacity.get(), workers=workers.get()):
+            redraw()
+
+    def pick(event):
+        x = int((event.x - ORIGIN) // CELL)
+        y = int((event.y - ORIGIN) // CELL)
+        if edit_mode.get() == "Clearance":
+            r = max(0, -x, -y, x - state.width + 1, y - state.depth + 1)
+            if 0 <= r <= variants.MAX_CLEARANCE_BAYS and state.edit(radius=r, inherit=False):
+                _sync_from_state()
+                redraw()
+        elif 0 <= x < variants.MAX_BAYS and 0 <= y < variants.MAX_BAYS and state.edit(width=x + 1, depth=y + 1):
+            _sync_from_state()
+            redraw()
+
+    def _press(event):
+        hx, hy = ORIGIN + state.width * CELL, ORIGIN + state.depth * CELL
+        if abs(event.x - hx) <= 6 and abs(event.y - hy) <= 6 and not piece.get("module_id"):
+            drag["active"] = True
+        else:
+            pick(event)
+
+    def _drag(event):
+        if not drag["active"]:
+            return
+        x = int((event.x - ORIGIN) // CELL) + 1
+        y = int((event.y - ORIGIN) // CELL) + 1
+        if 1 <= x <= variants.MAX_BAYS and 1 <= y <= variants.MAX_BAYS and state.edit(width=x, depth=y):
+            _sync_from_state()
+            redraw()
+
+    def _release(_event):
+        drag["active"] = False
+
+    def _motion(event):
+        x = int((event.x - ORIGIN) // CELL)
+        y = int((event.y - ORIGIN) // CELL)
+        if (x, y) != (hover["x"], hover["y"]):
+            hover["x"], hover["y"] = x, y
+            redraw()
+
+    def _leave(_event):
+        hover["x"], hover["y"] = -1, -1
+        redraw()
+
+    def _key(event):
+        key = event.keysym
+        changed = False
+        if key == "Left":
+            changed = state.edit(width=max(1, state.width - 1))
+        elif key == "Right":
+            changed = state.edit(width=min(variants.MAX_BAYS, state.width + 1))
+        elif key == "Up" and edit_mode.get() == "Clearance":
+            changed = state.edit(radius=min(variants.MAX_CLEARANCE_BAYS, state.radius + 1), inherit=False)
+        elif key == "Up":
+            changed = state.edit(depth=min(variants.MAX_BAYS, state.depth + 1))
+        elif key == "Down" and edit_mode.get() == "Clearance":
+            changed = state.edit(radius=max(0, state.radius - 1), inherit=False)
+        elif key == "Down":
+            changed = state.edit(depth=max(1, state.depth - 1))
+        if changed:
+            _sync_from_state()
+            redraw()
+        return "break"
+
+    def _focus_in(_event):
+        canvas.configure(highlightbackground=ACCENT, highlightcolor=ACCENT, highlightthickness=2)
+
+    def _focus_out(_event):
+        canvas.configure(highlightbackground=BG, highlightcolor=BG, highlightthickness=1)
+
+    mode_row = tk.Frame(body, bg=BG)
+    mode_row.pack(fill="x")
+    for mode in ("Footprint", "Clearance"):
+        ttk.Radiobutton(mode_row, text=f"Draw {mode.lower()}", value=mode, variable=edit_mode,
+                        command=redraw).pack(side="left", padx=(0, 5))
+
     dims = tk.Frame(body, bg=BG)
     dims.pack(fill="x", pady=5)
-    for title, variable in (("Width", width), ("Depth", depth)):
+    for title, var in (("Width", width), ("Depth", depth)):
         label(dims, title).pack(side="left", padx=(0, 5))
-        ttk.Spinbox(dims, textvariable=variable, from_=1, to=variants.MAX_BAYS,
+        ttk.Spinbox(dims, textvariable=var, from_=1, to=variants.MAX_BAYS,
                     width=4).pack(side="left", padx=(0, 14))
+
     clearance_row = tk.Frame(body, bg=BG)
     clearance_row.pack(fill="x", pady=4)
     label(clearance_row, "Clearance").pack(side="left", padx=(0, 5))
     radius_input = ttk.Spinbox(clearance_row, textvariable=clearance, from_=0,
                                to=variants.MAX_CLEARANCE_BAYS, width=4)
     radius_input.pack(side="left")
-    ttk.Checkbutton(clearance_row, text="Use recipe / kit rule", variable=inherit).pack(side="left", padx=8)
-    mode_row = tk.Frame(body, bg=BG)
-    mode_row.pack(fill="x")
-    for mode in ("Footprint", "Clearance"):
-        ttk.Radiobutton(mode_row, text=f"Draw {mode.lower()}", value=mode,
-                        variable=edit_mode).pack(side="left", padx=(0, 5))
-    grid_px, pad = 290, 6
-    grid_view = {}
-    canvas = tk.Canvas(body, width=grid_px + 2 * pad, height=grid_px + 2 * pad,
-                       bg=CARD, highlightthickness=0)
-    canvas.pack()
-    label(body, "Teal footprint · Purple clearance · Amber ports · Red outlets", color=MUTED,
-          size=9).pack(anchor="w", pady=4)
-    status = label(body, "", color=WARN, size=9, wraplength=370, justify="left")
-    status.pack(fill="x")
-
-    def draft_piece():
-        trial = variants.resize(piece, int(width.get()), int(depth.get()))
-        return variants.with_clearance(trial, None if inherit.get() else int(clearance.get()))
-
-    def redraw(*_):
-        canvas.delete("all")
-        grid_view.clear()
-        status.configure(text="")
-        radius_input.configure(state="disabled" if inherit.get() else "normal")
-        try:
-            trial = draft_piece()
-        except ValueError as err:
-            status.configure(text=str(err))
-            return
-        w, d = trial["footprint_bays"]
-        radius, source = se.clearance_rule(trial, recipe)
-        margin = radius + 1
-        span = max(8, max(w, d) + 2 * margin + 1)
-        cell = grid_px / span
-        origin = pad + cell * margin
-        grid_view.update(origin=origin, cell=cell, width=w, depth=d)
-        problem = check_placement(trial) if check_placement else None
-        halo_color = WARN if problem and "clear" in problem else "#9275c5"
-        if radius:
-            canvas.create_rectangle(origin - radius * cell, origin - radius * cell,
-                                    origin + (w + radius) * cell, origin + (d + radius) * cell,
-                                    fill=halo_color, stipple="gray25", outline=halo_color, width=2)
-        canvas.create_rectangle(origin, origin, origin + w * cell, origin + d * cell, fill=CARD, width=0)
-        for i in range(span + 1):
-            p = pad + i * cell
-            canvas.create_line(p, pad, p, pad + grid_px, fill=BG)
-            canvas.create_line(pad, p, pad + grid_px, p, fill=BG)
-        canvas.create_rectangle(origin, origin, origin + w * cell, origin + d * cell,
-                                outline=WARN if problem and halo_color != WARN else ACCENT, width=2)
-
-        def pixel(metres):
-            return origin + cell * metres / se.BAY_M
-
-        problems = []
-        for part in trial["primitive"]["Group"]:
-            x0, y0, x1, y1, _ = se.process_kits.shape_extent(part["shape"], part["offset_m"])
-            fits = 0 <= x0 <= x1 <= w * se.BAY_M and 0 <= y0 <= y1 <= d * se.BAY_M
-            canvas.create_rectangle(pixel(x0), pixel(y0), pixel(x1), pixel(y1), fill=MUTED if fits else WARN)
-            if not fits:
-                problems.append("Equipment extends beyond the footprint.")
-        for key, color in (("ports", WARN), ("outlets", "#f16a61")):
-            for marker in trial.get(key, []):
-                mx, my, _ = marker["local_m"]
-                x, y = pixel(mx), pixel(my)
-                canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill=color, outline=BG)
-        if problem:
-            problems.append(problem)
-        status.configure(text="\n".join([f"Effective clearance · {radius} bays ({radius * se.BAY_M:g} m) · {source}",
-                                        *dict.fromkeys(problems)]))
-
-    def pick(event):
-        if not grid_view:
-            return
-        x, y = (int((p - grid_view["origin"]) // grid_view["cell"]) for p in (event.x, event.y))
-        if edit_mode.get() == "Clearance":
-            radius = max(0, -x, -y, x - grid_view["width"] + 1, y - grid_view["depth"] + 1)
-            if radius <= variants.MAX_CLEARANCE_BAYS:
-                clearance.set(str(radius))
-                inherit.set(False)
-        elif 0 <= x < variants.MAX_BAYS and 0 <= y < variants.MAX_BAYS:
-            width.set(str(int(x) + 1))
-            depth.set(str(int(y) + 1))
-
-    def save():
-        try:
-            trial = draft_piece()
-            pid = variants.save(piece["piece_id"], name.get().strip(), int(width.get()), int(depth.get()),
-                                clearance_bays=trial.get(variants.CLEARANCE_OVERRIDE),
-                                rated_capacity_per_tick=float(capacity.get()) if capacity.get().strip() else None,
-                                workers_required=int(workers.get()) if workers.get().strip() else None)
-        except (ValueError, OSError) as err:
-            status.configure(text=str(err))
-            return
-        close()
-        on_save(pid)
+    ttk.Checkbutton(clearance_row, text="Use recipe / kit rule", variable=inherit,
+                    command=redraw).pack(side="left", padx=8)
 
     operations = tk.Frame(body, bg=BG)
     operations.pack(fill="x", pady=4)
-    for title, variable in (("Output per tick", capacity), ("Workers", workers)):
+    for title, var in (("Output per tick", capacity), ("Workers", workers)):
         label(operations, title, size=9).pack(side="left", padx=(0, 5))
-        ttk.Entry(operations, textvariable=variable, width=8).pack(side="left", padx=(0, 12))
-    row = tk.Frame(body, bg=BG)
-    row.pack(fill="x", pady=5)
-    label(row, "Variant name").pack(side="left", padx=(0, 6))
-    entry = ttk.Entry(row, textvariable=name, width=18)
-    entry.pack(side="left", fill="x", expand=True)
-    button(row, "Save variant", save, primary=True).pack(side="right", padx=(6, 0))
-    canvas.bind("<Button-1>", pick)
-    for var in (width, depth, clearance, inherit):
-        var.trace_add("write", redraw)
+        ttk.Entry(operations, textvariable=var, width=8).pack(side="left", padx=(0, 12))
+    label(body, "Ports · " + (", ".join(f"{p['kind']} {p['facing']}" for p in piece.get("ports", [])) or "none"),
+          size=9, color=MUTED).pack(anchor="w")
+
+    edit_row = tk.Frame(body, bg=BG)
+    edit_row.pack(fill="x", pady=5)
+
+    def _undo():
+        if state.undo():
+            _sync_from_state()
+            redraw()
+
+    def _redo():
+        if state.redo():
+            _sync_from_state()
+            redraw()
+
+    def _reset():
+        if state.reset():
+            _sync_from_state()
+            redraw()
+
+    button(edit_row, "Undo", _undo, pady=3).pack(side="left")
+    button(edit_row, "Redo", _redo, pady=3).pack(side="left", padx=4)
+    button(edit_row, "Reset", _reset, pady=3).pack(side="left", padx=4)
+    button(edit_row, "Cancel", close, pady=3).pack(side="right")
+
+    label(body, "PUBLISH AS KIT VARIANT", size=9, color=MUTED, bold=True).pack(fill="x", pady=(8, 2))
+    label(body, variants.REPLACEMENT_REASON, size=8, color=MUTED, wraplength=430,
+          justify="left").pack(fill="x", pady=(0, 2))
+    pub_row = tk.Frame(body, bg=BG)
+    pub_row.pack(fill="x", pady=4)
+    label(pub_row, "Variant name").pack(side="left", padx=(0, 6))
+    name_entry = ttk.Entry(pub_row, textvariable=name, width=18)
+    name_entry.pack(side="left", fill="x", expand=True)
+
+    preview_label = label(body, "", size=9, color=INK, justify="left", wraplength=430)
+    preview_label.pack(fill="x", pady=(2, 0))
+    publish_problems_label.pack(fill="x")
+
+    def _cap_text(preview):
+        if preview["rated_capacity_per_tick"] is not None:
+            return f"rated {preview['rated_capacity_per_tick']:g} per tick"
+        if isinstance(preview["capacity"], dict):
+            return f"{preview['capacity']['value']:g} {preview['capacity']['unit']}"
+        return "no rated capacity"
+
+    def _refresh_publish(*_):
+        slug = name.get().strip()
+        preview_label.configure(text="")
+        publish_problems_label.configure(text="")
+        publish_button.configure(state="disabled")
+        if not slug:
+            return
+        try:
+            rated, work = _ops()
+        except ValueError as err:
+            publish_problems_label.configure(text=f"Operational fields: {err}")
+            return
+        kits = se.library()[0]
+        family = variants.source_family(kits, piece["piece_id"])
+        problems = variants.publish_problems(
+            kits, family, piece["piece_id"], state.width, state.depth, clearance_bays=_clearance_bays(),
+            rated_capacity_per_tick=rated, workers_required=work, slug=slug)
+        if problems:
+            publish_problems_label.configure(text="\n".join(dict.fromkeys(problems)))
+            return
+        if study is None:
+            publish_button.configure(state="normal")
+            return
+        preview = eb.publish_preview(
+            study, piece["piece_id"], slug=slug, width=state.width, depth=state.depth,
+            clearance_bays=_clearance_bays(), rated_capacity_per_tick=rated,
+            workers_required=work, recipe=recipe, iid=iid)
+        if preview.get("problems"):
+            publish_problems_label.configure(text="\n".join(dict.fromkeys(preview["problems"])))
+            return
+        d = preview["dims"]
+        deps = preview["dependencies"]
+        dep_txt = deps["slot"][1] if deps["slot"] else "not in this recipe"
+        miss = ", ".join(deps["missing"]) or "none"
+        lines = [
+            f"Source  {preview['base_id']} ({preview['family']})   →   {preview['target_id']}",
+            f"Footprint  {d['old'][0]}×{d['old'][1]} bays ({d['old_m'][0]:g}×{d['old_m'][1]:g} m)   →   "
+            f"{d['new'][0]}×{d['new'][1]} bays ({d['new_m'][0]:g}×{d['new_m'][1]:g} m)",
+            f"Clearance  {preview['clearance']['bays']} bays · {preview['clearance']['source']}",
+            f"Capacity  {_cap_text(preview)} · {preview['workers_required']} workers",
+            f"Dependencies  {dep_txt} · missing: {miss}",
+            f"Destination  {preview['destination']}",
+        ]
+        preview_label.configure(text="\n".join(lines))
+        publish_button.configure(state="normal")
+
+    def publish():
+        slug = name.get().strip()
+        try:
+            rated, work = _ops()
+        except ValueError as err:
+            status.configure(text=f"Operational fields: {err}", fg=WARN)
+            return
+        kits = se.library()[0]
+        family = variants.source_family(kits, piece["piece_id"])
+        problems = variants.publish_problems(
+            kits, family, piece["piece_id"], state.width, state.depth, clearance_bays=_clearance_bays(),
+            rated_capacity_per_tick=rated, workers_required=work, slug=slug)
+        if problems:
+            status.configure(text="\n".join(dict.fromkeys(problems)), fg=WARN)
+            return
+        try:
+            pid = variants.save(piece["piece_id"], slug, state.width, state.depth,
+                                clearance_bays=_clearance_bays(), rated_capacity_per_tick=rated,
+                                workers_required=work, expected_source=piece)
+        except (ValueError, OSError) as err:
+            status.configure(text=str(err), fg=WARN)
+            return
+        published_pid.set(pid)
+        publish_button.configure(state="disabled")
+        if replace_instance is not None:
+            replace_button.configure(state="normal")
+            done_button.configure(state="normal")
+            status.configure(text=f"Published {pid}. Replace the selected instance or finish.", fg=ACCENT)
+        else:
+            close()
+            on_save(pid)
+
+    def do_replace():
+        pid = published_pid.get()
+        err = replace_instance(pid)
+        if err:
+            status.configure(text=err, fg=WARN)
+        else:
+            close()
+
+    def done():
+        pid = published_pid.get()
+        close()
+        on_save(pid)
+
+    publish_button = button(pub_row, "Publish as kit variant", publish, primary=True)
+    publish_button.pack(side="right", padx=(6, 0))
+
+    replace_button = button(body, "Replace selected instance with published variant", do_replace, primary=True)
+    done_button = button(body, "Finish (variant published)", done)
+    if replace_instance is not None:
+        replace_button.pack(fill="x", pady=(4, 0))
+        done_button.pack(fill="x", pady=(2, 0))
+    replace_button.configure(state="disabled")
+    done_button.configure(state="disabled")
+    publish_button.configure(state="disabled")
+    status.pack(fill="x", pady=(6, 0))
+
+    canvas.bind("<Button-1>", _press)
+    canvas.bind("<B1-Motion>", _drag)
+    canvas.bind("<ButtonRelease-1>", _release)
+    canvas.bind("<Motion>", _motion)
+    canvas.bind("<Leave>", _leave)
+    canvas.bind("<FocusIn>", _focus_in)
+    canvas.bind("<FocusOut>", _focus_out)
+    for key in ("Left", "Right", "Up", "Down"):
+        canvas.bind(f"<{key}>", _key)
+    for var in (width, depth, clearance, capacity, workers):
+        var.trace_add("write", _on_control_change)
+    inherit.trace_add("write", _on_control_change)
+    name.trace_add("write", _refresh_publish)
+    edit_mode.trace_add("write", redraw)
     redraw()
     win.grab_set()
-    entry.focus_set()
+    name_entry.focus_set()
     return win
 
 
@@ -454,6 +755,18 @@ def open_library(lab, index=None, *, unit=None):
             notice = "Variant saved. Apply it to this instance." if old else "Variant saved. Choose Use on plan to place it."
             message.configure(text="\n".join(filter(None, (notice, message.cget("text")))))
 
+        def replace_instance(pid):
+            """Atomically swap the selected instance to a freshly published variant (one undo step)."""
+            if lab.draft != source:
+                return "The plan changed. Reopen this inspector."
+            try:
+                updated, same_iid = eb.replace_with_variant(source, iid, pid)
+            except (ValueError, KeyError) as exc:
+                return str(exc)
+            reselect(updated, *updated.equipment[index_of_id(updated, same_iid)])
+            lab.status.set(f"Replaced {iid} with {pid} · Undo restores")
+            return None
+
         def check_placement(trial):
             try:
                 x, y = (int(v.get()) - 1 for v in coords)
@@ -466,7 +779,9 @@ def open_library(lab, index=None, *, unit=None):
 
         recipe = se.recipe_for(source.catalog_id) if source.catalog_id else None
         open_footprint_editor(win, pieces[state["pid"]], select_variant, recipe=recipe,
-                              check_placement=check_placement if old else None)
+                              check_placement=check_placement if old else None,
+                              replace_instance=replace_instance if old else None,
+                              study=source, iid=iid)
 
     def reselect(study, x, y, pid, turn):
         lab.plan.picked = (x, y, pid, turn)
