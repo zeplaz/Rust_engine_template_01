@@ -104,6 +104,237 @@ def has_vent(x, y, seed):
     return (x*7+y*13+seed) % 11 == 0
 
 
+# ---------------------------------------------------------------------------
+# PK-3 connector runs between equipment ports (presentation only, no flow).
+#
+# The engine reads these from the package ``connectors`` table as ``ConnectorRow
+# {kind, tier, points}`` (studio_package.rs). Nothing here adds resource flow,
+# capacity, port direction or simulated connection ownership — those belong to
+# the A-track ART-KIT-CONTRACT. Runs are decorative: a polyline snapped to ports
+# with a tier height, drawn so the plant reads like a plant.
+# ---------------------------------------------------------------------------
+
+# The five run kinds the engine's ``ConnectorKind`` accepts. The Studio also
+# matches these case/spacing-insensitively (see ``connector_kind``).
+CONNECTOR_KINDS = ("PipeRun", "PipeRack", "Conveyor", "RailSpur", "Cable")
+
+# Which equipment port kind each run's ends attach to (the kit's PORT_KINDS).
+CONNECTOR_PORT = {
+    "PipeRun": "Pipe",
+    "PipeRack": "Pipe",
+    "Conveyor": "Conveyor",
+    "RailSpur": "Rail",
+    "Cable": "Power",
+}
+
+# ``tier`` in ConnectorRow: 0 = grade, each step = one 4 m pipe tier. The engine
+# keeps tier < 8, so the Studio clamps to 0..7.
+TIER_MAX = 7
+
+_CONNECTOR_NAMES = {
+    "pipe run": "PipeRun",
+    "pipe rack": "PipeRack",
+    "conveyor": "Conveyor",
+    "rail spur": "RailSpur",
+    "cable": "Cable",
+}
+
+
+def connector_kind(name):
+    """Canonical run kind for a case/spacing-insensitive name, else None."""
+    if not isinstance(name, str):
+        return None
+    if name in CONNECTOR_KINDS:
+        return name
+    return _CONNECTOR_NAMES.get(" ".join(name.strip().lower().replace("_", " ").split()))
+
+
+def snap_port(kind, point, ports, snap=0.5):
+    """Snap one endpoint to the nearest matching port within ``snap`` bays, else None.
+
+    ``ports`` is an iterable of ``(port_kind, x, y)`` in bay coordinates. The run kind picks
+    the port kind through ``CONNECTOR_PORT``, so a PipeRun never snaps to a rail port.
+    """
+    want = CONNECTOR_PORT.get(connector_kind(kind))
+    if want is None:
+        return None
+    px, py = point
+    best, best_d = None, snap * snap
+    for pk, qx, qy in ports:
+        if pk != want:
+            continue
+        d = (px - qx) * (px - qx) + (py - qy) * (py - qy)
+        if d <= best_d:
+            best_d, best = d, [float(qx), float(qy)]
+    return best
+
+
+def segment_bays(a, b):
+    """Integer bay cells a straight segment between two bay points passes through."""
+    ax, ay = a
+    bx, by = b
+    cells = {(int(math.floor(ax)), int(math.floor(ay)))}
+    dx, dy = bx - ax, by - ay
+    steps = max(1, int(math.ceil(max(abs(dx), abs(dy)) * 4.0)))
+    for i in range(1, steps + 1):
+        t = i / steps
+        cells.add((int(math.floor(ax + dx * t)), int(math.floor(ay + dy * t))))
+    return cells
+
+
+def run_bays(points):
+    """Every bay cell a connector polyline passes through (used for refusal checks)."""
+    out = set()
+    for a, b in zip(points, points[1:]):
+        out |= segment_bays(a, b)
+    return out
+
+
+def connector_refusal(points, door_approaches=(), truck_lanes=()):
+    """Reason a run crosses a door approach or truck lane, else None.
+
+    ``door_approaches`` and ``truck_lanes`` are iterables of ``(x, y)`` integer bay cells
+    a connector never stands over.
+    """
+    doors = set(door_approaches)
+    lanes = set(truck_lanes)
+    for a, b in zip(points, points[1:]):
+        for cx, cy in segment_bays(a, b):
+            if (cx, cy) in doors:
+                return f"This run crosses the approach in front of a door at bay {cx + 1},{cy + 1}."
+            if (cx, cy) in lanes:
+                return f"This run crosses the truck lane at bay {cx + 1},{cy + 1}."
+    return None
+
+
+def connector_problem(kind, points, *, ports=(), snap=0.5,
+                      door_approaches=(), truck_lanes=(), width=24, depth=24):
+    """First authoring refusal for a prospective run, or None when it may be placed.
+
+    Checks, in order: known kind; 2..=64 in-grid points; each end snaps to a matching port;
+    no segment crosses a door approach or a truck lane.
+    """
+    if connector_kind(kind) is None:
+        return "Choose one of the five connector kinds: pipe run, pipe rack, conveyor, rail spur or cable."
+    if not (2 <= len(points) <= 64):
+        return "A connector needs between 2 and 64 points."
+    for x, y in points:
+        if not (0.0 <= x <= float(width) and 0.0 <= y <= float(depth)):
+            return "A connector must stay inside the plot."
+    for end in (points[0], points[-1]):
+        if snap_port(kind, end, ports, snap) is None:
+            return "Each end of a connector must snap to a matching equipment port."
+    return connector_refusal(points, door_approaches, truck_lanes)
+
+
+def _orient(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _between(a, b, c):
+    return (min(a[0], b[0]) - 1e-9 <= c[0] <= max(a[0], b[0]) + 1e-9
+            and min(a[1], b[1]) - 1e-9 <= c[1] <= max(a[1], b[1]) + 1e-9)
+
+
+def segments_cross(a, b, c, d):
+    """True when segments a-b and c-d meet anywhere except a shared endpoint.
+
+    A shared endpoint (two runs joined at one port) is not a crossing; a run passing through
+    the middle of another is.
+    """
+    if a == c or a == d or b == c or b == d:
+        return False
+    o1, o2 = _orient(a, b, c), _orient(a, b, d)
+    o3, o4 = _orient(c, d, a), _orient(c, d, b)
+    if o1 * o2 < 0 and o3 * o4 < 0:
+        return True
+    if o1 == 0 and _between(a, b, c) and c not in (a, b):
+        return True
+    if o2 == 0 and _between(a, b, d) and d not in (a, b):
+        return True
+    if o3 == 0 and _between(c, d, a) and a not in (c, d):
+        return True
+    if o4 == 0 and _between(c, d, b) and b not in (c, d):
+        return True
+    return False
+
+
+def polylines_cross(pa, pb):
+    """True when two connector polylines cross (any segment pair meets beyond a shared endpoint)."""
+    for i in range(len(pa) - 1):
+        for j in range(len(pb) - 1):
+            if segments_cross(tuple(pa[i]), tuple(pa[i + 1]), tuple(pb[j]), tuple(pb[j + 1])):
+                return True
+    return False
+
+
+def _clamp_tier(value):
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(value, TIER_MAX))
+
+
+def assign_tiers(connectors):
+    """Resolve each run's tier: a run rises one tier above every run it crosses.
+
+    Runs keep their authored tier otherwise; tiers are clamped to ``0..TIER_MAX``. The list is
+    processed in order, so an earlier run keeps its tier and a later run rises above it.
+    """
+    out = [dict(c) for c in connectors]
+    for i, run in enumerate(out):
+        tier = _clamp_tier(run.get("tier", 0))
+        for j in range(i):
+            other = out[j]
+            if polylines_cross(run["points"], other["points"]):
+                tier = max(tier, _clamp_tier(other.get("tier", 0)) + 1)
+        run["tier"] = min(tier, TIER_MAX)
+    return out
+
+
+def connector_rows(connectors, width=24, depth=24):
+    """Normalize authored runs to the engine's ``ConnectorRow`` shape.
+
+    Each row is ``{"kind", "tier", "points"}``: PascalCase kind, integer tier 0..7, and a list
+    of ``[x, y]`` bay points in ``0..width`` x ``0..depth``. Rows the engine's
+    ``parse_connectors`` would skip are dropped, so the export round-trips with nothing skipped.
+    """
+    rows = []
+    for c in connectors:
+        kind = connector_kind(c.get("kind"))
+        if kind is None:
+            continue
+        tier = c.get("tier", 0)
+        if isinstance(tier, bool) or not isinstance(tier, int):
+            continue
+        if not 0 <= tier < TIER_MAX + 1:
+            continue
+        points = c.get("points")
+        if not isinstance(points, (list, tuple)) or not (2 <= len(points) <= 64):
+            continue
+        pts, ok = [], True
+        for p in points:
+            if not isinstance(p, (list, tuple)) or len(p) != 2:
+                ok = False
+                break
+            x, y = p
+            if (isinstance(x, bool) or isinstance(y, bool)
+                    or not isinstance(x, (int, float)) or not isinstance(y, (int, float))):
+                ok = False
+                break
+            x, y = float(x), float(y)
+            if not (math.isfinite(x) and math.isfinite(y)
+                    and 0.0 <= x <= float(width) and 0.0 <= y <= float(depth)):
+                ok = False
+                break
+            pts.append([x, y])
+        if not ok:
+            continue
+        rows.append(dict(kind=kind, tier=tier, points=pts))
+    return rows
+
+
 def _box(material, x, y, z, width, depth, height):
     bottom = [(x+i, y+j, z) for i,j in ((0,0),(width,0),(width,depth),(0,depth))]
     top = [(i,j,z+height) for i,j,_ in bottom]

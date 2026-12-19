@@ -2,7 +2,10 @@
 from dataclasses import asdict
 import tkinter as tk
 
-from rust_engine_mcp.study_geometry import resolved_features, entrance_sides
+from rust_engine_mcp.study_geometry import (
+    resolved_features, entrance_sides, connector_kind, connector_problem,
+    assign_tiers, snap_port,
+)
 from rust_engine_mcp.design_study import YARD_PLAN, yard_contours, yard_fills
 from rust_engine_mcp import study_equipment
 from rust_engine_mcp.study_plan import paint_bay
@@ -22,6 +25,10 @@ EQUIP_BAD = "#ff7a6b"
 CLEAR_MARK = "#8ea3ba"
 HELD = "#e8b04a"
 LOCK = "#f2f5f8"
+# Connector runs (PK-3): amber polylines between equipment ports. The brush name is
+# "Connect:<kind>" so the palette (design_lab.py) can add one brush per run kind.
+CONNECT = "Connect:"
+CONNECTOR_COLOUR = "#f0b429"
 # Prospective edit target (pointer position) is bright cyan, kept distinct from the
 # committed-selection teal LIGHT_PICKED so hover and selected never read as the same state.
 HOVER = "#6ee7ff"
@@ -112,6 +119,13 @@ class PlanCanvas(tk.Canvas):
         self.stroke_blocked = {}
         self.through = False
         self.on_lock = None
+        # Connector runs (PK-3): drawn polylines between equipment ports. The palette and the
+        # ``Study.connectors`` model field are wired by the Studio shell; the canvas renders and
+        # previews whatever it is given and reports refusals through the pure rules above.
+        self.connectors = ()
+        self.ports = ()
+        self.connector_draft = ()
+        self.on_connector = None
         # Shell hooks: status line on hover, Ctrl+click multi-select, brush letters, zoom/pan.
         self.on_hover = None
         self.on_select_toggle = None
@@ -184,6 +198,8 @@ class PlanCanvas(tk.Canvas):
             self.bad_pieces = {(b["x"], b["y"], b["piece_id"]): b["reason"] for b in study_equipment.review(study)}
         except Exception:  # A broken kit file must not stop the plan.
             self.kit, self.bad_pieces = {}, {}
+        self.connectors = tuple(getattr(study, "connectors", ()))
+        self.ports = self._port_bays()
         self.draw()
         # Keep the hover target and its info line correct after undo, resize, brush or page
         # changes, where no fresh pointer event would otherwise refresh them.
@@ -281,6 +297,7 @@ class PlanCanvas(tk.Canvas):
             self.create_line(cx-8,cy,cx+8,cy,fill=STRIKE,width=3)
             self.create_line(cx,cy-8,cx,cy+8,fill=STRIKE,width=3)
         self.draw_equipment(ox,oy,p)
+        self.draw_connectors(ox,oy,p)
         # Draw last so the neighbouring bay and its equipment cannot cover the arrow.
         for (x, y), side in self.entries.items():
             sx, sy = ((1,0),(0,1),(-1,0),(0,-1))[side]
@@ -407,6 +424,122 @@ class PlanCanvas(tk.Canvas):
                 self.create_text(i + w*p/2, j + d*p/2, text=words, fill=colour, width=max(20, w*p - 6),
                                  font=("Segoe UI", 9, "bold"), tags="equipment")
 
+    def _port_bays(self):
+        """Equipment ports as ``(kind, x, y)`` bay coordinates, from the kit library."""
+        out = []
+        for x, y, pid, turn in self.study.equipment:
+            piece = self.kit.get(pid)
+            if piece is None:
+                continue
+            for port in piece.get("ports", []):
+                lx, ly = study_equipment.rotate_point(piece, port["local_m"][0], port["local_m"][1], turn)
+                out.append((port["kind"], x + lx / study_equipment.BAY_M, y + ly / study_equipment.BAY_M))
+        return tuple(out)
+
+    def _connector_dicts(self):
+        """Authored connectors as ``{"kind", "tier", "points"}`` rows, whatever shape the shell stores."""
+        rows = []
+        for c in self.connectors:
+            if isinstance(c, dict):
+                rows.append(dict(kind=c.get("kind"), tier=c.get("tier", 0), points=c.get("points", ())))
+            else:
+                rows.append(dict(kind=c[0], tier=c[1], points=[list(p) for p in c[2]]))
+        return rows
+
+    def _door_approaches(self):
+        """Open bays in front of every entrance; a connector never crosses them."""
+        return study_equipment.door_approaches(self.study, self.heights)
+
+    def _truck_lanes(self):
+        """Vehicle-service access cells a connector never crosses (truck lanes)."""
+        access = self.study.access
+        if access is None:
+            return set()
+        lanes = {(x, y) for _, x, y, _, service, _ in access.ties if service == "vehicle"}
+        vehicle_ties = {row[0] for row in access.ties if row[4] == "vehicle"}
+        for _, tie_id, _, cells in access.routes:
+            if tie_id in vehicle_ties:
+                lanes.update(cells)
+        for _, kind, cells in access.pads:
+            if kind == "loading":
+                lanes.update(cells)
+        return lanes
+
+    def _resolved_tier(self, kind, points):
+        """The tier a new run would carry once crossing runs force it up a tier."""
+        if len(points) < 2:
+            return 0
+        rows = assign_tiers([*self._connector_dicts(), dict(kind=kind, tier=0, points=[list(p) for p in points])])
+        return rows[-1]["tier"]
+
+    def draw_connectors(self, ox, oy, p):
+        """Authored connector runs as amber polylines, tier-labelled at their first point."""
+        self.delete("connectors")
+        for row in self._connector_dicts():
+            points = row.get("points", ())
+            coords = [v for x, y in points for v in (ox + x * p, oy + y * p)]
+            if len(coords) >= 4:
+                self.create_line(*coords, fill=CONNECTOR_COLOUR, width=3, tags="connectors")
+            if points:
+                x0, y0 = points[0]
+                self.create_text(ox + x0 * p + 3, oy + y0 * p + 3, text=f"{row['kind'][0]}{row['tier']}",
+                                 anchor="nw", fill=CONNECTOR_COLOUR, font=("Segoe UI", 8, "bold"),
+                                 tags="connectors")
+
+    def connector_click(self, remove):
+        """Place or remove one point of the connector being drawn (ends snap to matching ports)."""
+        brush = getattr(self, "brush", "")
+        kind = connector_kind(brush[len(CONNECT):]) if brush.startswith(CONNECT) else None
+        if kind is None:
+            return
+        if remove:
+            self.connector_draft = self.connector_draft[:-1]
+            self.describe()
+            return
+        x, y = self.cursor
+        probe = [x + 0.5, y + 0.5]
+        snapped = snap_port(kind, probe, self.ports)
+        if not self.connector_draft:
+            if snapped is None:
+                self.itemconfigure("info", text="Start a connector at a matching equipment port.")
+                return
+            self.connector_draft = (tuple(snapped),)
+        elif snapped is not None:
+            points = (*self.connector_draft, tuple(snapped))
+            problem = connector_problem(kind, points, ports=self.ports,
+                                        door_approaches=self._door_approaches(),
+                                        truck_lanes=self._truck_lanes(),
+                                        width=self.study.width, depth=self.study.depth)
+            if problem:
+                self.itemconfigure("info", text=problem)
+                return
+            if self.on_connector:
+                self.on_connector(kind, points)
+            self.connector_draft = ()
+        else:
+            self.connector_draft = (*self.connector_draft, tuple(probe))
+        self.describe()
+
+    def describe_connector(self, x, y, ox, oy, p):
+        """Hover preview for a connector brush: draft line, snapped end and refusal reason."""
+        kind = connector_kind(getattr(self, "brush", "")[len(CONNECT):])
+        self.create_rectangle(ox+x*p, oy+y*p, ox+(x+1)*p, oy+(y+1)*p, outline=HOVER, width=2, tags="hover")
+        draft = list(self.connector_draft)
+        probe = snap_port(kind, (x + 0.5, y + 0.5), self.ports)
+        line = [*draft, probe] if probe else draft
+        if len(line) >= 2:
+            coords = [v for px, py in line for v in (ox+px*p, oy+py*p)]
+            self.create_line(*coords, fill=CONNECTOR_COLOUR, width=2, dash=(4, 2), tags="hover")
+        problem = None
+        if len(line) >= 2:
+            problem = connector_problem(kind, line, ports=self.ports,
+                                        door_approaches=self._door_approaches(),
+                                        truck_lanes=self._truck_lanes(),
+                                        width=self.study.width, depth=self.study.depth)
+        tier = self._resolved_tier(kind, line) if line else 0
+        hint = problem or ("click a matching port to finish" if draft else "click a matching port to start")
+        self.itemconfigure("info", text=f"{kind}  ·  tier {tier}  ·  {hint}  ·  Esc cancels")
+
     def drag_ghost(self):
         """While dragging: the moved footprint at the cursor, red with the reason when it cannot go there."""
         if self.drag is None:
@@ -466,6 +599,11 @@ class PlanCanvas(tk.Canvas):
 
     def cancel(self):
         """Esc: drop a piece being dragged (it stays where it was), else drop the current tool."""
+        if self.connector_draft:
+            self.connector_draft = ()
+            self.delete("hover")
+            self.describe()
+            return
         if self.door_press is not None:
             self.door_press = None
             self.delete("hover")
@@ -612,6 +750,7 @@ class PlanCanvas(tk.Canvas):
         """Brushes that paint along a drag: one undo step, each bay once."""
         brush = getattr(self, "brush", "")
         return bool(brush) and brush != "Select" and not brush.startswith(study_equipment.BRUSH_PREFIX) \
+            and not brush.startswith(CONNECT) \
             and not self.lighting_mode and not self.strike_mode
 
     def stroke_to(self, cell):
@@ -627,6 +766,9 @@ class PlanCanvas(tk.Canvas):
         self.draw_stroke_blocked()
 
     def activate(self,remove,event=None):
+        if getattr(self, "brush", "").startswith(CONNECT):
+            self.connector_click(remove)
+            return
         if self.brush in ("Road tie", "Access path", "Service area", "Reserved open") and self.on_access_click:
             face = self.door_face if self.door_face is not None else self.first_door_face()
             self.on_access_click(self.brush, self.cursor, face, remove)
@@ -711,6 +853,9 @@ class PlanCanvas(tk.Canvas):
                                  fill=color, width=5, tags="hover")
             label = ("east", "south", "west", "north")[face] if face is not None else "no exposed face"
             self.itemconfigure("info", text=f"{self.study.door} / {label} / {reason or 'R cycles exposed faces'}")
+            return
+        if getattr(self, "brush", "").startswith(CONNECT):
+            self.describe_connector(x, y, ox, oy, p)
             return
         layers = self.targets()
         target = layers[self.layer % len(layers)] if layers else None
