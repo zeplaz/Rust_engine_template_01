@@ -10,7 +10,7 @@ import re
 
 from .study_geometry import (bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES,
                              assign_tiers, connector_kind, connector_rows, run_bays)
-from .study_wall_finish import wall_section_rows
+from .study_wall_finish import SIGN_ATLAS_NAME, sign_atlas, wall_section_rows
 from .design_study import ZONES, YARD_FILLS, Study, StudyAccess
 from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
 from .paths import repo_root
@@ -969,6 +969,9 @@ def export_plan(study, out):
     wall = wall_section_rows(study)
     if wall is not None:
         layout["wall_sections"] = wall
+    atlas = sign_atlas(study)
+    if atlas is not None:
+        atlas.save(out/SIGN_ATLAS_NAME)
     (out/"building_bays.json").write_text(json.dumps(layout,indent=2),encoding="utf-8")
     return dict(layout="building_bays.json",emission=maps)
 

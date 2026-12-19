@@ -195,6 +195,44 @@ def sign_reference(finish: Finish) -> str | None:
     return "sign_" + hashlib.sha1(payload).hexdigest()
 
 
+SIGN_PANEL_W, SIGN_PANEL_H = 229, 23
+SIGN_ATLAS_NAME = "signs.png"
+
+
+def sign_finishes(study):
+    """Unique sign finishes keyed by their baked ``sign_ref``, ascending by reference.
+
+    The game reader slices the baked strip by the same sorted reference list, so the bake order
+    here is the contract: one panel per distinct sign content, never per wall face.
+    """
+    unique = {}
+    for _x, _y, _z, _side, finish in study.wall_finishes:
+        ref = sign_reference(finish)
+        if ref:
+            unique.setdefault(ref, finish)
+    return sorted(unique.items())
+
+
+def sign_atlas(study):
+    """Bake the shared sign atlas for a draft: one horizontal strip of unique panels, ascending by
+    ``sign_ref``, or None when the draft carries no sign.
+
+    Each panel is the exact ``sign_patch`` raster (``SIGN_PANEL_W`` x ``SIGN_PANEL_H`` px). The
+    game reader (``studio_package.rs``) slices this strip into one panel per unique sign reference
+    and packs each into its own shared-atlas slot; the sign is never re-rasterised with a runtime
+    font.
+    """
+    rows = sign_finishes(study)
+    if not rows:
+        return None
+    atlas = Image.new("RGB", (SIGN_PANEL_W * len(rows), SIGN_PANEL_H))
+    for i, (_ref, finish) in enumerate(rows):
+        panel = sign_patch(finish)
+        assert panel.size == (SIGN_PANEL_W, SIGN_PANEL_H)
+        atlas.paste(panel, (i * SIGN_PANEL_W, 0))
+    return atlas
+
+
 def wall_section_rows(study):
     """The ``wall_sections`` block for a Studio draft (lot coordinates), or None when empty.
 

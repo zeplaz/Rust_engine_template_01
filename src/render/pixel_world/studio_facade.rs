@@ -16,6 +16,8 @@ pub(super) struct Facade<'a> {
     props: &'a BTreeMap<String, PropModule>,
     /// PK-9 finish id -> atlas slot (book-wide); a missing finish draws a flat colour.
     finishes: &'a BTreeMap<String, [Vec2; 4]>,
+    /// Baked `sign_ref` -> sign atlas slot (book-wide); a missing sign draws nothing.
+    signs: &'a BTreeMap<String, [Vec2; 4]>,
     origin: Vec2,
     turns: u8,
     mirror: bool,
@@ -271,6 +273,7 @@ impl<'a> Facade<'a> {
             package,
             props: &book.prop_modules,
             finishes: &book.finishes,
+            signs: &book.signs,
             atlas_side: book.atlas_side,
             origin,
             turns,
@@ -812,6 +815,18 @@ impl<'a> Facade<'a> {
                         uv,
                         shade(tint, dim, 1.),
                     );
+                    // Baked sign: the wall section's `sign_ref` samples its shared sign atlas slot
+                    // near the top of the storey on this exact exposed face. A `sign_ref` without a
+                    // packed slot is unsupported (counted in the report) and draws nothing here.
+                    if let Some(slot) = section
+                        .and_then(|row| row.sign_ref.as_deref())
+                        .and_then(|sign_ref| self.signs.get(sign_ref))
+                    {
+                        // Mirrors the Studio sign patch: 114/160 wide, 12/120 tall, top-centred.
+                        let (l, r) = (23. / 160., 137. / 160.);
+                        let (low, high) = (h + 1. / 120. * self.storey, h + 13. / 120. * self.storey);
+                        buf.quad(quad(l, r, low, high, 0.004), normal, *slot, shade([1.; 3], dim, 1.));
+                    }
                     let span = self.package.doors.spans.iter().find(|&&(_, start, n)| {
                         floor == 0
                             && face == 1
@@ -1056,6 +1071,7 @@ mod tests {
 
     static NO_PROPS: BTreeMap<String, PropModule> = BTreeMap::new();
     static NO_FINISHES: BTreeMap<String, [Vec2; 4]> = BTreeMap::new();
+    static NO_SIGNS: BTreeMap<String, [Vec2; 4]> = BTreeMap::new();
 
     fn facade(package: &StudioPackage, turns: u8) -> Facade<'_> {
         with_props(package, &NO_PROPS, turns)
@@ -1066,6 +1082,7 @@ mod tests {
             package,
             props,
             finishes: &NO_FINISHES,
+            signs: &NO_SIGNS,
             origin: Vec2::new(10., 20.),
             turns,
             mirror: false,
@@ -1475,6 +1492,56 @@ mod tests {
                 assert!(!damaged.uvs.iter().any(uses_slot));
             }
         }
+    }
+
+    #[test]
+    fn wall_sign_draws_its_slot_on_the_exact_face_at_every_turn_and_mirror_and_drops_on_damage() {
+        use super::super::super::studio_package::parse_wall_sections;
+
+        let mut pkg = equipped("", false);
+        pkg.wall_sections = parse_wall_sections(
+            &serde_json::json!({"wall_sections":[
+                {"x":5,"y":1,"storey":1,"face":0,"style":"Blank","sign_ref":"sign_cafe_01"}
+            ]}),
+            &pkg.cells,
+        ).unwrap();
+        let slot = [Vec2::splat(0.5), Vec2::new(0.75, 0.5), Vec2::splat(0.75), Vec2::new(0.5, 0.75)];
+        let signs = BTreeMap::from([("sign_cafe_01".to_owned(), slot)]);
+        let floor_h = 1. + 3. / 16.;
+        let top_h = 1. + 2. * 3. / 16.;
+        for mirror in [false, true] {
+            for turns in 0..4 {
+                let mut f = facade(&pkg, turns);
+                f.mirror = mirror;
+                f.signs = &signs;
+                let tiles = footprint(turns);
+                let full = draw(&f, &tiles, &HashMap::new());
+                let outward = (f.point(6., 1.5) - f.point(5.5, 1.5)).normalize();
+                let expected = p3(outward.x, outward.y, 0.).to_array();
+                let uses_slot = |uv: &[f32; 2]| uv[0] >= 0.5 && uv[1] >= 0.5;
+                let sign: Vec<_> = full
+                    .positions
+                    .iter()
+                    .zip(&full.uvs)
+                    .zip(&full.normals)
+                    .filter(|((_, uv), _)| uses_slot(uv))
+                    .collect();
+                assert_eq!(sign.len(), 4, "turn {turns} mirror {mirror}: one sign quad");
+                assert!(sign.iter().all(|((_, _), n)| **n == expected), "turn {turns} mirror {mirror}: sign on the exposed face");
+                // The sign hangs near the top of the storey, above the openings.
+                assert!(sign.iter().all(|((p, _), _)| p[1] > floor_h && p[1] < top_h), "turn {turns} mirror {mirror}: sign near the storey top");
+                // Damage on the owning tile hides the shell, so the sign never survives a broken bay.
+                let tile = f.cell_min(5, 1).floor().as_ivec2();
+                let damaged = draw(&f, &tiles, &HashMap::from([(tile, 0.5)]));
+                assert!(!damaged.uvs.iter().any(uses_slot), "turn {turns} mirror {mirror}: damage hides the sign");
+            }
+        }
+        // A `sign_ref` with no packed slot draws nothing and stays out of the mesh (it is counted
+        // as unsupported by the package report, never silently dropped there).
+        let mut f = facade(&pkg, 0);
+        f.signs = &NO_SIGNS;
+        let buf = draw(&f, &footprint(0), &HashMap::new());
+        assert!(buf.uvs.iter().all(|uv| *uv == [0.0, 0.0]), "unsupported sign does not draw");
     }
 
     #[test]

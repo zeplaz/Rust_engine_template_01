@@ -4,7 +4,7 @@ import pytest
 from rust_engine_mcp.design_study import Study
 from rust_engine_mcp.study_wall_finish import (
     Finish, WINDOWS, decode, encode, faces, material_id, sample, sign_reference, targets,
-    wall_section_rows,
+    sign_atlas, sign_finishes, sign_patch, wall_section_rows,
 )
 
 
@@ -91,3 +91,27 @@ def test_wall_section_rows_reject_an_orphaned_face():
     with pytest.raises(ValueError, match="no longer matches an exposed wall"):
         wall_section_rows(draft)
     assert wall_section_rows(study) is None
+
+
+def test_sign_atlas_bakes_one_panel_per_unique_sign_in_ref_order():
+    from dataclasses import replace
+
+    study = Study()
+    walls = sorted(k for k, door in faces(study).items() if not door)
+    assert len(walls) >= 3
+    a, b, c = walls[0], walls[1], walls[2]
+    one = Finish(replace(study.surface, material="Bare alloy"), "Blank", "EXIT", (0, 127))
+    two = Finish(replace(study.surface, material="Bare alloy"), "Blank", "A", (1,))
+    # No sign anywhere -> no atlas.
+    assert sign_atlas(study) is None
+    assert sign_finishes(study) == []
+    # `one` repeats on a third wall: deduplicated by content, not per face.
+    draft = replace(study, wall_finishes=((*a, one), (*b, two), (*c, one)))
+    rows = sign_finishes(draft)
+    assert len(rows) == 2
+    assert [ref for ref, _ in rows] == sorted({sign_reference(one), sign_reference(two)})
+    atlas = sign_atlas(draft)
+    assert atlas.size == (2 * 229, 23)
+    # Each strip cell is a byte-exact copy of the baked patch in the same sorted order.
+    for i, (_ref, finish) in enumerate(rows):
+        assert atlas.crop((i * 229, 0, (i + 1) * 229, 23)).tobytes() == sign_patch(finish).tobytes()

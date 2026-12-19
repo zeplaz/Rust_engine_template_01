@@ -239,7 +239,7 @@ DEFAULT_RIGHTS = {"use": True, "source": True, "trade": True}
 # Revision content, in addition to ``sim_profile.json`` and ``manifest.json`` (which is excluded
 # from the hash). ``frontage.json`` stays at the package root: construction reads it there.
 REVISION_FILES = ("building_bays.json", "emission_powered.png", "emission_brownout.png",
-                  "emission_off.png", "albedo.png")
+                  "emission_off.png", "albedo.png", "signs.png")
 
 
 def package_path(package_id: str) -> Path:
@@ -437,6 +437,12 @@ def _prepare_export(export, catalog_id, variant=None):
     albedo = source/"albedo.png"
     _check_png(albedo)
     files.append(albedo)
+    signs = source/"signs.png"
+    if signs.is_file():
+        _check_png(signs)
+        files.append(signs)
+    elif any(row.get("sign_ref") for row in layout.get("wall_sections", ())):
+        raise ValueError("wall_sections references a baked sign but signs.png is missing")
     return dict(source=source, layout=layout, layout_name=layout_path.name, files=files, albedo=albedo,
                 extent=extent, notes=notes, limits=limits, shares=shares, instance_ids=instance_ids,
                 placement=placement, variant=variant, role=role, catalog_tiles=_catalog_tiles(row_path),

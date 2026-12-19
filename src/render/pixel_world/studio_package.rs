@@ -210,7 +210,8 @@ pub(super) struct WallSection {
     #[serde(default)]
     pub(super) style: WallStyle,
     pub(super) material: Option<String>,
-    sign_ref: Option<String>,
+    /// Baked sign atlas reference (`sign_<sha1>`); sampled from the shared sign atlas.
+    pub(super) sign_ref: Option<String>,
 }
 
 pub(super) fn parse_wall_sections(bays: &Value, cells: &[Bay]) -> Result<BTreeMap<[u32; 4], WallSection>, String> {
@@ -315,6 +316,42 @@ fn load_finish(id: &str) -> Option<RgbaImage> {
             None
         }
     }
+}
+/// Load the package's baked `signs.png` strip and slice it into one panel per unique `sign_ref`
+/// (ascending). Absent atlas or no sign rows -> empty; a present-but-malformed atlas is a blocking
+/// export error, mirroring the strict `albedo.png`/mask checks.
+fn load_signs(
+    dir: &Path,
+    wall_sections: &BTreeMap<[u32; 4], WallSection>,
+) -> Result<Vec<(String, RgbaImage)>, String> {
+    let refs: Vec<String> = wall_sections
+        .values()
+        .filter_map(|s| s.sign_ref.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let path = dir.join("signs.png");
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    let (w, h) = image::image_dimensions(&path).map_err(|e| e.to_string())?;
+    let n = refs.len() as u32;
+    if h == 0 || h > 64 || w % n != 0 || w / n == 0 {
+        return Err("invalid signs.png atlas dimensions".into());
+    }
+    let atlas = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    let panel_w = w / n;
+    Ok(refs
+        .into_iter()
+        .enumerate()
+        .map(|(i, sign_ref)| {
+            let panel = imageops::crop_imm(&atlas, i as u32 * panel_w, 0, panel_w, h).to_image();
+            (sign_ref, panel)
+        })
+        .collect())
 }
 /// Keep valid `equipment` rows (in-grid corner, quarter turn 0-3, plain id). Others are skipped.
 fn parse_equipment(bays: &Value, size: UVec2) -> Vec<EquipmentRow> {
@@ -544,7 +581,7 @@ impl StudioPackage {
         };
         (dims + UVec2::splat(3)) / 4 == tiles
     }
-    fn load(dir: &Path) -> Result<(Self, Option<RgbaImage>), String> {
+    fn load(dir: &Path) -> Result<(Self, Option<RgbaImage>, Vec<(String, RgbaImage)>), String> {
         let bays: Value = serde_json::from_slice(
             &std::fs::read(dir.join("building_bays.json")).map_err(|e| e.to_string())?,
         )
@@ -613,6 +650,7 @@ impl StudioPackage {
         } else {
             None
         };
+        let signs = load_signs(dir, &wall_sections)?;
         Ok((
             Self {
                 bays,
@@ -629,6 +667,7 @@ impl StudioPackage {
                 wall_sections,
             },
             texture,
+            signs,
         ))
     }
 }
@@ -647,6 +686,9 @@ pub(crate) struct StudioPackageBook {
     pub(super) prop_modules: BTreeMap<String, PropModule>,
     /// PK-9 finish id -> atlas slot UVs, for every finish a placed piece uses (missing = flat colour).
     pub(super) finishes: BTreeMap<String, [Vec2; 4]>,
+    /// Baked `sign_ref` -> atlas slot UVs, for every unique sign any package carries. One shared
+    /// slot per distinct sign content; a `sign_ref` with no slot is counted, never silently drawn.
+    pub(super) signs: BTreeMap<String, [Vec2; 4]>,
 }
 impl StudioPackageBook {
     /// The newest `published` revision — what a new placement draws. Withdrawn and recalled
@@ -829,6 +871,8 @@ struct IdLoad {
     packages: BTreeMap<u32, StudioPackage>,
     unavailable: BTreeMap<u32, RevisionRecord>,
     albedos: Vec<(u32, RgbaImage)>,
+    /// Unique baked sign panels (`sign_ref` -> strip panel), for the shared sign atlas.
+    signs: Vec<(String, RgbaImage)>,
     prop_modules: BTreeMap<String, PropModule>,
     report: Value,
     summaries: Vec<Value>,
@@ -854,6 +898,7 @@ fn resolve_id_revisions(
         packages: BTreeMap::new(),
         unavailable: BTreeMap::new(),
         albedos: Vec::new(),
+        signs: Vec::new(),
         prop_modules: BTreeMap::new(),
         report: serde_json::json!({"package":"fallback"}),
         summaries: Vec::new(),
@@ -870,16 +915,16 @@ fn resolve_id_revisions(
             continue;
         }
         let result = if flat {
-            StudioPackage::load(dir).map(|(p, tex)| (p, tex, None))
+            StudioPackage::load(dir).map(|(p, tex, signs)| (p, tex, signs, None))
         } else if status != "published" {
             Err(format!("unknown revision status {status}"))
         } else {
             files.get(&n).ok_or_else(|| "missing revision directory".to_owned())
                 .and_then(|path| verify_revision(path, id, n, row)
-                    .and_then(|hash| StudioPackage::load(path).map(|(p, tex)| (p, tex, Some(hash)))))
+                    .and_then(|hash| StudioPackage::load(path).map(|(p, tex, signs)| (p, tex, signs, Some(hash)))))
         };
         match result {
-            Ok((mut package, texture, hash)) => {
+            Ok((mut package, texture, signs, hash)) => {
                 let (drawn, skipped) = kits.map_or((0, package.equipment_rows.len() as u32), |k| package.resolve_equipment(k));
                 let (mut kit_module, mut kit_primitive) = (0u32, 0u32);
                 for placed in &package.equipment {
@@ -892,11 +937,19 @@ fn resolve_id_revisions(
                         None => kit_primitive += 1,
                     }
                 }
+                // Sign panels slice the baked strip by unique `sign_ref`; a section whose reference
+                // has no panel stays counted (unsupported) rather than silently drawn or dropped.
+                let covered: BTreeSet<String> = signs.iter().map(|(sign_ref, _)| sign_ref.clone()).collect();
                 let mut wall_materials = 0;
                 let mut wall_fallbacks = 0;
                 let mut wall_signs = 0;
+                let mut supported_signs = 0;
                 for section in package.wall_sections.values() {
-                    wall_signs += usize::from(section.sign_ref.is_some());
+                    let has_sign = section.sign_ref.is_some();
+                    wall_signs += usize::from(has_sign);
+                    supported_signs += usize::from(
+                        has_sign && section.sign_ref.as_deref().is_some_and(|r| covered.contains(r)),
+                    );
                     if let Some(finish) = section.material.as_ref() {
                         let image = finish_textures.entry(finish.clone()).or_insert_with(|| load_finish(finish));
                         wall_materials += usize::from(image.is_some());
@@ -923,8 +976,10 @@ fn resolve_id_revisions(
                 out.report = serde_json::json!({"revision":n,"sha256":hash,"cells":"read","emission":"read","albedo":if texture.is_some(){"read"}else{"fallback"},"lights":if package.bays["lights"].is_array(){"read"}else{"fallback"},"yard":if package.bays["yard"].is_object(){"read"}else{"fallback"},"door_hint":"read","usage_tags":"ignored","prop_hint":if proxy == 0 {"read"} else {"fallback"},"outlets":if package.outlets.is_some(){"read"}else{"fallback"},"prop_modules":{"module":resolved,"proxy":proxy},"equipment":{"read":drawn,"skipped":skipped,"module":kit_module,"primitive":kit_primitive},"connectors":connector_report(&package.bays, package.size),"finishes":{"textured":textured,"flat":flat}});
                 out.report["wall_sections"] = serde_json::json!({
                     "sections":package.wall_sections.len(),"textured":wall_materials,
-                    "material_fallback":wall_fallbacks,"unsupported_signs":wall_signs
+                    "material_fallback":wall_fallbacks,
+                    "unsupported_signs":wall_signs - supported_signs,"signs":supported_signs
                 });
+                out.signs.extend(signs);
                 out.summaries.push(serde_json::json!({"n":n,"status":"published","sha256":hash}));
                 if let Some(texture) = texture {
                     out.albedos.push((n, texture));
@@ -977,6 +1032,8 @@ pub(super) fn refresh_packages(
     let mut textures = Vec::new();
     // PK-9 finishes used by placed pieces, each loaded once into its own atlas slot.
     let mut finish_textures: BTreeMap<String, Option<RgbaImage>> = BTreeMap::new();
+    // Baked sign panels by `sign_ref`, deduplicated across packages (one shared slot per content).
+    let mut sign_textures: BTreeMap<String, RgbaImage> = BTreeMap::new();
     let preview = preview_active
         .then(|| std::env::var_os(crate::scenario::studio_plot::STUDIO_PLOT_ENV))
         .flatten()
@@ -1031,6 +1088,9 @@ pub(super) fn refresh_packages(
             next.unavailable.insert(id.to_owned(), resolved.unavailable);
         }
         next.prop_modules.extend(resolved.prop_modules);
+        for (sign_ref, panel) in resolved.signs.drain(..) {
+            sign_textures.entry(sign_ref).or_insert(panel);
+        }
         for (n, texture) in resolved.albedos.drain(..) {
             textures.push((id.to_owned(), n, texture));
         }
@@ -1049,10 +1109,13 @@ pub(super) fn refresh_packages(
         next.reports.insert(id.to_owned(), resolved.report);
     }
     if !next.packages.is_empty() {
-        // Slot zero is white for legacy vertices with UV (0,0). Package albedos first, then finishes.
+        // Slot zero is white for legacy vertices with UV (0,0). Package albedos first, then
+        // finishes, then baked sign panels (one shared slot per unique `sign_ref`).
         let finishes: Vec<(String, RgbaImage)> =
             finish_textures.into_iter().filter_map(|(id, tex)| Some((id, tex?))).collect();
-        let stride = ((textures.len() + finishes.len() + 1) as f32).sqrt().ceil() as u32;
+        let signs: Vec<(String, RgbaImage)> = sign_textures.into_iter().collect();
+        let (packages, finish_len, sign_len) = (textures.len(), finishes.len(), signs.len());
+        let stride = ((1 + packages + finish_len + sign_len) as f32).sqrt().ceil() as u32;
         let side = stride * 128;
         let mut atlas = RgbaImage::from_pixel(side, side, image::Rgba([255; 4]));
         let slot = |n: u32| {
@@ -1062,7 +1125,6 @@ pub(super) fn refresh_packages(
             });
             (x, y, uv)
         };
-        let packages = textures.len();
         for (i, (id, revision, tex)) in textures.into_iter().enumerate() {
             let (x, y, uv) = slot(i as u32 + 1);
             imageops::replace(&mut atlas, &tex, x.into(), y.into());
@@ -1072,6 +1134,12 @@ pub(super) fn refresh_packages(
             let (x, y, uv) = slot((packages + i) as u32 + 1);
             imageops::replace(&mut atlas, &tex, x.into(), y.into());
             next.finishes.insert(id, uv);
+        }
+        for (i, (sign_ref, panel)) in signs.into_iter().enumerate() {
+            let (x, y, uv) = slot((1 + packages + finish_len + i) as u32);
+            let panel = imageops::resize(&panel, 128, 128, imageops::FilterType::Triangle);
+            imageops::replace(&mut atlas, &panel, x.into(), y.into());
+            next.signs.insert(sign_ref, uv);
         }
         // Slot zero is untextured white. The companion map holds a linear
         // intensity ramp inside that slot. Legacy UV (0,0) stays black.
@@ -1183,7 +1251,52 @@ mod tests {
         assert_eq!(resolved.packages.len(), 1);
         assert_eq!(
             resolved.report["wall_sections"],
-            serde_json::json!({"sections": 2, "textured": 0, "material_fallback": 0, "unsupported_signs": 1})
+            serde_json::json!({"sections": 2, "textured": 0, "material_fallback": 0, "unsupported_signs": 1, "signs": 0})
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sign_panels_slice_the_baked_strip_by_sorted_ref_and_report_resolved_signs() {
+        let dir = temp_dir("studio-sign-atlas");
+        let id = "test.variant";
+        // Two exposed faces on one 2-floor bay, each carrying a distinct baked sign.
+        let mut layout = serde_json::json!({
+            "schema": "artist_bays_v1", "bay_m": 4, "storey_m": 3, "tile_m": 16,
+            "width": 2, "depth": 2,
+            "cells": [{"x": 0, "y": 0, "column": 0, "floors": 2, "bay_in_tile": [0, 0]}],
+            "wall_sections": [
+                {"x": 0, "y": 0, "storey": 0, "face": 0, "style": "Single", "sign_ref": "sign_bbb"},
+                {"x": 0, "y": 0, "storey": 0, "face": 2, "style": "Blank", "sign_ref": "sign_aaa"}
+            ],
+            "emission": {"lamp_row": 8, "maps": {}}
+        });
+        for (state, value) in [("powered", 255u8), ("brownout", 75u8), ("off", 0u8)] {
+            let name = format!("emission_{state}.png");
+            RgbImage::from_pixel(1, 9, image::Rgb([value, 0, 0])).save(dir.join(&name)).unwrap();
+            layout["emission"]["maps"][state] = Value::String(name);
+        }
+        std::fs::write(dir.join("building_bays.json"), layout.to_string()).unwrap();
+        // A 2-panel strip (229 x 23 each), ordered ascending by sign_ref: sign_aaa then sign_bbb.
+        let mut strip = RgbaImage::from_pixel(229 * 2, 23, image::Rgba([16, 16, 16, 255]));
+        for (i, px) in [(0usize, 7u8), (1, 200u8)] {
+            imageops::replace(&mut strip, &RgbaImage::from_pixel(229, 23, image::Rgba([px, px, px, 255])), (i * 229) as i64, 0);
+        }
+        strip.save(dir.join("signs.png")).unwrap();
+
+        let (_package, _albedo, signs) = StudioPackage::load(&dir).unwrap();
+        let refs: Vec<&str> = signs.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(refs, vec!["sign_aaa", "sign_bbb"]);
+        assert_eq!(signs[0].1.dimensions(), (229, 23));
+        assert_ne!(signs[0].1, signs[1].1);
+
+        // Both references have a panel, so the report resolves both and leaves none unsupported.
+        let (files, records, flat) = revision_plan(&dir).unwrap();
+        assert!(flat);
+        let resolved = resolve_id_revisions(&dir, id, &files, records, flat, None, None, &mut BTreeMap::new());
+        assert_eq!(
+            resolved.report["wall_sections"],
+            serde_json::json!({"sections": 2, "textured": 0, "material_fallback": 0, "unsupported_signs": 0, "signs": 2})
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1447,7 +1560,7 @@ mod tests {
         }
         let path = dir.join("building_bays.json");
         std::fs::write(&path, layout.to_string()).unwrap();
-        let (package, texture) = StudioPackage::load(&dir).unwrap();
+        let (package, texture, _signs) = StudioPackage::load(&dir).unwrap();
         assert!(texture.is_none());
         assert!(package.yard.is_empty(), "absent yard means all ground");
         // Yard on a building bay / unknown fill rejects the package; a valid pool loads.
@@ -1460,7 +1573,7 @@ mod tests {
             std::fs::write(&path, layout.to_string()).unwrap();
             let loaded = StudioPackage::load(&dir);
             assert_eq!(loaded.is_ok(), ok, "{cells}");
-            if let Ok((p, _)) = loaded {
+            if let Ok((p, _, _)) = loaded {
                 assert_eq!(p.yard_seed, 7);
                 assert_eq!(
                     p.yard,
@@ -1654,12 +1767,12 @@ mod tests {
         }
         let path = dir.join("building_bays.json");
         std::fs::write(&path, layout.to_string()).unwrap();
-        let (absent, _) = StudioPackage::load(&dir).unwrap();
+        let (absent, _, _) = StudioPackage::load(&dir).unwrap();
         assert!(absent.outlets.is_none());
 
         layout["outlets"] = serde_json::json!([]);
         std::fs::write(&path, layout.to_string()).unwrap();
-        let (empty, _) = StudioPackage::load(&dir).unwrap();
+        let (empty, _, _) = StudioPackage::load(&dir).unwrap();
         assert_eq!(empty.outlets.as_deref(), Some(&[][..]));
 
         layout["outlets"] = serde_json::json!([
@@ -1668,7 +1781,7 @@ mod tests {
             {"outlet_id":"off","kind":"pipe_steam","local_m":[2.0,3.0,2.0],"particles_per_s":4.0}
         ]);
         std::fs::write(&path, layout.to_string()).unwrap();
-        let (package, _) = StudioPackage::load(&dir).unwrap();
+        let (package, _, _) = StudioPackage::load(&dir).unwrap();
         let outlets = package.outlets.as_ref().unwrap();
         assert_eq!(outlets.len(), 1);
         assert_eq!(outlets[0].id, "stack_smoke_05_03");
@@ -1875,7 +1988,7 @@ mod tests {
                 layout["emission"]["maps"][state] = Value::String(name);
             }
             std::fs::write(sub.join("building_bays.json"), layout.to_string()).unwrap();
-            let (mut pkg, _) = StudioPackage::load(&sub).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let (mut pkg, _, _) = StudioPackage::load(&sub).unwrap_or_else(|e| panic!("{label}: {e}"));
             assert_eq!(pkg.resolve_equipment(&kits), (1, 0), "{label}: tank resolves");
             assert_eq!(pkg.outlets.as_ref().map(Vec::len), Some(1), "{label}: outlet kept");
             assert_eq!(pkg.doors.spans, vec![(1, 1, 1)], "{label}: street door");
