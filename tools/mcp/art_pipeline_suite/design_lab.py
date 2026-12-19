@@ -21,7 +21,7 @@ from rust_engine_mcp.studio_projects import (design_records, filter_designs, lis
                                              projects_root, save_project)
 from .scrollable import ScrollableFrame
 from .shape_library import list_shapes, open_shape_editor
-from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons
+from .plan_canvas import PlanCanvas, ZONE as ZONE_COLOURS, held_reasons, CONNECT
 from .studio_shell import CONTROL_EDGE
 from .studio_shell import (BRUSH_KEYS, CENTER_MODES, Inspector, StatusLine, StudioShell, ViewNav,
                            brush_caption, brush_key, coalesce, explain_disabled, group_of)
@@ -32,10 +32,10 @@ from .game_buildings import GameBuildingsPage
 from rust_engine_mcp.study_plan import (paint_bay, inactive_edits, entrance_review, power_review,
                                         power_note, catalog_rows, catalog_building, catalog_choices,
                                         tag_note, yard_held_bays, clear_yard_leftovers, outlet_note)
-from rust_engine_mcp.study_geometry import DOOR_STYLES
+from rust_engine_mcp.study_geometry import DOOR_STYLES, CONNECTOR_KINDS
 from rust_engine_mcp import study_equipment
 from rust_engine_mcp.study_plan import (resize_lot, protect_equipment, lot_clips, clip_summary, crop_lot,
-                                        reposition_offset, toggle_lock)
+                                        reposition_offset, toggle_lock, place_connector)
 from rust_engine_mcp.design_study import ZONES, YARD_FILLS
 
 CHANNELS = ("Lit", "Albedo", "Normal", "Height", "Depth", "Bump", "Roughness", "Metallic", "AO", "ORM")
@@ -92,6 +92,9 @@ BRUSH_ROWS = (
     (("Use tags",ZONES),),
     (("Courtyard",YARD_FILLS),),
 )
+# PK-3 connector runs between equipment ports: one brush per run kind, keyed by CONNECT.
+CONNECTOR_LABELS = {"PipeRun": "Pipe run", "PipeRack": "Pipe rack", "Conveyor": "Conveyor",
+                    "RailSpur": "Rail spur", "Cable": "Cable"}
 # The Lighting step paints lights on the same plan. Select picks a light to edit.
 LIGHT_BRUSH_ROWS = ((("Lights",LIGHT_KINDS),("",("Select",))),)
 LIGHTING = "Lighting"
@@ -298,6 +301,7 @@ class DesignLab(tk.Frame):
         self.plan.on_move = self.move_equipment
         self.plan.on_inspect = self.open_equipment
         self.plan.on_lock = self.toggle_lock
+        self.plan.on_connector = self.place_connector
         self.plan.on_hover = self.status_line.show_cursor
         self.plan.on_select_toggle = self.shell.toggle_select
         self.plan.on_brush_key = self.brush_shortcut
@@ -721,6 +725,8 @@ class DesignLab(tk.Frame):
             child.destroy()
         self.palette_buttons = {}
         self.active_group = group_of(self.brush.get(), rows)
+        if self.brush.get().startswith(CONNECT):
+            self.active_group = "Connectors"
         self.active_brush = label(self.brush_bar, brush_caption(self.brush.get()), size=9, bold=True,
                                   color=ACCENT, wraplength=210, justify="left")
         self.active_brush.pack(fill="x", pady=(0,4))
@@ -764,6 +770,7 @@ class DesignLab(tk.Frame):
                     self.palette_buttons[kind] = item
         if rows is BRUSH_ROWS:
             self.build_equipment_row()
+            self.build_connector_row()
 
     def pin_brush(self, kind):
         self.shell.toggle_pin(self.step, kind)
@@ -835,6 +842,18 @@ class DesignLab(tk.Frame):
         self.equip_note.pack(fill="x")
         self.refresh_equipment_note()
 
+    def build_connector_row(self):
+        """PK-3 connector runs: one brush per run kind. Click a port to start, another to finish."""
+        row = self.brush_group("Connectors")
+        label(row, "Click a matching port to start · click another to finish · Esc cancels", size=9,
+              color=MUTED, wraplength=195, justify="left").pack(fill="x", pady=(2, 4))
+        for kind in CONNECTOR_KINDS:
+            brush = CONNECT + kind
+            item = button(row, CONNECTOR_LABELS[kind], lambda b=brush: self.set_brush(b),
+                          selected=self.brush.get() == brush, pady=3)
+            item.pack(fill="x", pady=2)
+            self.palette_buttons[brush] = item
+
     def open_equipment(self, index=None):
         from .equipment_library import open_library
         if self.step == PLAN and hasattr(self, "finish_ids"):
@@ -857,6 +876,18 @@ class DesignLab(tk.Frame):
             return
         self.plan.picked = (x, y, *self.draft.equipment[index][2:])
         self.commit(study)
+
+    def place_connector(self, kind, points):
+        """PlanCanvas.on_connector: commit a finished connector run (ends already snapped)."""
+        if not self.flush():
+            return
+        try:
+            study = place_connector(self.draft, kind, points)
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.commit(study)
+        self.status.set(f"{kind} connector placed   ·   tier from crossings")
 
     def current_finish(self):
         return getattr(self, "finish_ids", {}).get(self.equip_finish.get())
@@ -1556,9 +1587,14 @@ class DesignLab(tk.Frame):
             active.configure(text=brush_caption(kind))
         self.status_line.show_action(brush_caption(kind))
         self.update_plan_canvas()
-        self.status.set("Inspect   /   Click equipment to edit · Pick a brush to paint" if not kind else
-                        "Select brush   /   Left click a bay to edit its light" if kind=="Select" else
-                        f"{kind} brush   /   Left click to paint   ·   Right click to remove   ·   Esc drops the tool")
+        if kind.startswith(CONNECT):
+            self.status.set("Connector   /   Click a matching port to start · click another to finish · Esc cancels")
+        elif not kind:
+            self.status.set("Inspect   /   Click equipment to edit · Pick a brush to paint")
+        elif kind == "Select":
+            self.status.set("Select brush   /   Left click a bay to edit its light")
+        else:
+            self.status.set(f"{kind} brush   /   Left click to paint   ·   Right click to remove   ·   Esc drops the tool")
 
     def escape(self, event):
         if event.widget is self.plan or not self.winfo_ismapped() or not self.on_plan():

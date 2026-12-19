@@ -8,7 +8,8 @@ from PIL import Image
 
 import re
 
-from .study_geometry import bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES
+from .study_geometry import (bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES,
+                             assign_tiers, connector_kind, connector_rows, run_bays)
 from .study_wall_finish import wall_section_rows
 from .design_study import ZONES, YARD_FILLS, Study, StudyAccess
 from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
@@ -251,6 +252,9 @@ def resize_lot(study, width, depth):
         occupied.update((row[0], row[1]) for row in layer)
     occupied.update((x, y) for x, y, fill in study.yard if fill != "Ground")
     occupied.update(study.locks)
+    # Connector runs occupy every bay their polyline crosses, so a shrink refuses over one.
+    for _, _, points in study.connectors:
+        occupied.update(run_bays(points))
     # Older projects can carry positive edits beyond the old boundary. Do not
     # resurrect them on expansion or silently discard them on conversion.
     occupied.update((x, y) for x, y, h in study.edits if h and (x >= study.width or y >= study.depth))
@@ -322,6 +326,11 @@ def lot_clips(study, width, depth, ox=0, oy=0):
     rows += [dict(kind="lock", x=x, y=y, label="locked bay", cells=[(x, y)]) for x, y in study.locks if out(x, y)]
     rows += [dict(kind="inactive edit", x=x, y=y, label=f"{h} floors", cells=[(x, y)])
              for x, y, h in study.edits if h and out(x, y) and (x, y) not in heights]
+    for kind, _, points in study.connectors:
+        if any(out(*p) for p in points):
+            x, y = int(points[0][0]), int(points[0][1])
+            rows.append(dict(kind="connector", x=x, y=y, label=f"{kind} run",
+                             cells=[list(p) for p in points]))
     if study.primary_door is not None and out(*study.primary_door):
         rows.append(dict(kind="primary door", x=study.primary_door[0], y=study.primary_door[1],
                          label="primary entrance", cells=[study.primary_door]))
@@ -373,6 +382,9 @@ def crop_lot(study, width, depth, ox=0, oy=0):
         raise ValueError(f"Cropping to {width} × {depth} bays leaves no floors. Keep at least one bay.")
     door = study.primary_door
     door = (door[0] - ox, door[1] - oy) if door is not None and inside(*door) else None
+    connectors = tuple((kind, tier, tuple((x - ox, y - oy) for x, y in points))
+                       for kind, tier, points in study.connectors
+                       if all(inside(x, y) for x, y in points))
     trimmed = replace(study, width=min(width, study.width - ox), depth=min(depth, study.depth - oy),
                       shape="Custom", shape_name=origin_name(study), edits=_rows(heights), primary_door=door,
                       access=crop_access(study.access, inside, ox, oy),
@@ -382,7 +394,8 @@ def crop_lot(study, width, depth, ox=0, oy=0):
                       locks=tuple((x - ox, y - oy) for x, y in study.locks if inside(x, y)),
                       equipment=keep(equipment), finishes=keep(tuple(f for f in study.finishes if f[:3] in kept)),
                       equipment_ids=equipment_ids,
-                      instance_finishes=tuple(f for f in study.instance_finishes if f[0] in kept_ids))
+                      instance_finishes=tuple(f for f in study.instance_finishes if f[0] in kept_ids),
+                      connectors=connectors)
     if door is not None and not _street_frontage(heights, door, 1):
         trimmed = replace(trimmed, primary_door=None)
     before = {(r["x"] - ox, r["y"] - oy, r["piece_id"]) for r in study_equipment.review(study)}
@@ -436,6 +449,25 @@ def locked_only(study):
 def toggle_lock(study, x, y):
     locks = set(study.locks) ^ {(x, y)}
     return replace(study, locks=tuple(sorted(locks, key=lambda p: (p[1], p[0]))))
+
+
+def place_connector(study, kind, points):
+    """Add a connector run (PK-3), resolving its tier against any run it crosses.
+
+    ``kind`` is a run-kind name; ``points`` is an iterable of ``(x, y)`` bay coordinates whose
+    ends the caller has already snapped to matching ports. The run is stored as
+    ``(kind, tier, points)`` with the crossing tier already resolved.
+    """
+    kind = connector_kind(kind)
+    if kind is None:
+        raise ValueError("Choose one of the five connector kinds: pipe run, pipe rack, conveyor, rail spur or cable.")
+    pts = tuple((float(x), float(y)) for x, y in points)
+    if not 2 <= len(pts) <= 64:
+        raise ValueError("A connector needs between 2 and 64 points.")
+    rows = [dict(kind=k, tier=t, points=[list(p) for p in ps]) for k, t, ps in study.connectors]
+    rows.append(dict(kind=kind, tier=0, points=[list(p) for p in pts]))
+    tier = assign_tiers(rows)[-1]["tier"]
+    return replace(study, connectors=(*study.connectors, (kind, tier, pts)))
 
 
 def protect_equipment(source, candidate):
@@ -909,6 +941,7 @@ def export_plan(study, out):
         maps[state] = name
     equipment_review = study_equipment.review(study)
     equipment = study_equipment.export_rows(study, PROP_MODULES, problems=equipment_review)
+    connectors = [dict(kind=k, tier=t, points=[list(p) for p in ps]) for k, t, ps in study.connectors]
     layout = dict(schema="artist_bays_v1", bay_m=4, storey_m=3, tile_m=16,
                   origin="local upper left, +x right, +y toward street, before site rotation",
                   width=study.width,
@@ -918,6 +951,7 @@ def export_plan(study, out):
                   lights=export_lights(study),
                   outlets=export_outlets(study) + study_equipment.export_outlets(study, problems=equipment_review),
                   equipment=equipment,
+                  connectors=connector_rows(connectors, study.width, study.depth),
                   equipment_review=equipment_review,
                   kit_summary=study_equipment.summary(study, rows=equipment),
                   usage_tags=tag_review(study),

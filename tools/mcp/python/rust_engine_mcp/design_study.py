@@ -9,7 +9,7 @@ from PIL import ImageFilter, Image, ImageDraw, ImageEnhance, ImageChops
 
 from .paths import repo_root
 from .study_geometry import (bays, resolved_features, entrance_sides, DOOR_STYLES,
-                             FEATURE_TYPES, emission_scale)
+                             FEATURE_TYPES, emission_scale, connector_kind)
 from .study_shapes import SHAPES, base_heights
 from .study_preview import (PreviewState, check_lights, default_light, light_level, night_strength,
                             upgrade_light, light_heading, heading_vector, AIMED, POWER_OPERATING, wall_light_slots,
@@ -90,6 +90,9 @@ class Study:
     # Local (x, y, face). None keeps legacy automatic entrances, while () explicitly has none.
     doors: tuple[tuple[int, int, int], ...] | None = None
     access: StudyAccess | None = None
+    # PK-3 connector runs between equipment ports: (kind, tier, points) per run, where ``points``
+    # are (x, y) bay coordinates in local plan space. Presentation only until PK-7.
+    connectors: tuple[tuple[str, int, tuple[tuple[float, float], ...]], ...] = ()
 
     def __post_init__(self):
         seen_walls = set()
@@ -136,6 +139,19 @@ class Study:
                     or any(not isinstance(v, str) or not 0 < len(v) <= 64
                            or any(not (c.isascii() and (c.isalnum() or c == "_")) for c in v) for v in row[2:])):
                 raise ValueError("Invalid equipment finish")
+        if len(self.connectors) > 200:
+            raise ValueError("Too many connectors")
+        for row in self.connectors:
+            if (not isinstance(row, tuple) or len(row) != 3
+                    or not isinstance(row[0], str) or connector_kind(row[0]) is None
+                    or not isinstance(row[1], int) or not 0 <= row[1] < 8
+                    or not isinstance(row[2], tuple) or not 2 <= len(row[2]) <= 64):
+                raise ValueError("Invalid connector")
+            for point in row[2]:
+                if (not isinstance(point, tuple) or len(point) != 2
+                        or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in point)
+                        or any(not math.isfinite(float(v)) for v in point)):
+                    raise ValueError("Invalid connector point")
         if len(self.edits) > 576:
             raise ValueError("Too many plan edits")
         for x, y, h in self.edits:
@@ -1041,6 +1057,9 @@ def read_project(path: Path):
     for key in ("edits","features","zones","lights","yard","equipment","finishes","locks",
                 "equipment_ids","instance_finishes"):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
+    rules["connectors"] = tuple(
+        (kind, int(tier), tuple((float(x), float(y)) for x, y in points))
+        for kind, tier, points in rules.get("connectors", ()))
     if rules.get("primary_door") is not None:
         rules["primary_door"] = tuple(rules["primary_door"])
     if rules.get("doors") is not None:
