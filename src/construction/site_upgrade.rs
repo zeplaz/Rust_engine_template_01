@@ -16,7 +16,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
 
-use super::building_definitions::{profile_id, studio_package_id, BuildingDefinitionRegistry};
+use super::building_definitions::{
+    profile_id, studio_package_id, studio_variant_base_id, BuildingDefinitionRegistry,
+};
 use super::corridor_works::{supply_works_bill, WorksBillRow, WorksMaterial, WorksSupplyPass};
 use super::dam_barrier::{dam_def_has_powerhouse, dam_powerhouse_tiles, DamBody};
 use crate::economy::activation::{BuildingDefinitionRef, IndustrialFacilityActivated};
@@ -46,11 +48,14 @@ pub enum SiteUpgradeKind {
 }
 
 /// An ordered upgrade (player tool or AI): the intent the funnel validates.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteUpgradeRequest {
     pub site: Entity,
     pub kind: SiteUpgradeKind,
     pub owner_slot: u8,
+    /// For `Refit`: the target profile catalog id (`<variant>-p<k>`) the site becomes. `None` for
+    /// powerhouse and look-update requests.
+    pub to_catalog: Option<String>,
 }
 
 /// Upgrade intents waiting for validation (UI / AI push; [`execute_site_upgrade_requests_system`]
@@ -178,6 +183,42 @@ pub fn powerhouse_bill(from: &str, to: &str, registry: &BuildingDefinitionRegist
     .collect()
 }
 
+/// Player-facing bill + change preview for a cross-profile refit: the target's looks, power and
+/// workers against the site's current profile, plus the material bill (`powerhouse_bill`, the
+/// construction-cost difference with a minimum of 1). Doors and access are re-checked by the
+/// refit validation, not previewed here.
+pub fn refit_change_lines(
+    from: &str,
+    to_catalog: &str,
+    to_revision: u32,
+    registry: &BuildingDefinitionRegistry,
+) -> Vec<String> {
+    let from_def = registry.get(from);
+    let to_def = registry.get(to_catalog);
+    let from_name = from_def.map(|d| d.display_name.as_str()).unwrap_or(from);
+    let to_name = to_def.map(|d| d.display_name.as_str()).unwrap_or(to_catalog);
+    let mut lines = vec![format!("Refit · {from_name} → {to_name} (revision {to_revision})")];
+    let (Some(from_def), Some(to_def)) = (from_def, to_def) else {
+        return lines;
+    };
+    let from_power = from_def.power_consumption - from_def.power_generation;
+    let to_power = to_def.power_consumption - to_def.power_generation;
+    if (to_power - from_power).abs() > 1e-3 {
+        lines.push(format!("Power {from_power:.0} → {to_power:.0} kW"));
+    }
+    if to_def.workers_required != from_def.workers_required {
+        lines.push(format!("Workers {} → {}", from_def.workers_required, to_def.workers_required));
+    }
+    let bill = powerhouse_bill(from, to_catalog, registry);
+    if bill.is_empty() {
+        lines.push("Bill · no materials".into());
+    } else {
+        let items = bill.iter().map(|m| format!("{} {}", m.needed, m.cargo)).collect::<Vec<_>>().join(", ");
+        lines.push(format!("Bill · {items}"));
+    }
+    lines
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SiteLookUpdate {
     pub revision: u32,
@@ -240,6 +281,87 @@ impl BuildingDefinitionRegistry {
         };
         Some(SiteLookUpdate { revision: target.to_revision, blocked })
     }
+
+    /// The newest published revision of `variant_id` as a cross-variant refit target. Withdrawn and
+    /// recalled rows are skipped.
+    fn newest_published_target(&self, variant_id: &str) -> Option<RefitTarget> {
+        let pin = self.variant_pins.get(variant_id)?;
+        let to = pin.revisions.iter().filter(|r| r.status == "published").max_by_key(|r| r.revision)?;
+        Some(RefitTarget {
+            to_catalog: profile_id(variant_id, to.profile),
+            to_revision: to.revision,
+            same_profile: false,
+        })
+    }
+
+    /// Two variants occupy the same cells when their authored footprints are identical. A variant
+    /// never changes footprint across revisions, so the bare-definition footprints are authoritative.
+    fn same_occupied_cells(&self, a: &str, b: &str) -> bool {
+        let (Some(x), Some(y)) = (self.get(a), self.get(b)) else {
+            return false;
+        };
+        x.footprint.width == y.footprint.width
+            && x.footprint.depth == y.footprint.depth
+            && x.footprint.cells == y.footprint.cells
+    }
+
+    /// Every eligible cross-profile refit target for a pinned site, in deterministic order:
+    /// the current variant's newer revision with a different profile, the retired variant's
+    /// `replaced_by` successor, and same-role sibling variants with identical occupied cells.
+    /// Withdrawn and recalled rows and different-footprint successors are never offered.
+    pub(crate) fn site_refit_targets(
+        &self,
+        catalog_id: &str,
+        pin: &SitePackagePin,
+    ) -> Vec<RefitTarget> {
+        let package = studio_package_id(catalog_id);
+        let Some(current) = self.variant_pins.get(package) else {
+            return Vec::new();
+        };
+        if !current.revisions.iter().any(|r| r.revision == pin.package_revision) {
+            return Vec::new();
+        }
+        let mut targets: Vec<RefitTarget> = Vec::new();
+
+        // 1. Newer published revision of the current variant when it pins a different profile.
+        if let Some(same) = self.site_refit_target(catalog_id, pin) {
+            if !same.same_profile {
+                targets.push(same);
+            }
+        }
+
+        // 2. The retired variant's explicit successor (`replaced_by`), when it fits the cells.
+        if let Some(successor) = current.replaced_by.as_deref() {
+            if successor != package && self.same_occupied_cells(package, successor) {
+                if let Some(target) = self.newest_published_target(successor) {
+                    targets.push(target);
+                }
+            }
+        }
+
+        // 3. Same-role sibling variants with identical occupied cells (excluding the successor,
+        // which is already listed).
+        if let Some(base) = studio_variant_base_id(package) {
+            for id in self.variant_pins.keys() {
+                if id == package || studio_variant_base_id(id) != Some(base) {
+                    continue;
+                }
+                if Some(id.as_str()) == current.replaced_by.as_deref() {
+                    continue;
+                }
+                if !self.same_occupied_cells(package, id) {
+                    continue;
+                }
+                if let Some(target) = self.newest_published_target(id) {
+                    targets.push(target);
+                }
+            }
+        }
+
+        targets.sort_by(|a, b| a.to_catalog.cmp(&b.to_catalog).then_with(|| a.to_revision.cmp(&b.to_revision)));
+        targets.dedup_by(|a, b| a.to_catalog == b.to_catalog && a.to_revision == b.to_revision);
+        targets
+    }
 }
 
 /// Verify the invariant promised by same-profile publishing before changing the live art pin.
@@ -284,16 +406,19 @@ fn compare_look_profiles(from: serde_json::Value, to: serde_json::Value) -> Resu
     Ok(())
 }
 
-/// The placed footprint must still equal the catalog row's authored cells (a variant never changes
-/// footprint across revisions, and a refit to a different footprint is refused here).
+/// The placed footprint must still equal the target's authored cells. `current_catalog_id` is the
+/// site's pinned profile (identity is unchanged until the refit completes); `target_catalog_id` is
+/// the profile whose footprint the placed cells must reproduce. A variant never changes footprint
+/// across revisions, and a refit to a different footprint is refused here.
 fn verify_placed_footprint(
     footprint: &SiteFootprint,
     planned: &PlannedSite,
-    catalog_id: &str,
+    current_catalog_id: &str,
+    target_catalog_id: &str,
     registry: &BuildingDefinitionRegistry,
 ) -> Result<(), String> {
-    let definition = registry.get(catalog_id).ok_or("Pinned simulation profile is unavailable")?;
-    if planned.catalog_id.as_deref() != Some(catalog_id)
+    let definition = registry.get(target_catalog_id).ok_or("Refit target profile is unavailable")?;
+    if planned.catalog_id.as_deref() != Some(current_catalog_id)
         || footprint.layer != planned.layer
         || footprint.tiles.is_empty()
     {
@@ -346,13 +471,14 @@ fn validate_look_update(
     if let Some(reason) = update.blocked {
         return Err(reason);
     }
-    verify_placed_footprint(footprint, planned, catalog_id, registry)?;
+    verify_placed_footprint(footprint, planned, catalog_id, catalog_id, registry)?;
     verify_look_update_profiles(catalog_id, from_revision, to_revision)?;
     Ok(to_revision)
 }
 
 /// Validation for a cross-profile refit: a built site whose pinned revision can move to a newer
-/// published revision with a different simulation profile, on a footprint that still matches. On
+/// published revision with a different simulation profile, a sibling variant, or the retired
+/// variant's replacement successor — always on a footprint whose cells still match the target. On
 /// success returns the resolved target (profile catalog id + revision); any refusal is atomic (the
 /// caller leaves the site, its pin and its reservations untouched).
 fn validate_refit(
@@ -363,6 +489,7 @@ fn validate_refit(
     pin: &SitePackagePin,
     registry: &BuildingDefinitionRegistry,
     kind: SiteUpgradeKind,
+    to_catalog: Option<&str>,
 ) -> Result<RefitTarget, String> {
     let SiteUpgradeKind::Refit { from_revision, to_revision } = kind else {
         return Err("Refit required".into());
@@ -373,17 +500,18 @@ fn validate_refit(
     if pin.package_revision != from_revision {
         return Err("The site's pinned revision has changed".into());
     }
-    let target = registry.site_refit_target(catalog_id, pin).ok_or("No refit target is available")?;
-    if target.to_revision != to_revision {
-        return Err("The published revision has changed".into());
-    }
+    let target = registry
+        .site_refit_targets(catalog_id, pin)
+        .into_iter()
+        .find(|t| t.to_revision == to_revision && to_catalog.map_or(true, |c| c == t.to_catalog.as_str()))
+        .ok_or("No refit target is available")?;
     if target.same_profile {
         return Err("This revision is a free look update, not a paid refit".into());
     }
     if !registry.profile_defs.contains_key(&target.to_catalog) {
         return Err("Pinned simulation profile is unavailable".into());
     }
-    verify_placed_footprint(footprint, planned, catalog_id, registry)?;
+    verify_placed_footprint(footprint, planned, catalog_id, &target.to_catalog, registry)?;
     Ok(target)
 }
 
@@ -439,7 +567,7 @@ pub fn execute_site_upgrade_requests_system(
                 (_, _, _) if owners.get(site.owner).map_or(0, |slot| slot.0) != req.owner_slot =>
                     book.last_refusal = Some((req.site, "Site belongs to another faction".into())),
                 (Some(id), Some(planned), Some(pin)) => {
-                    match validate_refit(site, fp, planned, id, &pin, &registry, req.kind) {
+                    match validate_refit(site, fp, planned, id, &pin, &registry, req.kind, req.to_catalog.as_deref()) {
                         Err(why) => book.last_refusal = Some((req.site, why)),
                         Ok(target) => {
                             let at = if fp.tiles.is_empty() {
@@ -710,6 +838,7 @@ mod tests {
                 row(3, 1, "withdrawn"),
                 row(4, 1, "recalled"),
             ],
+            replaced_by: None,
         });
         registry
     }
@@ -726,11 +855,15 @@ mod tests {
         let mut p1 = base.clone();
         p1.id = "test.refit-p1".into();
         p1.power_consumption = 40.0;
+        p1.power_generation = 0.0;
+        p1.workers_required = 5;
         p1.construction_cost = 400;
         registry.profile_defs.insert(p1.id.clone(), p1);
         let mut p2 = base.clone();
         p2.id = "test.refit-p2".into();
         p2.power_consumption = 60.0;
+        p2.power_generation = 0.0;
+        p2.workers_required = 8;
         p2.construction_cost = 500;
         registry.profile_defs.insert(p2.id.clone(), p2);
         let row = |revision, profile, status: &str| VariantRevision {
@@ -747,6 +880,64 @@ mod tests {
                 row(1, 1, "published"),
                 row(2, 2, "published"),
             ],
+            replaced_by: None,
+        });
+        registry
+    }
+
+    /// The current variant `test.refit` plus a same-role sibling `test.sibling` with identical
+    /// occupied cells, so sibling/successor refit targets can be exercised.
+    fn sibling_registry() -> BuildingDefinitionRegistry {
+        use crate::construction::build_commit::tests::registry_with;
+        let matrix = crate::construction::FootprintMatrix::from_size(2, 2, true);
+        let mut registry = registry_with("test.refit", matrix);
+        let base = registry.by_id.remove("test.refit").unwrap();
+        let row = |revision, profile, status: &str| VariantRevision {
+            revision,
+            profile,
+            status: status.into(),
+            reason: None,
+            fix_revision: None,
+        };
+        let mut p1 = base.clone();
+        p1.id = "test.refit-p1".into();
+        p1.power_consumption = 40.0;
+        p1.power_generation = 0.0;
+        p1.construction_cost = 400;
+        registry.profile_defs.insert(p1.id.clone(), p1);
+        let mut p2 = base.clone();
+        p2.id = "test.refit-p2".into();
+        p2.power_consumption = 60.0;
+        p2.power_generation = 0.0;
+        p2.construction_cost = 500;
+        registry.profile_defs.insert(p2.id.clone(), p2);
+        // Keep a bare definition for the current variant so its footprint resolves for the
+        // identical-occupied-cells comparison.
+        let mut bare = base.clone();
+        bare.id = "test.refit".into();
+        registry.by_id.insert(bare.id.clone(), bare);
+        registry.variant_pins.insert("test.refit".into(), VariantPin {
+            live_profile_id: "test.refit-p2".into(),
+            live_revision: 2,
+            revisions: vec![row(1, 1, "published"), row(2, 2, "published")],
+            replaced_by: None,
+        });
+        // A sibling of the same role with the identical footprint.
+        let mut sibling = base.clone();
+        sibling.id = "test.sibling-p1".into();
+        sibling.base_catalog_id = "test".into();
+        sibling.power_consumption = 70.0;
+        sibling.power_generation = 0.0;
+        sibling.construction_cost = 600;
+        registry.profile_defs.insert(sibling.id.clone(), sibling.clone());
+        let mut sibling_bare = sibling.clone();
+        sibling_bare.id = "test.sibling".into();
+        registry.by_id.insert(sibling_bare.id.clone(), sibling_bare);
+        registry.variant_pins.insert("test.sibling".into(), VariantPin {
+            live_profile_id: "test.sibling-p1".into(),
+            live_revision: 1,
+            revisions: vec![row(1, 1, "published")],
+            replaced_by: None,
         });
         registry
     }
@@ -878,6 +1069,7 @@ mod tests {
             site,
             owner_slot: 0,
             kind: SiteUpgradeKind::Refit { from_revision: 1, to_revision: 2 },
+            to_catalog: Some("test.refit-p2".into()),
         });
         app.update();
 
@@ -918,11 +1110,109 @@ mod tests {
             site,
             owner_slot: 0,
             kind: SiteUpgradeKind::Refit { from_revision: 1, to_revision: 2 },
+            to_catalog: Some("test.refit-p2".into()),
         });
         app.update();
 
         let w = app.world();
         assert!(w.resource::<SiteUpgradeBook>().works.is_empty(), "no works for a blocked refit");
+        assert_eq!(w.get::<SitePackagePin>(site).unwrap().package_revision, 1, "pin preserved");
+        assert_eq!(w.get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p1", "identity preserved");
+        assert!(w.get::<IndustrialFacilityActivated>(site).is_some(), "activation preserved");
+        let refusal = w.resource::<SiteUpgradeBook>().last_refusal.as_ref().expect("refusal recorded");
+        assert_eq!(refusal.0, site);
+        assert!(refusal.1.contains("occupied cells"), "{}", refusal.1);
+    }
+
+    #[test]
+    fn sibling_refit_opens_a_paid_works_order_and_swaps_to_the_sibling_profile() {
+        let registry = sibling_registry();
+        let pin = look_pin();
+        let targets = registry.site_refit_targets("test.refit-p1", &pin);
+        assert!(
+            targets.iter().any(|t| t.to_catalog == "test.sibling-p1" && t.to_revision == 1),
+            "a same-role identical-cell sibling is offered: {targets:?}"
+        );
+
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (footprint, planned) = matching_placed(&def);
+        let mut app = site_upgrade_app(registry);
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        {
+            let mut clock = app.world_mut().resource_mut::<SimStepClock>();
+            clock.step_micros = 1_000_000;
+            clock.due = 1;
+        }
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().requests.push(SiteUpgradeRequest {
+            site,
+            owner_slot: 0,
+            kind: SiteUpgradeKind::Refit { from_revision: 1, to_revision: 1 },
+            to_catalog: Some("test.sibling-p1".into()),
+        });
+        app.update();
+
+        let works_id = {
+            let w = app.world();
+            let works = w.resource::<SiteUpgradeBook>().for_site(site).expect("a works order opens");
+            assert_eq!(works.to_catalog, "test.sibling-p1");
+            assert!(!works.bill.is_empty(), "a sibling refit is a paid works order");
+            works.id
+        };
+        {
+            let mut book = app.world_mut().resource_mut::<SiteUpgradeBook>();
+            let works = book.works.get_mut(&works_id).unwrap();
+            works.supplied = true;
+            works.build_left_s = 0.5;
+        }
+        app.update();
+
+        let w = app.world();
+        assert_eq!(w.get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.sibling-p1", "profile swaps");
+        assert_eq!(w.get::<SitePackagePin>(site).unwrap().package_revision, 1, "revision pins to the sibling");
+        assert!(w.get::<IndustrialFacilityActivated>(site).is_none(), "re-activates with the sibling profile");
+    }
+
+    #[test]
+    fn replacement_target_resolves_the_retired_variants_successor() {
+        let mut registry = sibling_registry();
+        registry.variant_pins.get_mut("test.refit").unwrap().replaced_by = Some("test.sibling".into());
+        let pin = look_pin();
+        let targets = registry.site_refit_targets("test.refit-p1", &pin);
+        let successor: Vec<_> = targets.iter().filter(|t| t.to_catalog == "test.sibling-p1").collect();
+        assert_eq!(successor.len(), 1, "the successor is offered exactly once: {targets:?}");
+        assert_eq!(successor[0].to_revision, 1);
+        assert!(!successor[0].same_profile, "a successor is always a paid works order");
+    }
+
+    #[test]
+    fn refit_change_preview_lists_power_workers_and_bill() {
+        let registry = refit_registry();
+        let lines = refit_change_lines("test.refit-p1", "test.refit-p2", 2, &registry);
+        let joined = lines.join("\n");
+        assert!(joined.contains("revision 2"), "{joined}");
+        assert!(joined.contains("Power 40 → 60 kW"), "{joined}");
+        assert!(joined.contains("Workers 5 → 8"), "{joined}");
+        assert!(joined.contains("Bill ·"), "{joined}");
+    }
+
+    #[test]
+    fn blocked_sibling_refit_rejects_atomically_leaving_the_site_intact() {
+        let registry = sibling_registry();
+        let def = registry.profile_defs["test.refit-p1"].clone();
+        let (mut footprint, planned) = matching_placed(&def);
+        footprint.tiles[0] = IVec2::new(99, 99);
+        let mut app = site_upgrade_app(registry);
+        let site = spawn_pinned_site(&mut app, "test.refit-p1", 1, footprint, planned);
+        app.world_mut().resource_mut::<SiteUpgradeQueue>().requests.push(SiteUpgradeRequest {
+            site,
+            owner_slot: 0,
+            kind: SiteUpgradeKind::Refit { from_revision: 1, to_revision: 1 },
+            to_catalog: Some("test.sibling-p1".into()),
+        });
+        app.update();
+
+        let w = app.world();
+        assert!(w.resource::<SiteUpgradeBook>().works.is_empty(), "no works for a blocked sibling refit");
         assert_eq!(w.get::<SitePackagePin>(site).unwrap().package_revision, 1, "pin preserved");
         assert_eq!(w.get::<BuildingDefinitionRef>(site).unwrap().catalog_id, "test.refit-p1", "identity preserved");
         assert!(w.get::<IndustrialFacilityActivated>(site).is_some(), "activation preserved");

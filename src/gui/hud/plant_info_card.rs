@@ -22,9 +22,9 @@ use crate::economy::resource_flow::{FacilityFlowState, ResourceFlowNode};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::construction::{
-    site_damage_card_line, BuildingDefinitionRegistry, DamBody, DestructibleDamage,
-    SiteColumnIntegrity, SiteStageProgress, SiteUpgradeBook, SiteUpgradeKind, SiteUpgradeQueue,
-    SiteUpgradeRequest,
+    refit_change_lines, site_damage_card_line, BuildingDefinitionRegistry, DamBody,
+    DestructibleDamage, SiteColumnIntegrity, SiteStageProgress, SiteUpgradeBook, SiteUpgradeKind,
+    SiteUpgradeQueue, SiteUpgradeRequest,
 };
 use crate::ai::faction::LocalPlayerOwner;
 use crate::strategic::{
@@ -44,6 +44,14 @@ pub(crate) struct LookUpdateButton {
     site: Entity,
     from_revision: u32,
     to_revision: u32,
+}
+
+#[derive(Component, Clone, PartialEq, Eq)]
+pub(crate) struct RefitButton {
+    site: Entity,
+    from_revision: u32,
+    to_revision: u32,
+    to_catalog: String,
 }
 
 /// Default distance of the card from the window's top-right corner (logical px).
@@ -80,6 +88,7 @@ pub fn sync_facility_info_card_system(
         Query<Entity, With<FacilityInfoCardRoot>>,
         Query<&mut Text, With<FacilityInfoCardText>>,
         Query<(Entity, &LookUpdateButton)>,
+        Query<(Entity, &RefitButton)>,
     ),
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>, Res<HudCardPlacements>),
 ) {
@@ -87,8 +96,9 @@ pub fn sync_facility_info_card_system(
     let (field, flooding) = water;
     let (sites, other_sites) = sites;
     let (registry, upgrades) = refits;
-    let (roots, mut texts, buttons) = card;
+    let (roots, mut texts, buttons, refit_buttons) = card;
     let mut action = None;
+    let mut refit_actions: Vec<RefitButton> = Vec::new();
     let breach = field.as_deref().map(|f| f.breach_flow_m3s).unwrap_or(0.0);
     let lines = focus
         .tracked_entity
@@ -138,19 +148,32 @@ pub fn sync_facility_info_card_system(
                 if let Some(line) = withdrawal_line(registry, id, pin) {
                     lines.push(line);
                 }
+                let built = site.phase.is_built();
+                let mine = player_owner.as_ref().and_then(|o| o.0) == Some(site.owner);
+                let idle = upgrades.as_ref().is_some_and(|book| book.for_site(entity).is_none());
+                // Free look update: a newer published revision of the same profile.
                 if let Some(update) = registry.site_look_update(id, pin) {
-                    lines.push(format!("Revision {} available", update.revision));
-                    if let Some(reason) = update.blocked {
-                        lines.push(reason);
-                    } else if site.phase.is_built()
-                        && player_owner.as_ref().and_then(|o| o.0) == Some(site.owner)
-                        && upgrades.as_ref().is_some_and(|book| book.for_site(entity).is_none())
-                    {
-                        lines.push("Free look update · same power, workers and access".into());
-                        action = Some(LookUpdateButton {
+                    if update.blocked.is_none() {
+                        lines.push(format!("Revision {} available", update.revision));
+                        if built && mine && idle {
+                            lines.push("Free look update · same power, workers and access".into());
+                            action = Some(LookUpdateButton {
+                                site: entity,
+                                from_revision: pin.package_revision,
+                                to_revision: update.revision,
+                            });
+                        }
+                    }
+                }
+                // Paid cross-profile refits: newer cross-profile revision, sibling, or replacement.
+                for target in registry.site_refit_targets(id, pin) {
+                    lines.extend(refit_change_lines(id, &target.to_catalog, target.to_revision, registry));
+                    if built && mine && idle {
+                        refit_actions.push(RefitButton {
                             site: entity,
                             from_revision: pin.package_revision,
-                            to_revision: update.revision,
+                            to_revision: target.to_revision,
+                            to_catalog: target.to_catalog.clone(),
                         });
                     }
                 }
@@ -206,6 +229,43 @@ pub fn sync_facility_info_card_system(
                 .with_children(|button| {
                     button.spawn((
                         Text::new(format!("Apply revision {}", action.to_revision)),
+                        TextFont::from_font_size(11.5).with_font(mono.0.clone()),
+                        TextColor(palette.bevy_primary_text()),
+                    ));
+                });
+            });
+        }
+    }
+    if let (Some(root), Some(palette), Some(mono)) = (root, palette.as_deref(), mono.as_deref()) {
+        let mut have_refit = vec![false; refit_actions.len()];
+        for (entity, button) in &refit_buttons {
+            match refit_actions.iter().position(|r| r == button) {
+                Some(i) => have_refit[i] = true,
+                None => commands.entity(entity).despawn(),
+            }
+        }
+        for (i, want) in refit_actions.iter().enumerate() {
+            if have_refit[i] {
+                continue;
+            }
+            let want = want.clone();
+            let label = registry
+                .as_deref()
+                .and_then(|r| r.get(&want.to_catalog))
+                .map(|d| format!("Refit to {}", d.display_name))
+                .unwrap_or_else(|| format!("Refit to {}", want.to_catalog));
+            commands.entity(root).with_children(|card| {
+                card.spawn((
+                    Button,
+                    want,
+                    Node { padding: UiRect::all(Val::Px(6.0)), ..default() },
+                    BackgroundColor(palette.bevy_border_subtle()),
+                    FocusPolicy::Block,
+                ))
+                .observe(request_refit)
+                .with_children(|button| {
+                    button.spawn((
+                        Text::new(label),
                         TextFont::from_font_size(11.5).with_font(mono.0.clone()),
                         TextColor(palette.bevy_primary_text()),
                     ));
@@ -280,6 +340,35 @@ fn request_look_update(
                 from_revision: button.from_revision,
                 to_revision: button.to_revision,
             },
+            to_catalog: None,
+        });
+    }
+}
+
+fn request_refit(
+    event: On<Activate>,
+    buttons: Query<&RefitButton>,
+    focus: Res<HudLogisticsFocus>,
+    player_owner: Option<Res<LocalPlayerOwner>>,
+    sites: Query<&ConstructionSite>,
+    owners: Query<&crate::economy::logistics::orders::FactionSlot>,
+    queue: Option<ResMut<SiteUpgradeQueue>>,
+) {
+    let (Ok(button), Some(mut queue)) = (buttons.get(event.entity), queue) else {
+        return;
+    };
+    let Some(owner) = player_owner.and_then(|owner| owner.0) else {
+        return;
+    };
+    if focus.tracked_entity == Some(button.site) && sites.get(button.site).is_ok_and(|site| site.owner == owner) {
+        queue.requests.push(SiteUpgradeRequest {
+            site: button.site,
+            owner_slot: owners.get(owner).map_or(0, |slot| slot.0),
+            kind: SiteUpgradeKind::Refit {
+                from_revision: button.from_revision,
+                to_revision: button.to_revision,
+            },
+            to_catalog: Some(button.to_catalog.clone()),
         });
     }
 }
@@ -382,6 +471,7 @@ mod tests {
                 reason: Some("bad masks".into()),
                 fix_revision: None,
             }],
+            replaced_by: None,
         });
         let pin = SitePackagePin { package_revision: 3, recall_from: None, recall_reason: None };
         assert_eq!(

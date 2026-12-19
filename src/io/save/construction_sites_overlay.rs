@@ -872,6 +872,7 @@ mod tests {
                         fix_revision: None,
                     },
                 ],
+                replaced_by: None,
             },
         );
         registry
@@ -962,6 +963,7 @@ mod tests {
                         fix_revision: None,
                     },
                 ],
+                replaced_by: None,
             },
         );
         registry

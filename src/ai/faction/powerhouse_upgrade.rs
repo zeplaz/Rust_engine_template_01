@@ -81,6 +81,7 @@ pub fn ai_queue_powerhouse_upgrades_system(
             site: entity,
             kind: SiteUpgradeKind::Powerhouse,
             owner_slot: c.slot,
+            to_catalog: None,
         });
         bevy::log::info!(
             target: "ai::powerhouse",

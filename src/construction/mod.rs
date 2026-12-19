@@ -146,9 +146,10 @@ pub use site_repair::{
 mod site_upgrade;
 pub use site_upgrade::{
     complete_site_upgrades_system, execute_site_upgrade_requests_system,
-    powerhouse_variant_id, supply_site_upgrade_works_system, sync_site_upgrade_works_sites_system,
-    validate_powerhouse_upgrade, SiteUpgradeBook, SiteUpgradeKind, SiteUpgradeQueue,
-    SiteUpgradeRequest, SiteUpgradeWorks, SiteUpgradeWorksSite, POWERHOUSE_BUILD_S,
+    powerhouse_variant_id, refit_change_lines, supply_site_upgrade_works_system,
+    sync_site_upgrade_works_sites_system, validate_powerhouse_upgrade, SiteUpgradeBook,
+    SiteUpgradeKind, SiteUpgradeQueue, SiteUpgradeRequest, SiteUpgradeWorks, SiteUpgradeWorksSite,
+    POWERHOUSE_BUILD_S,
 };
 mod round4_corridor;
 pub use round4_corridor::CorridorPhaseDrawKind;

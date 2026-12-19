@@ -549,6 +549,11 @@ def _write_revision(data, catalog_id, package_id, revision, parent_sha256, autho
             forked_from=(forked_from if forked_from is not None else existing.get("forked_from")) or "",
             published_at=_published_at(now),
         )
+        # Preserve a retirement: publishing a new revision of a retired variant must not silently
+        # un-retire it (PAR-REV rule 5 / CAT-9-SIBLING `retired` -> `replaced_by`).
+        for key in ("retired", "replaced_by"):
+            if key in existing:
+                library[key] = existing[key]
         lib_path.write_text(json.dumps(library, indent=2), encoding="utf-8")
     return dict(package=package_id, revision=revision, sha256=sha256, profile=profile_number,
                 profile_sha256=phash)

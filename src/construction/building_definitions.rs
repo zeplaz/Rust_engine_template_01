@@ -272,6 +272,10 @@ pub struct VariantPin {
     pub live_profile_id: String,
     pub live_revision: u32,
     pub revisions: Vec<VariantRevision>,
+    /// Successor variant id (`<role>.<variant>`) when this variant was retired by a replacement
+    /// publish (`library.json` `replaced_by`). A placed site on this variant offers a refit to the
+    /// successor; it is never auto-applied.
+    pub replaced_by: Option<String>,
 }
 
 #[derive(Resource, Debug, Default)]
@@ -1187,6 +1191,14 @@ fn load_revision_rows(package: &Path) -> Vec<(VariantRevision, Option<String>)> 
     out
 }
 
+/// The retired variant's `replaced_by` successor id from `library.json` (CAT-4 `_retire_variant`).
+/// Absent when the variant was never retired by a replacement publish.
+fn library_replaced_by(package: &Path) -> Option<String> {
+    let text = fs::read_to_string(package.join("library.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value.get("replaced_by").and_then(|v| v.as_str()).map(str::to_owned)
+}
+
 fn load_sim_profile(package: &Path, revision: u32, expect_hash: Option<&str>) -> Option<serde_json::Value> {
     let path = package.join(format!("rev_{revision}")).join("sim_profile.json");
     if !path.is_file() {
@@ -1285,6 +1297,7 @@ fn register_variant_profiles(
             live_profile_id: profile_id(&variant.id, live_profile),
             live_revision: live.revision,
             revisions,
+            replaced_by: library_replaced_by(package),
         },
     );
 }

@@ -524,6 +524,7 @@ pub fn apply_dam_actions_system(
                     site: entity,
                     kind: crate::construction::SiteUpgradeKind::Powerhouse,
                     owner_slot: 0,
+                    to_catalog: None,
                 });
             }
             continue;
