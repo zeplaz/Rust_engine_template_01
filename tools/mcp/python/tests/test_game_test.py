@@ -13,6 +13,20 @@ from rust_engine_mcp import studio_promote
 from rust_engine_mcp.study_preview import default_light
 
 
+def test_unmeasured_variant_cannot_report_bay_parity(tmp_path):
+    """The loader-read package report (cells/door_hint/equipment) must not mark "Bay detail" Reads
+    when the dump has no committed site id, pose, mask or revision."""
+    expected = dict(columns=4, floors_max=2, catalog_id="industrial_fuel_refinery")
+    data = dict(presentation=dict(massing_columns=dict(max=4), massing_floors_max=dict(max=2),
+                                  massing_studio_override=dict(max=1)),
+                studio_package={"industrial_fuel_refinery": dict(cells="read", door_hint="read",
+                                                                 equipment=dict(read=2, skipped=0))})
+    findings, extra = gt.dump_findings(data, expected, tmp_path)
+    assert extra["placements"] == []
+    bay = next(f for f in findings if f["name"] == "Bay detail")
+    assert bay["status"] == gt.NOT_IN_DUMP and "no committed placement" in bay["detail"]
+
+
 def test_engine_constants_match_the_rust():
     massing = (repo_root()/"src/construction/voxel_massing.rs").read_text(encoding="utf-8")
     assert re.search(rf"MASSING_FLOORS_MAX: u8 = {gt.MASSING_FLOORS_MAX};", massing)
@@ -94,10 +108,20 @@ def _tall_package_run(tmp_path, cells_state):
     folder = tmp_path/"run"
     folder.mkdir(exist_ok=True)
     gt.export_plan(study, folder)
-    expected = dict(columns=4, floors_max=gt.MASSING_FLOORS_MAX, catalog_id="new_building")
+    package = json.loads((folder/"building_bays.json").read_text(encoding="utf-8"))
+    placement = gt.expected_plot_placement(package, gt.footprint_tiles(study), 0)
+    placement["catalog_id"] = "new_building"
+    placement["revision"] = 1
+    expected = dict(columns=4, floors_max=gt.MASSING_FLOORS_MAX, catalog_id="new_building",
+                    placement=placement)
+    origin = (21, 32)
+    reported = [[x + origin[0], z + origin[1]] for x, z in placement["occupied_tiles"]]
     data = {"presentation": {"massing_columns": {"max": 4}, "massing_floors_max": {"max": gt.MASSING_FLOORS_MAX},
                              "massing_studio_override": {"max": 1}},
-            "studio_package": {"new_building": {"cells": cells_state, "albedo": "read"}}}
+            "studio_package": {"new_building": {"cells": cells_state, "albedo": "read"}},
+            "studio_placements": [dict(site_id=1, catalog_id="new_building", package_id="new_building",
+                                       revision=1, origin=list(origin), occupied_tiles=reported,
+                                       quarter_turns=0, mirror_x=False)]}
     findings, extra = gt.dump_findings(data, expected, folder)
     return study, dict(findings=findings, capture=None, **extra)
 

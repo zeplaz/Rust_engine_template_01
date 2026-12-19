@@ -77,11 +77,11 @@ def test_before_after_uses_fixed_light():
         sm.before_after(s, (23, 23, 0, 0), Finish(s.surface))
 
 
-def test_export_review_disables_with_reason_and_copy_keeps_original():
+def test_export_review_enabled_once_wall_finishes_have_readers():
     s = study()
     styled, _ = sm.apply_scope(s, plain_face(s), "Section", Finish(s.surface, "Single", sign="A"))
     review = sm.export_review(styled)
-    assert not review["enabled"] and "Studio-only" in review["reason"]
-    assert review["studio_only"] and all(r["status"] == "Studio-only" for r in review["studio_only"])
+    assert review["enabled"] and not review["reason"]
+    assert review["studio_only"] == []
     copy, stripped = sm.prepare_compatible_copy(styled)
-    assert copy.wall_finishes == () and stripped and styled.wall_finishes
+    assert copy.wall_finishes == styled.wall_finishes and stripped == []

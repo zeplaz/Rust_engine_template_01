@@ -154,3 +154,143 @@ def test_l_locks_the_bay_under_the_cursor(lab):
     assert lab.draft.locks == ((2, 2),)
     lab.plan.key(type("E", (), dict(keysym="l"))())
     assert lab.draft.locks == ()
+
+
+@pytest.mark.parametrize("scale", [1.0, 1.25, 1.5])
+def test_door_click_faces_and_history(lab, scale):
+    from rust_engine_mcp import design_study
+    from rust_engine_mcp.study_geometry import entrance_sides
+    from dataclasses import asdict
+
+    source = design_study.Study(shape="Block", width=8, depth=6, doors=())
+    start(lab, source)
+    lab.set_brush("Door")
+    lab.plan.on_door_edit = lab.edit_plan_door
+    original_box = lab.plan.grid_box
+    ox, oy, size = original_box
+    scaled_size = max(8, round(size * scale))
+    try:
+        for point, face, fx, fy in [
+            ((7, 2), 0, .9, .5), ((3, 5), 1, .5, .9),
+            ((0, 2), 2, .1, .5), ((3, 0), 3, .5, .1),
+        ]:
+            lab.plan.grid_box = (ox, oy, scaled_size)
+            size = scaled_size
+            x, y = point
+            event = type("E", (), dict(x=round(ox+(x+fx)*size), y=round(oy+(y+fy)*size),
+                                      num=1, state=0))()
+            lab.plan.click(event)
+            settle(lab)
+            assert entrance_sides(lab.draft.heights(), asdict(lab.draft))[point] == face
+        after = lab.draft
+        lab.travel(False)
+        lab.travel(True)
+        assert lab.draft == after
+        lab.plan.key(type("E", (), dict(keysym="Escape"))())
+        assert lab.draft == after
+    finally:
+        lab.plan.grid_box = original_box
+
+
+def test_door_drag_escape_and_ctrl_selection_do_not_mutate(lab):
+    from rust_engine_mcp import design_study
+    from rust_engine_mcp.study_plan import edit_door
+
+    source = edit_door(design_study.Study(shape="Block", width=8, depth=6, doors=()), 3, 5, face=1)
+    start(lab, source)
+    lab.set_brush("Door")
+    original_box = lab.plan.grid_box
+    ox, oy, p = original_box
+    size = max(8, p)
+    lab.plan.grid_box = (ox, oy, size)
+    try:
+        event = type("E", (), dict(x=ox+3*size+size//2, y=oy+5*size+size-1, num=1, state=0))()
+        lab.plan.click(event)
+        assert lab.plan.door_press == (3, 5)
+        lab.plan.key(type("E", (), dict(keysym="Escape"))())
+        assert lab.plan.door_press is None and lab.draft == source
+        selected = []
+        lab.plan.on_select_toggle = selected.append
+        event.state = 0x4
+        lab.plan.click(event)
+        assert selected == [(3, 5)] and lab.draft == source
+    finally:
+        lab.plan.grid_box = original_box
+
+
+def test_hover_coalesces_unchanged_target(lab):
+    """Repeated pointer motion inside one bay must not tear down and rebuild the hover overlay."""
+    start(lab, open_refinery())
+    lab.set_brush("Height")
+    lab.plan.cursor = (1, 6)
+    lab.plan.describe()
+    first = set(lab.plan.find_withtag("hover"))
+    assert first
+    lab.plan.hover(ev(lab, 1, 6))
+    assert set(lab.plan.find_withtag("hover")) == first, "unchanged target should not rebuild hover"
+    lab.plan.hover(ev(lab, 2, 6))
+    assert set(lab.plan.find_withtag("hover")) != first
+
+
+def test_hover_and_selection_have_distinct_signifiers(lab):
+    """Prospective hover and committed selection use different outline colours."""
+    from art_pipeline_suite import plan_canvas
+
+    start(lab, open_refinery())
+    lab.set_brush("Height")
+    lab.plan.cursor = (1, 6)
+    lab.plan.describe()
+    hover = [i for i in lab.plan.find_withtag("hover") if lab.plan.type(i) == "rectangle"]
+    assert hover and lab.plan.itemcget(hover[0], "outline") == plan_canvas.HOVER
+    lab.shell.selection = {(1, 6)}
+    lab.plan.selection = {(1, 6)}
+    lab.plan.draw_selection()
+    sel = [i for i in lab.plan.find_withtag("selection") if lab.plan.type(i) == "rectangle"]
+    assert sel and lab.plan.itemcget(sel[0], "outline") == plan_canvas.LIGHT_PICKED
+    assert plan_canvas.HOVER != plan_canvas.LIGHT_PICKED
+
+
+def test_picked_equipment_survives_page_switch(lab):
+    """One selected object stays selected across Plan ↔ Lighting page changes."""
+    start(lab, equip(open_refinery(), 3, 7, "fired_heater", 1))
+    lab.plan.pick(0)
+    assert lab.plan.picked == (3, 7, "fired_heater", 1)
+    lab.select("Building", "Lighting")
+    settle(lab)
+    assert lab.plan.picked == (3, 7, "fired_heater", 1)
+    lab.select("Building", "Plan")
+    settle(lab)
+    assert lab.plan.picked == (3, 7, "fired_heater", 1)
+
+
+def test_ctrl_click_selects_without_editing_on_equipment_brush(lab):
+    """Ctrl+click selects bays and never places/moves equipment, whatever brush is armed."""
+    start(lab, open_refinery())
+    lab.set_brush(se.BRUSH_PREFIX + "cdu_column")
+    before = lab.draft
+    lab.plan.click(ev(lab, 1, 6, state=0x4))
+    assert lab.draft == before
+    assert (1, 6) in lab.shell.selection
+    assert lab.plan.find_withtag("selection")
+
+
+def test_equipment_ghost_reports_why_it_cannot_place(lab):
+    """An invalid placement shows its reason in plain words on the plan's info line."""
+    start(lab, open_refinery())
+    lab.set_brush(se.BRUSH_PREFIX + "cdu_column")
+    lab.plan.cursor = (0, 0)  # roofed bay: a ground-mount column needs open ground
+    lab.plan.describe()
+    info = " ".join(lab.plan.itemcget(i, "text") for i in lab.plan.find_withtag("info"))
+    assert "open ground" in info
+
+
+def test_wall_pick_hover_names_the_face(lab):
+    """Materials wall picking shows a precise edge target, not a stale plan brush."""
+    start(lab, open_refinery())
+    lab.select("Building", "Materials")
+    settle(lab)
+    lab.plan.cursor = (1, 0)
+    lab.plan.wall_face = 3  # north edge
+    lab.plan.describe()
+    info = " ".join(lab.plan.itemcget(i, "text") for i in lab.plan.find_withtag("info"))
+    assert "Pick wall" in info and "north" in info

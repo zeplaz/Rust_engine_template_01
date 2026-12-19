@@ -449,5 +449,8 @@ def test_review_page_tests_the_design_in_game_and_redraws_only_its_section(lab, 
     assert (folder/"studio_plot.json").is_file()
     assert rebuilds == [] and lab.game_test_job is None
     assert lab.game_test_section is section and section.frame.winfo_exists()
-    expected = "review missing process equipment" if partial else "Game test passed"
-    assert expected in lab.status.get()
+    # A clean run is reported as clean findings, never as "passed" (run success != game parity).
+    if partial:
+        assert "1 partly" in lab.status.get()
+    else:
+        assert "all findings read clean" in lab.status.get()

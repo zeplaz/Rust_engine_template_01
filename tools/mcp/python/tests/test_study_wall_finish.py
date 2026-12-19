@@ -3,7 +3,8 @@ import pytest
 
 from rust_engine_mcp.design_study import Study
 from rust_engine_mcp.study_wall_finish import (
-    Finish, WINDOWS, decode, encode, faces, sample, targets,
+    Finish, WINDOWS, decode, encode, faces, material_id, sample, sign_reference, targets,
+    wall_section_rows,
 )
 
 
@@ -64,17 +65,29 @@ def test_local_finish_project_round_trip_and_draft_render(tmp_path):
         replace(draft,wall_finishes=draft.wall_finishes*2)
 
 
-def test_unsupported_wall_promotion_preserves_catalog(tmp_path,monkeypatch):
-    from rust_engine_mcp import studio_promote
-    from rust_engine_mcp.studio_projects import save_project
-    monkeypatch.setattr(studio_promote,"repo_root",lambda:tmp_path)
-    catalog = tmp_path/"assets/configs/buildings/mill.json"
-    catalog.parent.mkdir(parents=True)
-    catalog.write_text("{}",encoding="utf8")
-    source = tmp_path/"study_1"
-    source.mkdir()
-    draft = Study(wall_finishes=((0,0,0,1,Finish(Study().surface,"Blank")),))
-    save_project(source/"recipe.json","Building","Test",draft)
-    with pytest.raises(ValueError,match="Local wall finishes"):
-        studio_promote.install(source,"mill")
-    assert catalog.read_text(encoding="utf8") == "{}"
+def test_wall_section_rows_export_style_material_and_baked_sign():
+    from dataclasses import replace
+
+    study = Study()
+    key = next(k for k, door in sorted(faces(study).items()) if not door)
+    finish = Finish(replace(study.surface, material="Bare alloy"), "Blank", "EXIT", (0, 127))
+    draft = replace(study, wall_finishes=((*key, finish),))
+    assert wall_section_rows(draft) == [dict(x=key[0], y=key[1], storey=key[2], face=key[3],
+                                             style="Blank", material="galvanized_steel_01",
+                                             sign_ref=sign_reference(finish))]
+    assert material_id(replace(study.surface, material="Bare alloy")) == "galvanized_steel_01"
+    assert sign_reference(Finish(study.surface)) is None
+    # An inherited window and no sign keep the row minimal.
+    plain = replace(study, wall_finishes=((*key, Finish(study.surface)),))
+    assert wall_section_rows(plain) == [dict(x=key[0], y=key[1], storey=key[2], face=key[3],
+                                             material="brick_red_01")]
+
+
+def test_wall_section_rows_reject_an_orphaned_face():
+    from dataclasses import replace
+
+    study = Study()
+    draft = replace(study, wall_finishes=((23, 23, 0, 0, Finish(study.surface, "Blank")),))
+    with pytest.raises(ValueError, match="no longer matches an exposed wall"):
+        wall_section_rows(draft)
+    assert wall_section_rows(study) is None

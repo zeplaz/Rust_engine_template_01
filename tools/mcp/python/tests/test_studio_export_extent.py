@@ -212,7 +212,7 @@ def test_equipment_in_front_of_the_street_blocks_export(tmp_path, monkeypatch):
     assert any(r["name"] == "Limit limit.street_row" for r in gt.coverage(study))
 
 
-# ---- C4: Studio-only facade and sign slots ------------------------------------------------------
+# ---- C4: facade and sign slots now export through wall_sections ----------------------------------
 
 def _signed():
     base = gt.par0_refinery_study()
@@ -220,33 +220,57 @@ def _signed():
     return replace(base, wall_finishes=((6, 11, 0, 1, finish),))
 
 
-def test_every_slot_is_traced_and_wall_slots_are_studio_only():
+def test_wall_slots_trace_to_readers_and_export_gate_stays_open():
     study = _signed()
     trace = ee.slot_trace(study)
     reads = {r["slot"] for r in trace if r["status"] == "Reads"}
-    assert reads == {"facade", "door", "equipment_finish"}
-    only = ee.studio_only(trace)
-    assert {r["slot"] for r in only} == {"wall_surface", "wall_opening", "sign_text", "sign_pixels"}
-    assert all(r["location"] == dict(x=6, y=11, storey=0, face="South") and r["export_key"] is None for r in only)
+    assert reads == {"facade", "door", "equipment_finish",
+                     "wall_surface", "wall_opening", "sign_text", "sign_pixels"}
+    assert ee.studio_only(trace) == []
+    material = next(r for r in trace if r["slot"] == "wall_surface")
+    assert material["location"] == dict(x=6, y=11, storey=0, face="South")
+    assert material["export_key"] == "wall_sections[].material"
     gate = ee.export_gate(study, base_catalog_id=BASE, known_rows={BASE})
-    assert not gate["enabled"] and "bay 7,12 storey 1 South" in gate["reason"]
-    assert gate["limits"]["ok"]                                      # limits pass; slots alone disable
+    assert gate["enabled"] and not gate["reason"] and gate["wall_problems"] == []
+    assert gate["limits"]["ok"]
 
 
-def test_compatible_copy_strips_slots_and_keeps_the_original():
+def test_compatible_copy_is_a_noop_once_wall_finishes_export():
     study = _signed()
     copy, stripped = ee.compatible_copy(study)
-    assert len(stripped) == 4 and study.wall_finishes and not copy.wall_finishes
+    assert stripped == [] and copy.wall_finishes == study.wall_finishes
     assert ee.export_gate(copy, base_catalog_id=BASE, known_rows={BASE})["enabled"]
     assert copy.equipment == study.equipment and copy.finishes == study.finishes
 
 
-def test_promotion_and_game_test_name_studio_only_locations(tmp_path, monkeypatch):
+def test_promotion_writes_canonical_wall_sections(tmp_path, monkeypatch):
     study = _signed()
-    with pytest.raises(ValueError, match=r"Local wall finishes.*bay 7,12 storey 1 South"):
-        _promote(tmp_path, monkeypatch, study, recipe=study)
-    assert not (tmp_path/"assets/buildings/studio/new_building").exists()
-    with pytest.raises(ValueError, match="bay 7,12 storey 1 South"):
-        gt.prepare(study, "signed")
-    rows = [r for r in gt.coverage(study) if r["name"].startswith("Studio-only")]
-    assert {r["bay"] for r in rows} == {(6, 11)} and all(r["status"] == gt.MISSING for r in rows)
+    result = _promote(tmp_path, monkeypatch, study, row=BASE)
+    layout, _ = _package(result)
+    rows = layout["wall_sections"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["style"] == "Paired" and row["material"] == "brick_red_01"
+    assert row["sign_ref"].startswith("sign_")
+    extent = ee.extent_from_study(study)
+    assert (row["x"], row["y"], row["storey"], row["face"]) == (
+        6 - extent.origin[0], 11 - extent.origin[1], 0, 1)
+    assert ee.wall_section_problems(layout) == []
+
+
+def test_wall_section_problems_reject_invalid_material_and_sign():
+    cells = [dict(x=0, y=0, floors=1), dict(x=1, y=0, floors=1)]
+    layout = dict(width=2, depth=2, cells=cells, wall_sections=[
+        dict(x=0, y=0, storey=0, face=1, material="Kiln brick"),
+        dict(x=0, y=0, storey=0, face=3, sign_ref="   "),
+        dict(x=1, y=0, storey=0, face=3, sign_ref="x" * 129),
+    ])
+    problems = ee.wall_section_problems(layout)
+    assert all(p["id"] == "wall_sections" and p["blocks_export"] for p in problems)
+    reasons = [p["reason"] for p in problems]
+    assert any("invalid material id" in r for r in reasons)
+    assert sum("invalid sign reference" in r for r in reasons) == 2
+    good = dict(width=2, depth=2, cells=cells,
+                wall_sections=[dict(x=0, y=0, storey=0, face=1, material="brick_red_01",
+                                    sign_ref="sign_ref")])
+    assert ee.wall_section_problems(good) == []

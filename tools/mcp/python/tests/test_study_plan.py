@@ -6,6 +6,8 @@ import pytest
 
 from rust_engine_mcp import design_study as lab
 from rust_engine_mcp.study_plan import paint_bay, export_plan, inactive_edits, DOOR_MODULES, entrance_review
+from rust_engine_mcp.study_plan import edit_door
+from rust_engine_mcp.study_geometry import entrance_sides, SIDES
 from rust_engine_mcp.study_geometry import resolved_features, DOOR_STYLES
 from dataclasses import asdict
 
@@ -62,6 +64,101 @@ def test_primary_door_exports_on_the_street_bay(tmp_path):
     cells = {(c["x"], c["y"]): c for c in json.loads((tmp_path/"building_bays.json").read_text())["cells"]}
     assert cells[5, 5].get("primary") is True
     assert "primary" not in cells[2, 5]
+
+
+@pytest.mark.parametrize("point,face", [((7, 2), 0), ((3, 5), 1), ((0, 2), 2), ((3, 0), 3)])
+def test_explicit_face_survives_export_and_render(tmp_path, point, face):
+    from rust_engine_mcp.study_geometry import bays
+
+    s = edit_door(lab.Study(shape="Block", width=8, depth=6, doors=()), *point, face=face)
+    assert entrance_sides(s.heights(), asdict(s)) == {point: face}
+    rendered = {(x, y, side) for x, y, z, side, door, _ in bays(s.heights(), asdict(s)) if door}
+    assert rendered == {(*point, face)}
+    export_plan(s, tmp_path)
+    cells = {(c["x"], c["y"]): c for c in json.loads((tmp_path/"building_bays.json").read_text())["cells"]}
+    assert cells[point]["entrance_face"] == face
+    assert cells[point]["door_hint"] == DOOR_MODULES[s.door]
+
+
+def test_courtyard_face_move_remove_and_primary():
+    s = lab.Study(shape="Open U", width=8, depth=6, wing=2, doors=())
+    heights = s.heights()
+    point, face = next((p, i) for p in sorted(heights) for i, (dx, dy) in enumerate(SIDES)
+                       if (p[0]+dx, p[1]+dy) not in heights
+                       and 0 <= p[0]+dx < s.width and 0 <= p[1]+dy < s.depth)
+    s = edit_door(s, *point, face=face)
+    street = (3, 5)
+    if street not in heights:
+        street = max((p for p in heights if (p[0], p[1]+1) not in heights), key=lambda p: p[1])
+    moved = edit_door(s, *street, face=1, move_from=point)
+    assert entrance_sides(moved.heights(), asdict(moved)) == {street: 1}
+    removed = edit_door(moved, *street, remove=True)
+    assert entrance_sides(removed.heights(), asdict(removed)) == {}
+
+
+def test_competing_gate_anchors_report_insufficient_wall():
+    s = lab.Study(shape="Block", width=8, depth=6, door="Industrial gate", doors=())
+    s = edit_door(edit_door(s, 0, 5, face=1), 3, 5, face=1)
+    review = entrance_review(s)
+    assert review["span"] == 4
+    assert [0, 5] in review["blocked"]
+
+
+def test_door_preview_refuses_overlap_and_wrong_corner_face():
+    from rust_engine_mcp.study_plan import door_edit_preview, door_spans
+
+    s = lab.Study(shape="Block", width=8, depth=6, door="Industrial gate", doors=())
+    s = edit_door(s, 2, 5, face=1)
+    spans, blocked = door_spans(s, 4)
+    assert not blocked and len(spans[2, 5]) == 4
+    other = next(p for p in spans[2, 5] if p != (2, 5))
+    candidate, _, reason = door_edit_preview(s, *other, face=1)
+    assert candidate is None and reason
+    with pytest.raises(ValueError, match="face"):
+        edit_door(s, 2, 5, face=0, remove=True)
+    assert door_spans(s, 4) == (spans, blocked)
+
+
+def test_access_projection_preserves_ids_and_canonical_offset():
+    from rust_engine_mcp.design_study import StudyAccess
+    from rust_engine_mcp.study_plan import access_layout, enable_access, access_problems
+    from rust_engine_mcp.study_export_extent import compute_extent, canonical_layout
+
+    s = enable_access(lab.Study(shape="Block", width=8, depth=6, doors=((2, 5, 1),)))
+    door_id = s.access.doors[0][0]
+    a = replace(s.access, primary_door_id=door_id,
+                ties=(("tie", 7, 4, 0, "pedestrian", True),),
+                routes=(("route", "tie", door_id, ((7, 4), (7, 5))),))
+    s = replace(s, access=a)
+    assert access_layout(s)["doors"][0]["id"] == door_id
+    assert access_problems(s)  # The path enters a built bay.
+    source = dict(width=8, depth=6, cells=[dict(x=2,y=5)], access=access_layout(s))
+    extent = compute_extent((8,6), [(2,5)], access_cells=[(7,4),(8,4),(7,5)])
+    out, _ = canonical_layout(source, extent)
+    ox, oy = extent.origin
+    assert out["access"]["lot"] == [-ox,-oy,8,6]
+    assert out["access"]["ties"][0]["x"] == 7-ox
+    assert out["access"]["routes"][0]["cells"][0] == [7-ox,4-oy]
+
+
+def test_access_disconnection_is_reported_not_a_placement_error():
+    from rust_engine_mcp.study_plan import access_problems, access_status, enable_access
+
+    s = enable_access(lab.Study(shape="Block", width=8, depth=6, doors=((2, 5, 1),)))
+    door_id = s.access.doors[0][0]
+    # Road absence is a status the game resolves, never a hard geometry failure.
+    assert access_problems(s) == []
+    status = access_status(s)
+    assert status["unconnected_doors"] == [door_id]
+    assert status["connected_doors"] == []
+    assert status["pads"] == [] and status["reserved_open"] == []
+
+    # A pad still reports its usable bay count, and a tie without a route is flagged unused.
+    a = replace(s.access, pads=(("loading", "loading", ((0, 0),)),),
+                reserved_open=((0, 1),))
+    s = replace(s, access=a)
+    assert access_problems(s)  # the pad sits on a built bay
+    assert access_status(s)["pads"][0] == dict(id="loading", kind="loading", bays=1)
 
 
 def test_all_masks_are_day_independent_and_not_baked_into_surface(tmp_path):
