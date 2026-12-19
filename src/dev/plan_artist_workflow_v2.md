@@ -60,6 +60,24 @@ Follow the [four responsibilities](plan_artist_review_v2.md#building-design-dire
 | Inspector | Selection drives properties. Show dimensions, support, ports, finish, conflicts and valid actions. Distinguish a library default from a placed instance. Multi-selection shows mixed values and the affected count before applying. |
 | Bottom line | Bay coordinates, physical units, active action, right-click target and validation summary. Keep errors visible until resolved or dismissed. Selecting an issue frames the affected element and offers a return to the originating review. |
 
+## Studio UX signifiers and polish
+
+Operator request 2026-12-18: Plan selection and clicks feel unreliable; improve interaction polish, language and affordances across Artist Studio, including Game/Test, Role, Equipment, Materials, Lighting and Operations. Keep the work area visible; use visible, consistent signifiers rather than explanatory clutter.
+
+| Problem / current first divergence | Design and implementation requirement |
+|---|---|
+| PlanCanvas click branch lets Door consume Ctrl+click before selection | Modifier priority is consistent across click, drag, hover and release. Explicit Select mode, selection source, outline and count. No accidental edit while selecting. |
+| Hover/describe fires repeatedly within one bay | Coalesce unchanged target/modifiers, update on actual change and preserve hover vs selected distinction. Ghost and status identify exact affected face, span, bay or equipment. |
+| StudioShell selected_cells prefers picked equipment over multi-selection then cursor | Define visible selection precedence; incompatible tool switch clears transient selection only, not draft. Distinguish persistent selection, current cursor and potential edit. |
+| Plan, draft preview and inspector can desynchronize | One draft selection authority; preserve active target across page switch/resize; frame it on return. Drag preview is non-mutating; Escape cancels without losing committed object. |
+| GameTestSection fill mixes preflight and last-run findings | Separate **Design capability** from **Last game run**. Mark stale snapshot and unavailable fields. Loader read is not measured behavior; run success is not parity success. |
+| Game-test Run and show_bay | Expose progress, subprocess failure/return code, partial and unmeasured counts; label time/facing independently. Clicking an issue navigates and frames its exact target. |
+| Cross-page native/default styling and inconsistent terms | Shared semantic control colors and focus; distinguish primary action, toggle, selection, destructive action and disabled with reason. Use verbs for actions, stable nouns for authored/placed/operating concepts. |
+| Context and review | Role = intended function, Plan = physical geometry, Equipment = installed capability, Operations = measured or clearly marked projected behavior. Don't call a forecast “production” or raw package load “game parity”. |
+
+Signifiers: hover and selected states differ in outline/contrast, active brush name and icon, keyboard focus ring, drag handles and snap/rotate hints, unavailable options disabled with reason, warning tied to exact object, persistent unsaved indicator, clear cancel/back behavior. Tooltips complement visible labels, never replace essential state. Controls must stay reachable at 1280x720/150% and 1920x1080, with predictable focus and no layout jumping. Check rapid click sequences, multi-select, mode switches, right-click, Escape, undo/redo, change pages, resize and return. Measure responsiveness with existing studio_timing rather than adding new dev panels. Review each page with the refinery draft and verify keyboard and mouse use.
+
+Dispatch: ART-UX-PAGES owns workspace shell, Role, Equipment, Materials, Operations and Game-test wording/presentation. ART-UX-PLAN owns PlanCanvas/DesignLab interaction and controls after access authoring; no concurrent shared-file editing. ART-DOOR-UX and ART-ACCESS-STUDIO handle functional door/access authoring. Full visual acceptance remains on ART-AUTHOR. User requested code first, combined tests afterwards.
 ### Artist workflows
 
 - **Plan.** Hover outlines the exact edit. Select temporarily suspends painting. Tab cycles overlapping targets while the canvas owns focus. Escape cancels the active gesture before clearing selection. Right-click removes one highlighted layer. A miss leaves the brush armed. A continuous stroke is one undo step.

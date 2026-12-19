@@ -57,6 +57,85 @@ Compare base role, installed capacity and actual output in matching units and ti
 
 First experiment on a disposable refinery: establish an oil-fed, powered baseline. Disconnect the required processing stage, restore it, fill the fuel buffer, then clear it. Compare the displayed limiting stage with delivered fuel at each change. An unavailable optional line may remove its own product only. Retain current PK-0 visual damage semantics until the simulation owner defines equipment health. No throughput inference from painted decoration or camera visibility.
 
+## Multi-sided access and truck service space
+
+**Operator requirement (2026-12-18):** the artist chooses road-facing side(s) and places doors on any exposed face, including recessed courtyard walls. The game must support authentic road-access ties to those doors, either directly or via an authored approach or truck service yard. A door is not itself a road attachment. The artist authors the intended connection geometry, not the world's road topology.
+
+### Current divergence
+
+| Layer | Verified code observation | Required behavior |
+|---|---|---|
+| Studio model | `study_plan._street_frontage` only accepts face 1 (+Y) at maximum occupied y. `edit_door` accepts other exposed faces but clears their primary flag. | Physical door validity independent of road-facing status; primary road tie and preferred door are separately selectable. |
+| Studio span review | `entrance_review` adds free contiguous length on either side; it does not allocate non-overlapping full spans globally. | One deterministic span allocation shared across picking, ghost, preview and export. A blocked span identifies the actual cells. |
+| Promotion | `studio_promote.write_frontage` writes cells, one span, dimensions and optional primary; cannot express a service court or edge connection. | Extend the versioned contract only after ART-ACCESS-CONTRACT; old packages keep their legacy interpretation. |
+| Game | `DoorLayout::parse` filters face 1 and y+1==depth. `DoorLayout::placed` maps every entrance to one outer edge; `SiteEntrances` uses a shared facing and approximates approach with a span midpoint. | Per-door direction and full approach/connection geometry survive model origin, export padding, rotation and mirror. Resolve usable road ties, never invent doors or silently fall back to another wall. |
+| Logistics | `driveway::door_driveway_candidates` and `site_staging::{SiteStagingArea, SiteAccessTrack, DepotYard}` already own access/yard geometry. A depot has bay positions and capacity. | Adapt existing writers (and existing navigation readers), not new roads or decorative trucks. Distinguish site access from a depot-owned storage yard. |
+
+### Example artist layouts
+
+```text
+      street / existing or planned connection
+      ════════════╤══════════════
+                  Tₚ
+           ┌──────┴──────┐
+           │████ Dₚ ████│
+           │████████████│
+           │██┌─────┐███│
+           │██Dᵥ A  │███│
+           │██│ P P │███│
+           │██│ ↔ ↔ │███│
+           │██└──┬──┘███│
+           └─────┼───────┘
+                 Tᵥ
+         ════════╧════════  service road
+
+  Dₚ pedestrian door       Dᵥ service door
+  Tₚ pedestrian road tie   Tᵥ vehicle road tie
+  A unloading apron        P parking / waiting bays
+  █ structural area        blank = authored open space
+```
+
+A single road may connect multiple ties; sides need not all face a road. An artist can mark one tie, several alternatives, or a draft with none. A door can face an internal courtyard with an access route to an entirely different lot edge. An existing road need not touch the facade. Search for valid road contact through the authored or legally buildable approach, subject to the existing corridor owner and traversal constraints. A setback is not an excuse to route through buildings, blocked land or equipment.
+
+| Authoring object | Meaning and validation |
+|---|---|
+| Door / gate | Exposed wall face, ground span, orientation, style; preferred door optional. Interior/court doors may be perfectly valid without vehicle access. |
+| Road tie | Author-selected lot-edge connection, direction and allowed service class. Several alternatives may exist. Actual world connection is resolved by construction/road authority. |
+| Approach / apron | Clear, contiguous reserved-open geometry linking door or service endpoint to tie. Validate crossings, width, clearance, slope, obstacles, competing reservations. Distinguish walking access from truck access. |
+| Loading / parking zone | Optional shaped service space with usable bays, circulation aisle, manoeuvring clearance and access. A paved material is only appearance. The runtime capacity derives from valid geometry and the adopted service contract. |
+| Connectivity verdict | Physically valid but road absent, connected, obstructed, incompatible service, or invalid geometry. Expose cause and alternatives; keep draft editing permissive without misrepresenting installation readiness. |
+
+**Design review:** The artist gains control over frontage, multiple entrances, setbacks and mixed access. Service space takes land that could otherwise hold equipment; do not auto-fill it or force parking into pedestrian courts. The player sees road-tie markers, the reserved route and the reason a tie cannot connect. The game may hold an unconnected but otherwise valid site pending a road; never report service that has not occurred. The access schema and cell-rounding contract were reviewed by Astra and adopted on 2026-12-18 in ART-ACCESS-CONTRACT / ART-CELL-ROUND. Code and combined evidence are pending; actual parking occupancy must use existing logistics ownership.
+
+### Dispatch and integration
+
+Read only the ticket brief, relevant module map rows and named entry points. Use lower-cost workers for the bounded evidence and implementation cards; the A decision is the only new architecture escalation. The integrator serializes parent and child file ownership. Do not treat the broad ART-AUTHOR/ART-PLACE cards as concurrent edit permission.
+
+| Pickup | Ticket | Work / gate |
+|---|---|---|
+| Now | ART-DOOR-REPRO | Focused Studio regression matrix; no production changes. |
+| Now | ART-PARITY-REPORT | Diagnostic fixture and first divergence for actual variant/revision/mask vs report. |
+| Now, architecture | ART-ACCESS-CONTRACT | Decide cross-boundary representation and owners once. |
+| Bounded | ART-DOOR-UX | Existing physical door interaction, no new road contract; use reproduction results. |
+| After contract and UX | ART-ACCESS-STUDIO | Plan tooling, access validation, draft persistence and promotion. |
+| After Studio contract writer | ART-ACCESS-READ | Game loader and eight-pose access geometry. |
+| Parallel after reader | ART-ACCESS-ROADS / ART-ACCESS-RESERVE | Real corridor/staging connectivity and preview/commit reservations, distinct scopes; coordinate cell-rounding decision. |
+| After both | ART-ACCESS-COMPARE | Shared fixture, routes, capacity, blocked alternatives, reload, scored comparison. |
+
+Other existing backlog to dispatch without cloning tickets:
+
+| Priority | Existing ticket | Actionable slice / gate |
+|---|---|---|
+| P0 independent | PAR-0 | Read-only field-by-field writer/reader inventory; prioritize doors, yard, role, revision, actual capacity and unsupported fields. |
+| P0 | ART-AUTHOR / ART-PLACE | Remaining acceptance/verification, preserve Plan, role links, geometry, material and navigation state. Reuse latest evidence; defer child-owned edits. |
+| P0 | SEI-1 | Scoped ingest fixes and diagnostics; serialize promotion edits against ART-ACCESS-STUDIO. |
+| P0 | ART-CELL-ROUND / ART-WALL-READ | Ready architecture decisions; release implementation slices only after adoption. |
+| P1 | PK-5 / PK-2 / PK-9 | Remaining equipment connector/GLB readers, placement/picking and finish parity; trace existing progress first and avoid duplicate LOD/extraction. |
+| P1 | SEI-YARD / APS-PROMO-DOOR / BAY-AXES | Existing courtyard/render/legacy entrance evidence; new multi-sided access is not closed by their old test counts. |
+| P1 | PK-7 / ART-OPS-LIMIT | Economy and operations owner review, save/reload and runtime service/throughput evidence; don't substitute forecasts for measured output. |
+| P1 | PAR-REVDRAW / CAT-9 / PAR-READY | Pinned revisions, transactional refit and final parity gate remain in original waves. |
+
+No new capture until a gameplay change lands and the hold permits it. Reuse one suitable Studio comparison across at most five code changes, then inspect only relevant scores/captures. New tests must compare both intended geometry and observed game connectivity. A valid old package or successful load is not proof of vehicle service.
 ## Verification record
 
 Read-only commands used here include git status --short, git grep for base_catalog_id and damage, and Select-String on the indexed plans, promotion, variant loader and placement helper. No build or playtest for planning. After code changes run focused tests from the root through powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio, then the relevant construction tests and a serialized wrapped Studio scenario per docs/TESTING.md. Record actual test counts, fixture revision, eight orientation comparisons, failed imports, before/after captures and remaining omissions against PAR-READY. No parity claim follows from a successful load alone.

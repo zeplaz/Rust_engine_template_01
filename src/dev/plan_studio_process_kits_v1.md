@@ -104,6 +104,16 @@ House pieces: chimney (exists as prop), porch, veranda, dormer, bay window, gara
 
 ## Studio tools
 
+### Equipment footprint modifier and kit publishing
+
+Operator 12-18: footprint modifier is difficult to use; organize tool controls and make resizing, clearance and publication obvious. Current `equipment_library.open_footprint_editor` redraws/rescales a fixed grid on each numeric edit, so click coordinates can change underneath the pointer. It offers "Save variant" but does not explain that it publishes a RON/JSON kit pair via `equipment_variants.save`, distinct from editing the placed instance.
+
+Use a stable grid transform during a click/drag; dimension steppers and direct handles, metric readout, clearance/inherited toggle, current preview/invalid bounds and connector locations. Group footprint/clearance, operational metadata, and publish/replacement. Consistent focus, hover, active mode, disabled reason, reset and cancel. Validate against the kit and selected placement separately (a usable new kit need not fit this instance). Keep the existing root, recipe and instance untouched until the artist deliberately applies a validated variant.
+
+Publish to existing kit family with an explicit source, variant ID, target filenames, change summary and conflict verdict before writing. Existing immutable source/variant IDs are important to placed sites and save data. A bad piece can be replaced with a new compatible kit variant and selected instance reassigned; do not silently alter all old users. A same-ID authoring-only replacement is allowed only if proven unused/unpublished and explicitly confirmed, with atomic paired files and review; otherwise expose a disabled reason and leave published replacement/lineage to its owner. Do not let the preview or a failed save write to the kit library.
+
+Verification: open the modifier for an asymmetric piece, click/step width and depth without moving target under mouse, test explicit clearance zero vs inherited, preview invalid footprint and fixed-module refusal, publish a replacement variant into a temporary family and verify both mirrors, reload, then apply to the selected instance while old ID and other instances remain unchanged. ART-KIT-EDITOR implements bounded controls. Real visual and compile evidence deferred until combined integration round.
+
 - **Equipment palette.** Pieces filtered by the building's catalog family, with search. Place, rotate by quarter turn, move, remove. Multi-bay footprint ghost; pieces may stand on open bays (yard) or on a roof that can carry them. Plan glyph plus 3D preview from the primitive recipe.
 - **Connector tool.** Draw pipe runs, racks and conveyors bay to bay; ends snap to ports; tier height per run; crossings rise a tier. Connectors over a door approach or truck lane are refused.
 - **Kit review.** In *Review & export*: required units present, optional units listed, every unit reachable from a door or lane by a 1-bay aisle, flare keep-out clear, tank pens bunded. Same capability table as SEI: **Reads / Partly / Not in engine yet**.

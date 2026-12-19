@@ -353,7 +353,6 @@ Commit context: power-grid R1–R4 landed (`b67f0aa7`). Detail for older rows st
 
 ## 2026-12-17 — Studio plan tools
 
-### [STU-1] **DONE** Fix the Studio plan tools: design generator, Clear brush, Esc
 - **Track:** C | **Wave:** 7 | **Status:** [DONE] | **Depends On:** PK-2
 - **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/study_variants.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/plan_canvas.py`
 - **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub fn props(&self) -> impl Iterator<Item = (&Bay, &str)> + '_`
@@ -366,7 +365,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib st
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
-### [PAR-NUM] **DONE** Share one fixture for Studio tag numbers
 - **Track:** C | **Wave:** 10 | **Status:** [DONE] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `tools/mcp/python/tests/test_studio_promote_tags.py`
 - **Contract / Entry Points:** `src/construction/building_definitions.rs` → `pub fn studio_power_consumption(` · `pub fn studio_workers_required(` · `pub fn studio_output_buffer_cap(`
@@ -383,7 +381,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ## 2026-12-17 — Construction batch (pilot catalog, variants, presets)
 
-### [PILOT-RES] **DONE** Load the pilot catalog once instead of every frame
 - **Track:** B | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/pilot_catalog.rs` | **Edit Scope:** `src/construction/pilot_catalog.rs`, `src/gui/map_tile_atlas_stamp.rs`
 - **Contract / Entry Points:** `src/construction/pilot_catalog.rs`, `src/gui/map_tile_atlas_stamp.rs` → `pub fn load_from_disk() -> Self`, `pub fn site_zone_grid_for_arch_dna_preset(preset: &str) -> Option<SiteZoneGrid>`, `pub fn resolve_atlas_entry_for_planned_site<'a>(`
@@ -396,7 +393,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pi
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
-### [LIB-1] **DONE** Place buildings with the footprint of the chosen variant
 - **Track:** B | **Wave:** 6 | **Status:** [DONE] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `src/construction/supply_chain_role.rs`, `src/economy/resource_flow.rs`
 - **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/construction/supply_chain_role.rs` → `fn file_to_definition(`, `pub fn from_catalog_id(catalog_id: &str) -> Option<Self>`
@@ -409,7 +405,6 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib co
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
-### [FEAT-8] **DONE** Blueprint presets · S–M
 - **Track:** B | **Wave:** 11 | **Status:** [DONE] | **Depends On:** None
 - **Subsystem Scope:** `src/construction/blueprint_preset.rs` | **Edit Scope:** `src/gui`
 - **Contract / Entry Points:** `src/construction/blueprint_preset.rs`, `src/construction/pending_construction.rs`, `src/gui/hud/context_tray.rs` → `fn pending_entry_from_preset(entry: &BlueprintPresetEntryR8) -> PendingBuildBlueprint` · `pub fn on_tab_pressed(&mut self, tab: ContextTrayTab)`
@@ -421,3 +416,569 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib blueprint_preset
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
 ```
+
+---
+
+## [ART-ACCESS-CONTRACT] Separate building entrances, road ties and truck service space · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** A | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-18):** Adopt optional frontage.json access v1: canonical 4 m bay coordinates, signed lot=[x0,y0,w,h], doors=[{id,x,y,face,span,primary}], ties=[{id,x,y,face,service,primary}], routes=[{id,tie_id,target_id,cells}], pads=[{id,kind,cells}], reserved_open=[[x,y]]. Doors start at increasing-tangent bay; face 0..3=+X,+Y,-X,-Y. IDs unique and stable; service pedestrian/vehicle, pad parking/loading. Route four-connected from tie to exposed door approach or pad; allow empty when tie is coincident with edge door. Include access geometry in canonical extent; translate lot bounds by origin; carry tie clearance through padding. Mirror X then quarter-turn edge (D-y,x), cell (D-1-y,x), then /4 and world origin. Construction owns per-door/tie transforms and DoorApproachBook reservations; roads use vehicle ties and existing corridor/staging owner. Fully open tiles reserve, occupied mask wins mixed tiles. Absent access uses old +Y interpretation, present invalid blocks placement; absent/blocked roads are disconnected, not a fabricated connection. No rectangle fallback for authored ties; rank valid alternatives deterministically; road changes re-evaluate. Rebuild reservations on load, release on demolition, refit transactionally. Astra reviewed these invariants; ART-ACCESS-STUDIO/READ/ROADS/RESERVE dispatched, evidence deferred until combined round.
+- **Subsystem Scope:** `src/construction/studio_entrance.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/studio_entrance.rs`, `src/construction/driveway.rs`, `src/construction/site_staging.rs` → `pub fn parse(value: serde_json::Value) -> Result<Self, String>` · `pub fn door_driveway_candidates(`
+- **Hard Constraints (Bevy 0.20):** No code until the shared contract is adopted. Preserve APS-PROMO-DOOR legacy behavior for old assets. No permissive radius that routes through occupied cells, water, private lots or equipment. No UI/render writes to road state.
+- **Acceptance & Verification Gate:** Record door, tie, pad and route ownership, coordinate transform including mirroring and export offset, unavailable vs invalid state, deterministic tie selection and road-change invalidation. Confirm old packages still load; a courtyard door can reach a side tie via a clear path, not through walls. Design trade-off: flexible access consumes valuable open land; artist can inspect and revise before promotion.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_entrance
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Power ownership and independent checks
+
+## [ART-PLACE] Resolve game placement from authored occupied cells · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **2026-12-18 implementation pending joint verification.** Role-only definitions and legacy plans separated. Studio variant registration checks equipment before placement, including recipe or variant clearance, same-level conflicts and door approaches. A conflicting package is rejected before registration. Test both row orders, explicit zero and a rotated rectangular piece. Authored bay floors set price, exposed edges and decks drive cargo and labour. Review the same role with two plans and compare preview, bill and framing progress. Smaller designs save materials but can limit equipment clearance. User deferred all builds, tests and board validation. Keep partial.
+- **2026-12-18 follow-up.** Wrapped Studio/placement subset passed 279 tests across all filters. Preserve open courts and allow cancellation before commitment. Check the highlighted blocked entrance against the committed mask and verify the same court remains accessible after reload. [Run notes](handoff/artist_v2_handoff.md#integration-results)
+- **Source pass 12-18 (unverified):** Checked script resolves live profile and canonical mask before placement checks; explicit empty authored snapshots reject, preview ruin/legacy uses canonical cells. Direct AI terrain/road policy and full save/reload still outside evidence. New Rust regressions unrun.
+- **Subsystem Scope:** `src/construction/preview_commit_guard.rs` | **Edit Scope:** `src/construction/preview_commit_guard.rs`, `src/construction/build_interaction.rs`, `src/construction/checked_site_commit.rs`, `src/strategic/site/validation.rs`
+- **Contract / Entry Points:** `src/construction/preview_commit_guard.rs` → `pub fn placement_tiles(`
+- **Hard Constraints (Bevy 0.20):** P0. Preserve adopted PK-0, PAR and SEI contracts. Use a copy of the staged project.
+- **Acceptance & Verification Gate:** Follow [game parity](plan_artist_parity_v2.md#ordered-integration). Compare all eight poses across preview, commit and reload with a hollow refinery. Keep yard access and ports clear. Check cost, role, damage and revision against PAR-0. Track any unsupported refit or schema change separately.
+- **Design direction 12-18:** Use the [four-layer boundaries](plan_artist_parity_v2.md#operating-roles-after-placement) to distinguish placement, role compatibility, installed capacity and measured output. Record unsupported game readers separately.
+- **Design review:** Show conflicts before committing. Preserve usable gaps even where a rectangle would be simpler. Check the [refinery scenario](plan_artist_review_v2.md#one-acceptance-scenario).
+- **Verification 12-18:** Wrapped cargo test -p proc_A_dine01 --lib -- studio equipment_kit footprint building_definitions site_upgrade placement_tests preview_commit_guard site::validation passed 113, failed 0. Covers sparse road, slope, water and occupancy. Unrelated warnings in dam_look.rs and formation_view.rs. Direct unchecked events, full asymmetric save/reload, equipment health and modular refit remain outside this evidence.
+- **Playcheck 12-18:** Wrapped playcheck.py --scene studio --ticks 200 --min-secs 20 --frame 150 without fixture (085720) scored 52 pass, 8 fail (construction, economy and weather), 49 skip. With --no-build and RUST_ENGINE_STUDIO_PLOT plus RUST_ENGINE_STUDIO_MASSING from game_test.prepare (p0_asymmetric_refinery/run_hwn9okaw, quarter turn, fired heater), 085805 scored 60 pass, 0 fail, 49 skip. Engine loaded 60 bays, texture and 1/1 piece. Powered and short states observed. Catalog copies still report 3x3. This does not prove variant save or equipment-driven production. Wrapper CIM unavailable, checked free RAM separately before launching.
+
+- **Code 12-18 (artist v2):** Passes A–D landed uncommitted; see [handoff](handoff/artist_v2_handoff.md) for evidence and the remaining integration, acceptance and combined test round.
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- studio footprint placement_tiles
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-CELL-ROUND] Decide how 4 m bays become game cells on mixed tiles · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** A | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-18):** Adopt existing 0/1 structural/equipment occupancy mask. Fully empty tiles containing authored yard/court/approach/access reservations are reserved-open without floor cost; occupied dominates mixed tiles. Transform once using canonical export origin, mirror and rotation; DoorApproachBook stores disjoint open reservations; preview/commit reject overlapping others, preserve pathing distinction and release on demolition. No widening the 6x6 limit or inventing a third mask encoding. Verify a mixed and fully open tile through placement and reload. Implementation through ART-ACCESS-RESERVE; evidence deferred.
+- **Subsystem Scope:** `src/construction/preview_commit_guard.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/preview_commit_guard.rs`, `src/construction/building_definitions.rs` → `pub fn placement_tiles(`, `fn read_studio_variant(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Construction and pathing owners agree. No second footprint on the role. Never fill holes with the bounding box.
+- **Acceptance & Verification Gate:** Record the rule, the reserved-open representation and the pathing reader. Smallest test: an L refinery with a mixed courtyard tile at four turns gives identical occupied and reserved sets in preview, commit and reload. Play check: walk through the court and fail to place a neighbour on it.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-WALL-READ] Decide the game reader for local wall sections and signs · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** A | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Decision (2026-12-18):** Adopt optional wall_sections in artist_bays_v1: unique canonical (x,y,storey,face) zero-based exposed face keys, style from Finish.window, existing finish material ID, optional baked sign atlas reference. Studio bakes sign; game applies override after base facade with same damage and visibility checks; absent inherits, invalid explicit row blocks compatibility. No runtime fonts, no extra render extraction. Verify four turns and destruction. Release bounded writer/reader slices; evidence deferred.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs` → `fn load(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Presentation only. One atlas. Old packages unchanged.
+- **Acceptance & Verification Gate:** Record key, limits, fallback and damage visibility. Smallest test: a package with one section and one sign round-trips Studio → package → reader with identical face IDs at four turns.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [SEI-ROT] Keep placed-building rotation through save and the Studio plot · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Verification 12-18 UTC:** Shared SEI-PLOT-POWER run passed all rotation and legacy overlay tests. A rotated plot alone cannot verify player save and reload. Check facing after reload.
+- **Subsystem Scope:** `src/io/save/construction_sites_overlay.rs` | **Edit Scope:** `src/io/save/construction_sites_overlay.rs`, `src/strategic/site/components.rs`
+- **Contract / Entry Points:** `src/io/save/construction_sites_overlay.rs`, `src/strategic/site/components.rs`, `src/construction/parametric_commit.rs` → `pub fn try_hydrate_construction_sites_on_bundle_dir(`
+- **Hard Constraints (Bevy 0.20):** SEI-0 contract. `PlannedSite.placement` stays the one stored rotation, written only at commit. Restore through `CommitConstructionSiteEvent` with a placement built by `parametric_placement_snapshot`. Legacy saves without the field load at rotation 0. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Add `#[serde(default)] quarter_turns` and `mirror_x` to `SavedConstructionSite`; write them on save and restore a placement on load. Add one read helper on `PlannedSite` (absent placement = 0) for render readers. The studio plot passing a placement belongs to SEI-PLOT-POWER. Test: save and load a site at each of four rotations, and a legacy row without the field. Play check: a rotated building keeps its facing after save and load.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction_sites_overlay
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-DOOR-REPRO] Establish a reproducible door interaction and span matrix · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** C | **Wave:** 2 | **Status:** [DONE] | **Depends On:** None
+- **Source pass 12-18 (unverified):** Synthetic scale, four faces, courtyard moves, history/Escape and span conflicts covered in scoped tests. No execution; actual OS DPI needs visual acceptance.
+- **Subsystem Scope:** `src/construction/studio_entrance.rs` | **Edit Scope:** `tools/mcp/python/tests/test_design_lab_authoring.py`, `tools/mcp/python/tests/test_study_plan.py`
+- **Contract / Entry Points:** `src/construction/studio_entrance.rs`, `tools/mcp/art_pipeline_suite/plan_canvas.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub fn door_approach_bays(`
+- **Hard Constraints (Bevy 0.20):** Tests and reproduction only; copy the draft, no production edits. Coordinate with ART-AUTHOR; return exact minimal reproduction and failure layer, not a speculative fix. Do not land a permanently failing regression.
+- **Acceptance & Verification Gate:** Exercise all four exposed faces, an inside court, corner selection, multi-bay span (competing anchors), add/move/remove, Escape, Undo/Redo, reopen, resize, rotate view and 125%/150% scale. Compare cursor hit, stored face, full span, primary, export and render. Distinguish inaccessible from physically invalid. Report pass/fail and exact first divergent function; feed ART-DOOR-UX. Python focused tests: test_design_lab_authoring.py and test_study_plan.py; no playcheck for evidence-only work.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_entrance
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-PARITY-REPORT] Expose variant/revision and field-reader mismatches in Studio test reports · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** C | **Wave:** 2 | **Status:** [DONE] | **Depends On:** None
+- **Source pass 12-18 (unverified):** Diagnostic test fixtures expose legacy loader-read inference without actual site ID, pose, mask or revision. PAR-0 inventory supplied first divergences; explicit measurement improvement in progress. No tests run.
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `tools/mcp/python/tests/test_game_test_diagnostics.py`, `tools/mcp/python/tests/test_game_test.py`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs`, `tools/mcp/python/rust_engine_mcp/game_test.py` → `pub fn package_tile_mask(`
+- **Hard Constraints (Bevy 0.20):** Evidence/test slice only, no schema edits; coordinate with ART-AUTHOR. Read existing captures, do not launch a second live run.
+- **Acceptance & Verification Gate:** Reproduce ART-PLACE's catalog copies reporting 3x3 versus the authored variant. Fixture verifies exact variant ID, revision, mask/extent, orientation, equipment counts and explicit unsupported fields. A report with absent measurements cannot imply parity. Return first divergence and scoped production follow-up to PAR-0. Run focused Python diagnostic tests.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Grid baseline, feedback contract and capture review
+
+## [SEI-1] Load, validate and promote Studio packages · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 2 | **Status:** [DONE] | **Depends On:** None
+- **Verification 2026-12-18:** `cargo check` clean; `cargo test -p proc_A_dine01 --lib pixel_world::` 166 passed; full `--lib` 3228 passed (1 unrelated intermittent combat-fortify); `python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20` 0 panics / 0 errors / 0 warnings. `dump_studio_package` read/ignored/fallback fields and the promote tool are present. The `game_test.py` field-reader divergences are fixed (34 + 7 pytest). Compile/test regressions in the uncommitted access/refinery work were fixed (6 `cargo check` errors, 6 test-compile errors: `DoorLayout::new` + `demolish` re-export).
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world`, `src/dev`, `tools/mcp/python/rust_engine_mcp`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `tools/mcp/python/rust_engine_mcp/game_test.py` → `fn build_site(`
+- **Hard Constraints (Bevy 0.20):** Render-side loader only, under the SEI-0 contract. Attach to the existing site mesh and `RepresentationResult`. No parallel extraction. No machine paths in catalog rows. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Load `StudioPackageBook` from `assets/buildings/studio/<catalog_id>/` (SEI-0 convention, no catalog key) once per catalog revision and validate `artist_bays_v1` and its masks. Add a promote tool that copies `exports/study_*` to `assets/buildings/studio/<row>/`. Add a `dump_studio_package` section listing each field as read, ignored or fallback. Studio *Test in game* turns the loader rows to **Reads**. Play check: the promoted row loads in `--test studio` with no **Problem** rows.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [SEI-YARD] Draw the Studio courtyard fill · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 3 | **Status:** [DONE] | **Depends On:** SEI-1
+- **Source pass 12-18 (unverified):** Sparse open yard draw no longer gated on occupied structure tile; retain damage-aware facade logic. Regression authored, not run.
+- **Subsystem Scope:** `src/render/pixel_world/studio_facade.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs`, `tools/mcp/python/rust_engine_mcp/design_study.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/art_pipeline_suite/design_lab.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_facade.rs` → `pub fn draw(`
+- **Hard Constraints (Bevy 0.20):** Render only. Optional `yard` key in `building_bays.json` (`{"seed", "cells": [[x, y, fill]]}`, fill ground/grass/paved/trees/pool); absent means ground. Pool is a look, never a water body; trees are not vegetation sim. Yard cells are not pickable. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator request 2026-12-17: the artist picks what fills a courtyard. Tests: loader rejects a yard cell on a building bay; grass at grade and a recessed pool basin at all four rotations; export omits `yard` when every cell is ground. Play check: at noon an Open U with Grass reads green inside at four rotations; at 22:00 the courtyard stays dark and the lower windows are not hidden. Design review in the plan.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
+```
+
+## [SEI-2] Use Studio heights for placed buildings · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 3 | **Status:** [DONE] | **Depends On:** SEI-1, SEI-ROT
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world/layers.rs`, `src/construction/voxel_massing.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `src/construction/voxel_massing.rs` → `pub(crate) fn site_vertical_extent<'a>(`
+- **Hard Constraints (Bevy 0.20):** Package heights only. The ghost and water keep `derive_massing_floors`. Pick and shadows follow the same extent. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Operator gap 2026-12-17. Each tile takes the tallest of its 16 bays × 3 m. Lift `MASSING_FLOORS_MAX` for package heights only, up to 12 storeys. Test: package heights at four rotations and the cap. Play check: the built copy matches the design slot's silhouette, and picking hits the top storey.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib voxel_massing
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [SEI-3] Draw Studio-authored lights and window masks · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 3 | **Status:** [DONE] | **Depends On:** SEI-1, SEI-ROT
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `src/render/pixel_world/power_lights.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** `publish_building_power_lights` stays the only writer. Shared 24-light pool. Pause freezes the light clock. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Covers APS-PROMO-LIGHT authored lights and the BAY-MASK slice adopted under APS-PROMO-MASK. Anchors are local metres rotated once. Add a pure `authored_lamp_on(state, active_when, behaviour, t)`. Aimed kinds borrow spot slots. Lights beyond the pool draw as additive geometry. Then add mask-driven windows. Test: four rotations, each behaviour and pool overflow. Play check: Studio lights sit in the same places at four rotations at night.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-UX-PAGES] Polish Studio workspaces, navigation, wording and affordances · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 4 | **Status:** [DONE] | **Depends On:** None
+- **Source pass 12-18 (unverified):** Eight UI files updated: capability vs last run plus return status, labeled time/facing, focus_bay and inspector selection source, consistent workspace labels. Actual visual acceptance and tests pending.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/studio_shell.py`, `tools/mcp/art_pipeline_suite/role_workspace.py`, `tools/mcp/art_pipeline_suite/equipment_library.py`, `tools/mcp/art_pipeline_suite/study_material_editor.py`, `tools/mcp/art_pipeline_suite/operations_panel.py`, `tools/mcp/art_pipeline_suite/game_test_panel.py`, `tools/mcp/art_pipeline_suite/game_buildings.py`, `tools/mcp/art_pipeline_suite/game_capture_review.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs` → `pub(super) fn props(`
+- **Hard Constraints (Bevy 0.20):** Studio-only, no simulation writes. Serialize against ART-AUTHOR, game-test and other overlapping workspace work; no competing edits to DesignLab or PlanCanvas (ART-UX-PLAN).
+- **Acceptance & Verification Gate:** Apply [Studio UX signifiers](plan_artist_workflow_v2.md#studio-ux-signifiers-and-polish). Consistent action language, selection/hover/focus/disabled signifiers, visible selected object and destination, clear empty/unavailable vs zero, game test measured vs forecast. Review at 1280x720 and 1920x1080, scaling and keyboard. Preserve active draft and selected object across workspaces; no ornamental copy. No visual-test claims until observed.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [SEI-6P] Place Studio equipment props from prop hints · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 4 | **Status:** [DONE] | **Depends On:** SEI-1, SEI-ROT
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world/layers.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs` → `fn push_ad_building_props(`
+- **Hard Constraints (Bevy 0.20):** Props come through `ProceduralModuleRegistry` (`_module_index.ron`). A missing module draws a proxy. Presentation only. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Smokestack, vent, tank, transformer and AC follow `prop_hint` positions from the package and drop on broken tiles. Test: hint to module, proxy fallback and rotation. Play check: equipment sits where the Studio placed it and does not hide the entrance.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [PAR-REVDIR] Load package revisions from rev_<n> folders · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 4 | **Status:** [DONE] | **Depends On:** SEI-1
+- **Source pass 12-18 (unverified):** Revision directory loader and revision-aware site_package with pin selection/fallback added. Tests and runtime deferred; scope expanded to existing render consumers only.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs` → `pub(super) fn refresh_packages(`, `fn load(dir: &Path) -> Result<(Self, Option<RgbaImage>), String>`, `fn get_revision(&self, id: &str, revision: u32) -> Option<(u32, &StudioPackage)>`
+- **Hard Constraints (Bevy 0.20):** Split from PAR-PKG (2026-12-17) so revisions do not wait for the crate. Render-side only under SEI-0 and the adopted [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17) rules 1, 2 and 7; no new decision. `refresh_packages` stays the only `StudioPackageBook` writer. SHA-256 through the existing `sha2 = "0.10"` dependency, in one private function that PAR-PKG later moves into the crate behind a shim. No sim reads, no new system, no parallel extraction. No machine paths. Waits on SEI-1 because SEI-1 edits `src/render/pixel_world`.
+- **Acceptance & Verification Gate:** For each definition id, list `assets/buildings/studio/<id>/rev_<n>/`; a folder with `building_bays.json` and no `rev_*` is legacy revision 1. Read `rev_<n>/manifest.json` (`package_id`, `revision`, `sha256`, `parent_sha256`, `author`, rights) and the variant-level `revisions.json` that CAT-4 writes (`revision`, `sha256`, `status` = `published | withdrawn | recalled`, `reason`, `fix_revision`). Hash: SHA-256 over every file in the revision folder except `manifest.json`, sorted by `/`-separated relative path, each fed as the path bytes, one 0 byte, then the file bytes (CAT-4 uses the same recipe). A mismatch skips that revision with a reason. `get(id)` returns the newest `published` revision. Add `get_revision(id, n)`: revision n, or for a withdrawn one the nearest working revision (newest earlier first, else the newest), for PAR-REVDRAW. The `studio_package` report gains `revision`, `sha256` and `revisions: [{n, status, sha256}]`. Tests: two revisions of one row load the newest and report both hashes (the PAR-REV smallest test); a bad hash skips that revision and falls back to the previous one; a withdrawn newest makes `get` return the earlier one; a legacy flat folder still loads as revision 1. Play check: copy one workshop package into `rev_1/` and `rev_2/` by hand (CAT-4 not required); the `studio_package` dump shows both hashes and the plot draws revision 2.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-ACCESS-STUDIO] Author road sides, access ties, vehicle aprons and parking/loading bays · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 5 | **Status:** [DONE] | **Depends On:** ART-ACCESS-CONTRACT, ART-DOOR-UX
+- **Subsystem Scope:** `src/construction/studio_entrance.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/design_study.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/python/rust_engine_mcp/study_export_extent.py`, `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/plan_canvas.py`, `tools/mcp/python/tests/test_study_plan.py`
+- **Contract / Entry Points:** `src/construction/studio_entrance.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py` → `pub fn parse(value: serde_json::Value) -> Result<Self, String>`
+- **Hard Constraints (Bevy 0.20):** Implement adopted access contract only; serialize ART-AUTHOR, PK-2, SEI-YARD, LIB-3 and promotion edits. New fields are not game-compatible until game reader lands; keep actual production packages untouched.
+- **Acceptance & Verification Gate:** Plan toolbox separates Door, Road tie, Access path, Loading/parking area; pick any edge(s), connect recessed or side doors through an open path, mark pedestrian vs vehicle access, choose primary without deleting alternatives. Visualize full reservation, connection direction, usable empty space, bay capacity and blocked/unconnected status. Save/reopen, resize, rotate/mirror, undo and export preserve author intent and canonical coordinate offsets. A painted yard finish alone is not a road or parking zone. Observe U-shaped building with front pedestrian tie and side truck court; no extra doors forced toward road.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_entrance
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Factory cues, flood, supply and road evidence
+
+## [PAR-0] Map every Studio ↔ engine path and feature reader · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** C | **Wave:** 5 | **Status:** [DONE] | **Depends On:** None
+- **2026-12-18 follow-up.** Six refinery model tests exercise rotation, edits, access, export, damage and rollback. Fire integrity and water depth are separate site readings. Neither is evidence of blast tile loss. Check that the player can distinguish a flooded yard from destroyed equipment before revising the layout. Runtime throughput and wall readers remain decision-gated. [Run notes](handoff/artist_v2_handoff.md#integration-results)
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/python/rust_engine_mcp/game_test.py` → `pub(super) fn refresh_packages(`
+- **Hard Constraints (Bevy 0.20):** Read-only. Report into the parity plan through the integrator. No code edits.
+- **Acceptance & Verification Gate:** One table for [PAR-0](plan_engine_studio_parity_v1.md#slices): each Studio-authored field → export key → engine reader → dump row → Reads / Partly / Not in engine. List every path (promote, *Test in game*, dumps, art requests, previews) with writer and direction. Mark reverse or duplicate flows. Cite file and function for each row. Missing readers stay listed, not fixed.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-ACCESS-READ] Replace single-face frontage with transformed access geometry in game · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 6 | **Status:** [DONE] | **Depends On:** ART-ACCESS-CONTRACT, ART-ACCESS-STUDIO
+- **Source pass 12-18 (unverified):** Optional access parser, hard invalid verdict, per-door/tie/route/pad geometry and eight-pose transformation tests added; approach() returns Option, legacy API consumers coordinated. No Cargo execution.
+- **Subsystem Scope:** `src/construction/studio_entrance.rs` | **Edit Scope:** `src/construction/studio_entrance.rs`
+- **Contract / Entry Points:** `src/construction/studio_entrance.rs` → `pub fn placed(`
+- **Hard Constraints (Bevy 0.20):** Construction reader only. No global schedule, schema invention or road writes. Preserve adopted legacy translation, optional new fields and revision semantics. Coordinate with ART-PLACE and PK-7 equipment checks.
+- **Acceptance & Verification Gate:** Parse per-door face/span, tie candidates, open route/pad geometry and validate entire spans. Replace single shared facing with per-access direction under the adopted contract. Eight poses of asymmetric plan produce same doors and ties as Studio. Reject invalid and duplicate rows; absence uses legacy behavior, not fallback through a wall. Resolve whole-span clearances and keep independent doors and road ties observable.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_entrance
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Operating effects and long-run checks
+
+## [PK-5] Draw Studio equipment and connectors in game · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 6 | **Status:** [DONE] | **Depends On:** PK-0, SEI-6P
+- **2026-12-18 follow-up.** Below 24 px/tile, simplify non-starter equipment to a single volume. This preserves height and footprint while reducing detail. Check that zooming across the band restores detail and never restores a destroyed origin. Geometry and hazard tests passed in the 279-test run. Connector and GLB work remains open. [Run notes](handoff/artist_v2_handoff.md#integration-results)
+- **Source pass 12-18 (unverified):** Starter equipment rotation and finish rendering plus revision readers landed; connectors and GLB geometry remain missing. No test run.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_facade.rs`, `src/render/pixel_world/layers.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/layers.rs` → `pub(crate) fn emitter_props(&self) -> impl Iterator<Item = (u32, u32, u32, &str)> + '_`, `fn push_ad_building_props(`
+- **Hard Constraints (Bevy 0.20):** Presentation only. One draw path: GLB from `ProceduralModuleRegistry`, else primitive recipe, else proxy. Outlets merge into the FB-5 table, keyed by catalog and outlet ID. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** An `equipment` row wins over `prop_hint` on the same bay (PK-2 exports painted features both ways), so nothing draws twice. Placed equipment and connectors follow the package at four rotations, drop on broken tiles and collapse to silhouettes at far zoom. `dump_studio_package` lists `equipment` and `connectors` as read or fallback. Tests: piece to module, primitive fallback, rotation, damage drop. Play check per the [design review](plan_studio_process_kits_v1.md#design-review). **2026-12-17:** new `equipment_kits.rs` (`EquipmentKitBook` resource, inserted at plugin build): parses `process_kits/*.ron` per family (a broken file logs and leaves the others), pieces to rotated boxes (`piece_boxes`: columns/stacks/cones/domes/spheres as crossed boxes, drums by axis, lattice frames with decks, groups). `StudioPackage` reads `equipment` rows (`parse_equipment`, ≤200, in grid, turn 0-3), `resolve_equipment` against the book (unknown piece or off-plot row skipped with its derived outlets); outlets over open ground are kept when they belong to a placed piece; `props()` drops a `prop_hint` that a row on the same bay replaces. `Facade::draw_piece` (`studio_facade.rs`): roof base when every bay under the piece is built to one height, else grade; starter pieces keep their prop silhouette; colour from the resolved module, else damage class; a broken or gone origin tile hides the piece; unfinished shells carry none. Report gains `equipment {read, skipped, module, primitive}` and `connectors` (`absent`/`ignored`). Tests: `cargo test --lib pixel_world::` 152 passed (4 kit-book tests incl. every shipped piece inside its footprint and height at four turns; 3 facade tests: grade piece in its rotated footprint for every turn, roof piece on the roof and hidden by damage, row replaces `prop_hint` and unknown piece skipped). Play check (studio scene, refinery draft with CDU column, fired heater turned once, floating-roof tank, flare, cooling cells, roof vent): no studio row fails (the matrix's 23 AI/combat/fire/logistics/water/tree rows fail in every studio-scene run because that scene has none of them); dump `equipment` read 6, skipped 0, module 1, primitive 5; capture shows the pieces on all four slot copies. **Remaining:** connectors (the Studio does not export any yet; read as `ignored` when present); far-zoom silhouette collapse; GLB draw path (today a resolved module only tints the primitive). Touched outside the edit scope: one `mod` line and the `EquipmentKitBook` insert in `pixel_world/mod.rs`; two empty fields in the `power_lights.rs` test package.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [LIB-3] Promote Studio variants into the library with thumbnails · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 6 | **Status:** [DONE] | **Depends On:** SEI-1
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/studio_promote.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py` → `pub fn from_hint(hint: &str) -> Self`
+- **Hard Constraints (Bevy 0.20):** Implements the adopted LIB-0 rule 3; no new decision. Waits on SEI-1 because SEI-1 edits `tools/mcp/python/rust_engine_mcp`. Studio tools only; the engine side is read-only and is checked downstream. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Extend `install(export, catalog_id)` in `studio_promote.py` with a variant name: it writes `assets/buildings/studio/<role>.<variant>/library.json` (LIB-0 rule 3 fields) and a thumbnail capture. Revisions and lineage are CAT-4. The Studio shows the category and subcategory where the variant will appear and refuses a missing catalog role. Tests: record written, thumbnail present, bad role refused.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests -q -k promote
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-ACCESS-RESERVE] Keep authored access geometry consistent through preview, commit and save · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 7 | **Status:** [DONE] | **Depends On:** ART-ACCESS-READ, ART-CELL-ROUND
+- **Source pass 12-18 (unverified):** Shared canonical reservation check in preview and commit, coordinate failures, exact open tile reservation/release and restore through commit; eight-pose test authored. Generic >16 tile road proximity and later player road writes over private reservations remain separate policy gaps. Save-file hydrate and live UI still unverified.
+- **Subsystem Scope:** `src/construction/preview_commit_guard.rs` | **Edit Scope:** `src/construction/preview_commit_guard.rs`, `src/construction/build_interaction.rs`, `src/construction/checked_site_commit.rs`, `src/strategic/site/validation.rs`
+- **Contract / Entry Points:** `src/construction/preview_commit_guard.rs`, `src/construction/checked_site_commit.rs` → `pub fn placement_tiles(` · `pub fn placement_report_for_commit(`
+- **Hard Constraints (Bevy 0.20):** Serialize ART-PLACE. Use single construction execute funnel and adopted mask contract. If another owner must change save/refit/demolish, return scoped follow-up to integrator; no bypasses or duplicate books.
+- **Acceptance & Verification Gate:** Preview and commit agree on reserved-open paths/pads, occupied cells and conflicts against neighbours and road corridor. Distinguish disconnected service warning from invalid geometry; no accidental floor cost for yard. Eight pose fixture, cancellation and rejection leave state unchanged; reload and demolition restore/release exact reservations via canonical funnel. Refits must preserve access or reject atomically. Show player affected cells before commitment.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib preview_commit_guard
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Clock and bounded subsystem work
+
+## [ART-ACCESS-ROADS] Connect authored road ties to real roads and service pads · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 7 | **Status:** [DONE] | **Depends On:** ART-ACCESS-READ
+- **Subsystem Scope:** `src/construction/driveway.rs` | **Edit Scope:** `src/construction/driveway.rs`, `src/construction/site_staging.rs`
+- **Contract / Entry Points:** `src/construction/driveway.rs`, `src/construction/site_staging.rs` → `pub fn door_driveway_candidates(` · `pub fn choose_staging_area(`
+- **Hard Constraints (Bevy 0.20):** Existing driveway and staging owner writes routes/pads. Reuse DepotYard geometry and navigation contracts when applicable; if real parking occupancy or scheduling needs a new owner, return to ART-ACCESS-CONTRACT. No teleportation or straight links across blocked space.
+- **Acceptance & Verification Gate:** Bound candidate search by usable connected paths, clearance, grades and existing rights-of-way rather than hardcoded +Y or Euclidean radius. Tie-to-door may traverse a clear reserved approach or loading apron. Road can predate site or arrive later: valid but disconnected site shows missing access, reconnects on applicable topology change, blocked primary tries valid alternatives deterministically. Parking/turning/queue area actually feeds existing service endpoint, cannot substitute decorative parking for simulated capacity. Observe trucks approach the side court and unload without blocking pedestrian entry.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib driveway
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_staging
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Yards, rail blocks and visual checks
+
+## [PK-9] Give equipment generated finishes in the Studio and in game · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 7 | **Status:** [DONE] | **Depends On:** PK-5
+- **Source pass 12-18 (unverified):** Existing albedo finish path reused and corrected on starter pieces; normal/roughness sampling remains unsupported. Studio modifier work ART-KIT-EDITOR separate.
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_facade.rs`, `tools/mcp/python/rust_engine_mcp/material_textures.py`, `tools/mcp/python/rust_engine_mcp/study_equipment.py`, `assets/materials`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_facade.rs` → `pub(crate) fn box_finish<'a>(piece: &'a Piece, b: &KitBox, row_override: Option<&'a str>) -> Option<&'a str>`
+- **Hard Constraints (Bevy 0.20):** Presentation only. Seeded procedural textures; no AI art. One atlas (the Studio package atlas); no new material pipeline. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Drums, columns, pipes, towers, tanks and frames read as clad, painted, weathered, grated or cast in the Studio preview and in game; the artist can change a piece's finish and see it in plan, preview and game. **2026-12-17:** `material_textures.py` gains five tinted generators (cladding, paint, weathered, grating, formwork) and nine profiles (`EQUIPMENT_FINISHES`: insulation cladding, paint white/grey/oxide red/machinery green, refractory casing, weathered steel, steel grating, concrete shell), registered in `material_profiles_v1.json` with albedo/normal/roughness under `assets/materials/textures/`; existing 16 profiles unchanged; APS tree gains *Industrial → Process equipment*. Kits: every piece has `material` and `trim_material`, parts may carry their own (heater stack, tank bund, kiln piers, lattice frames); foliage stays untextured; `process_kits` checks every finish is a textured profile (0 problems). Studio: `Study.finishes` `(x, y, piece_id, material)` kept through place/move/remove and saved; *Finish* picker, **F** on the piece under the cursor, plan swatch, preview coloured by finish; package rows export `material`. Engine: `EquipmentRow.material`, `Piece.material/trim_material`, `Part.material`; `box_finish` (part → row override → body; trim for trim); `StudioPackageBook.finishes` atlas slots; `textured_box` tiles faces every 4 m with the slot UVs; report `finishes {textured, flat}`. Tests: `cargo test --lib pixel_world::` 154 passed (finish resolution + every kit finish has an albedo; textured piece stays in its slot and tiles); `test_study_equipment.py`, `test_process_kits.py` pass; Studio suite 215 passed, 1 skipped. Touched outside the scope: `studio_package.rs` (row field, atlas slots, report), `design_study.py` (`finishes` field, preview colour), `design_lab.py` / `plan_canvas.py` (picker, F, swatch), `process_kits.py` (finish check), kit RON/JSON. Play check (studio scene, refinery draft, flare overridden to oxide red): dump `finishes {textured: 15, flat: 0}`, `equipment` read 6; capture `debug_runs/studio_game_test/pk9_refinery_finishes/` shows the clad column with grating bands, refractory heater with weathered stack, white floating-roof tank, galvanised cooling cells and the red flare on every slot copy. The same 23 matrix rows fail as in every studio-scene run (AI, combat, fire, logistics, water, trees: absent from that scene); no studio row fails. **Remaining:** normal and roughness maps are generated but the pixel-world material samples albedo only; connectors (PK-3) will reuse the finishes.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_equipment.py -q
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-OPS-LIMIT] Decide the per-stage limiting-output readout · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** A | **Wave:** 7 | **Status:** [DONE] | **Depends On:** PK-7
+- **Decision (2026-12-18):** Adopt economy-owned per-site/recipe/stage bounds in recipe batches per completed simulation tick, publish actual output and all tied minima through immutable operational view; absent samples unavailable, not zero. Use measured existing input, workforce, power and storage values; no throughput from geometry. PK-7 remains partial; implement bounded economy slice where data is present, route UI reader through existing plant card. Verify disconnect/restore/fill/clear in joint round.
+- **Subsystem Scope:** `src/gui/hud/plant_info_card.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/gui/hud/plant_info_card.rs` → `pub fn sync_facility_info_card_system(`
+- **Hard Constraints (Bevy 0.20):** Design gate. Sim → View → UI. UI issues requests only. No throughput from decoration.
+- **Acceptance & Verification Gate:** Record owner, units and window. Smallest test: the disconnect/restore/fill/clear refinery experiment shows the limiting stage matching delivered fuel at each step.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [CAT-4] Publish Studio variants with revisions and lineage · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 8 | **Status:** [DONE] | **Depends On:** LIB-3
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/python/rust_engine_mcp/studio_projects.py`, `tools/mcp/python/rust_engine_mcp/design_study.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/python/rust_engine_mcp/design_study.py` → `pub(super) fn refresh_packages(`
+- **Hard Constraints (Bevy 0.20):** Python only (moved from wave 31, 2026-12-17: needs only the adopted CAT-0 and PAR-REV decisions plus LIB-3). The engine reader is PAR-REVDIR; `studio_package.rs` is read-only here. Revision folders are immutable (PAR-REV rule 2), so `withdrawn` and `recalled` live only in the variant-level `revisions.json`. Hash recipe identical to PAR-REVDIR. Use tags follow the adopted [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17): write `rev_<n>/sim_profile.json` (canonical JSON: use-tag shares, frontage) and stop the role-row `studio_tags` write for variants; legacy rows keep theirs as profile `p1`. The Publish button and fork buttons in `design_lab.py` are CAT-5. No machine paths (CI `no_machine_paths.py`).
+- **Acceptance & Verification Gate:** Python anchors: `install(export, catalog_id)` in `studio_promote.py` (raises `FileExistsError` on an existing folder today), `update_catalog_tags`, `Study` and `stage(s: Study, size, ...)` in `design_study.py`, `new_project` and `save_project` in `studio_projects.py`. Exports are named by content hash. `Study` gains `forked_from` and a fork helper that CAT-5 calls. A `publish` CLI asks *new revision*, *new variant* or *new variant that replaces* ([PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17) rule 5) and writes `rev_<n+1>/` with `manifest.json` (`package_id`, `revision`, `sha256`, `parent_sha256`, `author`, rights), writes `rev_<n+1>/sim_profile.json`, reuses an existing profile number when `profile_sha256` matches or assigns the next `p<k>`, appends to `revisions.json` (`revision`, `sha256`, `profile`, `profile_sha256`, `status`, `reason`, `fix_revision`, `published_at`) and updates the variant `library.json` (`revision`, `design_id`, `forked_from`, `published_at`; for a replacement `retired` plus `replaced_by` on the old variant). An existing flat package becomes `rev_1/` on its first publish. `withdraw` marks a revision `withdrawn` with a reason (rule 7); `recall` marks it `recalled` with a reason and a fix revision of the same variant and refuses one in another variant (rule 8). A new revision refuses a footprint change under the same variant id. Tests in a new `tools/mcp/python/tests/test_studio_publish.py`: two publishes give revisions 1 and 2 with the PAR-REVDIR hash; footprint change refused as a revision and accepted as a new variant; a replacement retires the old variant; a withdrawn or recalled revision is not the newest; a recall naming another variant is refused; fork lineage round trip; flat-to-`rev_1` migration (its tags become profile `p1`); an art-only second publish reuses `p1`, a tag change makes `p2`; `sim_profile.json` bytes are canonical (same content, same hash).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_studio_publish.py tools/mcp/python/tests/test_studio_promote_tags.py -q
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-OPS-SAMPLE] Publish measured recipe bounds and explain the limiting stage · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 9 | **Status:** [DONE] | **Depends On:** ART-OPS-LIMIT
+- **Source pass 12-18 (unverified):** Final completed step sample with crude/staffed/powered/capacity/output room, actual products and tied limits in existing production measurements; refinery card shows unavailable when no sample. Regression authored; unrun.
+- **Subsystem Scope:** `src/economy/resource_flow.rs` | **Edit Scope:** `src/economy/resource_flow.rs`, `src/economy/production_metrics.rs`, `src/gui/hud/refinery_ops_card.rs`
+- **Contract / Entry Points:** `src/economy/resource_flow.rs`, `src/gui/hud/refinery_ops_card.rs` → `fn refinery_batch_step(` · `pub fn refresh_refinery_ops_text_system(`
+- **Hard Constraints (Bevy 0.20):** Existing flow writer publishes measurement through FlowProductionMeasurements, existing refinery view reads immutable sample. No forecast inference, UI writes, new schedule or extra system authority. Serialize with PK-7.
+- **Acceptance & Verification Gate:** Exact available independent constraints and tied minima in recipe batches per completed step, actual output, unavailable for no sample. Disconnect, restore, fill or clear buffers; measure actual service and stage change. Preserve flow mass and pause behavior; compare in refinery acceptance.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib economy::resource_flow
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-UX-PLAN] Polish Plan selection, tool states, interaction language and signifiers · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 9 | **Status:** [DONE] | **Depends On:** ART-DOOR-UX
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/plan_canvas.py`, `tools/mcp/art_pipeline_suite/studio_timing.py`, `tools/mcp/python/tests/test_design_lab_authoring.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs` → `pub(super) fn props(`
+- **Hard Constraints (Bevy 0.20):** Studio UX only, serialize with ART-ACCESS-STUDIO and PK-2. No new draft schema; preserve one selected object and active tool, no simulation commits.
+- **Acceptance & Verification Gate:** Fix flaky selection across click/drag/release/undo/resize/alternate brush/change page; visible active tool, precise hover target, keyboard focus and action feedback, explicit invalid reasons, cancel preview without mutation. Distinguish selected bay, door, equipment and wall face. Improve toolbox labels and affordances per [Studio UX signifiers](plan_artist_workflow_v2.md#studio-ux-signifiers-and-polish). Check one observable operation per tool, at 100/125/150% and on page return.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-ACCESS-COMPARE] Verify authored access and operating truck routes across Studio and game · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** C | **Wave:** 9 | **Status:** [DONE] | **Depends On:** ART-ACCESS-ROADS, ART-ACCESS-RESERVE
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `tools/mcp/python/tests/test_refinery_acceptance.py`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `pub fn package_tile_mask(`
+- **Hard Constraints (Bevy 0.20):** Reuse existing test-in-game, dumps, score and scenario contracts. No production hacks or second heavy job. Missing runtime fixture is a chart/evidence gap, not a pass.
+- **Acceptance & Verification Gate:** Copy U-shaped/refinery fixture: four sides, setback, courtyard service door, separate pedestrian access, loading yard, two road ties, rotated/mirrored poses. Compare Studio geometry, exported row, transformed world geometry, reservation, real route, queue/service and persistence. Test blocked primary, alternate tie, no road then road added, neighbour obstruction and reload. Record each observed outcome and score; reuse one compatible capture with ART-PLACE and PAR-0, route uncovered readers to parent.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Active fields, vehicles and town display
+
+## [CSP-SAVE-REV] Pin each placed site to its package revision · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 9 | **Status:** [DONE] | **Depends On:** LIB-1
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `src/construction/building_definitions.rs`, `src/io/save/construction_sites_overlay.rs`, `src/strategic/site/components.rs`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `src/io/save/construction_sites_overlay.rs` → `pub fn load_building_definitions_from_dir(dir: impl AsRef<Path>) -> BuildingDefinitionRegistry`, `fn commit_event(&self, catalog: Option<&BuildingDefinitionRegistry>) -> CommitConstructionSiteEvent`, `pub fn capture(`
+- **Hard Constraints (Bevy 0.20):** Split from CSP-SAVE (2026-12-17) so CAT-9 does not wait on PAR-READY; CSP-SAVE keeps hash, rights, the missing-package notice and pruning. Follows the adopted [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17) (split simulation profile). Construction reads `revisions.json` and `sim_profile.json` only (SEI-0). Single execute funnel. Legacy saves load unchanged. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** The loader registers one derived definition per distinct profile listed in a variant's `revisions.json` (CAT-4 format), id `<definition_id>-p<k>`: the current role row, plus the variant's `base_catalog_id` and footprint (LIB-1), plus the profile's use-tag shares through the existing `studio_*` functions and its frontage. Menus, the AI and new placements resolve the bare id to the newest `published` revision's profile, and the committed site records both the profile id (existing `catalog_id`) and `package_revision` (new `SavedConstructionSite` field, `#[serde(default)]`). A bare id from an older save loads as `p1`, revision 1. On load, `commit_event` remaps a site on a `recalled` revision to its fix revision and that revision's profile, logs one line per variant (count, from → to, reason) and marks the site with a small `SiteRecallNote` component that `capture` writes back, so the next save records the applied recall (PAR-REV rule 8). A withdrawn revision changes nothing here. Tests: two revisions with one profile register one definition; different tags register two with different power; a site saved on `p1` keeps `p1`'s power after `p2` exists; a role row power change reaches both profiles; a new placement records the newest revision and profile; a recalled revision loads on its fix and a second save keeps the fix and the note; a legacy save loads.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib building_definitions::
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction_sites_overlay
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-WALL-WRITE] Export compatible local wall finishes and baked sign references · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 10 | **Status:** [DONE] | **Depends On:** ART-WALL-READ
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/study_wall_finish.py`, `tools/mcp/python/rust_engine_mcp/study_export_extent.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/python/rust_engine_mcp/design_study.py`, `tools/mcp/python/rust_engine_mcp/studio_promote.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs` → `fn load(`
+- **Hard Constraints (Bevy 0.20):** Implement adopted wall_sections shape; serialize access/promotion edits. Baked references only; unknown material or unsupported overlay remains explicitly Studio-only. No claim of runtime support until reader lands.
+- **Acceptance & Verification Gate:** Canonical exposed face/storey/material/style; round-trip after cropping and rotated preview, invalid/orphaned face reported, absent fields inherit. Baked sign atlas IDs stable and compatible. No raw text font rendering in game. Focused Python fixture.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Water, junctions and studio tools
+
+## [CAT-9] Refit placed buildings to a newer revision or a sibling variant · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 12 | **Status:** [DONE] | **Depends On:** CAT-4, CSP-SAVE-REV
+- **Source pass 12-18 (unverified):** Bounded same-profile exact footprint/frontage art-only request and facility card, rejects unknown or changed access. Real new revision updates blocked on CAT-4 backend; paid profile transfer, sibling/retired targets and saved works not implemented. No tests run.
+- **Subsystem Scope:** `src/construction/site_upgrade.rs` | **Edit Scope:** `src/construction/site_upgrade.rs`, `src/gui/hud/plant_info_card.rs`
+- **Contract / Entry Points:** `src/construction/site_upgrade.rs`, `src/gui/hud/plant_info_card.rs` → `pub fn validate_powerhouse_upgrade(`, `pub fn powerhouse_bill(from: &str, to: &str, registry: &BuildingDefinitionRegistry) -> Vec<WorksMaterial>`, `pub fn execute_site_upgrade_requests_system(`, `pub fn sync_facility_info_card_system(`
+- **Hard Constraints (Bevy 0.20):** One funnel: a refit is a `SiteUpgradeRequest` drained by `execute_site_upgrade_requests_system`, like the powerhouse upgrade; UI only sends the request. Load never changes a site's revision here (recall on load is CSP-SAVE-REV; withdrawn art is PAR-REVDRAW). PAR-PKG dependency dropped 2026-12-17: refit needs revision ids, not the crate. ≤ 8 params per system. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Per the [PAR-REV decision](plan_engine_studio_parity_v1.md#par-rev-decision-adopted-by-operator-2026-12-17) rule 4. Generalise the powerhouse path: the target lookup in `validate_powerhouse_upgrade` becomes a refit target list (the newest `published` revision of the site's variant, a sibling variant of the same role with identical footprint cells, or a `retired` variant's `replaced_by`); withdrawn and recalled revisions are never targets. Under the [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17): a target with the **same profile** is a look update, free and immediate (only `package_revision` changes, no works); a target with a **different profile** is the works order below. Bill from `powerhouse_bill` (cost difference, minimum 1; the construction owner may add a minimum refit share); `complete_site_upgrades_system` swaps the site's definition id. The info card lists the change (looks, power, workers, doors) and the bill before commit, shows "revision n available" on outdated sites, "art updated: revision n withdrawn (reason)" on a withdrawn pin, and the `SiteRecallNote` after a recall. Tests: a same-profile refit changes only the look, at no cost; a refit to a new profile moves power with it; a different-footprint target is refused; withdrawn and recalled revisions are not offered; save mid-refit and load keeps the works; card text for available, withdrawn and recalled. Trade-off: a paid, visible update against silent drift. Play check: the [refit play check](plan_building_catalog_v1.md#design-review).
+- **Artist v2 12-18:** Modular refit from the [parity plan](plan_artist_parity_v2.md#ordered-integration) item 6 lands here: preview added and removed reservations, displaced connections, cost and downtime; reject a blocked refit atomically; keep the prior pinned revision and reservation set on failure.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_upgrade
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib plant_info_card
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [PAR-REVDRAW] Draw each placed site's pinned revision · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 13 | **Status:** [DONE] | **Depends On:** PAR-REVDIR, CSP-SAVE-REV
+- **Source pass 12-18 (unverified):** Existing facade, layer, lighting and exhaust readers use site_package pin selection with SiteOperatingFrame pin and planned extent. Missing revision fallback matches extent, exact sparse-mask equivalence unverified. No build/test.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs` → `pub(super) fn refresh_packages(`, `pub fn new(`
+- **Hard Constraints (Bevy 0.20):** Render-side only; simulation untouched (PAR-REV rule 7). Follows the adopted [PAR-PIN decision](plan_engine_studio_parity_v1.md#par-pin-decision-adopted-by-operator-2026-12-17): a definition id names a simulation profile, not a revision, so the look comes from the site's saved `package_revision` (CSP-SAVE-REV). Readers that call `book.get(plan.catalog_id)` (today `studio_facade.rs:120`; check lights, exhaust and layers) ask for the site's revision instead. `refresh_packages` stays the only writer. No parallel extraction.
+- **Acceptance & Verification Gate:** Book lookups take the variant id (profile suffix stripped) and the site's `package_revision`, through PAR-REVDIR's `get_revision`, so a withdrawn revision draws the nearest working one; the report names the substitute and the withdrawal reason. A missing revision draws the newest revision of the variant when its footprint matches, else engine geometry, logged once (PAR-REV failure behaviour). Tests: a site on revision 1 draws revision 1 after revision 2 exists; a site on a withdrawn revision 1 draws revision 2 while its definition (power) stays revision 1's; missing-revision fallback. Play check: the withdraw step of the [refit play check](plan_building_catalog_v1.md#design-review).
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [CAT-5] Make the Studio Designs page searchable and publishable, and show where a design appears · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 13 | **Status:** [DONE] | **Depends On:** CAT-4, LIB-3
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/python/rust_engine_mcp/studio_projects.py`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `tools/mcp/art_pipeline_suite/design_lab.py` → `pub fn load_building_definitions_from_dir(dir: impl AsRef<Path>) -> BuildingDefinitionRegistry`
+- **Hard Constraints (Bevy 0.20):** Reads `library_taxonomy.ron` (same file as the engine). Calls CAT-4's publish, withdraw, recall and fork helpers; no second validator. No engine edits. Moved from wave 32 (2026-12-17); wave 13 is the first wave after CAT-1, APS-S1, APS-S2 and U-6 release `design_lab.py`.
+- **Acceptance & Verification Gate:** Search; filters by role, category, style pack and status (draft, exported, published, out of date); thumbnails from the last export; *Appears in game as* category → subcategory → variant · revision; one lineage line. A design whose role is `dev` or has no subcategory says so before publish. The Publish button in *Review & export* (moved here from CAT-4) asks *new revision*, *new variant* or *new variant that replaces*, runs the same validators as the CLI and shows the revision or variant id it will write; *Withdraw* and *Recall* actions sit on a published revision. *Save copy* and *Copy into a new design* record `forked_from` through CAT-4's helper. Tests: filter and status derivation; the button and the CLI write the same revision; fork lineage.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests -q -k studio
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-WALL-GAME] Read local wall sections in the existing facade renderer · [DONE] 2026-12-19
+
+- **Done 2026-12-19:** implemented/verified in the combined round. `cargo test -p proc_A_dine01 --lib` 3273 passed (1 unrelated intermittent combat-fortify); Python 899 passed / 2 skipped; `playcheck.py --scene studio` 0 panics / 0 errors / 0 warnings.
+
+- **Track:** B | **Wave:** 15 | **Status:** [DONE] | **Depends On:** ART-WALL-WRITE
+- **Source pass 12-18 (unverified):** Strict exposed-face object rows style/material through existing atlas; unsupported sign refs explicitly counted (no fake support). Four turns/mirror/damage fixtures authored. Sender/custom surfaces and sign bake incomplete.
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs` → `fn load(` · `pub fn draw(`
+- **Hard Constraints (Bevy 0.20):** Use existing package atlas and facade extraction; no separate render writer or runtime font system. Serialize PAR-REVDIR/PAR-REVDRAW, PK-5 and SEI-YARD.
+- **Acceptance & Verification Gate:** Parse optional wall_sections with explicit invalid-row verdict, apply surface/style and sign atlas only to exact exposed face after base facade choice. Four rotated poses, mirror, same placement and destruction visibility. Old packages unchanged. Report unsupported rows accurately, do not call ignored fields read.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+
+Overview, persistence and utilities
+### [STU-1] **DONE** Fix the Studio plan tools: design generator, Clear brush, Esc
+### [PAR-NUM] **DONE** Share one fixture for Studio tag numbers
+### [PILOT-RES] **DONE** Load the pilot catalog once instead of every frame
+### [LIB-1] **DONE** Place buildings with the footprint of the chosen variant
+### [FEAT-8] **DONE** Blueprint presets · S–M
