@@ -114,7 +114,7 @@ fn kind_from_table(kind: &str) -> Option<EmitterKind> {
 }
 
 fn exported_outlets_for_row(
-    row: &SiteOperatingRow,
+    origin: Vec2,
     anchors: &[OutletAnchor],
     mut local_point: impl FnMut(f32, f32) -> Option<Vec2>,
 ) -> Vec<ExhaustOutlet> {
@@ -129,7 +129,7 @@ fn exported_outlets_for_row(
         out.push(ExhaustOutlet {
             id: rec.id.clone(),
             kind,
-            xy: studio_outlet_xy(row.origin, local),
+            xy: studio_outlet_xy(origin, local),
             height_m: rec.local_m[1],
             rate_per_s: rec.particles_per_s,
         });
@@ -221,40 +221,27 @@ pub fn outlets_for_row(
     if row.load.is_none_or(|l| l <= 0.0) {
         return Vec::new();
     }
-    if let Some(id) = row.catalog_id.as_deref() {
-        if let Some(anchors) = packages.and_then(|b| b.exported_outlets(id)) {
-            return exported_outlets_for_row(row, anchors, |x, y| {
-                packages.and_then(|b| {
-                    b.emitter_local_point(id, x, y, row.quarter_turns, row.mirror_x)
-                })
-            });
+    let posed_package = packages.zip(row.catalog_id.as_deref()).and_then(|(book, id)| {
+        let min = row.origin.as_ivec2();
+        let max = row.tiles.iter().copied().reduce(IVec2::max)?;
+        book.site_package(
+            id, row.package_revision, (min, (max - min + IVec2::ONE).as_uvec2()),
+            row.planned_bounds, row.quarter_turns,
+        )
+    });
+    if let Some((package, origin)) = posed_package {
+        let local_point = |x, y| package.local_point(x, y, row.quarter_turns, row.mirror_x);
+        if let Some(anchors) = package.outlets.as_deref() {
+            return exported_outlets_for_row(origin, anchors, |x, y| Some(local_point(x, y)));
         }
-        if let Some(props) = packages.and_then(|b| b.emitter_props(id)) {
-            let mut out = Vec::new();
-            for (x, y, floors, hint) in props {
-                let Some((kind, top_m, tag)) = studio_kind(&hint) else {
-                    continue;
-                };
-                let Some(local) = packages.and_then(|b| {
-                    b.emitter_local_point(
-                        id,
-                        x as f32 + 0.5,
-                        y as f32 + 0.5,
-                        row.quarter_turns,
-                        row.mirror_x,
-                    )
-                }) else {
-                    continue;
-                };
-                out.push(ExhaustOutlet::from_kind(
-                    format!("{tag}_{x}_{y}"),
-                    kind,
-                    studio_outlet_xy(row.origin, local),
-                    floors as f32 * 3.0 + top_m,
-                ));
-            }
-            return out;
-        }
+        return package.emitter_props().filter_map(|(x, y, floors, hint)| {
+            let (kind, top_m, tag) = studio_kind(hint)?;
+            let local = local_point(x as f32 + 0.5, y as f32 + 0.5);
+            Some(ExhaustOutlet::from_kind(
+                format!("{tag}_{x}_{y}"), kind, studio_outlet_xy(origin, local),
+                floors as f32 * 3.0 + top_m,
+            ))
+        }).collect();
     }
     catalog_outlets(row)
 }
@@ -487,6 +474,8 @@ mod tests {
         SiteOperatingRow {
             entity: Entity::from_bits(7),
             catalog_id: Some("utilities_coal_plant".into()),
+            package_revision: None,
+            planned_bounds: (IVec2::new(4, 6), UVec2::new(2, 1)),
             phase: if load.is_some_and(|l| l > 0.0) && !incident {
                 VisualActionPhase::Work
             } else if incident {
@@ -584,7 +573,7 @@ mod tests {
             local_m: [10.0, 12.0, 14.0],
             particles_per_s: 8.0,
         }];
-        let placed = exported_outlets_for_row(&row(Some(1.0), false, 0), &anchors, |x, y| {
+        let placed = exported_outlets_for_row(row(Some(1.0), false, 0).origin, &anchors, |x, y| {
             Some(Vec2::new(x, y) * 0.25)
         });
         assert_eq!(placed.len(), 1);
@@ -593,6 +582,6 @@ mod tests {
         assert_eq!(placed[0].height_m, 12.0);
         assert_eq!(placed[0].rate_per_s, 8.0);
         assert_eq!(placed[0].xy, Vec2::new(4.0, 6.0) + Vec2::new(2.5, 3.5) * 0.25);
-        assert!(exported_outlets_for_row(&row(Some(1.0), false, 0), &[], |_, _| None).is_empty());
+        assert!(exported_outlets_for_row(Vec2::ZERO, &[], |_, _| None).is_empty());
     }
 }

@@ -13,7 +13,7 @@
 //!   **RND-09** instance batch when count ≥ threshold);
 //! - fronts: [`FrontOverlaySources`] geometry (the top-down layer's builders) draped on the surface.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use bevy::camera::visibility::RenderLayers;
@@ -39,7 +39,7 @@ use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
 use crate::render::world_map_vegetation_mesh::{
     sample_row_instances_thinned, thin_keep_fraction, Cover, DeadTreeLook, Variation, VegInstance,
 };
-use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint};
+use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
 use crate::terrain::generation::ChunkCellMatrix;
 use crate::terrain::world_scale_contract::CHUNK_TILES_SIM;
 
@@ -522,14 +522,65 @@ fn phase_look(p: SiteConstructionPhase, progress: f32) -> (f32, Option<[f32; 3]>
     }
 }
 
+/// Max authored storeys for a placed Studio package (3 m storeys; the package loader already
+/// validates 1..=12). The footprint massing derive stays capped at `MASSING_FLOORS_MAX` for the
+/// ghost and water — only placed package heights lift to 12 (SEI-2).
+const PACKAGE_FLOORS_MAX: u8 = 12;
+
+/// Tallest authored bay floors of a resolved package (rotation-invariant; the loader caps it at 12).
+fn tallest_package_floors(package: &StudioPackage) -> u8 {
+    package.cells.iter().map(|b| b.floors).max().unwrap_or(1) as u8
+}
+
+/// Tallest authored bay floors for a placed Studio building, or `None` when the site has no
+/// package that fits its committed footprint (engine geometry / ghost / water keep the massing
+/// derive). Mirrors [`Facade::new`]'s package selection so the extent never disagrees with the
+/// drawn facade.
+fn site_package_floors(
+    packages: Option<&StudioPackageBook>,
+    revision: Option<u32>,
+    planned: &PlannedSite,
+    fp: &SiteFootprint,
+) -> Option<u8> {
+    let book = packages?;
+    let min = fp.tiles.iter().copied().reduce(IVec2::min)?;
+    let max = fp.tiles.iter().copied().reduce(IVec2::max)?;
+    let turns = planned.rotation_quarter_turns();
+    let planned_min = IVec2::new(planned.origin.x as i32, planned.origin.z as i32);
+    let planned_size = UVec2::new(planned.footprint.width, planned.footprint.depth);
+    let (package, _) = book.site_package(
+        planned.catalog_id.as_deref()?, revision,
+        (min, (max - min + IVec2::ONE).as_uvec2()),
+        (planned_min, planned_size),
+        turns,
+    )?;
+    Some(tallest_package_floors(package))
+}
+
 /// Drawn vertical extent `(lo, hi)` of a site's columns, shared by the mesh and the voxel pick so
-/// a click hits exactly what is drawn (OP-1).
+/// a click hits exactly what is drawn (OP-1). Placed Studio buildings stand at their authored
+/// height; the ghost, water and dam keep the footprint massing derive (see
+/// [`site_vertical_extent_with_floors`]).
 pub(crate) fn site_vertical_extent<'a>(
     planned: &PlannedSite,
     site: &ConstructionSite,
     progress: f32,
     tiles: impl Iterator<Item = &'a IVec2>,
     field: &PixelWorldTerrainField,
+) -> Option<(f32, f32)> {
+    site_vertical_extent_with_floors(planned, site, progress, tiles, field, None)
+}
+
+/// [`site_vertical_extent`] with an explicit authored floor count. `Some(floors)` is a placed
+/// Studio package (tallest bay × 3 m, capped at [`PACKAGE_FLOORS_MAX`]); `None` keeps the
+/// footprint-size massing derive for the ghost, water and missing-package fallback.
+pub(crate) fn site_vertical_extent_with_floors<'a>(
+    planned: &PlannedSite,
+    site: &ConstructionSite,
+    progress: f32,
+    tiles: impl Iterator<Item = &'a IVec2>,
+    field: &PixelWorldTerrainField,
+    floors: Option<u8>,
 ) -> Option<(f32, f32)> {
     let mut top = f32::NEG_INFINITY;
     let mut bottom = f32::INFINITY;
@@ -545,10 +596,17 @@ pub(crate) fn site_vertical_extent<'a>(
     if !top.is_finite() {
         return None;
     }
-    let (_, _, full) = archetype_look(planned.archetype);
-    let floors = derive_massing_floors(n, None);
-    let full = full * (1.0 + 0.25 * f32::from(floors.saturating_sub(1)));
     let (frac, _, _) = phase_look(site.phase, progress);
+    // Placed packages stand at their authored height (3 m storeys, like the facade's `top()`);
+    // everything else derives from footprint size and the archetype look.
+    let full = match floors {
+        Some(floors) => 3.0 * field.units_per_metre * f32::from(floors.clamp(1, PACKAGE_FLOORS_MAX)),
+        None => {
+            let (_, _, base) = archetype_look(planned.archetype);
+            let floors = derive_massing_floors(n, None);
+            base * (1.0 + 0.25 * f32::from(floors.saturating_sub(1)))
+        }
+    };
     // Slabs (planned / clearing / foundation) sit just over the ground; the rest stand up. The
     // foundation slab thickens as it is poured.
     let height = if planned.archetype == SiteArchetype::Dam && site.phase == SiteConstructionPhase::UnderConstruction {
@@ -559,6 +617,10 @@ pub(crate) fn site_vertical_extent<'a>(
             SiteConstructionPhase::Foundation => 0.12 + 0.18 * progress.clamp(0.0, 1.0),
             _ => 0.12,
         }
+    } else if floors.is_some() {
+        // Package storeys scale with the same phase fraction the facade uses (`Facade::storey`),
+        // with no readability floor: the pick must hit exactly the drawn roof.
+        full * frac
     } else {
         (full * frac).max(0.3)
     };
@@ -640,6 +702,7 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         &ConstructionSite,
         &SiteFootprint,
         Option<&crate::construction::SiteStageProgress>,
+        Option<&SitePackagePin>,
     )>,
     packages: Option<Res<StudioPackageBook>>,
     mut out: ResMut<PixelWorldSitePickBoxes>,
@@ -651,12 +714,14 @@ pub(crate) fn publish_pixel_world_site_pick_boxes(
         return;
     }
     let mut boxes = Vec::new();
-    for (planned, site, fp, stage) in &sites {
+    for (planned, site, fp, stage, pin) in &sites {
         let progress = stage.map_or(0.0, |s| s.progress);
-        let Some((lo, hi)) = site_vertical_extent(planned, site, progress, fp.tiles.iter(), &field) else {
+        let revision = pin.map(|pin| pin.package_revision);
+        let floors = site_package_floors(packages.as_deref(), revision, planned, fp);
+        let Some((lo, hi)) = site_vertical_extent_with_floors(planned, site, progress, fp.tiles.iter(), &field, floors) else {
             continue;
         };
-        if let Some(facade) = Facade::new(packages.as_deref(), planned, fp, site, progress, &field, lo) {
+        if let Some(facade) = Facade::new(packages.as_deref(), revision, planned, fp, site, progress, &field, lo) {
             boxes.extend(facade.pick_boxes(|t| fp.tiles.contains(&t)));
             continue;
         }
@@ -1248,6 +1313,7 @@ fn push_power_building_props(
 
 fn build_site(
     packages: Option<&StudioPackageBook>,
+    package_revision: Option<u32>,
     buf: &mut MeshBuf,
     planned: &PlannedSite,
     site: &ConstructionSite,
@@ -1255,6 +1321,7 @@ fn build_site(
     fp: &SiteFootprint,
     field: &PixelWorldTerrainField,
     mask: Option<&super::DestructionMaskBook>,
+    occupied_by_sites: &HashSet<IVec2>,
     column_frac: Option<&[f32]>,
     night_factor: f32,
     supply: PowerLightState,
@@ -1282,7 +1349,8 @@ fn build_site(
     if tiles.is_empty() {
         return;
     }
-    let Some((lo, hi)) = site_vertical_extent(planned, site, progress, tiles.iter(), field) else {
+    let floors = site_package_floors(packages, package_revision, planned, fp);
+    let Some((lo, hi)) = site_vertical_extent_with_floors(planned, site, progress, tiles.iter(), field, floors) else {
         return;
     };
     let (wall, roof, _) = archetype_look(planned.archetype);
@@ -1310,8 +1378,13 @@ fn build_site(
     // A column worn to nothing is gone (its rubble lies in the ground); neighbours face down to
     // the ground there.
     let gone = |t: &IVec2| col_frac.get(t).is_some_and(|f| *f <= BROKEN_COLUMN_GONE_FRAC);
-    if let Some(facade) = Facade::new(packages, planned, fp, site, progress, field, lo) {
-        facade.draw(buf, &tiles, &col_frac, dim, night_factor, supply, site.phase, coarse);
+    if let Some(facade) = Facade::new(packages, package_revision, planned, fp, site, progress, field, lo) {
+        let open_yard_tile = |tile: IVec2| {
+            field.index(tile.x, tile.y).is_some()
+                && !occupied_by_sites.contains(&tile)
+                && mask.is_none_or(|m| m.cell(tile.x, tile.y) < super::MASK_DESTROYED)
+        };
+        facade.draw(buf, &tiles, &col_frac, open_yard_tile, dim, night_factor, supply, site.phase, coarse);
         return;
     }
     let top_of = |t: &IVec2| -> f32 {
@@ -1507,6 +1580,7 @@ pub(crate) fn sync_pixel_world_sites(
         Option<&crate::construction::SiteColumnIntegrity>,
         Option<&crate::construction::DestructibleDamage>,
         Option<&crate::construction::SiteStageProgress>,
+        Option<&SitePackagePin>,
     )>,
     mut cache: SiteMeshCache,
 ) -> Option<MeshBuf> {
@@ -1538,7 +1612,7 @@ pub(crate) fn sync_pixel_world_sites(
     let coarse = cam.px_per_tile < 24.;
     let mut key = mix64(packages.as_ref().map_or(0, |p| p.revision.rotate_left(27)) ^ field.ground_revision ^ mask.as_ref().map_or(0, |m| m.revision) ^ night_rev ^ u64::from(coarse));
     key = mix64(key ^ lights.revision.rotate_left(17) ^ u64::from(crate::render::night_read_active(night_factor)));
-    for (e, planned, site, fp, dam, cols, damage, stage) in &sites {
+    for (e, planned, site, fp, dam, cols, damage, stage, pin) in &sites {
         // Damage in 5 % steps re-meshes the layer (erosion moves every tick).
         let dmg = col_fracs(dam, cols, damage, &fp.tiles)
             .map_or(0u64, |f| f.iter().fold(0u64, |h, x| mix64(h ^ (x * 20.0) as u64)));
@@ -1547,6 +1621,7 @@ pub(crate) fn sync_pixel_world_sites(
         let built = stage.map_or(0u64, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64) << 24;
         key = mix64(
             key ^ dmg ^ ph ^ built ^ e.to_bits()
+                ^ pin.map_or(0, |pin| u64::from(pin.package_revision).rotate_left(9))
                 ^ (site.phase as u64) << 48
                 ^ (planned.archetype as u64) << 56
                 ^ (fp.tiles.len() as u64) << 32
@@ -1561,7 +1636,8 @@ pub(crate) fn sync_pixel_world_sites(
     let mask_ref = mask.as_deref();
     let lit = night.as_ref().map(|n| n.lit_world_xy.as_slice()).unwrap_or(&[]);
     let dark = night.as_ref().map(|n| n.dark_world_xy.as_slice()).unwrap_or(&[]);
-    for (entity, planned, site, fp, dam, cols, damage, stage) in &sites {
+    let occupied_by_sites = sites.iter().flat_map(|(_, _, _, fp, ..)| fp.tiles.iter().copied()).collect();
+    for (entity, planned, site, fp, dam, cols, damage, stage, pin) in &sites {
         let progress = stage.map_or(0.0, |s| s.progress);
         let fr = col_fracs(dam, cols, damage, &fp.tiles);
         let mut acc = Vec2::ZERO;
@@ -1585,6 +1661,7 @@ pub(crate) fn sync_pixel_world_sites(
         });
         build_site(
             packages.as_deref(),
+            pin.map(|pin| pin.package_revision),
             &mut buf,
             planned,
             site,
@@ -1592,6 +1669,7 @@ pub(crate) fn sync_pixel_world_sites(
             fp,
             field.as_ref(),
             mask_ref,
+            &occupied_by_sites,
             fr.as_deref(),
             night_factor,
             supply,
@@ -3283,7 +3361,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(None, &mut buf, &planned, &site, 1.0, &fp, &field, None, Some(&[1.0, 0.0]), night, supply, false);
+            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, false);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -3329,7 +3407,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, fracs, 0.0, PowerLightState::Powered, false);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, false);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3340,7 +3418,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(None, &mut buf, &planned, &site, 0.0, &fp, &f, None, Some(fracs), 0.0, PowerLightState::Powered, false);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, false);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))
@@ -3380,6 +3458,148 @@ mod dw3_dam_column_tests {
             power_building_look(Some("coal_plant_main")),
             PowerBuildingLook::Thermal
         );
+    }
+}
+
+#[cfg(test)]
+mod sei2_package_height_tests {
+    use super::{
+        site_vertical_extent, site_vertical_extent_with_floors, tallest_package_floors,
+        PACKAGE_FLOORS_MAX,
+    };
+    use crate::render::pixel_world::studio_package::{Bay, StudioPackage};
+    use crate::render::pixel_world::PixelWorldTerrainField;
+    use crate::strategic::*;
+    use bevy::prelude::*;
+    use std::collections::BTreeMap;
+
+    fn field(w: u32, h: u32) -> PixelWorldTerrainField {
+        let mut f = PixelWorldTerrainField::default();
+        f.width = w;
+        f.height = h;
+        f.ground = vec![0.0; (w * h) as usize];
+        f.water = vec![f32::NEG_INFINITY; (w * h) as usize];
+        f.class = vec![Default::default(); (w * h) as usize];
+        f.units_per_metre = 1.0 / 16.0;
+        f
+    }
+
+    fn planned() -> PlannedSite {
+        PlannedSite {
+            site_id: SiteId::UNASSIGNED,
+            origin: BuildSiteTile { x: 0, z: 0 },
+            footprint: FootprintTiles { width: 1, depth: 1 },
+            archetype: SiteArchetype::CivilHousing,
+            layer: LayerType::Surface,
+            catalog_id: None,
+            placement: None,
+        }
+    }
+
+    fn site() -> ConstructionSite {
+        ConstructionSite {
+            site_id: 1,
+            owner: Entity::PLACEHOLDER,
+            archetype: SiteArchetype::CivilHousing,
+            phase: SiteConstructionPhase::Operational,
+            operational_readiness: 1.0,
+        }
+    }
+
+    fn bay(x: u32, y: u32, column: u32, floors: u32) -> Bay {
+        Bay {
+            x,
+            y,
+            floors,
+            column,
+            entrance_face: None,
+            door_hint: None,
+            bay_in_tile: [x % 4, y % 4],
+            prop_hint: None,
+        }
+    }
+
+    /// 4×4-bay package (one 16 m tile at every quarter turn) with a 12-storey tallest bay.
+    fn tall_package() -> StudioPackage {
+        let cells = vec![
+            bay(0, 0, 0, 1),
+            bay(1, 0, 1, 3),
+            bay(2, 0, 2, 5),
+            bay(3, 0, 3, 12),
+            bay(0, 1, 4, 1),
+            bay(1, 1, 5, 1),
+            bay(2, 1, 6, 2),
+            bay(3, 1, 7, 1),
+            bay(0, 2, 8, 1),
+            bay(1, 2, 9, 1),
+            bay(2, 2, 10, 4),
+            bay(3, 2, 11, 1),
+            bay(0, 3, 12, 1),
+            bay(1, 3, 13, 1),
+            bay(2, 3, 14, 1),
+            bay(3, 3, 15, 1),
+        ];
+        StudioPackage {
+            bays: serde_json::Value::Null,
+            cells,
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout::new(UVec2::splat(4), Vec::new()),
+            size: UVec2::splat(4),
+            masks: std::array::from_fn(|_| image::RgbImage::new(16, 1)),
+            uv: [Vec2::ZERO; 4],
+            outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
+            wall_sections: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn placed_package_extent_uses_authored_storeys_and_caps_at_twelve() {
+        let f = field(1, 1);
+        let p = planned();
+        let s = site();
+        let tiles = [IVec2::ZERO];
+        let upm = 1.0 / 16.0;
+        for (authored, expected_storeys) in [(1u8, 1u8), (5, 5), (12, 12), (99, 12)] {
+            let (lo, hi) =
+                site_vertical_extent_with_floors(&p, &s, 1.0, tiles.iter(), &f, Some(authored)).unwrap();
+            assert!((lo - (-0.4)).abs() < 1e-6, "authored {authored}: lo {lo}");
+            let height = hi - 0.0;
+            assert!(
+                (height - 3.0 * upm * expected_storeys as f32).abs() < 1e-6,
+                "authored {authored}: height {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn massing_derive_is_unchanged_without_a_package() {
+        let f = field(2, 1);
+        let p = planned();
+        let s = site();
+        // Two occupied cells → derive_massing_floors(2, None) = 2; CivilHousing base = 1.8.
+        let tiles = [IVec2::ZERO, IVec2::X];
+        let (_, hi) = site_vertical_extent(&p, &s, 1.0, tiles.iter(), &f).unwrap();
+        assert!((hi - 2.25).abs() < 1e-6, "massing derive height {hi}");
+    }
+
+    #[test]
+    fn package_tallest_bay_is_rotation_invariant_and_fits_one_tile_at_every_turn() {
+        let package = tall_package();
+        for turns in 0..4u8 {
+            // A 4×4-bay package occupies one 16 m tile at every quarter turn.
+            assert!(package.fits(UVec2::ONE, turns), "turn {turns}: package must fit");
+        }
+        let tallest = tallest_package_floors(&package);
+        assert_eq!(tallest, 12);
+        assert!(tallest <= PACKAGE_FLOORS_MAX);
+        let f = field(1, 1);
+        let (_, hi) = site_vertical_extent_with_floors(
+            &planned(), &site(), 1.0, [IVec2::ZERO].iter(), &f, Some(tallest),
+        ).unwrap();
+        assert!((hi - 3.0 * (1.0 / 16.0) * 12.0).abs() < 1e-6, "12-storey height {hi}");
     }
 }
 

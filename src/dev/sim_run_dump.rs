@@ -498,11 +498,47 @@ impl Plugin for SimRunDumpPlugin {
 fn dump_studio_package(
     arm: Res<SimDumpArm>,
     packages: Option<Res<crate::render::pixel_world::studio_package::StudioPackageBook>>,
+    sites: Query<(
+        &crate::strategic::PlannedSite,
+        &crate::strategic::SiteFootprint,
+        Option<&crate::strategic::SitePackagePin>,
+        Option<&crate::construction::studio_entrance::SiteEntrances>,
+    )>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due { return; }
     if let Some(packages) = packages {
         dump.put_value("studio_package", serde_json::json!(packages.reports));
+        let mut placed = BTreeMap::new();
+        for (site, footprint, pin, entrances) in &sites {
+            let Some(catalog_id) = &site.catalog_id else { continue };
+            let package_id = crate::construction::building_definitions::studio_package_id(catalog_id);
+            if !packages.reports.contains_key(package_id) && entrances.is_none() {
+                continue;
+            }
+            let mut tiles: Vec<_> = footprint.tiles.iter().map(|tile| [tile.x, tile.y]).collect();
+            tiles.sort_unstable();
+            let authored_access = entrances.and_then(|entrances| entrances.authored_access()).map(|access| {
+                json!({
+                    "doors": access.doors.len(),
+                    "ties": access.ties.len(),
+                    "routes": access.routes.len(),
+                    "pads": access.pads.len(),
+                })
+            });
+            placed.insert(site.site_id.0, json!({
+                "site_id": site.site_id.0,
+                "catalog_id": catalog_id,
+                "package_id": package_id,
+                "revision": pin.map(|pin| pin.package_revision),
+                "origin": [site.origin.x, site.origin.z],
+                "occupied_tiles": tiles,
+                "quarter_turns": site.placement.as_ref().map(|pose| pose.rotation_quarter_turns),
+                "mirror_x": site.placement.as_ref().map(|pose| pose.mirror_x),
+                "authored_access": authored_access,
+            }));
+        }
+        dump.put_value("studio_placements", json!(placed.into_values().collect::<Vec<_>>()));
     }
 }
 

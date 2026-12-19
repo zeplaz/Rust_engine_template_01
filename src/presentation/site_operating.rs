@@ -9,7 +9,7 @@ use super::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::construction::DamBody;
 use crate::entities::production::core::{ManufacturingBlueprintRegistry, ManufacturingNode};
 use crate::entities::production::power::{PowerFlowBook, PowerPlant};
-use crate::strategic::{ConstructionSite, PlannedSite, SiteFootprint};
+use crate::strategic::{ConstructionSite, PlannedSite, SiteFootprint, SitePackagePin};
 use crate::systems::fire::{SiteFireStage, SiteFireState};
 use crate::systems::sim_control::SimControlState;
 use crate::systems::water::SurfaceWaterField;
@@ -22,6 +22,8 @@ pub const MFG_WORK_THRESHOLD: f32 = 0.05;
 pub struct SiteOperatingRow {
     pub entity: Entity,
     pub catalog_id: Option<String>,
+    pub package_revision: Option<u32>,
+    pub planned_bounds: (IVec2, UVec2),
     pub phase: VisualActionPhase,
     /// `None` = unknown (missing source or rating). `Some(0)` = stopped. `Some(0–1)` = load share.
     pub load: Option<f32>,
@@ -238,13 +240,14 @@ pub fn publish_site_operating_frame(
         Option<&PowerPlant>,
         Option<&SiteFireState>,
         Option<&DamBody>,
+        Option<&SitePackagePin>,
     )>,
 ) {
     if paused(ctrl.as_deref()) {
         return;
     }
     let mut rows = Vec::new();
-    for (entity, planned, site, fp, vis, mfg, plant, fire, dam) in &q {
+    for (entity, planned, site, fp, vis, mfg, plant, fire, dam, pin) in &q {
         let load = site_load(
             entity,
             mfg,
@@ -261,6 +264,11 @@ pub fn publish_site_operating_frame(
         rows.push(SiteOperatingRow {
             entity,
             catalog_id: planned.catalog_id.clone(),
+            package_revision: pin.map(|pin| pin.package_revision),
+            planned_bounds: (
+                IVec2::new(planned.origin.x as i32, planned.origin.z as i32),
+                UVec2::new(planned.footprint.width, planned.footprint.depth),
+            ),
             phase,
             load,
             incident: incident_from_fire(fire),
@@ -283,6 +291,8 @@ pub fn publish_site_operating_frame(
                 || a.incident != b.incident
                 || a.quarter_turns != b.quarter_turns
                 || a.catalog_id != b.catalog_id
+                || a.package_revision != b.package_revision
+                || a.planned_bounds != b.planned_bounds
         })
     {
         frame.revision = frame.revision.wrapping_add(1);

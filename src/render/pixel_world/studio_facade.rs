@@ -1,6 +1,6 @@
 //! Shared geometry for picking and the site mesh. Local coordinates are 4 m bays.
 use super::super::equipment_kits::{self, Damage};
-use super::super::studio_package::{yard_hash, Bay, PlacedPiece, PropKind, PropModule, YardCell, YardFill};
+use super::super::studio_package::{parse_connectors, yard_hash, Bay, ConnectorKind, ConnectorRow, PlacedPiece, PropKind, PropModule, WallStyle, YardCell, YardFill};
 use super::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,6 +19,8 @@ pub(super) struct Facade<'a> {
     /// Display units per metre (vertical); horizontal is one unit per 16 m tile.
     upm: f32,
     atlas_side: f32,
+    /// Valid `connectors` rows from the package, drawn between equipment ports (PK-3).
+    connectors: Vec<ConnectorRow>,
 }
 /// Horizontal display units per metre (tile = 16 m, validated by the package loader).
 const TILE_PER_M: f32 = 1.0 / 16.0;
@@ -36,6 +38,8 @@ const TRUNK_RGB: [f32; 3] = [0.36, 0.26, 0.17];
 const CANOPY_RGB: [f32; 3] = [0.2, 0.4, 0.17];
 /// Bay edge, metres (local bay units are 4 m).
 const BAY_M: f32 = 4.0;
+/// Height of one connector tier (4 m, one bay) — pipe racks / conveyors step by this.
+const CONNECTOR_TIER_M: f32 = 4.0;
 const PROP_DARK_RGB: [f32; 3] = [0.16, 0.16, 0.17];
 const BUSHING_RGB: [f32; 3] = [0.52, 0.36, 0.24];
 /// Proxy body colour per kind when the registry has no module for the hint.
@@ -148,9 +152,65 @@ fn props_visible(phase: SiteConstructionPhase) -> bool {
             | SiteConstructionPhase::UnderConstruction
     )
 }
+
+/// Draw the glazing shape chosen for an exact exposed wall section. Fractions follow the Studio
+/// opening template in wall-local coordinates.
+fn draw_wall_style(
+    buf: &mut MeshBuf,
+    style: WallStyle,
+    quad: impl Fn(f32, f32, f32, f32, f32) -> [Vec3; 4],
+    normal: Vec3,
+    h: f32,
+    storey: f32,
+    dim: f32,
+    glow_uv: Vec2,
+    glass: [f32; 4],
+) {
+    let spans: &[(_, _)] = match style {
+        WallStyle::Inherited | WallStyle::Blank => return,
+        WallStyle::Single => &[(46. / 160., 114. / 160.)],
+        WallStyle::Paired => &[(0.1, 70. / 160.), (90. / 160., 0.9)],
+        WallStyle::Divided => &[(22. / 160., 138. / 160.)],
+        WallStyle::Ribbon => &[(0., 1.)],
+        WallStyle::Gabled => &[(38. / 160., 122. / 160.)],
+        WallStyle::Infill => &[(36. / 160., 124. / 160.)],
+    };
+    let (bottom, top) = if matches!(style, WallStyle::Ribbon) { (0.46, 0.68) } else { (0.36, 0.773) };
+    let (lo, hi) = (h + bottom * storey, h + top * storey);
+    let trim = shade([0.12, 0.12, 0.11], dim, 1.);
+    for &(left, right) in spans {
+        buf.quad(quad(left, right, lo, hi, 0.002), normal, [Vec2::ZERO; 4], trim);
+        if matches!(style, WallStyle::Infill) {
+            buf.quad(quad(left + 0.025, right - 0.025, lo + 0.035 * storey, hi - 0.035 * storey, 0.003),
+                normal, [Vec2::ZERO; 4], shade([0.37, 0.33, 0.29], dim, 1.));
+            continue;
+        }
+        let sill = lo + 0.035 * storey;
+        let head = hi - 0.035 * storey;
+        if matches!(style, WallStyle::Divided) {
+            let mid = (lo + hi) * 0.5;
+            let bar = 0.018 * storey;
+            for (a, z) in [(left + 0.025, 0.49), (0.51, right - 0.025)] {
+                for (bottom, top) in [(sill, mid - bar), (mid + bar, head)] {
+                    buf.quad(quad(a, z, bottom, top, 0.003), normal, [glow_uv; 4], glass);
+                }
+            }
+        } else {
+            let (a, z) = (left + 0.025, right - 0.025);
+            buf.quad(quad(a, z, sill, head, 0.003), normal, [glow_uv; 4], glass);
+            if matches!(style, WallStyle::Gabled) {
+                let foot = quad(a, z, head, head, 0.003);
+                let peak = quad(0.5, 0.5, h + 0.91 * storey, h + 0.91 * storey, 0.003)[0];
+                buf.quad([foot[0], foot[1], peak, peak], normal, [glow_uv; 4], glass);
+            }
+        }
+    }
+}
+
 impl<'a> Facade<'a> {
     pub fn new(
         book: Option<&'a StudioPackageBook>,
+        revision: Option<u32>,
         plan: &PlannedSite,
         fp: &SiteFootprint,
         site: &ConstructionSite,
@@ -159,7 +219,6 @@ impl<'a> Facade<'a> {
         lo: f32,
     ) -> Option<Self> {
         let book = book?;
-        let package = book.get(plan.catalog_id.as_deref()?)?;
         let (frac, _, _) = phase_look(site.phase, progress);
         if frac <= 0. || plan.archetype == SiteArchetype::Dam {
             return None;
@@ -171,13 +230,10 @@ impl<'a> Facade<'a> {
         // covers; measure it by the committed rectangle instead, so it keeps its facade.
         let planned_min = IVec2::new(plan.origin.x as i32, plan.origin.z as i32);
         let planned_size = UVec2::new(plan.footprint.width, plan.footprint.depth);
-        let min = if package.fits((max - min + IVec2::ONE).as_uvec2(), turns) {
-            min
-        } else if package.fits(planned_size, turns) {
-            planned_min
-        } else {
-            return None;
-        };
+        let (package, origin) = book.site_package(
+            plan.catalog_id.as_deref()?, revision,
+            (min, (max - min + IVec2::ONE).as_uvec2()), (planned_min, planned_size), turns,
+        )?;
         let ground = fp
             .tiles
             .iter()
@@ -189,13 +245,14 @@ impl<'a> Facade<'a> {
             props: &book.prop_modules,
             finishes: &book.finishes,
             atlas_side: book.atlas_side,
-            origin: min.as_vec2(),
+            origin,
             turns,
             mirror: plan.placement.as_ref().is_some_and(|p| p.mirror_x),
             lo,
             ground,
             storey: 3. * field.units_per_metre * frac,
             upm: field.units_per_metre,
+            connectors: parse_connectors(&package.bays, package.size),
         })
     }
     fn point(&self, x: f32, y: f32) -> Vec2 {
@@ -214,20 +271,24 @@ impl<'a> Facade<'a> {
         (a.min(b), a.max(b))
     }
     /// Courtyard fill: grade-level decks, seeded trees and pools on authored open bays.
-    fn draw_yard(&self, buf: &mut MeshBuf, tiles: &HashSet<IVec2>, damage: &HashMap<IVec2, f32>, dim: f32) {
+    fn draw_yard(&self, buf: &mut MeshBuf, tiles: &HashSet<IVec2>, damage: &HashMap<IVec2, f32>, open_tile: impl Fn(IVec2) -> bool, dim: f32) {
         let deck = self.ground + YARD_LIFT_M * self.upm;
+        let built: HashSet<_> = self.package.cells.iter().map(|b| self.min(b).floor().as_ivec2()).collect();
+        let visible = |c: &YardCell| {
+            let tile = self.cell_min(c.x, c.y).floor().as_ivec2();
+            (tiles.contains(&tile) || !built.contains(&tile) && open_tile(tile))
+                && damage.get(&tile).copied().unwrap_or(1.) >= 0.999
+        };
         let pools: HashSet<(i64, i64)> = self
             .package
             .yard
             .iter()
-            .filter(|c| c.fill == YardFill::Pool)
+            .filter(|c| c.fill == YardFill::Pool && visible(c))
             .map(|c| (i64::from(c.x), i64::from(c.y)))
             .collect();
         let is_pool = |x: i64, y: i64| pools.contains(&(x, y));
         for c in &self.package.yard {
-            let tile = self.cell_min(c.x, c.y).floor().as_ivec2();
-            // Same ownership test as bays; damaged ground shows its rubble / terrain instead.
-            if !tiles.contains(&tile) || damage.get(&tile).copied().unwrap_or(1.) < 0.999 {
+            if !visible(c) {
                 continue;
             }
             let (x, y) = (c.x as f32, c.y as f32);
@@ -321,17 +382,37 @@ impl<'a> Facade<'a> {
             .get(hint)
             .and_then(|m| m.rgb)
             .unwrap_or_else(|| proxy_rgb(kind));
-        self.draw_prop_at(buf, b.x as f32 + 0.5, b.y as f32 + 0.5, self.top(b), kind, body, dim);
+        self.draw_prop_at(buf, b.x as f32 + 0.5, b.y as f32 + 0.5, self.top(b), kind, body, dim, None);
     }
     /// A starter silhouette centred on local bay point `(cx, cy)` with its base at `roof`.
-    fn draw_prop_at(&self, buf: &mut MeshBuf, cx: f32, cy: f32, roof: f32, kind: PropKind, body: [f32; 3], dim: f32) {
+    fn draw_prop_at(&self, buf: &mut MeshBuf, cx: f32, cy: f32, roof: f32, kind: PropKind, body: [f32; 3], dim: f32, placed: Option<&PlacedPiece>) {
+        let turn = placed.map_or(0, |p| p.turn);
         for ([dx, dy], [hx, hy], [lo_m, hi_m], is_body) in prop_parts(kind) {
+            let (dx, dy) = match turn % 4 {
+                1 => (-dy, dx),
+                2 => (-dx, -dy),
+                3 => (dy, -dx),
+                _ => (dx, dy),
+            };
+            let (hx, hy) = if turn % 2 == 0 { (hx, hy) } else { (hy, hx) };
             let (lo, hi) = self.rect(
                 cx + (dx - hx) / BAY_M,
                 cy + (dy - hy) / BAY_M,
                 cx + (dx + hx) / BAY_M,
                 cy + (dy + hy) / BAY_M,
             );
+            let slot = placed.and_then(|p| {
+                let finish = if is_body {
+                    p.material.as_deref().or(p.piece.material.as_deref())
+                } else {
+                    p.piece.trim_material.as_deref()
+                }?;
+                self.finishes.get(finish)
+            });
+            if let Some(slot) = slot {
+                textured_box(buf, lo, hi, roof + lo_m * self.upm, roof + hi_m * self.upm, hi_m - lo_m, slot, dim);
+                continue;
+            }
             let rgb = if is_body {
                 body
             } else if kind == PropKind::Transformer && hi_m > 2.0 {
@@ -369,7 +450,7 @@ impl<'a> Facade<'a> {
         if kind != PropKind::Generic {
             let body = module.unwrap_or_else(|| proxy_rgb(kind));
             let (cx, cy) = (p.x as f32 + w as f32 / 2., p.y as f32 + d as f32 / 2.);
-            self.draw_prop_at(buf, cx, cy, base, kind, body, dim);
+            self.draw_prop_at(buf, cx, cy, base, kind, body, dim, Some(p));
             return;
         }
         let body = module.unwrap_or_else(|| kit_rgb(p.piece.damage));
@@ -422,6 +503,77 @@ impl<'a> Facade<'a> {
             );
         }
     }
+    /// One straight connector span between two bay points: a box along its dominant axis at
+    /// `lo_m..hi_m` above grade (tactical height converts through `self.upm`).
+    fn connector_span(&self, buf: &mut MeshBuf, a: Vec2, b: Vec2, half: f32, lo_m: f32, hi_m: f32, col: [f32; 3], dim: f32) {
+        let along_x = (b.x - a.x).abs() >= (b.y - a.y).abs();
+        let (x0, y0, x1, y1) = if along_x {
+            (a.x.min(b.x), a.y - half, a.x.max(b.x), a.y + half)
+        } else {
+            (a.x - half, a.y.min(b.y), a.x + half, a.y.max(b.y))
+        };
+        let (z0, z1) = (self.ground + lo_m * self.upm, self.ground + hi_m * self.upm);
+        column(buf, x0, y0, x1, y1, z0, z1, shade(col, dim, 1.), shade(col, dim * 0.78, 1.));
+    }
+    /// PK-5: one connector polyline between equipment ports. Kinds read as pipe run, pipe rack,
+    /// conveyor, rail spur or cable; the run sits on its tier. Far zoom collapses the run to one
+    /// bounding volume that keeps its footprint and height.
+    fn draw_connector(&self, buf: &mut MeshBuf, c: &ConnectorRow, dim: f32, coarse: bool) {
+        let kind = ConnectorKind::from_str(&c.kind).unwrap_or(ConnectorKind::PipeRun);
+        let tier_h = c.tier as f32 * CONNECTOR_TIER_M;
+        let steel = [0.55, 0.56, 0.58];
+        let dark = [0.32, 0.33, 0.34];
+        let world: Vec<Vec2> = c.points.iter().map(|p| self.point(p[0], p[1])).collect();
+        if coarse {
+            let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+            for w in &world {
+                lo = lo.min(*w);
+                hi = hi.max(*w);
+            }
+            let (half, top_m) = match kind {
+                ConnectorKind::RailSpur => (0.4, 0.42),
+                ConnectorKind::PipeRack => (0.6, tier_h + CONNECTOR_TIER_M + 0.35),
+                ConnectorKind::Conveyor => (0.55, tier_h + 0.95),
+                ConnectorKind::PipeRun => (0.3, tier_h + 0.5),
+                ConnectorKind::Cable => (0.15, tier_h + 0.22),
+            };
+            column(buf, lo.x - half, lo.y - half, hi.x + half, hi.y + half,
+                self.ground, self.ground + top_m * self.upm,
+                shade(steel, dim, 1.), shade(steel, dim * 0.78, 1.));
+            return;
+        }
+        for pair in world.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            match kind {
+                ConnectorKind::RailSpur => {
+                    self.connector_span(buf, a, b, 0.5, 0.0, 0.35, dark, dim);
+                    self.connector_span(buf, a, b, 0.05, 0.35, 0.42, steel, dim);
+                }
+                ConnectorKind::PipeRun => self.connector_span(buf, a, b, 0.16, tier_h, tier_h + 0.5, steel, dim),
+                ConnectorKind::Cable => self.connector_span(buf, a, b, 0.07, tier_h, tier_h + 0.22, dark, dim),
+                ConnectorKind::Conveyor => {
+                    self.connector_span(buf, a, b, 0.5, tier_h, tier_h + 0.7, [0.5, 0.5, 0.47], dim);
+                    self.connector_span(buf, a, b, 0.42, tier_h + 0.7, tier_h + 0.95, [0.62, 0.63, 0.6], dim);
+                    for t in [0.0, 1.0] {
+                        let p = a.lerp(b, t);
+                        column(buf, p.x - 0.12, p.y - 0.12, p.x + 0.12, p.y + 0.12,
+                            self.ground, self.ground + tier_h * self.upm,
+                            shade(steel, dim, 1.), shade(steel, dim * 0.78, 1.));
+                    }
+                }
+                ConnectorKind::PipeRack => {
+                    self.connector_span(buf, a, b, 0.55, tier_h, tier_h + 0.35, [0.5, 0.5, 0.47], dim);
+                    self.connector_span(buf, a, b, 0.55, tier_h + CONNECTOR_TIER_M, tier_h + CONNECTOR_TIER_M + 0.35, [0.5, 0.5, 0.47], dim);
+                    for t in [0.0, 1.0] {
+                        let p = a.lerp(b, t);
+                        column(buf, p.x - 0.16, p.y - 0.16, p.x + 0.16, p.y + 0.16,
+                            self.ground, self.ground + (tier_h + CONNECTOR_TIER_M + 0.35) * self.upm,
+                            shade(steel, dim, 1.), shade(steel, dim * 0.78, 1.));
+                    }
+                }
+            }
+        }
+    }
     pub fn top(&self, b: &Bay) -> f32 {
         self.ground + self.storey * b.floors as f32
     }
@@ -446,6 +598,7 @@ impl<'a> Facade<'a> {
         buf: &mut MeshBuf,
         tiles: &HashSet<IVec2>,
         damage: &HashMap<IVec2, f32>,
+        open_yard_tile: impl Fn(IVec2) -> bool,
         dim: f32,
         night: f32,
         supply: PowerLightState,
@@ -487,7 +640,7 @@ impl<'a> Facade<'a> {
             }
             heights.insert(IVec2::new(b.x as i32, b.y as i32), b.floors);
         }
-        self.draw_yard(buf, tiles, damage, dim);
+        self.draw_yard(buf, tiles, damage, open_yard_tile, dim);
         if props_visible(phase) {
             // Only intact bays (in `heights`) carry equipment; broken / gone tiles drop it.
             for (b, hint) in self.package.props() {
@@ -501,6 +654,15 @@ impl<'a> Facade<'a> {
                 let tile = self.cell_min(p.x, p.y).floor().as_ivec2();
                 if tiles.contains(&tile) && damage.get(&tile).copied().unwrap_or(1.) >= 0.999 {
                     self.draw_piece(buf, p, &floors, dim, coarse);
+                }
+            }
+            // PK-5 connectors: pipe racks / conveyors between ports; any broken point tile drops the run.
+            for c in &self.connectors {
+                if c.points.iter().all(|p| {
+                    let tile = self.point(p[0], p[1]).floor().as_ivec2();
+                    tiles.contains(&tile) && damage.get(&tile).copied().unwrap_or(1.) >= 0.999
+                }) {
+                    self.draw_connector(buf, c, dim, coarse);
                 }
             }
         }
@@ -561,7 +723,10 @@ impl<'a> Facade<'a> {
                         ]
                     };
                     let base = if floor == 0 { self.lo } else { h };
-                    let tint = if self.package.uv[0] == Vec2::ZERO {
+                    let section = self.package.wall_sections.get(&[b.x, b.y, floor, face as u32]);
+                    let uv = section.and_then(|row| row.material.as_ref())
+                        .and_then(|id| self.finishes.get(id)).copied().unwrap_or(self.package.uv);
+                    let tint = if uv[0] == Vec2::ZERO {
                         [0.55, 0.48, 0.4]
                     } else {
                         [1.; 3]
@@ -569,7 +734,7 @@ impl<'a> Facade<'a> {
                     buf.quad(
                         quad(0., 1., base, top, 0.),
                         normal,
-                        self.package.uv,
+                        uv,
                         shade(tint, dim, 1.),
                     );
                     let span = self.package.doors.spans.iter().find(|&&(_, start, n)| {
@@ -590,6 +755,17 @@ impl<'a> Facade<'a> {
                         [if door { 2 } else { 0 }] as f32
                         / 255.
                         * glow;
+                    let glow_uv = if intensity > 0.0 {
+                        Vec2::new(0.5 + 126.0 * intensity.min(1.), 64.5) / self.atlas_side
+                    } else {
+                        Vec2::ZERO
+                    };
+                    let glass =
+                        Vec3::new(0.12, 0.2, 0.26) * dim + Vec3::new(1., 0.75, 0.34) * intensity;
+                    if let Some(row) = section.filter(|row| !door && !matches!(row.style, WallStyle::Inherited)) {
+                        draw_wall_style(buf, row.style, quad, normal, h, self.storey, dim, glow_uv, glass.extend(1.).to_array());
+                        continue;
+                    }
                     let (l, low) = if door {
                         (
                             if span.is_some_and(|s| s.2 > 1)
@@ -619,13 +795,6 @@ impl<'a> Facade<'a> {
                         [Vec2::ZERO; 4],
                         shade([0.075, 0.084, 0.095], dim, 1.),
                     );
-                    let glow_uv = if intensity > 0.0 {
-                        Vec2::new(0.5 + 126.0 * intensity.min(1.), 64.5) / self.atlas_side
-                    } else {
-                        Vec2::ZERO
-                    };
-                    let glass =
-                        Vec3::new(0.12, 0.2, 0.26) * dim + Vec3::new(1., 0.75, 0.34) * intensity;
                     let sill = if door {
                         h + 0.48 * self.storey
                     } else {
@@ -655,16 +824,14 @@ mod tests {
             cells: Vec::new(),
             yard,
             yard_seed: 3,
-            doors: crate::construction::studio_entrance::DoorLayout {
-                size: UVec2::new(6, 4),
-                spans: Vec::new(),
-            },
+            doors: crate::construction::studio_entrance::DoorLayout::new(UVec2::new(6, 4), Vec::new()),
             size: UVec2::new(6, 4),
             masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
             outlets: None,
             equipment_rows: Vec::new(),
             equipment: Vec::new(),
+            wall_sections: BTreeMap::new(),
         }
     }
 
@@ -688,6 +855,7 @@ mod tests {
             storey: 3. / 16.,
             upm: 1. / 16.,
             atlas_side: 128.,
+            connectors: Vec::new(),
         }
     }
 
@@ -697,6 +865,7 @@ mod tests {
             &mut buf,
             tiles,
             damage,
+            |_| false,
             1.,
             0.,
             PowerLightState::Powered,
@@ -725,6 +894,27 @@ mod tests {
     }
 
     #[test]
+    fn sparse_plot_draws_healthy_open_yard_without_restoring_a_destroyed_tile() {
+        let mut pkg = package(vec![YardCell { x: 5, y: 1, fill: YardFill::Grass, tree: false }]);
+        for turns in 0..4 {
+            let f = facade(&pkg, turns);
+            let tile = f.cell_min(5, 1).floor().as_ivec2();
+            let mut buf = MeshBuf::default();
+            f.draw_yard(&mut buf, &HashSet::new(), &HashMap::new(), |t| t == tile, 1.);
+            assert!(!buf.positions.is_empty());
+            assert!(inside(&buf, tile));
+            let mut blocked = MeshBuf::default();
+            f.draw_yard(&mut blocked, &HashSet::new(), &HashMap::new(), |_| false, 1.);
+            assert!(blocked.positions.is_empty());
+        }
+        // A second bay on the same tile carried the destroyed shell.
+        pkg.cells.push(equipped("prop_vent", false).cells.remove(0));
+        let mut destroyed = MeshBuf::default();
+        facade(&pkg, 0).draw_yard(&mut destroyed, &HashSet::new(), &HashMap::new(), |_| true, 1.);
+        assert!(destroyed.positions.is_empty());
+    }
+
+    #[test]
     fn grass_deck_sits_at_grade_in_the_bay_tile_for_every_turn() {
         let pkg = package(vec![YardCell { x: 5, y: 1, fill: YardFill::Grass, tree: false }]);
         // Bay (5,1) of a 6x4 (padded 8x4) layout, by quarter turn.
@@ -743,6 +933,43 @@ mod tests {
             let xs = buf.positions.iter().map(|p| p[0]);
             let span = xs.clone().fold(f32::MIN, f32::max) - xs.fold(f32::MAX, f32::min);
             assert!((span - 0.25).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn yard_deck_shares_wall_shading_and_stays_opaque_through_day_and_night() {
+        let pkg = package(vec![YardCell { x: 5, y: 1, fill: YardFill::Grass, tree: false }]);
+        let f = facade(&pkg, 0);
+        let tile = f.cell_min(5, 1).floor().as_ivec2();
+        for dim in [0.35f32, 1.0] {
+            let mut buf = MeshBuf::default();
+            f.draw_yard(&mut buf, &HashSet::from([tile]), &HashMap::new(), |_| false, dim);
+            assert!(!buf.positions.is_empty(), "dim {dim}");
+            // The deck top reads exactly as grass scaled by the wall dim: dark at night, full at noon.
+            let grass = shade(GRASS_RGB, dim, 1.);
+            let top: Vec<_> = buf
+                .normals
+                .iter()
+                .zip(&buf.colors)
+                .filter(|(n, _)| n[1] > 0.5)
+                .collect();
+            assert!(!top.is_empty(), "dim {dim}: deck top present");
+            assert!(top.iter().all(|(_, c)| {
+                (c[0] - grass[0]).abs() < 1e-5
+                    && (c[1] - grass[1]).abs() < 1e-5
+                    && (c[2] - grass[2]).abs() < 1e-5
+            }), "dim {dim}: deck top is shaded grass, never glowing");
+            // Only the two shaded, opaque colours (grass top, paved side) exist: no emissive term,
+            // no translucent slab. The fill never glows at night.
+            let paved_side = shade(PAVED_RGB, dim * 0.85, 1.);
+            assert!(buf.colors.iter().all(|c| {
+                [grass, paved_side].iter().any(|a| {
+                    (c[0] - a[0]).abs() < 1e-5
+                        && (c[1] - a[1]).abs() < 1e-5
+                        && (c[2] - a[2]).abs() < 1e-5
+                        && c[3] == a[3]
+                })
+            }), "dim {dim}: only shaded, opaque colours");
         }
     }
 
@@ -839,6 +1066,43 @@ mod tests {
         assert!((top_of(&coarse) - top_of(&fine)).abs() < 1e-5);
     }
 
+    /// A connector row placed on the 6x4 package for facade draw tests.
+    #[test]
+    fn connector_draws_at_its_tier_and_drops_when_a_point_tile_breaks() {
+        let pkg = package(Vec::new());
+        let points = vec![[0.5, 0.5], [5.5, 0.5]];
+        for turns in 0..4u8 {
+            let mut f = facade(&pkg, turns);
+            f.connectors = vec![ConnectorRow { kind: "pipe_run".into(), tier: 1, points: points.clone() }];
+            let tiles = footprint(turns);
+            let buf = draw(&f, &tiles, &HashMap::new());
+            // A pipe run on tier 1 stands 4 m up and reads ~4.5 m tall at 1/16 unit per metre.
+            let top = top_of(&buf);
+            assert!((top - (1. + 4.5 / 16.)).abs() < 1e-4, "turn {turns}: pipe top {top}");
+            assert!(!buf.positions.is_empty(), "turn {turns}: connector drawn");
+            // A broken tile under any point drops the whole run (nothing else is in this package).
+            let broken_tile = f.point(0.5, 0.5).floor().as_ivec2();
+            let broken = draw(&f, &tiles, &HashMap::from([(broken_tile, 0.5)]));
+            assert!(broken.positions.is_empty(), "turn {turns}: broken tile drops connector");
+        }
+    }
+
+    #[test]
+    fn coarse_connector_collapses_to_one_volume_with_the_same_height() {
+        let pkg = package(Vec::new());
+        let points = vec![[0.5, 0.5], [5.5, 0.5], [5.5, 3.5]];
+        let mut f = facade(&pkg, 0);
+        f.connectors = vec![ConnectorRow { kind: "pipe_rack".into(), tier: 1, points }];
+        let row = f.connectors[0].clone();
+        let mut fine = MeshBuf::default();
+        let mut coarse = MeshBuf::default();
+        f.draw_connector(&mut fine, &row, 1., false);
+        f.draw_connector(&mut coarse, &row, 1., true);
+        assert!(!coarse.positions.is_empty());
+        assert!(coarse.positions.len() < fine.positions.len(), "{} vs {}", coarse.positions.len(), fine.positions.len());
+        assert!((top_of(&coarse) - top_of(&fine)).abs() < 1e-5);
+    }
+
     #[test]
     fn ground_piece_stands_on_grade_inside_its_rotated_footprint_for_every_turn() {
         // Flare stack (1x1, 45 m) on open bay (0, 0); heater (2x3) turned once at (2, 0) -> 3x2.
@@ -872,14 +1136,14 @@ mod tests {
 
     #[test]
     fn equipment_row_replaces_the_matching_prop_hint_and_unknown_pieces_are_skipped() {
-        let mut pkg = equipped("prop_vent", false);
+        let mut pkg = equipped("prop_ac", false);
         pkg.equipment_rows = vec![
             super::super::super::studio_package::EquipmentRow { piece_id: "prop_vent".into(), x: 5, y: 1, turn: 0, material: None, instance_id: None },
             super::super::super::studio_package::EquipmentRow { piece_id: "no_such_piece".into(), x: 0, y: 0, turn: 0, material: None, instance_id: None },
         ];
-        assert_eq!(pkg.props().count(), 0, "the row wins over prop_hint");
         let kits = equipment_kits::EquipmentKitBook::load_default();
         assert_eq!(pkg.resolve_equipment(&kits), (1, 1));
+        assert_eq!(pkg.props().count(), 0, "the placed row wins even when the prior hint differs");
         let buf = draw(&facade(&pkg, 0), &footprint(0), &HashMap::new());
         // Still one vent silhouette (starter look), not two.
         let vent_top = ROOF + 1.1 / 16.;
@@ -906,6 +1170,154 @@ mod tests {
         assert!((top_of(&buf) - top_of(&plain)).abs() < 1e-4, "same silhouette height");
         // Without the slot the piece falls back to the flat look.
         assert!(plain.uvs.iter().all(|uv| uv == &[0.0, 0.0]));
+    }
+
+    #[test]
+    fn finish_round_trip_row_material_reaches_box_finish_and_samples_its_slot() {
+        // Studio -> package `material` (test_study_equipment.py) -> engine: the row's override is
+        // the body finish `box_finish` resolves, and the facade samples that finish's atlas slot.
+        let mut pkg = with_equipment(&[("flare_stack", 0, 0, 0)]);
+        pkg.equipment_rows[0].material = Some("paint_oxide_red_01".into());
+        pkg.resolve_equipment(&equipment_kits::EquipmentKitBook::load_default());
+        assert_eq!(pkg.equipment[0].material.as_deref(), Some("paint_oxide_red_01"));
+        // Only the override finish is packed; the kit body (weathered_steel_01) has no slot here.
+        let slot = [Vec2::new(0.5, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.5), Vec2::new(0.5, 0.5)];
+        let finishes = BTreeMap::from([("paint_oxide_red_01".to_owned(), slot)]);
+        let mut f = facade(&pkg, 0);
+        f.finishes = &finishes;
+        let buf = draw(&f, &footprint(0), &HashMap::new());
+        let textured: Vec<_> = buf.uvs.iter().filter(|uv| **uv != [0.0, 0.0]).collect();
+        assert!(!textured.is_empty());
+        assert!(textured.iter().all(|uv| (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[0]) && (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[1])),
+            "the override finish fills the piece's vertices");
+    }
+
+    #[test]
+    fn finished_kit_piece_tiles_its_slot_at_every_turn() {
+        let pkg = with_equipment(&[("flare_stack", 0, 0, 0)]);
+        let slot = [Vec2::new(0.5, 1.0), Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.5), Vec2::new(0.5, 0.5)];
+        let finishes = BTreeMap::from([("weathered_steel_01".to_owned(), slot)]);
+        for turns in 0..4u8 {
+            let mut f = facade(&pkg, turns);
+            f.finishes = &finishes;
+            let buf = draw(&f, &footprint(turns), &HashMap::new());
+            let plain = draw(&facade(&pkg, turns), &footprint(turns), &HashMap::new());
+            let piece: Vec<_> = buf.uvs.iter().filter(|uv| **uv != [0.0, 0.0]).collect();
+            assert!(!piece.is_empty(), "turn {turns}: finish sampled");
+            assert!(piece.iter().all(|uv| (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[0]) && (0.5 - 1e-5..=1.0 + 1e-5).contains(&uv[1])),
+                "turn {turns}: every vertex stays in the slot");
+            assert!((top_of(&buf) - top_of(&plain)).abs() < 1e-4, "turn {turns}: same silhouette height");
+        }
+    }
+
+    #[test]
+    fn finish_without_a_packed_slot_falls_back_to_the_damage_class_colour() {
+        // cdu_column names insulation_cladding_01, but no finish is packed (a finish with no albedo
+        // loads as `None`), so the body draws the flat damage-class colour and trim stays dark.
+        let pkg = with_equipment(&[("cdu_column", 0, 0, 0)]);
+        let buf = draw(&facade(&pkg, 0), &footprint(0), &HashMap::new());
+        assert!(buf.uvs.iter().all(|uv| *uv == [0.0, 0.0]), "flat look: no textured UVs");
+        let body = kit_rgb(Damage::PressureVessel);
+        assert!(buf.colors.iter().any(|c| c[..3] == body), "body wears the pressure-vessel colour");
+        assert!(buf.colors.iter().any(|c| c[..3] == PROP_DARK_RGB), "trim stays dark");
+    }
+
+    #[test]
+    fn local_wall_finish_stays_on_one_rotated_mirrored_face_and_drops_on_damage() {
+        use super::super::super::studio_package::parse_wall_sections;
+
+        let mut pkg = equipped("", false);
+        let original = equipped("", false);
+        pkg.wall_sections = parse_wall_sections(
+            &serde_json::json!({"wall_sections":[
+                {"x":5,"y":1,"storey":1,"face":0,"style":"Blank","material":"paint_oxide_red_01"}
+            ]}),
+            &pkg.cells,
+        ).unwrap();
+        let slot = [Vec2::splat(0.5), Vec2::new(0.75, 0.5), Vec2::splat(0.75), Vec2::new(0.5, 0.75)];
+        let finishes = BTreeMap::from([("paint_oxide_red_01".to_owned(), slot)]);
+        for mirror in [false, true] {
+            for turns in 0..4 {
+                let mut f = facade(&pkg, turns);
+                f.mirror = mirror;
+                f.finishes = &finishes;
+                let tiles = footprint(turns);
+                let full = draw(&f, &tiles, &HashMap::new());
+                let baseline = draw(&facade(&original, turns), &tiles, &HashMap::new());
+                assert_eq!(baseline.positions.len() - full.positions.len(), 12);
+                let outward = (f.point(6., 1.5) - f.point(5.5, 1.5)).normalize();
+                let expected = p3(outward.x, outward.y, 0.).to_array();
+                let uses_slot = |uv: &[f32; 2]| uv[0] >= 0.5 && uv[1] >= 0.5;
+                let textured: Vec<_> = full.uvs.iter().zip(&full.normals).filter(|(uv, _)| uses_slot(uv)).collect();
+                assert_eq!(textured.len(), 4);
+                assert!(textured.iter().all(|(_, normal)| **normal == expected));
+                let tile = f.cell_min(5, 1).floor().as_ivec2();
+                let damaged = draw(&f, &tiles, &HashMap::from([(tile, 0.5)]));
+                assert!(!damaged.uvs.iter().any(uses_slot));
+            }
+        }
+    }
+
+    #[test]
+    fn wall_style_override_draws_glazing_on_the_exact_face_at_every_turn_and_mirror() {
+        use super::super::super::studio_package::parse_wall_sections;
+        let trim: [f32; 3] = [0.12, 0.12, 0.11];
+        let mut pkg = equipped("", false);
+        pkg.wall_sections = parse_wall_sections(
+            &serde_json::json!({"wall_sections": [
+                {"x": 5, "y": 1, "storey": 1, "face": 0, "style": "Single"}
+            ]}),
+            &pkg.cells,
+        ).unwrap();
+        for mirror in [false, true] {
+            for turns in 0..4u8 {
+                let mut f = facade(&pkg, turns);
+                f.mirror = mirror;
+                let tiles = footprint(turns);
+                let buf = draw(&f, &tiles, &HashMap::new());
+                let outward = (f.point(6., 1.5) - f.point(5.5, 1.5)).normalize();
+                let expected = p3(outward.x, outward.y, 0.).to_array();
+                // "Single" draws exactly one trim quad, and it lies on the overridden exposed face.
+                let styled: Vec<_> = buf.colors.iter().zip(&buf.normals).filter(|(c, _)| c[..3] == trim).collect();
+                assert_eq!(styled.len(), 4, "turn {turns} mirror {mirror}: one Single trim quad");
+                assert!(styled.iter().all(|(_, n)| **n == expected), "turn {turns} mirror {mirror}: trim on the overridden face");
+                // Damage on the owning tile hides the shell, so the style never survives a broken bay.
+                let tile = f.cell_min(5, 1).floor().as_ivec2();
+                let damaged = draw(&f, &tiles, &HashMap::from([(tile, 0.5)]));
+                assert!(!damaged.colors.iter().any(|c| c[..3] == trim), "turn {turns} mirror {mirror}: damage hides the style");
+            }
+        }
+    }
+
+    #[test]
+    fn inherited_wall_section_draws_identically_to_an_absent_row() {
+        use super::super::super::studio_package::parse_wall_sections;
+        let mut overridden = equipped("", false);
+        overridden.wall_sections = parse_wall_sections(
+            &serde_json::json!({"wall_sections": [
+                {"x": 5, "y": 1, "storey": 1, "face": 0}
+            ]}),
+            &overridden.cells,
+        ).unwrap();
+        let plain = equipped("", false);
+        for turns in 0..4u8 {
+            let buf = draw(&facade(&overridden, turns), &footprint(turns), &HashMap::new());
+            let base = draw(&facade(&plain, turns), &footprint(turns), &HashMap::new());
+            assert_eq!(buf.positions, base.positions, "turn {turns}: inherited style and absent material draw like no row");
+        }
+    }
+
+    #[test]
+    fn starter_kit_uses_the_selected_finish() {
+        let mut pkg = with_equipment(&[("prop_vent", 5, 1, 0)]);
+        pkg.equipment[0].material = Some("paint_oxide_red_01".into());
+        let slot = [Vec2::splat(0.5), Vec2::new(0.75, 0.5), Vec2::splat(0.75), Vec2::new(0.5, 0.75)];
+        let finishes = BTreeMap::from([("paint_oxide_red_01".to_owned(), slot)]);
+        let mut f = facade(&pkg, 1);
+        f.finishes = &finishes;
+        let mut buf = MeshBuf::default();
+        f.draw_piece(&mut buf, &pkg.equipment[0], &HashMap::new(), 1., false);
+        assert!(buf.uvs.iter().any(|uv| uv[0] >= 0.5 && uv[1] >= 0.5));
     }
 
     /// Roof of the 2-floor test bay: ground 1 + 2 storeys of 3 m.
@@ -957,7 +1369,7 @@ mod tests {
         assert!(above_roof(&draw(&facade(&door, 0), &footprint(0), &HashMap::new())).is_empty());
         // Unfinished shells carry no equipment.
         let mut buf = MeshBuf::default();
-        facade(&pkg, 0).draw(&mut buf, &footprint(0), &HashMap::new(), 1., 0., PowerLightState::Powered, SiteConstructionPhase::UnderConstruction, false);
+        facade(&pkg, 0).draw(&mut buf, &footprint(0), &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::UnderConstruction, false);
         assert!(above_roof(&buf).is_empty());
     }
 

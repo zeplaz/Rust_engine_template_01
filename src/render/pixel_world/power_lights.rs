@@ -54,7 +54,7 @@ use crate::gui::{StreetLightSettings, WorldPresentationMode};
 use crate::infrastructure::utility::utility_node_cell;
 use crate::entities::production::power::flow::{BuildingPowerState, PowerFlowBook};
 use crate::infrastructure::{PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind};
-use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint};
+use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
 use crate::systems::sim_control::SimVisualTime;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -293,6 +293,7 @@ pub struct BuildingPowerLight {
     pub state: PowerLightState,
     /// Shell height bucket (phase + 5 % build steps) so the lamp follows the roof.
     pub shell_key: u64,
+    pub package_revision: Option<u32>,
     /// World tiles without an intact roof. Changes invalidate glow and pooled lights.
     pub broken_roof: Vec<IVec2>,
 }
@@ -374,13 +375,14 @@ pub(crate) fn publish_building_power_lights(
         Option<&SiteStageProgress>,
         Option<&crate::construction::SiteColumnIntegrity>,
         Option<&crate::construction::DestructibleDamage>,
+        Option<&SitePackagePin>,
     )>,
     mask: Option<Res<super::DestructionMaskBook>>,
     flow: Option<Res<PowerFlowBook>>,
     mut out: ResMut<BuildingPowerLights>,
 ) {
     let mut lights = Vec::new();
-    for (entity, planned, site, fp, conn, inputs, stage, columns, damage) in &sites {
+    for (entity, planned, site, fp, conn, inputs, stage, columns, damage, pin) in &sites {
         if conn.kind != UtilityNetworkKind::Power
             || fp.tiles.is_empty()
             || !shows_building_light(planned.archetype, site.phase)
@@ -412,6 +414,7 @@ pub(crate) fn publish_building_power_lights(
             lo,
             hi,
             state,
+            package_revision: pin.map(|pin| pin.package_revision),
             shell_key: (site.phase as u64) << 8
                 | u64::from(planned.rotation_quarter_turns() % 4) << 6
                 | u64::from(planned.placement.as_ref().is_some_and(|p| p.mirror_x)) << 5
@@ -885,6 +888,7 @@ pub(crate) struct PowerLampBooks<'w> {
 fn package_lamps(
     package: &StudioPackage,
     building: &BuildingPowerLight,
+    origin: Vec2,
     turns: u8,
     mirror: bool,
     ground: f32,
@@ -894,7 +898,7 @@ fn package_lamps(
         .filter_map(|(index, value)| {
             let row: AuthoredLightRow = serde_json::from_value(value.clone()).ok()?;
             let [x, y] = row.local_m;
-            let tile = building.lo + package.local_point(x / 4.0, y / 4.0, turns, mirror);
+            let tile = origin + package.local_point(x / 4.0, y / 4.0, turns, mirror);
             if building.broken_roof.contains(&tile.floor().as_ivec2()) {
                 return None;
             }
@@ -926,6 +930,75 @@ fn package_lamps(
                 }),
             })
         }).collect()
+}
+
+/// Window / entrance light anchors read from the Studio emission mask for the building's supply
+/// state. The facade draws the window glow; these anchors drive the shared point-light pool so the
+/// lit windows throw real light near the camera. The red channel is a window, the blue channel the
+/// entrance glazing; the roof-lamp (green) row is already covered by the authored `lights` rows, so
+/// it is not re-read here. Off / unpowered windows emit nothing (the off mask is black, and the
+/// facade goes dark), and `Short` windows read the dimmer brownout mask.
+fn package_window_lights(
+    package: &StudioPackage,
+    building: &BuildingPowerLight,
+    origin: Vec2,
+    turns: u8,
+    mirror: bool,
+    ground: f32,
+    units_per_metre: f32,
+) -> Vec<LampAnchor> {
+    let state = building.state;
+    if state.window_output() <= 0.0 {
+        return Vec::new();
+    }
+    let mask = &package.masks[match state {
+        PowerLightState::Powered => 0,
+        PowerLightState::Short => 1,
+        _ => 2,
+    }];
+    let storey = 3.0 * units_per_metre;
+    let point = |x: f32, y: f32| origin + package.local_point(x, y, turns, mirror);
+    let mut out = Vec::new();
+    for b in &package.cells {
+        if b.column >= mask.width() {
+            continue;
+        }
+        let corners = [
+            point(b.x as f32, b.y as f32),
+            point(b.x as f32 + 1.0, b.y as f32),
+            point(b.x as f32 + 1.0, b.y as f32 + 1.0),
+            point(b.x as f32, b.y as f32 + 1.0),
+        ];
+        let centre = (corners[0] + corners[1] + corners[2] + corners[3]) * 0.25;
+        // A bay without an intact roof draws a column stub, not windows (same as the facade).
+        if building.broken_roof.contains(&centre.floor().as_ivec2()) {
+            continue;
+        }
+        for floor in 0..b.floors {
+            let h = ground + (floor as f32 + 0.55) * storey;
+            for face in 0..4u32 {
+                let row = 4 * floor + face;
+                if row >= mask.height() {
+                    continue;
+                }
+                let px = mask.get_pixel(b.column, row);
+                if px[0] == 0 && px[2] == 0 {
+                    continue;
+                }
+                let fi = face as usize;
+                let a = corners[(fi + 1) % 4];
+                let z = corners[(fi + 2) % 4];
+                let outward = ((a + z) * 0.5 - centre).normalize_or_zero();
+                out.push(LampAnchor {
+                    pos: p3(centre.x + outward.x * 0.06, centre.y + outward.y * 0.06, h),
+                    building: true,
+                    warning: false,
+                    authored: None,
+                });
+            }
+        }
+    }
+    out
 }
 
 fn clear_authored_glow(commands: &mut Commands, entities: &mut Vec<Entity>) {
@@ -983,10 +1056,14 @@ pub(crate) fn sync_pixel_world_power_lights(
         let Some((_, mut roof)) = super::layers::site_vertical_extent(planned, site, progress, fp.tiles.iter(), field) else {
             continue;
         };
-        if let Some(package) = planned.catalog_id.as_deref()
-            .and_then(|id| books.packages.as_ref()?.get(id))
-            .filter(|p| p.fits((l.hi - l.lo).as_uvec2(), planned.rotation_quarter_turns()))
-        {
+        if let Some((package, origin)) = planned.catalog_id.as_deref().and_then(|id| {
+            books.packages.as_ref()?.site_package(
+                id, l.package_revision, (l.lo.as_ivec2(), (l.hi - l.lo).as_uvec2()),
+                (IVec2::new(planned.origin.x as i32, planned.origin.z as i32),
+                 UVec2::new(planned.footprint.width, planned.footprint.depth)),
+                planned.rotation_quarter_turns(),
+            )
+        }) {
             let ground = fp.tiles.iter()
                 .filter_map(|t| field.index(t.x, t.y).map(|i| field.ground[i]))
                 .fold(f32::NEG_INFINITY, f32::max);
@@ -994,6 +1071,7 @@ pub(crate) fn sync_pixel_world_power_lights(
             let fixtures = package_lamps(
                 package,
                 l,
+                origin,
                 planned.rotation_quarter_turns(),
                 planned.placement.as_ref().is_some_and(|p| p.mirror_x),
                 ground,
@@ -1021,6 +1099,16 @@ pub(crate) fn sync_pixel_world_power_lights(
                     lit.push(fixture);
                 }
             }
+            // Window / entrance masks feed the same pool; the facade already draws their glow.
+            lit.extend(package_window_lights(
+                package,
+                l,
+                origin,
+                planned.rotation_quarter_turns(),
+                planned.placement.as_ref().is_some_and(|p| p.mirror_x),
+                ground,
+                field.units_per_metre,
+            ));
             if !keep_default {
                 continue;
             }
@@ -1342,18 +1430,20 @@ mod tests {
             cells: Vec::new(),
             yard: Vec::new(),
             yard_seed: 0,
-            doors: crate::construction::studio_entrance::DoorLayout { size: UVec2::new(4, 8), spans: vec![] },
+            doors: crate::construction::studio_entrance::DoorLayout::new(UVec2::new(4, 8), vec![]),
             size: UVec2::new(4, 8),
             masks: std::array::from_fn(|_| image::RgbImage::new(1, 1)),
             uv: [Vec2::ZERO; 4],
             outlets: None,
             equipment_rows: Vec::new(),
             equipment: Vec::new(),
+            wall_sections: Default::default(),
         };
         let mut building = BuildingPowerLight {
             broken_roof: vec![],
             entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::new(10.0, 20.0),
             hi: Vec2::new(11.0, 22.0), state: PowerLightState::Powered, shell_key: 0,
+            package_revision: None,
         };
         let expected = [
             (Vec2::new(0.125, 0.375), Vec3::NEG_Z),
@@ -1362,18 +1452,158 @@ mod tests {
             (Vec2::new(0.375, 0.875), Vec3::X),
         ];
         for (turns, (offset, facing)) in expected.into_iter().enumerate() {
-            let fixtures = package_lamps(&package, &building, turns as u8, false, 3.0, 0.25);
+            let fixtures = package_lamps(&package, &building, building.lo, turns as u8, false, 3.0, 0.25);
             let fixture = fixtures[0];
             assert_eq!(nearest_lit_lamps(&[fixture; 7], Vec3::ZERO, LAMP_LIGHT_POOL).len(), SPOT_BUDGET);
             let tile = building.lo + offset;
             assert_eq!(fixture.pos, p3(tile.x, tile.y, 4.0));
             building.broken_roof.push(tile.floor().as_ivec2());
-            assert!(package_lamps(&package, &building, turns as u8, false, 3.0, 0.25).is_empty());
+            assert!(package_lamps(&package, &building, building.lo, turns as u8, false, 3.0, 0.25).is_empty());
             building.broken_roof.clear();
             let aim = fixture.authored.unwrap().aim.unwrap();
             let actual = aim.direction(0.0);
             assert!((Vec3::new(actual.x, 0.0, actual.z) - facing).length() < 1e-5);
         }
+    }
+
+    #[test]
+    fn window_masks_gate_on_supply_and_follow_rotation() {
+        use super::super::studio_package::Bay;
+        // One bay, one floor: the emission mask is one column wide and 4 + 1 rows tall.
+        let mut masks: [image::RgbImage; 3] = std::array::from_fn(|_| image::RgbImage::new(1, 5));
+        // floor 0, face 1 (south): a window (red) in powered + brownout, black in off.
+        masks[0].put_pixel(0, 1, image::Rgb([255, 0, 0]));
+        masks[1].put_pixel(0, 1, image::Rgb([75, 0, 0]));
+        let bay: Bay = serde_json::from_value(serde_json::json!({
+            "x": 0, "y": 0, "column": 0, "floors": 1, "bay_in_tile": [0, 0],
+            "entrance_face": null, "door_hint": null
+        }))
+        .unwrap();
+        let package = StudioPackage {
+            bays: serde_json::json!({"lights": []}),
+            cells: vec![bay],
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout::new(UVec2::new(4, 4), vec![]),
+            size: UVec2::new(4, 4),
+            masks,
+            uv: [Vec2::ZERO; 4],
+            outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
+            wall_sections: Default::default(),
+        };
+        let building = BuildingPowerLight {
+            broken_roof: vec![],
+            entity: Entity::PLACEHOLDER,
+            centre: Vec2::ZERO,
+            lo: Vec2::new(10.0, 20.0),
+            hi: Vec2::new(11.0, 21.0),
+            state: PowerLightState::Powered,
+            shell_key: 0,
+            package_revision: None,
+        };
+        let ground = 3.0;
+        let upm = 0.25;
+        let h = ground + 0.55 * 3.0 * upm;
+        // The south face outward direction rotates with the bay across quarter turns.
+        let outwards = [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X];
+        let centres = [
+            Vec2::new(10.125, 20.125),
+            Vec2::new(10.875, 20.125),
+            Vec2::new(10.875, 20.875),
+            Vec2::new(10.125, 20.875),
+        ];
+        for (turns, (centre, outward)) in centres.into_iter().zip(outwards).enumerate() {
+            let anchors = package_window_lights(
+                &package,
+                &building,
+                Vec2::new(10.0, 20.0),
+                turns as u8,
+                false,
+                ground,
+                upm,
+            );
+            assert_eq!(anchors.len(), 1, "one lit window per state at turn {turns}");
+            let a = anchors[0];
+            assert!(a.building && !a.warning && a.authored.is_none());
+            let expected = p3(centre.x + outward.x * 0.06, centre.y + outward.y * 0.06, h);
+            assert!((a.pos - expected).length() < 1e-4, "{a:?} vs {expected}");
+        }
+        // Brownout keeps windows lit (dimmer mask); unpowered and dark read black.
+        let mut b = building.clone();
+        b.state = PowerLightState::Short;
+        assert_eq!(package_window_lights(&package, &b, Vec2::new(10.0, 20.0), 0, false, ground, upm).len(), 1);
+        for state in [PowerLightState::Unpowered, PowerLightState::Dark] {
+            b.state = state;
+            assert!(package_window_lights(&package, &b, Vec2::new(10.0, 20.0), 0, false, ground, upm).is_empty());
+        }
+    }
+
+    #[test]
+    fn entrance_glazing_and_window_share_one_anchor_per_face() {
+        use super::super::studio_package::Bay;
+        let mut masks: [image::RgbImage; 3] = std::array::from_fn(|_| image::RgbImage::new(1, 5));
+        // Floor 0, face 2 (west): both window (red) and entrance (blue) are lit.
+        masks[0].put_pixel(0, 2, image::Rgb([255, 0, 200]));
+        let bay: Bay = serde_json::from_value(serde_json::json!({
+            "x": 0, "y": 0, "column": 0, "floors": 1, "bay_in_tile": [0, 0],
+            "entrance_face": null, "door_hint": null
+        }))
+        .unwrap();
+        let package = StudioPackage {
+            bays: serde_json::json!({"lights": []}),
+            cells: vec![bay],
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout::new(UVec2::new(4, 4), vec![]),
+            size: UVec2::new(4, 4),
+            masks,
+            uv: [Vec2::ZERO; 4],
+            outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
+            wall_sections: Default::default(),
+        };
+        let building = BuildingPowerLight {
+            broken_roof: vec![],
+            entity: Entity::PLACEHOLDER,
+            centre: Vec2::ZERO,
+            lo: Vec2::new(10.0, 20.0),
+            hi: Vec2::new(11.0, 21.0),
+            state: PowerLightState::Powered,
+            shell_key: 0,
+            package_revision: None,
+        };
+        let anchors = package_window_lights(&package, &building, Vec2::new(10.0, 20.0), 0, false, 3.0, 0.25);
+        assert_eq!(anchors.len(), 1, "window and entrance on one face are one light");
+        let a = anchors[0];
+        // West face: outward -X from the bay centre (10.125, 20.125) at window height.
+        let h = 3.0 + 0.55 * 3.0 * 0.25;
+        let expected = p3(10.125 - 0.06, 20.125, h);
+        assert!((a.pos - expected).length() < 1e-4, "{a:?} vs {expected}");
+    }
+
+    #[test]
+    fn light_clock_freezes_on_pause() {
+        use crate::systems::sim_control::{advance_sim_visual_time, SimControlState};
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(SimControlState { paused: true, steps_remaining: 0, speed: 1.0, ..default() })
+            .init_resource::<SimVisualTime>()
+            .add_systems(Update, advance_sim_visual_time);
+        app.update();
+        let elapsed_a = app.world().resource::<Time>().elapsed_secs_f64();
+        assert_eq!(app.world().resource::<SimVisualTime>().secs, 0.0);
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        app.update();
+        let elapsed_b = app.world().resource::<Time>().elapsed_secs_f64();
+        assert!(elapsed_b > elapsed_a, "Bevy Time keeps advancing while paused (DBG-06)");
+        assert_eq!(
+            app.world().resource::<SimVisualTime>().secs,
+            0.0,
+            "the light clock stays frozen while the sim is paused"
+        );
     }
 
     #[test]
