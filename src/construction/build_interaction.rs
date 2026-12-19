@@ -6,6 +6,7 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -349,16 +350,24 @@ fn placement_path_tools_skip(strip: &BuildStripState, tool: &ActiveBuildTool) ->
         || matches!(tool.tool, BuildTool::PowerLine(_))
 }
 
+/// Construction catalog inputs for placement refresh: building definitions and authored access
+/// layouts. Grouped as one construction-domain param (not a cross-domain god-bundle).
+#[derive(SystemParam)]
+pub struct PlacementCatalogInputs<'w> {
+    registry: Res<'w, BuildingDefinitionRegistry>,
+    entrances: Option<Res<'w, super::studio_entrance::StudioEntrances>>,
+}
+
 /// Recompute site validity on [`BuildPlacementPreview`] (construction domain only).
 pub fn build_refresh_placement_validation_system(
     tool: Res<ActiveBuildTool>,
-    registry: Res<BuildingDefinitionRegistry>,
     strip: Res<BuildStripState>,
     mut ghost: ResMut<BuildGhostState>,
     overlay: Query<&crate::strategic::ChunkStrategicOverlay>,
     dense: Option<Res<WorldGenDenseTerrainCache>>,
     corridors: Option<Res<CorridorNetwork>>,
     mut preview: ResMut<BuildPlacementPreview>,
+    catalog: PlacementCatalogInputs,
 ) {
     if let Some(intent) = tool.building_intent.as_ref() {
         ghost.footprint = FootprintTiles {
@@ -381,17 +390,34 @@ pub fn build_refresh_placement_validation_system(
         return;
     };
 
-    let placement = placement_snapshot_for_building(&tool, &registry, &ghost, origin);
+    let placement = placement_snapshot_for_building(&tool, &catalog.registry, &ghost, origin);
+    let bounds = super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns);
+    // Authored access switches the network gate from the legacy radius to tie-to-network.
+    let resolved_access = catalog.entrances.as_deref().and_then(|entrances| {
+        let catalog_id = tool.building_intent.as_ref().and_then(|intent| intent.catalog_id.as_deref());
+        let occupied = super::preview_commit_guard::placement_tiles(origin, bounds, placement.as_ref());
+        super::preview_commit_guard::resolve_site_access(
+            Some(entrances),
+            catalog_id,
+            origin,
+            bounds,
+            ghost.rotation_quarter_turns,
+            ghost.mirror_x,
+            &occupied,
+        )
+        .ok()
+    });
     let world = crate::strategic::PlacementWorldContext::with_world(
         dense.as_deref(),
         corridors.as_deref(),
+    )
+    .with_authored_access(
+        resolved_access
+            .as_ref()
+            .and_then(|access| access.entrances.as_ref())
+            .and_then(|site| site.authored_access()),
     );
-    preview.report = world.evaluate_placement(
-        origin,
-        super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns),
-        Some(&overlay),
-        placement.as_ref(),
-    );
+    preview.report = world.evaluate_placement(origin, bounds, Some(&overlay), placement.as_ref());
 
     let _stamped = super::preview_commit_guard::stamp_empty_footprint(
         &mut preview.report,
@@ -403,14 +429,14 @@ pub fn build_refresh_placement_validation_system(
         .building_intent
         .as_ref()
         .and_then(|intent| intent.catalog_id.as_deref())
-        .and_then(|id| registry.get(id))
+        .and_then(|id| catalog.registry.get(id))
         .map(|def| &def.footprint)
         .filter(|m| m.is_non_rectangular());
     super::preview_commit_guard::apply_mask_mismatch_reject(
         &mut preview.report,
         super::preview_commit_guard::footprint_mask_mismatch(
             origin,
-            super::preview_commit_guard::site_bounds(ghost.footprint, ghost.rotation_quarter_turns),
+            bounds,
             sparse,
             ghost.rotation_quarter_turns,
             placement.as_ref(),

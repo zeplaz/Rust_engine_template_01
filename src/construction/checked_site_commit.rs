@@ -7,6 +7,7 @@
 //! and footprint occupancy. Requests wait while the water probe has no data yet, so a dam is not
 //! rejected for "no water" before the river is seeded.
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::building_definitions::BuildingDefinitionRegistry;
@@ -32,6 +33,14 @@ pub struct PlacementCheckedCommitBook {
     pub rejected: Vec<(Option<String>, Vec<String>)>,
 }
 
+/// Construction catalog inputs for the checked-commit gate: building definitions and authored
+/// access layouts (single domain, so the drain system stays within the ≤8 param rule).
+#[derive(SystemParam)]
+pub struct CheckedCatalogInputs<'w> {
+    registry: Option<Res<'w, BuildingDefinitionRegistry>>,
+    entrances: Option<Res<'w, super::studio_entrance::StudioEntrances>>,
+}
+
 /// Resolve a checked request before probing it, so the event forwarded to the commit
 /// funnel carries the same profile and occupied cells used for these placement gates.
 #[must_use]
@@ -40,6 +49,7 @@ pub fn placement_report_for_commit(
     registry: Option<&BuildingDefinitionRegistry>,
     dense: Option<&WorldGenDenseTerrainCache>,
     corridors: Option<&CorridorNetwork>,
+    entrances: Option<&super::studio_entrance::StudioEntrances>,
     is_water: Option<&dyn Fn(i32, i32) -> bool>,
     occupation: Option<&TileOccupationBook>,
 ) -> SitePlacementValidation {
@@ -61,7 +71,30 @@ pub fn placement_report_for_commit(
             return report;
         }
     };
-    let world = crate::strategic::PlacementWorldContext::with_world(dense, corridors);
+    // Authored access switches the network gate from the legacy radius to tie-to-network.
+    let (turns, mirror) = ev
+        .placement
+        .as_ref()
+        .map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
+    let resolved_access = entrances.and_then(|entrances| {
+        crate::construction::resolve_site_access(
+            Some(entrances),
+            ev.catalog_id.as_deref(),
+            ev.origin,
+            ev.footprint,
+            turns,
+            mirror,
+            &tiles,
+        )
+        .ok()
+    });
+    let world = crate::strategic::PlacementWorldContext::with_world(dense, corridors)
+        .with_authored_access(
+            resolved_access
+                .as_ref()
+                .and_then(|access| access.entrances.as_ref())
+                .and_then(|site| site.authored_access()),
+        );
     let mut report = world.evaluate_placement(ev.origin, ev.footprint, None, ev.placement.as_ref());
     let catalog_id = ev.catalog_id.as_deref();
     if let Some(is_water) = is_water {
@@ -81,7 +114,7 @@ pub fn placement_report_for_commit(
 /// Sole drain of [`PlacementCheckedCommitRequest`]: passes accepted commits to the funnel.
 pub fn commit_placement_checked_sites_system(
     mut requests: MessageReader<PlacementCheckedCommitRequest>,
-    registry: Option<Res<BuildingDefinitionRegistry>>,
+    catalog: CheckedCatalogInputs,
     dense: Option<Res<WorldGenDenseTerrainCache>>,
     corridors: Option<Res<CorridorNetwork>>,
     water: WaterTileProbe,
@@ -97,9 +130,10 @@ pub fn commit_placement_checked_sites_system(
     for mut ev in std::mem::take(&mut book.waiting) {
         let report = placement_report_for_commit(
             &mut ev,
-            registry.as_deref(),
+            catalog.registry.as_deref(),
             dense.as_deref(),
             corridors.as_deref(),
+            catalog.entrances.as_deref(),
             Some(&is_water),
             occupation.as_deref(),
         );
@@ -176,6 +210,7 @@ mod tests {
             Some(&registry),
             None,
             None,
+            None,
             Some(&|x, z| IVec2::new(x, z) == court),
             Some(&occupation),
         );
@@ -189,6 +224,7 @@ mod tests {
         let report = placement_report_for_commit(
             &mut catalog_event(),
             Some(&registry),
+            None,
             None,
             None,
             Some(&|x, z| IVec2::new(x, z) == wall),
@@ -233,6 +269,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         );
         assert!(report.allows_commit, "{report:?}");
         assert!(!report.errors.iter().any(|e| e == "terrain_slope"), "{report:?}");
@@ -253,6 +290,7 @@ mod tests {
             &mut event,
             Some(&registry),
             Some(&wall_cliff),
+            None,
             None,
             None,
             None,
