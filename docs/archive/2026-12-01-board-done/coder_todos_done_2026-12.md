@@ -982,3 +982,27 @@ Overview, persistence and utilities
 ### [PILOT-RES] **DONE** Load the pilot catalog once instead of every frame
 ### [LIB-1] **DONE** Place buildings with the footprint of the chosen variant
 ### [FEAT-8] **DONE** Blueprint presets · S–M
+
+---
+
+## [PK-7] Let optional process units change catalog outputs · [DONE] 2026-12-19
+
+### [PK-7] Let optional process units change catalog outputs
+- **Track:** A | **Wave:** 5 | **Status:** [DONE] | **Depends On:** PK-0, APS-TAG-SIM
+- **Economy sign-off (2026-12-19):** operator signed off the per-stage measured bounds and grade-aware products (Gasoline/Diesel/JetFuel/Residue) as production behavior. Remaining follow-ups: big-map power island, `pk7_twin_hc` Studio re-export, open-yard-edge lamps, `baseline_dam_v1.json` Fuel row.
+- **Test fix 2026-12-18:** full `--lib` restored to green (3228 passed): fixed the `register_resource_flow_nodes_system` double registration in `concrete_chain_e2e.rs`, the `capacity_at_supply` closure type inference in `resource_flow.rs`, and the `refinery_ops_card` "no measurement" em-dash. The only remaining `--lib` failure is the unrelated intermittent `combat::formation::fortify_order_digs_in_over_time` (TEST-FORT).
+- **2026-12-18 handoff.** [Studio and engine refinery plan](handoff/studio_engine_refinery_v1.md). Pair individual equipment condition with grade-aware imports and separate gasoline, diesel and jet fuel. Compare a spare line against occupied land and service cost. Observe one instance offline, remaining output, reserve drawdown and recovery. Economy sign-off and joint verification pending.
+- **First pass (2026-12-18, unverified).** Studio instance IDs reach placed sites and saves; the Studio planner compares four grades and one unit outage. Live economy still uses generic Fuel; forecast code has no callers. Boundary and remaining work: [first pass](handoff/studio_engine_refinery_v1.md#first-pass-and-the-pk-7-boundary).
+- **Implementation (2026-12-18, unverified).** Decision adopted under operator directive; steps 1–6 landed uncompiled. Evidence and gaps: [implementation pass](handoff/studio_engine_refinery_v1.md#first-pass-and-the-pk-7-boundary). Close only after the joint session.
+- **Second pass (2026-12-18, unverified).** Outlets, unit-driven numbers, isolate/repair/feed controls, component aiming and a reference scenario landed uncompiled. Round: [big test round](handoff/test_round_2026-12-18.md).
+- **Test round (2026-12-18).** Compiled; `--lib` 3207 passed (only TEST-FORT intermittent), Python 834 passed. The outage study runs on the Studio plot with the artist's Fuel-refinery project plus hydrocrackers eq011 and eq012 (`python tools/sim_review/refinery_outage_plot.py --run`): baseline Diesel/Gasoline/JetFuel/Residue 349/316/169/166 ‰, one unit down unchanged, both down 250/300/120/330 ‰, repaired back to baseline. Screenshot shows the full facade and yard units. Still open: economy sign-off, save/reload and old-Fuel-save checks, lamps on open-yard-edge designs, re-export of `pk7_twin_hc`, big-map power. [Results](handoff/test_round_2026-12-18.md#results-2026-12-18).
+- **Source pass 12-18 (unverified):** Fix restored feed grade and node registration ordering before first step. Measured constraints in ART-OPS-SAMPLE. Physical typed stock persistence still requires save/logistics ledger coordination to avoid double-counting. No test run this pass.
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs` → `pub fn studio_power_consumption(base: f32, utility_share: f32) -> f32`
+- **Hard Constraints (Bevy 0.20):** Design gate. The economy owner signs each effect; inert until then. The sim never reads the render-side book. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Decide how installed optional units (hydrocracker, cracker, reformer, coker) and variant size reach the catalog: products, power, workers, cost. Recommend a declared `process_units` list carried by the path APS-TAG-SIM uses. Trade-off: choice against balance cost. Play check: two refineries, with and without a hydrocracker, show different outputs on the plant info card.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib construction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
