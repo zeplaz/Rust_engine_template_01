@@ -93,7 +93,9 @@ for (const raw of cards) {
   if ((prep && decision) || (card.match(/^- \*\*(Worker prep|Decision needed):/gm) ?? []).length > Number(!!(prep || decision)))
     fail('use one nonempty contract routing line')
   const review = card.match(/^- \*\*(Decision|Hold) \(\d{4}-\d{2}-\d{2}\):\*\* .+/m)?.[1]
-  tickets.set(id, { track, wave, status, deps, scope, resume, prep, decision, review, title: card.split('\n', 1)[0].split('] ')[1] })
+  const pickup = card.match(/^- \*\*Pickup priority:\*\* (\d+)$/m)?.[1]
+  if (card.includes('**Pickup priority:**') && pickup === undefined) fail('invalid pickup priority')
+  tickets.set(id, { track, wave, status, deps, scope, resume, prep, decision, review, pickup: pickup === undefined ? Infinity : Number(pickup), title: card.split('\n', 1)[0].split('] ')[1] })
 }
 if (!tickets.size) throw Error('No tickets found')
 for (const error of errors) console.error(error)
@@ -104,7 +106,11 @@ console.log(tickets.size + ' tickets, ' + new Set(all.map(t => t.wave)).size + '
 if (errors.length) process.exitCode = 1
 else if (requested) {
   const counts = new Map()
-  for (const [id, t] of tickets) {
+  // An explicit operator pickup priority changes only the shortlist, never dependency gates.
+  const ordered = requested === '--next'
+    ? [...tickets].sort((a, b) => (a[1].pickup - b[1].pickup) || (a[1].wave - b[1].wave))
+    : tickets
+  for (const [id, t] of ordered) {
     const waiting = t.deps.split(', ').filter(dep => tickets.has(dep))
     // Account for all A parents, even when the pickup queue suppresses them.
     if (requested === '--audit-a') {
