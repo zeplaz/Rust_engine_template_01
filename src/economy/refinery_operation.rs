@@ -15,7 +15,9 @@ use crate::construction::studio_equipment_state::{
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::petroleum_inventory::{CrudeGrade, Product};
 use crate::economy::refinery_forecast::Scenarios;
-use crate::economy::resource_flow::{propagate_resource_flow_system, ResourceFlowNode};
+use crate::economy::resource_flow::{
+    propagate_resource_flow_system, register_resource_flow_nodes_system, ResourceFlowNode,
+};
 use crate::strategic::ConstructionSite;
 use crate::systems::sim_control::sim_step_due;
 
@@ -166,12 +168,14 @@ pub fn update_refinery_operation_system(
     data: Res<RefineryProcessData>,
     registry: Option<Res<crate::construction::BuildingDefinitionRegistry>>,
     specs: Option<Res<EquipmentSpecBook>>,
+    mut pending: ResMut<PendingRefineryFeeds>,
     mut commands: Commands,
     mut sites: Query<
         (
             Entity,
             &ResourceFlowNode,
             &BuildingDefinitionRef,
+            Option<&ConstructionSite>,
             Option<&StudioEquipmentState>,
             Option<&mut RefineryOperation>,
         ),
@@ -179,11 +183,16 @@ pub fn update_refinery_operation_system(
     >,
 ) {
     let kit = specs.as_deref().and_then(|s| s.kit_stages(REFINERY_CATALOG_ID));
-    for (entity, node, def_ref, state, current) in &mut sites {
+    for (entity, node, def_ref, site, state, current) in &mut sites {
         if node.catalog_id != REFINERY_CATALOG_ID {
             continue;
         }
-        let feed = current.as_deref().map_or(CrudeGrade::LightSweet, |op| op.feed);
+        let feed = match current.as_deref() {
+            Some(op) => op.feed,
+            None => site
+                .and_then(|site| pending.0.remove(&site.site_id))
+                .unwrap_or(CrudeGrade::LightSweet),
+        };
         let instances = registry.as_deref().map_or(&[][..], |r| r.equipment_instances(&def_ref.catalog_id));
         let next = compute_operation(&data, feed, kit, state.map(|s| (s, instances)));
         match current {
@@ -206,7 +215,7 @@ pub struct RefineryFeedRequest {
     pub feed: CrudeGrade,
 }
 
-/// Feed grades restored from a save, keyed by site id, applied once the site's operation exists.
+/// Feed grades restored from a save, keyed by site id, applied when the refinery activates.
 #[derive(Resource, Debug, Default)]
 pub struct PendingRefineryFeeds(pub BTreeMap<u64, CrudeGrade>);
 
@@ -252,6 +261,7 @@ impl Plugin for RefineryOperationPlugin {
                 Update,
                 RefineryOperationSet
                     .after(StudioEquipmentSet::Apply)
+                    .after(register_resource_flow_nodes_system)
                     .before(propagate_resource_flow_system),
             )
             .add_systems(
@@ -362,5 +372,49 @@ mod tests {
         assert_eq!(op.shares_permille, [300, 250, 120, 330]);
         assert_eq!(op.capacity_permille, 1000);
         assert!(op.missing.is_empty() && op.offline.is_empty());
+    }
+
+    #[test]
+    fn newly_registered_refinery_uses_saved_feed_on_first_step() {
+        use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
+        use crate::economy::activation::IndustrialFacilityActivated;
+        use crate::strategic::{SiteArchetype, SiteConstructionPhase};
+        use crate::systems::sim_control::SimStepClock;
+
+        let mut app = App::new();
+        app.insert_resource(load_building_definitions_from_dir(default_buildings_dir()))
+            .insert_resource(SimStepClock {
+                due: 1,
+                ..Default::default()
+            })
+            .add_plugins(RefineryOperationPlugin)
+            .add_systems(Update, register_resource_flow_nodes_system);
+        app.world_mut()
+            .resource_mut::<PendingRefineryFeeds>()
+            .0
+            .insert(1, CrudeGrade::LightSour);
+        let site = app
+            .world_mut()
+            .spawn((
+                ConstructionSite {
+                    site_id: 1,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: SiteArchetype::Factory,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                BuildingDefinitionRef {
+                    catalog_id: REFINERY_CATALOG_ID.into(),
+                },
+                IndustrialFacilityActivated,
+            ))
+            .id();
+
+        app.update();
+
+        let operation = app.world().get::<RefineryOperation>(site).unwrap();
+        assert_eq!(operation.feed, CrudeGrade::LightSour);
+        assert!(operation.missing.iter().any(|stage| stage == "hydrotreating"));
+        assert!(app.world().resource::<PendingRefineryFeeds>().0.is_empty());
     }
 }

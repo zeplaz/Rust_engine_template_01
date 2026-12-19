@@ -625,9 +625,7 @@ mod tests {
     use super::*;
     use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
     use crate::economy::activation::activate_industrial_facilities_system;
-    use crate::economy::resource_flow::{
-        link_supply_chain_edges_system, register_resource_flow_nodes_system,
-    };
+    use crate::economy::resource_flow::link_supply_chain_edges_system;
     use crate::economy::ResourceFlowPlugin;
     use crate::entities::production::concrete::{
         AggregateMineRuntime, CementKilnRuntime, ConcreteMixerRuntime,
@@ -650,9 +648,7 @@ mod tests {
             Update,
             (
                 activate_industrial_facilities_system,
-                register_resource_flow_nodes_system,
-                link_supply_chain_edges_system,
-                refresh_concrete_chain_e2e_witness_system,
+                refresh_concrete_chain_e2e_witness_system.after(link_supply_chain_edges_system),
             )
                 .chain(),
         );

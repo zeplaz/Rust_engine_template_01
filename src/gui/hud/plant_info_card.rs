@@ -11,6 +11,7 @@
 
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
+use bevy::ui_widgets::{Activate, Button};
 
 use crate::gui::hud::panel_drag::HudCardPlacements;
 
@@ -21,10 +22,14 @@ use crate::economy::resource_flow::{FacilityFlowState, ResourceFlowNode};
 use crate::gui::logistics_focus::HudLogisticsFocus;
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::construction::{
-    site_damage_card_line, DamBody, DestructibleDamage, SiteColumnIntegrity, SiteStageProgress,
+    site_damage_card_line, BuildingDefinitionRegistry, DamBody, DestructibleDamage,
+    SiteColumnIntegrity, SiteStageProgress, SiteUpgradeBook, SiteUpgradeKind, SiteUpgradeQueue,
+    SiteUpgradeRequest,
 };
 use crate::ai::faction::LocalPlayerOwner;
-use crate::strategic::{ConstructionSite, SiteMaterialStarved, SiteResourceManifest};
+use crate::strategic::{
+    ConstructionSite, SiteMaterialStarved, SitePackagePin, SiteRecallNote, SiteResourceManifest,
+};
 use crate::systems::fire::{SiteFireStage, SiteFireState};
 use crate::systems::water::{FloodSiteReadinessBook, SurfaceWaterField, FLOOD_ROUTE_DEPTH_M};
 
@@ -34,6 +39,13 @@ pub struct FacilityInfoCardRoot;
 #[derive(Component)]
 pub struct FacilityInfoCardText;
 
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LookUpdateButton {
+    site: Entity,
+    from_revision: u32,
+    to_revision: u32,
+}
+
 /// Default distance of the card from the window's top-right corner (logical px).
 const CARD_ANCHOR_RIGHT_TOP: Vec2 = Vec2::new(12.0, 120.0);
 
@@ -41,7 +53,8 @@ const CARD_ANCHOR_RIGHT_TOP: Vec2 = Vec2::new(12.0, 120.0);
 pub fn sync_facility_info_card_system(
     mut commands: Commands,
     focus: Res<HudLogisticsFocus>,
-    sites: Query<(
+    sites: (
+        Query<(
         &ConstructionSite,
         Option<&BuildingDefinitionRef>,
         Option<&SiteStageProgress>,
@@ -55,21 +68,32 @@ pub fn sync_facility_info_card_system(
         Option<&SiteColumnIntegrity>,
         Option<&SiteFireState>,
         Option<&crate::strategic::SiteFootprint>,
-    )>,
+        Option<&SitePackagePin>,
+        Option<&SiteRecallNote>,
+        )>,
+        Query<&crate::economy::logistics::orders::LogisticsOrderSite, Without<ConstructionSite>>,
+    ),
     player_owner: Option<Res<LocalPlayerOwner>>,
     water: (Option<Res<SurfaceWaterField>>, Option<Res<FloodSiteReadinessBook>>),
-    other_sites: Query<&crate::economy::logistics::orders::LogisticsOrderSite, Without<ConstructionSite>>,
-    roots: Query<Entity, With<FacilityInfoCardRoot>>,
-    mut texts: Query<&mut Text, With<FacilityInfoCardText>>,
+    refits: (Option<Res<BuildingDefinitionRegistry>>, Option<Res<SiteUpgradeBook>>),
+    card: (
+        Query<Entity, With<FacilityInfoCardRoot>>,
+        Query<&mut Text, With<FacilityInfoCardText>>,
+        Query<(Entity, &LookUpdateButton)>,
+    ),
     style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>, Res<HudCardPlacements>),
 ) {
     let (palette, mono, placements) = style;
     let (field, flooding) = water;
+    let (sites, other_sites) = sites;
+    let (registry, upgrades) = refits;
+    let (roots, mut texts, buttons) = card;
+    let mut action = None;
     let breach = field.as_deref().map(|f| f.breach_flow_m3s).unwrap_or(0.0);
     let lines = focus
         .tracked_entity
-        .and_then(|e| sites.get(e).ok())
-        .map(|(site, def, stage, manifest, starved, node, state, inputs, dam, dmg, cols, fire, footprint)| {
+        .and_then(|e| sites.get(e).ok().map(|site| (e, site)))
+        .map(|(entity, (site, def, stage, manifest, starved, node, state, inputs, dam, dmg, cols, fire, footprint, pin, recall))| {
             // Catalog buildings by their row id; sites without one (towns, bases a map or a
             // settlement places) by what they are, not a bare "site".
             let id = def.map_or_else(
@@ -107,6 +131,35 @@ pub fn sync_facility_info_card_system(
                 }
             }
             lines.extend(hazard_lines(fire, flooding.as_deref(), footprint.map_or(&[], |f| f.tiles.as_slice())));
+            if let Some(note) = recall {
+                lines.push(recall_line(note));
+            }
+            if let (Some(registry), Some(pin)) = (registry.as_deref(), pin) {
+                if let Some(line) = withdrawal_line(registry, id, pin) {
+                    lines.push(line);
+                }
+                if let Some(update) = registry.site_look_update(id, pin) {
+                    lines.push(format!("Revision {} available", update.revision));
+                    if let Some(reason) = update.blocked {
+                        lines.push(reason);
+                    } else if site.phase.is_built()
+                        && player_owner.as_ref().and_then(|o| o.0) == Some(site.owner)
+                        && upgrades.as_ref().is_some_and(|book| book.for_site(entity).is_none())
+                    {
+                        lines.push("Free look update · same power, workers and access".into());
+                        action = Some(LookUpdateButton {
+                            site: entity,
+                            from_revision: pin.package_revision,
+                            to_revision: update.revision,
+                        });
+                    }
+                }
+            }
+            if let Some((target, reason)) = upgrades.as_ref().and_then(|book| book.last_refusal.as_ref()) {
+                if *target == entity && pin.is_some() {
+                    lines.push(format!("Update refused · {reason}"));
+                }
+            }
             // Intel floor: always report; mark foreign when local player owner is known and differs.
             if let Some(local) = player_owner.as_ref().and_then(|o| o.0) {
                 if site.owner != local && site.owner != Entity::PLACEHOLDER {
@@ -130,6 +183,36 @@ pub fn sync_facility_info_card_system(
         return;
     }
     let body = lines.join("\n");
+    let root = roots.iter().next();
+    let mut have_action = false;
+    for (entity, button) in &buttons {
+        if Some(*button) == action {
+            have_action = true;
+        } else {
+            commands.entity(entity).despawn();
+        }
+    }
+    if let (Some(root), Some(action), Some(palette), Some(mono)) = (root, action, palette.as_deref(), mono.as_deref()) {
+        if !have_action {
+            commands.entity(root).with_children(|card| {
+                card.spawn((
+                    Button,
+                    action,
+                    Node { padding: UiRect::all(Val::Px(6.0)), ..default() },
+                    BackgroundColor(palette.bevy_border_subtle()),
+                    FocusPolicy::Block,
+                ))
+                .observe(request_look_update)
+                .with_children(|button| {
+                    button.spawn((
+                        Text::new(format!("Apply revision {}", action.to_revision)),
+                        TextFont::from_font_size(11.5).with_font(mono.0.clone()),
+                        TextColor(palette.bevy_primary_text()),
+                    ));
+                });
+            });
+        }
+    }
     if let Some(mut text) = texts.iter_mut().next() {
         if text.0 != body {
             text.0 = body;
@@ -172,6 +255,49 @@ pub fn sync_facility_info_card_system(
                 TextColor(palette.bevy_primary_text()),
             ));
         });
+}
+
+fn request_look_update(
+    event: On<Activate>,
+    buttons: Query<&LookUpdateButton>,
+    focus: Res<HudLogisticsFocus>,
+    player_owner: Option<Res<LocalPlayerOwner>>,
+    sites: Query<&ConstructionSite>,
+    owners: Query<&crate::economy::logistics::orders::FactionSlot>,
+    queue: Option<ResMut<SiteUpgradeQueue>>,
+) {
+    let (Ok(button), Some(mut queue)) = (buttons.get(event.entity), queue) else {
+        return;
+    };
+    let Some(owner) = player_owner.and_then(|owner| owner.0) else {
+        return;
+    };
+    if focus.tracked_entity == Some(button.site) && sites.get(button.site).is_ok_and(|site| site.owner == owner) {
+        queue.requests.push(SiteUpgradeRequest {
+            site: button.site,
+            owner_slot: owners.get(owner).map_or(0, |slot| slot.0),
+            kind: SiteUpgradeKind::LookUpdate {
+                from_revision: button.from_revision,
+                to_revision: button.to_revision,
+            },
+        });
+    }
+}
+
+fn withdrawal_line(
+    registry: &BuildingDefinitionRegistry,
+    catalog_id: &str,
+    pin: &SitePackagePin,
+) -> Option<String> {
+    let package = crate::construction::building_definitions::studio_package_id(catalog_id);
+    let revision = registry.variant_pins.get(package)?.revisions.iter()
+        .find(|row| row.revision == pin.package_revision && row.status == "withdrawn")?;
+    let reason = revision.reason.as_deref().unwrap_or("reason unavailable");
+    Some(format!("Art updated · revision {} withdrawn ({reason})", revision.revision))
+}
+
+fn recall_line(note: &SiteRecallNote) -> String {
+    format!("Revision {} recalled · revision {} applied ({})", note.from_revision, note.to_revision, note.reason)
 }
 
 // Fire integrity is site-wide. Flood depth describes current exposure, never a cause
@@ -241,6 +367,30 @@ fn zone_role_line(z: crate::strategic::ZoneEmitter) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revision_status_identifies_the_withdrawal_and_applied_recall() {
+        use crate::construction::building_definitions::{VariantPin, VariantRevision};
+        let mut registry = BuildingDefinitionRegistry::default();
+        registry.variant_pins.insert("role.variant".into(), VariantPin {
+            live_profile_id: "role.variant-p1".into(),
+            live_revision: 4,
+            revisions: vec![VariantRevision {
+                revision: 3,
+                profile: 1,
+                status: "withdrawn".into(),
+                reason: Some("bad masks".into()),
+                fix_revision: None,
+            }],
+        });
+        let pin = SitePackagePin { package_revision: 3, recall_from: None, recall_reason: None };
+        assert_eq!(
+            withdrawal_line(&registry, "role.variant-p1", &pin).as_deref(),
+            Some("Art updated · revision 3 withdrawn (bad masks)"),
+        );
+        let note = SiteRecallNote { from_revision: 2, to_revision: 3, reason: "blocked door".into() };
+        assert_eq!(recall_line(&note), "Revision 2 recalled · revision 3 applied (blocked door)");
+    }
 
     #[test]
     fn hazards_are_independent_and_scoped_to_the_site() {

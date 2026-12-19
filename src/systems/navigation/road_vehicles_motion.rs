@@ -692,6 +692,8 @@ pub fn plan_site_leg_routes_system(
     footprints: Query<(
         Option<&crate::strategic::SiteFootprint>,
         Option<&crate::construction::site_staging::SiteStagingArea>,
+        Option<&crate::construction::studio_entrance::SiteEntrances>,
+        Option<&crate::construction::site_staging::SiteAccessTrack>,
     )>,
 ) {
     if !sim_ctrl.should_tick() {
@@ -701,6 +703,12 @@ pub fn plan_site_leg_routes_system(
         return;
     };
     let tick = clock.as_ref().map(|c| c.steps).unwrap_or(0);
+    let site_of = |site: SiteId| registry.entity_of.get(&site).and_then(|e| footprints.get(*e).ok());
+    // None is legacy access. An empty authored approach is a disconnected vehicle endpoint.
+    let approach = |id| site_of(id).and_then(|(_, _, doors, track)| {
+        doors?.authored_access()?;
+        Some(track.map_or(&[][..], |track| track.waypoints.as_slice()))
+    });
     // Re-plan when roads change, or when off-road walls move onto a leg (water seeded, reservoir
     // impounds, flood): a leg planned on an early dry field kept driving through the river. Water
     // edges move some walls on most field rebuilds, so a leg re-plans only when a new wall lands
@@ -742,8 +750,18 @@ pub fn plan_site_leg_routes_system(
         };
         l.last_used_tick = tick;
         let since = tick.saturating_sub(l.planned_tick);
-        let mut stale = l.network_stamp != stamp;
-        let roads_changed = stale;
+        let roads_changed = l.network_stamp != stamp;
+        let endpoints = [approach(pair.0), approach(pair.1)];
+        let access_stale = if l.is_reachable() {
+            endpoints[0].is_some_and(|path| path.is_empty()
+                || !l.route.points.iter().zip(path.iter().rev()).take(path.len()).all(|(a, b)| a == b))
+                || endpoints[1].is_some_and(|path| path.is_empty() || !l.route.points.ends_with(path))
+        } else {
+            !endpoints.iter().flatten().any(|path| path.is_empty())
+                && (endpoints[0].and_then(|p| p.last()).is_some_and(|p| *p != l.from_tile)
+                    || endpoints[1].and_then(|p| p.last()).is_some_and(|p| *p != l.to_tile))
+        };
+        let mut stale = roads_changed || access_stale;
         if !stale && l.wall_revision != wall_revision {
             let walls = wall_cache.entry(l.wall_revision).or_insert_with(|| {
                 planner.offroad.as_deref().and_then(|f| f.walls_since(l.wall_revision)).map(|(c, o)| (c.into_iter().collect(), o))
@@ -775,7 +793,7 @@ pub fn plan_site_leg_routes_system(
             }
         }
         if stale {
-            if l.is_reachable() || since >= unreachable_retry_steps(l.failed_plans, roads_changed) {
+            if access_stale || l.is_reachable() || since >= unreachable_retry_steps(l.failed_plans, roads_changed) {
                 todo.push((0, pair));
                 if roads_changed {
                     n_roads += 1;
@@ -811,14 +829,40 @@ pub fn plan_site_leg_routes_system(
             continue;
         };
         let concern = concern_for_sink(&concerns, &registry, pair.1);
-        let fp_of = |site: SiteId| registry.entity_of.get(&site).and_then(|e| footprints.get(*e).ok());
+        let fp_of = |site| site_of(site).map(|(footprint, staging, _, _)| (footprint, staging));
         let (from_c, to_c) = (from_xz / TILE_METRES_GAMEPLAY, to_xz / TILE_METRES_GAMEPLAY);
         let field = planner.offroad.as_deref();
-        let from_t = site_unload_tile(from_c, to_c, fp_of(pair.0), field);
-        let to_t = site_unload_tile(to_c, from_t, fp_of(pair.1), field);
+        let (exit, entry) = (approach(pair.0), approach(pair.1));
+        let from_t = exit.map_or_else(|| site_unload_tile(from_c, to_c, fp_of(pair.0), field), |path| path.last().copied().unwrap_or(from_c));
+        let to_t = entry.map_or_else(|| site_unload_tile(to_c, from_t, fp_of(pair.1), field), |path| path.last().copied().unwrap_or(to_c));
         let mul = |t: Vec2| field.map_or(1.0, |f| f.mul_at(t.floor().as_ivec2()));
         let (from_mul, to_mul) = (mul(from_t), mul(to_t));
-        let planned = plan_leg_route(&mut planner, from_t, to_t, concern, tick);
+        let planned = if exit.is_some_and(|p| p.is_empty()) || entry.is_some_and(|p| p.is_empty()) {
+            None
+        } else {
+            let a = exit.map_or(from_t, |p| p[0]);
+            let b = entry.map_or(to_t, |p| p[0]);
+            let trunk = if a == b {
+                Some(TruckRoute { points: vec![a], caps_mps: Vec::new() })
+            } else {
+                plan_leg_route(&mut planner, a, b, concern, tick)
+            };
+            trunk.map(|mut route| {
+                let speed = crate::infrastructure::road_tier_table().offroad_speed_mps();
+                if let Some(exit) = exit {
+                    let mut departure = offroad_route(exit.iter().rev().copied().collect(), speed, None);
+                    departure.points.extend(route.points.into_iter().skip(1));
+                    departure.caps_mps.extend(route.caps_mps);
+                    route = departure;
+                }
+                if let Some(entry) = entry {
+                    let arrival = offroad_route(entry.to_vec(), speed, None);
+                    route.points.extend(arrival.points.into_iter().skip(1));
+                    route.caps_mps.extend(arrival.caps_mps);
+                }
+                route
+            })
+        };
         book.revision = book.revision.wrapping_add(1);
         let version = book.revision;
         let failed_before = book.legs.get(&pair).map_or(0, |l| l.failed_plans);

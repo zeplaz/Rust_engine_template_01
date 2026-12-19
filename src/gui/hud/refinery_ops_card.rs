@@ -3,8 +3,6 @@
 //! Presentation only: reads `RefineryOperation`, `StudioEquipmentState` and
 //! `FlowProductionMeasurements`; writes nothing but its own UI nodes.
 
-use std::collections::BTreeMap;
-
 use bevy::prelude::*;
 
 use crate::ai::faction::LocalPlayerOwner;
@@ -16,7 +14,7 @@ use crate::construction::studio_equipment_state::{OperatingState, StudioEquipmen
 use crate::construction::BuildingDefinitionRegistry;
 use crate::economy::activation::BuildingDefinitionRef;
 use crate::economy::petroleum_inventory::CrudeGrade;
-use crate::economy::production_metrics::FlowProductionMeasurements;
+use crate::economy::production_metrics::{FlowProductionMeasurements, RefineryLimit, RefineryTickMeasurement};
 use crate::economy::refinery_operation::{
     compute_operation_with, preview_without, RefineryFeedRequest, RefineryOperation, RefineryProcessData, REFINERY_CATALOG_ID,
 };
@@ -173,7 +171,7 @@ fn join_and(items: &[String]) -> String {
 pub fn refinery_ops_text(
     op: Option<&RefineryOperation>,
     units: &[UnitView],
-    measured: Option<&BTreeMap<String, f32>>,
+    measured: Option<&RefineryTickMeasurement>,
 ) -> String {
     let mut lines: Vec<String> = Vec::new();
     if let Some(op) = op {
@@ -186,10 +184,22 @@ pub fn refinery_ops_text(
             };
             lines.push(format!("Stopped: {why}"));
         } else {
-            for (name, share) in PRODUCTS.iter().zip(op.shares_permille) {
+            if let Some(sample) = measured {
+                let stages = sample.limiting_stages().map(|stage| match stage {
+                    RefineryLimit::ProcessCapacity => "process capacity",
+                    RefineryLimit::CrudeSupply => "crude supply",
+                    RefineryLimit::Workforce => "workforce",
+                    RefineryLimit::Power => "power",
+                    RefineryLimit::OutputRoom => "output space",
+                }.to_owned()).collect::<Vec<_>>();
+                lines.push(format!("Tick {} processed {:.2} batches", sample.tick, sample.processed));
+                lines.push(format!("Limited by {}", join_and(&stages)));
+            } else {
+                lines.push("Throughput measurement unavailable".to_owned());
+            }
+            for (index, (name, share)) in PRODUCTS.iter().zip(op.shares_permille).enumerate() {
                 let out = measured
-                    .and_then(|m| m.get(*name))
-                    .map_or_else(|| "—".to_owned(), |v| format!("{v:.1}"));
+                    .map_or_else(|| "—".to_owned(), |sample| format!("{:.1}", sample.products[index]));
                 lines.push(format!("{name}: plan {} % · last step {out}", share / 10));
             }
         }
@@ -322,7 +332,7 @@ pub fn refresh_refinery_ops_text_system(
                     .collect()
             })
             .unwrap_or_default();
-        let measured = measurements.as_deref().and_then(|m| m.by_entity.get(&section.0)).map(|m| &m.produced_by_tag);
+        let measured = measurements.as_deref().and_then(|m| m.refinery_by_entity.get(&section.0));
         let body = refinery_ops_text(op, &units, measured);
         for child in children.iter() {
             if let Ok(mut t) = texts.get_mut(child) {
@@ -584,12 +594,23 @@ mod tests {
         };
         let units = [unit("hydrocracker", "eq004", 0), unit("fired_heater", "eq001", 1000)];
         let text = refinery_ops_text(Some(&op), &units, None);
+        assert!(text.contains("Throughput measurement unavailable"));
         assert!(text.contains("Gasoline: plan 30 % · last step —"));
         assert!(text.contains("Fired heater eq001 · Online\nHydrocracker eq004 · Destroyed 0 %".replace('\n', "\n").as_str()));
         assert!(text.contains("Hydrocracker eq004 offline. Gasoline, Diesel and JetFuel output may be reduced."));
-        let mut m = BTreeMap::new();
-        m.insert("Diesel".to_owned(), 12.5);
-        assert!(refinery_ops_text(Some(&op), &units, Some(&m)).contains("Diesel: plan 25 % · last step 12.5"));
+        let sample = RefineryTickMeasurement {
+            tick: 18,
+            processed: 50.0,
+            products: [15.0, 12.5, 6.0, 16.5],
+            process_capacity: 100.0,
+            crude_supply: 75.0,
+            staffed_capacity: None,
+            powered_capacity: Some(50.0),
+            output_room: 50.0,
+        };
+        let text = refinery_ops_text(Some(&op), &units, Some(&sample));
+        assert!(text.contains("Diesel: plan 25 % · last step 12.5"));
+        assert!(text.contains("Tick 18 processed 50.00 batches\nLimited by power and output space"));
     }
 
     #[test]
