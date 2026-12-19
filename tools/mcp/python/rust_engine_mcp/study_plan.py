@@ -1,5 +1,7 @@
 """Bay-level authoring and export. Coordinates are local, not simulation tile IDs."""
 from dataclasses import asdict, replace
+from functools import lru_cache
+from uuid import uuid4
 import json
 
 from PIL import Image
@@ -7,7 +9,8 @@ from PIL import Image
 import re
 
 from .study_geometry import bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES
-from .design_study import ZONES, YARD_FILLS, Study
+from .study_wall_finish import wall_section_rows
+from .design_study import ZONES, YARD_FILLS, Study, StudyAccess
 from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
 from .paths import repo_root
 from . import study_equipment
@@ -31,6 +34,165 @@ def _street_frontage(heights, point, face):
     return face == 1 and point[1] == max((y for _, y in heights), default=-1)
 
 
+def access_id(kind):
+    return f"{kind}_{uuid4().hex}"
+
+
+def enable_access(study):
+    if study.access is not None:
+        return study
+    entries = entrance_sides(study.heights(), asdict(study))
+    doors = tuple((access_id("door"), x, y, f) for (x,y), f in sorted(entries.items()))
+    primary = next((i for i,x,y,f in doors if (x,y) == study.primary_door), "")
+    return replace(study, doors=tuple((x,y,f) for _,x,y,f in doors),
+                   access=StudyAccess(doors=doors, primary_door_id=primary))
+
+
+def access_layout(study):
+    """Return the v1 access projection in lot coordinates, or None for legacy drafts."""
+    a = study.access
+    if a is None:
+        return None
+    span = door_module_span(study.door) or 0
+    spans, _ = door_spans(study, span) if span > 0 else ({}, [])
+    doors = []
+    for ident, x, y, face in a.doors:
+        cells = spans.get((x,y))
+        if not cells:
+            continue
+        first = min(cells, key=lambda p: (p[1],p[0]) if face in (0,2) else (p[0],p[1]))
+        doors.append(dict(id=ident, x=first[0], y=first[1], face=face, span=span,
+                          primary=ident == a.primary_door_id))
+    return dict(version=1, lot=[0,0,study.width,study.depth], doors=doors,
+                ties=[dict(id=i,x=x,y=y,face=f,service=s,primary=p) for i,x,y,f,s,p in a.ties],
+                routes=[dict(id=i,tie_id=t,target_id=d,cells=[list(p) for p in cells])
+                        for i,t,d,cells in a.routes],
+                pads=[dict(id=i,kind=k,cells=[list(p) for p in cells]) for i,k,cells in a.pads],
+                reserved_open=[list(p) for p in a.reserved_open])
+
+
+def _access_analysis(study):
+    """One pass over an authored access block: blocking geometry errors and the verdict.
+
+    Returns ``(errors, status)``. ``errors`` blocks placement (invalid geometry). ``status`` is the
+    non-blocking connectivity verdict the artist and game read: a door or pad without a route is
+    "road absent" (unconnected), resolved by the game's road authority, never a fabricated link.
+    """
+    a = study.access
+    if a is None:
+        return [], None
+    layout = access_layout(study)
+    heights = study.heights()
+    occupied = set(heights) | _equipment_cells(study)
+    pools = {(x,y) for x in range(study.width) for y in range(study.depth)
+             if {(i,j): f for i,j,f in study.yard}.get((x,y), study.courtyard) == "Pool"}
+    inside = lambda p: 0 <= p[0] < study.width and 0 <= p[1] < study.depth
+    ids = [r[0] for rows in (a.doors,a.ties,a.routes,a.pads) for r in rows]
+    errors = []
+    if len(ids) != len(set(ids)) or any(not i for i in ids):
+        errors.append("Access IDs must be unique and nonempty.")
+    if len(layout["doors"]) != len(a.doors):
+        errors.append("A door has a blocked or missing span.")
+    if a.primary_door_id and a.primary_door_id not in {r[0] for r in a.doors}:
+        errors.append("Primary door is missing.")
+    if sum(bool(r[-1]) for r in a.ties) > 1:
+        errors.append("Choose at most one primary road tie.")
+    ties = {}
+    door_faces = {(d["x"]+i*(0 if d["face"] in (0,2) else 1),
+                   d["y"]+i*(1 if d["face"] in (0,2) else 0),d["face"])
+                  for d in layout["doors"] for i in range(d["span"])}
+    for i,x,y,f,service,_ in a.ties:
+        if f not in range(4) or service not in ("pedestrian","vehicle"):
+            errors.append(f"Invalid tie {i}.")
+            continue
+        dx,dy = SIDES[f]
+        coincident = (x,y,f) in door_faces
+        if not inside((x,y)) or inside((x+dx,y+dy)) or ((x,y) in occupied | pools and not coincident):
+            errors.append(f"Tie {i} must be on a clear lot edge.")
+        ties[i] = (x,y)
+    targets = {}
+    for d in layout["doors"]:
+        dx,dy = SIDES[d["face"]]
+        tx,ty = (0,1) if dx else (1,0)
+        targets[d["id"]] = {(d["x"]+i*tx+dx,d["y"]+i*ty+dy) for i in range(d["span"])}
+    pad_used = set()
+    for i,kind,cells in a.pads:
+        c = set(cells)
+        reached = set()
+        stack = list(c)[:1]
+        while stack:
+            p = stack.pop()
+            if p in reached:
+                continue
+            reached.add(p)
+            stack.extend((p[0]+dx,p[1]+dy) for dx,dy in SIDES if (p[0]+dx,p[1]+dy) in c-reached)
+        if (kind not in ("parking","loading") or not c or len(c) != len(cells) or reached != c
+                or c & (occupied | pools | pad_used) or any(not inside(p) for p in c)):
+            errors.append(f"Pad {i} must be connected, clear and disjoint.")
+        pad_used.update(c)
+        targets[i] = {(x+dx,y+dy) for x,y in c for dx,dy in SIDES} - c
+    linked = set()
+    used_ties = set()
+    for i,t,d,cells in a.routes:
+        if t not in ties or d not in targets:
+            errors.append(f"Route {i} has a missing tie or target.")
+            continue
+        if cells:
+            valid = (cells[0] == ties[t] and cells[-1] in targets[d]
+                     and all(inside(p) and p not in occupied | pools | pad_used for p in cells)
+                     and all(abs(p[0]-q[0])+abs(p[1]-q[1]) == 1 for p,q in zip(cells,cells[1:])))
+        else:
+            tie = next(r for r in a.ties if r[0] == t)
+            door = next((r for r in layout["doors"] if r["id"] == d), None)
+            valid = False
+            if door and tie[3] == door["face"]:
+                dx,dy = SIDES[door["face"]]
+                tx,ty = (0,1) if dx else (1,0)
+                valid = any((tie[1],tie[2]) == (door["x"]+j*tx, door["y"]+j*ty)
+                            for j in range(door["span"]))
+        if not valid:
+            errors.append(f"Route {i} must connect the tie to the target through clear adjacent bays.")
+        else:
+            linked.add(d)
+            used_ties.add(t)
+    if any(not inside(p) or p in occupied | pools for p in a.reserved_open):
+        errors.append("Reserved open bays must be clear and inside the lot.")
+
+    # Non-blocking verdict: "road absent" for an otherwise valid door/pad, a tie with no path,
+    # an approach that stands on a built or wet bay, and the usable bay count of each service area.
+    blocked = []
+    for d in layout["doors"]:
+        dx,dy = SIDES[d["face"]]
+        tx,ty = (0,1) if dx else (1,0)
+        approach = {(d["x"]+i*tx+dx, d["y"]+i*ty+dy) for i in range(d["span"])}
+        if any(inside(p) and p in occupied | pools for p in approach):
+            blocked.append(d["id"])
+    door_ids = [r[0] for r in a.doors]
+    pad_ids = [r[0] for r in a.pads]
+    tie_ids = [r[0] for r in a.ties]
+    status = dict(
+        connected_doors=sorted(d for d in door_ids if d in linked),
+        unconnected_doors=sorted(d for d in door_ids if d not in linked),
+        connected_pads=sorted(d for d in pad_ids if d in linked),
+        unconnected_pads=sorted(d for d in pad_ids if d not in linked),
+        unused_ties=sorted(t for t in tie_ids if t not in used_ties),
+        blocked_doors=blocked,
+        pads=[dict(id=i, kind=k, bays=len(cells)) for i,k,cells in a.pads],
+        reserved_open=[list(p) for p in a.reserved_open],
+    )
+    return errors, status
+
+
+def access_problems(study):
+    """Blocking access geometry errors. Road connectivity is a separate, non-blocking verdict."""
+    return _access_analysis(study)[0]
+
+
+def access_status(study):
+    """Non-blocking connectivity verdict: blocked/unconnected doors, unused ties, pad bay counts."""
+    return _access_analysis(study)[1]
+
+
 def _equipment_cells(study):
     if not study.equipment:
         return set()
@@ -41,6 +203,33 @@ def _equipment_cells(study):
             raise ValueError(f"Restore missing kit {pid} before changing the plan.")
         occupied.update(study_equipment.cells(pieces[pid], x, y, turn))
     return occupied
+
+
+def access_cells(access):
+    if access is None:
+        return set()
+    cells = {(x,y) for _,x,y,_ in access.doors}
+    cells.update((x,y) for _,x,y,*_ in access.ties)
+    cells.update(access.reserved_open)
+    for row in (*access.routes, *access.pads):
+        cells.update(row[-1])
+    return cells
+
+
+def crop_access(access, inside, ox, oy):
+    if access is None:
+        return None
+    shift = lambda p: (p[0]-ox,p[1]-oy)
+    doors = tuple((i,x-ox,y-oy,f) for i,x,y,f in access.doors if inside(x,y))
+    ties = tuple((i,x-ox,y-oy,f,s,p) for i,x,y,f,s,p in access.ties if inside(x,y))
+    pads = tuple((i,k,tuple(map(shift,c))) for i,k,c in access.pads if all(inside(*p) for p in c))
+    targets = {r[0] for r in (*doors,*pads)}
+    tie_ids = {r[0] for r in ties}
+    routes = tuple((i,t,d,tuple(map(shift,c))) for i,t,d,c in access.routes
+                   if t in tie_ids and d in targets and all(inside(*p) for p in c))
+    return replace(access, doors=doors, ties=ties, pads=pads, routes=routes,
+                   primary_door_id=access.primary_door_id if access.primary_door_id in targets else "",
+                   reserved_open=tuple(shift(p) for p in access.reserved_open if inside(*p)))
 
 
 def origin_name(study):
@@ -55,6 +244,7 @@ def resize_lot(study, width, depth):
     old = study.heights()
     result = replace(study, width=width, depth=depth, shape="Custom", shape_name=origin_name(study), edits=_rows(old))
     occupied = set(old) | _equipment_cells(study)
+    occupied.update(access_cells(study.access))
     if study.primary_door is not None:
         occupied.add(study.primary_door)
     for layer in (study.features, study.zones, study.lights, study.finishes, study.wall_finishes, study.doors or ()):
@@ -103,6 +293,16 @@ def lot_clips(study, width, depth, ox=0, oy=0):
     heights = study.heights()
     rows = [dict(kind="bay", x=x, y=y, label=f"{h} floors", cells=[(x, y)])
             for (x, y), h in heights.items() if out(x, y)]
+    if study.access is not None:
+        a = study.access
+        for kind, objects in (("road tie", [((x,y),) for _,x,y,*_ in a.ties]),
+                              ("access path", [r[-1] for r in a.routes]),
+                              ("service area", [r[-1] for r in a.pads]),
+                              ("reserved open", [((x,y),) for x,y in a.reserved_open])):
+            for cells in objects:
+                if cells and any(out(*p) for p in cells):
+                    x,y = cells[0]
+                    rows.append(dict(kind=kind,x=x,y=y,label=kind,cells=list(cells)))
     lost = _clipped_pieces(study, width, depth, ox, oy)
     rows += [dict(kind="equipment", x=x, y=y, label=study_equipment.piece_label(pid), cells=span)
              for (x, y, pid), span in sorted(lost.items())]
@@ -175,6 +375,7 @@ def crop_lot(study, width, depth, ox=0, oy=0):
     door = (door[0] - ox, door[1] - oy) if door is not None and inside(*door) else None
     trimmed = replace(study, width=min(width, study.width - ox), depth=min(depth, study.depth - oy),
                       shape="Custom", shape_name=origin_name(study), edits=_rows(heights), primary_door=door,
+                      access=crop_access(study.access, inside, ox, oy),
                       doors=None if study.doors is None else keep(study.doors),
                       features=keep(study.features), zones=keep(study.zones), lights=keep(study.lights),
                       yard=keep(study.yard), wall_finishes=keep(study.wall_finishes),
@@ -265,6 +466,8 @@ def edit_door(study, x, y, *, remove=False, face=None, move_from=None):
     if remove:
         if point not in doors:
             return study
+        if face is not None and face != doors[point]:
+            raise ValueError("Choose the wall face containing the entrance to remove it.")
         doors.pop(point)
         if primary == point:
             primary = None
@@ -292,11 +495,25 @@ def edit_door(study, x, y, *, remove=False, face=None, move_from=None):
         if move_from is not None:
             doors.pop(move_from)
             if primary == move_from:
-                primary = point if _street_frontage(heights, point, face) else None
+                primary = point if study.access is not None or _street_frontage(heights, point, face) else None
         doors[point] = face
-        if primary == point and not _street_frontage(heights, point, face):
+        if primary == point and study.access is None and not _street_frontage(heights, point, face):
             primary = None
-    return replace(study, doors=_rows(doors), primary_door=primary,
+    access = study.access
+    if access is not None:
+        rows = list(access.doors)
+        old = next((r for r in rows if r[1:3] == (move_from if move_from is not None else point)), None)
+        if remove:
+            if old:
+                rows.remove(old)
+                access = replace(access, routes=tuple(r for r in access.routes if r[2] != old[0]),
+                                 primary_door_id="" if access.primary_door_id == old[0] else access.primary_door_id)
+        elif old:
+            rows[rows.index(old)] = (old[0], x, y, doors[point])
+        else:
+            rows.append((access_id("door"), x, y, doors[point]))
+        access = replace(access, doors=tuple(rows))
+    return replace(study, doors=_rows(doors), primary_door=primary, access=access,
                    features=tuple(row for row in study.features if row[2] != "Door"))
 
 
@@ -348,7 +565,7 @@ def paint_bay(study, x, y, brush, remove=False, turn=0, finish=None):
             features.pop(point,None)
             study = replace(study,lights=tuple(r for r in study.lights if (r[0],r[1]) != point))
             if study.doors is not None:
-                study = replace(study, doors=tuple(r for r in study.doors if r[:2] != point))
+                study = edit_door(study, x, y, remove=True)
             if study.primary_door == point:
                 study = replace(study, primary_door=None)
         edits[point] = value
@@ -413,6 +630,77 @@ def inactive_edits(study):
     return rows
 
 
+@lru_cache(maxsize=16)
+def door_module_span(style):
+    module = DOOR_MODULES[style]
+    try:
+        catalog = json.loads((repo_root()/"assets/configs/buildings/_module_index.json").read_text(encoding="utf-8"))["entries"]
+        return int(next(r for r in catalog if r["module_id"] == module)["grid_units"][0])
+    except (OSError, ValueError, TypeError, IndexError, KeyError, StopIteration):
+        return None
+
+
+def door_spans(study, span):
+    """Allocate complete exposed wall spans, keeping each authored anchor in its span."""
+    heights = study.heights()
+    entries = entrance_sides(heights, asdict(study))
+    reserved, spans, blocked = set(), {}, []
+    equipment = _equipment_cells(study)
+    yard = {(x, y): fill for x, y, fill in study.yard}
+    order = sorted(entries, key=lambda p: (p != study.primary_door, p[1], p[0], entries[p]))
+    for point in order:
+        x, y = point
+        face = entries[point]
+        dx, dy = SIDES[face]
+        tx, ty = -dy, dx
+        candidates = []
+        for offset in range(span):
+            cells = tuple((x+(i-offset)*tx, y+(i-offset)*ty) for i in range(span))
+            if all(p in heights and (p[0]+dx, p[1]+dy) not in heights
+                   and (p, face) not in reserved
+                   and (p == point or entries.get(p) != face)
+                   and (p[0]+dx, p[1]+dy) not in equipment
+                   and yard.get((p[0]+dx, p[1]+dy), study.courtyard) != "Pool"
+                   for p in cells):
+                candidates.append((abs(2*offset-(span-1)), min(cells), cells))
+        if not candidates:
+            blocked.append(point)
+            continue
+        cells = min(candidates)[2]
+        spans[point] = cells
+        reserved.update((p, face) for p in cells)
+    return spans, blocked
+
+
+def door_edit_preview(study, x, y, *, face=None, remove=False, move_from=None):
+    """Return the proposed immutable draft, span cells and refusal reason for a gesture."""
+    try:
+        span = door_module_span(study.door)
+        if span is None or span < 1:
+            raise ValueError("The production door width is unavailable.")
+        if not remove and move_from is None and face is not None:
+            entries = entrance_sides(study.heights(), asdict(study))
+            spans, _ = door_spans(study, span)
+            if any((x, y) in cells and entries[anchor] == face and anchor != (x, y)
+                   for anchor, cells in spans.items()):
+                return None, (), "That wall span already contains an entrance."
+        candidate = edit_door(study, x, y, face=face, remove=remove, move_from=move_from)
+        spans, blocked = door_spans(candidate, span)
+        if not remove:
+            old_spans, _ = door_spans(study, span)
+            newly_blocked = [p for p in blocked if p == (x, y) or p in old_spans]
+            if newly_blocked:
+                p = newly_blocked[0]
+                actual_face = entrance_sides(candidate.heights(), asdict(candidate))[(x, y)]
+                dx, dy = SIDES[actual_face]
+                start = (span - 1) // 2
+                ghost = tuple((x+(i-start)*-dy, y+(i-start)*dx) for i in range(span))
+                return None, ghost, f"Insufficient clear wall or approach at bay {p[0]+1},{p[1]+1} for {span} bays."
+        return candidate, spans.get((x, y), ()), None
+    except ValueError as exc:
+        return None, (), str(exc)
+
+
 def entrance_review(study):
     """Check contiguous exposed ground bays against the real production door span."""
     heights = study.heights()
@@ -430,17 +718,9 @@ def entrance_review(study):
         review.update(span=span, job=row["job_id"], available=(repo_root()/row["glb"]).is_file())
     except (OSError, ValueError, TypeError, IndexError, KeyError, StopIteration):
         return review
-    for (x,y),face in sorted(entries.items()):
-        dx,dy = SIDES[face]
-        length = 1
-        for sign in (-1,1):
-            for i in range(1,span):
-                p = (x+sign*i*dy,y-sign*i*dx)
-                if p not in heights or p in entries or (p[0]+dx,p[1]+dy) in heights:
-                    break
-                length += 1
-        if length < span:
-            review["blocked"].append([x,y])
+    spans, blocked = door_spans(study, span)
+    review["spans"] = [{"anchor": list(p), "cells": [list(c) for c in cells]} for p, cells in spans.items()]
+    review["blocked"] = [list(p) for p in blocked]
     return review
 
 
@@ -645,8 +925,16 @@ def export_plan(study, out):
                                 row="4 * floor + face", faces=["east","south","west","north"],
                                 lamp_row=rows, column="cells[].column", color_space="linear"))
     yard = export_yard(study, layout["inactive"])
+    if study.access is not None:
+        layout["access"] = access_layout(study)
+        errors, status = _access_analysis(study)
+        layout["access_errors"] = errors
+        layout["access_status"] = status
     if yard is not None:
         layout["yard"] = yard
+    wall = wall_section_rows(study)
+    if wall is not None:
+        layout["wall_sections"] = wall
     (out/"building_bays.json").write_text(json.dumps(layout,indent=2),encoding="utf-8")
     return dict(layout="building_bays.json",emission=maps)
 

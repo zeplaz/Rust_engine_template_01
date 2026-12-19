@@ -115,16 +115,19 @@ def _courts(occupied: set, x0: int, y0: int, x1: int, y1: int) -> set:
 
 
 def compute_extent(lot: tuple[int, int], built: Iterable, equipment_cells: Iterable = (),
-                   entrances: dict | None = None, yard: Iterable = ()) -> ExportExtent:
+                   entrances: dict | None = None, yard: Iterable = (), access_cells: Iterable = ()) -> ExportExtent:
     """Canonical extent from lot-space layers. ``entrances`` maps built bay -> face (0..3)."""
     built = {tuple(p) for p in built}
     if not built:
         raise ValueError("limit.masks: the plan has no occupied bay")
     occupied = built | {tuple(p) for p in equipment_cells}
-    xs, ys = [p[0] for p in occupied], [p[1] for p in occupied]
+    bounds = occupied | {tuple(p) for p in access_cells}
+    xs, ys = [p[0] for p in bounds], [p[1] for p in bounds]
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-    occ_w, occ_d = x1 - x0 + 1, y1 - y0 + 1
-    tiles = (_ceil_tiles(occ_w), _ceil_tiles(occ_d))
+    bound_w, bound_d = x1 - x0 + 1, y1 - y0 + 1
+    occ_w = max(p[0] for p in occupied) - min(p[0] for p in occupied) + 1
+    occ_d = max(p[1] for p in occupied) - min(p[1] for p in occupied) + 1
+    tiles = (_ceil_tiles(bound_w), _ceil_tiles(bound_d))
     size = (tiles[0] * BAYS_PER_TILE, tiles[1] * BAYS_PER_TILE)
     origin = (x0, y1 + 1 - size[1])
     canon = lambda p: (p[0] - origin[0], p[1] - origin[1])
@@ -162,7 +165,7 @@ def compute_extent(lot: tuple[int, int], built: Iterable, equipment_cells: Itera
     street = max(p[1] for p in built)
     beyond = sorted((canon(p) for p in occupied if p[1] > street), key=lambda p: (p[1], p[0]))
     return ExportExtent(lot=tuple(lot), origin=origin, occupied_size=(occ_w, occ_d), size=size,
-                        padding=dict(x_far=size[0] - occ_w, y_rear=size[1] - occ_d), tiles=tiles,
+                        padding=dict(x_far=size[0] - bound_w, y_rear=size[1] - bound_d), tiles=tiles,
                         mask=tuple(mask), occupied=frozenset(occ_c), built=frozenset(canon(p) for p in built),
                         reserved=reserved, outside=outside, street_row=street - origin[1],
                         mixed_tiles=tuple(mixed), empty_tiles=tuple(empty), interior_empty_tiles=tuple(interior),
@@ -194,7 +197,27 @@ def extent_from_layout(layout: dict, pieces: dict | None = None) -> ExportExtent
     equipment = [cell for row in layout.get("equipment") or () for cell in _piece_cells(pieces, row)]
     entrances = {(c["x"], c["y"]): c["entrance_face"] for c in layout["cells"] if c.get("entrance_face") is not None}
     yard = [(x, y) for x, y, fill in (layout.get("yard") or {}).get("cells", ()) if fill != "ground"]
-    return compute_extent((layout["width"], layout["depth"]), built, equipment, entrances, yard)
+    return compute_extent((layout["width"], layout["depth"]), built, equipment, entrances, yard,
+                          access_extent_cells(layout.get("access")))
+
+
+def access_extent_cells(access):
+    if not access:
+        return ()
+    cells = {tuple(p) for p in access["reserved_open"]}
+    for row in (*access["routes"], *access["pads"]):
+        cells.update(tuple(p) for p in row["cells"])
+    for d in access["doors"]:
+        dx, dy = SIDES[d["face"]]
+        tx, ty = (0, 1) if dx else (1, 0)
+        cells.update((d["x"] + i*tx + dx, d["y"] + i*ty + dy) for i in range(d["span"]))
+    for t in access["ties"]:
+        # Only the on-lot anchor bay belongs in the extent. The outward bay faces the road and
+        # lies off the lot (a valid tie always has ``x+dx, y+dy`` outside the lot), so adding it
+        # would shift the canonical origin off a tile boundary and smear an adjacent open
+        # courtyard onto mixed tiles. The engine derives the road-side bay from the anchor + face.
+        cells.add((t["x"], t["y"]))
+    return cells
 
 
 def extent_from_study(study) -> ExportExtent:
@@ -203,7 +226,7 @@ def extent_from_study(study) -> ExportExtent:
     from . import study_equipment
     from .design_study import yard_fills
     from .study_geometry import entrance_sides
-    from .study_plan import PROP_MODULES
+    from .study_plan import PROP_MODULES, access_layout
 
     heights = study.heights()
     _, pieces = study_equipment.library()
@@ -211,7 +234,7 @@ def extent_from_study(study) -> ExportExtent:
     equipment = [cell for row in rows for cell in _piece_cells(pieces, row)]
     entrances = entrance_sides(heights, asdict(study))
     return compute_extent((study.width, study.depth), heights, equipment, entrances,
-                          yard_fills(study, heights))
+                          yard_fills(study, heights), access_extent_cells(access_layout(study)))
 
 
 # ---- canonical package ------------------------------------------------------------------------
@@ -230,11 +253,24 @@ def canonical_layout(layout: dict, extent: ExportExtent | None = None) -> tuple[
     out = copy.deepcopy(layout)
     dropped = []
     out["width"], out["depth"] = extent.size
+    access = out.get("access")
+    if access:
+        access["lot"][0] -= ox
+        access["lot"][1] -= oy
+        for row in (*access["doors"], *access["ties"]):
+            row["x"] -= ox
+            row["y"] -= oy
+        for row in (*access["routes"], *access["pads"]):
+            row["cells"] = [[x-ox, y-oy] for x, y in row["cells"]]
+        access["reserved_open"] = [[x-ox, y-oy] for x, y in access["reserved_open"]]
     for c in out["cells"]:
         c["x"] -= ox
         c["y"] -= oy
         c["local_tile"] = [c["x"] // BAYS_PER_TILE, c["y"] // BAYS_PER_TILE]
         c["bay_in_tile"] = [c["x"] % BAYS_PER_TILE, c["y"] % BAYS_PER_TILE]
+    for row in out.get("wall_sections") or ():
+        row["x"] -= ox
+        row["y"] -= oy
     inactive = []
     for row in out.get("inactive") or ():
         x, y = row[0] - ox, row[1] - oy
@@ -251,6 +287,9 @@ def canonical_layout(layout: dict, extent: ExportExtent | None = None) -> tuple[
                 review[key] = [[x - ox, y - oy] for x, y in review[key]]
         if review.get("primary"):
             review["primary"] = [review["primary"][0] - ox, review["primary"][1] - oy]
+        for row in review.get("spans", ()):
+            row["anchor"] = [row["anchor"][0]-ox, row["anchor"][1]-oy]
+            row["cells"] = [[x-ox,y-oy] for x,y in row["cells"]]
     for light in out.get("lights") or ():
         light["x"] -= ox
         light["y"] -= oy
@@ -444,10 +483,10 @@ SLOT_READERS = {
     "door": ("cells[].door_hint, entrance_review.span, frontage.json",
              "studio_entrance.rs DoorLayout::parse"),
     "equipment_finish": ("equipment[].material", "studio_package.rs parse_equipment (valid_finish_id)"),
-    "wall_surface": None,
-    "wall_opening": None,
-    "sign_text": None,
-    "sign_pixels": None,
+    "wall_surface": ("wall_sections[].material", "studio_package.rs parse_wall_sections (finish_albedo)"),
+    "wall_opening": ("wall_sections[].style", "studio_facade.rs draw_wall_style"),
+    "sign_text": ("wall_sections[].sign_ref", "studio_package.rs parse_wall_sections (baked sign reference)"),
+    "sign_pixels": ("wall_sections[].sign_ref", "studio_package.rs parse_wall_sections (baked sign reference)"),
 }
 _SLOT_PREVIEW = dict(wall_surface="local wall texture", wall_opening="window opening override",
                      sign_text="sign lettering", sign_pixels="sign pixel drawing")
@@ -475,8 +514,9 @@ def wall_finish_slots(rows: Iterable) -> list[dict]:
         where = dict(x=x, y=y, storey=z, face=FACE_NAMES[side])
         label = f"bay {x + 1},{y + 1} storey {z + 1} {FACE_NAMES[side]}"
         for slot in used:
-            out.append(dict(slot=slot, status="Studio-only", location=where, label=label,
-                            preview=_SLOT_PREVIEW[slot], export_key=None, reader=None))
+            key, reader = SLOT_READERS[slot]
+            out.append(dict(slot=slot, status="Reads", location=where, label=label,
+                            preview=_SLOT_PREVIEW[slot], export_key=key, reader=reader))
     return out
 
 
@@ -512,12 +552,104 @@ def studio_only_reason(rows: Iterable[dict], limit: int = 6) -> str:
             "Prepare a compatible copy (keeps this draft) and export the copy.")
 
 
+def _valid_finish_id(id) -> bool:
+    """``equipment_kits::valid_finish_id`` in Python: folder-safe, at most 64 chars."""
+    return (isinstance(id, str) and bool(id) and len(id) <= 64
+            and all(c.isascii() and (c.isalnum() or c == "_") for c in id))
+
+
+def wall_section_problems(layout: dict) -> list[dict]:
+    """Blocking problems in an ``artist_bays_v1`` ``wall_sections`` block, mirroring the Rust reader.
+
+    ``layout`` may be in lot or canonical coordinates (exposure is shift-invariant). The material's
+    albedo file is confirmed by the game reader at load, not here.
+    """
+    from .study_wall_finish import WINDOWS
+
+    rows = layout.get("wall_sections")
+    if rows is None:
+        return []
+    if not isinstance(rows, list):
+        return [_violation("wall_sections", "wall_sections must be a list", blocks=True)]
+    floors = {(c["x"], c["y"]): c.get("floors", 0) for c in layout.get("cells", ())}
+    if len(rows) > sum(4 * f for f in floors.values()):
+        return [_violation("wall_sections", "wall_sections has more rows than exposed faces", blocks=True)]
+    seen, problems = set(), []
+    allowed = {"x", "y", "storey", "face", "style", "material", "sign_ref"}
+    for i, row in enumerate(rows):
+        def bad(reason, at=None):
+            return _violation("wall_sections", f"row {i}: {reason}", at, blocks=True)
+        if not isinstance(row, dict):
+            problems.append(bad("not an object"))
+            continue
+        extra = set(row) - allowed
+        if extra:
+            problems.append(bad(f"unknown field {sorted(extra)[0]!r}"))
+            continue
+        key_fields = ("x", "y", "storey", "face")
+        if any(k not in row or not isinstance(row[k], int) or isinstance(row[k], bool) or row[k] < 0
+               for k in key_fields):
+            problems.append(bad("x, y, storey, face must be non-negative integers"))
+            continue
+        x, y, z, side = (row[k] for k in key_fields)
+        key = (x, y, z, side)
+        if side >= 4:
+            problems.append(bad(f"face {side} is outside 0..3", [list(key)]))
+            continue
+        dx, dy = SIDES[side]
+        height = floors.get((x, y), 0)
+        if not height or not (z < height and z >= floors.get((x + dx, y + dy), 0)):
+            problems.append(bad(f"{list(key)} is not an exposed wall", [list(key)]))
+            continue
+        if "style" in row and row["style"] is not None and row["style"] not in WINDOWS:
+            problems.append(bad(f"invalid style {row['style']!r}", [list(key)]))
+            continue
+        if "material" in row and row["material"] is not None and not _valid_finish_id(row["material"]):
+            problems.append(bad(f"invalid material id {row['material']!r}", [list(key)]))
+            continue
+        if "sign_ref" in row and row["sign_ref"] is not None:
+            sign = row["sign_ref"]
+            if not isinstance(sign, str) or not sign.strip() or len(sign) > 128:
+                problems.append(bad("invalid sign reference", [list(key)]))
+                continue
+        if key in seen:
+            problems.append(bad(f"duplicate wall {list(key)}", [list(key)]))
+            continue
+        seen.add(key)
+    return problems
+
+
+def wall_section_problems_for_study(study) -> list[dict]:
+    """Blocking wall-finish problems for a Study: orphaned faces and unknown materials."""
+    if not study.wall_finishes:
+        return []
+    from .study_wall_finish import faces, material_id
+
+    live = faces(study)
+    problems = []
+    for x, y, z, side, finish in study.wall_finishes:
+        if (x, y, z, side) not in live:
+            problems.append(_violation("wall.orphaned",
+                f"Local wall finish at bay {x + 1},{y + 1} storey {z + 1} {FACE_NAMES[side]} "
+                f"no longer matches an exposed wall", [[x, y, z, side]], blocks=True, frame="bay"))
+        else:
+            try:
+                material_id(finish.surface)
+            except ValueError as exc:
+                problems.append(_violation("wall.material", str(exc), [[x, y, z, side]],
+                                           blocks=True, frame="bay"))
+    return problems
+
+
 def compatible_copy(study):
     """Explicit fallback: a copy without Studio-only slots, plus the list that was stripped.
 
-    The original draft is a frozen dataclass and stays unchanged.
+    The original draft is a frozen dataclass and stays unchanged. Wall finishes now export through
+    ``wall_sections``, so with no Studio-only slots the copy is the study itself.
     """
     stripped = studio_only(slot_trace(study))
+    if not stripped:
+        return study, stripped
     return replace(study, wall_finishes=()), stripped
 
 
@@ -534,12 +666,16 @@ def export_gate(study, *, base_catalog_id: str | None = None, known_rows=None) -
             issue["blocks_export"] = True
             limits["ok"] = False
             limits["reason"] = limits["reason"] or issue["reason"]
+    wall_problems = wall_section_problems_for_study(study)
     reason = studio_only_reason(trace) or limits["reason"]
+    if wall_problems and not reason:
+        reason = wall_problems[0]["reason"]
     try:
         extent = extent_from_study(study).to_dict()
     except ValueError:
         extent = None
-    return dict(enabled=not reason, reason=reason, studio_only=studio_only(trace), limits=limits, extent=extent)
+    return dict(enabled=not reason, reason=reason, studio_only=studio_only(trace), limits=limits,
+                extent=extent, wall_problems=wall_problems)
 
 
 def recipe_studio_only(recipe: dict) -> list[dict]:
@@ -553,4 +689,3 @@ def promotion_summary(extent: ExportExtent, notes: dict | None = None) -> dict:
     d = extent.to_dict()
     d["dropped"] = list((notes or {}).get("dropped", ()))
     return d
-

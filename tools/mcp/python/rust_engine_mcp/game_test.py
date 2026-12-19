@@ -93,6 +93,23 @@ def footprint_tiles(study):
     return (-(-study.width//BAYS_PER_TILE), -(-study.depth//BAYS_PER_TILE))
 
 
+def expected_plot_placement(package, tiles, quarter_turns):
+    width, depth = tiles
+    pad = (-package["depth"]) % BAYS_PER_TILE
+    bays = {(row["x"], row["y"]) for row in package["cells"]}
+    pieces = study_equipment.library()[1] if package.get("equipment") else {}
+    for row in package.get("equipment", []):
+        piece = pieces.get(row["piece_id"])
+        if piece is None:
+            bays.add((row["x"], row["y"]))
+        else:
+            bays.update(study_equipment.cells(piece, row["x"], row["y"], row["turn"]))
+    occupied = {(x // BAYS_PER_TILE, (y + pad) // BAYS_PER_TILE) for x, y in bays}
+    mask = [int((x, y) in occupied) for y in range(depth) for x in range(width)]
+    geometry = study_export_extent.rotated_tiles(mask, quarter_turns, tiles)
+    return dict(quarter_turns=geometry["turns"], occupied_tiles=geometry["tiles"])
+
+
 def plot_slots(footprint, side=PLOT_SIDE):
     """Slot origins (x, z) in the order used by studio_plot::plot_slots."""
     w, d = max(1, footprint[0]), max(1, footprint[1])
@@ -111,9 +128,9 @@ def plot_slots(footprint, side=PLOT_SIDE):
     return []
 
 
-def capture_focus(study, quarter_turns=0, close=False):
+def capture_focus(study, quarter_turns=0, close=False, *, tiles=None):
     """Centre the capture on both plot rows and leave room for power feeds."""
-    w, d = footprint_tiles(study)
+    w, d = tiles if tiles is not None else footprint_tiles(study)
     if quarter_turns % 2:
         w, d = d, w
     slots = plot_slots((w, d))
@@ -302,10 +319,18 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
         indent=2), encoding="utf-8")
     linked = study.catalog_id if study.catalog_id in catalog_rows() else None
     export_plan(study, out)
-    package_bytes = (out/"building_bays.json").read_bytes()
+    package_path = out/"building_bays.json"
+    package_bytes = package_path.read_bytes()
     package = json.loads(package_bytes)
+    tiles = footprint_tiles(study)
+    if "access" in package:
+        package_extent = study_export_extent.extent_from_layout(package)
+        package, _ = study_export_extent.canonical_layout(package, package_extent)
+        package_bytes = json.dumps(package, indent=2).encode("utf-8")
+        package_path.write_bytes(package_bytes)
+        tiles = package_extent.tiles
     generate_maps(study.surface, size=256)["albedo"].save(out/"albedo.png")
-    plot = dict(catalog_id=linked, footprint=list(footprint_tiles(study)))
+    plot = dict(catalog_id=linked, footprint=list(tiles))
     if time_of_day_secs is None:
         time_of_day_secs = LIGHT_TIMES.get(study.sky)
     if light_percent != 100:
@@ -317,7 +342,7 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
     if strike:
         plot["strike"] = strike
     (out/"studio_plot.json").write_text(json.dumps(plot), encoding="utf-8")
-    focus = capture_focus(study, quarter_turns, close)
+    focus = capture_focus(study, quarter_turns, close, tiles=tiles)
     if focus:
         (out/"capture_focus.txt").write_text(focus, encoding="utf-8")
     else:
@@ -327,6 +352,17 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
                     package_hash=hashlib.sha256(package_bytes).hexdigest(),
                     equipment_exported=len(package.get("equipment", [])),
                     equipment_rejected=package.get("equipment_review", []), isolated=isolated)
+    if linked:
+        expected["placement"] = expected_plot_placement(package, plot["footprint"], quarter_turns)
+        # A bare catalog id resolves to itself at revision 1 (building_definitions::resolve_placement
+        # returns the id unchanged when no variant pin matches). The placement comparison below flags
+        # any derived profile or revision the engine committed instead.
+        expected["placement"]["catalog_id"] = linked
+        expected["placement"]["revision"] = 1
+        if "access" in package:
+            expected["placement"]["authored_access"] = {
+                kind: len(package["access"][kind]) for kind in ("doors", "ties", "routes", "pads")
+            }
     (out/"expected.json").write_text(json.dumps(expected), encoding="utf-8")
     return out, expected
 
@@ -463,10 +499,38 @@ def dump_findings(data, expected, folder):
     findings = []
     catalog_id = expected.get("catalog_id")
     package = data.get("studio_package", {}).get(catalog_id, {}) if catalog_id else {}
-    bay_mesh = package.get("cells") == "read" and package.get("package") != "fallback"
-    storeys = (authored_storeys(folder) or expected.get("floors_max")) if bay_mesh else None
     pres = data.get("presentation", {})
     got = {k: pres.get(f"massing_{k}", {}).get("max", 0) for k in ("columns", "floors_max", "studio_override")}
+
+    # Committed Studio placements for this catalog id, matched against what prepare() requested.
+    # ``cells == "read"`` is a loader-read inference: it only proves bay parity once a committed
+    # site reproduces the requested mask, pose, variant and revision.
+    declared = expected.get("placement")
+    reported = data.get("studio_placements")
+    placements = []
+    if catalog_id and isinstance(reported, list):
+        placements = [row for row in reported if isinstance(row, dict) and row.get("package_id") == catalog_id]
+
+    def placement_matches(row):
+        """True when a reported site reproduces the requested mask, pose, variant and revision."""
+        if not declared:
+            return False
+        x, z = row["origin"]
+        actual = sorted((tx - x, tz - z) for tx, tz in row["occupied_tiles"])
+        if actual != sorted(map(tuple, declared["occupied_tiles"])):
+            return False
+        if row["quarter_turns"] != declared["quarter_turns"] or row["mirror_x"] is not False:
+            return False
+        if "catalog_id" in declared and row.get("catalog_id") != declared["catalog_id"]:
+            return False
+        if "revision" in declared and row.get("revision") != declared["revision"]:
+            return False
+        return True
+
+    matched = any(placement_matches(row) for row in placements)
+
+    bay_mesh = package.get("cells") == "read" and package.get("package") != "fallback"
+    storeys = (authored_storeys(folder) or expected.get("floors_max")) if bay_mesh else None
     if not got["studio_override"]:
         findings.append(dict(status=ERROR, name="Design not loaded",
                              detail="The engine ignored the design's massing file (studio override stayed off)"))
@@ -477,6 +541,10 @@ def dump_findings(data, expected, folder):
         findings.append(dict(status=ERROR, name="Height",
                              detail=f"Engine's tallest column is {int(got['floors_max'])} floors; "
                                     f"the design asks for {expected['floors_max']}"))
+    elif bay_mesh and not matched:
+        findings.append(dict(status=NOT_IN_DUMP, name="Height",
+                             detail=f"{catalog_id} reports package bay cells, but no committed placement "
+                                    f"measured the bay mesh"))
     elif storeys:
         findings.append(dict(status=READS, name="Height",
                              detail=f"{catalog_id} is drawn by the package bay mesh per 4 m bay, up to "
@@ -498,9 +566,44 @@ def dump_findings(data, expected, folder):
             statuses = dict(read=READS, ignored=MISSING, fallback=PARTLY)
             for field, label in names.items():
                 state = package.get(field)
-                if state in statuses:
-                    fields[field] = state
+                if state not in statuses:
+                    continue
+                fields[field] = state
+                if field == "cells" and state == "read" and not matched:
+                    findings.append(dict(status=NOT_IN_DUMP, name=label,
+                                         detail=f"{catalog_id} · cells read in the loader, but no committed "
+                                                f"placement measured the bays"))
+                else:
                     findings.append(dict(status=statuses[state], name=label, detail=f"{catalog_id} · {state}"))
+    if declared and not placements:
+        detail = (f"No committed site reported for {catalog_id}" if isinstance(reported, list)
+                  else "Capture has no committed Studio placement measurements")
+        findings.append(dict(status=NOT_IN_DUMP, name="Studio placement", detail=detail))
+    elif declared:
+        expected_tiles = sorted(map(tuple, declared["occupied_tiles"]))
+        for row in placements:
+            x, z = row["origin"]
+            actual = sorted((tx - x, tz - z) for tx, tz in row["occupied_tiles"])
+            matches = placement_matches(row)
+            detail = (f"Site {row['site_id']} at ({x}, {z}), {row['catalog_id']} revision {row['revision']}, "
+                      f"turns {row['quarter_turns']}, mirror {row['mirror_x']}, {len(actual)} occupied tiles")
+            if not matches:
+                parts = [f"Expected turns {declared['quarter_turns']} without mirroring"]
+                if "catalog_id" in declared and row.get("catalog_id") != declared["catalog_id"]:
+                    parts.append(f"variant {declared['catalog_id']}, reported {row.get('catalog_id')}")
+                if "revision" in declared and row.get("revision") != declared["revision"]:
+                    parts.append(f"revision {declared['revision']}, reported {row.get('revision')}")
+                missing = sorted(set(expected_tiles) - set(actual))
+                extra_tiles = sorted(set(actual) - set(expected_tiles))
+                if missing or extra_tiles:
+                    parts.append(f"missing local tiles {missing}, unexpected local tiles {extra_tiles}")
+                detail += ". " + "; ".join(parts) + "."
+            findings.append(dict(status=READS if matches else ERROR, name="Studio placement", detail=detail))
+            if "authored_access" in declared:
+                measured = row.get("authored_access")
+                requested = declared["authored_access"]
+                findings.append(dict(status=READS if measured == requested else ERROR, name="Studio access geometry",
+                                     detail=f"Site {row['site_id']} attached {measured}; the package asked for {requested}"))
     if "equipment_exported" in expected:
         exported = expected["equipment_exported"]
         rejected = expected.get("equipment_rejected", [])
@@ -533,7 +636,8 @@ def dump_findings(data, expected, folder):
                     and 0 <= operations["tick"] - sample["tick"] <= sample["ticks"]
                     and isinstance(sample.get("produced_by_tag"), dict)):
                 samples.append(sample)
-    return findings, dict(operations=samples, package_storeys=storeys, clock=reading, package_fields=fields,
+    return findings, dict(operations=samples, placements=placements, package_storeys=storeys,
+                          clock=reading, package_fields=fields,
                           clock_requested=None if requested is None else clock_text(requested))
 
 

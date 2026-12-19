@@ -1,5 +1,5 @@
 """Replayable Studio concept studies. These never write an assembly or a registry."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 import math
 from pathlib import Path
@@ -25,6 +25,17 @@ SKIES = ("Day", "Dusk", "Night")
 # What fills an open bay inside the design grid (courtyards, gaps). Ground draws nothing: terrain shows.
 # The engine draws these as a look only. A pool has no water simulation.
 YARD_FILLS = ("Ground", "Grass", "Paved", "Trees", "Pool")
+
+
+@dataclass(frozen=True)
+class StudyAccess:
+    # Coordinates remain in editable lot space until canonical export.
+    doors: tuple = ()  # (id, x, y, face) at the existing door anchor
+    primary_door_id: str = ""
+    ties: tuple = ()  # (id, x, y, face, service, primary)
+    routes: tuple = ()  # (id, tie_id, target_id, cells)
+    pads: tuple = ()  # (id, kind, cells)
+    reserved_open: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -56,6 +67,9 @@ class Study:
     edits: tuple[tuple[int, int, int], ...] = ()
     # Game catalog row this design is for (file stem under assets/configs/buildings).
     catalog_id: str = ""
+    # Studio design id this draft was forked from (CAT-5 records it on *Save copy* / *Copy into a
+    # new design*; "" = an original, unforked design). Persists through save/load like any rule.
+    forked_from: str = ""
     # Authored lights: (x, y, kind, colour, behaviour, pulse_chz, irregularity_pct, when).
     lights: tuple[tuple, ...] = ()
     # Fill for every open bay inside the grid, and per-bay overrides (x, y, fill).
@@ -75,6 +89,7 @@ class Study:
     instance_finishes: tuple[tuple[str, str], ...] = ()
     # Local (x, y, face). None keeps legacy automatic entrances, while () explicitly has none.
     doors: tuple[tuple[int, int, int], ...] | None = None
+    access: StudyAccess | None = None
 
     def __post_init__(self):
         seen_walls = set()
@@ -162,6 +177,11 @@ class Study:
         if not result:
             raise ValueError("Keep at least one occupied bay")
         return result
+
+    def fork(self, *, from_id: str = "") -> "Study":
+        """A forked draft recording its lineage. CAT-5's *Save copy* / *Copy into a new design*
+        call this; ``from_id`` names the design this copy came from (a Studio design id)."""
+        return replace(self, forked_from=from_id)
 
 
 def yard_fills(study, heights=None):
@@ -1025,6 +1045,15 @@ def read_project(path: Path):
         rules["primary_door"] = tuple(rules["primary_door"])
     if rules.get("doors") is not None:
         rules["doors"] = tuple(tuple(row) for row in rules["doors"])
+    if rules.get("access") is not None:
+        a = rules["access"]
+        rules["access"] = StudyAccess(
+            doors=tuple(tuple(r) for r in a.get("doors", ())),
+            primary_door_id=a.get("primary_door_id", ""),
+            ties=tuple(tuple(r) for r in a.get("ties", ())),
+            routes=tuple((i,t,d,tuple(tuple(p) for p in cells)) for i,t,d,cells in a.get("routes", ())),
+            pads=tuple((i,k,tuple(tuple(p) for p in cells)) for i,k,cells in a.get("pads", ())),
+            reserved_open=tuple(tuple(p) for p in a.get("reserved_open", ())))
     rules["lights"] = tuple(upgrade_light(row) for row in rules["lights"])
     rules = migrate_lamps(rules)
     study = Study(**rules)

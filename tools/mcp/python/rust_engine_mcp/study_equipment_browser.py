@@ -7,6 +7,8 @@ as zero.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 from . import study_equipment as se
 from .study_instances import finish_of, index_of_id, instances, row_of
 
@@ -58,6 +60,40 @@ def missing_dependencies(study, pid: str, *, recipe=None, installed=None) -> lis
     for kind in sorted({p["kind"] for p in piece.get("ports", [])} - others):
         out.append(f"no {kind} partner installed")
     return out
+
+
+def variant_dependencies(study, piece: dict, *, recipe=None, iid=None) -> dict:
+    """Show the draft variant's inherited recipe slot and required installed partners."""
+    original = piece.get("studio_variant_of", piece["piece_id"])
+    slot = _slots(recipe).get(original)
+    installed = _installed(study)
+    if iid is not None and (row := row_of(study, iid)):
+        installed[row[2]] -= 1
+        if not installed[row[2]]:
+            del installed[row[2]]
+    pieces = se.library()[1]
+    partner_kinds = {port["kind"] for pid in installed if pid in pieces
+                     for port in pieces[pid].get("ports", [])}
+    required = [unit["name"] for unit in recipe["required"]
+                if not set(installed).intersection(unit["pieces"])] if slot and slot[0] == "Optional" else []
+    unconnected = sorted({p["kind"] for p in piece.get("ports", [])} - partner_kinds)
+    return dict(slot=slot, missing=[*(f"required stage {name}" for name in required),
+                                    *(f"no {kind} partner installed" for kind in unconnected)])
+
+
+def variant_placement_problem(study, iid: str, piece: dict, x: int, y: int, turn: int):
+    """Check a provisional replacement without overriding other users of its source model."""
+    index = index_of_id(study, iid)
+    if index is None:
+        return "The selected equipment instance is unavailable."
+    layout = se.PlacementLayout.from_study(study)
+    # A temporary layout key must never shadow an installed model or an existing kit.
+    pid = piece["piece_id"] + "__preview"
+    while pid in layout.pieces:
+        pid += "_"
+    layout = replace(layout, pieces={**layout.pieces, pid: piece})
+    problem = se.placement_problem(study, x, y, pid, turn, skip_index=index, layout=layout)
+    return problem.replace(se.piece_label(pid), se.piece_label(piece["piece_id"])) if problem else None
 
 
 def card(study, pid: str, *, recipe=None, installed=None) -> dict:

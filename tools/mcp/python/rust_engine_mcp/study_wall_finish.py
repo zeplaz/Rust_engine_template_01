@@ -1,6 +1,7 @@
 """Local facade studies. Face IDs stay in model coordinates, independent of camera yaw."""
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+import hashlib
 import json
 
 from PIL import Image, ImageDraw, ImageFont
@@ -158,3 +159,64 @@ def orphan_note(study, limit=4):
     more = f" and {len(rows) - limit} more" if len(rows) > limit else ""
     return (f"{len(rows)} local wall finish{'es' if len(rows) != 1 else ''} no longer "
             f"match a wall: {where}{more}. Restore the wall or reset them.")
+
+
+# ---- game export (ART-WALL-WRITE) ---------------------------------------------------------------
+
+# Studio surface material -> engine finish profile id (assets/materials/textures/<id>/albedo.png).
+# The game reader (studio_package.rs parse_wall_sections -> finish_albedo) accepts only these
+# folder-safe ids; the albedo itself lives in the engine's material tree, not in the Studio draft.
+SURFACE_PROFILES = {
+    "Kiln brick": "brick_red_01",
+    "Limestone": "concrete_grey_01",
+    "Cast concrete": "concrete_shell_01",
+    "Oak boards": "wood_plank_01",
+    "Painted steel": "steel_panel_01",
+    "Bare alloy": "galvanized_steel_01",
+}
+
+
+def material_id(surface: Surface) -> str:
+    """Engine finish profile id for a Studio surface material, or raise for an unknown one."""
+    if surface.material not in SURFACE_PROFILES:
+        raise ValueError(f"Wall material {surface.material!r} has no engine finish profile")
+    return SURFACE_PROFILES[surface.material]
+
+
+def sign_reference(finish: Finish) -> str | None:
+    """Stable baked sign atlas reference for a Finish, or None when it carries no sign.
+
+    The Studio bakes the sign (text plus the 16 x 8 pixel grid) into one deterministic atlas id;
+    the game applies that reference, never a runtime font.
+    """
+    if not (finish.sign or finish.pixels):
+        return None
+    payload = f"{finish.sign}\x00{','.join(map(str, finish.pixels))}".encode("ascii")
+    return "sign_" + hashlib.sha1(payload).hexdigest()
+
+
+def wall_section_rows(study):
+    """The ``wall_sections`` block for a Studio draft (lot coordinates), or None when empty.
+
+    One row per local wall finish: canonical (x, y, storey, face) key, ``style`` from
+    ``Finish.window``, the engine material id, and a baked ``sign_ref`` when the finish carries a
+    sign. An orphaned face or an unknown material raises ValueError, so an invalid explicit row
+    blocks export instead of silently disappearing.
+    """
+    if not study.wall_finishes:
+        return None
+    live = faces(study)
+    rows = []
+    for x, y, z, side, finish in study.wall_finishes:
+        if (x, y, z, side) not in live:
+            raise ValueError(f"Local wall finish at bay {x + 1},{y + 1} storey {z + 1} "
+                             f"{SIDES[side]} no longer matches an exposed wall")
+        row = dict(x=x, y=y, storey=z, face=side)
+        if finish.window != "Inherited":
+            row["style"] = finish.window
+        row["material"] = material_id(finish.surface)
+        sign = sign_reference(finish)
+        if sign:
+            row["sign_ref"] = sign
+        rows.append(row)
+    return sorted(rows, key=lambda r: (r["x"], r["y"], r["storey"], r["face"]))
