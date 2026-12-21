@@ -81,87 +81,122 @@ impl Ord for EdgeDijkstraState {
 /// successors and predecessors, so a truck driving against an edge's stored direction could not
 /// turn onto a sibling edge at a junction — return trips found no road and went cross-country.)
 /// The path starts at `from` and ends arriving at `to`, so [`chain_edge_nodes`] always chains it.
-fn dijkstra_path_between_nodes(
+pub(super) fn dijkstra_path_between_nodes(
     ends: &HashMap<TransportEdgeId, (String, String)>,
     from: &str,
     to: &str,
-    mut edge_cost: impl FnMut(TransportEdgeId) -> f32,
+    edge_cost: impl FnMut(TransportEdgeId) -> f32,
 ) -> Option<Vec<TransportEdgeId>> {
-    let mut at_node: HashMap<&str, Vec<TransportEdgeId>> = HashMap::new();
-    for (id, (head, tail)) in ends {
-        at_node.entry(head.as_str()).or_default().push(*id);
-        if tail != head {
-            at_node.entry(tail.as_str()).or_default().push(*id);
-        }
-    }
-    for v in at_node.values_mut() {
-        v.sort_by_key(|id| id.0);
-    }
-    // Leaving `node` along `id`: the state exits at the edge's other end.
-    let leave = |id: TransportEdgeId, node: &str| -> Option<EdgeExit> {
-        let (head, tail) = ends.get(&id)?;
-        if tail == node {
-            Some(EdgeExit { edge: id, at_head: true })
-        } else if head == node {
-            Some(EdgeExit { edge: id, at_head: false })
-        } else {
-            None
-        }
-    };
-    let exit_node = |s: EdgeExit| -> Option<&str> {
-        ends.get(&s.edge).map(|(h, t)| if s.at_head { h.as_str() } else { t.as_str() })
-    };
-    let mut best: HashMap<EdgeExit, f32> = HashMap::new();
-    let mut parent: HashMap<EdgeExit, EdgeExit> = HashMap::new();
-    let mut heap = BinaryHeap::new();
-    let mut costs: HashMap<TransportEdgeId, f32> = HashMap::new();
-    let mut cost_of = |id: TransportEdgeId| *costs.entry(id).or_insert_with(|| edge_cost(id));
-    for &id in at_node.get(from).into_iter().flatten() {
-        let c = cost_of(id);
-        // Flooded / rubble edges cost infinity: they are walls, not just expensive.
-        let Some(s) = leave(id, from).filter(|_| c.is_finite()) else {
-            continue;
-        };
-        let c = c.max(1e-3);
-        if best.get(&s).is_none_or(|&b| c < b) {
-            best.insert(s, c);
-            heap.push(EdgeDijkstraState { cost: c, state: s });
-        }
-    }
-    let mut found: Option<EdgeExit> = None;
-    while let Some(EdgeDijkstraState { cost, state: cur }) = heap.pop() {
-        if best.get(&cur).is_some_and(|&b| cost > b + 1e-4) {
-            continue;
-        }
-        let Some(node) = exit_node(cur) else { continue };
-        if node == to {
-            found = Some(cur);
-            break;
-        }
-        for &next in at_node.get(node).into_iter().flatten() {
-            if next == cur.edge {
-                continue;
+    PreparedRouteGraph::new(ends).path_between_nodes(from, to, edge_cost)
+}
+
+/// Incidence prepared once per route request. Costs remain memoized per individual search.
+struct PreparedRouteGraph<'a> {
+    ends: &'a HashMap<TransportEdgeId, (String, String)>,
+    at_node: HashMap<&'a str, Vec<TransportEdgeId>>,
+}
+
+impl<'a> PreparedRouteGraph<'a> {
+    fn new(ends: &'a HashMap<TransportEdgeId, (String, String)>) -> Self {
+        let mut at_node: HashMap<&str, Vec<TransportEdgeId>> = HashMap::new();
+        for (id, (head, tail)) in ends {
+            at_node.entry(head.as_str()).or_default().push(*id);
+            if tail != head {
+                at_node.entry(tail.as_str()).or_default().push(*id);
             }
-            let step = cost_of(next);
-            let Some(ns) = leave(next, node).filter(|_| step.is_finite()) else {
+        }
+        for v in at_node.values_mut() {
+            v.sort_by_key(|id| id.0);
+        }
+        Self { ends, at_node }
+    }
+
+    fn path_between_tiles(
+        &self,
+        from: BuildSiteTile,
+        to: BuildSiteTile,
+        edge_cost: impl FnMut(TransportEdgeId) -> f32,
+    ) -> Option<Vec<TransportEdgeId>> {
+        if from == to {
+            return Some(Vec::new());
+        }
+        let path = self.path_between_nodes(&tile_node_key(from), &tile_node_key(to), edge_cost)?;
+        if path.is_empty() { None } else { Some(path) }
+    }
+
+    fn path_between_nodes(
+        &self,
+        from: &str,
+        to: &str,
+        mut edge_cost: impl FnMut(TransportEdgeId) -> f32,
+    ) -> Option<Vec<TransportEdgeId>> {
+        let Self { ends, at_node } = self;
+        // Leaving `node` along `id`: the state exits at the edge's other end.
+        let leave = |id: TransportEdgeId, node: &str| -> Option<EdgeExit> {
+            let (head, tail) = ends.get(&id)?;
+            if tail == node {
+                Some(EdgeExit { edge: id, at_head: true })
+            } else if head == node {
+                Some(EdgeExit { edge: id, at_head: false })
+            } else {
+                None
+            }
+        };
+        let exit_node = |s: EdgeExit| -> Option<&str> {
+            ends.get(&s.edge).map(|(h, t)| if s.at_head { h.as_str() } else { t.as_str() })
+        };
+        let mut best: HashMap<EdgeExit, f32> = HashMap::new();
+        let mut parent: HashMap<EdgeExit, EdgeExit> = HashMap::new();
+        let mut heap = BinaryHeap::new();
+        let mut costs: HashMap<TransportEdgeId, f32> = HashMap::new();
+        let mut cost_of = |id: TransportEdgeId| *costs.entry(id).or_insert_with(|| edge_cost(id));
+        for &id in at_node.get(from).into_iter().flatten() {
+            let c = cost_of(id);
+            // Flooded / rubble edges cost infinity: they are walls, not just expensive.
+            let Some(s) = leave(id, from).filter(|_| c.is_finite()) else {
                 continue;
             };
-            let nd = cost + step.max(1e-3);
-            if best.get(&ns).is_none_or(|&b| nd + 1e-4 < b) {
-                best.insert(ns, nd);
-                parent.insert(ns, cur);
-                heap.push(EdgeDijkstraState { cost: nd, state: ns });
+            let c = c.max(1e-3);
+            if best.get(&s).is_none_or(|&b| c < b) {
+                best.insert(s, c);
+                heap.push(EdgeDijkstraState { cost: c, state: s });
             }
         }
+        let mut found: Option<EdgeExit> = None;
+        while let Some(EdgeDijkstraState { cost, state: cur }) = heap.pop() {
+            if best.get(&cur).is_some_and(|&b| cost > b + 1e-4) {
+                continue;
+            }
+            let Some(node) = exit_node(cur) else { continue };
+            if node == to {
+                found = Some(cur);
+                break;
+            }
+            for &next in at_node.get(node).into_iter().flatten() {
+                if next == cur.edge {
+                    continue;
+                }
+                let step = cost_of(next);
+                let Some(ns) = leave(next, node).filter(|_| step.is_finite()) else {
+                    continue;
+                };
+                let nd = cost + step.max(1e-3);
+                if best.get(&ns).is_none_or(|&b| nd + 1e-4 < b) {
+                    best.insert(ns, nd);
+                    parent.insert(ns, cur);
+                    heap.push(EdgeDijkstraState { cost: nd, state: ns });
+                }
+            }
+        }
+        let mut cur = found?;
+        let mut path = vec![cur.edge];
+        while let Some(&p) = parent.get(&cur) {
+            path.push(p.edge);
+            cur = p;
+        }
+        path.reverse();
+        Some(path)
     }
-    let mut cur = found?;
-    let mut path = vec![cur.edge];
-    while let Some(&p) = parent.get(&cur) {
-        path.push(p.edge);
-        cur = p;
-    }
-    path.reverse();
-    Some(path)
 }
 
 /// Base edge cost from the transport cost cache (1.0 when missing).
@@ -328,23 +363,8 @@ pub fn path_edges_between_tiles_costed(
     if from == to {
         return Some(Vec::new());
     }
-    let agent = agent_for_mode(mode);
-    let from_key = tile_node_key(from);
-    let to_key = tile_node_key(to);
-
-    // Every edge of the directory the agent may use, both ways along it (the nav export's
-    // successor lists are directional and miss sibling edges at a junction).
-    let ends: HashMap<TransportEdgeId, (String, String)> = directory
-        .by_edge
-        .iter()
-        .filter(|(_, m)| {
-            m.allowed_agents.is_empty()
-                || m.allowed_agents.iter().any(|a| a == agent)
-                || (mode != TransportMode::Rail && m.profile.contains("road"))
-        })
-        .map(|(id, m)| (*id, (m.head_key.clone(), m.tail_key.clone())))
-        .collect();
-    let path = dijkstra_path_between_nodes(&ends, &from_key, &to_key, |id| {
+    let ends = route_endpoints(directory, mode);
+    PreparedRouteGraph::new(&ends).path_between_tiles(from, to, |id| {
         route_edge_cost_with_nav(
             cache,
             forecast,
@@ -357,12 +377,26 @@ pub fn path_edges_between_tiles_costed(
             depart_tick,
             id,
         )
-    })?;
-    if path.is_empty() {
-        None
-    } else {
-        Some(path)
-    }
+    })
+}
+
+fn route_endpoints(
+    directory: &TransportEdgeDirectory,
+    mode: TransportMode,
+) -> HashMap<TransportEdgeId, (String, String)> {
+    let agent = agent_for_mode(mode);
+    // Every edge of the directory the agent may use, both ways along it (the nav export's
+    // successor lists are directional and miss sibling edges at a junction).
+    directory
+        .by_edge
+        .iter()
+        .filter(|(_, m)| {
+            m.allowed_agents.is_empty()
+                || m.allowed_agents.iter().any(|a| a == agent)
+                || (mode != TransportMode::Rail && m.profile.contains("road"))
+        })
+        .map(|(id, m)| (*id, (m.head_key.clone(), m.tail_key.clone())))
+        .collect()
 }
 
 /// Sum of stored traversal costs for one already-chosen edge slice.
@@ -860,7 +894,7 @@ pub fn rail_yard_route(
     rail_mps: f32,
     siding_mps: f32,
 ) -> Option<TruckRoute> {
-    let (nav, directory) = nav_and_directory_without_closed_edges(world.graph, world.nav, world.directory);
+    let (_nav, directory) = nav_and_directory_without_closed_edges(world.graph, world.nav, world.directory);
     let mut nodes: Vec<bevy::math::IVec2> = directory
         .by_edge
         .values()
@@ -877,6 +911,8 @@ pub fn rail_yard_route(
         near.into_iter().take(3).map(|(_, n)| n).collect()
     };
     let as_tile = |n: bevy::math::IVec2| BuildSiteTile { x: n.x.max(0) as u32, z: n.y.max(0) as u32 };
+    let ends = route_endpoints(&directory, TransportMode::Rail);
+    let prepared = PreparedRouteGraph::new(&ends);
     let to_nodes = nearest(to);
     let mut best: Option<(f32, TruckRoute)> = None;
     for a in nearest(from) {
@@ -884,21 +920,20 @@ pub fn rail_yard_route(
             if a == b {
                 continue;
             }
-            let Some(edges) = path_edges_between_tiles_costed(
-                &nav,
-                &directory,
-                as_tile(a),
-                as_tile(b),
-                TransportMode::Rail,
-                world.cache,
-                world.forecast,
-                world.nav_field,
-                world.flood,
-                world.debris,
-                world.bridges,
-                None,
-                world.depart_tick,
-            ) else {
+            let Some(edges) = prepared.path_between_tiles(as_tile(a), as_tile(b), |id| {
+                route_edge_cost_with_nav(
+                    world.cache,
+                    world.forecast,
+                    world.nav_field,
+                    Some(&directory),
+                    world.flood,
+                    world.debris,
+                    world.bridges,
+                    None,
+                    world.depart_tick,
+                    id,
+                )
+            }) else {
                 continue;
             };
             let Some((line, caps)) = chain_edge_nodes_with(&directory, a, b, &edges, &|_, _| rail_mps) else {
@@ -929,7 +964,7 @@ pub fn rail_yard_route(
 #[must_use]
 pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_mps: f32) -> Option<TruckRoute> {
     let offroad = crate::infrastructure::road_tier_table().offroad_speed_mps();
-    let (nav, directory) = nav_and_directory_without_closed_edges(world.graph, world.nav, world.directory);
+    let (_nav, directory) = nav_and_directory_without_closed_edges(world.graph, world.nav, world.directory);
     let mut nodes: Vec<bevy::math::IVec2> = directory
         .by_edge
         .values()
@@ -949,6 +984,8 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
         near.into_iter().take(ROAD_JOIN_CANDIDATES).map(|(_, n)| n).collect()
     };
     let as_tile = |n: bevy::math::IVec2| BuildSiteTile { x: n.x.max(0) as u32, z: n.y.max(0) as u32 };
+    let ends = route_endpoints(&directory, TransportMode::Truck);
+    let prepared = PreparedRouteGraph::new(&ends);
     let to_nodes = nearest(to);
     let from_nodes = nearest(from);
     // A node within half the road sampling interval is a local entrance. Prefer it
@@ -970,21 +1007,20 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
             if best.as_ref().is_some_and(|(count, ..)| skipped > *count) {
                 continue;
             }
-            let Some(edges) = path_edges_between_tiles_costed(
-                &nav,
-                &directory,
-                as_tile(a),
-                as_tile(b),
-                TransportMode::Truck,
-                world.cache,
-                world.forecast,
-                world.nav_field,
-                world.flood,
-                world.debris,
-                world.bridges,
-                world.flow,
-                world.depart_tick,
-            ) else {
+            let Some(edges) = prepared.path_between_tiles(as_tile(a), as_tile(b), |id| {
+                route_edge_cost_with_nav(
+                    world.cache,
+                    world.forecast,
+                    world.nav_field,
+                    Some(&directory),
+                    world.flood,
+                    world.debris,
+                    world.bridges,
+                    world.flow,
+                    world.depart_tick,
+                    id,
+                )
+            }) else {
                 continue;
             };
             let Some((road, road_caps)) = chain_edge_nodes(&directory, a, b, &edges, offroad, world.flow) else {
@@ -1600,6 +1636,111 @@ mod both_ways_tests {
 
     fn ends(rows: &[(u64, &str, &str)]) -> HashMap<TransportEdgeId, (String, String)> {
         rows.iter().map(|(id, h, t)| (TransportEdgeId(*id), ((*h).into(), (*t).into()))).collect()
+    }
+
+    #[test]
+    fn prepared_route_graph_preserves_ties_walls_and_query_cost_scope() {
+        let e = ends(&[(1, "a", "b"), (2, "b", "d"), (3, "a", "c"), (4, "c", "d"), (5, "a", "a")]);
+        let prepared = PreparedRouteGraph::new(&e);
+        for closed in [None, Some(2), Some(4)] {
+            for (from, to) in [("a", "d"), ("d", "a"), ("a", "a"), ("a", "missing")] {
+                let cost = |id: TransportEdgeId| if Some(id.0) == closed { f32::INFINITY } else { 1.0 };
+                let expected = dijkstra_path_between_nodes(&e, from, to, cost);
+                let mut calls = HashMap::<TransportEdgeId, usize>::new();
+                let actual = prepared.path_between_nodes(from, to, |id| {
+                    *calls.entry(id).or_default() += 1;
+                    cost(id)
+                });
+                assert_eq!(actual, expected, "{from} -> {to}, closed {closed:?}");
+                assert!(calls.values().all(|&n| n == 1), "costs memoized per query");
+            }
+        }
+        // Lock down the heap's equal-cost edge ordering, beyond wrapper/kernel parity.
+        assert_eq!(prepared.path_between_nodes("a", "d", |_| 1.0), Some(vec![TransportEdgeId(3), TransportEdgeId(4)]));
+        assert_eq!(prepared.path_between_nodes("d", "a", |_| 1.0), Some(vec![TransportEdgeId(4), TransportEdgeId(3)]));
+        assert_eq!(prepared.path_between_nodes("a", "d", |id| if id.0 == 3 { 9.0 } else { 1.0 }), Some(vec![TransportEdgeId(1), TransportEdgeId(2)]));
+    }
+
+    #[test]
+    fn prepared_route_tiles_match_costed_wrapper_for_modes_and_floods() {
+        use crate::systems::transport::TransportEdgeMeta;
+        let mut directory = TransportEdgeDirectory::default();
+        for (id, head, tail, profile, agents) in [
+            (1, "t0_0", "t1_0", "road", vec!["road_vehicle"]),
+            (2, "t1_0", "t2_0", "road", vec!["road_vehicle"]),
+            (3, "t0_0", "t1_1", "rail", vec!["rail_train"]),
+            (4, "t1_1", "t2_0", "rail", vec!["rail_train"]),
+            (5, "t0_0", "t2_0", "generic", vec![]),
+        ] {
+            directory.by_edge.insert(TransportEdgeId(id), TransportEdgeMeta {
+                head_key: head.into(), tail_key: tail.into(), profile: profile.into(),
+                allowed_agents: agents.into_iter().map(String::from).collect(), ..Default::default()
+            });
+        }
+        let nav = TransportNavExport::default();
+        let mut cache = TransportCostCache::default();
+        cache.by_edge.insert(TransportEdgeId(5), 20.0);
+        let a = BuildSiteTile { x: 0, z: 0 };
+        let b = BuildSiteTile { x: 2, z: 0 };
+        let missing = BuildSiteTile { x: 99, z: 99 };
+        for mode in [TransportMode::Truck, TransportMode::Rail] {
+            let endpoints = route_endpoints(&directory, mode);
+            let prepared = PreparedRouteGraph::new(&endpoints);
+            for blocked in [None, Some("t1_0"), Some("t1_1"), Some("t2_0")] {
+                let mut flood = crate::systems::water::FloodRouteBlockBook::default();
+                if let Some(key) = blocked { flood.blocked.insert(key.into()); }
+                for (from, to) in [(a, b), (b, a), (a, a), (missing, missing), (a, missing)] {
+                    let expected = path_edges_between_tiles_costed(&nav, &directory, from, to, mode,
+                        Some(&cache), None, None, Some(&flood), None, None, None, 0);
+                    let actual = prepared.path_between_tiles(from, to, |id| route_edge_cost_with_nav(
+                        Some(&cache), None, None, Some(&directory), Some(&flood), None, None, None, 0, id));
+                    assert_eq!(actual, expected, "mode {mode:?}, blocked {blocked:?}");
+                }
+            }
+        }
+    }
+
+    /// Synthetic request-local timings only; not a live-frame performance measurement.
+    #[test]
+    #[ignore = "bounded synthetic preprocessing/query benchmark; run with --ignored --nocapture"]
+    fn prepared_route_graph_timing() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        use crate::systems::transport::TransportEdgeMeta;
+        let mut directory = TransportEdgeDirectory::default();
+        for x in 0..24 {
+            for z in 0..24 {
+                for (nx, nz) in [(x + 1, z), (x, z + 1)] {
+                    if nx >= 24 || nz >= 24 { continue; }
+                    let id = TransportEdgeId(directory.by_edge.len() as u64 + 1);
+                    directory.by_edge.insert(id, TransportEdgeMeta {
+                        head_key: format!("t{x}_{z}"), tail_key: format!("t{nx}_{nz}"),
+                        profile: "road".into(), ..Default::default()
+                    });
+                }
+            }
+        }
+        let start = Instant::now();
+        let endpoints = route_endpoints(&directory, TransportMode::Truck);
+        let endpoint_time = start.elapsed();
+        let start = Instant::now();
+        let prepared = PreparedRouteGraph::new(&endpoints);
+        let adjacency_time = start.elapsed();
+        let queries: Vec<_> = (0..32).flat_map(|i| {
+            let a = BuildSiteTile { x: i % 24, z: 0 };
+            let b = BuildSiteTile { x: 23 - i % 24, z: 23 };
+            [(a, b), (b, a)]
+        }).collect();
+        let start = Instant::now();
+        let reused: Vec<_> = queries.iter().map(|&(a, b)| black_box(prepared.path_between_tiles(a, b, |_| 1.0))).collect();
+        let query_time = start.elapsed();
+        let nav = TransportNavExport::default();
+        let start = Instant::now();
+        let wrappers: Vec<_> = queries.iter().map(|&(a, b)| black_box(path_edges_between_tiles_costed(
+            &nav, &directory, a, b, TransportMode::Truck, None, None, None, None, None, None, None, 0))).collect();
+        let wrapper_time = start.elapsed();
+        assert_eq!(reused, wrappers);
+        eprintln!("synthetic edges={} queries={} endpoints={endpoint_time:?} adjacency={adjacency_time:?} reused_queries={query_time:?} wrappers={wrapper_time:?}", directory.by_edge.len(), queries.len());
     }
 
     /// DamFlood seed 77: HQ → works found the road, works → HQ did not (it turned onto a sibling
