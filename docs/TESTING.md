@@ -6,6 +6,60 @@ How to run unit tests, scene harnesses, DamFlood playchecks, and the sim-review 
 
 Package: `proc_A_dine01`. PowerShell examples below; same commands work in bash with env-var syntax adjusted.
 
+## Road Lab
+
+Run the headless worlds from the repository root. Replace `road_lab` with a test name below to isolate a family.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab -- --nocapture *> "$env:TEMP\roadlab.log"
+node tools/sim_review/road_lab.mjs "$env:TEMP\roadlab.log"
+```
+
+Open `debug_runs/sim_review/road_lab.html` to compare the eight district layouts and trip counts. The map command requires a successful run that includes all eight district cases. For a single grid or backlog test, skip the map command and read the log.
+
+| Test | Cases | What to inspect |
+| --- | ---: | --- |
+| `road_lab_batch` | 180 | Grids, serpentine roads, a single bridge, a bypass and a severed crossing. Sizes 2, 5, 12 and 32 per side. Fleets 1, 4 and 32. Site priorities 1/15, 8/8 and 15/1 reverse halfway through. |
+| `road_lab_reopen_backlog` | 3 | 8, 32 and 128 orders share 16 trucks. All four order priorities compete under two-truck caps. Reopen the crossing after 80 ticks. Check stock, outstanding reservations and time to drain. |
+| `road_lab_districts` | 8 | A 128 × 128 tile valley with one depot, two work zones and four yards. Compare 2 × 2 and 16 × 16 footprints with and without dense woodland and a ridge. Each obstacle adds a 24-tile detour to the eastern approach. |
+
+The grid cases check both directions against independent breadth-first distances and verify each edge is connected and open. The valley uses 16 m tiles. A work zone groups two delivery sites. Each site needs an unobstructed staging pad and access track, a driveway ending at the yard without crossing it, and a path to the depot. The river is passable only at the bridge.
+
+The district test applies priority 15 to both sites in one zone and 4 to both in the other. After 2,000 ticks it swaps them without clearing the fleet. Output lists completed trips in west/east order for each interval. Both zones must receive deliveries and the preferred zone must lead. The engine weights individual orders. Adding more orders to one zone can change its aggregate share. There is no zone quota in this fixture.
+
+These tests feed road distances into the production order simulator. The forest is a dense-stand blocking mask. The fixture lays roads through available passes. It does not measure rendered truck motion, ecological growth, live traffic contention or frame time. Use DamFlood for those observations. Backlog elapsed time includes test assertions.
+
+### Scale experiments (opt-in)
+
+See [Road Lab scale](../src/dev/handoff/road_lab_scale_v1.md). One case per Cargo process; use only the specific test filter, never a combined scale log. First run the default regressions. Start with Small, then City, then Region/Soak only if measured tick and memory headroom permit. Graph-only, order-clock, and authoritative motion are distinct evidence; neither graph reachability nor a timer arrival demonstrates physical motion or flood physics.
+
+| Filter | Default / opt-in | Evidence |
+| --- | --- | --- |
+| `road_lab_scale_small_graph` | Default | 2,000-node weighted and equal-cost oracle, sparse district geometry |
+| `road_lab_scale_city_graph` / `road_lab_scale_region_graph` / `road_lab_scale_soak_graph` | Ignored | 16,000 / 100,000 / 250,000-node route-only experiments |
+| `road_lab_scale_smoke_orders` / `road_lab_scale_priority_per_order` | Default | Mixed finite stock, reservations, priorities, cancellation and drain |
+| `road_lab_scale_small_orders` / `road_lab_scale_city_orders` | Ignored | 256 / 4,096 concurrent orders; no physical trucks inferred |
+| `road_lab_scale_bridge_disruption` / `road_lab_scale_stable_motion` | Default | Closure/reopen and 16 projected truck positions in isolated schedule |
+| `road_lab_scale_64_motion` / `road_lab_scale_256_motion` | Ignored | Same motion fixture, more vehicles; not City geometry |
+| `road_lab_scale_active_closure_motion` | Ignored correctness regression | Loaded trip during route loss; potential known production defect, not part of green defaults |
+
+For example, after the small graph passes:
+
+```powershell
+$env:ROAD_LAB_SEED='77'
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_graph -- --ignored --nocapture --test-threads=1 *> "$env:TEMP/roadlab-city.log"
+$cargoExit=$LASTEXITCODE
+```
+
+The new reporter is independent of the eight-map valley report:
+
+```powershell
+node --test tools/sim_review/road_lab_scale.test.mjs
+node tools/sim_review/road_lab_scale.mjs "$env:TEMP/roadlab-city.log" --exit-code $cargoExit --out-dir debug_runs/sim_review/road_lab_city
+```
+
+Pass the actual Cargo exit code (not a constant for failed jobs). The parser also checks the Rust test result, exact manifest window ticks, sufficient actual fixture counts, completion and case identity; it writes JSON/HTML even for failures. Use `--compare other.log` to compare two complete matching-seed/revision logs excluding host timing. On Windows and Linux the isolated test's process peak working set is recorded when supported. Monitor available RAM before escalating; stop on paging or growing tick latency. Do not use a large synthetic order benchmark to claim equivalent physical truck counts.
+
 ---
 
 ## Quick map

@@ -8,6 +8,38 @@ Older closed work: [`2026-11-repo-cleanup/src-dev-archive/closed_programs/coder_
 
 ---
 
+## [ART-TILE-LIMIT] Restore large sparse plans from authoring through placement · [DONE] 2026-12-19
+
+Removed the `1..=24` estimate cap (`studio_estimate.rs`) and the `1..=64` plot cap (`studio_plot.rs`); only the shared 4096-bay budget remains, applied before allocation. Stale 7×1 test fixed in `building_definitions.rs`. Python `design_study.py` dropped the `<24` bounds on edits/doors and the `2..24` width/depth bound. Tests: `estimate_accepts_large_sparse_plans_within_the_budget`, `estimate_rejects_over_budget_plans_before_allocation`, `package_tile_mask` large-sparse + over-budget, updated `studio_variant_mask_mismatch_names_coordinates`, Python `test_study_constructs_plans_beyond_24_bays`, `test_over_budget_draft_fails_export_visibly_without_clipping`. Rust `-- studio_estimate building_definitions studio_plot`: 111 passed / 1 failed — the 1 is pre-existing `player_roles_declare_a_known_subcategory` → `studio_package_limits_v1 has no library_subcategory` (PAR-PKG limits file mis-placed in `assets/configs/buildings/`). `test_design_study.py`: 14 passed. Residual: over-budget "visibly" UI check is human; pre-existing limits-file taxonomy failure needs a separate fix.
+
+## [GLB-SPAWN-FIX] Keep equipment visible when a resolved module lacks a scene · [DONE] 2026-12-19
+
+Proxy suppression now gates on `piece_scene_ready()` (actual scene availability): a missing scene keeps the primitive, a restored scene replaces it. Scope extended to `layers.rs` (read-only render wiring through `SiteMeshCache`). Tests: `glb_backed_piece_draws_a_primitive_only_when_its_scene_is_missing`, `equipment_glb_transform_scales_by_units_per_metre`, `reload_key_change_drains_the_previous_glb_instance_once`, `wall_sign_draws_identically_at_near_and_far_zoom`, `mirrored_wall_sign_keeps_its_text_legible`. `studio_facade`: 34 passed / 0 failed. Residual: gates on the catalog handle, not `Assets<WorldAsset>` readiness (deeper load-failure mode).
+
+## [ACCESS-PROX-ROT] Align rotated access preview and commit · [DONE] 2026-12-19
+
+No production divergence — preview and commit both funnel `authored_tie_reaches_network`, and `AccessPose` rotation/mirror matches `parametric_placement_snapshot`; the defect was missing test evidence. Tests: `authored_tie_preview_flips_with_the_road_across_the_threshold_before_and_after_rotation` (validation), `authored_tie_preview_and_commit_agree_before_and_after_rotation` (build_commit). `strategic::site::validation` 11 passed, `build_commit` 6 passed.
+
+## [ACCESS-ROAD-ATOMIC] Reject blocked roads without charging or changing topology · [DONE] 2026-12-19
+
+`finish_corridor_path` short-circuits before `commit_corridor_path` when no stretch is buildable, so rejection no longer advances the plan queue, mutates topology or charges. Tests: `blocked_road_finish_is_atomic_no_charge_no_topology_no_queue_change`, `reroute_around_reserved_frontage_commits_exactly_one_charged_write`. `roads::input`: 4 passed / 0 failed.
+
+## [ART-KIT-SAFE] Protect kit originals during variant export · [DONE] 2026-12-19
+
+Protections were already implemented (`equipment_variants.py:263` expected_source guard, `:271` failed-write cleanup); the audit rows were missing-evidence. Added `test_variant_save_never_overwrites_the_original_kit`, `test_save_refuses_a_stale_expected_source_after_reopen`, `test_failed_atomic_write_preserves_original_bytes_and_layout`, `test_save_still_publishes_a_separate_variant`. `test_study_equipment.py`: 25 passed / 0 failed.
+
+## [AI-MASK-ROT] Preserve sparse courtyards in mirrored settlement placement · [DONE] 2026-12-19
+
+`growth_catalog_snapshot` already forwards `rotation_quarter_turns`/`mirror_x` to `parametric_placement_snapshot`; the gap was missing-evidence. Tests: `settlement_mirrored_and_rotated_mask_preserves_courtyard`, `settlement_mirrored_courtyard_reserves_edges_and_player_uses_interior`. `settlement::execute`: 15 passed / 0 failed. Residual: live enqueue `pending_blueprint_from_growth_proposal` hardcodes `rotation_quarter_turns: 0` / `mirror_x: false` (needs a separate plumbing card).
+
+## [PK-ROUNDTRIP] Preserve connector edits across study reload · [DONE] 2026-12-19
+
+Real save/load already preserves connector edits — no `design_study.py` bug. Added `test_connector_edits_survive_real_save_and_load`, `test_invalid_connector_row_rejected` (11 cases), `test_invalid_connector_point_rejected` (6 cases), `test_too_many_connectors_rejected`. `test_study_plan.py`: 39 passed / 0 failed (PK-1 metric 20→39).
+
+## [ART-GAP-VERIFY] Reconcile per-feature evidence after repairs · [DONE] 2026-12-19
+
+Revision `1f1bb1ec` + repair changes. Rust consolidated 111 passed / 1 failed / 0 skipped (the 1 is pre-existing `studio_package_limits_v1` taxonomy failure). Python 78 passed / 0 skipped (14 + 25 + 39). PK-2 skip confirmed via `pytest -rs`: `test_studio_live.py` 1 skipped (requires Tk and Blender). Log `debug_runs/heavy_jobs.log`. ART-AUTHOR visual checks stay open for human acceptance.
+
 ## [BUILD-RERUN] Rebuild the crate only when Rust source changes · [DONE] 2026-12-17
 
 `build.rs` prints `cargo:rerun-if-changed=build.rs` and one line per scanned `.rs` file (legacy skips included). Measured under `tools/heavy.ps1`: no-op `cargo build` 0.8 s (was 48–62 s); touching `src/dev/plan_crate_split_v1.md` then `cargo build -v` shows `Fresh proc_A_dine01`, 0.6 s (was 45–60 s); touching a `.rs` file reruns the scan and rechecks (11.8 s); `// NodeBundle` added to a scanned file fails the build with the banned-import message, and the restored file checks clean.
@@ -1067,3 +1099,15 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Track:** A | **Wave:** 7 | **Status:** [DONE] | **Depends On:** None
 - **Decision (2026-12-19):** TOP PRIORITY (Studio P0). Remove both fixed 6-tile and 24-bay ceilings together across authoring, import, export and game. Preserve four bays per tile. Replace silent import clipping with full extent preservation or explicit budget rejection. See [extent audit](plan_artist_parity_v2.md#extent-audit).
 - **Acceptance & Verification Gate:** caps removed through PAR-PKG; 7x1/7x3 sparse, old-save, over-budget extent tests green; playcheck green.
+
+## [ROADLAB-R1] Scaled district graph and independent route oracle - [DONE] 2026-12-21
+
+Graph-only fixture/oracle, no physical world claims. Wrapped `road_lab_scale_small_graph` (77 twice, 311, 901) passed 198 route samples each, 2,000 nodes, 2,312-2,319 edges, 3.94-4.54 ms p95. Same-seed canonical outcomes matched. Wrapped ignored City 77 (16,000 nodes, 18,435 edges, 50 samples, 38.48 ms p95, 23.3 MiB process peak), Region 77 (100,000 nodes, 114,267 edges, 30 samples, 252.24 ms p95, 71.8 MiB), Soak 77 (250,000 nodes, 285,753 edges, 22 samples, 700.75 ms p95, 188.8 MiB). All Cargo exit 0, exact fixture counts, parser pass. City seeds 311 and 901 subsequently also passed. Legacy 180+3+8 cases also passed in the combined suite. Scope: abstract cell geometry and bidirectional graph; no one-way, live terrain, city-size movement or physical traffic evidence. Reports `debug_runs/sim_review/road_lab_scale/{small77a,small77b,small311,small901,city77,region_graph,soak_graph}/road_lab_scale.json`. ROADLAB-R2/R3 retain remaining evidence.
+
+## [ROADLAB-R4] Validated scale-report stream and dashboard - [DONE] 2026-12-21
+
+`node --test tools/sim_review/road_lab_scale.test.mjs`: 11 passed, including real panic marker parsing regression. Parsed genuine Cargo success in all graph tiers and 64/256 motion controls. Same-seed compare matched; actual closure failure retained with vehicle and tick and did not report pass. CLI writes separate HTML and JSON with geometry, windows, metrics and replay; legacy parser untouched. Reports under `debug_runs/sim_review/road_lab_scale/`. Scope of each report depends on emitted measurements; unsupported flow/physical metrics not inferred.
+
+## [ROADLAB-R2] Mixed finite multi-depot workload, priority and reservation conservation - [DONE] 2026-12-21
+
+Real order simulation, no physical-motion inference. First combined run caught incorrect exact standing-buffer refill expectation; fixed only fixture to require 12-unit refill and 3-unit batched deficit above reorder. Default final combined `--lib road_lab` 8 pass, 0 fail, 8 ignored; legacy report parsed 8 maps. Smoke: 36 initial/41 peak concurrent, 39 completed/3 cancelled, drain tick 247. Small: 256 initial/261 peak concurrent, 64 vehicles, 259 completed/3 cancelled, drain tick 258, 6,000 ticks in 0.380 s. City: 4,096 initial/4,119 peak concurrent, 512 vehicles, 4,117 completed/3 cancelled, drain tick 445, 30,000 ticks in 101.224 s, p95 order completion 419 simulation ticks, backlog peak 3,675; zero inbound and reserved-out in all. Reports `debug_runs/sim_review/road_lab_scale/{smoke_orders_fixed,small_orders_fixed,city_orders_fixed}/road_lab_scale.json`; Cargo exit 0 each. Region/Soak order ceilings explicitly deferred to ROADLAB-ORDER-SCALE after allocator profiling ROADLAB-ALLOC-PERF. Synthetic distance model not actual network routes.

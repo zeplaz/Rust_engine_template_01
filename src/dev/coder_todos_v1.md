@@ -1,10 +1,10 @@
 # Open work board
 
+**First Studio dispatch (2026-12-19): feature repairs complete.** ART-TILE-LIMIT, GLB-SPAWN-FIX, ACCESS-PROX-ROT, ACCESS-ROAD-ATOMIC, ART-KIT-SAFE, AI-MASK-ROT, PK-ROUNDTRIP and ART-GAP-VERIFY are [DONE] (see [done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)). CAT-9-REFIT awaits adoption of the reject-vs-wait decision (recorded on card). Residuals to file: pre-existing `studio_package_limits_v1` taxonomy failure (PAR-PKG limits file mis-placed in `assets/configs/buildings/`), GLB-SPAWN `Assets<WorldAsset>` readiness gap, AI-MASK live enqueue hardcodes mirror/rotation. Final human acceptance stays with ART-AUTHOR. [Gap list](handoff/studio_gap_audit_v2.md)
+
 **2026-12-16 · master · Rust + Bevy 0.20** · [Rules](../../AGENTS.md) · [Index](codebase_index_v1.md) · [Programs](development_plan_index.md) · [Testing](../../docs/TESTING.md) · [Done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)
 
 **Top priority (operator 2026-12-17): [Studio ingest](plan_studio_engine_ingest_v1.md#priority-todo).** Every Studio feature missing in game sits at the top of waves 1–4: SEI cards plus APS-PROMO-MASK, FB-3 (wave 1), APS-PROMO-DOOR, APS-TAG-SIM, FB-4, FB-5 (wave 2) and SEI-8 (wave 3). Start SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT and SEI-1 now (SEI-0 decided 12-17). APS-PROMO-MASK and FB-3 decisions are adopted; SEI-CLEAR still needs a decision. APS-PROMO-DOOR is in code: painted spans reserve, a blocked primary retries the other door, and a neighbour cannot cover the approach. FB-4, FB-5 and APS-PROMO-DOOR share the next Studio comparison round. Alongside that, the grid owner reviews **PG-20**. Wave 1 now needs outside evidence or review. Continue independent work in later waves while those gates remain open. The December 10 power note put playchecks on hold after a freeze. The [flood handoff](handoff/flood_aftermath.md) records a December 12 run. OPS-WATCH reconciles the hold before the next power capture.
-
-**Studio parity priority lane (operator 2026-12-19):** [adopted P1-P8 and dispatch](plan_artist_parity_followups_v1.md#priority-and-dispatch). PG-20 remains globally first; Studio P0 FIRST: ART-TILE-LIMIT through PAR-PKG (remove 6-tile/24-bay caps and import clipping together); then ART-KIT-EDITOR + ART-AUTHOR regression review + ACCESS-PROX; then GLB-SPAWN + ACCESS-ROAD-WRITE; PK-1/PK-2 verification then PK-3. P1: AI-MASK-PLACE, CAT-9-SIBLING, ART-SIGN; ART-PARITY-SPATIAL / ART-KIT-CONTRACT / ART-REFIT-CONTRACT read-only prep may start immediately. Final ART-AUTHOR acceptance after child changes. Use --next for priority-ranked ready work, --queue for dependencies and individual --brief for scope; wave numbers remain stable. Never edit overlapping paths concurrently.
 
 **Third path (operator 2026-12-17):** [engine ↔ Studio parity](plan_engine_studio_parity_v1.md) (**adopted** 12-17) then [Command Studio](plan_command_studio_v1.md), waves 29–34. Parity also builds the first leaf crate (PAR-PKG) for the crate split. Except the operator-elevated P0 ART-TILE-LIMIT/PAR-PKG extent repair, it never overtakes Studio ingest. Find subjects in the [keyword index](keyword_index_v1.md) before opening plans.
 
@@ -100,6 +100,18 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 32](#wave-32) · Requests and network (later) · CSP-REQ, CSP-NET
 - [Wave 33](#wave-33) · Ruins and rubble clearing · RUIN-1
 - [Wave 34](#wave-34) · Combat test stability (fold into the combat and formation overhaul) · TEST-FORT; ART-PARITY-SPATIAL, ART-KIT-CONTRACT, ART-REFIT-CONTRACT (owner prep)
+
+- Road Lab topology and reporter ROADLAB-R1/R4: [verified done](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)
+- [Wave 41](#wave-41) - Road Lab motion follow-up: ROADLAB-R3; ROADLAB-R2 verified in done log
+- [Wave 42](#wave-42) - Active truck closure authority and graph scaling: ROADLAB-ACTIVE-ROUTE, ROADLAB-ROUTE-PERF, ROADLAB-ALLOC-PERF
+
+- [Wave 43](#wave-43) - Region/Soak order expansion: ROADLAB-ORDER-SCALE
+
+- [Wave 44](#wave-44) - Route reuse and active road leg core: ROADLAB-ROUTE-REUSE, ROADLAB-ACTIVE-CORE
+- [Wave 45](#wave-45) - Active plan validation/readers and allocator: ROADLAB-ACTIVE-NAV, ROADLAB-ACTIVE-READ, ROADLAB-ACTIVE-VERIFY, ROADLAB-ALLOC-FAST
+
+- [Wave 46](#wave-46) - Studio placement parity evidence: STU-SLOT-PY, STU-SLOT-PLOT
+- [Wave 47](#wave-47) - Sustained performance and disconnected load evidence: PERF-WINDOWS, PG-20-EVIDENCE
 
 ## Wave 1
 
@@ -229,6 +241,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/probes/frame_perf.rs` → `pub fn stamped_wall_ms(&self) -> f32`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Review `tools/heavy.ps1` and existing memory and job logs after the December 10 Windows 0x133 freeze. Record swap-chain timeouts and available memory without inferring cause. Leave live runs on hold pending clearance. Commands below apply only after release of the hold.
+- **Review 2026-12-21:** Run 1797718509-s77-t11138 memory log (735 samples) free 14.98–16.16 GB, mean 15.16 GB; final working set 1.64 GB/private 2.89 GB. No timeout or 0x133 entries in that memory segment, but renderer/OS logs are required to count them. CIM denied; free=0 in heavy job log is not physical evidence. Hold remains.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf::
@@ -239,6 +252,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Track:** A | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
 - **Pickup priority:** 0
 - **Decision (2026-12-17):** Keep publish_power_attach_book_system as sole attachment writer. Count a shed drop as unavailable only after PowerSwitchBook confirms the AI-owned isolated cut. Preserve shared feeders, player opens and reservations on temporary trips. Route the 17.5 MW terminal to MV, since the 80% yard limit is 8 MW. Issue one pending hookup through construction. Retire it only on fresh service and load evidence.
+- **Review 2026-12-21:** Verified site 5, owner 1, operational materials import terminal, demand 17.5 MW, zero served/no island in all five samples of 1797718509-s77-t11138. Nearest node isolated hydro 2479.05 m; nearest coal-grid node HV 2747.09 m; no 1 m pass-by. 9/9 MW excludes disconnected loads. AI owned and eligible; no AI links in dump, pending requests unknown. No P4 sample. Keep adopted MV contract; PG-20-EVIDENCE before claiming restoration.
 - **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/ai/faction/power.rs`, `src/infrastructure/utility/building_attach.rs`, `src/construction/power_lines/hookup.rs` → `pub fn plan_power_step(view: &HookupView, plants_any_phase: usize, plant_tiles: UVec2, t: &HookupTuning, short_on_supply: bool) -> Option<PowerStep>`
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. Identify one writer and readers before editing. No worker implementation. No global schedule or FlatBuffers edits.
@@ -504,6 +518,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Track:** C | **Wave:** 2 | **Status:** [PARTIAL] | **Depends On:** None
 - **Review:** Debug voxel `1797478232-s77-t2858` averaged 32.62 ms with 68.54 ms p95 (2,580 samples). DF-10 `1796091787-s77-t3608` averaged 102.82 ms with 175.22 ms p95 (3,393 samples). Same seed, unmatched view and window. Both hitches were predominantly unscoped main-thread time (518.34 and 444.91 ms). Vegetation tick and extraction led named scopes on those frames. No run-wide attribution or speedup claim.
 - **Resume when:** Matching view and sample windows are documented or new phase aggregates, baseline hitch scopes or GPU timings become available.
+- **Review 2026-12-21:** 25-minute run mean 135.1 ms, p95 240.6 ms; frames 1496/1497 main 1039.29/1122.76 ms, scoped 11.01/59.94 ms. Last-to-Last wall spans a frame boundary; First-to-Last main spans current frame. Outside residual is not GPU timing; overlapping scopes and discarded labels are not additive. Warm-up excludes first 120 frames or 10 s; 50k retained sample cap formerly diverged from hitch counts. PERF-WINDOWS adds bounded timing evidence; matched live comparison still held.
 - **Subsystem Scope:** `src/render/probes/frame_perf.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/render/probes/frame_perf.rs`, `tools/sim_review/score_dump.py` → `pub fn stamped_wall_ms(&self) -> f32`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
@@ -543,6 +558,22 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ## Wave 3
+
+### [CAT-9-REFIT] P0 Resolve cancellation and stock behavior before charging a sibling refit
+- **Track:** A | **Wave:** 3 | **Status:** [OPEN] | **Depends On:** None
+- **Pickup priority:** 3
+- **Decision needed:** Gate-on-open (reject insufficient stock immediately) vs wait-for-supplies under ART-REFIT-CONTRACT. Recommend **reject** — a refit has no progress cap to bound the wait, and shortage feedback is the missing behavior. Source: `site_upgrade.rs:563`, `corridor_works.rs:336`.
+- **Resume when:** Single-debit-on-success and retained-identity-on-success tests are written under the adopted policy.
+- **Trace 2026-12-19:** Ordering/completion = `execute_site_upgrade_requests_system` / `complete_site_upgrades_system` (sole `SiteUpgradeBook` writers); delivery = `supply_site_upgrade_works_system` → `supply_works_bill` / `plan_works_runs_for` (`corridor_works.rs`); debit = order-sim `CreateOneOffRun` (`orders/sim.rs`); cancel = `supply_works_bill` auto-cancel + `orders/sim.rs::cancel` only — no player cancel path. Cross-profile refit = paid bill, same-profile = free, rejection atomic. Smallest test: refit vs zero owner stock → no works row + `last_refusal` set.
+- **Subsystem Scope:** `src/construction/site_upgrade.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/construction/site_upgrade.rs` → `fn validate_refit(`
+- **Hard Constraints (Bevy 0.20):** Preserve existing writers and shared budgets. Serialize overlapping waves. See [gap audit](handoff/studio_gap_audit_v2.md) for repro and evidence requirements.
+- **Acceptance & Verification Gate:** Trace order, delivery, debit and cancellation owners. Compare immediate rejection with waiting for supplies under ART-REFIT-CONTRACT. Preserve site space and identity. Issue scoped implementation for missing behavior under adopted policy. Require cancel before commitment without charge, shortage feedback, one debit on success and unchanged identity after completion.
+- **Verification:** Integrator runs wrapped checks serially after changes. Python cards require their named pytest runs. Shared smoke totals cannot close a card.
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib site_upgrade
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --charts
+```
 
 Fuel evidence and truck queues
 
@@ -3130,4 +3161,219 @@ powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_publish.py
+```
+## Wave 41
+
+### [ROADLAB-R3] Verify physical disruption and route recovery
+- **Track:** C | **Wave:** 41 | **Status:** [PARTIAL] | **Depends On:** ROADLAB-R1
+- **Subsystem Scope:** `src/economy/logistics/orders/road_lab.rs` | **Edit Scope:** `src/economy/logistics/orders/road_lab/disruptions.rs`, `src/economy/logistics/orders/road_lab/motion.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/road_lab.rs` → `fn road_lab_batch()`
+- **Hard Constraints (Bevy 0.20):** No production schedule changes; distinguish route cost closure, flood physics, observed position and rendering; record absent capabilities.
+- **Acceptance & Verification Gate:** Closure, bypass, isolation and restoration; actual authoritative positions where supported; record already-on-edge policy, first divergence and missing capabilities. Player check: keep both approaches visible and review route, frontage and delivery consequences; live capture separate.
+- **Review:** Source trace: active road countdown at sim.rs:948 and finish_leg at 1200 do not require current reachability; trip_position_m in stuck_watchdog.rs:165 can project origin on route loss before watchdog correction. Ignored active-closure regression reproduced at tick 54, vehicle 1, 248.889 m jump (closure77; Cargo 101). Stable 16/64/256 projected motion and predeparture closure/repair tests passed; no impossible delivery observed before failure. Next: active-route decision and repair under ROADLAB-ACTIVE-ROUTE, then 16/64/256 authoritative vehicles on City geometry (not just the 7-node injected road fixture), full terrain/flood and player observation when allowed.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 42
+
+### [ROADLAB-ACTIVE-ROUTE] Preserve loaded truck continuity and delivery validity when the road route closes
+- **Track:** A | **Wave:** 42 | **Status:** [PARTIAL] | **Depends On:** None
+- **Pickup priority:** 2
+- **Decision (2026-12-21):** Astra adopts navigation-published immutable road plans (Pending/Cut/Ready, version and geometry); order sim solely persists per-vehicle accepted route/cursor/confirmed pose and gates progression/arrival, never refund or reseat mid-leg on cut/pending/changed geometry. Same-site immediate, unmanaged headless models keep legacy clock. Identical reopened geometry resumes from cursor with current caps; changed geometry holds until navigation validates a suffix from exact pose (separate follow-up). Since TruckRoute lacks edge identity, conservative hold includes occupied edge. Planner marks hard-stale pairs before budget; planner before order step, waypoint sync after. Consumers read confirmed pose; pause/multiple due ticks and save/load preserve state. Await ROADLAB-ACTIVE-CORE, ROADLAB-ACTIVE-NAV, ROADLAB-ACTIVE-READ, ROADLAB-ACTIVE-VERIFY. No new cross-domain writer.
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/stuck_watchdog.rs` → `fn advance_vehicles(&mut self, travel: &dyn TravelModel)` · `fn finish_leg(&mut self, vid: VehicleId, travel: &dyn TravelModel)` · `pub fn trip_position_m(`
+- **Hard Constraints (Bevy 0.20):** No new cross-domain writer without adopted contract. No route-closure special case in presentation or scenario; no duplicate stock claims. Existing closure and off-road alternatives must remain legal where supported.
+- **Acceptance & Verification Gate:** At tick 54 vehicle 1 in hauling jumped 248.889 m from (320.889,200) to (72,200) when route revision 2 invalidated. Reproduce then eliminate with the ignored test; verify reachable bypass, cut, already-on-edge handling, recovery with stock and reservation conservation. Capture live DamFlood when OPS-WATCH allows. Show route change and waiting reason to player; preserve yard frontage and choice of bypass without committing automatically.
+- **Review:** `debug_runs/sim_review/road_lab_scale/closure77/road_lab_scale.json`, Cargo exit 101. Projection discontinuity observed; impossible delivery was not observed before the first failure.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_active_closure_motion -- --ignored --nocapture
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [ROADLAB-ROUTE-PERF] Profile the route-search scaling slope against live route requests
+- **Track:** C | **Wave:** 42 | **Status:** [OPEN] | **Depends On:** None
+- **Pickup priority:** 4
+- **Subsystem Scope:** `src/economy/logistics/routes.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/economy/logistics/routes.rs` → `pub(super) fn dijkstra_path_between_nodes(`
+- **Hard Constraints (Bevy 0.20):** Read-only evidence; no cache lifecycle or shared route authority change without an adopted contract. Host route latency is not frame time; report route request frequency and existing revision/cache ownership separately.
+- **Acceptance & Verification Gate:** Seed 77 graph p95 scales 4.23/38.48/252.24/700.75 ms for 2k/16k/100k/250k nodes (198/50/30/22 samples). Trace adjacency rebuild, edge-cost calls and search separately; compare representative DamFlood route sizes/request frequencies and hitch evidence before attributing frame stalls. Propose smallest bounded fix or explicit no-change result. Preserve closure correctness and deterministic outcomes.
+- **Review 2026-12-21:** Source trace routes.rs:90-99,337-346 rebuilds sorted adjacency and mode-filtered ends for each query; 25 truck candidate pairs (50 when free-flow comparison also needed), planner budget 4 legs/frame. Existing dump 1797718509-s77-t11138: 62 transport/truck edges, 66 cached legs (63 reachable), 858 hard + 178 soft plans, 12 unreachable; not 16k+ graph. No per-frame solve timings/request count, cannot attribute DamFlood hitch. Request-local reuse ROADLAB-ROUTE-REUSE, live profiling held by OPS-WATCH.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_graph -- --ignored --nocapture
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [ROADLAB-ALLOC-PERF] Isolate the city order-clock throughput bottleneck
+- **Track:** C | **Wave:** 42 | **Status:** [OPEN] | **Depends On:** None
+- **Pickup priority:** 4
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn allocate(&mut self, travel: &dyn TravelModel)`
+- **Hard Constraints (Bevy 0.20):** Measure production allocate/step separately from Road Lab audit and serialization. Do not remove starvation/priority/stock invariants or use real-world frame claims from synthetic host clock. No new shared resource or scheduling authority without adopted contract.
+- **Acceptance & Verification Gate:** City 77, 4,096 initial orders, 512 fleet, 4,119 peak concurrent. First 80 ticks took 37.47 host seconds, backlog peak 3,675; drain tick 445 and 30,000-tick run 101.224 s. Trace repeated order/vehicle scans and candidate selection, benchmark comparable Small vs City and count actual allocation and audit work; propose bounded fix and preserve deterministic outcomes. Region/Soak order tests remain deferred until headroom.
+- **Review 2026-12-21:** sim.rs:1570-1584 min-by-key repeated scan O(N²+NS), City tick 1 ≥8,390,656 candidate key evaluations vs Small 32,896, excluding reinserts. Mixed fairness decay changes every key on assignment, so no naive heap. Audit and metrics scan retained rows; separate host timings in workload. ROADLAB-ALLOC-FAST targets only exhausted pool, preserving reason precedence and refilling.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_orders -- --ignored --nocapture
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 43
+
+### [ROADLAB-ORDER-SCALE] Extend finite order-clock workload to Region and Soak ceilings
+- **Track:** C | **Wave:** 43 | **Status:** [OPEN] | **Depends On:** ROADLAB-ALLOC-PERF
+- **Subsystem Scope:** `src/economy/logistics/orders/road_lab.rs` | **Edit Scope:** `src/economy/logistics/orders/road_lab/workloads.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/road_lab.rs` → `fn emit_scale(`
+- **Hard Constraints (Bevy 0.20):** Opt-in separate runs; measured City allocator headroom needed before escalation. No all-pairs grid or production fixes in the fixture. Preserve full conservation and reservation assertions; no physical fleet equivalence.
+- **Acceptance & Verification Gate:** Region 16,384 concurrent orders, 48 depots/1,200 sites/2,048 order vehicles; Soak 65,536 orders, 96 depots/3,000 sites/8,192 order vehicles optional after safe Region. Measure allocation host cost, peak memory, actual counts, deadlines and incomplete failure; report 3 seeds and deterministic outcomes when practical. Stop on paging/low headroom or runaway time.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_orders -- --ignored --nocapture
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 44
+
+### [ROADLAB-ROUTE-REUSE] Reuse request-local prepared road graph
+- **Track:** B | **Wave:** 44 | **Status:** [PARTIAL] | **Depends On:** None
+- **Review 2026-12-21:** Prepared request-local endpoints and sorted incidence implemented. Standalone original/prepared parity 11,520 pairs on 80 graphs; 1,104 edges/64 queries 50.27 ms vs 67.24 ms fresh, endpoint/adjacency construction 0.091/0.114 ms. Not game-frame evidence.
+- **Subsystem Scope:** `src/economy/logistics/routes.rs` | **Edit Scope:** `src/economy/logistics/routes.rs`
+- **Contract / Entry Points:** `src/economy/logistics/routes.rs` → `pub(super) fn dijkstra_path_between_nodes(` · `pub fn truck_road_route(`
+- **Hard Constraints (Bevy 0.20):** Only within one route request; no shared cache or new lifecycle. Preserve dirty source cost memoization, exact tie ordering, closure and candidate pruning. No live frame claim from synthetic timings.
+- **Acceptance & Verification Gate:** Prepared graph and wrapper exact path parity with closures, costs and both directions; measure preprocessing and repeated query cost separately. Existing route tests and Road Lab graph oracle pass.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_small_graph
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [ROADLAB-ACTIVE-CORE] Gate active road movement and persist accepted trip geometry
+- **Track:** B | **Wave:** 44 | **Status:** [PARTIAL] | **Depends On:** None
+- **Review 2026-12-21:** Core code present, accepted geometry at allocation and haul departure; identical reopen from confirmed cursor, changed geometry holds. Legacy managed mid-leg saves without accepted history conservatively hold; exact pose recovery remains missing, not a migration sign-off.
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/travel.rs`, `src/gui/hud/vehicle_info_card.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn advance_vehicles(` · `fn finish_leg(`
+- **Hard Constraints (Bevy 0.20):** Adopted ROADLAB-ACTIVE-ROUTE contract. Only order sim writes trip state; route immutable navigation output. Preserve loaded cargo, claim, pause, same-site, rail and headless semantics; serde default. Hold changed geometry, never relocate without validated suffix.
+- **Acceptance & Verification Gate:** Unit closure, identical reopen, changed-route hold, delay and save/load tests. Pending planned pair never advances. Existing rail and order tests remain valid.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 45
+
+### [ROADLAB-ACTIVE-NAV] Mark stale plans before budget and order planner before movement
+- **Track:** B | **Wave:** 45 | **Status:** [PARTIAL] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Subsystem Scope:** `src/systems/navigation/road_vehicles_motion.rs` | **Edit Scope:** `src/systems/navigation/road_vehicles_motion.rs`, `src/systems/navigation/schedule_plugin.rs`
+- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs` → `pub fn plan_site_leg_routes_system(` · `pub fn sync_truck_motion_waypoints_system(`
+- **Hard Constraints (Bevy 0.20):** Sole writer SiteLegRouteBook remains planner. Hard-stale pending before budget, no stale movement; existing named sets, no schedule cycle. Sync proxy after order step; no independent draw glide for managed pose.
+- **Acceptance & Verification Gate:** Cut with budget pressure, planner pending and same-route reopening; check schedule and held proxy continuity.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_vehicles_motion::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [ROADLAB-ACTIVE-READ] Consume confirmed active pose across watchdog and presentation
+- **Track:** B | **Wave:** 45 | **Status:** [PARTIAL] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Subsystem Scope:** `src/economy/logistics/orders/stuck_watchdog.rs` | **Edit Scope:** `src/economy/logistics/orders/stuck_watchdog.rs`, `src/economy/logistics/orders/vehicle_fire.rs`, `src/economy/logistics/orders/vehicle_blast.rs`, `src/economy/logistics/orders/snapshot.rs`, `src/presentation/truck_view.rs`, `src/gui/logistics_orders_overlay.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/stuck_watchdog.rs` → `pub fn trip_position_m(` · `pub fn truck_stuck_watchdog_system(`
+- **Hard Constraints (Bevy 0.20):** Read confirmed pose and held state, no origin fallback for active managed route, suppress watchdog recall/reseat for held active trip, no UI authority. Preserve legacy unmanaged and rail paths.
+- **Acceptance & Verification Gate:** Held pose remains visible and no false destination credit or source refund. ETA/status reflects hold. Validate original discontinuity in projected and rendered layers separately.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [ROADLAB-ACTIVE-VERIFY] Extend active closure regression with reopening and ledger controls
+- **Track:** C | **Wave:** 45 | **Status:** [PARTIAL] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Verification 2026-12-21:** Default scheduled 16-truck closure/regain test passed, with total cut, reachable changed geometry held, identical reopen and exact stock/reservation/inbound checks. Live projected/visual layers and city geography remain unverified.
+- **Subsystem Scope:** `src/economy/logistics/orders/road_lab/motion.rs` | **Edit Scope:** `src/economy/logistics/orders/road_lab/motion.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/road_lab/motion.rs` → `fn road_lab_scale_active_closure_motion(`
+- **Hard Constraints (Bevy 0.20):** Preserve original first-divergence check; add held pose, time, no phantom delivery/refund, identical reopen and changed-route hold. No cosmetic-only acceptance.
+- **Acceptance & Verification Gate:** Real scheduled planner + step regression, 16 control; report unchanged and closed/reopened geometry, exact stock/reservation conservation.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_active_closure_motion -- --nocapture
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [ROADLAB-ALLOC-FAST] Eliminate exhausted-pool priority scans and measure tick versus audit
+- **Track:** B | **Wave:** 45 | **Status:** [PARTIAL] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Review 2026-12-21:** Once free pool is empty, pop remaining attempts in constant time; existing wait precedence and per-order need/refill retained. No shared stock or recent-send effects at exhaustion.
+- **Verification 2026-12-21:** Wrapped Small/City seed 77 tests passed, same drain/completions/peak backlog/City p95 age and exact conservation. City 80 ticks 37.469→1.826 s; 30k 101.224→20.482 s (production 8.392 s, audit 10.443 s, metrics 1.639 s). Small 380→245 ms. No live frame attribution or exhaustive differential reason coverage.
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/road_lab/workloads.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn allocate(`
+- **Hard Constraints (Bevy 0.20):** Serialize with active core. Once all free vehicles are exhausted no remaining attempt can assign; use existing reason precedence and all status/aging/refilling behavior. No priority decay or stock change. Timing in test harness only; no production test mode.
+- **Acceptance & Verification Gate:** Differential reason controls, priorities and conservation. Separate production tick, audit and metrics windows; Small/City seed 77 comparable work. No attribution of synthetic host latency to game frame.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 46
+
+### [STU-SLOT-PY] Match requested Studio slots to committed site identities one-to-one
+- **Track:** B | **Wave:** 46 | **Status:** [PARTIAL] | **Depends On:** None
+- **Review 2026-12-21:** 13 focused Python diagnostics tests passed; actual plot integration pending. Bare linked catalog expects revision 1; live pin mismatch is flagged, not inferred from observed data.
+- **Pickup priority:** 3
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/game_test.py`, `tools/mcp/python/tests/test_game_test_diagnostics.py`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `pub fn seed_studio_plot_sites_system(`
+- **Hard Constraints (Bevy 0.20):** Use explicit expected slots and stable committed site IDs; missing evidence is not success. Preserve legacy single-copy requests and existing Studio edits. Integrator owns shared dump schema.
+- **Acceptance & Verification Gate:** Tests stale revisions, swapped/duplicate slots, missing placement, rejected outcome and valid sibling masking a bad copy; report exact differing tile, pose and revision. Player sees clear failure, revises before spending, remains free to preserve courtyard/frontage.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+### [STU-SLOT-PLOT] Record requested slot outcome and committed site ID
+- **Track:** B | **Wave:** 46 | **Status:** [PARTIAL] | **Depends On:** None
+- **Review 2026-12-21:** Requested slot and actual committed ID observed, exported as studio_plot_placements. Dense/asymmetric four-turn and occupied-slot rejection tests added. No exact funnel rejection reason available; generic no-site outcome. Live comparison held.
+- **Verification 2026-12-21:** All 24 Studio plot unit/integration tests pass in the combined wrapped Rust batch (37 pass, 0 fail, 8 opt-in ignored). Includes road preview/cancel and sparse large mask. No rendered live parity evidence.
+- **Pickup priority:** 3
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `pub fn seed_studio_plot_sites_system(`
+- **Hard Constraints (Bevy 0.20):** Preserve preexisting dirty placement work and single construction execute funnel. No second placement algorithm or commit on preview; outcome is scenario-owned evidence only. Integrator owns dump wiring.
+- **Acceptance & Verification Gate:** Join requested slot origin to commit result and site ID; distinguish rejection/cancellation and missing evidence. Far bay >24 and dimension >6, dense asymmetric courtyard at four turns; verify cancel/preview no mutation where supported. Live play remains held by OPS-WATCH.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_plot::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+## Wave 47
+
+### [PERF-WINDOWS] Record bounded sustained-frame and worst-stall windows
+- **Track:** B | **Wave:** 47 | **Status:** [PARTIAL] | **Depends On:** None
+- **Verification 2026-12-21:** Three frame_performance tests pass (warm-up, adjacent stalls, wrap/partial/reset), dashboard smoke reads old/new fields. Cap denominator corrected; matched probe overhead and complete stage attribution remain open.
+- **Pickup priority:** 2
+- **Subsystem Scope:** `src/render/probes/frame_hitch.rs` | **Edit Scope:** `src/render/probes/frame_hitch.rs`, `src/dev/sim_run_dump.rs`, `tools/sim_review/score_dump.py`
+- **Contract / Entry Points:** `src/render/probes/frame_hitch.rs` → `pub fn detect_frame_hitches(`
+- **Hard Constraints (Bevy 0.20):** No new schedule or per-frame disk writes. Bound 300-frame nonoverlapping windows and 30 preceding samples for worst stall; optional legacy fields, no inference of GPU time. Count total wall duration even when retained percentile samples cap; label overlapping scope coverage.
+- **Acceptance & Verification Gate:** Pure sequence tests of warm-up, boundaries, cap, adjacent stalls, wraparound and resets; old JSON remains readable. Compare matched probe-on/off overhead only after OPS-WATCH clearance. No frame-rate gain claimed from instrumentation.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_hitch::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [PG-20-EVIDENCE] Account for disconnected eligible demand and pending service
+- **Track:** B | **Wave:** 47 | **Status:** [OPEN] | **Depends On:** None
+- **Pickup priority:** 1
+- **Subsystem Scope:** `src/dev/sim_run_dump_power.rs` | **Edit Scope:** `src/dev/sim_run_dump_power.rs`, `tools/sim_review/power_town_table.py`
+- **Contract / Entry Points:** `src/dev/sim_run_dump_power.rs` → `pub fn dump_power_section(`
+- **Hard Constraints (Bevy 0.20):** Read-only domain snapshot; no change to attachment or flow authority. Join stable site identity to loads, include owner and demand even if no island; distinguish disconnected, shed, intentional idle and unknown. Pending age/rejection only if planner publishes it; no invented evidence.
+- **Acceptance & Verification Gate:** Existing 9/9 MW dispatch can coexist with 17.5 MW disconnected operational AI terminal. Show both denominators, node/island/pending where known, and first unserved eligible site. Verify temporary trip and intentional idle; retain each stage in tick order. P4 recovery remains PG-20 gate.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_run_dump_power::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+python tools/sim_review/power_town_table.py debug_runs/sim_run_dump.json
 ```

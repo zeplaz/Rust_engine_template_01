@@ -63,6 +63,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Transport simulation | src/systems/transport/mod.rs | TransportSimulationPlugin |
 | Freight routing and dispatch | src/economy/logistics/mod.rs | LogisticsThroughputPlugin, LogisticsSimulationSet |
 | Order processing | src/economy/logistics/orders/plugin.rs | LogisticsOrdersPlugin, LogisticsOrdersSet |
+| Road Lab test-only scale harness | src/economy/logistics/orders/road_lab.rs, road_lab/ | emit_scale; separate graph, order-clock and motion evidence; tools/sim_review/road_lab_scale.mjs validates one case/process |
 | Rail reservations and signal snapshot | src/economy/logistics/rail_dispatch.rs | RailSignalFrame |
 | Rail route planning and publication | src/systems/navigation/rail_legs.rs | plan_rail_legs_system, publish_rail_signal_frame_system |
 | Lot preview | src/construction/lots.rs | LotPaintGhost, LotPaintPointer |
@@ -108,7 +109,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Minimap heat | src/render/minimap_compositor/pass.rs | run_minimap_compositor_pass consumes the snapshot via fill_operational_heat_layers in src/render/minimap_compositor/composite.rs |
 | HUD markers | src/gui/hud/minimap_markers.rs | collect_minimap_markers_system and collect_minimap_air_markers_system feed sync_minimap_marker_nodes_system independently of the heat layers. |
 | Landscape atlas stamp queue | src/render/tile_world_fallback_atlas.rs | queue_pixel_world_landscape_atlas_stamps |
-| Studio plot | src/scenario/studio_plot.rs | StudioPlotPlugin, StudioPlotScene, PlotSlot. Commits catalog copies and asks the grid for separate feeds. TimeOfDayRequest goes to sim_control before AdvanceSimTick. |
+| Studio plot | src/scenario/studio_plot.rs | StudioPlotPlugin, StudioPlotScene, PlotSlot, StudioPlotPlacement. Commits catalog copies and asks the grid for separate feeds. Observes requested slot and resulting site ID after commit; dump_studio_package exports studio_plot_placements. TimeOfDayRequest goes to sim_control before AdvanceSimTick. |
 | Studio authoring and review | tools/mcp/art_pipeline_suite/{design_lab,studio_shell,studio_timing,studio_landing,role_workspace,equipment_library,study_material_editor,operations_panel,plan_canvas}.py | DesignLab owns draft history, navigation and exported revisions. PlanCanvas keeps review highlights. Role, Equipment, Materials and Operations consume the active study. Promotion checks the current draft and destination before install. |
 | Studio model and export | tools/mcp/python/rust_engine_mcp/{study_role_link,study_instances,study_equipment,study_equipment_browser,study_materials,study_wall_finish,study_wall_pick,study_operations,study_export_extent}.py | Study owns authored data. Placement validates clearance at the mounting level. Wall picks resolve to face keys. Export extent owns the canonical grid and limits. Studio capacity metadata does not drive runtime throughput. |
 | Studio damage and distance | src/gui/hud/plant_info_card.rs, src/render/pixel_world/{layers,studio_facade}.rs | Facility card reads SiteColumnIntegrity, SiteFireState and FloodSiteReadinessBook independently. Pixel world selects a silhouette below 24 px per tile and invalidates the site mesh on band changes. |
@@ -152,5 +153,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 - src/dev/sim_run_dump_power.rs owns PowerStageSnapBook and power_flow_value. tools/sim_review/power_town_table.py scores the stages. src/dev/sim_run_dump_rail.rs owns RailTrackSeries.
 
 - src/dev/sim_run_dump.rs defines SimRunDumpPlugin, SimDumpSet and SimRunDump. Domain systems publish their sections. The debug writer emits `sim_run_dump.json`.
+- src/render/probes/frame_hitch.rs owns FrameHitchLog; frame_performance.rs owns optional FramePerformanceSnapshot, bounded 300-frame windows and StallHistory. SimRunDump publishes perf.performance_windows; scorer reads it. Wall intervals and overlapping scope spans are not interchangeable.
+- src/economy/logistics/orders/model.rs defines RoadTrip; orders/sim.rs owns accepted geometry, confirmed cursor, hold and arrival. orders/travel.rs exposes planner-owned immutable SiteLegRouteBook through RoadPlan; presentation reads confirmed pose. No managed pose writes outside order sim.
 - tools/sim_review/playcheck.py runs the build, capture and scoring loop. tools/sim_review/score_dump.py produces the matrix and dashboard. tools/sim_review/charts_all.py generates optional charts. See [review instructions](../../tools/sim_review/README.md) and [test commands](../../docs/TESTING.md).
 - tools/mcp/python/rust_engine_mcp/server.py is the [MCP server](../../tools/mcp/README.md). See [validators](../../tools/validators/README.md) for standalone checks.
