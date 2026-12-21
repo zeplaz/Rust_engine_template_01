@@ -1746,7 +1746,12 @@ mod tests {
         assert!(long.contains("tile (0,2)"), "{long}");
         let wild = studio_variant_mask_error(3, 2, &[1, 1, 1, 1, 2, 1], (12, 8)).unwrap();
         assert!(wild.contains("(1,1)=2"), "{wild}");
-        assert!(studio_variant_mask_error(7, 1, &[1; 7], (28, 4)).unwrap().contains("outside 1..=6"));
+        // The fixed per-axis cap is gone (ART-TILE-LIMIT): a 7x1 large sparse plan is valid.
+        assert_eq!(studio_variant_mask_error(7, 1, &[1; 7], (28, 4)), None);
+        // A large plan with a real defect is still rejected, naming the offending tile.
+        assert!(studio_variant_mask_error(7, 1, &[1, 1, 1, 1, 1, 1, 2], (28, 4))
+            .unwrap()
+            .contains("(6,0)=2"));
         assert!(studio_variant_mask_error(2, 1, &[0, 0], (8, 4)).unwrap().contains("no occupied tile"));
     }
 

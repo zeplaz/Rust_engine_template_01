@@ -32,9 +32,10 @@ use studio_facade::Facade;
 pub(crate) use studio_facade::sync_studio_equipment_glbs;
 use super::water_gpu::WaterSheetBound;
 use super::PIXEL_WORLD_RENDER_LAYER;
+use crate::construction::procedural::ProceduralModuleRegistry;
 use crate::construction::{derive_massing_floors, ConstructionVisualRequests, FootprintTileColorKind};
 use crate::gui::WorldPresentationMode;
-use crate::render::extraction::{VegExtractRow, VegetationExtractFrame};
+use crate::render::extraction::{ProceduralModuleSceneCatalog, VegExtractRow, VegetationExtractFrame};
 use crate::render::world_map_front_mesh::FrontOverlaySources;
 use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
 use crate::render::world_map_vegetation_mesh::{
@@ -1327,6 +1328,7 @@ fn build_site(
     night_factor: f32,
     supply: PowerLightState,
     coarse: bool,
+    glb: Option<(&ProceduralModuleSceneCatalog, &ProceduralModuleRegistry)>,
 ) {
     if fp.tiles.is_empty() {
         return;
@@ -1379,7 +1381,11 @@ fn build_site(
     // A column worn to nothing is gone (its rubble lies in the ground); neighbours face down to
     // the ground there.
     let gone = |t: &IVec2| col_frac.get(t).is_some_and(|f| *f <= BROKEN_COLUMN_GONE_FRAC);
-    if let Some(facade) = Facade::new(packages, package_revision, planned, fp, site, progress, field, lo) {
+    let mut facade = Facade::new(packages, package_revision, planned, fp, site, progress, field, lo);
+    if let Some((catalog, registry)) = glb {
+        facade = facade.map(|f| f.with_glb(catalog, registry));
+    }
+    if let Some(facade) = facade {
         let open_yard_tile = |tile: IVec2| {
             field.index(tile.x, tile.y).is_some()
                 && !occupied_by_sites.contains(&tile)
@@ -1562,6 +1568,8 @@ fn push_dam_powerhouse(buf: &mut MeshBuf, dam_tiles: &[IVec2], field: &PixelWorl
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct SiteMeshCache<'w, 's> {
     packages: Option<Res<'w, StudioPackageBook>>,
+    scenes: Res<'w, ProceduralModuleSceneCatalog>,
+    registry: Res<'w, ProceduralModuleRegistry>,
     previous: Local<'s, Option<u64>>,
 }
 
@@ -1588,7 +1596,7 @@ pub(crate) fn sync_pixel_world_sites(
     if !pixel_world_on(&mode, &cam, &field) {
         return None;
     }
-    let SiteMeshCache {packages, previous} = &mut cache;
+    let SiteMeshCache {packages, scenes, registry, previous} = &mut cache;
     // Per-column remaining height: dams (DW-3) → blast-carved SiteColumnIntegrity → stage pattern
     // (D-1 fallback when fire/flood stamped a ladder without a carve).
     let col_fracs = |dam: Option<&crate::construction::DamBody>,
@@ -1675,6 +1683,7 @@ pub(crate) fn sync_pixel_world_sites(
             night_factor,
             supply,
             coarse,
+            Some((scenes.as_ref(), registry.as_ref())),
         );
         // A hydro dam's powerhouse is part of the dam: drawn at its downstream toe once built.
         if dam.is_some_and(|d| d.powerhouse) {
@@ -3362,7 +3371,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: vec![IVec2::ZERO, IVec2::X], layer: LayerType::Surface };
         let draw = |supply, night| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, false);
+            build_site(None, None, &mut buf, &planned, &site, 1.0, &fp, &field, None, &Default::default(), Some(&[1.0, 0.0]), night, supply, false, None);
             buf
         };
         let lit = draw(PowerLightState::Powered, 1.0);
@@ -3408,7 +3417,7 @@ mod dw3_dam_column_tests {
         let fp = SiteFootprint { tiles: tiles.clone(), layer: LayerType::Surface };
         let top_over = |fracs: Option<&[f32]>, x: f32| {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, false);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), fracs, 0.0, PowerLightState::Powered, false, None);
             buf.positions
                 .iter()
                 .filter(|p| p[0] > x + 0.1 && p[0] < x + 0.9 || (p[0] - x).abs() < 1e-4 || (p[0] - x - 1.0).abs() < 1e-4)
@@ -3419,7 +3428,7 @@ mod dw3_dam_column_tests {
         // Up-facing tops wholly inside column x=2.
         let tops_in_2 = |fracs: &[f32]| -> Vec<f32> {
             let mut buf = MeshBuf::default();
-            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, false);
+            build_site(None, None, &mut buf, &planned, &site, 0.0, &fp, &f, None, &Default::default(), Some(fracs), 0.0, PowerLightState::Powered, false, None);
             buf.positions
                 .chunks(4)
                 .zip(buf.normals.chunks(4))

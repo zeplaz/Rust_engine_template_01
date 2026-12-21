@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from dataclasses import asdict, replace
 
 import pytest
 
+from rust_engine_mcp import equipment_variants as variants
+from rust_engine_mcp import process_kits as pk
 from rust_engine_mcp import study_equipment as se
 from rust_engine_mcp.design_study import Study, building_image, generate_maps, read_project, write_study
+from rust_engine_mcp.paths import repo_root
 from rust_engine_mcp.study_geometry import study_quads
 from rust_engine_mcp.study_plan import catalog_building, export_plan, paint_bay
 
@@ -163,6 +167,83 @@ def test_preview_and_blender_quads_draw_the_primitives():
     image = building_image(s, generate_maps(s.surface, 256))
     plain = building_image(replace(s, equipment=()), generate_maps(s.surface, 256))
     assert image.tobytes() != plain.tobytes()
+
+
+# ---------------------------------------------------------------- ART-KIT-SAFE: variant publish
+
+def _kit_root(tmp_path):
+    """A scratch kit library holding only refinery.ron, so publishes never touch the repo."""
+    kit_dir = tmp_path / "assets" / "configs" / "buildings" / "process_kits"
+    kit_dir.mkdir(parents=True)
+    shutil.copy(repo_root() / pk.KIT_DIR / "refinery.ron", kit_dir / "refinery.ron")
+    return tmp_path
+
+
+def _pieces(root):
+    return {p["piece_id"]: p for kit in pk.load_kits(root).values() for p in kit["pieces"]}
+
+
+def test_variant_save_never_overwrites_the_original_kit(tmp_path):
+    root = _kit_root(tmp_path)
+    original = root / pk.KIT_DIR / "refinery.ron"
+    before = original.read_bytes()
+    new_id = variants.save("cdu_column", "small", 3, 4, root=root)
+    assert new_id == "cdu_column__small"
+    # The source kit file and its piece stay byte-for-byte / field-for-field untouched.
+    assert original.read_bytes() == before
+    assert _pieces(root)["cdu_column"]["footprint_bays"] == [2, 2]
+    # The variant lands in a new, separate file pair, never an edit of the original.
+    assert (root / pk.KIT_DIR / "zz_variant_cdu_column__small.ron").exists()
+    assert (root / pk.KIT_DIR / "zz_variant_cdu_column__small.json").exists()
+
+
+def test_save_refuses_a_stale_expected_source_after_reopen(tmp_path):
+    root = _kit_root(tmp_path)
+    current = _pieces(root)["cdu_column"]
+    stale = dict(current, footprint_bays=[9, 9])  # what the modifier captured before a kit edit
+    with pytest.raises(ValueError, match="Reopen the footprint modifier"):
+        variants.save("cdu_column", "small", 3, 4, root=root, expected_source=stale)
+    assert not list((root / pk.KIT_DIR).glob("zz_variant_*"))
+
+
+def test_failed_atomic_write_preserves_original_bytes_and_layout(tmp_path, monkeypatch):
+    root = _kit_root(tmp_path)
+    original = root / pk.KIT_DIR / "refinery.ron"
+    before_bytes = original.read_bytes()
+    before_kits = pk.load_kits(root)
+
+    real = variants._publish_new
+
+    def flaky(path, content):
+        if path.suffix == ".ron":
+            raise OSError("simulated disk failure")
+        return real(path, content)
+
+    monkeypatch.setattr(variants, "_publish_new", flaky)
+    with pytest.raises(OSError, match="simulated disk failure"):
+        variants.save("cdu_column", "small", 3, 4, root=root)
+
+    assert original.read_bytes() == before_bytes
+    assert pk.load_kits(root) == before_kits
+    assert not list((root / pk.KIT_DIR).glob("zz_variant_*"))
+
+
+def test_save_still_publishes_a_separate_variant(tmp_path):
+    root = _kit_root(tmp_path)
+    new_id = variants.save("cdu_column", "wide", 4, 4, clearance_bays=1,
+                           rated_capacity_per_tick=5.0, workers_required=4, root=root)
+    assert new_id == "cdu_column__wide"
+    ron = root / pk.KIT_DIR / "zz_variant_cdu_column__wide.ron"
+    mirror = ron.with_suffix(".json")
+    data = pk.parse_ron(ron.read_text(encoding="utf-8"))
+    assert json.loads(mirror.read_text(encoding="utf-8")) == data
+    piece = data["pieces"][0]
+    assert piece["piece_id"] == new_id and piece["footprint_bays"] == [4, 4]
+    assert piece["studio_variant_of"] == "cdu_column"
+    assert piece["studio_variant_clearance_bays"] == 1
+    assert piece["rated_capacity_per_tick"] == 5.0 and piece["workers_required"] == 4
+    pieces = _pieces(root)
+    assert pieces["cdu_column"]["footprint_bays"] == [2, 2] and new_id in pieces
 
 
 # ---------------------------------------------------------------- Studio window

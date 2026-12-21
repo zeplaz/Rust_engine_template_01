@@ -341,7 +341,15 @@ pub fn finish_corridor_path(
     let from3 = placement.control_points.first().copied();
     let to3 = placement.control_points.last().copied();
     let checks: Vec<StretchCheck> = std::mem::take(&mut placement.checks);
-    let n = commit_corridor_path(&checks, kind, queue);
+    // ACCESS-ROAD-ATOMIC: a finish whose stretches are all blocked (or empty) is rejected
+    // atomically — commit never runs, so the plan queue (and therefore the transport topology and
+    // the bill the execute funnel writes) stays untouched. `commit_corridor_path` would otherwise
+    // advance the queue's group counter even though it enqueues no plan.
+    let n = if checks.iter().any(|c| c.verdict.buildable()) {
+        commit_corridor_path(&checks, kind, queue)
+    } else {
+        0
+    };
     if let (Some(links), Some(from3), Some(to3), Some(link_kind)) = (links, from3, to3, link_kind_of(kind)) {
         links.write(CorridorLinkCommand::NotePlacementGaps {
             owner_slot: 0,
@@ -538,6 +546,15 @@ mod egr_tests {
     use crate::gui::hud::simulation_pointer_gate::SimulationMapPointerGate;
     use bevy::input::ButtonInput;
     use bevy::prelude::*;
+    use super::{finish_corridor_path, mark_reservation_blocked};
+    use crate::construction::construction_pipeline::ConstructionPlanQueue;
+    use crate::construction::corridor_network::CorridorNetwork;
+    use crate::construction::corridor_tool::{CorridorToolKind, StretchCheck, StretchVerdict};
+    use crate::construction::corridor_works::CorridorWorksBook;
+    use crate::construction::roads::placement::ActiveRoadPlacement;
+    use crate::construction::sessions::ActiveToolSession;
+    use crate::construction::studio_entrance::DoorApproachBook;
+    use crate::systems::transport::TransportTopology;
 
     #[test]
     fn egr_armed_road_preview_in_simulation_does_not_acquire_context() {
@@ -626,5 +643,188 @@ mod egr_tests {
         let mut break_ = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
         mark_reservation_blocked(&mut break_, CorridorToolKind::Firebreak, Some(&reservations));
         assert!(break_[0].verdict.buildable(), "a firebreak is not a road");
+    }
+
+    /// A buildable dry-road stretch (the reservation check downgrades it when it crosses a
+    /// reserved frontage).
+    fn stretch(a: Vec2, b: Vec2) -> StretchCheck {
+        StretchCheck {
+            a,
+            b,
+            length_m: a.distance(b) * 16.0,
+            verdict: StretchVerdict::Ok,
+            bridge: None,
+        }
+    }
+
+    /// A minimal construction pipeline (validate → execute → register the works bill) with every
+    /// transport / works resource the execute funnel and the bill register touch.
+    fn corridor_pipeline_app() -> App {
+        use crate::construction::bridges::BridgeBook;
+        use crate::construction::construction_pipeline::{
+            execute_construction_plans_system, validate_construction_plans_system,
+            ConstructionWorldRevision,
+        };
+        use crate::construction::corridor_works::register_corridor_works_system;
+        use crate::strategic::CorridorConstructionBook;
+        use crate::systems::transport::{
+            TransportCostCache, TransportCostWeights, TransportEdgeDirectory, TransportFieldStore,
+        };
+        use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+
+        let params = WorldGenParams {
+            width: 256,
+            height: 256,
+            ..Default::default()
+        };
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .init_resource::<ConstructionPlanQueue>()
+            .init_resource::<CorridorNetwork>()
+            .init_resource::<ConstructionWorldRevision>()
+            .init_resource::<TransportTopology>()
+            .init_resource::<TransportFieldStore>()
+            .init_resource::<TransportEdgeDirectory>()
+            .init_resource::<TransportCostCache>()
+            .init_resource::<TransportCostWeights>()
+            .init_resource::<CorridorConstructionBook>()
+            .init_resource::<crate::construction::rail::ActiveRailPlacement>()
+            .init_resource::<crate::construction::roads::IntersectionRegistry>()
+            .init_resource::<crate::construction::history::ConstructionHistory>()
+            .init_resource::<crate::systems::ecology::PendingFuelBreaks>()
+            .init_resource::<BridgeBook>()
+            .init_resource::<CorridorWorksBook>()
+            .insert_resource(params)
+            .add_systems(
+                Update,
+                (
+                    validate_construction_plans_system,
+                    execute_construction_plans_system,
+                    register_corridor_works_system,
+                )
+                    .chain(),
+            );
+        app
+    }
+
+    /// ACCESS-ROAD-ATOMIC: driving the *actual finish* through a blocked path queues nothing, and
+    /// after the construction pipeline runs the plan queue, transport topology (nodes/links) and
+    /// the works bill are all unchanged — a rejected road is atomic.
+    #[test]
+    fn blocked_road_finish_is_atomic_no_charge_no_topology_no_queue_change() {
+        let mut app = corridor_pipeline_app();
+
+        // One protected access reservation the straight road would cross.
+        let mut reservations = DoorApproachBook::default();
+        reservations.reserve(7, vec![IVec2::new(52, 51)]);
+        let kind = CorridorToolKind::Road(RoadTier::Gravel);
+
+        // World state before the finish.
+        let segments_before = app.world().resource::<CorridorNetwork>().segments.clone();
+        let revision_before = app.world().resource::<CorridorNetwork>().revision;
+        let links_before = app.world().resource::<TransportTopology>().neighbors.clone();
+        let bill_before = app.world().resource::<CorridorWorksBook>().works.clone();
+
+        // The actual finish, driven through a stretch the reservation blocks.
+        let mut crossing = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        mark_reservation_blocked(&mut crossing, kind, Some(&reservations));
+        assert!(
+            matches!(crossing[0].verdict, StretchVerdict::Blocked(ref why) if why.contains("(52,51)")),
+            "the drawn road crosses the reserved frontage: {:?}",
+            crossing[0].verdict
+        );
+
+        let mut placement = ActiveRoadPlacement::default();
+        placement.control_points = vec![Vec3::new(50.5, 0.0, 51.5), Vec3::new(54.5, 0.0, 51.5)];
+        placement.checks = crossing;
+        let mut queue = ConstructionPlanQueue::default();
+        let queue_before = format!("{queue:?}");
+        let mut session = ActiveToolSession::default();
+
+        let n = finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None);
+        assert_eq!(n, 0, "a fully blocked finish queues nothing");
+        assert_eq!(format!("{queue:?}"), queue_before, "rejection must not touch the plan queue");
+
+        // Run the funnel over the (empty) queue: nothing validates, executes or bills.
+        app.insert_resource(queue);
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<CorridorNetwork>().segments,
+            segments_before,
+            "rejection must not add or change topology nodes/segments"
+        );
+        assert_eq!(
+            app.world().resource::<CorridorNetwork>().revision,
+            revision_before,
+            "rejection must not bump the network revision"
+        );
+        assert_eq!(
+            app.world().resource::<TransportTopology>().neighbors,
+            links_before,
+            "rejection must not add transport links"
+        );
+        assert_eq!(
+            app.world().resource::<CorridorWorksBook>().works,
+            bill_before,
+            "rejection must not charge a bill"
+        );
+    }
+
+    /// ACCESS-ROAD-ATOMIC: after a rejected crossing, rerouting around the reserved frontage is
+    /// accepted once — exactly one charged write that does mutate topology and register a bill.
+    #[test]
+    fn reroute_around_reserved_frontage_commits_exactly_one_charged_write() {
+        let mut app = corridor_pipeline_app();
+
+        let mut reservations = DoorApproachBook::default();
+        reservations.reserve(7, vec![IVec2::new(52, 51)]);
+        let kind = CorridorToolKind::Road(RoadTier::Gravel);
+
+        // Straight across the frontage: rejected.
+        let mut crossing = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        mark_reservation_blocked(&mut crossing, kind, Some(&reservations));
+        assert!(matches!(crossing[0].verdict, StretchVerdict::Blocked(_)));
+
+        let mut placement = ActiveRoadPlacement::default();
+        placement.control_points = vec![Vec3::new(50.5, 0.0, 51.5), Vec3::new(54.5, 0.0, 51.5)];
+        placement.checks = crossing;
+        let mut queue = ConstructionPlanQueue::default();
+        let mut session = ActiveToolSession::default();
+        let n = finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None);
+        assert_eq!(n, 0, "crossing the reserved frontage is rejected");
+        assert!(queue.plans.is_empty());
+
+        // Rerouted to the row above the frontage: buildable, a single stretch.
+        let mut around = vec![stretch(Vec2::new(50.5, 50.5), Vec2::new(54.5, 50.5))];
+        mark_reservation_blocked(&mut around, kind, Some(&reservations));
+        assert!(around[0].verdict.buildable(), "the detour avoids the frontage: {:?}", around[0].verdict);
+
+        let mut rerouted = ActiveRoadPlacement::default();
+        rerouted.control_points = vec![Vec3::new(50.5, 0.0, 50.5), Vec3::new(54.5, 0.0, 50.5)];
+        rerouted.checks = around;
+        let mut queue2 = ConstructionPlanQueue::default();
+        let n2 = finish_corridor_path(&mut rerouted, kind, &mut queue2, &mut session, None);
+        assert_eq!(n2, 1, "the rerouted road queues exactly one stretch");
+        assert_eq!(queue2.plans.len(), 1);
+        assert!(queue2.plans[0].charged, "an accepted road is charged to the owner");
+
+        // Run the funnel: exactly one charged write that mutates topology and registers a bill.
+        app.insert_resource(queue2);
+        app.update();
+
+        let network = app.world().resource::<CorridorNetwork>();
+        assert_eq!(network.segments.len(), 1, "exactly one segment written");
+        assert!(network.segments[0].charged, "the accepted write is charged");
+        assert_eq!(
+            app.world().resource::<TransportTopology>().neighbors.len(),
+            1,
+            "exactly one transport link written"
+        );
+        assert_eq!(
+            app.world().resource::<CorridorWorksBook>().works.len(),
+            1,
+            "exactly one works bill registered"
+        );
     }
 }

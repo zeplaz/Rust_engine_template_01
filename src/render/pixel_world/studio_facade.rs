@@ -29,6 +29,10 @@ pub(super) struct Facade<'a> {
     atlas_side: f32,
     /// Valid `connectors` rows from the package, drawn between equipment ports (PK-3).
     connectors: Vec<ConnectorRow>,
+    /// GLB scene resolution for this view. `None` means GLB spawning is unavailable here, so
+    /// every piece keeps its primitive; `Some` suppresses a piece's primitive only when its scene
+    /// actually resolves (the missing-asset fallback stays visible).
+    glb: Option<(&'a ProceduralModuleSceneCatalog, &'a ProceduralModuleRegistry)>,
 }
 
 /// One resolved GLB spawn for a placed equipment piece (world pose in voxel display units).
@@ -87,6 +91,11 @@ const FINISH_TILE_M: f32 = 4.0;
 /// Point inside an atlas slot: `s` along (0 left .. 1 right), `t` up (0 bottom .. 1 top).
 fn slot_uv(slot: &[Vec2; 4], s: f32, t: f32) -> Vec2 {
     Vec2::new(slot[0].x + (slot[1].x - slot[0].x) * s, slot[0].y + (slot[3].y - slot[0].y) * t)
+}
+/// Atlas slot corners for a baked wall sign, horizontally flipped when the facade is mirrored so
+/// the text still reads left-to-right (legible under mirror).
+fn sign_slot_uvs(slot: &[Vec2; 4], mirror: bool) -> [Vec2; 4] {
+    if mirror { [slot[1], slot[0], slot[3], slot[2]] } else { *slot }
 }
 /// Quads tiling one face at [`FINISH_TILE_M`]: `corner(a, b)` maps face metres to a world point.
 fn tile_face(buf: &mut MeshBuf, len_a: f32, len_b: f32, n: Vec3, slot: &[Vec2; 4], c: [f32; 4], corner: impl Fn(f32, f32) -> Vec3) {
@@ -283,7 +292,19 @@ impl<'a> Facade<'a> {
             storey: 3. * field.units_per_metre * frac,
             upm: field.units_per_metre,
             connectors: parse_connectors(&package.bays, package.size),
+            glb: None,
         })
+    }
+    /// Bind GLB scene availability so piece primitives are suppressed only when the scene
+    /// actually resolves. The voxel site mesh builder passes this; pick-box callers leave it
+    /// unset and never suppress primitives.
+    pub fn with_glb(
+        mut self,
+        catalog: &'a ProceduralModuleSceneCatalog,
+        registry: &'a ProceduralModuleRegistry,
+    ) -> Self {
+        self.glb = Some((catalog, registry));
+        self
     }
     fn point(&self, x: f32, y: f32) -> Vec2 {
         self.origin + self.package.local_point(x, y, self.turns, self.mirror)
@@ -468,8 +489,9 @@ impl<'a> Facade<'a> {
     /// draws its primitive recipe as boxes. Body colour: resolved module, else damage class.
     fn draw_piece(&self, buf: &mut MeshBuf, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>, dim: f32, coarse: bool) {
         // GLB-SPAWN: a piece with a resolved module id is drawn by the GLB spawn system, never as
-        // a primitive, so the two paths do not double-draw the same equipment instance.
-        if self.piece_glb_key(p).is_some() {
+        // a primitive, so the two paths do not double-draw the same equipment instance — but only
+        // once its scene actually resolves. A missing scene keeps the primitive (proxy) visible.
+        if self.piece_glb_key(p).is_some() && self.piece_scene_ready(p) {
             return;
         }
         let base = self.piece_base(p, floors);
@@ -538,6 +560,18 @@ impl<'a> Facade<'a> {
     fn piece_glb_key<'p>(&self, p: &'p PlacedPiece) -> Option<&'p str> {
         let id = p.piece.module_id.as_deref()?;
         self.props.contains_key(id).then_some(id)
+    }
+    /// Whether a placed piece's GLB scene actually resolves for this view, so its primitive is
+    /// suppressed and the spawned scene takes over. False when GLB spawning is unavailable or the
+    /// scene is missing, keeping the primitive (proxy) visible as the fallback.
+    fn piece_scene_ready(&self, p: &PlacedPiece) -> bool {
+        let Some((catalog, registry)) = self.glb else {
+            return false;
+        };
+        p.piece
+            .module_id
+            .as_deref()
+            .is_some_and(|id| scene_for_module(catalog, registry, id).is_some())
     }
     /// Base height of a piece: the roof when every bay under it is built to one height, else grade.
     fn piece_base(&self, p: &PlacedPiece, floors: &HashMap<(u32, u32), u32>) -> f32 {
@@ -825,7 +859,7 @@ impl<'a> Facade<'a> {
                         // Mirrors the Studio sign patch: 114/160 wide, 12/120 tall, top-centred.
                         let (l, r) = (23. / 160., 137. / 160.);
                         let (low, high) = (h + 1. / 120. * self.storey, h + 13. / 120. * self.storey);
-                        buf.quad(quad(l, r, low, high, 0.004), normal, *slot, shade([1.; 3], dim, 1.));
+                        buf.quad(quad(l, r, low, high, 0.004), normal, sign_slot_uvs(slot, self.mirror), shade([1.; 3], dim, 1.));
                     }
                     let span = self.package.doors.spans.iter().find(|&&(_, start, n)| {
                         floor == 0
@@ -922,6 +956,30 @@ pub(crate) struct StudioEquipmentGlbState {
     key: Option<u64>,
 }
 
+impl StudioEquipmentGlbState {
+    /// Records a new spawn key and returns the previously spawned entities to despawn, or `None`
+    /// when the key is unchanged (the cached set is still valid). Draining before respawn keeps a
+    /// reload to exactly one instance per piece instead of stacking duplicates.
+    fn take_on_key_change(&mut self, key: u64) -> Option<Vec<Entity>> {
+        if self.key == Some(key) {
+            return None;
+        }
+        self.key = Some(key);
+        Some(std::mem::take(&mut self.entities))
+    }
+}
+
+/// World transform for a resolved Studio-equipment GLB spawn: voxel display translation, site +
+/// piece yaw, and a uniform `upm` (units per metre) scale so the authored metre-space GLB matches
+/// the voxel grid.
+fn equipment_glb_transform(spawn: &StudioEquipmentGlbSpawn, upm: f32) -> Transform {
+    Transform {
+        translation: spawn.translation,
+        rotation: Quat::from_rotation_y(spawn.yaw),
+        scale: Vec3::splat(upm),
+    }
+}
+
 /// Spawn the real GLB module mesh for Studio equipment pieces that resolve a `module_id`, on the
 /// voxel layer, at the same bay/rotation/base the primitive would use. A piece without a resolved
 /// module keeps its primitive (drawn by [`Facade::draw_piece`]); a broken origin tile drops the GLB
@@ -982,11 +1040,10 @@ pub(crate) fn sync_studio_equipment_glbs(
                 ^ (pin.map_or(0, |p| u64::from(p.package_revision)) << 32),
         );
     }
-    if state.key == Some(key) {
+    let Some(to_despawn) = state.take_on_key_change(key) else {
         return;
-    }
-    state.key = Some(key);
-    for e in state.entities.drain(..) {
+    };
+    for e in to_despawn {
         commands.entity(e).despawn();
     }
 
@@ -1027,11 +1084,7 @@ pub(crate) fn sync_studio_equipment_glbs(
             let e = commands
                 .spawn((
                     WorldAssetRoot(scene),
-                    Transform {
-                        translation: spawn.translation,
-                        rotation: Quat::from_rotation_y(spawn.yaw),
-                        scale: Vec3::splat(upm),
-                    },
+                    equipment_glb_transform(&spawn, upm),
                     Visibility::Inherited,
                     layer(),
                     Pickable::IGNORE,
@@ -1092,6 +1145,7 @@ mod tests {
             upm: 1. / 16.,
             atlas_side: 128.,
             connectors: Vec::new(),
+            glb: None,
         }
     }
 
@@ -1892,18 +1946,124 @@ mod tests {
     }
 
     #[test]
-    fn glb_backed_piece_is_not_drawn_as_a_primitive() {
+    fn glb_backed_piece_draws_a_primitive_only_when_its_scene_is_missing() {
         let pkg = with_equipment(&[("prop_vent", 5, 1, 0)]);
         let props = BTreeMap::from([(
             "prop_vent".to_owned(),
             PropModule { module_id: "prop_vent".into(), rgb: None },
         )]);
         let floors = glb_floors(&pkg);
+        // A resolved module whose GLB scene is missing keeps its primitive (the proxy stays).
+        let mut missing = MeshBuf::default();
+        with_props(&pkg, &props, 0).draw_piece(&mut missing, &pkg.equipment[0], &floors, 1., false);
+        assert!(!missing.positions.is_empty(), "missing scene keeps the proxy visible");
+        // With a live scene the primitive is suppressed so the spawned scene takes over instead.
+        let registry = crate::construction::procedural::load_procedural_module_registry();
+        let mut catalog = ProceduralModuleSceneCatalog::default();
+        for entry in registry.entries.iter().filter(|e| e.visible_in_stylepack()) {
+            catalog.scenes.insert(entry.job_id.clone(), Handle::<bevy::world_serialization::WorldAsset>::default());
+        }
         let mut glb = MeshBuf::default();
-        with_props(&pkg, &props, 0).draw_piece(&mut glb, &pkg.equipment[0], &floors, 1., false);
-        assert!(glb.positions.is_empty(), "GLB-backed piece draws no primitive");
+        with_props(&pkg, &props, 0)
+            .with_glb(&catalog, &registry)
+            .draw_piece(&mut glb, &pkg.equipment[0], &floors, 1., false);
+        assert!(glb.positions.is_empty(), "available scene replaces the proxy");
+        // An unresolved piece (no module id in the book) always keeps its primitive.
         let mut primitive = MeshBuf::default();
         facade(&pkg, 0).draw_piece(&mut primitive, &pkg.equipment[0], &floors, 1., false);
         assert!(!primitive.positions.is_empty(), "unresolved piece keeps its primitive");
+    }
+
+    #[test]
+    fn equipment_glb_transform_scales_by_units_per_metre() {
+        let spawn = StudioEquipmentGlbSpawn {
+            module_id: "prop_vent".into(),
+            instance_id: Some("i-1".into()),
+            translation: Vec3::new(11.5, 1.0, -20.5),
+            yaw: std::f32::consts::FRAC_PI_2,
+        };
+        let upm = 1.0 / 16.0;
+        let t = equipment_glb_transform(&spawn, upm);
+        // The `Vec3::splat(upm)` units-per-metre scale is asserted on every axis.
+        assert_eq!(t.scale, Vec3::splat(upm));
+        assert_eq!(t.scale.x, upm);
+        assert_eq!(t.scale.y, upm);
+        assert_eq!(t.scale.z, upm);
+        assert_eq!(t.translation, spawn.translation);
+        let (axis, angle) = t.rotation.to_axis_angle();
+        assert!(axis.dot(Vec3::Y) > 0.999, "yaw is about +Y");
+        assert!((angle - spawn.yaw).abs() < 1e-5);
+        // A different display scale changes only the scale, never translation or yaw.
+        let big = equipment_glb_transform(&spawn, upm * 2.0);
+        assert_eq!(big.scale, Vec3::splat(upm * 2.0));
+        assert_eq!(big.translation, spawn.translation);
+        let (_, big_angle) = big.rotation.to_axis_angle();
+        assert!((big_angle - spawn.yaw).abs() < 1e-5);
+    }
+
+    #[test]
+    fn reload_key_change_drains_the_previous_glb_instance_once() {
+        let mut state = StudioEquipmentGlbState::default();
+        // First spawn: no cached key -> respawn with nothing to drain.
+        assert!(state.take_on_key_change(1).unwrap().is_empty());
+        state.entities.push(Entity::from_bits(7));
+        // Unchanged key (no reload): the cached single instance is kept, no respawn.
+        assert!(state.take_on_key_change(1).is_none());
+        assert_eq!(state.entities, vec![Entity::from_bits(7)]);
+        // Reload (key change): the previous instance is drained before the new set spawns, so the
+        // scene never stacks a second instance.
+        let drained = state.take_on_key_change(2).unwrap();
+        assert_eq!(drained, vec![Entity::from_bits(7)]);
+        assert!(state.entities.is_empty());
+        // A second unchanged key after the reload is again a no-op.
+        assert!(state.take_on_key_change(2).is_none());
+    }
+
+    #[test]
+    fn wall_sign_draws_identically_at_near_and_far_zoom() {
+        use super::super::super::studio_package::parse_wall_sections;
+        let mut pkg = equipped("", false);
+        pkg.wall_sections = parse_wall_sections(
+            &serde_json::json!({"wall_sections":[
+                {"x":5,"y":1,"storey":1,"face":0,"style":"Blank","sign_ref":"sign_cafe_01"}
+            ]}),
+            &pkg.cells,
+        ).unwrap();
+        let slot = [Vec2::splat(0.5), Vec2::new(0.75, 0.5), Vec2::splat(0.75), Vec2::new(0.5, 0.75)];
+        let signs = BTreeMap::from([("sign_cafe_01".to_owned(), slot)]);
+        for mirror in [false, true] {
+            let mut f = facade(&pkg, 0);
+            f.mirror = mirror;
+            f.signs = &signs;
+            let tiles = footprint(0);
+            let mut near = MeshBuf::default();
+            f.draw(&mut near, &tiles, &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, false);
+            let mut far = MeshBuf::default();
+            f.draw(&mut far, &tiles, &HashMap::new(), |_| false, 1., 0., PowerLightState::Powered, SiteConstructionPhase::Operational, true);
+            let uses_slot = |uv: &[f32; 2]| uv[0] >= 0.5 && uv[1] >= 0.5;
+            // The sign is a decal that never degrades with zoom detail: one quad at both zooms.
+            assert_eq!(near.uvs.iter().filter(|uv| uses_slot(uv)).count(), 4, "mirror {mirror}: near sign quad");
+            assert_eq!(far.uvs.iter().filter(|uv| uses_slot(uv)).count(), 4, "mirror {mirror}: far sign quad");
+            // This package has no equipment or connectors, so the coarse-only geometry is absent
+            // and the sign (and shell) is bit-identical between near and far.
+            assert_eq!(near.positions, far.positions, "mirror {mirror}: sign position stable");
+            assert_eq!(near.uvs, far.uvs, "mirror {mirror}: sign UV stable");
+        }
+    }
+
+    #[test]
+    fn mirrored_wall_sign_keeps_its_text_legible() {
+        // Distinct left/right atlas columns so a mirror flip is observable.
+        let slot = [Vec2::new(0.5, 0.5), Vec2::new(0.75, 0.5), Vec2::new(0.75, 0.75), Vec2::new(0.5, 0.75)];
+        // Unmirrored facades map the sign's atlas slot corners straight through.
+        assert_eq!(sign_slot_uvs(&slot, false), slot);
+        // A mirrored facade flips the atlas `s` axis so the text still reads left-to-right from
+        // the outside instead of appearing backwards.
+        assert_eq!(sign_slot_uvs(&slot, true), [slot[1], slot[0], slot[3], slot[2]]);
+        // The flip is a pure permutation of the four corners: nothing is dropped or duplicated.
+        let flipped = sign_slot_uvs(&slot, true);
+        for corner in &slot {
+            assert!(flipped.contains(corner));
+        }
     }
 }

@@ -155,7 +155,7 @@ class Study:
         if len(self.edits) > 576:
             raise ValueError("Too many plan edits")
         for x, y, h in self.edits:
-            if any(type(v) is not int for v in (x,y,h)) or not (0 <= x < 24 and 0 <= y < 24 and 0 <= h <= 12):
+            if any(type(v) is not int for v in (x,y,h)) or x < 0 or y < 0 or not 0 <= h <= 12:
                 raise ValueError("Invalid plan edit")
         if self.primary_door is not None:
             if (not isinstance(self.primary_door, tuple) or len(self.primary_door) != 2
@@ -164,8 +164,8 @@ class Study:
         if self.doors is not None:
             seen_doors = set()
             for x, y, face in self.doors:
-                if (any(type(v) is not int for v in (x, y, face)) or not 0 <= x < 24
-                        or not 0 <= y < 24 or not 0 <= face < 4 or (x, y) in seen_doors):
+                if (any(type(v) is not int for v in (x, y, face)) or x < 0 or y < 0
+                        or not 0 <= face < 4 or (x, y) in seen_doors):
                     raise ValueError("An authored door needs a unique bay and a face from 0 to 3")
                 seen_doors.add((x, y))
         for key, choices in (("door", DOOR_STYLES), ("power", POWER), ("shape", SHAPES), ("facade", FACADES), ("body", BODIES),
@@ -174,12 +174,18 @@ class Study:
             if getattr(self, key) not in choices:
                 raise ValueError(f"Invalid {key}")
         for key, lo, hi in (("density", 0, 100), ("detail_seed", 0, 999999),
-                            ("width", 2, 24), ("depth", 2, 24), ("floors", 1, 12),
-                            ("wing", 1, 5), ("setback", 0, 3), ("bays", 3, 9),
-                            ("axles", 2, 3), ("azimuth", 0, 360), ("occupancy", 0, 100)):
+                            ("floors", 1, 12), ("wing", 1, 5), ("setback", 0, 3),
+                            ("bays", 3, 9), ("axles", 2, 3), ("azimuth", 0, 360),
+                            ("occupancy", 0, 100)):
             value = getattr(self, key)
             if type(value) is not int or not lo <= value <= hi:
                 raise ValueError(f"{key} must be {lo}–{hi}")
+        # ART-TILE-LIMIT: the lot may exceed 24 bays per axis; the shared total-bay budget is
+        # enforced at export. Keep only the 2-bay-per-axis minimum here.
+        for key in ("width", "depth"):
+            value = getattr(self, key)
+            if type(value) is not int or value < 2:
+                raise ValueError(f"{key} must be at least 2 bays")
 
     def heights(self):
         w, d = self.width, self.depth

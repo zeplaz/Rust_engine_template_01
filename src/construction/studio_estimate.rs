@@ -39,8 +39,16 @@ struct Column {
 pub(crate) fn estimate(layout: &Value, rate: u32, equipment: (u32, u32)) -> Result<StudioEstimate, String> {
     let plan = Plan::deserialize(layout).map_err(|error| format!("invalid Studio plan: {error}"))?;
     let Plan { width, depth, cells } = plan;
-    if !(1..=24).contains(&width) || !(1..=24).contains(&depth) || cells.is_empty() {
-        return Err("Studio estimate requires a nonempty plan within 24x24 bays".into());
+    if width == 0 || depth == 0 || cells.is_empty() {
+        return Err("Studio estimate requires a nonempty plan".into());
+    }
+    // ART-TILE-LIMIT: the fixed 24x24 cap is gone; the shared total-bay budget is the only size
+    // ceiling. Apply it before the heights buffer below is allocated.
+    let budget = studio_package::FootprintLimits::default().max_total_bays;
+    if (width as u64).saturating_mul(depth as u64) > budget {
+        return Err(format!(
+            "Studio estimate plan {width}x{depth} bays exceeds the {budget}-bay budget"
+        ));
     }
 
     // The zero border represents the open ground beyond the grid.
@@ -102,5 +110,29 @@ mod tests {
         assert_eq!((base.cost, base.labour, base.ticks), (10, 6, 30));
         let with = estimate(&layout, 160, (55, 40)).unwrap();
         assert_eq!((with.cost, with.labour, with.ticks), (65, 46, 46));
+    }
+
+    #[test]
+    fn estimate_accepts_large_sparse_plans_within_the_budget() {
+        // 28x12 bays (7x3 tiles): an occupied far corner and an open interior court.
+        let layout = json!({
+            "width": 28, "depth": 12,
+            "cells": [
+                {"x": 0, "y": 0, "floors": 2},
+                {"x": 27, "y": 0, "floors": 3},
+                {"x": 27, "y": 11, "floors": 1},
+            ]
+        });
+        let estimate = estimate(&layout, 160, (0, 0)).unwrap();
+        // 3 foundations + 6 floor bays + 24 exposed edges = 33 labour; cost = ceil(160 * 6 / 16) = 60.
+        assert_eq!((estimate.cost, estimate.labour, estimate.ticks), (60, 33, 33));
+        assert_eq!((estimate.materials.concrete, estimate.materials.steel), (3, 4));
+    }
+
+    #[test]
+    fn estimate_rejects_over_budget_plans_before_allocation() {
+        // 65 x 64 = 4160 bays exceeds the 4096-bay shared budget.
+        let layout = json!({"width": 65, "depth": 64, "cells": [{"x": 0, "y": 0, "floors": 1}]});
+        assert!(estimate(&layout, 160, (0, 0)).is_err());
     }
 }

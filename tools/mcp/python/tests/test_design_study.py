@@ -98,9 +98,14 @@ def test_workspace_history_and_drafts(aps_app):
         editor.travel(True)
         assert editor.draft.surface.seed == 43
         editor.select("Building", "Plan")
-        editor.vars["width"].set("500")
+        # ART-TILE-LIMIT: a plan wider than 24 bays is now accepted.
+        editor.vars["width"].set("28")
+        assert editor.flush()
+        assert editor.draft.width == 28
+        # Below the 2-bay-per-axis minimum is still rejected and leaves the draft unchanged.
+        editor.vars["width"].set("1")
         assert not editor.flush()
-        assert editor.draft.width == 14
+        assert editor.draft.width == 28
     finally:
         editor.pack_forget()
         aps_app._tools.pack(fill="both",expand=True)
@@ -118,3 +123,22 @@ def test_manual_bays_and_scoped_export(tmp_path, monkeypatch):
     texture = lab.stage(s,256,"Texture")
     assert not (texture/"building.png").exists()
     assert (texture/"normal.png").is_file()
+
+
+def test_study_constructs_plans_beyond_24_bays():
+    study = lab.Study(width=28, depth=12, edits=((27, 0, 3),), doors=((27, 0, 0),))
+    assert (study.width, study.depth) == (28, 12)
+    assert study.heights()[27, 0] == 3
+    assert study.doors == ((27, 0, 0),)
+
+
+def test_over_budget_draft_fails_export_visibly_without_clipping():
+    from rust_engine_mcp.study_export_extent import study_limits
+
+    study = lab.Study(shape="Block", width=65, depth=64)
+    report = study_limits(study)
+    assert not report["ok"]
+    assert "4096-bay budget" in report["reason"]
+    # Nothing clips or loses draft space: the authored size and full footprint stay.
+    assert (study.width, study.depth) == (65, 64)
+    assert len(study.heights()) == 65 * 64

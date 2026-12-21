@@ -268,3 +268,89 @@ def test_compact_refinery_search_is_deterministic_and_explains_impossible_plots(
     candidate = sv.generate_design(tiny, 0)
     assert se.summary(candidate)["missing"]
     assert "Required units without a valid placement" in sv.describe(candidate)
+
+
+def test_connector_edits_survive_real_save_and_load(tmp_path):
+    """PK-3 load_study round-trip from a real written export, not an in-memory mirror.
+
+    A connector run is (kind, tier, points). Its "connection faces" are the two endpoints
+    (snapped to equipment ports) and its "usable bays" are every bay cell the polyline
+    crosses. Both, plus the resolved tier, must survive a write_study -> load_study reopen.
+    """
+    from rust_engine_mcp.study_plan import place_connector
+    from rust_engine_mcp.study_geometry import run_bays
+
+    s = lab.Study(shape="Block", width=8, depth=6)
+    s = place_connector(s, "pipe run", ((1.0, 1.0), (4.0, 1.0), (4.0, 4.0)))
+    s = place_connector(s, "cable", ((2.0, 0.0), (2.0, 5.0)))
+    assert len(s.connectors) == 2
+    assert s.connectors[1][1] == 1  # the crossing cable run rises one tier above the pipe run
+
+    faces = [(pts[0], pts[-1]) for _, _, pts in s.connectors]
+    bays = [run_bays(pts) for _, _, pts in s.connectors]
+
+    out = tmp_path / "export"
+    out.mkdir()
+    lab.write_study(s, 512, out)
+    recipe = out / "recipe.json"
+    assert recipe.exists()
+
+    reopened = lab.load_study(recipe)
+
+    # Kind, tier and points all round-trip unchanged.
+    assert reopened.connectors == s.connectors
+    # Connection faces (endpoints snapped to ports) survive the reopen.
+    assert [(pts[0], pts[-1]) for _, _, pts in reopened.connectors] == faces
+    # Usable bays (cells the run passes through) survive the reopen.
+    assert [run_bays(pts) for _, _, pts in reopened.connectors] == bays
+
+    # The package export records the same runs, skipping nothing.
+    layout = json.loads((out / "building_bays.json").read_text(encoding="utf-8"))
+    assert [(r["kind"], r["tier"]) for r in layout["connectors"]] == [("PipeRun", 0), ("Cable", 1)]
+
+
+_VALID_CONNECTOR_POINTS = ((0.0, 0.0), (1.0, 1.0))
+
+
+@pytest.mark.parametrize("connectors", [
+    ([["PipeRun", 0, [[0.0, 0.0], [1.0, 1.0]]]],),
+    (("PipeRun", 0),),
+    (("PipeRun", 0, _VALID_CONNECTOR_POINTS, "extra"),),
+    ((7, 0, _VALID_CONNECTOR_POINTS),),
+    (("SolarPanel", 0, _VALID_CONNECTOR_POINTS),),
+    (("PipeRun", "high", _VALID_CONNECTOR_POINTS),),
+    (("PipeRun", -1, _VALID_CONNECTOR_POINTS),),
+    (("PipeRun", 8, _VALID_CONNECTOR_POINTS),),
+    (("PipeRun", 0, [[0.0, 0.0], [1.0, 1.0]]),),
+    (("PipeRun", 0, ((0.0, 0.0),)),),
+    (("PipeRun", 0, tuple((float(i), 0.0) for i in range(65))),),
+], ids=[
+    "row-is-list", "row-too-short", "row-too-long", "kind-not-str", "kind-unknown",
+    "tier-not-int", "tier-negative", "tier-eight", "points-not-tuple",
+    "points-too-few", "points-too-many",
+])
+def test_invalid_connector_row_rejected(connectors):
+    with pytest.raises(ValueError, match="Invalid connector"):
+        lab.Study(shape="Block", width=8, depth=6, connectors=connectors)
+
+
+@pytest.mark.parametrize("connectors", [
+    (("PipeRun", 0, ([0.0, 0.0], (1.0, 1.0))),),
+    (("PipeRun", 0, ((0.0, 0.0, 0.0), (1.0, 1.0))),),
+    (("PipeRun", 0, ((True, 0.0), (1.0, 1.0))),),
+    (("PipeRun", 0, (("a", 0.0), (1.0, 1.0))),),
+    (("PipeRun", 0, ((float("nan"), 0.0), (1.0, 1.0))),),
+    (("PipeRun", 0, ((float("inf"), 0.0), (1.0, 1.0))),),
+], ids=[
+    "point-is-list", "point-wrong-arity", "point-bool", "point-non-numeric",
+    "point-nan", "point-inf",
+])
+def test_invalid_connector_point_rejected(connectors):
+    with pytest.raises(ValueError, match="Invalid connector point"):
+        lab.Study(shape="Block", width=8, depth=6, connectors=connectors)
+
+
+def test_too_many_connectors_rejected():
+    connectors = tuple(("PipeRun", 0, _VALID_CONNECTOR_POINTS) for _ in range(201))
+    with pytest.raises(ValueError, match="Too many connectors"):
+        lab.Study(shape="Block", width=8, depth=6, connectors=connectors)

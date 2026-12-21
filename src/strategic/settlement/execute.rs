@@ -843,4 +843,167 @@ mod tests {
             assert!(vp, "turn {turns} flat world accepts");
         }
     }
+
+    /// The world tile a local footprint cell lands on after the exact transform the commit funnel
+    /// uses, so a test can assert the sparse courtyard interior (never the bounding box) stays free
+    /// under mirror and rotation.
+    fn transformed_local_cell(
+        matrix: &FootprintMatrix,
+        family: BuildingFamily,
+        origin: BuildSiteTile,
+        turns: u8,
+        mirror_x: bool,
+        local_x: u32,
+        local_z: u32,
+    ) -> IVec2 {
+        let mut probe = FootprintMatrix {
+            width: matrix.width,
+            depth: matrix.depth,
+            cells: vec![0; (matrix.width * matrix.depth) as usize],
+        };
+        probe.cells[(local_z * matrix.width + local_x) as usize] = 1;
+        let snap = parametric_placement_snapshot(&probe, family, origin, turns, mirror_x, None);
+        assert_eq!(snap.weights.len(), 1, "probe cell {local_x},{local_z} stays one cell");
+        snap.weights[0].0
+    }
+
+    /// A settlement entry with the orientation-aware envelope (the footprint the commit funnel
+    /// expects at `turns`) and the mirror flag, so mirrored + rotated plans reach the funnel intact.
+    fn settle_entry_oriented(
+        origin: BuildSiteTile,
+        turns: u8,
+        mirror_x: bool,
+        catalog: &str,
+        matrix: &FootprintMatrix,
+    ) -> PendingBuildBlueprint {
+        let (width, depth) = if turns % 2 == 0 {
+            (matrix.width, matrix.depth)
+        } else {
+            (matrix.depth, matrix.width)
+        };
+        PendingBuildBlueprint {
+            kind: PendingEntryKind::BuildSite,
+            label: format!("growth:{catalog}"),
+            archetype: SiteArchetype::Factory,
+            origin,
+            footprint: FootprintTiles { width, depth },
+            layer: LayerType::Surface,
+            rotation_quarter_turns: turns,
+            mirror_x,
+            approved: true,
+            catalog_id: Some(catalog.into()),
+        }
+    }
+
+    /// Mirrored and nonzero-turn settlement placement resolves the same occupied edges as the AI and
+    /// player paths, so the sparse courtyard interior stays free (occupied edges only, never the
+    /// bounding box).
+    #[test]
+    fn settlement_mirrored_and_rotated_mask_preserves_courtyard() {
+        use crate::ai::faction::economy::catalog_placement_snapshot;
+
+        // 4x3 hollow: interior (1,1) open plus a notch at (3,0). Odd turns swap the envelope.
+        let hollow = FootprintMatrix {
+            width: 4,
+            depth: 3,
+            cells: vec![1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1],
+        };
+        let origin = BuildSiteTile { x: 20, z: 30 };
+        let registry = settle_registry(SETTLE_CID, hollow.clone());
+        let family = registry.get(SETTLE_CID).expect("row").family;
+
+        for mirror in [false, true] {
+            for turns in 0..4u8 {
+                let player =
+                    parametric_placement_snapshot(&hollow, family, origin, turns, mirror, None);
+                let ai =
+                    catalog_placement_snapshot(Some(&registry), SETTLE_CID, origin, turns, mirror)
+                        .expect("ai mask");
+                let settlement =
+                    growth_catalog_snapshot(Some(&registry), SETTLE_CID, origin, turns, mirror)
+                        .expect("settlement mask");
+                assert_eq!(settlement.weights, player.weights, "mirror {mirror} turn {turns}");
+                assert_eq!(ai.weights, player.weights, "mirror {mirror} turn {turns}");
+
+                // Occupied edges only: the resolved mask carries exactly the authored 1-cells.
+                let occupied: Vec<IVec2> = settlement.weights.iter().map(|(t, _)| *t).collect();
+                assert_eq!(
+                    occupied.len(),
+                    hollow.occupied_count() as usize,
+                    "mirror {mirror} turn {turns}: mask keeps the two holes open"
+                );
+
+                // The interior (1,1) and notch (3,0) land inside the envelope but stay free.
+                let interior = transformed_local_cell(&hollow, family, origin, turns, mirror, 1, 1);
+                let notch = transformed_local_cell(&hollow, family, origin, turns, mirror, 3, 0);
+                assert!(
+                    !occupied.contains(&interior),
+                    "mirror {mirror} turn {turns}: courtyard interior stays free"
+                );
+                assert!(
+                    !occupied.contains(&notch),
+                    "mirror {mirror} turn {turns}: notch stays free"
+                );
+                assert_ne!(interior, notch, "mirror {mirror} turn {turns}: two distinct holes");
+            }
+        }
+    }
+
+    /// A mirrored, rotated settlement commit reserves exactly the occupied edges, so the courtyard
+    /// interior stays free and the player can still build there.
+    #[test]
+    fn settlement_mirrored_courtyard_reserves_edges_and_player_uses_interior() {
+        use crate::strategic::commit_construction_site_system;
+
+        let hollow = FootprintMatrix {
+            width: 4,
+            depth: 3,
+            cells: vec![1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1],
+        };
+        let origin = BuildSiteTile { x: 40, z: 40 };
+        let registry = settle_registry(SETTLE_CID, hollow.clone());
+        let family = registry.get(SETTLE_CID).expect("row").family;
+        let (mirror, turns) = (true, 1u8);
+
+        let entry = settle_entry_oriented(origin, turns, mirror, SETTLE_CID, &hollow);
+        let event = growth_pending_commit_event(Entity::PLACEHOLDER, &entry, Some(&registry))
+            .expect("growth commit");
+        let occupied: Vec<IVec2> = event
+            .placement
+            .as_ref()
+            .expect("placement")
+            .weights
+            .iter()
+            .map(|(t, _)| *t)
+            .collect();
+        let interior = transformed_local_cell(&hollow, family, origin, turns, mirror, 1, 1);
+        let notch = transformed_local_cell(&hollow, family, origin, turns, mirror, 3, 0);
+        assert!(!occupied.contains(&interior), "courtyard interior stays free");
+        assert!(!occupied.contains(&notch), "notch stays free");
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<crate::strategic::SiteConstructionBook>()
+            .init_resource::<crate::strategic::SiteIdIssuer>()
+            .init_resource::<crate::strategic::TileOccupationBook>()
+            .insert_resource(registry)
+            .add_message::<crate::strategic::CommitConstructionSiteEvent>()
+            .add_systems(Update, commit_construction_site_system);
+        app.world_mut().write_message(event);
+        app.update();
+
+        let book = app.world().resource::<crate::strategic::TileOccupationBook>();
+        assert!(
+            occupied.iter().all(|t| book.weight_at(*t) > 0.0),
+            "occupied edges are reserved"
+        );
+        assert_eq!(book.weight_at(interior), 0.0, "courtyard interior stays buildable");
+        assert_eq!(book.weight_at(notch), 0.0, "notch stays buildable");
+        assert!(book.can_apply(&[(interior, 1.0)]), "player can build in the interior");
+        assert!(book.can_apply(&[(notch, 1.0)]), "player can build in the notch");
+        assert!(
+            !book.can_apply(&[(occupied[0], 1.0)]),
+            "an occupied edge is reserved for the settlement"
+        );
+    }
 }

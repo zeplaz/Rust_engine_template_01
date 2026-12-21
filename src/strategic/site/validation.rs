@@ -415,6 +415,8 @@ mod placement_tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::{App, MinimalPlugins, Vec2};
 
+    use crate::construction::studio_entrance::{DoorLayout, SiteEntrances};
+
     #[test]
     fn world_tile_eval_allows_commit_when_no_world_probes() {
         let mut app = App::new();
@@ -775,5 +777,116 @@ mod placement_tests {
             FootprintTiles { width: 1, depth: 1 },
             ctx,
         ));
+    }
+
+    /// ACCESS-PROX-ROT: a Studio authored access sized 12x8 bays (3x2 tiles) with one vehicle
+    /// tie on the east edge (face 0) and one reserved open court bay (1,5) -> tile (0,1).
+    fn authored_tie_frontage() -> serde_json::Value {
+        serde_json::json!({
+            "width": 12, "depth": 8,
+            "cells": [{"x": 11, "y": 2}, {"x": 11, "y": 3}],
+            "access": {
+                "version": 1,
+                "lot": [0, 0, 12, 8],
+                "doors": [{"id": "edge", "x": 11, "y": 2, "face": 0, "span": 2, "primary": true}],
+                "ties": [{"id": "service", "x": 11, "y": 2, "face": 0, "service": "vehicle", "primary": true}],
+                "routes": [{"id": "route", "tie_id": "service", "target_id": "edge", "cells": []}],
+                "pads": [],
+                "reserved_open": [[1, 5]]
+            }
+        })
+    }
+
+    /// Place the authored tie for one quarter-turn / mirror pose and return its entrances.
+    fn placed_tie_entrances(
+        origin: BuildSiteTile,
+        bounds: FootprintTiles,
+        turns: u8,
+        mirror: bool,
+    ) -> SiteEntrances {
+        DoorLayout::parse(authored_tie_frontage())
+            .expect("authored tie frontage parses")
+            .placed(origin, bounds, turns, mirror)
+            .expect("authored tie places at this pose")
+    }
+
+    /// The placed vehicle tie's approach tile centre and outward facing.
+    fn vehicle_tie_geometry(site: &SiteEntrances) -> (Vec2, Vec2) {
+        let access = site.authored_access().expect("authored access");
+        let tie = access
+            .ties
+            .iter()
+            .find(|tie| tie.service == AccessService::Vehicle)
+            .expect("vehicle tie");
+        (tie.approach(), tie.facing)
+    }
+
+    /// A two-node gravel road whose first junction sits `distance` tiles out from `approach` in
+    /// the `facing` direction, so it forms a usable (non-isolated) connected road fragment.
+    fn road_toward(approach: Vec2, facing: Vec2, distance: f32) -> CorridorNetwork {
+        use crate::construction::{CorridorKind, CorridorSegment};
+        use crate::infrastructure::RoadTier;
+        let target = approach + facing * distance;
+        let a = BuildSiteTile {
+            x: target.x.floor() as u32,
+            z: target.y.floor() as u32,
+        };
+        let mut b = BuildSiteTile {
+            x: (target.x + facing.x).floor() as u32,
+            z: (target.y + facing.y).floor() as u32,
+        };
+        if a == b {
+            b = BuildSiteTile { x: a.x + 1, z: a.z };
+        }
+        let mut net = CorridorNetwork::default();
+        net.segments.push(CorridorSegment {
+            id: 1,
+            kind: CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 },
+            nodes: vec![a, b],
+            bridge_pref: None,
+            charged: false,
+            owner_slot: 0,
+        });
+        net
+    }
+
+    /// ACCESS-PROX-ROT: an authored vehicle tie reaches the usable road network before and after
+    /// rotation (and under mirror). The preview network gate flips — connected inside the 48-tile
+    /// driveway reach, blocked beyond it — for every pose, so rotation never fabricates or drops a
+    /// connection while the reserved court exists.
+    #[test]
+    fn authored_tie_preview_flips_with_the_road_across_the_threshold_before_and_after_rotation() {
+        // Far from the map origin so a 56-tile offset in any facing stays in positive tile space.
+        let origin = BuildSiteTile { x: 200, z: 200 };
+        for turns in 0..2u8 {
+            for mirror in [false, true] {
+                let bounds = if turns % 2 == 0 {
+                    FootprintTiles { width: 3, depth: 2 }
+                } else {
+                    FootprintTiles { width: 2, depth: 3 }
+                };
+                let placed = placed_tie_entrances(origin, bounds, turns, mirror);
+                let access = placed.authored_access().expect("authored access");
+                assert!(
+                    !access.reserved_open_tiles.is_empty(),
+                    "turn {turns} mirror {mirror}: the reserved court exists"
+                );
+                let (approach, facing) = vehicle_tie_geometry(&placed);
+                let near = road_toward(approach, facing, 40.0);
+                let far = road_toward(approach, facing, 56.0);
+                let connected = {
+                    let ctx = PlacementWorldContext::with_world(None, Some(&near))
+                        .with_authored_access(Some(access));
+                    validate_network_access_for_site(origin, bounds, ctx)
+                };
+                let blocked = {
+                    let ctx = PlacementWorldContext::with_world(None, Some(&far))
+                        .with_authored_access(Some(access));
+                    validate_network_access_for_site(origin, bounds, ctx)
+                };
+                assert!(connected, "turn {turns} mirror {mirror}: a tie 40 tiles out connects");
+                assert!(!blocked, "turn {turns} mirror {mirror}: a tie 56 tiles out is blocked");
+            }
+        }
     }
 }

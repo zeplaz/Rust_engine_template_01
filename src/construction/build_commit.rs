@@ -95,9 +95,12 @@ pub(crate) mod tests {
         footprint_rect_tiles, placement_tiles, FOOTPRINT_MASK_MISMATCH_ERROR,
     };
     use crate::construction::BuildingFamily;
+    use crate::construction::studio_entrance::{AccessService, SiteEntrances, StudioEntrances};
+    use crate::construction::{resolve_site_access, CorridorKind, CorridorNetwork, CorridorSegment};
+    use crate::infrastructure::RoadTier;
     use crate::strategic::{
         ConstructionSite, PlannedSite, SiteConstructionBook, SiteFootprint, SiteIdIssuer,
-        TileOccupationBook,
+        PlacementWorldContext, TileOccupationBook,
     };
 
     pub(crate) const HOLLOW_ID: &str = "art_place_hollow_test";
@@ -357,6 +360,171 @@ pub(crate) mod tests {
             assert_eq!(sites, 2 + court.len(), "turn {turns}: court + anchor accepted, wall rejected");
             let book = world.resource::<TileOccupationBook>();
             assert!(court.iter().all(|t| book.weight_at(*t) > 0.0), "court cells now used at turn {turns}");
+        }
+    }
+
+    const TIE_CID: &str = "access_prox_rot_tie";
+
+    /// ACCESS-PROX-ROT: a 3x2 sparse mask occupying the east column, so the authored tie on the
+    /// east edge sits on the building while the west/mid tiles stay open for the court.
+    fn tie_mask() -> FootprintMatrix {
+        FootprintMatrix { width: 3, depth: 2, cells: vec![0, 0, 1, 0, 0, 1] }
+    }
+
+    /// ACCESS-PROX-ROT: authored access sized 12x8 bays (3x2 tiles) with one vehicle tie on the
+    /// east edge and a reserved open court bay (1,5) -> tile (0,1).
+    fn tie_entrances() -> StudioEntrances {
+        use crate::construction::studio_entrance::DoorLayout;
+        let plan = serde_json::json!({
+            "width": 12, "depth": 8,
+            "cells": [{"x": 11, "y": 2}, {"x": 11, "y": 3}],
+            "access": {
+                "version": 1,
+                "lot": [0, 0, 12, 8],
+                "doors": [{"id": "edge", "x": 11, "y": 2, "face": 0, "span": 2, "primary": true}],
+                "ties": [{"id": "service", "x": 11, "y": 2, "face": 0, "service": "vehicle", "primary": true}],
+                "routes": [{"id": "route", "tie_id": "service", "target_id": "edge", "cells": []}],
+                "pads": [],
+                "reserved_open": [[1, 5]]
+            }
+        });
+        let mut entrances = StudioEntrances::default();
+        entrances.0.insert(TIE_CID.into(), DoorLayout::parse(plan).unwrap());
+        entrances
+    }
+
+    /// The placed vehicle tie's approach tile centre and outward facing.
+    fn tie_geometry(site: &SiteEntrances) -> (Vec2, Vec2) {
+        let access = site.authored_access().expect("authored access");
+        let tie = access
+            .ties
+            .iter()
+            .find(|tie| tie.service == AccessService::Vehicle)
+            .expect("vehicle tie");
+        (tie.approach(), tie.facing)
+    }
+
+    /// A two-node gravel road whose first junction sits `distance` tiles out from `approach` in
+    /// the `facing` direction, so it forms a usable (non-isolated) connected road fragment.
+    fn road_toward(approach: Vec2, facing: Vec2, distance: f32) -> CorridorNetwork {
+        let target = approach + facing * distance;
+        let a = BuildSiteTile {
+            x: target.x.floor() as u32,
+            z: target.y.floor() as u32,
+        };
+        let mut b = BuildSiteTile {
+            x: (target.x + facing.x).floor() as u32,
+            z: (target.y + facing.y).floor() as u32,
+        };
+        if a == b {
+            b = BuildSiteTile { x: a.x + 1, z: a.z };
+        }
+        let mut net = CorridorNetwork::default();
+        net.segments.push(CorridorSegment {
+            id: 1,
+            kind: CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 },
+            nodes: vec![a, b],
+            bridge_pref: None,
+            charged: false,
+            owner_slot: 0,
+        });
+        net
+    }
+
+    /// ACCESS-PROX-ROT: the commit funnel and the ghost preview resolve the same authored tie
+    /// before and after rotation (and under mirror). Moving the road across the 48-tile driveway
+    /// threshold flips both verdicts together, and the reserved court stays out of the committed
+    /// mask — the AI-MASK-PLACE mirrored sparse player-placement comparison.
+    #[test]
+    fn authored_tie_preview_and_commit_agree_before_and_after_rotation() {
+        let mask = tie_mask();
+        let registry = registry_with(TIE_CID, mask.clone());
+        let entrances = tie_entrances();
+        // Far from the map origin so a 56-tile offset in any facing stays in positive tile space.
+        let origin = BuildSiteTile { x: 200, z: 200 };
+        for turns in 0..2u8 {
+            for mirror in [false, true] {
+                let bounds = if turns % 2 == 0 {
+                    FootprintTiles { width: 3, depth: 2 }
+                } else {
+                    FootprintTiles { width: 2, depth: 3 }
+                };
+                let snapshot =
+                    parametric_placement_snapshot(&mask, BuildingFamily::Industry, origin, turns, mirror, None);
+                let occupied: Vec<IVec2> = snapshot.weights.iter().map(|&(t, _)| t).collect();
+
+                // Preview: the ghost resolves access straight from the placement mask.
+                let preview_access =
+                    resolve_site_access(Some(&entrances), Some(TIE_CID), origin, bounds, turns, mirror, &occupied)
+                        .expect("preview access resolves");
+
+                // Commit: the checked funnel resolves the footprint first, then the same access.
+                let mut ev = CommitConstructionSiteEvent {
+                    site_id: SiteId::UNASSIGNED,
+                    owner: Entity::PLACEHOLDER,
+                    archetype: SiteArchetype::Factory,
+                    origin,
+                    footprint: bounds,
+                    layer: LayerType::Surface,
+                    catalog_id: Some(TIE_CID.into()),
+                    placement: Some(snapshot.clone()),
+                    start_built: false,
+                    package_revision: 0,
+                    recall_from: None,
+                    recall_reason: None,
+                    equipment_state: None,
+                };
+                let commit_tiles = resolve_commit_footprint(&mut ev, Some(&registry)).expect("commit footprint");
+                let (cturns, cmirror) =
+                    ev.placement.as_ref().map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
+                let commit_access = resolve_site_access(
+                    Some(&entrances),
+                    ev.catalog_id.as_deref(),
+                    ev.origin,
+                    ev.footprint,
+                    cturns,
+                    cmirror,
+                    &commit_tiles,
+                )
+                .expect("commit access resolves");
+
+                assert_eq!(occupied, commit_tiles, "preview and commit share the mask at turn {turns} mirror {mirror}");
+
+                // Court: the reserved open tile stays out of the committed mask.
+                let court = commit_access.reserved_tiles.clone();
+                assert!(!court.is_empty(), "turn {turns} mirror {mirror}: a court exists");
+                let rect = footprint_rect_tiles(origin.x as i32, origin.z as i32, bounds.width, bounds.depth);
+                assert!(
+                    court.iter().all(|t| rect.contains(t) && !commit_tiles.contains(t)),
+                    "turn {turns} mirror {mirror}: court {court:?} stays free"
+                );
+
+                // Tie geometry (approach + facing) is identical between preview and commit.
+                let preview_tie = tie_geometry(preview_access.entrances.as_ref().expect("preview entrances"));
+                let commit_tie = tie_geometry(commit_access.entrances.as_ref().expect("commit entrances"));
+                assert_eq!(preview_tie, commit_tie, "turn {turns} mirror {mirror}: tie geometry agrees");
+
+                // Move the road across the threshold: both verdicts flip together.
+                let (approach, facing) = commit_tie;
+                for (road, expect_connected) in [
+                    (road_toward(approach, facing, 40.0), true),
+                    (road_toward(approach, facing, 56.0), false),
+                ] {
+                    let preview_ok = {
+                        let ctx = PlacementWorldContext::with_world(None, Some(&road))
+                            .with_authored_access(preview_access.entrances.as_ref().and_then(|s| s.authored_access()));
+                        ctx.evaluate_placement(origin, bounds, None, Some(&snapshot)).allows_commit
+                    };
+                    let commit_ok = {
+                        let ctx = PlacementWorldContext::with_world(None, Some(&road))
+                            .with_authored_access(commit_access.entrances.as_ref().and_then(|s| s.authored_access()));
+                        ctx.evaluate_placement(ev.origin, ev.footprint, None, ev.placement.as_ref()).allows_commit
+                    };
+                    assert_eq!(preview_ok, expect_connected, "preview verdict turn {turns} mirror {mirror}");
+                    assert_eq!(commit_ok, expect_connected, "commit verdict turn {turns} mirror {mirror}");
+                    assert_eq!(preview_ok, commit_ok, "preview and commit agree turn {turns} mirror {mirror}");
+                }
+            }
         }
     }
 }
