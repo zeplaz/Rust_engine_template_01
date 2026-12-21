@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::engine::launch_args::TestScene;
-use crate::scenario::dam_flood::DamFloodBenchmarkBook;
+use crate::scenario::dam_flood::{DamFloodBenchmarkBook, DamFloodExtendedSitesBook};
 use crate::systems::water::SlowDomainTimeSkip;
 use crate::systems::water::{
     FloodRouteBlockBook, GaugeBook, GaugeId, SurfaceWaterField, SurfaceWaterGpuFieldMeta,
@@ -280,6 +280,45 @@ pub fn dump_dam_flood_section(
     if !v.is_null() {
         dump.put_value("dam_flood", v);
     }
+}
+
+/// D1 extended-fixture sites: resolved pan anchors + stage cues + explicit rejections (counts and
+/// coordinates for manual play, no verdicts). Emits only when the opt-in extended scenario runs.
+pub fn dump_dam_flood_extended_section(
+    arm: Res<SimDumpArm>,
+    book: Option<Res<DamFloodExtendedSitesBook>>,
+    mut dump: ResMut<SimRunDump>,
+) {
+    if !arm.due {
+        return;
+    }
+    let Some(book) = book.filter(|b| b.active) else {
+        return;
+    };
+    let resolved: Vec<Value> = book
+        .resolved
+        .iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "label": s.label,
+                "tile": [s.tile.0, s.tile.1],
+                "alt_tile": s.alt_tile.map(|t| [t.0, t.1]),
+                "stage_cue": s.stage_cue,
+                "player_action": s.player_action,
+                "observe": s.observe,
+            })
+        })
+        .collect();
+    let rejected: Vec<Value> = book
+        .rejected
+        .iter()
+        .map(|r| json!({"id": r.id, "reason": r.reason}))
+        .collect();
+    dump.put_value(
+        "dam_flood_extended_sites",
+        json!({"active": book.active, "resolved": resolved, "rejected": rejected}),
+    );
 }
 
 /// Reservoir time series (one compact row per dump sample): lets a run show the impound / drown /

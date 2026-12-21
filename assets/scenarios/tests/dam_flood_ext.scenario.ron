@@ -1,0 +1,188 @@
+(
+    schema_version: 2,
+    metadata: (
+        id: "dam_flood_ext",
+        display_name: "Dam Flood DF-1 Timeline — extended fixture (D1)",
+        author: Some("PLAN-DAM-FLOOD-BENCHMARK-v1 D1"),
+        description: Some("D1 extended playthrough: same DF-1 timeline (river → dam → impound → drown → operate → strike → flood → dry burn) plus opt-in extended-fixture sites resolved from valley geometry and recorded with stage cues for manual play. See src/scenario/dam_flood/fixture.rs resolve_dam_flood_extended_sites."),
+    ),
+    // P3 ScenarioMapV1 — stub sites + faction start (was harness literals).
+    map: Some((
+        faction_start: Some("assets/configs/scenario/faction_start_dam_valley_v1.ron"),
+        relations: Some("assets/configs/scenario/relations_default_v1.ron"),
+        initial_sites: [
+            (origin: (360, 280), width: 6, depth: 6, archetype: "PowerPlant", catalog_id: Some("nuclear_plant_pwr")),
+            // Power test (chain review 12-06): a coal plant beside the nuclear one (which waits on
+            // research) and two oil wells as power-drawing industry. `prebuilt_power_grid` below
+            // wires them at start: plant ─HV─ substation ─LV─ wells, through the line commit.
+            (origin: (368, 292), width: 4, depth: 4, archetype: "PowerPlant", catalog_id: Some("utilities_coal_plant")),
+            (origin: (384, 280), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            (origin: (384, 288), width: 2, depth: 2, archetype: "Factory", catalog_id: Some("industrial_oil_well")),
+            (origin: (424, 392), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (200, 360), width: 4, depth: 4, archetype: "MilitaryBase", catalog_id: None),
+            // VD-1 sacrificial sites (eye pass: each lights one voxel-damage path; no dam / hydro
+            // catalog id, so the flood proxy treats them as ordinary buildings).
+            // Fire collapse + rubble + collapse dust: inside the dry woodland plot on the (56,56)
+            // ignition (far outside the (42,42) medium blast), so only the fire can take it. 2x2:
+            // site heat is the footprint mean of per-tile flame, so every tile is ignited below.
+            (origin: (110, 110), width: 2, depth: 2, archetype: "CivilHousing", catalog_id: None),
+            // Extra 1x1 chances on the other plot ignitions (single-tile flame = footprint mean 1).
+            (origin: (56, 56), width: 1, depth: 1, archetype: "CivilHousing", catalog_id: None),
+            (origin: (112, 56), width: 1, depth: 1, archetype: "CivilHousing", catalog_id: None),
+            (origin: (56, 112), width: 1, depth: 1, archetype: "CivilHousing", catalog_id: None),
+            // Flood proxy + cascade: low banks just below the road bridge (z=118 road waypoints at
+            // x=148 / x=172 are dry; z=126..140 is wet at S0 both banks), flooded by the breach
+            // wave. 3x3 so the edge tiles are load-bearing (cascade). A short ladder by the
+            // channel (G3 at z=100): any that stay dry are inert, any wet at commit are rejected.
+            (origin: (302, 212), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (332, 212), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (302, 196), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (332, 196), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            // Closer rungs (rejected at commit if the channel margin is wet).
+            (origin: (308, 224), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (328, 224), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (308, 184), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            (origin: (328, 184), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+            // Blast building collapse (sites_demolished): the town terrace (known dry), struck
+            // once below, clear of the two formations and the original house.
+            (origin: (448, 392), width: 3, depth: 3, archetype: "CivilHousing", catalog_id: None),
+        ],
+        // Dry-snap tiles: town terrace + launch pad (was harness play_props literals).
+        formations: [
+            (kind: "Infantry", tile: (400, 392), missiles: None),
+            (kind: "Mechanized", tile: (408, 384), missiles: None),
+            // Mag 8: woodland ×3 + bridge + dam crest (≥5) with abort/weather headroom.
+            (kind: "AirDefense", tile: (180, 360), missiles: Some(8)),
+            (kind: "Infantry", tile: (202, 362), missiles: None),
+        ],
+        camera: Some((center: (320, 320), pad_tiles: 72.0)),
+        // Map-start plants and industry come wired (a power test; fresh maps lay no grid).
+        prebuilt_power_grid: true,
+    )),
+    steps: [
+        WaitUntilTick(tick: 30),
+        // PLAN-ROADS-v1 RD-6: scripted corridor placements through the same tool a player uses
+        // (per-stretch checks + commit). River axis is x=160 (half-width 3 → wet ~157..163); soft
+        // bank ramp adds ~3 dry tiles — keep waypoints off the channel so roads do not drape down
+        // the bed. Paved: orthogonal river cross on dry banks (bridge). Gravel HQ→dam ends on the
+        // west abutment pad (not the crest centre in the water). East terrace stays x≤148 / x≥172.
+        // Gravel + rail use route assist (player G). Railway joins the two freight yards (RD-7).
+        PlaceCorridor(kind: "paved", points: [(tile_x: 240, tile_z: 236), (tile_x: 296, tile_z: 236), (tile_x: 344, tile_z: 236), (tile_x: 392, tile_z: 236)]),
+        // HQ downstream → west dam foot via stepped gravel (≤12% / cut≤8 m); not the wet crest.
+        PlaceCorridor(kind: "gravel", points: [
+            (tile_x: 280, tile_z: 280), (tile_x: 280, tile_z: 288), (tile_x: 280, tile_z: 296),
+            (tile_x: 280, tile_z: 304), (tile_x: 288, tile_z: 312), (tile_x: 296, tile_z: 316),
+            (tile_x: 304, tile_z: 320), (tile_x: 308, tile_z: 320),
+        ]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 280, tile_z: 280), (tile_x: 296, tile_z: 260), (tile_x: 376, tile_z: 260)], assist: true),
+        // Join the paved river road and the South yard to the HQ network (a road nobody can drive
+        // to cannot be built or supplied; trucks do not cross standing forest).
+        LinkCorridor(kind: "gravel", from: (tile_x: 296, tile_z: 260), to: (tile_x: 296, tile_z: 236)),
+        LinkCorridor(kind: "gravel", from: (tile_x: 280, tile_z: 280), to: (tile_x: 236, tile_z: 280)),
+        LinkCorridor(kind: "rail", from: (tile_x: 224, tile_z: 192), to: (tile_x: 228, tile_z: 280)),
+        Log(message: "DF-1: S0 river settling — keep outlets open so G1≈G3 balance latches"),
+        // Open river settle before the crest so s0_gauge_balance can read live gauges.
+        // Moderate speed so corridor works + trucks are visible (120x made hauls a blur).
+        SetSimSpeed(speed: 10.0),
+        // Let HQ→dam gravel + rail works land before the dam bill steals the truck pool
+        // (otherwise LinkCorridor stays Building with incomplete works at dump time).
+        WaitUntilTick(tick: 280),
+        SimAdvance(ticks: 360),
+        // RD-7: the South yard has no stock of its own — trucks first haul HQ gravel to it (the
+        // way a player stocks a yard), then the train runs it yard→yard on the rail link.
+        StandingHaul(
+            from: (tile_x: 280, tile_z: 280),
+            to: (tile_x: 236, tile_z: 280),
+            cargo: "Gravel",
+            quantity: Some(1200),
+        ),
+        StandingHaul(
+            from: (tile_x: 236, tile_z: 280),
+            to: (tile_x: 232, tile_z: 196),
+            cargo: "Gravel",
+            quantity: Some(1200),
+            require_rail: true,
+        ),
+        Log(message: "DF-1: RD-7 yard shuttle queued (train should leave South yard)"),
+        // S1 Build: commit the dam through the construction funnel (player play path). Logistics
+        // hauls the bill from the HQ depot; once Operational, DamBody installs its crest on water.
+        Log(message: "DF-4: S1 commit dam_embankment_hydro_v1 (embankment + powerhouse) across the narrows"),
+        MarkStage(name: "S1Build"),
+        // Hydro dam: the powerhouse is part of the dam (its own catalog row), not a separate site.
+        CommitSite(origin_x: 320, origin_z: 320, width: 24, depth: 4, catalog_id: Some("dam_embankment_hydro_v1")),
+        // Watch trucks leave HQ on the gravel spur (keep slow long enough to see hauls).
+        SetSimSpeed(speed: 6.0),
+        SimAdvance(ticks: 420),
+        // Finish the bill at a still-readable pace (wall-time safe for playcheck ≤420 s).
+        SetSimSpeed(speed: 36.0),
+        WaitUntilSiteOperational(catalog_id: "dam_embankment_hydro_v1"),
+        // Finished dam: open its low outlets so the river keeps passing until S2 impound.
+        SetDamControl(gate_open01: 0.0, outlet_open01: 1.0, turbine_flow_setpoint_m3s: 0.0),
+        // Fast-forward through impound / operate / strike / flood / burn (minutes of sim time).
+        SetSimSpeed(speed: 30.0),
+        Log(message: "DF-4: dam operational (built by logistics) — crest installed by DamBody"),
+        // Three woodland fire harness plots (fixture `woodland_fire_plots`, SW plateau, firebreaks
+        // between them — far from dam/river). Same Forest density; moisture bands dry/moderate/moist.
+        // One medium missile each while the dam operates (before time-skip fill) so fire and water
+        // tests never touch. Use the three fronts to tune natural moisture slowdown (not runaway).
+        // Mark S5 at the first StrikeOrder so stage_entry_tick[S5] matches the prior harness
+        // (fire_strike used to latch S5 on every StrikeOrder; operate SetDamControl later reset stage).
+        Log(message: "FIRE-ZONE: dry plot missile (moisture ~0.14)"),
+        MarkStage(name: "S5Strike"),
+        StrikeOrder(target_x: 84, target_z: 84, warhead: "medium"),
+        // No scripted ignition: each plot burns only if the missile's own blast fire takes in its
+        // fuel and spreads (and the VD-1 house in the dry plot falls only if that fire reaches it).
+        Log(message: "FIRE-ZONE: moderate plot missile (moisture ~0.38)"),
+        StrikeOrder(target_x: 220, target_z: 84, warhead: "medium"),
+        Log(message: "FIRE-ZONE: moist plot missile (moisture ~0.55)"),
+        StrikeOrder(target_x: 84, target_z: 220, warhead: "medium"),
+        // Bridge strike (PLAN-ROADS-v1): a small warhead on the paved road's concrete beam bridge
+        // over the river downstream. It should damage the sections near the impact, not the
+        // whole bridge; the dam burst flood later loads every section.
+        Log(message: "BRIDGE: small missile on the downstream concrete bridge"),
+        StrikeOrder(target_x: 320, target_z: 236, warhead: "small"), // mid-span of paved cross at z=118
+        // VD-1 sacrificial: one medium missile on the lone west house (blast building collapse).
+        Log(message: "VD-1: medium missile on sacrificial house (blast collapse)"),
+        StrikeOrder(target_x: 450, target_z: 394, warhead: "medium"),
+        // Let woodland reach CELL_BURNT before reservoir time-skip (60 ticks left fire mid-burn).
+        SimAdvance(ticks: 360),
+        // Close outlets → level-pool impound (S2). Coarse dt so ecology clocks can clear 14 d drown.
+        // Force-close: hold the pool (no low/mid outlet, no turbine) so DF-2 ratio drops and crest rises.
+        MarkStage(name: "S2Impound"),
+        SetDamControl(gate_open01: 0.0, outlet_open01: 0.0, turbine_flow_setpoint_m3s: 0.0),
+        // Watch the impound at real speed first (S2: the closed dam cuts the river while it
+        // fills). Under the time skip the reservoir fills and spills within one coarse tick. The
+        // river below the dam needs ~400 s (S7 travel time) to drain past G3, so watch longer.
+        // 300 ticks: water keeps the sim clock again (FA-7), so the closed river drains past G3
+        // well inside it; 600 was waiting on water running at a fifth of the sim clock.
+        SimAdvance(ticks: 300),
+        // Visible fill: a moderate skip so the reservoir rises over play time instead of one
+        // coarse tick (a real reservoir takes days; the 24000 s skip below then runs the 14-day
+        // drown clock). 60 s steps x 2400 = the old 240 s x 600 of sim time, filled in 4x the
+        // steps: at 240 s the level pool rose ~25 m in ~60 dump ticks (a pop, not a fill).
+        SetTimeSkip(enabled: true, dt_slow_secs: 60),
+        SimAdvance(ticks: 2400),
+        SetTimeSkip(enabled: true, dt_slow_secs: 24000),
+        Log(message: "DF-2/DF-5: reservoir fill + drown clocks (time skip)"),
+        SimAdvance(ticks: 64),
+        SetTimeSkip(enabled: false, dt_slow_secs: 600),
+        // Operate (S4): partial outlet + turbine (downstream release visible).
+        MarkStage(name: "S4Operate"),
+        SetDamControl(gate_open01: 0.2, outlet_open01: 0.35, turbine_flow_setpoint_m3s: 40.0),
+        SimAdvance(ticks: 48),
+        Log(message: "DF-7: missile strike on dam crest"),
+        MarkStage(name: "S5Strike"),
+        StrikeOrder(target_x: 320, target_z: 320, warhead: "medium"),
+        SimAdvance(ticks: 200),
+        Log(message: "DF-8/9: flood wave / stage drain"),
+        SimAdvance(ticks: 80),
+        // Recede + dry standing dead, then ignite for S9 burn-rate ratio.
+        SetTimeSkip(enabled: true, dt_slow_secs: 3600),
+        SimAdvance(ticks: 50),
+        SetTimeSkip(enabled: false, dt_slow_secs: 600),
+        // S9 (flood-killed forest burns faster than live) is a water x fire interaction: it moves
+        // to a third test zone (planned). Its old ignition (168,140) now sits in flood water.
+        SimAdvance(ticks: 60),
+        Log(message: "DF-1 harness timeline complete"),
+    ],
+)

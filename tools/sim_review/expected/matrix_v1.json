@@ -579,6 +579,12 @@
       "note": "DF-1: valley fixture + GaugeBook seeded via harness."
     },
     {
+      "id": "dam.extended_sites",
+      "rule": "dam_extended_sites",
+      "when_scene": ["DamFlood"],
+      "note": "D1: extended fixture resolves all 5 valley sites and rejects none (default run reports 'not active')."
+    },
+    {
       "id": "dam.extent",
       "path": "world.width",
       "op": "eq",

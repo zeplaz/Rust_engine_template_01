@@ -12,7 +12,11 @@ pub use author_valley::{
     author_dam_flood_valley_catalog_look_system, author_dam_flood_valley_rearm_water_system,
     author_dam_flood_valley_system, DamFloodValleyAuthorLatch,
 };
-pub use fixture::{load_dam_valley_fixture, DamValleyFixture, DAM_VALLEY_FIXTURE_REL};
+pub use fixture::{
+    load_dam_valley_fixture, resolve_dam_flood_extended_sites, DamFloodExtendedSite,
+    DamFloodExtendedSiteRejection, DamFloodExtendedSiteResolve, DamValleyFixture,
+    DAM_VALLEY_FIXTURE_REL,
+};
 pub use scene_seed::{
     enqueue_dam_flood_water_config_system, mirror_dam_integrity_into_book_system,
     mirror_stands_into_dam_book_system, mirror_water_into_dam_book_system,
@@ -177,6 +181,76 @@ fn observe_mark_stage_system(
     }
 }
 
+/// D1 extended-fixture sites: resolved anchors + stage cues, recorded when the opt-in scenario runs.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct DamFloodExtendedSitesBook {
+    pub active: bool,
+    pub resolved: Vec<DamFloodExtendedSite>,
+    pub rejected: Vec<DamFloodExtendedSiteRejection>,
+}
+
+/// True when this launch opts into the extended DamFlood fixture (a `dam_flood_ext*` scenario
+/// path). The default DF-1 timeline and the AD band scenarios never match this.
+#[must_use]
+pub fn dam_flood_extended_active(launch: Option<&crate::engine::EngineLaunchArgs>) -> bool {
+    launch
+        .and_then(|l| l.scenario_path.as_deref())
+        .is_some_and(|p| p.contains("dam_flood_ext"))
+}
+
+/// D1: resolve the 5 extended sites from the valley geometry once, record their coordinates and
+/// stage cues, and reject unsuitable sites explicitly (opt-in only; no-op on the default path).
+fn resolve_dam_flood_extended_sites_system(
+    launch: Option<Res<crate::engine::EngineLaunchArgs>>,
+    mut book: ResMut<DamFloodExtendedSitesBook>,
+    mut done: Local<bool>,
+) {
+    if *done || !dam_flood_extended_active(launch.as_deref()) {
+        return;
+    }
+    *done = true;
+    let fixture = load_dam_valley_fixture();
+    for r in resolve_dam_flood_extended_sites(&fixture) {
+        match r {
+            DamFloodExtendedSiteResolve::Resolved(s) => {
+                info!(
+                    target: "dam_flood::extended",
+                    "site={} label={} tile={:?} alt={:?} cue={} — {}",
+                    s.id, s.label, s.tile, s.alt_tile, s.stage_cue, s.player_action
+                );
+                book.resolved.push(s);
+            }
+            DamFloodExtendedSiteResolve::Rejected(rej) => {
+                warn!(
+                    target: "dam_flood::extended",
+                    "rejected extended site {} — {}",
+                    rej.id,
+                    rej.reason
+                );
+                book.rejected.push(rej);
+            }
+        }
+    }
+    book.active = true;
+    info!(
+        target: "dam_flood::extended",
+        "EXTENDED_SITES fixture={} resolved={} rejected={} — {}",
+        fixture.id,
+        book.resolved.len(),
+        book.rejected.len(),
+        book.resolved
+            .iter()
+            .map(|s| {
+                s.alt_tile.map_or_else(
+                    || format!("{}={:?}", s.id, s.tile),
+                    |a| format!("{}={:?} alt={a:?}", s.id, s.tile),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+}
+
 /// Registers scenario harness resources + systems. Water truth stays in [`crate::systems::water`].
 pub struct DamFloodPlugin;
 
@@ -187,6 +261,7 @@ impl Plugin for DamFloodPlugin {
             // Faction start: generic `apply_scenario_map_faction_start_system` (P3).
             .init_resource::<scene_seed::DamFloodWaterConfigLatch>()
             .init_resource::<DamFloodValleyAuthorLatch>()
+            .init_resource::<DamFloodExtendedSitesBook>()
             .add_systems(
                 Update,
                 (
@@ -198,6 +273,7 @@ impl Plugin for DamFloodPlugin {
                         .after(crate::terrain::stamp::react_terrain_edited_rearm_water_system),
                     enqueue_dam_flood_water_config_system
                         .after(author_dam_flood_valley_rearm_water_system),
+                    resolve_dam_flood_extended_sites_system,
                     observe_mark_stage_system,
                     mirror_water_into_dam_book_system,
                     mirror_stands_into_dam_book_system.after(mirror_water_into_dam_book_system),

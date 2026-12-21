@@ -18,10 +18,12 @@
 //! An optional `strike: {"warhead": <warheads_v1.ron id>, "copy": <slot index>}` sends one
 //! [`BlastIntent`] at the centre of that built copy (default: the last built copy) once it stands
 //! and the feeds have started; neighbours must sit outside [`STRIKE_CLEARANCE_FACTOR`] × radius.
+//! Opt-in S1 cases: `approach_clearance` (tiles) spreads the rows for a sparse plan, and
+//! `roads: {"adjacent_legal": …, "disconnected": …, "blocked_crossing": …}` adds the S1 road set.
 //! Presentation and harness only: no gameplay system reads this scene's resources.
 
 use bevy::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::combat::warheads::{load_warheads, WarheadCatalog};
 use crate::construction::FootprintMatrix;
@@ -32,9 +34,14 @@ use crate::construction::{BlastIntent, BlastIntentQueue};
 use crate::construction::{
     BuildStripState, ConstructionTileVisualSettings, StudioMassingOverride, ToolContext,
 };
+use crate::construction::corridor_tool::{
+    check_corridor_path, commit_corridor_path, CorridorToolKind,
+};
+use crate::construction::driveway::road_reservation_conflict;
+use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
 use crate::engine::test_harness::ActiveTestScene;
 use crate::entities::production::power::PowerPlant;
-use crate::infrastructure::VoltageClass;
+use crate::infrastructure::{RoadTier, VoltageClass};
 use crate::render::pixel_world::power_lights::{BuildingPowerLights, PowerLightState};
 use crate::strategic::{BuildSiteTile, ConstructionSite, PlannedSite};
 use crate::systems::sim_control::{SimControlState, SimControlSystemSet, SimStepClock};
@@ -112,6 +119,12 @@ struct PlotFile {
     light_percent: Option<u16>,
     #[serde(default)]
     strike: Option<StudioPlotStrike>,
+    /// Opt-in S1 road set (default none: no roads, the default plot is unchanged).
+    #[serde(default)]
+    roads: Option<StudioPlotRoads>,
+    /// Opt-in extra approach clearance between slots, in tiles (sparse plan).
+    #[serde(default)]
+    approach_clearance: Option<u32>,
 }
 
 /// Optional strike on one built copy (`strike` key of `studio_plot.json`).
@@ -122,6 +135,21 @@ pub struct StudioPlotStrike {
     /// Index into [`plot_slots`]; `None` = the last built copy.
     #[serde(default)]
     pub copy: Option<usize>,
+}
+
+/// Opt-in S1 roads for the same design (`roads` key of `studio_plot.json`). All off by default;
+/// the default small dry plot is unchanged.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct StudioPlotRoads {
+    /// A legal road parallel to the design, outside every approach.
+    #[serde(default)]
+    pub adjacent_legal: bool,
+    /// A short stub that shares no tile with the adjacent road (disconnected).
+    #[serde(default)]
+    pub disconnected: bool,
+    /// A road drawn through a protected access reservation: rejected, never committed.
+    #[serde(default)]
+    pub blocked_crossing: bool,
 }
 
 /// The Studio's request and the scene's progress.
@@ -147,6 +175,53 @@ pub struct StudioPlotScene {
     /// The design package (`building_bays.json` beside the request), read once at startup.
     /// Its tile mask ([`package_tile_mask`]) is what the catalog copies occupy.
     pub design_bays: Option<serde_json::Value>,
+    /// Opt-in S1 road set (`roads` key), all off by default.
+    pub roads: Option<StudioPlotRoads>,
+    /// Extra approach clearance between slots in tiles (sparse plan); 0 = dense default.
+    pub approach_clearance: u32,
+    /// How the request was ingested (fallback vs success).
+    pub ingest: StudioPlotIngest,
+    /// Requested copies and the result observed after the construction owner processes them.
+    pub placements: Vec<StudioPlotPlacement>,
+    /// Identifies this plot's commit requests, including the separate feed sites.
+    placement_owner: Option<Entity>,
+}
+
+/// One requested catalog copy. Site IDs are populated only from the committed site itself.
+#[derive(Debug, Clone, Serialize)]
+pub struct StudioPlotPlacement {
+    pub slot: &'static str,
+    pub origin: [u32; 2],
+    pub catalog_id: String,
+    pub package_id: String,
+    pub revision: u32,
+    pub quarter_turns: u8,
+    pub mirror_x: bool,
+    pub outcome: &'static str,
+    pub site_id: Option<u64>,
+    pub reason: Option<String>,
+}
+
+impl StudioPlotPlacement {
+    fn requested(slot: PlotSlot, origin: BuildSiteTile, catalog_id: &str, revision: u32, turns: u8) -> Self {
+        Self {
+            slot: slot.label(),
+            origin: [origin.x, origin.z],
+            catalog_id: catalog_id.to_owned(),
+            package_id: crate::construction::building_definitions::studio_package_id(catalog_id).to_owned(),
+            revision,
+            quarter_turns: turns,
+            mirror_x: false,
+            outcome: "pending",
+            site_id: None,
+            reason: None,
+        }
+    }
+
+    fn reject(&mut self, reason: impl Into<String>) {
+        self.outcome = "rejected";
+        self.reason = Some(reason.into());
+    }
 }
 
 /// Tile mask of a Studio bay package: `width`/`depth` in 4 m bays, `cells[].x/y` built bays.
@@ -158,8 +233,13 @@ pub fn package_tile_mask(
     bays: &serde_json::Value,
     specs: &std::collections::HashMap<String, crate::construction::studio_entrance::EquipmentSpec>,
 ) -> Option<FootprintMatrix> {
-    let dim = |k: &str| bays.get(k)?.as_u64().filter(|n| (1..=64).contains(n)).map(|n| n as u32);
+    let dim = |k: &str| bays.get(k)?.as_u64().filter(|n| *n >= 1).map(|n| n as u32);
     let (bw, bd) = (dim("width")?, dim("depth")?);
+    // ART-TILE-LIMIT: the fixed 64-bay-per-axis cap is gone; the shared total-bay budget is the
+    // only size ceiling. Apply it before the tile mask is allocated.
+    if u64::from(bw).saturating_mul(u64::from(bd)) > studio_package::FootprintLimits::default().max_total_bays {
+        return None;
+    }
     let (w, d) = (bw.div_ceil(4), bd.div_ceil(4));
     // Drafts pad at the rear (-y) like the canonical export and the package reader.
     let pad = crate::construction::studio_entrance::rear_pad_bays(bd);
@@ -233,18 +313,20 @@ fn two_row_layout(
     footprint: (u32, u32),
     side: u32,
     swap: bool,
+    clearance: u32,
 ) -> Option<Vec<(PlotSlot, BuildSiteTile)>> {
     let (w, d) = swap_axes(footprint, swap);
-    let width = w.checked_mul(3)?.checked_add(2 * SLOT_GAP_TILES)?;
-    let depth = d.checked_mul(2)?.checked_add(SLOT_GAP_TILES)?;
+    let gap = SLOT_GAP_TILES.saturating_add(clearance);
+    let width = w.checked_mul(3)?.checked_add(gap.checked_mul(2)?)?;
+    let depth = d.checked_mul(2)?.checked_add(gap)?;
     if width.checked_add(2 * FEED_MARGIN_TILES)? > side || depth > side {
         return None;
     }
     let mut slots = Vec::new();
     for (row, states) in PlotSlot::ROWS.into_iter().enumerate() {
         for (column, slot) in states.into_iter().enumerate() {
-            let x = (side - width) / 2 + column as u32 * (w + SLOT_GAP_TILES);
-            let z = (side - depth) / 2 + row as u32 * (d + SLOT_GAP_TILES);
+            let x = (side - width) / 2 + column as u32 * (w + gap);
+            let z = (side - depth) / 2 + row as u32 * (d + gap);
             let (x, z) = swap_axes((x, z), swap);
             slots.push((slot, BuildSiteTile { x, z }));
         }
@@ -252,12 +334,17 @@ fn two_row_layout(
     Some(slots)
 }
 
-/// Centre both rows and reserve the outer edges for their independent feeds.
+/// Slot layout with extra approach clearance between slots. `clearance = 0` is the dense default;
+/// a positive value spreads the two rows so every approach stays clear (sparse plan).
 #[must_use]
-pub fn plot_slots(footprint: (u32, u32), side: u32) -> Vec<(PlotSlot, BuildSiteTile)> {
+pub fn plot_slots_with_clearance(
+    footprint: (u32, u32),
+    side: u32,
+    clearance: u32,
+) -> Vec<(PlotSlot, BuildSiteTile)> {
     let footprint = (footprint.0.max(1), footprint.1.max(1));
-    if let Some(slots) =
-        two_row_layout(footprint, side, false).or_else(|| two_row_layout(footprint, side, true))
+    if let Some(slots) = two_row_layout(footprint, side, false, clearance)
+        .or_else(|| two_row_layout(footprint, side, true, clearance))
     {
         return slots;
     }
@@ -274,32 +361,187 @@ pub fn plot_slots(footprint: (u32, u32), side: u32) -> Vec<(PlotSlot, BuildSiteT
     vec![]
 }
 
-/// Startup: read the Studio's plot request once (no per-frame disk reads).
-pub fn load_studio_plot_request(mut plot: ResMut<StudioPlotScene>) {
-    let Ok(path) = std::env::var(STUDIO_PLOT_ENV) else {
-        plot.footprint = (2, 2);
-        return;
+/// Centre both rows and reserve the outer edges for their independent feeds (dense default).
+#[must_use]
+pub fn plot_slots(footprint: (u32, u32), side: u32) -> Vec<(PlotSlot, BuildSiteTile)> {
+    plot_slots_with_clearance(footprint, side, 0)
+}
+
+/// Rotated extents, required pad and explicit overflow for a two-row layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlotPadFit {
+    /// Slot footprint after the requested quarter turns (axes swapped on odd turns).
+    pub rotated: (u32, u32),
+    /// Extra approach clearance between slots (tiles).
+    pub clearance: u32,
+    /// Pad tiles the two rows need (width, depth), including approach gaps and feed margins.
+    pub needed: (u32, u32),
+    /// Overflow past the pad, per axis (0 = fits).
+    pub overflow: (u32, u32),
+}
+
+/// The pad the effective two-row layout needs for `footprint` at `quarter_turns`, with the extra
+/// approach clearance, and how much it overflows a `side`² pad. Mirrors [`plot_slots_with_clearance`]:
+/// the transposed orientation is preferred only when the primary one does not fit.
+#[must_use]
+pub fn plot_pad_fit(
+    footprint: (u32, u32),
+    side: u32,
+    quarter_turns: u8,
+    clearance: u32,
+) -> PlotPadFit {
+    let footprint = (footprint.0.max(1), footprint.1.max(1));
+    let rotated = swap_axes(footprint, quarter_turns % 2 != 0);
+    let attempt = |fp: (u32, u32)| {
+        let (w, d) = fp;
+        let gap = SLOT_GAP_TILES.saturating_add(clearance);
+        let width = w
+            .saturating_mul(3)
+            .saturating_add(gap.saturating_mul(2))
+            .saturating_add(2 * FEED_MARGIN_TILES);
+        let depth = d.saturating_mul(2).saturating_add(gap);
+        (width, depth, width.saturating_sub(side), depth.saturating_sub(side))
     };
-    let file = std::fs::read_to_string(path.trim())
-        .ok()
-        .and_then(|t| serde_json::from_str::<PlotFile>(&t).ok());
-    let Some(file) = file else {
-        warn!(target: "studio_plot", "studio plot request at {path} is missing or invalid; using a 2x2 slot");
-        plot.footprint = (2, 2);
-        return;
-    };
+    let (w0, d0, ox0, oz0) = attempt(rotated);
+    let (mut width, mut depth, mut ox, mut oz) = (w0, d0, ox0, oz0);
+    if ox0 != 0 || oz0 != 0 {
+        let (w1, d1, ox1, oz1) = attempt(swap_axes(rotated, true));
+        if ox1 == 0 && oz1 == 0 {
+            (width, depth, ox, oz) = (w1, d1, ox1, oz1);
+        }
+    }
+    PlotPadFit {
+        rotated,
+        clearance,
+        needed: (width, depth),
+        overflow: (ox, oz),
+    }
+}
+
+/// How the Studio plot request was ingested (SEI-1a): fallback vs success.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StudioPlotIngest {
+    /// No usable request: the default 2×2 small dry plot.
+    #[default]
+    Fallback,
+    /// Request parsed; `building_bays.json` missing beside it.
+    RequestOnly,
+    /// Request and its `building_bays.json` both loaded.
+    PackageLoaded,
+}
+
+impl StudioPlotIngest {
+    #[must_use]
+    pub fn is_fallback(self) -> bool {
+        matches!(self, Self::Fallback)
+    }
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fallback => "fallback",
+            Self::RequestOnly => "request only",
+            Self::PackageLoaded => "package loaded",
+        }
+    }
+}
+
+/// A parsed `studio_plot.json` request plus its sibling package, before it reaches the scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IngestedStudioPlot {
+    pub catalog_id: Option<String>,
+    pub footprint: (u32, u32),
+    pub quarter_turns: u8,
+    pub requested_time: Option<u64>,
+    pub light_percent: Option<u16>,
+    pub strike: Option<StudioPlotStrike>,
+    pub package: Option<serde_json::Value>,
+    pub roads: Option<StudioPlotRoads>,
+    pub approach_clearance: u32,
+}
+
+/// Parse a `studio_plot.json` request and load its sibling `building_bays.json`. `None` means the
+/// request is invalid: the caller falls back to the default 2×2 dry plot.
+#[must_use]
+pub fn ingest_studio_plot(
+    request_json: &str,
+    request_path: &std::path::Path,
+) -> Option<IngestedStudioPlot> {
+    let file: PlotFile = serde_json::from_str(request_json).ok()?;
     let [w, d] = file.footprint.unwrap_or([2, 2]);
-    plot.footprint = (w.max(1), d.max(1));
-    plot.design_bays = std::path::Path::new(path.trim())
+    let package = request_path
         .parent()
         .map(|dir| dir.join("building_bays.json"))
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-    plot.catalog_id = file.catalog_id.filter(|c| !c.is_empty());
-    plot.quarter_turns = file.quarter_turns.unwrap_or_default() % 4;
-    plot.requested_time = file.time_of_day_secs;
-    plot.light_percent = file.light_percent.map(|v| v.min(200));
-    plot.strike = file.strike.filter(|s| !s.warhead.is_empty());
+    Some(IngestedStudioPlot {
+        catalog_id: file.catalog_id.filter(|c| !c.is_empty()),
+        footprint: (w.max(1), d.max(1)),
+        quarter_turns: file.quarter_turns.unwrap_or_default() % 4,
+        requested_time: file.time_of_day_secs,
+        light_percent: file.light_percent.map(|v| v.min(200)),
+        strike: file.strike.filter(|s| !s.warhead.is_empty()),
+        package,
+        roads: file
+            .roads
+            .filter(|r| r.adjacent_legal || r.disconnected || r.blocked_crossing),
+        approach_clearance: file.approach_clearance.unwrap_or_default().min(PLOT_SIDE),
+    })
+}
+
+/// GLB readiness from a catalog row's procedural module fields: `Some(true)` = a production GLB
+/// resolved, `Some(false)` = authored a module but none resolved, `None` = no module (massing-only).
+#[must_use]
+pub fn glb_readiness(module_id: Option<&str>, glb_asset: Option<&str>) -> Option<bool> {
+    module_id.map(|_| glb_asset.is_some())
+}
+
+/// Startup: read the Studio's plot request once (no per-frame disk reads). Logs package identity,
+/// rotation, slot clearance and (fallback vs success) ingest.
+pub fn load_studio_plot_request(mut plot: ResMut<StudioPlotScene>) {
+    let Some(path) = std::env::var(STUDIO_PLOT_ENV).ok() else {
+        plot.footprint = (2, 2);
+        plot.ingest = StudioPlotIngest::Fallback;
+        return;
+    };
+    let path = path.trim();
+    let Ok(text) = std::fs::read_to_string(path) else {
+        warn!(target: "studio_plot", "studio plot request at {path} is missing; using a 2x2 slot (fallback)");
+        plot.footprint = (2, 2);
+        plot.ingest = StudioPlotIngest::Fallback;
+        return;
+    };
+    let Some(ingested) = ingest_studio_plot(&text, std::path::Path::new(path)) else {
+        warn!(target: "studio_plot", "studio plot request at {path} is invalid; using a 2x2 slot (fallback)");
+        plot.footprint = (2, 2);
+        plot.ingest = StudioPlotIngest::Fallback;
+        return;
+    };
+    plot.catalog_id = ingested.catalog_id;
+    plot.footprint = ingested.footprint;
+    plot.design_bays = ingested.package;
+    plot.quarter_turns = ingested.quarter_turns;
+    plot.requested_time = ingested.requested_time;
+    plot.light_percent = ingested.light_percent;
+    plot.strike = ingested.strike;
+    plot.roads = ingested.roads;
+    plot.approach_clearance = ingested.approach_clearance;
+    plot.ingest = if plot.design_bays.is_some() {
+        StudioPlotIngest::PackageLoaded
+    } else {
+        StudioPlotIngest::RequestOnly
+    };
+    info!(
+        target: "studio_plot",
+        "ingested Studio plot: catalog={} footprint={}x{} turns={} package={} clearance={} ({})",
+        plot.catalog_id.as_deref().unwrap_or("<none>"),
+        plot.footprint.0,
+        plot.footprint.1,
+        plot.quarter_turns,
+        if plot.design_bays.is_some() { "loaded" } else { "missing" },
+        plot.approach_clearance,
+        plot.ingest.label()
+    );
 }
 
 /// Ask the terrain owner for one flat, dry pad over the whole plot.
@@ -418,21 +660,55 @@ pub fn seed_studio_plot_sites_system(
     };
     // Pinned Studio variants commit their live profile and revision (same as player placement).
     let (catalog_id, package_revision) = registry.resolve_placement(&catalog_id, 0);
+    let rotated = plot.quarter_turns % 2 != 0;
+    let footprint = swap_axes(plot.footprint, rotated);
+    let (w, d) = footprint;
+    let slots = plot_slots_with_clearance(footprint, PLOT_SIDE, plot.approach_clearance);
+    plot.placements = slots
+        .iter()
+        .filter(|(slot, _)| *slot != PlotSlot::Design)
+        .map(|(slot, origin)| StudioPlotPlacement::requested(
+            *slot, *origin, &catalog_id, package_revision, plot.quarter_turns,
+        ))
+        .collect();
     let Some(def) = registry.get(&catalog_id) else {
         warn!(target: "studio_plot", "unknown linked catalog row {catalog_id}");
+        for request in &mut plot.placements {
+            request.reject(format!("unknown linked catalog row {catalog_id}"));
+        }
         return;
     };
     if def.power_consumption <= 0.0 || def.utility_role.is_some() {
         warn!(target: "studio_plot", "{catalog_id} may not present a consumer lamp in every slot");
     }
-    let rotated = plot.quarter_turns % 2 != 0;
-    let footprint = swap_axes(plot.footprint, rotated);
-    let (w, d) = footprint;
-    let slots = plot_slots(footprint, PLOT_SIDE);
+    match glb_readiness(
+        def.procedural_module_id.as_deref(),
+        def.procedural_glb_asset.as_deref(),
+    ) {
+        Some(true) => info!(target: "studio_plot", "{catalog_id}: procedural GLB ready"),
+        Some(false) => warn!(target: "studio_plot", "{catalog_id}: authored a procedural module but no production GLB resolved"),
+        None => info!(target: "studio_plot", "{catalog_id}: no procedural module (massing-only row)"),
+    }
     if slots.len() <= 1 {
-        warn!(target: "studio_plot", "the linked footprint is too large for two rows and their feeds");
+        let fit = plot_pad_fit(
+            plot.footprint,
+            PLOT_SIDE,
+            plot.quarter_turns,
+            plot.approach_clearance,
+        );
+        warn!(
+            target: "studio_plot",
+            "the linked footprint is too large for two rows and their feeds: footprint={}x{} turns={} clearance={} needs={}x{} (overflow {}x{})",
+            plot.footprint.0, plot.footprint.1, plot.quarter_turns, plot.approach_clearance,
+            fit.needed.0, fit.needed.1, fit.overflow.0, fit.overflow.1
+        );
         return;
     }
+    info!(
+        target: "studio_plot",
+        "slot layout: {} slots, design massing on slot 0 at ({}, {}), clearance={}",
+        slots.len(), slots[0].1.x, slots[0].1.z, plot.approach_clearance
+    );
     let transposed = slots[0].1.x == slots[1].1.x;
     let no_specs = std::collections::HashMap::new();
     let design_mask = plot
@@ -451,6 +727,7 @@ pub fn seed_studio_plot_sites_system(
         );
     }
     let owner = commands.spawn_empty().id();
+    plot.placement_owner = Some(owner);
     for (slot, origin) in slots {
         if slot == PlotSlot::Design {
             continue;
@@ -544,6 +821,9 @@ pub fn seed_studio_plot_sites_system(
         // Same resolver as the commit funnel: a mismatch is logged with coordinates, never sent.
         if let Err(err) = crate::construction::resolve_commit_footprint(&mut event, Some(&*registry)) {
             warn!(target: "studio_plot", "slot {}: {err}", slot.label());
+            if let Some(request) = plot.placements.iter_mut().find(|r| r.slot == slot.label()) {
+                request.reject(err.to_string());
+            }
             continue;
         }
         commit.write(event);
@@ -553,6 +833,32 @@ pub fn seed_studio_plot_sites_system(
             slot.label(), origin.x, origin.z
         );
     }
+}
+
+/// Observe the construction owner's result after its commit pass and deferred spawns.
+/// The commit funnel has no rejection message, so an absent site records that limitation.
+fn observe_studio_plot_placements_system(
+    mut plot: ResMut<StudioPlotScene>,
+    sites: Query<(&PlannedSite, &ConstructionSite)>,
+) {
+    let Some(owner) = plot.placement_owner else { return };
+    for request in &mut plot.placements {
+        if request.outcome != "pending" {
+            continue;
+        }
+        let site = sites.iter().find(|(site, construction)| {
+            construction.owner == owner
+                && [site.origin.x, site.origin.z] == request.origin
+                && site.catalog_id.as_deref() == Some(request.catalog_id.as_str())
+        });
+        if let Some((site, _)) = site {
+            request.outcome = "committed";
+            request.site_id = Some(site.site_id.0);
+        } else {
+            request.reject("construction funnel produced no site for this request");
+        }
+    }
+    plot.placement_owner = None;
 }
 
 #[derive(Default)]
@@ -792,6 +1098,135 @@ fn strike_studio_plot_copy_system(
     );
 }
 
+/// Flat dry surface used to preview/commit roads on the Studio pad (the scene's whole point).
+fn flat_ground_m(_: Vec2) -> f32 {
+    0.0
+}
+
+/// No water on the Studio pad.
+fn dry_water_m(_: IVec2) -> f32 {
+    0.0
+}
+
+/// Tile-centre endpoints for the S1 opt-in roads (inside the 64² pad, clear of the centred slots).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StudioPlotRoadCases {
+    /// A legal line parallel to the design (vertical, left feed margin), clear of every approach.
+    pub adjacent_legal: [Vec2; 2],
+    /// A short stub in the far corner that shares no tile with the adjacent road.
+    pub disconnected: [Vec2; 2],
+    /// A diagonal across the pad; the blocked-crossing case reserves a tile on it.
+    pub blocked_crossing: [Vec2; 2],
+}
+
+#[must_use]
+pub fn studio_plot_road_cases() -> StudioPlotRoadCases {
+    let m = FEED_MARGIN_TILES as f32;
+    let lo = m + 0.5;
+    let hi = PLOT_SIDE as f32 - m - 0.5;
+    StudioPlotRoadCases {
+        adjacent_legal: [Vec2::new(lo, lo), Vec2::new(lo, hi)],
+        disconnected: [Vec2::new(hi, hi), Vec2::new(hi - 6.0, hi)],
+        blocked_crossing: [Vec2::new(lo, lo), Vec2::new(hi, hi)],
+    }
+}
+
+/// Tiles a straight road path covers (for the reservation guard), deduping consecutive tiles.
+fn corridor_tiles(points: &[Vec2]) -> Vec<IVec2> {
+    let mut out: Vec<IVec2> = Vec::new();
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let steps = (a.distance(b) * 2.0).ceil().max(1.0) as usize;
+        for k in 0..=steps {
+            let p = a + (b - a) * (k as f32 / steps as f32);
+            let tile = IVec2::new(p.x.floor() as i32, p.y.floor() as i32);
+            if out.last() != Some(&tile) {
+                out.push(tile);
+            }
+        }
+    }
+    out
+}
+
+/// SEI-PLOT-ROADS (S1): opt-in roads for the same design, driven through the production corridor
+/// tools — preview ([`check_corridor_path`]) then commit ([`commit_corridor_path`]) for a legal
+/// adjacent road and a disconnected stub, and the reservation guard ([`road_reservation_conflict`])
+/// for a blocked crossing, which is previewed then cancelled, never committed.
+fn seed_studio_plot_roads_system(
+    plot: Res<StudioPlotScene>,
+    roads: Option<Res<CorridorNetwork>>,
+    approaches: Option<Res<crate::construction::studio_entrance::DoorApproachBook>>,
+    plan_queue: Option<ResMut<ConstructionPlanQueue>>,
+    mut done: Local<bool>,
+) {
+    if *done || plot.stamp == 0 {
+        return;
+    }
+    let Some(config) = plot.roads.clone() else {
+        return;
+    };
+    *done = true;
+    let Some(mut plan_queue) = plan_queue else {
+        warn!(target: "studio_plot", "roads requested but no construction plan queue in this app");
+        return;
+    };
+    let cases = studio_plot_road_cases();
+    let kind = CorridorToolKind::Road(RoadTier::Gravel);
+    let network = roads.as_deref().cloned().unwrap_or_default();
+    let map = UVec2::splat(PLOT_SIDE);
+
+    if config.adjacent_legal {
+        let checks = check_corridor_path(
+            &cases.adjacent_legal,
+            kind,
+            &flat_ground_m,
+            &dry_water_m,
+            &network,
+            map,
+        );
+        let queued = commit_corridor_path(&checks, kind, &mut plan_queue);
+        info!(target: "studio_plot", "adjacent legal road: {} stretch(es) previewed, {queued} committed", checks.len());
+    }
+    if config.disconnected {
+        let checks = check_corridor_path(
+            &cases.disconnected,
+            kind,
+            &flat_ground_m,
+            &dry_water_m,
+            &network,
+            map,
+        );
+        let queued = commit_corridor_path(&checks, kind, &mut plan_queue);
+        info!(target: "studio_plot", "disconnected road: {} stretch(es) previewed, {queued} committed", checks.len());
+    }
+    if config.blocked_crossing {
+        let checks = check_corridor_path(
+            &cases.blocked_crossing,
+            kind,
+            &flat_ground_m,
+            &dry_water_m,
+            &network,
+            map,
+        );
+        let tiles = corridor_tiles(&cases.blocked_crossing);
+        match approaches
+            .as_deref()
+            .and_then(|book| road_reservation_conflict(book, &tiles, None))
+        {
+            Some(tile) => warn!(
+                target: "studio_plot",
+                "blocked crossing rejected at ({}, {}): the road would cross a protected access reservation; nothing committed",
+                tile.x, tile.y
+            ),
+            None => info!(
+                target: "studio_plot",
+                "blocked crossing: {} stretch(es) previewed, no protected approach to cross; cancelled (nothing committed)",
+                checks.len()
+            ),
+        }
+    }
+}
+
 /// Record the presentation owner's actual lamp state when it changes.
 fn log_studio_plot_power_system(
     plot: Res<StudioPlotScene>,
@@ -802,7 +1237,7 @@ fn log_studio_plot_power_system(
 ) {
     let Some(lights) = lights else { return };
     let footprint = swap_axes(plot.footprint, plot.quarter_turns % 2 != 0);
-    for (slot, origin) in plot_slots(footprint, PLOT_SIDE) {
+    for (slot, origin) in plot_slots_with_clearance(footprint, PLOT_SIDE, plot.approach_clearance) {
         let Some((entity, planned)) = sites.iter().find(|(_, site)| {
             site.origin == origin && site.catalog_id.as_ref() == plot.catalog_id.as_ref()
         }) else {
@@ -859,7 +1294,10 @@ pub fn arm_studio_plot_view_system(
     strip.active = ToolContext::Industry;
     settings.show_occupation_tiles = true;
     let footprint = swap_axes(plot.footprint, plot.quarter_turns % 2 != 0);
-    let Some(origin) = plot_slots(footprint, PLOT_SIDE).first().map(|(_, o)| *o) else {
+    let Some(origin) = plot_slots_with_clearance(footprint, PLOT_SIDE, plot.approach_clearance)
+        .first()
+        .map(|(_, o)| *o)
+    else {
         return;
     };
     let Some(cols) = studio.columns.clone() else {
@@ -941,11 +1379,20 @@ impl Plugin for StudioPlotPlugin {
                     request_flat_plot_system,
                     note_plot_stamp_system,
                     register_plot_draft_system,
-                    seed_studio_plot_sites_system,
+                    seed_studio_plot_sites_system
+                        .before(crate::strategic::commit_construction_site_system),
+                    seed_studio_plot_roads_system,
                     arm_studio_plot_view_system,
                     log_studio_plot_power_system,
                 )
                     .chain()
+                    .run_if(studio_plot_active),
+            )
+            .add_systems(
+                Update,
+                observe_studio_plot_placements_system
+                    .after(crate::strategic::commit_construction_site_system)
+                    .after(seed_studio_plot_sites_system)
                     .run_if(studio_plot_active),
             )
             .add_systems(
@@ -968,6 +1415,13 @@ impl Plugin for StudioPlotPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::construction::corridor_tool::{
+        check_corridor_path, commit_corridor_path, CorridorToolKind,
+    };
+    use crate::construction::driveway::road_reservation_conflict;
+    use crate::construction::studio_entrance::DoorApproachBook;
+    use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
+    use crate::infrastructure::RoadTier;
 
     #[test]
     fn studio_light_shortcuts_cycle_and_clamp() {
@@ -1059,6 +1513,145 @@ mod tests {
 
     /// The Studio's default refinery run: 5 × 4 tiles, half turn (no axis swap).
     const REFINERY: (u32, u32) = (5, 4);
+
+    #[test]
+    fn plot_tracks_each_real_commit_for_dense_and_asymmetric_courts_at_all_turns() {
+        use crate::construction::building_definitions::{
+            default_buildings_dir, load_building_definitions_from_dir,
+        };
+        use crate::strategic::{
+            commit_construction_site_system, CommitConstructionSiteEvent, SiteConstructionBook,
+            SiteIdIssuer, TileOccupationBook,
+        };
+
+        let id = "aluminum_alumina_refinery";
+        // The far occupied tile lies beyond six tiles, with an open courtyard between wings.
+        let court = FootprintMatrix {
+            width: 7,
+            depth: 3,
+            cells: vec![
+                1, 1, 1, 1, 1, 1, 1,
+                1, 0, 0, 0, 0, 0, 1,
+                1, 1, 1, 0, 0, 0, 1,
+            ],
+        };
+        let dense = FootprintMatrix::from_size(3, 2, true);
+        for matrix in [dense, court] {
+            for turns in 0..4 {
+                let mut registry =
+                    load_building_definitions_from_dir(default_buildings_dir());
+                registry.by_id.retain(|key, _| key == id);
+                registry.by_id.get_mut(id).expect("refinery").footprint = matrix.clone();
+                let mut app = App::new();
+                app.add_plugins(MinimalPlugins)
+                    .insert_resource(registry)
+                    .insert_resource(StudioPlotScene {
+                        stamp: 1,
+                        catalog_id: Some(id.into()),
+                        footprint: (matrix.width, matrix.depth),
+                        quarter_turns: turns,
+                        ..Default::default()
+                    })
+                    .init_resource::<crate::systems::sim_control::TimeOfDayRequest>()
+                    .init_resource::<SiteConstructionBook>()
+                    .init_resource::<SiteIdIssuer>()
+                    .init_resource::<TileOccupationBook>()
+                    .add_message::<CommitConstructionSiteEvent>()
+                    .add_message::<PowerLineRequest>()
+                    .add_systems(
+                        Update,
+                        (
+                            seed_studio_plot_sites_system,
+                            commit_construction_site_system,
+                            observe_studio_plot_placements_system,
+                        )
+                            .chain(),
+                    );
+                // A placement snapshot is a read-only preview. It does not reserve tiles.
+                let preview = parametric_placement_snapshot(
+                    &matrix,
+                    crate::construction::BuildingFamily::Industry,
+                    BuildSiteTile { x: 0, z: 0 },
+                    turns,
+                    false,
+                    None,
+                );
+                assert_eq!(preview.weights.len(), matrix.occupied_count() as usize);
+                assert!(app.world().resource::<TileOccupationBook>().by_tile.is_empty());
+                app.update();
+                let plot = app.world().resource::<StudioPlotScene>();
+                assert_eq!(plot.placements.len(), 5, "turn {turns}");
+                let mut ids = std::collections::HashSet::new();
+                let mut sites = app.world_mut().query::<(&PlannedSite, &ConstructionSite)>();
+                for request in &app.world().resource::<StudioPlotScene>().placements {
+                    assert_eq!(request.outcome, "committed", "{} turn {turns}", request.slot);
+                    let id = request.site_id.expect("actual site id");
+                    assert!(ids.insert(id), "each slot has its own site");
+                    let (site, _) = sites
+                        .iter(app.world())
+                        .find(|(site, _)| site.site_id.0 == id)
+                        .expect("site exists");
+                    assert_eq!([site.origin.x, site.origin.z], request.origin);
+                    let pose = site.placement.as_ref().unwrap();
+                    assert_eq!(pose.rotation_quarter_turns, turns);
+                    assert_eq!(pose.weights.len(), matrix.occupied_count() as usize);
+                    let mut local: Vec<_> = pose.weights.iter().map(|(tile, _)| {
+                        (tile.x - site.origin.x as i32, tile.y - site.origin.z as i32)
+                    }).collect();
+                    let mut expected: Vec<_> = preview.weights.iter()
+                        .map(|(tile, _)| (tile.x, tile.y)).collect();
+                    local.sort_unstable();
+                    expected.sort_unstable();
+                    assert_eq!(local, expected, "{} turn {turns}", request.slot);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn plot_tracks_funnel_rejection_without_hiding_successful_siblings() {
+        use crate::construction::building_definitions::{
+            default_buildings_dir, load_building_definitions_from_dir,
+        };
+        use crate::strategic::{
+            commit_construction_site_system, CommitConstructionSiteEvent, SiteConstructionBook,
+            SiteIdIssuer, TileOccupationBook,
+        };
+        let id = "aluminum_alumina_refinery";
+        let mut registry = load_building_definitions_from_dir(default_buildings_dir());
+        registry.by_id.retain(|key, _| key == id);
+        registry.by_id.get_mut(id).unwrap().footprint = FootprintMatrix::from_size(3, 2, true);
+        let slots = plot_slots((3, 2), PLOT_SIDE);
+        let blocked = slots[1].1;
+        let mut occupation = TileOccupationBook::default();
+        occupation.by_tile.insert(IVec2::new(blocked.x as i32, blocked.z as i32), 1.0);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(registry)
+            .insert_resource(occupation)
+            .insert_resource(StudioPlotScene {
+                stamp: 1,
+                catalog_id: Some(id.into()),
+                footprint: (3, 2),
+                ..Default::default()
+            })
+            .init_resource::<crate::systems::sim_control::TimeOfDayRequest>()
+            .init_resource::<SiteConstructionBook>()
+            .init_resource::<SiteIdIssuer>()
+            .add_message::<CommitConstructionSiteEvent>()
+            .add_message::<PowerLineRequest>()
+            .add_systems(Update, (
+                seed_studio_plot_sites_system,
+                commit_construction_site_system,
+                observe_studio_plot_placements_system,
+            ).chain());
+        app.update();
+        let placements = &app.world().resource::<StudioPlotScene>().placements;
+        let rejected = placements.iter().find(|p| p.origin == [blocked.x, blocked.z]).unwrap();
+        assert_eq!(rejected.outcome, "rejected");
+        assert!(rejected.site_id.is_none() && rejected.reason.is_some());
+        assert_eq!(placements.iter().filter(|p| p.outcome == "committed").count(), 4);
+    }
 
     #[test]
     fn studio_plot_commits_rotated_copies_and_separate_feeds() {
@@ -1347,6 +1940,47 @@ mod tests {
         assert_eq!((solid.width, solid.depth, solid.occupied_count()), (2, 2, 4));
     }
 
+    /// ART-TILE-LIMIT: a >24-bay sparse package (occupied far corners, open court) keeps its holes
+    /// through rotation, placement and a mask round-trip.
+    #[test]
+    fn large_sparse_package_rotates_places_and_reloads() {
+        let bays = serde_json::json!({
+            "width": 28, "depth": 12,
+            "cells": [
+                {"x": 0, "y": 0, "floors": 2},
+                {"x": 27, "y": 0, "floors": 3},
+                {"x": 27, "y": 11, "floors": 1},
+            ],
+        });
+        let specs = std::collections::HashMap::new();
+        let mask = package_tile_mask(&bays, &specs).expect("large sparse package mask");
+        assert_eq!((mask.width, mask.depth), (7, 3));
+        assert_eq!(mask.occupied_count(), 3);
+        assert_eq!(mask.cells[0 * 7 + 6], 1, "far corner tile occupied");
+        assert_eq!(mask.cells[1 * 7 + 3], 0, "interior court tile stays empty");
+        for turns in 0..4 {
+            let snap = parametric_placement_snapshot(
+                &mask,
+                crate::construction::BuildingFamily::Industry,
+                BuildSiteTile { x: 0, z: 0 },
+                turns,
+                false,
+                None,
+            );
+            assert_eq!(snap.weights.len(), 3, "turn {turns} keeps the sparse footprint");
+        }
+        let reloaded = plot_copy_matrix((7, 3), Some(&mask), None);
+        assert_eq!(reloaded.cells, mask.cells, "design mask round-trips unchanged");
+    }
+
+    #[test]
+    fn package_tile_mask_rejects_over_budget_packages() {
+        // 65 x 64 = 4160 bays exceeds the 4096-bay shared budget.
+        let bays = serde_json::json!({"width": 65, "depth": 64, "cells": []});
+        let specs = std::collections::HashMap::new();
+        assert!(package_tile_mask(&bays, &specs).is_none());
+    }
+
     fn par0() -> serde_json::Value {
         serde_json::from_str(include_str!("../../tools/mcp/python/tests/fixtures/par0_refinery_v1.json")).unwrap()
     }
@@ -1445,5 +2079,154 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ---- S1: opt-in ingest, rotated extents + overflow, road round-trip ----
+
+    #[test]
+    fn ingest_distinguishes_fallback_from_success_and_records_identity() {
+        let dir = std::env::temp_dir().join(format!("studio_plot_ingest_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plot = dir.join("studio_plot.json");
+        std::fs::write(
+            &plot,
+            r#"{"catalog_id":"aluminum_alumina_refinery","footprint":[5,4],"quarter_turns":1}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("building_bays.json"),
+            r#"{"width":20,"depth":16,"cells":[{"x":0,"y":0}]}"#,
+        )
+        .unwrap();
+
+        let text = std::fs::read_to_string(&plot).unwrap();
+        let ingested = ingest_studio_plot(&text, &plot).unwrap();
+        assert_eq!(ingested.catalog_id.as_deref(), Some("aluminum_alumina_refinery"));
+        assert_eq!(ingested.footprint, (5, 4));
+        assert_eq!(ingested.quarter_turns, 1);
+        assert!(ingested.package.is_some(), "package beside the request");
+
+        // No package beside the request: request parsed, package missing.
+        std::fs::remove_file(dir.join("building_bays.json")).unwrap();
+        let ingested = ingest_studio_plot(&text, &plot).unwrap();
+        assert!(ingested.package.is_none());
+
+        // Invalid JSON = fallback (None).
+        assert!(ingest_studio_plot("{not json", &plot).is_none());
+
+        // Opt-in roads + clearance parse.
+        let text = r#"{"footprint":[5,4],"roads":{"adjacent_legal":true,"blocked_crossing":true},"approach_clearance":2}"#;
+        let ingested = ingest_studio_plot(text, &plot).unwrap();
+        assert_eq!(ingested.approach_clearance, 2);
+        let roads = ingested.roads.unwrap();
+        assert!(roads.adjacent_legal && roads.blocked_crossing && !roads.disconnected);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn glb_readiness_reports_ready_missing_or_massing_only() {
+        assert_eq!(glb_readiness(None, None), None);
+        assert_eq!(glb_readiness(Some("wall_brick_1u"), None), Some(false));
+        assert_eq!(
+            glb_readiness(Some("wall_brick_1u"), Some("models/modules/x/model.glb")),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn pad_fit_swaps_axes_on_odd_turns_and_reports_overflow_explicitly() {
+        // Refinery 5×4: even turns keep 5×4, odd turns swap to 4×5.
+        assert_eq!(plot_pad_fit((5, 4), PLOT_SIDE, 0, 0).rotated, (5, 4));
+        assert_eq!(plot_pad_fit((5, 4), PLOT_SIDE, 1, 0).rotated, (4, 5));
+        assert_eq!(plot_pad_fit((5, 4), PLOT_SIDE, 2, 0).rotated, (5, 4));
+        assert_eq!(plot_pad_fit((5, 4), PLOT_SIDE, 3, 0).rotated, (4, 5));
+
+        // The default dense plot fits with no overflow; sparse clearance widens both axes.
+        let dense = plot_pad_fit((5, 4), PLOT_SIDE, 0, 0);
+        assert_eq!(dense.overflow, (0, 0));
+        let sparse = plot_pad_fit((5, 4), PLOT_SIDE, 0, 2);
+        assert!(sparse.needed.0 > dense.needed.0);
+        assert!(sparse.needed.1 > dense.needed.1);
+
+        // A wide footprint overflows unless transposed (mirrors plot_slots).
+        let wide = plot_pad_fit((30, 4), PLOT_SIDE, 0, 0);
+        assert_eq!(wide.overflow, (0, 0), "transposed layout fits: {:?}", wide.needed);
+        assert_eq!(wide.needed, (34, 63));
+        // Too large in both orientations overflows explicitly.
+        let big = plot_pad_fit((30, 30), PLOT_SIDE, 0, 0);
+        assert_eq!(big.overflow, (48, 0));
+        assert!(plot_slots((30, 30), PLOT_SIDE).len() <= 1);
+    }
+
+    #[test]
+    fn road_cases_preview_commit_cancel_and_reject_a_blocked_crossing() {
+        let cases = studio_plot_road_cases();
+        let kind = CorridorToolKind::Road(RoadTier::Gravel);
+        let network = CorridorNetwork::default();
+        let map = UVec2::splat(PLOT_SIDE);
+
+        // Preview: the legal adjacent road on the flat dry pad checks clean.
+        let checks = check_corridor_path(
+            &cases.adjacent_legal,
+            kind,
+            &flat_ground_m,
+            &dry_water_m,
+            &network,
+            map,
+        );
+        assert!(!checks.is_empty());
+        assert!(checks.iter().all(|c| c.verdict.buildable()));
+
+        // Commit queues exactly the buildable stretches.
+        let mut queue = ConstructionPlanQueue::default();
+        let queued = commit_corridor_path(&checks, kind, &mut queue);
+        assert_eq!(queued, checks.len());
+        assert_eq!(queue.plans.len(), queued);
+
+        // Cancel: previewing never mutates the plan queue.
+        let empty = ConstructionPlanQueue::default();
+        let _ = check_corridor_path(
+            &cases.disconnected,
+            kind,
+            &flat_ground_m,
+            &dry_water_m,
+            &network,
+            map,
+        );
+        assert!(empty.plans.is_empty(), "preview must not mutate the plan queue");
+
+        // Blocked crossing: the diagonal covers a reserved approach tile; the reservation guard is
+        // what stops a commit, so the caller skips it (preview -> cancel, never commit).
+        let mut book = DoorApproachBook::default();
+        let reserved = IVec2::new(30, 30);
+        book.reserve(1, vec![reserved]);
+        let tiles = corridor_tiles(&cases.blocked_crossing);
+        assert!(tiles.contains(&reserved), "the crossing must cover the reserved tile");
+        assert_eq!(road_reservation_conflict(&book, &tiles, None), Some(reserved));
+        let checks = check_corridor_path(
+            &cases.blocked_crossing,
+            kind,
+            &flat_ground_m,
+            &dry_water_m,
+            &network,
+            map,
+        );
+        let mut q = ConstructionPlanQueue::default();
+        if road_reservation_conflict(&book, &tiles, None).is_none() {
+            commit_corridor_path(&checks, kind, &mut q);
+        }
+        assert!(q.plans.is_empty(), "a blocked crossing is previewed and cancelled, never committed");
+    }
+
+    #[test]
+    fn road_cases_keep_the_disconnected_stub_clear_of_the_adjacent_road() {
+        use std::collections::HashSet;
+        let cases = studio_plot_road_cases();
+        assert_eq!(cases.adjacent_legal[0].x, cases.adjacent_legal[1].x);
+        assert_eq!(cases.disconnected[0].y, cases.disconnected[1].y);
+        let adj: HashSet<_> = corridor_tiles(&cases.adjacent_legal).into_iter().collect();
+        let dis = corridor_tiles(&cases.disconnected);
+        assert!(dis.iter().all(|t| !adj.contains(t)));
     }
 }

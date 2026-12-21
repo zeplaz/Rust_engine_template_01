@@ -119,6 +119,8 @@ pub struct SimRunDumpState {
     pub(crate) ignited_cells_cum: u64,
     pub(crate) ai: BTreeMap<u8, AiTally>,
     pub(crate) frame_ms: Vec<f32>,
+    pub(crate) measured_frame_count: u64,
+    pub(crate) measured_wall_ms: f64,
     pub(crate) frames_seen: u64,
     pub(crate) first_frame_at: Option<std::time::Instant>,
     pub(crate) hitches: u64,
@@ -137,6 +139,8 @@ impl Default for SimRunDumpState {
             ignited_cells_cum: 0,
             ai: BTreeMap::new(),
             frame_ms: Vec::new(),
+            measured_frame_count: 0,
+            measured_wall_ms: 0.0,
             frames_seen: 0,
             first_frame_at: None,
             hitches: 0,
@@ -162,11 +166,12 @@ impl SimRunDumpState {
         let build = if cfg!(debug_assertions) { "debug" } else { "release" };
         let threshold = hitch.map_or(0.0, |h| h.threshold_ms);
         if self.frame_ms.is_empty() {
-            return json!({ "build": build, "samples": 0, "avg_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0,
+            return json!({ "build": build, "samples": 0, "measured_frames": 0, "dropped_samples": 0, "avg_ms": 0.0, "p50_ms": 0.0, "p95_ms": 0.0,
                 "p99_ms": 0.0, "max_ms": 0.0,
                 "frame_ms": hitch.map_or(0.0, |h| h.last_frame_ms),
                 "hitch_threshold_ms": threshold, "hitches": 0, "stalls": 0,
-                "hitches_per_min": 0.0, "worst_hitches": [], "series_avg_ms": [], "series_max_ms": [] });
+                "hitches_per_min": 0.0, "worst_hitches": [], "series_avg_ms": [], "series_max_ms": [],
+                "performance_windows": hitch.and_then(FrameHitchLog::performance_snapshot) });
         }
         let mut s = self.frame_ms.clone();
         s.sort_by(f32::total_cmp);
@@ -207,6 +212,9 @@ impl SimRunDumpState {
         json!({
             "build": build,
             "samples": s.len(),
+            "measured_frames": self.measured_frame_count,
+            "dropped_samples": self.measured_frame_count.saturating_sub(s.len() as u64),
+            "measured_wall_ms": self.measured_wall_ms,
             "avg_ms": avg,
             "p50_ms": q(0.50),
             "p95_ms": q(0.95),
@@ -217,10 +225,11 @@ impl SimRunDumpState {
             "hitch_threshold_ms": threshold,
             "hitches": self.hitches,
             "stalls": self.stalls,
-            "hitches_per_min": self.hitches as f32 / (total_ms / 60_000.0).max(1e-3),
+            "hitches_per_min": self.hitches as f64 / (self.measured_wall_ms / 60_000.0).max(1e-3),
             "worst_hitches": worst,
             "series_avg_ms": series_avg,
             "series_max_ms": series_max,
+            "performance_windows": hitch.and_then(FrameHitchLog::performance_snapshot),
         })
     }
 }
@@ -308,6 +317,8 @@ fn sample_frame_time(hitch: Option<Res<FrameHitchLog>>, mut state: ResMut<SimRun
     if state.frames_seen <= PERF_WARMUP_FRAMES || first.elapsed().as_secs_f32() < PERF_WARMUP_SECS {
         return;
     }
+    state.measured_frame_count += 1;
+    state.measured_wall_ms += f64::from(hitch.last_frame_ms);
     if state.frame_ms.len() < PERF_SAMPLE_CAP {
         state.frame_ms.push(hitch.last_frame_ms);
     }
@@ -402,7 +413,10 @@ impl Plugin for SimRunDumpPlugin {
                         r::dump_fire_chain_section,
                         super::sim_run_dump_dam_flood::dump_dam_flood_section,
                         super::sim_run_dump_dam_flood::dump_dam_sites_section,
-                        super::sim_run_dump_dam_flood::dump_dam_flood_history_section,
+                        (
+                            super::sim_run_dump_dam_flood::dump_dam_flood_history_section,
+                            super::sim_run_dump_dam_flood::dump_dam_flood_extended_section,
+                        ),
                         super::sim_run_dump_fire_strike::dump_fire_strike_section,
                         super::sim_run_dump_quadrants::dump_quadrants_section,
                         super::sim_run_dump_roads::dump_roads_section,
@@ -498,6 +512,7 @@ impl Plugin for SimRunDumpPlugin {
 fn dump_studio_package(
     arm: Res<SimDumpArm>,
     packages: Option<Res<crate::render::pixel_world::studio_package::StudioPackageBook>>,
+    plot: Option<Res<crate::scenario::studio_plot::StudioPlotScene>>,
     sites: Query<(
         &crate::strategic::PlannedSite,
         &crate::strategic::SiteFootprint,
@@ -507,6 +522,9 @@ fn dump_studio_package(
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due { return; }
+    if let Some(plot) = plot {
+        dump.put_value("studio_plot_placements", json!(plot.placements));
+    }
     if let Some(packages) = packages {
         dump.put_value("studio_package", serde_json::json!(packages.reports));
         let mut placed = BTreeMap::new();

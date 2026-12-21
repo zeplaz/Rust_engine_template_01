@@ -18,6 +18,8 @@ use crate::dev::perf_scope_frame_log::take_frame_scopes;
 use crate::systems::sim_control::SimTick;
 
 use super::frame_perf::FrameWallClock;
+use super::frame_performance::{FrameObservation, FramePerformanceCapture};
+pub use super::frame_performance::FramePerformanceSnapshot;
 
 pub const HITCH_MS_RELEASE: f32 = 50.0;
 /// Debug frames run ~10x slower than release; scale the bar so a hitch still means "much worse
@@ -96,6 +98,7 @@ pub struct FrameHitchLog {
     next_log_at: Option<Instant>,
     unreported: u32,
     unreported_worst_ms: f32,
+    performance: Option<FramePerformanceCapture>,
 }
 
 impl Default for FrameHitchLog {
@@ -121,7 +124,16 @@ impl Default for FrameHitchLog {
             next_log_at: None,
             unreported: 0,
             unreported_worst_ms: 0.0,
+            performance: None,
         }
+    }
+}
+
+impl FrameHitchLog {
+    /// Snapshot of opt-in dump observations. Disabled captures are unavailable.
+    #[must_use]
+    pub fn performance_snapshot(&self) -> Option<FramePerformanceSnapshot> {
+        self.performance.as_ref().map(FramePerformanceCapture::snapshot)
     }
 }
 
@@ -140,11 +152,35 @@ pub fn detect_frame_hitches(
     }
     log.frame = log.frame.wrapping_add(1);
     log.this_frame = None;
+    let capture_enabled = crate::dev::sim_run_dump::sim_dump_enabled(None);
+    if capture_enabled && log.performance.is_none() {
+        log.performance = Some(FramePerformanceCapture::new(now));
+    }
     let Some(prev) = log.last_end.replace(now) else {
         return;
     };
     let dt_ms = now.duration_since(prev).as_secs_f32() * 1000.0;
     log.last_frame_ms = dt_ms;
+    let frame = log.frame;
+    if let Some(capture) = log.performance.as_mut() {
+        if capture.warmed_up(frame, now) {
+            let main = (wall.stamped_wall_ms() > 0.0).then(|| wall.stamped_wall_ms().min(dt_ms));
+            let phases = wall.phase_samples();
+            let scope_ms = scopes.entries[..scopes.len].iter().map(|(_, ms)| *ms).sum();
+            capture.push(FrameObservation {
+                frame,
+                tick: tick.as_ref().map(|t| t.0),
+                wall_ms: dt_ms,
+                main_ms: main,
+                outside_main_ms: main.map(|ms| (dt_ms - ms).max(0.0)),
+                pre_egui_ms: phases.map(|p| p.0),
+                egui_ms: phases.map(|p| p.1),
+                post_egui_ms: phases.map(|p| p.2),
+                scope_ms,
+                scope_labels: scopes.len,
+            });
+        }
+    }
     if dt_ms < log.threshold_ms {
         return;
     }

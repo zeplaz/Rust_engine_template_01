@@ -15,6 +15,7 @@
 
 pub mod frame_hitch;
 pub mod frame_perf;
+mod frame_performance;
 pub mod stall_watch;
 
 // RENDER-DIR-RESTRUCTURE-v1 — mechanical move: debug/diagnostic surfaces staying render-side.

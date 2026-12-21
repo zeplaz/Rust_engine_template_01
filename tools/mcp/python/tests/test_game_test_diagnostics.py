@@ -95,6 +95,97 @@ def test_absent_placement_cannot_report_bay_parity(tmp_path, parity_reference):
     assert "no committed placement" in bay["detail"]
 
 
+def _slot_case():
+    tiles = [(0, 0), (1, 0), (0, 1)]
+    slots = [dict(slot=name, origin=list(origin), catalog_id=BASE, revision=1,
+                  quarter_turns=1, mirror_x=False, occupied_tiles=tiles)
+             for name, origin in (("built", (10, 20)), ("served", (20, 20)))]
+    expected = dict(columns=4, floors_max=2, catalog_id=BASE, placements=slots,
+                    placement=dict(slots[0]))
+    data = _dump(package=dict(cells="read"))
+    data["studio_placements"] = [
+        _placement(BASE, 1, slot["origin"], tiles, 1, False, i)
+        for i, slot in enumerate(slots, 1)
+    ]
+    data["studio_plot_placements"] = [
+        dict(**{k: row[k] for k in ("slot", "origin", "catalog_id", "revision", "quarter_turns", "mirror_x")},
+             package_id=BASE, outcome="committed", site_id=i)
+        for i, row in enumerate(slots, 1)
+    ]
+    return data, expected
+
+
+def _slot_rows(data, expected, tmp_path):
+    findings, _ = gt.dump_findings(data, expected, tmp_path)
+    return [f for f in findings if f["name"] == "Studio placement"], findings
+
+
+def test_slots_require_distinct_matching_sites(tmp_path):
+    data, expected = _slot_case()
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.READS]
+    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.READS
+    data["studio_plot_placements"][0]["site_id"] = 2
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert all(r["status"] == gt.ERROR for r in rows[:2])
+    assert all("duplicate site ID" in r["detail"] for r in rows[:2])
+
+
+def test_valid_sibling_does_not_hide_stale_revision_or_mask(tmp_path):
+    data, expected = _slot_case()
+    data["studio_placements"][1]["revision"] = 7
+    data["studio_placements"][1]["occupied_tiles"].pop()
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.ERROR]
+    assert "revision 1, reported 7" in rows[1]["detail"]
+    assert "missing 1, extra 0, first differing local tile" in rows[1]["detail"]
+    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.NOT_IN_DUMP
+
+
+def test_swapped_slot_ids_fail_even_with_identical_geometry(tmp_path):
+    data, expected = _slot_case()
+    data["studio_plot_placements"][0]["site_id"] = 2
+    data["studio_plot_placements"][1]["site_id"] = 1
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.ERROR, gt.ERROR]
+    assert all("origin" in r["detail"] for r in rows)
+
+
+def test_missing_outcome_site_and_rejected_commit_are_distinct(tmp_path):
+    data, expected = _slot_case()
+    data["studio_plot_placements"].pop()
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.NOT_IN_DUMP
+    assert "outcome missing" in rows[1]["detail"]
+    assert "missing slots 1" in next(f for f in findings if f["name"] == "Studio placement counts")["detail"]
+    data["studio_plot_placements"].append(dict(slot="served", outcome="rejected", reason="blocked"))
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.ERROR and "rejected: blocked" in rows[1]["detail"]
+    data["studio_plot_placements"][1] = dict(slot="served", outcome="committed", site_id=99)
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.NOT_IN_DUMP and "0 measured rows" in rows[1]["detail"]
+
+
+def test_plot_slot_layout_uses_rotated_footprint_and_clearance():
+    slots = gt.expected_plot_slots((4, 3), 1, clearance=2)
+    assert [name for name, _ in slots] == ["built", "served", "under construction", "idle", "brownout"]
+    assert [origin for _, origin in slots] == gt.plot_slots((3, 4), clearance=2)[1:]
+    assert gt.expected_plot_slots((63, 63), 0) == []
+
+
+def test_profile_uses_base_package_but_checks_variant_identity(tmp_path):
+    data, expected = _slot_case()
+    profile = f"{BASE}-p7"
+    expected["catalog_id"] = profile
+    for slot in expected["placements"]:
+        slot["catalog_id"] = profile
+    for row in data["studio_placements"] + data["studio_plot_placements"]:
+        row["catalog_id"] = profile
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.READS]
+    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.READS
+
+
 def test_environment_preserves_log_filters_and_enables_plot(tmp_path):
     env = gt.environment(tmp_path, {"RUST_LOG": "bevy=warn,foo=debug"})
     assert env["RUST_LOG"] == "bevy=warn,foo=debug,studio_plot=info"

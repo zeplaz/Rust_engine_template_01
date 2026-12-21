@@ -97,6 +97,16 @@ def _eval_rule(rule: str, dump: dict) -> tuple[bool, str]:
             return True, "no AD launches this dump"
         ok = (leaked + intercepted) <= launched + 1e-6
         return ok, f"launched={launched} leaked={leaked} intercepted={intercepted}"
+    if rule == "dam_extended_sites":
+        ext = dump.get("dam_flood_extended_sites") or {}
+        if not ext.get("active"):
+            return True, "extended fixture not active — no extended-site samples"
+        resolved = ext.get("resolved") or []
+        rejected = ext.get("rejected") or []
+        ids = {str(s.get("id")) for s in resolved}
+        want = {"upstream_shore", "bank_near_dam", "downstream_crossing", "far_high_ground", "floodplain"}
+        ok = len(resolved) == 5 and len(rejected) == 0 and ids == want
+        return ok, f"resolved={len(resolved)} rejected={len(rejected)} ids={sorted(ids)}"
     return False, f"unknown rule {rule}"
 
 
@@ -243,7 +253,7 @@ def _frame_spark(avg: list[float], mx: list[float], threshold: float, w: int = 7
 def _perf_section(perf: dict) -> str:
     if not perf:
         return "<h2>frame time</h2><p><em>no perf section</em></p>"
-    keys = ("build", "samples", "avg_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms",
+    keys = ("build", "samples", "measured_frames", "dropped_samples", "avg_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms",
             "hitch_threshold_ms", "hitches", "stalls", "hitches_per_min")
     stats = "".join(
         f"<td>{k}</td>" for k in keys
@@ -259,13 +269,26 @@ def _perf_section(perf: dict) -> str:
         + "</td></tr>"
         for h in perf.get("worst_hitches") or []
     ) or "<tr><td colspan='6'><em>no hitches after warm-up</em></td></tr>"
+    capture = perf.get("performance_windows") or {}
+    window = capture.get("worst_window") or {}
+    stall = capture.get("worst_stall") or {}
+    stall_frame = stall.get("stall") or {}
+    sustained = (f"Frames {window['first_frame']}–{window['last_frame']}, "
+                 f"ticks {window.get('first_tick')}–{window.get('last_tick')}, "
+                 f"mean {window['wall_mean_ms']:.1f} ms; p95 {window['wall_p95_ms']:.1f} ms"
+                 if window else "unavailable (no completed window)")
+    history = (f"Frame {stall_frame['frame']}, tick {stall_frame.get('tick')}, "
+               f"{stall_frame['wall_ms']:.1f} ms; {len(stall.get('preceding') or [])} preceding samples"
+               if stall_frame else "unavailable (no measured stall)")
     return (
         "<h2>frame time</h2><table><tr>" + stats + "</tr><tr>" + vals + "</tr></table>"
         + _frame_spark(perf.get("series_avg_ms") or [], perf.get("series_max_ms") or [],
                        float(perf.get("hitch_threshold_ms") or 0))
+        + f"<p><b>Worst 300-frame window:</b> {sustained}<br><b>Worst stall history:</b> {history}</p>"
         + "<h3>worst hitches</h3><table><tr><th>frame</th><th>tick</th><th>dt ms</th><th>main ms</th>"
         "<th>outside main ms</th><th>top PerfScopes (ms)</th></tr>" + hitch_rows + "</table>"
-        "<p><small>outside main = render sync, present / swapchain wait, OS. "
+        "<p><small>Outside main is a cross-boundary residual, not a direct GPU measurement. "
+        "Scope times may overlap. Percentiles describe retained samples; hitch rate uses measured wall time. "
         "Grep <code>hitch</code> in the run log for the same frames.</small></p>"
     )
 

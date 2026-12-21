@@ -54,6 +54,18 @@ impl FrameWallClock {
         Self::ms_between(self.frame_start, self.last)
     }
 
+    pub(super) fn phase_samples(&self) -> Option<(f32, f32, f32)> {
+        self.frame_start?;
+        self.pre_egui?;
+        self.post_egui?;
+        self.last?;
+        Some((
+            Self::ms_between(self.frame_start, self.pre_egui),
+            Self::ms_between(self.pre_egui, self.post_egui),
+            Self::ms_between(self.post_egui, self.last),
+        ))
+    }
+
     fn finalize_phases(&mut self, wall_ms: f32, instrumented_ms: f32) {
         self.cpu_pre_egui_ms = Self::ms_between(self.frame_start, self.pre_egui);
         self.cpu_egui_ms = Self::ms_between(self.pre_egui, self.post_egui);
