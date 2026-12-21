@@ -37,6 +37,8 @@ struct Placed {
     at: Vec2,
     heading: Vec2,
     is_rail: bool,
+    /// Confirmed managed road poses must survive presentation spacing unchanged.
+    confirmed: bool,
     /// Moving on a leg: (leg key, metres along `route`).
     along: Option<(u64, f32)>,
     route: Vec<Vec2>,
@@ -65,7 +67,7 @@ fn space_out(placed: &mut [Placed]) {
     let mut by_leg: HashMap<u64, Vec<usize>> = HashMap::new();
     for (i, p) in placed.iter().enumerate() {
         if let Some((key, _)) = p.along {
-            if !p.is_rail {
+            if !p.is_rail && !p.confirmed {
                 by_leg.entry(key).or_default().push(i);
             }
         }
@@ -94,7 +96,7 @@ fn space_out(placed: &mut [Placed]) {
     // Standing: group by point (1 m), park in rows behind the first.
     let mut by_spot: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     for (i, p) in placed.iter().enumerate() {
-        if p.along.is_none() && !p.is_rail {
+        if p.along.is_none() && !p.is_rail && !p.confirmed {
             by_spot.entry((p.at.x.round() as i64, p.at.y.round() as i64)).or_default().push(i);
         }
     }
@@ -169,6 +171,10 @@ fn truck_world_xz(
     v: &crate::economy::logistics::orders::Vehicle,
     registry: &LogisticsSiteRegistry,
 ) -> Option<Vec2> {
+    if let Some(trip) = &v.road_trip {
+        let p = trip.confirmed_pose_m();
+        return Some(Vec2::new(p[0], p[1]));
+    }
     let at = site_xz(registry, v.at)?;
     match &v.phase {
         VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_) => Some(at),
@@ -276,7 +282,11 @@ pub fn sync_truck_presentation(
         let Some(xz) = truck_world_xz(v, &registry) else {
             continue;
         };
-        let phase = phase_to_visual(&v.phase);
+        let phase = if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+            VisualActionPhase::Idle
+        } else {
+            phase_to_visual(&v.phase)
+        };
         let nav_driven = matches!(
             v.phase,
             VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_)
@@ -314,7 +324,12 @@ pub fn sync_truck_presentation(
                 // straight line over rivers and hills. A truck standing at a site (loading,
                 // unloading, idle) stands where its last leg ended — the tile it pulled up on — not
                 // on the site's registered point, which for a bridge line's works is mid-river.
-                let (pos, heading) = driven.unwrap_or_else(|| {
+                let confirmed = v.road_trip.as_ref();
+                let (pos, heading) = confirmed.map(|trip| {
+                    let route: Vec<Vec2> = trip.points_m.iter().map(|p| Vec2::new(p[0], p[1])).collect();
+                    let heading = point_along_polyline(&route, trip.fraction()).map_or(Vec2::ZERO, |(_, h)| h);
+                    (xz, heading)
+                }).or(driven).unwrap_or_else(|| {
                     let at = site_xz(&registry, v.at).unwrap_or(xz);
                     let parked = if nav_driven { at } else { parked_xz(at, &wp.points) };
                     (parked, Vec2::ZERO)
@@ -326,6 +341,7 @@ pub fn sync_truck_presentation(
                     at: pos,
                     heading,
                     is_rail,
+                    confirmed: confirmed.is_some(),
                     along: driven.is_some().then(|| {
                         let len = crate::systems::navigation::polyline_length(&wp.points);
                         (leg.leg_key, on_leg.unwrap_or(0.0) * len)
@@ -421,7 +437,7 @@ pub fn sync_truck_presentation(
     space_out(&mut placed);
     for p in placed {
         let Ok((_, mut tf, ..)) = q.get_mut(p.entity) else { continue };
-        let lane = if p.is_rail || p.along.is_none() {
+        let lane = if p.confirmed || p.is_rail || p.along.is_none() {
             Vec2::ZERO
         } else {
             Vec2::new(p.heading.y, -p.heading.x) * TRUCK_LANE_OFFSET_M
@@ -599,6 +615,7 @@ mod spacing_tests {
             at,
             heading,
             is_rail: false,
+            confirmed: false,
             along: Some((7, along)),
             route: route.to_vec(),
         }
@@ -611,6 +628,7 @@ mod spacing_tests {
             at,
             heading: Vec2::ZERO,
             is_rail: false,
+            confirmed: false,
             along: None,
             route: Vec::new(),
         }

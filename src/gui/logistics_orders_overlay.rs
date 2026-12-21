@@ -106,12 +106,15 @@ pub fn build_orders_overlay(snap: &LogisticsOrdersSnapshot, with_sites: bool) ->
         });
     }
     for v in snap.vehicles.iter().filter(|v| v.order.is_some()) {
-        let (Some(a), Some(b)) = (pos(v.from), pos(v.to)) else {
+        let at = v.confirmed_pose_m.map(tile_xz).or_else(|| {
+            Some(pos(v.from)?.lerp(pos(v.to)?, v.fraction.clamp(0.0, 1.0)))
+        });
+        let Some(at) = at else {
             continue;
         };
         frame.vehicles.push(VehicleDot {
-            at: a.lerp(b, v.fraction.clamp(0.0, 1.0)),
-            loaded: matches!(v.phase, "hauling" | "unloading"),
+            at,
+            loaded: matches!(v.phase, "hauling" | "unloading" | "hauling (road held)"),
         });
     }
     if with_sites {
@@ -201,6 +204,8 @@ mod tests {
                 from: SiteId(1),
                 to: SiteId(2),
                 fraction: 0.5,
+                confirmed_pose_m: None,
+                road_held: false,
             }],
             ..Default::default()
         };

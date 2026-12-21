@@ -10,24 +10,13 @@ use crate::systems::weather::ChunkWeather;
 use crate::terrain::fire::TRUCK_FIRE_SUSCEPTIBILITY;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 
-use super::model::{SiteId, Vehicle, VehicleId, VehiclePhase};
+use super::model::{Vehicle, VehicleId};
 use super::plugin::{LogisticsOrderSimRes, LogisticsSiteRegistry};
 
 /// World xz (m) of a vehicle that is mid-leg on a haul (interpolated along its trip); `None` when
 /// it is parked or its sites have no position.
 pub(super) fn travel_xz(v: &Vehicle, registry: &LogisticsSiteRegistry) -> Option<Vec2> {
-    let (from, to, frac) = travel_leg_sample(v)?;
-    let a = registry.travel.positions.get(&from)?;
-    let b = registry.travel.positions.get(&to)?;
-    Some(Vec2::new(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac))
-}
-
-fn travel_leg_sample(v: &Vehicle) -> Option<(SiteId, SiteId, f32)> {
-    match (&v.phase, &v.assignment) {
-        (VehiclePhase::ToPickup(l), Some(a)) => Some((v.at, a.source, l.fraction())),
-        (VehiclePhase::Hauling(l), Some(a)) => Some((a.source, a.sink, l.fraction())),
-        _ => None,
-    }
+    super::stuck_watchdog::vehicle_trip_position_m(v, None, registry)
 }
 
 /// Sample heat at mid-leg vehicles and apply delay → cargo → fleet ladder inside the sim.
@@ -82,7 +71,7 @@ pub fn apply_order_sim_vehicle_fire_system(
 mod tests {
     use super::*;
     use crate::economy::logistics::orders::model::{
-        Assignment, CargoClassMask, CargoKind, Leg, OrderId, OwnerId, VehiclePhase,
+        Assignment, CargoClassMask, CargoKind, Leg, OrderId, OwnerId, SiteId, VehiclePhase,
     };
     use crate::economy::logistics::orders::sim::{LogisticsOrderSim, SimConfig};
 

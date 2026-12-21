@@ -214,6 +214,10 @@ pub struct VehicleRow {
     pub from: SiteId,
     pub to: SiteId,
     pub fraction: f32,
+    /// Confirmed managed road position in metres; avoids site-to-site map interpolation.
+    pub confirmed_pose_m: Option<[f32; 2]>,
+    /// The road owner is holding this trip pending a usable continuation.
+    pub road_held: bool,
     /// A train (RD-7).
     pub rail: bool,
 }
@@ -298,6 +302,9 @@ fn site_name(meta: &BTreeMap<SiteId, SiteMeta>, sim: &LogisticsOrderSim, id: Sit
 
 /// Remaining ticks until this busy vehicle finishes unloading.
 fn vehicle_eta(sim: &LogisticsOrderSim, v: &Vehicle, travel: &dyn TravelModel) -> Option<u32> {
+    if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+        return None;
+    }
     let a = v.assignment.as_ref()?;
     let (load, unload) = (sim.config.load_ticks, sim.config.unload_ticks);
     let haul = || travel.travel_ticks(a.source, a.sink, v.speed_mps).unwrap_or(0);
@@ -403,14 +410,18 @@ pub fn build_snapshot_with_forecast(
             owner: v.owner,
             class_mask: v.class_mask,
             capacity_units: v.capacity_units,
-            phase: v.phase.label(),
+            phase: if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+                if v.phase.is_loaded() { "hauling (road held)" } else { "to pickup (road held)" }
+            } else { v.phase.label() },
             order: v.assignment.as_ref().map(|a| a.order),
             cargo: v.assignment.as_ref().map(|a| a.cargo.0.clone()),
             load: v.assignment.as_ref().map_or(0, |a| a.load),
             at: v.at,
             from,
             to,
-            fraction,
+            fraction: v.road_trip.as_ref().map_or(fraction, |t| t.fraction()),
+            confirmed_pose_m: v.road_trip.as_ref().map(|t| t.confirmed_pose_m()),
+            road_held: v.road_trip.as_ref().is_some_and(|t| t.is_held()),
             rail: v.mode.is_rail(),
         });
     }

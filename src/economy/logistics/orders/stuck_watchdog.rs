@@ -151,6 +151,9 @@ impl TruckStuckBook {
 /// The site pair a truck's trip runs between and its share driven, if it is on a trip.
 #[must_use]
 pub fn trip_of(v: &Vehicle) -> Option<((SiteId, SiteId), f32)> {
+    if let Some(trip) = &v.road_trip {
+        return Some((trip.pair(), trip.fraction()));
+    }
     let a = v.assignment.as_ref()?;
     match &v.phase {
         VehiclePhase::ToPickup(l) => Some(((v.at, a.source), l.fraction())),
@@ -173,6 +176,18 @@ pub fn trip_position_m(pair: (SiteId, SiteId), fraction: f32, legs: Option<&Site
         // Not planned yet: the order sim times it on the straight line until the planner gets to it.
         None => Some(site(pair.0)?.lerp(site(pair.1)?, fraction)),
     }
+}
+
+/// Confirmed simulation position of an active trip. Managed road motion owns its pose;
+/// the pair route remains a compatibility fallback for older trips and rail vehicles.
+#[must_use]
+pub fn vehicle_trip_position_m(v: &Vehicle, legs: Option<&SiteLegRouteBook>, registry: &LogisticsSiteRegistry) -> Option<Vec2> {
+    if let Some(trip) = &v.road_trip {
+        let p = trip.confirmed_pose_m();
+        return Some(Vec2::new(p[0], p[1]));
+    }
+    let (pair, fraction) = trip_of(v)?;
+    trip_position_m(pair, fraction, legs, registry)
 }
 
 /// Trip ticks on a pair's drivable route for a truck at `speed_mps`, if it has one.
@@ -207,15 +222,23 @@ pub fn truck_stuck_watchdog_system(
         if v.mode.is_rail() {
             continue;
         }
-        let Some((pair, f)) = trip_of(v) else {
+        let Some((pair, _)) = trip_of(v) else {
             continue;
         };
-        let Some(pos) = trip_position_m(pair, f, legs.as_deref(), &registry) else {
+        let Some(pos) = vehicle_trip_position_m(v, legs.as_deref(), &registry) else {
             continue;
         };
         on_trip.push(*vid);
         let track = book.tracks.entry(*vid).or_default();
         if let Some(rung) = track.step(truck_leg_key(v), pos, now_s, &tuning) {
+            // A managed hold is released only by its road owner. Replanning may help,
+            // but reseating/recalling would teleport the vehicle and release its cargo.
+            let rung = if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+                track.rungs = 1;
+                StuckRung::Replan
+            } else {
+                rung
+            };
             actions.push((*vid, pair, v.speed_mps, rung));
         }
     }

@@ -1843,3 +1843,6 @@ fn site_priority_spreads_a_single_truck_over_time() {
     assert!(l >= 1, "low site still served: {h} vs {l}");
     assert!(h >= 2 * l, "high site gets most trips: {h} vs {l}");
 }
+
+#[path = "road_lab.rs"]
+mod road_lab;

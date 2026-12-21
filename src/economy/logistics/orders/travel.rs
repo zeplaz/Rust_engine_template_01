@@ -1,9 +1,9 @@
 //! Travel models for the order sim.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::model::SiteId;
-use super::sim::TravelModel;
+use super::sim::{ReadyRoadPlan, RoadPlan, TravelModel};
 use crate::economy::logistics::rail_dispatch::RailPath;
 
 /// Straight-line distance between site positions × a road detour factor.
@@ -110,6 +110,8 @@ impl PlannedLeg {
 #[derive(bevy::prelude::Resource, Clone, Debug, Default)]
 pub struct SiteLegRouteBook {
     pub legs: BTreeMap<(SiteId, SiteId), PlannedLeg>,
+    /// Pairs awaiting hard validation. Their cached geometry may describe a closed route.
+    pub pending: BTreeSet<(SiteId, SiteId)>,
     pub revision: u64,
     /// Plans made because roads changed or a wall landed on the leg (dump: planner churn).
     pub plans_hard: u64,
@@ -165,9 +167,8 @@ pub fn rail_routes_conflict(a: &[bevy::math::Vec2], b: &[bevy::math::Vec2]) -> O
     None
 }
 
-/// Order-sim travel over planned legs: a planned pair takes the time of the route actually driven
-/// (built roads at their tier speed, the rest off-road); an unplanned pair falls back to the
-/// straight line × detour at off-road speed until the planner gets to it.
+/// Order-sim travel over planned legs. Missing plans have an allocation estimate
+/// so a vehicle can request a pair, but movement requires validated road geometry.
 pub struct RoutedTravel<'a> {
     pub base: &'a SiteDistanceTravel,
     pub legs: &'a SiteLegRouteBook,
@@ -193,6 +194,24 @@ impl TravelModel for RoutedTravel<'_> {
             }
         };
         Some((secs / self.base.seconds_per_tick.max(1e-3)).ceil().max(1.0) as u32)
+    }
+
+    fn road_plan(&self, from: SiteId, to: SiteId) -> RoadPlan<'_> {
+        let pair = (from, to);
+        let origin_m = self.base.positions.get(&from).copied();
+        if self.legs.pending.contains(&pair) {
+            return RoadPlan::Pending { origin_m };
+        }
+        match self.legs.legs.get(&pair) {
+            Some(leg) if leg.is_reachable() && leg.route.caps_mps.len() + 1 == leg.route.points.len() => {
+                RoadPlan::Ready(ReadyRoadPlan {
+                    leg,
+                    seconds_per_tick: self.base.seconds_per_tick.max(1e-3),
+                })
+            }
+            Some(_) => RoadPlan::Cut { origin_m },
+            None => RoadPlan::Pending { origin_m },
+        }
     }
 
     fn rail_path(&self, from: SiteId, to: SiteId) -> Option<&RailPath> {

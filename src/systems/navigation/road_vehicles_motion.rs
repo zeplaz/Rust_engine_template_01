@@ -35,10 +35,9 @@ pub struct RoadVehicleKinematics {
 pub struct TruckMotionLeg {
     pub vehicle_id: VehicleId,
     pub leg_key: u64,
-    /// [`PlannedLeg::version`] the waypoints were copied from (0 = straight-line placeholder).
+    /// Accepted managed route revision or [`PlannedLeg::version`] for a legacy route.
     pub route_version: u64,
-    /// Arc-length fraction used for drawing (may lead the order-sim tick fraction between ticks,
-    /// and is re-projected when the route polyline swaps mid-leg).
+    /// Confirmed arc-length fraction for managed road travel. Legacy legs may glide between ticks.
     pub draw_fraction: f32,
     /// Observed order-sim progress: last tick fraction seen, when it was seen (real seconds), the
     /// fraction per real second between ticks, and the size of the last tick step. The drawing
@@ -559,7 +558,7 @@ pub struct TruckLegPlanner<'w> {
     replan: Option<ResMut<'w, crate::economy::logistics::orders::LegReplanRequests>>,
 }
 
-/// Site pairs (re)planned per frame at most; the rest wait (unplanned pairs use the off-road estimate).
+/// Site pairs (re)planned per frame at most; pending pairs beyond the budget wait.
 /// Each can fall back to a whole-map search, so keep the per-frame burst small (legs are cached
 /// per network stamp; a handful a frame drains a full re-plan within a second or two).
 const LEG_PLANS_PER_FRAME: usize = 4;
@@ -668,6 +667,9 @@ pub(crate) fn vehicle_leg_pair(v: &crate::economy::logistics::orders::Vehicle) -
 
 /// Site pair any vehicle's current or next trip runs between (trucks and trains).
 pub(crate) fn vehicle_trip_pair(v: &crate::economy::logistics::orders::Vehicle) -> Option<(SiteId, SiteId)> {
+    if let Some(trip) = &v.road_trip {
+        return Some(trip.pair());
+    }
     let a = v.assignment.as_ref()?;
     match v.phase {
         VehiclePhase::ToPickup(_) => Some((v.at, a.source)),
@@ -735,25 +737,31 @@ pub fn plan_site_leg_routes_system(
     let mut wall_cache: std::collections::HashMap<u64, Option<(std::collections::HashSet<IVec2>, bool)>> =
         std::collections::HashMap::new();
     // A vehicle already at its next stop has no leg to drive (the order sim times it as 0).
-    let mut wanted: Vec<(SiteId, SiteId)> =
+    let wanted: std::collections::BTreeSet<_> =
         sim.sim.vehicles.values().filter_map(vehicle_leg_pair).filter(|(a, b)| a != b).collect();
-    wanted.sort_unstable_by_key(|(a, b)| (a.0, b.0));
-    wanted.dedup();
-    // Stale-stamp legs first (they may drive through walls), then speed refreshes.
+    let book = &mut *book;
+    // Check cached legs as well as wanted legs. The order step can dispatch a truck onto an
+    // inactive cached pair and advance it before the planner runs again.
     let mut todo: Vec<(u8, (SiteId, SiteId))> = Vec::new();
     let (mut n_new, mut n_roads, mut n_walls) = (0u64, 0u64, 0u64);
-    for pair in wanted {
-        let Some(l) = book.legs.get_mut(&pair) else {
+    for &pair in &wanted {
+        if !book.legs.contains_key(&pair) {
+            book.pending.insert(pair);
             todo.push((0, pair));
             n_new += 1;
-            continue;
-        };
-        l.last_used_tick = tick;
+        }
+    }
+    for (&pair, l) in &mut book.legs {
+        let is_wanted = wanted.contains(&pair);
+        if is_wanted {
+            l.last_used_tick = tick;
+        }
         let since = tick.saturating_sub(l.planned_tick);
         let roads_changed = l.network_stamp != stamp;
         let endpoints = [approach(pair.0), approach(pair.1)];
         let access_stale = if l.is_reachable() {
             endpoints[0].is_some_and(|path| path.is_empty()
+                || l.route.points.len() < path.len()
                 || !l.route.points.iter().zip(path.iter().rev()).take(path.len()).all(|(a, b)| a == b))
                 || endpoints[1].is_some_and(|path| path.is_empty() || !l.route.points.ends_with(path))
         } else {
@@ -761,38 +769,47 @@ pub fn plan_site_leg_routes_system(
                 && (endpoints[0].and_then(|p| p.last()).is_some_and(|p| *p != l.from_tile)
                     || endpoints[1].and_then(|p| p.last()).is_some_and(|p| *p != l.to_tile))
         };
-        let mut stale = roads_changed || access_stale;
-        if !stale && l.wall_revision != wall_revision {
+        if roads_changed || access_stale {
+            book.pending.insert(pair);
+        }
+        if !book.pending.contains(&pair) && l.wall_revision != wall_revision {
             let walls = wall_cache.entry(l.wall_revision).or_insert_with(|| {
                 planner.offroad.as_deref().and_then(|f| f.walls_since(l.wall_revision)).map(|(c, o)| (c.into_iter().collect(), o))
             });
-            stale = match walls {
+            let stale = match walls {
                 None => true,
                 Some((closed, opened)) => {
                     if l.is_reachable() { route_crosses(&l.route.points, closed) } else { *opened }
                 }
             };
-            if !stale {
+            if stale {
+                book.pending.insert(pair);
+            } else {
                 // Walls moved elsewhere: this leg is still good as planned.
                 l.wall_revision = wall_revision;
             }
         }
-        if !stale && l.flood_revision != flood_revision {
+        if !book.pending.contains(&pair) && l.flood_revision != flood_revision {
             let flips = flood_cache.entry(l.flood_revision).or_insert_with(|| {
                 planner.roads.flood_flips_since(l.flood_revision).map(|(c, o)| (c.into_iter().collect(), o))
             });
-            stale = match flips {
+            let stale = match flips {
                 None => true,
                 Some((closed, opened)) => {
                     if l.is_reachable() { route_crosses(&l.route.points, closed) } else { *opened }
                 }
             };
-            if !stale {
+            if stale {
+                book.pending.insert(pair);
+            } else {
                 // Flooding moved elsewhere: this leg is still good as planned.
                 l.flood_revision = flood_revision;
             }
         }
-        if stale {
+        if !is_wanted {
+            continue;
+        }
+        if book.pending.contains(&pair) {
             if access_stale || l.is_reachable() || since >= unreachable_retry_steps(l.failed_plans, roads_changed) {
                 todo.push((0, pair));
                 if roads_changed {
@@ -806,7 +823,7 @@ pub fn plan_site_leg_routes_system(
         }
     }
     // The stuck-truck watchdog's pairs go first, past the back-off (a truck is standing on them).
-    todo.sort_by_key(|(rank, _)| *rank);
+    todo.sort_unstable();
     if let Some(req) = planner.replan.as_mut() {
         for pair in req.0.drain(..) {
             todo.retain(|(_, p)| *p != pair);
@@ -898,6 +915,7 @@ pub fn plan_site_leg_routes_system(
             }
         };
         book.legs.insert(pair, leg);
+        book.pending.remove(&pair);
     }
     if book.legs.len() > LEG_BOOK_CAP {
         let mut ages: Vec<u64> = book.legs.values().map(|l| l.last_used_tick).collect();
@@ -914,9 +932,13 @@ pub fn plan_site_leg_routes_system(
         });
         book.revision = book.revision.wrapping_add(1);
     }
+    // Keep hard-stale tombstones only while a cached or requested leg can consume them.
+    let book = &mut *book;
+    book.pending.retain(|pair| wanted.contains(pair) || book.legs.contains_key(pair));
 }
 
-/// Truck proxies take their leg's planned route as waypoints (metres). Reads the book only.
+/// Truck proxies take managed waypoints and progress from the order sim. Legacy proxies still
+/// read the route books for their waypoints.
 pub fn sync_truck_motion_waypoints_system(
     sim_ctrl: Res<SimControlState>,
     sim: Option<Res<LogisticsOrderSimRes>>,
@@ -940,6 +962,34 @@ pub fn sync_truck_motion_waypoints_system(
             continue;
         };
         let key = truck_leg_key(v);
+        if let Some(trip) = &v.road_trip {
+            let fraction = trip.fraction();
+            let pose = Vec2::from_array(trip.confirmed_pose_m());
+            let route_changed = leg.leg_key != key || leg.route_version != trip.accepted_revision
+                || wp.points.is_empty()
+                || (trip.points_m.is_empty() && wp.points.as_slice() != [pose]);
+            if route_changed {
+                wp.points = if trip.points_m.is_empty() {
+                    vec![pose]
+                } else {
+                    trip.points_m.iter().copied().map(Vec2::from_array).collect()
+                };
+                wp.current_waypoint_index = 0;
+            }
+            if route_changed || leg.draw_fraction != fraction {
+                if let Some(mut k) = kin {
+                    k.velocity = Vec2::ZERO;
+                    if let Some((_, heading)) = point_along_polyline(&wp.points, fraction) {
+                        k.heading = heading;
+                    }
+                }
+                leg.leg_key = key;
+                leg.route_version = trip.accepted_revision;
+                leg.draw_fraction = fraction;
+                leg.forget_rate(fraction);
+            }
+            continue;
+        }
         let pair = match v.phase {
             VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) => vehicle_trip_pair(v),
             _ => None,
@@ -948,8 +998,11 @@ pub fn sync_truck_motion_waypoints_system(
             continue;
         };
         // Trains follow their rail leg (RD-7), trucks their road / cross-country leg.
+        let pending = !v.mode.is_rail() && book.pending.contains(&pair);
         let planned = if v.mode.is_rail() {
             rail_book.as_deref().and_then(|b| b.legs.get(&pair))
+        } else if pending {
+            None
         } else {
             book.legs.get(&pair)
         };
@@ -976,7 +1029,7 @@ pub fn sync_truck_motion_waypoints_system(
             // Not planned yet: keep the current polyline if we already have one (avoids a
             // mid-leg flash); otherwise wait at the origin until the planner fills the pair (a
             // straight A→B bootstrap drove trucks across water and over hills).
-            None if !wp.points.is_empty() && leg.leg_key == key => continue,
+            None if !pending && !wp.points.is_empty() && leg.leg_key == key => continue,
             None => {
                 let Some(a) = site_xz(&registry, pair.0) else {
                     continue;
@@ -1009,7 +1062,7 @@ pub fn sync_truck_motion_waypoints_system(
     }
 }
 
-/// Advance presentation draw fraction between order-sim ticks so fast trucks do not teleport.
+/// Advance legacy presentation draw fraction between order-sim ticks.
 /// Sole writer of [`TruckMotionLeg::draw_fraction`] outside waypoint re-sync.
 pub fn advance_truck_draw_fraction_system(
     time: Res<Time>,
@@ -1033,7 +1086,7 @@ pub fn advance_truck_draw_fraction_system(
         let Some(v) = sim.sim.vehicles.get(&leg.vehicle_id) else {
             continue;
         };
-        if leg.leg_key != truck_leg_key(v) || wp.points.len() < 2 {
+        if v.road_trip.is_some() || leg.leg_key != truck_leg_key(v) || wp.points.len() < 2 {
             continue;
         }
         let order_f = match &v.phase {

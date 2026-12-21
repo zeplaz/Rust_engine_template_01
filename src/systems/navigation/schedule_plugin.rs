@@ -3,6 +3,9 @@
 //! Step pack: `prompts/matrix/engine_bevy/runbook/s2_schedule_navigation_steps_v1.md`.
 
 use crate::engine::NavSets;
+use crate::economy::logistics::orders::plugin::{
+    apply_logistics_order_requests_system, step_logistics_orders_system,
+};
 use crate::systems::transport::TransportSchedule;
 use bevy::prelude::*;
 
@@ -53,7 +56,9 @@ impl Plugin for NavigationSchedulePlugin {
                     // RD-2: off-road speed per tile, read by the leg planner (and formations).
                     crate::systems::navigation::offroad_speed::publish_offroad_speed_field_system
                         .before(crate::systems::navigation::plan_site_leg_routes_system),
-                    crate::systems::navigation::plan_site_leg_routes_system,
+                    crate::systems::navigation::plan_site_leg_routes_system
+                        .after(apply_logistics_order_requests_system)
+                        .before(step_logistics_orders_system),
                     // RD-7: rail routes between freight yards (train trip times + drawing).
                     crate::systems::navigation::rail_legs::plan_rail_legs_system
                         .before(crate::systems::navigation::sync_truck_motion_waypoints_system),
@@ -63,8 +68,8 @@ impl Plugin for NavigationSchedulePlugin {
                     crate::economy::logistics::intermodal::plan_intermodal_system
                         .after(crate::systems::navigation::rail_legs::plan_rail_legs_system),
                     crate::systems::navigation::sync_truck_motion_waypoints_system
-                        .after(crate::systems::navigation::plan_site_leg_routes_system),
-                    // Presentation: smooth draw fraction between order ticks (no teleports).
+                        .after(step_logistics_orders_system),
+                    // Legacy presentation: smooth draw fraction between order ticks.
                     crate::systems::navigation::advance_truck_draw_fraction_system
                         .after(crate::systems::navigation::sync_truck_motion_waypoints_system),
                     // RD-5: traffic wears tracks; well-worn runs along legs become Track roads.

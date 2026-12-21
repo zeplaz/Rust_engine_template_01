@@ -333,6 +333,47 @@ impl VehicleMode {
     }
 }
 
+/// The accepted road geometry and confirmed cursor for an in-progress truck leg.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoadTrip {
+    pub points_m: Vec<[f32; 2]>,
+    pub accepted_revision: u64,
+    pub(super) pair: (SiteId, SiteId),
+    pub(super) pose_m: [f32; 2],
+    pub(super) segment: usize,
+    pub(super) segment_offset_m: f64,
+    pub(super) driven_m: f64,
+    pub(super) length_m: f64,
+    pub(super) delay_ticks: u32,
+    pub(super) held: bool,
+}
+
+impl RoadTrip {
+    #[must_use]
+    pub fn pair(&self) -> (SiteId, SiteId) {
+        self.pair
+    }
+
+    #[must_use]
+    pub fn confirmed_pose_m(&self) -> [f32; 2] {
+        self.pose_m
+    }
+
+    #[must_use]
+    pub fn fraction(&self) -> f32 {
+        if self.length_m > 0.0 {
+            (self.driven_m / self.length_m).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Vehicle {
     pub id: VehicleId,
@@ -357,6 +398,9 @@ pub struct Vehicle {
     /// the load back and frees itself for orders it can reach.
     #[serde(default)]
     pub no_route_retries: u16,
+    /// Authoritative travel cursor for a managed road leg. Older saves have no accepted route.
+    #[serde(default)]
+    pub road_trip: Option<RoadTrip>,
 }
 
 impl Vehicle {
