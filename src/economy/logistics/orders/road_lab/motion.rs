@@ -560,9 +560,21 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
         }
         let mut previous = before;
         let mut accepted = std::collections::BTreeSet::new();
+        let mut peak_work = 0;
         for _ in 0..3000 {
+            let published = app.world().resource::<SiteLegRouteBook>().revision;
+            let cleared = app.world().resource::<SiteLegRouteBook>().suffix_clearance.clone();
             frame(&mut app);
             assert_closure_conservation(&app);
+            // Every planner item publishes a revision (pair plan or suffix result) or grants a
+            // clearance; together they stay inside the shared per-frame budget of four.
+            let book = app.world().resource::<SiteLegRouteBook>();
+            let revalidated = book.suffix_clearance.iter()
+                .filter(|(id, c)| c.revision <= published && cleared.get(id) != Some(c))
+                .count() as u64;
+            let work = book.revision - published + revalidated;
+            assert!(work <= 4, "planner did {work} items in one frame for {fleet} trucks");
+            peak_work = peak_work.max(work);
             let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
             for (i,id) in ids.iter().enumerate() {
                 let v = &sim.vehicles[id];
@@ -578,6 +590,7 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
             }
             if awaiting_delivery(&app) == fleet as u32 * 10 { break; }
         }
+        assert!(peak_work > 0, "recovery must be visible in published planner work");
         assert_eq!(accepted.len(), fleet, "all distinct vehicles require validated recovery");
         assert_eq!(awaiting_delivery(&app), fleet as u32 * 10);
         assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(SITE, &cement()).inbound, 0);

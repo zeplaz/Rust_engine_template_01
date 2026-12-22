@@ -397,6 +397,8 @@ pub fn tick_exhaust_particles(
 
     for row in &frame.rows {
         let load = row.load.unwrap_or(0.0);
+        // The live cap follows load too, or every busy plant would look the same.
+        let live_cap = (MAX_LIVE_PER_OUTLET as f32 * load.clamp(0.0, 1.0)).ceil() as usize;
         let outlets = outlets_for_row(row, packages.as_deref());
         if outlets.is_empty() {
             continue;
@@ -411,7 +413,7 @@ pub fn tick_exhaust_particles(
                     .filter(|p| p.entity == row.entity && p.outlet_id == outlet.id)
                     .count();
                 if book.birth[slot].2 < 1.0
-                    || live_here >= MAX_LIVE_PER_OUTLET
+                    || live_here >= live_cap
                     || book.live.len() >= MAX_LIVE_TOTAL
                 {
                     break;
@@ -426,6 +428,8 @@ pub fn tick_exhaust_particles(
                     age_s: 0.0,
                 });
             }
+            // Puffs held back by the cap are dropped, so none pour out after a shutdown.
+            book.birth[slot].2 = book.birth[slot].2.min(1.0);
         }
     }
 
@@ -583,5 +587,137 @@ mod tests {
         assert_eq!(placed[0].rate_per_s, 8.0);
         assert_eq!(placed[0].xy, Vec2::new(4.0, 6.0) + Vec2::new(2.5, 3.5) * 0.25);
         assert!(exported_outlets_for_row(Vec2::ZERO, &[], |_, _| None).is_empty());
+    }
+
+    fn exhaust_app(load: f32) -> App {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default());
+        app.insert_resource(SimControlState::default());
+        app.insert_resource(SiteOperatingFrame {
+            rows: vec![row(Some(load), false, 0)],
+            revision: 1,
+        });
+        app.init_resource::<ExhaustParticleBook>();
+        app.add_systems(Update, tick_exhaust_particles);
+        app
+    }
+
+    fn step(app: &mut App, secs: f32) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(secs));
+        app.update();
+    }
+
+    fn set_load(app: &mut App, load: f32) {
+        app.world_mut().resource_mut::<SiteOperatingFrame>().rows = vec![row(Some(load), false, 0)];
+    }
+
+    fn book(app: &App) -> &ExhaustParticleBook {
+        app.world().resource::<ExhaustParticleBook>()
+    }
+
+    fn set_zoom(app: &mut App, px: f32) {
+        let mut camera = MapCameraDesiredRes::default();
+        camera.scale = Vec3::splat(px);
+        app.insert_resource(camera);
+    }
+
+    /// Puffs born over `ticks` steps of 0.1 s.
+    fn births(app: &mut App, ticks: u32) -> usize {
+        let mut born = 0;
+        for _ in 0..ticks {
+            step(app, 0.1);
+            born += book(app).live.iter().filter(|p| p.age_s == 0.0).count();
+        }
+        born
+    }
+
+    #[test]
+    fn fb4_emission_rate_follows_operating_level() {
+        let mut full = exhaust_app(1.0);
+        let mut half = exhaust_app(0.5);
+        step(&mut full, 1.0);
+        step(&mut half, 1.0);
+        // Stack 5/s and tower 3.5/s, whole puffs only.
+        assert_eq!(book(&full).live.len(), 8);
+        assert_eq!(book(&half).live.len(), 3);
+    }
+
+    #[test]
+    fn fb4_sustained_emission_rate_follows_operating_level() {
+        let sustained = |load| {
+            let mut app = exhaust_app(load);
+            births(&mut app, 200);
+            births(&mut app, 700)
+        };
+        let (full, low) = (sustained(1.0), sustained(0.3));
+        assert!((low as f32) < 0.6 * full as f32, "low={low} full={full}");
+    }
+
+    #[test]
+    fn fb4_long_running_plant_stops_smoking_when_shut_down() {
+        let mut app = exhaust_app(1.0);
+        births(&mut app, 600);
+        set_load(&mut app, 0.0);
+        assert_eq!(births(&mut app, 200), 0, "no puffs after shutdown");
+    }
+
+    #[test]
+    fn fb4_shutdown_stops_new_puffs_and_live_ones_fade_out() {
+        let mut app = exhaust_app(1.0);
+        step(&mut app, 1.0);
+        let live = book(&app).live.len();
+        assert!(live > 0);
+        set_load(&mut app, 0.0);
+        step(&mut app, 1.0);
+        assert_eq!(book(&app).live.len(), live, "no new puffs, live ones remain");
+        assert!(book(&app).live.iter().all(|p| p.age_s == 1.0));
+        let early: Vec<f32> = book(&app).frozen_rows.iter().map(|r| r.ember_class_radius_smoke.x).collect();
+        assert_eq!(early.len(), live);
+        step(&mut app, 3.0);
+        let late: Vec<f32> = book(&app).frozen_rows.iter().map(|r| r.ember_class_radius_smoke.x).collect();
+        assert_eq!(late.len(), live);
+        assert!(early.iter().zip(&late).all(|(a, b)| b < a), "early={early:?} late={late:?}");
+        step(&mut app, 7.0);
+        assert!(book(&app).frozen_rows.is_empty(), "every puff is past its life");
+        step(&mut app, 1.0);
+        assert!(book(&app).live.is_empty());
+    }
+
+    #[test]
+    fn fb4_pause_freezes_emission_and_age() {
+        let mut app = exhaust_app(1.0);
+        step(&mut app, 1.0);
+        step(&mut app, 0.5);
+        let ages: Vec<f32> = book(&app).live.iter().map(|p| p.age_s).collect();
+        let rows = book(&app).frozen_rows.clone();
+        assert!(!rows.is_empty());
+        app.world_mut().resource_mut::<SimControlState>().paused = true;
+        step(&mut app, 5.0);
+        assert_eq!(book(&app).live.iter().map(|p| p.age_s).collect::<Vec<_>>(), ages);
+        assert_eq!(book(&app).frozen_rows, rows);
+        app.world_mut().resource_mut::<SimControlState>().paused = false;
+        step(&mut app, 0.5);
+        assert_eq!(book(&app).live[0].age_s, ages[0] + 0.5);
+    }
+
+    #[test]
+    fn fb4_far_zoom_shows_a_static_symbol_instead_of_particles() {
+        let mut app = exhaust_app(1.0);
+        set_zoom(&mut app, EXHAUST_FAR_ZOOM_PX * 2.0);
+        step(&mut app, 1.0);
+        assert!(!book(&app).live.is_empty());
+        set_zoom(&mut app, EXHAUST_FAR_ZOOM_PX * 0.5);
+        step(&mut app, 1.0);
+        assert!(book(&app).live.is_empty());
+        let symbol = book(&app).frozen_rows.clone();
+        assert_eq!(symbol.len(), 2, "one mark per outlet");
+        step(&mut app, 3.0);
+        assert!(book(&app).live.is_empty());
+        assert_eq!(book(&app).frozen_rows, symbol, "the mark does not move");
+        set_load(&mut app, 0.0);
+        step(&mut app, 1.0);
+        assert!(book(&app).frozen_rows.is_empty(), "a stopped site shows no mark");
     }
 }

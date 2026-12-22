@@ -1511,4 +1511,103 @@ mod tests {
         assert_eq!(q.len(), 2);
     }
 
+
+    /// DR-3: one sortie then one refill through the real sink keeps role and catalog counts level.
+    #[test]
+    fn dr3_sortie_then_refill_balances_role_and_catalog_counts() {
+        use crate::combat::capability_toe::{CapabilityToeRegistry, DroneRoleToe};
+        use crate::combat::front_stock_pool::FrontStockPool;
+        use crate::economy::logistics::orders::LogisticsOrderRequest;
+
+        // No BOM lines: the real refill kernel runs without a front stock site.
+        fn refill(
+            toe: Res<CapabilityToeRegistry>,
+            mut pool: Local<FrontStockPool>,
+            mut packages: Query<(Entity, &Formation, &mut DronePackage)>,
+            mut requests: MessageWriter<LogisticsOrderRequest>,
+        ) {
+            crate::combat::drone_supply::refill_drone_packages_sink(
+                &toe,
+                &mut pool,
+                &mut packages,
+                &mut requests,
+            );
+        }
+
+        let role = DroneRole::AttritCruise;
+        let mut book = MissionBook::default();
+        book.drone_aos.insert(1, ao(1, role));
+        let f = Formation::new(0, UnitKind::Infantry, IVec2::new(0, 0));
+        let mut pkg = DronePackage::with_catalog("owa_prop_g1", role, 1);
+        pkg.counts[role.index()] = 2;
+        pkg.credit_catalog("owa_prop_g2", 1);
+        let mut research = ResearchCapabilityBook::default();
+        research.unlock(crate::research::ids::MANUF_CRUISE_LINE);
+        let mut mods = DroneCombatModifiers::default();
+        let mut rows = vec![(Entity::from_bits(5), &f, &mut pkg)];
+        let launches = pulse_drone_sorties(
+            &mut book,
+            &mut mods,
+            &mut rows,
+            &AirOpsTuning::default(),
+            None,
+            &research,
+            &FactionDroneDoctrine::default(),
+            None,
+            &|_| true,
+        );
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0].catalog_id.as_deref(), Some("owa_prop_g2"));
+        drop(rows);
+        assert_eq!(pkg.count(role), 1, "one airframe off the role");
+        assert_eq!(pkg.by_catalog.values().sum::<u32>(), 1, "and one off the catalog");
+        assert_eq!(pkg.count_catalog("owa_prop_g1"), 1);
+
+        let mut toe = CapabilityToeRegistry::default();
+        toe.drone.insert(role, DroneRoleToe { toe_count: 2, lines: Vec::new() });
+        let mut app = App::new();
+        app.add_message::<LogisticsOrderRequest>()
+            .insert_resource(toe)
+            .add_systems(Update, refill);
+        let entity = app.world_mut().spawn((f, pkg)).id();
+        app.update();
+
+        let after = app.world().get::<DronePackage>(entity).expect("package");
+        assert_eq!(after.count(role), 2);
+        // Refill credits the role's bound id, not the generation that was spent.
+        assert_eq!(after.count_catalog("owa_prop_g1"), 2);
+        assert_eq!(after.count_catalog("owa_prop_g2"), 0);
+        assert_eq!(after.by_catalog.values().sum::<u32>(), after.count(role));
+    }
+
+    /// DR-3: FPV and swarm share the `fpv` family but each role owns its bound airframe.
+    #[test]
+    fn dr3_swarm_sortie_spends_the_swarm_airframe() {
+        use crate::combat::toe_refill::TopUpPackage;
+
+        let mut pkg = DronePackage::default();
+        pkg.bump(DroneRole::FpvStrike);
+        pkg.bump(DroneRole::SwarmMember);
+        let mut book = MissionBook::default();
+        book.drone_aos.insert(1, ao(1, DroneRole::SwarmMember));
+        let mut mods = DroneCombatModifiers::default();
+        let f = Formation::new(0, UnitKind::Infantry, IVec2::new(0, 0));
+        let mut rows = vec![(Entity::from_bits(6), &f, &mut pkg)];
+        let launches = pulse_drone_sorties(
+            &mut book,
+            &mut mods,
+            &mut rows,
+            &AirOpsTuning::default(),
+            None,
+            &ResearchCapabilityBook::default(),
+            &FactionDroneDoctrine::default(),
+            None,
+            &|_| true,
+        );
+        assert_eq!(launches.len(), 1);
+        assert_eq!(launches[0].catalog_id.as_deref(), Some("swarm_quad_g1"));
+        assert_eq!(pkg.count(DroneRole::SwarmMember), 0);
+        assert_eq!(pkg.count_catalog("swarm_quad_g1"), 0);
+        assert_eq!(pkg.count_catalog("fpv_radio_g1"), 1);
+    }
 }

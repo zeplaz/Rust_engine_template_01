@@ -241,9 +241,16 @@ pub fn spawn_rowhouse_victorian_production_demo(
 /// Opt-in proof fast-path (`RUST_ENGINE_CONSTRUCTION_INSTANT=1`); default play uses staged tick (CON-P2-001).
 #[inline]
 fn construction_instant_operational_enabled() -> bool {
-    std::env::var("RUST_ENGINE_CONSTRUCTION_INSTANT")
-        .ok()
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+    parse_construction_instant_env(
+        std::env::var("RUST_ENGINE_CONSTRUCTION_INSTANT")
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// CQ-22: pure parse for the instant-construction env value (tests must not `set_var`).
+fn parse_construction_instant_env(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 /// Proof/dev switch: Portland chain commits jump straight to **Operational**.
@@ -710,13 +717,19 @@ mod tests {
     }
 
     #[test]
+    fn construction_instant_env_parse_is_opt_in() {
+        assert!(!parse_construction_instant_env(None));
+        assert!(!parse_construction_instant_env(Some("0")));
+        assert!(parse_construction_instant_env(Some("1")));
+        assert!(parse_construction_instant_env(Some("TRUE")));
+    }
+
+    #[test]
     fn concrete_portland_chain_in_play_commit_and_production() {
         use bevy::ecs::system::RunSystemOnce;
 
-        let prior_instant = std::env::var("RUST_ENGINE_CONSTRUCTION_INSTANT").ok();
-        std::env::set_var("RUST_ENGINE_CONSTRUCTION_INSTANT", "1");
-
         let mut app = assemble_chain_app();
+        app.insert_resource(ConstructionInstantOperational(true));
         app.init_resource::<SiteConstructionBook>()
             .init_resource::<crate::strategic::SiteIdIssuer>()
             .add_message::<CommitConstructionSiteEvent>()
@@ -752,12 +765,5 @@ mod tests {
         let w = app.world().resource::<ConcreteChainE2eStats>();
         assert!(w.placed_via_construction);
         assert!(w.in_play_green(), "witness: {w:?}");
-
-        match prior_instant {
-            Some(v) => std::env::set_var("RUST_ENGINE_CONSTRUCTION_INSTANT", v),
-            None => {
-                let _ = std::env::remove_var("RUST_ENGINE_CONSTRUCTION_INSTANT");
-            }
-        }
     }
 }

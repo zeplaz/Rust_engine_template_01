@@ -101,6 +101,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Representation policy | src/gui/representation_policy.rs | RepresentationResult |
 | Viewport resolution | src/render/viewport_pipeline.rs | ResolvedViewports resource, ViewportPipelineSet |
 | Air threat edge labels | src/gui/hud/air_threat_edge_pills.rs | AirThreatEdgePillsPlugin, ScreenEdge, classify_offscreen_edge |
+| Event log panel (Events tab) | src/gui/hud/event_log_panel.rs | PlayerEventNoticeGroup, group_player_event_notices, player_event_target_tile. Reads PlayerEventLog only; located rows send OpsStripIntelFocusRequest and the minimap focus request. |
 | Settled rubble from terrain deltas | src/render/pixel_world/rubble.rs | PixelWorldRubbleLayer, sync_pixel_world_rubble |
 | Ruins of destroyed buildings and their clearing | src/construction/ruin.rs | Ruin, RuinClearing components; RuinBook (tiles, sole writer publish_ruin_book_system); RuinClearRequest message; spawn_ruins_from_destroyed_sites_system, drive_ruin_clearing_system (after LogisticsOrdersSet::Snapshot), dump_rubble_at_sinks_system. Transit: DebrisRouteBlockBook.ruins via publish_ruin_route_blocks_system. Card: src/gui/hud/ruin_card.rs. Draw: src/render/pixel_world/ruin.rs. Save: destruction overlay `ruins` slice |
 | Site removal and wreckage eligibility | src/construction/destruction.rs | SiteDestroyed message, DestroyCause, SiteMaterial, drain_collapse_pending_system. Published by execute_demolish_at_tile in src/construction/demolish.rs |

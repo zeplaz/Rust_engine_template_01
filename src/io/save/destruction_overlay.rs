@@ -1074,4 +1074,54 @@ mod tests {
             assert!((got - want).abs() < 1e-3, "delta[{i}] {got} != {want} (double-applied?)");
         }
     }
+
+    /// WATER-LAB: a loose heap must still be loose after a reload into a fresh world.
+    #[test]
+    #[ignore = "known defect: the save has no loose/compacted split, so rubble reloads as engineered fill"]
+    fn loose_rubble_stays_loose_after_reload() {
+        let dir = temp_bundle("loose");
+        let ground_app = || {
+            let mut app = App::new();
+            app.init_resource::<WorldGenParams>();
+            app.add_plugins(GroundDeformPlugin);
+            app.insert_resource(dense(64, 64));
+            app
+        };
+        let mut a = ground_app();
+        a.update();
+        a.world_mut().resource_mut::<GroundDeformQueue>().push(GroundDeformOp::Loose {
+            cells: vec![(IVec2::new(10, 10), 3.0)],
+        });
+        a.update();
+        let before = a.world().resource::<GroundDeltaBook>();
+        assert!((before.loose_at(10, 10) - 3.0).abs() < 1e-3);
+        assert_eq!(before.compacted_at(10, 10), 0.0);
+        let snap = DestructionOverlaySnapshot {
+            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+            craters: SavedBlastCraters::default(),
+            ground: capture_ground_delta(before),
+            mask: SavedDestructionMask::default(),
+            sites: Vec::new(),
+            ruins: Vec::new(),
+        };
+        write_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH), &snap).unwrap();
+
+        let mut b = ground_app();
+        b.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir });
+        b.init_resource::<DestructionOverlayHydrateState>();
+        b.add_systems(
+            Update,
+            (
+                load_destruction_overlay_on_bundle_dir,
+                hydrate_ground_delta_from_destruction_overlay.before(GroundDeformSet::Drain),
+            )
+                .chain(),
+        );
+        for _ in 0..5 {
+            b.update();
+        }
+        let after = b.world().resource::<GroundDeltaBook>();
+        assert!((after.delta_at(10, 10) - 3.0).abs() < 1e-3, "height restored");
+        assert!((after.loose_at(10, 10) - 3.0).abs() < 1e-3, "loose {}", after.loose_at(10, 10));
+    }
 }

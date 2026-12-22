@@ -1468,3 +1468,154 @@ powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/te
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_build_picker
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
+
+## [SHIP-BASE] Specify the waterway split fixture — [DONE] 2026-12-22
+
+SH-1 fixture table returned to SHIP. Bypass depth goes into `depth_m`; the dam stays closed.
+
+| State | Depth | Water leg | Revision |
+|---|---|---|---|
+| Full pool | 4.0 m | reachable | first publish +1 |
+| Within band | 2.0 m | keeps previous state | none |
+| Low water | 1.0 m | unreachable | +1 once |
+| Refill | 2.0 m, then 2.5 m | closed, then reachable | none, then +1 |
+
+Rail fallback (`intermodal.rs`): a missing yard pair cancels the three legs and recreates one road order for the remainder. That is rail evidence only; no water test exists. `intermodal::tests` 6 passed. Full library run 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`). Residual on SHIP.
+
+- **Track:** C | **Wave:** 26 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/intermodal.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/economy/logistics/intermodal.rs` → `fn a_long_run_splits_into_three_legs_and_goes_back_on_the_road_when_the_line_is_cut()`
+- **Hard Constraints (Bevy 0.20):** Read only. Return evidence to the integrator. No production, schedule, asset or schema edits. No playcheck for this task. The command below belongs to SHIP after approval and gameplay changes.
+- **Acceptance & Verification Gate:** Return an SH-1 fixture table to the planner with full pool, within-band, low water and refill states. Give expected reachability and revision changes. Compare rail fallback in intermodal.rs. Rail evidence cannot establish water service. Report a nonzero focused test count and any gap to SHIP.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib intermodal::tests::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [ROAD-UNITS] Check LV and grading units — [DONE] 2026-12-22
+
+No unit error. The 500 m cutoff compares metres with metres (`service_drop.rs`). Four new tests cover both sides of the cutoff: along one axis, from a corner, at the nearest mid-span point, and for a line committed in map tiles. `service_drop` 10 passed, `corridor_grading` 5 passed. Full library run 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`). Residual gaps moved to LV-GRADE.
+
+- **Track:** C | **Wave:** 26 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/power_lines/service_drop.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/construction/power_lines/service_drop.rs` → `fn plan_service_drop(lo: Vec2, hi: Vec2, graph: &UtilityGraph) -> ServiceDropPlan`
+- **Hard Constraints (Bevy 0.20):** Read only. Return evidence to the integrator. No production, schedule, asset or schema edits. No playcheck for this task. The command below belongs to LV-GRADE after approval and gameplay changes.
+- **Acceptance & Verification Gate:** Compare player line coordinates with graph positions and the 500 m cutoff. Trace one full-width section in src/construction/corridor_grading.rs. Report conversion locations, coverage at either side of the cutoff and gaps in existing tests to the integrator. Report a nonzero focused test count and any gap to LV-GRADE.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib -- service_drop:: corridor_grading::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [CLOCK-BOUNDARY] Audit save continuity across midnight — [DONE] 2026-12-22
+
+| Case | Continuous? | Evidence |
+|---|---|---|
+| Day-length change before midnight | Yes | `clock_record_day_length_change_before_midnight_neither_jumps_nor_skips` |
+| One rollover | Yes, the day rises once | `clock_record_midnight_raises_the_day_once_with_continuous_time` |
+| Reload | No. A fresh launch gives Day 1 08:00 | No clock field in `src/io` saves |
+| Legacy save without the field | Same as reload | Same |
+
+No deadline reader needing substep remainders was found (pattern search). A restore needs time, both step clocks' steps and remainders, and water's local accumulator. `sim_control` 16 passed. Full library run 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`). Residual on TIME-DAY.
+
+- **Track:** C | **Wave:** 26 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/camera.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/render/pixel_world/camera.rs` → `fn changing_day_length_keeps_the_time_of_day()`
+- **Hard Constraints (Bevy 0.20):** Read only. Return evidence to the integrator. No production, schedule, asset or schema edits. No playcheck for this task. The command below belongs to TIME-DAY after approval and gameplay changes.
+- **Acceptance & Verification Gate:** Trace SimDayClock::advance in src/systems/sim_control.rs and the save load path in src/io/save/play_session.rs. Return a boundary table covering a rate change before midnight, reload, one rollover and legacy absence. Identify deadline readers that require substep remainders. Report a nonzero focused test count and any gap to TIME-DAY.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib day_cycle_tests::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
+```
+
+## [CLOCK-DEBT] Measure elapsed time discarded at the step cap — [DONE] 2026-12-22
+
+| Run | Whole step IDs | Substep IDs | Left over (whole / sub) |
+|---|---|---|---|
+| 32.5 s in one jump | 1-30 | 0-161 | 0 / 0.1 s, 2.5 s dropped |
+| 30 s, then 2.5 s | 1-32 | 0-161 | 0.5 / 0.1 s |
+| Paused | none | none | unchanged |
+| Manual step after 2.5 s | 3 | 12-16 | unchanged |
+| Resume 0.75 s | 4 | 17-20 | 0.25 / 0.05 s |
+
+First divergent consumer: `FixedSimSteps::whole_steps` (30 against 32). It also folds a manual step's five substeps into one 1 s step. The drop is a deliberate, tested cap that PH-1 replaces. `clock_record_*` 4 passed. Full library run 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`).
+
+- **Track:** C | **Wave:** 27 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/systems/sim_control.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/systems/sim_control.rs` → `pub fn due_steps(last: Option<u64>, now: u64, step_micros: u64, cap: u32) -> (u32, u64)`
+- **Hard Constraints (Bevy 0.20):** Review only. No production, schedule, asset or schema edits. No capture for this check. Playcheck belongs to the parent after release of holds and a gameplay change.
+- **Acceptance & Verification Gate:** Use step 1,000,000 µs, cap 30, last 0 and now 32,500,000. Compare one hitch with 30 s plus 2.5 s. Record both step IDs and the fractional remainder under current code. Trace whether pause and one manual step consume pending work. Return the first divergent consumer. Keep single-step wall time distinct from one whole gameplay second. Return evidence and a nonzero focused test count to PH-1.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_control
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+## [ROADLAB-ACTIVE-VERIFY] Extend active closure regression with reopening and ledger controls — [DONE] 2026-12-22
+
+`road_lab_scale_active_closure_motion` drives 16 trucks through the scheduled planner: total cut, changed geometry held, identical reopen, and exact stock, reservation and inbound conservation. Current full library run: 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`). Live and visual layers stay on ROADLAB-SUFFIX-READ; city geography stays on ROADLAB-R3.
+
+- **Track:** C | **Wave:** 45 | **Status:** [DONE] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Verification 2026-12-21:** Default scheduled 16-truck closure/regain test passed, with total cut, reachable changed geometry held, identical reopen and exact stock/reservation/inbound checks. Live projected/visual layers and city geography remain unverified.
+- **Subsystem Scope:** `src/economy/logistics/orders/road_lab/motion.rs` | **Edit Scope:** `src/economy/logistics/orders/road_lab/motion.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/road_lab/motion.rs` → `fn road_lab_scale_active_closure_motion(`
+- **Hard Constraints (Bevy 0.20):** Preserve original first-divergence check; add held pose, time, no phantom delivery/refund, identical reopen and changed-route hold. No cosmetic-only acceptance.
+- **Acceptance & Verification Gate:** Real scheduled planner + step regression, 16 control; report unchanged and closed/reopened geometry, exact stock/reservation conservation.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_active_closure_motion -- --nocapture
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [ROADLAB-ROUTE-REUSE] Reuse request-local prepared road graph — [DONE] 2026-12-22
+
+Parity with closures, costs and both directions: `prepared_route_graph_preserves_ties_walls_and_query_cost_scope` and `prepared_route_tiles_match_costed_wrapper_for_modes_and_floods`. The Road Lab graph oracle passes (`road_lab_scale_small_graph`). Preparation (0.091 and 0.114 ms) and repeated query cost (50.27 against 67.24 ms for 64 queries) are measured separately. Current full library run: 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`). No game-frame claim.
+
+- **Track:** B | **Wave:** 44 | **Status:** [DONE] | **Depends On:** None
+- **Review 2026-12-21:** Prepared request-local endpoints and sorted incidence implemented. Standalone original/prepared parity 11,520 pairs on 80 graphs; 1,104 edges/64 queries 50.27 ms vs 67.24 ms fresh, endpoint/adjacency construction 0.091/0.114 ms. Not game-frame evidence.
+- **Subsystem Scope:** `src/economy/logistics/routes.rs` | **Edit Scope:** `src/economy/logistics/routes.rs`
+- **Contract / Entry Points:** `src/economy/logistics/routes.rs` → `pub(super) fn dijkstra_path_between_nodes(` · `pub fn truck_road_route(`
+- **Hard Constraints (Bevy 0.20):** Only within one route request; no shared cache or new lifecycle. Preserve dirty source cost memoization, exact tie ordering, closure and candidate pruning. No live frame claim from synthetic timings.
+- **Acceptance & Verification Gate:** Prepared graph and wrapper exact path parity with closures, costs and both directions; measure preprocessing and repeated query cost separately. Existing route tests and Road Lab graph oracle pass.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_small_graph
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [ROADLAB-ALLOC-FAST] Eliminate exhausted-pool priority scans and measure tick versus audit — [DONE] 2026-12-22
+
+Reason controls: `exhausted_pool_preserves_independent_wait_reason_precedence`. Priorities: `split_candidates_match_full_priority_scan` and the site priority tests. Small and City seed 77 conserve exactly, with tick, audit and metrics timed separately. Current full library run: 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`). Reason coverage is by control case, not exhaustive.
+
+- **Track:** B | **Wave:** 45 | **Status:** [DONE] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Review 2026-12-21:** Once free pool is empty, pop remaining attempts in constant time; existing wait precedence and per-order need/refill retained. No shared stock or recent-send effects at exhaustion.
+- **Verification 2026-12-21:** Wrapped Small/City seed 77 tests passed, same drain/completions/peak backlog/City p95 age and exact conservation. City 80 ticks 37.469→1.826 s; 30k 101.224→20.482 s (production 8.392 s, audit 10.443 s, metrics 1.639 s). Small 380→245 ms. No live frame attribution or exhaustive differential reason coverage.
+- **Additional control:** One exhausted pool simultaneously preserves unreachable over empty stock, no-demand over route/stock, no-compatible vs no-free, aging and active claim. Test passed in combined wrapped batch.
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/road_lab/workloads.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn allocate(`
+- **Hard Constraints (Bevy 0.20):** Serialize with active core. Once all free vehicles are exhausted no remaining attempt can assign; use existing reason precedence and all status/aging/refilling behavior. No priority decay or stock change. Timing in test harness only; no production test mode.
+- **Acceptance & Verification Gate:** Differential reason controls, priorities and conservation. Separate production tick, audit and metrics windows; Small/City seed 77 comparable work. No attribution of synthetic host latency to game frame.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [TRUCK-SEAM] Locate the first discontinuity in a truck handoff — [DONE] 2026-12-22
+
+Evidence unavailable, as the gate allows. No capture holds one vehicle across a handoff. Missing fields are now on TRK-1. Four `truck_view` tests passed. Current full library run: 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`).
+
+- **Review (2026-12-17):** Truck 2 on revision 380 at ticks 4763 and 4765 followed the off-road ramp in the source route. Four truck_view tests passed. The samples do not show a handoff or both sides of the spacing pass.
+- **Resume when:** Consecutive handoff samples include vehicle and route identity, before/after spacing, assigned surface and visibility. Keep the separate route correction on TRK-1.
+- **Track:** C | **Wave:** 27 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/presentation/truck_view.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/presentation/truck_view.rs` → `fn space_out(placed: &mut [Placed])`
+- **Hard Constraints (Bevy 0.20):** Review only. No production, schedule, asset or schema edits. No capture for this check. Playcheck belongs to the parent after release of holds and a gameplay change.
+- **Acceptance & Verification Gate:** Review existing evidence only for one persistent vehicle across a queue start, changed route, bridge or bay handoff. Compare consecutive tick IDs, route revision, along-route metres, before/after spacing, surface and visibility. If unavailable, report exactly which fields are missing once. Never infer movement from separate stills. Return evidence and a nonzero focused test count to TRK-1.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib presentation::truck_view::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```

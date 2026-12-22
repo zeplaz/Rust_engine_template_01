@@ -26,7 +26,8 @@ use crate::gui::hud::sim_hud_copy::{
     PICKER_ROW_CAPTION_MINEFIELD, PICKER_ROW_DEFENSIVE_WALL, PICKER_ROW_DEMOLISH,
     PICKER_ROW_DRAGON_TEETH, PICKER_ROW_MINEFIELD, PICKER_ROW_TRENCH_LINE,
     PICKER_SECTION_DEPLOYABLES, PICKER_SECTION_FORTIFICATION, PICKER_SECTION_TRENCHES,
-    PICKER_SECTION_WALLS,
+    PICKER_SECTION_WALLS, PICKER_LAND_TOOLS_NOTE, PICKER_ROW_CAPTION_FIREBREAK,
+    PICKER_ROW_FIREBREAK, PICKER_SECTION_LAND,
 };
 use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
 use crate::gui::hud::power_hud_icon_atlas::{PowerHudDrawnIcon, PowerHudIconId};
@@ -71,6 +72,7 @@ enum PickerAction {
     Road(RoadTier),
     Rail,
     Lot,
+    Firebreak,
     Defense(DefenseKind),
     Demolish,
 }
@@ -91,6 +93,10 @@ impl PickerAction {
                 tool.clear_building_intent();
                 tool.tool = BuildTool::Lot;
             }
+            Self::Firebreak => {
+                tool.clear_building_intent();
+                tool.tool = BuildTool::Firebreak;
+            }
             Self::Defense(kind) => {
                 tool.clear_building_intent();
                 pending.clear_demolish_pending();
@@ -109,6 +115,7 @@ impl PickerAction {
             Self::Road(rt) => tool.tool == BuildTool::Road(*rt),
             Self::Rail => matches!(tool.tool, BuildTool::Rail(_)),
             Self::Lot => tool.tool == BuildTool::Lot,
+            Self::Firebreak => tool.tool == BuildTool::Firebreak,
             Self::Defense(kind) => tool.tool == BuildTool::Defense(*kind),
             Self::Demolish => tool.tool == BuildTool::Demolish,
         }
@@ -240,11 +247,25 @@ fn category_rows(
         BuildPickerCategory::Utilities => {
             from_menu(crate::construction::draw_utilities_submenu(registry))
         }
-        BuildPickerCategory::Shapes => {
-            let mut rows = from_menu(crate::construction::draw_commercial_submenu(registry));
+        BuildPickerCategory::ShopsLogistics => {
+            let generic = [Arch::Office, Arch::Retail].map(|arch| {
+                MenuRow::Item(MenuItem::building(
+                    arch,
+                    crate::construction::building_definitions::intent_from_archetype(arch, registry),
+                    Some(format!("Generic {arch:?}")),
+                ))
+            });
+            let mut rows = vec![PickerRow::Section("Generic".into())];
+            rows.extend(from_menu(generic.into()));
+            rows.extend(library_rows(registry, "shops", Arch::Retail, "Shops"));
             rows.extend(library_rows(registry, "logistics", Arch::Depot, "Logistics"));
             rows
         }
+        BuildPickerCategory::Shapes => vec![
+            PickerRow::Note(PICKER_LAND_TOOLS_NOTE.into()),
+            PickerRow::Section(PICKER_SECTION_LAND.into()),
+            item(PICKER_ROW_FIREBREAK, PICKER_ROW_CAPTION_FIREBREAK, PickerAction::Firebreak),
+        ],
         BuildPickerCategory::Defense => {
             let mut rows = vec![
                 PickerRow::Note(PICKER_DEFENSE_LEAD.into()),
@@ -641,7 +662,7 @@ mod tests {
     }
 
     /// CAT-2 play-check rows: the SAM site is under Defense, warehouses under Logistics (the
-    /// Shapes slot), and no pilot, mock or dev row is in any player tab.
+    /// Shops and logistics slot), and no pilot, mock or dev row is in any player tab.
     #[test]
     fn declared_placement_reaches_defense_and_logistics_tabs() {
         use crate::construction::building_definitions::menu_rows::MenuPick;
@@ -660,13 +681,38 @@ mod tests {
                 .collect()
         };
         assert!(ids(BuildPickerCategory::Defense).iter().any(|i| i == "sam_site_medium_v1"));
-        assert!(ids(BuildPickerCategory::Shapes).iter().any(|i| i == "logistics_rail_warehouse"));
+        assert!(ids(BuildPickerCategory::ShopsLogistics).iter().any(|i| i == "logistics_rail_warehouse"));
+        assert!(ids(BuildPickerCategory::Shapes).is_empty(), "Ecology holds land tools, not buildings");
+        let shop_slot = ids(BuildPickerCategory::ShopsLogistics);
+        for category in ["shops", "logistics"] {
+            for d in reg.player_defs_in_category(category) {
+                assert!(shop_slot.contains(&d.id), "{} is not under Shops and logistics", d.id);
+            }
+        }
         for cat in BuildPickerCategory::all() {
             for id in ids(cat) {
                 let d = reg.get(&id).expect("listed row exists");
                 assert!(d.is_player_visible(), "{cat:?} lists non-player row {id}");
             }
         }
+    }
+
+    #[test]
+    fn firebreak_is_listed_and_armed_under_ecology_only() {
+        let reg = BuildingDefinitionRegistry::default();
+        let has = |cat| {
+            category_rows(cat, &reg)
+                .iter()
+                .any(|r| matches!(r, PickerRow::Item { action: PickerAction::Firebreak, .. }))
+        };
+        for cat in BuildPickerCategory::all() {
+            assert_eq!(has(cat), cat == BuildPickerCategory::Shapes, "{cat:?}");
+        }
+        let mut tool = ActiveBuildTool::default();
+        let mut pending = PendingConstructionQueue::default();
+        PickerAction::Firebreak.apply(&mut tool, &mut pending);
+        assert_eq!(tool.tool, BuildTool::Firebreak);
+        assert!(PickerAction::Firebreak.is_selected(&tool));
     }
 
     /// The Power tab lists every catalog building with a power role (plants, grid, dams), each

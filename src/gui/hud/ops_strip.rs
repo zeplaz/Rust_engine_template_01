@@ -124,7 +124,7 @@ pub struct OpsStripAlertBadge;
 #[derive(Component)]
 pub struct OpsStripAlertBadgeText;
 
-/// One-shot camera focus request (capture tools point the map at a world position).
+/// One-shot camera focus request (event-log rows and capture tools point the map at a world position).
 #[derive(Resource, Default, Debug)]
 pub struct OpsStripIntelFocusRequest {
     pub pending_world: Option<Vec2>,

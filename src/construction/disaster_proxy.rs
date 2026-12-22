@@ -523,4 +523,72 @@ mod tests {
         let ne = tiles.iter().position(|t| *t == IVec2::new(3, 3)).unwrap();
         assert!(cols.columns[ne] > 0.9, "dry corner stays intact");
     }
+
+    /// 3x3 house on a dry floor, 0.4 m of water all round it flowing at `speed_mps` along x.
+    fn walled_house_after_six_seconds(speed_mps: f32) -> (App, Entity) {
+        use crate::strategic::{FootprintTiles, LayerType, SiteArchetype, SiteId};
+        let tiles: Vec<IVec2> = (1..4)
+            .flat_map(|y| (1..4).map(move |x| IVec2::new(x, y)))
+            .collect();
+        let mut field = SurfaceWaterField::default();
+        field.allocate(0, 0, 8, 8, vec![0.0; 64], 0.0);
+        for y in 0..8u32 {
+            for x in 0..8u32 {
+                if tiles.contains(&IVec2::new(x as i32, y as i32)) {
+                    continue;
+                }
+                let i = field.idx(x, y);
+                field.depth_m[i] = 0.4;
+                field.qx_m3s[i] = speed_mps * 0.4 * field.dx_m.max(1.0);
+            }
+        }
+        let mut app = App::new();
+        app.insert_resource(field);
+        app.init_resource::<StructuralCollapseQueue>();
+        app.insert_resource(one_second_clock());
+        let mut roles = SiteStructuralRoles::default();
+        roles.ensure_building_default(&tiles);
+        let site = app
+            .world_mut()
+            .spawn((
+                PlannedSite {
+                    site_id: SiteId(11),
+                    origin: BuildSiteTile { x: 1, z: 1 },
+                    footprint: FootprintTiles { width: 3, depth: 3 },
+                    archetype: SiteArchetype::Factory,
+                    layer: LayerType::Surface,
+                    catalog_id: Some("factory_light_v1".into()),
+                    placement: None,
+                },
+                SiteFootprint {
+                    tiles: tiles.clone(),
+                    layer: LayerType::Surface,
+                },
+                roles,
+                DestructibleDamage::default(),
+                SiteColumnIntegrity::full(tiles.len()),
+            ))
+            .id();
+        app.add_systems(Update, flood_foundation_integrity_proxy_system);
+        for _ in 0..6 {
+            app.update();
+        }
+        (app, site)
+    }
+
+    #[test]
+    fn a_flood_against_the_walls_damages_when_shallow_and_fast_but_not_when_still() {
+        let (fast, site) = walled_house_after_six_seconds(4.0);
+        let cols = fast.world().get::<SiteColumnIntegrity>(site).expect("cols");
+        assert!(cols.columns.iter().any(|c| *c < 0.85), "{:?}", cols.columns);
+        let stage = fast.world().get::<DestructibleDamage>(site).expect("damage").stage;
+        assert_ne!(stage, DestructibleDamageStage::Intact);
+
+        let (still, site) = walled_house_after_six_seconds(0.0);
+        let cols = still.world().get::<SiteColumnIntegrity>(site).expect("cols");
+        assert!(cols.columns.iter().all(|c| *c >= 1.0), "{:?}", cols.columns);
+        let stage = still.world().get::<DestructibleDamage>(site).expect("damage").stage;
+        assert_eq!(stage, DestructibleDamageStage::Intact);
+        assert!(still.world().resource::<StructuralCollapseQueue>().tiles.is_empty());
+    }
 }

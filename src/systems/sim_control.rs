@@ -877,4 +877,201 @@ mod tests {
         }
         assert_eq!(total, now / SIM_SUBSTEP_MICROS, "every whole sub-step counted once");
     }
+
+    // CLOCK-DEBT / CLOCK-BOUNDARY: records of current clock behaviour (PH-1 baseline).
+
+    /// What one update published. Whole-step IDs count from 1 and sub-step IDs from 0, as
+    /// [`FixedSimSteps`] hands them to consumers.
+    #[derive(Debug, Clone, Default)]
+    struct ClockFrame {
+        tick: u64,
+        time_us: u64,
+        whole: Vec<u64>,
+        sub: Vec<u64>,
+        /// Time past the (whole-step, sub-step) boundary.
+        left_us: (u64, u64),
+        seen_whole: Option<(u64, f32)>,
+        seen_sub: Vec<(u64, f32)>,
+    }
+
+    #[derive(Resource, Default)]
+    struct LastClockFrame(ClockFrame);
+
+    fn record_clock_frame(
+        tick: Res<SimTick>,
+        time: Res<SimTimeMicros>,
+        step: Res<SimStepClock>,
+        sub: Res<SimSubStepClock>,
+        consumer: FixedSimSteps,
+        mut out: ResMut<LastClockFrame>,
+    ) {
+        out.0 = ClockFrame {
+            tick: tick.0,
+            time_us: time.0,
+            whole: (step.steps - u64::from(step.due)..step.steps).map(|i| i + 1).collect(),
+            sub: (sub.steps - u64::from(sub.due)..sub.steps).collect(),
+            left_us: (time.0 - step.last_micros.unwrap_or(0), time.0 - sub.last_micros.unwrap_or(0)),
+            seen_whole: consumer.whole_steps(),
+            seen_sub: consumer.sub_steps(),
+        };
+    }
+
+    /// The real clock systems, time write first. Both step clocks are anchored at 0 (tick 1).
+    /// [`SimStepClockPlugin`] does not itself order the sub-step clock after the time write.
+    fn clock_app(speed: f32) -> App {
+        let mut app = App::new();
+        app.insert_resource(SimControlState { speed, ..Default::default() })
+            .init_resource::<Time>()
+            .init_resource::<SimTick>()
+            .init_resource::<SimTimeMicros>()
+            .init_resource::<SimStepClock>()
+            .init_resource::<SimSubStepClock>()
+            .init_resource::<LastClockFrame>()
+            .add_systems(
+                Update,
+                (advance_sim_tick, advance_sim_step_clock, advance_sim_substep_clock, record_clock_frame)
+                    .chain(),
+            );
+        clock_frame(&mut app, 0.0);
+        app
+    }
+
+    fn clock_frame(app: &mut App, wall_secs: f32) -> ClockFrame {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(wall_secs));
+        app.update();
+        app.world().resource::<LastClockFrame>().0.clone()
+    }
+
+    fn ids(range: std::ops::Range<u64>) -> Vec<u64> {
+        range.collect()
+    }
+
+    fn assert_step(seen: (u64, f32), id: u64, dt: f32) {
+        assert_eq!(seen.0, id);
+        assert!((seen.1 - dt).abs() < 1e-4, "step {id}: dt {} != {dt}", seen.1);
+    }
+
+    /// CURRENT POLICY, which PH-1 has decided to replace: whole steps past the 30-step cap are
+    /// dropped, so one 32.5 s jump and 30 s + 2.5 s end with different whole-step histories.
+    /// The sub-step clock drops nothing.
+    #[test]
+    fn clock_record_current_policy_ph1_replaces_one_jump_drops_whole_steps_past_the_cap() {
+        // x5, so each frame stays under the 30 s wall-time clamp.
+        let mut app = clock_app(5.0);
+        let jump = clock_frame(&mut app, 6.5);
+        assert_eq!((jump.tick, jump.time_us), (2, 32_500_000));
+        assert_eq!(jump.whole, ids(1..31));
+        assert_eq!(jump.sub, ids(0..162));
+        assert_eq!(jump.left_us, (0, 100_000), "2.5 s of whole-step time is gone");
+        assert_step(jump.seen_whole.unwrap(), 30, 30.0);
+        assert_eq!(jump.seen_sub.len(), 1);
+        assert_step(jump.seen_sub[0], 161, 32.4);
+        let next = clock_frame(&mut app, 0.1);
+        assert_eq!(next.whole, ids(0..0), "the dropped steps never come back");
+        assert_eq!(next.left_us.0, 500_000);
+
+        let mut app = clock_app(5.0);
+        let first = clock_frame(&mut app, 6.0);
+        assert_eq!((first.tick, first.time_us), (2, 30_000_000));
+        assert_eq!(first.whole, ids(1..31));
+        assert_eq!(first.sub, ids(0..150));
+        assert_eq!(first.left_us, (0, 0));
+        let second = clock_frame(&mut app, 0.5);
+        assert_eq!((second.tick, second.time_us), (3, 32_500_000));
+        assert_eq!(second.whole, vec![31, 32]);
+        assert_eq!(second.sub, ids(150..162));
+        assert_eq!(second.left_us, (500_000, 100_000));
+        assert_step(second.seen_whole.unwrap(), 32, 2.0);
+        assert_eq!(second.seen_sub.len(), 1);
+        assert_step(second.seen_sub[0], 161, 2.4);
+    }
+
+    /// Pause and one manual step leave the fractional remainder alone; IDs stay contiguous.
+    /// The manual step's five sub-steps are past the per-frame cap, so consumers get one folded
+    /// step (PH-1 has decided on five in order).
+    #[test]
+    fn clock_record_pause_manual_step_resume_keeps_ids_and_remainder() {
+        let mut app = clock_app(1.0);
+        let run = clock_frame(&mut app, 2.5);
+        assert_eq!((run.tick, run.time_us), (2, 2_500_000));
+        assert_eq!(run.whole, vec![1, 2]);
+        assert_eq!(run.sub, ids(0..12));
+        assert_eq!(run.left_us, (500_000, 100_000));
+
+        app.world_mut().resource_mut::<SimControlState>().paused = true;
+        let paused = clock_frame(&mut app, 10.0);
+        assert_eq!((paused.tick, paused.time_us), (2, 2_500_000));
+        assert_eq!((paused.whole, paused.sub), (ids(0..0), ids(0..0)));
+        assert_eq!(paused.left_us, (500_000, 100_000));
+
+        app.world_mut().resource_mut::<SimControlState>().queue_steps(1);
+        let step = clock_frame(&mut app, 10.0);
+        assert_eq!((step.tick, step.time_us), (3, 2_500_000 + SIM_STEP_MICROS));
+        assert_eq!(step.whole, vec![3]);
+        assert_eq!(step.sub, ids(12..17));
+        assert_eq!(step.left_us, (500_000, 100_000));
+        assert_step(step.seen_whole.unwrap(), 3, 1.0);
+        assert_eq!(step.seen_sub.len(), 1);
+        assert_step(step.seen_sub[0], 16, 1.0);
+
+        let refrozen = clock_frame(&mut app, 10.0);
+        assert_eq!((refrozen.tick, refrozen.time_us), (3, 3_500_000));
+        assert_eq!((refrozen.whole, refrozen.sub), (ids(0..0), ids(0..0)));
+
+        app.world_mut().resource_mut::<SimControlState>().paused = false;
+        let resumed = clock_frame(&mut app, 0.75);
+        assert_eq!((resumed.tick, resumed.time_us), (4, 4_250_000));
+        assert_eq!(resumed.whole, vec![4]);
+        assert_eq!(resumed.sub, ids(17..21));
+        assert_eq!(resumed.left_us, (250_000, 50_000));
+        assert_eq!(resumed.seen_sub.iter().map(|s| s.0).collect::<Vec<_>>(), ids(17..21));
+    }
+
+    fn day_clock_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<SimControlState>()
+            .init_resource::<SimTimeMicros>()
+            .init_resource::<SimDayClock>()
+            .init_resource::<TimeOfDayRequest>()
+            .add_systems(Update, publish_sim_day_clock);
+        app
+    }
+
+    /// Publish the day clock at `sim_secs` and return (day, time of day).
+    fn day_reading(app: &mut App, sim_secs: u64) -> (u64, f64) {
+        app.world_mut().resource_mut::<SimTimeMicros>().0 = sim_secs * 1_000_000;
+        app.update();
+        let clock = app.world().resource::<SimDayClock>();
+        (clock.day(), clock.time_of_day())
+    }
+
+    fn assert_reading(got: (u64, f64), day: u64, time_of_day: f64) {
+        assert_eq!(got.0, day, "{got:?}");
+        assert!((got.1 - time_of_day).abs() < 1e-9, "{got:?} != {time_of_day}");
+    }
+
+    /// On the default 2 h day a run reaches 23:48 after 4,740 s.
+    #[test]
+    fn clock_record_midnight_raises_the_day_once_with_continuous_time() {
+        let mut app = day_clock_app();
+        assert_reading(day_reading(&mut app, 4_740), 1, 119.0 / 120.0);
+        assert_reading(day_reading(&mut app, 4_770), 1, 239.0 / 240.0);
+        assert_reading(day_reading(&mut app, 4_830), 2, 1.0 / 240.0);
+        assert_reading(day_reading(&mut app, 4_860), 2, 1.0 / 120.0);
+    }
+
+    #[test]
+    fn clock_record_day_length_change_before_midnight_neither_jumps_nor_skips() {
+        for len in [86_400_u64, 1_200] {
+            let mut app = day_clock_app();
+            assert_reading(day_reading(&mut app, 4_740), 1, 119.0 / 120.0);
+            app.world_mut().resource_mut::<SimControlState>().day_length_secs = len;
+            assert_reading(day_reading(&mut app, 4_740), 1, 119.0 / 120.0);
+            assert_reading(day_reading(&mut app, 4_740 + len / 240), 1, 239.0 / 240.0);
+            assert_reading(day_reading(&mut app, 4_740 + len / 80), 2, 1.0 / 240.0);
+            assert_reading(day_reading(&mut app, 4_740 + len / 60), 2, 1.0 / 120.0);
+        }
+    }
 }

@@ -1006,4 +1006,218 @@ mod tests {
             "an occupied edge is reserved for the settlement"
         );
     }
+
+    // --- Repeated growth commits on one tile under the default AutoAll policy. ---
+
+    /// Commit events written by the growth funnel, one row per frame.
+    #[derive(Resource, Default)]
+    struct FunnelWrites(Vec<usize>);
+
+    fn count_funnel_writes(
+        mut reader: MessageReader<crate::strategic::CommitConstructionSiteEvent>,
+        mut log: ResMut<FunnelWrites>,
+    ) {
+        log.0.push(reader.read().count());
+    }
+
+    #[derive(Debug, Default)]
+    struct GrowthRun {
+        /// Committed sites in the site book after each frame.
+        sites: Vec<usize>,
+        /// Rows left in the pending queue after each frame.
+        pending: Vec<usize>,
+        /// Commit events the funnel wrote in each frame.
+        written: Vec<usize>,
+        /// Events read by the commit system in each frame that produced no site.
+        refused: Vec<usize>,
+        /// Origin of every committed site.
+        origins: Vec<(u32, u32)>,
+    }
+
+    /// Real growth and commit systems, chained as in the plugins: the site commit
+    /// (`InfrastructureSiteSet::Planning`) runs before settlement growth, so it reads the previous
+    /// frame's events. The plugin does not order `apply_auto_build_policy_system` against
+    /// `commit_growth_pending_to_funnel_system`, so the caller picks which one goes first.
+    /// Pressure comes from a saturated logistics overlay. No terrain, roads or water are present.
+    fn run_growth_frames(
+        towns: super::super::TownBook,
+        districts: super::super::DistrictBook,
+        registry: BuildingDefinitionRegistry,
+        policy_before_funnel: bool,
+        frames: usize,
+    ) -> GrowthRun {
+        use super::super::{
+            apply_auto_build_policy_system, compute_district_pressure_system,
+            compute_market_saturation_system, ensure_auto_build_policy_defaults_system,
+            growth_proposal_tick_system, rollup_district_metrics_system, AutoBuildPolicyBook,
+            BlockBook, DevelopmentPressureBook, DistrictMetricsBook, GrowthProposalQueue,
+            MarketSaturationBook,
+        };
+        use crate::strategic::{
+            commit_construction_site_system, ChunkStrategicOverlay, PlannedSite,
+            SiteConstructionBook, SiteIdIssuer, TileOccupationBook, VoxelOccupationBook,
+            VoxelOccupationConfig,
+        };
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(towns)
+            .insert_resource(districts)
+            .insert_resource(registry)
+            .init_resource::<BlockBook>()
+            .init_resource::<DistrictMetricsBook>()
+            .init_resource::<DevelopmentPressureBook>()
+            .init_resource::<MarketSaturationBook>()
+            .init_resource::<GrowthProposalQueue>()
+            .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<PendingConstructionQueue>()
+            .init_resource::<SiteConstructionBook>()
+            .init_resource::<SiteIdIssuer>()
+            .init_resource::<TileOccupationBook>()
+            .init_resource::<VoxelOccupationBook>()
+            .insert_resource(VoxelOccupationConfig::default())
+            .init_resource::<crate::construction::studio_entrance::DoorApproachBook>()
+            .init_resource::<FunnelWrites>()
+            .add_message::<crate::strategic::CommitConstructionSiteEvent>();
+        if policy_before_funnel {
+            app.add_systems(
+                Update,
+                (
+                    commit_construction_site_system,
+                    ensure_auto_build_policy_defaults_system,
+                    rollup_district_metrics_system,
+                    compute_district_pressure_system,
+                    compute_market_saturation_system,
+                    growth_proposal_tick_system,
+                    apply_auto_build_policy_system,
+                    commit_growth_pending_to_funnel_system,
+                    count_funnel_writes,
+                )
+                    .chain(),
+            );
+        } else {
+            app.add_systems(
+                Update,
+                (
+                    commit_construction_site_system,
+                    ensure_auto_build_policy_defaults_system,
+                    rollup_district_metrics_system,
+                    compute_district_pressure_system,
+                    compute_market_saturation_system,
+                    growth_proposal_tick_system,
+                    commit_growth_pending_to_funnel_system,
+                    apply_auto_build_policy_system,
+                    count_funnel_writes,
+                )
+                    .chain(),
+            );
+        }
+        let mut overlay = ChunkStrategicOverlay::new(IVec2::ZERO, UVec2::new(256, 256));
+        overlay.logistics_flow.fill(1.0);
+        app.world_mut().spawn(overlay);
+
+        let mut run = GrowthRun::default();
+        let mut in_flight = 0usize;
+        for _ in 0..frames {
+            let before = app.world().resource::<SiteConstructionBook>().by_site.len();
+            app.update();
+            let after = app.world().resource::<SiteConstructionBook>().by_site.len();
+            run.sites.push(after);
+            run.refused.push(in_flight - (after - before));
+            in_flight = *app
+                .world()
+                .resource::<FunnelWrites>()
+                .0
+                .last()
+                .expect("counter ran");
+            run.written.push(in_flight);
+            run.pending
+                .push(app.world().resource::<PendingConstructionQueue>().entries.len());
+        }
+        let mut query = app.world_mut().query::<&PlannedSite>();
+        run.origins = query
+            .iter(app.world())
+            .map(|site| (site.origin.x, site.origin.z))
+            .collect();
+        run
+    }
+
+    /// One generated town with its generated district (only `corner_shop` allowed). The center is
+    /// moved onto the test overlay; the district's anchor is then (8, 8).
+    fn generated_growth_books() -> (super::super::TownBook, super::super::DistrictBook) {
+        use super::super::district::generated_districts_for_towns;
+        use super::super::town::generated_town_book;
+
+        let mut towns = generated_town_book(99_001, 1);
+        for town in towns.towns.values_mut() {
+            town.center_tile = IVec2::new(16, 16);
+        }
+        let districts = generated_districts_for_towns(&towns);
+        (towns, districts)
+    }
+
+    fn shipped_registry() -> BuildingDefinitionRegistry {
+        crate::construction::load_building_definitions_from_dir(
+            crate::construction::default_buildings_dir(),
+        )
+    }
+
+    /// DEFECT RECORD: the shipped data has no row for any archetype a district allows, so the
+    /// commit carries no placement and the overlap gate never runs. Identical buildings stack
+    /// until the district's commercial cap of 3 stops the proposals.
+    #[test]
+    fn growth_record_current_behaviour_generated_town_stacks_three_shops_on_one_tile() {
+        let registry = shipped_registry();
+        for id in ["corner_shop", "grocery", "warehouse"] {
+            assert!(registry.get(id).is_none(), "{id} has no catalog row");
+        }
+        let (towns, districts) = generated_growth_books();
+        let run = run_growth_frames(towns, districts, registry, true, 7);
+        assert_eq!(run.sites, vec![0, 1, 2, 3, 3, 3, 3], "{run:?}");
+        assert_eq!(run.written, vec![1, 1, 1, 0, 0, 0, 0], "{run:?}");
+        assert_eq!(run.pending, vec![0; 7], "{run:?}");
+        assert_eq!(run.refused, vec![0; 7], "{run:?}");
+        assert_eq!(run.origins, vec![(8, 8); 3], "{run:?}");
+    }
+
+    /// DEFECT RECORD: with the other legal system order one extra proposal is already in flight
+    /// when the cap is reached, so a fourth shop lands on the same tile.
+    #[test]
+    fn growth_record_current_behaviour_funnel_first_order_stacks_four_shops() {
+        let (towns, districts) = generated_growth_books();
+        let run = run_growth_frames(towns, districts, shipped_registry(), false, 8);
+        assert_eq!(run.sites, vec![0, 0, 1, 2, 3, 4, 4, 4], "{run:?}");
+        assert_eq!(run.written, vec![0, 1, 1, 1, 1, 0, 0, 0], "{run:?}");
+        assert_eq!(run.pending, vec![1, 1, 1, 1, 0, 0, 0, 0], "{run:?}");
+        assert_eq!(run.refused, vec![0; 8], "{run:?}");
+        assert_eq!(run.origins, vec![(8, 8); 4], "{run:?}");
+    }
+
+    /// DEFECT RECORD: the Portland fixture's warehouse has no archetype or usage cap that counts
+    /// it, so one more warehouse is committed on the same tile every frame without end.
+    #[test]
+    fn growth_record_current_behaviour_portland_warehouse_stacks_every_frame() {
+        let towns = super::super::town::portland_fixture_town();
+        let districts = super::super::district::portland_fixture_district(&towns);
+        let run = run_growth_frames(towns, districts, shipped_registry(), true, 8);
+        assert_eq!(run.sites, vec![0, 3, 4, 5, 6, 7, 8, 9], "{run:?}");
+        assert_eq!(run.written, vec![3, 1, 1, 1, 1, 1, 1, 1], "{run:?}");
+        assert_eq!(run.pending, vec![0; 8], "{run:?}");
+        assert_eq!(run.refused, vec![0; 8], "{run:?}");
+        assert_eq!(run.origins, vec![(0, 0); 9], "{run:?}");
+    }
+
+    /// DEFECT RECORD (second half): with a catalog row the voxel overlap gate refuses the repeat,
+    /// but growth keeps proposing the same tile and is refused once every frame.
+    #[test]
+    fn growth_record_current_behaviour_catalog_row_refuses_repeat_every_frame() {
+        let registry = settle_registry("corner_shop", FootprintMatrix::from_size(1, 1, true));
+        let (towns, districts) = generated_growth_books();
+        let run = run_growth_frames(towns, districts, registry, true, 7);
+        assert_eq!(run.sites, vec![0, 1, 1, 1, 1, 1, 1], "{run:?}");
+        assert_eq!(run.written, vec![1; 7], "{run:?}");
+        assert_eq!(run.pending, vec![0; 7], "{run:?}");
+        assert_eq!(run.refused, vec![0, 0, 1, 1, 1, 1, 1], "{run:?}");
+        assert_eq!(run.origins, vec![(8, 8)], "{run:?}");
+    }
 }

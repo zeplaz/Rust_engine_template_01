@@ -16,6 +16,7 @@ pub struct ContextTrayPlugin;
 
 impl Plugin for ContextTrayPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(super::event_log_panel::EventLogPanelPlugin);
         app.init_resource::<ContextTrayState>().add_systems(
             Update,
             (
@@ -253,7 +254,6 @@ pub(crate) fn activate_logistics_tray_tab(
 fn sync_context_tray_visibility_system(
     tray: Res<ContextTrayState>,
     live: Option<Res<HudInfoLiveData>>,
-    player_log: Option<Res<crate::sim::effects::PlayerEventLog>>,
     stage7_hud: Option<Res<crate::strategic::Stage7BehavioralHud>>,
     tool: Option<Res<crate::construction::ActiveBuildTool>>,
     ghost: Option<Res<crate::construction::BuildGhostState>>,
@@ -330,9 +330,8 @@ fn sync_context_tray_visibility_system(
                     d.mission_count, d.mean_threat_slot0, d.mission_hint, orders
                 )
             }
-            ContextTrayTab::Events => crate::sim::effects::format_player_event_tray_body(
-                player_log.as_deref().unwrap_or(&crate::sim::effects::PlayerEventLog::default()),
-            ),
+            // Shown by `event_log_panel`.
+            ContextTrayTab::Events => String::new(),
             ContextTrayTab::Intel => format!(
                 "INTEL  ·  routes {}\nfracture μ {:.2}\nfactions {}",
                 if d.routes_layer_on { "on" } else { "off" },
@@ -409,13 +408,6 @@ fn sync_context_tray_visibility_system(
             for mut text in &mut body_q {
                 crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
             }
-        }
-    } else if tray.active_tab == ContextTrayTab::Events {
-        let body = crate::sim::effects::format_player_event_tray_body(
-            player_log.as_deref().unwrap_or(&crate::sim::effects::PlayerEventLog::default()),
-        );
-        for mut text in &mut body_q {
-            crate::gui::style::widgets::set_text_if_changed(&mut text, body.clone());
         }
     }
 }

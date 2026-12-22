@@ -266,7 +266,7 @@ impl AirVehicleCatalog {
     }
 
     /// DR-3: newest-generation catalog id in `stock` that flies `role` (same family as the
-    /// role's bound entry, base ids only). Ties break by id so the pick is deterministic.
+    /// role's bound entry, base ids only), never an airframe bound to another role. Ties break by id so the pick is deterministic.
     #[must_use]
     pub fn newest_stocked_for_role<'a>(
         &self,
@@ -279,6 +279,7 @@ impl AirVehicleCatalog {
             .filter(|(_, &n)| n > 0)
             .filter_map(|(id, _)| self.get(id).map(|d| (id.as_str(), d)))
             .filter(|(_, d)| d.family == family && d.faction_variant_of.is_none())
+            .filter(|(_, d)| d.drone_role.is_none_or(|bound| bound == role))
             .max_by(|(ia, a), (ib, b)| a.generation.cmp(&b.generation).then_with(|| ib.cmp(ia)))
             .map(|(id, _)| id)
     }
@@ -731,5 +732,60 @@ mod tests {
             cat.preferred_drone_id(0, DroneRole::AttritCruise),
             cat.preferred_drone_id(1, DroneRole::AttritCruise)
         );
+    }
+
+    #[test]
+    fn dr4_every_shipped_variant_and_preference_resolves() {
+        let disk = load_air_vehicle_catalog_from_path(Path::new(AIR_VEHICLES_RON)).unwrap();
+        for cat in [&disk, AirVehicleCatalog::embedded()] {
+            let mut variants = 0;
+            for def in cat.by_id.values() {
+                let Some(base_id) = def.faction_variant_of.as_deref() else {
+                    continue;
+                };
+                variants += 1;
+                let base = cat.get(base_id).unwrap_or_else(|| panic!("{}: base {base_id}", def.id));
+                let role = base.drone_role.unwrap_or_else(|| panic!("{base_id}: no drone_role"));
+                let slot = def.faction_slot.unwrap_or_else(|| panic!("{}: no faction_slot", def.id));
+                assert_eq!(cat.preferred_drone_id(slot, role), Some(def.id.as_str()));
+                assert_eq!(cat.faction_flown_id(slot, role, base_id), def.id);
+            }
+            assert!(variants >= 1, "no faction variant rows");
+            assert_eq!(cat.faction_drone_prefs.len(), variants);
+            for id in cat
+                .faction_drone_prefs
+                .values()
+                .chain(cat.drone_slots.values())
+                .chain(cat.magazine_slots.values())
+            {
+                assert!(cat.get(id).is_some(), "unresolved catalog id {id}");
+            }
+            for slot in 0..=u8::MAX {
+                for role in DroneRole::ALL {
+                    let id = cat.preferred_drone_id(slot, role).expect("preferred id");
+                    assert!(cat.get(id).is_some(), "faction {slot} {role:?}: {id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dr4_unknown_faction_or_id_takes_the_documented_fallback() {
+        let cat = AirVehicleCatalog::embedded();
+        for role in DroneRole::ALL {
+            assert_eq!(cat.preferred_drone_id(200, role), cat.slot_id(role), "{role:?}");
+        }
+        assert_eq!(
+            cat.faction_flown_id(200, DroneRole::AttritCruise, "owa_prop_g1"),
+            "owa_prop_g1"
+        );
+        assert_eq!(
+            cat.faction_flown_id(1, DroneRole::AttritCruise, "no_such_airframe"),
+            "no_such_airframe"
+        );
+        assert!(cat.get("no_such_airframe").is_none());
+        // Unknown ids fall back to the class-shaped entry.
+        assert_eq!(cat.flight_stats("no_such_airframe"), cat.flight_stats("cruise_subsonic"));
+        assert_eq!(cat.flight_stats("lost_drone_x"), cat.flight_stats("drone_oneway"));
     }
 }

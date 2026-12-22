@@ -119,7 +119,13 @@ impl Default for MinimapCompositorState {
 /// Set `MINIMAP_GPU_COMPOSITOR=0` for CI/headless opt-out (CpuBridge + SharedCpuRaster).
 #[must_use]
 pub fn minimap_gpu_compositor_env_enabled() -> bool {
-    match std::env::var("MINIMAP_GPU_COMPOSITOR").ok().as_deref() {
+    parse_minimap_gpu_compositor_env(std::env::var("MINIMAP_GPU_COMPOSITOR").ok().as_deref())
+}
+
+/// CQ-22: pure parse for `MINIMAP_GPU_COMPOSITOR` (tests must not `set_var`).
+#[must_use]
+pub(super) fn parse_minimap_gpu_compositor_env(value: Option<&str>) -> bool {
+    match value {
         None => true,
         Some("0") | Some("false") | Some("FALSE") | Some("no") | Some("NO") => false,
         Some("1") | Some("true") | Some("TRUE") | Some("yes") | Some("YES") => true,

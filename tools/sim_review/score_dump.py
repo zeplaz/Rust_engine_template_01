@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from html import escape
 import json
 import math
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -203,97 +205,187 @@ def score(dump: dict, matrix: dict) -> dict:
     }
 
 
+# --- HTML display only. Nothing below feeds scoring or matrix.json. ---
+
 _SPARKS = [
-    ("burning", "fire: burning cells"),
-    ("burnt", "fire: burnt cells"),
-    ("regrowth", "fire: regrowth cells"),
-    ("heat_cells", "fire: heat cells"),
-    ("sites_operational", "sites operational"),
-    ("produced", "units produced (cum)"),
-    ("deliveries", "deliveries (cum)"),
-    ("engaged", "formations engaged"),
-    ("frame_ms", "frame ms"),
+    ("burning", "fire: burning cells", "cells"),
+    ("burnt", "fire: burnt cells", "cells"),
+    ("regrowth", "fire: regrowth cells", "cells"),
+    ("heat_cells", "fire: heat cells", "cells"),
+    ("sites_operational", "sites operational", "sites"),
+    ("produced", "units produced (cum)", "units"),
+    ("deliveries", "deliveries (cum)", "deliveries"),
+    ("engaged", "formations engaged", "formations"),
+    ("frame_ms", "frame time", "ms"),
 ]
+_STATS = ("first", "last", "min", "max")
 
 
-def _spark(vals: list[float], w: int = 260, h: int = 44) -> str:
+def _unit(path: str, value=None) -> str:
+    """Unit implied by a dump key name. Never guesses one for an unnamed fraction."""
+    if isinstance(value, (bool, str)) or value is None:
+        return ""
+    parts = [x for x in path.split(".") if x not in _STATS] or [path]
+    key = parts[-1].removesuffix("_cum")
+    if parts[0] == "world" and key in ("width", "height"):
+        return "cells"
+    if key.endswith("_rows"):
+        return "rows"
+    if key.endswith("_per_min"):
+        return "per minute"
+    if key.endswith("_mps"):
+        return "m/s"
+    if key == "ms" or key.endswith("_ms"):
+        return "ms"
+    if key.endswith(("_secs", "_seconds")):
+        return "s"
+    if key.endswith("_m"):
+        return "m"
+    if parts[0] == "frac" or key.endswith(("frac", "fraction", "ratio", "_scale", "01", "_rate")):
+        return "ratio"
+    if key.endswith(("tick", "_ticks")):
+        return "sim ticks"
+    if key.endswith("cells"):
+        return "cells"
+    if key.endswith(("_units", "_units_cum")):
+        return "units"
+    if key.endswith(("revision", "seed", "_slot")):
+        return "(id)"
+    return "count" if isinstance(value, int) else "(unit not recorded)"
+
+
+def _shown(value, unit: str = "") -> str:
+    """Escaped cell text. Absent is 'unavailable', never zero."""
+    if value is None:
+        return "unavailable"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        value = f"{value + 0.0:.6g}"
+    text = escape(str(value))
+    return f"{text} {unit}" if unit else text
+
+
+def _scroll(table: str, label: str, cls: str = "") -> str:
+    return f"<div class='scroll {cls}' tabindex='0' role='region' aria-label='{escape(label)}'>{table}</div>"
+
+
+def _head(*names: str) -> str:
+    return "<thead><tr>" + "".join(f"<th scope='col'>{n}</th>" for n in names) + "</tr></thead>"
+
+
+def _svg(w: int, h: int, label: str, body: str) -> str:
+    return (f"<svg viewBox='0 0 {w} {h}' width='100%' height='{h}' preserveAspectRatio='none' role='img' "
+            f"aria-label='{escape(label)}' style='max-width:{w}px;background:#1b1b1b'>{body}</svg>")
+
+
+def _spark(vals: list[float], unit: str = "", label: str = "series", w: int = 260, h: int = 44) -> str:
     if len(vals) < 2:
-        return "<em>no series</em>"
+        return "<em>unavailable (fewer than 2 recorded samples)</em>"
     lo, hi = min(vals), max(vals)
     span = (hi - lo) or 1.0
     pts = " ".join(
         f"{i * w / (len(vals) - 1):.1f},{h - 3 - (v - lo) / span * (h - 6):.1f}" for i, v in enumerate(vals)
     )
-    return (
-        f"<svg width='{w}' height='{h}' style='background:#1b1b1b'><polyline fill='none' stroke='#7cf' "
-        f"stroke-width='1.5' points='{pts}'/></svg> <small>min {lo:.4g} max {hi:.4g} last {vals[-1]:.4g}</small>"
-    )
+    line = (f"<polyline fill='none' stroke='#7cf' stroke-width='1.5' vector-effect='non-scaling-stroke' "
+            f"points='{pts}'/>")
+    nums = f"min {lo:.4g} {unit}, max {hi:.4g} {unit}, last {vals[-1]:.4g} {unit}"
+    return _svg(w, h, f"{label}: {nums}", line) + f"<br><small>{escape(nums)}</small>"
 
 
-def _frame_spark(avg: list[float], mx: list[float], threshold: float, w: int = 720, h: int = 90) -> str:
+def _frame_spark(avg: list, mx: list, threshold: float | None, w: int = 720, h: int = 90) -> str:
     """Frame-time sparkline: per-bin average (line) and max (faint), hitch threshold dashed."""
+    avg = [v for v in avg if v is not None]
+    mx = [v for v in mx if v is not None]
     if len(avg) < 2:
-        return "<em>no frame series</em>"
+        return "<p><em>frame series unavailable</em></p>"
     top = max(max(mx or avg), threshold or 0.0) * 1.05 or 1.0
 
-    def pts(vals: list[float]) -> str:
-        return " ".join(f"{i * w / (len(vals) - 1):.1f},{h - 2 - v / top * (h - 4):.1f}" for i, v in enumerate(vals))
+    def line(vals: list, colour: str, width: str) -> str:
+        if len(vals) < 2:
+            return ""
+        pts = " ".join(f"{i * w / (len(vals) - 1):.1f},{h - 2 - v / top * (h - 4):.1f}" for i, v in enumerate(vals))
+        return (f"<polyline fill='none' stroke='{colour}' stroke-width='{width}' "
+                f"vector-effect='non-scaling-stroke' points='{pts}'/>")
 
     ty = h - 2 - (threshold / top) * (h - 4) if threshold else None
     thr = (f"<line x1='0' x2='{w}' y1='{ty:.1f}' y2='{ty:.1f}' stroke='#f88' stroke-dasharray='4 3'/>"
            if ty is not None else "")
+    legend = (f"red dashed = hitch threshold {threshold:.0f} ms" if threshold else "hitch threshold unavailable")
     return (
-        f"<svg width='{w}' height='{h}' style='background:#1b1b1b'>{thr}"
-        f"<polyline fill='none' stroke='#456' stroke-width='1' points='{pts(mx)}'/>"
-        f"<polyline fill='none' stroke='#7cf' stroke-width='1.5' points='{pts(avg)}'/></svg>"
-        f"<br><small>blue = avg per bin, grey = max per bin, red dashed = hitch threshold {threshold:.0f} ms; "
-        f"y max {top:.0f} ms</small>"
+        _svg(w, h, f"Frame time per bin in ms, y axis 0 to {top:.0f} ms; {legend}",
+             thr + line(mx, "#89a", "1") + line(avg, "#7cf", "1.5"))
+        + f"<br><small>blue = avg per bin, grey = max per bin, {legend}; y axis 0 to {top:.0f} ms</small>"
     )
 
 
 def _perf_section(perf: dict) -> str:
     if not perf:
-        return "<h2>frame time</h2><p><em>no perf section</em></p>"
-    def shown(value) -> str:
+        return "<h2 id='frame-time'>frame time</h2><p><em>unavailable: no perf section</em></p>"
+
+    def shown(value, unit: str = "") -> str:
         if value is None:
             return "unavailable"
-        return f"{value:.1f}" if isinstance(value, float) else escape(str(value))
+        text = f"{value:.1f}" if isinstance(value, float) else escape(str(value))
+        return f"{text} {unit}" if unit else text
 
-    keys = ("build", "samples", "measured_frames", "dropped_samples", "measured_wall_ms", "avg_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms",
-            "hitch_threshold_ms", "hitches", "stalls", "hitches_per_min")
-    stats = "".join(
-        f"<td>{k}</td>" for k in keys
-    )
-    vals = "".join(
-        f"<td>{shown(perf.get(k))}</td>"
-        for k in keys
-    )
+    # With no measured frames the engine writes placeholder zeros; they are not measurements.
+    unmeasured = perf.get("samples") == 0
+    timed = ("avg_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "measured_wall_ms")
+    counted = ("hitches", "stalls", "hitches_per_min")
+    keys = (("build", "build", ""), ("samples", "retained samples", "frames"),
+            ("measured_frames", "measured", "frames"), ("dropped_samples", "dropped samples", "frames"),
+            ("measured_wall_ms", "measured wall time", "ms"), ("avg_ms", "average", "ms"),
+            ("p50_ms", "p50", "ms"), ("p95_ms", "p95", "ms"), ("p99_ms", "p99", "ms"), ("max_ms", "max", "ms"),
+            ("hitch_threshold_ms", "hitch threshold", "ms"), ("hitches", "hitches", "frames"),
+            ("stalls", "stalls", "frames"), ("hitches_per_min", "hitch rate", "per minute"))
+
+    def stat(key: str, unit: str) -> str:
+        if unmeasured and key in timed + counted:
+            return "unavailable (no measured frames)"
+        if key == "hitch_threshold_ms" and not perf.get(key):
+            return "unavailable"
+        return shown(perf.get(key), unit)
+
+    stats = "".join(f"<tr><th scope='row'>{label}</th><td>{stat(k, unit)}</td></tr>" for k, label, unit in keys)
     hitch_rows = "".join(
-        f"<tr><td>{h.get('frame')}</td><td>{h.get('tick')}</td><td>{h.get('dt_ms', 0):.1f}</td>"
-        f"<td>{h.get('main_ms', 0):.1f}</td><td>{h.get('outside_main_ms', 0):.1f}</td><td>"
-        + ", ".join(f"{s.get('label')} {s.get('ms', 0):.1f}" for s in h.get("scopes") or [])
+        f"<tr><td>{shown(h.get('frame'))}</td><td>{shown(h.get('tick'))}</td><td>{shown(h.get('dt_ms'), 'ms')}</td>"
+        f"<td>{shown(h.get('main_ms'), 'ms')}</td><td>{shown(h.get('outside_main_ms'), 'ms')}</td><td>"
+        + (", ".join(f"{escape(str(s.get('label')))} {shown(s.get('ms'), 'ms')}" for s in h.get("scopes") or [])
+           or "none retained")
         + "</td></tr>"
         for h in perf.get("worst_hitches") or []
-    ) or "<tr><td colspan='6'><em>no hitches after warm-up</em></td></tr>"
+    ) or ("<tr><td colspan='6'><em>"
+          + ("unavailable (no measured frames)" if unmeasured or "worst_hitches" not in perf
+             else "no hitches after warm-up")
+          + "</em></td></tr>")
     capture = perf.get("performance_windows") or {}
     window = capture.get("worst_window") or {}
     stall = capture.get("worst_stall") or {}
     stall_frame = stall.get("stall") or {}
+    enabled = perf.get("performance_windows_enabled")
+    if capture:
+        state = ""
+    elif enabled is False:
+        state = "off: disabled by RUST_ENGINE_PERF_WINDOWS=0"
+    elif enabled is True:
+        state = "unavailable (no window snapshot yet)"
+    elif "performance_windows_enabled" not in perf:
+        state = "unavailable (legacy dump: window capture was not recorded)"
+    else:
+        state = "unavailable (window run mode not recorded)"
     sustained = (f"Frames {shown(window.get('first_frame'))}-{shown(window.get('last_frame'))}, "
                  f"simulation ticks {shown(window.get('first_tick'))}-{shown(window.get('last_tick'))}, "
-                 f"{shown(window.get('samples'))} samples; mean {shown(window.get('wall_mean_ms'))} ms; "
-                 f"p95 {shown(window.get('wall_p95_ms'))} ms"
-                 if window else "unavailable (no completed window)")
+                 f"{shown(window.get('samples'))} samples; mean {shown(window.get('wall_mean_ms'), 'ms')}; "
+                 f"p95 {shown(window.get('wall_p95_ms'), 'ms')}"
+                 if window else state or "unavailable (no completed window)")
     history = (f"Frame {shown(stall_frame.get('frame'))}, simulation tick {shown(stall_frame.get('tick'))}, "
-               f"{shown(stall_frame.get('wall_ms'))} ms; {len(stall.get('preceding') or [])} preceding samples"
-               if stall_frame else "unavailable (no measured stall)")
+               f"{shown(stall_frame.get('wall_ms'), 'ms')}; {len(stall.get('preceding') or [])} preceding samples"
+               if stall_frame else state or "unavailable (no measured stall)")
     current = capture.get("current_window") or {}
     coverage = (f"{len(capture.get('windows') or [])} retained completed windows; "
                 f"current partial window: {shown(current.get('samples'))} samples" if current else
-                f"{len(capture.get('windows') or [])} retained completed windows; no partial window") if capture else (
-                    "disabled by RUST_ENGINE_PERF_WINDOWS=0" if perf.get("performance_windows_enabled") is False else
-                    "unavailable (no window snapshot yet)" if perf.get("performance_windows_enabled") is True else
-                    "unavailable (legacy or disabled capture)")
+                f"{len(capture.get('windows') or [])} retained completed windows; no partial window") if capture else state
     if capture and "accepted_samples" in capture:
         coverage += (f"; {shown(capture.get('accepted_samples'))} accepted samples; "
                      f"{shown(capture.get('rejected_samples'))} invalid wall samples rejected; "
@@ -305,37 +397,43 @@ def _perf_section(perf: dict) -> str:
             "wall_mean_ms", "wall_p95_ms", "wall_max_ms")) + "</tr>"
         for w in capture.get("windows") or []
     )
-    window_table = ("<details><summary>Retained complete windows</summary><table><tr><th>First frame</th>"
-                    "<th>Last frame</th><th>First sim tick</th><th>Last sim tick</th><th>Samples</th><th>Missing frame IDs</th>"
-                    "<th>Wall total (ms)</th><th>Mean (ms)</th><th>P95 (ms)</th><th>Max (ms)</th></tr>"
-                    + window_rows + "</table></details>") if window_rows else ""
+    window_table = ("<details><summary>Retained complete windows</summary>" + _scroll(
+        "<table>" + _head("First frame", "Last frame", "First sim tick", "Last sim tick", "Samples",
+                          "Missing frame IDs", "Wall total (ms)", "Mean (ms)", "P95 (ms)", "Max (ms)")
+        + window_rows + "</table>", "Retained complete windows") + "</details>") if window_rows else ""
     history_rows = "".join(
         "<tr>" + "".join(f"<td>{shown(s.get(k))}</td>" for k in (
             "frame", "tick", "wall_ms", "main_ms", "outside_main_ms", "scope_ms", "scope_labels")) + "</tr>"
         for s in [*(stall.get("preceding") or []), stall_frame]
     ) if stall_frame else ""
-    history_table = ("<details><summary>Worst stall: preceding samples and stall (last row)</summary><table>"
-                     "<tr><th>Frame</th><th>Sim tick</th><th>Wall interval (ms)</th><th>Main (ms)</th>"
-                     "<th>Outside main (ms)</th><th>Overlapping scopes (ms)</th><th>Scope labels</th></tr>"
-                     + history_rows + "</table></details>") if history_rows else ""
+    history_table = ("<details><summary>Worst stall: preceding samples and stall (last row)</summary>" + _scroll(
+        "<table>" + _head("Frame", "Sim tick", "Wall interval (ms)", "Main (ms)", "Outside main (ms)",
+                          "Overlapping scopes (ms)", "Scope labels")
+        + history_rows + "</table>", "Worst stall history") + "</details>") if history_rows else ""
+
+    def total(key: str) -> str:
+        block = window.get(key) or {}
+        return "unavailable" if block.get("samples") == 0 else shown(block.get("total_ms"), "ms")
+
     phase_rows = "".join(
-        f"<tr><td>{label}</td><td>{shown((window.get(key) or {}).get('samples'))}</td>"
-        f"<td>{shown((window.get(key) or {}).get('total_ms'))}</td></tr>"
+        f"<tr><th scope='row'>{label}</th><td>{shown((window.get(key) or {}).get('samples'))}</td>"
+        f"<td>{total(key)}</td></tr>"
         for key, label in (("main", "Main"), ("outside_main", "Outside main"),
                            ("pre_egui", "Pre-UI"), ("egui", "UI"), ("post_egui", "Post-UI"),
                            ("scopes", "Retained overlapping scopes"))
     ) if window else ""
-    phase_table = ("<details><summary>Worst window: timing coverage</summary><table>"
-                   "<tr><th>Phase or scope</th><th>Valid samples</th><th>Total (ms)</th></tr>"
-                   + phase_rows + "</table></details>") if phase_rows else ""
+    phase_table = ("<details><summary>Worst window: timing coverage</summary>" + _scroll(
+        "<table>" + _head("Phase or scope", "Valid samples", "Total (ms)") + phase_rows + "</table>",
+        "Worst window timing coverage") + "</details>") if phase_rows else ""
     return (
-        "<h2>frame time</h2><table><tr>" + stats + "</tr><tr>" + vals + "</tr></table>"
+        "<h2 id='frame-time'>frame time</h2><table class='kv'>" + stats + "</table>"
         + _frame_spark(perf.get("series_avg_ms") or [], perf.get("series_max_ms") or [],
-                       float(perf.get("hitch_threshold_ms") or 0))
+                       float(perf.get("hitch_threshold_ms") or 0) or None)
         + f"<p><b>Worst 300-frame window:</b> {sustained}<br><b>Worst stall history:</b> {history}<br>"
         + f"<b>Window retention:</b> {coverage}</p>" + window_table + phase_table + history_table
-        + "<h3>worst hitches</h3><table><tr><th>frame</th><th>tick</th><th>dt ms</th><th>main ms</th>"
-        "<th>outside main ms</th><th>top PerfScopes (ms)</th></tr>" + hitch_rows + "</table>"
+        + "<h3>worst hitches</h3>" + _scroll(
+            "<table>" + _head("frame", "sim tick", "frame time", "main", "outside main", "top PerfScopes")
+            + hitch_rows + "</table>", "Worst hitches") +
         "<p><small>Outside main is a cross-boundary residual, not a direct GPU measurement. "
         "Wall interval is detector-to-detector elapsed time; simulation ticks are a separate clock. "
         "Scope times may overlap and only the bounded per-frame scope table is retained. Run percentiles describe retained samples; hitch rate uses all measured wall time. "
@@ -351,53 +449,70 @@ def _quadrants_story(dump: dict | None) -> str:
     if not isinstance(q, dict):
         return ""
     cols = ("nw", "ne", "sw", "se")
-    headers = (
-        "<tr><th>quadrant</th><th>fire heat</th><th>burning veg</th><th>sites</th>"
-        "<th>lake∩river</th><th>wetland</th><th>rain01 @ center</th></tr>"
-    )
+    headers = _head("quadrant", "fire heat (cells)", "burning veg (cells)", "sites (count)",
+                    "lake∩river attached", "wetland (cells)", "rain at centre (ratio 0-1)")
     rows = []
     for key in cols:
         block = q.get(key) or {}
         rain = block.get("rain_at_center") or {}
-        lake_att = block.get("lake_river_attached", "")
+        lake_att = _shown(block.get("lake_river_attached"))
         if key == "se":
             wetland = block.get("wetland_near_water", block.get("wetland_cells"))
         else:
             wetland = block.get("wetland_cells")
         rows.append(
-            f"<tr><td>{key.upper()}</td>"
-            f"<td>{block.get('fire_heat_cells')}</td>"
-            f"<td>{block.get('veg_burning_cells')}</td>"
-            f"<td>{block.get('sites')}</td>"
+            f"<tr><th scope='row'>{key.upper()}</th>"
+            f"<td>{_shown(block.get('fire_heat_cells'))}</td>"
+            f"<td>{_shown(block.get('veg_burning_cells'))}</td>"
+            f"<td>{_shown(block.get('sites'))}</td>"
             f"<td>{lake_att if key == 'sw' else '—'}</td>"
-            f"<td>{wetland}</td>"
-            f"<td>{rain.get('rain01')}</td></tr>"
+            f"<td>{_shown(wetland)}</td>"
+            f"<td>{_shown(rain.get('rain01'))}</td></tr>"
         )
     nw_fire = (q.get("nw") or {}).get("fire_heat_cells")
     out = (
         "<h2>PlayQuad quadrant story (PQ-R3 report)</h2>"
         "<p>Rain at quadrant centre vs NW fire — emergent interaction, not pass/fail.</p>"
-        "<table>" + headers + "".join(rows) + "</table>"
-        f"<p>NW fire heat cells: <b>{nw_fire}</b> · global wetland: {q.get('global_wetland_cells')} · "
-        f"SE wetland near water: {q.get('se_wetland_near_water')}</p>"
+        + _scroll("<table>" + headers + "".join(rows) + "</table>", "Quadrant counts") +
+        f"<p>NW fire heat: <b>{_shown(nw_fire, 'cells')}</b> · global wetland: "
+        f"{_shown(q.get('global_wetland_cells'), 'cells')} · "
+        f"SE wetland near water: {_shown(q.get('se_wetland_near_water'), 'cells')}</p>"
     )
     return out
 
 
-def _kv(title: str, d: dict | None) -> str:
+def _value(path: str, v) -> str:
+    """One section value in words; large or nested structures stay collapsed."""
+    if isinstance(v, dict) and v and set(v) <= set(_STATS):
+        unit = next((_unit(path, x) for x in v.values() if isinstance(x, float)), None)
+        unit = unit if unit is not None else _unit(path, next(iter(v.values())))
+        return ", ".join(f"{k} {_shown(x)}" for k, x in v.items()) + (f" {unit}" if unit else "")
+    if isinstance(v, dict) and len(v) <= 8 and all(not isinstance(x, (dict, list)) for x in v.values()):
+        return "; ".join(
+            f"{escape(str(k))}: {_shown(x, _unit(f'{path}.{k}', x))}" for k, x in v.items()
+        ) or "none recorded"
+    if isinstance(v, (dict, list)):
+        if not v:
+            return "none recorded"
+        return (f"<details><summary>{len(v)} entries (raw, units as named by keys)</summary>"
+                f"<pre>{escape(json.dumps(v, indent=2))}</pre></details>")
+    return _shown(v, _unit(path, v))
+
+
+def _kv(title: str, d: dict | None, key: str = "") -> str:
     if not isinstance(d, dict):
-        return ""
+        return f"<div class='sec'><h3>{title}</h3><p><em>unavailable: not in this dump</em></p></div>"
     rows = "".join(
-        f"<tr><td>{k}</td><td>{json.dumps(v) if isinstance(v, (dict, list)) else v}</td></tr>"
+        f"<tr><th scope='row'>{escape(str(k))}</th><td>{_value(f'{key}.{k}', v)}</td></tr>"
         for k, v in d.items()
     )
-    return f"<div class='sec'><h3>{title}</h3><table>{rows}</table></div>"
+    return f"<div class='sec'><h3>{title}</h3><table class='kv'>{rows}</table></div>"
 
 
 def _sections(dump: dict | None) -> str:
     if not dump:
         return ""
-    out = ["<h2>sections</h2><div class='grid'>"]
+    out = ["<h2 id='sections'>sections</h2><div class='grid'>"]
     for key, title in (
         ("construction", "Construction"),
         ("economy", "Production / economy"),
@@ -414,24 +529,33 @@ def _sections(dump: dict | None) -> str:
             "Voxel occupation (PCG-06 · ECS-15; `voxel_*` counts only, no *_green)",
         ),
     ):
-        out.append(_kv(title, dump.get(key)))
+        out.append(_kv(title, dump.get(key), key))
     ai = dump.get("ai") or {}
+    cols = ("decisions", "orders_logistics", "orders_deployment", "orders_build", "last_goal")
     ai_rows = "".join(
-        f"<tr><td>slot {slot}</td><td>{f.get('decisions')}</td><td>{f.get('orders_logistics')}</td>"
-        f"<td>{f.get('orders_deployment')}</td><td>{f.get('orders_build')}</td><td>{f.get('last_goal')}</td></tr>"
+        f"<tr><th scope='row'>slot {escape(str(slot))}</th>"
+        + "".join(f"<td>{_shown(f.get(c))}</td>" for c in cols) + "</tr>"
         for slot, f in (ai.get("factions") or {}).items()
-    )
+    ) or "<tr><td colspan='6'><em>no faction rows recorded</em></td></tr>"
     out.append(
-        "<div class='sec'><h3>AI factions</h3><table><tr><th>slot</th><th>decisions</th><th>logistics</th>"
-        f"<th>deployment</th><th>build</th><th>last goal</th></tr>{ai_rows}</table></div>"
+        "<div class='sec'><h3>AI factions</h3>" + _scroll(
+            "<table>" + _head("slot", "decisions (count)", "logistics orders (count)",
+                              "deployment orders (count)", "build orders (count)", "last goal")
+            + ai_rows + "</table>", "AI factions") + "</div>"
     )
     out.append("</div>")
     out.append(_quadrants_story(dump))
     out.append(_perf_section(dump.get("perf") or {}))
-    out.append("<h2>time series</h2><table>")
     hist = dump.get("history") or []
-    for key, title in _SPARKS:
-        out.append(f"<tr><td>{title}</td><td>{_spark([float(h.get(key) or 0) for h in hist])}</td></tr>")
+    ticks = [h["tick"] for h in hist if h.get("tick") is not None]
+    span = f"simulation ticks {ticks[0]} to {ticks[-1]}" if ticks else "tick range unavailable"
+    out.append(f"<h2 id='series'>time series</h2><p>{len(hist)} samples, {span}. Missing samples are left out; "
+               "points are spaced by sample, not by tick.</p><table class='kv'>")
+    for key, title, unit in _SPARKS:
+        vals = [float(h[key]) + 0.0 for h in hist if h.get(key) is not None]
+        if key == "frame_ms":
+            vals = [v for v in vals if v > 0]  # 0 ms = no frame measured yet
+        out.append(f"<tr><th scope='row'>{title}</th><td>{_spark(vals, unit, title)}</td></tr>")
     out.append("</table>")
     return "".join(out)
 
@@ -440,44 +564,166 @@ def _sections(dump: dict | None) -> str:
 # tools/studio_dash/render_report.py (+ rust_engine_mcp.studio_html write helper).
 
 
-def _html(result: dict, dump: dict | None = None) -> str:
+_SCENES = {
+    "Weather": "weather", "Fire": "fire", "Atmosphere": "atmosphere", "Visual": "visual",
+    "VfxSandbox": "sandbox", "City": "city", "BuildReadability": "buildread", "StudioPlot": "studio",
+    "PlayQuad": "playquad", "DamFlood": "dam", "WaterLab": "waterlab", "BigMap": "bigmap",
+    "HugeMap": "hugemap", "Vfx": "vfx", "SubFx": "subfx",
+}
+_RULES = {
+    # rule: (what a pass requires, unit of the observed numbers, dump inputs it reads)
+    "green_absent": ("the dump carries no green verdict field", "", ()),
+    "veg_not_only_water": ("live vegetation beyond the water class", "cells",
+                           ("counts.veg_live_cells", "counts.veg_water_cells", "counts.water_open_cells")),
+    "inst_tracks_heat": ("heat cells and fire instance rows are both zero or both above zero", "cells / rows",
+                         ("counts.fire_heat_cells", "counts.fire_instance_rows")),
+    "sparks_not_bootstrap": ("sparks are not projected from the bootstrap view", "rows", ("counts.spark_rows",)),
+    "ai_roster": ("at least one AI roster slot", "", ("ai.roster_slots",)),
+    "ai_each_decided": ("every AI slot made at least 1 decision", "decisions", ("ai.roster_slots",)),
+    "ai_each_issued_order": ("every AI slot issued at least 1 order", "orders", ("ai.roster_slots",)),
+    "ad_counters_consistent": ("leaked + intercepted is at most launched", "missiles",
+                               ("fidelity.ad_launched_total", "fidelity.ad_leaked_total",
+                                "fidelity.ad_intercepted_total")),
+    "dam_extended_sites": ("all 5 extended sites resolved, none rejected", "sites", ()),
+}
+_OPS = {"eq": "equal to", "gt": "above", "gte": "at least", "lt": "below", "lte": "at most"}
+
+
+def _observed(row: dict, spec: dict, dump: dict | None) -> tuple[str, str]:
+    """(observed, required) cell text for one scored row, with units."""
+    if row.get("status") == "skip":
+        return "not scored", "not scored"
+    actual, expect = row.get("actual"), row.get("expect")
+    rule = spec.get("rule") or (expect if expect in _RULES else None)
+    if rule in _RULES:
+        text, unit, inputs = _RULES[rule]
+        missing = [p for p in inputs if dump is not None and _get(dump, p) is None]
+        if missing:
+            return "unavailable (dump lacks " + ", ".join(missing) + ")", text
+        return escape(str(actual)) + (f" ({unit})" if unit else ""), text
+    path = str(spec.get("path") or row.get("id") or "")
+    if _unmeasured(path, dump):
+        op = _OPS.get(str(spec.get("op", "eq")), "")
+        return "unavailable (no measured frames)", f"{op} {_shown(expect, _unit(path, expect))}".strip()
+    missing = actual is None or actual == "None"  # "None" = a comparison on an absent value
+    number = expect if isinstance(expect, (int, float)) else actual
+    unit = _unit(path, number)
+    observed = "unavailable" if missing else _shown(actual, _unit(path, actual) and unit)
+    op = _OPS.get(str(spec.get("op", "eq")), "") if spec else ""
+    return observed, f"{op} {_shown(expect, unit)}".strip()
+
+
+def _unmeasured(path: str, dump: dict | None) -> bool:
+    """With no measured frames the engine writes placeholder zeros for perf values."""
+    return (path.startswith("perf.") and path not in ("perf.samples", "perf.build")
+            and ((dump or {}).get("perf") or {}).get("samples") == 0)
+
+
+def _note(row: dict, spec: dict, dump: dict | None) -> str:
+    if _unmeasured(str(spec.get("path") or ""), dump):
+        return "no measured frames; the scored value is an engine placeholder"
+    return escape(re.sub(r"\bNone\b", "unavailable", str(row.get("note") or "")))
+
+
+def _replay(result: dict, dump: dict | None) -> str:
+    """Replay command built only from recorded scene, seed, build, tick and presentation."""
+    if result.get("status") == "reject" or not dump:
+        return "<p>No replay command: this is not a trusted sim dump.</p>"
+    launch = dump.get("launch") or {}
+    scene = launch.get("test_scene")
+    token = _SCENES.get(scene)
+    seed, tick = dump.get("seed"), dump.get("tick")
+    generated = (dump.get("flags") or {}).get("world_generated")
+    if not token or not isinstance(seed, int) or (seed == 0 and not generated):
+        return ("<p>No replay command: the dump does not record a replayable test scene and seed "
+                f"(scene {_shown(scene)}, seed {_shown(seed)}).</p>")
+    cmd = ["powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py",
+           f"--scene {token}", f"--seed {seed}"]
+    if isinstance(tick, int):
+        cmd.append(f"--ticks {tick}")
+    if dump.get("build") == "release":
+        cmd.append("--release")
+    if launch.get("presentation") == "PixelWorld3D":
+        cmd.append("--view voxel")
+    note = ("Run from the repository root. Same scene and seed, not a frame-exact replay. The dump does not "
+            "record a custom --scenario or environment overrides.")
+    if token == "dam" and seed != 77:
+        note += f" The dam harness pins seed 77, so seed {seed} needs the original --scenario, which is not recorded."
+    return f"<pre class='cmd' tabindex='0'>{escape(' '.join(cmd))}</pre><p><small>{note}</small></p>"
+
+
+def _failures(result: dict, dump: dict | None, specs: dict) -> str:
+    failed = [(i, r) for i, r in enumerate(result.get("rows") or []) if r.get("status") == "fail"]
+    launch = (dump or {}).get("launch") or {}
+    epoch = (dump or {}).get("written_at_epoch_secs")
+    written = (datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+               if isinstance(epoch, (int, float)) else "unavailable")
+    where = (f"<p><b>Where:</b> scene {_shown(launch.get('test_scene'))}, presentation "
+             f"{_shown(launch.get('presentation'))}, build {_shown(result.get('build'))}<br>"
+             f"<b>When:</b> dump at simulation tick {_shown(result.get('tick'))}, written {written}; "
+             f"run {_shown(result.get('run_id'))}, seed {_shown(result.get('seed'))}. "
+             "Checks are scored on this dump; it does not record when a check first failed.</p>")
+    items = []
+    for i, r in failed:
+        observed, required = _observed(r, specs.get(r.get("id"), {}), dump)
+        items.append(f"<li><a href='#row-{i}'><b>{escape(str(r.get('id')))}</b></a>: observed {observed}; "
+                     f"required {required}.<br><small>{_note(r, specs.get(r.get('id'), {}), dump)}</small></li>")
+    listing = f"<ul>{''.join(items)}</ul>" if items else "<p>No failed checks in this dump.</p>"
+    return f"<h2 id='failures'>What failed ({len(failed)})</h2>{where}{listing}"
+
+
+def _html(result: dict, dump: dict | None = None, matrix: dict | None = None) -> str:
+    specs = {r.get("id"): r for r in (matrix or {}).get("rows") or []}
     rows = []
-    for r in result.get("rows") or []:
-        cls = r.get("status", "")
-        rows.append(
-            "<tr class='{cls}'><td>{id}</td><td>{st}</td><td>{act}</td><td>{exp}</td><td>{note}</td></tr>".format(
-                cls=cls,
-                id=r.get("id"),
-                st=r.get("status"),
-                act=r.get("actual"),
-                exp=r.get("expect"),
-                note=r.get("note"),
-            )
-        )
-    payload = json.dumps(result, indent=2)
+    for i, r in enumerate(result.get("rows") or []):
+        cls = escape(str(r.get("status", "")))
+        observed, required = _observed(r, specs.get(r.get("id"), {}), dump)
+        cells = (("id", escape(str(r.get("id")))), ("status", cls), ("observed", observed),
+                 ("required", required), ("note", _note(r, specs.get(r.get("id"), {}), dump)))
+        rows.append(f"<tr id='row-{i}' class='{cls}'>"
+                    + "".join(f"<td data-label='{k}'>{v}</td>" for k, v in cells) + "</tr>")
+    payload = escape(json.dumps(result, indent=2))
     sections = _sections(dump)
+    title = escape(f"sim review {result.get('run_id') or ''}")
+    verdicts = _scroll("<table>" + _head("id", "status", "observed", "required", "note")
+                       + f"<tbody>{''.join(rows)}</tbody></table>", "All checks", "stack")
     return f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>sim review {result.get('run_id') or ''}</title>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title>
 <style>
-body {{ font: 14px/1.4 sans-serif; margin: 24px; background: #111; color: #eee; }}
+body {{ font: 14px/1.4 sans-serif; margin: 24px; background: #111; color: #eee; overflow-wrap: break-word; }}
 h1 {{ font-size: 20px; }}
+a {{ color: #9cf; }}
+a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {{ outline: 3px solid #fd5; outline-offset: 2px; }}
 .pass {{ color: #8d8; }} .fail {{ color: #f88; }} .skip {{ color: #aaa; }}
 table {{ border-collapse: collapse; width: 100%; }}
 td, th {{ border-bottom: 1px solid #333; padding: 6px 8px; text-align: left; vertical-align: top; }}
 tr.fail {{ background: #2a1111; }} tr.pass {{ background: #112211; }}
-.grid {{ display: flex; flex-wrap: wrap; gap: 16px; }} .sec {{ min-width: 320px; }} .sec table {{ width: auto; }}
+.scroll {{ overflow-x: auto; }}
+.kv {{ table-layout: fixed; }} .kv th {{ width: 45%; }} .kv td, .kv th {{ overflow-wrap: anywhere; }}
+.grid {{ display: flex; flex-wrap: wrap; gap: 16px; }} .sec {{ flex: 1 1 320px; min-width: 0; }}
 h3 {{ margin: 8px 0 4px; font-size: 15px; }}
-pre {{ background: #1b1b1b; padding: 12px; overflow: auto; }}
+pre {{ background: #1b1b1b; padding: 12px; overflow: auto; max-width: 100%; box-sizing: border-box; }}
+pre.cmd {{ white-space: pre-wrap; }}
+@media (max-width: 600px) {{
+  body {{ margin: 12px; }}
+  td, th {{ padding: 4px; }}
+  .stack thead {{ position: absolute; left: -9999px; }}
+  .stack table, .stack tbody, .stack tr, .stack td {{ display: block; }}
+  .stack tr {{ border-bottom: 2px solid #555; padding: 4px 0; }}
+  .stack td {{ border: 0; overflow-wrap: anywhere; }}
+  .stack td::before {{ content: attr(data-label) ": "; font-weight: bold; }}
+}}
 </style></head><body>
-<h1>Sim review — {result.get('status')} · {result.get('summary')}</h1>
-<p>run {result.get('run_id')} · build {result.get('build')} · tick {result.get('tick')} · seed {result.get('seed')}</p>
-<p>Dump is counts only. This table is the verdict. Fixture <code>*_live.json</code> files are not a run.</p>
-<table><thead><tr><th>id</th><th>status</th><th>actual</th><th>expect</th><th>note</th></tr></thead>
-<tbody>
-{''.join(rows)}
-</tbody></table>
+<h1>Sim review — {escape(str(result.get('status')))} · {escape(str(result.get('summary')))}</h1>
+<p>Dump is counts only. These checks are the verdict. Fixture <code>*_live.json</code> files are not a run.</p>
+{_failures(result, dump, specs)}
+<h2 id="replay">How to replay</h2>
+{_replay(result, dump)}
+<h2 id="checks">All checks</h2>
+{verdicts}
 {sections}
-<h2>raw</h2><pre>{payload}</pre>
+<h2 id="raw">raw</h2><details><summary>Raw result JSON</summary><pre>{payload}</pre></details>
 </body></html>
 """
 
@@ -624,7 +870,7 @@ def main(argv: list[str] | None = None) -> int:
     dump = json.loads(dump_path.read_text(encoding="utf-8"))
     result = score(dump, matrix)
     (out / "matrix.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-    (out / "dashboard.html").write_text(_html(result, dump), encoding="utf-8")
+    (out / "dashboard.html").write_text(_html(result, dump, matrix), encoding="utf-8")
     print(result["summary"])
     for row in result["rows"]:
         detail = row["note"] if row["status"] == "skip" else row.get("actual")

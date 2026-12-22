@@ -1,6 +1,7 @@
 //! Unit tests for minimap compositor (extracted from mod.rs — CLN-MOD-002).
 
-static MINIMAP_GPU_COMPOSITOR_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Serializes tests that flip the process-global `MINIMAP_GPU_SHADER_FAILED` atomic.
+static MINIMAP_SHADER_FAILED_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 use super::render_target::minimap_rgba_image;
 use crate::gui::editor::world_preview::{
@@ -100,16 +101,7 @@ fn dispatch_has_commit_tracks_stamp() {
 
 #[test]
 fn gpu_compositor_env_default_on_when_unset() {
-    let _guard = MINIMAP_GPU_COMPOSITOR_ENV_LOCK
-        .lock()
-        .expect("MINIMAP_GPU_COMPOSITOR env tests");
-    let prior = std::env::var("MINIMAP_GPU_COMPOSITOR").ok();
-    std::env::remove_var("MINIMAP_GPU_COMPOSITOR");
-    assert!(super::state::minimap_gpu_compositor_env_enabled());
-    match prior {
-        Some(v) => std::env::set_var("MINIMAP_GPU_COMPOSITOR", v),
-        None => std::env::remove_var("MINIMAP_GPU_COMPOSITOR"),
-    }
+    assert!(super::state::parse_minimap_gpu_compositor_env(None));
 }
 
 /// **GS-09** — play default is GPU composite; CpuBridge is degrade/opt-out only.
@@ -128,15 +120,11 @@ fn gs09_default_composite_path_is_gpu_compute() {
 
 #[test]
 fn gpu_compositor_env_cpu_opt_out() {
-    let _guard = MINIMAP_GPU_COMPOSITOR_ENV_LOCK
-        .lock()
-        .expect("MINIMAP_GPU_COMPOSITOR env tests");
-    let prior = std::env::var("MINIMAP_GPU_COMPOSITOR").ok();
-    std::env::set_var("MINIMAP_GPU_COMPOSITOR", "0");
-    assert!(!super::state::minimap_gpu_compositor_env_enabled());
-    match prior {
-        Some(v) => std::env::set_var("MINIMAP_GPU_COMPOSITOR", v),
-        None => std::env::remove_var("MINIMAP_GPU_COMPOSITOR"),
+    for off in ["0", "false", "FALSE", "no", "NO"] {
+        assert!(!super::state::parse_minimap_gpu_compositor_env(Some(off)));
+    }
+    for on in ["1", "true", "TRUE", "yes", "YES", ""] {
+        assert!(super::state::parse_minimap_gpu_compositor_env(Some(on)));
     }
 }
 
@@ -145,28 +133,30 @@ fn gpu_compositor_env_cpu_opt_out() {
 /// independent of the env toggle, so a lying `composite_path` witness cannot occur.
 #[test]
 fn gpu_compositor_runtime_enabled_false_on_shader_failure() {
-    let _guard = MINIMAP_GPU_COMPOSITOR_ENV_LOCK
+    let _guard = MINIMAP_SHADER_FAILED_TEST_LOCK
         .lock()
-        .expect("MINIMAP_GPU_COMPOSITOR env tests");
-    let prior = std::env::var("MINIMAP_GPU_COMPOSITOR").ok();
-    std::env::remove_var("MINIMAP_GPU_COMPOSITOR");
+        .expect("MINIMAP_GPU_SHADER_FAILED tests");
 
     let was_failed = super::diagnostics::MINIMAP_GPU_SHADER_FAILED
         .swap(false, std::sync::atomic::Ordering::Relaxed);
-    assert!(super::state::minimap_gpu_compositor_runtime_enabled());
+    // Healthy shader: runtime predicate follows the env toggle (not mutated by any test).
+    let env_enabled = super::state::minimap_gpu_compositor_env_enabled();
+    assert_eq!(
+        super::state::minimap_gpu_compositor_runtime_enabled(),
+        env_enabled
+    );
 
     super::diagnostics::MINIMAP_GPU_SHADER_FAILED
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(!super::state::minimap_gpu_compositor_runtime_enabled());
-    // env-only predicate stays true — this is exactly the mismatch RPC-0-001 fixes.
-    assert!(super::state::minimap_gpu_compositor_env_enabled());
+    // env-only predicate is unchanged — this is exactly the mismatch RPC-0-001 fixes.
+    assert_eq!(
+        super::state::minimap_gpu_compositor_env_enabled(),
+        env_enabled
+    );
 
     super::diagnostics::MINIMAP_GPU_SHADER_FAILED
         .store(was_failed, std::sync::atomic::Ordering::Relaxed);
-    match prior {
-        Some(v) => std::env::set_var("MINIMAP_GPU_COMPOSITOR", v),
-        None => std::env::remove_var("MINIMAP_GPU_COMPOSITOR"),
-    }
 }
 
 /// **RPC-0-001** — `run_minimap_compositor_pass` must flip `composite_path` to `CpuBridge`
@@ -174,11 +164,9 @@ fn gpu_compositor_runtime_enabled_false_on_shader_failure() {
 /// `sync_minimap_presentation_source` already does for `MinimapShellState`.
 #[test]
 fn composite_path_flips_to_cpu_bridge_on_shader_failure() {
-    let _guard = MINIMAP_GPU_COMPOSITOR_ENV_LOCK
+    let _guard = MINIMAP_SHADER_FAILED_TEST_LOCK
         .lock()
-        .expect("MINIMAP_GPU_COMPOSITOR env tests");
-    let prior = std::env::var("MINIMAP_GPU_COMPOSITOR").ok();
-    std::env::remove_var("MINIMAP_GPU_COMPOSITOR");
+        .expect("MINIMAP_GPU_SHADER_FAILED tests");
     let was_failed = super::diagnostics::MINIMAP_GPU_SHADER_FAILED
         .swap(true, std::sync::atomic::Ordering::Relaxed);
 
@@ -213,8 +201,4 @@ fn composite_path_flips_to_cpu_bridge_on_shader_failure() {
 
     super::diagnostics::MINIMAP_GPU_SHADER_FAILED
         .store(was_failed, std::sync::atomic::Ordering::Relaxed);
-    match prior {
-        Some(v) => std::env::set_var("MINIMAP_GPU_COMPOSITOR", v),
-        None => std::env::remove_var("MINIMAP_GPU_COMPOSITOR"),
-    }
 }

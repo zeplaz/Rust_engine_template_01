@@ -8,6 +8,16 @@ pub const PICKER_TITLE_INDUSTRY: &str = "Industry";
 pub const PICKER_TITLE_UTILITIES: &str = "Power";
 pub const PICKER_TITLE_SHAPES: &str = "Ecology";
 pub const PICKER_TITLE_DEFENSE: &str = "Defense";
+pub const PICKER_TITLE_SHOPS_LOGISTICS: &str = "Shops and logistics";
+/// Rail button text of the shops slot: its symbol, then the slot word.
+pub const RAIL_TEXT_SHOPS_LOGISTICS: &str = "⌂ Shops and logistics";
+pub const RAIL_TOOLTIP_SHOPS_LOGISTICS: &str =
+    "Shops and logistics: retail, warehouses, terminals and yards";
+pub const PICKER_LAND_TOOLS_NOTE: &str =
+    "Land tools land here: tree planting and earthworks come later.";
+pub const PICKER_SECTION_LAND: &str = "Land";
+pub const PICKER_ROW_FIREBREAK: &str = "Firebreak";
+pub const PICKER_ROW_CAPTION_FIREBREAK: &str = "Cleared fuel strip";
 
 /// Player-facing build-rail word for a tool that already exists.
 /// Letter atlas ids (RD/RL/UT/IN/CV) are not labels.
@@ -20,8 +30,27 @@ pub const fn rail_player_label(ctx: ToolContext) -> &'static str {
         ToolContext::Utilities => PICKER_TITLE_UTILITIES,
         ToolContext::Military => PICKER_TITLE_DEFENSE,
         ToolContext::Industry => PICKER_TITLE_INDUSTRY,
+        ToolContext::ShopsLogistics => PICKER_TITLE_SHOPS_LOGISTICS,
         ToolContext::Ecology => PICKER_TITLE_SHAPES,
         ToolContext::Civil => PICKER_TITLE_ZONE,
+    }
+}
+
+/// Text painted on a rail button: the slot word, with its symbol where the slot has one.
+#[must_use]
+pub const fn rail_slot_text(ctx: ToolContext) -> &'static str {
+    match ctx {
+        ToolContext::ShopsLogistics => RAIL_TEXT_SHOPS_LOGISTICS,
+        _ => rail_player_label(ctx),
+    }
+}
+
+/// Hover text of a rail button, for slots whose word needs spelling out.
+#[must_use]
+pub const fn rail_slot_tooltip(ctx: ToolContext) -> Option<&'static str> {
+    match ctx {
+        ToolContext::ShopsLogistics => Some(RAIL_TOOLTIP_SHOPS_LOGISTICS),
+        _ => None,
     }
 }
 
@@ -199,6 +228,10 @@ mod place_feel_tests {
         assert_eq!(rail_player_label(ToolContext::Civil), "Zones");
         assert_eq!(rail_player_label(ToolContext::Military), "Defense");
         assert_eq!(rail_player_label(ToolContext::Ecology), "Ecology");
+        assert_eq!(rail_player_label(ToolContext::ShopsLogistics), "Shops and logistics");
+        assert_eq!(rail_slot_text(ToolContext::ShopsLogistics), "⌂ Shops and logistics");
+        assert_eq!(rail_slot_text(ToolContext::Ecology), "Ecology");
+        assert!(rail_slot_tooltip(ToolContext::ShopsLogistics).is_some_and(|t| t.contains("warehouses")));
         assert!(!rail_player_label(ToolContext::Roads).chars().all(|c| c.is_ascii_uppercase()));
     }
 }

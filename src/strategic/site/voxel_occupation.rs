@@ -52,11 +52,16 @@ impl VoxelOccupationConfig {
     /// Product Default **on** (OCC-P5); env may force either flag off.
     #[must_use]
     pub fn from_env() -> Self {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// CQ-22: [`Self::from_env`] with the variable read injected (tests must not `set_var`).
+    fn from_lookup(read: impl Fn(&str) -> Option<String>) -> Self {
         let mut cfg = Self::default();
-        if env_flag_force_off(VOXEL_OCCUPATION_MIRROR_ENV) {
+        if env_value_forces_off(read(VOXEL_OCCUPATION_MIRROR_ENV).as_deref()) {
             cfg.derived_mirror_enabled = false;
         }
-        if env_flag_force_off(VOXEL_OCCUPATION_COMMIT_ENV) {
+        if env_value_forces_off(read(VOXEL_OCCUPATION_COMMIT_ENV).as_deref()) {
             cfg.commit_authority_enabled = false;
         }
         cfg
@@ -66,10 +71,14 @@ impl VoxelOccupationConfig {
 /// Explicit kill-switch after Default-on (mirror / commit authority).
 #[must_use]
 pub fn env_flag_force_off(key: &str) -> bool {
-    match std::env::var(key) {
-        Ok(v) if matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no") => true,
-        _ => false,
-    }
+    env_value_forces_off(std::env::var(key).ok().as_deref())
+}
+
+/// CQ-22: pure parse for kill-switch env values (tests must not `set_var`).
+fn env_value_forces_off(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no")
+    })
 }
 
 /// Stacked occupancy at a world XY column (Z layers capped per product rule at P1+).
@@ -460,23 +469,38 @@ mod tests {
 
     #[test]
     fn voxel_occupation_from_env_defaults_on_without_env() {
-        // Ensure clean env for this process slice (tests may inherit operator vars).
-        std::env::remove_var(VOXEL_OCCUPATION_MIRROR_ENV);
-        std::env::remove_var(VOXEL_OCCUPATION_COMMIT_ENV);
-        let cfg = VoxelOccupationConfig::from_env();
+        let cfg = VoxelOccupationConfig::from_lookup(|_| None);
         assert!(cfg.derived_mirror_enabled);
         assert!(cfg.commit_authority_enabled);
     }
 
     #[test]
     fn voxel_occupation_from_env_force_off() {
-        std::env::set_var(VOXEL_OCCUPATION_MIRROR_ENV, "0");
-        std::env::set_var(VOXEL_OCCUPATION_COMMIT_ENV, "off");
-        let cfg = VoxelOccupationConfig::from_env();
+        let cfg = VoxelOccupationConfig::from_lookup(|key| match key {
+            VOXEL_OCCUPATION_MIRROR_ENV => Some("0".to_string()),
+            VOXEL_OCCUPATION_COMMIT_ENV => Some("off".to_string()),
+            _ => None,
+        });
         assert!(!cfg.derived_mirror_enabled);
         assert!(!cfg.commit_authority_enabled);
-        std::env::remove_var(VOXEL_OCCUPATION_MIRROR_ENV);
-        std::env::remove_var(VOXEL_OCCUPATION_COMMIT_ENV);
+    }
+
+    #[test]
+    fn voxel_occupation_env_keys_force_off_independently() {
+        let mirror_off = VoxelOccupationConfig::from_lookup(|key| {
+            (key == VOXEL_OCCUPATION_MIRROR_ENV).then(|| "FALSE".to_string())
+        });
+        assert!(!mirror_off.derived_mirror_enabled);
+        assert!(mirror_off.commit_authority_enabled);
+
+        let commit_off = VoxelOccupationConfig::from_lookup(|key| {
+            (key == VOXEL_OCCUPATION_COMMIT_ENV).then(|| "no".to_string())
+        });
+        assert!(commit_off.derived_mirror_enabled);
+        assert!(!commit_off.commit_authority_enabled);
+
+        assert!(!env_value_forces_off(Some("1")));
+        assert!(!env_value_forces_off(Some("")));
     }
 
     #[test]

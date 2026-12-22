@@ -102,7 +102,7 @@ impl ToolContext {
             ToolContext::Rail | ToolContext::Roads => SiteArchetype::RailDepot,
             ToolContext::Utilities => SiteArchetype::WaterPlant,
             ToolContext::Military => SiteArchetype::MilitaryBase,
-            ToolContext::Industry => SiteArchetype::Factory,
+            ToolContext::Industry | ToolContext::ShopsLogistics => SiteArchetype::Factory,
             ToolContext::Ecology | ToolContext::Civil => SiteArchetype::CivilHousing,
             ToolContext::None => SiteArchetype::Factory,
         }

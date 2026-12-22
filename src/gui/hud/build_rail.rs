@@ -50,6 +50,18 @@ pub fn build_rail_slot_step_px() -> f32 {
     BUILD_RAIL_SLOT_MIN_H_PX + BUILD_RAIL_SLOT_PAD_Y_PX * 2.0 + BUILD_RAIL_ROW_GAP_PX
 }
 
+/// Rail slots, top to bottom. The HUD spawns them in this order and anchors follow it.
+pub const BUILD_RAIL_SLOTS: [ToolContext; 8] = [
+    ToolContext::Roads,
+    ToolContext::Rail,
+    ToolContext::Utilities,
+    ToolContext::Military,
+    ToolContext::Industry,
+    ToolContext::ShopsLogistics,
+    ToolContext::Ecology,
+    ToolContext::Civil,
+];
+
 /// Screen anchor for an egui sheet beside the Bevy build rail (logical px).
 #[must_use]
 pub fn build_rail_slot_anchor_xy(slot: ToolContext, left_stack_collapsed: bool) -> bevy::prelude::Vec2 {
@@ -61,8 +73,9 @@ pub fn build_rail_slot_anchor_xy(slot: ToolContext, left_stack_collapsed: bool) 
         ToolContext::Utilities => 2,
         ToolContext::Military => 3,
         ToolContext::Industry => 4,
-        ToolContext::Ecology => 5,
-        ToolContext::Civil => 6,
+        ToolContext::ShopsLogistics => 5,
+        ToolContext::Ecology => 6,
+        ToolContext::Civil => 7,
         ToolContext::None => 0,
     };
     let _ = left_stack_collapsed;
@@ -216,7 +229,7 @@ fn sync_build_rail_from_strip_system(
             *border = next_border;
         }
         let icon_tint = build_rail_icon_tint(&palette, interaction, selected);
-        let word = crate::gui::hud::sim_hud_copy::rail_player_label(slot.0);
+        let word = crate::gui::hud::sim_hud_copy::rail_slot_text(slot.0);
         let next_color = TextColor(icon_tint);
         for child in children.iter() {
             if let Ok((mut text, mut color, mut vis)) = labels.get_mut(child) {
@@ -295,6 +308,15 @@ mod tests {
         assert_eq!(gold, palette.bevy_accent_gold());
         let subtle = build_rail_slot_border_color(&palette, &DeprecatedInteraction::None, false);
         assert_eq!(subtle, palette.bevy_border_subtle());
+    }
+
+    #[test]
+    fn rail_slot_anchors_stay_in_spawn_order() {
+        assert_eq!(BUILD_RAIL_SLOTS.len(), 8);
+        let ys: Vec<f32> = BUILD_RAIL_SLOTS.iter().map(|s| build_rail_slot_anchor_y(*s)).collect();
+        for pair in ys.windows(2) {
+            assert!((pair[1] - pair[0] - build_rail_slot_step_px()).abs() < 1e-3, "{ys:?}");
+        }
     }
 
     #[test]

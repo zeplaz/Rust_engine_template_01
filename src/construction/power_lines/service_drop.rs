@@ -496,4 +496,89 @@ mod tests {
         p.catalog_id = None;
         assert!(site_takes_service_drop(&p, None));
     }
+
+    /// The plan for the factory with a lone transformer yard in the metre cell `key` names.
+    fn plan_to_yard(key: &str) -> ServiceDropPlan {
+        let (lo, hi) = footprint_box_m(ORIGIN, FP);
+        plan_service_drop(lo, hi, &graph_of(&snapshot(&[], &[key])))
+    }
+
+    #[test]
+    fn cutoff_is_500_m_from_the_footprint_edge_on_one_axis() {
+        // East edge x = 864: cell centres 1363.5 / 1364.5 are 499.5 / 500.5 m out.
+        assert_eq!(
+            plan_to_yard("xfmr_1363_820"),
+            ServiceDropPlan::Route {
+                from: Vec2::new(1363.5, 820.5),
+                to: Vec2::new(864.5, 820.5),
+                source: ServiceDropSource::Transformer,
+            }
+        );
+        assert_eq!(plan_to_yard("xfmr_1364_820"), ServiceDropPlan::NoLvSource);
+    }
+
+    #[test]
+    fn cutoff_is_euclidean_from_the_footprint_corner() {
+        // Corner (864, 848). 353.5 m on both axes is 499.92 m straight (707 m summed, 539 m
+        // from the box centre); 354.5 m on both is 501.34 m, though each axis is under 500.
+        assert_eq!(
+            plan_to_yard("xfmr_1217_1201"),
+            ServiceDropPlan::Route {
+                from: Vec2::new(1217.5, 1201.5),
+                to: Vec2::new(864.5, 848.5),
+                source: ServiceDropSource::Transformer,
+            }
+        );
+        assert_eq!(plan_to_yard("xfmr_1218_1202"), ServiceDropPlan::NoLvSource);
+    }
+
+    #[test]
+    fn cutoff_applies_to_the_nearest_mid_span_point() {
+        // A north-south LV line east of the factory. Its end poles are over 500 m away
+        // (537 m and more), so only the span beside the footprint can be in reach.
+        let (lo, hi) = footprint_box_m(ORIGIN, FP);
+        let near = graph_of(&snapshot(&[("pwr_1363_600", "pwr_1363_1100", VoltageClass::Low)], &[]));
+        let ServiceDropPlan::Route { from, to, source } = plan_service_drop(lo, hi, &near) else {
+            panic!("expected a tee at 499.5 m");
+        };
+        assert_eq!(source, ServiceDropSource::LvTee);
+        assert!((from.x - 1363.5).abs() < 1e-3 && (800.0..=848.0).contains(&from.y), "{from}");
+        assert!((to.x - 864.5).abs() < 1e-3 && (800.0..=848.0).contains(&to.y), "east edge: {to}");
+        let far = graph_of(&snapshot(&[("pwr_1364_600", "pwr_1364_1100", VoltageClass::Low)], &[]));
+        assert_eq!(plan_service_drop(lo, hi, &far), ServiceDropPlan::NoLvSource);
+    }
+
+    #[test]
+    fn cutoff_holds_for_a_line_committed_in_map_tiles() {
+        // The draw tool commits tile points; the planner reads metre keys.
+        let plan_after_commit = |pole_x_m: f32| {
+            let tile = |x_m: f32| Vec3::new(x_m / TILE_METRES_GAMEPLAY, 0.0, 820.5 / TILE_METRES_GAMEPLAY);
+            let mut placement = ActivePowerLinePlacement::default();
+            placement.generated_segments.push(PowerLineSegmentPreview {
+                start: tile(pole_x_m),
+                end: tile(1500.5),
+                valid: true,
+            });
+            let mut snap = snapshot(&[], &[]);
+            let mut graph = graph_of(&snap);
+            super::super::commit::commit_power_line_to_utility_graph(
+                &mut placement,
+                &mut snap,
+                &mut graph,
+                VoltageClass::Low,
+            );
+            assert_eq!(snap.edges.len(), 1, "{:?}", snap.edges);
+            let (lo, hi) = footprint_box_m(ORIGIN, FP);
+            plan_service_drop(lo, hi, &graph)
+        };
+        assert_eq!(
+            plan_after_commit(1363.5),
+            ServiceDropPlan::Route {
+                from: Vec2::new(1363.5, 820.5),
+                to: Vec2::new(864.5, 820.5),
+                source: ServiceDropSource::LvPole,
+            }
+        );
+        assert_eq!(plan_after_commit(1364.5), ServiceDropPlan::NoLvSource);
+    }
 }

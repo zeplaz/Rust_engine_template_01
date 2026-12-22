@@ -40,6 +40,7 @@ pub mod minimap_window;
 pub mod minimap_markers;
 pub mod build_rail;
 pub mod context_tray;
+pub mod event_log_panel;
 pub mod blocked_haul;
 pub mod air_defense_hud;
 pub mod air_defense_site_card;

@@ -112,10 +112,13 @@ impl Endpoints<'_> {
     }
 }
 
-fn unique_access_index(path: &[Vec2], a: Vec2, b: Vec2) -> Option<usize> {
+/// Where an authored connector stretch sits in its access path. A stretch the path no longer has
+/// is an access change; one it repeats cannot say which pass the truck is on.
+fn unique_access_index(path: &[Vec2], a: Vec2, b: Vec2) -> Result<usize, SuffixFailure> {
     let mut matches = path.windows(2).enumerate().filter(|(_, w)| w[0] == a && w[1] == b);
-    let first = matches.next()?.0;
-    matches.next().is_none().then_some(first)
+    let first = matches.next().ok_or(SuffixFailure::MissingAccess)?.0;
+    if matches.next().is_some() { return Err(SuffixFailure::UnknownProvenance); }
+    Ok(first)
 }
 
 /// Validate full provenance rather than treating a reachable forward endpoint as proof that the
@@ -127,7 +130,7 @@ fn span_cap(planner: &TruckLegPlanner, span: &RoadSpan, endpoints: Endpoints<'_>
     let (a, b) = span_ends(span);
     let field = planner.offroad.as_deref().filter(|f| !f.is_empty())?;
     if let RoadSpan::Access { site, entering, .. } = span {
-        unique_access_index(&endpoints.path(*site, *entering)?, a, b)?;
+        unique_access_index(&endpoints.path(*site, *entering)?, a, b).ok()?;
     }
     if !cells_open(a, b, |p| field.mul_at(p) > 0.0 && !planner.roads.tile_hard_blocked(p)) {
         return None;
@@ -198,6 +201,17 @@ fn build_candidate(
     if !geometry_matches(a, b, occupied, trip.is_suffix && key.segment == 0) {
         return Err(SuffixFailure::UnknownProvenance);
     }
+    // Prove where an authored connector is before judging whether it is open: a changed or
+    // repeated path must not be reported to the player as a closed road.
+    let connector = match occupied {
+        RoadSpan::Access { site, entering, .. } => {
+            let path = ep.path(*site, *entering).ok_or(SuffixFailure::MissingAccess)?;
+            let (start, end) = span_ends(occupied);
+            let index = unique_access_index(&path, start, end)?;
+            Some((path[index + 1..].to_vec(), *site, *entering))
+        }
+        _ => None,
+    };
     let cap = span_cap(planner, occupied, ep).ok_or(SuffixFailure::BlockedOccupied)?;
     let mut route = TruckRoute { points: vec![origin], caps_mps: vec![], provenance: vec![] };
     if origin != b {
@@ -210,14 +224,10 @@ fn build_candidate(
     let mut from = b;
     let mut on_arrival = false;
     let speed = crate::infrastructure::road_tier_table().offroad_speed_mps();
-    if let RoadSpan::Access { site, entering, .. } = occupied {
-        let path = ep.path(*site, *entering).ok_or(SuffixFailure::MissingAccess)?;
-        let (start, end) = span_ends(occupied);
-        let index = unique_access_index(&path, start, end).ok_or(SuffixFailure::MissingAccess)?;
-        let remaining = path[index + 1..].to_vec();
+    if let Some((remaining, site, entering)) = connector {
         from = *remaining.last().ok_or(SuffixFailure::MissingAccess)?;
-        append_route(&mut route, access_route(remaining, speed, SiteId(*site), *entering));
-        on_arrival = *entering;
+        append_route(&mut route, access_route(remaining, speed, SiteId(site), entering));
+        on_arrival = entering;
     }
     if !on_arrival {
         let goal = ep.access[1].map_or(ep.unload[1], |p| p[0]);

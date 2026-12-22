@@ -17,7 +17,6 @@ use crate::engine::BaseState;
 use crate::strategic::{
     ActiveMissions, NarrativeObservationBus, OperationalTheaterSummary,
 };
-use crate::construction::ToolContext;
 use crate::gui::hud::{
     BuildRailRoot, BuildRailToolLabel,
     BuildRailToolSlot, ContextTrayBodyLine, ContextTrayBodyRoot,
@@ -822,16 +821,8 @@ fn spawn_simulation_command_shell(
                             Name::new("build_rail"),
                         ))
                         .with_children(|rail| {
-                            for tool in [
-                                ToolContext::Roads,
-                                ToolContext::Rail,
-                                ToolContext::Utilities,
-                                ToolContext::Military,
-                                ToolContext::Industry,
-                                ToolContext::Ecology,
-                                ToolContext::Civil,
-                            ] {
-                                rail.spawn((
+                            for tool in crate::gui::hud::build_rail::BUILD_RAIL_SLOTS {
+                                let mut slot = rail.spawn((
                                     Button,
                                     Node {
                                         width: Val::Percent(100.0),
@@ -863,11 +854,11 @@ fn spawn_simulation_command_shell(
                                     BackgroundColor(palette.bevy_hud_panel_fill().with_alpha(0.78)),
                                     BorderColor::all(palette.bevy_border_subtle()),
                                     BuildRailToolSlot(tool),
-                                ))
-                                .with_children(|b| {
+                                ));
+                                slot.with_children(|b| {
                                     b.spawn((
                                         Text::new(
-                                            crate::gui::hud::sim_hud_copy::rail_player_label(tool),
+                                            crate::gui::hud::sim_hud_copy::rail_slot_text(tool),
                                         ),
                                         TextFont::from_font_size(
                                             crate::gui::style::UiSpacing::TYPE_SMALL,
@@ -879,6 +870,9 @@ fn spawn_simulation_command_shell(
                                         BuildRailToolLabel,
                                     ));
                                 });
+                                if let Some(tip) = crate::gui::hud::sim_hud_copy::rail_slot_tooltip(tool) {
+                                    slot.insert(crate::gui::style::widgets::UiTooltip(tip.to_string()));
+                                }
                             }
                         });
 

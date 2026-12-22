@@ -2249,33 +2249,36 @@ fn strip_road_trip_field(ron: &str, name: &str) -> String {
     panic!("unterminated field {name}");
 }
 
+const ORIGINAL_ROADS: [(u64, &str, &str); 3] =
+    [(1, "t4_10", "t10_10"), (2, "t10_10", "t16_10"), (3, "t16_10", "t22_10")];
+/// Edges 1 and 2 stay; only the road ahead of a truck on edge 2 is rebuilt.
+const CHANGED_ROADS: [(u64, &str, &str); 4] = [(1, "t4_10", "t10_10"), (2, "t10_10", "t16_10"),
+    (4, "t16_10", "t19_13"), (5, "t19_13", "t22_10")];
+
+fn road_directory(edges: &[(u64, &str, &str)]) -> crate::systems::transport::TransportEdgeDirectory {
+    use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId, TransportEdgeMeta};
+    let mut directory = TransportEdgeDirectory::default();
+    for &(id, head, tail) in edges {
+        directory.by_edge.insert(TransportEdgeId(id), TransportEdgeMeta {
+            profile: "default_road".into(),
+            head_key: head.into(),
+            tail_key: tail.into(),
+            ..Default::default()
+        });
+    }
+    directory
+}
+
 #[test]
 fn managed_road_old_save_without_provenance_holds_changed_route_and_resumes_identical() {
     use super::persistence::{LOGISTICS_ORDERS_SAVE_SCHEMA, logistics_orders_save_from_ron, logistics_orders_save_to_ron};
     use super::suffix::SuffixFailure;
     use crate::economy::logistics::routes::RoadSpan;
-    use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId, TransportEdgeMeta};
+    use crate::systems::transport::TransportEdgeId;
     use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
 
-    let directory = |edges: &[(u64, &str, &str)]| {
-        let mut directory = TransportEdgeDirectory::default();
-        for &(id, head, tail) in edges {
-            directory.by_edge.insert(TransportEdgeId(id), TransportEdgeMeta {
-                profile: "default_road".into(),
-                head_key: head.into(),
-                tail_key: tail.into(),
-                ..Default::default()
-            });
-        }
-        directory
-    };
-    let original = [(1, "t4_10", "t10_10"), (2, "t10_10", "t16_10"), (3, "t16_10", "t22_10")];
-    // The occupied road stays; only the road ahead of the truck is rebuilt.
-    let changed = [(1, "t4_10", "t10_10"), (2, "t10_10", "t16_10"),
-        (4, "t16_10", "t19_13"), (5, "t19_13", "t22_10")];
-
     let (mut app, vehicle, order) = provenance_app();
-    app.insert_resource(directory(&original));
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
     for _ in 0..100 {
         provenance_frame(&mut app);
         if provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(|t|
@@ -2302,7 +2305,7 @@ fn managed_road_old_save_without_provenance_holds_changed_route_and_resumes_iden
         install_logistics_orders_save(&mut res, &mut registry, &mut mirror, loaded, true).unwrap();
     });
     place_provenance_sites(&mut app);
-    app.insert_resource(directory(&changed));
+    app.insert_resource(road_directory(&CHANGED_ROADS));
 
     for _ in 0..40 {
         provenance_frame(&mut app);
@@ -2330,7 +2333,7 @@ fn managed_road_old_save_without_provenance_holds_changed_route_and_resumes_iden
     assert!(held.is_held());
     assert_eq!(held.hold_reason, Some(SuffixFailure::UnknownProvenance));
 
-    app.insert_resource(directory(&original));
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
     let mut previous = bevy::math::Vec2::from_array(trip.confirmed_pose_m());
     for _ in 0..200 {
         if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
@@ -2353,17 +2356,9 @@ fn managed_road_old_save_without_provenance_holds_changed_route_and_resumes_iden
     assert_eq!(sim.stock.get(DEPOT, &cement()).reserved_out, 0);
 }
 
-/// An authored connector is named only by site, direction and directed endpoints, so a track that
-/// repeats the occupied stretch cannot say which pass the truck is on.
-#[test]
-fn managed_road_authored_connector_repeating_occupied_span_holds_unproven() {
-    use super::suffix::SuffixFailure;
-    use crate::construction::site_staging::SiteAccessTrack;
+fn authored_provenance_doors() -> crate::construction::studio_entrance::SiteEntrances {
     use crate::construction::studio_entrance::DoorLayout;
-    use crate::economy::logistics::routes::RoadSpan;
     use crate::strategic::{BuildSiteTile, FootprintTiles};
-    use bevy::math::Vec2;
-
     let layout = DoorLayout::parse(serde_json::json!({
         "width": 7, "depth": 9,
         "cells": [{"x": 2, "y": 3}, {"x": 2, "y": 4}, {"x": 4, "y": 8}, {"x": 5, "y": 8}],
@@ -2389,9 +2384,21 @@ fn managed_road_authored_connector_repeating_occupied_span_holds_unproven() {
         }
     }))
     .unwrap();
-    let doors = || layout
+    layout
         .placed(BuildSiteTile { x: 24, z: 10 }, FootprintTiles { width: 2, depth: 3 }, 0, false)
-        .unwrap();
+        .unwrap()
+}
+
+/// An authored connector is named only by site, direction and directed endpoints, so a track that
+/// repeats the occupied stretch cannot say which pass the truck is on.
+#[test]
+fn managed_road_authored_connector_repeating_occupied_span_holds_unproven() {
+    use super::suffix::SuffixFailure;
+    use crate::construction::site_staging::SiteAccessTrack;
+    use crate::economy::logistics::routes::RoadSpan;
+    use bevy::math::Vec2;
+
+    let doors = authored_provenance_doors;
 
     let p: [Vec2; 4] = [10.5, 14.5, 18.5, 22.5].map(|x| Vec2::new(x, 10.5));
     let track = |waypoints: Vec<Vec2>| SiteAccessTrack { waypoints, ..Default::default() };
@@ -2430,8 +2437,9 @@ fn managed_road_authored_connector_repeating_occupied_span_holds_unproven() {
             }
             let result = &app.world().resource::<SiteLegRouteBook>().suffix_results[&vehicle];
             assert!(result.route.is_none());
-            assert!(matches!(result.failure,
-                Some(SuffixFailure::UnknownProvenance | SuffixFailure::BlockedOccupied)));
+            assert_eq!(result.failure, Some(SuffixFailure::UnknownProvenance));
+            let held = provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().unwrap();
+            assert_eq!(held.hold_reason, Some(SuffixFailure::UnknownProvenance));
         } else {
             let mut accepted = false;
             for _ in 0..300 {
@@ -2444,4 +2452,420 @@ fn managed_road_authored_connector_repeating_occupied_span_holds_unproven() {
             assert_eq!(provenance_sim(&app).orders[&order].stats.delivered, 10);
         }
     }
+}
+
+// ── Suffix results: caching, invalidation and positional readers ────────────────
+
+/// Close or open one off-road tile the way the speed field publishes a wall change.
+fn set_provenance_wall(app: &mut bevy::app::App, tile: bevy::math::IVec2, closed: bool) {
+    let mut field = app.world_mut().resource_mut::<crate::systems::navigation::offroad_speed::OffroadSpeedField>();
+    let index = (tile.y * field.width as i32 + tile.x) as usize;
+    field.mul[index] = if closed { 0.0 } else { 1.0 };
+    field.wall_revision += 1;
+}
+
+/// Revision of the vehicle's cached suffix result and the planner's published-work counter.
+fn suffix_work(app: &bevy::app::App, vehicle: VehicleId) -> (u64, u64) {
+    let book = app.world().resource::<SiteLegRouteBook>();
+    (book.suffix_results[&vehicle].revision, book.revision)
+}
+
+/// Run past the pair re-plan that precedes a suffix attempt, then require the truck to stay held
+/// for `reason` with one cached result and no further planner work.
+fn assert_cached_hold(
+    app: &mut bevy::app::App,
+    vehicle: VehicleId,
+    reason: super::suffix::SuffixFailure,
+    pose: [f32; 2],
+) -> u64 {
+    for _ in 0..5 { provenance_frame(app); }
+    let cached = suffix_work(app, vehicle);
+    for _ in 0..30 {
+        provenance_frame(app);
+        assert_eq!(suffix_work(app, vehicle), cached, "a failure is not re-planned until something changes");
+        let held = provenance_sim(app).vehicles[&vehicle].road_trip.as_ref().unwrap();
+        assert!(held.is_held());
+        assert_eq!(held.hold_reason, Some(reason));
+        assert_eq!(held.confirmed_pose_m(), pose);
+    }
+    cached.0
+}
+
+#[test]
+fn managed_road_closed_offroad_span_stays_cached_until_a_wall_changes() {
+    use super::suffix::SuffixFailure;
+    use crate::economy::logistics::routes::RoadSpan;
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::{IVec2, Vec2};
+
+    let (mut app, vehicle, order) = provenance_app();
+    for _ in 0..100 {
+        provenance_frame(&mut app);
+        if provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(|t|
+            t.pair() == (DEPOT, SITE) && t.confirmed_pose_m()[0] > 5.0 * M) { break; }
+    }
+    let trip = provenance_sim(&app).vehicles[&vehicle].road_trip.clone().expect("loaded off-road trip");
+    assert!(matches!(trip.provenance.get(trip.segment), Some(RoadSpan::Offroad { .. })));
+    let pose = Vec2::from_array(trip.confirmed_pose_m());
+    let end = Vec2::from_array(trip.points_m[trip.segment + 1]);
+    assert!(pose.distance(end) > 4.0 * M, "need open span ahead to close");
+    let wall = (pose.lerp(end, 0.5) / M).floor().as_ivec2();
+
+    set_provenance_wall(&mut app, wall, true);
+    let first = assert_cached_hold(&mut app, vehicle, SuffixFailure::BlockedOccupied, trip.confirmed_pose_m());
+    // A wall change elsewhere is a new hard state: tried again, with the same answer.
+    set_provenance_wall(&mut app, IVec2::new(5, 2), true);
+    let second = assert_cached_hold(&mut app, vehicle, SuffixFailure::BlockedOccupied, trip.confirmed_pose_m());
+    assert!(second > first);
+
+    set_provenance_wall(&mut app, wall, false);
+    for _ in 0..300 {
+        if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
+        provenance_frame(&mut app);
+    }
+    assert_eq!(provenance_sim(&app).orders[&order].stats.delivered, 10);
+    assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()).inbound, 0);
+}
+
+#[test]
+fn managed_road_authored_access_change_invalidates_cached_suffix_results() {
+    use super::suffix::SuffixFailure;
+    use crate::construction::site_staging::SiteAccessTrack;
+    use crate::economy::logistics::routes::RoadSpan;
+    use bevy::math::Vec2;
+
+    let p: [Vec2; 4] = [10.5, 14.5, 18.5, 22.5].map(|x| Vec2::new(x, 10.5));
+    let detour = Vec2::new(20.5, 12.5);
+    let track = |waypoints: Vec<Vec2>| SiteAccessTrack { waypoints, ..Default::default() };
+    let twice = |bend: Vec2| track(vec![p[0], p[1], p[2], p[1], p[2], bend, p[3]]);
+    let once = || track(vec![p[0], p[1], p[2], detour, p[3]]);
+    // The occupied p1→p2 stretch is gone.
+    let without = || track(vec![p[0], p[1], detour, p[3]]);
+
+    let (mut app, vehicle, order) = provenance_app();
+    let site = app.world_mut()
+        .spawn((authored_provenance_doors(), track(p.to_vec())))
+        .id();
+    app.world_mut().resource_mut::<LogisticsSiteRegistry>().entity_of.insert(SITE, site);
+    let on_span = |t: &RoadTrip| matches!(t.provenance.get(t.segment),
+        Some(RoadSpan::Access { site, entering: true, from, .. }) if *site == SITE.0 && *from == p[1].to_array());
+    for _ in 0..300 {
+        provenance_frame(&mut app);
+        if provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(on_span) { break; }
+    }
+    let trip = provenance_sim(&app).vehicles[&vehicle].road_trip.clone().expect("accepted trip");
+    assert!(on_span(&trip), "truck must be on the authored connector");
+    let pose = trip.confirmed_pose_m();
+
+    app.world_mut().entity_mut(site).insert(twice(detour));
+    let repeated = assert_cached_hold(&mut app, vehicle, SuffixFailure::UnknownProvenance, pose);
+    app.world_mut().entity_mut(site).insert(without());
+    let missing = assert_cached_hold(&mut app, vehicle, SuffixFailure::MissingAccess, pose);
+    assert!(missing > repeated);
+    app.world_mut().entity_mut(site).insert(twice(Vec2::new(20.5, 8.5)));
+    let repeated_again = assert_cached_hold(&mut app, vehicle, SuffixFailure::UnknownProvenance, pose);
+    assert!(repeated_again > missing);
+
+    app.world_mut().entity_mut(site).insert(once());
+    for _ in 0..10 {
+        provenance_frame(&mut app);
+        if provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(|t| t.is_suffix) { break; }
+    }
+    let accepted = provenance_sim(&app).vehicles[&vehicle].road_trip.clone().unwrap();
+    assert!(accepted.is_suffix && !accepted.is_held());
+    assert_eq!(accepted.points_m[0], pose);
+    assert!(on_span(&accepted), "still on the connector");
+
+    // An accepted continuation loses its clearance when the access under it changes.
+    app.world_mut().entity_mut(site).insert(without());
+    assert_cached_hold(&mut app, vehicle, SuffixFailure::MissingAccess, accepted.confirmed_pose_m());
+    app.world_mut().entity_mut(site).insert(once());
+    for _ in 0..300 {
+        if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
+        provenance_frame(&mut app);
+    }
+    assert_eq!(provenance_sim(&app).orders[&order].stats.delivered, 10);
+    assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()).inbound, 0);
+}
+
+#[test]
+fn managed_road_adopted_suffix_is_the_position_every_reader_sees() {
+    use crate::economy::logistics::routes::RoadSpan;
+    use crate::entities::components::Waypoints;
+    use crate::systems::navigation::{
+        TruckMotionLeg, point_along_polyline, sync_truck_motion_waypoints_system,
+    };
+    use crate::systems::transport::TransportEdgeId;
+    use bevy::math::Vec2;
+    use bevy::prelude::*;
+
+    let (mut app, vehicle, order) = provenance_app();
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
+    app.add_systems(
+        Update,
+        sync_truck_motion_waypoints_system.after(super::plugin::step_logistics_orders_system),
+    );
+    let proxy = app.world_mut()
+        .spawn((TruckMotionLeg::new(vehicle), Waypoints { points: vec![], current_waypoint_index: 0 }))
+        .id();
+    for _ in 0..100 {
+        provenance_frame(&mut app);
+        if provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(|t|
+            matches!(t.provenance.get(t.segment), Some(RoadSpan::Edge { id: TransportEdgeId(2), .. }))) { break; }
+    }
+    let before = provenance_sim(&app).vehicles[&vehicle].road_trip.clone().expect("accepted trip");
+    assert!(matches!(before.provenance.get(before.segment), Some(RoadSpan::Edge { id: TransportEdgeId(2), .. })));
+    app.insert_resource(road_directory(&CHANGED_ROADS));
+
+    let speed = provenance_sim(&app).vehicles[&vehicle].speed_mps;
+    let mut previous = Vec2::from_array(before.confirmed_pose_m());
+    let mut suffix_frames = 0;
+    for _ in 0..300 {
+        if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
+        provenance_frame(&mut app);
+        let v = &provenance_sim(&app).vehicles[&vehicle];
+        // Unloading has no trip; keep running until the delivery is booked.
+        let Some(trip) = v.road_trip.as_ref() else { continue; };
+        let pose = Vec2::from_array(trip.confirmed_pose_m());
+        assert!(pose.distance(previous) <= speed + 0.02, "jumped from {previous:?} to {pose:?}");
+        previous = pose;
+        if !trip.is_suffix { continue; }
+        if suffix_frames == 0 {
+            assert_eq!(trip.points_m[0], before.confirmed_pose_m(), "starts at the confirmed pose");
+        }
+        suffix_frames += 1;
+
+        let registry = app.world().resource::<LogisticsSiteRegistry>();
+        let book = app.world().resource::<SiteLegRouteBook>();
+        assert_eq!(super::vehicle_fire::travel_xz(v, registry), Some(pose), "damage reader");
+        assert_eq!(super::stuck_watchdog::vehicle_trip_position_m(v, Some(book), registry), Some(pose),
+            "watchdog reader");
+
+        let leg = app.world().get::<TruckMotionLeg>(proxy).unwrap();
+        let waypoints = app.world().get::<Waypoints>(proxy).unwrap();
+        assert_eq!(waypoints.points, trip.points_m.iter().copied().map(Vec2::from_array).collect::<Vec<_>>());
+        assert_eq!(leg.draw_fraction, trip.fraction());
+        let (drawn, _) = point_along_polyline(&waypoints.points, leg.draw_fraction).unwrap();
+        assert!(drawn.distance(pose) < 0.01, "proxy {drawn:?} vs confirmed {pose:?}");
+        assert!(trip.cumulative_driven_m() > trip.driven_m);
+        assert!(f64::from(leg.draw_fraction) < trip.cumulative_driven_m() / trip.length_m,
+            "proxy must use the local fraction");
+    }
+    assert!(suffix_frames > 3, "suffix must be adopted and driven");
+    assert_eq!(provenance_sim(&app).orders[&order].stats.delivered, 10);
+    assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()).inbound, 0);
+}
+
+// ── Suffix recovery: no route, pause, several due ticks, repeated reroutes ──────
+
+/// Drive until the loaded truck is on road edge 2, the stretch every road change here keeps.
+fn drive_to_edge_two(app: &mut bevy::app::App, vehicle: VehicleId) -> RoadTrip {
+    use crate::economy::logistics::routes::RoadSpan;
+    use crate::systems::transport::TransportEdgeId;
+    let on_two = |t: &RoadTrip| matches!(t.provenance.get(t.segment),
+        Some(RoadSpan::Edge { id: TransportEdgeId(2), .. }));
+    for _ in 0..100 {
+        provenance_frame(app);
+        if provenance_sim(app).vehicles[&vehicle].road_trip.as_ref().is_some_and(on_two) { break; }
+    }
+    let trip = provenance_sim(app).vehicles[&vehicle].road_trip.clone().expect("accepted trip");
+    assert!(on_two(&trip), "truck must be on edge 2");
+    trip
+}
+
+/// One frame carrying `due` order ticks, as the step clock publishes them (0 while paused).
+fn provenance_frame_due(app: &mut bevy::app::App, due: u32) {
+    let mut clock = app.world_mut().resource_mut::<crate::systems::sim_control::SimStepClock>();
+    clock.due = due;
+    clock.steps += u64::from(due);
+    app.update();
+}
+
+fn set_provenance_pause(app: &mut bevy::app::App, paused: bool) {
+    app.world_mut().resource_mut::<crate::systems::sim_control::SimControlState>().paused = paused;
+}
+
+#[test]
+fn managed_road_suffix_with_cut_destination_reports_no_route_and_recovers() {
+    use super::suffix::SuffixFailure;
+    use bevy::math::IVec2;
+
+    let (mut app, vehicle, order) = provenance_app();
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
+    let trip = drive_to_edge_two(&mut app, vehicle);
+    let sink = provenance_sim(&app).stock.get(SITE, &cement());
+
+    // The occupied edge stays; the road beyond it goes and a wall spans the map before the site.
+    app.insert_resource(road_directory(&ORIGINAL_ROADS[..2]));
+    for y in 0..20 { set_provenance_wall(&mut app, IVec2::new(19, y), true); }
+    assert_cached_hold(&mut app, vehicle, SuffixFailure::NoRoute, trip.confirmed_pose_m());
+    assert!(app.world().resource::<SiteLegRouteBook>().suffix_results[&vehicle].route.is_none());
+    assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()), sink);
+
+    app.insert_resource(road_directory(&CHANGED_ROADS));
+    for y in 0..20 { set_provenance_wall(&mut app, IVec2::new(19, y), false); }
+    let mut resumed = false;
+    // The unreachable pair plan is retried on its own back-off before the suffix is attempted.
+    for _ in 0..600 {
+        if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
+        provenance_frame(&mut app);
+        if let Some(t) = &provenance_sim(&app).vehicles[&vehicle].road_trip {
+            if t.is_suffix && !resumed {
+                assert_eq!(t.points_m[0], trip.confirmed_pose_m());
+                resumed = true;
+            }
+        }
+    }
+    assert!(resumed, "recovery must be a validated suffix");
+    assert_eq!(provenance_sim(&app).orders[&order].stats.delivered, 10);
+    assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()).inbound, 0);
+}
+
+#[test]
+fn managed_road_suffix_pause_and_multiple_due_ticks_match_single_ticks() {
+    // Each run: reroute, then eight driven ticks, `due` per frame.
+    let run_with = |due: u32, pause: bool| {
+        let (mut app, vehicle, order) = provenance_app();
+        app.insert_resource(road_directory(&ORIGINAL_ROADS));
+        let before = drive_to_edge_two(&mut app, vehicle);
+        let trip_of_app = |app: &bevy::app::App|
+            provenance_sim(app).vehicles[&vehicle].road_trip.clone().expect("still driving");
+        let frozen = |app: &mut bevy::app::App| {
+            let trip = trip_of_app(app);
+            let revision = app.world().resource::<SiteLegRouteBook>().revision;
+            set_provenance_pause(app, true);
+            for _ in 0..10 { provenance_frame_due(app, 0); }
+            assert_eq!(trip_of_app(app), trip, "paused truck");
+            assert_eq!(app.world().resource::<SiteLegRouteBook>().revision, revision, "paused planner");
+            set_provenance_pause(app, false);
+        };
+        app.insert_resource(road_directory(&CHANGED_ROADS));
+        if pause {
+            frozen(&mut app);
+            assert_eq!(trip_of_app(&app), before, "nothing is validated or moved while paused");
+        }
+        // First frame after the change: the pair is re-planned, no suffix is validated yet.
+        provenance_frame_due(&mut app, due);
+        let held = trip_of_app(&app);
+        assert!(held.is_held() && !held.is_suffix);
+        assert_eq!(held.confirmed_pose_m(), before.confirmed_pose_m(), "no movement before validation");
+
+        let mut samples = Vec::new();
+        for tick in (due..=8).step_by(due as usize) {
+            provenance_frame_due(&mut app, due);
+            let trip = trip_of_app(&app);
+            assert!(trip.is_suffix && !trip.is_held());
+            assert_eq!(trip.points_m[0], before.confirmed_pose_m());
+            if tick % 4 == 0 {
+                samples.push((trip.confirmed_pose_m(), trip.cumulative_driven_m()));
+            }
+            if pause { frozen(&mut app); }
+        }
+        for _ in 0..300 {
+            if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
+            provenance_frame_due(&mut app, due);
+        }
+        let sim = provenance_sim(&app);
+        assert_eq!(sim.orders[&order].stats.delivered, 10);
+        let stock = (sim.stock.get(DEPOT, &cement()), sim.stock.get(SITE, &cement()));
+        assert_eq!(stock.1.on_hand, 10);
+        assert_eq!(stock.1.inbound, 0);
+        (samples, stock)
+    };
+    let single = run_with(1, false);
+    assert_eq!(single.0.len(), 2);
+    assert_eq!(run_with(1, true), single, "pause changes nothing but the wait");
+    assert_eq!(run_with(4, false), single, "four ticks a frame land on the same poses");
+    assert_eq!(run_with(4, true), single);
+}
+
+/// Metres along the accepted polyline to the confirmed pose, measured from geometry rather than
+/// the order sim's distance counters.
+fn metres_along(trip: &RoadTrip) -> f64 {
+    let length = |a: [f32; 2], b: [f32; 2]|
+        (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]));
+    trip.points_m.windows(2).take(trip.segment).map(|w| length(w[0], w[1])).sum::<f64>()
+        + length(trip.points_m[trip.segment], trip.confirmed_pose_m())
+}
+
+#[test]
+fn managed_road_two_reroutes_and_a_reload_keep_exact_pose_distance_and_ledger() {
+    use super::persistence::{LOGISTICS_ORDERS_SAVE_SCHEMA, logistics_orders_save_from_ron, logistics_orders_save_to_ron};
+    use bevy::math::Vec2;
+
+    let (mut app, vehicle, order) = provenance_app();
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
+    let mut last = drive_to_edge_two(&mut app, vehicle);
+    let step_m = f64::from(provenance_sim(&app).vehicles[&vehicle].speed_mps
+        * app.world().resource::<crate::systems::sim_control::SimStepClock>().step_secs());
+    let source = provenance_sim(&app).stock.get(DEPOT, &cement());
+    let sink = provenance_sim(&app).stock.get(SITE, &cement());
+    assert_eq!(sink.inbound, 10);
+
+    let start_m = last.cumulative_driven_m();
+    let (mut walked_m, mut largest_m) = (0.0_f64, 0.0_f64);
+    let mut suffix_starts = Vec::new();
+    let mut frames = 0;
+    for _ in 0..400 {
+        if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
+        match frames {
+            0 => { app.insert_resource(road_directory(&CHANGED_ROADS)); }
+            4 => {
+                let sim = provenance_sim(&app).clone();
+                let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+                let loaded = logistics_orders_save_from_ron(&logistics_orders_save_to_ron(&save).unwrap()).unwrap();
+                app.world_mut().resource_scope(|world, mut res: bevy::prelude::Mut<super::plugin::LogisticsOrderSimRes>| {
+                    let mut registry = world.resource_mut::<LogisticsSiteRegistry>();
+                    let mut mirror = super::plugin::PlantStockMirror::default();
+                    install_logistics_orders_save(&mut res, &mut registry, &mut mirror, loaded, true).unwrap();
+                });
+                place_provenance_sites(&mut app);
+                assert_eq!(provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref(), Some(&last));
+            }
+            // Still on edge 2: close a later open-ground stretch of the accepted continuation.
+            6 => {
+                use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+                let later = (last.segment + 1..last.provenance.len()).find(|&i| matches!(
+                    last.provenance[i], crate::economy::logistics::routes::RoadSpan::Offroad { .. }))
+                    .expect("open-ground stretch ahead");
+                let mid = Vec2::from_array(last.points_m[later])
+                    .lerp(Vec2::from_array(last.points_m[later + 1]), 0.5);
+                set_provenance_wall(&mut app, (mid / M).floor().as_ivec2(), true);
+            }
+            _ => {}
+        }
+        provenance_frame(&mut app);
+        frames += 1;
+        let sim = provenance_sim(&app);
+        let Some(trip) = sim.vehicles[&vehicle].road_trip.clone() else { continue; };
+        let moved_m = if trip.accepted_revision != last.accepted_revision && trip.is_suffix
+            && trip.points_m != last.points_m {
+            assert_eq!(trip.points_m[0], last.confirmed_pose_m(), "suffix starts at the confirmed pose");
+            suffix_starts.push(frames);
+            metres_along(&trip)
+        } else {
+            assert_eq!(trip.points_m, last.points_m);
+            metres_along(&trip) - metres_along(&last)
+        };
+        assert!(trip.cumulative_driven_m() >= last.cumulative_driven_m(), "distance only grows");
+        walked_m += moved_m;
+        let displacement = f64::from(Vec2::from_array(trip.confirmed_pose_m())
+            .distance(Vec2::from_array(last.confirmed_pose_m())));
+        largest_m = largest_m.max(displacement);
+        assert!((trip.cumulative_driven_m() - start_m - walked_m).abs() < 0.05,
+            "counted {} m, drove {walked_m} m", trip.cumulative_driven_m() - start_m);
+        assert_eq!(sim.stock.get(DEPOT, &cement()), source);
+        assert_eq!(sim.stock.get(SITE, &cement()), sink);
+        last = trip;
+    }
+    assert_eq!(suffix_starts.len(), 2, "two reroutes on one leg: {suffix_starts:?}");
+    assert!(suffix_starts[0] <= 4 && suffix_starts[1] > 6, "{suffix_starts:?}");
+    println!("largest per-tick displacement across reroutes: {largest_m:.3} m (limit {step_m:.3} m)");
+    assert!(largest_m > 0.0 && largest_m <= step_m + 0.02, "{largest_m} m in one tick, limit {step_m}");
+    let sim = provenance_sim(&app);
+    assert_eq!(sim.orders[&order].status, OrderStatus::Completed);
+    assert_eq!(sim.orders[&order].stats.delivered, 10);
+    assert_eq!(sim.stock.get(SITE, &cement()).on_hand, 10);
+    assert_eq!(sim.stock.get(SITE, &cement()).inbound, 0);
+    assert_eq!(sim.stock.get(DEPOT, &cement()).reserved_out, 0);
 }

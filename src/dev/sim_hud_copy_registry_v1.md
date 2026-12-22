@@ -41,7 +41,14 @@ Single source — context strip, picker, tray, toast — no drift
 | `picker.title.roads` | `Roads` |
 | `picker.title.industry` | `Industry` |
 | `picker.title.utilities` | `Utilities` |
-| `picker.title.shapes` | `Shapes` |
+| `picker.title.shapes` | `Ecology` |
+| `picker.title.shops_logistics` | `Shops and logistics` |
+| `rail.text.shops_logistics` | `⌂ Shops and logistics` |
+| `rail.tooltip.shops_logistics` | `Shops and logistics: retail, warehouses, terminals and yards` |
+| `picker.ecology.note` | `Land tools land here: tree planting and earthworks come later.` |
+| `picker.ecology.section.land` | `Land` |
+| `picker.ecology.row.firebreak` | `Firebreak` |
+| `picker.ecology.row.caption.firebreak` | `Cleared fuel strip` |
 | `picker.industry.lead` | `Place each step separately — power adds on the grid.` |
 | `picker.industry.other` | `Other industry` |
 | `picker.generic.factory` | `Generic factory` |

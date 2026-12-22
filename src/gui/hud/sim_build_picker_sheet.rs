@@ -6,7 +6,7 @@ use crate::construction::ToolContext;
 
 use super::sim_hud_copy::{
     PICKER_TITLE_DEFENSE, PICKER_TITLE_INDUSTRY, PICKER_TITLE_ROADS,
-    PICKER_TITLE_SHAPES, PICKER_TITLE_UTILITIES, PICKER_TITLE_ZONE,
+    PICKER_TITLE_SHAPES, PICKER_TITLE_SHOPS_LOGISTICS, PICKER_TITLE_UTILITIES, PICKER_TITLE_ZONE,
 };
 
 pub const BUILD_PICKER_SHEET_W_PX: f32 = 320.0;
@@ -23,6 +23,8 @@ pub enum BuildPickerCategory {
     Roads,
     Industry,
     Utilities,
+    ShopsLogistics,
+    /// Titled *Ecology*: land tools.
     Shapes,
     Defense,
 }
@@ -35,18 +37,20 @@ impl BuildPickerCategory {
             Self::Roads => PICKER_TITLE_ROADS,
             Self::Industry => PICKER_TITLE_INDUSTRY,
             Self::Utilities => PICKER_TITLE_UTILITIES,
+            Self::ShopsLogistics => PICKER_TITLE_SHOPS_LOGISTICS,
             Self::Shapes => PICKER_TITLE_SHAPES,
             Self::Defense => PICKER_TITLE_DEFENSE,
         }
     }
 
     #[must_use]
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 7] {
         [
             Self::Zone,
             Self::Roads,
             Self::Industry,
             Self::Utilities,
+            Self::ShopsLogistics,
             Self::Shapes,
             Self::Defense,
         ]
@@ -60,6 +64,7 @@ pub const fn tool_context_to_picker_category(ctx: ToolContext) -> BuildPickerCat
         ToolContext::Roads | ToolContext::Rail => BuildPickerCategory::Roads,
         ToolContext::Industry => BuildPickerCategory::Industry,
         ToolContext::Utilities => BuildPickerCategory::Utilities,
+        ToolContext::ShopsLogistics => BuildPickerCategory::ShopsLogistics,
         ToolContext::Ecology => BuildPickerCategory::Shapes,
         ToolContext::Military => BuildPickerCategory::Defense,
         ToolContext::None => BuildPickerCategory::Zone,
@@ -146,6 +151,17 @@ mod tests {
         assert!(picker.open);
         assert_eq!(picker.category, BuildPickerCategory::Utilities);
         assert_eq!(picker.sheet_title(), "Power");
+    }
+
+    #[test]
+    fn shops_and_ecology_slots_open_their_own_categories() {
+        let mut picker = SimBuildPickerState::default();
+        picker.open_for_slot(ToolContext::ShopsLogistics);
+        assert_eq!(picker.category, BuildPickerCategory::ShopsLogistics);
+        assert_eq!(picker.sheet_title(), "Shops and logistics");
+        picker.open_for_slot(ToolContext::Ecology);
+        assert_eq!(picker.category, BuildPickerCategory::Shapes);
+        assert_eq!(picker.sheet_title(), "Ecology");
     }
 
     #[test]

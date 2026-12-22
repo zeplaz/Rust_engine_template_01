@@ -172,8 +172,10 @@ impl BuildTool {
             Self::Zone(_) => ToolContext::Civil,
             Self::Building(id) => match id {
                 BuildingArchetypeId::Housing => ToolContext::Civil,
-                BuildingArchetypeId::Office | BuildingArchetypeId::Retail => ToolContext::Industry,
-                BuildingArchetypeId::Factory | BuildingArchetypeId::Depot => ToolContext::Industry,
+                BuildingArchetypeId::Office
+                | BuildingArchetypeId::Retail
+                | BuildingArchetypeId::Depot => ToolContext::ShopsLogistics,
+                BuildingArchetypeId::Factory => ToolContext::Industry,
                 BuildingArchetypeId::PowerPlant
                 | BuildingArchetypeId::WaterPlant
                 | BuildingArchetypeId::Dam => ToolContext::Utilities,
@@ -196,6 +198,7 @@ impl BuildTool {
             // Military opens Defense picker — do not auto-arm Demolish.
             ToolContext::Military => Self::None,
             ToolContext::Industry => Self::Building(BuildingArchetypeId::Factory),
+            ToolContext::ShopsLogistics => Self::Building(BuildingArchetypeId::Retail),
             ToolContext::Ecology => Self::Firebreak,
             ToolContext::Civil => Self::Zone(ZoneTool::ResidentialLow),
         }
@@ -250,7 +253,11 @@ pub fn apply_build_rail_tool_selection(
     match ctx {
         ToolContext::Roads | ToolContext::Rail | ToolContext::Military | ToolContext::Utilities => {
         }
-        ToolContext::Civil | ToolContext::Industry | ToolContext::Ecology | ToolContext::None => {}
+        ToolContext::Civil
+        | ToolContext::Industry
+        | ToolContext::ShopsLogistics
+        | ToolContext::Ecology
+        | ToolContext::None => {}
     }
 }
 
@@ -281,6 +288,8 @@ pub fn apply_active_build_tool_to_strip(
     match tool.tool {
         // Picker-only Military: strip stays Military while tool is None until rail deselect/Esc.
         BuildTool::None if strip.active == ToolContext::Military => {}
+        // Industry also offers a generic depot: picking it there keeps the Industry slot.
+        BuildTool::Building(BuildingArchetypeId::Depot) if strip.active == ToolContext::Industry => {}
         other => {
             let ctx = other.to_tool_context();
             if strip.active != ctx {
@@ -341,6 +350,31 @@ mod tests {
             ToolContext::Military
         );
         assert_eq!(BuildTool::Demolish.to_tool_context(), ToolContext::Military);
+    }
+
+    #[test]
+    fn shop_and_depot_tools_belong_to_the_shops_and_logistics_slot() {
+        for id in [BuildingArchetypeId::Office, BuildingArchetypeId::Retail, BuildingArchetypeId::Depot] {
+            assert_eq!(BuildTool::Building(id).to_tool_context(), ToolContext::ShopsLogistics);
+        }
+        assert_eq!(
+            BuildTool::from_tool_context(ToolContext::ShopsLogistics).to_tool_context(),
+            ToolContext::ShopsLogistics
+        );
+        assert_eq!(BuildTool::Firebreak.to_tool_context(), ToolContext::Ecology);
+    }
+
+    #[test]
+    fn generic_depot_picked_under_industry_keeps_the_industry_slot() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        world.insert_resource(crate::construction::BuildStripState { active: ToolContext::Industry });
+        world.insert_resource(ActiveBuildTool {
+            tool: BuildTool::Building(BuildingArchetypeId::Depot),
+            ..Default::default()
+        });
+        world.run_system_once(apply_active_build_tool_to_strip).expect("apply");
+        assert_eq!(world.resource::<crate::construction::BuildStripState>().active, ToolContext::Industry);
     }
 
     #[test]
