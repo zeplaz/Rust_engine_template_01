@@ -14,6 +14,7 @@ Paths below start at the repository root. Each row points to a definition. Read 
 | Scenario scripts | src/scenario/scenario_runner.rs | ScenarioScriptSystemSet |
 | DamFlood timeline | src/scenario/dam_flood/mod.rs | DamFloodStage, DamFloodBenchmarkBook, DamFloodPlugin |
 | Water lab | src/scenario/water_lab/scene.rs | WaterLabScene, WaterLabPlugin |
+| Road lab in the game | src/scenario/road_lab_scene/mod.rs | RoadLabScene, RoadLabScenePlugin |
 | Simulation effects | src/sim/effects/drain.rs | SimEffectSystemSet |
 | Compute dispatch | src/compute/compute_dispatch_graph.rs | ComputeDispatchPlugin, ComputeDispatchSystemSet |
 | Chunk generation | src/terrain/generation/chunk_worldgen_scheduler.rs | ChunkWorldgenSchedulerPlugin |
@@ -102,6 +103,7 @@ UI and rendering consume simulation snapshots. Reuse the existing representation
 | Viewport resolution | src/render/viewport_pipeline.rs | ResolvedViewports resource, ViewportPipelineSet |
 | Air threat edge labels | src/gui/hud/air_threat_edge_pills.rs | AirThreatEdgePillsPlugin, ScreenEdge, classify_offscreen_edge |
 | Event log panel (Events tab) | src/gui/hud/event_log_panel.rs | PlayerEventNoticeGroup, group_player_event_notices, player_event_target_tile. Reads PlayerEventLog only; located rows send OpsStripIntelFocusRequest and the minimap focus request. |
+| Growth land and pace | src/strategic/settlement/growth_site.rs | GrowthLand (read-only land check for every growth building), GrowthPace (sole writer apply_auto_build_policy_system), GROWTH_BUILDINGS_PER_DAY |
 | Settled rubble from terrain deltas | src/render/pixel_world/rubble.rs | PixelWorldRubbleLayer, sync_pixel_world_rubble |
 | Ruins of destroyed buildings and their clearing | src/construction/ruin.rs | Ruin, RuinClearing components; RuinBook (tiles, sole writer publish_ruin_book_system); RuinClearRequest message; spawn_ruins_from_destroyed_sites_system, drive_ruin_clearing_system (after LogisticsOrdersSet::Snapshot), dump_rubble_at_sinks_system. Transit: DebrisRouteBlockBook.ruins via publish_ruin_route_blocks_system. Card: src/gui/hud/ruin_card.rs. Draw: src/render/pixel_world/ruin.rs. Save: destruction overlay `ruins` slice |
 | Site removal and wreckage eligibility | src/construction/destruction.rs | SiteDestroyed message, DestroyCause, SiteMaterial, drain_collapse_pending_system. Published by execute_demolish_at_tile in src/construction/demolish.rs |

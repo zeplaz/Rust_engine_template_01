@@ -83,7 +83,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 15](#wave-15) · Overview, persistence and utilities · WS-4, WS-5, WS-8, MAP-7, FEAT-15, PAR-READY
 - [Wave 16](#wave-16) · World consumers and power sample · WS-6, WS-7, FEAT-16, FEAT-17, PG-SAMPLE
 - [Wave 17](#wave-17) · Scale gate and plan reviews · WS-9, REV-WATER, REV-STAND, REV-SENSORY, REV-FRONT, REV-DAMAGE, REV-IO, REV-WSS, REV-PERF, REV-ART
-- [Wave 18](#wave-18) · Proposals, operator checks and baseline · DR-7, LV-GRADE, SHIP, D-7, APS-PROMO-LIGHT, APS-PROMO-GRAM, APS-PROMO-SCALE, TOWN-CIVIC, APS-VEH-SHEETS, TIME-DAY, APS-BUB-LOAD, APS-BUB-DMG, RD-LINE, VD-1, PT-6
+- [Wave 18](#wave-18) · Proposals, operator checks and baseline · DR-7, LV-GRADE, SHIP, D-7, APS-PROMO-LIGHT, APS-PROMO-GRAM, APS-PROMO-SCALE, TOWN-CIVIC, APS-VEH-SHEETS, TIME-DAY, APS-BUB-LOAD, APS-BUB-DMG, RD-LINE, VD-1, PT-6, SAVE-BURN-AGE
 - [Wave 19](#wave-19) · Conditional work and deferrals · CIVIC-SCENE, DR-5, CS-1, WH-V2, J-3, WARN-24, EXEC-05, DEFER-BOOKS, DEFER-RESTOCK, W5, GPU-TERRAIN, PH-RIGID, DR-DEST-PVS, DR-DEST-HIZ, DR-DEST-MESHSHADER, DX-7
 - [Wave 20](#wave-20) · Interchange and terrain boundaries · J-6, DR-8, CS-2
 - [Wave 21](#wave-21) · Presentation boundary review · DR-6, CS-3
@@ -116,7 +116,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 51](#wave-51) - ROADLAB-SUFFIX-PLAN
 - [Wave 52](#wave-52) - ROADLAB-SUFFIX-ADOPT
 - [Wave 53](#wave-53) - ROADLAB-SUFFIX-READ
-- [Wave 54](#wave-54) - TEST-VOXEL-ENV
+- [Wave 54](#wave-54) - TEST-VOXEL-ENV, ROAD-GAME-LAB
 - [Wave 57](#wave-57) - ART-SPATIAL-SERVICE
 - [Wave 60](#wave-60) - STU-KIT-WORKSPACE
 - [Wave 62](#wave-62) - STU-VEH-EDITOR
@@ -319,7 +319,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [FA-PAUSE] Script pause
 - **Track:** C | **Wave:** 1 | **Status:** [IN CODE] | **Depends On:** None
 - **Subsystem Scope:** `src/systems/navigation/road_vehicles_motion.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs`, `src/scenario/script_host.rs` → `fn advance_truck_draw_fraction_system(time: Res<Time>, ctrl: Option<Res<SimControlState>>, sim: Option<Res<LogisticsOrderSimRes>>, mut q: Query<(&mut TruckMotionLeg, &Waypoints)>)`
+- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs`, `src/scenario/script_host.rs` → `fn advance_truck_draw_fraction_system(time: Res<Time>, ctrl: Option<Res<SimControlState>>, sim: Option<Res<LogisticsOrderSimRes>>, mut q: Query<(&mut TruckMotionLeg, &Waypoints, Option<&mut RoadVehicleKinematics>)>)`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** 12-12 run predates pause change. In src/scenario/script_host.rs confirm SimAdvance waits without queuing steps. Operator pauses during fill, checks clock, lighting and truck glide freeze, then single-steps and resumes.
 - **Review:** SimAdvance waits for an absolute step. Truck glide checks `should_tick()` and lighting reads the simulation clock. The clock tests cover pause and stepping. The visual gate remains open.
@@ -1531,9 +1531,11 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [GROW-STACK] Stop towns building the same building on one tile
-- **Track:** B | **Wave:** 9 | **Status:** [PROPOSED] | **Depends On:** None
+- **Track:** B | **Wave:** 9 | **Status:** [IN CODE] | **Depends On:** None
 - **Evidence 2026-12-22:** Under the default AutoAll policy a generated town commits three shops on one tile, or four when the funnel runs before the policy. The Portland fixture adds a warehouse to the same tile every frame without limit. `corner_shop`, `grocery` and `warehouse` have no catalog row, so the commit carries no placement and skips the overlap gate in `src/strategic/site/systems.rs`. With a row, the repeat is refused once every frame. Four `growth_record_current_behaviour_*` tests record this (`debug_runs/batch3_test2.log`).
-- **Resume when:** The operator approves the fix.
+- **Approved 2026-12-22:** operator. [Growth plan step 1](plan_ai_town_growth_v1.md#step-1-free-land-and-a-pace-grow-stack).
+- **Implementation 2026-12-22:** Every growth building takes the nearest free land in its district through `GrowthLand::place` (`src/strategic/settlement/growth_site.rs`). A district starts at most two a game day (`GrowthPace`). The record tests now require this.
+- **Resume when:** the test run passes and a live look counts separate buildings.
 - **Subsystem Scope:** `src/strategic/settlement/growth.rs` | **Edit Scope:** `src/strategic/settlement/execute.rs`, `src/strategic/settlement/growth.rs`
 - **Contract / Entry Points:** `src/strategic/settlement/growth.rs` → `pub fn growth_proposal_tick_system(`
 - **Hard Constraints (Bevy 0.20):** Construction stays in its single execute funnel. No save change. Old stacked saves load unchanged and hold no occupancy, so the tile picker also checks `SiteFootprint`.
@@ -2340,6 +2342,19 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ve
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
+### [SAVE-BURN-AGE] Keep tree burn ages across a restart
+- **Track:** B | **Wave:** 18 | **Status:** [PROPOSED] | **Depends On:** None
+- **Finding 2026-12-22 (from code, not reproduced):** `collect_stand_rows` saves `burnt_at` as an absolute sim time. Sim time restarts at zero after a restart and is not saved, so a stand that burnt an hour ago reloads with a burn time in the future.
+- **Subsystem Scope:** `src/io/save/stand_overlay.rs` | **Edit Scope:** `src/io/save/`
+- **Contract / Entry Points:** `src/io/save/stand_overlay.rs`, `src/systems/ecology/cell_stand.rs` → `pub fn capture_chunk_cell_stand(`
+- **Hard Constraints (Bevy 0.20):** Save the age since the burn and rebuild the absolute time on load. Do not restore sim time: combat relaxation, bridge fire damage and the water solver cannot take a jump. Keep negative values as never burnt.
+- **Acceptance & Verification Gate:** First reproduce it with a save at a late sim time loaded into a fresh app. Test: the stand keeps its age and regrowth stage after a restart and after loading an earlier save in the same session.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib io::save
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad --view voxel
+```
+
 ### [TIME-DAY] One adjustable day clock for HUD, sun and lamps
 - **Decision (2026-12-17):** [TIME-DAY review](plan_astra_handoffs_v1.md) → CLOCK-BOUNDARY. Use a versioned optional save overlay. Sim control owns time, tick, speed, day length and phase anchor. Apply a validated restore before AdvanceSimTick. Legacy absence uses fresh defaults. Reject malformed data atomically. Keep calendar durations independent.
 - **Resume when:** The save owner approves the overlay. The Options click-through remains a separate visual check.
@@ -2780,7 +2795,8 @@ Independent architecture follow-ups. Each card is a baseline check with no depen
 ### [CIVIC-FIT] Check frontage and civic footprint inputs
 - **Track:** C | **Wave:** 26 | **Status:** [PARTIAL] | **Depends On:** None
 - **Evidence 2026-12-22:** Gate not met. Staged lots never release, because every block already holds a site (`release_staged_block_lot_proposals_system`). A 1x1 default at the minimum corner lands on the rear tile for +X and +Z streets. No plaza opening is guaranteed. Entry edge, rotation, forecourt and civic footprint are not carried to `execute.rs`.
-- **Resume when:** The operator decides whether staged lots are repaired or retired.
+- **Approved 2026-12-22:** operator chose repair. In code: a block owns its whole cell, one free lot per district waits, and the lot keeps its place and depth. [Growth plan step 2](plan_ai_town_growth_v1.md#step-2-block-lots-civic-fit).
+- **Resume when:** the test run passes and a live look shows a row on its street. The plaza opening and civic building stay with TOWN-CIVIC.
 - **Plan 2026-12-22:** Repair is recommended over retirement: lots are the only growth that knows street frontage. Derive lot land from the block cell, offer one visible lot per district, build it after one game day under AutoAll, wait under Manual, and remove the release gate last. No save change.
 - **Subsystem Scope:** `src/strategic/settlement/block_rollout.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/strategic/settlement/block_rollout.rs` → `fn lot_usage_for_archetype(name: &str) -> BuildingUsage`
@@ -3343,6 +3359,21 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ## Wave 54
+
+### [ROAD-GAME-LAB] Drive hard road shapes in the real game and fix what breaks
+- **Track:** B | **Wave:** 54 | **Status:** [PARTIAL] | **Depends On:** None
+- **Subsystem Scope:** `src/scenario/road_lab_scene/mod.rs` | **Edit Scope:** `src/scenario/road_lab_scene`, `assets/scenarios/tests/road_lab.scenario.ron`, `tools/sim_review/road_lab_game.py`, `src/systems/navigation/road_vehicles_motion.rs`, `src/systems/navigation/road_vehicles_motion/suffix.rs`, `src/economy/logistics/orders/sim.rs`, `src/presentation/truck_view.rs`
+- **Contract / Entry Points:** `src/scenario/road_lab_scene/mod.rs` → `pub fn road_lab_rise_m(`
+- **Request (2026-12-22):** The user saw a truck stuck in the dam scene. The headless road tests use simple grids and miss this, so the complex test must run in the game.
+- **Hard Constraints (Bevy 0.20):** Roads through the player's corridor tool, freight through ordinary orders. The scene never moves a truck. Drawing reads the confirmed position and never runs ahead of it.
+- **Found before the first run:** (1) Ground closing behind or under a truck froze it for good. (2) Drawn trucks hopped once per sim step. (3) They drove on the centre line, through oncoming traffic. (4) Trucks loaded together drove inside each other. Fixes in code.
+- **Agency / Room / Readability:** A road the player draws keeps working when they build beside it. Trucks keep to their lane and leave space. Queues and held trucks can be told apart. Trade-off: a large convoy takes longer to leave a depot. Play check: order 1,200 t from the depot and watch trucks leave one behind another.
+- **Acceptance & Verification Gate:** In `--test roads` every order finishes, no truck stands on a trip for 120 steps without a stated reason, none jumps or drives over water away from a bridge. Compare the dam scene before and after. `python tools/sim_review/road_lab_game.py` lists the faults of a run.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view topdown --ticks 9000
+```
 
 ### [TEST-VOXEL-ENV] Isolate voxel configuration tests from parallel process environment changes
 - **Track:** C | **Wave:** 54 | **Status:** [PLANNING] | **Depends On:** None

@@ -60,6 +60,7 @@ Bevy 0.20, Bevy UI only.
 | **Third path** · [Engine ↔ Studio parity](plan_engine_studio_parity_v1.md) | **ADOPTED** 12-17 | #47 readiness gate: PAR-0 loop map and PAR-NUM fixture open now; PAR-SCHEMA and PAR-REV decisions; limits bubble up together; PAR-CRATE → PAR-PKG builds the `studio_package` leaf crate (crate split pilot); PAR-READY gates Command Studio |
 | **Third path** · [Command Studio](plan_command_studio_v1.md) | **PROPOSED** 12-17 | #48–#51 (waves 29–34): CSP-NAME and GN-JAM decisions; CSP-PRICE/LIVE/SAVE/RIGHTS after PAR-READY; CSP-MENU, CSP-TRADE (after FEAT-16), CSP-REQ; CSP-NET parked on PH-1 and CS-4. Brief: [`command_stduio_dplomfeed.md`](../../prompts/designer_questions/command_stduio_dplomfeed.md) |
 | Town growth · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) | **CLOSED** 11-24 | stance-writer question answered by faction relations R0 (#33) |
+| AI town growth · [`plan_ai_town_growth_v1.md`](plan_ai_town_growth_v1.md) | **PARTIAL** 12-22 | Steps 1-2 (free land, pace, block lots) in code; steps 3-9 proposed |
 
 Trust a plan's own status line over this table.
 
