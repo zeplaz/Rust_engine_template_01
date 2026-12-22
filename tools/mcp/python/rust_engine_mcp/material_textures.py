@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import re
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -95,9 +97,25 @@ def texture_dir(profile_id: str) -> Path:
     return repo_root() / "assets" / "materials" / "textures" / profile_id
 
 
+def save_registry(path: Path, payload: dict) -> None:
+    """Replace the registry in one step, so an interrupted write leaves the old file whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent,
+                                     suffix=".tmp", delete=False) as handle:
+        staged = Path(handle.name)
+        handle.write(json.dumps(payload, indent=2) + "\n")
+    try:
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
 def write_registry() -> Path:
+    """Add missing built-in profiles. Rows already saved, custom or edited, are kept.
+
+    A registry that cannot be parsed raises instead of being replaced.
+    """
     out = profiles_registry_path()
-    out.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": 1,
         "generator": "procedural_tile_v1",
@@ -120,7 +138,13 @@ def write_registry() -> Path:
             for pid, p in PILOT_PROFILES.items()
         },
     }
-    out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    if out.is_file():
+        saved = json.loads(out.read_text(encoding="utf-8"))
+        merged = {**payload, **saved, "profiles": {**payload["profiles"], **saved.get("profiles", {})}}
+        if merged == saved:
+            return out
+        payload = merged
+    save_registry(out, payload)
     return out
 
 

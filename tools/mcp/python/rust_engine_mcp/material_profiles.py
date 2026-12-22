@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .material_textures import PILOT_PROFILES, ProfileDef, generate_profile, texture_dir, write_registry
+from .material_textures import PILOT_PROFILES, ProfileDef, generate_profile, save_registry, texture_dir, write_registry
 from .paths import repo_root
 
 CATEGORY_ORDER = (
@@ -274,7 +274,7 @@ def register_material_profile(
         },
     }
     data.setdefault("profiles", {})[pid] = row
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    save_registry(path, data)
     return path
 
 
