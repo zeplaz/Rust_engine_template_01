@@ -72,6 +72,7 @@ pub struct SiteCommitSettlement<'w> {
     block_book: Option<ResMut<'w, super::super::settlement::BlockBook>>,
     buildings: Option<Res<'w, crate::construction::building_definitions::BuildingDefinitionRegistry>>,
     water: crate::systems::water::WaterTileProbe<'w>,
+    dense: Option<Res<'w, crate::terrain::generation::WorldGenDenseTerrainCache>>,
 }
 
 pub fn commit_construction_site_system(
@@ -104,10 +105,15 @@ pub fn commit_construction_site_system(
         mut block_book,
         buildings,
         water,
+        dense,
     } = settlement;
 
     for incoming in reader.read() {
         let mut ev = incoming.clone();
+        if ev.site_id != SiteId::UNASSIGNED && book.by_site.contains_key(&ev.site_id) {
+            warn!("commit_construction_site: site {:?} already exists", ev.site_id);
+            continue;
+        }
         if ev.package_revision == 0 {
             if let (Some(registry), Some(id)) = (buildings.as_deref(), ev.catalog_id.as_deref()) {
                 let (profile, revision) = registry.resolve_placement(id, 0);
@@ -154,6 +160,20 @@ pub fn commit_construction_site_system(
                 continue;
             }
         };
+        // Newly proposed sites use the ghost's terrain and access verdict, regardless of origin.
+        // Restored site IDs and scenario-set standing structures retain their saved placement.
+        if ev.site_id == SiteId::UNASSIGNED && !ev.start_built {
+            let world = crate::strategic::PlacementWorldContext::with_world(
+                dense.as_deref(), corridors.as_deref(),
+            ).with_authored_access(
+                access.entrances.as_ref().and_then(|site| site.authored_access()),
+            );
+            let placement = world.evaluate_placement(ev.origin, ev.footprint, None, ev.placement.as_ref());
+            if !placement.allows_commit {
+                warn!("commit_construction_site: placement at {:?} refused: {:?}", ev.origin, placement.errors);
+                continue;
+            }
+        }
         if let Some(error) = access.conflict(
             &tiles,
             ev.site_id.0,
@@ -218,11 +238,25 @@ pub fn commit_construction_site_system(
             }
         }
 
+        let mut next_issuer = SiteIdIssuer(issuer.0);
         let id = if ev.site_id == SiteId::UNASSIGNED {
-            issuer.next()
+            let mut candidate = next_issuer.next();
+            while book.by_site.contains_key(&candidate) {
+                candidate = next_issuer.next();
+            }
+            candidate
         } else {
             ev.site_id
         };
+        if let Some(approaches) = door_approaches.as_mut() {
+            if let Err(tile) = approaches.replace_claims(id.0, access.claims) {
+                warn!("commit_construction_site: reservation owner changed at {tile:?}");
+                continue;
+            }
+        }
+        if ev.site_id == SiteId::UNASSIGNED {
+            issuer.0 = next_issuer.0;
+        }
 
         if let Some(placement) = ev.placement.as_ref() {
             if commit_auth {
@@ -301,9 +335,6 @@ pub fn commit_construction_site_system(
             emitter,
         ));
         if let Some(doors) = access.entrances {
-            if let Some(book) = door_approaches.as_mut() {
-                book.reserve(id.0, access.reserved_tiles);
-            }
             entity.insert(doors);
         }
         if let Some(cid) = ev.catalog_id.clone() {

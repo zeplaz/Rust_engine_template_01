@@ -38,6 +38,9 @@ pub struct ActiveRoadPlacement {
     pub dragging: Option<usize>,
     /// The last click ended on an existing line: finish once the checks include it.
     pub finish_requested: bool,
+    /// Build or Enter can confirm the exact warning shown for the previous finish.
+    pub(super) confirm_requested: bool,
+    pub(super) reservation_consent: Option<super::input::RoadReservationConsent>,
     /// Bridge type the player cycled to (T); None = cheapest that fits each crossing.
     pub bridge_choice: Option<crate::infrastructure::bridge_types::BridgeType>,
     /// G pressed: route-assist from the last point to the cursor on the next preview update.
@@ -65,6 +68,8 @@ impl Default for ActiveRoadPlacement {
             cursor_joins_line: false,
             dragging: None,
             finish_requested: false,
+            confirm_requested: false,
+            reservation_consent: None,
             bridge_choice: None,
             assist_requested: false,
             assist_note: None,
@@ -82,6 +87,9 @@ impl ActiveRoadPlacement {
         self.checks.clear();
         self.live_checks.clear();
         self.summary = CorridorPathSummary::default();
+        self.finish_requested = false;
+        self.confirm_requested = false;
+        self.reservation_consent = None;
         self.dragging = None;
         self.bridge_choice = None;
         self.assist_note = None;
@@ -89,6 +97,11 @@ impl ActiveRoadPlacement {
         self.snake_suppressed = false;
         self.cursor = None;
         self.cursor_joins_line = false;
+    }
+
+    pub fn request_finish(&mut self) {
+        self.finish_requested = true;
+        self.confirm_requested = true;
     }
 
     /// Pin the rubber band off; keep locked click points for Build / Enter.

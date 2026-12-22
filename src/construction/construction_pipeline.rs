@@ -5,6 +5,7 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use std::collections::{HashMap, HashSet};
 
 use crate::strategic::{
     align_corridor_book_with_transport_directory, ChunkStrategicOverlay, CorridorConstructionBook,
@@ -24,6 +25,8 @@ use crate::infrastructure::RoadTier;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
 use super::terrain_conform::ConstructionTerrainConform;
+use super::driveway::{road_claims_along_path, road_reservation_verdict, RoadEndpoint, RoadReservationVerdict};
+use super::studio_entrance::{DoorApproachBook, OwnedAccessClaim};
 use crate::strategic::BuildSiteTile;
 
 pub const ROAD_MARKER_Y_SCALE: f32 = 20.0;
@@ -90,9 +93,43 @@ pub struct ConstructionPlanQueue {
     pub plans: Vec<ConstructionPlan>,
     next_id: u64,
     next_group: u64,
+    road_permits: HashMap<u64, RoadPlanPermit>,
+}
+
+type RoadPlanSpec = (ConstructionType, Option<crate::infrastructure::bridge_types::BridgeType>);
+
+#[derive(Debug)]
+struct RoadPlanPermit {
+    path: Vec<Vec2>,
+    tier: RoadTier,
+    endpoint: RoadEndpoint,
+    claims: Vec<(IVec2, OwnedAccessClaim)>,
+    allow_soft: bool,
+    plans: Vec<RoadPlanSpec>,
+}
+
+fn plan_spec(plan: &ConstructionPlan) -> RoadPlanSpec {
+    (plan.intent.entity_type, plan.bridge)
 }
 
 impl ConstructionPlanQueue {
+    pub(super) fn record_road_permit(
+        &mut self,
+        group: u64,
+        path: Vec<Vec2>,
+        tier: RoadTier,
+        endpoint: RoadEndpoint,
+        reservations: Option<&DoorApproachBook>,
+        allow_soft: bool,
+    ) {
+        let plans = self.plans.iter()
+            .filter(|plan| plan.group == group)
+            .map(plan_spec)
+            .collect();
+        let claims = road_claims_along_path(reservations, &path);
+        self.road_permits.insert(group, RoadPlanPermit { path, tier, endpoint, claims, allow_soft, plans });
+    }
+
     pub fn enqueue(&mut self, intent: ConstructionIntent) -> u64 {
         self.enqueue_in_group(intent, 0)
     }
@@ -247,6 +284,7 @@ pub fn execute_construction_plans_system(
     reads: ExecutePlanReads,
     mut hydro: ExecuteHydroOpt,
     mut side: ExecuteSideEffects,
+    approaches: Option<Res<DoorApproachBook>>,
 ) {
     let ExecuteTransportWriters {
         mut roads,
@@ -271,8 +309,13 @@ pub fn execute_construction_plans_system(
         .as_deref()
         .map(|c| c.cells_per_chunk)
         .unwrap_or(bevy::math::UVec2::new(32, 32));
+    let blocked_groups = preflight_road_groups(&mut queue, approaches.as_deref(), &roads);
     for plan in &mut queue.plans {
         if plan.status != ConstructionStatus::Validated {
+            continue;
+        }
+        if blocked_groups.contains(&road_group(plan)) {
+            plan.status = ConstructionStatus::Failed;
             continue;
         }
         plan.status = ConstructionStatus::Building;
@@ -407,6 +450,103 @@ pub fn execute_construction_plans_system(
     if executed {
         revision.revision = revision.revision.wrapping_add(1);
     }
+}
+
+fn road_group(plan: &ConstructionPlan) -> (u64, u64) {
+    (plan.group, if plan.group == 0 { plan.id } else { 0 })
+}
+
+fn tile_center(tile: BuildSiteTile) -> Vec2 {
+    Vec2::new(tile.x as f32 + 0.5, tile.z as f32 + 0.5)
+}
+
+/// Derive actual network endpoints, not the unrounded assistant/control-point geometry.
+/// A discontinuous group is safe only when it touches no claims at all.
+fn exact_road_group(
+    plans: &[RoadPlanSpec],
+    approaches: Option<&DoorApproachBook>,
+) -> (Vec<(IVec2, OwnedAccessClaim)>, Option<Vec<Vec2>>) {
+    let mut claims = Vec::new();
+    let mut path = Vec::new();
+    let mut contiguous = true;
+    for (intent, _) in plans {
+        let ConstructionType::RoadSegment { head, tail, .. } = *intent else {
+            contiguous = false;
+            continue;
+        };
+        let (a, b) = (tile_center(head), tile_center(tail));
+        claims.extend(road_claims_along_path(approaches, &[a, b]));
+        if path.is_empty() {
+            path.push(a);
+        } else if path.last() != Some(&a) {
+            contiguous = false;
+        }
+        path.push(b);
+    }
+    claims.sort_by_key(|(tile, _)| (tile.y, tile.x));
+    claims.dedup_by_key(|(tile, _)| *tile);
+    (claims, contiguous.then_some(path))
+}
+
+/// Same line, same ends: the rebuild occupies no tile the standing road does not.
+fn rebuilds_standing_road((intent, _): &RoadPlanSpec, roads: &CorridorNetwork) -> bool {
+    let ConstructionType::RoadSegment { head, tail, tier } = *intent else { return false };
+    tier != RoadTier::Motorway
+        && roads.segments.iter().any(|seg| {
+            !seg.kind.is_rail()
+                && ((seg.head(), seg.tail()) == (head, tail) || (seg.head(), seg.tail()) == (tail, head))
+        })
+}
+
+/// Recheck complete groups at the sole topology writer. New/changed/removed claims invalidate
+/// a preview decision before any sibling writes or bills. Enqueuers without proof cannot take
+/// protected tiles; they may only rebuild a line that already stands there (upgrade, repair).
+fn preflight_road_groups(
+    queue: &mut ConstructionPlanQueue,
+    approaches: Option<&DoorApproachBook>,
+    roads: &CorridorNetwork,
+) -> HashSet<(u64, u64)> {
+    let mut groups: HashMap<_, Vec<_>> = HashMap::new();
+    let mut pending = HashSet::new();
+    for plan in &queue.plans {
+        if plan.status == ConstructionStatus::Requested {
+            pending.insert(plan.group);
+        }
+        if plan.status == ConstructionStatus::Validated
+            && matches!(plan.intent.entity_type, ConstructionType::RoadSegment { .. })
+        {
+            groups.entry(road_group(plan)).or_default().push(plan_spec(plan));
+        }
+    }
+    let mut blocked = HashSet::new();
+    for (group, plans) in groups {
+        let (actual_claims, actual_path) = exact_road_group(&plans, approaches);
+        let allowed = if let Some(proof) = queue.road_permits.remove(&group.0) {
+            plans == proof.plans
+                && road_claims_along_path(approaches, &proof.path) == proof.claims
+                && actual_claims == proof.claims
+                && match road_reservation_verdict(approaches, &proof.path, proof.tier, proof.endpoint) {
+                    RoadReservationVerdict::Clear => true,
+                    RoadReservationVerdict::Soft(_) => proof.allow_soft,
+                    RoadReservationVerdict::Blocked(_) => false,
+                }
+                && (actual_claims.is_empty() || actual_path.is_some_and(|path| {
+                    match road_reservation_verdict(approaches, &path, proof.tier, proof.endpoint) {
+                        RoadReservationVerdict::Clear => true,
+                        RoadReservationVerdict::Soft(_) => proof.allow_soft,
+                        RoadReservationVerdict::Blocked(_) => false,
+                    }
+                }))
+        } else {
+            actual_claims.is_empty() || plans.iter().all(|plan| rebuilds_standing_road(plan, roads))
+        };
+        if !allowed {
+            warn!("construction: road group {group:?} refused due to access reservations");
+            blocked.insert(group);
+        }
+    }
+    queue.road_permits.retain(|group, _| pending.contains(group));
+    blocked
 }
 
 /// J-5: keep intersection / rail-switch books derived from the corridor graph.

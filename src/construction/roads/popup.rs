@@ -10,7 +10,6 @@ use bevy::window::PrimaryWindow;
 use crate::construction::build_tool_authority::{ActiveBuildTool, BuildTool, RailType};
 use crate::construction::construction_pipeline::ConstructionPlanQueue;
 use crate::construction::corridor_network::CorridorNetwork;
-use crate::construction::sessions::ActiveToolSession;
 use crate::construction::snap::RoadSnapSettings;
 use crate::construction::upgrade::enqueue_road_upgrade;
 use crate::gui::style::widgets::{
@@ -235,7 +234,6 @@ pub fn road_tool_popup_bevy_action_system(
     q: Query<(&DeprecatedInteraction, &UiButton, &RoadPopupAction), Changed<DeprecatedInteraction>>,
     mut placement: ResMut<ActiveRoadPlacement>,
     mut queue: ResMut<ConstructionPlanQueue>,
-    mut session: ResMut<ActiveToolSession>,
     mut popup: ResMut<RoadToolPopupState>,
     mut snap: ResMut<RoadSnapSettings>,
     roads: Res<CorridorNetwork>,
@@ -253,14 +251,8 @@ pub fn road_tool_popup_bevy_action_system(
         }
         match *action {
             RoadPopupAction::Build => {
-                if let Some(kind) = super::input::corridor_tool_kind(tool.tool) {
-                    super::input::finish_corridor_path(
-                        placement.as_mut(),
-                        kind,
-                        queue.as_mut(),
-                        session.as_mut(),
-                        None,
-                    );
+                if super::input::corridor_tool_kind(tool.tool).is_some() {
+                    placement.request_finish();
                 }
             }
             RoadPopupAction::Cancel => {

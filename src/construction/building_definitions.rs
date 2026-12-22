@@ -45,6 +45,8 @@ struct MockShapeEntry {
 #[derive(Debug, Clone, Deserialize)]
 struct BuildingDefinitionFile {
     #[serde(default)]
+    schema: Option<String>,
+    #[serde(default)]
     asset_name: String,
     #[serde(default)]
     segment: String,
@@ -1036,8 +1038,16 @@ fn read_studio_variant(
         return Err("unknown base catalog ID".into());
     }
     let StudioVariantFootprint { w, d, cells } = raw.footprint;
-    let layout: serde_json::Value =
-        serde_json::from_slice(&read("building_bays.json")?).map_err(|err| err.to_string())?;
+    let layout: serde_json::Value = match read("building_bays.json") {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|err| err.to_string())?,
+        Err(reason) => {
+            let mut rows = load_revision_rows(package);
+            rows.sort_unstable_by_key(|(row, _)| std::cmp::Reverse(row.revision));
+            rows.iter().filter(|(row, _)| row.status == "published")
+                .filter_map(|(row, _)| revision_layout(package, row.revision))
+                .find(has_connector_pins).ok_or(reason)?
+        }
+    };
     let bays: StudioVariantBayDimensions =
         serde_json::from_value(layout.clone()).map_err(|err| err.to_string())?;
     studio_variant_mask_error(w, d, &cells, (bays.width, bays.depth)).map_or(Ok(()), Err)?;
@@ -1220,6 +1230,15 @@ fn load_sim_profile(package: &Path, revision: u32, expect_hash: Option<&str>) ->
     (value.get("schema").and_then(|v| v.as_str()) == Some("sim_profile_v1")).then_some(value)
 }
 
+fn revision_layout(package: &Path, revision: u32) -> Option<serde_json::Value> {
+    let path = package.join(format!("rev_{revision}")).join("building_bays.json");
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+fn has_connector_pins(layout: &serde_json::Value) -> bool {
+    layout["connectors"].as_array().is_some_and(|rows| rows.iter().any(|row| row.get("pins").is_some()))
+}
+
 fn register_variant_profiles(
     registry: &mut BuildingDefinitionRegistry,
     package: &Path,
@@ -1228,7 +1247,19 @@ fn register_variant_profiles(
     let bare = variant.id.clone();
     // Use the unmodified resolved variant for every revision, never a sibling profile.
     let role = variant;
-    let rows = load_revision_rows(package);
+    let mut rows = load_revision_rows(package);
+    if let Some(role_id) = studio_variant_base_id(&bare) {
+        let recipe = registry.role_templates.get(role_id).and_then(|row| row.equipment_recipe_id.as_deref());
+        for (row, _) in rows.iter_mut().filter(|(row, _)| row.status == "published") {
+            if let Some(layout) = revision_layout(package, row.revision).filter(has_connector_pins) {
+                if let Err(reason) = registry.equipment_specs.validate_clearance(&layout, role_id, recipe, &variant.footprint) {
+                    warn!("Studio {}: revision {} pinned connector check failed: {reason}", package.display(), row.revision);
+                    row.status = "invalid".into();
+                    row.reason = Some(reason);
+                }
+            }
+        }
+    }
     let revisions: Vec<VariantRevision> = if rows.is_empty() {
         vec![VariantRevision {
             revision: 1,
@@ -1246,7 +1277,7 @@ fn register_variant_profiles(
             .then_some((&revisions[0], None))
             .into_iter(),
     ) {
-        if profiles.contains_key(&row.profile) {
+        if row.status == "invalid" || profiles.contains_key(&row.profile) {
             continue;
         }
         let loaded = load_sim_profile(package, row.revision, hash);
@@ -1274,7 +1305,7 @@ fn register_variant_profiles(
         .iter()
         .filter(|row| row.status == "published")
         .max_by_key(|row| row.revision)
-        .or_else(|| revisions.iter().max_by_key(|row| row.revision));
+        .or_else(|| revisions.iter().filter(|row| row.status != "invalid").max_by_key(|row| row.revision));
     let Some(live) = live else {
         return;
     };
@@ -1373,6 +1404,10 @@ pub(crate) fn load_building_definitions(dir: &Path, studio_dir: &Path) -> Buildi
         let Ok(raw) = serde_json::from_str::<BuildingDefinitionFile>(&text) else {
             continue;
         };
+        // Shared Studio package limits live beside the role catalog, but are not a role.
+        if raw.schema.as_deref() == Some("studio_package_limits_v1") {
+            continue;
+        }
         let id = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1859,6 +1894,7 @@ mod tests {
     #[test]
     fn governance_catches_productive_industry_without_role() {
         let raw = BuildingDefinitionFile {
+            schema: None,
             asset_name: "Bad Mega Factory".into(),
             segment: "Industrial".into(),
             description: String::new(),
@@ -2045,6 +2081,8 @@ mod tests {
         use crate::construction::library_taxonomy::{LibraryTaxonomy, LibraryVisibility, LIBRARY_TAXONOMY_RON};
         let tax = LibraryTaxonomy::load(repo_asset_path(LIBRARY_TAXONOMY_RON)).expect("taxonomy");
         let reg = load_building_definitions_from_dir(default_buildings_dir());
+        assert!(!reg.role_templates.contains_key("studio_package_limits_v1"));
+        assert!(reg.get("studio_package_limits_v1").is_none());
         for d in reg.by_id.values().filter(|d| d.is_player_visible()) {
             let sub = d.library_subcategory.as_deref().unwrap_or_else(|| panic!("{} has no library_subcategory", d.id));
             assert!(tax.has_subcategory(sub), "{}: unknown subcategory {sub}", d.id);

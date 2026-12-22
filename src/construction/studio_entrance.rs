@@ -18,6 +18,8 @@ struct AuthoredAccess {
     routes: Vec<AuthoredRoute>,
     pads: Vec<AuthoredPad>,
     reserved_open: Vec<[i32; 2]>,
+    #[serde(default)]
+    soft_open: Vec<[i32; 2]>,
     #[serde(skip)]
     occupied: HashSet<IVec2>,
 }
@@ -230,6 +232,11 @@ impl AuthoredAccess {
             .all(|bay| open(bay) && reserved_bays.insert(bay))
         {
             return Err("blocked or duplicate reserved access bay".into());
+        }
+        if !self.soft_open.iter().copied().map(IVec2::from_array)
+            .all(|bay| open(bay) && reserved_bays.insert(bay))
+        {
+            return Err("blocked or duplicate soft access bay".into());
         }
         self.doors
             .sort_by(|a, b| (!a.primary, &a.id).cmp(&(!b.primary, &b.id)));
@@ -487,15 +494,20 @@ impl DoorLayout {
             return None;
         }
         if let Some(access) = &self.authored {
-            let access = access.placed(AccessPose {
+            let pose = AccessPose {
                 origin: IVec2::new(origin.x as i32, origin.z as i32),
                 padded: dims.as_ivec2() * 4,
                 turns,
                 mirror,
-            });
+            };
+            let soft_open_tiles = access.soft_open.iter()
+                .map(|&bay| pose.tile(IVec2::from_array(bay)))
+                .collect();
+            let access = access.placed(pose);
             return Some(SiteEntrances {
                 spans: access.doors.iter().map(|door| door.span).collect(),
                 facing: access.doors.first().map_or(Vec2::ZERO, |door| door.facing),
+                soft_open_tiles,
                 authored: Some(access),
             });
         }
@@ -527,6 +539,7 @@ impl DoorLayout {
             spans,
             facing: [Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y, Vec2::X][turns as usize % 4],
             authored: None,
+            soft_open_tiles: Vec::new(),
         })
     }
 }
@@ -535,6 +548,7 @@ pub struct SiteEntrances {
     pub spans: Vec<[Vec2; 2]>,
     pub facing: Vec2,
     authored: Option<PlacedAccess>,
+    soft_open_tiles: Vec<IVec2>,
 }
 
 #[derive(Debug)]
@@ -570,6 +584,17 @@ impl PlacedTie {
     pub fn approach(&self) -> Vec2 {
         access_tile_center(self.point, self.facing)
     }
+
+    pub(crate) fn road_endpoint(&self, access: &PlacedAccess) -> Vec2 {
+        let endpoint = self.approach();
+        if (endpoint - self.point).dot(self.facing) < 0.0
+            || access.reserved_open_tiles.contains(&endpoint.floor().as_ivec2())
+        {
+            endpoint + self.facing
+        } else {
+            endpoint
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -592,33 +617,78 @@ pub struct PlacedPad {
 fn access_tile_center(edge: Vec2, facing: Vec2) -> Vec2 {
     (edge + facing * 0.125).floor() + Vec2::splat(0.5)
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccessClaim {
+    Hard,
+    Soft,
+    Connection {
+        tie_id: String,
+        service: AccessService,
+        facing: IVec2,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnedAccessClaim {
+    pub owner: u64,
+    pub claim: AccessClaim,
+}
+
 /// Open access tiles kept clear for Studio sites. Sole writers: site commit and demolish.
 #[derive(Resource, Default, Debug)]
 pub struct DoorApproachBook {
     by_site: HashMap<u64, Vec<IVec2>>,
-    tiles: HashMap<IVec2, u64>,
+    tiles: HashMap<IVec2, OwnedAccessClaim>,
 }
 impl DoorApproachBook {
     #[must_use]
     pub fn reserved_by(&self, tile: IVec2) -> Option<u64> {
-        self.tiles.get(&tile).copied()
+        self.claim_at(tile).map(|claim| claim.owner)
+    }
+
+    #[must_use]
+    pub fn claim_at(&self, tile: IVec2) -> Option<&OwnedAccessClaim> {
+        self.tiles.get(&tile)
     }
     pub fn footprint_hits_other(&self, tiles: &[IVec2], site_id: u64) -> bool {
         tiles
             .iter()
-            .any(|t| self.tiles.get(t).is_some_and(|&owner| owner != site_id))
+            .any(|&t| self.reserved_by(t).is_some_and(|owner| owner != site_id))
     }
+
+    #[cfg(test)]
     pub fn reserve(&mut self, site_id: u64, tiles: Vec<IVec2>) {
-        self.release(site_id);
-        for tile in &tiles {
-            self.tiles.insert(*tile, site_id);
+        let claims = tiles.into_iter().map(|tile| (tile, AccessClaim::Hard)).collect();
+        self.replace_claims(site_id, claims).expect("conflicting fixture reservation");
+    }
+
+    pub(crate) fn replace_claims(
+        &mut self,
+        site_id: u64,
+        claims: Vec<(IVec2, AccessClaim)>,
+    ) -> Result<(), IVec2> {
+        let mut seen = HashSet::new();
+        for &(tile, _) in &claims {
+            if !seen.insert(tile) || self.reserved_by(tile).is_some_and(|owner| owner != site_id) {
+                return Err(tile);
+            }
         }
-        self.by_site.insert(site_id, tiles);
+        self.release(site_id);
+        let mut tiles = Vec::with_capacity(claims.len());
+        for (tile, claim) in claims {
+            self.tiles.insert(tile, OwnedAccessClaim { owner: site_id, claim });
+            tiles.push(tile);
+        }
+        if !tiles.is_empty() {
+            self.by_site.insert(site_id, tiles);
+        }
+        Ok(())
     }
     pub fn release(&mut self, site_id: u64) {
         if let Some(tiles) = self.by_site.remove(&site_id) {
             for tile in tiles {
-                if self.tiles.get(&tile) == Some(&site_id) {
+                if self.reserved_by(tile) == Some(site_id) {
                     self.tiles.remove(&tile);
                 }
             }
@@ -666,6 +736,38 @@ pub fn footprint_tiles(origin: BuildSiteTile, fp: FootprintTiles) -> Vec<IVec2> 
     tiles
 }
 impl SiteEntrances {
+    pub(crate) fn reservation_claims(
+        &self,
+        hard_tiles: &[IVec2],
+        occupied_tiles: &[IVec2],
+    ) -> Vec<(IVec2, AccessClaim)> {
+        let mut claims: HashMap<_, _> = hard_tiles.iter().copied()
+            .map(|tile| (tile, AccessClaim::Hard)).collect();
+        for &tile in &self.soft_open_tiles {
+            if !occupied_tiles.contains(&tile) {
+                claims.entry(tile).or_insert(AccessClaim::Soft);
+            }
+        }
+        if let Some(access) = &self.authored {
+            for tie in &access.ties {
+                let tile = tie.road_endpoint(access).floor().as_ivec2();
+                // A sub-tile tie may project to the same grid tile as the footprint.
+                // Multiple claims in the same tile are ambiguous and remain protected.
+                if !occupied_tiles.contains(&tile) {
+                    claims.entry(tile).and_modify(|claim| *claim = AccessClaim::Hard)
+                        .or_insert_with(|| AccessClaim::Connection {
+                            tie_id: tie.id.clone(),
+                            service: tie.service,
+                            facing: tie.facing.as_ivec2(),
+                        });
+                }
+            }
+        }
+        let mut result: Vec<_> = claims.into_iter().collect();
+        result.sort_unstable_by_key(|(tile, _)| (tile.y, tile.x));
+        result
+    }
+
     pub fn authored_access(&self) -> Option<&PlacedAccess> {
         self.authored.as_ref()
     }
@@ -831,12 +933,192 @@ pub enum EquipmentMount {
     Either,
 }
 
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EquipmentPortKind {
+    #[default]
+    Unspecified,
+    Pipe,
+    Conveyor,
+    Power,
+    Rail,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EquipmentPortFacing {
+    #[default]
+    Unspecified,
+    North,
+    East,
+    South,
+    West,
+    Up,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EquipmentPortDirection {
+    #[default]
+    Unspecified,
+    Input,
+    Output,
+    Bidirectional,
+}
+
 /// One kit port: kit-local metres `(x, y, z)`; `x`/`y` are plan, `z` height.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+/// Semantic metadata is optional and never implies an operational connection.
+#[derive(Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct EquipmentPortSpec {
     #[serde(default)]
     pub id: String,
     pub local_m: (f32, f32, f32),
+    #[serde(default)]
+    pub kind: EquipmentPortKind,
+    #[serde(default)]
+    pub facing: EquipmentPortFacing,
+    #[serde(default)]
+    pub direction: EquipmentPortDirection,
+    #[serde(default)]
+    pub resource_id: Option<String>,
+    #[serde(default)]
+    pub capacity_per_tick: Option<f32>,
+    #[serde(default)]
+    pub clearance_m: Option<f32>,
+}
+
+fn port_id_valid(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+impl EquipmentPortSpec {
+    #[must_use]
+    pub fn metadata_problem(&self) -> Option<&'static str> {
+        let (x, y, z) = self.local_m;
+        if [x, y, z].iter().any(|v| !v.is_finite() || *v < 0.0) {
+            return Some("local coordinates must be finite and nonnegative");
+        }
+        let typed = self.kind != EquipmentPortKind::Unspecified
+            || self.facing != EquipmentPortFacing::Unspecified
+            || self.direction != EquipmentPortDirection::Unspecified
+            || self.resource_id.is_some() || self.capacity_per_tick.is_some() || self.clearance_m.is_some();
+        // Older anonymous geometric ports remain valid, but cannot be pinned.
+        if (typed || !self.id.is_empty()) && !port_id_valid(&self.id) {
+            return Some("invalid port ID");
+        }
+        if self.resource_id.as_deref().is_some_and(|id| !port_id_valid(id)) {
+            return Some("invalid resource ID");
+        }
+        if self.capacity_per_tick.is_some_and(|v| !v.is_finite() || v <= 0.0) {
+            return Some("capacity must be finite and positive");
+        }
+        if self.clearance_m.is_some_and(|v| !v.is_finite() || v < 0.0) {
+            return Some("clearance must be finite and nonnegative");
+        }
+        None
+    }
+
+    /// Ordered endpoint compatibility only. No flow or network registration.
+    #[must_use]
+    pub fn pair_problem(&self, end: &Self) -> Option<&'static str> {
+        if let Some(reason) = self.metadata_problem().or_else(|| end.metadata_problem()) {
+            return Some(reason);
+        }
+        if self.kind == EquipmentPortKind::Unspecified || self.kind != end.kind {
+            return Some("port kinds are incompatible");
+        }
+        if self.direction == EquipmentPortDirection::Input || end.direction == EquipmentPortDirection::Output {
+            return Some("port directions are incompatible");
+        }
+        if matches!((&self.resource_id, &end.resource_id), (Some(a), Some(b)) if a != b) {
+            return Some("port resources are incompatible");
+        }
+        None
+    }
+}
+
+/// Validate visual endpoint pins through the kit geometry shared by package consumers.
+/// The consumer supplies only placements it has accepted.
+pub(crate) fn validate_connector_pins(
+    layout: &serde_json::Value,
+    size: UVec2,
+    mut resolve: impl FnMut(&studio_pkg::ConnectorPin) -> Option<(u32, u32, u8, EquipmentSpec)>,
+) -> Result<(), String> {
+    use studio_pkg::{ConnectorKind, ConnectorPin, ConnectorRow};
+
+    const PIN_SNAP_EPSILON: f32 = 1e-4;
+    if let Some(v) = studio_pkg::connector_pin_verdicts(layout, size.x, size.y).into_iter().next() {
+        return Err(format!("{}: {}", v.id, v.reason));
+    }
+    let Some(rows) = layout.get("connectors").and_then(serde_json::Value::as_array) else { return Ok(()) };
+    for (index, value) in rows.iter().enumerate().filter(|(_, value)| value.get("pins").is_some()) {
+        let fail = |reason: &str| format!("connector.pins: connector {}: {reason}", index + 1);
+        let row: ConnectorRow = serde_json::from_value(value.clone()).map_err(|err| fail(&err.to_string()))?;
+        let Some([start, end]) = row.pins else { return Err(fail("missing pins")) };
+        let want = match ConnectorKind::from_str(&row.kind) {
+            Some(ConnectorKind::PipeRun | ConnectorKind::PipeRack) => EquipmentPortKind::Pipe,
+            Some(ConnectorKind::Conveyor) => EquipmentPortKind::Conveyor,
+            Some(ConnectorKind::RailSpur) => EquipmentPortKind::Rail,
+            Some(ConnectorKind::Cable) => EquipmentPortKind::Power,
+            None => return Err(fail("unknown connector kind")),
+        };
+        let mut port_at = |pin: ConnectorPin, [px, py]: [f32; 2]| {
+            let (x, y, turn, spec) = resolve(&pin)
+                .ok_or_else(|| fail(&format!("instance {:?} has no accepted equipment placement", pin.instance_id)))?;
+            let mut ports = spec.ports.iter().filter(|port| port.id == pin.port_id);
+            let port = ports.next().filter(|_| ports.next().is_none())
+                .ok_or_else(|| fail(&format!("stale or ambiguous port {:?}", pin.port_id)))?;
+            if port.kind != want {
+                return Err(fail("pinned port kind is incompatible with the run"));
+            }
+            let (lx, ly) = spec.rotate_local(port.local_m.0, port.local_m.1, turn);
+            let anchor = Vec2::new(x as f32 + lx / EQUIPMENT_BAY_M, y as f32 + ly / EQUIPMENT_BAY_M);
+            if anchor.distance(Vec2::new(px, py)) > PIN_SNAP_EPSILON {
+                return Err(fail("run endpoint is no longer snapped to its pinned port"));
+            }
+            Ok(port.clone())
+        };
+        let start = port_at(start, row.points[0])?;
+        let end = port_at(end, row.points[row.points.len() - 1])?;
+        if let Some(problem) = start.pair_problem(&end) {
+            return Err(fail(problem));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod port_semantics_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_and_semantic_port_records_deserialize_and_compare() {
+        let legacy: EquipmentPortSpec = ron::from_str(
+            r#"(id:"feed",local_m:(1.0,2.0,3.0),kind:Pipe,facing:West)"#,
+        ).unwrap();
+        assert_eq!(legacy.direction, EquipmentPortDirection::Unspecified);
+        assert_eq!(legacy.capacity_per_tick, None);
+        let start: EquipmentPortSpec = ron::from_str(
+            r#"(id:"out",local_m:(1.0,2.0,3.0),kind:Pipe,facing:East,direction:output,resource_id:Some("oil"),capacity_per_tick:Some(2.0),clearance_m:Some(0.5))"#,
+        ).unwrap();
+        let end: EquipmentPortSpec = ron::from_str(
+            r#"(id:"in",local_m:(0.0,2.0,3.0),kind:Pipe,facing:West,direction:input,resource_id:Some("oil"))"#,
+        ).unwrap();
+        assert_eq!(start.pair_problem(&end), None);
+        assert_eq!(end.pair_problem(&start), Some("port directions are incompatible"));
+        assert_eq!(start.pair_problem(&legacy), None);
+        assert_eq!(start.pair_problem(&EquipmentPortSpec {
+            resource_id: Some("water".into()), ..end.clone()
+        }), Some("port resources are incompatible"));
+        assert_eq!(EquipmentPortSpec { capacity_per_tick: Some(f32::NAN), ..start.clone() }.metadata_problem(),
+            Some("capacity must be finite and positive"));
+        assert_eq!(EquipmentPortSpec { clearance_m: Some(-1.0), ..start.clone() }.metadata_problem(),
+            Some("clearance must be finite and nonnegative"));
+        let duplicate = EquipmentSpec {
+            piece_id: "test".into(), footprint_bays: (1, 1), mount: EquipmentMount::Ground,
+            ports: vec![start.clone(), start],
+        };
+        assert!(duplicate.ports_problem(Some(4.0)).unwrap().contains("duplicate"));
+    }
 }
 
 /// The placement-relevant part of a kit piece (footprint, mount, ports). Read from the same
@@ -851,6 +1133,27 @@ pub struct EquipmentSpec {
 }
 
 impl EquipmentSpec {
+    /// Validate per-piece IDs, local positions and semantic metadata for every reader.
+    #[must_use]
+    pub fn ports_problem(&self, height_m: Option<f32>) -> Option<String> {
+        let mut ids = HashSet::new();
+        let (w, d) = self.footprint_bays;
+        for port in &self.ports {
+            if let Some(reason) = port.metadata_problem() {
+                return Some(format!("port {}: {reason}", port.id));
+            }
+            if !port.id.is_empty() && !ids.insert(port.id.as_str()) {
+                return Some(format!("duplicate port ID {}", port.id));
+            }
+            let (x, y, z) = port.local_m;
+            if x > w as f32 * EQUIPMENT_BAY_M + 1e-3 || y > d as f32 * EQUIPMENT_BAY_M + 1e-3
+                || height_m.is_some_and(|h| z > h + 1e-3)
+            {
+                return Some(format!("port {} leaves the piece", port.id));
+            }
+        }
+        None
+    }
     /// Rotated footprint in bays for `turn` clockwise quarter turns.
     #[must_use]
     pub fn footprint(&self, turn: u8) -> (u32, u32) {
@@ -1037,6 +1340,14 @@ impl EquipmentSpecBook {
                     for piece in file.pieces {
                         let (w, d) = piece.footprint_bays;
                         if (1..=24).contains(&w) && (1..=24).contains(&d) {
+                            let spec = EquipmentSpec {
+                                piece_id: piece.piece_id.clone(), footprint_bays: (w, d),
+                                mount: piece.mount, ports: piece.ports,
+                            };
+                            if let Some(reason) = spec.ports_problem(None) {
+                                book.errors.push(format!("{}: {}: {reason}", path.display(), piece.piece_id));
+                                continue;
+                            }
                             let id = piece.piece_id;
                             book.numbers.insert(id.clone(), EquipmentNumbers {
                                 workers_required: piece.workers_required,
@@ -1050,9 +1361,7 @@ impl EquipmentSpecBook {
                                 default: piece.studio_clearance_bays,
                                 override_bays: piece.studio_variant_clearance_bays,
                             });
-                            book.pieces.insert(id.clone(), EquipmentSpec {
-                                piece_id: id, footprint_bays: (w, d), mount: piece.mount, ports: piece.ports,
-                            });
+                            book.pieces.insert(id, spec);
                         }
                     }
                 }
@@ -1133,6 +1442,9 @@ pub fn equipment_row_problems(
             let Some(spec) = specs.get(row.piece_id) else {
                 return Some(format!("{at}: piece is not in the kit library"));
             };
+            if let Some(reason) = spec.ports_problem(None) {
+                return Some(format!("{at}: {reason}"));
+            }
             let (w, d) = spec.footprint(row.turn);
             if row.turn > 3 || row.x.saturating_add(w) > plot.size.x || row.y.saturating_add(d) > plot.size.y {
                 return Some(format!(
@@ -1217,6 +1529,8 @@ struct RowForEquipment {
     x: u32,
     y: u32,
     turn: u8,
+    #[serde(default)]
+    instance_id: Option<String>,
 }
 
 impl EquipmentSpecBook {
@@ -1226,7 +1540,8 @@ impl EquipmentSpecBook {
         &self, layout: &serde_json::Value, role: &str, recipe_id: Option<&str>,
         mask: &super::building_catalog::FootprintMatrix,
     ) -> Result<(), String> {
-        if layout.get("equipment").is_none() {
+        if layout.get("equipment").is_none()
+            && !layout["connectors"].as_array().is_some_and(|rows| rows.iter().any(|row| row.get("pins").is_some())) {
             return Ok(());
         }
         let plan = BaysForEquipment::deserialize(layout).map_err(|e| e.to_string())?;
@@ -1250,6 +1565,11 @@ impl EquipmentSpecBook {
         if let Some(reason) = equipment_row_problems(&plot, &rows, &self.pieces).into_iter().flatten().next() {
             return Err(reason);
         }
+        validate_connector_pins(layout, plot.size, |pin| {
+            let row = plan.equipment.iter().find(|row| row.instance_id.as_deref() == Some(pin.instance_id.as_str())
+                && row.piece_id == pin.piece_id)?;
+            Some((row.x, row.y, row.turn, self.pieces.get(&row.piece_id)?.clone()))
+        })?;
         let mut occupied = HashMap::<(u32, u32, u32), &str>::new();
         let mut reserved = HashMap::<(u32, u32, u32), (&str, u32)>::new();
         for r in &plan.equipment {
@@ -1391,6 +1711,37 @@ pub(crate) fn promoted_refinery_frontage() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_reservation_replacement_rejects_other_owner_atomically() {
+        let hard = IVec2::new(4, 5);
+        let soft = IVec2::new(5, 5);
+        let tie = IVec2::new(6, 5);
+        let conflict = IVec2::new(7, 5);
+        let connection = AccessClaim::Connection {
+            tie_id: "loading".into(),
+            service: AccessService::Vehicle,
+            facing: IVec2::X,
+        };
+        let mut book = DoorApproachBook::default();
+        book.reserve(8, vec![conflict]);
+        book.replace_claims(7, vec![
+            (hard, AccessClaim::Hard),
+            (soft, AccessClaim::Soft),
+            (tie, connection.clone()),
+        ]).unwrap();
+        assert_eq!(
+            book.replace_claims(7, vec![(tie, AccessClaim::Hard), (conflict, AccessClaim::Soft)]),
+            Err(conflict),
+        );
+        assert_eq!(book.claim_at(hard).unwrap().claim, AccessClaim::Hard);
+        assert_eq!(book.claim_at(soft).unwrap().claim, AccessClaim::Soft);
+        assert_eq!(book.claim_at(tie).unwrap().claim, connection);
+        assert_eq!(book.reserved_by(conflict), Some(8));
+        book.release(7);
+        assert!([hard, soft, tie].iter().all(|&tile| book.claim_at(tile).is_none()));
+        assert_eq!(book.reserved_by(conflict), Some(8));
+    }
     #[test]
     fn studio_promoted_refinery_leads_with_the_central_door_unless_flagged_primary() {
         let doors = DoorLayout::parse(promoted_refinery_frontage()).unwrap();
@@ -1631,7 +1982,7 @@ mod tests {
             ports: ports
                 .iter()
                 .enumerate()
-                .map(|(i, &(x, y))| EquipmentPortSpec { id: format!("p{i}"), local_m: (x, y, 1.0) })
+                .map(|(i, &(x, y))| EquipmentPortSpec { id: format!("p{i}"), local_m: (x, y, 1.0), ..Default::default() })
                 .collect(),
         }
     }

@@ -9,9 +9,9 @@ use bevy::prelude::*;
 use crate::gui::DeprecatedInteraction;
 
 use crate::construction::{
-    commit_power_line_to_utility_graph_with_works, corridor_tool_kind, finish_corridor_path,
+    commit_power_line_to_utility_graph_with_works, corridor_tool_kind,
     enqueue_road_upgrade, ActiveBuildTool, ActivePowerLinePlacement, ActiveRoadPlacement,
-    ActiveToolSession, BuildStripState, BuildTool, ConstructionPlanQueue, CorridorLinkBook,
+    BuildStripState, BuildTool, ConstructionPlanQueue, CorridorLinkBook,
     CorridorLinkCommand, CorridorNetwork, PowerLineRoutingMode, RailType,
     RoadSnapSettings, RoadToolPopupState, ToolContext,
 };
@@ -653,12 +653,11 @@ pub struct SimRoadSheetButtonQueries<'w, 's> {
     >,
 }
 
-/// Placement / session / snap writers for sim road sheet actions.
+/// Placement and snap writers for sim road sheet actions.
 #[derive(SystemParam)]
 pub struct SimRoadSheetActionWriters<'w> {
     placement: ResMut<'w, ActiveRoadPlacement>,
     queue: ResMut<'w, ConstructionPlanQueue>,
-    session: ResMut<'w, ActiveToolSession>,
     popup: ResMut<'w, RoadToolPopupState>,
     snap: ResMut<'w, RoadSnapSettings>,
     links: MessageWriter<'w, CorridorLinkCommand>,
@@ -688,7 +687,6 @@ pub fn sim_road_sheet_actions(
     let SimRoadSheetActionWriters {
         mut placement,
         mut queue,
-        mut session,
         mut popup,
         mut snap,
         mut links,
@@ -700,16 +698,8 @@ pub fn sim_road_sheet_actions(
     } = reads;
 
     for (i, b) in &build_q {
-        if ui_button_fired(i, b) {
-            if let Some(kind) = corridor_tool_kind(tool.tool) {
-                finish_corridor_path(
-                    placement.as_mut(),
-                    kind,
-                    queue.as_mut(),
-                    session.as_mut(),
-                    Some(&mut links),
-                );
-            }
+        if ui_button_fired(i, b) && corridor_tool_kind(tool.tool).is_some() {
+            placement.request_finish();
         }
     }
     for (i, b) in &retry_q {

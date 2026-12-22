@@ -11,12 +11,13 @@ use crate::strategic::{
     TileOccupationBook,
 };
 
-use super::studio_entrance::{DoorApproachBook, SiteEntrances, StudioEntrances};
+use super::studio_entrance::{AccessClaim, DoorApproachBook, SiteEntrances, StudioEntrances};
 use super::CorridorNetwork;
 
 pub(crate) struct PlacedSiteAccess {
     pub entrances: Option<SiteEntrances>,
     pub reserved_tiles: Vec<IVec2>,
+    pub claims: Vec<(IVec2, AccessClaim)>,
 }
 
 /// Use the occupied structural/equipment mask to keep authored open reservations disjoint.
@@ -33,6 +34,7 @@ pub(crate) fn resolve_site_access(
     let empty = PlacedSiteAccess {
         entrances: None,
         reserved_tiles: Vec::new(),
+        claims: Vec::new(),
     };
     let (Some(entrances), Some(id)) = (entrances, catalog_id) else {
         return Ok(empty);
@@ -59,9 +61,11 @@ pub(crate) fn resolve_site_access(
     } else {
         placed.approach_tiles()
     };
+    let claims = placed.reservation_claims(&reserved_tiles, occupied_tiles);
     Ok(PlacedSiteAccess {
         entrances: Some(placed),
         reserved_tiles,
+        claims,
     })
 }
 
@@ -79,21 +83,29 @@ impl PlacedSiteAccess {
             .and_then(SiteEntrances::authored_access)
             .is_some();
         if let Some(tile) = book.and_then(|book| {
-            book.first_placement_conflict(occupied_tiles, site_id, &self.reserved_tiles, |tile| {
-                occupation.is_some_and(|occ| occ.weight_at(tile) > 0.001)
-            })
+            occupied_tiles.iter().copied()
+                .find(|&tile| book.reserved_by(tile).is_some_and(|owner| owner != site_id))
+                .or_else(|| self.claims.iter().map(|&(tile, _)| tile).find(|&tile| {
+                    book.reserved_by(tile).is_some_and(|owner| owner != site_id)
+                        || occupation.is_some_and(|occ| occ.weight_at(tile) > 0.001)
+                }))
         }) {
             return Some(format!(
                 "door_approach: placement conflicts with access at ({},{})", tile.x, tile.y,
             ));
         }
-        if authored && !self.reserved_tiles.is_empty() {
+        if authored && !self.claims.is_empty() {
             if book.is_none() {
                 return Some("invalid_site_access: reservation book is missing".into());
             }
             if let Some(network) = corridors {
                 let roads = super::site_staging::road_tiles(network);
-                if let Some(tile) = self.reserved_tiles.iter().find(|tile| roads.contains(*tile)) {
+                if let Some((tile, _)) = self.claims.iter().find(|(tile, claim)| match claim {
+                    AccessClaim::Connection {
+                        service: super::studio_entrance::AccessService::Vehicle, facing, ..
+                    } => super::driveway::authored_road_geometry(*tile, *facing, network) == Some(false),
+                    _ => roads.contains(tile),
+                }) {
                     return Some(format!(
                         "door_approach: a road crosses proposed access at ({},{})", tile.x, tile.y,
                     ));

@@ -367,6 +367,10 @@ pub fn execute_demolish_at_tile(
             {
                 book.release(approach_site);
             }
+            // Undo restores the same ID, and the commit funnel refuses an ID that is still booked.
+            if let Some(mut book) = world.get_resource_mut::<crate::strategic::SiteConstructionBook>() {
+                book.by_site.remove(&SiteId(approach_site));
+            }
         });
         commands.entity(entity).despawn();
         n += 1;

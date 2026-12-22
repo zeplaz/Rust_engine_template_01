@@ -17,7 +17,9 @@ use crate::strategic::{
     SiteConstructionPhase, SiteFootprint,
 };
 use super::site_staging::{authored_service_paths, SiteStagingArea};
-use super::studio_entrance::{DoorApproachBook, PlacedAccess, SiteEntrances};
+use super::studio_entrance::{
+    AccessClaim, AccessService, DoorApproachBook, OwnedAccessClaim, PlacedAccess, SiteEntrances,
+};
 
 /// Farthest road (tiles) a driveway is laid to. Matches the trucks' off-road reach; farther
 /// than this the building needs a real road (player / AI decision), not a driveway.
@@ -48,21 +50,13 @@ fn tile_centre(p: Vec2) -> Vec2 {
     p.floor() + Vec2::splat(0.5)
 }
 
-/// Whether a road tile belongs to another site's **protected access reservation**. `self_site`
-/// exempts the site whose own connection is being routed: its own reservation is its approach,
-/// never a conflict (the driveway road avoids its own courtyard through the reserved set, while
-/// the service apron through it is not road). A freehand road passes `None`, so it conflicts with
-/// every reservation.
-///
-/// This is the single reservation-read predicate that road preview and road commit both consult
-/// (ACCESS-ROAD-WRITE): [`DoorApproachBook`] is written only by site commit/demolish, and every
-/// road placement reads it through this function — never a re-derived or stale copy.
+/// Conservative route-search filter. Permission to touch a connection requires full geometry.
 #[must_use]
 pub fn reserved_by_other(
     book: Option<&DoorApproachBook>,
-    self_site: Option<u64>,
+    _self_site: Option<u64>,
 ) -> impl Fn(IVec2) -> bool + '_ {
-    move |tile| book.is_some_and(|b| b.reserved_by(tile).is_some_and(|owner| Some(owner) != self_site))
+    move |tile| book.is_some_and(|b| b.claim_at(tile).is_some())
 }
 
 /// Whether a road placed over `road_tiles` would overwrite a **protected access reservation**,
@@ -75,6 +69,122 @@ pub fn road_reservation_conflict(
 ) -> Option<IVec2> {
     let reserved = reserved_by_other(Some(book), self_site);
     road_tiles.iter().copied().find(|tile| reserved(*tile))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RoadEndpoint {
+    Freehand,
+    Driveway { owner: u64, facing: IVec2 },
+    Unspecified,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RoadReservationVerdict {
+    Clear,
+    Blocked(IVec2),
+    Soft(Vec<(IVec2, OwnedAccessClaim)>),
+}
+
+/// Validate the entire road so a tie may be touched only at an outward vehicle endpoint.
+/// Soft evidence includes the full claim and its owner, in a stable order for consent.
+pub(crate) fn road_reservation_verdict(
+    book: Option<&DoorApproachBook>,
+    path: &[Vec2],
+    tier: RoadTier,
+    endpoint: RoadEndpoint,
+) -> RoadReservationVerdict {
+    let mut soft = Vec::new();
+    for (tile, entry) in road_claims_along_path(book, path) {
+        match &entry.claim {
+            AccessClaim::Soft => soft.push((tile, entry)),
+            AccessClaim::Connection { service: AccessService::Vehicle, facing, .. }
+                if tier != RoadTier::Motorway && match endpoint {
+                    RoadEndpoint::Freehand => {
+                        endpoint_touches_outward(path.iter().copied(), tile, *facing)
+                            || endpoint_touches_outward(path.iter().rev().copied(), tile, *facing)
+                    }
+                    RoadEndpoint::Driveway { owner, facing: expected } => {
+                        owner == entry.owner && expected == *facing
+                            && endpoint_touches_outward(path.iter().copied(), tile, *facing)
+                    }
+                    RoadEndpoint::Unspecified => false,
+                } => {}
+            _ => return RoadReservationVerdict::Blocked(tile),
+        }
+    }
+    if soft.is_empty() { RoadReservationVerdict::Clear } else { RoadReservationVerdict::Soft(soft) }
+}
+
+pub(crate) fn road_claims_along_path(
+    book: Option<&DoorApproachBook>,
+    path: &[Vec2],
+) -> Vec<(IVec2, OwnedAccessClaim)> {
+    let Some(book) = book else { return Vec::new() };
+    let mut touched = HashSet::new();
+    // Samples are at most half a tile apart. Neighbors also cover a clipped diagonal corner.
+    for pair in path.windows(2) {
+        for sample in super::site_staging::track_tiles(pair[0], pair[1]) {
+            for y in -1..=1 {
+                for x in -1..=1 {
+                    let tile = sample + IVec2::new(x, y);
+                    if book.claim_at(tile).is_some() && segment_touches_tile(pair[0], pair[1], tile) {
+                        touched.insert(tile);
+                    }
+                }
+            }
+        }
+    }
+    let mut tiles: Vec<_> = touched.into_iter().collect();
+    tiles.sort_unstable_by_key(|tile| (tile.y, tile.x));
+    tiles.into_iter()
+        .filter_map(|tile| book.claim_at(tile).cloned().map(|claim| (tile, claim)))
+        .collect()
+}
+
+pub(crate) fn road_plan_point(point: Vec2) -> Vec2 {
+    point.floor().max(Vec2::ZERO) + Vec2::splat(0.5)
+}
+
+fn segment_touches_tile(a: Vec2, b: Vec2, tile: IVec2) -> bool {
+    let lo = tile.as_vec2();
+    a.floor().as_ivec2() == tile || b.floor().as_ivec2() == tile
+        || segment_intersects_box(a, b, lo + Vec2::splat(1e-5), lo + Vec2::splat(1.0 - 1e-5))
+}
+
+fn endpoint_touches_outward(
+    mut points: impl Iterator<Item = Vec2>,
+    tile: IVec2,
+    facing: IVec2,
+) -> bool {
+    let Some(mut previous) = points.next().filter(|p| p.floor().as_ivec2() == tile) else {
+        return false;
+    };
+    let mut exited = false;
+    for point in points {
+        if exited {
+            if segment_touches_tile(previous, point, tile) {
+                return false;
+            }
+        } else {
+            if (point - previous).dot(facing.as_vec2()) <= 0.0 {
+                return false;
+            }
+            exited = point.floor().as_ivec2() != tile;
+            if exited {
+                let lo = tile.as_vec2();
+                let outward = facing.as_vec2();
+                let boundary = (lo + outward.max(Vec2::ZERO)).dot(outward);
+                let fraction = (boundary - previous.dot(outward)) / (point - previous).dot(outward);
+                let transverse = if facing.x == 0 { Vec2::X } else { Vec2::Y };
+                let cross = (previous.lerp(point, fraction) - lo).dot(transverse);
+                if !(0.0..=1.0).contains(&fraction) || !(0.0..=1.0).contains(&cross) {
+                    return false;
+                }
+            }
+        }
+        previous = point;
+    }
+    exited
 }
 
 /// Junctions on ordinary roads. Using existing nodes gives the corridor builder a shared
@@ -186,6 +296,39 @@ pub fn authored_tie_reaches_network(access: &PlacedAccess, network: &CorridorNet
     authored_service_paths(access)
         .iter()
         .any(|path| !authored_road_candidates(path.waypoints[0], path.facing, network).is_empty())
+}
+
+/// A live road must meet the tie on its outward face and join the usable road component.
+/// A nearby junction or an interior node on a through-road cannot attach the site.
+pub(super) fn authored_road_attached(from: Vec2, facing: Vec2, network: &CorridorNetwork) -> bool {
+    let tile = from.floor().as_ivec2();
+    !tile.cmplt(IVec2::ZERO).any()
+        && usable_road_nodes(network).contains(&(tile.x as u32, tile.y as u32))
+        && authored_road_geometry(tile, facing.as_ivec2(), network) == Some(true)
+}
+
+/// `None` when no road touches the claim tile. Any through-road or wrong-facing span blocks.
+pub(super) fn authored_road_geometry(
+    tile: IVec2,
+    facing: IVec2,
+    network: &CorridorNetwork,
+) -> Option<bool> {
+    let centre = |node: BuildSiteTile| Vec2::new(node.x as f32 + 0.5, node.z as f32 + 0.5);
+    let mut attached = false;
+    for (segment, a, b) in network.road_spans() {
+        let (a, b) = (centre(a), centre(b));
+        if !segment_touches_tile(a, b, tile) {
+            continue;
+        }
+        if segment.kind.limited_access()
+            || (!endpoint_touches_outward([a, b].into_iter(), tile, facing)
+                && !endpoint_touches_outward([b, a].into_iter(), tile, facing))
+        {
+            return Some(false);
+        }
+        attached = true;
+    }
+    attached.then_some(true)
 }
 
 /// Test every tile crossed by the polyline, including cells entered between samples.
@@ -1056,20 +1199,28 @@ mod tests {
         );
     }
 
-    /// ACCESS-ROAD-WRITE P4: the site's own connection (its driveway) may touch its own
-    /// reservation, so a compatible endpoint connection stays possible; a freehand road (no self
-    /// site) conflicts with every reservation.
     #[test]
-    fn road_reservation_conflict_exempts_the_connecting_site() {
+    fn driveway_requires_outward_vehicle_endpoint_and_rejects_own_courtyard() {
         let mut book = DoorApproachBook::default();
-        let court = IVec2::new(52, 51);
-        book.reserve(7, vec![court]);
-        assert_eq!(road_reservation_conflict(&book, &[court], None), Some(court));
-        assert_eq!(road_reservation_conflict(&book, &[court], Some(7)), None);
-        // Another site's reservation still blocks a driveway, never silently paved over.
-        let other = IVec2::new(60, 60);
-        book.reserve(9, vec![other]);
-        assert_eq!(road_reservation_conflict(&book, &[other], Some(7)), Some(other));
+        let tie = IVec2::new(52, 51);
+        let court = tie + IVec2::X * 3;
+        book.replace_claims(7, vec![
+            (court, AccessClaim::Hard),
+            (tie, AccessClaim::Connection {
+                tie_id: "loading".into(),
+                service: AccessService::Vehicle,
+                facing: IVec2::X,
+            }),
+        ]).unwrap();
+        let start = tie.as_vec2() + Vec2::splat(0.5);
+        let endpoint = RoadEndpoint::Driveway { owner: 7, facing: IVec2::X };
+        let verdict = |path: &[Vec2]| road_reservation_verdict(Some(&book), path, RoadTier::Gravel, endpoint);
+        assert_eq!(verdict(&[start, start + Vec2::X]), RoadReservationVerdict::Clear);
+        assert_eq!(verdict(&[start, start - Vec2::X]), RoadReservationVerdict::Blocked(tie));
+        assert_eq!(verdict(&[start, start + Vec2::new(1., 3.)]), RoadReservationVerdict::Blocked(tie));
+        assert_eq!(verdict(&[start - Vec2::X, start + Vec2::X]), RoadReservationVerdict::Blocked(tie));
+        assert_eq!(verdict(&[start, start + Vec2::X * 4.]), RoadReservationVerdict::Blocked(court));
+        assert_eq!(road_reservation_conflict(&book, &[court], Some(7)), Some(court));
     }
 
     /// ACCESS-ROAD-WRITE: demolish releases the reservation, so a later road may use the tile.

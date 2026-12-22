@@ -26,11 +26,13 @@ use crate::construction::corridor_tool::{
     check_corridor_path, commit_corridor_path, mode_spec, summarize_path, CorridorToolKind,
     StretchCheck, StretchVerdict,
 };
-use crate::construction::driveway::road_reservation_conflict;
+use crate::construction::driveway::{
+    road_plan_point, road_reservation_verdict, RoadEndpoint, RoadReservationVerdict,
+};
 use crate::construction::path_feedback::ConstructionPathFeedback;
 use crate::construction::sessions::ActiveToolSession;
 use crate::construction::snap::{snap_placement, RoadSnapSettings, SnapTarget};
-use crate::construction::studio_entrance::DoorApproachBook;
+use crate::construction::studio_entrance::{DoorApproachBook, OwnedAccessClaim};
 use crate::construction::terrain_conform::{conform_vec3, sample_height_norm};
 
 use super::placement::{ActiveRoadPlacement, RoadSegmentPreview};
@@ -128,30 +130,44 @@ pub struct RoadPathWorld<'w> {
     pub approaches: Option<Res<'w, DoorApproachBook>>,
 }
 
-/// ACCESS-ROAD-WRITE: mark any road stretch whose tiles cross another site's protected access
-/// reservation as blocked, so the preview shows the reason and commit refuses to queue it (the
-/// commit path queues only [`StretchVerdict::buildable`] stretches, so marking here gates both).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RoadReservationConsent {
+    kind: CorridorToolKind,
+    stretches: Vec<([u32; 2], [u32; 2], Option<crate::infrastructure::bridge_types::BridgeType>)>,
+    claims: Vec<(IVec2, OwnedAccessClaim)>,
+}
+
+fn reservations_for_checks(
+    checks: &[StretchCheck],
+    kind: CorridorToolKind,
+    reservations: Option<&DoorApproachBook>,
+) -> RoadReservationVerdict {
+    let CorridorToolKind::Road(tier) = kind else { return RoadReservationVerdict::Clear };
+    let path = road_proposal_path(checks);
+    road_reservation_verdict(reservations, &path, tier, RoadEndpoint::Freehand)
+}
+
+fn road_proposal_path(checks: &[StretchCheck]) -> Vec<Vec2> {
+    let mut path: Vec<_> = checks.first().map(|first| first.a).into_iter()
+        .chain(checks.iter().map(|check| check.b))
+        .map(road_plan_point)
+        .collect();
+    path.dedup();
+    path
+}
+
+fn blocked_reservation_message(tile: IVec2) -> String {
+    format!("road crosses a protected access reservation at ({},{})", tile.x, tile.y)
+}
+
 fn mark_reservation_blocked(
     checks: &mut [StretchCheck],
     kind: CorridorToolKind,
     reservations: Option<&DoorApproachBook>,
 ) {
-    if !matches!(kind, CorridorToolKind::Road(_)) {
-        return;
-    }
-    let Some(book) = reservations else {
-        return;
-    };
-    for check in checks.iter_mut() {
-        if !check.verdict.buildable() {
-            continue;
-        }
-        let tiles = crate::construction::site_staging::track_tiles(check.a, check.b);
-        if let Some(tile) = road_reservation_conflict(book, &tiles, None) {
-            check.verdict = StretchVerdict::Blocked(format!(
-                "road crosses a protected access reservation at ({},{})",
-                tile.x, tile.y
-            ));
+    if let RoadReservationVerdict::Blocked(tile) = reservations_for_checks(checks, kind, reservations) {
+        for check in checks {
+            check.verdict = StretchVerdict::Blocked(blocked_reservation_message(tile));
             check.bridge = None;
         }
     }
@@ -170,6 +186,7 @@ pub fn update_road_path_preview_system(
     water: WaterTileProbe,
 ) {
     let RoadPathWorld { roads, approaches } = world;
+    let reservations_changed = approaches.as_ref().is_some_and(|book| book.is_changed());
     let approaches = approaches.as_deref();
     let Some(kind) = corridor_tool_kind(tool.tool) else {
         if !placement.generated_segments.is_empty() || placement.cursor.is_some() {
@@ -184,9 +201,6 @@ pub fn update_road_path_preview_system(
     // Esc-pin or over a panel: no rubber-band snake — locked click points only (Build / Enter).
     let hold_snake = placement.snake_suppressed || over_panel;
     if hold_snake {
-        if placement.cursor.is_none() && !placement.cursor_joins_line && placement.preview_key != 0 {
-            return;
-        }
         placement.cursor = None;
         placement.cursor_joins_line = false;
     } else {
@@ -219,7 +233,9 @@ pub fn update_road_path_preview_system(
         format!("{kind:?}{:?}{}", placement.bridge_choice, placement.use_curved_preview).hash(&mut h);
         h.finish()
     };
-    if key == placement.preview_key && !placement.assist_requested && !placement.live_checks.is_empty() {
+    if key == placement.preview_key && !reservations_changed && !placement.finish_requested
+        && !placement.assist_requested && !placement.live_checks.is_empty()
+    {
         return;
     }
     placement.preview_key = key;
@@ -260,7 +276,6 @@ pub fn update_road_path_preview_system(
         Vec::new()
     };
     crate::construction::corridor_tool::apply_bridge_choice(&mut checks, placement.bridge_choice);
-    mark_reservation_blocked(&mut checks, kind, approaches);
     let mut live_points = placement.control_points.clone();
     if let (Some(c), None) = (placement.cursor, placement.dragging) {
         if live_points.last().is_none_or(|l| Vec2::new(l.x - c.x, l.z - c.z).length() > 0.3) && !live_points.is_empty() {
@@ -287,6 +302,14 @@ pub fn update_road_path_preview_system(
         })
         .collect();
     placement.summary = summarize_path(&live_checks, kind);
+    if let RoadReservationVerdict::Soft(claims) = reservations_for_checks(&live_checks, kind, approaches) {
+        if let Some((tile, _)) = claims.first() {
+            placement.summary.notes.insert(0, format!(
+                "Road overlaps {} soft access tile(s), first at ({},{}). Finish, then confirm with Build or Enter.",
+                claims.len(), tile.x, tile.y,
+            ));
+        }
+    }
     if let Some(note) = placement.assist_note.clone() {
         placement.summary.notes.insert(0, note);
     }
@@ -311,7 +334,8 @@ pub fn sync_road_path_build_preview(
     if feedback.required_actions != placement.summary.notes {
         feedback.required_actions = placement.summary.notes.clone();
     }
-    let ok = placement.checks.iter().any(|c| c.verdict.buildable());
+    let ok = placement.checks.iter().any(|c| c.verdict.buildable())
+        && placement.live_checks.iter().any(|c| c.verdict.buildable());
     preview.report = crate::strategic::SitePlacementValidation {
         valid: ok,
         allows_commit: ok,
@@ -337,10 +361,42 @@ pub fn finish_corridor_path(
     queue: &mut ConstructionPlanQueue,
     session: &mut ActiveToolSession,
     links: Option<&mut MessageWriter<CorridorLinkCommand>>,
+    reservations: Option<&DoorApproachBook>,
+    confirm: bool,
 ) -> usize {
     let from3 = placement.control_points.first().copied();
     let to3 = placement.control_points.last().copied();
-    let checks: Vec<StretchCheck> = std::mem::take(&mut placement.checks);
+    let reservation_verdict = reservations_for_checks(&placement.checks, kind, reservations);
+    let allow_soft = matches!(&reservation_verdict, RoadReservationVerdict::Soft(_));
+    match reservation_verdict {
+        RoadReservationVerdict::Blocked(tile) => {
+            placement.reservation_consent = None;
+            placement.summary.notes.insert(0, blocked_reservation_message(tile));
+            return 0;
+        }
+        RoadReservationVerdict::Soft(claims) => {
+            let proposal = RoadReservationConsent {
+                kind,
+                stretches: placement.checks.iter().map(|check| (
+                    check.a.to_array().map(f32::to_bits),
+                    check.b.to_array().map(f32::to_bits),
+                    check.bridge.map(|bridge| bridge.kind),
+                )).collect(),
+                claims,
+            };
+            if !confirm || placement.reservation_consent.as_ref() != Some(&proposal) {
+                placement.reservation_consent = Some(proposal);
+                placement.summary.notes.insert(0, "Confirm this road's soft access overlap with Build or Enter.".into());
+                return 0;
+            }
+        }
+        RoadReservationVerdict::Clear if placement.reservation_consent.take().is_some() => {
+            placement.summary.notes.insert(0, "Access claims changed. Inspect the updated path before finishing.".into());
+            return 0;
+        }
+        RoadReservationVerdict::Clear => {}
+    }
+    let checks = std::mem::take(&mut placement.checks);
     // ACCESS-ROAD-ATOMIC: a finish whose stretches are all blocked (or empty) is rejected
     // atomically — commit never runs, so the plan queue (and therefore the transport topology and
     // the bill the execute funnel writes) stays untouched. `commit_corridor_path` would otherwise
@@ -350,6 +406,14 @@ pub fn finish_corridor_path(
     } else {
         0
     };
+    if n > 0 {
+        if let CorridorToolKind::Road(tier) = kind {
+            let group = queue.plans.last().expect("committed road group").group;
+            queue.record_road_permit(
+                group, road_proposal_path(&checks), tier, RoadEndpoint::Freehand, reservations, allow_soft,
+            );
+        }
+    }
     if let (Some(links), Some(from3), Some(to3), Some(link_kind)) = (links, from3, to3, link_kind_of(kind)) {
         links.write(CorridorLinkCommand::NotePlacementGaps {
             owner_slot: 0,
@@ -407,19 +471,16 @@ pub fn road_path_input_system(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Real>>,
     mut placement: ResMut<ActiveRoadPlacement>,
-    mut queue: ResMut<ConstructionPlanQueue>,
-    mut session: ResMut<ActiveToolSession>,
-    mut links: MessageWriter<CorridorLinkCommand>,
     pointer_gate: Option<Res<SimulationMapPointerGate>>,
     mut clicks: Local<CorridorClicks>,
 ) {
-    let Some(kind) = corridor_tool_kind(tool.tool) else {
+    if corridor_tool_kind(tool.tool).is_none() {
         return;
-    };
+    }
     // Esc is handled by the build cancel (`build_mode::build_escape_cancel_system`): first Esc
     // clears the path, the next drops the tool.
     if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter) {
-        finish_corridor_path(&mut placement, kind, &mut queue, &mut session, Some(&mut links));
+        placement.request_finish();
         return;
     }
     if keys.just_pressed(KeyCode::Backspace) {
@@ -497,7 +558,7 @@ pub fn road_path_input_system(
     let double = clicks.last_click.is_some_and(|(t, p)| now - t < DOUBLE_CLICK_S && p.distance(c2) < DOUBLE_CLICK_TILES);
     clicks.last_click = Some((now, c2));
     if double && placement.control_points.len() >= 2 {
-        finish_corridor_path(&mut placement, kind, &mut queue, &mut session, Some(&mut links));
+        placement.finish_requested = true;
         clicks.last_click = None;
         return;
     }
@@ -527,13 +588,17 @@ pub fn finish_pending_corridor_path(
     mut queue: ResMut<ConstructionPlanQueue>,
     mut session: ResMut<ActiveToolSession>,
     mut links: MessageWriter<CorridorLinkCommand>,
+    approaches: Option<Res<DoorApproachBook>>,
 ) {
     if !placement.finish_requested {
         return;
     }
     placement.finish_requested = false;
+    let confirm = std::mem::take(&mut placement.confirm_requested);
     if let Some(kind) = corridor_tool_kind(tool.tool) {
-        finish_corridor_path(&mut placement, kind, &mut queue, &mut session, Some(&mut links));
+        finish_corridor_path(
+            &mut placement, kind, &mut queue, &mut session, Some(&mut links), approaches.as_deref(), confirm,
+        );
     }
 }
 
@@ -629,7 +694,8 @@ mod egr_tests {
             bridge: None,
         };
 
-        let mut crossing = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        let raw = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        let mut crossing = raw.clone();
         mark_reservation_blocked(&mut crossing, road, Some(&reservations));
         match &crossing[0].verdict {
             StretchVerdict::Blocked(why) => assert!(why.contains("(52,51)"), "names the tile: {why}"),
@@ -727,6 +793,7 @@ mod egr_tests {
 
         // The actual finish, driven through a stretch the reservation blocks.
         let mut crossing = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        let raw = crossing.clone();
         mark_reservation_blocked(&mut crossing, kind, Some(&reservations));
         assert!(
             matches!(crossing[0].verdict, StretchVerdict::Blocked(ref why) if why.contains("(52,51)")),
@@ -736,12 +803,12 @@ mod egr_tests {
 
         let mut placement = ActiveRoadPlacement::default();
         placement.control_points = vec![Vec3::new(50.5, 0.0, 51.5), Vec3::new(54.5, 0.0, 51.5)];
-        placement.checks = crossing;
+        placement.checks = raw;
         let mut queue = ConstructionPlanQueue::default();
         let queue_before = format!("{queue:?}");
         let mut session = ActiveToolSession::default();
 
-        let n = finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None);
+        let n = finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), true);
         assert_eq!(n, 0, "a fully blocked finish queues nothing");
         assert_eq!(format!("{queue:?}"), queue_before, "rejection must not touch the plan queue");
 
@@ -771,6 +838,101 @@ mod egr_tests {
         );
     }
 
+    #[test]
+    fn soft_road_finish_rechecks_exact_claim_evidence_before_queuing() {
+        use crate::construction::studio_entrance::AccessClaim;
+
+        let tile = IVec2::new(52, 51);
+        let kind = CorridorToolKind::Road(RoadTier::Gravel);
+        let mut reservations = DoorApproachBook::default();
+        reservations.replace_claims(7, vec![(tile, AccessClaim::Soft)]).unwrap();
+        let mut placement = ActiveRoadPlacement::default();
+        placement.control_points = vec![Vec3::new(50.5, 0.0, 51.5), Vec3::new(54.5, 0.0, 51.5)];
+        placement.checks = vec![stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5))];
+        let mut queue = ConstructionPlanQueue::default();
+        let queue_before = format!("{queue:?}");
+        let mut session = ActiveToolSession::default();
+
+        assert_eq!(finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), true), 0);
+        reservations.release(7);
+        reservations.replace_claims(8, vec![(tile, AccessClaim::Soft)]).unwrap();
+        assert_eq!(finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), true), 0);
+        assert_eq!(finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), false), 0);
+        assert_eq!(format!("{queue:?}"), queue_before);
+        assert_eq!(finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), true), 1);
+        assert_eq!(queue.plans.len(), 1);
+    }
+
+    #[test]
+    fn queued_soft_road_rechecks_all_siblings_before_topology_and_cost() {
+        use crate::construction::studio_entrance::AccessClaim;
+
+        let tile = IVec2::new(52, 51);
+        let kind = CorridorToolKind::Road(RoadTier::Gravel);
+        let mut reservations = DoorApproachBook::default();
+        reservations.replace_claims(7, vec![(tile, AccessClaim::Soft)]).unwrap();
+        let mut placement = ActiveRoadPlacement::default();
+        placement.checks = vec![
+            stretch(Vec2::new(48.5, 51.5), Vec2::new(50.5, 51.5)),
+            stretch(Vec2::new(50.5, 51.5), Vec2::new(54.5, 51.5)),
+        ];
+        let mut queue = ConstructionPlanQueue::default();
+        let mut session = ActiveToolSession::default();
+        assert_eq!(finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), true), 0);
+        assert_eq!(finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), true), 2);
+
+        reservations.release(7);
+        reservations.replace_claims(8, vec![(tile, AccessClaim::Soft)]).unwrap();
+        let mut app = corridor_pipeline_app();
+        app.insert_resource(queue).insert_resource(reservations);
+        app.update();
+        let world = app.world();
+        assert!(world.resource::<CorridorNetwork>().segments.is_empty());
+        assert!(world.resource::<CorridorWorksBook>().works.is_empty());
+        assert!(world.resource::<ConstructionPlanQueue>().plans.iter().all(|plan| {
+            plan.status == crate::construction::construction_pipeline::ConstructionStatus::Failed
+        }));
+    }
+
+    /// Upgrades and repairs queue without a permit: they may rebuild the road standing at a
+    /// vehicle tie, while a new unpermitted road onto the same tie is refused.
+    #[test]
+    fn unpermitted_plan_rebuilds_a_standing_road_but_takes_no_new_claim() {
+        use crate::construction::construction_pipeline::{
+            ConstructionIntent, ConstructionStatus, ConstructionType,
+        };
+        use crate::construction::studio_entrance::{AccessClaim, AccessService};
+        use crate::construction::CorridorKind;
+        use crate::strategic::BuildSiteTile;
+
+        let tie = BuildSiteTile { x: 52, z: 51 };
+        let far = BuildSiteTile { x: 56, z: 51 };
+        let run = |head, tail| {
+            let mut reservations = DoorApproachBook::default();
+            reservations.replace_claims(7, vec![(IVec2::new(52, 51), AccessClaim::Connection {
+                tie_id: "loading".into(),
+                service: AccessService::Vehicle,
+                facing: IVec2::X,
+            })]).unwrap();
+            let mut app = corridor_pipeline_app();
+            app.world_mut().resource_mut::<CorridorNetwork>()
+                .add_segment(CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 }, tie, far)
+                .expect("standing road");
+            app.insert_resource(reservations);
+            app.world_mut().resource_mut::<ConstructionPlanQueue>().enqueue(ConstructionIntent {
+                entity_type: ConstructionType::RoadSegment { head, tail, tier: RoadTier::Paved },
+                world_position: Vec2::ZERO,
+                rotation: 0.0,
+            });
+            app.update();
+            app.world().resource::<ConstructionPlanQueue>().plans[0].status
+        };
+        assert_eq!(run(tie, far), ConstructionStatus::Completed);
+        assert_eq!(run(far, tie), ConstructionStatus::Completed);
+        assert_eq!(run(BuildSiteTile { x: 48, z: 51 }, far), ConstructionStatus::Failed);
+        assert_eq!(run(tie, BuildSiteTile { x: 56, z: 54 }), ConstructionStatus::Failed);
+    }
+
     /// ACCESS-ROAD-ATOMIC: after a rejected crossing, rerouting around the reserved frontage is
     /// accepted once — exactly one charged write that does mutate topology and register a bill.
     #[test]
@@ -791,7 +953,7 @@ mod egr_tests {
         placement.checks = crossing;
         let mut queue = ConstructionPlanQueue::default();
         let mut session = ActiveToolSession::default();
-        let n = finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None);
+        let n = finish_corridor_path(&mut placement, kind, &mut queue, &mut session, None, Some(&reservations), true);
         assert_eq!(n, 0, "crossing the reserved frontage is rejected");
         assert!(queue.plans.is_empty());
 
@@ -804,7 +966,7 @@ mod egr_tests {
         rerouted.control_points = vec![Vec3::new(50.5, 0.0, 50.5), Vec3::new(54.5, 0.0, 50.5)];
         rerouted.checks = around;
         let mut queue2 = ConstructionPlanQueue::default();
-        let n2 = finish_corridor_path(&mut rerouted, kind, &mut queue2, &mut session, None);
+        let n2 = finish_corridor_path(&mut rerouted, kind, &mut queue2, &mut session, None, Some(&reservations), true);
         assert_eq!(n2, 1, "the rerouted road queues exactly one stretch");
         assert_eq!(queue2.plans.len(), 1);
         assert!(queue2.plans[0].charged, "an accepted road is charged to the owner");

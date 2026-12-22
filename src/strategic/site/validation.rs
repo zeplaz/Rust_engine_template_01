@@ -78,9 +78,8 @@ pub fn validate_terrain_for_site(
     terrain_grade_ok(origin, footprint, ctx).unwrap_or(true)
 }
 
-/// Network gate: legacy sites require a road node within [`ROAD_ACCESS_TILES`]; authored sites
-/// require a compatible vehicle tie-to-network connection (see [`PlacementWorldContext::authored_access`]).
-/// Passes when there are no roads yet (so the first building is not soft-locked).
+/// Placement feasibility. Legacy sites use a nearby road node and allow a world with no roads.
+/// Authored sites can plan a compatible driveway; live service requires an attached access track.
 #[must_use]
 pub fn validate_network_access_for_site(
     origin: BuildSiteTile,
@@ -89,7 +88,7 @@ pub fn validate_network_access_for_site(
 ) -> bool {
     matches!(
         road_access_ok(origin, footprint, ctx, None),
-        RoadAccessVerdict::Connected | RoadAccessVerdict::NoRoads
+        RoadAccessVerdict::Connected | RoadAccessVerdict::Planned | RoadAccessVerdict::NoRoads
     )
 }
 
@@ -217,15 +216,20 @@ fn evaluate_cells(
         RoadAccessVerdict::Connected => {
             v.logistics_score = v.logistics_score.max(0.6);
         }
+        RoadAccessVerdict::Planned => {
+            v.logistics_score = 0.0;
+            v.warnings.push("authored_access_planned_service".into());
+        }
         RoadAccessVerdict::Blocked => {
             v.valid = false;
             v.logistics_score = 0.0;
             v.errors.push("network_access".into());
         }
-        RoadAccessVerdict::MissingService => {
+        RoadAccessVerdict::Disconnected => {
             // Valid authored geometry with no way for trucks in (or no tie at all): report the gap,
             // never claim a link, and never fall back to the legacy radius gate.
             v.warnings.push("authored_access_missing_service".into());
+            v.logistics_score = 0.0;
         }
         RoadAccessVerdict::NoRoads => {
             v.warnings.push("network_gate_no_corridors".into());
@@ -233,7 +237,7 @@ fn evaluate_cells(
     }
 
     // Scripted requests only need the gates. Overlay flow affects preview scores and warnings.
-    if let Some(overlays) = overlays {
+    if let Some(overlays) = overlays.filter(|_| ctx.authored_access.is_none()) {
         let sample = sample_network_flow_at_world_tile(
             overlays,
             IVec2::new(origin.x as i32, origin.z as i32),
@@ -317,13 +321,15 @@ fn sample_elev01(dense: &WorldGenDenseTerrainCache, x: u32, z: u32) -> Option<f3
 /// Network-access verdict for a site footprint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RoadAccessVerdict {
-    /// A road node is reachable (legacy radius, or an authored tie-to-network).
+    /// A road node is reachable under the legacy radius rule.
     Connected,
+    /// An authored driveway has a candidate junction. The staging owner verifies an actual route.
+    Planned,
     /// Roads exist but the site cannot reach them. Hard reject (`network_access`).
     Blocked,
     /// Authored site that cannot be serviced: no vehicle tie, or no usable road to reach. The
     /// report carries a missing-service warning and never claims a link; placement is not blocked.
-    MissingService,
+    Disconnected,
     /// No roads committed at all (or no corridor network): cannot judge, pass so the first
     /// building is not soft-locked.
     NoRoads,
@@ -335,29 +341,29 @@ fn road_access_ok(
     ctx: PlacementWorldContext<'_>,
     cells: Option<&[IVec2]>,
 ) -> RoadAccessVerdict {
-    let Some(net) = ctx.corridors else {
-        return RoadAccessVerdict::NoRoads;
-    };
     if let Some(access) = ctx.authored_access {
-        return authored_road_access(access, net);
+        return ctx.corridors.map_or(RoadAccessVerdict::Disconnected, |net| {
+            authored_road_access(access, net)
+        });
     }
+    let Some(net) = ctx.corridors else { return RoadAccessVerdict::NoRoads };
     legacy_road_access(origin, footprint, ctx, net, cells)
 }
 
-/// Authored sites: actual compatible tie-to-network connectivity, independent of any tile radius.
+/// Authored placement uses candidate feasibility, independently of the legacy tile radius.
 fn authored_road_access(access: &PlacedAccess, net: &CorridorNetwork) -> RoadAccessVerdict {
     let has_vehicle_tie = access.ties.iter().any(|tie| tie.service == AccessService::Vehicle);
     if !has_vehicle_tie {
         // Draft without a vehicle tie: no way for trucks to reach a service point.
-        return RoadAccessVerdict::MissingService;
+        return RoadAccessVerdict::Disconnected;
     }
     if !roads_exist(net) {
         // Valid ties but no road yet: disconnected. A road can arrive later; never pretend
         // connected and never fall back to the legacy radius gate.
-        return RoadAccessVerdict::MissingService;
+        return RoadAccessVerdict::Disconnected;
     }
     if authored_tie_reaches_network(access, net) {
-        RoadAccessVerdict::Connected
+        RoadAccessVerdict::Planned
     } else {
         // Roads are present but no vehicle tie reaches a usable road: the tie is blocked or points
         // away. Never fall back to the legacy radius gate.
@@ -687,6 +693,8 @@ mod placement_tests {
         assert!(validate_network_access_for_site(origin, fp, authored), "tie-to-network must accept beyond 16 tiles");
         let report = authored.evaluate_placement(origin, fp, None, None);
         assert!(report.allows_commit, "{report:?}");
+        assert!(report.warnings.iter().any(|w| w == "authored_access_planned_service"), "{report:?}");
+        assert_eq!(report.logistics_score, 0.0, "candidate access is not live service");
         assert!(!report.errors.iter().any(|e| e == "network_access"), "{report:?}");
     }
 

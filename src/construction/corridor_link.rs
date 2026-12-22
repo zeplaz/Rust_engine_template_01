@@ -533,10 +533,7 @@ pub fn attempt_link_commit_guarded(
         return attempt_authored_driveway(intent, network, queue, ground_m, water_m, map_tiles, reservations);
     }
     let reach = intent.reach_tiles;
-    // A link's own driveway site may touch its own reservation (its approach); every other
-    // reservation reads as a keep-out wall so routing goes round it, never across it.
-    let self_site = intent.driveway_site;
-    let reserved = super::driveway::reserved_by_other(reservations, self_site);
+    let reserved = super::driveway::reserved_by_other(reservations, intent.driveway_site);
     let ground = |p: Vec2| {
         let h = ground_m(p);
         if reserved(p.floor().as_ivec2()) { h + SITE_KEEP_OUT_RISE_M } else { h }
@@ -613,7 +610,7 @@ pub fn attempt_link_commit_guarded(
             }
         }
     }
-    let Some((path, kind, note)) = route else {
+    let Some((mut path, kind, note)) = route else {
         intent.gaps = vec![LinkGap {
             reason: "no legal assist corridor (grade/cut/water)".into(),
             a: [start.x, start.y],
@@ -625,7 +622,20 @@ pub fn attempt_link_commit_guarded(
     };
     // ACCESS-ROAD-WRITE: reject the whole route (never partial) if it would still cross a
     // protected reservation after routing — the assist grid can clip a thin reserved tile.
-    if !super::driveway::access_path_clear(&path, &reserved) {
+    use super::driveway::{road_plan_point, road_reservation_verdict, RoadEndpoint, RoadReservationVerdict};
+    let endpoint = RoadEndpoint::Unspecified;
+    let blocked = match kind {
+        CorridorToolKind::Road(tier) => {
+            for point in &mut path {
+                *point = road_plan_point(*point);
+            }
+            path.dedup();
+            road_reservation_verdict(reservations, &path, tier, endpoint)
+                != RoadReservationVerdict::Clear
+        }
+        _ => !super::driveway::access_path_clear(&path, &reserved),
+    };
+    if blocked {
         intent.gaps = vec![LinkGap {
             reason: "road crosses a protected access reservation".into(),
             a: [start.x, start.y],
@@ -635,7 +645,7 @@ pub fn attempt_link_commit_guarded(
         intent.pending_spans.clear();
         return 0;
     }
-    record_link_path(intent, network, queue, &ground, water_m, map_tiles, path, kind, note)
+    record_link_path(intent, network, queue, &ground, water_m, map_tiles, path, kind, note, reservations, endpoint)
 }
 
 fn attempt_authored_driveway(
@@ -647,24 +657,44 @@ fn attempt_authored_driveway(
     map: UVec2,
     reservations: Option<&DoorApproachBook>,
 ) -> u32 {
-    use super::driveway::{access_path_clear, authored_road_candidates, DRIVEWAY_MAX_TILES};
+    use super::driveway::{
+        access_path_clear, authored_road_attached, authored_road_candidates, road_reservation_verdict, RoadEndpoint,
+        RoadReservationVerdict, DRIVEWAY_MAX_TILES,
+    };
     let authored = intent.authored.as_mut().expect("authored driveway");
     // ACCESS-ROAD-WRITE: read the live reservation book, not only the queue-time snapshot, so a
     // driveway never paves another site's yard/court/approach committed after this intent opened.
     let self_site = intent.driveway_site;
-    let reserved_other = super::driveway::reserved_by_other(reservations, self_site);
+    let reserved_other = |tile| reservations.and_then(|book| book.reserved_by(tile))
+        .is_some_and(|owner| Some(owner) != self_site);
     let blocked = |t: IVec2| t.cmplt(IVec2::ZERO).any()
         || t.x >= map.x as i32 || t.y >= map.y as i32 || authored.blocked.contains(&t) || reserved_other(t);
     let dry = |t: IVec2| blocked(t) || water(t) >= crate::systems::water::WET_DEPTH_M;
-    let road_blocked = |t: IVec2| blocked(t) || authored.reserved.contains(&t);
-    let route_ground = |p: Vec2| ground(p) + if road_blocked(p.floor().as_ivec2()) { SITE_KEEP_OUT_RISE_M } else { 0.0 };
     for (index, service) in authored.paths.iter().enumerate() {
         if !service_path_usable(service, dry, ground) {
             continue;
         }
         let from = service.waypoints[0];
+        let from_tile = from.floor().as_ivec2();
+        let endpoint = self_site.map_or(RoadEndpoint::Unspecified, |owner| RoadEndpoint::Driveway {
+            owner,
+            facing: service.facing.as_ivec2(),
+        });
+        let road_blocked = |tile| blocked(tile) || authored.reserved.contains(&tile)
+            || (tile != from_tile && reservations.and_then(|book| book.claim_at(tile)).is_some());
+        let route_ground = |p: Vec2| ground(p) + if road_blocked(p.floor().as_ivec2()) { SITE_KEEP_OUT_RISE_M } else { 0.0 };
         for to in authored_road_candidates(from, service.facing, network) {
             if from == to {
+                if !authored_road_attached(from, service.facing, network) {
+                    continue;
+                }
+                if let Some(claim) = reservations.and_then(|book| book.claim_at(from_tile)) {
+                    if !matches!(&claim.claim, super::studio_entrance::AccessClaim::Connection {
+                        service: super::studio_entrance::AccessService::Vehicle, facing, ..
+                    } if Some(claim.owner) == self_site && *facing == service.facing.as_ivec2()) {
+                        continue;
+                    }
+                }
                 intent.from = from;
                 intent.to = to;
                 authored.selected = Some(index);
@@ -679,8 +709,10 @@ fn attempt_authored_driveway(
                 path.dedup();
                 let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
                 let first = path.get(1)?;
-                (length <= DRIVEWAY_MAX_TILES && (*first - from).dot(service.facing) >= 0.0
+                let CorridorToolKind::Road(tier) = kind else { return None };
+                (length <= DRIVEWAY_MAX_TILES && (*first - from).dot(service.facing) > 0.0
                     && access_path_clear(&path, road_blocked)
+                    && road_reservation_verdict(reservations, &path, tier, endpoint) == RoadReservationVerdict::Clear
                     && check_corridor_path(&path, kind, ground, water, network, map)
                         .iter().all(|check| check.verdict.buildable())).then_some(path)
             });
@@ -688,7 +720,7 @@ fn attempt_authored_driveway(
                 intent.from = from;
                 intent.to = to;
                 authored.selected = Some(index);
-                return record_link_path(intent, network, queue, ground, water, map, path, kind, note);
+                return record_link_path(intent, network, queue, ground, water, map, path, kind, note, reservations, endpoint);
             }
         }
     }
@@ -713,6 +745,8 @@ fn record_link_path(
     path: Vec<Vec2>,
     kind: CorridorToolKind,
     note: Option<String>,
+    reservations: Option<&DoorApproachBook>,
+    endpoint: super::driveway::RoadEndpoint,
 ) -> u32 {
     let start = path[0];
     intent.route_note = note;
@@ -722,6 +756,12 @@ fn record_link_path(
         .filter(|g| g.reason != "too short")
         .collect();
     let queued = commit_corridor_path_for(&checks, kind, queue, intent.owner_slot) as u32;
+    if queued > 0 {
+        if let CorridorToolKind::Road(tier) = kind {
+            let group = queue.plans.last().expect("committed road group").group;
+            queue.record_road_permit(group, path, tier, endpoint, reservations, false);
+        }
+    }
     intent.last_queued = queued;
     intent.pending_spans.clear();
     for c in checks.iter().filter(|c| c.verdict.buildable()) {
@@ -830,7 +870,9 @@ fn pending_spans_outstanding(intent: &CorridorLinkIntent, network: &CorridorNetw
 
 fn refresh_intent_connection(intent: &mut CorridorLinkIntent, network: &CorridorNetwork, bridges: Option<&BridgeBook>) {
     let authored_contact = intent.authored.as_ref().is_none_or(|a| {
-        a.selected.is_some() && super::driveway::road_junctions(network).any(|p| p == intent.from)
+        a.selected.and_then(|index| a.paths.get(index)).is_some_and(|path| {
+            super::driveway::authored_road_attached(intent.from, path.facing, network)
+        })
             && super::driveway::road_junctions(network).any(|p| p == intent.to)
     });
     let linked = authored_contact && corridor_ends_linked(

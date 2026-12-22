@@ -300,11 +300,9 @@ mod gui_esc_001_tests {
             ..Default::default()
         };
         let mut ghost = BuildGhostState::default();
-        let mut path = ActiveRoadPlacement {
-            control_points: vec![bevy::math::Vec3::ZERO, bevy::math::Vec3::X],
-            cursor: Some(bevy::math::Vec3::Y),
-            ..Default::default()
-        };
+        let mut path = ActiveRoadPlacement::default();
+        path.control_points = vec![bevy::math::Vec3::ZERO, bevy::math::Vec3::X];
+        path.cursor = Some(bevy::math::Vec3::Y);
         let mut power = ActivePowerLinePlacement::default();
         let mut rail = ActiveRailPlacement::default();
         let mut zone = ActiveZonePaint::default();

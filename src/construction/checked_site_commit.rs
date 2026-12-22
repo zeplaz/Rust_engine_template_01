@@ -39,6 +39,7 @@ pub struct PlacementCheckedCommitBook {
 pub struct CheckedCatalogInputs<'w> {
     registry: Option<Res<'w, BuildingDefinitionRegistry>>,
     entrances: Option<Res<'w, super::studio_entrance::StudioEntrances>>,
+    approaches: Option<Res<'w, super::studio_entrance::DoorApproachBook>>,
 }
 
 /// Resolve a checked request before probing it, so the event forwarded to the commit
@@ -52,6 +53,7 @@ pub fn placement_report_for_commit(
     entrances: Option<&super::studio_entrance::StudioEntrances>,
     is_water: Option<&dyn Fn(i32, i32) -> bool>,
     occupation: Option<&TileOccupationBook>,
+    approaches: Option<&super::studio_entrance::DoorApproachBook>,
 ) -> SitePlacementValidation {
     let mut report = SitePlacementValidation::default();
     if stamp_empty_footprint(&mut report, ev.footprint.width, ev.footprint.depth) {
@@ -76,26 +78,27 @@ pub fn placement_report_for_commit(
         .placement
         .as_ref()
         .map_or((0, false), |p| (p.rotation_quarter_turns, p.mirror_x));
-    let resolved_access = entrances.and_then(|entrances| {
-        crate::construction::resolve_site_access(
-            Some(entrances),
-            ev.catalog_id.as_deref(),
-            ev.origin,
-            ev.footprint,
-            turns,
-            mirror,
-            &tiles,
-        )
-        .ok()
-    });
+    let resolved_access = match crate::construction::resolve_site_access(
+        entrances, ev.catalog_id.as_deref(), ev.origin, ev.footprint, turns, mirror, &tiles,
+    ) {
+        Ok(access) => access,
+        Err(error) => {
+            report.errors.push(error);
+            return report;
+        }
+    };
     let world = crate::strategic::PlacementWorldContext::with_world(dense, corridors)
         .with_authored_access(
             resolved_access
-                .as_ref()
-                .and_then(|access| access.entrances.as_ref())
+                .entrances.as_ref()
                 .and_then(|site| site.authored_access()),
         );
     let mut report = world.evaluate_placement(ev.origin, ev.footprint, None, ev.placement.as_ref());
+    if let Some(error) = resolved_access.conflict(&tiles, ev.site_id.0, approaches, occupation, corridors) {
+        report.valid = false;
+        report.allows_commit = false;
+        report.errors.push(error);
+    }
     let catalog_id = ev.catalog_id.as_deref();
     if let Some(is_water) = is_water {
         apply_water_footprint_reject(&mut report, catalog_id, &tiles, is_water);
@@ -136,6 +139,7 @@ pub fn commit_placement_checked_sites_system(
             catalog.entrances.as_deref(),
             Some(&is_water),
             occupation.as_deref(),
+            catalog.approaches.as_deref(),
         );
         if report.allows_commit {
             commit.write(ev);
@@ -213,6 +217,7 @@ mod tests {
             None,
             Some(&|x, z| IVec2::new(x, z) == court),
             Some(&occupation),
+            None,
         );
         assert!(report.allows_commit, "{report:?}");
         assert_eq!(event.package_revision, 1);
@@ -229,6 +234,7 @@ mod tests {
             None,
             Some(&|x, z| IVec2::new(x, z) == wall),
             Some(&occupation),
+            None,
         );
         assert!(!report.allows_commit);
         assert!(report.errors.iter().any(|error| error == "footprint_on_water"));
@@ -270,6 +276,7 @@ mod tests {
             None,
             None,
             None,
+            None,
         );
         assert!(report.allows_commit, "{report:?}");
         assert!(!report.errors.iter().any(|e| e == "terrain_slope"), "{report:?}");
@@ -290,6 +297,7 @@ mod tests {
             &mut event,
             Some(&registry),
             Some(&wall_cliff),
+            None,
             None,
             None,
             None,

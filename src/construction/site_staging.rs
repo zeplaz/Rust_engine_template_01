@@ -61,10 +61,7 @@ pub(super) fn authored_service_paths(access: &PlacedAccess) -> Vec<AuthoredServi
         let mut routes: Vec<_> = access.routes.iter().filter(|route| route.tie_id == tie.id).collect();
         routes.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         for route in routes {
-            let mut from = tie.approach();
-            if (from - tie.point).dot(tie.facing) < 0.0 || access.reserved_open_tiles.contains(&from.floor().as_ivec2()) {
-                from += tie.facing;
-            }
+            let from = tie.road_endpoint(access);
             let mut waypoints = vec![from, tie.point + tie.facing * 0.125];
             waypoints.extend(&route.cells);
             let mut pad_tiles = Vec::new();
