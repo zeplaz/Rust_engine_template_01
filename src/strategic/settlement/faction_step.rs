@@ -176,6 +176,7 @@ fn proposal(
     GrowthProposal {
         district_id: district,
         block_id: None,
+        footprint: None,
         archetype_id: ArchetypeId(token.to_string()),
         usage,
         actor_layer: GrowthActorLayer::Growth,
@@ -606,7 +607,7 @@ pub fn faction_growth_step_system(
     let Some(proposal) = select_faction_growth(&look) else {
         return;
     };
-    queue.enqueue(proposal);
+    queue.enqueue_once(proposal);
 }
 
 #[cfg(test)]
@@ -867,6 +868,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<GrowthProposalQueue>()
             .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<crate::strategic::settlement::GrowthPace>()
             .init_resource::<FactionRelationBook>()
             .insert_resource(towns)
             .insert_resource(districts)
@@ -943,6 +945,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<GrowthProposalQueue>()
             .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<crate::strategic::settlement::GrowthPace>()
             .init_resource::<FactionRelationBook>()
             .insert_resource(towns)
             .insert_resource(districts)
@@ -1191,6 +1194,7 @@ mod tests {
         app.add_plugins(MinimalPlugins)
             .init_resource::<GrowthProposalQueue>()
             .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<crate::strategic::settlement::GrowthPace>()
             .init_resource::<FactionRelationBook>()
             .insert_resource(towns)
             .insert_resource(districts)

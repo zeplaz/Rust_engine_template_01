@@ -274,7 +274,7 @@ pub fn attach_site_staging_area_system(
 const DEPOT_RING_TILES: i32 = 2;
 
 /// Tiles under the built roads (straight between nodes).
-pub(super) fn road_tiles(network: &CorridorNetwork) -> std::collections::HashSet<IVec2> {
+pub(crate) fn road_tiles(network: &CorridorNetwork) -> std::collections::HashSet<IVec2> {
     let mut out = std::collections::HashSet::new();
     for s in network.segments.iter().filter(|s| matches!(s.kind, CorridorKind::Road { .. })) {
         for w in s.nodes.windows(2) {

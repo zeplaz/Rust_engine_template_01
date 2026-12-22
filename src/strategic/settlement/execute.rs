@@ -3,7 +3,7 @@
 use bevy::prelude::*;
 
 use crate::construction::{
-    parametric_placement_snapshot, BuildingDefinitionRegistry, PendingBuildBlueprint,
+    parametric_placement_snapshot, BuildingDefinitionRegistry, BuildingFamily, FootprintMatrix, PendingBuildBlueprint,
     PendingConstructionQueue, PendingEntryKind,
 };
 use crate::strategic::{
@@ -12,6 +12,7 @@ use crate::strategic::{
 
 use super::actors::{growth_actor_may_enqueue, BuildingUsage, GrowthActorLayer};
 use super::growth::{GrowthProposal, GrowthProposalQueue};
+use super::growth_site::{GrowthLand, GROWTH_LOT_LABEL};
 use super::ids::ArchetypeId;
 
 /// Resolve a growth token's catalog mask into the same committed placement snapshot the player
@@ -69,10 +70,16 @@ pub fn pending_blueprint_from_growth_proposal(proposal: &GrowthProposal) -> Pend
     };
     PendingBuildBlueprint {
         kind: PendingEntryKind::BuildSite,
-        label: format!("growth:{}", proposal.archetype_id.0),
+        label: if proposal.block_id.is_some() {
+            format!("{GROWTH_LOT_LABEL}{}", proposal.archetype_id.0)
+        } else {
+            format!("growth:{}", proposal.archetype_id.0)
+        },
         archetype: site_archetype_for_growth_proposal(proposal),
         origin,
-        footprint: default_footprint_for_archetype(&proposal.archetype_id),
+        footprint: proposal
+            .footprint
+            .unwrap_or_else(|| default_footprint_for_archetype(&proposal.archetype_id)),
         layer: LayerType::Surface,
         rotation_quarter_turns: 0,
         mirror_x: false,
@@ -153,6 +160,17 @@ pub fn growth_pending_commit_event(
             entry.mirror_x,
         )
     });
+    // Without a catalog row the whole footprint is solid, so the building still holds its land.
+    let placement = placement.or_else(|| {
+        Some(parametric_placement_snapshot(
+            &FootprintMatrix::from_size(entry.footprint.width, entry.footprint.depth, true),
+            BuildingFamily::default(),
+            entry.origin,
+            0,
+            false,
+            None,
+        ))
+    });
     Some(crate::strategic::CommitConstructionSiteEvent {
         site_id: crate::strategic::SiteId::UNASSIGNED,
         owner,
@@ -199,6 +217,7 @@ pub fn growth_site_at_town_center(
         let proposal = GrowthProposal {
             district_id: district.id.clone(),
             block_id: None,
+            footprint: None,
             archetype_id: ArchetypeId(archetype_for_zoning(district.zoning_default).into()),
             usage: usage_for_zoning(district.zoning_default),
             actor_layer: GrowthActorLayer::Growth,
@@ -379,16 +398,26 @@ pub fn enqueue_second_town_growth_system(
 pub fn commit_growth_pending_to_funnel_system(
     pending: Option<ResMut<PendingConstructionQueue>>,
     registry: Option<Res<BuildingDefinitionRegistry>>,
+    land: GrowthLand,
     mut events: MessageWriter<crate::strategic::CommitConstructionSiteEvent>,
 ) {
     let Some(mut pending) = pending else {
         return;
     };
+    if !pending.entries.iter().any(|entry| entry.label.starts_with("growth:")) {
+        return;
+    }
+    let mut taken = land.taken();
     let owner = Entity::PLACEHOLDER;
     let mut kept = Vec::new();
     for entry in pending.entries.drain(..) {
         if let Some(event) = growth_pending_commit_event(owner, &entry, registry.as_deref()) {
-            events.write(event);
+            let fixed = entry.label.starts_with(GROWTH_LOT_LABEL);
+            if let Some(event) = land.place(event, fixed, &mut taken) {
+                events.write(event);
+            } else {
+                debug!("growth: no free land for {} near {:?}", entry.label, entry.origin);
+            }
         } else {
             kept.push(entry);
         }
@@ -422,6 +451,7 @@ mod tests {
         queue.enqueue(GrowthProposal {
             district_id: DistrictId("d".into()),
             block_id: None,
+            footprint: None,
             archetype_id: ArchetypeId("house".into()),
             usage: BuildingUsage::Residential,
             actor_layer: GrowthActorLayer::Growth,
@@ -434,6 +464,7 @@ mod tests {
         queue.enqueue(GrowthProposal {
             district_id: DistrictId("d".into()),
             block_id: None,
+            footprint: None,
             archetype_id: ArchetypeId("shop".into()),
             usage: BuildingUsage::Commercial,
             actor_layer: GrowthActorLayer::Growth,
@@ -446,6 +477,7 @@ mod tests {
         queue.enqueue(GrowthProposal {
             district_id: DistrictId("d".into()),
             block_id: Some(BlockId("lot".into())),
+            footprint: None,
             archetype_id: ArchetypeId("staged".into()),
             usage: BuildingUsage::Industrial,
             actor_layer: GrowthActorLayer::Growth,
@@ -473,6 +505,7 @@ mod tests {
         let pending = pending_blueprint_from_growth_proposal(&GrowthProposal {
             district_id: super::super::ids::DistrictId("d".into()),
             block_id: None,
+            footprint: None,
             archetype_id: ArchetypeId("shop".into()),
             usage: BuildingUsage::Commercial,
             actor_layer: GrowthActorLayer::Growth,
@@ -626,6 +659,7 @@ mod tests {
         let mut row = pending_blueprint_from_growth_proposal(&GrowthProposal {
             district_id: DistrictId("d".into()),
             block_id: None,
+            footprint: None,
             archetype_id: ArchetypeId("shop".into()),
             usage: BuildingUsage::Commercial,
             actor_layer: GrowthActorLayer::Growth,
@@ -1007,7 +1041,7 @@ mod tests {
         );
     }
 
-    // --- Repeated growth commits on one tile under the default AutoAll policy. ---
+    // --- Growth under the default AutoAll policy: free land and pace. ---
 
     /// Commit events written by the growth funnel, one row per frame.
     #[derive(Resource, Default)]
@@ -1032,6 +1066,16 @@ mod tests {
         refused: Vec<usize>,
         /// Origin of every committed site.
         origins: Vec<(u32, u32)>,
+        /// Tiles of every committed site.
+        tiles: Vec<Vec<IVec2>>,
+    }
+
+    impl GrowthRun {
+        fn assert_no_shared_tile(&self) {
+            let all: Vec<IVec2> = self.tiles.iter().flatten().copied().collect();
+            let unique: std::collections::HashSet<IVec2> = all.iter().copied().collect();
+            assert_eq!(all.len(), unique.len(), "two buildings share a tile: {self:?}");
+        }
     }
 
     /// Real growth and commit systems, chained as in the plugins: the site commit
@@ -1045,6 +1089,7 @@ mod tests {
         registry: BuildingDefinitionRegistry,
         policy_before_funnel: bool,
         frames: usize,
+        days_per_frame: f64,
     ) -> GrowthRun {
         use super::super::{
             apply_auto_build_policy_system, compute_district_pressure_system,
@@ -1070,6 +1115,8 @@ mod tests {
             .init_resource::<MarketSaturationBook>()
             .init_resource::<GrowthProposalQueue>()
             .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<super::super::GrowthPace>()
+            .init_resource::<crate::systems::sim_control::SimDayClock>()
             .init_resource::<PendingConstructionQueue>()
             .init_resource::<SiteConstructionBook>()
             .init_resource::<SiteIdIssuer>()
@@ -1118,7 +1165,13 @@ mod tests {
 
         let mut run = GrowthRun::default();
         let mut in_flight = 0usize;
-        for _ in 0..frames {
+        for frame in 0..frames {
+            const DAY_SECS: u64 = 7_200;
+            let micros = frame as f64 * days_per_frame * DAY_SECS as f64 * 1e6;
+            app.insert_resource(crate::systems::sim_control::SimDayClock::at(
+                micros.round() as u64,
+                DAY_SECS,
+            ));
             let before = app.world().resource::<SiteConstructionBook>().by_site.len();
             app.update();
             let after = app.world().resource::<SiteConstructionBook>().by_site.len();
@@ -1134,11 +1187,13 @@ mod tests {
             run.pending
                 .push(app.world().resource::<PendingConstructionQueue>().entries.len());
         }
-        let mut query = app.world_mut().query::<&PlannedSite>();
-        run.origins = query
-            .iter(app.world())
-            .map(|site| (site.origin.x, site.origin.z))
-            .collect();
+        let mut query = app
+            .world_mut()
+            .query::<(&PlannedSite, &crate::strategic::SiteFootprint)>();
+        for (site, footprint) in query.iter(app.world()) {
+            run.origins.push((site.origin.x, site.origin.z));
+            run.tiles.push(footprint.tiles.clone());
+        }
         run
     }
 
@@ -1162,62 +1217,120 @@ mod tests {
         )
     }
 
-    /// DEFECT RECORD: the shipped data has no row for any archetype a district allows, so the
-    /// commit carries no placement and the overlap gate never runs. Identical buildings stack
-    /// until the district's commercial cap of 3 stops the proposals.
+    /// The shipped data has no catalog row for these archetypes. The building must hold its land
+    /// anyway. Both legal system orders give the same town.
     #[test]
-    fn growth_record_current_behaviour_generated_town_stacks_three_shops_on_one_tile() {
+    fn growth_generated_town_spreads_shops_over_free_tiles() {
         let registry = shipped_registry();
         for id in ["corner_shop", "grocery", "warehouse"] {
             assert!(registry.get(id).is_none(), "{id} has no catalog row");
         }
-        let (towns, districts) = generated_growth_books();
-        let run = run_growth_frames(towns, districts, registry, true, 7);
-        assert_eq!(run.sites, vec![0, 1, 2, 3, 3, 3, 3], "{run:?}");
-        assert_eq!(run.written, vec![1, 1, 1, 0, 0, 0, 0], "{run:?}");
-        assert_eq!(run.pending, vec![0; 7], "{run:?}");
-        assert_eq!(run.refused, vec![0; 7], "{run:?}");
-        assert_eq!(run.origins, vec![(8, 8); 3], "{run:?}");
+        for policy_first in [true, false] {
+            let (towns, districts) = generated_growth_books();
+            let run =
+                run_growth_frames(towns, districts, shipped_registry(), policy_first, 12, 0.5);
+            run.assert_no_shared_tile();
+            assert_eq!(run.origins[0], (8, 8), "{run:?}");
+            assert!((2..=4).contains(&run.origins.len()), "{run:?}");
+            assert_eq!(run.refused, vec![0; 12], "{run:?}");
+        }
     }
 
-    /// DEFECT RECORD: with the other legal system order one extra proposal is already in flight
-    /// when the cap is reached, so a fourth shop lands on the same tile.
+    /// Frames inside one wait must not start a second building, however many there are.
     #[test]
-    fn growth_record_current_behaviour_funnel_first_order_stacks_four_shops() {
-        let (towns, districts) = generated_growth_books();
-        let run = run_growth_frames(towns, districts, shipped_registry(), false, 8);
-        assert_eq!(run.sites, vec![0, 0, 1, 2, 3, 4, 4, 4], "{run:?}");
-        assert_eq!(run.written, vec![0, 1, 1, 1, 1, 0, 0, 0], "{run:?}");
-        assert_eq!(run.pending, vec![1, 1, 1, 1, 0, 0, 0, 0], "{run:?}");
-        assert_eq!(run.refused, vec![0; 8], "{run:?}");
-        assert_eq!(run.origins, vec![(8, 8); 4], "{run:?}");
-    }
-
-    /// DEFECT RECORD: the Portland fixture's warehouse has no archetype or usage cap that counts
-    /// it, so one more warehouse is committed on the same tile every frame without end.
-    #[test]
-    fn growth_record_current_behaviour_portland_warehouse_stacks_every_frame() {
+    fn growth_starts_one_building_per_wait_not_per_frame() {
         let towns = super::super::town::portland_fixture_town();
         let districts = super::super::district::portland_fixture_district(&towns);
-        let run = run_growth_frames(towns, districts, shipped_registry(), true, 8);
-        assert_eq!(run.sites, vec![0, 3, 4, 5, 6, 7, 8, 9], "{run:?}");
-        assert_eq!(run.written, vec![3, 1, 1, 1, 1, 1, 1, 1], "{run:?}");
-        assert_eq!(run.pending, vec![0; 8], "{run:?}");
-        assert_eq!(run.refused, vec![0; 8], "{run:?}");
-        assert_eq!(run.origins, vec![(0, 0); 9], "{run:?}");
+        let run = run_growth_frames(towns, districts, shipped_registry(), true, 20, 0.01);
+        assert_eq!(run.written.iter().sum::<usize>(), 1, "{run:?}");
+        assert_eq!(run.sites.last(), Some(&1), "{run:?}");
     }
 
-    /// DEFECT RECORD (second half): with a catalog row the voxel overlap gate refuses the repeat,
-    /// but growth keeps proposing the same tile and is refused once every frame.
     #[test]
-    fn growth_record_current_behaviour_catalog_row_refuses_repeat_every_frame() {
+    fn growth_portland_warehouses_never_share_land() {
+        let towns = super::super::town::portland_fixture_town();
+        let districts = super::super::district::portland_fixture_district(&towns);
+        let run = run_growth_frames(towns, districts, shipped_registry(), true, 12, 0.5);
+        run.assert_no_shared_tile();
+        assert!(run.written.iter().all(|n| *n <= 1), "{run:?}");
+        assert!(run.origins.len() >= 5, "{run:?}");
+        assert_eq!(run.refused, vec![0; 12], "{run:?}");
+    }
+
+    #[test]
+    fn growth_with_a_catalog_row_moves_on_instead_of_being_refused() {
         let registry = settle_registry("corner_shop", FootprintMatrix::from_size(1, 1, true));
         let (towns, districts) = generated_growth_books();
-        let run = run_growth_frames(towns, districts, registry, true, 7);
-        assert_eq!(run.sites, vec![0, 1, 1, 1, 1, 1, 1], "{run:?}");
-        assert_eq!(run.written, vec![1; 7], "{run:?}");
-        assert_eq!(run.pending, vec![0; 7], "{run:?}");
-        assert_eq!(run.refused, vec![0, 0, 1, 1, 1, 1, 1], "{run:?}");
-        assert_eq!(run.origins, vec![(8, 8)], "{run:?}");
+        let run = run_growth_frames(towns, districts, registry, true, 12, 0.5);
+        run.assert_no_shared_tile();
+        assert!(run.origins.len() >= 2, "{run:?}");
+        assert_eq!(run.refused, vec![0; 12], "{run:?}");
+    }
+
+    /// One batch, before any site exists: rows for the same tile still get separate land. A full
+    /// district builds nothing, and a block lot is dropped rather than moved off its street.
+    #[test]
+    fn growth_batch_shares_no_land_and_stops_when_the_district_is_full() {
+        use super::super::district::{DistrictBook, DistrictRecord};
+        use super::super::ids::{DistrictId, TownId};
+
+        #[derive(Resource, Default)]
+        struct Seen(Vec<(u32, u32)>);
+        fn see(
+            mut reader: MessageReader<crate::strategic::CommitConstructionSiteEvent>,
+            mut seen: ResMut<Seen>,
+        ) {
+            seen.0.extend(reader.read().map(|e| (e.origin.x, e.origin.z)));
+        }
+        let row = |label: &str| PendingBuildBlueprint {
+            kind: PendingEntryKind::BuildSite,
+            label: label.into(),
+            archetype: SiteArchetype::Factory,
+            origin: BuildSiteTile { x: 10, z: 10 },
+            footprint: FootprintTiles { width: 1, depth: 1 },
+            layer: LayerType::Surface,
+            rotation_quarter_turns: 0,
+            mirror_x: false,
+            approved: true,
+            catalog_id: Some("corner_shop".into()),
+        };
+        let id = DistrictId("tiny".into());
+        let mut districts = DistrictBook::default();
+        districts.districts.insert(
+            id.clone(),
+            DistrictRecord {
+                id,
+                town_id: TownId("t".into()),
+                name: "Tiny".into(),
+                tile_rect: IRect { min: IVec2::new(10, 10), max: IVec2::new(12, 11) },
+                zoning_default: super::super::zoning::ZoningClass::Commercial,
+                ring: super::super::district::core_ring_for_rect(IRect {
+                    min: IVec2::new(10, 10),
+                    max: IVec2::new(12, 11),
+                }),
+                style_rules: Default::default(),
+                site_ids: Vec::new(),
+            },
+        );
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(districts)
+            .insert_resource(PendingConstructionQueue {
+                entries: vec![
+                    row("growth:corner_shop"),
+                    row(&format!("{GROWTH_LOT_LABEL}corner_shop")),
+                    row("growth:corner_shop"),
+                    row("growth:corner_shop"),
+                    row("player:corner_shop"),
+                ],
+            })
+            .init_resource::<Seen>()
+            .add_message::<crate::strategic::CommitConstructionSiteEvent>()
+            .add_systems(Update, (commit_growth_pending_to_funnel_system, see).chain());
+        app.update();
+        assert_eq!(app.world().resource::<Seen>().0, vec![(10, 10), (11, 10)]);
+        let pending = app.world().resource::<PendingConstructionQueue>();
+        assert_eq!(pending.entries.len(), 1);
+        assert_eq!(pending.entries[0].label, "player:corner_shop");
     }
 }

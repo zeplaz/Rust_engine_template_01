@@ -740,6 +740,7 @@ mod tests {
             &super::super::growth::GrowthProposal {
                 district_id: super::super::ids::DistrictId("player".into()),
                 block_id: None,
+                footprint: None,
                 archetype_id: super::super::ids::ArchetypeId("warehouse".into()),
                 usage: super::super::actors::BuildingUsage::Industrial,
                 actor_layer: super::super::actors::GrowthActorLayer::Growth,

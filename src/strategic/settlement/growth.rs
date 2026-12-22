@@ -11,6 +11,8 @@ use super::market::{niche_factor, proposal_rejected_by_saturation, MarketSaturat
 pub struct GrowthProposal {
     pub district_id: DistrictId,
     pub block_id: Option<BlockId>,
+    /// Land of a block lot. `None` uses the size of the archetype.
+    pub footprint: Option<crate::strategic::FootprintTiles>,
     pub archetype_id: ArchetypeId,
     pub usage: BuildingUsage,
     pub actor_layer: GrowthActorLayer,
@@ -29,6 +31,19 @@ pub struct GrowthProposalQueue {
 impl GrowthProposalQueue {
     pub fn enqueue(&mut self, proposal: GrowthProposal) {
         self.proposals.push(proposal);
+    }
+
+    /// Queue `proposal` unless the district already waits for the same building. A district that
+    /// is on hold (Manual, or between two buildings) must not collect one row per frame.
+    pub fn enqueue_once(&mut self, proposal: GrowthProposal) {
+        let waiting = self.proposals.iter().any(|p| {
+            p.block_id == proposal.block_id
+                && p.archetype_id == proposal.archetype_id
+                && p.district_id == proposal.district_id
+        });
+        if !waiting {
+            self.enqueue(proposal);
+        }
     }
 
     pub fn drain_approved(&mut self) -> Vec<GrowthProposal> {
@@ -81,6 +96,7 @@ pub fn growth_proposal_tick_system(
             let proposal = GrowthProposal {
                 district_id: district.id.clone(),
                 block_id: None,
+                footprint: None,
                 archetype_id: archetype.clone(),
                 usage,
                 actor_layer: GrowthActorLayer::Growth,
@@ -98,14 +114,7 @@ pub fn growth_proposal_tick_system(
                 let _ = super::market::saturation_reason_codes(true);
                 continue;
             }
-            if queue
-                .proposals
-                .iter()
-                .any(|p| p.archetype_id == proposal.archetype_id && p.district_id == proposal.district_id)
-            {
-                continue;
-            }
-            queue.enqueue(proposal);
+            queue.enqueue_once(proposal);
         }
     }
 }

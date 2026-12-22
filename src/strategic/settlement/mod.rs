@@ -15,6 +15,7 @@ mod district;
 mod execute;
 mod faction_step;
 mod growth;
+mod growth_site;
 mod hierarchy_gap;
 mod ids;
 mod market;
@@ -54,7 +55,7 @@ pub use block_recipe::{
     BLOCK_RECIPES_DIR, };
 pub use block_rollout::{
     advance_block_rollout_staging_system, begin_block_rollout_staging_system,
-    evaluate_block_recipes_system, execute_staged_block_growth_system,
+    evaluate_block_recipes_system,
     push_block_recipe_visual_requests_system, release_staged_block_lot_proposals_system, resolve_block_archetypes_system, BlockAssembled,
     BlockCommitted, BlockPlanned, BlockRecipeEvaluationBook, BlockRolloutGrowthBook,
     BlockRolloutStagingBook, };
@@ -90,6 +91,7 @@ pub use execute::{
     pending_blueprint_from_growth_proposal, site_archetype_for_growth_proposal,
     TownGrowthEnqueueGate, TownSecondGrowthGate,
 };
+pub use growth_site::{GrowthPace, GROWTH_BUILDINGS_PER_DAY};
 pub use growth::{growth_proposal_tick_system, score_proposal, GrowthProposal, GrowthProposalQueue};
 
 pub use ids::{ArchetypeId, BlockId, DistrictId, RegionId, TownId};
@@ -166,6 +168,7 @@ impl Plugin for SettlementPlugin {
             .init_resource::<MarketSaturationBook>()
             .init_resource::<GrowthProposalQueue>()
             .init_resource::<AutoBuildPolicyBook>()
+            .init_resource::<GrowthPace>()
             .init_resource::<BlockFrameBook>()
             .init_resource::<GrowthProposalGhostState>()
             .init_resource::<BlockRecipeEvaluationBook>()
@@ -220,7 +223,6 @@ impl Plugin for SettlementPlugin {
                     advance_block_rollout_staging_system,
                     begin_block_rollout_staging_system,
                     release_staged_block_lot_proposals_system,
-                    execute_staged_block_growth_system,
                     enqueue_generated_town_growth_once_system,
                     enqueue_second_town_growth_system,
                     enqueue_settlement_roads_once_system,

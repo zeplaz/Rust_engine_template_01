@@ -412,6 +412,7 @@ fn labeled_row(label: &str, anchor: IVec2) -> Option<PendingBuildBlueprint> {
     let mut row = pending_blueprint_from_growth_proposal(&GrowthProposal {
         district_id: DistrictId("city-faction".into()),
         block_id: None,
+        footprint: None,
         archetype_id: ArchetypeId("warehouse".into()),
         usage: BuildingUsage::Industrial,
         actor_layer: GrowthActorLayer::Growth,

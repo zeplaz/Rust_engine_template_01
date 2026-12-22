@@ -13,10 +13,11 @@ use super::block_recipe::{
 };
 use super::district::{DevelopmentPressureBook, DistrictBook, DistrictMetricsBook};
 use super::growth::{GrowthProposal, GrowthProposalQueue};
-use super::ids::{ArchetypeId, BlockId, TownId};
+use super::ids::{ArchetypeId, BlockId, DistrictId, TownId};
 use super::market::MarketSaturationBook;
 use super::seed_chain::{block_seed, town_seed, DEFAULT_TOWN_ID, DEFAULT_WORLD_SEED};
 use super::town::TownBook;
+use crate::strategic::FootprintTiles;
 use crate::construction::{ConstructionVisualRequests, FootprintTileColorKind, FootprintTileRequest};
 
 #[derive(Resource, Debug, Default, Clone)]
@@ -181,6 +182,15 @@ fn lot_usage_for_archetype(name: &str) -> BuildingUsage {
     }
 }
 
+/// World extent of the lot, so a row house is as deep as its lot on every street side.
+fn lot_footprint(lot: &super::block_recipe::BlockLotPlacement) -> FootprintTiles {
+    let far = lot.tiles.iter().copied().fold(lot.origin, IVec2::max);
+    FootprintTiles {
+        width: (far.x - lot.origin.x + 1).max(1) as u32,
+        depth: (far.y - lot.origin.y + 1).max(1) as u32,
+    }
+}
+
 fn growth_proposal_for_lot(
     block_id: &BlockId,
     block: &super::block::BlockRecord,
@@ -189,6 +199,7 @@ fn growth_proposal_for_lot(
     GrowthProposal {
         district_id: block.district_id.clone(),
         block_id: Some(block_id.clone()),
+        footprint: Some(lot_footprint(lot)),
         archetype_id: ArchetypeId(lot.building_archetype.clone()),
         usage: lot_usage_for_archetype(&lot.building_archetype),
         actor_layer: GrowthActorLayer::Growth,
@@ -200,93 +211,48 @@ fn growth_proposal_for_lot(
     }
 }
 
+/// Offer one lot per district at a time. A lot whose land is already built on is passed over.
 pub fn release_staged_block_lot_proposals_system(
     staging: Res<BlockRolloutStagingBook>,
     eval_book: Res<BlockRecipeEvaluationBook>,
     blocks: Res<BlockBook>,
+    occupation: Option<Res<crate::strategic::TileOccupationBook>>,
     mut queue: ResMut<GrowthProposalQueue>,
     mut growth: ResMut<BlockRolloutGrowthBook>,
 ) {
-    for state in &staging.active {
-        if state.phase != BlockRolloutPhase::Assembled {
-            continue;
-        }
-        let Some(eval) = eval_book.by_block.get(&state.block_id) else {
-            continue;
-        };
-        if !eval.errors.is_empty() || eval.lots.is_empty() {
-            continue;
-        }
-        let Some(block) = blocks.blocks.get(&state.block_id) else {
-            continue;
-        };
-        if !block.site_ids.is_empty() {
-            continue;
-        }
-        let released = growth
-            .lots_released
-            .get(&state.block_id)
-            .copied()
-            .unwrap_or(0);
-        if released >= eval.lots.len() {
-            continue;
-        }
-        let lot = &eval.lots[released];
-        let proposal = growth_proposal_for_lot(&state.block_id, block, lot);
-        if queue.proposals.iter().any(|p| {
-            p.block_id == proposal.block_id && p.anchor_tile == proposal.anchor_tile
-        }) {
-            continue;
-        }
-        queue.enqueue(proposal);
-        growth
-            .lots_released
-            .insert(state.block_id.clone(), released + 1);
-    }
-}
-
-pub fn execute_staged_block_growth_system(
-    staging: Res<BlockRolloutStagingBook>,
-    policy_book: Res<super::policy::AutoBuildPolicyBook>,
-    mut queue: ResMut<GrowthProposalQueue>,
-    mut pending: Option<ResMut<crate::construction::PendingConstructionQueue>>,
-) {
-    let Some(pending) = pending.as_mut() else {
-        return;
-    };
-    // District proposals drain through AutoBuildPolicyBook; only assembled block lots
-    // that the district policy allows are committed here.
-    for state in &staging.active {
-        if state.phase != BlockRolloutPhase::Assembled {
-            continue;
-        }
-        let Some(idx) = queue
-            .proposals
-            .iter()
-            .position(|p| p.block_id.as_ref() == Some(&state.block_id))
+    let built = |tile: &IVec2| occupation.as_deref().is_some_and(|book| book.weight_at(*tile) > 0.0);
+    let mut waiting: HashSet<DistrictId> = queue
+        .proposals
+        .iter()
+        .filter(|p| p.block_id.is_some())
+        .map(|p| p.district_id.clone())
+        .collect();
+    let mut assembled: Vec<&BlockId> = staging
+        .active
+        .iter()
+        .filter(|state| state.phase == BlockRolloutPhase::Assembled)
+        .map(|state| &state.block_id)
+        .collect();
+    assembled.sort_by(|a, b| a.0.cmp(&b.0));
+    for block_id in assembled {
+        let (Some(eval), Some(block)) =
+            (eval_book.by_block.get(block_id), blocks.blocks.get(block_id))
         else {
             continue;
         };
-        let policy = queue
-            .proposals
-            .get(idx)
-            .map(|p| {
-                policy_book
-                    .by_district
-                    .get(&p.district_id)
-                    .copied()
-                    .unwrap_or(super::policy::AutoBuildPolicy::AutoAll)
-            })
-            .unwrap_or(super::policy::AutoBuildPolicy::AutoAll);
-        let usage = queue
-            .proposals
-            .get(idx)
-            .map(|p| p.usage)
-            .unwrap_or(super::actors::BuildingUsage::Commercial);
-        if !super::policy::policy_allows(policy, usage) {
+        if !eval.errors.is_empty() || waiting.contains(&block.district_id) {
             continue;
         }
-        let _ = super::execute::approve_growth_proposal_into_pending(&mut queue, idx, pending);
+        let next = growth.lots_released.entry(block_id.clone()).or_default();
+        while let Some(lot) = eval.lots.get(*next) {
+            *next += 1;
+            if lot.tiles.iter().any(built) {
+                continue;
+            }
+            waiting.insert(block.district_id.clone());
+            queue.enqueue(growth_proposal_for_lot(block_id, block, lot));
+            break;
+        }
     }
 }
 
@@ -295,7 +261,9 @@ pub fn begin_block_rollout_staging_system(
     mut staging: ResMut<BlockRolloutStagingBook>,
     mut planned: MessageWriter<BlockPlanned>,
 ) {
-    for (block_id, eval) in &eval_book.by_block {
+    let mut rows: Vec<_> = eval_book.by_block.iter().collect();
+    rows.sort_by(|a, b| a.0 .0.cmp(&b.0 .0));
+    for (block_id, eval) in rows {
         if !eval.errors.is_empty() || staging.tracks(block_id) {
             continue;
         }
@@ -427,5 +395,70 @@ mod tests {
         };
         assert_eq!(registry.resolve(&score), BlockArchetype::MediumDensityRes);
         assert_eq!(lot_usage_for_archetype(""), BuildingUsage::Residential);
+    }
+
+    fn lot(x: i32) -> super::super::block_recipe::BlockLotPlacement {
+        super::super::block_recipe::BlockLotPlacement {
+            lot_idx: x as u32,
+            origin: IVec2::new(x, 4),
+            width: 1,
+            depth: 2,
+            tiles: vec![IVec2::new(x, 4), IVec2::new(x, 5)],
+            building_archetype: "CivicBlock".into(),
+            district_style: "colonial".into(),
+            lot_seed: 1,
+        }
+    }
+
+    /// The block already holds a building, which used to stop every lot. Built lots are skipped
+    /// and the district is offered one lot at a time, with the full depth of the lot.
+    #[test]
+    fn a_built_block_offers_its_next_free_lot_one_at_a_time() {
+        use super::super::block::BlockRecord;
+        use crate::strategic::{SiteId, TileOccupationBook};
+
+        let id = BlockId("d_0_0".into());
+        let mut blocks = BlockBook::default();
+        blocks.blocks.insert(
+            id.clone(),
+            BlockRecord {
+                id: id.clone(),
+                district_id: DistrictId("d".into()),
+                tiles: Default::default(),
+                site_ids: vec![7],
+                archetype: None,
+            },
+        );
+        let mut occupation = TileOccupationBook::default();
+        occupation.apply_site(SiteId(7), &[(IVec2::new(0, 5), 1.0)]);
+        let mut evals = BlockRecipeEvaluationBook::default();
+        evals.by_block.insert(
+            id.clone(),
+            BlockRecipeEvaluation { lots: vec![lot(0), lot(1), lot(2)], ..Default::default() },
+        );
+        let mut staging = BlockRolloutStagingBook::default();
+        staging.active.push(BlockRolloutState {
+            block_id: id,
+            phase: BlockRolloutPhase::Assembled,
+        });
+        let mut app = App::new();
+        app.insert_resource(blocks)
+            .insert_resource(occupation)
+            .insert_resource(evals)
+            .insert_resource(staging)
+            .init_resource::<GrowthProposalQueue>()
+            .init_resource::<BlockRolloutGrowthBook>()
+            .add_systems(Update, release_staged_block_lot_proposals_system);
+        app.update();
+        app.update();
+        let queue = app.world().resource::<GrowthProposalQueue>();
+        assert_eq!(queue.proposals.len(), 1, "one lot waits at a time");
+        assert_eq!(queue.proposals[0].anchor_tile, IVec2::new(1, 4), "lot 0 is built on");
+        let size = queue.proposals[0].footprint.expect("lot land");
+        assert_eq!((size.width, size.depth), (1, 2));
+        app.world_mut().resource_mut::<GrowthProposalQueue>().proposals.clear();
+        app.update();
+        let queue = app.world().resource::<GrowthProposalQueue>();
+        assert_eq!(queue.proposals[0].anchor_tile, IVec2::new(2, 4));
     }
 }

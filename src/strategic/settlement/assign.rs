@@ -30,6 +30,19 @@ pub fn district_for_tile(districts: &DistrictBook, tile: IVec2) -> Option<Distri
         .map(|d| d.id.clone())
 }
 
+/// The part of the block cell around `tile` that lies in the district. Lots need the free land
+/// beside the first building, not only the tiles already built on.
+fn block_land(district: Option<&super::district::DistrictRecord>, tile: IVec2) -> HashSet<IVec2> {
+    let Some(district) = district else {
+        return HashSet::new();
+    };
+    let min = tile.div_euclid(IVec2::splat(BLOCK_GRID_SIZE)) * BLOCK_GRID_SIZE;
+    (0..BLOCK_GRID_SIZE)
+        .flat_map(|y| (0..BLOCK_GRID_SIZE).map(move |x| min + IVec2::new(x, y)))
+        .filter(|t| district.contains_tile(*t))
+        .collect()
+}
+
 #[must_use]
 pub fn assign_block_for_tile(
     districts: &DistrictBook,
@@ -41,18 +54,17 @@ pub fn assign_block_for_tile(
         .unwrap_or_else(|| DistrictId("default".into()));
     let block_id = block_cluster_key(&district_id, tile);
     blocks.tile_to_block.insert(tile, block_id.clone());
-    blocks
+    let block = blocks
         .blocks
         .entry(block_id.clone())
         .or_insert_with(|| BlockRecord {
             id: block_id.clone(),
+            tiles: block_land(districts.districts.get(&district_id), tile),
             district_id,
-            tiles: HashSet::new(),
             site_ids: Vec::new(),
             archetype: None,
-        })
-        .tiles
-        .insert(tile);
+        });
+    block.tiles.insert(tile);
     block_id
 }
 
