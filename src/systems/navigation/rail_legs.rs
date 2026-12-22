@@ -21,7 +21,7 @@ pub fn reversed(route: &TruckRoute) -> TruckRoute {
     points.reverse();
     let mut caps_mps = route.caps_mps.clone();
     caps_mps.reverse();
-    TruckRoute { points, caps_mps }
+    TruckRoute { points, caps_mps, provenance: Vec::new() }
 }
 
 /// Plan every yard pair (same owner) over rail; keep the book in step with the network.
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_reversed_route_runs_the_same_stretches_backwards() {
-        let r = TruckRoute { points: vec![Vec2::ZERO, Vec2::X, Vec2::new(1.0, 5.0)], caps_mps: vec![4.0, 22.0] };
+        let r = TruckRoute { points: vec![Vec2::ZERO, Vec2::X, Vec2::new(1.0, 5.0)], caps_mps: vec![4.0, 22.0], provenance: Vec::new() };
         let b = reversed(&r);
         assert_eq!(b.points, vec![Vec2::new(1.0, 5.0), Vec2::X, Vec2::ZERO]);
         assert_eq!(b.caps_mps, vec![22.0, 4.0]);

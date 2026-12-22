@@ -93,6 +93,7 @@ fn frame(app: &mut App) {
 fn position(app: &App, id: VehicleId) -> Option<Vec2> {
     let world = app.world();
     let v = &world.resource::<LogisticsOrderSimRes>().sim.vehicles[&id];
+    if v.unknown_legacy_held { return None; }
     if let Some(trip) = &v.road_trip {
         return Some(Vec2::from_array(trip.confirmed_pose_m()));
     }
@@ -228,31 +229,104 @@ fn assert_closure_conservation(app: &App) {
             }
         }
     }
-    assert_eq!(src.on_hand + dst.on_hand + loaded, 160, "cargo conservation");
+    assert_eq!(
+        src.on_hand + dst.on_hand + loaded,
+        sim.vehicles.len() as u32 * 10,
+        "cargo conservation"
+    );
     assert_eq!(src.reserved_out, reserved, "source reservations");
     assert_eq!(dst.inbound, loaded + reserved, "sink inbound");
 }
 
-#[test]
-fn road_lab_scale_active_closure_motion() {
+fn active_closure_motion(city: Option<bool>) {
     let (mut app, ids) = app(16, false);
+    let make_directory = || {
+        if city.is_some() {
+            super::disruptions::city_directory()
+        } else {
+            directory()
+        }
+    };
+    if let Some(dense) = city {
+        app.world_mut().insert_resource(make_directory());
+        app.world_mut()
+            .insert_resource(super::disruptions::city_terrain(dense));
+        let mut registry = app.world_mut().resource_mut::<LogisticsSiteRegistry>();
+        for (site, tile) in [
+            (DEPOT, Vec2::new(2.5, 18.5)),
+            (SITE, Vec2::new(126.5, 18.5)),
+            (FRONT, Vec2::new(2.5, 98.5)),
+        ] {
+            registry
+                .travel
+                .positions
+                .insert(site, (tile * TILE_METRES_GAMEPLAY).to_array());
+        }
+    }
+    if city.is_some() {
+        let directory = app.world().resource::<TransportEdgeDirectory>();
+        let terrain = app
+            .world()
+            .resource::<crate::systems::navigation::offroad_speed::OffroadSpeedField>();
+        let mut alternate = make_directory();
+        alternate.by_edge.remove(&PRIMARY);
+        // Exercise the street lattice at sixteen latitudes, in addition to the
+        // actual managed delivery corridor; unused capacity is not a scale claim.
+        for y in (2..128).step_by(8) {
+            let a = Vec2::new(2.5, y as f32 + 0.5);
+            let b = Vec2::new(126.5, y as f32 + 0.5);
+            let direct =
+                super::disruptions::drive(directory, terrain, None, a, b).expect("city connection");
+            let bypass = super::disruptions::drive(&alternate, terrain, None, a, b)
+                .expect("city alternative");
+            assert!(direct.points.iter().any(|p| p.x > 66.0));
+            assert!(bypass.points.iter().any(|p| (p.y - 98.5).abs() < 0.01));
+        }
+    }
+    let case = match city {
+        None => "active_closure",
+        Some(false) => "city_sparse_closure",
+        Some(true) => "city_dense_closure",
+    };
+    let dir = app.world().resource::<TransportEdgeDirectory>();
+    let nodes = dir
+        .by_edge
+        .values()
+        .flat_map(|e| [&e.head_key, &e.tail_key])
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    let edges = dir.by_edge.len();
+    let walls = app
+        .world()
+        .resource::<crate::systems::navigation::offroad_speed::OffroadSpeedField>()
+        .walls;
+    if let Some(dense) = city {
+        assert_eq!((nodes, edges), (1024, 1954), "full connected city lattice");
+        let sparse_walls = super::disruptions::city_terrain(false).walls;
+        let dense_walls = super::disruptions::city_terrain(true).walls;
+        assert!(dense_walls > sparse_walls && sparse_walls > 128 * 3);
+        assert_eq!(walls, if dense { dense_walls } else { sparse_walls });
+    }
     let report = |kind, tick, data| {
-        emit_scale(kind, 77, "fixture", "motion_fixture", "active_closure", tick, data);
+        emit_scale(kind, 77, "fixture", "motion_fixture", case, tick, data);
     };
     report(
         "manifest",
         0,
         serde_json::json!({
-            "expected_windows": 3, "window_ticks": [160, 240, 840],
-            "replay_command":"powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_active_closure_motion -- --nocapture",
-            "actual":{"nodes":7,"edges":7,"directed_edges":14,"depots":1,"sites":2,"fleet":16,"orders":1,"tiles":SIDE},
+            "expected_windows": 3, "window_ticks": [160, 240, if city.is_some() { 2400 } else { 840 }],
+            "replay_command":format!("powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib {} -- {}--nocapture", match city {None => "road_lab_scale_active_closure_motion", Some(false) => "road_lab_scale_city_sparse_closure_motion", Some(true) => "road_lab_scale_city_dense_closure_motion"}, if city.is_some() {"--ignored "} else {""}),
+            "actual":{"nodes":nodes,"edges":edges,"directed_edges":edges*2,"depots":1,"sites":2,"fleet":16,"orders":1,"tiles":if city.is_some() {128} else {SIDE},"wall_tiles":walls,"dense_obstacles":city,"additional_cross_city_route_pairs":if city.is_some() {16} else {0}},
             "targets":{"fleet":16},
-            "limitations":["published input injection","confirmed simulation pose, no physical tyre contact"]
+            "limitations":["published connection and mobility snapshot injection; not generated City","confirmed simulation pose, no physical tyre contact","building and yard wall masks are injected, no building collision owner","vegetation owner is not scheduled: no with/without vegetation claim","no hydrology, bridge structural physics, rendering or live player observation","16 managed trucks share one delivery corridor; 16 other pairs exercise routing only"]
         }),
     );
     let mut ticks = 0u64;
     let before = loop {
-        assert!(ticks < 300, "fleet should approach the crossing while loaded");
+        assert!(
+            ticks < 300,
+            "fleet should approach the crossing while loaded"
+        );
         frame(&mut app);
         ticks += 1;
         assert_closure_conservation(&app);
@@ -262,60 +336,140 @@ fn road_lab_scale_active_closure_motion() {
             matches!(v.phase, VehiclePhase::Hauling(_)) && v.road_trip.is_some()
         });
         if ready {
-            let poses: Vec<_> = ids.iter().map(|id| position(&app, *id).expect("confirmed pose")).collect();
+            let poses: Vec<_> = ids
+                .iter()
+                .map(|id| position(&app, *id).expect("confirmed pose"))
+                .collect();
             let tile = poses[0] / TILE_METRES_GAMEPLAY;
             if tile.x >= 20.0 && tile.x < 29.0 {
                 break poses;
             }
         }
     };
-    let original = app.world().resource::<SiteLegRouteBook>().legs[&(DEPOT, SITE)].route.points.clone();
+    let original = app.world().resource::<SiteLegRouteBook>().legs[&(DEPOT, SITE)]
+        .route
+        .points
+        .clone();
+    let original_version = app.world().resource::<SiteLegRouteBook>().legs[&(DEPOT, SITE)].version;
+    // The closed occupied span is a stronger constraint than just a closed downstream route.
+    // Keep this control distinct from the exact-pose bypass recovery test.
+    let occupied: std::collections::HashSet<_> = ids.iter().filter_map(|id| {
+        let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+        let trip = sim.vehicles[id].road_trip.as_ref()?;
+        match trip.provenance.get(trip.segment)? {
+            crate::economy::logistics::routes::RoadSpan::Edge { id, .. } => Some(*id),
+            _ => None,
+        }
+    }).collect();
     assert!(ticks < 80, "closure must leave a sustained hold window");
     assert_eq!(awaiting_delivery(&app), 0);
-    app.world_mut().resource_mut::<TransportEdgeDirectory>().by_edge.remove(&PRIMARY);
-    app.world_mut().resource_mut::<TransportEdgeDirectory>().by_edge.remove(&BYPASS);
+    app.world_mut()
+        .resource_mut::<TransportEdgeDirectory>()
+        .by_edge
+        .remove(&PRIMARY);
+    app.world_mut()
+        .resource_mut::<TransportEdgeDirectory>()
+        .by_edge
+        .remove(&BYPASS);
+    app.world_mut().resource_mut::<TransportEdgeDirectory>().by_edge.retain(|id, _| !occupied.contains(id));
     app.world_mut().insert_resource(flood_bypass());
-    report("event", ticks, serde_json::json!({"event":"both crossings closed","position_m":before[0].to_array()}));
+    // The watchdog's four other pairs consume the planner's first-frame budget.
+    // The active cached route must be marked pending even though it is not re-planned yet.
+    app.world_mut().resource_mut::<LegReplanRequests>().0.extend([
+        (SITE, DEPOT), (DEPOT, FRONT), (FRONT, DEPOT), (FRONT, SITE),
+    ]);
+    let mut time = Time::<()>::default();
+    time.advance_by(std::time::Duration::from_millis(100));
+    app.insert_resource(time).add_systems(
+        Update,
+        crate::systems::navigation::advance_truck_draw_fraction_system
+            .after(sync_truck_motion_waypoints_system),
+    );
+    report(
+        "event",
+        ticks,
+        serde_json::json!({"event":"both crossings closed","position_m":before[0].to_array()}),
+    );
 
     let assert_held = |app: &App| {
         let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
         for (id, pos) in ids.iter().zip(&before) {
             let v = &sim.vehicles[id];
             let trip = v.road_trip.as_ref().expect("loaded trip retained");
-            assert!(matches!(v.phase, VehiclePhase::Hauling(_)), "phase for {id:?}");
+            assert!(
+                matches!(v.phase, VehiclePhase::Hauling(_)),
+                "phase for {id:?}"
+            );
             assert!(trip.is_held(), "hold for {id:?}");
             assert_eq!(position(app, *id), Some(*pos), "confirmed pose for {id:?}");
         }
         assert_eq!(awaiting_delivery(app), 0);
         assert_closure_conservation(app);
     };
+    frame(&mut app);
+    ticks += 1;
+    {
+        let book = app.world().resource::<SiteLegRouteBook>();
+        assert!(book.pending.contains(&(DEPOT, SITE)), "budget-deferred active leg must be pending");
+        assert_eq!(book.legs[&(DEPOT, SITE)].version, original_version);
+    }
+    assert_held(&app);
+    // Read the presentation proxy after sync and its wall-time glide system, not the sim pose alone.
+    let assert_proxy = |app: &mut App| {
+        let world = app.world_mut();
+        let mut query = world.query::<(&TruckMotionLeg, &Waypoints)>();
+        for (leg, wp) in query.iter(world) {
+            let idx = ids.iter().position(|id| *id == leg.vehicle_id).unwrap();
+            let (pose, _) = crate::systems::navigation::point_along_polyline(
+                &wp.points, leg.draw_fraction,
+            ).expect("held proxy geometry");
+            assert!(pose.distance(before[idx]) < 0.01, "held proxy drift: {pose:?} vs {:?}", before[idx]);
+        }
+    };
+    assert_proxy(&mut app);
     while ticks < 160 {
         frame(&mut app);
         ticks += 1;
         assert_held(&app);
+        assert_proxy(&mut app);
     }
     assert!(!app.world().resource::<SiteLegRouteBook>().legs[&(DEPOT, SITE)].is_reachable());
-    report("window", ticks, serde_json::json!({"phase":"total cut","held":ids.len(),"east_delivered":0}));
+    report(
+        "window",
+        ticks,
+        serde_json::json!({"phase":"total cut","held":ids.len(),"east_delivered":0}),
+    );
 
     // The bypass is reachable, but its different geometry cannot reseat a loaded truck.
-    let mut bypass = directory();
+    let mut bypass = make_directory();
     bypass.by_edge.remove(&PRIMARY);
+    bypass.by_edge.retain(|id, _| !occupied.contains(id));
     app.world_mut().insert_resource(bypass);
-    app.world_mut().insert_resource(FloodRouteBlockBook::default());
+    app.world_mut()
+        .insert_resource(FloodRouteBlockBook::default());
     while ticks < 240 {
         frame(&mut app);
         ticks += 1;
         assert_held(&app);
+        assert_proxy(&mut app);
     }
     let plan = &app.world().resource::<SiteLegRouteBook>().legs[&(DEPOT, SITE)];
     assert!(plan.is_reachable(), "bypass planner should find a route");
-    assert_ne!(plan.route.points, original, "bypass must have different geometry");
-    report("window", ticks, serde_json::json!({"phase":"changed geometry","held":ids.len(),"east_delivered":0}));
+    assert_ne!(
+        plan.route.points, original,
+        "bypass must have different geometry"
+    );
+    report(
+        "window",
+        ticks,
+        serde_json::json!({"phase":"changed geometry","held":ids.len(),"east_delivered":0,"route_points":plan.route.points.iter().map(|p| [p.x,p.y]).collect::<Vec<_>>()}),
+    );
 
     // Restoring the original geometry permits continuation from the confirmed cursor.
-    app.world_mut().insert_resource(directory());
+    app.world_mut().insert_resource(make_directory());
     let mut previous = before.clone();
-    let end_tick = 840;
+    let mut crossed = std::collections::BTreeSet::new();
+    let end_tick = if city.is_some() { 2400 } else { 840 };
     while ticks < end_tick {
         frame(&mut app);
         ticks += 1;
@@ -323,16 +477,121 @@ fn road_lab_scale_active_closure_motion() {
         for (i, id) in ids.iter().enumerate() {
             if let Some(pos) = position(&app, *id) {
                 let distance = previous[i].distance(pos);
-                assert!(distance <= 10.01, "vehicle {id:?} tick {ticks} moved {distance} m");
+                assert!(
+                    distance <= 10.01,
+                    "vehicle {id:?} tick {ticks} moved {distance} m"
+                );
                 previous[i] = pos;
+                if city.is_some() {
+                    let tile = pos / TILE_METRES_GAMEPLAY;
+                    if (63.0..66.0).contains(&tile.x) {
+                        assert!(
+                            (tile.y - 18.5).abs() < 0.01,
+                            "confirmed pose left restored bridge"
+                        );
+                        crossed.insert(*id);
+                    }
+                }
             }
         }
     }
-    assert_eq!(awaiting_delivery(&app), 160, "identical geometry must resume delivery");
+    assert_eq!(
+        awaiting_delivery(&app),
+        160,
+        "identical geometry must resume delivery"
+    );
+    if city.is_some() {
+        assert_eq!(
+            crossed.len(),
+            ids.len(),
+            "all managed trucks crossed the restored bridge"
+        );
+    }
     let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
     assert_eq!(sim.stock.get(DEPOT, &cement()), StockEntry::default());
-    assert_eq!(sim.stock.get(SITE, &cement()), StockEntry { on_hand: 160, ..Default::default() });
+    assert_eq!(
+        sim.stock.get(SITE, &cement()),
+        StockEntry {
+            on_hand: 160,
+            ..Default::default()
+        }
+    );
     assert!(sim.vehicles.values().all(Vehicle::is_free));
-    report("window", ticks, serde_json::json!({"phase":"original restored","east_delivered":160,"source_reserved":0,"sink_inbound":0}));
+    report(
+        "window",
+        ticks,
+        serde_json::json!({"phase":"original restored","east_delivered":160,"source_reserved":0,"sink_inbound":0,"trucks_observed_on_restored_bridge":crossed.len()}),
+    );
     report("complete", ticks, serde_json::json!({"status":"pass"}));
+}
+
+#[test]
+fn road_lab_scale_active_closure_motion() {
+    active_closure_motion(None);
+}
+
+#[test]
+fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
+    use crate::economy::logistics::routes::RoadSpan;
+    for fleet in [16, 64] {
+        let (mut app, ids) = app(fleet, false);
+        let cap = crate::infrastructure::road_tier_table().offroad_speed_mps();
+        for (i, id) in ids.iter().enumerate() {
+            app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.vehicles.get_mut(id).unwrap().speed_mps = cap * (0.60 + 0.30 * i as f32 / fleet as f32);
+        }
+        let before = loop {
+            frame(&mut app);
+            let world = app.world();
+            assert!(world.resource::<SimStepClock>().steps < 150, "fleet must reach occupied road before closure");
+            let sim = &world.resource::<LogisticsOrderSimRes>().sim;
+            if ids.iter().all(|id| sim.vehicles[id].road_trip.as_ref().is_some_and(|t|
+                matches!(t.provenance.get(t.segment), Some(RoadSpan::Edge { id: TransportEdgeId(1), .. }))
+                && t.confirmed_pose_m()[0] > 8.0 * TILE_METRES_GAMEPLAY)) {
+                break ids.iter().map(|id| position(&app,*id).unwrap()).collect::<Vec<_>>();
+            }
+        };
+        assert!(before.windows(2).any(|w| w[0] != w[1]), "fleet must exercise distinct confirmed origins");
+        {
+            // Equal-count topology replacement must also invalidate the accepted pair plan.
+            let mut directory = app.world_mut().resource_mut::<TransportEdgeDirectory>();
+            let mut detached = directory.by_edge.remove(&PRIMARY).unwrap();
+            detached.head_key = "t1_1".into(); detached.tail_key = "t1_2".into();
+            directory.by_edge.insert(TransportEdgeId(9999), detached);
+        }
+        let mut previous = before;
+        let mut accepted = std::collections::BTreeSet::new();
+        for _ in 0..3000 {
+            frame(&mut app);
+            assert_closure_conservation(&app);
+            let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+            for (i,id) in ids.iter().enumerate() {
+                let v = &sim.vehicles[id];
+                if let Some(trip) = &v.road_trip {
+                    let pose = Vec2::from_array(trip.confirmed_pose_m());
+                    assert!(pose.distance(previous[i]) <= v.speed_mps + 0.02, "suffix jumped for {id:?}");
+                    previous[i] = pose;
+                    if trip.is_suffix { accepted.insert(*id); }
+                    if (30.0..35.0).contains(&(pose.x / TILE_METRES_GAMEPLAY)) {
+                        assert!((pose.y / TILE_METRES_GAMEPLAY - 40.5).abs() < 0.01, "crossed closed bridge");
+                    }
+                }
+            }
+            if awaiting_delivery(&app) == fleet as u32 * 10 { break; }
+        }
+        assert_eq!(accepted.len(), fleet, "all distinct vehicles require validated recovery");
+        assert_eq!(awaiting_delivery(&app), fleet as u32 * 10);
+        assert_eq!(app.world().resource::<LogisticsOrderSimRes>().sim.stock.get(SITE, &cement()).inbound, 0);
+    }
+}
+
+#[test]
+#[ignore = "opt-in representative 1024-node geometry; 16 managed trucks, injected mobility walls"]
+fn road_lab_scale_city_sparse_closure_motion() {
+    active_closure_motion(Some(false));
+}
+
+#[test]
+#[ignore = "opt-in representative 1024-node geometry; 16 managed trucks, injected mobility walls"]
+fn road_lab_scale_city_dense_closure_motion() {
+    active_closure_motion(Some(true));
 }

@@ -213,3 +213,61 @@ fn road_lab_scale_bridge_disruption() {
     );
     report("complete", tick, serde_json::json!({"status":"pass"}));
 }
+
+/// Representative connection geometry, not a generated City or a terrain simulation.
+/// Every grid street connects; the river splits the lattice except at two crossings.
+pub(super) fn city_directory() -> TransportEdgeDirectory {
+    let mut dir = TransportEdgeDirectory::default();
+    let mut next = 100u64;
+    for y in (2..128).step_by(4) {
+        for x in (2..128).step_by(4) {
+            for (nx, ny) in [(x + 4, y), (x, y + 4)] {
+                if nx >= 128 || ny >= 128 || (nx == 66 && x == 62 && y != 18 && y != 98) {
+                    continue;
+                }
+                let id = if x == 62 && nx == 66 {
+                    if y == 18 { PRIMARY } else { BYPASS }
+                } else {
+                    next += 1;
+                    TransportEdgeId(next)
+                };
+                dir.by_edge.insert(
+                    id,
+                    TransportEdgeMeta {
+                        profile: "default_road".into(),
+                        head_key: format!("t{x}_{y}"),
+                        tail_key: format!("t{nx}_{ny}"),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    }
+    dir
+}
+
+/// Published mobility snapshot: building/yard obstacles between streets, with a
+/// fenced approach beside each terminal. These are injected walls, not buildings
+/// extracted by the terrain owner; roads remain open. Vegetation is not inferred.
+pub(super) fn city_terrain(dense: bool) -> OffroadSpeedField {
+    let mut field = OffroadSpeedField {
+        width: 128,
+        height: 128,
+        mul: vec![1.0; 128 * 128],
+        ..Default::default()
+    };
+    for y in 0..128usize {
+        for x in 0..128usize {
+            let river = (63..66).contains(&x);
+            let block = x % 4 != 2 && y % 4 != 2 && (dense || (x / 4 + y / 4) % 4 == 0);
+            let yard = ((3..10).contains(&x) || (119..126).contains(&x))
+                && (19..23).contains(&y)
+                && y != 22;
+            if river || block || yard {
+                field.mul[y * 128 + x] = 0.0;
+                field.walls += 1;
+            }
+        }
+    }
+    field
+}

@@ -327,6 +327,7 @@ mod tests {
         let route = TruckRoute {
             points: vec![Vec2::new(0.5, 0.5), Vec2::new(4.5, 0.5), Vec2::new(10.5, 0.5), Vec2::new(10.5, 4.5)],
             caps_mps: vec![5.0, 10.0, 5.0],
+            provenance: Vec::new(),
         };
         let runs = offroad_tile_runs(&route, 5.0);
         assert_eq!(runs.len(), 2);

@@ -30,14 +30,14 @@ pub struct TripMotion {
 /// of its trip (`None` when it is not on one): the card shows what it is doing, not its rated speed.
 #[must_use]
 pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, selected: usize, motion: Option<TripMotion>) -> Vec<String> {
-    let doing = match &v.phase {
+    let doing = if v.unknown_legacy_held { "Position unknown · legacy save".to_string() } else { match &v.phase {
         VehiclePhase::Idle => "idle".to_string(),
         VehiclePhase::ToPickup(l) => format!("driving to pick up ({:.0} %)", l.fraction() * 100.0),
         VehiclePhase::Loading(_) if v.signal_hold => "loaded, held at the signal (track ahead occupied)".to_string(),
         VehiclePhase::Loading(_) => "loading".to_string(),
         VehiclePhase::Hauling(l) => format!("hauling ({:.0} %)", l.fraction() * 100.0),
         VehiclePhase::Unloading(_) => "unloading".to_string(),
-    };
+    } };
     let kind = match v.mode {
         crate::economy::logistics::orders::model::VehicleMode::Rail { wagons } => format!("TRAIN #{} ({wagons} wagons)", v.id.0),
         crate::economy::logistics::orders::model::VehicleMode::Road => format!("TRUCK #{}", v.id.0),
@@ -52,6 +52,21 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
             lines.push(format!("Route:     {} → {}", site_name(a.source.0), site_name(a.sink.0)));
         }
         None => lines.push(format!("Cargo:     empty (capacity {})", v.capacity_units)),
+    }
+    if v.unknown_legacy_held {
+        if let Some(a) = &v.assignment {
+            lines.push(format!("Order #{} · inbound claim {} · source reservation {}", a.order.0, a.load, if v.phase.is_loaded() { 0 } else { a.load }));
+        }
+        lines.push("Keep held, or load a verified earlier save from the existing Load menu.".into());
+        return lines;
+    }
+    if let Some(trip) = &v.road_trip {
+        if trip.is_held() {
+            lines.push(format!("Road held: {}", trip.hold_reason.map_or("Awaiting validated continuation", |r| r.label())));
+        } else if trip.is_suffix {
+            lines.push(format!("Validated bypass: {:.0}% of remaining route", trip.fraction() * 100.0));
+        }
+        if trip.is_suffix { lines.push(format!("Driven: {:.1} km on this leg", trip.cumulative_driven_m() / 1000.0)); }
     }
     let top_kmh = v.speed_mps * 3.6;
     lines.push(match motion {
@@ -176,6 +191,7 @@ mod tests {
             signal_hold: false,
             no_route_retries: 0,
             road_trip: None,
+            unknown_legacy_held: false,
         };
         let name = |id: u32| if id == 1 { "HQ".to_string() } else { "Works 2".to_string() };
         let text = vehicle_card_lines(&v, &name, 3, Some(TripMotion { speed_mps: 0.0, stuck: None })).join("\n");
@@ -189,5 +205,11 @@ mod tests {
         let stuck = TripMotion { speed_mps: 0.0, stuck: Some(crate::economy::logistics::orders::stuck_watchdog::StuckRung::Replan) };
         assert!(vehicle_card_lines(&v, &name, 1, Some(stuck)).join("\n").contains("stuck (replan)"));
         assert!(vehicle_card_lines(&v, &name, 1, None).join("\n").contains("Speed:     stopped"));
+        let mut held = v.clone();
+        held.unknown_legacy_held = true;
+        let text = vehicle_card_lines(&held, &name, 1, Some(stuck)).join("\n");
+        assert!(text.contains("Position unknown") && text.contains("Order #3") && text.contains("inbound claim 40"));
+        assert!(text.contains("load a verified earlier save"));
+        assert!(!text.contains("Speed:") && !text.contains("%"));
     }
 }

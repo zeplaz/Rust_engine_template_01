@@ -105,9 +105,9 @@ pub fn build_orders_overlay(snap: &LogisticsOrdersSnapshot, with_sites: bool) ->
             tone,
         });
     }
-    for v in snap.vehicles.iter().filter(|v| v.order.is_some()) {
+    for v in snap.vehicles.iter().filter(|v| v.order.is_some() && !v.unknown_legacy_held) {
         let at = v.confirmed_pose_m.map(tile_xz).or_else(|| {
-            Some(pos(v.from)?.lerp(pos(v.to)?, v.fraction.clamp(0.0, 1.0)))
+            Some(pos(v.from)?.lerp(pos(v.to)?, v.fraction?.clamp(0.0, 1.0)))
         });
         let Some(at) = at else {
             continue;
@@ -203,7 +203,8 @@ mod tests {
                 at: SiteId(1),
                 from: SiteId(1),
                 to: SiteId(2),
-                fraction: 0.5,
+                fraction: Some(0.5),
+                unknown_legacy_held: false,
                 confirmed_pose_m: None,
                 road_held: false,
             }],
@@ -220,7 +221,12 @@ mod tests {
 
         // A moving vehicle must change the redraw key.
         let mut moved = snap.clone();
-        moved.vehicles[0].fraction = 0.75;
+        moved.vehicles[0].fraction = Some(0.75);
         assert_ne!(f.change_key(), build_orders_overlay(&moved, true).change_key());
+        moved.vehicles[0].unknown_legacy_held = true;
+        moved.vehicles[0].fraction = None;
+        // Even stale data must not put an unknown-position vehicle on the map.
+        moved.vehicles[0].confirmed_pose_m = Some([5.0, 0.0]);
+        assert!(build_orders_overlay(&moved, true).vehicles.is_empty());
     }
 }

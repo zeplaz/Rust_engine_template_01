@@ -62,14 +62,82 @@ pub fn logistics_orders_save_to_ron(save: &LogisticsOrdersSave) -> Result<String
     ron::ser::to_string_pretty(save, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())
 }
 
+/// Validate saved cursors and normalize compatibility state before installing an overlay.
+/// With no managed planner, missing geometry alone is not evidence of a managed road trip.
+pub(super) fn normalize_legacy_road_positions(sim: &mut LogisticsOrderSim, managed_roads: bool) -> Result<(), String> {
+    use super::model::VehiclePhase;
+    let distance = |a: [f32; 2], b: [f32; 2]| (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]));
+    for vehicle in sim.vehicles.values_mut() {
+        let id = vehicle.id.0;
+        let err = || format!("invalid managed road cursor for vehicle {id}");
+        let active = vehicle.assignment.as_ref().and_then(|a| match vehicle.phase {
+            VehiclePhase::ToPickup(l) => Some(((vehicle.at, a.source), l)),
+            VehiclePhase::Hauling(l) => Some(((a.source, a.sink), l)),
+            _ => None,
+        }).filter(|(pair, _)| pair.0 != pair.1 && !vehicle.mode.is_rail());
+        if vehicle.unknown_legacy_held {
+            if active.is_none() || vehicle.road_trip.is_some() { return Err(err()); }
+            continue;
+        }
+        let Some((pair, leg)) = active else {
+            if vehicle.road_trip.is_some() { return Err(err()); }
+            continue;
+        };
+        if leg.remaining > leg.total { return Err(err()); }
+        let elapsed = leg.remaining < leg.total || leg.total == 0;
+        let Some(trip) = &vehicle.road_trip else {
+            if managed_roads && elapsed { vehicle.unknown_legacy_held = true; }
+            continue;
+        };
+        if trip.pair() != pair || !trip.pose_m.iter().all(|n| n.is_finite()) || !trip.driven_m.is_finite()
+            || !trip.length_m.is_finite() || !trip.segment_offset_m.is_finite() { return Err(err()); }
+        if trip.points_m.is_empty() {
+            // The previous implementation stored -1 m and a projected guess in a held trip.
+            if trip.segment != 0 || trip.segment_offset_m != 0.0 || trip.length_m != 0.0
+                || !trip.held || (trip.driven_m != -1.0 && trip.driven_m != 0.0) { return Err(err()); }
+            if trip.driven_m == -1.0 || elapsed {
+                vehicle.road_trip = None;
+                vehicle.unknown_legacy_held = true;
+            }
+            continue;
+        }
+        if trip.points_m.len() < 2 || trip.segment >= trip.points_m.len() || trip.driven_m < 0.0
+            || trip.segment_offset_m < 0.0 || !trip.points_m.iter().flatten().all(|n| n.is_finite()) { return Err(err()); }
+        if !trip.prior_driven_m.is_finite() || trip.prior_driven_m < 0.0
+            || (!trip.is_suffix && trip.prior_driven_m != 0.0)
+            || (!trip.provenance.is_empty() && trip.provenance.len() + 1 != trip.points_m.len())
+            || (!trip.caps_mps.is_empty() && trip.caps_mps.len() + 1 != trip.points_m.len())
+            || trip.caps_mps.iter().any(|c| !c.is_finite() || *c <= 0.0)
+            || (trip.is_suffix && (trip.provenance.len() + 1 != trip.points_m.len() || trip.caps_mps.len() + 1 != trip.points_m.len())) { return Err(err()); }
+        let total: f64 = trip.points_m.windows(2).map(|w| distance(w[0], w[1])).sum();
+        let traversed: f64 = trip.points_m[..=trip.segment].windows(2).map(|w| distance(w[0], w[1])).sum();
+        if (total - trip.length_m).abs() > 1e-6 || (traversed + trip.segment_offset_m - trip.driven_m).abs() > 1e-5 { return Err(err()); }
+        let start = trip.points_m[trip.segment];
+        let expected = if let Some(&end) = trip.points_m.get(trip.segment + 1) {
+            let length = distance(start, end);
+            if trip.segment_offset_m > length { return Err(err()); }
+            if length > 0.0 {
+                let t = (trip.segment_offset_m / length) as f32;
+                [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t]
+            } else { start }
+        } else {
+            if trip.segment_offset_m != 0.0 { return Err(err()); }
+            start
+        };
+        if expected != trip.pose_m { return Err(err()); }
+    }
+    Ok(())
+}
+
 pub fn logistics_orders_save_from_ron(text: &str) -> Result<LogisticsOrdersSave, String> {
-    let save: LogisticsOrdersSave = ron::de::from_str(text).map_err(|e| e.to_string())?;
+    let mut save: LogisticsOrdersSave = ron::de::from_str(text).map_err(|e| e.to_string())?;
     if save.schema_version != LOGISTICS_ORDERS_SAVE_SCHEMA {
         return Err(format!(
             "logistics orders save schema {} (expected {LOGISTICS_ORDERS_SAVE_SCHEMA})",
             save.schema_version
         ));
     }
+    normalize_legacy_road_positions(&mut save.sim, false)?;
     Ok(save)
 }
 

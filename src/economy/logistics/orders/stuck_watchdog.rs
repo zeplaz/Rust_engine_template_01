@@ -151,6 +151,7 @@ impl TruckStuckBook {
 /// The site pair a truck's trip runs between and its share driven, if it is on a trip.
 #[must_use]
 pub fn trip_of(v: &Vehicle) -> Option<((SiteId, SiteId), f32)> {
+    if v.unknown_legacy_held { return None; }
     if let Some(trip) = &v.road_trip {
         return Some((trip.pair(), trip.fraction()));
     }
@@ -182,6 +183,7 @@ pub fn trip_position_m(pair: (SiteId, SiteId), fraction: f32, legs: Option<&Site
 /// the pair route remains a compatibility fallback for older trips and rail vehicles.
 #[must_use]
 pub fn vehicle_trip_position_m(v: &Vehicle, legs: Option<&SiteLegRouteBook>, registry: &LogisticsSiteRegistry) -> Option<Vec2> {
+    if v.unknown_legacy_held { return None; }
     if let Some(trip) = &v.road_trip {
         let p = trip.confirmed_pose_m();
         return Some(Vec2::new(p[0], p[1]));

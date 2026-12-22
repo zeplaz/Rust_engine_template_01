@@ -19,6 +19,7 @@ pub mod plant_demand;
 pub mod plugin;
 pub mod sim;
 pub mod stuck_watchdog;
+pub mod suffix;
 pub mod snapshot;
 pub mod source_pick;
 pub mod travel;

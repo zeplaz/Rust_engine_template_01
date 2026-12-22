@@ -340,12 +340,25 @@ pub struct RoadTrip {
     pub accepted_revision: u64,
     pub(super) pair: (SiteId, SiteId),
     pub(super) pose_m: [f32; 2],
-    pub(super) segment: usize,
-    pub(super) segment_offset_m: f64,
+    pub(crate) segment: usize,
+    pub(crate) segment_offset_m: f64,
     pub(super) driven_m: f64,
     pub(super) length_m: f64,
     pub(super) delay_ticks: u32,
     pub(super) held: bool,
+    #[serde(default)]
+    pub(crate) generation: u64,
+    #[serde(default)]
+    pub(crate) provenance: Vec<crate::economy::logistics::routes::RoadSpan>,
+    #[serde(default)]
+    pub(crate) caps_mps: Vec<f32>,
+    #[serde(default)]
+    pub(crate) is_suffix: bool,
+    /// Distance driven on earlier accepted segments before the local suffix began.
+    #[serde(default)]
+    pub(super) prior_driven_m: f64,
+    #[serde(default)]
+    pub hold_reason: Option<super::suffix::SuffixFailure>,
 }
 
 impl RoadTrip {
@@ -367,6 +380,9 @@ impl RoadTrip {
             0.0
         }
     }
+
+    #[must_use]
+    pub fn cumulative_driven_m(&self) -> f64 { self.prior_driven_m + self.driven_m }
 
     #[must_use]
     pub fn is_held(&self) -> bool {
@@ -401,12 +417,16 @@ pub struct Vehicle {
     /// Authoritative travel cursor for a managed road leg. Older saves have no accepted route.
     #[serde(default)]
     pub road_trip: Option<RoadTrip>,
+    /// A managed legacy intersite leg has elapsed travel but no provable historical pose.
+    /// It is held with its assignment and claims; neither movement nor spatial readers may guess.
+    #[serde(default)]
+    pub unknown_legacy_held: bool,
 }
 
 impl Vehicle {
     #[must_use]
     pub fn is_free(&self) -> bool {
-        matches!(self.phase, VehiclePhase::Idle) && self.assignment.is_none()
+        !self.unknown_legacy_held && matches!(self.phase, VehiclePhase::Idle) && self.assignment.is_none()
     }
 }
 

@@ -719,6 +719,9 @@ fn panel_stamp(snap: &LogisticsOrdersSnapshot, state: &LogisticsOrdersPanelState
         (o.id.0, &o.status_label, o.priority, o.delivered, o.in_flight, o.trips_done, o.vehicles)
             .hash(&mut h);
     }
+    for v in &snap.vehicles {
+        (v.id.0, v.phase, v.unknown_legacy_held, v.load, v.order).hash(&mut h);
+    }
     for d in &snap.demands {
         (d.on_hand, d.inbound, d.served_by, d.health.severity()).hash(&mut h);
     }
@@ -1283,7 +1286,12 @@ fn build_fleet_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
             (Some(o), Some(c)) => format!("#{} {} {}", o.0, v.load, c),
             _ => String::new(),
         };
-        label(root, look, format!("veh {} cap {} · {} · near {at} {job}", v.id.0, v.capacity_units, v.phase), look.muted());
+        if v.unknown_legacy_held {
+            label(root, look, format!("veh {} · {} · {job} · inbound claim {}", v.id.0, v.phase, v.load), look.muted());
+            label(root, look, "Keep held or load a verified earlier save. No position or ETA is available.", look.muted());
+        } else {
+            label(root, look, format!("veh {} cap {} · {} · near {at} {job}", v.id.0, v.capacity_units, v.phase), look.muted());
+        }
     }
     if vehicles.len() > LIST_CAP {
         label(root, look, format!("{} more vehicles", vehicles.len() - LIST_CAP), look.muted());

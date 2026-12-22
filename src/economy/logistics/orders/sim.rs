@@ -4,7 +4,8 @@
 //! Writes arrive only through [`LogisticsOrderSim::apply`]; time advances only through
 //! [`LogisticsOrderSim::tick`]. No Bevy types — tested headless in `tests.rs`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,117 @@ use super::model::*;
 
 /// Free vehicles of one tick's allocation: owner → current site → ids ascending.
 type FreePool = BTreeMap<OwnerId, BTreeMap<SiteId, Vec<VehicleId>>>;
+
+const ALLOCATION_SHARE_SCALE: u64 = 1 << 20;
+const ALLOCATION_SEND: u64 = 1000;
+
+fn allocation_key(mixed: bool, recent: u64, now: u64, share: u64) -> u64 {
+    if mixed {
+        (recent + (now + 1) * ALLOCATION_SEND) * ALLOCATION_SHARE_SCALE / share
+    } else {
+        now
+    }
+}
+
+/// An untouched order's key cannot change when other orders receive vehicles.
+/// Keep those orders in a heap; only orders with send history need live rescoring.
+/// A rank is unique, so comparing (key, rank) exactly preserves the old scan order.
+struct AllocationCandidates {
+    untouched: BinaryHeap<Reverse<(u64, usize, OrderId)>>,
+    dynamic: Vec<(usize, OrderId)>,
+}
+
+impl AllocationCandidates {
+    fn new(ids: &[OrderId], share: &BTreeMap<OrderId, u64>, recent: &BTreeMap<OrderId, u64>, mixed: bool) -> Self {
+        let mut untouched = Vec::with_capacity(ids.len());
+        let mut dynamic = Vec::new();
+        for (rank, &id) in ids.iter().enumerate() {
+            if mixed && recent.get(&id).copied().unwrap_or(0) > 0 {
+                dynamic.push((rank, id));
+            } else {
+                untouched.push(Reverse((allocation_key(mixed, 0, 0, share[&id]), rank, id)));
+            }
+        }
+        Self { untouched: BinaryHeap::from(untouched), dynamic }
+    }
+
+    fn pop(&mut self, free: bool, mixed: bool, share: &BTreeMap<OrderId, u64>, recent: &BTreeMap<OrderId, u64>, sent: &BTreeMap<OrderId, u64>) -> Option<(usize, OrderId)> {
+        if !free {
+            // No later attempt can assign; drain without heap maintenance.
+            if !self.untouched.is_empty() {
+                self.dynamic.extend(std::mem::take(&mut self.untouched).into_vec().into_iter().map(|Reverse((_, rank, id))| (rank, id)));
+            }
+            return self.dynamic.pop();
+        }
+        let dynamic = self.dynamic.iter().enumerate().map(|(pos, &(rank, id))| {
+            let key = allocation_key(mixed, recent.get(&id).copied().unwrap_or(0), sent.get(&id).copied().unwrap_or(0), share[&id]);
+            ((key, rank), pos)
+        }).min_by_key(|(key, _)| *key);
+        let untouched = self.untouched.peek().map(|Reverse((key, rank, _))| (*key, *rank));
+        if let Some((key, pos)) = dynamic {
+            if untouched.is_none_or(|other| key < other) {
+                return Some(self.dynamic.swap_remove(pos));
+            }
+        }
+        self.untouched.pop().map(|Reverse((_, rank, id))| (rank, id))
+    }
+
+    fn requeue(&mut self, rank: usize, id: OrderId) {
+        self.dynamic.push((rank, id));
+    }
+}
+
+#[cfg(test)]
+mod allocation_candidates_tests {
+    use super::*;
+
+    #[test]
+    fn split_candidates_match_full_priority_scan() {
+        for mixed in [false, true] {
+            for seed in 0..32u64 {
+                let ids: Vec<_> = (1..=97).map(OrderId).collect();
+                let share: BTreeMap<_, _> = ids.iter().map(|&id| {
+                    (id, if mixed { 1 + (u64::from(id.0) * 13 + seed) % 17 } else { 8 })
+                }).collect();
+                let mut recent: BTreeMap<_, _> = ids.iter().copied().filter(|id| (u64::from(id.0) + seed) % 5 == 0)
+                    .map(|id| (id, 1 + (u64::from(id.0) * 37 + seed) % 3000)).collect();
+                let mut sent = BTreeMap::<OrderId, u64>::new();
+                let mut old: Vec<_> = ids.iter().copied().enumerate().collect();
+                let mut candidates = AllocationCandidates::new(&ids, &share, &recent, mixed);
+                let mut rng = seed;
+                for _ in 0..120 {
+                    let Some(pos) = old.iter().enumerate().min_by_key(|(_, (rank, id))| {
+                        let now = sent.get(id).copied().unwrap_or(0);
+                        let key = if mixed {
+                            (recent.get(id).copied().unwrap_or(0) + (now + 1) * 1000) * (1 << 20) / share[id]
+                        } else { now };
+                        (key, *rank)
+                    }).map(|(pos, _)| pos) else { break; };
+                    let expected = old.swap_remove(pos);
+                    assert_eq!(candidates.pop(true, mixed, &share, &recent, &sent), Some(expected));
+                    // A successful allocation changes history; rejection drops this order.
+                    rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    if (rng >> 32) % 3 != 0 {
+                        *sent.entry(expected.1).or_default() += 1;
+                        if mixed {
+                            for v in recent.values_mut() { *v = *v * 15 / 16; }
+                            *recent.entry(expected.1).or_default() += 1000;
+                        }
+                        old.push(expected);
+                        candidates.requeue(expected.0, expected.1);
+                    }
+                }
+                // At pool exhaustion the order of independent reason checks is immaterial,
+                // but every pending order must remain present exactly once.
+                let mut drained = Vec::new();
+                while let Some(row) = candidates.pop(false, mixed, &share, &recent, &sent) { drained.push(row); }
+                old.sort_unstable();
+                drained.sort_unstable();
+                assert_eq!(old, drained);
+            }
+        }
+    }
+}
 
 fn road_distance(a: [f32; 2], b: [f32; 2]) -> f64 {
     (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]))
@@ -33,6 +145,10 @@ pub enum RoadPlan<'a> {
 /// Travel time source. `None` = unreachable. Same-site travel should return `Some(0)`.
 pub trait TravelModel {
     fn travel_ticks(&self, from: SiteId, to: SiteId, speed_mps: f32) -> Option<u32>;
+
+    fn suffix_result(&self, _id: VehicleId) -> Option<&super::suffix::SuffixResult> { None }
+
+    fn suffix_seconds(&self, _id: VehicleId, _generation: u64, _revision: u64) -> Option<f32> { None }
 
     fn road_plan(&self, from: SiteId, to: SiteId) -> RoadPlan<'_> {
         let _ = (from, to);
@@ -357,6 +473,7 @@ impl LogisticsOrderSim {
             let Some(v) = self.vehicles.get_mut(&vid) else {
                 continue;
             };
+            if v.unknown_legacy_held { continue; }
             let hauling = matches!(v.phase, VehiclePhase::Hauling(_));
             let travel = matches!(
                 v.phase,
@@ -431,6 +548,7 @@ impl LogisticsOrderSim {
     /// Remove a destroyed vehicle and release what it held. Returns the cargo units lost with it
     /// (0 when it was empty), or `None` when it is already gone.
     fn remove_destroyed_vehicle(&mut self, vid: VehicleId) -> Option<u32> {
+        if self.vehicles.get(&vid)?.unknown_legacy_held { return None; }
         let v = self.vehicles.remove(&vid)?;
         self.vehicle_fire_accum.remove(&vid);
         let mut cargo_lost = 0u32;
@@ -480,6 +598,11 @@ impl LogisticsOrderSim {
                 CommandOutcome::Ok
             }
             C::RemoveSite { site } => {
+                // The entity may disappear; retain its ledger identity while a legacy held
+                // vehicle still has claims. Never silently erase those balances.
+                if self.vehicles.values().any(|v| v.unknown_legacy_held && v.assignment.as_ref().is_some_and(|a| a.source == site || a.sink == site)) {
+                    return CommandOutcome::Rejected(format!("site {} has an unknown-position legacy trip", site.0));
+                }
                 if self.sites.remove(&site).is_none() {
                     return CommandOutcome::Rejected(format!("unknown site {}", site.0));
                 }
@@ -585,6 +708,7 @@ impl LogisticsOrderSim {
                         signal_hold: false,
                         no_route_retries: 0,
                         road_trip: None,
+                        unknown_legacy_held: false,
                     },
                 );
                 CommandOutcome::CreatedVehicle(id)
@@ -806,6 +930,9 @@ impl LogisticsOrderSim {
             }
             Some(_) => {}
         }
+        if self.vehicles.values().any(|v| v.unknown_legacy_held && v.assignment.as_ref().is_some_and(|a| a.order == id)) {
+            return CommandOutcome::Rejected(format!("order {} has an unknown-position legacy trip; keep held or load a verified earlier save", id.0));
+        }
         let vids: Vec<VehicleId> = self
             .vehicles
             .values()
@@ -833,6 +960,7 @@ impl LogisticsOrderSim {
         let Some(v) = self.vehicles.get_mut(&vid) else {
             return;
         };
+        if v.unknown_legacy_held { return; }
         let Some(a) = v.assignment.take() else {
             return;
         };
@@ -861,7 +989,7 @@ impl LogisticsOrderSim {
         let Some(v) = self.vehicles.get(&vid) else {
             return false;
         };
-        if v.assignment.is_none() || v.road_trip.is_some() {
+        if v.unknown_legacy_held || v.assignment.is_none() || v.road_trip.is_some() {
             return false;
         }
         if matches!(v.phase, VehiclePhase::Hauling(_)) {
@@ -891,7 +1019,7 @@ impl LogisticsOrderSim {
         let Some(v) = self.vehicles.get_mut(&vid) else {
             return false;
         };
-        if v.road_trip.is_some() {
+        if v.unknown_legacy_held || v.road_trip.is_some() {
             return false;
         }
         let (VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l)) = &mut v.phase else {
@@ -1046,9 +1174,11 @@ impl LogisticsOrderSim {
     fn advance_road_vehicle(&mut self, vid: VehicleId, travel: &dyn TravelModel, step: bool) -> Option<bool> {
         use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
         let v = self.vehicles.get_mut(&vid)?;
+        if v.unknown_legacy_held { return Some(false); }
         if v.mode.is_rail() {
             return None;
         }
+        let suffix_key = super::suffix::SuffixKey::of(v);
         let a = v.assignment.as_ref()?;
         let (pair, leg) = match &mut v.phase {
             VehiclePhase::ToPickup(l) => ((v.at, a.source), l),
@@ -1069,48 +1199,77 @@ impl LogisticsOrderSim {
             RoadPlan::Unmanaged => None,
         };
         if v.road_trip.is_none() {
-            // A legacy mid-leg save has no accepted route. Retain its available
-            // projected pose, but do not infer that today's route is its old route.
-            let fraction = leg.fraction();
-            let mut pose = origin.unwrap_or([0.0, 0.0]);
-            if let RoadPlan::Ready(p) = &plan {
-                if let Some((point, _)) = crate::systems::navigation::point_along_polyline(&p.leg.route.points, fraction) {
-                    pose = [point.x * TILE_METRES_GAMEPLAY, point.y * TILE_METRES_GAMEPLAY];
-                }
+            // Elapsed countdown without accepted geometry is not historical position evidence.
+            if leg.remaining < leg.total || leg.total == 0 {
+                v.unknown_legacy_held = true;
+                return Some(false);
             }
+            let Some(pose) = origin else { return Some(false); };
             v.road_trip = Some(RoadTrip {
                 points_m: Vec::new(), accepted_revision: 0, pair, pose_m: pose,
                 segment: 0, segment_offset_m: 0.0,
-                driven_m: if fraction > 0.0 { -1.0 } else { 0.0 },
-                length_m: 0.0, delay_ticks: 0, held: true,
+                driven_m: 0.0, length_m: 0.0, delay_ticks: 0, held: true,
+                generation: self.tick, provenance: Vec::new(), caps_mps: Vec::new(),
+                is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
             });
         }
         let trip = v.road_trip.as_mut().expect("initialized");
         trip.held = true;
+        trip.hold_reason = travel.suffix_result(vid).filter(|r| suffix_key.as_ref() == Some(&r.key)).and_then(|r| r.failure);
         if trip.pair != pair || trip.driven_m < 0.0 {
             return Some(false);
         }
-        let RoadPlan::Ready(plan) = plan else {
-            return Some(false);
-        };
-        let route = &plan.leg.route;
-        if route.points.len() < 2 || route.caps_mps.len() + 1 != route.points.len()
-            || !route.points.iter().all(|p| p.is_finite())
-            || !route.caps_mps.iter().all(|c| c.is_finite() && *c > 0.0)
-            || !plan.seconds_per_tick.is_finite() || plan.seconds_per_tick <= 0.0 {
-            return Some(false);
-        }
         let point_m = |p: &bevy::math::Vec2| [p.x * TILE_METRES_GAMEPLAY, p.y * TILE_METRES_GAMEPLAY];
-        if trip.points_m.is_empty() {
+        let valid_route = |route: &crate::economy::logistics::routes::TruckRoute| {
+            route.points.len() >= 2 && route.caps_mps.len() + 1 == route.points.len()
+                && route.points.iter().all(|p| p.is_finite())
+                && route.caps_mps.iter().all(|c| c.is_finite() && *c > 0.0)
+        };
+        let pair_plan = match plan {
+            RoadPlan::Ready(plan) if !trip.is_suffix && valid_route(&plan.leg.route)
+                && (trip.points_m.is_empty() || (trip.points_m.len() == plan.leg.route.points.len()
+                    && trip.points_m.iter().zip(&plan.leg.route.points).all(|(a, b)| *a == point_m(b)))) => Some(plan),
+            _ => None,
+        };
+        let seconds_per_tick = if let Some(plan) = pair_plan {
+            let route = &plan.leg.route;
+            if trip.points_m.is_empty() {
+                trip.points_m = route.points.iter().map(point_m).collect();
+                trip.pose_m = trip.points_m[0];
+                trip.length_m = trip.points_m.windows(2).map(|w| road_distance(w[0], w[1])).sum();
+                if route.provenance.len() == route.caps_mps.len() { trip.provenance = route.provenance.clone(); }
+            }
+            trip.caps_mps.clone_from(&route.caps_mps);
+            trip.accepted_revision = plan.leg.version;
+            plan.seconds_per_tick
+        } else if trip.is_suffix && travel.suffix_seconds(vid, trip.generation, trip.accepted_revision).is_some() {
+            travel.suffix_seconds(vid, trip.generation, trip.accepted_revision).unwrap()
+        } else {
+            let Some(result) = travel.suffix_result(vid).filter(|r| suffix_key.as_ref() == Some(&r.key)) else { return Some(false); };
+            let Some(route) = &result.route else { return Some(false); };
+            let Some(seconds) = travel.suffix_seconds(vid, trip.generation, result.revision) else { return Some(false); };
+            if trip.provenance.len() + 1 != trip.points_m.len() || result.revision == trip.accepted_revision
+                || result.failure.is_some() || !valid_route(route) || route.provenance.len() != route.caps_mps.len()
+                || point_m(&route.points[0]).map(f32::to_bits) != trip.pose_m.map(f32::to_bits) {
+                return Some(false);
+            }
+            trip.prior_driven_m += trip.driven_m;
+            trip.driven_m = 0.0;
+            trip.segment = 0;
+            trip.segment_offset_m = 0.0;
             trip.points_m = route.points.iter().map(point_m).collect();
-            trip.pose_m = trip.points_m[0];
             trip.length_m = trip.points_m.windows(2).map(|w| road_distance(w[0], w[1])).sum();
-        } else if trip.points_m.len() != route.points.len()
-            || !trip.points_m.iter().zip(&route.points).all(|(a, b)| *a == point_m(b)) {
+            trip.provenance.clone_from(&route.provenance);
+            trip.caps_mps.clone_from(&route.caps_mps);
+            trip.is_suffix = true;
+            trip.accepted_revision = result.revision;
+            seconds
+        };
+        if !seconds_per_tick.is_finite() || seconds_per_tick <= 0.0 || trip.caps_mps.len() + 1 != trip.points_m.len() {
             return Some(false);
         }
-        trip.accepted_revision = plan.leg.version;
         trip.held = false;
+        trip.hold_reason = None;
         if !step {
             return Some(false);
         }
@@ -1121,13 +1280,13 @@ impl LogisticsOrderSim {
         }
         let weather = if self.weather_haul_mul <= 0.0 { 1.0 } else { self.weather_haul_mul.clamp(0.25, 1.0) };
         let speed = f64::from(v.speed_mps * weather);
-        let mut seconds = f64::from(plan.seconds_per_tick);
+        let mut seconds = f64::from(seconds_per_tick);
         while trip.segment + 1 < trip.points_m.len() {
             let start = trip.points_m[trip.segment];
             let end = trip.points_m[trip.segment + 1];
             let length = road_distance(start, end);
             let left = (length - trip.segment_offset_m).max(0.0);
-            let velocity = speed.min(f64::from(route.caps_mps[trip.segment]));
+            let velocity = speed.min(f64::from(trip.caps_mps[trip.segment]));
             if !velocity.is_finite() || velocity <= 0.0 {
                 trip.held = true;
                 return Some(false);
@@ -1713,8 +1872,6 @@ impl LogisticsOrderSim {
         // sends, not vehicles on the road, and decays per send, so long hauls are not punished.
         // Within a tick vehicles and stock only get consumed, so an order that could not be
         // served drops out of the tick.
-        const SHARE_SCALE: u64 = 1 << 20;
-        const SEND: u64 = 1000;
         let share: BTreeMap<OrderId, u64> = order_ids
             .iter()
             .map(|id| (*id, self.order_share(&self.orders[id]).max(1)))
@@ -1722,30 +1879,8 @@ impl LogisticsOrderSim {
         let mixed = share.values().any(|v| Some(v) != share.values().next());
         self.recent_sends.retain(|id, v| share.contains_key(id) && *v > 0);
         let mut sent_now: BTreeMap<OrderId, u64> = BTreeMap::new();
-        let mut pending: Vec<(usize, OrderId)> = order_ids.iter().copied().enumerate().collect();
-        while !pending.is_empty() {
-            // With no free vehicles, selection cannot affect another order. `need`
-            // only updates this order's refilling flag; retain all reason checks below.
-            let pos = if free_count == 0 {
-                pending.len() - 1
-            } else {
-                pending
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, (rank, id))| {
-                    let now = sent_now.get(id).copied().unwrap_or(0);
-                    let key = if mixed {
-                        let recent = self.recent_sends.get(id).copied().unwrap_or(0);
-                        (recent + (now + 1) * SEND) * SHARE_SCALE / share[id]
-                    } else {
-                        now
-                    };
-                    (key, *rank)
-                })
-                .map(|(pos, _)| pos)
-                .expect("non-empty")
-            };
-            let (rank, id) = pending.swap_remove(pos);
+        let mut pending = AllocationCandidates::new(&order_ids, &share, &self.recent_sends, mixed);
+        while let Some((rank, id)) = pending.pop(free_count != 0, mixed, &share, &self.recent_sends, &sent_now) {
             {
                 let need = match self.need(id) {
                     Ok(n) => n,
@@ -1839,9 +1974,9 @@ impl LogisticsOrderSim {
                     for v in self.recent_sends.values_mut() {
                         *v = *v * 15 / 16;
                     }
-                    *self.recent_sends.entry(id).or_default() += SEND;
+                    *self.recent_sends.entry(id).or_default() += ALLOCATION_SEND;
                 }
-                pending.push((rank, id));
+                pending.requeue(rank, id);
             }
         }
 

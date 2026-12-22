@@ -363,7 +363,13 @@ mod tests {
             .init_resource::<crate::research::ResearchCapabilityBook>()
             .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             .add_plugins(CombatPlugin)
-            .add_systems(Update, derive_frontline_from_control_system.in_set(StrategicFieldPipeline::ZoneAndReadModel));
+            // Production runs orders -> resolve/move -> control relaxation -> zone projection
+            // -> frontline -> theaters. This headless fixture has no zone projection system,
+            // so preserve the same dependency directly, rather than racing the theater writer
+            // against orders at the next front-derivation tick.
+            .add_systems(Update, derive_frontline_from_control_system
+                .after(crate::combat::control_relaxation_system)
+                .in_set(StrategicFieldPipeline::ZoneAndReadModel));
         let mut ov = ChunkStrategicOverlay::new(IVec2::ZERO, UVec2::new(W, 1));
         for x in 0..W as usize {
             ov.faction_control[x][usize::from(x >= 32)] = 0.8;
@@ -446,6 +452,11 @@ mod tests {
         app.world_mut().resource_mut::<DeploymentOrderQueue>().enqueue(o).unwrap();
         tick(&mut app, 2);
         let f0 = app.world().entity(e).get::<Formation>().unwrap();
+        let outcomes = app.world().resource::<crate::combat::DeploymentOutcomes>();
+        let latest = outcomes.latest_for(e);
+        assert!(latest.is_some_and(|r| r.result.is_ok()),
+            "Fortify order rejected or missing: requested {theater:?}, latest {latest:?}, theaters {:?}",
+            app.world().resource::<TheaterBook>().theaters.iter().map(|t| t.id).collect::<Vec<_>>());
         let early = f0.dug_in;
         assert!(
             early > 0.0 && early < 1.0,

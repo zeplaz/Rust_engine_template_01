@@ -157,6 +157,305 @@ fn single_trip_run_delivers_and_completes() {
     assert!(sim.vehicles.values().all(Vehicle::is_free), "vehicle released");
 }
 
+/// A cached route can still describe a closed crossing while navigation awaits hard validation.
+/// The persisted order cursor, not the cached route or countdown, must control movement.
+#[test]
+fn managed_road_save_pending_and_reopen_preserve_cursor() {
+    use crate::economy::logistics::routes::TruckRoute;
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    use bevy::math::Vec2;
+    use super::persistence::{LOGISTICS_ORDERS_SAVE_SCHEMA, logistics_orders_save_from_ron, logistics_orders_save_to_ron};
+
+    let (mut sim, _) = world();
+    let vehicle = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 10);
+    let order = run(&mut sim, cement(), SITE, 10);
+    let mut base = SiteDistanceTravel::default();
+    base.positions.insert(DEPOT, [0.0, 0.0]);
+    base.positions.insert(SITE, [10.0 * TILE_METRES_GAMEPLAY, 0.0]);
+    let rail = SiteRailLegBook::default();
+    let mut legs = SiteLegRouteBook::default();
+    legs.legs.insert((DEPOT, SITE), PlannedLeg {
+        route: TruckRoute::uniform(vec![Vec2::ZERO, Vec2::new(10.0, 0.0)], 10.0),
+        version: 1,
+        ..Default::default()
+    });
+    let tick = |sim: &mut LogisticsOrderSim, legs: &SiteLegRouteBook| {
+        sim.tick(&RoutedTravel { base: &base, legs: Some(legs), offroad_mps: 2.0, rail: &rail });
+    };
+    for _ in 0..8 { tick(&mut sim, &legs); }
+    let before = sim.vehicles[&vehicle].road_trip.clone().expect("managed loaded trip");
+    assert!(before.fraction() > 0.0 && before.fraction() < 1.0);
+    assert!(matches!(sim.vehicles[&vehicle].phase, VehiclePhase::Hauling(_)));
+    legs.pending.insert((DEPOT, SITE));
+    for _ in 0..20 { tick(&mut sim, &legs); }
+    let held = sim.vehicles[&vehicle].road_trip.clone().unwrap();
+    assert_eq!(held.confirmed_pose_m(), before.confirmed_pose_m());
+    assert_eq!(held.fraction(), before.fraction());
+    assert!(held.is_held());
+    assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10);
+    assert_eq!(sim.stock.get(SITE, &cement()).on_hand, 0);
+
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+    let ron = logistics_orders_save_to_ron(&save).expect("save held managed cursor");
+    let mut loaded = logistics_orders_save_from_ron(&ron).expect("load held cursor").sim;
+    assert_eq!(loaded.vehicles[&vehicle].road_trip.as_ref(), Some(&held));
+    tick(&mut loaded, &legs);
+    assert_eq!(loaded.vehicles[&vehicle].road_trip.as_ref(), Some(&held));
+    // New route version, same geometry, lower speed cap: continue from the exact cursor.
+    legs.pending.clear();
+    let leg = legs.legs.get_mut(&(DEPOT, SITE)).unwrap();
+    leg.version = 2;
+    leg.route.caps_mps[0] = 4.0;
+    tick(&mut loaded, &legs);
+    let resumed = loaded.vehicles[&vehicle].road_trip.as_ref().unwrap();
+    assert!(!resumed.is_held());
+    assert_eq!(resumed.accepted_revision, 2);
+    assert!((resumed.confirmed_pose_m()[0] - held.confirmed_pose_m()[0] - 4.0).abs() < 0.001);
+    for _ in 0..200 {
+        if loaded.orders[&order].status.is_terminal() { break; }
+        tick(&mut loaded, &legs);
+    }
+    assert_eq!(loaded.orders[&order].status, OrderStatus::Completed);
+    assert_eq!(loaded.orders[&order].stats.delivered, 10);
+    assert_eq!(loaded.stock.get(SITE, &cement()).on_hand, 10);
+    assert_eq!(loaded.stock.get(SITE, &cement()).inbound, 0);
+    assert_eq!(loaded.stock.get(DEPOT, &cement()).reserved_out, 0);
+}
+
+#[test]
+fn managed_road_suffix_exact_key_and_local_distance_preserve_ledger() {
+    use crate::economy::logistics::routes::{RoadSpan, TruckRoute};
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::Vec2;
+    use super::suffix::{SuffixClearance, SuffixKey, SuffixResult};
+    use super::persistence::{LOGISTICS_ORDERS_SAVE_SCHEMA, logistics_orders_save_from_ron, logistics_orders_save_to_ron};
+    let (mut sim, _) = world();
+    let vehicle = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 10);
+    let order = run(&mut sim, cement(), SITE, 10);
+    let mut base = SiteDistanceTravel::default();
+    base.positions.insert(DEPOT, [0.0, 0.0]);
+    base.positions.insert(SITE, [10.0 * M, 0.0]);
+    let rail = SiteRailLegBook::default();
+    let mut legs = SiteLegRouteBook::default();
+    let route = |points: Vec<Vec2>| {
+        let provenance = points.windows(2).map(|w| RoadSpan::Offroad { from: w[0].to_array(), to: w[1].to_array() }).collect();
+        let mut route = TruckRoute::uniform(points, 10.0); route.provenance = provenance; route
+    };
+    legs.legs.insert((DEPOT, SITE), PlannedLeg { route: route(vec![Vec2::ZERO, Vec2::new(10.0, 0.0)]), version: 1, ..Default::default() });
+    let tick = |sim: &mut LogisticsOrderSim, legs: &SiteLegRouteBook| sim.tick(&RoutedTravel { base: &base, legs: Some(legs), offroad_mps: 2.0, rail: &rail });
+    for _ in 0..8 { tick(&mut sim, &legs); }
+    let key = SuffixKey::of(&sim.vehicles[&vehicle]).unwrap();
+    let before = sim.vehicles[&vehicle].road_trip.clone().unwrap();
+    let origin = Vec2::from_array(key.pose_m()) / M;
+    let candidate = route(vec![origin, Vec2::new(10.0, 0.0)]);
+    legs.pending.insert((DEPOT, SITE));
+    let mut stale = key.clone(); stale.offset_bits ^= 1;
+    legs.suffix_results.insert(vehicle, SuffixResult { key: stale, revision: 2, route: Some(candidate.clone()), failure: None });
+    legs.suffix_clearance.insert(vehicle, SuffixClearance { generation: key.generation, revision: 2 });
+    tick(&mut sim, &legs);
+    assert_eq!(sim.vehicles[&vehicle].road_trip.as_ref().unwrap().confirmed_pose_m(), before.confirmed_pose_m());
+    assert!(sim.vehicles[&vehicle].road_trip.as_ref().unwrap().is_held());
+    legs.suffix_results.get_mut(&vehicle).unwrap().key = key.clone();
+    legs.suffix_clearance.clear();
+    tick(&mut sim, &legs);
+    assert_eq!(sim.vehicles[&vehicle].road_trip.as_ref().unwrap().confirmed_pose_m(), before.confirmed_pose_m());
+    legs.suffix_clearance.insert(vehicle, SuffixClearance { generation: key.generation, revision: 2 });
+    tick(&mut sim, &legs);
+    let accepted = sim.vehicles[&vehicle].road_trip.clone().unwrap();
+    assert!(accepted.is_suffix && !accepted.is_held());
+    assert_eq!(accepted.accepted_revision, 2);
+    assert_eq!(accepted.points_m[0], before.confirmed_pose_m());
+    assert!(accepted.cumulative_driven_m() > before.cumulative_driven_m());
+    assert!(accepted.driven_m < accepted.cumulative_driven_m());
+    assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10);
+    let ron = logistics_orders_save_to_ron(&LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] }).unwrap();
+    let mut loaded = logistics_orders_save_from_ron(&ron).unwrap().sim;
+    legs.suffix_results.clear(); legs.suffix_clearance.clear();
+    tick(&mut loaded, &legs);
+    assert_eq!(loaded.vehicles[&vehicle].road_trip.as_ref().unwrap().confirmed_pose_m(), accepted.confirmed_pose_m());
+    legs.suffix_clearance.insert(vehicle, SuffixClearance { generation: key.generation, revision: 2 });
+    for _ in 0..200 { if loaded.orders[&order].status.is_terminal() { break; } tick(&mut loaded, &legs); }
+    assert_eq!(loaded.orders[&order].status, OrderStatus::Completed);
+    assert_eq!(loaded.stock.get(SITE, &cement()).on_hand, 10);
+    assert_eq!(loaded.stock.get(SITE, &cement()).inbound, 0);
+}
+
+#[test]
+fn managed_road_legacy_unknown_hold_is_atomic_and_conserves_claims() {
+    use super::persistence::{LOGISTICS_ORDERS_SAVE_SCHEMA, logistics_orders_save_from_ron, logistics_orders_save_to_ron};
+    let (mut sim, distance) = world();
+    let vehicle = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 10);
+    let order = run(&mut sim, cement(), SITE, 10);
+    step(&mut sim, &distance, 6);
+    assert!(matches!(sim.vehicles[&vehicle].phase, VehiclePhase::Hauling(l) if l.remaining < l.total));
+    assert!(sim.vehicles[&vehicle].road_trip.is_none());
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+    let ron = logistics_orders_save_to_ron(&save).unwrap();
+    let old = ron.lines().filter(|line| !line.contains("road_trip:") && !line.contains("unknown_legacy_held:")).collect::<Vec<_>>().join("\n");
+    assert!(!old.contains("road_trip:") && !old.contains("unknown_legacy_held:"));
+    let old_save = logistics_orders_save_from_ron(&old).unwrap();
+    let mut registry = LogisticsSiteRegistry::default();
+    let mut mirror = super::plugin::PlantStockMirror::default();
+    let mut res = LogisticsOrderSimRes::default();
+    install_logistics_orders_save(&mut res, &mut registry, &mut mirror, old_save.clone(), false).unwrap();
+    assert!(!res.sim.vehicles[&vehicle].unknown_legacy_held);
+    run_until_done(&mut res.sim, &distance, order, 100);
+    assert_eq!(res.sim.orders[&order].status, OrderStatus::Completed);
+    install_logistics_orders_save(&mut res, &mut registry, &mut mirror, old_save.clone(), true).unwrap();
+    let before = res.sim.vehicles[&vehicle].clone();
+    assert!(before.unknown_legacy_held && before.road_trip.is_none());
+    let source = res.sim.stock.get(DEPOT, &cement());
+    let sink = res.sim.stock.get(SITE, &cement());
+    assert_eq!(sink.inbound, 10);
+    registry.travel.positions.insert(DEPOT, [0.0, 0.0]);
+    registry.travel.positions.insert(SITE, [100.0, 0.0]);
+    assert!(super::stuck_watchdog::vehicle_trip_position_m(&before, None, &registry).is_none());
+    assert!(super::vehicle_fire::travel_xz(&before, &registry).is_none());
+    assert!(!res.sim.recall_vehicle_home(vehicle));
+    assert!(!res.sim.retime_trip(vehicle, 5));
+    assert!(matches!(res.sim.apply(LogisticsOrderCommand::Cancel { order }), CommandOutcome::Rejected(_)));
+    res.sim.apply_vehicle_fire_hits(&[(vehicle, 1.0)], 1.0);
+    res.sim.apply_vehicle_blast_losses(&[vehicle]);
+    step(&mut res.sim, &distance, 20);
+    assert_eq!(res.sim.vehicles[&vehicle], before);
+    assert_eq!(res.sim.stock.get(DEPOT, &cement()), source);
+    assert_eq!(res.sim.stock.get(SITE, &cement()), sink);
+    let snap = build_snapshot(&res.sim, &registry.meta, &distance);
+    let row = &snap.vehicles[0];
+    assert!(row.unknown_legacy_held && row.road_held && row.confirmed_pose_m.is_none() && row.fraction.is_none());
+    assert!(snap.orders[0].next_eta_ticks.is_none());
+    let roundtrip = logistics_orders_save_to_ron(&capture_logistics_orders_save(&res, &registry)).unwrap();
+    install_logistics_orders_save(&mut res, &mut registry, &mut mirror, logistics_orders_save_from_ron(&roundtrip).unwrap(), true).unwrap();
+    assert_eq!(res.sim.vehicles[&vehicle], before);
+    let epoch = registry.restore_epoch;
+    let mut invalid = old_save.clone();
+    invalid.sim.vehicles.get_mut(&vehicle).unwrap().road_trip = Some(RoadTrip {
+        points_m: vec![[0.0, 0.0], [100.0, 0.0]], accepted_revision: 1, pair: (DEPOT, SITE),
+        pose_m: [50.0, 0.0], segment: 9, segment_offset_m: 0.0, driven_m: 50.0,
+        length_m: 100.0, delay_ticks: 0, held: true,
+        generation: 0, provenance: Vec::new(), caps_mps: Vec::new(), is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+    });
+    let invalid_ron = logistics_orders_save_to_ron(&invalid).unwrap();
+    assert!(logistics_orders_save_from_ron(&invalid_ron).is_err());
+    assert!(install_logistics_orders_save(&mut res, &mut registry, &mut mirror, invalid, true).is_err());
+    assert_eq!(registry.restore_epoch, epoch);
+    assert_eq!(res.sim.vehicles[&vehicle], before);
+    assert_eq!(res.sim.stock.get(SITE, &cement()), sink);
+    let mut sentinel = old_save;
+    sentinel.sim.vehicles.get_mut(&vehicle).unwrap().road_trip = Some(RoadTrip {
+        points_m: vec![], accepted_revision: 0, pair: (DEPOT, SITE),
+        pose_m: [99.0, 21.0], segment: 0, segment_offset_m: 0.0, driven_m: -1.0,
+        length_m: 0.0, delay_ticks: 0, held: true,
+        generation: 0, provenance: Vec::new(), caps_mps: Vec::new(), is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+    });
+    let sentinel_ron = logistics_orders_save_to_ron(&sentinel).unwrap();
+    let recovered = logistics_orders_save_from_ron(&sentinel_ron).unwrap();
+    assert!(recovered.sim.vehicles[&vehicle].unknown_legacy_held);
+    assert!(recovered.sim.vehicles[&vehicle].road_trip.is_none());
+}
+
+#[test]
+fn managed_road_legacy_unknown_hold_exempts_unstarted_rail_and_same_site() {
+    use super::persistence::normalize_legacy_road_positions;
+    let (mut sim, distance) = world();
+    let vid = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 10);
+    run(&mut sim, cement(), SITE, 10);
+    step(&mut sim, &distance, 6);
+    let before = sim.vehicles[&vid].clone();
+    let mut unstarted = sim.clone();
+    unstarted.vehicles.get_mut(&vid).unwrap().phase = VehiclePhase::Hauling(Leg::new(10));
+    normalize_legacy_road_positions(&mut unstarted, true).unwrap();
+    assert!(!unstarted.vehicles[&vid].unknown_legacy_held);
+    let mut rail = sim.clone();
+    rail.vehicles.get_mut(&vid).unwrap().mode = VehicleMode::Rail { wagons: 1 };
+    normalize_legacy_road_positions(&mut rail, true).unwrap();
+    assert!(!rail.vehicles[&vid].unknown_legacy_held);
+    let mut same = sim.clone();
+    same.vehicles.get_mut(&vid).unwrap().assignment.as_mut().unwrap().sink = DEPOT;
+    normalize_legacy_road_positions(&mut same, true).unwrap();
+    assert!(!same.vehicles[&vid].unknown_legacy_held);
+    normalize_legacy_road_positions(&mut sim, true).unwrap();
+    assert!(sim.vehicles[&vid].unknown_legacy_held);
+    assert_eq!(sim.vehicles[&vid].assignment, before.assignment);
+}
+
+#[test]
+fn managed_road_fire_delay_preserves_unloaded_pickup_cursor() {
+    use crate::economy::logistics::routes::TruckRoute;
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+    use bevy::math::Vec2;
+
+    let (mut sim, _) = world();
+    let CommandOutcome::CreatedVehicle(vehicle) = ok(sim.apply(LogisticsOrderCommand::AddVehicle {
+        owner: OwnerId::PLAYER, home: FRONT, class_mask: CargoClassMask::FREIGHT,
+        capacity_units: 10, speed_mps: 10.0,
+    })) else { panic!("vehicle creation") };
+    stock(&mut sim, DEPOT, cement(), 10);
+    run(&mut sim, cement(), SITE, 10);
+    let mut base = SiteDistanceTravel::default();
+    for (id, x) in [(FRONT, 0.0), (DEPOT, 10.0), (SITE, 20.0)] {
+        base.positions.insert(id, [x * TILE_METRES_GAMEPLAY, 0.0]);
+    }
+    let mut legs = SiteLegRouteBook::default();
+    for (pair, from, to) in [((FRONT, DEPOT), 0.0, 10.0), ((DEPOT, SITE), 10.0, 20.0)] {
+        legs.legs.insert(pair, PlannedLeg {
+            route: TruckRoute::uniform(vec![Vec2::new(from, 0.0), Vec2::new(to, 0.0)], 10.0),
+            version: 1, ..Default::default()
+        });
+    }
+    let rail = SiteRailLegBook::default();
+    let travel = RoutedTravel { base: &base, legs: Some(&legs), offroad_mps: 2.0, rail: &rail };
+    for _ in 0..3 { sim.tick(&travel); }
+    let v = &sim.vehicles[&vehicle];
+    assert!(matches!(v.phase, VehiclePhase::ToPickup(_)));
+    let before = v.road_trip.clone().unwrap();
+    assert!(before.fraction() > 0.0);
+    sim.apply_vehicle_fire_hits(&[(vehicle, 0.4)], 1.0);
+    assert_eq!(sim.fire_delayed_trips, 1);
+    sim.tick(&travel);
+    let delayed = sim.vehicles[&vehicle].road_trip.as_ref().unwrap();
+    assert_eq!(before.confirmed_pose_m(), delayed.confirmed_pose_m());
+    assert_eq!(before.fraction(), delayed.fraction());
+    assert_eq!(sim.stock.get(DEPOT, &cement()).reserved_out, 10);
+    sim.tick(&travel);
+    let resumed = sim.vehicles[&vehicle].road_trip.as_ref().unwrap();
+    assert!((resumed.confirmed_pose_m()[0] - before.confirmed_pose_m()[0] - 10.0).abs() < 0.001);
+}
+
+#[test]
+fn managed_road_empty_planner_is_pending_not_unmanaged() {
+    let (mut sim, _) = world();
+    let vid = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 10);
+    let order = run(&mut sim, cement(), SITE, 10);
+    let mut base = SiteDistanceTravel::default();
+    base.positions.insert(DEPOT, [0.0, 0.0]);
+    base.positions.insert(SITE, [100.0, 0.0]);
+    let rail = SiteRailLegBook::default();
+    let book = SiteLegRouteBook::default();
+    let mut headless = sim.clone();
+    let absent = RoutedTravel { base: &base, legs: None, offroad_mps: 10.0, rail: &rail };
+    let installed = RoutedTravel { base: &base, legs: Some(&book), offroad_mps: 10.0, rail: &rail };
+    for _ in 0..40 {
+        headless.tick(&absent);
+        sim.tick(&installed);
+    }
+    assert_eq!(headless.orders[&order].status, OrderStatus::Completed);
+    assert_eq!(headless.stock.get(SITE, &cement()).on_hand, 10);
+    assert_eq!(sim.stock.get(SITE, &cement()).on_hand, 0);
+    assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10);
+    // The route gate holds before departure: no accepted active trip exists yet.
+    let waiting = &sim.vehicles[&vid];
+    assert!(matches!(waiting.phase, VehiclePhase::Loading(_)));
+    assert_eq!(waiting.at, DEPOT);
+    assert!(waiting.road_trip.is_none());
+    assert_eq!(sim.stock.get(DEPOT, &cement()).reserved_out, 10);
+}
+
 #[test]
 fn run_larger_than_pool_repeats_trips_until_fulfilled() {
     let (mut sim, d) = world();
@@ -290,6 +589,38 @@ fn unreachable_sink_waits() {
         sim.orders[&id].status,
         OrderStatus::Waiting(WaitReason::Unreachable)
     );
+}
+
+#[test]
+fn exhausted_pool_preserves_independent_wait_reason_precedence() {
+    let (mut sim, _) = world();
+    let d = Distances::default().with(1, 2, 100.0);
+    let carrier = truck(&mut sim, OwnerId::PLAYER, 10);
+    stock(&mut sim, DEPOT, cement(), 50);
+    stock(&mut sim, DEPOT, CargoKind::new("Diesel"), 10);
+    let active = run(&mut sim, cement(), SITE, 10);
+    sim.tick(&d); // one and only free vehicle is now committed.
+    let no_truck = run(&mut sim, cement(), SITE, 5);
+    let empty = run(&mut sim, CargoKind::new("Food"), SITE, 5);
+    let no_route = run(&mut sim, CargoKind::new("Food"), FRONT, 5);
+    let incompatible = run(&mut sim, CargoKind::new("Diesel"), SITE, 5);
+    let no_demand = line(&mut sim, ammo(), FRONT, Priority::Normal);
+    sim.tick(&d);
+    for (id, reason) in [
+        (no_truck, WaitReason::NoVehicles),
+        (empty, WaitReason::SourceEmpty),
+        (no_route, WaitReason::Unreachable), // wins over empty stock and pool exhaustion
+        (incompatible, WaitReason::NoCompatibleVehicle),
+        (no_demand, WaitReason::NoDemand), // wins over no route, empty source and pool
+    ] {
+        let o = &sim.orders[&id];
+        assert_eq!(o.status, OrderStatus::Waiting(reason));
+        assert_eq!(o.waiting_ticks, if reason == WaitReason::NoDemand { 0 } else { 1 });
+        assert_eq!(o.stats.in_flight, 0);
+    }
+    assert_eq!(sim.vehicles[&carrier].assignment.as_ref().unwrap().order, active);
+    assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10);
+    assert_eq!(sim.stock.get(DEPOT, &CargoKind::new("Diesel")).reserved_out, 0);
 }
 
 #[test]
@@ -1146,7 +1477,7 @@ mod app {
             world.resource_scope(|world, mut res: Mut<LogisticsOrderSimRes>| {
                 world.resource_scope(|world, mut registry: Mut<LogisticsSiteRegistry>| {
                     let mut mirror = world.resource_mut::<super::super::plugin::PlantStockMirror>();
-                    install_logistics_orders_save(&mut res, &mut registry, &mut mirror, save);
+                    install_logistics_orders_save(&mut res, &mut registry, &mut mirror, save, false).expect("headless overlay");
                 });
             });
         }

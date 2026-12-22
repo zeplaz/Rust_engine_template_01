@@ -113,6 +113,12 @@ pub struct SiteLegRouteBook {
     /// Pairs awaiting hard validation. Their cached geometry may describe a closed route.
     pub pending: BTreeSet<(SiteId, SiteId)>,
     pub revision: u64,
+    pub suffix_results: BTreeMap<super::model::VehicleId, super::suffix::SuffixResult>,
+    pub suffix_clearance: BTreeMap<super::model::VehicleId, super::suffix::SuffixClearance>,
+    pub suffix_access: BTreeMap<super::model::VehicleId, super::suffix::SuffixAccessKey>,
+    pub suffix_cursor: Option<super::model::VehicleId>,
+    pub suffix_hard_key: Option<((u64, u32, u64), u64, u64)>,
+    pub suffix_restore_epoch: u64,
     /// Plans made because roads changed or a wall landed on the leg (dump: planner churn).
     pub plans_hard: u64,
     /// Of those: first plan of a pair / road stamp changed / a wall or flood block landed on the route.
@@ -171,7 +177,9 @@ pub fn rail_routes_conflict(a: &[bevy::math::Vec2], b: &[bevy::math::Vec2]) -> O
 /// so a vehicle can request a pair, but movement requires validated road geometry.
 pub struct RoutedTravel<'a> {
     pub base: &'a SiteDistanceTravel,
-    pub legs: &'a SiteLegRouteBook,
+    /// Absent navigation owner denotes legacy/unmanaged travel. An installed but
+    /// empty planner book denotes pending validation, never unmanaged travel.
+    pub legs: Option<&'a SiteLegRouteBook>,
     /// Off-road speed (m/s) for the fallback.
     pub offroad_mps: f32,
     /// Yard-to-yard rail legs (RD-7); trains only run where one exists.
@@ -179,11 +187,19 @@ pub struct RoutedTravel<'a> {
 }
 
 impl TravelModel for RoutedTravel<'_> {
+    fn suffix_result(&self, id: super::model::VehicleId) -> Option<&super::suffix::SuffixResult> {
+        self.legs?.suffix_results.get(&id)
+    }
+
+    fn suffix_seconds(&self, id: super::model::VehicleId, generation: u64, revision: u64) -> Option<f32> {
+        let c = self.legs?.suffix_clearance.get(&id)?;
+        (c.generation == generation && c.revision == revision).then_some(self.base.seconds_per_tick.max(1e-3))
+    }
     fn travel_ticks(&self, from: SiteId, to: SiteId, speed_mps: f32) -> Option<u32> {
         if from == to {
             return Some(0);
         }
-        let secs = match self.legs.legs.get(&(from, to)) {
+        let secs = match self.legs.and_then(|book| book.legs.get(&(from, to))) {
             // Planned but no path: wait (do not invent an 8 s crawl that then snaps).
             Some(leg) if !leg.is_reachable() => return None,
             Some(leg) => leg.route.time_s(speed_mps),
@@ -197,12 +213,13 @@ impl TravelModel for RoutedTravel<'_> {
     }
 
     fn road_plan(&self, from: SiteId, to: SiteId) -> RoadPlan<'_> {
+        let Some(legs) = self.legs else { return RoadPlan::Unmanaged; };
         let pair = (from, to);
         let origin_m = self.base.positions.get(&from).copied();
-        if self.legs.pending.contains(&pair) {
+        if legs.pending.contains(&pair) {
             return RoadPlan::Pending { origin_m };
         }
-        match self.legs.legs.get(&pair) {
+        match legs.legs.get(&pair) {
             Some(leg) if leg.is_reachable() && leg.route.caps_mps.len() + 1 == leg.route.points.len() => {
                 RoadPlan::Ready(ReadyRoadPlan {
                     leg,

@@ -230,6 +230,74 @@ fn audit(
     }
 }
 
+// Process working-set high-water mark includes all test-process allocations.
+#[cfg(windows)]
+fn process_peak_bytes() -> Option<u64> {
+    #[repr(C)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        values: [usize; 8],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+    }
+    #[link(name = "psapi")]
+    extern "system" {
+        fn GetProcessMemoryInfo(
+            process: *mut std::ffi::c_void,
+            counters: *mut Counters,
+            size: u32,
+        ) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut counters = Counters {
+        cb: size,
+        page_fault_count: 0,
+        values: [0; 8],
+    };
+    // The API writes into the correctly sized PROCESS_MEMORY_COUNTERS buffer.
+    let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
+    (ok != 0).then_some(counters.values[0] as u64)
+}
+
+#[cfg(target_os = "linux")]
+fn process_peak_bytes() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
+    let kib = line.split_whitespace().nth(1)?.parse::<u64>().ok()?;
+    kib.checked_mul(1024)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn process_peak_bytes() -> Option<u64> {
+    None
+}
+
+const LARGE_ORDER_HOST_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+const SOAK_PROCESS_PEAK_LIMIT: u64 = 1024 * 1024 * 1024;
+
+fn large_order_tier(load: Load) -> bool {
+    matches!(load.tier, "region" | "soak")
+}
+
+fn check_large_order_deadline(load: Load, start: std::time::Instant) {
+    if large_order_tier(load) {
+        assert!(
+            start.elapsed() < LARGE_ORDER_HOST_LIMIT,
+            "{} incomplete: exceeded 600-second host limit", load.tier
+        );
+    }
+}
+
+fn check_soak_process_peak(load: Load) {
+    if load.tier == "soak" {
+        let peak = process_peak_bytes().expect("Soak incomplete: process peak unavailable");
+        assert!(peak <= SOAK_PROCESS_PEAK_LIMIT, "Soak incomplete: process peak exceeded 1 GiB");
+    }
+}
+
 fn report(load: Load, seed: u64, kind: &str, tick: u64, data: serde_json::Value) {
     super::emit_scale(
         kind,
@@ -316,6 +384,10 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
     }));
     let standing = created_line(&mut sim, source(2), full, &materials[2]);
     for i in 0..load.orders - 3 {
+        if i % 256 == 0 {
+            check_large_order_deadline(load, start);
+            check_soak_process_peak(load);
+        }
         let by = source(rng(&mut seed_state) % load.depots);
         // Explicitly cover all work sites before repeating, with unequal order counts by zone.
         let at = site(load, i % (load.sites - 2));
@@ -341,11 +413,16 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
         load.ticks / 2,
         load.ticks,
     ];
+    let registered_depots = sim.sites.keys().filter(|id| id.0 <= load.depots).count();
+    assert_eq!(registered_depots, load.depots as usize);
+    assert_eq!(sim.sites.len() - registered_depots, load.sites as usize);
+    assert_eq!(sim.vehicles.len(), load.fleet as usize);
     let actual = serde_json::json!({
-        "nodes":0,"edges":0,"directed_edges":0,"depots":load.depots,
-        "sites":sim.sites.len()-load.depots as usize,"fleet":sim.vehicles.len(),
+        "nodes":0,"edges":0,"directed_edges":0,"depots":registered_depots,
+        "sites":sim.sites.len()-registered_depots,"fleet":sim.vehicles.len(),
         "orders":sim.orders.len(),"tiles":0
     });
+    let setup_wall = start.elapsed();
     report(
         load,
         seed,
@@ -355,6 +432,9 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
             "actual":actual,"targets":{"depots":load.depots,"sites":load.sites,"fleet":load.fleet,"orders":load.orders},
             "expected_windows":window_ticks.len(),"window_ticks":window_ticks,"planned_ticks":load.ticks,"units":"one sim tick = one simulated second",
             "materials":["Cement","Diesel","Food"],
+            "setup_ms":setup_wall.as_secs_f64()*1000.0,
+            "host_limit_seconds":if large_order_tier(load) { Some(LARGE_ORDER_HOST_LIMIT.as_secs()) } else { None },
+            "process_peak_limit_bytes":if load.tier == "soak" { Some(SOAK_PROCESS_PEAK_LIMIT) } else { None },
             "unsupported":["physical_pos","actual_road_distance","trip_latency","congestion","allocator_only_memory"],
             "replay_command":format!("$env:ROAD_LAB_SEED='{}'; powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_{}_orders -- --{}nocapture --test-threads=1",
                 seed,load.tier,if load.tier == "smoke" { "" } else { "ignored --" })
@@ -376,6 +456,7 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
     let mut metrics_wall = std::time::Duration::ZERO;
     for tick in 1..=load.ticks {
         progress.set(tick);
+        check_large_order_deadline(load, start);
         // A cancellation while a truck is loaded: it must finish its loaded trip
         // while an unloaded or waiting order releases its claim immediately.
         if tick == 5 {
@@ -512,9 +593,16 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
         let tick_start = std::time::Instant::now();
         sim.tick(&travel);
         production_wall += tick_start.elapsed();
-        let audit_start = std::time::Instant::now();
-        audit(&sim, &supplied, &consumed, &mut previous);
-        audit_wall += audit_start.elapsed();
+        check_large_order_deadline(load, start);
+        // Region retains the complete independent ledger and assignment audit
+        // at checkpoints. Small and City retain their per-tick audit.
+        let region = large_order_tier(load);
+        let audit_now = !region || tick <= 80 || tick % 32 == 0 || window_ticks.contains(&tick);
+        if audit_now {
+            let audit_start = std::time::Instant::now();
+            audit(&sim, &supplied, &consumed, &mut previous);
+            audit_wall += audit_start.elapsed();
+        }
         let metrics_start = std::time::Instant::now();
         if tick == 1 {
             assert_eq!(
@@ -551,66 +639,73 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
             ok(sim.apply(LogisticsOrderCommand::Cancel { order: standing }));
             cancelled.push(standing);
         }
-        let mut wait_reasons = BTreeMap::new();
-        let mut oldest_wait = 0u64;
-        let mut longest_wait_streak = 0u64;
-        let mut backlog = 0usize;
-        let mut active = 0usize;
-        let mut zone_trips = [0u64; 2];
-        let mut trips = 0u64;
-        let mut delivered = [0u64; 3];
-        let mut completed = 0usize;
-        for o in sim.orders.values() {
-            if !o.status.is_terminal() {
-                active += 1;
+        // Region peaks and drain observation are sampled at checkpoints.
+        // Completion latencies remain exact.
+        let metrics_now = !region || tick <= 80 || tick % 32 == 0 || window_ticks.contains(&tick);
+        if metrics_now {
+            check_soak_process_peak(load);
+            let mut wait_reasons = BTreeMap::new();
+            let mut oldest_wait = 0u64;
+            let mut longest_wait_streak = 0u64;
+            let mut backlog = 0usize;
+            let mut active = 0usize;
+            let mut zone_trips = [0u64; 2];
+            let mut trips = 0u64;
+            let mut delivered = [0u64; 3];
+            let mut completed = 0usize;
+            for o in sim.orders.values() {
+                if !o.status.is_terminal() {
+                    active += 1;
+                }
+                if o.status == OrderStatus::Completed {
+                    completed += 1;
+                }
+                if let OrderStatus::Waiting(reason) = o.status {
+                    backlog += 1;
+                    *wait_reasons.entry(reason.label()).or_insert(0u32) += 1;
+                    waiting_seen.insert(reason.label());
+                    oldest_wait = oldest_wait.max(sim.tick - o.created_tick);
+                    longest_wait_streak = longest_wait_streak.max(u64::from(o.waiting_ticks));
+                }
+                zone_trips[((o.sink.0 - load.depots - 1) % 2) as usize] +=
+                    u64::from(o.stats.trips_done);
+                trips += u64::from(o.stats.trips_done);
+                let cargo = materials
+                    .iter()
+                    .position(|c| c == &o.cargo)
+                    .expect("registered material");
+                delivered[cargo] += u64::from(o.stats.delivered);
             }
-            if o.status == OrderStatus::Completed {
-                completed += 1;
+            peak_backlog = peak_backlog.max(backlog);
+            peak_active = peak_active.max(active);
+            if tick > 80 && active == 0 && drained_at.is_none() {
+                drained_at = Some(tick);
             }
-            if let OrderStatus::Waiting(reason) = o.status {
-                backlog += 1;
-                *wait_reasons.entry(reason.label()).or_insert(0u32) += 1;
-                waiting_seen.insert(reason.label());
-                oldest_wait = oldest_wait.max(sim.tick - o.created_tick);
-                longest_wait_streak = longest_wait_streak.max(u64::from(o.waiting_ticks));
+            metrics_wall += metrics_start.elapsed();
+            if window_ticks.contains(&tick) {
+                report(
+                    load,
+                    seed,
+                    "window",
+                    tick,
+                    serde_json::json!({
+                        "start_tick":previous_window,"end_tick":tick,"host_elapsed_ms":start.elapsed().as_millis() as u64,
+                        "production_tick_ms":production_wall.as_secs_f64()*1000.0,"audit_ms":audit_wall.as_secs_f64()*1000.0,"metrics_ms":metrics_wall.as_secs_f64()*1000.0,
+                        "process_peak_bytes":process_peak_bytes(),
+                        "active_orders":active,"completed_orders":completed,"cancelled_orders":cancelled.len(),
+                        "backlog":backlog,"backlog_by_reason":wait_reasons,
+                        "oldest_waiting_ticks":oldest_wait,"longest_wait_streak":longest_wait_streak,"fleet_busy":sim.vehicles.values().filter(|v|!v.is_free()).count(),
+                        "trips":trips-previous_trips,"delivered_by_material":{"Cement":delivered[0]-previous_delivered[0],"Diesel":delivered[1]-previous_delivered[1],"Food":delivered[2]-previous_delivered[2]},
+                        "trips_per_simulated_minute":(trips-previous_trips) as f64*60.0/(tick-previous_window) as f64,
+                        "district_trips":[zone_trips[0]-prior_zone_trips[0],zone_trips[1]-prior_zone_trips[1]],
+                        "active_order_peak":peak_active,"backlog_peak":peak_backlog
+                    }),
+                );
+                previous_window = tick;
+                previous_trips = trips;
+                previous_delivered = delivered;
+                prior_zone_trips = zone_trips;
             }
-            zone_trips[((o.sink.0 - load.depots - 1) % 2) as usize] +=
-                u64::from(o.stats.trips_done);
-            trips += u64::from(o.stats.trips_done);
-            let cargo = materials
-                .iter()
-                .position(|c| c == &o.cargo)
-                .expect("registered material");
-            delivered[cargo] += u64::from(o.stats.delivered);
-        }
-        peak_backlog = peak_backlog.max(backlog);
-        peak_active = peak_active.max(active);
-        if tick > 80 && active == 0 && drained_at.is_none() {
-            drained_at = Some(tick);
-        }
-        metrics_wall += metrics_start.elapsed();
-        if window_ticks.contains(&tick) {
-            report(
-                load,
-                seed,
-                "window",
-                tick,
-                serde_json::json!({
-                    "start_tick":previous_window,"end_tick":tick,"host_elapsed_ms":start.elapsed().as_millis() as u64,
-                    "production_tick_ms":production_wall.as_secs_f64()*1000.0,"audit_ms":audit_wall.as_secs_f64()*1000.0,"metrics_ms":metrics_wall.as_secs_f64()*1000.0,
-                    "active_orders":active,"completed_orders":completed,"cancelled_orders":cancelled.len(),
-                    "backlog":backlog,"backlog_by_reason":wait_reasons,
-                    "oldest_waiting_ticks":oldest_wait,"longest_wait_streak":longest_wait_streak,"fleet_busy":sim.vehicles.values().filter(|v|!v.is_free()).count(),
-                    "trips":trips-previous_trips,"delivered_by_material":{"Cement":delivered[0]-previous_delivered[0],"Diesel":delivered[1]-previous_delivered[1],"Food":delivered[2]-previous_delivered[2]},
-                    "trips_per_simulated_minute":(trips-previous_trips) as f64*60.0/(tick-previous_window) as f64,
-                    "district_trips":[zone_trips[0]-prior_zone_trips[0],zone_trips[1]-prior_zone_trips[1]],
-                    "active_order_peak":peak_active,"backlog_peak":peak_backlog
-                }),
-            );
-            previous_window = tick;
-            previous_trips = trips;
-            previous_delivered = delivered;
-            prior_zone_trips = zone_trips;
         }
     }
     assert!(
@@ -628,12 +723,11 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
         assert_eq!(o.status, expect, "undrained order {id:?}: {:?}", o.stats);
     }
     assert!(sim.vehicles.values().all(Vehicle::is_free));
-    assert!(
-        sim.stock
-            .entries
-            .values()
-            .all(|e| e.reserved_out == 0 && e.inbound == 0)
-    );
+    assert!(sim
+        .stock
+        .entries
+        .values()
+        .all(|e| e.reserved_out == 0 && e.inbound == 0));
     assert!(waiting_seen.contains(WaitReason::SourceEmpty.label()));
     assert!(waiting_seen.contains(WaitReason::Unreachable.label()));
     assert!(waiting_seen.contains(WaitReason::NoVehicles.label()));
@@ -688,6 +782,21 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
         .collect();
     completion_ticks.sort_unstable();
     let percentile = |p: usize| completion_ticks[(completion_ticks.len() - 1) * p / 100];
+    // Orders are iterated in ID order, so this fingerprint can be compared
+    // between separate runs of the same seed.
+    let outcome_fingerprint = sim.orders.iter().fold(0u64, |hash, (id, o)| {
+        [
+            u64::from(id.0),
+            u64::from(o.stats.delivered),
+            u64::from(o.stats.trips_done),
+            o.finished_tick.unwrap_or(0),
+            u64::from(u8::from(o.status == OrderStatus::Cancelled)),
+        ]
+        .into_iter()
+        .fold(hash, |h, n| (h ^ n).wrapping_mul(0x100000001b3))
+    });
+    check_large_order_deadline(load, start);
+    check_soak_process_peak(load);
     report(
         load,
         seed,
@@ -701,6 +810,10 @@ fn mixed_workload_inner(load: Load, seed: u64, progress: &std::cell::Cell<u64>) 
             "host_elapsed_ms":start.elapsed().as_millis() as u64,
             "production_tick_ms":production_wall.as_secs_f64()*1000.0,"audit_ms":audit_wall.as_secs_f64()*1000.0,"metrics_ms":metrics_wall.as_secs_f64()*1000.0,
             "remaining_reserved_out":0,"remaining_inbound":0,"mass_balanced":true,
+            "process_peak_bytes":process_peak_bytes(),
+            "audit_and_metrics_sampling":if large_order_tier(load) { "every tick through 80, then every 32 ticks and at windows" } else { "every tick" },
+            "production_tick_cost_scope":"entire simulation tick, including allocator",
+            "outcome_fingerprint":outcome_fingerprint,
             "supplied_by_material":supplied.iter().map(|(c,n)|(c.as_str(),*n)).collect::<BTreeMap<_,_>>(),
             "consumed_by_material":consumed.iter().map(|(c,n)|(c.as_str(),*n)).collect::<BTreeMap<_,_>>()
         }),
@@ -722,7 +835,7 @@ fn mixed_workload(load: Load, seed: u64) {
             seed,
             "failure",
             progress.get(),
-            serde_json::json!({"message":message}),
+            serde_json::json!({"status":"incomplete","message":message}),
         );
         std::panic::resume_unwind(err);
     }
@@ -775,6 +888,38 @@ fn road_lab_scale_city_orders() {
             fleet: 512,
             orders: 4096,
             ticks: 30000,
+        },
+        chosen_seed(),
+    );
+}
+
+#[test]
+#[ignore = "opt-in Region allocator stress; run City first"]
+fn road_lab_scale_region_orders() {
+    mixed_workload(
+        Load {
+            tier: "region",
+            depots: 48,
+            sites: 1200,
+            fleet: 2048,
+            orders: 16384,
+            ticks: 1200,
+        },
+        chosen_seed(),
+    );
+}
+
+#[test]
+#[ignore = "opt-in bounded Soak allocator stress; verify Region headroom first"]
+fn road_lab_scale_soak_orders() {
+    mixed_workload(
+        Load {
+            tier: "soak",
+            depots: 96,
+            sites: 3000,
+            fleet: 8192,
+            orders: 65536,
+            ticks: 1200,
         },
         chosen_seed(),
     );

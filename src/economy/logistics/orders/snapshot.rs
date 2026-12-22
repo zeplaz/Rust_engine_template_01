@@ -213,7 +213,9 @@ pub struct VehicleRow {
     /// Map interpolation: the vehicle sits `fraction` of the way `from → to`.
     pub from: SiteId,
     pub to: SiteId,
-    pub fraction: f32,
+    pub fraction: Option<f32>,
+    /// Explicit unknown legacy hold; no map position or progression is known.
+    pub unknown_legacy_held: bool,
     /// Confirmed managed road position in metres; avoids site-to-site map interpolation.
     pub confirmed_pose_m: Option<[f32; 2]>,
     /// The road owner is holding this trip pending a usable continuation.
@@ -302,7 +304,7 @@ fn site_name(meta: &BTreeMap<SiteId, SiteMeta>, sim: &LogisticsOrderSim, id: Sit
 
 /// Remaining ticks until this busy vehicle finishes unloading.
 fn vehicle_eta(sim: &LogisticsOrderSim, v: &Vehicle, travel: &dyn TravelModel) -> Option<u32> {
-    if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+    if v.unknown_legacy_held || v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
         return None;
     }
     let a = v.assignment.as_ref()?;
@@ -410,7 +412,9 @@ pub fn build_snapshot_with_forecast(
             owner: v.owner,
             class_mask: v.class_mask,
             capacity_units: v.capacity_units,
-            phase: if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+            phase: if v.unknown_legacy_held {
+                if v.phase.is_loaded() { "Position unknown · legacy save (loaded)" } else { "Position unknown · legacy save (pickup)" }
+            } else if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
                 if v.phase.is_loaded() { "hauling (road held)" } else { "to pickup (road held)" }
             } else { v.phase.label() },
             order: v.assignment.as_ref().map(|a| a.order),
@@ -419,9 +423,10 @@ pub fn build_snapshot_with_forecast(
             at: v.at,
             from,
             to,
-            fraction: v.road_trip.as_ref().map_or(fraction, |t| t.fraction()),
+            fraction: (!v.unknown_legacy_held).then(|| v.road_trip.as_ref().map_or(fraction, |t| t.fraction())),
+            unknown_legacy_held: v.unknown_legacy_held,
             confirmed_pose_m: v.road_trip.as_ref().map(|t| t.confirmed_pose_m()),
-            road_held: v.road_trip.as_ref().is_some_and(|t| t.is_held()),
+            road_held: v.unknown_legacy_held || v.road_trip.as_ref().is_some_and(|t| t.is_held()),
             rail: v.mode.is_rail(),
         });
     }

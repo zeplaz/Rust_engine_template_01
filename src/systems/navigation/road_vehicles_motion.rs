@@ -21,7 +21,9 @@ use super::logistics_floodfill::{logistics_grid_path, smooth_logistics_tile_path
 use super::path_concerns::{front_haul_path_concern, LogisticsPathConcern, LogisticsPathConcernRegistry};
 use super::cost_forecast::LogisticsCostForecastBook;
 use crate::economy::logistics::orders::{PlannedLeg, SiteLegRouteBook};
-use crate::economy::logistics::routes::{TruckRoadNetwork, TruckRoute};
+use crate::economy::logistics::routes::{RoadSpan, TruckRoadNetwork, TruckRoute};
+
+mod suffix;
 
 /// Marks an entity whose waypoint motion is filtered by [`filter_vehicle_steering_output`].
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -653,7 +655,10 @@ pub fn offroad_route(points: Vec<Vec2>, offroad_mps: f32, field: Option<&super::
             offroad_mps * m.max(super::offroad_speed::MIN_PASSABLE_MUL)
         })
         .collect();
-    TruckRoute { points, caps_mps: caps }
+    let provenance = points.windows(2).map(|w| RoadSpan::Offroad {
+        from: w[0].to_array(), to: w[1].to_array(),
+    }).collect();
+    TruckRoute { points, caps_mps: caps, provenance }
 }
 
 /// Site pair a vehicle's current or next leg drives, if it is moving or about to.
@@ -667,6 +672,7 @@ pub(crate) fn vehicle_leg_pair(v: &crate::economy::logistics::orders::Vehicle) -
 
 /// Site pair any vehicle's current or next trip runs between (trucks and trains).
 pub(crate) fn vehicle_trip_pair(v: &crate::economy::logistics::orders::Vehicle) -> Option<(SiteId, SiteId)> {
+    if v.unknown_legacy_held { return None; }
     if let Some(trip) = &v.road_trip {
         return Some(trip.pair());
     }
@@ -718,6 +724,14 @@ pub fn plan_site_leg_routes_system(
     // reachable legs at a slower cadence.
     // Flood blocks are checked per route below (like walls), not through the stamp.
     let stamp = planner.roads.stamp_without_flood();
+    let topology_key = planner.roads.suffix_topology_key();
+    let topology_identity_changed = book.suffix_hard_key.is_some_and(|(prior, _, _)|
+        prior.1 != topology_key.1 || prior.2 != topology_key.2);
+    if book.suffix_restore_epoch != registry.restore_epoch {
+        // A restored world must not reuse pair plans from the previous overlay either.
+        book.legs.clear();
+        book.pending.clear();
+    }
     let flood_revision = planner.roads.flood_revision();
     let mut flood_cache: std::collections::HashMap<u64, Option<(std::collections::HashSet<IVec2>, bool)>> =
         std::collections::HashMap::new();
@@ -757,7 +771,7 @@ pub fn plan_site_leg_routes_system(
             l.last_used_tick = tick;
         }
         let since = tick.saturating_sub(l.planned_tick);
-        let roads_changed = l.network_stamp != stamp;
+        let roads_changed = l.network_stamp != stamp || topology_identity_changed;
         let endpoints = [approach(pair.0), approach(pair.1)];
         let access_stale = if l.is_reachable() {
             endpoints[0].is_some_and(|path| path.is_empty()
@@ -836,7 +850,25 @@ pub fn plan_site_leg_routes_system(
     book.plans_new += n_new;
     book.plans_roads += n_roads;
     book.plans_walls += n_walls;
-    for (rank, pair) in todo.into_iter().take(LEG_PLANS_PER_FRAME) {
+    // Suffix validation and pair searches share one hard planning budget. Reserve half for
+    // pair work when it is pending; unused suffix slots are immediately available to pairs.
+    let suffix_budget = if todo.is_empty() { LEG_PLANS_PER_FRAME } else { LEG_PLANS_PER_FRAME / 2 };
+    let hard_key = (topology_key, wall_revision, flood_revision);
+    let suffix_used = suffix::plan_suffixes(
+        &mut planner, book, &sim.sim.vehicles, registry.restore_epoch, hard_key,
+        |pair, planner| {
+            let (from_xz, to_xz) = (site_xz(&registry, pair.0)?, site_xz(&registry, pair.1)?);
+            let fp_of = |site| site_of(site).map(|(footprint, staging, _, _)| (footprint, staging));
+            let (from_c, to_c) = (from_xz / TILE_METRES_GAMEPLAY, to_xz / TILE_METRES_GAMEPLAY);
+            let (exit, entry) = (approach(pair.0), approach(pair.1));
+            let field = planner.offroad.as_deref();
+            let from_t = exit.map_or_else(|| site_unload_tile(from_c, to_c, fp_of(pair.0), field), |path| path.last().copied().unwrap_or(from_c));
+            let to_t = entry.map_or_else(|| site_unload_tile(to_c, from_t, fp_of(pair.1), field), |path| path.last().copied().unwrap_or(to_c));
+            Some(([from_t, to_t], [exit, entry]))
+        },
+        |site| concern_for_sink(&concerns, &registry, site), tick, suffix_budget,
+    );
+    for (rank, pair) in todo.into_iter().take(LEG_PLANS_PER_FRAME - suffix_used) {
         if rank == 0 {
             book.plans_hard += 1;
         } else {
@@ -860,22 +892,20 @@ pub fn plan_site_leg_routes_system(
             let a = exit.map_or(from_t, |p| p[0]);
             let b = entry.map_or(to_t, |p| p[0]);
             let trunk = if a == b {
-                Some(TruckRoute { points: vec![a], caps_mps: Vec::new() })
+                Some(TruckRoute { points: vec![a], caps_mps: Vec::new(), provenance: Vec::new() })
             } else {
                 plan_leg_route(&mut planner, a, b, concern, tick)
             };
             trunk.map(|mut route| {
                 let speed = crate::infrastructure::road_tier_table().offroad_speed_mps();
                 if let Some(exit) = exit {
-                    let mut departure = offroad_route(exit.iter().rev().copied().collect(), speed, None);
-                    departure.points.extend(route.points.into_iter().skip(1));
-                    departure.caps_mps.extend(route.caps_mps);
+                    let mut departure = suffix::access_route(exit.iter().rev().copied().collect(), speed, pair.0, false);
+                    suffix::append_route(&mut departure, route);
                     route = departure;
                 }
                 if let Some(entry) = entry {
-                    let arrival = offroad_route(entry.to_vec(), speed, None);
-                    route.points.extend(arrival.points.into_iter().skip(1));
-                    route.caps_mps.extend(arrival.caps_mps);
+                    let arrival = suffix::access_route(entry.to_vec(), speed, pair.1, true);
+                    suffix::append_route(&mut route, arrival);
                 }
                 route
             })
@@ -951,9 +981,6 @@ pub fn sync_truck_motion_waypoints_system(
         Option<&mut RoadVehicleKinematics>,
     )>,
 ) {
-    if !sim_ctrl.should_tick() {
-        return;
-    }
     let (Some(sim), Some(registry)) = (sim, registry) else {
         return;
     };
@@ -961,6 +988,14 @@ pub fn sync_truck_motion_waypoints_system(
         let Some(v) = sim.sim.vehicles.get(&leg.vehicle_id) else {
             continue;
         };
+        if v.unknown_legacy_held {
+            wp.points.clear();
+            wp.current_waypoint_index = 0;
+            leg.draw_fraction = 0.0;
+            if let Some(mut k) = kin { k.velocity = Vec2::ZERO; }
+            continue;
+        }
+        if !sim_ctrl.should_tick() { continue; }
         let key = truck_leg_key(v);
         if let Some(trip) = &v.road_trip {
             let fraction = trip.fraction();
@@ -1086,7 +1121,7 @@ pub fn advance_truck_draw_fraction_system(
         let Some(v) = sim.sim.vehicles.get(&leg.vehicle_id) else {
             continue;
         };
-        if v.road_trip.is_some() || leg.leg_key != truck_leg_key(v) || wp.points.len() < 2 {
+        if v.unknown_legacy_held || v.road_trip.is_some() || leg.leg_key != truck_leg_key(v) || wp.points.len() < 2 {
             continue;
         }
         let order_f = match &v.phase {
@@ -1253,6 +1288,7 @@ mod tests {
         let hold = TruckRoute {
             points: vec![Vec2::ZERO, Vec2::new(0.05, 0.0)],
             caps_mps: vec![1e-4],
+            provenance: Vec::new(),
         };
         assert!(hold.time_s(12.0) > 60.0, "tiny caps must not floor to 0.1 m/s");
     }

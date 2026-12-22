@@ -86,6 +86,8 @@ pub struct LogisticsSiteRegistry {
     pub rebind_frames_left: u32,
     /// Bumped on every registry mutation (snapshot rebuild fingerprint).
     pub revision: u64,
+    /// Load epoch: navigation invalidates transient vehicle results after successful restore.
+    pub restore_epoch: u64,
 }
 
 /// Frames a loaded save waits for its endpoints to re-register (~10 s at 60 fps).
@@ -356,8 +358,11 @@ pub fn install_logistics_orders_save(
     res: &mut LogisticsOrderSimRes,
     registry: &mut LogisticsSiteRegistry,
     mirror: &mut PlantStockMirror,
-    save: LogisticsOrdersSave,
-) {
+    mut save: LogisticsOrdersSave,
+    managed_roads: bool,
+) -> Result<(), String> {
+    if save.schema_version != LOGISTICS_ORDERS_SAVE_SCHEMA { return Err(format!("unexpected logistics schema {}", save.schema_version)); }
+    super::persistence::normalize_legacy_road_positions(&mut save.sim, managed_roads)?;
     res.sim = save.sim;
     res.sim.migrate_legacy_cargo_tags();
     registry.by_entity.clear();
@@ -370,7 +375,9 @@ pub fn install_logistics_orders_save(
     registry.pending_rebind = save.sites;
     registry.rebind_frames_left = REBIND_GRACE_FRAMES;
     registry.revision += 1;
+    registry.restore_epoch = registry.restore_epoch.wrapping_add(1);
     mirror.0.clear();
+    Ok(())
 }
 
 /// Tracks the once-per-bundle-dir hydrate, mirroring the transport/utility overlays.
@@ -873,11 +880,10 @@ pub fn step_logistics_orders_system(
             continue;
         }
         // RD-3: trip time = the route the planner laid (roads at tier speed, else off-road).
-        let empty = super::travel::SiteLegRouteBook::default();
         let no_rail = super::travel::SiteRailLegBook::default();
         let routed = super::travel::RoutedTravel {
             base: &registry.travel,
-            legs: legs.as_deref().unwrap_or(&empty),
+            legs: legs.as_deref(),
             offroad_mps: crate::infrastructure::road_tier_table().offroad_speed_mps(),
             rail: rail_legs.as_deref().unwrap_or(&no_rail),
         };
@@ -936,6 +942,7 @@ pub fn try_hydrate_logistics_orders_overlay_on_bundle_dir(
     mut registry: ResMut<LogisticsSiteRegistry>,
     mut mirror: ResMut<PlantStockMirror>,
     bound: Query<Entity, With<LogisticsOrderSiteId>>,
+    legs: Option<Res<super::travel::SiteLegRouteBook>>,
 ) {
     let Some(settings) = settings else {
         return;
@@ -957,7 +964,10 @@ pub fn try_hydrate_logistics_orders_overlay_on_bundle_dir(
             return;
         }
     };
-    install_logistics_orders_save(&mut res, &mut registry, &mut mirror, save);
+    if let Err(err) = install_logistics_orders_save(&mut res, &mut registry, &mut mirror, save, legs.is_some()) {
+        bevy::log::warn!("logistics orders overlay rejected: {err}");
+        return;
+    }
     for entity in &bound {
         commands.entity(entity).remove::<LogisticsOrderSiteId>();
     }

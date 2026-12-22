@@ -171,6 +171,7 @@ fn truck_world_xz(
     v: &crate::economy::logistics::orders::Vehicle,
     registry: &LogisticsSiteRegistry,
 ) -> Option<Vec2> {
+    if v.unknown_legacy_held { return None; }
     if let Some(trip) = &v.road_trip {
         let p = trip.confirmed_pose_m();
         return Some(Vec2::new(p[0], p[1]));
@@ -253,7 +254,7 @@ pub fn sync_truck_presentation(
         return;
     };
 
-    let live: std::collections::HashSet<VehicleId> = sim.sim.vehicles.keys().copied().collect();
+    let live: std::collections::HashSet<VehicleId> = sim.sim.vehicles.iter().filter_map(|(id, v)| (!v.unknown_legacy_held).then_some(*id)).collect();
     // V2 night lighting driver — same sim-day sinusoid as map clear / voxel sun.
     let lighting = match day_clock.as_deref() {
         Some(t)

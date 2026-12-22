@@ -590,6 +590,49 @@ pub struct TruckRoadNetwork<'w> {
 }
 
 impl TruckRoadNetwork<'_> {
+    /// Verify the original directed occupied road span (not nearest geometry). Existing edge
+    /// closure rules include bridge exceptions, flood, debris and graph disruption.
+    pub fn edge_span_cap(&self, span: &RoadSpan) -> Option<f32> {
+        let RoadSpan::Edge { id, from, to, profile, control_points } = span else { return None; };
+        let directory = self.directory.as_deref()?;
+        let meta = directory.by_edge.get(id)?;
+        if &meta.profile != profile || &meta.control_points != control_points || !edge_carries_trucks(meta) {
+            return None;
+        }
+        let a = tile_centre(parse_tile_xy(&meta.head_key)?).to_array();
+        let b = tile_centre(parse_tile_xy(&meta.tail_key)?).to_array();
+        if !((*from == a && *to == b) || (*from == b && *to == a)) { return None; }
+        if self.graph.as_deref().is_some_and(|g| g.edges.iter().any(|e| e.transport_edge == Some(*id) && e.disruption >= 1.0)) {
+            return None;
+        }
+        if !route_edge_cost_with_nav(self.cost_cache.as_deref(), None, self.nav_field.as_deref(), Some(directory),
+            self.blocks.flood.as_deref(), self.blocks.debris.as_deref(), self.blocks.bridges.as_deref(),
+            self.blocks.flow.as_deref(), 0, *id).is_finite() { return None; }
+        let cap = crate::infrastructure::road_profile_speed_mps(profile)
+            .unwrap_or_else(|| crate::infrastructure::road_tier_table().offroad_speed_mps())
+            / self.blocks.flow.as_deref().map_or(1.0, |f| f.time_mul(*id));
+        (cap.is_finite() && cap > 0.0).then_some(cap)
+    }
+
+    /// Additional hard blockers for off-road/access spans (the off-road field handles walls).
+    pub fn tile_hard_blocked(&self, tile: IVec2) -> bool {
+        let key = format!("t{}_{}", tile.x, tile.y);
+        self.blocks.flood.as_deref().is_some_and(|b| b.blocks_key(&key))
+            || self.blocks.debris.as_deref().is_some_and(|b| b.blocks_key(&key))
+    }
+
+    /// Directory write generation detects equal-count topology replacements; closed IDs avoid
+    /// mistaking an equal-count swap of hard closures for an unchanged graph.
+    pub fn suffix_topology_key(&self) -> (u64, u32, u64) {
+        let generation = self.directory.as_ref().map_or(0, |d| d.last_changed().get());
+        let mut closed = 0u64;
+        if let Some(graph) = self.graph.as_deref() {
+            for edge in graph.edges.iter().filter(|e| e.disruption >= 1.0) {
+                if let Some(id) = edge.transport_edge { closed ^= id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left((id.0 % 63) as u32); }
+            }
+        }
+        (self.stamp(), generation, closed)
+    }
     /// Changes whenever a road is built / removed or a flood or rubble block appears or clears;
     /// legs planned under an older stamp are re-planned. Traffic is not in it (see
     /// [`Self::soft_stamp`]): congestion buckets move almost every frame with trucks on the road,
@@ -783,12 +826,23 @@ fn tile_centre(t: bevy::math::IVec2) -> Vec2 {
     Vec2::new(t.x as f32 + 0.5, t.y as f32 + 0.5)
 }
 
+/// Provenance of an accepted stretch. Directed endpoints identify the full occupied span even
+/// when a recovered route starts part-way along it. The span is in tile units.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum RoadSpan {
+    Edge { id: TransportEdgeId, from: [f32; 2], to: [f32; 2], profile: String, control_points: Vec<[f32; 3]> },
+    Offroad { from: [f32; 2], to: [f32; 2] },
+    Access { site: u32, from: [f32; 2], to: [f32; 2], entering: bool },
+}
+
 /// A driven route in tile units: `points`, and per stretch (`points.len() - 1`) the speed cap in
 /// m/s (road tier, or the off-road speed). Time for any truck = Σ length / min(truck, cap).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TruckRoute {
     pub points: Vec<Vec2>,
     pub caps_mps: Vec<f32>,
+    /// Empty means no proof (legacy, rail, synthetic routes); never a suffix authority.
+    pub provenance: Vec<RoadSpan>,
 }
 
 impl TruckRoute {
@@ -796,7 +850,7 @@ impl TruckRoute {
     #[must_use]
     pub fn uniform(points: Vec<Vec2>, cap_mps: f32) -> Self {
         let n = points.len().saturating_sub(1);
-        Self { points, caps_mps: vec![cap_mps; n] }
+        Self { points, caps_mps: vec![cap_mps; n], provenance: Vec::new() }
     }
 
     /// Seconds for a truck of `speed_mps` (tiles are [`TILE_METRES_GAMEPLAY`] metres; off-road
@@ -945,7 +999,7 @@ pub fn rail_yard_route(
             let mut caps_mps = vec![siding_mps];
             caps_mps.extend(caps);
             caps_mps.push(siding_mps);
-            let route = TruckRoute { points, caps_mps };
+            let route = TruckRoute { points, caps_mps, provenance: Vec::new() };
             let t = route.time_s(rail_mps);
             if best.as_ref().is_none_or(|(bt, _)| t < *bt) {
                 best = Some((t, route));
@@ -1043,7 +1097,17 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
             caps.extend(road_caps);
             points.push(to);
             caps.push(cap_out);
-            let route = TruckRoute { points, caps_mps: caps };
+            let mut provenance = Vec::with_capacity(caps.len());
+            provenance.push(RoadSpan::Offroad { from: from.to_array(), to: on.to_array() });
+            for (id, span) in edges.iter().zip(points[1..points.len()-1].windows(2)) {
+                provenance.push(RoadSpan::Edge {
+                    id: *id, from: span[0].to_array(), to: span[1].to_array(),
+                    profile: directory.by_edge[id].profile.clone(),
+                    control_points: directory.by_edge[id].control_points.clone(),
+                });
+            }
+            provenance.push(RoadSpan::Offroad { from: off.to_array(), to: to.to_array() });
+            let route = TruckRoute { points, caps_mps: caps, provenance };
             let t = route.time_s(ref_speed_mps);
             if best.as_ref().is_none_or(|(count, bt, _)| skipped < *count || (skipped == *count && t < *bt)) {
                 best = Some((skipped, t, route));
@@ -1318,15 +1382,25 @@ mod nav10_tests {
                 nav_field: None, flood: None, debris: None, bridges: None, flow: None,
                 depart_tick: 0, offroad_field: None,
             };
-            truck_road_route(&world, from, to, 10.0).unwrap().points
+            truck_road_route(&world, from, to, 10.0).unwrap()
         };
-        let outbound = drive(&directory, yard, depot);
+        let out = drive(&directory, yard, depot);
+        let back = drive(&directory, depot, yard);
+        assert_eq!(out.provenance.len(), out.caps_mps.len());
+        assert!(matches!(&out.provenance[1], RoadSpan::Edge { id: TransportEdgeId(1), from, to, .. }
+            if *from == [304.5, 320.5] && *to == [300.5, 318.5]));
+        for (a, b) in out.provenance.iter().zip(back.provenance.iter().rev()) {
+            if let (RoadSpan::Edge { id, from, to, .. }, RoadSpan::Edge { id: rid, from: rf, to: rt, .. }) = (a, b) {
+                assert_eq!((id, from, to), (rid, rt, rf));
+            }
+        }
+        let outbound = out.points;
         assert_eq!(outbound[1], Vec2::new(304.5, 320.5));
         assert_eq!(outbound[2], Vec2::new(300.5, 318.5));
         assert_eq!(outbound[3], Vec2::new(296.5, 316.5));
-        assert_eq!(outbound, drive(&directory, depot, yard).into_iter().rev().collect::<Vec<_>>());
+        assert_eq!(outbound, back.points.into_iter().rev().collect::<Vec<_>>());
         directory.by_edge.remove(&TransportEdgeId(2));
-        let alternate = drive(&directory, yard, depot);
+        let alternate = drive(&directory, yard, depot).points;
         assert!(!alternate.contains(&outbound[1]));
         assert!(alternate.contains(&Vec2::new(292.5, 314.5)));
     }
