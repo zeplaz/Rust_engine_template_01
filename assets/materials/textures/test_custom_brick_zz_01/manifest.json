@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/test_custom_brick_zz_01/albedo.png",
     "normal": "assets/materials/textures/test_custom_brick_zz_01/normal.png",
     "roughness": "assets/materials/textures/test_custom_brick_zz_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "07d67c2efd38056c2b18560b6a58efd3c8abf6f5283a90a3e19712b9f3dd48c7",
+    "normal": "0d48df485ed87dd22d4df7f460fcc18e0ec1eae16b717ce7c7f379f60cca31ba",
+    "roughness": "2924c5e248b89274a20e0ba2b7b1fff9037e16127c483e902f24f14d5ea7d001"
   }
 }

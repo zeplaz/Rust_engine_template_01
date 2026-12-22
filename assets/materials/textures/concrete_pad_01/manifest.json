@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/concrete_pad_01/albedo.png",
     "normal": "assets/materials/textures/concrete_pad_01/normal.png",
     "roughness": "assets/materials/textures/concrete_pad_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "417173d376e2c98150cb2c93d5fc88121b75db9cf217e4ba4f6a67caa0705857",
+    "normal": "b4bd229933074f3bd94acdcba0bd782aea26b87b027f79b0893b4cb930056461",
+    "roughness": "92272a96d1753dc527f88696a7ffa66ba9d240a6355bda99f72d67480c2c59bd"
   }
 }

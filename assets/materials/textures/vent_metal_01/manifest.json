@@ -7,5 +7,6 @@
     "albedo": "assets/materials/textures/vent_metal_01/albedo.png",
     "normal": "assets/materials/textures/vent_metal_01/normal.png",
     "roughness": "assets/materials/textures/vent_metal_01/roughness.png"
-  }
+  },
+  "sha256": {}
 }

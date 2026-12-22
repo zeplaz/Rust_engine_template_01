@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/refractory_casing_01/albedo.png",
     "normal": "assets/materials/textures/refractory_casing_01/normal.png",
     "roughness": "assets/materials/textures/refractory_casing_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "c7597965bbf9e817a50909acb53dbb34816b05b4fb6e8d90691b24230f06f990",
+    "normal": "1c20ce32b9afe001d29bd14e701f495806083a87aeb4779431a236ffb339096d",
+    "roughness": "edc4690220ccf819d5366896c55338ac4a3e11e63f76842dc24451c75f7e0cc8"
   }
 }

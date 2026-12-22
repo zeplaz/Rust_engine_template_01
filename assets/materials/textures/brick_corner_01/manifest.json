@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/brick_corner_01/albedo.png",
     "normal": "assets/materials/textures/brick_corner_01/normal.png",
     "roughness": "assets/materials/textures/brick_corner_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "72ed18640e437e45b24d02a6bac4ad8499325157053b18a641425effe6a4d2c6",
+    "normal": "ba2315ce934a9946bb59eebecb29d440a3d5d277dde54f901d05754686ffbbcb",
+    "roughness": "6f217ace302c2a3c4ef88184cd4198068fa018295d38d6c4430f1326a8dbcf85"
   }
 }

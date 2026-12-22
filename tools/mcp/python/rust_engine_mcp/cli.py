@@ -312,7 +312,7 @@ def _cmd_generate_material_textures(args: argparse.Namespace) -> int:
     else:
         if args.profile not in material_textures.PILOT_PROFILES:
             raise KeyError(f"Unknown profile {args.profile}")
-        results = [material_textures.generate_profile(material_textures.PILOT_PROFILES[args.profile])]
+        results = [*material_textures.generate_pilot_profiles([args.profile])]
     print(json.dumps({"generated": results}))
     return 0
 

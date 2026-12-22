@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/roof_metal_01/albedo.png",
     "normal": "assets/materials/textures/roof_metal_01/normal.png",
     "roughness": "assets/materials/textures/roof_metal_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "56db9a8e4908acba7bf22b335252ad7c3a0e54cd97e74dd44f694c34bc83510d",
+    "normal": "c7a30b1de2f6c6fb03bda222e092cd69ab22f92735ef599b7a59e6984b8464b5",
+    "roughness": "a99fc9b08deedcf5d2396c511d4c87f47e75575794226354ea35807938a44341"
   }
 }

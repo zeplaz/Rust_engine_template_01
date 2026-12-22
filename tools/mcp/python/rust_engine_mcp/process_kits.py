@@ -251,10 +251,18 @@ def shape_extent(shape: Any, offset: tuple[float, float, float] = (0.0, 0.0, 0.0
     raise KitError(f"unknown shape {name}")
 
 
-@lru_cache(maxsize=1)
 def finishes() -> frozenset[str]:
     """Material profiles with an albedo map: the finishes a piece may name."""
     path = repo_root() / "assets/materials/profiles/material_profiles_v1.json"
+    textures = repo_root() / "assets/materials/textures"
+    # Adding a profile changes the registry; adding its first map changes that profile's folder.
+    stamp = tuple(p.stat().st_mtime_ns if p.exists() else 0
+                  for p in (path, textures, *(sorted(textures.iterdir()) if textures.is_dir() else ())))
+    return _finishes(path, stamp)
+
+
+@lru_cache(maxsize=1)
+def _finishes(path: Path, _stamp: tuple) -> frozenset[str]:
     try:
         rows = json.loads(path.read_text(encoding="utf-8"))["profiles"]
     except (OSError, ValueError, KeyError):

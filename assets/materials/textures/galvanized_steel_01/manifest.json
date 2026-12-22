@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/galvanized_steel_01/albedo.png",
     "normal": "assets/materials/textures/galvanized_steel_01/normal.png",
     "roughness": "assets/materials/textures/galvanized_steel_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "0bf8c403055005f6a76d1887cb006d2d33ce2acd878e202e98c0963d192cdddd",
+    "normal": "76bd7387b34c58e031d631b7ccd725f872a59d618c3bc9b8f5b704b741da5750",
+    "roughness": "306263525cd9c4fb7855e0cd50ccc7814f74e360a10dfc8b9ac290cbb36b9e4e"
   }
 }

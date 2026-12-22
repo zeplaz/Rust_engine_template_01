@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/warning_paint_yellow_01/albedo.png",
     "normal": "assets/materials/textures/warning_paint_yellow_01/normal.png",
     "roughness": "assets/materials/textures/warning_paint_yellow_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "8c1fa7badd13bc82ebe8ee3802e880520df8f39bbd2ae899288d9af5592df17d",
+    "normal": "d7e861e3bd8d83d5c0f58f5e88cc48f021cacb51fe11c92df20f960b5aefbb16",
+    "roughness": "3e912175ec5a1c753dd15526135426d4d7e2d8fd497452c8029ec0ea39cdf62a"
   }
 }

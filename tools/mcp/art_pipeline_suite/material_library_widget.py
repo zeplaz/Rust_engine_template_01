@@ -23,7 +23,7 @@ from rust_engine_mcp.material_profiles import (
     open_registry_in_editor,
     register_material_profile,
 )
-from rust_engine_mcp.material_textures import PILOT_PROFILES, generate_profile
+from rust_engine_mcp.material_textures import GENERATOR_NAMES, PILOT_PROFILES, hand_made_maps
 
 from .aps_inline_feedback import (
     apply_material_card_status,
@@ -469,12 +469,6 @@ class MaterialLibraryWidget(ttk.Frame):
         if not force_reload and entry.profile_id in self._thumb_photos:
             return self._thumb_photos[entry.profile_id]
         path = entry.albedo_path
-        if path is None or not path.is_file():
-            try:
-                fresh = ensure_profile_textures(entry.profile_id, size=256)
-                path = fresh.albedo_path
-            except Exception:
-                path = None
         master = self.winfo_toplevel()
         if path and path.is_file():
             try:
@@ -561,18 +555,13 @@ class MaterialLibraryWidget(ttk.Frame):
 
     def _select_profile(self, profile_id: str, *, apply: bool = False) -> None:
         self._selected_id = profile_id
-        err: str | None = None
-        try:
-            entry = ensure_profile_textures(profile_id, size=512)
-        except Exception as exc:  # noqa: BLE001
-            entry = next((e for e in load_material_profile_catalog() if e.profile_id == profile_id), None)
-            err = str(exc)
+        entry = next((e for e in load_material_profile_catalog() if e.profile_id == profile_id), None)
         if entry is None:
-            self._preview_meta.set(err or f"Unknown profile {profile_id}")
+            self._preview_meta.set(f"Unknown profile {profile_id}")
             self._maps_var.set("")
             return
 
-        self._show_preview_image(entry, err=err)
+        self._show_preview_image(entry)
         meta = (
             f"{entry.display_label()}\n"
             f"id: {entry.profile_id}\n"
@@ -631,95 +620,103 @@ class MaterialLibraryWidget(ttk.Frame):
             return
         self._on_apply(self._selected_id)
 
+    def _run(self, title: str, work, done) -> None:
+        """Run ``work`` off the UI thread, then ``done(result)`` on it. Errors show in the preview note."""
+        def finish(result, error) -> None:
+            if not self.winfo_exists():
+                return
+            if error:
+                self._preview_meta.set(f"{title} failed: {error}")
+            else:
+                done(result)
+
+        if self._start_job:
+            def worker(cancel: threading.Event) -> JobResult:
+                if cancel.is_set():
+                    return JobResult(False, "Cancelled")
+                try:
+                    return JobResult(True, title, data={"result": work()})
+                except Exception as exc:  # noqa: BLE001
+                    return JobResult(False, f"{title} failed: {exc}", detail=str(exc))
+
+            def on_done(record: JobRecord) -> None:
+                if record.state == JobState.CANCELLED:
+                    self._preview_meta.set(f"{title} cancelled.")
+                elif record.result and record.result.ok:
+                    finish(record.result.data["result"], None)
+                elif record.result:
+                    self._preview_meta.set(record.result.summary)
+
+            self._start_job(title, worker, on_done=on_done)
+            return
+
+        box: list = []
+
+        def run() -> None:
+            try:
+                box.append((work(), None))
+            except Exception as exc:  # noqa: BLE001
+                box.append((None, exc))
+
+        def poll() -> None:
+            if not self.winfo_exists():
+                return
+            if box:
+                finish(*box[0])
+            else:
+                self.after(50, poll)
+
+        self._preview_meta.set(f"{title}…")
+        threading.Thread(target=run, daemon=True).start()
+        self.after(50, poll)
+
+    def _ask_replace(self, ids: list[str]) -> bool | None:
+        """True to replace hand-made maps, False to keep them, None to stop."""
+        rows = [(pid, hand_made_maps(pid)) for pid in ids]
+        rows = [f"{pid}: {', '.join(maps)}" for pid, maps in rows if maps]
+        if not rows:
+            return False
+        more = f"\nand {len(rows) - 12} more" if len(rows) > 12 else ""
+        return messagebox.askyesnocancel(
+            "Hand-made maps", "These maps were not made by the generator:\n\n" + "\n".join(rows[:12]) + more
+            + "\n\nReplace them? Choose No to keep them and generate the rest.",
+            default="no", icon="warning", parent=self)
+
+    def _generate(self, title: str, ids: list[str]) -> None:
+        replace = self._ask_replace(ids)
+        if replace is None:
+            return
+
+        def work() -> int:
+            for pid in ids:
+                ensure_profile_textures(pid, size=512, force=True, replace_hand_made=replace)
+            return len(ids)
+
+        def done(count: int) -> None:
+            self._thumb_photos.clear()
+            self.reload_catalog()
+            if self._selected_id:
+                self._select_profile(self._selected_id, apply=False)
+            self._on_log(f"generated textures for {count} profile(s)")
+
+        self._run(title, work, done)
+
     def _generate_selected(self) -> None:
         if not self._selected_id:
             self._preview_meta.set("Select a profile first.")
             return
-        pid = self._selected_id
-        if not self._start_job:
-            try:
-                ensure_profile_textures(pid, size=512, force=True)
-            except Exception as exc:  # noqa: BLE001
-                self._preview_meta.set(f"Generate failed: {exc}")
-                return
-            self._on_log(f"generated textures for {pid}")
-            self._thumb_photos.pop(pid, None)
-            self.reload_catalog()
-            self._select_profile(pid, apply=False)
-            return
-
-        def worker(cancel: threading.Event) -> JobResult:
-            if cancel.is_set():
-                return JobResult(False, "Cancelled")
-            try:
-                ensure_profile_textures(pid, size=512, force=True)
-            except Exception as exc:  # noqa: BLE001
-                return JobResult(False, f"Generate failed: {exc}", detail=str(exc))
-            return JobResult(True, f"Generated textures for {pid}")
-
-        def on_done(record: JobRecord) -> None:
-            if record.result and record.result.ok:
-                self._thumb_photos.pop(pid, None)
-                self.reload_catalog()
-                self._select_profile(pid, apply=False)
-            elif record.result:
-                self._preview_meta.set(record.result.summary)
-
-        self._start_job("Generate profile", worker, on_done=on_done)
+        self._generate("Generate profile", [self._selected_id])
 
     def _generate_all_missing(self) -> None:
-        if not self._start_job:
-            self._generate_all_sync()
-            return
+        def done(ids: list[str]) -> None:
+            self._thumb_photos.clear()
+            self.reload_catalog()
+            self._preview_meta.set(f"Generated {len(ids)} profile(s).")
 
-        def worker(cancel: threading.Event) -> JobResult:
-            if cancel.is_set():
-                return JobResult(False, "Cancelled")
-            try:
-                ids = generate_all_missing(size=512)
-            except Exception as exc:  # noqa: BLE001
-                return JobResult(False, f"Generate failed: {exc}", detail=str(exc))
-            if cancel.is_set():
-                return JobResult(False, "Cancelled")
-            return JobResult(True, f"Generated {len(ids)} profile(s)", data={"ids": ids})
-
-        def on_done(record: JobRecord) -> None:
-            if record.state == JobState.CANCELLED:
-                self._preview_meta.set("Generate cancelled.")
-                return
-            if record.result and record.result.ok:
-                self.reload_catalog()
-                self._preview_meta.set(record.result.summary)
-            elif record.result:
-                self._preview_meta.set(record.result.summary)
-
-        self._start_job(
-            "Generate materials",
-            worker,
-            on_done=on_done,
-            button=self._gen_all_btn,
-            button_label="Generate all missing",
-        )
-
-    def _generate_all_sync(self) -> None:
-        try:
-            ids = generate_all_missing(size=512)
-        except Exception as exc:  # noqa: BLE001
-            self._preview_meta.set(f"Generate failed: {exc}")
-            return
-        self._on_log(f"generated {len(ids)} profiles")
-        self.reload_catalog()
-        self._preview_meta.set(f"Generated or refreshed {len(ids)} profile(s).")
+        self._run("Generate materials", lambda: generate_all_missing(size=512), done)
 
     def _refresh_pilot_textures(self) -> None:
-        for pid, defn in PILOT_PROFILES.items():
-            try:
-                generate_profile(defn, size=512)
-            except Exception as exc:  # noqa: BLE001
-                self._on_log(f"pilot regen failed {pid}: {exc}")
-        self._thumb_photos.clear()
-        self.reload_catalog()
-        self._on_log("regenerated pilot material textures")
+        self._generate("Regenerate built-in materials", list(PILOT_PROFILES))
 
     def _open_folder(self, profile_id: str | None = None) -> None:
         pid = profile_id or self._selected_id
@@ -748,7 +745,7 @@ class MaterialLibraryWidget(ttk.Frame):
         ttk.Label(dlg, text=f"Profile: {pid}", font=("Segoe UI", 10, "bold")).grid(row=0, column=0, columnspan=2, pady=6)
         ttk.Label(dlg, text="Generator").grid(row=1, column=0, sticky=tk.W, padx=8)
         gen_var = tk.StringVar(value=gen)
-        ttk.Combobox(dlg, textvariable=gen_var, values=["steel", "brick", "concrete", "wood"], state="readonly").grid(
+        ttk.Combobox(dlg, textvariable=gen_var, values=list(GENERATOR_NAMES), state="readonly").grid(
             row=1, column=1, sticky=tk.W, padx=8, pady=4
         )
         ttk.Label(dlg, text="Category").grid(row=2, column=0, sticky=tk.W, padx=8)
@@ -764,8 +761,6 @@ class MaterialLibraryWidget(ttk.Frame):
         def _ok() -> None:
             try:
                 register_material_profile(pid, generator=gen_var.get(), category=cat_var.get())
-                if gen_now.get():
-                    ensure_profile_textures(pid, size=512, force=True)
             except Exception as exc:  # noqa: BLE001
                 messagebox.showerror("Add profile", str(exc), parent=dlg)
                 return
@@ -773,6 +768,8 @@ class MaterialLibraryWidget(ttk.Frame):
             self.reload_catalog()
             self._select_profile(pid, apply=False)
             self._on_log(f"registered profile {pid}")
+            if gen_now.get():
+                self._generate("Generate profile", [pid])
 
         ttk.Button(dlg, text="Register", command=_ok).grid(row=4, column=0, padx=8, pady=8)
         ttk.Button(dlg, text="Cancel", command=dlg.destroy).grid(row=4, column=1, padx=8, pady=8)

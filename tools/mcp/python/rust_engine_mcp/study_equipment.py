@@ -342,14 +342,21 @@ def finish_label(material: str | None) -> str:
     return " ".join(words).capitalize()
 
 
-@lru_cache(maxsize=64)
 def finish_rgb(material: str | None) -> tuple[int, int, int]:
     """Mean albedo colour of a finish, for plan blocks and the shaded preview."""
-    from PIL import Image
-
     if not material:
         return (150, 156, 160)
     path = repo_root() / "assets/materials/textures" / material / "albedo.png"
+    try:
+        return _mean_rgb(path, path.stat().st_mtime_ns)
+    except OSError:
+        return (150, 156, 160)
+
+
+@lru_cache(maxsize=256)
+def _mean_rgb(path: Path, _stamp: int) -> tuple[int, int, int]:
+    from PIL import Image
+
     try:
         with Image.open(path) as im:
             return tuple(im.convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0)))

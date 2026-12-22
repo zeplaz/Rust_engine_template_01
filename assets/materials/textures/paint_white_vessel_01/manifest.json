@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/paint_white_vessel_01/albedo.png",
     "normal": "assets/materials/textures/paint_white_vessel_01/normal.png",
     "roughness": "assets/materials/textures/paint_white_vessel_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "76db50658dc6f19b625bed84a91543abe122b779175f3575714f473db9d7e5ec",
+    "normal": "5322e923541b52173a8ae24cb7d47877db4ac909707375a3b666d4617ea08be5",
+    "roughness": "38e88092eaa5620cde6c918444e401aee3a75ab4f3a1b5e7108835c5663718cb"
   }
 }

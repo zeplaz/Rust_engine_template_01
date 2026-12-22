@@ -384,12 +384,13 @@ def run_transformer_batch(*, repo: Path | None = None) -> dict[str, Any]:
 
 
 def _prepare_spec_for_promote(spec_path: Path) -> None:
+    from rust_engine_mcp.material_profiles import profile_def_for_id
     from rust_engine_mcp.material_textures import PILOT_PROFILES, generate_profile, write_registry
 
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     mat = str(spec.get("material_profile") or "").strip()
     if mat in PILOT_PROFILES:
-        generate_profile(PILOT_PROFILES[mat])
+        generate_profile(profile_def_for_id(mat))
     write_registry()
     spec["pbr_status"] = "shipped"
     spec_path.write_text(json.dumps(spec, indent=2) + "\n", encoding="utf-8")

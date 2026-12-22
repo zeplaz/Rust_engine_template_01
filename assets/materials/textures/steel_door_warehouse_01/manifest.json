@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/steel_door_warehouse_01/albedo.png",
     "normal": "assets/materials/textures/steel_door_warehouse_01/normal.png",
     "roughness": "assets/materials/textures/steel_door_warehouse_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "0ed99fce8f1d65afd0e1db05dd0d204a336b66159edb7d4d0cc37147fa8ef1ae",
+    "normal": "baa851d6e0904b29d3966a87e89135602993cbe44f5064dd5534c8c3d4c51103",
+    "roughness": "7ad0461ca083af4bb7d5d3045a82ee87bc190b89ee81f1852cf241c8ad88511b"
   }
 }

@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/insulation_cladding_01/albedo.png",
     "normal": "assets/materials/textures/insulation_cladding_01/normal.png",
     "roughness": "assets/materials/textures/insulation_cladding_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "ee8bfcdcb09fe5255ac285394ad65eac69870925db950bf2fe62f335472cc55f",
+    "normal": "72339ad23bfa49d0cd038c4203c75c064ccfa0995ede236167e27e5dd5b47d41",
+    "roughness": "38aca8b0350af1ea28366546ada3fefc3eea164fa97e8e5e438d3455417f7642"
   }
 }

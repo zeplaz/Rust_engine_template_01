@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/weathered_steel_01/albedo.png",
     "normal": "assets/materials/textures/weathered_steel_01/normal.png",
     "roughness": "assets/materials/textures/weathered_steel_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "2d835886f0ae36e4c7f5980e3a83cea052935fa85e9c4e1e1031a3e8385deaee",
+    "normal": "3a7328c1f2abeac47a0fd776e3cd3573bf0937429d3af8fd768fbd6193c85c5f",
+    "roughness": "34b71d8dd06a95d3483f0fc095769bcb23fc407372b33cf5582ee58a57285a49"
   }
 }

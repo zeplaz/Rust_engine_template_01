@@ -314,9 +314,9 @@ def prepare(study, name, *, time_of_day_secs=None, light_percent=100, quarter_tu
     built copy at plot slot ``strike_copy``, or the last built copy when it is None.
     """
     if getattr(study, "wall_finishes", ()):
-        reason = study_export_extent.studio_only_reason(study_export_extent.slot_trace(study))
-        raise ValueError("Local wall sections require a Studio-only draft. Clear them on a copy before game testing. "
-                         + reason)
+        problems = study_export_extent.wall_section_problems_for_study(study)
+        if problems:
+            raise ValueError(problems[0]["reason"])
     strike = strike_request(strike, strike_copy)
     out = run_dir(name)
     out.mkdir(parents=True, exist_ok=True)

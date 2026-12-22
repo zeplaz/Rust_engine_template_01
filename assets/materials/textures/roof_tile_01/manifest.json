@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/roof_tile_01/albedo.png",
     "normal": "assets/materials/textures/roof_tile_01/normal.png",
     "roughness": "assets/materials/textures/roof_tile_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "165465c35a48ba618a46fa16272cdff303edce7a37f3fcf2ded6c56b0a872a15",
+    "normal": "cab038d85f5eace55e65abe9857ae2a3db29259bd340c9bbf88071ee10c4ec04",
+    "roughness": "8f5951d6bcb1df93964b0dddbb26384b3cd669721531576254cbb3d50d5c69c1"
   }
 }

@@ -453,7 +453,7 @@ class PlanCanvas(tk.Canvas):
             self.create_line(*coords, fill=color, width=3, tags=("connectors", f"connector:{index}"))
             x0, y0 = points[0]
             self.create_text(ox + x0 * p + 3, oy + y0 * p + 3, text=f"{kind[0]}{tier}",
-                             anchor="nw", fill=color, font=("Segoe UI", 8, "bold"), tags="connectors")
+                             anchor="nw", fill=color, font=("Segoe UI", 9, "bold"), tags="connectors")
 
     def connector_click(self, remove, event=None):
         """Place or remove one point of the connector being drawn (ends snap to matching ports)."""

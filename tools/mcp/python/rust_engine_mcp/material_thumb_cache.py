@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from PIL import Image
 
-from .material_profiles import MaterialProfileEntry, ensure_profile_textures
+from .material_profiles import MaterialProfileEntry
 from .paths import repo_root
 
 CACHE_DIR = repo_root() / "debug_runs" / "material_thumb_cache"
@@ -25,24 +26,22 @@ def get_cached_thumb(
     size: int = LIST_THUMB,
     force: bool = False,
 ) -> Image.Image | None:
-    """Return cached RGB thumb; generate from albedo if missing."""
+    """Thumb of the current albedo, cached under the albedo's own timestamp."""
     path = cache_path(entry.profile_id, size=size)
-    if not force and path.is_file():
-        try:
-            return Image.open(path).convert("RGB")
-        except OSError:
-            pass
-    try:
-        fresh = ensure_profile_textures(entry.profile_id, size=max(size, 256))
-        albedo = fresh.albedo_path
-    except Exception:
-        albedo = entry.albedo_path
+    albedo = entry.albedo_path
     if albedo is None or not albedo.is_file():
         return _placeholder(entry.profile_id, size=size)
+    stamp = albedo.stat().st_mtime_ns
+    try:
+        if not force and path.stat().st_mtime_ns == stamp:
+            return Image.open(path).convert("RGB")
+    except OSError:
+        pass
     img = Image.open(albedo).convert("RGB")
     img.thumbnail((size, size), Image.Resampling.LANCZOS)
     path.parent.mkdir(parents=True, exist_ok=True)
     img.save(path)
+    os.utime(path, ns=(stamp, stamp))
     return img
 
 

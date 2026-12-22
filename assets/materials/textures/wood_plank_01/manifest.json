@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/wood_plank_01/albedo.png",
     "normal": "assets/materials/textures/wood_plank_01/normal.png",
     "roughness": "assets/materials/textures/wood_plank_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "074b4ebadc11af25f89b820e283f4d3581492a9078cb6b56b668b15237668d10",
+    "normal": "a50a390987635e4621bdc8a4026b11e48c316d563e32d8d3c5d44f5db7a62a71",
+    "roughness": "72f3a3b0ff65c301c789d061ab4b1be7199838b1a8a35c6533f3d9593571a8bc"
   }
 }

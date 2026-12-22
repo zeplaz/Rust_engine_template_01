@@ -1,4 +1,4 @@
-"""Materials workspace wall inspector (B2.7–B2.9). Applied overrides live in Studio projects, outside game packages.
+"""Materials workspace wall inspector (B2.7–B2.9). Applied overrides are saved with the project and published with the building.
 
 Pick a wall in the plan (or pass ``face`` from a draft hit), choose Section / Brush / Elevation / Building
 scope, see every affected face listed and highlighted before Apply. Facade styles (blank, single, paired,
@@ -82,7 +82,7 @@ def open_editor(lab, presets, channels, face=None):
     bar = ttk.Frame(win, padding=8)
     bar.grid(row=2, columnspan=2, sticky="ew")
     ttk.Label(win, textvariable=status, wraplength=760).grid(row=3,columnspan=2,sticky="w",padx=8)
-    ttk.Label(win, text="Apply locally, then update the draft. Local walls save in Studio projects and block game promotion.",
+    ttk.Label(win, text="Apply locally, then update the draft. Local walls are saved with the design and published with the building.",
               padding=8).grid(row=4,columnspan=2,sticky="w")
 
     def choice(parent, title, var, values, callback):

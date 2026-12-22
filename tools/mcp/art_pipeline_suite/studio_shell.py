@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import tkinter as tk
 
 from rust_engine_mcp import study_equipment
+from rust_engine_mcp.study_export_extent import wall_section_problems_for_study
 from rust_engine_mcp.study_plan import entrance_review, inactive_edits, yard_held_bays
 
 CENTER_MODES = ("Split", "Plan only", "Draft only")
@@ -250,8 +251,8 @@ def collect_issues(study):
     if held:
         out.append(Issue("yard-held", "note", f"{len(held)} open bays held at Ground by leftover items",
                          tuple(held[0])))
-    if study.wall_finishes:
-        out.append(Issue("studio-only", "note", "Local wall sections are Studio-only", step="Materials"))
+    for i, problem in enumerate(wall_section_problems_for_study(study)):
+        out.append(Issue(f"wall-{i}", "error", problem["reason"], step="Materials"))
     return out
 
 

@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/gravel_yard_01/albedo.png",
     "normal": "assets/materials/textures/gravel_yard_01/normal.png",
     "roughness": "assets/materials/textures/gravel_yard_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "1e035e1c05a6a0d7447a85c30de9ec5a23f675aa4613a2b9e9650bdd4102f9e8",
+    "normal": "174ae33cb7fc429f9d06cb8c5fea6047ca157e1466887af420e8ca0aa0646f5b",
+    "roughness": "d36ba7eee7a3f7d07f20e38ad76e4b7b217e0b4c42bf5160a1993b84d7d4a038"
   }
 }

@@ -7,5 +7,6 @@
     "albedo": "assets/materials/textures/glass_curtain_01/albedo.png",
     "normal": "assets/materials/textures/glass_curtain_01/normal.png",
     "roughness": "assets/materials/textures/glass_curtain_01/roughness.png"
-  }
+  },
+  "sha256": {}
 }

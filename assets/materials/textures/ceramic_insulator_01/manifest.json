@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/ceramic_insulator_01/albedo.png",
     "normal": "assets/materials/textures/ceramic_insulator_01/normal.png",
     "roughness": "assets/materials/textures/ceramic_insulator_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "a2ae29d075a5ed7885656780786e1120f3d37ef115a79839b5f3b01d6e718ad6",
+    "normal": "54198637138ce2ca168dbf9efe75c2f21187abf34bd521565d69d32b7b06d7d8",
+    "roughness": "905c215f3bbe5112ad2dc9272a4623257292206697641482c358c2ae3cdc5284"
   }
 }

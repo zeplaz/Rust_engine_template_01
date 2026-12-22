@@ -1186,7 +1186,7 @@ class DesignLab(tk.Frame):
                 self.action("Pick a wall · materials & signs",
                             lambda: self.flush() and open_editor(self, SURFACES, CHANNELS))
                 self.note(f"Base controls affect the whole building. {len(self.draft.wall_finishes)} local walls in the draft. "
-                          "Local walls are Studio-only and block game promotion.")
+                          "Local walls and signs are published with the building.")
                 from rust_engine_mcp.study_wall_finish import orphan_note
                 orphans = orphan_note(self.draft)
                 if orphans:
@@ -1264,10 +1264,10 @@ class DesignLab(tk.Frame):
                 self.note(f"{len(missing)} painted features are outside the current footprint or blocked. First inactive item: {missing[0]}.")
             self.yard_held_note(s, missing)
         if self.kind == "Building":
-            if getattr(s, "wall_finishes", ()):
-                self.note("Local wall sections and signs are saved with this Studio design. "
-                          "The game cannot read them yet. Save a copy and clear local sections "
-                          "in Materials before testing or promoting that copy.")
+            from rust_engine_mcp.study_export_extent import wall_section_problems_for_study
+            problems = wall_section_problems_for_study(s)
+            if problems:
+                self.note(problems[0]["reason"] + ". Fix it in Materials before testing or publishing.")
                 self.action("Review wall sections", lambda: self.select("Building", "Materials"))
             else:
                 from .game_test_panel import GameTestSection

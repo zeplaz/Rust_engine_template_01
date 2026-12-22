@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/paint_oxide_red_01/albedo.png",
     "normal": "assets/materials/textures/paint_oxide_red_01/normal.png",
     "roughness": "assets/materials/textures/paint_oxide_red_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "1f6ad5deb475c8f36c44bea809a769dd8cfea40d65b791f1bc1f84b5b26d6160",
+    "normal": "c0d7f31e38ea614bc4165db15f10fa2acad7a1d0b8dd1d1b60a0a3b5fa825834",
+    "roughness": "d7d0af9e55526b2e3ff1c6f93b54eb55a108c6a7cd5b1afed37a2320ce1f5735"
   }
 }

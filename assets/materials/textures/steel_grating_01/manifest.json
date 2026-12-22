@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/steel_grating_01/albedo.png",
     "normal": "assets/materials/textures/steel_grating_01/normal.png",
     "roughness": "assets/materials/textures/steel_grating_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "d8e90e97fa599e7eeb21a52e7869d31c086c5127db2bf4c503036321162d5d03",
+    "normal": "d92df854c697add40cc525604b04623a1edc376fd24eea5aa4bd1719d35d3afb",
+    "roughness": "96dccfb71221be670ae9ec95e34d8ef97679eaa7723d97332e86ac489b92b2e0"
   }
 }

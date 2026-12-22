@@ -1054,6 +1054,8 @@ def export_plan(study, out):
     atlas = sign_atlas(study)
     if atlas is not None:
         atlas.save(out/SIGN_ATLAS_NAME)
+    else:
+        (out/SIGN_ATLAS_NAME).unlink(missing_ok=True)
     (out/"building_bays.json").write_text(json.dumps(layout,indent=2),encoding="utf-8")
     return dict(layout="building_bays.json",emission=maps)
 

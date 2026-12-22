@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/shop_door_01/albedo.png",
     "normal": "assets/materials/textures/shop_door_01/normal.png",
     "roughness": "assets/materials/textures/shop_door_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "10f05d80126471ecb88b14fd0e680f15f7576ab45263e8c263a30b19c1a06a5f",
+    "normal": "4898516c2013584c85b9421b15a42e5c5d05cb508876df48e8a13646b23f5fea",
+    "roughness": "46732c7a5d2d462f7dc66e06b6ef21380dce0dcc1a6e31529bcb5004d13cf28b"
   }
 }

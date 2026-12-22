@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/concrete_shell_01/albedo.png",
     "normal": "assets/materials/textures/concrete_shell_01/normal.png",
     "roughness": "assets/materials/textures/concrete_shell_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "52f3e1aba54712a06889f0cd6314104b27b87abbebe5e53531db74901440f9c5",
+    "normal": "6f083dfbcdbcb1983726a81bc36aae169b32cdd21832a3bebd33f69974827b43",
+    "roughness": "46ba4c50383cbdf3bf57542529797b498e6551d939b15cf7ee6bc08857ec15dc"
   }
 }

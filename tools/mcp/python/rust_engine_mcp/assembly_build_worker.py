@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import assembly
+from .material_profiles import profile_def_for_id
 from .material_textures import PILOT_PROFILES, generate_profile, write_registry
 from .paths import jobs_root, repo_root
 from .tile_pipeline import assembly_build_run
@@ -42,7 +43,7 @@ def ensure_snapshot_material_textures(
         if albedo.is_file():
             continue
         if pid in PILOT_PROFILES:
-            generate_profile(PILOT_PROFILES[pid], size=size)
+            generate_profile(profile_def_for_id(pid), size=size)
             generated.append(pid)
         else:
             missing.append(pid)

@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/wood_porch_corner_01/albedo.png",
     "normal": "assets/materials/textures/wood_porch_corner_01/normal.png",
     "roughness": "assets/materials/textures/wood_porch_corner_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "724f35eeed2863d09d72c8696d14f3971e87cbe3244d6215764cabbcf82918f6",
+    "normal": "b66350904f864b1137c6007f8b89025c041746d4dc50fc5ce082cf7680f7f4cc",
+    "roughness": "7b8e885c235058b92195664a1019a05f3dd5a5e430507763e82ec803d122d354"
   }
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -409,6 +410,9 @@ _TINTED: dict[str, Callable[..., Image.Image]] = {
     "formwork": _gen_formwork,
 }
 
+# Every generator a profile may name.
+GENERATOR_NAMES = (*_GENERATORS, *_TINTED)
+
 
 def _roughness_map(albedo: Image.Image, base: float, rng: random.Random) -> Image.Image:
     grey = albedo.convert("L")
@@ -423,7 +427,26 @@ def _roughness_map(albedo: Image.Image, base: float, rng: random.Random) -> Imag
     return out
 
 
-def generate_profile(profile: ProfileDef, *, size: int = SIZE) -> dict[str, str]:
+MAPS = ("albedo", "normal", "roughness")
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def hand_made_maps(profile_id: str) -> tuple[str, ...]:
+    """Maps on disk that the generator did not write, or that were changed after it wrote them."""
+    folder = texture_dir(profile_id)
+    try:
+        written = json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("sha256") or {}
+    except (OSError, ValueError, AttributeError):
+        written = {}
+    return tuple(name for name in MAPS if (folder / f"{name}.png").is_file()
+                 and written.get(name) != _digest(folder / f"{name}.png"))
+
+
+def draw_profile(profile: ProfileDef, *, size: int = SIZE, albedo: Image.Image | None = None) -> dict[str, Image.Image]:
+    """The three maps, in memory. A given ``albedo`` is kept and the other maps follow it."""
     rng = random.Random(profile.seed)
     gen = _GENERATORS.get(profile.generator)
     if gen is None and profile.generator in _TINTED:
@@ -431,50 +454,58 @@ def generate_profile(profile: ProfileDef, *, size: int = SIZE) -> dict[str, str]
         gen = lambda r, n: tinted(r, n, profile.tint)  # noqa: E731
     if gen is None:
         raise ValueError(f"Unknown generator {profile.generator!r}")
+    if albedo is None:
+        albedo = gen(rng, size)
+    strength = 1.8 if profile.generator in ("steel", "cladding", "grating") else 1.6
+    return {"albedo": albedo, "normal": _normal_from_albedo(albedo, strength=strength),
+            "roughness": _roughness_map(albedo, profile.roughness_base, rng)}
 
+
+def generate_profile(profile: ProfileDef, *, size: int = SIZE, replace_hand_made: bool = False) -> dict:
+    """Write the maps. Hand-made maps stay unless ``replace_hand_made``; the result lists them as ``kept``."""
     out_dir = texture_dir(profile.profile_id)
+    kept = () if replace_hand_made else hand_made_maps(profile.profile_id)
+    own = None
+    if "albedo" in kept:
+        with Image.open(out_dir / "albedo.png") as image:
+            own = image.convert("RGB")
+    maps = draw_profile(profile, size=size, albedo=own)
     out_dir.mkdir(parents=True, exist_ok=True)
+    written = {}
+    for name in MAPS:
+        if name in kept:
+            continue
+        staged = out_dir / f".{name}.tmp"
+        try:
+            maps[name].save(staged, format="PNG")
+            written[name] = _digest(staged)
+            os.replace(staged, out_dir / f"{name}.png")
+        finally:
+            staged.unlink(missing_ok=True)
 
-    albedo = gen(rng, size)
-    if profile.generator in ("steel", "cladding", "grating"):
-        normal = _normal_from_albedo(albedo, strength=1.8)
-    elif profile.generator in ("brick", "concrete", "wood", "formwork", "paint", "weathered"):
-        normal = _normal_from_albedo(albedo, strength=1.6)
-    else:
-        normal = Image.new("RGB", (size, size), NORMAL_FLAT)
-    rough = _roughness_map(albedo, profile.roughness_base, rng)
-
-    albedo_path = out_dir / "albedo.png"
-    normal_path = out_dir / "normal.png"
-    rough_path = out_dir / "roughness.png"
-    albedo.save(albedo_path)
-    normal.save(normal_path)
-    rough.save(rough_path)
-
+    folder = f"assets/materials/textures/{profile.profile_id}"
     manifest = {
         "profile_id": profile.profile_id,
         "seed": profile.seed,
         "generator": profile.generator,
         "size": size,
-        "paths": {
-            "albedo": str(albedo_path.relative_to(repo_root())).replace("\\", "/"),
-            "normal": str(normal_path.relative_to(repo_root())).replace("\\", "/"),
-            "roughness": str(rough_path.relative_to(repo_root())).replace("\\", "/"),
-        },
+        "paths": {name: f"{folder}/{name}.png" for name in MAPS},
+        "sha256": written,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return manifest
+    return {**manifest, "kept": list(kept)}
 
 
 def generate_pilot_profiles(profile_ids: list[str] | None = None) -> list[dict]:
+    """Generate built-in profiles with their saved settings."""
+    from .material_profiles import profile_def_for_id
+
     write_registry()
-    ids = profile_ids or list(PILOT_PROFILES.keys())
-    results = []
+    ids = profile_ids or list(PILOT_PROFILES)
     for pid in ids:
         if pid not in PILOT_PROFILES:
             raise KeyError(f"Unknown profile {pid}")
-        results.append(generate_profile(PILOT_PROFILES[pid]))
-    return results
+    return [generate_profile(profile_def_for_id(pid)) for pid in ids]
 
 
 def load_profile_manifest(profile_id: str) -> dict | None:

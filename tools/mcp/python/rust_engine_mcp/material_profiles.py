@@ -146,8 +146,8 @@ def _entry_from_row(
         albedo_path=albedo,
         normal_path=normal,
         roughness_path=rough,
-        metallic=float(row.get("metallic") or 0.0),
-        roughness_base=float(row.get("roughness_base") or 0.65),
+        metallic=float(row.get("metallic", 0.0)),
+        roughness_base=float(row.get("roughness_base", 0.65)),
         in_registry=in_registry,
     )
 
@@ -220,17 +220,20 @@ def load_material_profile_catalog() -> list[MaterialProfileEntry]:
 
 
 def profile_def_for_id(profile_id: str) -> ProfileDef:
-    if profile_id in PILOT_PROFILES:
-        return PILOT_PROFILES[profile_id]
+    """Saved settings first, then the built-in ones, then a guess from the name."""
     row = _row_from_registry(profile_id) or {}
-    gen = str(row.get("generator") or infer_generator(profile_id))
-    return ProfileDef(
-        profile_id=profile_id,
-        generator=gen,
-        seed=_seed_for_profile(profile_id, row.get("seed")),
-        metallic=float(row.get("metallic") or (0.85 if gen == "steel" else 0.0)),
-        roughness_base=float(row.get("roughness_base") or (0.4 if gen == "steel" else 0.75)),
-    )
+    built_in = PILOT_PROFILES.get(profile_id)
+    gen = str(row.get("generator") or (built_in.generator if built_in else infer_generator(profile_id)))
+    base = built_in or ProfileDef(profile_id, gen, _seed_for_profile(profile_id),
+                                  0.85 if gen == "steel" else 0.0, 0.4 if gen == "steel" else 0.75)
+
+    def saved(key: str, fallback):
+        return fallback if row.get(key) is None else row[key]
+
+    tint = row.get("tint") if row else base.tint
+    return ProfileDef(profile_id, gen, int(saved("seed", base.seed)), float(saved("metallic", base.metallic)),
+                      float(saved("roughness_base", base.roughness_base)),
+                      tuple(float(c) for c in tint) if tint else None)
 
 
 def register_material_profile(
@@ -260,13 +263,15 @@ def register_material_profile(
         }
 
     gen = generator or infer_generator(pid)
+    old = (data.get("profiles") or {}).get(pid) or {}
     row = {
+        **old,
         "generator": gen,
         "seed": _seed_for_profile(pid, seed),
         "metallic": 0.85 if metallic is None and gen == "steel" else (metallic or 0.0),
         "roughness_base": roughness_base if roughness_base is not None else (0.4 if gen == "steel" else 0.75),
         "category": category or infer_category(pid),
-        "label": _profile_label(pid),
+        "label": old.get("label") or _profile_label(pid),
         "textures": {
             "albedo": f"assets/materials/textures/{pid}/albedo.png",
             "normal": f"assets/materials/textures/{pid}/normal.png",
@@ -305,13 +310,14 @@ def open_registry_in_editor() -> Path:
     return path
 
 
-def ensure_profile_textures(profile_id: str, *, size: int = 512, force: bool = False) -> MaterialProfileEntry:
-    """Generate deterministic textures if missing; register inferred profiles when needed."""
+def ensure_profile_textures(profile_id: str, *, size: int = 512, force: bool = False,
+                            replace_hand_made: bool = False) -> MaterialProfileEntry:
+    """Generate textures if missing, keeping hand-made maps; register inferred profiles when needed."""
     pid = profile_id.strip()
     defn = profile_def_for_id(pid)
     albedo = texture_dir(pid) / "albedo.png"
     if force or not albedo.is_file():
-        generate_profile(defn, size=size)
+        generate_profile(defn, size=size, replace_hand_made=replace_hand_made)
     if _row_from_registry(pid) is None and pid not in PILOT_PROFILES:
         register_material_profile(
             pid,
@@ -332,10 +338,6 @@ def generate_all_missing(*, size: int = 512) -> list[str]:
     for entry in load_material_profile_catalog():
         if entry.texture_status() == "ready":
             continue
-        ensure_profile_textures(
-            entry.profile_id,
-            size=size,
-            force=entry.texture_status() == "missing",
-        )
+        ensure_profile_textures(entry.profile_id, size=size, force=True)
         generated.append(entry.profile_id)
     return generated

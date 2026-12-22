@@ -7,5 +7,6 @@
     "albedo": "assets/materials/textures/steel_door_01/albedo.png",
     "normal": "assets/materials/textures/steel_door_01/normal.png",
     "roughness": "assets/materials/textures/steel_door_01/roughness.png"
-  }
+  },
+  "sha256": {}
 }

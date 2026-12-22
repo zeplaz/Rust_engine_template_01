@@ -24,7 +24,6 @@ def studio(lab, root, monkeypatch):  # noqa: F811
     """A Studio whose kit library and drafts live in a temporary folder."""
     for module in (pk, variants, kd):
         monkeypatch.setattr(module, "repo_root", lambda: root)
-    pk.finishes.cache_clear()
     real = pk.repo_root
     monkeypatch.setattr(pk, "finishes", lambda: frozenset(se_finishes))
     assert real() == root

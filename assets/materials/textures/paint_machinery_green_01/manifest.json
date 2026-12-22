@@ -7,5 +7,10 @@
     "albedo": "assets/materials/textures/paint_machinery_green_01/albedo.png",
     "normal": "assets/materials/textures/paint_machinery_green_01/normal.png",
     "roughness": "assets/materials/textures/paint_machinery_green_01/roughness.png"
+  },
+  "sha256": {
+    "albedo": "9a06b88b2628ba2925b99d733e86b4dbac6d5e8bdab39cc1a7201b1fd18c4fd9",
+    "normal": "c0e91fa4fa3affd0c38f91a6d6dc6b04b51ccf041741001c4d18a12c8dac659c",
+    "roughness": "6290b0ef351d0dc16839c67e29c4e90582c08598132031538bc98653b46942c7"
   }
 }
