@@ -1111,3 +1111,323 @@ Graph-only fixture/oracle, no physical world claims. Wrapped `road_lab_scale_sma
 ## [ROADLAB-R2] Mixed finite multi-depot workload, priority and reservation conservation - [DONE] 2026-12-21
 
 Real order simulation, no physical-motion inference. First combined run caught incorrect exact standing-buffer refill expectation; fixed only fixture to require 12-unit refill and 3-unit batched deficit above reorder. Default final combined `--lib road_lab` 8 pass, 0 fail, 8 ignored; legacy report parsed 8 maps. Smoke: 36 initial/41 peak concurrent, 39 completed/3 cancelled, drain tick 247. Small: 256 initial/261 peak concurrent, 64 vehicles, 259 completed/3 cancelled, drain tick 258, 6,000 ticks in 0.380 s. City: 4,096 initial/4,119 peak concurrent, 512 vehicles, 4,117 completed/3 cancelled, drain tick 445, 30,000 ticks in 101.224 s, p95 order completion 419 simulation ticks, backlog peak 3,675; zero inbound and reserved-out in all. Reports `debug_runs/sim_review/road_lab_scale/{smoke_orders_fixed,small_orders_fixed,city_orders_fixed}/road_lab_scale.json`; Cargo exit 0 each. Region/Soak order ceilings explicitly deferred to ROADLAB-ORDER-SCALE after allocator profiling ROADLAB-ALLOC-PERF. Synthetic distance model not actual network routes.
+
+## [ROADLAB-ALLOC-RANK] Avoid rescoring untouched allocation candidates - [DONE] 2026-12-21
+
+Request-local heap plus live rescoring of send-history candidates; preserves exact integer fairness, tie order, decay, accounting and rejection. Differential 64 scenarios passed. Ranking-only synthetic 16,384 candidates / 2,048 selections: 1.634 to 0.061 s, 26.7x, identical sequence. Wrapped `cargo test -p proc_A_dine01 --lib -- allocation_candidates economy::logistics::orders::tests systems::navigation::road_vehicles_motion sim_run_dump_power:: --test-threads=1`: 89 passed, 0 failed, 11 ignored. Wrapped same test binary `road_lab_scale_region_orders --ignored --nocapture --test-threads=1` seed 77: 1 pass, 8 windows, 0 findings. Host 71.467 to 6.322 s (11.30x); production ticks 71.075 to 5.940 s (11.97x); audit 0.319 s, metrics 0.046 s; peak process 18.32 MiB. Raw fingerprint `17569412370057085809` identical; 16,477 completed, 3 cancelled, sampled drain 448, peak backlog 14,748, p95 age 394, all mass balanced, zero residual inbound/reserved. Report `debug_runs/sim_review/road_lab_scale/region-rank-seed77/`. Scope headless order workload only; other seeds, Soak and live Dam performance remain separate.
+
+## [TEST-FORT] Find why the fortify order is dropped under the parallel test run — [DONE] 2026-12-21
+
+Fixture now waits for `control_relaxation_system` before frontline derivation, matching production cadence without a dependency cycle; outcome acceptance asserts exact theater and order. Three consecutive wrapped full parallel `cargo test -p proc_A_dine01 --lib` runs: 3351 passed, 0 failed, 17 ignored each (6.57/6.37/6.28 s test time); logs `debug_runs/sim_review/catalog_active_regression_{1,2,3}.log`. Fortify passed all three. The original intermittent rejection was not captured; root schedule discrepancy is documented above.
+
+- **Track:** C | **Wave:** 34 | **Status:** [DONE] | **Depends On:** None
+- **2026-12-18 handoff.** `combat::formation::tests::fortify_order_digs_in_over_time_and_queues_construction_rows` passes alone and fails in about half of full parallel `--lib` runs with `digging takes time, got 0 (posture Hold, target None, engaged false, fortify false)`. The Fortify `DeploymentOrder` is dropped, not delayed: waiting 11 ticks did not help. Only rejection paths leave that state: `UnknownTheater` and `NothingToHold` in `src/combat/orders.rs`. Refused: ordering `execute_deployment_orders_system.after(derive_theaters_system)`, which makes 108 Update cycles in `strategic::sim::tests::strategic_bundle_runs_coupling_and_settlement_growth`. No combat test writes asset files. Combat and formation code was not changed in the PK-7 round; the failure message was extended.
+- **Subsystem Scope:** `src/combat/orders.rs` | **Edit Scope:** `src/combat/formation.rs`, `src/combat/orders.rs`, `src/combat/theater.rs`
+- **Contract / Entry Points:** `src/combat/orders.rs` → `pub fn execute_deployment_orders_system(`
+- **Hard Constraints (Bevy 0.20):** No new schedule cycles. Fix the cause, not the wait. If the overhaul replaces deployment orders, retire this card with it.
+- **Acceptance & Verification Gate:** Print `DeploymentOutcomes` in the failure message first, to name the rejection. Trace why it depends on parallel tests: theater id churn in `assign_stable_ids`, process-wide statics, asset reads, map iteration order. Done when the full `--lib` passes three runs in a row and the root cause is recorded with file:line.
+- **Regression 2026-12-21:** Found missing schedule dependency in headless `formation.rs` world setup: production `combat/mod.rs` orders -> resolve -> relax, then `strategic/plugin.rs:279-280` zone projection -> front derive -> theater. Test had unordered front derive; at tick 31 cadence could refresh theater before order execution. Fixture now derives after control relaxation (no production schedule change or wait); outcome assertion reports requested id, rejection and available theater ids. Fortify passed all 3 parallel full-lib invocations; each 3350 passed/1 failed/17 ignored. Unrelated CAT-2 failure at `building_definitions.rs:2049`: `studio_package_limits_v1 has no library_subcategory`. Exact pre-fix rejection not captured; full-green gate remains open. Logs `debug_runs/sim_review/fortify_window_regression_{1,2,3}.log`.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::formation::tests::fortify_order
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad
+```
+
+## [ROADLAB-ACTIVE-CORE] Gate active road movement and persist accepted trip geometry — [DONE] 2026-12-21
+
+Closed the scoped core gate: existing managed save/pending/reopen and unloaded fire-delay tests, pending versus unmanaged fallback, changed-geometry hold and conservation all pass; Three consecutive wrapped full parallel `cargo test -p proc_A_dine01 --lib` runs: 3351 passed, 0 failed, 17 ignored each (6.57/6.37/6.28 s test time); logs `debug_runs/sim_review/catalog_active_regression_{1,2,3}.log`. Legacy unknown pose and changed-route suffix acceptance remain owned by ROADLAB-LEGACY-MIG and ROADLAB-SUFFIX, live proof by ROADLAB-ACTIVE-ROUTE/OPS-WATCH.
+
+- **Track:** B | **Wave:** 44 | **Status:** [DONE] | **Depends On:** None
+- **Review 2026-12-21:** Core code present, accepted geometry at allocation and haul departure; identical reopen from confirmed cursor, changed geometry holds. Legacy managed mid-leg saves without accepted history conservatively hold; exact pose recovery remains missing, not a migration sign-off.
+- **Verification 2026-12-21:** Managed loaded trip held on stale-but-pending cached route survives actual RON save/load with exact cursor; same geometry version/cap change resumes from that pose and delivers, no remaining claim. Unloaded fire-delay preserves pose and next tick progress. Both tests pass. Legacy migration and suffix decision remain separate.
+- **Broad regression 2026-12-21:** 80 passed / 4 failed in isolated logistics app suite. Adapter replaced absent planner with default empty book, wrongly entering Pending in headless app. Distinguish `RoutedTravel.legs: None` (unmanaged road fallback) from `Some(empty)` (managed pending), keeping previously accepted managed cursor held if planner absent. New regression tests absence vs installed-empty; rerun broad suite after fix before closure.
+- **Reverification:** Broad suite after adapter correction 87 passed, 1 failed, 11 ignored. All four original app cases now pass; new pending-empty test confirmed headless completion, no managed delivery and retained inbound, then incorrectly expected a RoadTrip before departure. Corrected fixture to require Loading at source, no accepted trip, reserved stock equal to load. Corrected assertion passed on the next wrapped build: 89 passed, 0 failed, 11 ignored (includes allocator differential). Card remains partial for the separate migration and suffix gates.
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/travel.rs`, `src/economy/logistics/orders/plugin.rs`, `src/economy/logistics/orders/tests.rs`, `src/gui/hud/vehicle_info_card.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn advance_vehicles(` · `fn finish_leg(`
+- **Hard Constraints (Bevy 0.20):** Adopted ROADLAB-ACTIVE-ROUTE contract. Only order sim writes trip state; route immutable navigation output. Preserve loaded cargo, claim, pause, same-site, rail and headless semantics; serde default. Hold changed geometry, never relocate without validated suffix.
+- **Acceptance & Verification Gate:** Unit closure, identical reopen, changed-route hold, delay and save/load tests. Pending planned pair never advances. Existing rail and order tests remain valid.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [ROADLAB-ACTIVE-NAV] Mark stale plans before budget and order planner before movement — [DONE] 2026-12-21
+
+Closed the scoped planner/proxy gate. Extended `orders/road_lab/motion.rs::active_closure_motion` (test-only scope) with four competing watchdog requests, requiring the cached active pair to become Pending before its budgeted attempt (unchanged plan version). All 16 loaded trucks hold exact confirmed position; post-sync waypoint fraction stays within 0.01 m with wall-time glide scheduled, the changed bypass holds, original geometry resumes and 160 deliver with ledger conservation. Production `schedule_plugin.rs` has planner before order step, sync after step, glide after sync. Three consecutive wrapped full parallel `cargo test -p proc_A_dine01 --lib` runs: 3351 passed, 0 failed, 17 ignored each (6.57/6.37/6.28 s test time); logs `debug_runs/sim_review/catalog_active_regression_{1,2,3}.log`. Real visual capture still gated by OPS-WATCH; parent live acceptance stays open.
+
+- **Track:** B | **Wave:** 45 | **Status:** [DONE] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Subsystem Scope:** `src/systems/navigation/road_vehicles_motion.rs` | **Edit Scope:** `src/systems/navigation/road_vehicles_motion.rs`, `src/systems/navigation/schedule_plugin.rs`
+- **Contract / Entry Points:** `src/systems/navigation/road_vehicles_motion.rs` → `pub fn plan_site_leg_routes_system(` · `pub fn sync_truck_motion_waypoints_system(`
+- **Hard Constraints (Bevy 0.20):** Sole writer SiteLegRouteBook remains planner. Hard-stale pending before budget, no stale movement; existing named sets, no schedule cycle. Sync proxy after order step; no independent draw glide for managed pose.
+- **Acceptance & Verification Gate:** Cut with budget pressure, planner pending and same-route reopening; check schedule and held proxy continuity.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_vehicles_motion::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [ROADLAB-MIG-STATE] Normalize unknown legacy positions and suppress unsafe positional readers — [DONE] 2026-12-22
+
+- **Track:** B | **Wave:** 49 | **Status:** [DONE] | **Depends On:** ROADLAB-ACTIVE-CORE
+- **Subsystem Scope:** `src/economy/logistics/orders/model.rs` | **Edit Scope:** `src/economy/logistics/orders/model.rs`, `src/economy/logistics/orders/persistence.rs`, `src/economy/logistics/orders/plugin.rs`, `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/travel.rs`, `src/economy/logistics/orders/tests.rs`, `src/economy/logistics/orders/stuck_watchdog.rs`, `src/economy/logistics/orders/vehicle_fire.rs`, `src/presentation/truck_view.rs`, `src/systems/navigation/road_vehicles_motion.rs`, `src/economy/logistics/orders/snapshot.rs`, `src/economy/logistics/orders/road_lab/motion.rs`, `src/dev/sim_run_dump_dam_flood.rs`, `src/dev/sim_run_dump_reporters.rs`
+- **Contract / Entry Points:** `src/economy/logistics/orders/model.rs` → `pub fn confirmed_pose_m(`
+- **Hard Constraints (Bevy 0.20):** Implement adopted LEGACY-MIG contract atomically, including safety readers before any new unknown state can be published. Actual `install_logistics_orders_save` must validate/normalize before mutating the live overlay; distinguish managed live restore from unmanaged headless countdown. No cancellation/refund, suffix, coordinate fallback, movement, damage or false success. Schema 1 serde default, exact modern saves preserved; no new sim writers.
+- **Acceptance & Verification Gate:** Real field-absent schema-1 RON, negative sentinel, invalid cursor atomic reject, repeated roundtrip, pending/resume, cancellation, cargo/ledger, zero elapsed and exempt rail/headless/same-site. Unknown has no pose/progress, no stale proxy or watchdog/heat sample; verified modern pose unchanged.
+- **Implementation 2026-12-21:** Explicit `Vehicle.unknown_legacy_held`; managed restore validates and normalizes before overlay install, preserves schema 1 and increments restore epoch only on success; unknown disables cancellation, movement, inferred spatial effects, proxies and watchdog. Snapshot fraction is optional (known JSON numbers unchanged, unknown null). Genuine legacy RON and ledger/exempt-mode tests passed first full run.
+- **Verification 2026-12-22:** Legacy RON missing fields, sentinel, atomic invalid cursor reject, re-save/reload, cancellation and ledger, damage/watchdog positional exclusion and exempt modes all pass. Unknown marker suppression covered by overlay test. Scoped state complete; live UI belongs to MIG-UI. Wrapped full Rust regression `debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 passed, 1 failed, 17 ignored; all road, migration, ledger and UI tests pass, including scheduled 16/64 distinct-origin recovery and equal-edge-count topology replacement. Only failure `strategic::site::voxel_occupation::tests::voxel_occupation_from_env_force_off`; isolated serial pair passed 2/2 (`road_suffix_voxel_env_isolated.log`), consistent with concurrent process-env mutation; not a green full-suite claim.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib managed_road
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [ART-SPATIAL-CLAIMS] Type reservation claims in the existing construction book — [DONE] 2026-12-22
+
+Typed hard, soft and connection claims in the existing book. Conflicting owners are refused before any write. Rust `--lib` 3365 passed, 0 failed, 17 ignored. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 55 | **Status:** [DONE] | **Depends On:** None
+- **Pickup priority:** 4
+- **Subsystem Scope:** `src/construction/studio_entrance.rs` | **Edit Scope:** `src/construction/studio_entrance.rs`, `src/strategic/site/systems.rs`, `src/construction/demolish.rs`, `src/construction/checked_site_commit.rs`, `src/construction/preview_commit_guard.rs`, `src/construction/site_staging.rs`
+- **Contract / Entry Points:** `src/construction/studio_entrance.rs` → `pub fn reserved_by(`
+- **Hard Constraints (Bevy 0.20):** Adopted ART-PARITY-SPATIAL decision; one owner per tile, existing commit/release sole writers; preflight before mutation, hard legacy default, reload from authored geometry, no duplicate book.
+- **Acceptance & Verification Gate:** Hard/soft/connection types with exact claims; conflicting owner replacement refuses atomically; courtyard, teardown and reload preserve reservations; no road permission expansion yet. Integrated Studio capture held pending OPS-WATCH; reuse existing evidence.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_entrance::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-KIT-LINEAGE] Publish immutable kit successors with explicit lineage and compare — [DONE] 2026-12-22
+
+Successors get a fresh ID with root and predecessor. Published kits stay as they were. `test_study_equipment` 30, `test_kit_document` 7 passed. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 55 | **Status:** [DONE] | **Depends On:** None
+- **Pickup priority:** 5
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/equipment_variants.py`, `tools/mcp/python/rust_engine_mcp/study_equipment_browser.py`, `tools/mcp/python/rust_engine_mcp/process_kits.py`, `tools/mcp/python/tests/test_study_equipment_browser.py`, `tools/mcp/python/tests/test_study_equipment.py`, `tools/mcp/art_pipeline_suite/equipment_library.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Adopted ART-KIT-CONTRACT decision; one paired publisher, fresh ID for published replacements, root and predecessor distinct, refuse uncertain usage; draft override only if unpublished and proven unused.
+- **Acceptance & Verification Gate:** Python tests: old consumers unchanged, explicit override/rollback, predecessor compare and dependency impact, RON/JSON match; verify source remains and explicit recipient reassignment. Integrated Studio capture held pending OPS-WATCH; reuse existing evidence.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_study_equipment_browser.py tools/mcp/python/tests/test_study_equipment.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-SPATIAL-ROADS] Share typed reservation verdict across road preview and commit — [DONE] 2026-12-22
+
+Road preview and commit share one typed verdict, and soft consent is bound to the exact proposal. Rust `--lib` 3365 passed, 0 failed, 17 ignored. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 56 | **Status:** [DONE] | **Depends On:** ART-SPATIAL-CLAIMS
+- **Pickup priority:** 4
+- **Subsystem Scope:** `src/construction/driveway.rs` | **Edit Scope:** `src/construction/driveway.rs`, `src/construction/roads/input.rs`, `src/construction/corridor_link.rs`, `src/construction/preview_commit_guard.rs`, `src/construction/construction_pipeline.rs`, `src/construction/roads/placement.rs`, `src/construction/roads/popup.rs`, `src/gui/hud/sim_road_power_sheets_bevy.rs`
+- **Contract / Entry Points:** `src/construction/driveway.rs` → `pub fn reserved_by_other(`
+- **Hard Constraints (Bevy 0.20):** Adopted ART-PARITY-SPATIAL decision; read-only typed claims, matching outward vehicle endpoint only; hard even self, no through-crossing, soft explicit consent bound to exact proposal and sorted claim evidence, compare before writes; AI no inferred consent.
+- **Acceptance & Verification Gate:** Endpoint vs crossing, own courtyard rejection, soft consent accepted only when current, changed claims rollback and no cost/mutation. Player can inspect warning before committing. Integrated Studio capture held pending OPS-WATCH; reuse existing evidence.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib driveway::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-KIT-PORTS] Extend shared equipment port semantics and authoring validation — [DONE] 2026-12-22
+
+Optional port kind, direction, resource, capacity and clearance, with old kits unchanged. Rust `--lib` 3365 passed, 0 failed, 17 ignored. About 25 shipped ports label the y=0 edge South, opposite to the rotation code. Display arrows only, left unchanged. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 56 | **Status:** [DONE] | **Depends On:** ART-KIT-LINEAGE
+- **Pickup priority:** 5
+- **Subsystem Scope:** `src/construction/studio_entrance.rs` | **Edit Scope:** `src/construction/studio_entrance.rs`, `src/render/pixel_world/equipment_kits.rs`, `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/process_kits.py`, `tools/mcp/python/rust_engine_mcp/equipment_variants.py`, `tools/mcp/python/rust_engine_mcp/study_equipment_browser.py`, `tools/mcp/python/tests/test_process_kits.py`, `tools/mcp/python/tests/test_study_equipment_browser.py`, `tools/mcp/python/rust_engine_mcp/port_semantics.py`, `tools/mcp/python/tests/test_port_semantics.py`, `tools/mcp/art_pipeline_suite/equipment_library.py`
+- **Contract / Entry Points:** `src/construction/studio_entrance.rs` → `pub fn equipment_row_problems(`
+- **Hard Constraints (Bevy 0.20):** Adopted ART-KIT-CONTRACT decision; optional typed port fields, preserve legacy local axes and old geometry; no visual route implies simulation flow.
+- **Acceptance & Verification Gate:** Legacy/default kits unchanged; optional kind/facing, direction/resource, rated capacity and clearance round-trip; positive finite capacity, compatible direction/resource and geometry checks, dependency preview. Integrated Studio capture held pending OPS-WATCH; reuse existing evidence.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_process_kits.py tools/mcp/python/tests/test_study_equipment_browser.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-KIT-PINS] Round-trip pinned connector endpoints and integrated placement preview — [DONE] 2026-12-22
+
+Pinned connector ends round-trip and stale or reversed pins are refused. Rust `--lib` 3365 passed, 0 failed, 17 ignored. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 57 | **Status:** [DONE] | **Depends On:** ART-KIT-PORTS
+- **Pickup priority:** 5
+- **Subsystem Scope:** `crates/studio_package/src/bays.rs` | **Edit Scope:** `crates/studio_package/src/bays.rs`, `crates/studio_package/src/check.rs`, `src/render/pixel_world/studio_package.rs`, `src/render/pixel_world/studio_facade.rs`, `tools/mcp/python/rust_engine_mcp/study_geometry.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/python/tests/test_study_geometry.py`, `crates/studio_package/src/lib.rs`, `crates/studio_package/src/verdict.rs`, `crates/studio_package/tests/package_check.rs`, `src/construction/studio_entrance.rs`, `src/construction/building_definitions.rs`, `tools/mcp/python/rust_engine_mcp/design_study.py`, `tools/mcp/python/rust_engine_mcp/study_equipment.py`, `tools/mcp/python/rust_engine_mcp/study_instances.py`, `tools/mcp/python/rust_engine_mcp/study_export_extent.py`, `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/art_pipeline_suite/plan_canvas.py`
+- **Contract / Entry Points:** `crates/studio_package/src/bays.rs` → `pub fn from_str(`
+- **Hard Constraints (Bevy 0.20):** Adopted ART-KIT-CONTRACT decision; optional ordered pins instance_id/piece_id/port_id, legacy unpinned visual only, no simulation link; retain points/tier and reject stale/ambiguous/unsnapped/incompatible pins.
+- **Acceptance & Verification Gate:** Legacy and pinned round-trip through package/Studio; stale and reversed ports reject atomically, compare placement and connector preview, old kit unchanged. Integrated Studio capture held pending OPS-WATCH; reuse existing evidence.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_study_geometry.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [STU-KIT-FIX] Show the kit while editing and stop losing its edits — [DONE] 2026-12-22
+
+Geometry shows over the footprint, leaving asks first, drafts reopen, and clearance below a recipe rule needs confirmation. Commit `5a7c338e`. `test_kit_workspace` 6, `test_study_equipment` 30 passed. No live capture (OPS-WATCH hold).
+
+- **Track:** C | **Wave:** 58 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/equipment_library.py`, `tools/mcp/python/rust_engine_mcp/equipment_variants.py`, `tools/mcp/python/tests/test_study_equipment.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** Published kits stay immutable. Usage checks return unknown unless every plan and save was read. [Plan](plan_studio_editors_v1.md).
+- **Acceptance & Verification Gate:** Geometry stays visible over the footprint fill. Escape and Cancel ask before dropping edits. Saved drafts appear in the library and reopen with every field. Pointer hover does not repeat the placement check. A clearance below a recipe rule needs confirmation. Live capture held pending OPS-WATCH.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_study_equipment.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+## [STU-KIT-DOC] Give the kit editor a full document with drafts and undo — [DONE] 2026-12-22
+
+`kit_document.py` edits parts, ports, outlets, lights and fields with undo, redo and drafts. The source kit is byte-identical after a successor publishes. Commit `5a7c338e`. `test_kit_document` 7 passed. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 59 | **Status:** [DONE] | **Depends On:** STU-KIT-FIX
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/equipment_variants.py`, `tools/mcp/python/rust_engine_mcp/process_kits.py`, `tools/mcp/python/tests/test_study_equipment.py`, `tools/mcp/python/tests/test_process_kits.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** ART-KIT-CONTRACT stands: one paired publisher, fresh ID per publish, explicit reassignment. No new kit schema fields. [Plan](plan_studio_editors_v1.md).
+- **Acceptance & Verification Gate:** Parts, ports, outlets, lights and kit fields can be added, changed and removed with undo and redo. A draft round-trips through RON and JSON unchanged. A blank kit publishes once valid. The source kit is byte-identical after a successor publishes. Live capture held pending OPS-WATCH.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_study_equipment.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+## [STU-MAT-SAFE] Honour saved material profiles and protect hand-made textures — [DONE] 2026-12-22
+
+Saved settings drive the drawn map. Hand-made pictures are recognised by hash and kept unless confirmed. Game Test and export agree on wall finishes. Commit `6988bb7e`. `test_game_test` 27 and the affected material suites passed. Ten shipped steel and glass sets are not reproduced by today's generator, so they count as kept pictures. No live capture (OPS-WATCH hold).
+
+- **Track:** C | **Wave:** 58 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/material_profiles.py`, `tools/mcp/python/rust_engine_mcp/material_textures.py`, `tools/mcp/python/rust_engine_mcp/material_thumb_cache.py`, `tools/mcp/python/rust_engine_mcp/game_test.py`, `tools/mcp/art_pipeline_suite/material_library_widget.py`, `tools/mcp/python/tests/test_material_registry.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** One registry writer. No PNG that the generator did not write is replaced without a prompt. [Plan](plan_studio_editors_v1.md).
+- **Acceptance & Verification Gate:** Editing a built-in seed, tint or roughness changes the generated map. Hand-made PNGs survive Generate and Regenerate unless confirmed. Generation runs off the UI thread. Thumbnails refresh after an albedo change. Game Test and the export gate agree on wall finishes. Live capture held pending OPS-WATCH.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_material_registry.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+## [STU-MAT-EDITOR] Replace the old material tab with a Studio material editor — [DONE] 2026-12-22
+
+`material_library.py` and `material_workspace.py`: edit, duplicate, rename, delete and use, all with undo. One finish list for walls and equipment. Commit `b58dcca2`. `test_material_library` 13, `test_material_workspace` 6 passed. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 61 | **Status:** [DONE] | **Depends On:** STU-MAT-SAFE
+- **Subsystem Scope:** `src/render/pixel_world/equipment_kits.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/material_library_widget.py`, `tools/mcp/art_pipeline_suite/study_material_editor.py`, `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/python/rust_engine_mcp/material_profiles.py`, `tools/mcp/python/tests/test_material_registry.py`
+- **Contract / Entry Points:** `src/render/pixel_world/equipment_kits.rs` → `pub(crate) fn box_finish<`
+- **Hard Constraints (Bevy 0.20):** One profile list for walls, surfaces and equipment. Fields the engine does not read are labelled preview only. [Plan](plan_studio_editors_v1.md).
+- **Acceptance & Verification Gate:** Edit, duplicate, rename and delete an unused profile with undo. Deleting a used profile is refused with its users listed. Use material changes the draft. Wall edits survive picking another wall. A new finish appears without a restart. Live capture held pending OPS-WATCH.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_material_registry.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+## [STU-VEH-CONTRACT] Decide the vehicle document and its path into the game — [DONE] 2026-12-22
+
+Operator decision 2026-12-22: the vehicle editor edits the game's own files.
+  - **Document:** `assets/configs/vehicles/grammar/<family>.ron`. Its only Studio writer is `vehicle_document.py`.
+  - **Readers:** `load_vehicle_grammar_registry_system`, then the voxel mesher, `sprite_size_for_family`, truck and formation views.
+  - **Publish and reload:** validated, compared with the version the work started from, then replaced whole. The game loads it at start, so a restart shows it.
+  - **Invariant:** +X is forward. Shipped files had cabs and headlights at -X while the renderer drives +X first, so vehicles drove backwards. All ten are corrected and `ship_grammars_face_forward` keeps it.
+  - **Failure:** an invalid or newer file is never overwritten silently. Drafts live in `assets/staging/artist_studio/VehicleShape`.
+  - **Night:** `VehicleMeshState::NightFull` is derived from the night and full rules, so there is no new file key.
+  - **Sheets:** stay separate pictures until U-5 bakes them from the grammar. No live capture (OPS-WATCH hold).
+
+- **Track:** A | **Wave:** 59 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/presentation/vehicle_atlas.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/presentation/vehicle_atlas.rs` → `pub fn sprite_size_for_family(`
+- **Hard Constraints (Bevy 0.20):** Read-only trace. Locked decisions in the vehicle refine plan stand: no AI final art, engine reads promoted data only. [Plan](plan_studio_editors_v1.md).
+- **Acceptance & Verification Gate:** Name the owner and readers of grammar, sheets and catalog. Settle publish, revision, reload, sheet baking from grammar (U-5) and loaded trucks at night. Live capture held pending OPS-WATCH.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_atlas
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_family_spec.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene playquad
+```
+
+## [ART-PUB-RECOVER] Make failed revision writes retryable — [DONE] 2026-12-22
+
+Revisions are built in a private folder and moved in whole, with `revisions.json` last. Injected failures at the copy, folder, frontage, thumbnail, library and index steps leave every byte unchanged, and the same ID publishes on retry. Leftovers of a stopped process are replaced. A lost revision list is refused. `test_studio_publish` 22 passed. Commit `67e17d00`. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 38 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/python/tests/test_studio_publish.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py` → `fn load(dir: &Path)`
+- **Hard Constraints (Bevy 0.20):** studio_promote.py:493 creates the final directory before copying assets and updating the index. Stage privately and recover incomplete writes without deleting valid revisions or changing pinned content.
+- **Acceptance & Verification Gate:** Inject copy, manifest and index failures. Reopen the library and retry the same ID. Previous content remains readable and exactly one new revision appears after success.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_publish.py
+```
+
+## [ART-PUB-REPLACE] Validate replacement before publishing a sibling — [DONE] 2026-12-22
+
+The target is read and checked before anything is written. Missing, malformed, self and already replaced targets publish nothing. A failed retirement takes the new variant back out. `test_studio_publish` 22 passed. Commit `67e17d00`. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 39 | **Status:** [DONE] | **Depends On:** ART-PUB-RECOVER
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/studio_promote.py`, `tools/mcp/python/tests/test_studio_publish.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/studio_promote.py` → `fn load(dir: &Path)`
+- **Hard Constraints (Bevy 0.20):** publish writes the sibling before _retire_variant reads the old library. Validate distinct IDs and readable source first. Reuse recovery above across both records.
+- **Acceptance & Verification Gate:** Try missing, malformed and self targets plus a failed retirement write. No orphan sibling or self-link survives. Retry a valid pair and verify one replacement and an intact pinned original.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_publish.py
+```
+
+## [ART-DOOR-UX] Make door placement, picking and editing predictable — [DONE] 2026-12-22
+
+Faces, drag cancel, Ctrl selection and undo at three scales, plus courts, corners, pool and equipment refusals and lot resizing. `test_study_plan` 40, `test_design_lab_authoring` 19 passed. No live capture (OPS-WATCH hold).
+
+- **Track:** B | **Wave:** 4 | **Status:** [DONE] | **Depends On:** None
+- **Source pass 12-18 (unverified):** Face-aware click/hover/R cycling, full-span allocation/ghost, Ctrl-selection precedence, move/remove, drag cancel and undo. Model helpers door_module_span, door_spans and door_edit_preview. Python tests authored, not run.
+- **Subsystem Scope:** `src/construction/studio_entrance.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/plan_canvas.py`, `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/python/tests/test_study_plan.py`, `tools/mcp/python/tests/test_design_lab_authoring.py`
+- **Contract / Entry Points:** `src/construction/studio_entrance.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub fn door_approach_bays(`
+- **Hard Constraints (Bevy 0.20):** This implements local editing with the existing model, not the new road schema. Use ART-DOOR-REPRO results if available. Serialize these paths with ART-AUTHOR, SEI-YARD and PK-2; assign this slice to one worker at a time.
+- **Acceptance & Verification Gate:** Face-aware hover and full-span ghost, explicit corner-face choice, consistent keyboard/mouse selection, drag/move cancel without losing prior door; reject overlap, equipment/pool or blocked span before commit, show exact cells/reason; door style/width visible. Any exposed face is a valid physical door even if no road tie exists yet. Do not claim game compatibility until access contract lands. Check Undo/Redo, all four faces and court, rotation and resizing in focused Python tests. Trade-off: deliberate face selection costs one action but avoids silent wall switches; observe moving an industrial door around a corner without unexpected geometry change.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_entrance
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [ART-REQ] Studio Library art requests with handoff at any status — [DONE] 2026-12-22
+
+The Library lists the seed row, and its Claim, Handoff and Close buttons write that request. `test_art_request` 3 passed.
+
+- **Track:** C | **Wave:** 28 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/street_lamps.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/art_request.py`, `tools/mcp/schemas/art_request_v1.schema.json`, `tools/mcp/art_pipeline_suite/design_lab.py`, `tools/mcp/python/rust_engine_mcp/cli.py`
+- **Contract / Entry Points:** `src/render/pixel_world/street_lamps.rs`, `tools/mcp/python/rust_engine_mcp/art_request.py` → `pub fn fixture_for_lamp(`
+- **Hard Constraints (Bevy 0.20):** The running game does not write art requests. StudioTask stays the bake bus. Handoff is allowed at any status.
+- **Acceptance & Verification Gate:** Agents and debuggers file requests. Library lists them. Claim, handoff and close work. Seed row `art_street_lamp_styles` is visible on Library.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib street_lamps::
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_art_request.py -q
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+## [APS-GRAM-P3-002] Refresh stale placement examples — [DONE] 2026-12-22
+
+Missing IDs were backfilled earlier and equal a fresh generate. `test_placement_rule_backfill` 3 passed again.
+
+- **Track:** C | **Wave:** 18 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/gui/map_tile_atlas_stamp.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/gui/map_tile_atlas_stamp.rs`, `tools/mcp/python/rust_engine_mcp/assembly.py`, `tools/mcp/schemas/assembly_graph_node_v1.schema.json` → `pub fn variant_key_for_site_phase(phase: SiteConstructionPhase) -> &'static str`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** `placement_rule_id` already landed in `tools/mcp/python/rust_engine_mcp/assembly.py` and `tools/mcp/schemas/assembly_graph_node_v1.schema.json`. Inspect sample snapshots and Studio copy. Refresh only stale examples and verify IDs survive regeneration. Engine checks cover consumption only. 2026-12-16: 10 example snapshots lacked IDs on all 301 placements. `assembly.placement_rule_id` now replaces the two duplicated inline blocks. `backfill_placement_rule_ids` added only the missing field. `test_placement_rule_backfill.py` shows a backfill equals a fresh grammar generate and that no example is stale. Studio UI has no stale copy. `variant_key_switches_on_abandoned` passed. Ready for the done log once the integrator agrees.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib variant_key_switches_on_abandoned
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```

@@ -122,3 +122,44 @@ Two sequential ignored order tests in one wrapped test binary (timing only; do n
 | City 30,000 ticks | 101,224 ms | 20,482 ms | 8,391.51 ms | 10,442.55 ms | 1,638.63 ms |
 
 City total 4.94×, first 80 ticks 20.52× faster on the host; not a controlled game-frame benchmark. Same City peak concurrent 4,119, peak backlog 3,675, drain tick 445, p95 latency 419 ticks, 4,117 completed/3 cancelled; Small 259/3 and drain tick 258. Both conserve mass, no remaining inbound/reserved out. Audit now exceeds production time over the full City run; optimize audit independently if necessary. This confirms the exhaustion fast path against these workload controls, not all possible differential reason cases.
+
+## Follow-up — City geometry and Region order workload (2026-12-21)
+
+- `road_lab_scale_city_sparse_closure_motion` / `road_lab_scale_city_dense_closure_motion`: opt-in injected connected 1,024-node / 1,954-edge lattice, two crossings, distinct sparse/dense walls, sixteen cross-city route-pair probes and sixteen managed trucks on a delivery corridor. Confirmed position, total cut, reachable changed-route hold, identical reopen, conservation and crossing checks. No actual vegetation, buildings/yard collision, terrain generation, bridge physics, hydrology or rendering owner in this fixture. These are representative geometry tests, not the full 16k-node City physical scenario.
+- `road_lab_scale_region_orders`: 16,384 initial orders, 48 depots, 1,200 sites, 2,048 order vehicles, 1,200 ticks/600 host seconds ceiling. Per-tick audit through tick 80, then 32-tick checkpoints and report windows; peak backlog and drain are sampled in Region. Small/City still audit per tick. Actual counts, phase timing, process memory and fingerprint emitted; run seed 77 before other seeds and Soak. No production topology or traffic equivalence.
+- Added managed-road save/load while pending using the actual RON overlay serializer, cap-change resume, unloaded fire-delay pose and mixed exhausted-fleet reason checks. See ROADLAB-SUFFIX / ROADLAB-LEGACY-MIG wave 48 for cross-domain decisions; conservative hold remains in force until those are adopted.
+
+### Verification pass
+
+Wrapped `cargo test -p proc_A_dine01 --lib -- managed_road exhausted_pool sim_run_dump_power:: road_lab --test-threads=1`: 15 passed, 0 failed, 10 ignored. Includes actual power dump system and existing attachment fixture. Separate sparse/dense city fixtures passed (both 3 report windows, 0 parser findings); respectively 2,653 and 9,318 injected wall tiles, all 16 trucks observed on restored bridge, 160 units delivered, no residual reserved/inbound. Reports `debug_runs/sim_review/road_lab_scale/road_lab_scale_city_{sparse,dense}_closure_motion-seed77/`.
+
+Broad `cargo test -p proc_A_dine01 --lib -- economy::logistics::orders::tests systems::navigation::road_vehicles_motion --test-threads=1` found 80 passed, 4 failed, 11 ignored. Four isolated Bevy app failures traced to RD-3 adapter substituting an empty planner book when no navigation owner exists. Fixed `RoutedTravel.legs: Option<&SiteLegRouteBook>`: absent owner is unmanaged, present empty book is pending. No test-only production condition, no weakening managed route gate. Reverification required on rebuilt binary. Existing held trip still cannot progress if planner disappears.
+
+Rebuilt `cargo test -p proc_A_dine01 --lib -- economy::logistics::orders::tests systems::navigation::road_vehicles_motion sim_run_dump_power:: --test-threads=1`: 87 passed, 1 failed, 11 ignored. All four original app regressions (construction manifest, plant buffers, multi-trip completion and save/rebind) now **pass**. One new test failed at its last mistaken expectation that a pending empty planner creates a RoadTrip; earlier delivery/no-delivery/inbound assertions passed. Source gate holds the vehicle at Loading before departure, by design. Corrected test to check Loading at depot, absent active trip and reserved stock. Corrected fixture not rerun to avoid another full rebuild. No production edit after this suite. Run the exact same wrapped command on next code batch; log `debug_runs/sim_review/roadlab_region_regression_after.log`.
+
+### Region results — three isolated seeds
+
+| Seed | Host total | Production ticks | Audit | Metrics | Peak backlog (sampled) | P95 age (ticks) | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 77 | 71.467 s | 71.075 s | 0.325 s | 0.050 s | 14,748 | 394 | 18.86 |
+| 311 | 70.174 s | 69.788 s | 0.323 s | 0.046 s | 14,750 | 393 | 18.52 |
+| 901 | 72.395 s | 72.010 s | 0.321 s | 0.048 s | 14,746 | 393 | 18.44 |
+
+All three exact mass balances passed, 16,477 completed and 3 cancelled, sample drain tick 448, 16,479 peak concurrent, zero inbound/reserved remaining. Each separate report 8 windows, 0 findings (`debug_runs/sim_review/road_lab_scale/region-orders-seed{77,311,901}/`). Seed 901 used rebuilt adapter; these pure order-clock tests use WorkTravel and are unaffected by managed/unmanaged adapter. Fingerprints recorded in raw logs, not same-seed repeat proof (u64 values may round in JavaScript parsing; use raw integer to compare). Production dominates now; Soak remains deferred until candidate ranking CPU headroom is measured. No game-frame claim.
+### Allocator ranking (ROADLAB-ALLOC-RANK)
+
+Request-local heap for untouched candidates plus live rescoring for candidates with send history; integer fairness key, tie order, decay and accounting unchanged. Exhausted pool drains pending reason checks without ranking. Extracted production helper differential: 64 scenarios passed; ranking-only synthetic benchmark (16,384 candidates, 2,048 successful selections) 1.634 s to 0.061 s, identical selection sequence. Engine regression and Region seed 77 exact fingerprint replay are the acceptance gate, not this microbenchmark. Baseline raw seed 77 fingerprint: `17569412370057085809`.
+
+Acceptance passed: wrapped regression 89 passed, 0 failed, 11 ignored; corrected pending route fixture passes. Wrapped Region seed 77: 1 pass, 8 windows/0 findings, identical raw fingerprint, all outcomes above unchanged. Host 71.467 -> 6.322 s (11.30x); production 71.075 -> 5.940 s (11.97x); audit 0.319 s, metrics 0.046 s, peak process 18.32 MiB. Report `debug_runs/sim_review/road_lab_scale/region-rank-seed77/`; logs `roadlab_rank_regression.log`, `road_lab_rank_region77.log`. ROADLAB-ALLOC-RANK closed; other seeds and Soak still pending for this implementation; no live frame claim.
+
+### Astra contracts adopted — 2026-12-21
+
+ROADLAB-SUFFIX and ROADLAB-LEGACY-MIG decisions recorded on the board. Changed-route recovery requires immutable keyed per-vehicle exact-origin validation, directed segment/access provenance and current hard revisions; navigation publishes, order sim alone accepts. Unknown or ambiguous occupied span, stale result, closed edge, invalid connector or unknown old pose holds with cargo and claims. Old managed mid-leg saves without geometry use explicit unknown hold, no spatial proxy/sampling, no automatic refund or in-place recovery; player may retain held state or load a verified earlier save.
+
+Implementation order: MIG-STATE (state and safety readers atomically), MIG-UI and SUFFIX-PROVENANCE, SUFFIX-PLAN, SUFFIX-ADOPT, SUFFIX-READ. See waves 49–53; parents stay partial until scoped evidence is recorded. Core/NAV and TEST-FORT closed on three full 3351-pass runs; reuse that evidence. No runtime code changed in this decision pass. OPS-WATCH still holds all live captures.
+
+### Legacy migration and exact-position suffix implementation — 2026-12-22
+
+All six implementation scopes landed; MIG-STATE moved to done. The corrected scheduled 16/64 distinct-origin test passes with equal-count topology replacement, legal continuation from occupied open span, bounded movement and complete cargo/ledger delivery. Occupied-closed control holds, proxy continuity stays within 0.01 m, original geometry resumes. Legacy RON normalization, stale-key/clearance refusal, exact first pose, cumulative distance and save/load unit tests pass. All road and UI tests pass in full regression 2 (`debug_runs/sim_review/road_suffix_full_regression_2.log`: 3356 pass, 1 unrelated voxel env failure, 17 ignored; voxel serial pair 2/2 `road_suffix_voxel_env_isolated.log`). Full regression 1 had 3356 pass, new fleet fixture failed because speed caps made all positions identical; corrected setup in round 2. No live capture, no full-suite green claim.
+
+Remaining: explicit authored connector ambiguity/access revision changes and provenanceless prior route, repeated reroute/pause/multiple due ticks, direct post-suffix proxy and damage/read checks, measured planner work and large-city scaling, actual UI/live after OPS-WATCH clearance. TEST-VOXEL-ENV records unrelated concurrent environment test failure.
