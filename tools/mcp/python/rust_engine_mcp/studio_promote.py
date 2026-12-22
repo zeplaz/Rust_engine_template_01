@@ -10,6 +10,7 @@ import argparse
 import datetime as _dt
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -179,16 +180,31 @@ def install(export: str | Path, catalog_id: str, variant: str | None = None,
     return result["package"], result["studio_tags"]
 
 
-def _rename(source: Path, destination: Path, attempts: int = 5) -> None:
-    """Atomic folder move. Windows scanners briefly lock fresh files, so retry a few times."""
+def _rename(source: Path, destination: Path, attempts: int = 5, move=os.rename) -> None:
+    """Atomic move. Windows scanners briefly lock fresh files, so retry a few times."""
     for attempt in range(attempts):
         try:
-            source.rename(destination)
+            move(source, destination)
             return
         except PermissionError:
             if attempt == attempts - 1:
                 raise
             time.sleep(0.05 * (attempt + 1))
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    """Swap in new content whole. A failed write leaves the old file as it was."""
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}_", delete=False) as handle:
+        staged = Path(handle.name)
+    try:
+        staged.write_bytes(data)
+        _rename(staged, path, move=os.replace)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _json_bytes(value) -> bytes:
+    return json.dumps(value, indent=2).encode("utf-8")
 
 
 def _catalog_tiles(row_path: Path):
@@ -339,7 +355,7 @@ def read_revisions(package_id: str) -> list[dict]:
 def write_revisions(package_id: str, rows: list[dict]) -> None:
     folder = package_path(package_id)
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "revisions.json").write_text(json.dumps({"revisions": rows}, indent=2), encoding="utf-8")
+    _replace_file(folder / "revisions.json", _json_bytes({"revisions": rows}))
 
 
 def _published_at(now=None) -> str:
@@ -459,31 +475,79 @@ def _migrate_flat(package_id: str, *, now=None) -> bool:
     The migrated revision is profile ``p1`` (PAR-PIN rule 5). ``frontage.json`` stays at the root.
     """
     pkg = package_path(package_id)
-    if not pkg.is_dir():
-        return False
-    if any(child.name.startswith("rev_") for child in pkg.iterdir()):
-        return False
     layout_path = pkg / "building_bays.json"
     if not layout_path.is_file():
         return False
+    flat = [pkg / name for name in REVISION_FILES if (pkg / name).is_file()]
+    rev = pkg / "rev_1"
+    if read_revisions(package_id):
+        # An earlier migration finished except for clearing the root copies.
+        for path in flat:
+            if (rev / path.name).is_file() and (rev / path.name).read_bytes() == path.read_bytes():
+                path.unlink()
+        return False
     layout = json.loads(layout_path.read_text(encoding="utf-8"))
     profile = profile_document(layout, catalog_tag_shares(layout))
-    rev = pkg / "rev_1"
-    rev.mkdir()
-    for name in REVISION_FILES:
-        source = pkg / name
-        if source.is_file():
-            source.rename(rev / name)
-    (rev / "sim_profile.json").write_bytes(canonical_json(profile))
-    sha256 = revision_hash(rev)
-    (rev / "manifest.json").write_text(
-        json.dumps(_manifest(package_id, 1, sha256, "", "", dict(DEFAULT_RIGHTS)), indent=2),
-        encoding="utf-8")
-    rows = read_revisions(package_id)
-    rows.append(dict(revision=1, sha256=sha256, profile="p1", profile_sha256=profile_sha256(profile),
-                     status="published", reason="", fix_revision=None, published_at=_published_at(now)))
-    write_revisions(package_id, rows)
+    with _staging() as stage:
+        staged = stage / "rev_1"
+        staged.mkdir()
+        for path in flat:
+            shutil.copyfile(path, staged / path.name)
+        (staged / "sim_profile.json").write_bytes(canonical_json(profile))
+        sha256 = revision_hash(staged)
+        (staged / "manifest.json").write_bytes(
+            _json_bytes(_manifest(package_id, 1, sha256, "", "", dict(DEFAULT_RIGHTS))))
+        row = dict(revision=1, sha256=sha256, profile="p1", profile_sha256=profile_sha256(profile),
+                   status="published", reason="", fix_revision=None, published_at=_published_at(now))
+        _install_revision(stage, pkg, staged, {"revisions.json": _json_bytes({"revisions": [row]})})
+    for path in flat:
+        path.unlink()
     return True
+
+
+def _staging():
+    """A private folder beside the packages. The game never scans it, and it goes away on exit."""
+    parent = repo_root() / STUDIO_PACKAGES
+    parent.mkdir(parents=True, exist_ok=True)
+    return _Staging(parent)
+
+
+class _Staging(tempfile.TemporaryDirectory):
+    def __init__(self, parent: Path):
+        super().__init__(prefix=".publish_", dir=parent, ignore_cleanup_errors=True)
+
+    def __enter__(self) -> Path:
+        return Path(self.name)
+
+
+def _incomplete(pkg: Path) -> bool:
+    """A package folder an interrupted first publish left behind: nothing in it was ever listed."""
+    return pkg.is_dir() and not any((pkg / name).exists() for name in
+                                    ("revisions.json", "library.json", "building_bays.json"))
+
+
+def _install_revision(stage: Path, pkg: Path, rev: Path, files: dict[str, bytes]) -> None:
+    """Put a finished revision folder and the package's root files in place, or change nothing.
+
+    ``revisions.json`` goes last: until it lists the revision, the folder is an interrupted write that
+    the next publish of the same number replaces.
+    """
+    target = pkg / rev.name
+    before = {name: (pkg / name).read_bytes() if (pkg / name).is_file() else None for name in files}
+    if target.exists():
+        _rename(target, stage / f"interrupted_{rev.name}")
+    _rename(rev, target)
+    try:
+        for name in sorted(files, key=lambda name: name == "revisions.json"):
+            _replace_file(pkg / name, files[name])
+    except BaseException:
+        for name, old in before.items():
+            if old is None:
+                (pkg / name).unlink(missing_ok=True)
+            elif (pkg / name).read_bytes() != old:
+                _replace_file(pkg / name, old)
+        _rename(target, stage / f"failed_{rev.name}")
+        raise
 
 
 def _existing_footprint(package_id):
@@ -518,66 +582,109 @@ def _check_footprint(package_id, extent) -> None:
 
 def _write_revision(data, catalog_id, package_id, revision, parent_sha256, author, rights, now,
                     *, design_id="", forked_from=None, display_name=""):
-    """Write ``rev_<revision>/`` (manifest, package files, ``sim_profile.json``), then update the
-    variant-level ``revisions.json``, ``frontage.json``, ``library.json`` and thumbnail. An existing
+    """Write ``rev_<revision>/`` (manifest, package files, ``sim_profile.json``) and the variant-level
+    ``revisions.json``, ``frontage.json``, ``library.json`` and thumbnail.
+
+    Everything is built in a private folder first. A new package arrives in one move, and a failed
+    write to an existing one is rolled back, so the same revision can be published again. A listed
     revision folder is never edited (PAR-REV rule 2)."""
     layout = data["layout"]
     pkg = package_path(package_id)
-    pkg.mkdir(parents=True, exist_ok=True)
-    rev = pkg / f"rev_{revision}"
-    if rev.exists():
-        raise FileExistsError(f"Revision folder already exists at {rev}")
-    rev.mkdir()
-    for path in data["files"]:
-        shutil.copyfile(path, rev / path.name)
-    (rev / data["layout_name"]).write_text(json.dumps(layout, indent=2), encoding="utf-8")
-    profile = profile_document(layout, data["shares"])
-    (rev / "sim_profile.json").write_bytes(canonical_json(profile))
-    sha256 = revision_hash(rev)
-    manifest = _manifest(package_id, revision, sha256, parent_sha256, author,
-                         dict(rights) if rights else dict(DEFAULT_RIGHTS))
-    (rev / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    # Construction reads frontage.json at the package root (studio_entrance.rs), never inside rev.
-    write_frontage(layout, pkg)
-    phash = profile_sha256(profile)
     rows = read_revisions(package_id)
-    profile_number = _next_profile(rows, phash)
-    rows.append(dict(revision=revision, sha256=sha256, profile=profile_number, profile_sha256=phash,
-                     status="published", reason="", fix_revision=None, published_at=_published_at(now)))
-    write_revisions(package_id, rows)
-    if data["variant"] is not None:
-        _write_thumbnail(data["albedo"], pkg)
-        library = _variant_library(data["extent"], package_id, catalog_id, display_name, layout,
-                                   data["placement"])
-        existing = {}
-        lib_path = pkg / "library.json"
-        if lib_path.is_file():
-            existing = json.loads(lib_path.read_text(encoding="utf-8"))
-        library.update(
-            revision=revision,
-            design_id=design_id or existing.get("design_id") or "",
-            forked_from=(forked_from if forked_from is not None else existing.get("forked_from")) or "",
-            published_at=_published_at(now),
-        )
-        # Preserve a retirement: publishing a new revision of a retired variant must not silently
-        # un-retire it (PAR-REV rule 5 / CAT-9-SIBLING `retired` -> `replaced_by`).
-        for key in ("retired", "replaced_by"):
-            if key in existing:
-                library[key] = existing[key]
-        lib_path.write_text(json.dumps(library, indent=2), encoding="utf-8")
+    if _find_row(rows, revision) is not None:
+        raise FileExistsError(f"Revision {revision} of {package_id} is already published")
+    if not rows and not _incomplete(pkg) and pkg.exists():
+        raise ValueError(f"{package_id} has no readable revision list, so nothing was published")
+    with _staging() as stage:
+        root = stage / package_id
+        rev = root / f"rev_{revision}"
+        rev.mkdir(parents=True)
+        for path in data["files"]:
+            shutil.copyfile(path, rev / path.name)
+        (rev / data["layout_name"]).write_text(json.dumps(layout, indent=2), encoding="utf-8")
+        profile = profile_document(layout, data["shares"])
+        (rev / "sim_profile.json").write_bytes(canonical_json(profile))
+        sha256 = revision_hash(rev)
+        manifest = _manifest(package_id, revision, sha256, parent_sha256, author,
+                             dict(rights) if rights else dict(DEFAULT_RIGHTS))
+        (rev / "manifest.json").write_bytes(_json_bytes(manifest))
+        # Construction reads frontage.json at the package root (studio_entrance.rs), never inside rev.
+        write_frontage(layout, root)
+        phash = profile_sha256(profile)
+        profile_number = _next_profile(rows, phash)
+        rows.append(dict(revision=revision, sha256=sha256, profile=profile_number, profile_sha256=phash,
+                         status="published", reason="", fix_revision=None, published_at=_published_at(now)))
+        (root / "revisions.json").write_bytes(_json_bytes({"revisions": rows}))
+        if data["variant"] is not None:
+            _write_thumbnail(data["albedo"], root)
+            library = _variant_library(data["extent"], package_id, catalog_id, display_name, layout,
+                                       data["placement"])
+            existing = {}
+            lib_path = pkg / "library.json"
+            if lib_path.is_file():
+                existing = json.loads(lib_path.read_text(encoding="utf-8"))
+            library.update(
+                revision=revision,
+                design_id=design_id or existing.get("design_id") or "",
+                forked_from=(forked_from if forked_from is not None else existing.get("forked_from")) or "",
+                published_at=_published_at(now),
+            )
+            # Preserve a retirement: publishing a new revision of a retired variant must not silently
+            # un-retire it (PAR-REV rule 5 / CAT-9-SIBLING `retired` -> `replaced_by`).
+            for key in ("retired", "replaced_by"):
+                if key in existing:
+                    library[key] = existing[key]
+            (root / "library.json").write_bytes(_json_bytes(library))
+        if len(rows) == 1:
+            if pkg.exists():
+                _rename(pkg, stage / "interrupted_package")
+            _rename(root, pkg)
+        else:
+            _install_revision(stage, pkg, rev, {p.name: p.read_bytes() for p in root.iterdir() if p.is_file()})
     return dict(package=package_id, revision=revision, sha256=sha256, profile=profile_number,
                 profile_sha256=phash)
 
 
+def _replaceable(old_id: str, new_id: str) -> dict:
+    """The library record ``new_id`` may retire. Raises before anything is written."""
+    if old_id == new_id:
+        raise ValueError(f"{old_id} cannot replace itself")
+    path = package_path(old_id) / "library.json"
+    if not path.is_file():
+        raise ValueError(f"No library record for {old_id} to retire")
+    try:
+        library = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(library, dict):
+            raise ValueError("not a record")
+    except ValueError as error:
+        raise ValueError(f"The library record of {old_id} cannot be read: {error}") from error
+    if library.get("replaced_by") not in (None, "", new_id):
+        raise ValueError(f"{old_id} was already replaced by {library['replaced_by']}")
+    if not read_revisions(old_id):
+        raise ValueError(f"{old_id} has no published revision to replace")
+    return library
+
+
 def _retire_variant(old_id: str, new_id: str) -> None:
     """Mark an old variant ``retired`` with ``replaced_by`` (PAR-REV rule 5)."""
-    lib_path = package_path(old_id) / "library.json"
-    if not lib_path.is_file():
-        raise ValueError(f"No library record for {old_id} to retire")
-    library = json.loads(lib_path.read_text(encoding="utf-8"))
-    library["retired"] = True
-    library["replaced_by"] = new_id
-    lib_path.write_text(json.dumps(library, indent=2), encoding="utf-8")
+    library = _replaceable(old_id, new_id)
+    library.update(retired=True, replaced_by=new_id)
+    _replace_file(package_path(old_id) / "library.json", _json_bytes(library))
+
+
+def _finish_replacement(package_id: str, old_id: str, data) -> dict | None:
+    """The result when an interrupted replacement already published this very design, else None."""
+    rows = read_revisions(package_id)
+    rev = package_path(package_id) / "rev_1"
+    if len(rows) != 1 or _replaceable(old_id, package_id).get("retired") or not rev.is_dir():
+        return None
+    wanted = {path.name: path.read_bytes() for path in data["files"]}
+    wanted[data["layout_name"]] = json.dumps(data["layout"], indent=2).encode("utf-8")
+    same = all((rev / name).is_file() and (rev / name).read_bytes().replace(b"\r\n", b"\n")
+               == raw.replace(b"\r\n", b"\n") for name, raw in wanted.items())
+    row = rows[0]
+    return dict(package=package_id, revision=1, sha256=row["sha256"], profile=row["profile"],
+                profile_sha256=row["profile_sha256"]) if same else None
 
 
 def publish(export, catalog_id, *, mode="revision", variant=None, replace=None, display_name="",
@@ -603,25 +710,37 @@ def publish(export, catalog_id, *, mode="revision", variant=None, replace=None, 
     package_id = catalog_id if variant is None else f"{catalog_id}.{variant}"
     if variant is not None:
         _variant_id_ok(package_id, variant, catalog_id)
+    old_id = f"{catalog_id}.{replace}" if mode == "replace" else None
+    if old_id:
+        _replaceable(old_id, package_id)
+    result = None
     if mode in ("variant", "replace"):
-        if package_path(package_id).exists():
-            raise FileExistsError(f"Studio package already exists at {package_path(package_id)}")
-        revision, parent_sha256, retired = 1, "", None
+        if package_path(package_id).exists() and not _incomplete(package_path(package_id)):
+            result = _finish_replacement(package_id, old_id, data) if old_id else None
+            if result is None:
+                raise FileExistsError(f"Studio package already exists at {package_path(package_id)}")
+        revision, parent_sha256 = 1, ""
     else:
         if not package_path(package_id).exists():
             raise ValueError(f"No existing package {package_id} to revise")
-        _migrate_flat(package_id, now=now)
         _check_footprint(package_id, data["extent"])
+        _migrate_flat(package_id, now=now)
         rows = read_revisions(package_id)
         revision = _next_revision(rows)
         parent_sha256 = _newest_published_sha256(rows)
-        retired = None
 
-    result = _write_revision(data, catalog_id, package_id, revision, parent_sha256, author, rights,
-                             now, design_id=design_id, forked_from=forked_from, display_name=display_name)
-    if mode == "replace":
-        old_id = f"{catalog_id}.{replace}"
-        _retire_variant(old_id, package_id)
+    written = result is None
+    if written:
+        result = _write_revision(data, catalog_id, package_id, revision, parent_sha256, author, rights,
+                                 now, design_id=design_id, forked_from=forked_from, display_name=display_name)
+    if old_id:
+        try:
+            _retire_variant(old_id, package_id)
+        except BaseException:
+            if written:  # Take the new variant back out, so no sibling exists without its link.
+                with _staging() as stage:
+                    _rename(package_path(package_id), stage / package_id)
+            raise
         result["retired"] = old_id
     return result
 

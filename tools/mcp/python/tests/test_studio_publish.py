@@ -215,3 +215,123 @@ def test_sim_profile_bytes_are_canonical(tmp_path, monkeypatch):
     shuffled = dict(reversed(list(profile.items())))
     assert studio_promote.canonical_json(shuffled) == written
     assert studio_promote.profile_sha256(profile) == studio_promote.profile_sha256(shuffled)
+
+
+def _tree(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def _fail_on(monkeypatch, name, number=1):
+    """Make the ``number``-th placement of ``name`` fail, as a full disk or a locked file would."""
+    real, seen = studio_promote._rename, []
+
+    def rename(source, destination, *args, **kwargs):
+        if destination.name == name:
+            seen.append(destination)
+            if len(seen) == number:
+                raise OSError(f"cannot write {name}")
+        return real(source, destination, *args, **kwargs)
+
+    monkeypatch.setattr(studio_promote, "_rename", rename)
+    return lambda: monkeypatch.setattr(studio_promote, "_rename", real)
+
+
+@pytest.mark.parametrize("name", ["rev_2", "frontage.json", "thumbnail.png", "library.json", "revisions.json", "copy"])
+def test_a_failed_revision_changes_nothing_and_can_be_retried(tmp_path, monkeypatch, name):
+    _catalog(tmp_path, monkeypatch)
+    studio_promote.publish(_export(tmp_path, "study_1", _block()), "new_building", mode="variant", variant="alpha")
+    pkg = _package(tmp_path, "new_building.alpha")
+    before = _tree(pkg)
+    second = _export(tmp_path, "study_2", _block(), albedo_color=(10, 20, 30))
+    if name == "copy":
+        real = studio_promote.shutil.copyfile
+        monkeypatch.setattr(studio_promote.shutil, "copyfile", lambda *_a: (_ for _ in ()).throw(OSError("disk full")))
+        repair = lambda: monkeypatch.setattr(studio_promote.shutil, "copyfile", real)
+    else:
+        repair = _fail_on(monkeypatch, name)
+    with pytest.raises(OSError):
+        studio_promote.publish(second, "new_building", mode="revision", variant="alpha")
+    assert _tree(pkg) == before and [p.name for p in pkg.parent.iterdir()] == [pkg.name]
+    repair()
+    assert studio_promote.publish(second, "new_building", mode="revision", variant="alpha")["revision"] == 2
+    after = _tree(pkg)
+    assert {k: v for k, v in after.items() if k.startswith("rev_1/")} == {
+        k: v for k, v in before.items() if k.startswith("rev_1/")}
+    assert [r["revision"] for r in _revisions(tmp_path, "new_building.alpha")] == [1, 2]
+
+
+def test_leftovers_of_a_stopped_publish_are_replaced(tmp_path, monkeypatch):
+    """A process that dies cannot roll back. Neither an unlisted folder nor a bare package blocks a retry."""
+    _catalog(tmp_path, monkeypatch)
+    source = _export(tmp_path, "study_1", _block())
+    pkg = _package(tmp_path, "new_building.alpha")
+    (pkg / "rev_1").mkdir(parents=True)
+    (pkg / "rev_1/albedo.png").write_bytes(b"half")
+    studio_promote.publish(source, "new_building", mode="variant", variant="alpha")
+    (pkg / "rev_2").mkdir()
+    (pkg / "rev_2/albedo.png").write_bytes(b"half")
+    studio_promote.publish(source, "new_building", mode="revision", variant="alpha")
+    for n, row in enumerate(_revisions(tmp_path, "new_building.alpha"), 1):
+        assert row["revision"] == n and studio_promote.revision_hash(pkg / f"rev_{n}") == row["sha256"]
+
+
+def test_a_lost_revision_list_is_refused_not_overwritten(tmp_path, monkeypatch):
+    _catalog(tmp_path, monkeypatch)
+    source = _export(tmp_path, "study_1", _block())
+    studio_promote.publish(source, "new_building", mode="variant", variant="alpha")
+    pkg = _package(tmp_path, "new_building.alpha")
+    (pkg / "revisions.json").unlink()
+    before = _tree(pkg)
+    with pytest.raises(ValueError, match="revision list"):
+        studio_promote.publish(source, "new_building", mode="revision", variant="alpha")
+    assert _tree(pkg) == before
+
+
+def test_a_bad_replacement_target_publishes_nothing(tmp_path, monkeypatch):
+    _catalog(tmp_path, monkeypatch)
+    source = _export(tmp_path, "study_1", _block())
+    for name in ("alpha", "broken"):
+        studio_promote.publish(source, "new_building", mode="variant", variant=name)
+    (_package(tmp_path, "new_building.broken") / "library.json").write_text("[", encoding="utf-8")
+    parent = _package(tmp_path, "x").parent
+    before = _tree(parent)
+    for variant, target, text in (("beta", "missing", "No library record"), ("beta", "broken", "cannot be read"),
+                                  ("beta", "beta", "itself"), ("alpha", "alpha", "itself")):
+        with pytest.raises(ValueError, match=text):
+            studio_promote.publish(source, "new_building", mode="replace", variant=variant, replace=target)
+        assert _tree(parent) == before
+
+
+def test_a_failed_retirement_takes_the_new_variant_back(tmp_path, monkeypatch):
+    _catalog(tmp_path, monkeypatch)
+    source = _export(tmp_path, "study_1", _block())
+    studio_promote.publish(source, "new_building", mode="variant", variant="alpha")
+    old = _package(tmp_path, "new_building.alpha")
+    before = _tree(old)
+    # A new package arrives whole, so the first single library.json placed is the retirement.
+    repair = _fail_on(monkeypatch, "library.json")
+    args = dict(mode="replace", variant="beta", replace="alpha")
+    with pytest.raises(OSError):
+        studio_promote.publish(source, "new_building", **args)
+    assert _tree(old) == before and not _package(tmp_path, "new_building.beta").exists()
+    repair()
+    studio_promote.publish(source, "new_building", **args)
+    after = _tree(old)
+    assert json.loads(after.pop("library.json"))["replaced_by"] == "new_building.beta"
+    before.pop("library.json")
+    assert after == before
+    with pytest.raises(ValueError, match="already replaced"):
+        studio_promote.publish(source, "new_building", mode="replace", variant="gamma", replace="alpha")
+
+
+def test_a_replacement_stopped_before_retirement_finishes_on_retry(tmp_path, monkeypatch):
+    _catalog(tmp_path, monkeypatch)
+    source = _export(tmp_path, "study_1", _block())
+    studio_promote.publish(source, "new_building", mode="variant", variant="alpha")
+    studio_promote.publish(source, "new_building", mode="variant", variant="beta")
+    result = studio_promote.publish(source, "new_building", mode="replace", variant="beta", replace="alpha")
+    assert result["revision"] == 1 and result["retired"] == "new_building.alpha"
+    other = _export(tmp_path, "study_2", _block(), albedo_color=(1, 2, 3))
+    studio_promote.publish(source, "new_building", mode="variant", variant="gamma")
+    with pytest.raises(FileExistsError):
+        studio_promote.publish(other, "new_building", mode="replace", variant="gamma", replace="beta")
