@@ -24,7 +24,7 @@ pub use mover_grid::{MoverSpatialGrid, NavTileIndex};
 pub use nav::*;
 pub use potental_feild_nav::*;
 pub use road_vehicles_motion::{
-    advance_truck_draw_fraction_system, filter_vehicle_steering_output, fraction_nearest_on_polyline,
+    advance_truck_draw_fraction_system, eased_heading, filter_vehicle_steering_output, fraction_nearest_on_polyline,
     offroad_route, plan_site_leg_routes_system, plan_truck_tile_waypoints, point_along_polyline,
     polyline_length, smooth_vehicle_tile_path, sync_truck_motion_waypoints_system, truck_leg_key,
     LogisticsGridPathScratch, RoadVehicleKinematics, TruckLegPlanner, TruckMotionLeg,

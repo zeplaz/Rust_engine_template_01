@@ -15,7 +15,7 @@ use crate::presentation::vehicle_atlas::{
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::systems::navigation::{
-    point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
+    eased_heading, point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
 };
 
 /// Sideways distance (metres) of a moving truck from its route centre line: right-hand lane.
@@ -37,7 +37,8 @@ struct Placed {
     at: Vec2,
     heading: Vec2,
     is_rail: bool,
-    /// Confirmed managed road poses must survive presentation spacing unchanged.
+    /// Confirmed managed road trips are spaced by the sim (one truck at a time out of a site);
+    /// drawing must not push them back along the road, or they would jump on arrival.
     confirmed: bool,
     /// Moving on a leg: (leg key, metres along `route`).
     along: Option<(u64, f32)>,
@@ -167,6 +168,12 @@ fn phase_to_visual(phase: &VehiclePhase) -> VisualActionPhase {
     }
 }
 
+/// Where a truck off the road stands: its site, or the spot it stopped at when that site vanished.
+fn standing_xz(v: &crate::economy::logistics::orders::Vehicle, registry: &LogisticsSiteRegistry) -> Option<Vec2> {
+    let site = site_xz(registry, v.at)?;
+    Some(v.stands_away_from(site.to_array()).map_or(site, Vec2::from_array))
+}
+
 fn truck_world_xz(
     v: &crate::economy::logistics::orders::Vehicle,
     registry: &LogisticsSiteRegistry,
@@ -176,7 +183,7 @@ fn truck_world_xz(
         let p = trip.confirmed_pose_m();
         return Some(Vec2::new(p[0], p[1]));
     }
-    let at = site_xz(registry, v.at)?;
+    let at = standing_xz(v, registry)?;
     match &v.phase {
         VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_) => Some(at),
         VehiclePhase::ToPickup(leg) => {
@@ -315,7 +322,7 @@ pub fn sync_truck_presentation(
                 let on_leg = nav_driven
                     .then(|| {
                         (leg.leg_key == truck_leg_key(v) && wp.points.len() >= 2)
-                            .then_some(leg.draw_fraction)
+                            .then_some(if v.road_trip.is_some() { leg.shown_fraction } else { leg.draw_fraction })
                     })
                     .flatten();
                 let driven = on_leg.and_then(|f| point_along_polyline(&wp.points, f));
@@ -327,10 +334,14 @@ pub fn sync_truck_presentation(
                 let confirmed = v.road_trip.as_ref();
                 let (pos, heading) = confirmed.map(|trip| {
                     let route: Vec<Vec2> = trip.points_m.iter().map(|p| Vec2::new(p[0], p[1])).collect();
-                    let heading = point_along_polyline(&route, trip.fraction()).map_or(Vec2::ZERO, |(_, h)| h);
-                    (xz, heading)
+                    // Drawn between sim steps on the same line; the bare confirmed place until the
+                    // proxy has taken up this trip's route.
+                    match driven.filter(|_| wp.points == route) {
+                        Some((at, _)) => (at, eased_heading(&route, leg.shown_fraction)),
+                        None => (xz, eased_heading(&route, trip.fraction())),
+                    }
                 }).or(driven).unwrap_or_else(|| {
-                    let at = site_xz(&registry, v.at).unwrap_or(xz);
+                    let at = standing_xz(v, &registry).unwrap_or(xz);
                     let parked = if nav_driven { at } else { parked_xz(at, &wp.points) };
                     (parked, Vec2::ZERO)
                 });
@@ -437,7 +448,7 @@ pub fn sync_truck_presentation(
     space_out(&mut placed);
     for p in placed {
         let Ok((_, mut tf, ..)) = q.get_mut(p.entity) else { continue };
-        let lane = if p.confirmed || p.is_rail || p.along.is_none() {
+        let lane = if p.is_rail || (p.along.is_none() && !p.confirmed) {
             Vec2::ZERO
         } else {
             Vec2::new(p.heading.y, -p.heading.x) * TRUCK_LANE_OFFSET_M
@@ -492,7 +503,8 @@ pub fn park_trucks_in_yard_bays(
     let mut standing: HashMap<SiteId, Vec<VehicleId>> = HashMap::new();
     for (id, v) in &sim.sim.vehicles {
         let parked = matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_));
-        if parked && !v.mode.is_rail() {
+        let away = site_xz(&registry, v.at).is_some_and(|m| v.stands_away_from(m.to_array()).is_some());
+        if parked && !away && !v.mode.is_rail() {
             standing.entry(v.at).or_default().push(*id);
         }
     }

@@ -567,7 +567,7 @@ def _sections(dump: dict | None) -> str:
 _SCENES = {
     "Weather": "weather", "Fire": "fire", "Atmosphere": "atmosphere", "Visual": "visual",
     "VfxSandbox": "sandbox", "City": "city", "BuildReadability": "buildread", "StudioPlot": "studio",
-    "PlayQuad": "playquad", "DamFlood": "dam", "WaterLab": "waterlab", "BigMap": "bigmap",
+    "PlayQuad": "playquad", "DamFlood": "dam", "WaterLab": "waterlab", "RoadLab": "roads", "BigMap": "bigmap",
     "HugeMap": "hugemap", "Vfx": "vfx", "SubFx": "subfx",
 }
 _RULES = {

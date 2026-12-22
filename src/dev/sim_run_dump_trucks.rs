@@ -20,9 +20,9 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 /// Sim steps between samples.
 const SAMPLE_EVERY_STEPS: u64 = 2;
 /// Samples kept per truck (oldest dropped).
-const SAMPLES_KEPT: usize = 900;
+const SAMPLES_KEPT: usize = 5_000;
 /// Trucks tracked (lowest vehicle ids).
-const TRUCKS_TRACKED: usize = 8;
+const TRUCKS_TRACKED: usize = 32;
 
 /// Per-truck samples: `[tick, x_tiles, z_tiles, draw_f, order_f, leg_total, route_m, version, phase]`.
 #[derive(Resource, Debug, Default)]
@@ -93,10 +93,12 @@ pub fn dump_truck_track_section(arm: Res<SimDumpArm>, s: Res<TruckTrackDumpSerie
     );
 }
 
-/// Writes the `truck_stuck` section: the stuck-truck watchdog's ladder counts and recent rungs.
+/// Writes the `truck_stuck` section: the stuck-truck watchdog's ladder counts and recent rungs, and
+/// every truck held by its road trip with the reason and the stretch it stands on.
 pub fn dump_truck_stuck_section(
     arm: Res<SimDumpArm>,
     book: Option<Res<crate::economy::logistics::orders::stuck_watchdog::TruckStuckBook>>,
+    sim: Option<Res<LogisticsOrderSimRes>>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -105,6 +107,16 @@ pub fn dump_truck_stuck_section(
     let Some(book) = book else {
         return;
     };
+    let tm = TILE_METRES_GAMEPLAY.max(1e-3);
+    let held: Vec<Value> = sim.iter().flat_map(|s| s.sim.vehicles.values()).filter_map(|v| {
+        let trip = v.road_trip.as_ref().filter(|t| t.is_held())?;
+        let p = trip.confirmed_pose_m();
+        Some(json!({
+            "id": v.id.0, "from": trip.pair().0.0, "to": trip.pair().1.0, "tile": [p[0] / tm, p[1] / tm],
+            "reason": trip.hold_reason.map_or("waiting for a route", |r| r.label()),
+            "span": trip.provenance.get(trip.segment).map(|s| format!("{s:?}")),
+        }))
+    }).collect();
     dump.put_value(
         "truck_stuck",
         json!({
@@ -113,6 +125,7 @@ pub fn dump_truck_stuck_section(
             "reseats": book.reseats,
             "recalls": book.recalls,
             "reseat_failed": book.reseat_failed,
+            "held": held,
             "events": book.events.iter().map(|(t, v, r)| json!([t, v.0, r.label()])).collect::<Vec<_>>(),
         }),
     );

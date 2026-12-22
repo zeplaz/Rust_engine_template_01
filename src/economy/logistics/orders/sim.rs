@@ -196,9 +196,18 @@ const UNREACHABLE_RETRY_TICKS: u32 = 30;
 /// bridge parks every truck of a class at its source for good and starves reachable orders.
 pub const NO_ROUTE_GIVE_UP: u16 = 10;
 
+/// A truck this close (m) to the start of a planned leg takes the leg from its start.
+const LEG_START_SNAP_M: f32 = 4.0;
+/// Longest wait (ticks) one truck ahead costs, however slow the ground.
+const ROAD_EXIT_WAIT_MAX_TICKS: u32 = 4;
+
 /// Tunables. Defaults assume one sim tick per simulated second.
 fn default_rail_headway_ticks() -> u32 {
     60
+}
+
+fn default_road_exit_gap_m() -> f32 {
+    13.0
 }
 
 fn default_priority_reserve_vehicles() -> u32 {
@@ -222,6 +231,10 @@ pub struct SimConfig {
     /// same track (block headway).
     #[serde(default = "default_rail_headway_ticks")]
     pub rail_headway_ticks: u32,
+    /// Road a truck leaves between itself and the next one out of the same site (m): its length
+    /// plus a gap. 0 = trucks may leave together.
+    #[serde(default = "default_road_exit_gap_m")]
+    pub road_exit_gap_m: f32,
     /// Free vehicles per owner that orders below `High` may not take while one of the owner's
     /// `High`+ orders feeds a sink that is short (fronts): a truck is free the moment the front
     /// needs it, instead of after a long construction haul ends.
@@ -243,6 +256,7 @@ impl Default for SimConfig {
             starving_bonus: 120,
             keep_finished_ticks: 600,
             rail_headway_ticks: default_rail_headway_ticks(),
+            road_exit_gap_m: default_road_exit_gap_m(),
             priority_reserve_vehicles: default_priority_reserve_vehicles(),
             max_events: 64,
         }
@@ -434,6 +448,10 @@ pub struct LogisticsOrderSim {
     /// RL-2: block occupancy, rebuilt each tick from where the trains are. Not persisted.
     #[serde(skip)]
     pub rail_board: crate::economy::logistics::rail_dispatch::RailBoard,
+    /// First tick at which the next truck may pull out of a site: trucks loaded together leave
+    /// one after another instead of driving the whole way inside each other. Not persisted.
+    #[serde(skip)]
+    road_exit_free: BTreeMap<SiteId, Tick>,
     next_order: u32,
     next_vehicle: u32,
 }
@@ -708,6 +726,7 @@ impl LogisticsOrderSim {
                         signal_hold: false,
                         no_route_retries: 0,
                         road_trip: None,
+                        stands_m: None,
                         unknown_legacy_held: false,
                     },
                 );
@@ -966,7 +985,7 @@ impl LogisticsOrderSim {
         };
         let was_loading = matches!(v.phase, VehiclePhase::Loading(_));
         v.phase = VehiclePhase::Idle;
-        v.road_trip = None;
+        v.stop_trip();
         if was_loading {
             // Loading is the pickup site; the deadhead leg already finished.
             v.at = a.source;
@@ -1053,6 +1072,7 @@ impl LogisticsOrderSim {
                     let v = self.vehicles.get_mut(&vid).expect("listed");
                     let a = v.assignment.take().expect("filtered");
                     v.phase = VehiclePhase::Idle;
+                    v.stop_trip();
                     v.at = a.source;
                     let dst = self.stock.entry_mut(a.sink, &a.cargo);
                     dst.inbound = dst.inbound.saturating_sub(a.load);
@@ -1073,6 +1093,10 @@ impl LogisticsOrderSim {
         for v in self.vehicles.values_mut() {
             if v.at == site {
                 v.at = v.home;
+                // Already driving off to another job: it goes on from where it is.
+                if let Some(trip) = v.road_trip.as_mut().filter(|t| t.pair.0 == site) {
+                    trip.pair.0 = v.home;
+                }
             }
         }
     }
@@ -1185,11 +1209,15 @@ impl LogisticsOrderSim {
             VehiclePhase::Hauling(l) => ((a.source, a.sink), l),
             _ => return None,
         };
-        if pair.0 == pair.1 {
-            v.road_trip = None;
-            return None;
-        }
         let plan = travel.road_plan(pair.0, pair.1);
+        if pair.0 == pair.1 && v.road_trip.is_none() {
+            // Booked to the pickup site: load at once, unless it still stands out on the road.
+            let site_m = match &plan {
+                RoadPlan::Pending { origin_m } | RoadPlan::Cut { origin_m } => *origin_m,
+                _ => None,
+            };
+            site_m.and_then(|m| super::model::stands_away(v.stands_m, m))?;
+        }
         if matches!(plan, RoadPlan::Unmanaged) && v.road_trip.is_none() {
             return None;
         }
@@ -1200,11 +1228,11 @@ impl LogisticsOrderSim {
         };
         if v.road_trip.is_none() {
             // Elapsed countdown without accepted geometry is not historical position evidence.
-            if leg.remaining < leg.total || leg.total == 0 {
+            if pair.0 != pair.1 && (leg.remaining < leg.total || leg.total == 0) {
                 v.unknown_legacy_held = true;
                 return Some(false);
             }
-            let Some(pose) = origin else { return Some(false); };
+            let Some(pose) = v.stands_m.or(origin) else { return Some(false); };
             v.road_trip = Some(RoadTrip {
                 points_m: Vec::new(), accepted_revision: 0, pair, pose_m: pose,
                 segment: 0, segment_offset_m: 0.0,
@@ -1214,6 +1242,24 @@ impl LogisticsOrderSim {
             });
         }
         let trip = v.road_trip.as_mut().expect("initialized");
+        // The planned leg starts somewhere else than the truck stands: ask for a way from here
+        // (a stretch of no length, which the exact-position planner continues) instead of
+        // jumping to the start of the leg.
+        if trip.points_m.is_empty() && v.stands_m.is_some_and(|s| {
+            let from_leg = |o: [f32; 2]| (s[0] - o[0]).hypot(s[1] - o[1]) > LEG_START_SNAP_M;
+            match &plan {
+                RoadPlan::Ready(_) => origin.is_some_and(from_leg),
+                RoadPlan::Cut { .. } => true,
+                RoadPlan::Pending { .. } => pair.0 == pair.1,
+                RoadPlan::Unmanaged => false,
+            }
+        }) {
+            let here = trip.pose_m.map(|m| m / TILE_METRES_GAMEPLAY);
+            trip.points_m = vec![trip.pose_m; 2];
+            trip.provenance = vec![crate::economy::logistics::routes::RoadSpan::Offroad { from: here, to: here }];
+            trip.caps_mps = vec![v.speed_mps];
+            return Some(false);
+        }
         trip.held = true;
         trip.hold_reason = travel.suffix_result(vid).filter(|r| suffix_key.as_ref() == Some(&r.key)).and_then(|r| r.failure);
         if trip.pair != pair || trip.driven_m < 0.0 {
@@ -1238,6 +1284,14 @@ impl LogisticsOrderSim {
                 trip.pose_m = trip.points_m[0];
                 trip.length_m = trip.points_m.windows(2).map(|w| road_distance(w[0], w[1])).sum();
                 if route.provenance.len() == route.caps_mps.len() { trip.provenance = route.provenance.clone(); }
+                // One at a time out of the gate, spaced for the slowest ground on this route.
+                let slowest = route.caps_mps.iter().copied().fold(v.speed_mps, f32::min);
+                let metres = (slowest * plan.seconds_per_tick).max(0.1);
+                let gap = ((self.config.road_exit_gap_m / metres).ceil() as u32).min(ROAD_EXIT_WAIT_MAX_TICKS);
+                let free = self.road_exit_free.entry(pair.0).or_insert(self.tick);
+                let leaves = (*free).max(self.tick);
+                trip.delay_ticks = trip.delay_ticks.saturating_add(u32::try_from(leaves - self.tick).unwrap_or(0));
+                *free = leaves + Tick::from(gap);
             }
             trip.caps_mps.clone_from(&route.caps_mps);
             trip.accepted_revision = plan.leg.version;
@@ -1440,7 +1494,7 @@ impl LogisticsOrderSim {
         };
         match v.phase {
             VehiclePhase::ToPickup(_) => {
-                v.road_trip = None;
+                v.stop_trip();
                 v.at = a.source;
                 v.phase = VehiclePhase::Loading(Leg::new(load_ticks * handling));
             }
@@ -1513,7 +1567,7 @@ impl LogisticsOrderSim {
                 v.phase = VehiclePhase::Hauling(Leg::new(t));
             }
             VehiclePhase::Hauling(_) => {
-                v.road_trip = None;
+                v.stop_trip();
                 v.at = a.sink;
                 v.phase = VehiclePhase::Unloading(Leg::new(unload_ticks * handling));
             }

@@ -9,6 +9,7 @@ pub mod fire_strike;
 pub mod ignite;
 pub mod objectives;
 pub mod place_corridor;
+pub mod road_lab_scene;
 pub mod scenario_map;
 pub mod scenario_plugin;
 pub mod scenario_runner;

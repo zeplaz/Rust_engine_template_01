@@ -484,6 +484,7 @@ def main() -> None:
         "damflood",
         "dam_flood",
         "waterlab",
+        "roads",
     ):
         capture_view = "voxel"
     if frame != a.frame:

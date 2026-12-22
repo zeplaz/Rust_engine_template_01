@@ -2491,40 +2491,156 @@ fn assert_cached_hold(
     cached.0
 }
 
-#[test]
-fn managed_road_closed_offroad_span_stays_cached_until_a_wall_changes() {
-    use super::suffix::SuffixFailure;
+/// A loaded truck past tile column `past_x` of an off-road stretch, with open stretch left ahead.
+fn loaded_offroad_truck(past_x: f32) -> (bevy::app::App, VehicleId, OrderId, RoadTrip) {
     use crate::economy::logistics::routes::RoadSpan;
     use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
-    use bevy::math::{IVec2, Vec2};
-
     let (mut app, vehicle, order) = provenance_app();
     for _ in 0..100 {
         provenance_frame(&mut app);
         if provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(|t|
-            t.pair() == (DEPOT, SITE) && t.confirmed_pose_m()[0] > 5.0 * M) { break; }
+            t.pair() == (DEPOT, SITE) && t.confirmed_pose_m()[0] > past_x * M) { break; }
     }
     let trip = provenance_sim(&app).vehicles[&vehicle].road_trip.clone().expect("loaded off-road trip");
     assert!(matches!(trip.provenance.get(trip.segment), Some(RoadSpan::Offroad { .. })));
+    let (pose, end) = (trip.confirmed_pose_m(), trip.points_m[trip.segment + 1]);
+    assert!((end[0] - pose[0]).hypot(end[1] - pose[1]) > 4.0 * M, "need open span ahead");
+    (app, vehicle, order, trip)
+}
+
+/// Drive until the order ends. The truck may never jump, nor enter a tile of `closed`.
+fn deliver_without_jumping(app: &mut bevy::app::App, vehicle: VehicleId, order: OrderId, closed: &[bevy::math::IVec2]) {
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::Vec2;
+    let pose = |app: &bevy::app::App| provenance_sim(app).vehicles[&vehicle].road_trip.as_ref()
+        .filter(|t| t.pair() == (DEPOT, SITE)).map(|t| Vec2::from_array(t.confirmed_pose_m()));
+    let mut last = pose(app);
+    for _ in 0..600 {
+        if provenance_sim(app).orders[&order].status.is_terminal() { break; }
+        provenance_frame(app);
+        let now = pose(app);
+        if let (Some(a), Some(b)) = (last, now) {
+            assert!(a.distance(b) <= 10.01, "jumped {a:?} -> {b:?}");
+            assert!(!closed.contains(&(b / M).floor().as_ivec2()), "drove onto closed ground at {b:?}");
+        }
+        last = now;
+    }
+    assert_eq!(provenance_sim(app).orders[&order].stats.delivered, 10);
+    assert_eq!(provenance_sim(app).stock.get(SITE, &cement()).inbound, 0);
+}
+
+#[test]
+fn managed_road_truck_drives_round_ground_that_closes_ahead() {
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::Vec2;
+    let (mut app, vehicle, order, trip) = loaded_offroad_truck(5.0);
     let pose = Vec2::from_array(trip.confirmed_pose_m());
     let end = Vec2::from_array(trip.points_m[trip.segment + 1]);
-    assert!(pose.distance(end) > 4.0 * M, "need open span ahead to close");
     let wall = (pose.lerp(end, 0.5) / M).floor().as_ivec2();
-
     set_provenance_wall(&mut app, wall, true);
+    deliver_without_jumping(&mut app, vehicle, order, &[wall]);
+}
+
+/// The dam run of 2026-12-22: 23 trucks stood for a whole session because ground they had already
+/// driven over closed behind them.
+#[test]
+fn managed_road_ground_closing_behind_a_truck_does_not_hold_it() {
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::{IVec2, Vec2};
+    let (mut app, vehicle, order, trip) = loaded_offroad_truck(5.0);
+    let at = (Vec2::from_array(trip.confirmed_pose_m()) / M).floor().as_ivec2();
+    let behind = at - IVec2::X;
+    set_provenance_wall(&mut app, behind, true);
+    deliver_without_jumping(&mut app, vehicle, order, &[behind]);
+}
+
+/// Same run: three trucks stood on a tile that closed under them.
+#[test]
+fn managed_road_truck_drives_off_ground_that_closes_under_it() {
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::{IVec2, Vec2};
+    let (mut app, vehicle, order, trip) = loaded_offroad_truck(5.0);
+    let at = (Vec2::from_array(trip.confirmed_pose_m()) / M).floor().as_ivec2();
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            set_provenance_wall(&mut app, at + IVec2::new(dx, dy), true);
+        }
+    }
+    deliver_without_jumping(&mut app, vehicle, order, &[]);
+}
+
+/// The road lab run of 2026-12-22: finished road works vanish as sites, their trucks were booked
+/// back to the depot and jumped there (up to 1.5 km). They drive back from where they stopped.
+#[test]
+fn managed_road_truck_drives_on_from_a_job_site_that_vanished() {
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as M;
+    use bevy::math::Vec2;
+    // Removed after the delivery, and removed while the truck is already driving back.
+    for on_the_way_back in [false, true] {
+        let (mut app, vehicle, first) = provenance_app();
+        app.world_mut().resource_mut::<LogisticsSiteRegistry>()
+            .travel.positions.insert(FRONT, [30.5 * M, 15.5 * M]);
+        for _ in 0..300 {
+            if provenance_sim(&app).orders[&first].status.is_terminal() { break; }
+            provenance_frame(&mut app);
+        }
+        let stopped = provenance_sim(&app).vehicles[&vehicle].stands_m.expect("stopped at the job site");
+        assert!(stopped[0] > 20.0 * M);
+        let order = |app: &mut bevy::app::App| {
+            let sim = &mut app.world_mut().resource_mut::<super::plugin::LogisticsOrderSimRes>().sim;
+            stock(sim, DEPOT, cement(), 10);
+            run(sim, cement(), FRONT, 10)
+        };
+        let remove = |app: &mut bevy::app::App| {
+            app.world_mut().resource_mut::<LogisticsSiteRegistry>().travel.positions.remove(&SITE);
+            let sim = &mut app.world_mut().resource_mut::<super::plugin::LogisticsOrderSimRes>().sim;
+            ok(sim.apply(LogisticsOrderCommand::RemoveSite { site: SITE }));
+        };
+        let second = if on_the_way_back {
+            let second = order(&mut app);
+            for _ in 0..6 { provenance_frame(&mut app); }
+            remove(&mut app);
+            second
+        } else {
+            remove(&mut app);
+            order(&mut app)
+        };
+        // Where it is when the site goes: already some way back, or still where it stopped.
+        let mut last = Vec2::from_array(provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref()
+            .map_or(stopped, |trip| trip.confirmed_pose_m()));
+        assert_eq!(last != Vec2::from_array(stopped), on_the_way_back, "the case under test");
+        for _ in 0..600 {
+            if provenance_sim(&app).orders[&second].status.is_terminal() { break; }
+            provenance_frame(&mut app);
+            if let Some(trip) = &provenance_sim(&app).vehicles[&vehicle].road_trip {
+                let now = Vec2::from_array(trip.confirmed_pose_m());
+                assert!(last.distance(now) <= 10.01, "jumped {last:?} -> {now:?} (way back: {on_the_way_back})");
+                last = now;
+            }
+        }
+        assert_eq!(provenance_sim(&app).orders[&second].stats.delivered, 10, "way back: {on_the_way_back}");
+    }
+}
+
+/// With no open ground in reach the truck holds, keeps its cargo and says why, without planning
+/// again until something changes.
+#[test]
+fn managed_road_truck_with_no_way_off_holds_until_ground_opens() {
+    use super::suffix::SuffixFailure;
+    use bevy::math::IVec2;
+    let (mut app, vehicle, order, trip) = loaded_offroad_truck(12.0);
+    // Both sites stay open, farther off than a truck will crawl.
+    let everything = |app: &mut bevy::app::App, closed: bool| {
+        for y in 0..20 { for x in 4..21 { set_provenance_wall(app, IVec2::new(x, y), closed); } }
+    };
+    everything(&mut app, true);
     let first = assert_cached_hold(&mut app, vehicle, SuffixFailure::BlockedOccupied, trip.confirmed_pose_m());
-    // A wall change elsewhere is a new hard state: tried again, with the same answer.
-    set_provenance_wall(&mut app, IVec2::new(5, 2), true);
+    // A change elsewhere is a new hard state: tried again, with the same answer.
+    set_provenance_wall(&mut app, IVec2::new(39, 0), false);
     let second = assert_cached_hold(&mut app, vehicle, SuffixFailure::BlockedOccupied, trip.confirmed_pose_m());
     assert!(second > first);
-
-    set_provenance_wall(&mut app, wall, false);
-    for _ in 0..300 {
-        if provenance_sim(&app).orders[&order].status.is_terminal() { break; }
-        provenance_frame(&mut app);
-    }
-    assert_eq!(provenance_sim(&app).orders[&order].stats.delivered, 10);
-    assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()).inbound, 0);
+    everything(&mut app, false);
+    deliver_without_jumping(&mut app, vehicle, order, &[]);
 }
 
 #[test]

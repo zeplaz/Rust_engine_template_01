@@ -4,7 +4,7 @@ use crate::economy::logistics::orders::{RoadTrip, Vehicle};
 use crate::economy::logistics::orders::suffix::{
     SuffixAccessKey, SuffixClearance, SuffixFailure, SuffixKey, SuffixResult,
 };
-use crate::economy::logistics::routes::RoadSpan;
+use crate::economy::logistics::routes::{RoadSpan, RoadSpanState};
 use std::collections::BTreeMap;
 
 pub(super) fn access_route(points: Vec<Vec2>, speed: f32, site: SiteId, entering: bool) -> TruckRoute {
@@ -125,18 +125,69 @@ fn unique_access_index(path: &[Vec2], a: Vec2, b: Vec2) -> Result<usize, SuffixF
 /// occupied span itself is open. Bridges use the road edge owner's closure/cap rules.
 fn span_cap(planner: &TruckLegPlanner, span: &RoadSpan, endpoints: Endpoints<'_>) -> Option<f32> {
     if matches!(span, RoadSpan::Edge { .. }) {
-        return planner.roads.edge_span_cap(span);
+        return match planner.roads.edge_span_state(span) {
+            RoadSpanState::Open(cap) => Some(cap),
+            RoadSpanState::Blocked | RoadSpanState::Gone => None,
+        };
     }
     let (a, b) = span_ends(span);
     let field = planner.offroad.as_deref().filter(|f| !f.is_empty())?;
     if let RoadSpan::Access { site, entering, .. } = span {
         unique_access_index(&endpoints.path(*site, *entering)?, a, b).ok()?;
     }
-    if !cells_open(a, b, |p| field.mul_at(p) > 0.0 && !planner.roads.tile_hard_blocked(p)) {
+    // Open ground is judged by the planner's own rule (`line_mul`, below): a
+    // stricter one here held trucks on ramps every new trip drives. Yards stay strict.
+    let yard = matches!(span, RoadSpan::Access { .. });
+    if !cells_open(a, b, |p| (!yard || field.mul_at(p) > 0.0) && !planner.roads.tile_hard_blocked(p)) {
         return None;
     }
     let cap = crate::infrastructure::road_tier_table().offroad_speed_mps() * field.line_mul(a, b);
     (cap.is_finite() && cap > 0.0).then_some(cap)
+}
+
+/// How far (tiles) a truck may drive to get off ground that closed under it.
+const ESCAPE_RADIUS_TILES: i32 = 8;
+/// Share of open-ground speed while it picks its way off.
+const ESCAPE_MUL: f32 = 0.2;
+
+/// Speed off-road from where the truck stands to `b`. Only the ground ahead counts: a wall on the
+/// part already driven cannot hold it. Ground that closed under the truck may be left (slowly) but
+/// not entered again. Flood water and rubble still hold it.
+fn forward_offroad_cap(planner: &TruckLegPlanner, origin: Vec2, b: Vec2) -> Option<f32> {
+    let field = planner.offroad.as_deref().filter(|f| !f.is_empty())?;
+    let start = origin.floor().as_ivec2();
+    let on_wall = field.mul_at(start) <= 0.0;
+    let mut left_wall = !on_wall;
+    let open = cells_open(origin, b, |p| {
+        if planner.roads.tile_hard_blocked(p) { return false; }
+        let clear = field.mul_at(p) > 0.0;
+        // Walls next to the start are the patch the truck is leaving.
+        let near_start = (p - start).abs().max_element() <= ESCAPE_RADIUS_TILES;
+        if clear && p != start { left_wall = true; }
+        clear || (on_wall && near_start && !left_wall)
+    });
+    if !open || (on_wall && field.mul_at(b.floor().as_ivec2()) <= 0.0) { return None; }
+    let mul = if on_wall { ESCAPE_MUL } else {
+        field.line_mul(origin, b).max(crate::systems::navigation::offroad_speed::MIN_PASSABLE_MUL)
+    };
+    let cap = crate::infrastructure::road_tier_table().offroad_speed_mps() * mul;
+    (cap.is_finite() && cap > 0.0).then_some(cap)
+}
+
+/// Nearest open tile centre the truck can drive straight to, when the rest of its stretch closed.
+fn nearest_way_off(planner: &TruckLegPlanner, origin: Vec2) -> Option<(Vec2, f32)> {
+    let start = origin.floor().as_ivec2();
+    let mut tiles: Vec<(f32, i32, i32)> = (-ESCAPE_RADIUS_TILES..=ESCAPE_RADIUS_TILES)
+        .flat_map(|dy| (-ESCAPE_RADIUS_TILES..=ESCAPE_RADIUS_TILES).map(move |dx| start + IVec2::new(dx, dy)))
+        .filter(|t| t.x >= 0 && t.y >= 0)
+        .map(|t| (origin.distance_squared(t.as_vec2() + 0.5), t.y, t.x))
+        .collect();
+    tiles.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    tiles.into_iter().find_map(|(_, y, x)| {
+        let centre = Vec2::new(x as f32 + 0.5, y as f32 + 0.5);
+        if centre == origin { return None; }
+        forward_offroad_cap(planner, origin, centre).map(|cap| (centre, cap))
+    })
 }
 
 fn geometry_matches(a: Vec2, b: Vec2, span: &RoadSpan, clipped: bool) -> bool {
@@ -183,8 +234,13 @@ fn valid_accepted(planner: &TruckLegPlanner, trip: &RoadTrip, key: &SuffixKey, e
         .enumerate().skip(key.segment).all(|(i, ((points, span), cap))| {
             let a = Vec2::from_array(points[0]) / TILE_METRES_GAMEPLAY;
             let b = Vec2::from_array(points[1]) / TILE_METRES_GAMEPLAY;
+            let open = if i == key.segment && matches!(span, RoadSpan::Offroad { .. }) {
+                forward_offroad_cap(planner, Vec2::from_array(key.pose_m()) / TILE_METRES_GAMEPLAY, b)
+            } else {
+                span_cap(planner, span, ep)
+            };
             geometry_matches(a, b, span, trip.is_suffix && i == 0)
-                && span_cap(planner, span, ep).is_some_and(|new_cap| cap.is_finite() && *cap > 0.0 && *cap <= new_cap)
+                && open.is_some_and(|new_cap| cap.is_finite() && *cap > 0.0 && *cap <= new_cap)
         })
 }
 
@@ -212,12 +268,31 @@ fn build_candidate(
         }
         _ => None,
     };
-    let cap = span_cap(planner, occupied, ep).ok_or(SuffixFailure::BlockedOccupied)?;
+    // Off-road the truck is judged on what lies ahead; when that closed, or the ground under it
+    // did, it drives to the nearest open ground and plans from there. The same goes for a road
+    // that is gone (removed, or redrawn by a new junction) where dry ground is left under the
+    // truck. A closed road, a lost bridge or a yard connector still holds it.
+    let under = planner.offroad.as_deref().is_none_or(|f| f.mul_at(origin.floor().as_ivec2()) <= 0.0);
+    let road_gone = matches!(occupied, RoadSpan::Edge { .. }) && !under
+        && planner.roads.edge_span_state(occupied) == RoadSpanState::Gone;
+    let (b, cap, first) = if road_gone || matches!(occupied, RoadSpan::Offroad { .. }) {
+        match forward_offroad_cap(planner, origin, b).filter(|_| !under) {
+            Some(cap) if road_gone => (b, cap, RoadSpan::Offroad { from: origin.to_array(), to: b.to_array() }),
+            Some(cap) => (b, cap, occupied.clone()),
+            None => {
+                let (exit, cap) = nearest_way_off(planner, origin).ok_or(SuffixFailure::BlockedOccupied)?;
+                (exit, cap, RoadSpan::Offroad { from: origin.to_array(), to: exit.to_array() })
+            }
+        }
+    } else {
+        (b, span_cap(planner, occupied, ep).ok_or(SuffixFailure::BlockedOccupied)?, occupied.clone())
+    };
     let mut route = TruckRoute { points: vec![origin], caps_mps: vec![], provenance: vec![] };
+    let leads = usize::from(origin != b);
     if origin != b {
         route.points.push(b);
         route.caps_mps.push(cap);
-        route.provenance.push(occupied.clone());
+        route.provenance.push(first);
     }
     // If the occupied span is an authored connector, follow its remaining exact directed
     // polyline before solving environment routes. Never cut across a yard or turn mid-span.
@@ -249,7 +324,10 @@ fn build_candidate(
     }
     for (i, (w, span)) in route.points.windows(2).zip(&route.provenance).enumerate() {
         if !geometry_matches(w[0], w[1], span, i == 0) { return Err(SuffixFailure::UnknownProvenance); }
-        let cap = span_cap(planner, span, ep).ok_or(SuffixFailure::BlockedSuffix)?;
+        // The first stretch was judged from the truck's position above.
+        let cap = if i < leads { route.caps_mps[i] } else {
+            span_cap(planner, span, ep).ok_or(SuffixFailure::BlockedSuffix)?
+        };
         route.caps_mps[i] = route.caps_mps[i].min(cap);
         if !route.caps_mps[i].is_finite() || route.caps_mps[i] <= 0.0 { return Err(SuffixFailure::BlockedSuffix); }
     }
@@ -298,7 +376,9 @@ pub(super) fn plan_suffixes<'a>(
         let Some(key) = SuffixKey::of(v) else { continue; };
         let trip = v.road_trip.as_ref().expect("suffix key has trip");
         // Pair matching/awaiting the current pair plan remains the fast path for ordinary trips.
-        if !trip.is_suffix && (book.pending.contains(&key.pair) || pair_matches(book, trip)) {
+        // A pair already known to be cut may wait out a long retry back-off; the truck does not.
+        let awaiting = book.pending.contains(&key.pair) && book.legs.get(&key.pair).is_none_or(|l| l.is_reachable());
+        if !trip.is_suffix && (awaiting || pair_matches(book, trip)) {
             book.suffix_results.remove(&id);
             book.suffix_clearance.remove(&id);
             book.suffix_access.remove(&id);

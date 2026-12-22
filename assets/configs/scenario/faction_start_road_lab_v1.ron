@@ -1,0 +1,39 @@
+// Road lab start: one stocked depot and eight yards to deliver to. No armies and no rival.
+// Trucks carry 60 t so the road works finish early in the run and the traffic is the test.
+(
+    schema_version: 1,
+    territory_wait_frames: 300,
+    factions: [
+        (
+            slot: 0,
+            name: "Road lab depot",
+            ai: None,
+            auto_supply: Some(false),
+            hq: Tile(x: 128, z: 128),
+            stockpile: [
+                (cargo: "Gravel", amount: 90000),
+                (cargo: "Cement", amount: 20000),
+                (cargo: "Concrete", amount: 40000),
+                (cargo: "Steel", amount: 20000),
+                (cargo: "Diesel", amount: 20000),
+                (cargo: "Timber", amount: 5000),
+                (cargo: "Machinery", amount: 5000),
+            ],
+            fleet: [
+                (class: Freight, count: 48, capacity: 60, speed_mps: 14.0),
+                (class: Tanker, count: 6, capacity: 60, speed_mps: 12.0),
+                (class: Troop, count: 4, capacity: 40, speed_mps: 15.0),
+            ],
+            yards: [
+                (name: "West bends", tile: (24, 128)),
+                (name: "Hill top", tile: (52, 52)),
+                (name: "Old town", tile: (128, 28)),
+                (name: "Ring road", tile: (216, 84)),
+                (name: "Mixed road", tile: (236, 128)),
+                (name: "Overpass", tile: (216, 190)),
+                (name: "Two bridges", tile: (136, 240)),
+                (name: "Motorway", tile: (30, 190)),
+            ],
+        ),
+    ],
+)

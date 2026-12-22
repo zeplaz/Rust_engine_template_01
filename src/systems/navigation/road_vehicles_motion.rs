@@ -41,6 +41,9 @@ pub struct TruckMotionLeg {
     pub route_version: u64,
     /// Confirmed arc-length fraction for managed road travel. Legacy legs may glide between ticks.
     pub draw_fraction: f32,
+    /// Where a managed truck is drawn: follows `draw_fraction` between sim steps, up to one step
+    /// behind and never ahead of the confirmed position.
+    pub shown_fraction: f32,
     /// Observed order-sim progress: last tick fraction seen, when it was seen (real seconds), the
     /// fraction per real second between ticks, and the size of the last tick step. The drawing
     /// moves at this rate, so it glides at any game speed; driving at `speed_mps` per real
@@ -59,6 +62,7 @@ impl TruckMotionLeg {
             leg_key: 0,
             route_version: 0,
             draw_fraction: 0.0,
+            shown_fraction: 0.0,
             seen_fraction: 0.0,
             seen_at_s: -1.0,
             rate_per_s: 0.0,
@@ -72,6 +76,28 @@ impl TruckMotionLeg {
         self.seen_at_s = -1.0;
         self.rate_per_s = 0.0;
         self.tick_step = 0.0;
+    }
+
+    /// One presentation frame of a managed truck: drive from where it is drawn to the confirmed
+    /// position over the time one sim step takes, so it neither hops at a step nor runs past the
+    /// place the sim holds it at.
+    pub fn follow_confirmed(&mut self, now_s: f32, dt: f32) {
+        /// Longest step (real s) the drawing stretches over; a truck released after a long hold
+        /// must not crawl off.
+        const LONGEST_STEP_S: f32 = 2.5;
+        let confirmed = self.draw_fraction;
+        if self.seen_at_s < 0.0 || confirmed < self.shown_fraction {
+            self.shown_fraction = confirmed;
+            self.seen_fraction = confirmed;
+            self.seen_at_s = now_s;
+            self.rate_per_s = 0.0;
+        } else if confirmed > self.seen_fraction {
+            let step_s = (now_s - self.seen_at_s).clamp(dt.max(1e-3), LONGEST_STEP_S);
+            self.rate_per_s = (confirmed - self.shown_fraction) / step_s;
+            self.seen_fraction = confirmed;
+            self.seen_at_s = now_s;
+        }
+        self.shown_fraction = (self.shown_fraction + self.rate_per_s * dt).min(confirmed);
     }
 
     /// One presentation frame: learn the order-sim rate from tick-to-tick progress, glide at it,
@@ -1004,11 +1030,17 @@ pub fn sync_truck_motion_waypoints_system(
                 || wp.points.is_empty()
                 || (trip.points_m.is_empty() && wp.points.as_slice() != [pose]);
             if route_changed {
-                wp.points = if trip.points_m.is_empty() {
+                let points = if trip.points_m.is_empty() {
                     vec![pose]
                 } else {
                     trip.points_m.iter().copied().map(Vec2::from_array).collect()
                 };
+                // A new revision of the same line is no reason to snap the drawn truck forward.
+                if leg.leg_key != key || wp.points != points {
+                    leg.shown_fraction = fraction;
+                    leg.forget_rate(fraction);
+                }
+                wp.points = points;
                 wp.current_waypoint_index = 0;
             }
             if route_changed || leg.draw_fraction != fraction {
@@ -1021,7 +1053,6 @@ pub fn sync_truck_motion_waypoints_system(
                 leg.leg_key = key;
                 leg.route_version = trip.accepted_revision;
                 leg.draw_fraction = fraction;
-                leg.forget_rate(fraction);
             }
             continue;
         }
@@ -1097,13 +1128,34 @@ pub fn sync_truck_motion_waypoints_system(
     }
 }
 
-/// Advance legacy presentation draw fraction between order-sim ticks.
-/// Sole writer of [`TruckMotionLeg::draw_fraction`] outside waypoint re-sync.
+/// Metres either side of a truck over which its drawn heading turns through a bend.
+const BEND_EASE_M: f32 = 7.0;
+
+/// Heading along `points` (m) at `fraction`, eased through corners: a truck turns into a bend
+/// instead of snapping round at the vertex (its lane offset would jump sideways with it).
+#[must_use]
+pub fn eased_heading(points: &[Vec2], fraction: f32) -> Vec2 {
+    let len = polyline_length(points);
+    if len < 1e-3 {
+        return Vec2::ZERO;
+    }
+    let at = |f: f32| point_along_polyline(points, f.clamp(0.0, 1.0));
+    let ease = BEND_EASE_M / len;
+    match (at(fraction - ease), at(fraction + ease), at(fraction)) {
+        // A hairpin's two ends can cancel out: keep the plain heading there.
+        (Some((_, a)), Some((_, b)), Some((_, plain))) => (a + b).try_normalize().unwrap_or(plain),
+        _ => Vec2::ZERO,
+    }
+}
+
+/// Move drawn trucks between order-sim ticks: managed trucks follow their confirmed position,
+/// legacy legs glide. Sole writer of [`TruckMotionLeg::draw_fraction`] and `shown_fraction`
+/// outside waypoint re-sync.
 pub fn advance_truck_draw_fraction_system(
     time: Res<Time>,
     ctrl: Option<Res<SimControlState>>,
     sim: Option<Res<LogisticsOrderSimRes>>,
-    mut q: Query<(&mut TruckMotionLeg, &Waypoints)>,
+    mut q: Query<(&mut TruckMotionLeg, &Waypoints, Option<&mut RoadVehicleKinematics>)>,
 ) {
     let Some(sim) = sim else {
         return;
@@ -1117,10 +1169,17 @@ pub fn advance_truck_draw_fraction_system(
         return;
     }
     let now_s = time.elapsed_secs();
-    for (mut leg, wp) in &mut q {
+    for (mut leg, wp, kin) in &mut q {
         let Some(v) = sim.sim.vehicles.get(&leg.vehicle_id) else {
             continue;
         };
+        if v.road_trip.is_some() && !v.unknown_legacy_held && wp.points.len() >= 2 {
+            leg.follow_confirmed(now_s, dt);
+            if let Some(mut k) = kin {
+                k.heading = eased_heading(&wp.points, leg.shown_fraction);
+            }
+            continue;
+        }
         if v.unknown_legacy_held || v.road_trip.is_some() || leg.leg_key != truck_leg_key(v) || wp.points.len() < 2 {
             continue;
         }
@@ -1139,6 +1198,45 @@ pub fn advance_truck_draw_fraction_system(
 
 #[cfg(test)]
 mod glide_tests {
+    /// 1x speed, 60 frames a second, one confirmed step a second: the drawn truck moves every
+    /// frame in even strides, never past the confirmed place, and stops where the sim holds it.
+    #[test]
+    fn a_managed_truck_moves_evenly_between_steps_and_never_ahead() {
+        let mut leg = TruckMotionLeg::new(crate::economy::logistics::orders::VehicleId(1));
+        let dt = 1.0 / 60.0;
+        let (mut last, mut longest, mut stood) = (0.0_f32, 0.0_f32, 0);
+        for frame in 0..600 {
+            let now = frame as f32 * dt;
+            leg.draw_fraction = (now.floor() * 0.05).min(0.3);
+            leg.follow_confirmed(now, dt);
+            assert!(leg.shown_fraction <= leg.draw_fraction + 1e-6, "ahead of the sim");
+            let moved = leg.shown_fraction - last;
+            assert!(moved >= -1e-6, "backwards");
+            if (70..380).contains(&frame) {
+                longest = longest.max(moved);
+                stood += usize::from(moved < 1e-6);
+            }
+            last = leg.shown_fraction;
+        }
+        assert!(longest < 0.05 * dt * 1.5, "hopped {longest}");
+        assert!(stood < 12, "stood still for {stood} frames while driving");
+        assert!((last - 0.3).abs() < 1e-5, "stops at the held place");
+    }
+
+    #[test]
+    fn heading_turns_through_a_corner_instead_of_snapping() {
+        let bend = [Vec2::ZERO, Vec2::new(100.0, 0.0), Vec2::new(100.0, 100.0)];
+        let mut last = eased_heading(&bend, 0.0);
+        assert!(last.distance(Vec2::X) < 1e-4);
+        assert!(eased_heading(&bend, 0.5).distance(Vec2::new(1.0, 1.0).normalize()) < 1e-3);
+        for i in 1..=100 {
+            let h = eased_heading(&bend, i as f32 / 100.0);
+            assert!(last.angle_to(h).abs() < 0.8, "snapped at {i}");
+            last = h;
+        }
+        assert!(last.distance(Vec2::Y) < 1e-4);
+    }
+
     #[test]
     fn road_wins_unless_cross_country_is_clearly_quicker() {
         use super::road_wins;

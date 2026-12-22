@@ -590,27 +590,41 @@ pub struct TruckRoadNetwork<'w> {
 }
 
 impl TruckRoadNetwork<'_> {
-    /// Verify the original directed occupied road span (not nearest geometry). Existing edge
-    /// closure rules include bridge exceptions, flood, debris and graph disruption.
-    pub fn edge_span_cap(&self, span: &RoadSpan) -> Option<f32> {
-        let RoadSpan::Edge { id, from, to, profile, control_points } = span else { return None; };
-        let directory = self.directory.as_deref()?;
-        let meta = directory.by_edge.get(id)?;
-        if &meta.profile != profile || &meta.control_points != control_points || !edge_carries_trucks(meta) {
+    /// The road under a recorded span: the edge with the same ends and shape. Edge numbers are not
+    /// an identity (building any road can renumber the rest), so the recorded one is only tried
+    /// first. Closure rules include bridge exceptions, flood, debris and graph disruption.
+    pub fn edge_span_state(&self, span: &RoadSpan) -> RoadSpanState {
+        let RoadSpan::Edge { id, from, to, control_points, .. } = span else { return RoadSpanState::Gone; };
+        let Some(directory) = self.directory.as_deref() else { return RoadSpanState::Gone; };
+        let key = |p: &[f32; 2]| format!("t{}_{}", p[0].floor() as i32, p[1].floor() as i32);
+        let (from, to) = (key(from), key(to));
+        let same = |meta: &crate::systems::transport::TransportEdgeMeta| {
+            ((meta.head_key == from && meta.tail_key == to) || (meta.head_key == to && meta.tail_key == from))
+                && &meta.control_points == control_points && edge_carries_trucks(meta)
+        };
+        let recorded = directory.by_edge.get(id).filter(|m| same(m)).map(|m| (*id, m));
+        let mut state = RoadSpanState::Gone;
+        let others = || directory.by_edge.iter().filter(|(i, m)| *i != id && same(m)).map(|(i, m)| (*i, m));
+        for (id, meta) in recorded.into_iter().chain(others()) {
+            match self.open_edge_cap(id, &meta.profile) {
+                Some(cap) => return RoadSpanState::Open(cap),
+                None => state = RoadSpanState::Blocked,
+            }
+        }
+        state
+    }
+
+    /// Speed on an open edge; `None` while it is closed.
+    fn open_edge_cap(&self, id: TransportEdgeId, profile: &str) -> Option<f32> {
+        if self.graph.as_deref().is_some_and(|g| g.edges.iter().any(|e| e.transport_edge == Some(id) && e.disruption >= 1.0)) {
             return None;
         }
-        let a = tile_centre(parse_tile_xy(&meta.head_key)?).to_array();
-        let b = tile_centre(parse_tile_xy(&meta.tail_key)?).to_array();
-        if !((*from == a && *to == b) || (*from == b && *to == a)) { return None; }
-        if self.graph.as_deref().is_some_and(|g| g.edges.iter().any(|e| e.transport_edge == Some(*id) && e.disruption >= 1.0)) {
-            return None;
-        }
-        if !route_edge_cost_with_nav(self.cost_cache.as_deref(), None, self.nav_field.as_deref(), Some(directory),
+        if !route_edge_cost_with_nav(self.cost_cache.as_deref(), None, self.nav_field.as_deref(), self.directory.as_deref(),
             self.blocks.flood.as_deref(), self.blocks.debris.as_deref(), self.blocks.bridges.as_deref(),
-            self.blocks.flow.as_deref(), 0, *id).is_finite() { return None; }
+            self.blocks.flow.as_deref(), 0, id).is_finite() { return None; }
         let cap = crate::infrastructure::road_profile_speed_mps(profile)
             .unwrap_or_else(|| crate::infrastructure::road_tier_table().offroad_speed_mps())
-            / self.blocks.flow.as_deref().map_or(1.0, |f| f.time_mul(*id));
+            / self.blocks.flow.as_deref().map_or(1.0, |f| f.time_mul(id));
         (cap.is_finite() && cap > 0.0).then_some(cap)
     }
 
@@ -824,6 +838,17 @@ fn edge_carries_trucks(meta: &crate::systems::transport::TransportEdgeMeta) -> b
 
 fn tile_centre(t: bevy::math::IVec2) -> Vec2 {
     Vec2::new(t.x as f32 + 0.5, t.y as f32 + 0.5)
+}
+
+/// What became of a road a truck was routed over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RoadSpanState {
+    /// Drivable at this speed (m/s).
+    Open(f32),
+    /// Still there but closed (flood, rubble, broken bridge).
+    Blocked,
+    /// No road with these ends and shape any more: removed, or cut in two by a new junction.
+    Gone,
 }
 
 /// Provenance of an accepted stretch. Directed endpoints identify the full occupied span even
@@ -1405,10 +1430,10 @@ mod nav10_tests {
         assert!(alternate.contains(&Vec2::new(292.5, 314.5)));
     }
 
-    /// Twin roads over the same nodes: the span names the edge the builder chose, and losing that
-    /// edge is never papered over by the identical one beside it.
+    /// Building any road can renumber the others: the span is the road with the same ends and
+    /// shape, whatever its number. A reused number on another road is not it.
     #[test]
-    fn road_span_over_twin_edges_proves_only_the_recorded_edge() {
+    fn road_span_survives_renumbering_but_not_a_changed_shape() {
         let mut directory = TransportEdgeDirectory::default();
         for id in [1, 2] {
             directory.by_edge.insert(TransportEdgeId(id), road("t10_10", "t20_10"));
@@ -1431,24 +1456,28 @@ mod nav10_tests {
         let id = *id;
         assert!(id == TransportEdgeId(1) || id == TransportEdgeId(2));
 
-        fn cap(In(span): In<RoadSpan>, roads: TruckRoadNetwork) -> Option<f32> {
-            roads.edge_span_cap(&span)
+        fn cap(In(span): In<RoadSpan>, roads: TruckRoadNetwork) -> RoadSpanState {
+            roads.edge_span_state(&span)
         }
+        let open = |s: RoadSpanState| matches!(s, RoadSpanState::Open(_));
         let mut world = World::new();
         world.insert_resource(directory);
-        assert!(world.run_system_once_with(cap, span.clone()).unwrap().is_some());
+        assert!(open(world.run_system_once_with(cap, span.clone()).unwrap()));
 
-        let chosen = world.resource_mut::<TransportEdgeDirectory>().by_edge.remove(&id).expect("chosen edge");
-        assert_eq!(world.run_system_once_with(cap, span.clone()).unwrap(), None, "twin substituted");
+        // Renumbered: the same road under a new number, its old number on a road elsewhere.
+        let mut directory = world.resource_mut::<TransportEdgeDirectory>();
+        directory.by_edge.clear();
+        let same = road("t10_10", "t20_10");
+        directory.by_edge.insert(TransportEdgeId(77), same.clone());
+        directory.by_edge.insert(id, road("t50_50", "t60_50"));
+        assert!(open(world.run_system_once_with(cap, span.clone()).unwrap()), "renumbered road");
 
-        // Same ID rebuilt with another shape is not the road that was accepted either.
-        let mut reshaped = chosen.clone();
+        // Another shape between the same ends is another road.
+        let mut reshaped = same;
         reshaped.control_points.push([1.0, 0.0, 1.0]);
-        world.resource_mut::<TransportEdgeDirectory>().by_edge.insert(id, reshaped);
-        assert_eq!(world.run_system_once_with(cap, span.clone()).unwrap(), None, "reshaped edge");
-
-        world.resource_mut::<TransportEdgeDirectory>().by_edge.insert(id, chosen);
-        assert!(world.run_system_once_with(cap, span).unwrap().is_some());
+        let mut directory = world.resource_mut::<TransportEdgeDirectory>();
+        directory.by_edge.insert(TransportEdgeId(77), reshaped);
+        assert_eq!(world.run_system_once_with(cap, span).unwrap(), RoadSpanState::Gone);
     }
 
     fn portal(app: &mut World, site_id: u64, tile: BuildSiteTile, key: &str) -> Entity {

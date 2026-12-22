@@ -74,7 +74,7 @@ pub(super) fn normalize_legacy_road_positions(sim: &mut LogisticsOrderSim, manag
             VehiclePhase::ToPickup(l) => Some(((vehicle.at, a.source), l)),
             VehiclePhase::Hauling(l) => Some(((a.source, a.sink), l)),
             _ => None,
-        }).filter(|(pair, _)| pair.0 != pair.1 && !vehicle.mode.is_rail());
+        }).filter(|(pair, _)| (pair.0 != pair.1 || vehicle.road_trip.is_some()) && !vehicle.mode.is_rail());
         if vehicle.unknown_legacy_held {
             if active.is_none() || vehicle.road_trip.is_some() { return Err(err()); }
             continue;

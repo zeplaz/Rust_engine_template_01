@@ -555,8 +555,8 @@ fn world_gen_params_for_maneuver(
             p.recompute_symbolic_land_features();
         }
     }
-    // Studio test plot: the smallest world, no water features; the scene stamps a flat pad on it.
-    if launch.test_scene == TestScene::StudioPlot && maneuver != DebugManeuver::FrameScreen {
+    // Studio test plot and road lab: no water features; the scene stamps its own ground.
+    if matches!(launch.test_scene, TestScene::StudioPlot | TestScene::RoadLab) && maneuver != DebugManeuver::FrameScreen {
         p.river_count = 0;
         p.lake_count = 0;
         p.island_mode = false;
@@ -760,6 +760,7 @@ fn test_scene_fire_seed_count(scene: TestScene) -> u32 {
         | TestScene::SubFx
         | TestScene::DamFlood
         | TestScene::WaterLab
+        | TestScene::RoadLab
         | TestScene::BigMap
         | TestScene::HugeMap => 0,
     }
@@ -802,6 +803,7 @@ fn apply_test_scene_fire_seeds(
         | TestScene::SubFx
         | TestScene::DamFlood
         | TestScene::WaterLab
+        | TestScene::RoadLab
         | TestScene::BigMap
         | TestScene::HugeMap => (0.0, 0.0),
     };
@@ -2126,7 +2128,7 @@ fn apply_test_scene_defaults(
             // ~25% of the valley before S1. Fire belongs to the strike and S9; calm still dries fuel.
             request_weather_preset(&mut weather_preset, WeatherPresetId::Calm);
         }
-        TestScene::WaterLab => {
+        TestScene::WaterLab | TestScene::RoadLab => {
             // Water lab: no weather (rain would muddy the river budgets); water overlay only.
             wx.enabled = false;
             wx.overlay = false;

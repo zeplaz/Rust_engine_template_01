@@ -452,6 +452,7 @@ fn test_scene_zoom(test_scene: Option<Res<ActiveTestScene>>) -> f32 {
             | TestScene::PlayQuad
             | TestScene::DamFlood
             | TestScene::WaterLab
+            | TestScene::RoadLab
             | TestScene::BigMap
             | TestScene::HugeMap => {
                 1.75

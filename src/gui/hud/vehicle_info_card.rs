@@ -191,6 +191,7 @@ mod tests {
             signal_hold: false,
             no_route_retries: 0,
             road_trip: None,
+            stands_m: None,
             unknown_legacy_held: false,
         };
         let name = |id: u32| if id == 1 { "HQ".to_string() } else { "Works 2".to_string() };

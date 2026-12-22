@@ -25,7 +25,7 @@ use bevy::prelude::*;
 
 use super::bridges::BridgeBook;
 use super::corridor_network::{CorridorKind, CorridorNetwork};
-use crate::economy::logistics::orders::model::{CargoKind, OwnerId, Priority, SiteId};
+use crate::economy::logistics::orders::model::{CargoKind, OrderStatus, OwnerId, Priority, SiteId, WaitReason};
 use crate::economy::logistics::orders::plugin::{
     LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
 };
@@ -58,8 +58,12 @@ pub struct WorksMaterial {
 pub struct CorridorWorks {
     pub segment_id: u32,
     pub owner: OwnerId,
-    /// Middle of the line (tile units): where the nearest source is measured from.
+    /// Where the line's material is unloaded (tile units): the middle of the line, or one bank of
+    /// a line that carries a bridge.
     pub mid: Vec2,
+    /// The other bank of a line that carries a bridge: tried when no truck can reach `mid`, since
+    /// the way across is the very thing being built.
+    pub other_bank: Option<Vec2>,
     pub length_m: f32,
     pub bill: Vec<WorksMaterial>,
     /// Site the last run was sent from (dump / readout).
@@ -160,17 +164,23 @@ pub fn register_corridor_works_system(
         let pts: Vec<Vec2> = seg.nodes.iter().copied().map(centre).collect();
         let length_m: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() * TILE_METRES_GAMEPLAY;
         let mut bill = Vec::new();
+        let mut bridged = false;
         add_to_bill(&mut bill, &line_materials_per_m(&seg.kind), length_m);
         for b in bridges.bridges.iter().filter(|b| b.segment_id == seg.id) {
+            bridged = true;
             add_to_bill(&mut bill, &b.bridge_type.spec().materials_per_m, b.length_m());
         }
-        let mid = pts.get(pts.len() / 2).copied().unwrap_or_default();
+        let (mid, other_bank) = match pts.as_slice() {
+            [first, .., last] if bridged => (*first, Some(*last)),
+            _ => (pts.get(pts.len() / 2).copied().unwrap_or_default(), None),
+        };
         book.works.insert(
             seg.id,
             CorridorWorks {
                 segment_id: seg.id,
                 owner: OwnerId(seg.owner_slot),
                 mid,
+                other_bank,
                 length_m,
                 bill: bill
                     .into_iter()
@@ -194,20 +204,20 @@ pub struct CorridorWorksSite {
     pub segment_id: u32,
 }
 
-/// One works site per open line: spawned at the middle of the line, despawned when the line is
-/// supplied (its material went into the line) or removed.
+/// One works site per open line: spawned where its material is unloaded, despawned when the line
+/// is supplied (its material went into the line), removed, or unloads on its other bank now.
 pub fn sync_corridor_works_sites_system(
     mut commands: Commands,
     book: Res<CorridorWorksBook>,
-    sites: Query<(Entity, &CorridorWorksSite)>,
+    sites: Query<(Entity, &CorridorWorksSite, &LogisticsOrderSite)>,
 ) {
     if !book.is_changed() {
         return;
     }
     let mut have = Vec::new();
-    for (entity, site) in &sites {
+    for (entity, site, order_site) in &sites {
         match book.works.get(&site.segment_id) {
-            Some(w) if !w.closed => have.push(site.segment_id),
+            Some(w) if !w.closed && order_site.position_m == Some((w.mid * TILE_METRES_GAMEPLAY).to_array()) => have.push(site.segment_id),
             _ => commands.entity(entity).despawn(),
         }
     }
@@ -384,6 +394,20 @@ pub fn supply_works_bill(row: WorksBillRow<'_>, site: SiteId, pass: &mut WorksSu
     (changed, ordered)
 }
 
+/// Every open run to this bridge line's works site is waiting for a way there, and nothing has been
+/// unloaded or is on the road.
+#[must_use]
+fn no_way_to_bank(w: &CorridorWorks, site: SiteId, snap: &LogisticsOrdersSnapshot) -> bool {
+    if w.other_bank.is_none() {
+        return false;
+    }
+    let mut open = snap.orders.iter().filter(|o| o.sink == site && !o.status.is_terminal()).peekable();
+    open.peek().is_some()
+        && open.all(|o| {
+            o.delivered == 0 && o.in_flight == 0 && matches!(o.status, OrderStatus::Waiting(WaitReason::Unreachable))
+        })
+}
+
 /// Books what has unloaded at each works site and sends one-off runs for the rest. A supplied line
 /// cancels its leftover runs and closes (its works site is then released).
 pub fn supply_corridor_works_system(
@@ -416,6 +440,14 @@ pub fn supply_corridor_works_system(
         if w.site != Some(site) {
             w.site = Some(site);
             changed = true;
+        }
+        if no_way_to_bank(w, site, &snapshot.0) {
+            // Nothing got here yet: unload on the other bank (a new works site).
+            let other = w.other_bank.replace(w.mid);
+            w.mid = other.unwrap_or(w.mid);
+            w.site = None;
+            changed = true;
+            continue;
         }
         let row = WorksBillRow { owner: w.owner, mid: w.mid, bill: &mut w.bill, last_source: &mut w.last_source, closed: &mut w.closed };
         let (c, o) = supply_works_bill(row, site, &mut pass);
@@ -458,6 +490,7 @@ pub fn publish_corridor_works_caps_system(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::economy::logistics::orders::{model::OrderId, snapshot::OrderRow};
     use crate::infrastructure::RoadTier;
 
     #[test]
@@ -483,6 +516,7 @@ mod tests {
             segment_id: 1,
             owner: OwnerId::PLAYER,
             mid: Vec2::ZERO,
+            other_bank: None,
             length_m: 100.0,
             bill: vec![
                 WorksMaterial { cargo: "Gravel".into(), needed: 100.0, delivered: 80.0 },
@@ -517,6 +551,7 @@ mod tests {
             segment_id: 7,
             owner: OwnerId::PLAYER,
             mid: Vec2::new(10.0, 0.0),
+            other_bank: None,
             length_m: 100.0,
             bill: vec![WorksMaterial { cargo: "Gravel".into(), needed, delivered: 0.0 }],
             last_source: None,
@@ -534,6 +569,30 @@ mod tests {
         let works = SiteId(50);
         let runs = plan_works_runs(&gravel_works(120.0), works, &snap, &[SiteId(99), works], &HashMap::new());
         assert_eq!(runs, vec![WorksRun { source: SiteId(2), cargo: "Gravel".into(), quantity: 50 }]);
+    }
+
+    /// Road lab, 2026-12-22: both lake bridges had their works site on the far bank, so the steel
+    /// for the crossing had to cross it first and neither was ever finished.
+    #[test]
+    fn a_bridge_line_nobody_can_reach_unloads_on_its_other_bank() {
+        let site = SiteId(50);
+        let order = |status: OrderStatus, delivered: u32, in_flight: u32| OrderRow {
+            id: OrderId(1), owner: OwnerId::PLAYER, standing: false, source: SiteId(1), sink: site,
+            source_name: String::new(), sink_name: String::new(), cargo: "Gravel".into(), unit: "t",
+            priority: Priority::Normal, status, status_label: String::new(), quantity: Some(10), delivered, in_flight,
+            remaining: 10, trips_done: 0, trips_planned: 1, vehicles: 0, vehicle_cap: None, next_eta_ticks: None,
+            fill_ratio: None, throughput_per_min: 0.0, lost: 0, created_tick: 0, finished_tick: None,
+        };
+        let cut = OrderStatus::Waiting(WaitReason::Unreachable);
+        let snap = |orders: Vec<OrderRow>| LogisticsOrdersSnapshot { orders, ..Default::default() };
+        let mut w = gravel_works(120.0);
+        assert!(!no_way_to_bank(&w, site, &snap(vec![order(cut, 0, 0)])), "a plain road has no other bank");
+        w.other_bank = Some(Vec2::new(10.0, 8.0));
+        assert!(no_way_to_bank(&w, site, &snap(vec![order(cut, 0, 0)])));
+        assert!(!no_way_to_bank(&w, site, &snap(vec![])), "nothing asked for yet");
+        assert!(!no_way_to_bank(&w, site, &snap(vec![order(cut, 4, 0)])), "some of it got here");
+        assert!(!no_way_to_bank(&w, site, &snap(vec![order(cut, 0, 4)])), "a truck is on its way");
+        assert!(!no_way_to_bank(&w, site, &snap(vec![order(OrderStatus::Waiting(WaitReason::NoVehicles), 0, 0)])));
     }
 
     #[test]

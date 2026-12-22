@@ -1,0 +1,91 @@
+// In-game road lab (`--test roads`, src/scenario/road_lab_scene). Depot at (128, 128), eight yards.
+// Roads go through the player's corridor tool; freight through ordinary orders.
+(
+    schema_version: 2,
+    metadata: (
+        id: "road_lab",
+        display_name: "Road lab: hard road shapes with traffic",
+        author: Some("road lab"),
+        description: Some("Curves, hairpins, a confusing town grid, a ring, changing road kinds, a motorway with overpasses and two bridges. Review: tools/sim_review/road_lab_game.py."),
+    ),
+    map: Some((
+        faction_start: Some("assets/configs/scenario/faction_start_road_lab_v1.ron"),
+    )),
+    steps: [
+        SetSimSpeed(speed: 12.0),
+        // 1. S-bends: tight alternating curves all the way to the west yard.
+        PlaceCorridor(kind: "paved", points: [(tile_x: 128, tile_z: 128), (tile_x: 122, tile_z: 133), (tile_x: 118, tile_z: 136), (tile_x: 114, tile_z: 137), (tile_x: 110, tile_z: 137), (tile_x: 106, tile_z: 135), (tile_x: 102, tile_z: 133), (tile_x: 98, tile_z: 129), (tile_x: 94, tile_z: 126), (tile_x: 90, tile_z: 122), (tile_x: 86, tile_z: 120), (tile_x: 82, tile_z: 119), (tile_x: 78, tile_z: 119), (tile_x: 74, tile_z: 121), (tile_x: 70, tile_z: 124), (tile_x: 66, tile_z: 127), (tile_x: 62, tile_z: 131), (tile_x: 58, tile_z: 134), (tile_x: 54, tile_z: 136), (tile_x: 50, tile_z: 137), (tile_x: 46, tile_z: 136), (tile_x: 42, tile_z: 135), (tile_x: 38, tile_z: 132), (tile_x: 34, tile_z: 128), (tile_x: 30, tile_z: 125), (tile_x: 24, tile_z: 128)]),
+        // 2. Hairpins up the hill.
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 100, tile_z: 125), (tile_x: 92, tile_z: 104), (tile_x: 84, tile_z: 84), (tile_x: 76, tile_z: 76), (tile_x: 58, tile_z: 82), (tile_x: 40, tile_z: 78), (tile_x: 36, tile_z: 72), (tile_x: 48, tile_z: 69), (tile_x: 66, tile_z: 68), (tile_x: 71, tile_z: 62), (tile_x: 60, tile_z: 59), (tile_x: 46, tile_z: 60), (tile_x: 42, tile_z: 54), (tile_x: 52, tile_z: 52)]),
+        // 3. Old town: grid with loops, diagonals through junctions, a five-way corner and dead ends.
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 128, tile_z: 128), (tile_x: 128, tile_z: 100), (tile_x: 128, tile_z: 64)]),
+        PlaceCorridor(kind: "dirt", points: [(tile_x: 104, tile_z: 64), (tile_x: 104, tile_z: 52), (tile_x: 104, tile_z: 40), (tile_x: 104, tile_z: 28)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 116, tile_z: 64), (tile_x: 116, tile_z: 52), (tile_x: 116, tile_z: 40), (tile_x: 116, tile_z: 28)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 128, tile_z: 64), (tile_x: 128, tile_z: 52), (tile_x: 128, tile_z: 40), (tile_x: 128, tile_z: 28)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 140, tile_z: 64), (tile_x: 140, tile_z: 52), (tile_x: 140, tile_z: 40), (tile_x: 140, tile_z: 28)]),
+        PlaceCorridor(kind: "dirt", points: [(tile_x: 152, tile_z: 64), (tile_x: 152, tile_z: 52), (tile_x: 152, tile_z: 40), (tile_x: 152, tile_z: 28)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 104, tile_z: 64), (tile_x: 116, tile_z: 64), (tile_x: 128, tile_z: 64), (tile_x: 140, tile_z: 64), (tile_x: 152, tile_z: 64)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 104, tile_z: 52), (tile_x: 116, tile_z: 52), (tile_x: 128, tile_z: 52), (tile_x: 140, tile_z: 52), (tile_x: 152, tile_z: 52)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 104, tile_z: 40), (tile_x: 116, tile_z: 40), (tile_x: 128, tile_z: 40), (tile_x: 140, tile_z: 40), (tile_x: 152, tile_z: 40)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 104, tile_z: 28), (tile_x: 116, tile_z: 28), (tile_x: 128, tile_z: 28), (tile_x: 140, tile_z: 28), (tile_x: 152, tile_z: 28)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 104, tile_z: 64), (tile_x: 116, tile_z: 52), (tile_x: 128, tile_z: 40), (tile_x: 140, tile_z: 28)]),
+        PlaceCorridor(kind: "dirt", points: [(tile_x: 152, tile_z: 64), (tile_x: 140, tile_z: 52), (tile_x: 128, tile_z: 40)]),
+        PlaceCorridor(kind: "dirt", points: [(tile_x: 152, tile_z: 40), (tile_x: 164, tile_z: 36), (tile_x: 170, tile_z: 28)]),
+        PlaceCorridor(kind: "dirt", points: [(tile_x: 104, tile_z: 40), (tile_x: 94, tile_z: 36)]),
+        // 4. Ring junction with five arms, then on to the north-east yard.
+        PlaceCorridor(kind: "paved", points: [(tile_x: 185, tile_z: 100), (tile_x: 182, tile_z: 106), (tile_x: 176, tile_z: 109), (tile_x: 170, tile_z: 106), (tile_x: 167, tile_z: 100), (tile_x: 170, tile_z: 94), (tile_x: 176, tile_z: 91), (tile_x: 182, tile_z: 94), (tile_x: 185, tile_z: 100)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 128, tile_z: 128), (tile_x: 150, tile_z: 116), (tile_x: 170, tile_z: 106)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 182, tile_z: 94), (tile_x: 200, tile_z: 86), (tile_x: 216, tile_z: 84)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 182, tile_z: 106), (tile_x: 196, tile_z: 120), (tile_x: 204, tile_z: 128)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 170, tile_z: 94), (tile_x: 164, tile_z: 80), (tile_x: 152, tile_z: 64)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 185, tile_z: 100), (tile_x: 200, tile_z: 102), (tile_x: 216, tile_z: 84)]),
+        // 5. One road, five kinds: the surface changes at every joint. A second road runs two tiles beside it and merges at a sharp angle.
+        PlaceCorridor(kind: "dirt", points: [(tile_x: 128, tile_z: 128), (tile_x: 139, tile_z: 128), (tile_x: 150, tile_z: 128)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 150, tile_z: 128), (tile_x: 161, tile_z: 128), (tile_x: 172, tile_z: 128)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 172, tile_z: 128), (tile_x: 183, tile_z: 128), (tile_x: 194, tile_z: 128)]),
+        PlaceCorridor(kind: "concrete", points: [(tile_x: 194, tile_z: 128), (tile_x: 205, tile_z: 128), (tile_x: 216, tile_z: 128)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 216, tile_z: 128), (tile_x: 226, tile_z: 128), (tile_x: 236, tile_z: 128)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 150, tile_z: 128), (tile_x: 158, tile_z: 131), (tile_x: 180, tile_z: 131), (tile_x: 204, tile_z: 131), (tile_x: 216, tile_z: 128)]),
+        // 6. Motorway across the map; the south roads pass over it.
+        PlaceCorridor(kind: "motorway", points: [(tile_x: 40, tile_z: 168), (tile_x: 90, tile_z: 168), (tile_x: 140, tile_z: 168), (tile_x: 190, tile_z: 168), (tile_x: 240, tile_z: 168)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 128, tile_z: 128), (tile_x: 100, tile_z: 140), (tile_x: 70, tile_z: 150), (tile_x: 40, tile_z: 168)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 40, tile_z: 168), (tile_x: 34, tile_z: 180), (tile_x: 30, tile_z: 190)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 240, tile_z: 168), (tile_x: 234, tile_z: 182), (tile_x: 216, tile_z: 190)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 204, tile_z: 131), (tile_x: 206, tile_z: 150), (tile_x: 208, tile_z: 172), (tile_x: 216, tile_z: 190)]),
+        // 7. Two bridges to the south yard, joined on both banks.
+        PlaceCorridor(kind: "paved", points: [(tile_x: 128, tile_z: 128), (tile_x: 124, tile_z: 150), (tile_x: 120, tile_z: 172), (tile_x: 120, tile_z: 198), (tile_x: 120, tile_z: 216), (tile_x: 126, tile_z: 230), (tile_x: 136, tile_z: 240)]),
+        PlaceCorridor(kind: "concrete", points: [(tile_x: 128, tile_z: 128), (tile_x: 146, tile_z: 150), (tile_x: 152, tile_z: 172), (tile_x: 152, tile_z: 198), (tile_x: 152, tile_z: 216), (tile_x: 146, tile_z: 230), (tile_x: 136, tile_z: 240)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 120, tile_z: 198), (tile_x: 136, tile_z: 194), (tile_x: 152, tile_z: 198)]),
+        // Freight starts at once, so trucks are on open ground when the roads open beside them.
+        WaitUntilTick(tick: 60),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 24, tile_z: 128), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 52, tile_z: 52), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 128, tile_z: 28), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 216, tile_z: 84), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 236, tile_z: 128), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 216, tile_z: 190), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 136, tile_z: 240), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 30, tile_z: 190), cargo: "Gravel", quantity: Some(1200)),
+        // 8. Changes under traffic: buildings beside the depot exits and routes, then shortcuts across live roads.
+        WaitUntilTick(tick: 900),
+        CommitSite(origin_x: 132, origin_z: 120, width: 3, depth: 3),
+        CommitSite(origin_x: 121, origin_z: 133, width: 3, depth: 3),
+        CommitSite(origin_x: 140, origin_z: 134, width: 3, depth: 3),
+        CommitSite(origin_x: 112, origin_z: 120, width: 3, depth: 3),
+        WaitUntilTick(tick: 3000),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 128, tile_z: 128), (tile_x: 76, tile_z: 112), (tile_x: 24, tile_z: 128)]),
+        PlaceCorridor(kind: "paved", points: [(tile_x: 128, tile_z: 128), (tile_x: 172, tile_z: 92), (tile_x: 216, tile_z: 84)]),
+        PlaceCorridor(kind: "gravel", points: [(tile_x: 116, tile_z: 52), (tile_x: 134, tile_z: 46), (tile_x: 152, tile_z: 52)]),
+        // 9. A second wave over the finished network.
+        WaitUntilTick(tick: 6000),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 24, tile_z: 128), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 52, tile_z: 52), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 128, tile_z: 28), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 216, tile_z: 84), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 236, tile_z: 128), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 216, tile_z: 190), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 136, tile_z: 240), cargo: "Gravel", quantity: Some(1200)),
+        StandingHaul(from: (tile_x: 128, tile_z: 128), to: (tile_x: 30, tile_z: 190), cargo: "Gravel", quantity: Some(1200)),
+        Log(message: "road lab: all roads drawn, second wave ordered"),
+    ],
+)

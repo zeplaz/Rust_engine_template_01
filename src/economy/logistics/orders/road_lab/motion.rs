@@ -85,6 +85,11 @@ fn app(fleet: usize, bypass_only: bool) -> (App, Vec<VehicleId>) {
     (app, ids)
 }
 
+/// Closure tests need the whole fleet on one stretch: let the trucks leave together.
+fn leave_together(app: &mut App) {
+    app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.config.road_exit_gap_m = 0.0;
+}
+
 fn frame(app: &mut App) {
     app.world_mut().resource_mut::<SimStepClock>().steps += 1;
     app.update();
@@ -117,6 +122,8 @@ fn awaiting_delivery(app: &App) -> u32 {
 
 fn stable_motion(fleet: usize) {
     let (mut app, ids) = app(fleet, true);
+    // Trucks leave the depot one at a time, so a bigger fleet needs a longer window.
+    let window = 1200 + 2 * fleet as u64;
     let case = format!("stable_bypass_{fleet}");
     let replay = if fleet == 16 {
         "road_lab_scale_stable_motion -- --nocapture".to_string()
@@ -129,7 +136,7 @@ fn stable_motion(fleet: usize) {
         "manifest",
         0,
         serde_json::json!({
-            "expected_windows":1,"window_ticks":[1200],
+            "expected_windows":1,"window_ticks":[window],
             "replay_command":format!("powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib {replay}"),
             "actual":{"nodes":7,"edges":6,"directed_edges":12,"depots":1,"sites":2,"fleet":fleet,"orders":1,"tiles":SIDE},
             "targets":{"fleet":fleet},
@@ -144,9 +151,18 @@ fn stable_motion(fleet: usize) {
     let mut max_step = 0.0f32;
     let mut ticks = 0;
     let mut delivery_tick = 0;
-    while ticks < 1200 {
+    while ticks < window {
         frame(&mut app);
         ticks += 1;
+        // Loaded together, driving the same road: never inside each other once under way.
+        let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
+        let driving: Vec<Vec2> = sim.vehicles.values()
+            .filter_map(|v| v.road_trip.as_ref().filter(|t| t.fraction() > 0.0))
+            .map(|t| Vec2::from_array(t.confirmed_pose_m()))
+            .collect();
+        for (i, a) in driving.iter().enumerate() {
+            assert!(driving[i + 1..].iter().all(|b| a.distance(*b) > 9.0), "tick {ticks}: trucks share a spot at {a:?}");
+        }
         if delivery_tick == 0 && awaiting_delivery(&app) == fleet as u32 * 10 {
             delivery_tick = ticks;
         }
@@ -240,6 +256,7 @@ fn assert_closure_conservation(app: &App) {
 
 fn active_closure_motion(city: Option<bool>) {
     let (mut app, ids) = app(16, false);
+    leave_together(&mut app);
     let make_directory = || {
         if city.is_some() {
             super::disruptions::city_directory()
@@ -361,6 +378,18 @@ fn active_closure_motion(city: Option<bool>) {
             _ => None,
         }
     }).collect();
+    // Closed, not removed: a truck leaves a road that is gone, but not one that is shut.
+    let closed = crate::strategic::LogisticsGraph {
+        edges: occupied.iter().map(|id| crate::strategic::LogisticsEdge {
+            from: crate::strategic::LogisticsNodeId(0),
+            to: crate::strategic::LogisticsNodeId(0),
+            transport_edge: Some(*id),
+            capacity: 1.0,
+            disruption: 1.0,
+            traversal_cost: 1.0,
+        }).collect(),
+        ..Default::default()
+    };
     assert!(ticks < 80, "closure must leave a sustained hold window");
     assert_eq!(awaiting_delivery(&app), 0);
     app.world_mut()
@@ -371,7 +400,7 @@ fn active_closure_motion(city: Option<bool>) {
         .resource_mut::<TransportEdgeDirectory>()
         .by_edge
         .remove(&BYPASS);
-    app.world_mut().resource_mut::<TransportEdgeDirectory>().by_edge.retain(|id, _| !occupied.contains(id));
+    app.world_mut().insert_resource(closed);
     app.world_mut().insert_resource(flood_bypass());
     // The watchdog's four other pairs consume the planner's first-frame budget.
     // The active cached route must be marked pending even though it is not re-planned yet.
@@ -443,7 +472,6 @@ fn active_closure_motion(city: Option<bool>) {
     // The bypass is reachable, but its different geometry cannot reseat a loaded truck.
     let mut bypass = make_directory();
     bypass.by_edge.remove(&PRIMARY);
-    bypass.by_edge.retain(|id, _| !occupied.contains(id));
     app.world_mut().insert_resource(bypass);
     app.world_mut()
         .insert_resource(FloodRouteBlockBook::default());
@@ -467,6 +495,7 @@ fn active_closure_motion(city: Option<bool>) {
 
     // Restoring the original geometry permits continuation from the confirmed cursor.
     app.world_mut().insert_resource(make_directory());
+    app.world_mut().remove_resource::<crate::strategic::LogisticsGraph>();
     let mut previous = before.clone();
     let mut crossed = std::collections::BTreeSet::new();
     let end_tick = if city.is_some() { 2400 } else { 840 };
@@ -535,6 +564,7 @@ fn road_lab_exact_pose_suffix_recovery_distinct_fleet() {
     use crate::economy::logistics::routes::RoadSpan;
     for fleet in [16, 64] {
         let (mut app, ids) = app(fleet, false);
+        leave_together(&mut app);
         let cap = crate::infrastructure::road_tier_table().offroad_speed_mps();
         for (i, id) in ids.iter().enumerate() {
             app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.vehicles.get_mut(id).unwrap().speed_mps = cap * (0.60 + 0.30 * i as f32 / fleet as f32);

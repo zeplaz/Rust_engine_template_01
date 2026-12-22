@@ -69,6 +69,9 @@ pub enum TestScene {
     /// with embankments placed and breached on a timeline ([`crate::scenario::water_lab`]). Stay-open.
     /// CLI: `--test waterlab`.
     WaterLab,
+    /// Road lab: hard road shapes drawn with the player's tool and driven by real trucks
+    /// ([`crate::scenario::road_lab_scene`]). Stay-open. CLI: `--test roads`.
+    RoadLab,
     /// WS-0 / PH-0: **1248²** (~400 km² @ 16 m/tile, base tier) stress map. Stay-open. Multi-front content residual.
     /// CLI: `--test bigmap`.
     BigMap,
@@ -97,6 +100,7 @@ impl TestScene {
             Self::PlayQuad => "Play-test quadrant world",
             Self::DamFlood => "Dam-flood benchmark valley",
             Self::WaterLab => "Water lab rivers + barriers",
+            Self::RoadLab => "Road lab shapes + traffic",
             Self::BigMap => "Big-map stress 1248²",
             Self::HugeMap => "Huge-map stress 3424²",
             Self::StudioPlot => "Studio test plot",
@@ -108,6 +112,7 @@ impl TestScene {
     pub const fn stress_map_tiles(self) -> Option<u32> {
         match self {
             Self::WaterLab => Some(crate::scenario::water_lab::LAB_SIDE),
+            Self::RoadLab => Some(crate::scenario::road_lab_scene::ROAD_LAB_SIDE),
             Self::StudioPlot => Some(crate::scenario::studio_plot::PLOT_SIDE),
             Self::BigMap => Some(1248),
             Self::HugeMap => Some(3424),
@@ -203,6 +208,7 @@ impl TestScene {
                 | Self::PlayQuad
                 | Self::DamFlood
                 | Self::WaterLab
+                | Self::RoadLab
                 | Self::BigMap
                 | Self::HugeMap
                 | Self::StudioPlot
@@ -378,6 +384,13 @@ impl EngineLaunchArgs {
                 args.visual_auto_exit = false;
                 args.scenario_path = Some("assets/scenarios/tests/water_lab.scenario.ron".into());
             }
+            // Road lab: complex roads and traffic in the real game (`tools/sim_review/road_lab_game.py`).
+            "roads" | "roadlab" | "road_lab" => {
+                args.test_scene = TestScene::RoadLab;
+                args.maneuver = DebugManeuver::DemoOpen;
+                args.visual_auto_exit = false;
+                args.scenario_path = Some("assets/scenarios/tests/road_lab.scenario.ron".into());
+            }
             // WS-0 / PH-0: 1248² (~400 km², base tier) stress map — measure + multi-front content residual.
             "bigmap" | "big_map" => {
                 args.test_scene = TestScene::BigMap;
@@ -498,6 +511,7 @@ impl EngineLaunchArgs {
                 | TestScene::PlayQuad
                 | TestScene::DamFlood
                 | TestScene::WaterLab
+                | TestScene::RoadLab
                 | TestScene::BigMap
                 | TestScene::HugeMap
         ) || self.full_capture_active();
@@ -513,6 +527,7 @@ impl EngineLaunchArgs {
             | TestScene::PlayQuad
             | TestScene::DamFlood
             | TestScene::WaterLab
+                | TestScene::RoadLab
             | TestScene::BigMap
             | TestScene::HugeMap => 10,
             TestScene::Weather | TestScene::Fire | TestScene::Atmosphere => 15,
@@ -529,6 +544,7 @@ impl EngineLaunchArgs {
                 | TestScene::PlayQuad
                 | TestScene::DamFlood
                 | TestScene::WaterLab
+                | TestScene::RoadLab
                 | TestScene::BigMap
                 | TestScene::HugeMap
                 | TestScene::Weather
@@ -738,6 +754,7 @@ mod tests {
             TestScene::Fire,
             TestScene::Atmosphere,
             TestScene::WaterLab,
+            TestScene::RoadLab,
         ] {
             assert!(!scene.seeds_faction_forces(), "{scene:?} must not spawn armies");
         }

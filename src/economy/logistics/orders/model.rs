@@ -417,16 +417,42 @@ pub struct Vehicle {
     /// Authoritative travel cursor for a managed road leg. Older saves have no accepted route.
     #[serde(default)]
     pub road_trip: Option<RoadTrip>,
+    /// Where the truck stopped when its last managed trip ended (m). A job site can vanish while a
+    /// truck stands at it or drives back from it (finished road works); the next trip starts here,
+    /// not at whatever site the ledger books the truck to.
+    #[serde(default)]
+    pub stands_m: Option<[f32; 2]>,
     /// A managed legacy intersite leg has elapsed travel but no provable historical pose.
     /// It is held with its assignment and claims; neither movement nor spatial readers may guess.
     #[serde(default)]
     pub unknown_legacy_held: bool,
 }
 
+/// [`Vehicle::stands_away_from`] for a stopping place `stands_m`.
+pub(super) fn stands_away(stands_m: Option<[f32; 2]>, site_m: [f32; 2]) -> Option<[f32; 2]> {
+    /// Farther than any yard bay or unload tile of a site (m).
+    const AWAY_M: f32 = 200.0;
+    stands_m.filter(|s| (s[0] - site_m[0]).hypot(s[1] - site_m[1]) > AWAY_M)
+}
+
 impl Vehicle {
     #[must_use]
     pub fn is_free(&self) -> bool {
         !self.unknown_legacy_held && matches!(self.phase, VehiclePhase::Idle) && self.assignment.is_none()
+    }
+
+    /// End the managed trip where the truck is.
+    pub(super) fn stop_trip(&mut self) {
+        if let Some(trip) = self.road_trip.take() {
+            self.stands_m = Some(trip.pose_m);
+        }
+    }
+
+    /// Where the truck stands when that is not at its site (`site_m`): out on the road after its
+    /// job site vanished. A truck in its depot's yard is at its site.
+    #[must_use]
+    pub fn stands_away_from(&self, site_m: [f32; 2]) -> Option<[f32; 2]> {
+        stands_away(self.stands_m, site_m)
     }
 }
 
