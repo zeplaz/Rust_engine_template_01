@@ -28,6 +28,7 @@ mod construction_sites_overlay;
 mod facility_buffers_overlay;
 mod destruction_overlay;
 mod street_lamps_overlay;
+mod sim_clock_overlay;
 
 pub use autosave::{tick_world_save_autosave, WorldSaveAutosaveSettings};
 pub use apply::{
@@ -174,6 +175,11 @@ pub use street_lamps_overlay::{
     try_hydrate_street_lamps_on_bundle_dir, write_street_lamps_overlay_on_save_flush,
     StreetLampsHydrateState, StreetLampsOverlaySnapshot, STREET_LAMPS_OVERLAY_NAME,
     STREET_LAMPS_OVERLAY_REL_PATH,
+};
+pub use sim_clock_overlay::{
+    build_sim_clock_overlay_refs, restore_sim_clock_on_play_load,
+    write_sim_clock_overlay_on_save_flush, SimClockOverlaySnapshot, SIM_CLOCK_OVERLAY_NAME,
+    SIM_CLOCK_OVERLAY_REL_PATH,
 };
 
 pub use wire_format::{

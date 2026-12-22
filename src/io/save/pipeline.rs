@@ -193,6 +193,7 @@ pub fn build_incremental_save_manifest(
             overlays.extend(crate::io::save::build_construction_sites_overlay_refs());
             overlays.extend(crate::io::save::build_facility_buffers_overlay_refs());
             overlays.extend(crate::io::save::build_street_lamps_overlay_refs());
+            overlays.extend(crate::io::save::build_sim_clock_overlay_refs());
             overlays
         },
 
@@ -518,6 +519,7 @@ impl Plugin for WorldSaveSpinePlugin {
                     crate::io::save::write_facility_buffers_overlay_on_save_flush,
                     crate::io::save::write_destruction_overlay_on_save_flush,
                     crate::io::save::write_street_lamps_overlay_on_save_flush,
+                    crate::io::save::write_sim_clock_overlay_on_save_flush,
                 )
                     .before(flush_dirty_chunk_save_queue),
             )
@@ -555,6 +557,14 @@ impl Plugin for WorldSaveSpinePlugin {
                     .chain(),
             )
 
+            // TIME-DAY: a successful load hands the saved clock to sim control, which applies it
+            // before the time advance. Not keyed on bundle dir: startup and save-as must not.
+            .add_systems(
+                Update,
+                crate::io::save::restore_sim_clock_on_play_load
+                    .after(crate::io::save::drain_play_load_pending_system)
+                    .before(crate::systems::sim_control::SimControlSystemSet::ApplyOperatorInput),
+            )
             .add_message::<crate::io::save::dirty_queue::RequestWorldSaveFlush>()
 
             .add_systems(

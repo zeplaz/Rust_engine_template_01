@@ -70,6 +70,10 @@ pub const SIM_DAY_LENGTH_DEFAULT_SECS: u64 = 7_200;
 /// Shortest and longest day a scenario may set (sim seconds).
 pub const SIM_DAY_LENGTH_MIN_SECS: u64 = 60;
 pub const SIM_DAY_LENGTH_MAX_SECS: u64 = 86_400 * 7;
+/// Fastest speed a scenario or a save may set.
+pub const SIM_SPEED_MAX: f32 = 1_000.0;
+/// Largest day count a save may carry (keeps [`SimDayClock::clock_secs`] exact).
+pub const SIM_CLOCK_RESTORE_MAX_DAYS: f64 = 1e9;
 
 /// Operator speed ladder for the ops strip / `[` `]` bindings (manual top: x50). Scenarios may
 /// set faster speeds (a x120 build warp); the ladder steps from there without snapping back.
@@ -271,6 +275,92 @@ impl SimDayClock {
     pub fn day_length_secs(&self) -> u64 {
         self.day_length_secs
     }
+
+    /// Days elapsed on the clock face: whole part is the day, fraction the time of day.
+    #[must_use]
+    pub fn elapsed_days(&self) -> f64 {
+        self.days
+    }
+
+    /// Clock reading `days`, anchored at the current sim time so it carries on from there.
+    fn anchored(sim_time_micros: u64, days: f64, day_length_secs: u64) -> Self {
+        Self {
+            days,
+            last_micros: sim_time_micros,
+            anchor_micros: sim_time_micros,
+            anchor_days: days,
+            day_length_secs: day_length_secs.max(1),
+        }
+    }
+}
+
+/// Clock state a load hands to the clock owner. Pause and sim time are not part of it: several
+/// consumers integrate [`SimTimeMicros`] and cannot take a jump.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SimClockRestore {
+    /// [`SimDayClock::elapsed_days`].
+    pub days: f64,
+    pub day_length_secs: u64,
+    pub speed: f32,
+}
+
+impl Default for SimClockRestore {
+    /// A fresh run: day 1 at 08:00, default day length, real time.
+    fn default() -> Self {
+        Self { days: SIM_DAY_START_FRACTION, day_length_secs: SIM_DAY_LENGTH_DEFAULT_SECS, speed: 1.0 }
+    }
+}
+
+impl SimClockRestore {
+    /// Every field finite and in range; a restore that is not is rejected as a whole.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        (0.0..=SIM_CLOCK_RESTORE_MAX_DAYS).contains(&self.days)
+            && (SIM_DAY_LENGTH_MIN_SECS..=SIM_DAY_LENGTH_MAX_SECS).contains(&self.day_length_secs)
+            && (0.0..=SIM_SPEED_MAX).contains(&self.speed)
+    }
+}
+
+/// Pending clock restore, drained by [`apply_sim_clock_restore`] (before the time advance).
+#[derive(Resource, Debug, Default)]
+pub struct SimClockRestoreRequest {
+    pending: Option<SimClockRestore>,
+}
+
+impl SimClockRestoreRequest {
+    /// Queue a restore; returns `false` (and queues nothing) when it is invalid.
+    pub fn set(&mut self, restore: SimClockRestore) -> bool {
+        let valid = restore.is_valid();
+        if valid {
+            self.pending = Some(restore);
+        }
+        valid
+    }
+
+    #[must_use]
+    pub fn pending(&self) -> Option<SimClockRestore> {
+        self.pending
+    }
+}
+
+/// Apply a loaded clock. A time-of-day request from the world being left is dropped.
+pub(crate) fn apply_sim_clock_restore(
+    mut request: ResMut<SimClockRestoreRequest>,
+    time: Res<SimTimeMicros>,
+    mut ctrl: ResMut<SimControlState>,
+    mut clock: ResMut<SimDayClock>,
+    mut time_of_day: ResMut<TimeOfDayRequest>,
+) {
+    if request.pending.is_none() {
+        return;
+    }
+    let Some(restore) = request.pending.take() else {
+        return;
+    };
+    ctrl.day_length_secs = restore.day_length_secs;
+    ctrl.speed = restore.speed;
+    *time_of_day = TimeOfDayRequest::default();
+    *clock = SimDayClock::anchored(time.0, restore.days, restore.day_length_secs);
 }
 
 /// Set the display clock using seconds on its 24-hour face.
@@ -574,6 +664,13 @@ impl Plugin for SimControlPlugin {
             .add_systems(Update, advance_sim_visual_time.in_set(SimControlSystemSet::AdvanceSimTick))
             .init_resource::<SimDayClock>()
             .init_resource::<TimeOfDayRequest>()
+            .init_resource::<SimClockRestoreRequest>()
+            .add_systems(
+                Update,
+                apply_sim_clock_restore
+                    .in_set(SimControlSystemSet::ApplyOperatorInput)
+                    .after(anchor_time_of_day_request),
+            )
             .add_systems(
                 Update,
                 anchor_time_of_day_request

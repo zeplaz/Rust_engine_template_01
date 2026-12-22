@@ -5,7 +5,7 @@
 //! | Slice | Owner that applies it on hydrate |
 //! |---|---|
 //! | [`BlastCraterBook`] tiles + counters | construction (`BlastCraterBook::restore_saved`) |
-//! | [`GroundDeltaBook`] rubble / crater height deltas | terrain (`GroundDeformOp::Grade` through the queue; `drain_ground_deform_system` stays the sole height writer) |
+//! | [`GroundDeltaBook`] rubble / crater height deltas and their compacted-fill share | terrain (`GroundDeformOp::Restore` through the queue; `drain_ground_deform_system` stays the sole height writer) |
 //! | [`SiteColumnIntegrity`] / [`DestructibleDamage`] / [`DamBody`] damage | construction (components on the re-committed site entity, matched by `site_id`) |
 //! | [`DestructionMaskBook`] non-intact cells | render mask owner (`DestructionMaskBook::restore_sparse`) |
 //! | [`Ruin`] entities (RUIN-1) and whether each is being cleared | construction (`ruin::spawn_ruin`) |
@@ -48,7 +48,8 @@ use crate::terrain::ground_deform::{GroundDeformOp, GroundDeformQueue, GroundDel
 
 pub const DESTRUCTION_OVERLAY_NAME: &str = "destruction";
 pub const DESTRUCTION_OVERLAY_REL_PATH: &str = "overlays/destruction.ron";
-pub const DESTRUCTION_OVERLAY_SCHEMA_V1: u32 = 1;
+/// V2 added [`SavedGroundCell::compacted_m`]; other versions are skipped with a warning.
+pub const DESTRUCTION_OVERLAY_SCHEMA_V2: u32 = 2;
 
 /// Ground deltas below this (metres) are treated as zero (capture and restore diff).
 const GROUND_EPS_M: f32 = 1e-5;
@@ -75,6 +76,9 @@ pub struct SavedGroundCell {
     pub x: i32,
     pub y: i32,
     pub delta_m: f32,
+    /// Engineered fill (> 0) or planned cut (< 0) ([`GroundDeltaBook::compacted_m`]).
+    #[serde(default)]
+    pub compacted_m: f32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -215,12 +219,13 @@ pub fn capture_ground_delta(book: &GroundDeltaBook) -> SavedGroundDelta {
         book.delta_m
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.abs() > GROUND_EPS_M)
             .map(|(i, d)| SavedGroundCell {
                 x: (i % w) as i32,
                 y: (i / w) as i32,
                 delta_m: *d,
+                compacted_m: book.compacted_m.get(i).copied().unwrap_or(0.0),
             })
+            .filter(|c| c.delta_m.abs() > GROUND_EPS_M || c.compacted_m.abs() > GROUND_EPS_M)
             .collect()
     };
     SavedGroundDelta {
@@ -292,36 +297,35 @@ pub fn capture_site_destruction(
 
 // ── Restore math (pure) ─────────────────────────────────────────────────────────────────────
 
-/// Per-tile metre deltas that move `book` to `saved`. Applying them through the terrain queue is
-/// idempotent: a same-session reload with craters already present adds only the difference.
+/// `(tile, delta_m, compacted_m)` targets for every tile where `book` differs from `saved` in
+/// height or in split. Absolute targets: a same-session reload converges instead of stacking.
 #[must_use]
-pub fn ground_restore_cells(saved: &SavedGroundDelta, book: &GroundDeltaBook) -> Vec<(IVec2, f32)> {
-    let target: BTreeMap<(i32, i32), f32> = saved
+pub fn ground_restore_cells(saved: &SavedGroundDelta, book: &GroundDeltaBook) -> Vec<(IVec2, f32, f32)> {
+    let target: BTreeMap<(i32, i32), (f32, f32)> = saved
         .cells
         .iter()
-        .map(|c| ((c.x, c.y), c.delta_m))
+        .map(|c| ((c.x, c.y), (c.delta_m, c.compacted_m)))
         .collect();
-    let mut out: BTreeMap<(i32, i32), f32> = BTreeMap::new();
-    for (&(x, y), &want) in &target {
-        let diff = want - book.delta_at(x, y);
-        if diff.abs() > GROUND_EPS_M {
-            out.insert((x, y), diff);
-        }
-    }
+    let differs = |x: i32, y: i32, delta: f32, compacted: f32| {
+        (delta - book.delta_at(x, y)).abs() > GROUND_EPS_M
+            || (compacted - book.engineered_at(x, y)).abs() > GROUND_EPS_M
+    };
+    let mut out: BTreeMap<(i32, i32), (f32, f32)> = target
+        .iter()
+        .filter(|&(&(x, y), &(delta, compacted))| differs(x, y, delta, compacted))
+        .map(|(&k, &v)| (k, v))
+        .collect();
     let w = book.width as usize;
     if w > 0 {
-        for (i, have) in book.delta_m.iter().enumerate() {
-            if have.abs() <= GROUND_EPS_M {
-                continue;
-            }
-            let key = ((i % w) as i32, (i / w) as i32);
-            if !target.contains_key(&key) {
-                out.insert(key, -*have);
+        for i in 0..book.delta_m.len() {
+            let (x, y) = ((i % w) as i32, (i / w) as i32);
+            if !target.contains_key(&(x, y)) && differs(x, y, 0.0, 0.0) {
+                out.insert((x, y), (0.0, 0.0));
             }
         }
     }
     out.into_iter()
-        .map(|((x, y), d)| (IVec2::new(x, y), d))
+        .map(|((x, y), (delta, compacted))| (IVec2::new(x, y), delta, compacted))
         .collect()
 }
 
@@ -382,7 +386,7 @@ pub fn write_destruction_overlay_on_save_flush(
         return;
     }
     let snap = DestructionOverlaySnapshot {
-        schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+        schema_version: DESTRUCTION_OVERLAY_SCHEMA_V2,
         craters: craters.map(|b| capture_blast_craters(&b)).unwrap_or_default(),
         ground: ground.map(|b| capture_ground_delta(&b)).unwrap_or_default(),
         mask: mask.map(|b| capture_destruction_mask(&b)).unwrap_or_default(),
@@ -456,13 +460,13 @@ pub fn load_destruction_overlay_on_bundle_dir(
             return;
         }
     };
-    if snap.schema_version != DESTRUCTION_OVERLAY_SCHEMA_V1 {
+    if snap.schema_version != DESTRUCTION_OVERLAY_SCHEMA_V2 {
         bevy::log::warn!(
             target: "save::destruction",
             "overlay {} schema {} != {}; skipped",
             path.display(),
             snap.schema_version,
-            DESTRUCTION_OVERLAY_SCHEMA_V1
+            DESTRUCTION_OVERLAY_SCHEMA_V2
         );
         return;
     }
@@ -508,7 +512,7 @@ pub fn hydrate_blast_craters_from_destruction_overlay(
     craters.restore_saved(saved.tiles, saved.blasts_applied, saved.sites_demolished);
 }
 
-/// Terrain slice: rubble / crater height deltas, applied as a `Grade` op so
+/// Terrain slice: rubble / crater height deltas and their split, applied as a `Restore` op so
 /// `drain_ground_deform_system` (sole height writer) updates terrain truth, book and journal.
 /// Runs `.before(GroundDeformSet::Drain)`.
 pub fn hydrate_ground_delta_from_destruction_overlay(
@@ -549,7 +553,8 @@ pub fn hydrate_ground_delta_from_destruction_overlay(
     }
     let cells = ground_restore_cells(&saved, &book);
     if !cells.is_empty() {
-        queue.push(GroundDeformOp::Grade { cells });
+        // One op holds every cell, so the queue's oldest-first drop cannot split a restore.
+        queue.push(GroundDeformOp::Restore { cells });
     }
 }
 
@@ -727,7 +732,7 @@ mod tests {
         let text = ron::to_string(&saved[0]).unwrap();
         let back: SavedRuin = ron::from_str(&text).unwrap();
         assert_eq!(ruin_from_saved(&back), ruin);
-        // An overlay written before ruins existed still loads.
+        // Missing slices take their defaults (the version check is the loader's).
         let old = "(schema_version: 1)";
         let snap: DestructionOverlaySnapshot = ron::from_str(old).unwrap();
         assert!(snap.ruins.is_empty());
@@ -753,18 +758,19 @@ mod tests {
         book.delta_m = vec![0.0; 16];
         book.delta_m[5] = -1.0; // (1,1) stale crater not in the save
         book.delta_m[6] = 0.5; // (2,1) already matches
+        book.compacted_m = vec![0.0; 16];
         let saved = SavedGroundDelta {
             width: 4,
             height: 4,
             cells: vec![
-                SavedGroundCell { x: 2, y: 1, delta_m: 0.5 },
-                SavedGroundCell { x: 3, y: 3, delta_m: -2.0 },
+                SavedGroundCell { x: 2, y: 1, delta_m: 0.5, compacted_m: 0.0 },
+                SavedGroundCell { x: 3, y: 3, delta_m: -2.0, compacted_m: 0.0 },
             ],
         };
         let cells = ground_restore_cells(&saved, &book);
         assert_eq!(cells.len(), 2);
-        assert!(cells.contains(&(IVec2::new(1, 1), 1.0)));
-        assert!(cells.contains(&(IVec2::new(3, 3), -2.0)));
+        assert!(cells.contains(&(IVec2::new(1, 1), 0.0, 0.0)));
+        assert!(cells.contains(&(IVec2::new(3, 3), -2.0, 0.0)));
     }
 
     #[test]
@@ -808,7 +814,7 @@ mod tests {
     fn snapshot_ron_round_trips_through_bundle_file() {
         let dir = temp_bundle("ron");
         let snap = DestructionOverlaySnapshot {
-            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V2,
             craters: SavedBlastCraters {
                 tiles: vec![(1, 2), (3, 4)],
                 blasts_applied: 5,
@@ -817,7 +823,7 @@ mod tests {
             ground: SavedGroundDelta {
                 width: 8,
                 height: 8,
-                cells: vec![SavedGroundCell { x: 2, y: 3, delta_m: -1.25 }],
+                cells: vec![SavedGroundCell { x: 2, y: 3, delta_m: -1.25, compacted_m: 0.0 }],
             },
             mask: SavedDestructionMask {
                 width: 8,
@@ -1055,7 +1061,7 @@ mod tests {
         app.update();
         let live = app.world().resource::<GroundDeltaBook>().delta_m.clone();
         let snap = DestructionOverlaySnapshot {
-            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V2,
             craters: SavedBlastCraters::default(),
             ground: capture_ground_delta(app.world().resource::<GroundDeltaBook>()),
             mask: SavedDestructionMask::default(),
@@ -1075,18 +1081,128 @@ mod tests {
         }
     }
 
+    fn ground_app() -> App {
+        let mut app = App::new();
+        app.init_resource::<WorldGenParams>();
+        app.add_plugins(GroundDeformPlugin);
+        app.insert_resource(dense(64, 64));
+        app
+    }
+
+    fn push_ground(app: &mut App, op: GroundDeformOp) {
+        app.world_mut().resource_mut::<GroundDeformQueue>().push(op);
+        app.update();
+    }
+
+    /// Fill, loose cover on fill, a hole, plain fill: one tile each on row 10.
+    fn mixed_ground_app() -> App {
+        let mut app = ground_app();
+        app.update();
+        let at = |x| IVec2::new(x, 10);
+        push_ground(&mut app, GroundDeformOp::Grade { cells: vec![(at(10), 4.0), (at(11), 2.0), (at(12), -3.0)] });
+        push_ground(&mut app, GroundDeformOp::Loose { cells: vec![(at(10), 1.5)] });
+        app
+    }
+
+    fn save_ground(app: &App, dir: &std::path::Path) {
+        let snap = DestructionOverlaySnapshot {
+            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V2,
+            craters: SavedBlastCraters::default(),
+            ground: capture_ground_delta(app.world().resource::<GroundDeltaBook>()),
+            mask: SavedDestructionMask::default(),
+            sites: Vec::new(),
+            ruins: Vec::new(),
+        };
+        write_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH), &snap).unwrap();
+    }
+
+    fn add_ground_hydrate(app: &mut App, dir: std::path::PathBuf) {
+        app.insert_resource(crate::io::save::WorldSaveBundleSettings { bundle_dir: dir });
+        app.init_resource::<DestructionOverlayHydrateState>();
+        app.add_systems(
+            Update,
+            (
+                load_destruction_overlay_on_bundle_dir,
+                hydrate_ground_delta_from_destruction_overlay.before(GroundDeformSet::Drain),
+            )
+                .chain(),
+        );
+    }
+
+    fn assert_split(app: &App, x: i32, delta: f32, compacted: f32) {
+        let b = app.world().resource::<GroundDeltaBook>();
+        assert!((b.delta_at(x, 10) - delta).abs() < 1e-3, "delta at {x}: {} != {delta}", b.delta_at(x, 10));
+        assert!(
+            (b.compacted_at(x, 10) - compacted).abs() < 1e-3,
+            "compacted at {x}: {} != {compacted}",
+            b.compacted_at(x, 10)
+        );
+    }
+
+    #[test]
+    fn mixed_column_and_hole_reload_with_their_split() {
+        let dir = temp_bundle("mixed");
+        save_ground(&mixed_ground_app(), &dir);
+        let mut b = ground_app();
+        add_ground_hydrate(&mut b, dir);
+        for _ in 0..5 {
+            b.update();
+        }
+        assert_split(&b, 10, 5.5, 4.0);
+        assert_split(&b, 12, -3.0, 0.0);
+    }
+
+    #[test]
+    fn engineered_fill_reloads_engineered() {
+        let dir = temp_bundle("engineered");
+        save_ground(&mixed_ground_app(), &dir);
+        let mut b = ground_app();
+        add_ground_hydrate(&mut b, dir);
+        for _ in 0..5 {
+            b.update();
+        }
+        assert_split(&b, 11, 2.0, 2.0);
+        assert_eq!(b.world().resource::<GroundDeltaBook>().debris_at(11, 10), 0.0);
+    }
+
+    #[test]
+    fn same_session_reload_corrects_a_wrong_split_at_matching_height() {
+        let dir = temp_bundle("resplit");
+        let mut app = mixed_ground_app();
+        save_ground(&app, &dir);
+        // Same heights, wrong split, plus a stale heap the save does not have.
+        {
+            let mut book = app.world_mut().resource_mut::<GroundDeltaBook>();
+            book.compacted_m[10 * 64 + 10] = 0.0;
+            book.compacted_m[10 * 64 + 11] = 0.5;
+        }
+        push_ground(&mut app, GroundDeformOp::Loose { cells: vec![(IVec2::new(20, 10), 1.0)] });
+        let before = app.world().resource::<GroundDeltaBook>().revision;
+        let elevation = app.world().resource::<WorldGenDenseTerrainCache>().elevation[10 * 64 + 10];
+        add_ground_hydrate(&mut app, dir);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_split(&app, 10, 5.5, 4.0);
+        assert_split(&app, 11, 2.0, 2.0);
+        assert_split(&app, 12, -3.0, 0.0);
+        assert_split(&app, 20, 0.0, 0.0);
+        assert_eq!(app.world().resource::<WorldGenDenseTerrainCache>().elevation[10 * 64 + 10], elevation);
+        let restored = app.world().resource::<GroundDeltaBook>().revision;
+        assert!(restored > before, "a split change bumps the revision");
+        // Restoring again changes nothing.
+        *app.world_mut().resource_mut::<DestructionOverlayHydrateState>() =
+            DestructionOverlayHydrateState::default();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(app.world().resource::<GroundDeltaBook>().revision, restored);
+    }
+
     /// WATER-LAB: a loose heap must still be loose after a reload into a fresh world.
     #[test]
-    #[ignore = "known defect: the save has no loose/compacted split, so rubble reloads as engineered fill"]
     fn loose_rubble_stays_loose_after_reload() {
         let dir = temp_bundle("loose");
-        let ground_app = || {
-            let mut app = App::new();
-            app.init_resource::<WorldGenParams>();
-            app.add_plugins(GroundDeformPlugin);
-            app.insert_resource(dense(64, 64));
-            app
-        };
         let mut a = ground_app();
         a.update();
         a.world_mut().resource_mut::<GroundDeformQueue>().push(GroundDeformOp::Loose {
@@ -1097,7 +1213,7 @@ mod tests {
         assert!((before.loose_at(10, 10) - 3.0).abs() < 1e-3);
         assert_eq!(before.compacted_at(10, 10), 0.0);
         let snap = DestructionOverlaySnapshot {
-            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V1,
+            schema_version: DESTRUCTION_OVERLAY_SCHEMA_V2,
             craters: SavedBlastCraters::default(),
             ground: capture_ground_delta(before),
             mask: SavedDestructionMask::default(),

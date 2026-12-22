@@ -30,6 +30,8 @@ pub struct PlayLoadPending {
     pub path: String,
     pub enter_simulation: bool,
     pub enter_editor: bool,
+    /// Bundle of the last load that succeeded, until the clock overlay has read it.
+    pub loaded_bundle: Option<PathBuf>,
 }
 
 impl PlayLoadPending {
@@ -179,6 +181,7 @@ pub fn drain_play_load_pending_system(
     let bundle = resolve_play_bundle_dir(&path);
     let ok = prepare_play_load_from_disk(&bundle, &mut settings, &mut seed, &mut apply_queue);
     hydrate_reset.0 = true;
+    pending.loaded_bundle = ok.then(|| bundle.clone());
     if !ok {
         bevy::log::warn!(
             target: "save::play",
