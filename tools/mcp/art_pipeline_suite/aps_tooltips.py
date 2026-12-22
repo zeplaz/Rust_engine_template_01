@@ -190,7 +190,7 @@ TOOLTIPS: dict[str, str] = {
     "studio_gb_description": "Shown when the name is empty, and in tooltips.",
     "studio_gb_segment": "Economic segment. 'Civilian' with no products makes a Retail building. Menu placement is set separately.",
     "studio_gb_library_subcategory": "Where the building appears in the game build menu (category.subcategory from library_taxonomy.ron).",
-    "studio_gb_library_visibility": "player: in build menus. dev: editor and test tools only. hidden: never listed. New roles start hidden.",
+    "studio_gb_library_visibility": "player: in build menus. dev: editor and test tools only. hidden: never listed. New roles start as dev.",
     "studio_gb_construction_cost_per_tile_floor": (
         "Build cost rate for published designs. One tile-floor contains 16 bay floors."
     ),

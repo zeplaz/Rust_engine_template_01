@@ -27,17 +27,17 @@ def test_derive_mirrors_engine_inference():
     assert any("storage_warehouse" in w for w in store["warnings"])
 
 
-def test_menu_placement_is_declared_and_new_rows_start_hidden():
-    """CAT-2: a player row needs a known library_subcategory; new and copied rows start hidden."""
+def test_menu_placement_is_declared_and_new_rows_start_dev():
+    """CAT-2: a player row needs a known library_subcategory; new and copied rows start dev (CAT-6)."""
     subs = gc.role_choices()["library_subcategory"]
     assert "logistics.warehouses" in subs and "defense.air_defense" in subs
-    assert gc.TEMPLATE["library_visibility"] == "hidden"
+    assert gc.TEMPLATE["library_visibility"] == "dev"
     assert not any("menu placement" in e for e in gc.check_row("x", dict(gc.TEMPLATE)))
     player = dict(gc.TEMPLATE, library_visibility="player")
     assert any("menu placement" in e for e in gc.check_row("x", player))
     assert any("not in library_taxonomy" in e for e in gc.check_row("x", dict(player, library_subcategory="industry.nope")))
     assert gc.check_row("x", dict(player, library_subcategory="industry.refineries")) == []
-    assert gc.new_row("industrial_fuel_refinery")["library_visibility"] == "hidden"
+    assert gc.new_row("industrial_fuel_refinery")["library_visibility"] == "dev"
 
 
 def test_role_rate_and_legacy_free_templates():
@@ -75,7 +75,8 @@ def test_check_and_write_keep_unknown_fields(tmp_path, monkeypatch):
     assert gc.check_row("Bad Id", gc.TEMPLATE)
     assert gc.check_row("ok_id", dict(gc.TEMPLATE, building_size_x=0))
     assert gc.check_row("ok_id", dict(gc.TEMPLATE, power_consumption=-1))
-    row = dict(gc.TEMPLATE, sound_class="Machinery", supply_chain_role=None)
+    row = dict(gc.TEMPLATE, sound_class="Machinery", supply_chain_role=None,
+               library_subcategory="industry.refineries")
     gc.write_row("test_shed", row, new=True)
     with pytest.raises(ValueError):
         gc.write_row("test_shed", row, new=True)
@@ -107,6 +108,41 @@ def lab():
         assert time.perf_counter() < deadline
         time.sleep(0.01)
     root.destroy()
+
+
+def test_new_role_is_dev_and_takes_a_design_but_cannot_ship_itself(tmp_path, monkeypatch):
+    """CAT-6: the Studio proposes a role; promote works; only sign-off makes it a player role."""
+    from PIL import Image
+    from rust_engine_mcp import studio_promote
+    from rust_engine_mcp.design_study import Study
+    from rust_engine_mcp.study_plan import export_plan
+    role = gc.new_row("industrial_fuel_refinery")
+    source_row = gc.read_row("industrial_fuel_refinery")
+    catalog = tmp_path/"assets/configs/buildings"
+    catalog.mkdir(parents=True)
+    monkeypatch.setattr(gc, "folder", lambda: catalog)
+    with pytest.raises(ValueError, match="menu placement"):
+        gc.write_row("lube_refinery", dict(role, library_subcategory=""), new=True)
+    with pytest.raises(ValueError, match="Keep this role on dev"):
+        gc.write_row("lube_refinery", dict(role, library_visibility="player"), new=True)
+    path = gc.write_row("lube_refinery", role, new=True)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["library_visibility"] == "dev"
+    assert saved["library_subcategory"] == source_row["library_subcategory"]
+    assert saved["power_consumption"] == source_row["power_consumption"]
+    # A later edit cannot flip it either, by value or by dropping the key (absent means player).
+    for flip in (dict(saved, library_visibility="player"), {k: v for k, v in saved.items() if k != "library_visibility"}):
+        with pytest.raises(ValueError, match="Keep this role on dev"):
+            gc.write_row("lube_refinery", flip, new=False)
+    gc.write_row("lube_refinery", dict(saved, power_consumption=9), new=False)
+
+    source = tmp_path/"exports/study_1"
+    source.mkdir(parents=True)
+    export_plan(Study(shape="Block", width=4, depth=4, floors=1), source)
+    Image.new("RGB", (64, 64)).save(source/"albedo.png")
+    monkeypatch.setattr(studio_promote, "repo_root", lambda: tmp_path)
+    result = studio_promote.install_report(source, "lube_refinery", variant="small")
+    assert (result["package"]/"library.json").is_file() and result["category"] == "industry"
 
 
 def test_page_edits_and_links_without_touching_the_catalog(lab, tmp_path, monkeypatch):

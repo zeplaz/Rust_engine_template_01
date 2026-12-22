@@ -328,11 +328,12 @@ class GameBuildingsPage:
             row.pack(fill="x", pady=1)
             label(row, k, color=self.t["MUTED"], width=11).pack(side="left")
             label(row, v).pack(side="left")
-        problems = [f"{k}: enter a number" for k in bad] + gc.check_row(self.rid, self.work) + d["warnings"]
+        errors = gc.check_row(self.rid, self.work) + gc.proposal_errors(self.base, self.work, new=self.new)
+        problems = [f"{k}: enter a number" for k in bad] + errors + d["warnings"]
         for text in problems:
             label(self.derived, "⚠  " + text, color=self.t["WARN"], size=9, wraplength=330,
                   justify="left").pack(fill="x", pady=(4, 0))
-        blocked = bool(bad or gc.check_row(self.rid, self.work)) or not changed
+        blocked = bool(bad or errors) or not changed
         self.save_button.configure(state="disabled" if blocked else "normal")
 
     def draw_links(self, box):

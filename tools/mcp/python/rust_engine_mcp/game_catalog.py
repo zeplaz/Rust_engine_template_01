@@ -62,8 +62,8 @@ TEMPLATE = {
     "segment": "Civilian",
     "description": "",
     "is_building": True,
-    # CAT-0 rule 6: a role proposed from the Studio stays out of player menus until signed off.
-    "library_visibility": "hidden",
+    # CAT-0 rule 6: a role proposed from the Studio is listed in the editor, not in player menus.
+    "library_visibility": "dev",
     "role_only": True,
     "is_power": False,
     "is_productive": False,
@@ -276,6 +276,17 @@ def check_row(row_id: str, row: dict) -> list[str]:
     return errors
 
 
+def proposal_errors(before: dict, row: dict, *, new: bool) -> list[str]:
+    """CAT-0 rule 6: the Studio proposes a role. It cannot put one in player menus by itself."""
+    errors = []
+    if new and not row.get("library_subcategory"):
+        errors.append("Choose a menu placement (library_subcategory) for the new role.")
+    was_player = not new and (before.get("library_visibility") or "player") == "player"
+    if (row.get("library_visibility") or "player") == "player" and not was_player:
+        errors.append("Keep this role on dev. Construction and economy sign its numbers before players see it.")
+    return errors
+
+
 def changed_fields(before: dict, after: dict) -> list[str]:
     return [k for k in dict.fromkeys([*before, *after]) if before.get(k) != after.get(k)]
 
@@ -291,6 +302,9 @@ def write_row(row_id: str, row: dict, *, new: bool) -> Path:
     if not new and not path.exists():
         raise ValueError(f"{row_id} is not in the catalog.")
     previous = {} if new else read_row(row_id)
+    errors = proposal_errors(previous, row, new=new)
+    if errors:
+        raise ValueError(" ".join(errors))
     optional = {"utility_role", "equipment_recipe_id", "supply_chain", "supply_chain_role", "concrete_type", "library_subcategory",
                 "library_visibility"}
     clean = {
@@ -306,7 +320,7 @@ def new_row(copy_of: str | None = None) -> dict:
     if copy_of:
         row = read_row(copy_of)
         row["asset_name"] = f"{row.get('asset_name') or copy_of} copy"
-        row["library_visibility"] = "hidden"
+        row["library_visibility"] = "dev"
         row["role_only"] = True
         row.setdefault(COST_RATE, DEFAULT_COST_RATE)
         if not row.get("equipment_recipe_id") and copy_of in equipment_recipe_ids():

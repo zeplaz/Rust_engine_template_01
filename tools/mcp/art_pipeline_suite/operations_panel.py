@@ -11,6 +11,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import messagebox, simpledialog
 
+from rust_engine_mcp import study_kit_review as kits
 from rust_engine_mcp import study_materials as sm
 from rust_engine_mcp import study_operations as ops
 
@@ -106,9 +107,9 @@ def build_export_gate(lab, host):
     if review["enabled"] and not can_promote:
         label(frame, "Export the current draft to enable promotion.", size=9, color=MUTED).pack(fill="x")
     limits = review["limits"]
-    label(frame, f"Limits · {limits['tiles_per_axis'][0]}–{limits['tiles_per_axis'][1]} tiles ({limits['tile_m']} m) per axis · "
-                 f"{limits['bays_per_tile']} bays ({limits['bay_m']} m) per tile axis" if isinstance(limits, dict) and "tiles_per_axis" in limits
-          else f"Limits · {limits}", size=8, color=MUTED, wraplength=250, justify="left").pack(fill="x")
+    label(frame, f"Limits · {limits['min_bays_per_axis']} bays or more per side, {limits['max_total_bays']} bays in all, "
+                 f"{limits['storeys']} storeys. A bay is {limits['bay_m']} m.",
+          size=8, color=MUTED, wraplength=250, justify="left").pack(fill="x")
     for v in review["violations"]:
         cells = [tuple(p) for p in v["at"]] if v.get("frame") == "lot bay" else []
         text = f"{'Blocks' if v['blocks_export'] else 'Left out'} · {v['reason']}"
@@ -129,6 +130,61 @@ def build_export_gate(lab, host):
         lab.prepare_copy_button.pack(fill="x", pady=3)
         button(frame, "Open the compatible copy", lambda: open_copy(lab)).pack(fill="x", pady=2)
     return review
+
+
+def apply_kit_plan(lab, make, done):
+    """Commit a plan made from the current draft as one undo step."""
+    if not lab.flush():
+        return
+    try:
+        plan = make(lab.draft)
+    except ValueError as exc:
+        lab.status.set(str(exc))
+        return
+    lab.commit(plan, rebuild=True)
+    lab.status.set(done)
+
+
+def use_starter(lab):
+    if (lab.draft.equipment or lab.draft.edits) and not messagebox.askyesno(
+            "Use starter plan", "Replace this plan with a starter for the linked role? Undo brings this plan back.",
+            parent=lab):
+        return
+    apply_kit_plan(lab, kits.starter, "Starter plan placed. Move, add or remove anything.")
+
+
+def build_kit_review(lab, host):
+    """PK-4: is this process plant complete, and can people reach every unit?"""
+    from .design_lab import MUTED, WARN, button, label
+
+    rows = kits.kit_review(lab.draft)
+    lab.kit_review = rows
+    lab.starter_button = lab.add_missing_button = None
+    if not rows:
+        return rows
+    frame = tk.Frame(host, bg=host.cget("bg"))
+    frame.pack(fill="x", pady=(8, 0))
+    label(frame, "Process kit", bold=True).pack(fill="x")
+    bad = any(row["ok"] is False for row in rows)
+    label(frame, kits.headline(rows), size=9, color=WARN if bad else MUTED, wraplength=250,
+          justify="left").pack(fill="x")
+    for row in rows:
+        text = ("⚠  " if row["ok"] is False else "✓  " if row["ok"] else "") + row["text"]
+        if row["check"] != "optional":
+            text += f" · {row['game']}"
+        if row["cells"] and row["ok"] is not True:
+            button(frame, text, lambda c=row["cells"]: show_in_plan(lab, c), wraplength=225, anchor="w",
+                   justify="left", pady=3).pack(fill="x", pady=1)
+        else:
+            label(frame, text, size=9, color=WARN if row["ok"] is False else MUTED, wraplength=250,
+                  justify="left").pack(fill="x")
+    if any(row["check"] == "units" and not row["ok"] for row in rows):
+        lab.add_missing_button = button(frame, "Add missing units", lambda: apply_kit_plan(
+            lab, kits.add_missing, "Missing units placed on open ground. Move them where you like."))
+        lab.add_missing_button.pack(fill="x", pady=(4, 0))
+    lab.starter_button = button(frame, "Use a starter plan", lambda: use_starter(lab))
+    lab.starter_button.pack(fill="x", pady=3)
+    return rows
 
 
 def build_operations(lab, host):
@@ -208,6 +264,7 @@ def build_operations(lab, host):
 
 def build_review_panels(lab, host):
     """Hook for ``DesignLab.review`` (Building only)."""
+    build_kit_review(lab, host)
     gate = build_export_gate(lab, host)
     build_operations(lab, host)
     return gate
