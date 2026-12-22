@@ -21,6 +21,7 @@ from rust_engine_mcp.study_wall_finish import (
 
 
 def open_editor(lab, presets, channels, face=None):
+    from .design_lab import surface_choices
     study = lab.draft
     walls = faces(study)
     if not walls:
@@ -122,7 +123,7 @@ def open_editor(lab, presets, channels, face=None):
                    + ("   ·   door face keeps its structural opening" if walls[active] else ""))
         missing = len(layers.keys()-walls.keys())
         status.set(f"{len(layers)} local overrides · {missing} orphaned · Click a wall edge to inspect. "
-                   "Brush paints on drag. Right click erases pixels.")
+                   "Picking another wall keeps your changes to this one. Brush paints on drag. Right click erases pixels.")
         x,y,z,side = active
         caption.set(f"Bay {x+1}, {y+1}   /   {SIDES[side]}   /   level {z+1}"
                     + ("   /   protected door" if walls[active] else ""))
@@ -158,6 +159,25 @@ def open_editor(lab, presets, channels, face=None):
             color = (theme.COLOR_WARN if key in marked else theme.COLOR_PASS if key in layers else theme.COLOR_ACCENT)
             item = plan.create_line(*line,fill=color,width=5,activefill=theme.COLOR_INPUT_BG)
             hit[item] = key
+
+    def settle():
+        """Keep unapplied edits on the wall they were made for. False when they cannot be used."""
+        nonlocal layers
+        held = layers.get(active)
+        try:
+            value = finish()
+            errors = [c["text"] for c in sm.sign_checks(study, active, value) if c["severity"] == "error"]
+        except ValueError as err:
+            errors = [str(err)]
+        if errors:
+            status.set(f"Fix this wall first: {errors[0]}")
+            return False
+        if walls[active]:
+            value = replace(value, window="Inherited")
+        if value != (held or Finish(study.surface)):
+            remember()
+            layers[active] = value
+        return True
 
     def inspect(key):
         nonlocal active, surface
@@ -202,16 +222,20 @@ def open_editor(lab, presets, channels, face=None):
             if item in hit:
                 if scope.get()=="Brush":
                     paint(hit[item], snapshot=not drag)
-                elif not drag:
+                elif not drag and hit[item] != active and settle():
                     inspect(hit[item])
                 break
 
     def floor(_):
-        inspect(next(k for k in walls if k[2]+1 == int(level.get())))
+        if settle():
+            inspect(next(k for k in walls if k[2]+1 == int(level.get())))
+        else:
+            level.set(str(active[2]+1))
 
     def preset(_):
         nonlocal surface
-        cols,rows,joint,stagger = presets[material.get()]
+        cols,rows,joint,stagger = presets.get(material.get(),
+                                              (surface.columns,surface.rows,surface.joint,surface.stagger))
         surface = replace(surface,material=material.get(),columns=cols,rows=rows,joint=joint,stagger=stagger)
         render()
 
@@ -280,7 +304,12 @@ def open_editor(lab, presets, channels, face=None):
             inspect(active)
 
     def close(commit=False, use_base=False):
-        if not commit and (layers != original or facade.get() != study.facade) and not messagebox.askyesno("Uncommitted walls",
+        # A finish that becomes the base needs no override of its own.
+        only_base = use_base and opening.get() == "Inherited" and not text.get() and not ink
+        kept = only_base or settle()
+        if commit and not kept:
+            return
+        if not commit and (not kept or layers != original or facade.get() != study.facade) and not messagebox.askyesno("Uncommitted walls",
                 "Leave the building draft unchanged and discard picker edits?", parent=win):
             return
         if commit:
@@ -326,7 +355,7 @@ def open_editor(lab, presets, channels, face=None):
     choice(toolbar,"Apply to",scope,SCOPES,draw)
     choice(toolbar,"Channel",channel,channels,render)
     button(toolbar,"Update draft + use finish as base",lambda: close(True,True))
-    choice(controls,"Finish",material,tuple(presets),preset)
+    choice(controls,"Finish",material,surface_choices(),preset)
     choice(controls,"Facade style",opening,WINDOWS,render)
     button(local,"New seed",generate)
     button(local,"Load texture",texture)

@@ -15,7 +15,7 @@ from rust_engine_mcp.design_study import (
 )
 from rust_engine_mcp.study_preview import (BEHAVIOURS, HZ_SCALE, LIGHT_KINDS, LIGHT_TYPES, LIGHT_WHEN,
                                            OPERATING, OPERATING_NAMES, PULSE_CHZ, PreviewState, AIMED, SWIVELS, ARC_DEG, RPM, heading_vector)
-from rust_engine_mcp.surface_rules import PALETTES, generate_maps, relight
+from rust_engine_mcp.surface_rules import PALETTES, generate_maps, is_library, relight, source_stamp
 from rust_engine_mcp.studio_projects import (design_records, filter_designs, list_projects,
                                              new_project, placement_for, project_design_id,
                                              projects_root, save_project)
@@ -45,6 +45,13 @@ SURFACES = {
     "Painted steel": (3, 3, 3, 0), "Bare alloy": (4, 2, 4, 0),
 }
 GAME = "Role & Game Link"
+
+
+def surface_choices():
+    """The one finish list for walls and surfaces: Studio patterns, then every library material."""
+    return tuple(PALETTES) + tuple(study_equipment.finish_choices())
+
+
 FLOW = {
     "Building": ("Plan", GAME, "Materials", "Lighting", "Review & export"),
     "Texture": ("Materials", "Check maps", "Review & export"),
@@ -183,7 +190,7 @@ class DesignLab(tk.Frame):
         # Catalogue administration is distinct from linking a draft to a role.
         self.nav_labels = {"Library": "Designs", "Game buildings": "Catalogue admin"}
         self.nav_commands = {}
-        for title, fn in (("Library",self.library),("Create",self.editor),("Equipment kits",self.equipment_kits),
+        for title, fn in (("Library",self.library),("Create",self.editor),("Equipment kits",self.equipment_kits),("Materials",self.materials),
                           ("Street lamps",self.street_lamps),
                           ("Game buildings",self.game_buildings),("Toolboxes",self.toolboxes)):
             item = button(header,self.nav_labels.get(title,title),fn)
@@ -1191,11 +1198,18 @@ class DesignLab(tk.Frame):
                 orphans = orphan_note(self.draft)
                 if orphans:
                     self.note(orphans).configure(fg=WARN)
-            self.note("Pick a finish and tune the repeating pattern. Each tile covers 2 × 2 metres.")
-            self.field("Finish","material",tuple(PALETTES)).bind("<<ComboboxSelected>>", self.preset)
-            for title,key,limits in (("Units across","columns",(1,16)),("Courses","rows",(1,24)),
-                                     ("Stagger %","stagger",(0,100)),("Joint %","joint",(1,25)),
-                                     ("Relief · mm","relief_mm",(0,50)),("Wear %","wear",(0,100))):
+            library = is_library(self.draft.surface.material)
+            self.note("This finish comes from the material library. Edit its look on the Materials page." if library else
+                      "Pick a finish and tune the repeating pattern. Each tile covers 2 × 2 metres.")
+            box = self.field("Finish","material",surface_choices())
+            box.configure(width=24)
+            box.bind("<<ComboboxSelected>>", self.preset)
+            if library:
+                self.action("Open in Materials", lambda: self.materials(self.draft.surface.material))
+            for title,key,limits in () if library else (
+                    ("Units across","columns",(1,16)),("Courses","rows",(1,24)),
+                    ("Stagger %","stagger",(0,100)),("Joint %","joint",(1,25)),
+                    ("Relief · mm","relief_mm",(0,50)),("Wear %","wear",(0,100))):
                 self.field(title,key,limits)
             if self.kind != "Texture":
                 textures = [(path,name) for _,path,kind,name in list_projects() if kind=="Texture"]
@@ -1222,7 +1236,7 @@ class DesignLab(tk.Frame):
             self.field("Map","channel",CHANNELS,self.channel).bind("<<ComboboxSelected>>", self.refresh)
             self.field("Repeat","repeat",("1 × 1","2 × 2","3 × 3"),self.repeat).bind("<<ComboboxSelected>>", self.refresh)
             self.field("Sun angle °","azimuth",(0,360))
-        if not final and self.step not in (PLAN,"Lighting"):
+        if not final and self.step not in (PLAN,"Lighting") and not is_library(self.draft.surface.material):
             tk.Frame(self.panel, height=1, bg=ACTIVE).pack(fill="x", pady=12)
             self.field("Seed","seed",(0,999999))
             self.action("Try another surface seed", self.next_seed)
@@ -1418,8 +1432,12 @@ class DesignLab(tk.Frame):
         self.library()
 
     def preset(self,event):
-        for key,value in zip(("columns","rows","joint","stagger"),SURFACES[event.widget.get()]):
-            self.vars[key].set(value)
+        for key,value in zip(("columns","rows","joint","stagger"),SURFACES.get(event.widget.get(),())):
+            if key in self.vars:
+                self.vars[key].set(value)
+        if is_library(event.widget.get()) != ("columns" not in self.vars):
+            self.flush()
+            self.after_idle(self.rebuild)
 
     def changed(self,*_):
         if self.timer:
@@ -2366,9 +2384,10 @@ class DesignLab(tk.Frame):
     def make_preview(self,key):
         """Worker thread: (image, caption, animation anchors). Buildings return the static scene."""
         s,view,channel,count,state = key
-        if s.surface != self.last_surface:
+        surface = (s.surface, source_stamp(s.surface.material))
+        if surface != self.last_surface:
             self.maps = generate_maps(s.surface,512)
-            self.last_surface = s.surface
+            self.last_surface = surface
         if view=="Building":
             heights = s.heights()
             base, anchors = building_scene(s,self.maps,state,inspect_yard=True)
@@ -2518,9 +2537,10 @@ class DesignLab(tk.Frame):
     def show_section(self,section):
         if self.timer:
             self.flush()
-        kit_page = getattr(self,"kit_page",None)
-        if kit_page is not None and kit_page.winfo_exists():
-            kit_page.flush()
+        for name in ("kit_page", "material_page"):
+            page = getattr(self, name, None)
+            if page is not None and page.winfo_exists():
+                page.flush()
         self.section = section
         for title,item in self.navigation.items():
             item.configure(bg=ACTIVE if title==section else CARD, fg=ACCENT if title==section else INK)
@@ -2754,8 +2774,12 @@ class DesignLab(tk.Frame):
         from .kit_workspace import open_kits
         open_kits(self)
 
-    def commit_kit_swap(self, study):
-        """One undo step on the building plan for the pieces swapped to a new kit version."""
+    def materials(self, pid=None):
+        from .material_workspace import open_materials
+        open_materials(self, pid)
+
+    def commit_page(self, study):
+        """One undo step on the building draft for a change made from another Studio page."""
         if self.kind != "Building":
             self.select("Building", PLAN)
         self.plan.picked = None
@@ -2878,8 +2902,9 @@ class DesignLab(tk.Frame):
             messagebox.showinfo("Export in progress","Wait for the package to finish writing.",parent=self)
             return False
         self.flush()
-        from .kit_workspace import confirm_leave
-        return all(self.confirm_replace(kind) for kind in FLOW) and confirm_leave(self)
+        from . import kit_workspace, material_workspace
+        return (all(self.confirm_replace(kind) for kind in FLOW) and kit_workspace.confirm_leave(self)
+                and material_workspace.confirm_leave(self))
 
     def activate(self,kind,study,path,name):
         self.drafts[kind] = self.saved[kind] = study
@@ -3085,6 +3110,14 @@ class DesignLab(tk.Frame):
         """
         text = result.describe()
         value = result.value if isinstance(result.value, dict) else {}
+        if result.action == "apply" and value.get("material_ref"):
+            material = value["material_ref"]
+            try:
+                self.commit(replace(self.draft, surface=replace(self.draft.surface, material=material)), True)
+                self.status.set(f"The finish is now {study_equipment.finish_label(material)}. Undo restores the old one.")
+            except ValueError as exc:
+                self.status.set(str(exc))
+            return None
         if result.action != "apply" or "changes" not in value:
             self.status.set(text)
             return None

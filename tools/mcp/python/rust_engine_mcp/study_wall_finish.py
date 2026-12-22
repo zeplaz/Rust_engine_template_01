@@ -6,7 +6,7 @@ import json
 
 from PIL import Image, ImageDraw, ImageFont
 from .study_geometry import bays, openings
-from .surface_rules import Surface, generate_maps, relight
+from .surface_rules import Surface, generate_maps, is_library, library_albedo, relight, source_stamp
 
 WINDOWS = ("Inherited", "Blank", "Single", "Paired", "Divided", "Ribbon", "Gabled", "Infill")
 SIDES = ("East", "South", "West", "North")
@@ -107,13 +107,21 @@ def sign_patch(finish):
     return panel
 
 
-@lru_cache(maxsize=12)
 def _maps(surface):
+    return _maps_at(surface, source_stamp(surface.material))
+
+
+@lru_cache(maxsize=12)
+def _maps_at(surface, _stamp):
     return generate_maps(surface, 256)
 
 
-@lru_cache(maxsize=12)
 def _lit(surface, azimuth):
+    return _lit_at(surface, azimuth, source_stamp(surface.material))
+
+
+@lru_cache(maxsize=12)
+def _lit_at(surface, azimuth, _stamp):
     return relight(_maps(surface), azimuth, surface.relief_mm).resize((320, 240)).convert("RGB")
 
 
@@ -178,6 +186,10 @@ SURFACE_PROFILES = {
 
 def material_id(surface: Surface) -> str:
     """Engine finish profile id for a Studio surface material, or raise for an unknown one."""
+    if is_library(surface.material):
+        if not library_albedo(surface.material).is_file():
+            raise ValueError(f"Wall material {surface.material} has no albedo in the library")
+        return surface.material
     if surface.material not in SURFACE_PROFILES:
         raise ValueError(f"Wall material {surface.material!r} has no engine finish profile")
     return SURFACE_PROFILES[surface.material]

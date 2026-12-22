@@ -1,0 +1,457 @@
+"""Studio page for the material library: edit, draw, reuse and apply finishes.
+
+View layer over ``material_library.MaterialLibrary``. The library lives on the lab, so unsaved settings
+and undo survive a visit to another page. Drawing and file work run on the lab's preview worker.
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from dataclasses import replace
+from pathlib import Path
+from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
+
+from PIL import Image, ImageTk
+
+from rust_engine_mcp import material_library as ml
+from rust_engine_mcp import material_profiles as mp
+from rust_engine_mcp import material_textures as mt
+from rust_engine_mcp import study_equipment as se
+from rust_engine_mcp.material_thumb_cache import get_cached_thumb
+
+from .scrollable import ScrollableFrame
+from .studio_fields import FieldPage
+
+SECTION = "Materials"
+PATTERNS = {"brick": "Brick", "concrete": "Concrete", "wood": "Wood planks", "steel": "Steel panel",
+            "cladding": "Ribbed cladding", "paint": "Painted metal", "weathered": "Weathered metal",
+            "grating": "Grating", "formwork": "Formwork concrete"}
+GAME_PX = 128  # equipment_kits.rs and studio_package.rs resize every albedo to this.
+THUMB = 32
+
+
+def confirm_leave(lab) -> bool:
+    """Offer to save edited materials. True when it is safe to close."""
+    page, library = getattr(lab, "material_page", None), getattr(lab, "material_library", None)
+    shown = page is not None and page.winfo_exists()
+    if shown and page.busy:
+        messagebox.showinfo("Material is being written", "Wait for it to finish.", parent=lab)
+        return False
+    if shown and not page.flush():
+        return messagebox.askyesno("Unfinished value", "A field holds a value that cannot be used. Leave without it?",
+                                   parent=lab)
+    if library is None or not library.dirty():
+        return True
+    names = ", ".join(library.fields(pid)["label"] for pid in library.work)
+    choice = messagebox.askyesnocancel("Unsaved materials", f"Save changes to {names}?", parent=lab)
+    if not choice:
+        return choice is False
+    try:
+        for pid in list(library.work):
+            library.save(pid)
+    except (OSError, ValueError) as err:
+        messagebox.showerror("Material not saved", str(err), parent=lab)
+        return False
+    return True
+
+
+def open_materials(lab, pid=None):
+    if getattr(lab, "material_library", None) is None:
+        lab.material_library = ml.MaterialLibrary()
+    lab.show_section(SECTION)
+    lab.material_page = MaterialPage(lab.page, lab, pid)
+    lab.material_page.pack(fill="both", expand=True)
+    return lab.material_page
+
+
+class MaterialPage(FieldPage):
+    """Materials on the left, the tile and its in-game size in the center, settings on the right."""
+
+    def __init__(self, parent, lab, pid=None):
+        from . import design_lab as ui
+
+        super().__init__(parent, bg=ui.BG)
+        self.lab, self.ui, self.library = lab, ui, lab.material_library
+        self.pid = pid or getattr(lab, "material_picked", None)
+        self.pending, self.thumbs, self.photos = {}, {}, []
+        self.busy, self.request = False, 0
+        self._build()
+        self.populate()
+
+    def _build(self):
+        ui = self.ui
+        head = tk.Frame(self, bg=ui.BG)
+        head.pack(fill="x", pady=(0, 6))
+        ui.label(head, "Materials", size=20, bold=True).pack(side="left")
+        self.new_button = ui.button(head, "New material", self.new, primary=True)
+        self.new_button.pack(side="right")
+        self.redo_button = ui.button(head, "Redo", lambda: self.travel(True))
+        self.redo_button.pack(side="right", padx=(2, 12))
+        self.undo_button = ui.button(head, "Undo", lambda: self.travel(False))
+        self.undo_button.pack(side="right")
+
+        left = tk.Frame(self, bg=ui.BG)
+        left.pack(side="left", fill="y")
+        self.query = tk.StringVar(self)
+        row = tk.Frame(left, bg=ui.BG)
+        row.pack(fill="x", pady=(0, 6))
+        ui.label(row, "Search").pack(side="left")
+        self.search = ttk.Entry(row, textvariable=self.query)
+        self.search.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        style = ttk.Style(self)
+        style.configure("Material.Treeview", background=ui.CARD, fieldbackground=ui.CARD, foreground=ui.INK,
+                        rowheight=THUMB + 6, borderwidth=0, font=("Segoe UI", 10))
+        style.map("Material.Treeview", background=[("selected", ui.ACCENT)], foreground=[("selected", ui.BG)])
+        body = tk.Frame(left, bg=ui.BG)
+        body.pack(fill="both", expand=True)
+        self.listing = ttk.Treeview(body, show="tree", style="Material.Treeview", selectmode="browse")
+        self.listing.column("#0", width=290)
+        scroll = ttk.Scrollbar(body, command=self.listing.yview)
+        self.listing.configure(yscrollcommand=scroll.set)
+        self.listing.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="left", fill="y")
+
+        right = ScrollableFrame(self)
+        right.pack(side="right", fill="y", padx=(10, 0))
+        right._canvas.configure(width=300, bg=ui.CARD)
+        self.fields = tk.Frame(right.interior, bg=ui.CARD, padx=10, pady=8)
+        self.fields.pack(fill="both", expand=True)
+
+        center = tk.Frame(self, bg=ui.BG)
+        center.pack(side="left", fill="both", expand=True, padx=(10, 0))
+        self.title = ui.label(center, "", size=14, bold=True)
+        self.title.pack(fill="x")
+        self.source = ui.label(center, "", color=ui.MUTED, size=9, justify="left", wraplength=640)
+        self.source.pack(fill="x", pady=(2, 6))
+        self.message = ui.label(center, "", color=ui.WARN, justify="left", wraplength=640)
+        self.message.pack(side="bottom", fill="x", pady=(6, 0))
+        self.buttons = {}
+        for actions in ((("Save", self.save), ("Use picture…", self.picture), ("Open folder", self.folder)),
+                        (("Duplicate…", self.duplicate), ("Change ID…", self.rename), ("Delete…", self.delete),
+                         ("Find uses", self.find_uses))):
+            row = tk.Frame(center, bg=ui.BG)
+            row.pack(side="bottom", fill="x", pady=(4, 0))
+            for name, action in actions:
+                self.buttons[name] = ui.button(row, name, action, primary=name == "Save", pady=4)
+                self.buttons[name].pack(side="left", padx=(0, 4))
+            if "Save" in dict(actions):
+                use = tk.Menubutton(row, text="Use on building  ▾", bg=ui.CARD, fg=ui.INK, takefocus=1, padx=10,
+                                    pady=5, activebackground=ui.ACTIVE, activeforeground=ui.ACCENT,
+                                    disabledforeground=ui.DISABLED_INK)
+                self.use_menu = tk.Menu(use, tearoff=False, postcommand=self.fill_use_menu)
+                use.configure(menu=self.use_menu)
+                use.pack(side="left", padx=(0, 4))
+                self.buttons["Use"] = use
+        views = tk.Frame(center, bg=ui.BG)
+        views.pack(fill="both", expand=True)
+        views.columnconfigure((0, 1), weight=1, uniform="view")
+        views.rowconfigure(1, weight=1)
+        self.views = []
+        for column, text in enumerate(("Repeated tile", f"In the game, {GAME_PX} pixels")):
+            ui.label(views, text, color=ui.MUTED, size=9).grid(row=0, column=column, sticky="w")
+            view = tk.Canvas(views, bg=ui.CARD, width=260, height=260, highlightthickness=0)
+            view.grid(row=1, column=column, sticky="nsew", padx=(0, 5))
+            view.bind("<Configure>", lambda _e: self.draw())
+            self.views.append(view)
+        self.image = None
+
+        self.query.trace_add("write", lambda *_: self.populate())
+        self.listing.bind("<<TreeviewSelect>>", self.pick)
+        self.listing.bind("<Control-z>", lambda _e: self.travel(False))
+        self.listing.bind("<Control-y>", lambda _e: self.travel(True))
+        self.listing.bind("<Delete>", lambda _e: self.delete())
+
+    # ---- list ----------------------------------------------------------------------------
+
+    def populate(self):
+        words = self.query.get().casefold().split()
+        rows = []
+        for pid in self.library.ids():
+            f = self.library.fields(pid)
+            if all(w in f"{pid} {f['label']} {f['category']}".casefold() for w in words):
+                rows.append((f["category"], f["label"], pid))
+        self.listing.delete(*self.listing.get_children())
+        for _category, name, pid in sorted(rows):
+            path = mt.texture_dir(pid) / "albedo.png"
+            entry = mp.MaterialProfileEntry(pid, name, "", "", path, None, None, 0, 0)
+            self.thumbs[pid] = ImageTk.PhotoImage(get_cached_thumb(entry, size=THUMB), master=self)
+            self.listing.insert("", "end", iid=pid, image=self.thumbs[pid],
+                                text=f"  {name}{' *' if self.library.dirty(pid) else ''}")
+        shown = [pid for *_, pid in sorted(rows)]
+        if self.pid not in shown:
+            self.pid = shown[0] if shown else None
+        if self.pid:
+            self.listing.selection_set(self.pid)
+            self.listing.see(self.pid)
+        self.show()
+
+    def pick(self, _event=None):
+        picked = self.listing.selection()
+        if not picked or picked[0] == self.pid:
+            return
+        if not self.flush():
+            self.listing.selection_set(self.pid)
+            return
+        self.pid = picked[0]
+        self.message.configure(text="")
+        self.show()
+
+    def show(self):
+        """Fields, notes, buttons and preview for the picked material."""
+        self.lab.material_picked = self.pid
+        self.build_fields()
+        self.gate()
+        self.render()
+
+    def gate(self):
+        pid, idle = self.pid, not self.busy
+        dirty = bool(pid) and self.library.dirty(pid)
+        on = lambda ok: "normal" if ok and idle else "disabled"
+        for name, item in self.buttons.items():
+            item.configure(state=on(pid and (dirty if name == "Save" else not dirty or name == "Find uses")))
+        self.new_button.configure(state=on(True))
+        self.undo_button.configure(state=on(self.library.can_undo))
+        self.redo_button.configure(state=on(self.library.can_redo))
+        if not pid:
+            self.title.configure(text="No material matches this search.")
+            self.source.configure(text="")
+            return
+        self.title.configure(text=self.library.fields(pid)["label"] + (" *" if dirty else ""))
+        own = mt.hand_made_maps(pid)
+        text = f"{pid}   ·   " + (f"Kept pictures: {', '.join(own)}" if own else "Drawn from the settings")
+        if "albedo" in own:
+            text += ". Pattern, colour and seed have no effect until you replace the picture."
+        if dirty:
+            text += "\nSave before copying, moving or using it."
+        self.source.configure(text=text)
+
+    # ---- fields --------------------------------------------------------------------------
+
+    def build_fields(self):
+        for child in self.fields.winfo_children():
+            child.destroy()
+        self.pending.clear()
+        if not self.pid:
+            return
+        pid, f = self.pid, self.library.fields(self.pid)
+        edit = lambda key: lambda value: self.library.set_field(pid, key, value)
+        self._heading("In the game")
+        self._choice(self.fields, "Pattern", f["generator"], [(PATTERNS.get(g, g), g) for g in mt.GENERATOR_NAMES],
+                     edit("generator"))
+        if ml.takes_tint(f["generator"]):
+            row = tk.Frame(self.fields, bg=self.ui.CARD)
+            row.pack(fill="x", pady=2)
+            self.ui.label(row, "Colour", size=9, width=19).pack(side="left")
+            colour = "#%02x%02x%02x" % tuple(round(255 * c) for c in f["tint"]) if f["tint"] else ""
+            self.colour_button = self.ui.button(row, "" if colour else "Pattern's own", self.colour, pady=2)
+            if colour:
+                self.colour_button.configure(bg=colour, activebackground=colour, width=8)
+            self.colour_button.pack(side="right")
+            if colour:
+                self.ui.button(row, "Reset", lambda: self.apply(lambda: edit("tint")(None)), pady=2).pack(
+                    side="right", padx=4)
+        self._entry(self.fields, "Seed", f["seed"], edit("seed"), kind=int)
+        self.ui.button(self.fields, "Try another seed",
+                       lambda: self.apply(lambda: edit("seed")((f["seed"] + 1) % 1_000_000)), pady=2).pack(
+            anchor="e", pady=2)
+        self._heading("Studio preview only", "The game does not read these.")
+        self._entry(self.fields, "Roughness (0 to 1)", f["roughness_base"], edit("roughness_base"))
+        self._entry(self.fields, "Metallic (0 to 1)", f["metallic"], edit("metallic"))
+        self._heading("In the library")
+        self._entry(self.fields, "Name", f["label"], edit("label"), kind=str)
+        self._choice(self.fields, "Group", f["category"], [(c, c) for c in ml.CATEGORIES], edit("category"))
+
+    def apply(self, action):
+        try:
+            action()
+        except (OSError, ValueError) as err:
+            self.message.configure(text=str(err))
+            return
+        self.message.configure(text="")
+        # A field that is losing focus must finish its event before the panel is rebuilt.
+        self.after_idle(self.refresh)
+
+    def refresh(self):
+        if self.winfo_exists():
+            self.populate()
+
+    def colour(self):
+        tint = self.library.fields(self.pid)["tint"] or (.6, .6, .6)
+        picked, _name = colorchooser.askcolor("#%02x%02x%02x" % tuple(round(255 * c) for c in tint),
+                                              title="Base colour", parent=self)
+        if picked and self.flush():
+            self.apply(lambda: self.library.set_field(self.pid, "tint", tuple(c / 255 for c in picked)))
+
+    def travel(self, redo):
+        if not self.busy:
+            self.pending.clear()
+            self.apply(lambda: self.library.travel(redo))
+            self.touched()
+
+    # ---- preview -------------------------------------------------------------------------
+
+    def _background(self, work, done):
+        """Run ``work`` on the preview worker, then ``done(result, error)`` here."""
+        job = self.lab.preview_pool.submit(work)
+
+        def poll():
+            if not self.winfo_exists():
+                return
+            if not job.done():
+                self.after(30, poll)
+                return
+            done(None if job.exception() else job.result(), job.exception())
+
+        self.after(10, poll)
+
+    def render(self):
+        self.request += 1
+        request, pid = self.request, self.pid
+        if not pid:
+            self.image = None
+            self.draw()
+            return
+
+        def done(image, error):
+            if request == self.request:
+                self.image = image
+                if error:
+                    self.message.configure(text=f"No preview: {error}")
+                self.draw()
+
+        self._background(lambda: self.library.albedo(pid) if request == self.request else None, done)
+
+    def draw(self):
+        self.photos = []
+        for view, game in zip(self.views, (False, True)):
+            view.delete("all")
+            if self.image is None:
+                continue
+            side = max(32, min(view.winfo_width(), view.winfo_height()))
+            if game:
+                tile = self.image.resize((GAME_PX, GAME_PX), Image.Resampling.BILINEAR)
+                picture = tile.resize((side, side), Image.Resampling.NEAREST)
+            else:
+                tile = self.image.resize((side // 2, side // 2), Image.Resampling.LANCZOS)
+                picture = Image.new("RGB", (side // 2 * 2, side // 2 * 2))
+                for x in (0, side // 2):
+                    for y in (0, side // 2):
+                        picture.paste(tile, (x, y))
+            self.photos.append(ImageTk.PhotoImage(picture, master=self))
+            view.create_image(view.winfo_width() // 2, view.winfo_height() // 2, image=self.photos[-1])
+
+    # ---- files ---------------------------------------------------------------------------
+
+    def touched(self):
+        """Finishes changed on disk: draw the open design again with the new pixels."""
+        self.lab.visible_key = None
+        self.lab.refresh()
+
+    def write(self, work, pid=None, text=""):
+        """File work off the UI thread, then show ``pid``."""
+        if self.busy or not self.flush():
+            return
+        self.busy = True
+        self.message.configure(text="Working…")
+        self.gate()
+
+        def done(_result, error):
+            self.busy = False
+            if not error:
+                self.pid = pid or self.pid
+                self.query.set("") if self.query.get() else self.populate()
+                self.touched()
+            else:
+                self.gate()
+            self.message.configure(text=str(error) if error else text)
+
+        self._background(work, done)
+
+    def save(self):
+        if self.busy or not self.pid or not self.flush() or not self.library.dirty(self.pid):
+            return
+        pid, swap = self.pid, False
+        own = mt.hand_made_maps(pid)
+        if own and self.library.redraws(pid):
+            swap = messagebox.askyesnocancel(
+                "Replace pictures?", f"{pid} has pictures these settings did not draw: {', '.join(own)}.\n\nReplace them? "
+                "Choose No to keep them and save the settings.", default="no", icon="warning", parent=self)
+            if swap is None:
+                return
+        self.write(lambda: self.library.save(pid, replace_hand_made=swap), text=f"Saved {pid}.")
+
+    def _ask_id(self, title, start):
+        answer = simpledialog.askstring(title, "ID: lower-case letters, numbers and underscores", parent=self,
+                                        initialvalue=start)
+        return answer.strip() if answer else None
+
+    def new(self):
+        if new := self._ask_id("New material", ""):
+            self.write(lambda: self.library.create(new, mp.infer_generator(new)), new, f"Created {new}.")
+
+    def duplicate(self):
+        pid = self.pid
+        if pid and (new := self._ask_id("Duplicate material", f"{pid}_copy")):
+            self.write(lambda: self.library.duplicate(pid, new), new, f"Created {new}.")
+
+    def rename(self):
+        pid = self.pid
+        if pid and (new := self._ask_id("Change material ID", pid)) and new != pid:
+            drafts = dict(self.lab.drafts)
+            self.write(lambda: self.library.rename(pid, new, drafts), new, f"{pid} is now {new}.")
+
+    def delete(self):
+        pid = self.pid
+        if pid and not self.library.dirty(pid) and messagebox.askyesno(
+                "Delete material", f"Delete {pid} and its maps? You can undo this until the Studio closes.",
+                default="no", parent=self):
+            drafts = dict(self.lab.drafts)
+            self.write(lambda: self.library.delete(pid, drafts), text=f"Deleted {pid}.")
+
+    def picture(self):
+        pid = self.pid
+        path = filedialog.askopenfilename(parent=self, title="Square, repeating picture",
+                                          filetypes=[("Pictures", "*.png *.jpg *.jpeg *.tga *.bmp")])
+        if pid and path:
+            self.write(lambda: self.library.use_image(pid, Path(path)), text=f"{pid} now uses your picture.")
+
+    def folder(self):
+        mp.open_profile_folder(self.pid)
+
+    def find_uses(self):
+        pid, drafts = self.pid, dict(self.lab.drafts)
+        self.message.configure(text="Searching…")
+
+        def done(found, error):
+            if pid == self.pid:
+                self.message.configure(text=str(error) if error else "Not used anywhere." if not found else
+                                       "Used by: " + ", ".join(found[:8]) + (f" and {len(found) - 8} more"
+                                                                             if len(found) > 8 else ""))
+
+        self._background(lambda: self.library.users(pid, drafts), done)
+
+    # ---- use -----------------------------------------------------------------------------
+
+    def fill_use_menu(self):
+        menu, study = self.use_menu, self.lab.drafts["Building"]
+        menu.delete(0, "end")
+        menu.add_command(label="All walls", command=self.use_on_walls)
+        if study.equipment:
+            menu.add_separator()
+        for i, (x, y, pid, *_rest) in enumerate(study.equipment):
+            menu.add_command(label=f"{se.piece_label(pid)} at bay {x + 1}, {y + 1}",
+                             command=lambda i=i: self.use_on_piece(i))
+
+    def use_on_walls(self):
+        study = self.lab.drafts["Building"]
+        self._use(replace(study, surface=replace(study.surface, material=self.pid)), "The building's walls")
+
+    def use_on_piece(self, index):
+        study = self.lab.drafts["Building"]
+        x, y, pid, turn, *_rest = study.equipment[index]
+        self._use(se.revise(study, index, x, y, pid, turn, self.pid), se.piece_label(pid))
+
+    def _use(self, study, what):
+        name = self.library.fields(self.pid)["label"]
+        self.lab.commit_page(study)
+        self.message.configure(text=f"{what} now use{'' if what.endswith('walls') else 's'} {name}. "
+                                    "Undo it on the Create page.")

@@ -1,8 +1,12 @@
 """Periodic material rules. Every channel samples the same relief and wear masks."""
+import json
+import re
 from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image, ImageOps
+
+from .paths import repo_root
 
 
 # Base pigment, joint colour, perceptual roughness
@@ -14,10 +18,27 @@ PALETTES = {
     "Painted steel": ((44, 116, 129), (39, 48, 54), .34),
     "Bare alloy": ((155, 166, 179), (46, 54, 62), .28),
 }
+_LIBRARY_ID = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def is_library(material: str) -> bool:
+    """A material library ID rather than one of the Studio's own patterns."""
+    return material not in PALETTES and bool(_LIBRARY_ID.fullmatch(material))
+
+
+def library_albedo(material: str):
+    return repo_root() / "assets/materials/textures" / material / "albedo.png"
+
+
+def source_stamp(material: str) -> int:
+    """Changes when the pixels behind a library material change. 0 for patterns and missing files."""
+    path = library_albedo(material)
+    return path.stat().st_mtime_ns if is_library(material) and path.is_file() else 0
 
 
 @dataclass(frozen=True)
 class Surface:
+    """``material`` is a pattern name or a material library ID. Pattern settings do not affect library art."""
     material: str = "Kiln brick"
     seed: int = 42
     columns: int = 4
@@ -28,7 +49,7 @@ class Surface:
     stagger: int = 50
 
     def __post_init__(self):
-        if self.material not in PALETTES:
+        if self.material not in PALETTES and not is_library(self.material):
             raise ValueError("Unknown material")
         for key, minimum, maximum in (
             ("seed", 0, 999999), ("columns", 1, 16), ("rows", 1, 24),
@@ -63,9 +84,36 @@ def _image(values):
     return Image.fromarray(np.rint(_unit(values)*255).astype('uint8'))
 
 
+def _library_maps(material, size):
+    folder = library_albedo(material).parent
+    if not (folder / "albedo.png").is_file():
+        raise ValueError(f"Material {material} has no albedo in the library")
+
+    def load(name, mode, fallback):
+        path = folder / f"{name}.png"
+        if not path.is_file():
+            return Image.new(mode, (size, size), fallback)
+        with Image.open(path) as image:
+            return image.convert(mode).resize((size, size), Image.Resampling.LANCZOS)
+
+    try:
+        rows = json.loads((repo_root() / "assets/materials/profiles/material_profiles_v1.json")
+                          .read_text(encoding="utf-8"))["profiles"]
+        metal = float(rows.get(material, {}).get("metallic", 0))
+    except (OSError, ValueError, KeyError):
+        metal = 0.0
+    flat, white = Image.new("L", (size, size), 128), Image.new("L", (size, size), 255)
+    roughness, metallic = load("roughness", "L", 180), Image.new("L", (size, size), round(255 * metal))
+    return {"albedo": load("albedo", "RGB", 0), "normal": load("normal", "RGB", (128, 128, 255)),
+            "height": flat, "depth": ImageOps.invert(flat), "bump": flat, "roughness": roughness,
+            "metallic": metallic, "ao": white, "orm": Image.merge("RGB", (white, roughness, metallic))}
+
+
 def generate_maps(rule: Surface, size=512):
     if size not in (256, 512, 1024):
         raise ValueError("Choose 256, 512 or 1024 pixels")
+    if is_library(rule.material):
+        return _library_maps(rule.material, size)
     rng = np.random.default_rng(rule.seed)
     axis = (np.arange(size, dtype='f') + .5) / size
     u, v = axis[None, :], axis[:, None]
