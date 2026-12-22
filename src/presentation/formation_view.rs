@@ -1,10 +1,12 @@
 //! MP-5 — formation member vehicle / squad proxies (presentation only).
 //!
-//! Reads [`Formation`] + [`FormationMember`]; never writes sim. Near zoom uses vehicle atlas
-//! sheets only when the family has **own art** (no ural-as-tank stand-in); far zoom defers to
-//! APP-6 symbols on the front overlay. Wrecks linger after [`FormationDestroyed`].
+//! Reads [`Formation`] + [`FormationMember`]; never writes sim. Near zoom draws one body per
+//! living member; far zoom defers to APP-6 symbols on the front overlay. Vehicle kinds without
+//! **own art** stay plain tinted bodies at their grammar length (no ural-as-tank stand-in);
+//! infantry is a plain figure.
+//! Wrecks linger after [`FormationDestroyed`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -23,9 +25,13 @@ use crate::presentation::vehicle_atlas::{
 use crate::presentation::vehicle_grammar::VehicleGrammarRegistryRes;
 use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::render::pixel_world::PixelWorldCameraFrame;
+use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
-const INFANTRY_SPRITE_M: Vec2 = Vec2::new(4.5, 4.5);
-const FALLBACK_MEMBER_SPRITE_M: Vec2 = Vec2::new(8.0, 8.0);
+const INFANTRY_BODY_M: f32 = 4.5;
+/// Smallest on-screen body, so a member stays visible where the zoom band starts.
+const MIN_BODY_PX: f32 = 6.0;
+/// Members stand one tile apart; a body never grows into its neighbour.
+const MAX_BODY_TILES: f32 = 0.9;
 /// How long wreck sprites linger after destroy (real seconds).
 const WRECK_HOLD_SECS: f32 = 8.0;
 
@@ -115,9 +121,96 @@ fn load_for(f: &Formation) -> VehicleLoadKey {
     }
 }
 
-fn faction_tint(slot: u8) -> Color {
+/// What one member is doing, as far as its body shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stance {
+    Holding,
+    DugIn,
+    Moving,
+    Assaulting,
+    Fighting,
+    Withdrawing,
+}
+
+fn stance_for(f: &Formation) -> Stance {
+    match f.posture {
+        crate::combat::Posture::Retreat => Stance::Withdrawing,
+        _ if f.engaged => Stance::Fighting,
+        crate::combat::Posture::Attack => Stance::Assaulting,
+        crate::combat::Posture::Move => Stance::Moving,
+        crate::combat::Posture::Hold if f.fortify => Stance::DugIn,
+        crate::combat::Posture::Hold => Stance::Holding,
+    }
+}
+
+/// Faction colour shaded by stance.
+fn stance_tint(slot: u8, stance: Stance) -> Color {
     let c = crate::render::faction_color(slot);
-    Color::srgba(c[0], c[1], c[2], 1.0)
+    let (toward, t, alpha) = match stance {
+        Stance::Holding => ([0.0, 0.0, 0.0], 0.15, 1.0),
+        Stance::DugIn => ([0.45, 0.32, 0.18], 0.55, 1.0),
+        Stance::Moving => ([0.0, 0.0, 0.0], 0.0, 1.0),
+        Stance::Assaulting => ([1.0, 0.2, 0.1], 0.35, 1.0),
+        Stance::Fighting => ([1.0, 0.85, 0.25], 0.6, 1.0),
+        Stance::Withdrawing => ([0.5, 0.5, 0.5], 0.4, 0.6),
+    };
+    let mix = |i: usize| c[i] + (toward[i] - c[i]) * t;
+    Color::srgba(mix(0), mix(1), mix(2), alpha)
+}
+
+/// Family each kind's member bodies stand for; `None` is a soldier figure (no vehicle).
+fn body_family(kind: UnitKind) -> Option<&'static str> {
+    match kind {
+        UnitKind::Infantry => None,
+        UnitKind::Armor => Some("mbt_01"),
+        UnitKind::Mechanized => Some("ifv_01"),
+        UnitKind::Artillery => Some("spg_01"),
+        UnitKind::AirDefense => Some("aa_01"),
+        UnitKind::Recon => Some("recon_01"),
+        UnitKind::Engineer => Some("ural_01"),
+    }
+}
+
+/// Sheets to draw a vehicle member with, only when the family has its own.
+fn art_family(kind: UnitKind, atlas: &VehicleAtlasCatalog) -> Option<&str> {
+    body_family(kind)?;
+    family_for_unit_kind(kind, atlas)
+}
+
+/// Body edge in tiles for a length in metres at this zoom.
+fn body_edge_tiles(metres: f32, px: f32) -> f32 {
+    (metres / TILE_METRES_GAMEPLAY)
+        .max(MIN_BODY_PX / px.max(0.05))
+        .min(MAX_BODY_TILES)
+}
+
+/// World size of one member body. A soldier is upright, and lies flat when dug in.
+fn body_size(kind: UnitKind, stance: Stance, family_m: f32, px: f32) -> Vec2 {
+    if body_family(kind).is_none() {
+        let edge = body_edge_tiles(INFANTRY_BODY_M, px);
+        return match stance {
+            Stance::DugIn => Vec2::new(edge, edge * 0.5),
+            Stance::Fighting => Vec2::splat(edge * 0.75),
+            _ => Vec2::new(edge * 0.6, edge),
+        };
+    }
+    let edge = body_edge_tiles(family_m, px);
+    Vec2::splat(if stance == Stance::DugIn { edge * 0.75 } else { edge })
+}
+
+/// Which read owns a formation at this zoom. The front overlay draws its symbol on the same gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormationRead {
+    Symbol,
+    Bodies,
+}
+
+fn read_at_zoom(px: f32) -> FormationRead {
+    if px >= FORMATION_VEHICLE_PX_MIN {
+        FormationRead::Bodies
+    } else {
+        FormationRead::Symbol
+    }
 }
 
 /// How many member bodies to draw for this strength. Full strength keeps the
@@ -132,29 +225,21 @@ pub fn visible_body_count(kind: UnitKind, strength: f32) -> u8 {
     keep.clamp(1, full)
 }
 
-fn slot_rank(seed: u64, slot_id: u8) -> u64 {
-    seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-        .wrapping_add(u64::from(slot_id).wrapping_mul(0xBF58_476D_1CE4_E5B9))
-        ^ seed.rotate_left(17)
+/// Fixed casualty order for one member: depends only on the formation seed and the member.
+fn loss_rank(seed: u64, member: u64) -> u64 {
+    let mut x = seed ^ member.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
 }
 
-/// Seeded losses: the same formation and strength always hide the same slots.
-#[must_use]
-pub fn member_body_visible(kind: UnitKind, slot_id: u8, strength: f32, seed: u64) -> bool {
-    let full = member_count_for_kind(kind);
-    if slot_id >= full {
-        return false;
-    }
-    let keep = visible_body_count(kind, strength);
-    if keep == 0 {
-        return false;
-    }
-    if keep >= full {
-        return true;
-    }
-    let mut ranked: Vec<(u64, u8)> = (0..full).map(|slot| (slot_rank(seed, slot), slot)).collect();
-    ranked.sort_unstable();
-    ranked.iter().take(keep as usize).any(|(_, slot)| *slot == slot_id)
+/// Members still drawn at this strength, out of those that exist. Ranking by member identity
+/// (not slot, which the sim reassigns) keeps the same bodies lost as strength falls.
+fn living_members(kind: UnitKind, strength: f32, seed: u64, members: &[u64]) -> Vec<u64> {
+    let mut ranked = members.to_vec();
+    ranked.sort_unstable_by_key(|m| (loss_rank(seed, *m), *m));
+    ranked.truncate(usize::from(visible_body_count(kind, strength)));
+    ranked
 }
 
 /// Sync member vehicle/squad sprites near zoom; despawn when zoomed out or member gone.
@@ -172,7 +257,7 @@ pub fn sync_formation_presentation(
     )>,
 ) {
     let px = px_per_tile(ctx.mode.as_deref(), ctx.trace.as_deref(), ctx.pixel.as_deref());
-    let show_vehicles = px >= FORMATION_VEHICLE_PX_MIN;
+    let show_bodies = read_at_zoom(px) == FormationRead::Bodies;
     let lighting = match ctx.day_clock.as_deref() {
         Some(t)
             if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t) < 0.35 =>
@@ -182,61 +267,57 @@ pub fn sync_formation_presentation(
         _ => VehicleLightingKey::Midday,
     };
 
-    let live: std::collections::HashSet<Entity> = members
-        .iter()
-        .filter(|(_, member)| {
-            formations.get(member.formation).is_ok_and(|formation| {
-                member_body_visible(
-                    formation.kind,
-                    member.slot_id,
-                    formation.strength,
-                    member.formation.to_bits(),
-                )
-            })
-        })
-        .map(|(e, _)| e)
-        .collect();
+    let mut live: HashSet<u64> = HashSet::new();
+    if show_bodies {
+        let mut roster: HashMap<Entity, Vec<u64>> = HashMap::new();
+        for (e, member) in &members {
+            roster.entry(member.formation).or_default().push(e.to_bits());
+        }
+        for (formation_e, rows) in &roster {
+            if let Ok(f) = formations.get(*formation_e) {
+                live.extend(living_members(f.kind, f.strength, formation_e.to_bits(), rows));
+            }
+        }
+    }
     let stale: Vec<Entity> = index
         .by_member
         .keys()
         .copied()
-        .filter(|m| !live.contains(m) || !show_vehicles)
+        .filter(|m| !live.contains(&m.to_bits()))
         .collect();
     for m in stale {
         if let Some(e) = index.by_member.remove(&m) {
             commands.entity(e).despawn();
         }
     }
-    if !show_vehicles {
+    if !show_bodies {
         return;
     }
 
     for (member_e, member) in &members {
+        if !live.contains(&member_e.to_bits()) {
+            continue;
+        }
         let Ok(formation) = formations.get(member.formation) else {
             continue;
         };
-        if !member_body_visible(
-            formation.kind,
-            member.slot_id,
-            formation.strength,
-            member.formation.to_bits(),
-        ) {
-            continue;
-        }
         let xz = member.tile.as_vec2() + Vec2::splat(0.5);
         let facing = member_facing(formation, member);
         let phase = phase_for(formation);
-        let family = family_for_unit_kind(formation.kind, &ctx.atlas);
+        let stance = stance_for(formation);
         let load = load_for(formation);
-        let infantry = formation.kind == UnitKind::Infantry;
-        let use_atlas = ctx.atlas.ready && family.is_some_and(|f| ctx.atlas.has_own_art(f));
-        let size = if infantry {
-            INFANTRY_SPRITE_M
-        } else if let Some(f) = family {
-            sprite_size_for_family(f, &ctx.grammar.registry)
-        } else {
-            FALLBACK_MEMBER_SPRITE_M
+        let art = art_family(formation.kind, &ctx.atlas).filter(|_| ctx.atlas.ready);
+        let family_m = body_family(formation.kind)
+            .map_or(INFANTRY_BODY_M, |f| sprite_size_for_family(f, &ctx.grammar.registry).x);
+        let size = body_size(formation.kind, stance, family_m, px);
+        let mut fresh = Sprite {
+            color: stance_tint(formation.faction_slot, stance),
+            custom_size: Some(size),
+            ..default()
         };
+        if let Some(f) = art {
+            apply_vehicle_sprite(&mut fresh, &ctx.atlas, f, load, lighting, facing, size);
+        }
 
         if let Some(&e) = index.by_member.get(&member_e) {
             if let Ok((_, mut tf, mut vis, mut sprite)) = q.get_mut(e) {
@@ -245,42 +326,9 @@ pub fn sync_formation_presentation(
                 tf.rotation = Quat::IDENTITY;
                 vis.facing = facing;
                 vis.set_phase(phase);
-                if !use_atlas {
-                    sprite.image = Handle::default();
-                    sprite.texture_atlas = None;
-                    sprite.custom_size = Some(size);
-                    sprite.color = faction_tint(formation.faction_slot);
-                } else if let Some(f) = family {
-                    apply_vehicle_sprite(
-                        &mut sprite,
-                        &ctx.atlas,
-                        f,
-                        load,
-                        lighting,
-                        facing,
-                        size,
-                    );
-                }
+                *sprite = fresh;
             }
         } else {
-            let mut sprite = Sprite {
-                color: faction_tint(formation.faction_slot),
-                custom_size: Some(size),
-                ..default()
-            };
-            if use_atlas {
-                if let Some(f) = family {
-                    apply_vehicle_sprite(
-                        &mut sprite,
-                        &ctx.atlas,
-                        f,
-                        load,
-                        lighting,
-                        facing,
-                        size,
-                    );
-                }
-            }
             let e = commands
                 .spawn((
                     FormationMemberPresentation {
@@ -288,7 +336,7 @@ pub fn sync_formation_presentation(
                         formation: member.formation,
                     },
                     Transform::from_xyz(xz.x, xz.y, 2.05),
-                    sprite,
+                    fresh,
                     VisualActionState {
                         phase,
                         phase_age_secs: 0.0,
@@ -307,6 +355,7 @@ pub fn spawn_formation_wrecks_system(
     mut commands: Commands,
     mut destroyed: MessageReader<FormationDestroyed>,
     atlas: Res<VehicleAtlasCatalog>,
+    grammar: Res<VehicleGrammarRegistryRes>,
     day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
 ) {
     let lighting = match day_clock.as_deref() {
@@ -319,14 +368,15 @@ pub fn spawn_formation_wrecks_system(
     };
     for ev in destroyed.read() {
         let xz = ev.tile.as_vec2() + Vec2::splat(0.5);
-        let family = family_for_unit_kind(ev.kind, &atlas)
-            .filter(|id| atlas.ready && atlas.has_own_art(id));
+        let family_m = body_family(ev.kind)
+            .map_or(INFANTRY_BODY_M, |f| sprite_size_for_family(f, &grammar.registry).x);
+        let size = body_size(ev.kind, Stance::Holding, family_m, FORMATION_VEHICLE_PX_MIN);
         let mut sprite = Sprite {
             color: Color::srgba(0.35, 0.32, 0.28, 0.85),
-            custom_size: Some(FALLBACK_MEMBER_SPRITE_M),
+            custom_size: Some(size),
             ..default()
         };
-        if let Some(family) = family {
+        if let Some(family) = art_family(ev.kind, &atlas).filter(|_| atlas.ready) {
             apply_vehicle_sprite(
                 &mut sprite,
                 &atlas,
@@ -334,7 +384,7 @@ pub fn spawn_formation_wrecks_system(
                 VehicleLoadKey::Empty,
                 lighting,
                 0,
-                FALLBACK_MEMBER_SPRITE_M,
+                size,
             );
             sprite.color = Color::srgba(0.45, 0.4, 0.35, 0.75);
         }
@@ -370,88 +420,135 @@ pub fn tick_formation_wrecks_system(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::Formation;
+    use crate::combat::{Formation, Posture};
+    use crate::presentation::vehicle_atlas::VehicleFamilyAtlas;
 
-    #[test]
-    fn family_maps_armor_to_mbt_when_catalog_has_it() {
+    const KINDS: [UnitKind; 7] = [
+        UnitKind::Infantry,
+        UnitKind::Mechanized,
+        UnitKind::Armor,
+        UnitKind::Artillery,
+        UnitKind::Recon,
+        UnitKind::Engineer,
+        UnitKind::AirDefense,
+    ];
+
+    fn atlas_with(families: &[(&str, bool)]) -> VehicleAtlasCatalog {
         let mut atlas = VehicleAtlasCatalog::default();
         atlas.default_family = "civ_truck_01".into();
-        atlas.by_id.insert(
-            "mbt_01".into(),
-            crate::presentation::vehicle_atlas::VehicleFamilyAtlas {
-                id: "mbt_01".into(),
-                kind: "armor".into(),
-                facings: 8,
-                own_art: true,
-                sheets: Default::default(),
-            },
-        );
-        atlas.by_id.insert(
-            "ural_01".into(),
-            crate::presentation::vehicle_atlas::VehicleFamilyAtlas {
-                id: "ural_01".into(),
-                kind: "truck".into(),
-                facings: 8,
-                own_art: true,
-                sheets: Default::default(),
-            },
-        );
-        assert_eq!(family_for_unit_kind(UnitKind::Armor, &atlas), Some("mbt_01"));
-        assert_eq!(family_for_unit_kind(UnitKind::Infantry, &atlas), None);
+        for &(id, own_art) in families {
+            atlas.by_id.insert(
+                id.into(),
+                VehicleFamilyAtlas {
+                    id: id.into(),
+                    kind: String::new(),
+                    facings: 8,
+                    own_art,
+                    sheets: Default::default(),
+                },
+            );
+        }
+        atlas
     }
 
     #[test]
-    fn vehicle_px_gate_matches_front_overlay_constant() {
-        assert!(FORMATION_VEHICLE_PX_MIN >= 4.0);
-        let f = Formation::new(0, UnitKind::Armor, IVec2::ZERO);
-        assert_eq!(phase_for(&f), VisualActionPhase::Idle);
+    fn every_member_kind_maps_to_a_body() {
+        let borrowed = atlas_with(&[("ural_01", true), ("mbt_01", false)]);
+        for kind in KINDS {
+            if kind == UnitKind::Infantry {
+                assert_eq!(body_family(kind), None);
+                assert_eq!(art_family(kind, &borrowed), None, "no truck for a soldier");
+            } else {
+                assert!(body_family(kind).is_some(), "{kind:?}");
+                let truck = (kind == UnitKind::Engineer).then_some("ural_01");
+                assert_eq!(art_family(kind, &borrowed), truck, "{kind:?} must not pose as a truck");
+            }
+        }
+        let own = atlas_with(&[("ural_01", true), ("mbt_01", true)]);
+        assert_eq!(art_family(UnitKind::Armor, &own), Some("mbt_01"));
     }
 
     #[test]
-    fn full_strength_keeps_two_to_four_bodies_without_fillers() {
-        assert_eq!(visible_body_count(UnitKind::Artillery, 1.0), 2);
-        assert_eq!(visible_body_count(UnitKind::Armor, 1.0), 3);
-        assert_eq!(visible_body_count(UnitKind::Infantry, 1.0), 4);
-        for kind in [UnitKind::Artillery, UnitKind::Armor, UnitKind::Infantry] {
+    fn bodies_equal_living_members_without_fillers() {
+        for kind in KINDS {
             let full = member_count_for_kind(kind);
             assert!((2..=4).contains(&full), "{kind:?} {full}");
-            for slot in 0..full {
-                assert!(member_body_visible(kind, slot, 1.0, 7));
-            }
-            assert!(!member_body_visible(kind, full, 1.0, 7), "no filler bodies");
+            let members: Vec<u64> = (0..u64::from(full)).map(|i| 100 + i).collect();
+            let mut drawn = living_members(kind, 1.0, 7, &members);
+            drawn.sort_unstable();
+            assert_eq!(drawn, members, "{kind:?}");
+            assert_eq!(living_members(kind, 1.0, 7, &members[..1]), members[..1]);
+            assert!(living_members(kind, 1.0, 7, &[]).is_empty());
+            assert!(living_members(kind, 0.0, 7, &members).is_empty());
         }
     }
 
     #[test]
-    fn strength_losses_are_seeded_and_keep_one_body() {
-        let seed = 0xA11C_E5u64;
-        let half = visible_body_count(UnitKind::Infantry, 0.5);
-        assert_eq!(half, 2);
-        let first: Vec<u8> = (0..4)
-            .filter(|slot| member_body_visible(UnitKind::Infantry, *slot, 0.5, seed))
-            .collect();
-        let again: Vec<u8> = (0..4)
-            .filter(|slot| member_body_visible(UnitKind::Infantry, *slot, 0.5, seed))
-            .collect();
-        assert_eq!(first, again);
-        assert_eq!(first.len(), 2);
-        assert_eq!(visible_body_count(UnitKind::Armor, 0.1), 1);
-        assert_eq!(visible_body_count(UnitKind::Infantry, 0.0), 0);
-        let other: Vec<u8> = (0..4)
-            .filter(|slot| member_body_visible(UnitKind::Infantry, *slot, 0.5, seed ^ 1))
-            .collect();
-        assert_eq!(other.len(), 2);
+    fn losses_are_stable_for_a_seed_and_monotonic() {
+        let members = [11u64, 12, 13, 14];
+        let shuffled = [13u64, 11, 14, 12];
+        let mut before = living_members(UnitKind::Infantry, 1.0, 0xA11CE5, &members);
+        for step in (0..=20).rev() {
+            let strength = step as f32 / 20.0;
+            let now = living_members(UnitKind::Infantry, strength, 0xA11CE5, &members);
+            assert_eq!(
+                now,
+                living_members(UnitKind::Infantry, strength, 0xA11CE5, &shuffled)
+            );
+            assert_eq!(
+                now.len(),
+                usize::from(visible_body_count(UnitKind::Infantry, strength))
+            );
+            assert!(now.iter().all(|m| before.contains(m)), "a lost body came back");
+            before = now;
+        }
     }
 
     #[test]
-    fn posture_and_engagement_change_the_member_phase() {
-        let mut hold = Formation::new(0, UnitKind::Armor, IVec2::ZERO);
-        assert_eq!(phase_for(&hold), VisualActionPhase::Idle);
-        hold.engaged = true;
-        assert_eq!(phase_for(&hold), VisualActionPhase::Alert);
-        hold.posture = crate::combat::Posture::Attack;
-        assert_eq!(phase_for(&hold), VisualActionPhase::Move);
-        hold.posture = crate::combat::Posture::Retreat;
-        assert_eq!(phase_for(&hold), VisualActionPhase::Damaged);
+    fn posture_and_engagement_change_the_look() {
+        let mut f = Formation::new(0, UnitKind::Infantry, IVec2::ZERO);
+        let mut looks = Vec::new();
+        let mut push = |f: &Formation| {
+            let stance = stance_for(f);
+            looks.push((
+                stance_tint(f.faction_slot, stance).to_srgba().to_f32_array(),
+                body_size(f.kind, stance, INFANTRY_BODY_M, 16.0),
+            ));
+        };
+        push(&f);
+        f.fortify = true;
+        push(&f);
+        f.fortify = false;
+        f.posture = Posture::Move;
+        push(&f);
+        f.posture = Posture::Attack;
+        push(&f);
+        f.engaged = true;
+        push(&f);
+        f.posture = Posture::Retreat;
+        push(&f);
+        for (i, a) in looks.iter().enumerate() {
+            for b in &looks[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        assert_eq!(phase_for(&f), VisualActionPhase::Damaged);
+    }
+
+    #[test]
+    fn distant_view_selects_the_symbol_and_not_the_bodies() {
+        assert_eq!(read_at_zoom(FORMATION_VEHICLE_PX_MIN - 0.01), FormationRead::Symbol);
+        assert_eq!(read_at_zoom(FORMATION_VEHICLE_PX_MIN), FormationRead::Bodies);
+    }
+
+    #[test]
+    fn bodies_stay_inside_their_tile() {
+        for px in [FORMATION_VEHICLE_PX_MIN, 16.0, 64.0] {
+            for kind in KINDS {
+                let size = body_size(kind, Stance::Holding, 11.4, px);
+                assert!(size.max_element() <= MAX_BODY_TILES, "{kind:?} {px} {size}");
+                assert!(size.min_element() > 0.0);
+            }
+        }
     }
 }
