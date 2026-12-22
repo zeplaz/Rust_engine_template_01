@@ -136,7 +136,11 @@ test('historical motion failure leads with recorded divergence, not cargo diagno
     const html=renderHtml(report);
     assert.match(html,/0\/1 windows/);
     assert.match(html,/Displacement \(m\)<\/td><td>248\.8889/);
-    assert.match(html,/Before pose \(m\)<\/td><td>\[320\.888916015625,200\]/);
+    assert.match(html,/Before pose \(m\)<\/td><td>x 320\.8889, y 200</);
+    assert.match(html,/After pose \(m\)<\/td><td>x 72, y 200</);
+    assert.match(html,/Incomplete: 0 of 1 windows completed/);
+    assert.match(html,/href="#replay">How to replay this run/);
+    assert.match(html,/<pre>cargo wrapped &lt;test&gt;<\/pre>/);
     assert.match(html,/<details><summary>Raw first failure/);
     assert.ok(html.indexOf('First recorded divergence')<html.indexOf('Validation findings'));
     assert.doesNotMatch(html,/<polyline|href="#map"/);
@@ -149,12 +153,57 @@ test('city motion aligns event and observation ticks, retains missing values and
     report.events=[row('event',10,{event:'both crossings closed',position_m:[320,296]})];
     report.windows=[row('window',20,{phase:'total cut',held:16,east_delivered:0}),row('window',30,{phase:'changed geometry',east_delivered:0,route_points:[[2,3],[5,8]]}),row('window',40,{phase:'original restored',east_delivered:160,trucks_observed_on_restored_bridge:16,source_reserved:0,sink_inbound:0})];
     const html=renderHtml(report);
-    assert.match(html,/observation-1"><td>10<\/td><td>event<\/td>/);
-    assert.match(html,/total cut<\/td><td>16<\/td><td>0<\/td>/);
-    assert.match(html,/changed geometry<\/td><td>Not measured<\/td><td>0/);
-    assert.match(html,/original restored<\/td><td>Not measured<\/td><td>160/);
+    assert.match(html,/observation-1"><td[^>]*>10<\/td><td[^>]*>event<\/td>/);
+    assert.match(html,/total cut<\/td><td[^>]*>16<\/td><td[^>]*>0<\/td>/);
+    assert.match(html,/changed geometry<\/td><td[^>]*>Not measured<\/td><td[^>]*>0/);
+    assert.match(html,/original restored<\/td><td[^>]*>Not measured<\/td><td[^>]*>160/);
+    assert.match(html,/href="#observation-1">Tick 10<\/a>: both crossings recorded closed/);
+    assert.match(html,/href="#observation-4">Tick 40<\/a>: original restored\. Held vehicles: Not measured\. East delivered \(units\): 160/);
+    assert.match(html,/Exact reopening tick: Not measured\. The restored phase is first sampled at tick 40/);
+    assert.match(html,/data-label="Sample gap \(ticks\)">10</);
+    assert.match(html,/x 320, y 296/);
     assert.match(html,/Planner path, not a truck trajectory/);
     assert.match(html,/No exact reopening or individual crossing tick/);
     assert.match(html,/dense obstacles<\/td><td>true/);
     assert.doesNotMatch(html,/href="#map"/);
+});
+
+test('missing order fields read as not measured while recorded empties and zeros stay distinct',()=>{
+    const report=parseLog(log(records()));
+    report.identity.mode='orders';
+    report.manifest.data.actual={};
+    report.windows[0].data={backlog_by_reason:{'no route':1,'source empty':127}};
+    report.windows[1].data={backlog:0,backlog_by_reason:{}};
+    report.complete.data={};
+    report.events=[row('event',5,{event:'cancel',orders:[40,14]})];
+    const html=renderHtml(report);
+    assert.match(html,/Peak backlog<\/div><strong>Not measured<\/strong><\/div>/);
+    assert.match(html,/Stock conservation<\/div><strong>Not measured/);
+    assert.match(html,/data-label="Waiting by reason">no route: 1; source empty: 127</);
+    assert.match(html,/data-label="Waiting by reason">None</);
+    assert.match(html,/data-label="Backlog \(orders\)">Not measured</);
+    assert.match(html,/data-label="Backlog \(orders\)">0</);
+    assert.match(html,/id="event-1"[\s\S]*data-label="Details">orders: 40, 14</);
+});
+
+test('closure without closure event, pose or replay command says so',()=>{
+    const report=parseLog(log([manifest({replay_command:undefined}),first]));
+    report.identity.mode='motion_fixture';
+    report.windows[0].data={phase:'total cut'};
+    const html=renderHtml(report);
+    assert.match(html,/1\/2 windows \(incomplete\)/);
+    assert.match(html,/Closure tick: Not measured/);
+    assert.match(html,/No restored-phase window was recorded/);
+    assert.match(html,/East delivered<\/div><strong>Not measured<\/strong><\/div>/);
+    assert.match(html,/Exact replay command not emitted/);
+    assert.doesNotMatch(html,/<polyline/);
+});
+
+test('failure with absent fields stays not measured and keeps its own replay command',()=>{
+    const report=parseLog(log([row('failure',54,{replay:'replay from failure',movement_m:0})]));
+    const html=renderHtml(report);
+    assert.match(html,/Before pose \(m\)<\/td><td>Not measured/);
+    assert.match(html,/Displacement \(m\)<\/td><td>0</);
+    assert.match(html,/<pre>replay from failure<\/pre>/);
+    assert.match(html,/0\/\? windows \(incomplete\)/);
 });
