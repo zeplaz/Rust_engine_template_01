@@ -1,0 +1,88 @@
+{
+  "family": "common",
+  "compression": 1.0,
+  "pieces": [
+    {
+      "piece_id": "flare_stack__flare_stack",
+      "workers_required": 0,
+      "power_draw": 0,
+      "install_cost": 8,
+      "install_labour": 2,
+      "families": [
+        "common",
+        "refinery",
+        "chemical",
+        "oil_well"
+      ],
+      "footprint_bays": [
+        1,
+        1
+      ],
+      "game_height_m": 45.0,
+      "reference_size_m": [
+        1.2,
+        1.2,
+        90.0
+      ],
+      "primitive": {
+        "Group": [
+          {
+            "shape": {
+              "Stack": {
+                "d": 0.8,
+                "h": 45.0
+              }
+            },
+            "offset_m": [
+              2.0,
+              2.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "module_id": null,
+      "ports": [
+        {
+          "id": "relief",
+          "kind": "Pipe",
+          "local_m": [
+            2.0,
+            2.0,
+            1.0
+          ],
+          "facing": "West"
+        }
+      ],
+      "outlets": [
+        {
+          "outlet_id": "flare",
+          "kind": "flare",
+          "local_m": [
+            2.0,
+            2.0,
+            45.0
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
+      "lights": [
+        {
+          "kind": "Beacon",
+          "local_m": [
+            2.0,
+            2.0,
+            45.0
+          ]
+        }
+      ],
+      "damage": "OpenFrame",
+      "mount": "Ground",
+      "material": "weathered_steel_01",
+      "trim_material": "steel_grating_01",
+      "studio_variant_clearance_bays": 1,
+      "studio_variant_of": "flare_stack"
+    }
+  ],
+  "recipes": []
+}

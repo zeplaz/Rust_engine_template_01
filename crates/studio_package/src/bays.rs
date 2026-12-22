@@ -1,6 +1,6 @@
 //! Pure-data package DTOs: bays, cells, equipment/wall/yard/outlet/connector records and prop kinds.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// One built bay in an `artist_bays_v1` package (local bay coordinates).
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -109,13 +109,36 @@ pub struct OutletAnchor {
 
 /// One `connectors` row as exported by the Studio (PK-3): a polyline of bay points snapped to
 /// equipment ports, with the run's tier height.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct ConnectorRow {
     pub kind: String,
     /// Tier height per run (0 = grade, each step = one 4 m pipe tier).
     #[serde(default)]
     pub tier: u8,
     pub points: Vec<[f32; 2]>,
+    /// Ordered first and last endpoints. Older visual runs omit their pins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<[ConnectorPin; 2]>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectorPin {
+    pub instance_id: String,
+    pub piece_id: String,
+    pub port_id: String,
+}
+
+impl ConnectorRow {
+    #[must_use]
+    pub fn valid_geometry(&self, width: u32, depth: u32) -> bool {
+        ConnectorKind::from_str(&self.kind).is_some()
+            && self.tier < 8
+            && (2..=64).contains(&self.points.len())
+            && self.points.iter().all(|[x, y]| {
+                (0.0..=width as f32).contains(x) && (0.0..=depth as f32).contains(y)
+            })
+    }
 }
 
 /// Connector kind drawn between equipment ports (PK-3).

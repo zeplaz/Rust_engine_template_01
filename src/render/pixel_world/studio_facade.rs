@@ -768,12 +768,24 @@ impl<'a> Facade<'a> {
                     self.draw_piece(buf, p, &floors, dim, coarse);
                 }
             }
-            // PK-5 connectors: pipe racks / conveyors between ports; any broken point tile drops the run.
+            // Pinned endpoints use the same supporting tile as their equipment, even when the
+            // port anchor sits directly on the edge. Intermediate bends may cross open bays.
             for c in &self.connectors {
-                if c.points.iter().all(|p| {
-                    let tile = self.point(p[0], p[1]).floor().as_ivec2();
-                    tiles.contains(&tile) && damage.get(&tile).copied().unwrap_or(1.) >= 0.999
-                }) {
+                let point_tile = |p: &[f32; 2]| self.point(p[0], p[1]).floor().as_ivec2();
+                let intact = |tile| damage.get(&tile).copied().unwrap_or(1.) >= 0.999;
+                let visible = if let Some(pins) = &c.pins {
+                    pins.iter().all(|pin| self.package.equipment.iter().any(|piece| {
+                        let tile = self.cell_min(piece.x, piece.y).floor().as_ivec2();
+                        piece.instance_id.as_deref() == Some(pin.instance_id.as_str())
+                            && piece.piece.piece_id == pin.piece_id && tiles.contains(&tile) && intact(tile)
+                    })) && c.points[1..c.points.len() - 1].iter().all(|p| intact(point_tile(p)))
+                } else {
+                    c.points.iter().all(|p| {
+                        let tile = point_tile(p);
+                        tiles.contains(&tile) && intact(tile)
+                    })
+                };
+                if visible {
                     self.draw_connector(buf, c, dim, coarse);
                 }
             }
@@ -1363,7 +1375,7 @@ mod tests {
         let points = vec![[0.5, 0.5], [5.5, 0.5]];
         for turns in 0..4u8 {
             let mut f = facade(&pkg, turns);
-            f.connectors = vec![ConnectorRow { kind: "pipe_run".into(), tier: 1, points: points.clone() }];
+            f.connectors = vec![ConnectorRow { kind: "pipe_run".into(), tier: 1, points: points.clone(), pins: None }];
             let tiles = footprint(turns);
             let buf = draw(&f, &tiles, &HashMap::new());
             // A pipe run on tier 1 stands 4 m up and reads ~4.5 m tall at 1/16 unit per metre.
@@ -1378,11 +1390,30 @@ mod tests {
     }
 
     #[test]
+    fn pinned_connector_on_tile_edge_draws_from_its_equipment_support() {
+        let mut pkg = with_equipment(&[("reactor_stirred", 3, 2, 1), ("reactor_stirred", 1, 2, 0)]);
+        pkg.equipment[0].instance_id = Some("first".into());
+        pkg.equipment[1].instance_id = Some("second".into());
+        let mut f = facade(&pkg, 0);
+        let owner = f.cell_min(3, 2).floor().as_ivec2();
+        assert_ne!(owner, f.point(4.0, 2.5).floor().as_ivec2());
+        let tiles = HashSet::from([owner]);
+        let baseline = draw(&f, &tiles, &HashMap::new()).positions.len();
+        let row = serde_json::json!({"kind":"PipeRun", "tier":1, "points":[[4.0, 2.5], [1.0, 2.5]], "pins":[
+            {"instance_id":"first", "piece_id":"reactor_stirred", "port_id":"out"},
+            {"instance_id":"second", "piece_id":"reactor_stirred", "port_id":"feed"}
+        ]});
+        f.connectors = vec![serde_json::from_value(row).unwrap()];
+        assert!(draw(&f, &tiles, &HashMap::new()).positions.len() > baseline);
+        assert!(draw(&f, &tiles, &HashMap::from([(owner, 0.5)])).positions.is_empty());
+    }
+
+    #[test]
     fn coarse_connector_collapses_to_one_volume_with_the_same_height() {
         let pkg = package(Vec::new());
         let points = vec![[0.5, 0.5], [5.5, 0.5], [5.5, 3.5]];
         let mut f = facade(&pkg, 0);
-        f.connectors = vec![ConnectorRow { kind: "pipe_rack".into(), tier: 1, points }];
+        f.connectors = vec![ConnectorRow { kind: "pipe_rack".into(), tier: 1, points, pins: None }];
         let row = f.connectors[0].clone();
         let mut fine = MeshBuf::default();
         let mut coarse = MeshBuf::default();

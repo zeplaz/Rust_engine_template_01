@@ -29,5 +29,7 @@ pub mod ids {
     pub const FOOTPRINT: &str = "limit.footprint";
     /// The package `schema` value is not in the accepted list.
     pub const SCHEMA_VERSION: &str = "schema.version";
+    /// A connector's ordered endpoint identities or geometry are invalid.
+    pub const CONNECTOR_PINS: &str = "connector.pins";
 }
 

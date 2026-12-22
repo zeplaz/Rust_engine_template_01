@@ -107,11 +107,8 @@ def has_vent(x, y, seed):
 # ---------------------------------------------------------------------------
 # PK-3 connector runs between equipment ports (presentation only, no flow).
 #
-# The engine reads these from the package ``connectors`` table as ``ConnectorRow
-# {kind, tier, points}`` (studio_package.rs). Nothing here adds resource flow,
-# capacity, port direction or simulated connection ownership — those belong to
-# the A-track ART-KIT-CONTRACT. Runs are decorative: a polyline snapped to ports
-# with a tier height, drawn so the plant reads like a plant.
+# Runs are decorative polylines with a tier height. Ordered pins record which
+# ports were selected without creating a simulation connection.
 # ---------------------------------------------------------------------------
 
 # The five run kinds the engine's ``ConnectorKind`` accepts. The Studio also
@@ -130,6 +127,8 @@ CONNECTOR_PORT = {
 # ``tier`` in ConnectorRow: 0 = grade, each step = one 4 m pipe tier. The engine
 # keeps tier < 8, so the Studio clamps to 0..7.
 TIER_MAX = 7
+PIN_KEYS = ("instance_id", "piece_id", "port_id")
+PIN_SNAP_EPSILON = 1e-4  # bays, for serializing and rotating float32 kit coordinates
 
 _CONNECTOR_NAMES = {
     "pipe run": "PipeRun",
@@ -167,6 +166,49 @@ def snap_port(kind, point, ports, snap=0.5):
         if d <= best_d:
             best_d, best = d, [float(qx), float(qy)]
     return best
+
+
+def snap_endpoint(kind, point, endpoints, snap=0.5):
+    """Return the unique nearest matching endpoint, or None outside snap range."""
+    want = CONNECTOR_PORT.get(connector_kind(kind))
+    candidates = sorted((math.dist(point, anchor), i)
+                        for i, (_, port, anchor) in enumerate(endpoints)
+                        if want is not None and port.get("kind") == want)
+    if not candidates or candidates[0][0] > snap:
+        return None
+    distance, index = candidates[0]
+    if len(candidates) > 1 and abs(candidates[1][0] - distance) <= PIN_SNAP_EPSILON:
+        raise ValueError("Multiple matching equipment ports are at the snap point.")
+    return endpoints[index]
+
+
+def pinned_connector_problem(kind, points, pins, endpoints):
+    """Validate the ordered identities against the exact authored endpoints."""
+    from .port_semantics import port_pair_problem
+
+    if len(pins) != 2 or pins[0] == pins[1]:
+        return "A connector needs two distinct equipment ports."
+    want = CONNECTOR_PORT[connector_kind(kind)]
+    pair = []
+    for endpoint, (pin, point) in enumerate(zip(pins, (points[0], points[-1])), 1):
+        matches = [(port, anchor) for key, port, anchor in endpoints if key == pin]
+        if len(matches) != 1:
+            return f"Connector endpoint {endpoint} has a stale or ambiguous port pin {pin!r}."
+        port, anchor = matches[0]
+        if port.get("kind") != want:
+            return f"Connector endpoint {endpoint} requires a {want} port."
+        if math.dist(anchor, point) > PIN_SNAP_EPSILON:
+            return f"Connector endpoint {endpoint} is no longer snapped to its pinned port."
+        pair.append(port)
+    return port_pair_problem(*pair)
+
+
+def connector_row(row):
+    kind, tier, points = row[:3]
+    result = dict(kind=kind, tier=tier, points=[list(point) for point in points])
+    if len(row) == 4:
+        result["pins"] = [dict(zip(PIN_KEYS, pin)) for pin in row[3]]
+    return result
 
 
 def segment_bays(a, b):
@@ -296,7 +338,7 @@ def assign_tiers(connectors):
 def connector_rows(connectors, width=24, depth=24):
     """Normalize authored runs to the engine's ``ConnectorRow`` shape.
 
-    Each row is ``{"kind", "tier", "points"}``: PascalCase kind, integer tier 0..7, and a list
+    Each row has PascalCase kind, integer tier 0..7, optional ordered pins, and a list
     of ``[x, y]`` bay points in ``0..width`` x ``0..depth``. Rows the engine's
     ``parse_connectors`` would skip are dropped, so the export round-trips with nothing skipped.
     """
@@ -331,7 +373,10 @@ def connector_rows(connectors, width=24, depth=24):
             pts.append([x, y])
         if not ok:
             continue
-        rows.append(dict(kind=kind, tier=tier, points=pts))
+        row = dict(kind=kind, tier=tier, points=pts)
+        if "pins" in c:
+            row["pins"] = c["pins"]
+        rows.append(row)
     return rows
 
 

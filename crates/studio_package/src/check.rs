@@ -1,7 +1,7 @@
 //! The enforcing validator: a package directory in, a list of stable verdicts out.
 
 use crate::verdict::{ids, verdict};
-use crate::{Bay, Limits, Verdict};
+use crate::{Bay, ConnectorRow, EquipmentRow, Limits, Verdict};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::Path;
@@ -15,6 +15,45 @@ pub struct CheckReport {
 
 fn dim(value: Option<&Value>) -> Option<u32> {
     value.and_then(Value::as_u64).map(|n| n as u32)
+}
+
+/// Check ordered connector identities and geometry without loading the kit library.
+pub fn connector_pin_verdicts(bays: &Value, width: u32, depth: u32) -> Vec<Verdict> {
+    let mut verdicts = Vec::new();
+    let Some(rows) = bays.get("connectors").and_then(Value::as_array) else { return verdicts };
+    let equipment = bays.get("equipment").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    for (i, row) in rows.iter().enumerate().filter(|(_, row)| row.get("pins").is_some()) {
+        let check = || -> Result<(), String> {
+            let connector: ConnectorRow = serde_json::from_value(row.clone()).map_err(|e| e.to_string())?;
+            if i >= 200 || !connector.valid_geometry(width, depth) {
+                return Err("invalid connector geometry".into());
+            }
+            let Some([start, end]) = connector.pins else {
+                return Err("expected two ordered endpoint pins".into());
+            };
+            if start == end {
+                return Err("expected two distinct equipment ports".into());
+            }
+            for pin in [start, end] {
+                if [&pin.instance_id, &pin.piece_id, &pin.port_id].iter().any(|s| s.trim().is_empty()) {
+                    return Err("endpoint pin has an empty identity".into());
+                }
+                let mut matching = equipment.iter().filter(|r| r["instance_id"].as_str() == Some(pin.instance_id.as_str()));
+                let found = matching.next().and_then(|row| serde_json::from_value::<EquipmentRow>(row.clone()).ok());
+                let Some(found) = found.filter(|r| matching.next().is_none() && r.piece_id == pin.piece_id) else {
+                    return Err(format!("stale or ambiguous equipment instance {:?}", pin.instance_id));
+                };
+                if found.x >= width || found.y >= depth || found.turn >= 4 {
+                    return Err(format!("invalid placement for instance {:?}", pin.instance_id));
+                }
+            }
+            Ok(())
+        };
+        if let Err(reason) = check() {
+            verdicts.push(verdict(ids::CONNECTOR_PINS, format!("connector {}: {reason}", i + 1)));
+        }
+    }
+    verdicts
 }
 
 /// Validate the `building_bays.json` of `dir` against `limits`.
@@ -146,6 +185,7 @@ pub fn check_bays(bays: &Value, limits: &Limits) -> CheckReport {
         }
     }
 
+    verdicts.extend(connector_pin_verdicts(bays, width, depth));
     CheckReport { ok: verdicts.is_empty(), verdicts }
 }
 

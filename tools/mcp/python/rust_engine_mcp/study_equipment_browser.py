@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from . import process_kits as pk
 from . import study_equipment as se
 from .study_instances import finish_of, index_of_id, instances, row_of
 
@@ -55,28 +56,34 @@ def missing_dependencies(study, pid: str, *, recipe=None, installed=None) -> lis
                 out.append(f"required stage {unit['name']}")
     pieces = se.library()[1]
     piece = pieces.get(pid, {})
-    others = {port["kind"] for other, n in installed.items() if other in pieces
-              and (other != pid or n > 1) for port in pieces[other].get("ports", [])}
-    for kind in sorted({p["kind"] for p in piece.get("ports", [])} - others):
+    others = [port for other, n in installed.items() if other in pieces
+              and (other != pid or n > 1) for port in pieces[other].get("ports", [])]
+    for kind in _missing_port_kinds(piece, others):
         out.append(f"no {kind} partner installed")
     return out
+
+
+def _missing_port_kinds(piece, partners):
+    return sorted({port["kind"] for port in piece.get("ports", [])
+                   if not any(pk.port_pair_problem(port, partner, ordered=False) is None
+                              for partner in partners)})
 
 
 def variant_dependencies(study, piece: dict, *, recipe=None, iid=None) -> dict:
     """Show the draft variant's inherited recipe slot and required installed partners."""
     original = piece.get("studio_variant_of", piece["piece_id"])
     slot = _slots(recipe).get(original)
-    installed = _installed(study)
+    installed = _installed(study) if study is not None else {}
     if iid is not None and (row := row_of(study, iid)):
         installed[row[2]] -= 1
         if not installed[row[2]]:
             del installed[row[2]]
     pieces = se.library()[1]
-    partner_kinds = {port["kind"] for pid in installed if pid in pieces
-                     for port in pieces[pid].get("ports", [])}
+    partners = [port for pid in installed if pid in pieces
+                for port in pieces[pid].get("ports", [])]
     required = [unit["name"] for unit in recipe["required"]
                 if not set(installed).intersection(unit["pieces"])] if slot and slot[0] == "Optional" else []
-    unconnected = sorted({p["kind"] for p in piece.get("ports", [])} - partner_kinds)
+    unconnected = _missing_port_kinds(piece, partners)
     return dict(slot=slot, missing=[*(f"required stage {name}" for name in required),
                                     *(f"no {kind} partner installed" for kind in unconnected)])
 
@@ -98,7 +105,7 @@ def variant_placement_problem(study, iid: str, piece: dict, x: int, y: int, turn
 
 def publish_preview(study, base_pid: str, *, slug: str, width: int, depth: int,
                     clearance_bays: int | None = None, rated_capacity_per_tick: float | None = None,
-                    workers_required: int | None = None, recipe=None, iid=None) -> dict:
+                    workers_required: int | None = None, recipe=None, iid=None, port_edits=None) -> dict:
     """Resolve and explain the publish-as-variant target before committing anything.
 
     Returns the source, target family/id, changed dimensions, effective clearance, capacity,
@@ -107,23 +114,55 @@ def publish_preview(study, base_pid: str, *, slug: str, width: int, depth: int,
     from . import equipment_variants as variants
 
     kits, pieces = se.library()
+    try:
+        family = variants.source_family(kits, base_pid)
+    except ValueError as err:
+        return dict(base_id=base_pid, problems=[str(err)])
     base = pieces[base_pid]
-    family = variants.source_family(kits, base_pid)
+    if recipe is None and study is not None and study.catalog_id:
+        recipe = se.recipe_for(study.catalog_id)
     problems = variants.publish_problems(
         kits, family, base_pid, width, depth, clearance_bays=clearance_bays,
-        rated_capacity_per_tick=rated_capacity_per_tick, workers_required=workers_required, slug=slug)
+        rated_capacity_per_tick=rated_capacity_per_tick, workers_required=workers_required, slug=slug,
+        port_edits=port_edits)
     if problems:
         return dict(base_id=base_pid, family=family, problems=problems)
     draft = variants.draft(base, width, depth, clearance_bays=clearance_bays,
                            rated_capacity_per_tick=rated_capacity_per_tick,
-                           workers_required=workers_required)
-    target = variants.preview(kits, family, draft, slug)
+                           workers_required=workers_required, port_edits=port_edits)
+    try:
+        target = variants.preview(kits, family, draft, slug)
+    except ValueError as err:
+        return dict(base_id=base_pid, family=family, problems=str(err).splitlines())
     old_w, old_d = base["footprint_bays"]
     new_w, new_d = draft["footprint_bays"]
     radius, source = se.clearance_rule(draft, recipe)
     deps = variant_dependencies(study, draft, recipe=recipe, iid=iid)
+    old_radius, old_source = se.clearance_rule(base, recipe)
+    before_deps = variant_dependencies(study, base, recipe=recipe, iid=iid)
+    placed = instances(study) if study is not None else []
+
+    def revision(record, clearance, clearance_source, dependencies):
+        return dict(footprint_bays=tuple(record["footprint_bays"]),
+                    clearance=dict(bays=clearance, source=clearance_source),
+                    capacity=record.get("studio_capacity"),
+                    rated_capacity_per_tick=record.get("rated_capacity_per_tick"),
+                    workers_required=record.get("workers_required"),
+                    ports=record.get("ports", []),
+                    dependencies=dependencies)
+
+    row = row_of(study, iid) if study is not None and iid is not None else None
     return dict(
         base_id=base_pid, family=family, target_id=target.piece["piece_id"],
+        root_id=target.piece["studio_variant_of"], predecessor_id=target.piece["studio_predecessor_id"],
+        comparison=dict(before=revision(base, old_radius, old_source, before_deps),
+                        after=revision(target.piece, radius, source, deps)),
+        impact=dict(source_instances=tuple(key for key, instance in placed if instance[2] == base_pid),
+                    kit_references=pk.piece_references(kits, base_pid),
+                    recipient_id=iid if row is not None else None,
+                    recipient_piece_id=row[2] if row is not None else None,
+                    resolved_dependencies=sorted(set(before_deps["missing"]) - set(deps["missing"])),
+                    introduced_dependencies=sorted(set(deps["missing"]) - set(before_deps["missing"]))),
         dims=dict(old=(old_w, old_d), new=(new_w, new_d),
                   old_m=(old_w * se.BAY_M, old_d * se.BAY_M), new_m=(new_w * se.BAY_M, new_d * se.BAY_M)),
         height_m=float(draft["game_height_m"]),
@@ -131,15 +170,22 @@ def publish_preview(study, base_pid: str, *, slug: str, width: int, depth: int,
         capacity=draft.get("studio_capacity"),
         rated_capacity_per_tick=draft.get("rated_capacity_per_tick"),
         workers_required=draft.get("workers_required"),
-        dependencies=deps, destination=target.ron, mirror=target.mirror, problems=[])
+        dependencies=deps, destination=target.ron, mirror=target.mirror, publication=target, problems=[])
 
 
-def replace_with_variant(study, iid: str, new_pid: str):
+def replace_with_variant(study, iid: str, new_pid: str, *, expected_piece_id: str | None = None):
     """Atomically reassign one instance to a published variant (new id, one undo step).
 
     The old kit id is never touched: other pieces, saves and recipes keep pointing at it. Placement
     is re-validated (overlap, mount, clearance) inside the shared ``revise`` funnel.
     """
+    row = row_of(study, iid)
+    if row is None:
+        raise ValueError("That piece is no longer installed. Select it again.")
+    if expected_piece_id is not None and row[2] != expected_piece_id:
+        raise ValueError("The selected instance changed. Reopen its equipment inspector.")
+    if new_pid not in se.library()[1]:
+        raise ValueError(f"Kit {new_pid} is unavailable. Publish it before replacing the selected instance.")
     return edit_instance(study, iid, pid=new_pid)
 
 
@@ -161,7 +207,7 @@ def card(study, pid: str, *, recipe=None, installed=None) -> dict:
         footprint_bays=(w, d), reference_m=tuple(piece.get("reference_size_m") or ()),
         mount=piece["mount"], clearance_m=keep * se.BAY_M, clearance_bays=keep,
         clearance_source=clearance_source,
-        ports=[dict(id=p["id"], kind=p["kind"], facing=p["facing"]) for p in piece.get("ports", [])],
+        ports=[dict(p) for p in piece.get("ports", [])],
         connection_types=sorted({p["kind"] for p in piece.get("ports", [])}),
         outlets=len(piece.get("outlets", [])),
         capacity=capacity, capacity_note=CAPACITY_MISSING,
@@ -169,6 +215,7 @@ def card(study, pid: str, *, recipe=None, installed=None) -> dict:
         geometry="module " + piece["module_id"] if piece.get("module_id") else "kit primitive",
         finish=piece.get("material"), variant=piece.get("module_id") or pid,
         model=se.piece_label(piece.get("studio_variant_of", pid)),
+        root_id=piece.get("studio_variant_of", pid), predecessor_id=piece.get("studio_predecessor_id"),
         missing=missing_dependencies(study, pid, recipe=recipe, installed=installed),
         scale=SCALE_NOTE)
 
@@ -226,7 +273,7 @@ def ghost(study, pid: str, x: int, y: int, turn: int, finish: str | None = None)
     ports = []
     for p in piece.get("ports", []):
         lx, ly = se.rotate_point(piece, p["local_m"][0], p["local_m"][1], turn)
-        ports.append(dict(kind=p["kind"], facing=se.rotate_facing(p["facing"], turn),
+        ports.append(dict({**p, "facing": se.rotate_facing(p["facing"], turn)},
                           bay=(x + int(lx // se.BAY_M), y + int(ly // se.BAY_M)),
                           local_m=(round(x * se.BAY_M + lx, 3), round(y * se.BAY_M + ly, 3), p["local_m"][2])))
     return dict(cells=se.cells(piece, x, y, turn), ports=ports,
@@ -237,27 +284,33 @@ def ghost(study, pid: str, x: int, y: int, turn: int, finish: str | None = None)
 # ------------------------------------------------------------------ placed-instance inspector
 
 def connections(study, iid: str) -> list[dict]:
-    """Port kinds this instance shares with other installed instances (its live connections)."""
+    """Compatible port candidates; these are not active network connections."""
     pieces = se.library()[1]
     pairs = instances(study)
     me = dict(pairs).get(iid)
     if me is None or me[2] not in pieces:
         return []
-    mine = {p["kind"] for p in pieces[me[2]].get("ports", [])}
+    mine = pieces[me[2]].get("ports", [])
     out = []
     for other, row in pairs:
         if other == iid or row[2] not in pieces:
             continue
-        for kind in sorted(mine & {p["kind"] for p in pieces[row[2]].get("ports", [])}):
-            out.append(dict(kind=kind, instance=other, label=se.piece_label(row[2]), bay=(row[0], row[1])))
+        partners = pieces[row[2]].get("ports", [])
+        for kind in sorted({p["kind"] for p in mine if any(
+                pk.port_pair_problem(p, q, ordered=False) is None for q in partners)}):
+            out.append(dict(kind=kind, instance=other, label=se.piece_label(row[2]),
+                            bay=(row[0], row[1]), status="compatible candidate"))
     return out
 
 
 def lost_connections(study, iid: str, new_pid: str) -> list[dict]:
     """Connections that replacing ``iid`` with ``new_pid`` would drop (shown before replacement)."""
     pieces = se.library()[1]
-    keep = {p["kind"] for p in pieces.get(new_pid, {}).get("ports", [])}
-    return [c for c in connections(study, iid) if c["kind"] not in keep]
+    keep = pieces.get(new_pid, {}).get("ports", [])
+    by_id = dict(instances(study))
+    return [c for c in connections(study, iid) if not any(
+        p["kind"] == c["kind"] and pk.port_pair_problem(p, q, ordered=False) is None
+        for p in keep for q in pieces.get(by_id[c["instance"]][2], {}).get("ports", []))]
 
 
 def swap_choices(study, iid: str) -> list[dict]:

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .paths import repo_root
+from .port_semantics import DIRECTIONS as PORT_DIRECTIONS, port_problem, port_pair_problem
 
 KIT_DIR = Path("assets/configs/buildings/process_kits")
 BAY_M = 4.0
@@ -196,6 +197,28 @@ def stale_mirrors(root: Path | None = None) -> list[str]:
     return stale
 
 
+def piece_references(kits: dict, piece_id: str) -> list[str]:
+    """Known exact-ID references in kit definitions, excluding the definition itself."""
+    references = []
+    for family, kit in kits.items():
+        for piece in kit["pieces"]:
+            owner = piece["piece_id"]
+            if owner == piece_id:
+                continue
+            if piece_id in (piece.get("studio_variant_of"), piece.get("studio_predecessor_id")):
+                references.append(f"{owner} lineage")
+            if any(a.get("piece_id") == piece_id for a in piece.get("studio_attachments", [])):
+                references.append(f"{owner} attachment")
+        for recipe in kit["recipes"]:
+            _, target = _variant(recipe["target"])
+            for unit in recipe["required"] + recipe["optional"]:
+                if piece_id in unit["pieces"]:
+                    references.append(f"{family} recipe {target}, {unit['name']}")
+            if any(rule["piece_id"] == piece_id for rule in recipe.get("keep_out", [])):
+                references.append(f"{family} recipe {target}, clearance")
+    return sorted(set(references))
+
+
 def _variant(v: Any) -> tuple[str, Any]:
     if isinstance(v, str):
         return v, None
@@ -269,12 +292,16 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
                 errors.append(f"{pid}: reference_size_m needs width, depth, height")
             if not set(p.get("families", [])) or fam not in p["families"]:
                 errors.append(f"{pid}: families must include {fam}")
+            port_ids = set()
             for port in p.get("ports", []):
-                if port.get("kind") not in PORT_KINDS or port.get("facing") not in FACINGS:
-                    errors.append(f"{pid}: port {port.get('id')} has a bad kind or facing")
-                lx, ly, lz = port["local_m"]
-                if not (0 <= lx <= span_x and 0 <= ly <= span_y and 0 <= lz <= p["game_height_m"]):
-                    errors.append(f"{pid}: port {port.get('id')} lies outside the piece")
+                port_id = port.get("id") if isinstance(port, dict) else None
+                problem = port_problem(port, span_x, span_y, p["game_height_m"])
+                if problem:
+                    errors.append(f"{pid}: port {port_id!r}: {problem}")
+                elif port_id in port_ids:
+                    errors.append(f"{pid}: duplicate port ID {port_id}")
+                else:
+                    port_ids.add(port_id)
             for o in p.get("outlets", []):
                 if o.get("kind") not in OUTLET_KINDS:
                     errors.append(f"{pid}: outlet kind {o.get('kind')} is unknown")
@@ -310,6 +337,25 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
                 if mat is not None and mat not in finishes():
                     errors.append(f"{pid}: {where} {mat} is not a textured material profile")
     for pid, piece in pieces.items():
+        root_id = piece.get("studio_variant_of")
+        predecessor_id = piece.get("studio_predecessor_id")
+        root = pieces.get(root_id) if isinstance(root_id, str) else None
+        if root_id is not None and (
+                root is None or root_id == pid or root.get("studio_variant_of")):
+            errors.append(f"{pid}: studio variant root {root_id!r} must name an original kit")
+        if predecessor_id is not None:
+            predecessor = pieces.get(predecessor_id) if isinstance(predecessor_id, str) else None
+            if (not root_id or predecessor is None or predecessor_id == pid
+                    or (predecessor.get("studio_variant_of") or predecessor_id) != root_id):
+                errors.append(f"{pid}: studio predecessor {predecessor_id!r} must share the variant root")
+            else:
+                seen = {pid}
+                ancestor = predecessor_id
+                while isinstance(ancestor, str) and ancestor in pieces and ancestor not in seen:
+                    seen.add(ancestor)
+                    ancestor = pieces[ancestor].get("studio_predecessor_id")
+                if isinstance(ancestor, str) and ancestor in seen:
+                    errors.append(f"{pid}: studio predecessor chain contains a cycle")
         for attachment in piece.get("studio_attachments", []):
             target = attachment.get("piece_id")
             if target not in pieces or target == pid:

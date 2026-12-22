@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use serde_json::{json, Value};
-use studio_package::{check_package, verdict::ids, Limits, Verdict};
+use studio_package::{check_bays, check_package, verdict::ids, ConnectorRow, Limits, Verdict};
 
 fn write_package(dir: &Path, layout: &Value) {
     std::fs::create_dir_all(dir).unwrap();
@@ -54,6 +54,37 @@ fn valid_package_passes() {
     let verdicts = check(&dir, &layout(6, 4, &[(5, 3, 12), (0, 0, 1)]));
     assert!(verdicts.is_empty(), "{verdicts:?}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn ordered_pins_round_trip_and_reject_stale_or_ambiguous_instances() {
+    let mut package = layout(8, 8, &[(0, 0, 1)]);
+    package["equipment"] = json!([
+        {"instance_id":"eq001","piece_id":"reactor","x":1,"y":1,"turn":1},
+        {"instance_id":"eq002","piece_id":"tank","x":5,"y":1,"turn":0}
+    ]);
+    package["connectors"] = json!([
+        {"kind":"Cable","tier":0,"points":[[1.0, 0.0], [5.0, 0.0]]},
+        {"kind":"PipeRun","tier":1,"points":[[2.0, 1.5], [5.0, 1.5]],"pins":[
+            {"instance_id":"eq001","piece_id":"reactor","port_id":"out"},
+            {"instance_id":"eq002","piece_id":"tank","port_id":"feed"}
+        ]}
+    ]);
+    let limits = Limits::default();
+    assert!(check_bays(&package, &limits).ok);
+    for value in package["connectors"].as_array().unwrap() {
+        let row: ConnectorRow = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(row).unwrap(), *value);
+    }
+    let mut duplicate = package.clone();
+    duplicate["equipment"][1]["instance_id"] = json!("eq001");
+    let mut stale = package.clone();
+    stale["equipment"][0]["piece_id"] = json!("reactor_replacement");
+    let mut malformed = package;
+    malformed["connectors"][1]["pins"] = Value::Null;
+    for invalid in [duplicate, stale, malformed] {
+        assert_eq!(ids_of(&check_bays(&invalid, &limits).verdicts), vec![ids::CONNECTOR_PINS]);
+    }
 }
 
 #[test]

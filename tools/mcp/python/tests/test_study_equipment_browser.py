@@ -55,7 +55,9 @@ def test_filters_search_and_grouping():
     assert optional and all(c["role"] == "Optional" for c in optional)
     by_slot = dict(eb.browse(s, filter="Required", group="Recipe slot"))
     assert "Required · flare" in by_slot
-    assert [c["piece_id"] for _, cs in eb.browse(s, search="flare", family="refinery") for c in cs] == ["flare_stack"]
+    flare = [c for _, cs in eb.browse(s, search="flare", family="refinery") for c in cs]
+    assert "flare_stack" in {c["piece_id"] for c in flare}
+    assert all(c["root_id"] == "flare_stack" for c in flare)
     assert eb.browse(s, search="refinery pipe")  # kit + function words
     with pytest.raises(ValueError):
         eb.browse(s, filter="Nope")
@@ -190,6 +192,9 @@ def test_publish_preview_reports_source_target_and_problems():
     assert preview["base_id"] == "cdu_column" and preview["target_id"] == "cdu_column__wide"
     assert preview["dims"]["old"] == (2, 2) and preview["dims"]["new"] == (4, 4)
     assert preview["clearance"]["bays"] == 1
+    assert preview["root_id"] == preview["predecessor_id"] == "cdu_column"
+    assert preview["comparison"]["after"]["rated_capacity_per_tick"] == 5.0
+    assert preview["impact"]["kit_references"]
     bad = eb.publish_preview(s, "cdu_column", slug="wide", width=1, depth=1)
     assert bad["problems"]
 
@@ -201,3 +206,43 @@ def test_replace_with_variant_is_atomic_and_keeps_old_id():
     assert same == cdu and row_of(updated, cdu) == (3, 7, "vdu_column", 0)
     assert (0, 7, "fired_heater", 0) in updated.equipment  # other instance untouched
     assert "cdu_column" in se.library()[1]  # old kit id remains a live piece
+
+
+def test_successor_preview_and_reassign_only_the_selected_recipient(tmp_path, monkeypatch):
+    kit_dir = tmp_path / pk.KIT_DIR
+    kit_dir.mkdir(parents=True)
+    shutil.copy(repo_root() / pk.KIT_DIR / "refinery.ron", kit_dir / "refinery.ron")
+    first = variants.save("cdu_column", "first", 2, 2, root=tmp_path, rated_capacity_per_tick=6.0)
+    second = variants.save(first, "second", 2, 2, root=tmp_path, rated_capacity_per_tick=9.0)
+    kits, pieces = se.library()
+    revisions = [piece for piece in pk.load_kits(tmp_path)["refinery"]["pieces"] if piece["piece_id"] in (first, second)]
+    refinery = kits["refinery"]
+    test_kits = {**kits, "refinery": dict(refinery, pieces=[*refinery["pieces"], *revisions])}
+    test_pieces = {**pieces, **{piece["piece_id"]: piece for piece in revisions}}
+    monkeypatch.setattr(se, "library", lambda: (test_kits, test_pieces))
+    s = draft()
+    recipient = ids(s)["cdu_column"]
+    s, _ = eb.replace_with_variant(s, recipient, first, expected_piece_id="cdu_column")
+    x, y = next((x, y) for y in range(s.depth) for x in range(s.width)
+                if se.placement_problem(s, x, y, first, 0) is None)
+    s = se.place(s, x, y, first)
+    old_consumer = next(iid for iid, row in instances(s) if row[:2] == (x, y))
+
+    preview = eb.publish_preview(s, first, slug="third", width=2, depth=2,
+                                 rated_capacity_per_tick=10.0, iid=recipient)
+    assert preview["root_id"] == "cdu_column" and preview["predecessor_id"] == first
+    assert preview["comparison"]["before"]["rated_capacity_per_tick"] == 6.0
+    assert preview["comparison"]["after"]["rated_capacity_per_tick"] == 10.0
+    assert set(preview["impact"]["source_instances"]) == {recipient, old_consumer}
+    assert preview["impact"]["recipient_piece_id"] == first
+    assert preview["impact"]["kit_references"] == [f"{second} lineage"]
+    assert row_of(s, recipient)[2] == first
+
+    with pytest.raises(ValueError, match="selected instance changed"):
+        eb.replace_with_variant(s, recipient, second, expected_piece_id="cdu_column")
+    with pytest.raises(ValueError, match="Publish it before replacing"):
+        eb.replace_with_variant(s, recipient, preview["target_id"], expected_piece_id=first)
+    updated, same = eb.replace_with_variant(s, recipient, second, expected_piece_id=first)
+    assert same == recipient and row_of(updated, recipient)[2] == second
+    assert row_of(updated, old_consumer) == row_of(s, old_consumer)
+    assert row_of(s, recipient)[2] == first

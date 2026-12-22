@@ -302,6 +302,7 @@ class DesignLab(tk.Frame):
         self.plan.on_inspect = self.open_equipment
         self.plan.on_lock = self.toggle_lock
         self.plan.on_connector = self.place_connector
+        self.plan.on_remove_connector = self.remove_connector
         self.plan.on_hover = self.status_line.show_cursor
         self.plan.on_select_toggle = self.shell.toggle_select
         self.plan.on_brush_key = self.brush_shortcut
@@ -845,7 +846,7 @@ class DesignLab(tk.Frame):
     def build_connector_row(self):
         """PK-3 connector runs: one brush per run kind. Click a port to start, another to finish."""
         row = self.brush_group("Connectors")
-        label(row, "Click a matching port to start · click another to finish · Esc cancels", size=9,
+        label(row, "Click ports to draw · right-click a run to remove · Esc cancels", size=9,
               color=MUTED, wraplength=195, justify="left").pack(fill="x", pady=(2, 4))
         for kind in CONNECTOR_KINDS:
             brush = CONNECT + kind
@@ -877,17 +878,24 @@ class DesignLab(tk.Frame):
         self.plan.picked = (x, y, *self.draft.equipment[index][2:])
         self.commit(study)
 
-    def place_connector(self, kind, points):
-        """PlanCanvas.on_connector: commit a finished connector run (ends already snapped)."""
+    def place_connector(self, kind, points, pins):
+        """Commit a finished connector using the port identities selected in the plan."""
         if not self.flush():
             return
         try:
-            study = place_connector(self.draft, kind, points)
+            study = place_connector(self.draft, kind, points, pins)
         except ValueError as exc:
             self.status.set(str(exc))
             return
         self.commit(study)
         self.status.set(f"{kind} connector placed   ·   tier from crossings")
+        return True
+
+    def remove_connector(self, index):
+        if self.flush() and 0 <= index < len(self.draft.connectors):
+            rows = self.draft.connectors
+            self.commit(replace(self.draft, connectors=rows[:index] + rows[index + 1:]))
+            self.status.set("Connector removed")
 
     def current_finish(self):
         return getattr(self, "finish_ids", {}).get(self.equip_finish.get())

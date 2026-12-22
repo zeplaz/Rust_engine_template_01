@@ -150,6 +150,19 @@ def rotate_facing(facing: str, turn: int) -> str:
     return FACING_TURN[(FACING_TURN.index(facing) + turn) % 4]
 
 
+def connector_endpoints(equipment_rows, pieces):
+    """Return (pin, port spec, rotated bay anchor) for placed equipment rows."""
+    endpoints = []
+    for iid, x, y, pid, turn in equipment_rows:
+        piece = pieces.get(pid)
+        if piece is None:
+            continue
+        for port in piece.get("ports", ()):
+            lx, ly = rotate_point(piece, *port["local_m"][:2], turn)
+            endpoints.append(((iid, pid, port["id"]), port, (x + lx / BAY_M, y + ly / BAY_M)))
+    return endpoints
+
+
 def _others(study, pieces, skip_index: int | None = None):
     taken: dict[tuple[int, int], str] = {}
     for i, (x, y, pid, turn) in enumerate(study.equipment):

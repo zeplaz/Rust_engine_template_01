@@ -92,11 +92,12 @@ def _resolve(study) -> list[tuple[str, tuple, bool]]:
     ids: list[str | None] = [None] * len(rows)
     records = [(r[0], tuple(r[1:])) for r in study.equipment_ids]
     left = []
+    pinned = {pin[0] for row in study.connectors if len(row) == 4 for pin in row[3]}
     for iid, rec in records:
         hit = next((i for i, row in enumerate(rows) if ids[i] is None and tuple(row) == rec), None)
-        if hit is None:
+        if hit is None and iid not in pinned:
             left.append((iid, rec))
-        else:
+        elif hit is not None:
             ids[hit] = iid
     exact = [i is not None for i in ids]
     for iid, rec in left:  # shifted by an edit outside study_equipment: nearest same piece
@@ -107,7 +108,7 @@ def _resolve(study) -> list[tuple[str, tuple, bool]]:
     used = {i for i in ids if i}
     for i, value in enumerate(ids):
         if value is None:
-            ids[i] = _next_id(used | {r[0] for r in study.equipment_ids})
+            ids[i] = _next_id(used | pinned | {r[0] for r in study.equipment_ids})
             used.add(ids[i])
     return [(iid, tuple(row), exact[i]) for i, (iid, row) in enumerate(zip(ids, rows))]
 

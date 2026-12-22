@@ -221,8 +221,21 @@ def extent_from_layout(layout: dict, pieces: dict | None = None) -> ExportExtent
     equipment = [cell for row in layout.get("equipment") or () for cell in _piece_cells(pieces, row)]
     entrances = {(c["x"], c["y"]): c["entrance_face"] for c in layout["cells"] if c.get("entrance_face") is not None}
     yard = [(x, y) for x, y, fill in (layout.get("yard") or {}).get("cells", ()) if fill != "ground"]
+    edges = connector_extent_cells(layout.get("connectors") or (), layout["width"], layout["depth"])
     return compute_extent((layout["width"], layout["depth"]), built, equipment, entrances, yard,
-                          access_extent_cells(layout.get("access")))
+                          set(access_extent_cells(layout.get("access"))) | edges)
+
+
+def connector_extent_cells(rows, width, depth):
+    """Include pinned run bounds without counting their points as occupied floor cells."""
+    from math import ceil, floor
+
+    points = [point for row in rows if isinstance(row, dict) and "pins" in row for point in row["points"]]
+    if not points:
+        return set()
+    xs, ys = zip(*points)
+    return {(min(width - 1, floor(min(xs))), min(depth - 1, floor(min(ys)))),
+            (max(0, ceil(max(xs)) - 1), max(0, ceil(max(ys)) - 1))}
 
 
 def access_extent_cells(access):
@@ -249,7 +262,7 @@ def extent_from_study(study) -> ExportExtent:
     from dataclasses import asdict
     from . import study_equipment
     from .design_study import yard_fills
-    from .study_geometry import entrance_sides
+    from .study_geometry import connector_row, entrance_sides
     from .study_plan import PROP_MODULES, access_layout
 
     heights = study.heights()
@@ -257,8 +270,9 @@ def extent_from_study(study) -> ExportExtent:
     rows = study_equipment.export_rows(study, PROP_MODULES)
     equipment = [cell for row in rows for cell in _piece_cells(pieces, row)]
     entrances = entrance_sides(heights, asdict(study))
+    edges = connector_extent_cells(map(connector_row, study.connectors), study.width, study.depth)
     return compute_extent((study.width, study.depth), heights, equipment, entrances,
-                          yard_fills(study, heights), access_extent_cells(access_layout(study)))
+                          yard_fills(study, heights), set(access_extent_cells(access_layout(study))) | edges)
 
 
 # ---- canonical package ------------------------------------------------------------------------
@@ -270,6 +284,7 @@ def canonical_layout(layout: dict, extent: ExportExtent | None = None) -> tuple[
     sort), so the PNG masks stay valid. Rows outside the extent (stale inactive paint, yard fill in
     the lot margin) are dropped and listed in ``notes["dropped"]`` with lot coordinates.
     """
+    from .study_geometry import connector_rows
     from .study_instances import ensure_export_ids
 
     extent = extent or extent_from_layout(layout)
@@ -326,6 +341,17 @@ def canonical_layout(layout: dict, extent: ExportExtent | None = None) -> tuple[
         row["x"] -= ox
         row["y"] -= oy
         prefixes[old] = f"{row['piece_id']}_{row['x']:02d}_{row['y']:02d}_"
+    if isinstance(out.get("connectors"), list):
+        shifted = []
+        for row in out["connectors"]:
+            if not isinstance(row, dict):
+                continue
+            if "pins" not in row and not connector_rows([row], layout["width"], layout["depth"]):
+                continue
+            row["points"] = [[x - ox, y - oy] for x, y in row["points"]]
+            if "pins" in row or connector_rows([row], *extent.size):
+                shifted.append(row)
+        out["connectors"] = shifted
     for row in out.get("equipment_review") or ():
         row["x"] -= ox
         row["y"] -= oy

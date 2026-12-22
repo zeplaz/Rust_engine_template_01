@@ -390,6 +390,8 @@ def _prepare_export(export, catalog_id, variant=None):
     Mirrors the old ``install_report`` validation: canonical layout, limits, use-tag shares,
     instance IDs, the emission masks and the albedo are all checked once here.
     """
+    from .study_plan import validate_layout_connector_pins
+
     source = Path(export)
     root = repo_root()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", catalog_id):
@@ -410,6 +412,7 @@ def _prepare_export(export, catalog_id, variant=None):
     if variant is not None and layout.get("equipment_review"):
         problem = layout["equipment_review"][0]
         raise ValueError(f"Resolve equipment at bay {problem['x']+1},{problem['y']+1}: {problem['reason']}")
+    validate_layout_connector_pins(layout)
     check_yard(layout)
     wall_problems = extent_mod.wall_section_problems(layout)
     if wall_problems:
@@ -420,6 +423,7 @@ def _prepare_export(export, catalog_id, variant=None):
         first = next(v for v in limits["violations"] if v["blocks_export"])
         raise ValueError(f"{first['id']}: {first['reason']} at {first['at']}")
     layout, notes = extent_mod.canonical_layout(layout, extent)
+    validate_layout_connector_pins(layout)
     shares = catalog_tag_shares(layout)
     instance_ids = equipment_instance_ids(layout.get("equipment", ()), strict=variant is not None)
     emission = layout["emission"]

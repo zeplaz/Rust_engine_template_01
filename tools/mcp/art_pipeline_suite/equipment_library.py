@@ -73,7 +73,7 @@ def card_text(c) -> str:
     lines = [f"{w:g} × {d:g} m footprint · {h:g} m tall   ({c['scale']})",
              f"Mount · {c['mount']}",
              f"Clearance · {c['clearance_bays']} bays ({c['clearance_m']:g} m) · {c['clearance_source']}",
-             f"Connections · {', '.join(c['connection_types']) or 'none'}",
+             f"Compatible port types · {', '.join(c['connection_types']) or 'none'}",
              f"Ports · {ports}   ·   outlets {c['outlets']}",
              "Capacity · " + (f"{c['capacity']['value']:g} {c['capacity']['unit']}" if c["capacity"] is not None else c["capacity_note"]),
              f"Geometry · {c['geometry']}   ·   finish {se.finish_label(c['finish'])}",
@@ -89,11 +89,11 @@ def card_text(c) -> str:
 
 
 def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placement=None,
-                          replace_instance=None, study=None, iid=None):
+                          replace_instance=None, study=None, iid=None, unused_draft=None):
     """Edit footprint/clearance/capacity on a stable grid, then publish as a new kit variant.
 
-    Editing and publishing are separate: the grid and numeric controls never write a kit file.
-    ``Publish as kit variant`` is the only path that writes, and it always creates a new id.
+    The grid and numeric controls edit in memory. Explicit actions save a private draft or
+    publish a fresh ID. Draft overwrite needs the caller's authoritative unused check.
     ``replace_instance`` (instance mode) exposes an explicit atomic "Replace selected instance"
     action after a successful publish; without it (library mode) publishing just selects the variant.
     """
@@ -217,6 +217,16 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
             for marker in trial.get(key, []):
                 mx, my, _ = marker["local_m"]
                 x, y = _px(mx), _py(my)
+                if key == "ports":
+                    # Display authored clearance without implying occupancy or a simulation link.
+                    radius = min(GRID * 2, (marker.get("clearance_m") or 0) * CELL / se.BAY_M)
+                    if radius > 0:
+                        canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
+                                           outline=color, dash=(2, 3))
+                    facing = {"North": (0, -1), "East": (1, 0), "South": (0, 1), "West": (-1, 0)}
+                    dx, dy = facing.get(marker.get("facing"), (0, 0))
+                    if dx or dy:
+                        canvas.create_line(x, y, x + 9 * dx, y + 9 * dy, fill=color, arrow="last")
                 canvas.create_oval(x - 3, y - 3, x + 3, y + 3, fill=color, outline=BG)
 
     status = label(body, "", color=MUTED, size=9, wraplength=430, justify="left")
@@ -230,7 +240,7 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
         w, d = state.width, state.depth
         radius = _clearance_bays()
         try:
-            trial = variants.draft(piece, w, d, clearance_bays=radius)
+            trial = variants.draft(piece, w, d, clearance_bays=radius, port_edits=state.port_edits)
         except ValueError as err:
             dims_text.configure(text="")
             clearance_text.configure(text="")
@@ -249,6 +259,7 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
         canvas.create_rectangle(ORIGIN + w * CELL - 4, ORIGIN + d * CELL - 4,
                                 ORIGIN + w * CELL + 4, ORIGIN + d * CELL + 4, fill=ACCENT, outline=BG)
         _draw_markers(trial)
+        ports_text.configure(text=f"Ports: {len(trial.get('ports', []))}  |  {len(state.port_edits)} edited")
         dims_text.configure(text=f"{w} × {d} bays · {w * se.BAY_M:g} × {d * se.BAY_M:g} m · "
                                  f"{trial['game_height_m']:g} m tall")
         clearance_text.configure(text=f"Clearance · {eff} bays ({eff * se.BAY_M:g} m) · {source}")
@@ -376,8 +387,102 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
     for title, var in (("Output per tick", capacity), ("Workers", workers)):
         label(operations, title, size=9).pack(side="left", padx=(0, 5))
         ttk.Entry(operations, textvariable=var, width=8).pack(side="left", padx=(0, 12))
-    label(body, "Ports · " + (", ".join(f"{p['kind']} {p['facing']}" for p in piece.get("ports", [])) or "none"),
-          size=9, color=MUTED).pack(anchor="w")
+    port_row = tk.Frame(body, bg=BG)
+    port_row.pack(fill="x", pady=(2, 3))
+    ports_text = label(port_row, f"Ports: {len(piece.get('ports', []))}", size=9, color=MUTED)
+    ports_text.pack(side="left")
+
+    def edit_ports():
+        """Edit a single named socket in local metres; Apply participates in main undo/redo."""
+        try:
+            resized = variants.resize(piece, state.width, state.depth)
+        except ValueError as err:
+            status.configure(text=str(err), fg=WARN)
+            return
+        base_ports = {p["id"]: p for p in resized.get("ports", [])}
+        if not base_ports:
+            return
+        dialog = tk.Toplevel(win, bg=BG)
+        dialog.title("Equipment port")
+        dialog.transient(win)
+        dialog.grab_set()
+        frame = tk.Frame(dialog, bg=BG, padx=14, pady=10)
+        frame.pack(fill="both", expand=True)
+        selected = tk.StringVar(dialog, next(iter(base_ports)))
+        label(frame, "Port ID").grid(row=0, column=0, sticky="w", pady=4)
+        selector = ttk.Combobox(frame, textvariable=selected, values=tuple(base_ports), state="readonly")
+        selector.grid(row=0, column=1, columnspan=3, sticky="ew")
+        field_specs = [
+            ("kind", "Kind", ("Pipe", "Conveyor", "Power", "Rail")),
+            ("facing", "Facing", ("North", "East", "South", "West", "Up")),
+            ("direction", "Direction", ("", "input", "output", "bidirectional")),
+            ("resource_id", "Resource ID", ()),
+            ("capacity_per_tick", "Capacity / tick", ()),
+            ("clearance_m", "Clearance (m)", ()),
+            ("x", "Local x (m)", ()), ("y", "Local y (m)", ()), ("z", "Local height (m)", ()),
+        ]
+        values = {}
+        for row, (key, title, choices) in enumerate(field_specs, 1):
+            label(frame, title).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=3)
+            value = values[key] = tk.StringVar(dialog)
+            field = (ttk.Combobox(frame, textvariable=value, values=choices, state="readonly")
+                     if choices else ttk.Entry(frame, textvariable=value))
+            field.grid(row=row, column=1, columnspan=3, sticky="ew")
+        error = label(frame, "", color=WARN, size=9, wraplength=380)
+        error.grid(row=10, column=0, columnspan=4, sticky="w")
+        label(frame, "Blank direction, resource or rate preserves unspecified semantics.\n"
+              "Compatibility does not establish simulated flow.", color=MUTED, size=8,
+              wraplength=380).grid(row=11, column=0, columnspan=4, sticky="w", pady=4)
+
+        def load_port(*_):
+            port = dict(base_ports[selected.get()], **state.port_edits.get(selected.get(), {}))
+            for key, _, _ in field_specs:
+                val = port["local_m"]["xyz".index(key)] if key in ("x", "y", "z") else port.get(key)
+                values[key].set(_num(val))
+            error.configure(text="")
+
+        def close_port(*_):
+            dialog.destroy()
+            if win.winfo_exists():
+                win.grab_set()
+
+        def apply_port():
+            port_id = selected.get()
+            try:
+                fields = {key: values[key].get().strip() for key in
+                          ("kind", "facing", "direction", "resource_id")}
+                for key in ("direction", "resource_id"):
+                    fields[key] = fields[key] or None
+                for key in ("capacity_per_tick", "clearance_m"):
+                    raw = values[key].get().strip()
+                    fields[key] = float(raw) if raw else None
+                fields["local_m"] = [float(values[k].get()) for k in ("x", "y", "z")]
+                edits = dict(state.port_edits)
+                changed = {key: val for key, val in fields.items() if val != base_ports[port_id].get(key)}
+                if changed:
+                    edits[port_id] = changed
+                else:
+                    edits.pop(port_id, None)
+                variants.draft(piece, state.width, state.depth, clearance_bays=_clearance_bays(),
+                               port_edits=edits)
+            except ValueError as err:
+                error.configure(text=str(err))
+                return
+            state.edit(port_edits=edits)
+            close_port()
+            redraw()
+
+        selector.bind("<<ComboboxSelected>>", load_port)
+        dialog.protocol("WM_DELETE_WINDOW", close_port)
+        dialog.bind("<Escape>", close_port)
+        button(frame, "Cancel", close_port).grid(row=12, column=2, pady=6)
+        button(frame, "Apply", apply_port, primary=True).grid(row=12, column=3, pady=6)
+        load_port()
+
+    edit_ports_button = button(port_row, "Edit ports", edit_ports, pady=3)
+    edit_ports_button.pack(side="right")
+    if not piece.get("ports") or piece.get("module_id"):
+        edit_ports_button.configure(state="disabled")
 
     edit_row = tk.Frame(body, bg=BG)
     edit_row.pack(fill="x", pady=5)
@@ -414,6 +519,10 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
     preview_label = label(body, "", size=9, color=INK, justify="left", wraplength=430)
     preview_label.pack(fill="x", pady=(2, 0))
     publish_problems_label.pack(fill="x")
+    draft_row = tk.Frame(body, bg=BG)
+    draft_row.pack(fill="x", pady=(4, 0))
+    draft_note = label(body, "", size=8, color=MUTED, justify="left", wraplength=430)
+    draft_note.pack(fill="x")
 
     def _cap_text(preview):
         if preview["rated_capacity_per_tick"] is not None:
@@ -427,6 +536,9 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
         preview_label.configure(text="")
         publish_problems_label.configure(text="")
         publish_button.configure(state="disabled")
+        save_draft_button.configure(state="disabled")
+        overwrite_draft_button.configure(state="disabled")
+        draft_note.configure(text="")
         if not slug:
             return
         try:
@@ -434,41 +546,59 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
         except ValueError as err:
             publish_problems_label.configure(text=f"Operational fields: {err}")
             return
-        kits = se.library()[0]
-        family = variants.source_family(kits, piece["piece_id"])
-        problems = variants.publish_problems(
-            kits, family, piece["piece_id"], state.width, state.depth, clearance_bays=_clearance_bays(),
-            rated_capacity_per_tick=rated, workers_required=work, slug=slug)
-        if problems:
-            publish_problems_label.configure(text="\n".join(dict.fromkeys(problems)))
-            return
-        if study is None:
-            publish_button.configure(state="normal")
-            return
         preview = eb.publish_preview(
             study, piece["piece_id"], slug=slug, width=state.width, depth=state.depth,
             clearance_bays=_clearance_bays(), rated_capacity_per_tick=rated,
-            workers_required=work, recipe=recipe, iid=iid)
-        if preview.get("problems"):
+            workers_required=work, recipe=recipe, iid=iid, port_edits=state.port_edits)
+        if preview["problems"]:
             publish_problems_label.configure(text="\n".join(dict.fromkeys(preview["problems"])))
             return
         d = preview["dims"]
         deps = preview["dependencies"]
-        dep_txt = deps["slot"][1] if deps["slot"] else "not in this recipe"
+        before = preview["comparison"]["before"]
+        impact = preview["impact"]
+        dep_txt = deps["slot"][1] if deps["slot"] else "no recipe stage"
         miss = ", ".join(deps["missing"]) or "none"
         lines = [
-            f"Source  {preview['base_id']} ({preview['family']})   →   {preview['target_id']}",
-            f"Footprint  {d['old'][0]}×{d['old'][1]} bays ({d['old_m'][0]:g}×{d['old_m'][1]:g} m)   →   "
+            f"Root {preview['root_id']}",
+            f"Predecessor {preview['predecessor_id']} → {preview['target_id']} ({preview['family']})",
+            f"Footprint  {d['old'][0]}×{d['old'][1]} bays ({d['old_m'][0]:g}×{d['old_m'][1]:g} m) → "
             f"{d['new'][0]}×{d['new'][1]} bays ({d['new_m'][0]:g}×{d['new_m'][1]:g} m)",
-            f"Clearance  {preview['clearance']['bays']} bays · {preview['clearance']['source']}",
-            f"Capacity  {_cap_text(preview)} · {preview['workers_required']} workers",
-            f"Dependencies  {dep_txt} · missing: {miss}",
-            f"Destination  {preview['destination']}",
+            f"Clearance  {before['clearance']['bays']} → {preview['clearance']['bays']} bays "
+            f"({preview['clearance']['source']})",
+            f"Capacity  {_cap_text(before)} → {_cap_text(preview)}",
+            f"Workers  {before['workers_required']} → {preview['workers_required']}",
+            f"Dependencies  {dep_txt} • Missing {miss}",
         ]
+        if state.port_edits:
+            lines.append("Port revisions  " + ", ".join(sorted(state.port_edits)))
+        if impact["introduced_dependencies"] or impact["resolved_dependencies"]:
+            added = ", ".join(impact["introduced_dependencies"]) or "none"
+            resolved = ", ".join(impact["resolved_dependencies"]) or "none"
+            lines.append(f"Dependency changes  Added {added} • Resolved {resolved}")
+        if impact["kit_references"]:
+            lines.append("Source kit references  " + ", ".join(impact["kit_references"]))
+        if study is not None:
+            lines.append(f"Source instances on this plan  {len(impact['source_instances'])}")
+        if impact["recipient_id"] and replace_instance is not None:
+            lines.append(f"Replacement recipient  {impact['recipient_id']} ({impact['recipient_piece_id']})")
+        lines.append(f"Destination  {preview['destination']}")
         preview_label.configure(text="\n".join(lines))
         publish_button.configure(state="normal")
+        target = preview["publication"]
+        kits = se.library()[0]
+        problems = variants.draft_write_problems(target, kits)
+        if not problems:
+            save_draft_button.configure(state="normal")
+            return
+        overwrite_problems = variants.draft_write_problems(target, kits, overwrite=True, unused=unused_draft)
+        if overwrite_problems:
+            draft_note.configure(text=" ".join(problems + overwrite_problems))
+        else:
+            overwrite_draft_button.configure(state="normal")
+            draft_note.configure(text=problems[0])
 
-    def publish():
+    def write_variant(*, publish=True, overwrite=False):
         slug = name.get().strip()
         try:
             rated, work = _ops()
@@ -479,16 +609,21 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
         family = variants.source_family(kits, piece["piece_id"])
         problems = variants.publish_problems(
             kits, family, piece["piece_id"], state.width, state.depth, clearance_bays=_clearance_bays(),
-            rated_capacity_per_tick=rated, workers_required=work, slug=slug)
+            rated_capacity_per_tick=rated, workers_required=work, slug=slug, port_edits=state.port_edits)
         if problems:
             status.configure(text="\n".join(dict.fromkeys(problems)), fg=WARN)
             return
         try:
             pid = variants.save(piece["piece_id"], slug, state.width, state.depth,
                                 clearance_bays=_clearance_bays(), rated_capacity_per_tick=rated,
-                                workers_required=work, expected_source=piece)
+                                workers_required=work, expected_source=piece, publish=publish,
+                                overwrite_draft=overwrite, unused=unused_draft, port_edits=state.port_edits)
         except (ValueError, OSError) as err:
             status.configure(text=str(err), fg=WARN)
+            return
+        if not publish:
+            _refresh_publish()
+            status.configure(text=f"Saved unpublished draft {pid}.", fg=ACCENT)
             return
         published_pid.set(pid)
         publish_button.configure(state="disabled")
@@ -513,8 +648,13 @@ def open_footprint_editor(parent, piece, on_save, *, recipe=None, check_placemen
         close()
         on_save(pid)
 
-    publish_button = button(pub_row, "Publish as kit variant", publish, primary=True)
+    publish_button = button(pub_row, "Publish as kit variant", write_variant, primary=True)
     publish_button.pack(side="right", padx=(6, 0))
+    save_draft_button = button(draft_row, "Save unpublished draft", lambda: write_variant(publish=False))
+    save_draft_button.pack(side="left", padx=(0, 4))
+    overwrite_draft_button = button(draft_row, "Overwrite unused draft",
+                                    lambda: write_variant(publish=False, overwrite=True))
+    overwrite_draft_button.pack(side="left")
 
     replace_button = button(body, "Replace selected instance with published variant", do_replace, primary=True)
     done_button = button(body, "Finish (variant published)", done)
@@ -642,7 +782,7 @@ def open_library(lab, index=None, *, unit=None):
         found, reason = info["attachments"], info["attachments_reason"]
         links = ", ".join(f"{c['kind']} ↔ {c['label']} ({c['bay'][0]+1},{c['bay'][1]+1})"
                           for c in info["connections"]) or "none"
-        label(right, f"Instance {iid} · bay {old[0]+1},{old[1]+1}\nConnections · {links}", size=9,
+        label(right, f"Instance {iid} · bay {old[0]+1},{old[1]+1}\nCompatible port candidates · {links}", size=9,
               color=MUTED, justify="left", wraplength=340).pack(before=title, fill="x")
         location = tk.Frame(right, bg=BG)
         location.pack(before=controls, fill="x", pady=4)
@@ -720,7 +860,7 @@ def open_library(lab, index=None, *, unit=None):
         for heading, cards in groups:
             for c in cards:
                 lost = eb.lost_connections(source, iid, c["piece_id"]) if old and c["piece_id"] != old[2] else []
-                tail = f"   ·   loses {', '.join(l['kind'] for l in lost)}" if lost else ""
+                tail = f"   ·   loses candidates {', '.join(l['kind'] for l in lost)}" if lost else ""
                 tail += f"   ·   installed {c['installed']}" if c["installed"] and not old else ""
                 listing.insert("end", f"{heading}   ·   {c['label']}{tail}")
                 visible.append(c["piece_id"])
@@ -760,7 +900,7 @@ def open_library(lab, index=None, *, unit=None):
             if lab.draft != source:
                 return "The plan changed. Reopen this inspector."
             try:
-                updated, same_iid = eb.replace_with_variant(source, iid, pid)
+                updated, same_iid = eb.replace_with_variant(source, iid, pid, expected_piece_id=old[2])
             except (ValueError, KeyError) as exc:
                 return str(exc)
             reselect(updated, *updated.equipment[index_of_id(updated, same_iid)])

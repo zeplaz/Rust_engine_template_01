@@ -15,10 +15,10 @@ pub mod rights;
 pub mod verdict;
 
 pub use bays::{
-    material_rgb, Bay, ConnectorKind, ConnectorRow, EquipmentRow, OutletAnchor, PropKind, PropModule,
+    material_rgb, Bay, ConnectorKind, ConnectorPin, ConnectorRow, EquipmentRow, OutletAnchor, PropKind, PropModule,
     WallSection, WallStyle, YardCell, YardFill,
 };
-pub use check::{check_bays, check_package, CheckReport};
+pub use check::{check_bays, check_package, connector_pin_verdicts, CheckReport};
 pub use frontage::{
     AccessPadKind, AccessService, AuthoredAccess, AuthoredDoor, AuthoredPad, AuthoredRoute,
     AuthoredTie, Cell, Frontage,

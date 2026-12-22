@@ -246,6 +246,101 @@ def test_save_still_publishes_a_separate_variant(tmp_path):
     assert pieces["cdu_column"]["footprint_bays"] == [2, 2] and new_id in pieces
 
 
+def test_successor_keeps_lineage_root_and_every_previous_record(tmp_path):
+    root = _kit_root(tmp_path)
+    first_id = variants.save("cdu_column", "first", 3, 4, root=root)
+    kit_dir = root / pk.KIT_DIR
+    before = {p: p.read_bytes() for p in kit_dir.iterdir()}
+    second_id = variants.save(first_id, "second", 4, 5, root=root)
+    pieces = _pieces(root)
+    assert pieces[first_id]["studio_predecessor_id"] == "cdu_column"
+    assert pieces[second_id]["studio_variant_of"] == "cdu_column"
+    assert pieces[second_id]["studio_predecessor_id"] == first_id
+    assert all(path.read_bytes() == content for path, content in before.items())
+    ron = kit_dir / f"zz_variant_{second_id}.ron"
+    assert pk.parse_ron(ron.read_text(encoding="utf-8")) == json.loads(ron.with_suffix(".json").read_bytes())
+    with pytest.raises(ValueError, match="already exists"):
+        variants.save(first_id, "first", 4, 5, root=root)
+    with pytest.raises(ValueError, match="already exists"):
+        variants.save(first_id, "first", 4, 5, root=root, publish=False, overwrite_draft=True,
+                      unused=lambda _: True)
+
+
+def test_draft_overwrite_requires_explicit_action_and_complete_usage_check(tmp_path):
+    root = _kit_root(tmp_path)
+    pid = variants.save("cdu_column", "trial", 3, 4, root=root, publish=False)
+    ron = root / pk.KIT_DIR / "_drafts" / f"zz_variant_{pid}.ron"
+    mirror = ron.with_suffix(".json")
+    before = ron.read_bytes(), mirror.read_bytes()
+    assert pid not in _pieces(root)
+    with pytest.raises(FileExistsError):
+        variants.save("cdu_column", "trial", 4, 4, root=root, publish=False)
+    for usage in (None, lambda _: False, lambda _: None):
+        with pytest.raises(ValueError, match="complete check"):
+            variants.save("cdu_column", "trial", 4, 4, root=root, publish=False, overwrite_draft=True, unused=usage)
+    assert (ron.read_bytes(), mirror.read_bytes()) == before
+    assert variants.save("cdu_column", "trial", 4, 4, root=root, publish=False, overwrite_draft=True,
+                         unused=lambda checked_id: checked_id == pid) == pid
+    after = pk.parse_ron(ron.read_text(encoding="utf-8"))
+    assert after == json.loads(mirror.read_bytes())
+    assert after["pieces"][0]["footprint_bays"] == [4, 4]
+    assert pid not in _pieces(root)
+
+
+def test_draft_overwrite_rolls_back_exact_mirror_and_rejects_mismatched_pair(tmp_path, monkeypatch):
+    root = _kit_root(tmp_path)
+    pid = variants.save("cdu_column", "trial", 3, 4, root=root, publish=False)
+    ron = root / pk.KIT_DIR / "_drafts" / f"zz_variant_{pid}.ron"
+    mirror = ron.with_suffix(".json")
+    before = ron.read_bytes(), mirror.read_bytes()
+    real_replace = variants.os.replace
+
+    def fail_ron(source, destination):
+        if destination == ron:
+            raise OSError("simulated draft RON failure")
+        real_replace(source, destination)
+
+    monkeypatch.setattr(variants.os, "replace", fail_ron)
+    with pytest.raises(OSError, match="simulated draft RON failure"):
+        variants.save("cdu_column", "trial", 4, 4, root=root, publish=False,
+                      overwrite_draft=True, unused=lambda _: True)
+    assert (ron.read_bytes(), mirror.read_bytes()) == before
+    assert set(ron.parent.iterdir()) == {ron, mirror}
+    mirror.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="no matching RON and JSON pair"):
+        variants.save("cdu_column", "trial", 4, 4, root=root, publish=False,
+                      overwrite_draft=True, unused=lambda _: True)
+    assert ron.read_bytes() == before[0] and mirror.read_text(encoding="utf-8") == "{}"
+
+
+def test_draft_overwrite_rejects_known_recipe_reference_even_with_unused_claim(tmp_path):
+    root = _kit_root(tmp_path)
+    pid = variants.save("cdu_column", "trial", 3, 4, root=root, publish=False)
+    kit_dir = root / pk.KIT_DIR
+    base = kit_dir / "refinery.ron"
+    base.write_text(base.read_text(encoding="utf-8").replace(
+        'pieces: ["cdu_column"]', f'pieces: ["cdu_column", "{pid}"]', 1), encoding="utf-8")
+    ron = kit_dir / "_drafts" / f"zz_variant_{pid}.ron"
+    before = ron.read_bytes(), ron.with_suffix(".json").read_bytes()
+    with pytest.raises(ValueError, match="kit dependencies"):
+        variants.save("cdu_column", "trial", 4, 4, root=root, publish=False,
+                      overwrite_draft=True, unused=lambda _: True)
+    assert (ron.read_bytes(), ron.with_suffix(".json").read_bytes()) == before
+
+
+def test_kit_validator_rejects_cycles_and_cross_root_predecessors(tmp_path):
+    root = _kit_root(tmp_path)
+    first = variants.save("cdu_column", "first", 3, 4, root=root)
+    second = variants.save(first, "second", 4, 5, root=root)
+    kits = pk.load_kits(root)
+    pieces = {piece["piece_id"]: piece for piece in kits["refinery"]["pieces"]}
+    pieces[first]["studio_predecessor_id"] = second
+    assert any(issue.startswith(f"{first}:") and "cycle" in issue for issue in pk.validate(kits))
+    pieces[first]["studio_predecessor_id"] = "vdu_column"
+    assert any(issue.startswith(f"{first}:") and "must share the variant root" in issue
+               for issue in pk.validate(kits))
+
+
 # ---------------------------------------------------------------- Studio window
 
 tk = pytest.importorskip("tkinter")
@@ -280,6 +375,57 @@ def settle(lab, seconds: float = 20.0) -> None:
         assert time.perf_counter() < deadline
         time.sleep(0.01)
     lab.update()
+
+
+def test_footprint_editor_previews_port_edit_and_gates_draft_overwrite(lab, tmp_path, monkeypatch):
+    from tkinter import ttk
+
+    from art_pipeline_suite.equipment_library import open_footprint_editor
+
+    root = _kit_root(tmp_path)
+    monkeypatch.setattr(variants, "repo_root", lambda: root)
+
+    def descendants(widget):
+        for child in widget.winfo_children():
+            yield child
+            yield from descendants(child)
+
+    def button(widget, title):
+        return next(child for child in descendants(widget)
+                    if isinstance(child, tk.Button) and child.cget("text") == title)
+
+    def show_text(widget, text):
+        return any(text in child.cget("text") for child in descendants(widget) if isinstance(child, tk.Label))
+
+    base = se.library()[1]["cdu_column"]
+    editor = open_footprint_editor(lab.winfo_toplevel(), base, lambda _: None, study=open_refinery())
+    name = next(child for child in descendants(editor)
+                if isinstance(child, ttk.Entry) and str(child.cget("width")) == "18")
+    name.insert(0, "ui_lineage")
+    assert show_text(editor, "Root cdu_column")
+    assert show_text(editor, "Predecessor cdu_column")
+    button(editor, "Edit ports").invoke()
+    port_dialog = next(child for child in editor.winfo_children() if isinstance(child, tk.Toplevel))
+    frame = port_dialog.winfo_children()[0]
+    direction = frame.grid_slaves(row=3, column=1)[0]
+    resource = frame.grid_slaves(row=4, column=1)[0]
+    direction.set("output")
+    resource.insert(0, "crude_oil")
+    button(port_dialog, "Apply").invoke()
+    assert not port_dialog.winfo_exists()
+    assert show_text(editor, "Port revisions")
+    button(editor, "Undo").invoke()
+    assert not show_text(editor, "Port revisions")
+    button(editor, "Redo").invoke()
+    assert show_text(editor, "Port revisions")
+
+    button(editor, "Save unpublished draft").invoke()
+    draft = root / pk.KIT_DIR / "_drafts/zz_variant_cdu_column__ui_lineage.json"
+    port = json.loads(draft.read_bytes())["pieces"][0]["ports"][0]
+    assert (port["direction"], port["resource_id"]) == ("output", "crude_oil")
+    assert str(button(editor, "Overwrite unused draft").cget("state")) == "disabled"
+    assert show_text(editor, variants.DRAFT_USAGE_UNKNOWN)
+    assert not lab.errors, lab.errors
 
 
 def test_studio_palette_places_rotates_and_shows_ghost(lab):

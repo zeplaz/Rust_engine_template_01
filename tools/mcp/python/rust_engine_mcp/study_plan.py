@@ -9,7 +9,8 @@ from PIL import Image
 import re
 
 from .study_geometry import (bays, entrance_sides, resolved_features, emission_scale, FEATURE_TYPES, SIDES,
-                             assign_tiers, connector_kind, connector_rows, run_bays)
+                             assign_tiers, connector_kind, connector_refusal, connector_row, connector_rows,
+                             PIN_KEYS, pinned_connector_problem, run_bays)
 from .study_wall_finish import SIGN_ATLAS_NAME, sign_atlas, wall_section_rows
 from .design_study import ZONES, YARD_FILLS, Study, StudyAccess
 from .study_preview import AIMED, LIGHT_KINDS, LIGHT_TYPES, default_light
@@ -253,7 +254,7 @@ def resize_lot(study, width, depth):
     occupied.update((x, y) for x, y, fill in study.yard if fill != "Ground")
     occupied.update(study.locks)
     # Connector runs occupy every bay their polyline crosses, so a shrink refuses over one.
-    for _, _, points in study.connectors:
+    for _, _, points, *_ in study.connectors:
         occupied.update(run_bays(points))
     # Older projects can carry positive edits beyond the old boundary. Do not
     # resurrect them on expansion or silently discard them on conversion.
@@ -326,8 +327,9 @@ def lot_clips(study, width, depth, ox=0, oy=0):
     rows += [dict(kind="lock", x=x, y=y, label="locked bay", cells=[(x, y)]) for x, y in study.locks if out(x, y)]
     rows += [dict(kind="inactive edit", x=x, y=y, label=f"{h} floors", cells=[(x, y)])
              for x, y, h in study.edits if h and out(x, y) and (x, y) not in heights]
-    for kind, _, points in study.connectors:
-        if any(out(*p) for p in points):
+    lost_ids = {iid for iid, x, y, pid, _ in study.equipment_ids if (x, y, pid) in lost}
+    for kind, _, points, *pins in study.connectors:
+        if any(out(*p) for p in points) or pins and any(pin[0] in lost_ids for pin in pins[0]):
             x, y = int(points[0][0]), int(points[0][1])
             rows.append(dict(kind="connector", x=x, y=y, label=f"{kind} run",
                              cells=[list(p) for p in points]))
@@ -382,9 +384,11 @@ def crop_lot(study, width, depth, ox=0, oy=0):
         raise ValueError(f"Cropping to {width} × {depth} bays leaves no floors. Keep at least one bay.")
     door = study.primary_door
     door = (door[0] - ox, door[1] - oy) if door is not None and inside(*door) else None
-    connectors = tuple((kind, tier, tuple((x - ox, y - oy) for x, y in points))
-                       for kind, tier, points in study.connectors
-                       if all(inside(x, y) for x, y in points))
+    lost_ids = {iid for iid, x, y, pid, _ in study.equipment_ids if (x, y, pid) in lost}
+    connectors = tuple((kind, tier, tuple((x - ox, y - oy) for x, y in points), *pins)
+                       for kind, tier, points, *pins in study.connectors
+                       if all(inside(x, y) for x, y in points)
+                       and not (pins and any(pin[0] in lost_ids for pin in pins[0])))
     trimmed = replace(study, width=min(width, study.width - ox), depth=min(depth, study.depth - oy),
                       shape="Custom", shape_name=origin_name(study), edits=_rows(heights), primary_door=door,
                       access=crop_access(study.access, inside, ox, oy),
@@ -451,23 +455,101 @@ def toggle_lock(study, x, y):
     return replace(study, locks=tuple(sorted(locks, key=lambda p: (p[1], p[0]))))
 
 
-def place_connector(study, kind, points):
-    """Add a connector run (PK-3), resolving its tier against any run it crosses.
+def connector_truck_lanes(study):
+    access = study.access
+    if access is None:
+        return set()
+    lanes = {(x, y) for _, x, y, _, service, _ in access.ties if service == "vehicle"}
+    vehicle_ties = {row[0] for row in access.ties if row[4] == "vehicle"}
+    for _, tie_id, _, cells in access.routes:
+        if tie_id in vehicle_ties:
+            lanes.update(cells)
+    for _, kind, cells in access.pads:
+        if kind == "loading":
+            lanes.update(cells)
+    return lanes
 
-    ``kind`` is a run-kind name; ``points`` is an iterable of ``(x, y)`` bay coordinates whose
-    ends the caller has already snapped to matching ports. The run is stored as
-    ``(kind, tier, points)`` with the crossing tier already resolved.
-    """
+
+def place_connector(study, kind, points, pins=None):
+    """Commit the selected port pins and resolve the run tier against its crossings."""
+    from .study_instances import reconcile
+
     kind = connector_kind(kind)
     if kind is None:
         raise ValueError("Choose one of the five connector kinds: pipe run, pipe rack, conveyor, rail spur or cable.")
     pts = tuple((float(x), float(y)) for x, y in points)
     if not 2 <= len(pts) <= 64:
         raise ValueError("A connector needs between 2 and 64 points.")
-    rows = [dict(kind=k, tier=t, points=[list(p) for p in ps]) for k, t, ps in study.connectors]
+    rows = [connector_row(row) for row in study.connectors]
     rows.append(dict(kind=kind, tier=0, points=[list(p) for p in pts]))
     tier = assign_tiers(rows)[-1]["tier"]
-    return replace(study, connectors=(*study.connectors, (kind, tier, pts)))
+    connector = (kind, tier, pts)
+    if pins is not None:
+        study = reconcile(study)
+        connector += (tuple(pins),)
+    result = replace(study, connectors=(*study.connectors, connector))
+    if pins is not None:
+        export_connectors(result)
+    return result
+
+
+def export_connectors(study, equipment=None):
+    """Keep legacy runs and refuse invalid pins before any package files are written."""
+    rows = [connector_row(row) for row in study.connectors]
+    if any("pins" in row for row in rows):
+        if equipment is None:
+            equipment = study_equipment.export_rows(study, PROP_MODULES)
+        # A pinned ID must already be assigned at the exact authored placement. A legacy
+        # identity recovered by reconcile(), or an ID synthesized for a painted prop, cannot bind it.
+        published = {(r["instance_id"], r["x"], r["y"], r["piece_id"], r["turn"]) for r in equipment}
+        authored = {tuple(row) for row in study.equipment}
+        accepted = [row for row in study.equipment_ids if row in published and row[1:] in authored]
+        validate_layout_connector_pins(dict(connectors=rows, equipment=equipment, width=study.width, depth=study.depth),
+                                       authored_ids={row[0] for row in accepted})
+        for i, (kind, _, points, *pins) in enumerate(study.connectors, 1):
+            if not pins:
+                continue
+            problem = connector_refusal(points, study_equipment.door_approaches(study), connector_truck_lanes(study))
+            if problem:
+                raise ValueError(f"Connector {i}: {problem}")
+    return connector_rows(rows, study.width, study.depth)
+
+
+def validate_layout_connector_pins(layout, *, authored_ids=None):
+    """Pre-install check for pin identity, package geometry and kit compatibility."""
+    runs = [(i, row) for i, row in enumerate(layout.get("connectors") or (), 1)
+            if isinstance(row, dict) and "pins" in row]
+    if not runs:
+        return
+    equipment = layout.get("equipment") or ()
+    by_id = {}
+    for row in equipment:
+        if isinstance(row, dict) and isinstance(row.get("instance_id"), str):
+            by_id.setdefault(row["instance_id"], []).append(row)
+    pieces = study_equipment.library()[1]
+    width, depth = layout["width"], layout["depth"]
+    for i, row in runs:
+        if i > 200 or not connector_rows([row], width, depth):
+            raise ValueError(f"Connector {i}: invalid connector geometry.")
+        if (not isinstance(row["pins"], (list, tuple)) or len(row["pins"]) != 2
+                or any(not isinstance(pin, dict) or pin.keys() != set(PIN_KEYS)
+                       or any(not isinstance(value, str) or not value.strip() for value in pin.values())
+                       for pin in row["pins"])):
+            raise ValueError(f"Connector {i}: expected two ordered endpoint pins.")
+        pins = tuple(tuple(pin[key] for key in PIN_KEYS) for pin in row["pins"])
+        accepted = set()
+        for iid, pid, _ in pins:
+            matches = by_id.get(iid, ())
+            if len(matches) != 1 or matches[0].get("piece_id") != pid or authored_ids is not None and iid not in authored_ids:
+                raise ValueError(f"Connector {i}: stale or ambiguous equipment instance {iid!r}.")
+            x, y, turn = (matches[0].get(key) for key in ("x", "y", "turn"))
+            if any(type(v) is not int for v in (x, y, turn)) or not (0 <= x < width and 0 <= y < depth and 0 <= turn < 4):
+                raise ValueError(f"Connector {i}: invalid placement for instance {iid!r}.")
+            accepted.add((iid, x, y, pid, turn))
+        endpoints = study_equipment.connector_endpoints(accepted, pieces)
+        problem = pinned_connector_problem(row["kind"], row["points"], pins, endpoints)
+        if problem:
+            raise ValueError(f"Connector {i}: {problem}")
 
 
 def protect_equipment(source, candidate):
@@ -905,6 +987,9 @@ def export_yard(study, inactive=None):
 
 def export_plan(study, out):
     """Write normalized emission weights indexed by local bay, face and floor."""
+    equipment_review = study_equipment.review(study)
+    equipment = study_equipment.export_rows(study, PROP_MODULES, problems=equipment_review)
+    connectors = export_connectors(study, equipment)
     rules = asdict(study)
     heights = study.heights()
     features = resolved_features(heights,rules)
@@ -939,9 +1024,6 @@ def export_plan(study, out):
         name = f"emission_{state}.png"
         mask.point(lambda n: round(n*value/255)).save(out/name)
         maps[state] = name
-    equipment_review = study_equipment.review(study)
-    equipment = study_equipment.export_rows(study, PROP_MODULES, problems=equipment_review)
-    connectors = [dict(kind=k, tier=t, points=[list(p) for p in ps]) for k, t, ps in study.connectors]
     layout = dict(schema="artist_bays_v1", bay_m=4, storey_m=3, tile_m=16,
                   origin="local upper left, +x right, +y toward street, before site rotation",
                   width=study.width,
@@ -951,7 +1033,7 @@ def export_plan(study, out):
                   lights=export_lights(study),
                   outlets=export_outlets(study) + study_equipment.export_outlets(study, problems=equipment_review),
                   equipment=equipment,
-                  connectors=connector_rows(connectors, study.width, study.depth),
+                  connectors=connectors,
                   equipment_review=equipment_review,
                   kit_summary=study_equipment.summary(study, rows=equipment),
                   usage_tags=tag_review(study),

@@ -10,6 +10,7 @@ use image::{imageops, RgbImage, RgbaImage};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+pub(super) use studio_pkg::{ConnectorKind, ConnectorRow};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -136,37 +137,6 @@ pub(crate) struct OutletAnchor {
     pub kind: String,
     pub local_m: [f32; 3],
     pub particles_per_s: f32,
-}
-/// One `connectors` row as exported by the Studio (PK-3): a polyline of bay points snapped to
-/// equipment ports, with the run's tier height.
-#[derive(Deserialize, Clone, Debug, PartialEq)]
-pub(super) struct ConnectorRow {
-    pub kind: String,
-    /// Tier height per run (0 = grade, each step = one 4 m pipe tier).
-    #[serde(default)]
-    pub tier: u8,
-    pub points: Vec<[f32; 2]>,
-}
-/// Connector kind drawn between equipment ports (PK-3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ConnectorKind {
-    PipeRun,
-    PipeRack,
-    Conveyor,
-    RailSpur,
-    Cable,
-}
-impl ConnectorKind {
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s {
-            "pipe_run" | "PipeRun" => Some(Self::PipeRun),
-            "pipe_rack" | "PipeRack" => Some(Self::PipeRack),
-            "conveyor" | "Conveyor" => Some(Self::Conveyor),
-            "rail_spur" | "RailSpur" => Some(Self::RailSpur),
-            "cable" | "Cable" => Some(Self::Cable),
-            _ => None,
-        }
-    }
 }
 pub(crate) struct StudioPackage {
     pub(super) bays: Value,
@@ -376,20 +346,18 @@ pub(super) fn parse_connectors(bays: &Value, size: UVec2) -> Vec<ConnectorRow> {
     };
     rows.iter()
         .filter_map(|row| serde_json::from_value::<ConnectorRow>(row.clone()).ok())
-        .filter(|r| {
-            ConnectorKind::from_str(&r.kind).is_some()
-                && r.tier < 8
-                && (2..=64).contains(&r.points.len())
-                && r.points.iter().all(|p| {
-                    p.len() == 2
-                        && p[0].is_finite()
-                        && p[1].is_finite()
-                        && (0.0..=size.x as f32).contains(&p[0])
-                        && (0.0..=size.y as f32).contains(&p[1])
-                })
-        })
+        .filter(|r| r.valid_geometry(size.x, size.y))
         .take(200)
         .collect()
+}
+
+/// Check pinned runs against the equipment placements accepted by the render reader.
+fn check_placed_connector_pins(bays: &Value, size: UVec2, equipment: &[PlacedPiece]) -> Result<(), String> {
+    crate::construction::studio_entrance::validate_connector_pins(bays, size, |pin| {
+        let piece = equipment.iter().find(|p| p.instance_id.as_deref() == Some(pin.instance_id.as_str())
+            && p.piece.piece_id == pin.piece_id)?;
+        Some((piece.x, piece.y, piece.turn, piece.piece.spec()))
+    })
 }
 /// `connectors` report value: `{read, skipped}` when the key is present, else `"absent"`.
 pub(super) fn connector_report(bays: &Value, size: UVec2) -> Value {
@@ -923,9 +891,13 @@ fn resolve_id_revisions(
                 .and_then(|path| verify_revision(path, id, n, row)
                     .and_then(|hash| StudioPackage::load(path).map(|(p, tex, signs)| (p, tex, signs, Some(hash)))))
         };
+        let result = result.and_then(|(mut package, texture, signs, hash)| {
+            let (drawn, skipped) = kits.map_or((0, package.equipment_rows.len() as u32), |k| package.resolve_equipment(k));
+            check_placed_connector_pins(&package.bays, package.size, &package.equipment)?;
+            Ok((package, texture, signs, hash, drawn, skipped))
+        });
         match result {
-            Ok((mut package, texture, signs, hash)) => {
-                let (drawn, skipped) = kits.map_or((0, package.equipment_rows.len() as u32), |k| package.resolve_equipment(k));
+            Ok((package, texture, signs, hash, drawn, skipped)) => {
                 let (mut kit_module, mut kit_primitive) = (0u32, 0u32);
                 for placed in &package.equipment {
                     let key = placed.piece.module_id.clone().unwrap_or_else(|| placed.piece.piece_id.clone());
@@ -1796,7 +1768,10 @@ mod tests {
     #[test]
     fn connectors_parse_keep_valid_rows_and_report_read_and_skipped() {
         let size = UVec2::new(6, 4);
-        let bays = serde_json::json!({"connectors": [
+        let bays = serde_json::json!({"equipment": [
+            {"instance_id": "first", "piece_id": "reactor_stirred", "x": 2, "y": 2, "turn": 1},
+            {"instance_id": "last", "piece_id": "reactor_stirred", "x": 5, "y": 2, "turn": 0}
+        ], "connectors": [
             {"kind": "PipeRack", "tier": 1, "points": [[0.0, 0.0], [5.0, 0.0]]},
             {"kind": "no_such_kind", "tier": 0, "points": [[0.0, 0.0], [1.0, 0.0]]},
             {"kind": "PipeRun", "tier": 9, "points": [[0.0, 0.0], [1.0, 0.0]]},
@@ -1814,6 +1789,38 @@ mod tests {
         assert_eq!(connector_report(&serde_json::json!({}), size), serde_json::json!("absent"));
         let bad = serde_json::json!({"connectors": [{"kind": "PipeRun", "tier": 0, "points": [[0.0, 0.0]]}]});
         assert_eq!(connector_report(&bad, size), serde_json::json!({"read": 0, "skipped": 1}));
+    }
+
+    #[test]
+    fn pinned_connectors_check_rotated_placement_and_ordered_port_semantics() {
+        use crate::construction::studio_entrance::EquipmentPortDirection::{Input, Output};
+        let kits = super::super::equipment_kits::EquipmentKitBook::load_default();
+        let mut piece = kits.pieces["reactor_stirred"].clone();
+        piece.ports.iter_mut().find(|p| p.id == "feed").unwrap().direction = Input;
+        piece.ports.iter_mut().find(|p| p.id == "out").unwrap().direction = Output;
+        let mut placed = [
+            PlacedPiece { piece: piece.clone(), x: 2, y: 2, turn: 1, material: None, instance_id: Some("first".into()) },
+            PlacedPiece { piece, x: 5, y: 2, turn: 0, material: None, instance_id: Some("last".into()) },
+        ];
+        let size = UVec2::new(8, 6);
+        let bays = serde_json::json!({"equipment": [
+            {"piece_id": "reactor_stirred", "x": 2, "y": 2, "turn": 1, "instance_id": "first"},
+            {"piece_id": "reactor_stirred", "x": 5, "y": 2, "turn": 0, "instance_id": "last"}
+        ], "connectors": [
+            {"kind": "PipeRun", "tier": 1, "points": [[3.0, 2.5], [5.0, 2.5]], "pins": [
+                {"instance_id": "first", "piece_id": "reactor_stirred", "port_id": "out"},
+                {"instance_id": "last", "piece_id": "reactor_stirred", "port_id": "feed"}
+            ]}
+        ]});
+        assert!(check_placed_connector_pins(&bays, size, &placed).is_ok());
+        let mut reversed = bays.clone();
+        let row = &mut reversed["connectors"][0];
+        row["points"].as_array_mut().unwrap().reverse();
+        row["pins"].as_array_mut().unwrap().reverse();
+        assert!(check_placed_connector_pins(&reversed, size, &placed).unwrap_err().contains("directions"));
+        assert!(check_placed_connector_pins(&bays, size, &placed[..1]).unwrap_err().contains("placement"));
+        placed[1].turn = 1;
+        assert!(check_placed_connector_pins(&bays, size, &placed).unwrap_err().contains("no longer snapped"));
     }
 
     // ---- D3 Pose: quarter turns transform area corners, directions and ports once ----
@@ -1868,7 +1875,7 @@ mod tests {
             piece_id: "tank".into(),
             footprint_bays: (1, 3),
             mount: crate::construction::studio_entrance::EquipmentMount::Ground,
-            ports: vec![crate::construction::studio_entrance::EquipmentPortSpec { id: "fill".into(), local_m: (2.0, 0.0, 2.0) }],
+            ports: vec![crate::construction::studio_entrance::EquipmentPortSpec { id: "fill".into(), local_m: (2.0, 0.0, 2.0), ..Default::default() }],
         };
         for turns in 0..4u8 {
             let snap = crate::construction::parametric_placement_snapshot(

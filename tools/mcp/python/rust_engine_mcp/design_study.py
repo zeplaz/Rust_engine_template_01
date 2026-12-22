@@ -90,9 +90,9 @@ class Study:
     # Local (x, y, face). None keeps legacy automatic entrances, while () explicitly has none.
     doors: tuple[tuple[int, int, int], ...] | None = None
     access: StudyAccess | None = None
-    # PK-3 connector runs between equipment ports: (kind, tier, points) per run, where ``points``
-    # are (x, y) bay coordinates in local plan space. Presentation only until PK-7.
-    connectors: tuple[tuple[str, int, tuple[tuple[float, float], ...]], ...] = ()
+    # (kind, tier, points[, pins]); points are local bay coordinates and pins are ordered
+    # (instance_id, piece_id, port_id) tuples. Older unpinned runs remain visual-only.
+    connectors: tuple[tuple, ...] = ()
 
     def __post_init__(self):
         seen_walls = set()
@@ -142,9 +142,9 @@ class Study:
         if len(self.connectors) > 200:
             raise ValueError("Too many connectors")
         for row in self.connectors:
-            if (not isinstance(row, tuple) or len(row) != 3
+            if (not isinstance(row, tuple) or len(row) not in (3, 4)
                     or not isinstance(row[0], str) or connector_kind(row[0]) is None
-                    or not isinstance(row[1], int) or not 0 <= row[1] < 8
+                    or type(row[1]) is not int or not 0 <= row[1] < 8
                     or not isinstance(row[2], tuple) or not 2 <= len(row[2]) <= 64):
                 raise ValueError("Invalid connector")
             for point in row[2]:
@@ -152,6 +152,13 @@ class Study:
                         or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in point)
                         or any(not math.isfinite(float(v)) for v in point)):
                     raise ValueError("Invalid connector point")
+            if len(row) == 4:
+                pins = row[3]
+                if (not isinstance(pins, tuple) or len(pins) != 2
+                        or any(not isinstance(pin, tuple) or len(pin) != 3
+                               or any(not isinstance(value, str) or not value.strip() for value in pin)
+                               for pin in pins)):
+                    raise ValueError("Invalid connector pins")
         if len(self.edits) > 576:
             raise ValueError("Too many plan edits")
         for x, y, h in self.edits:
@@ -1063,9 +1070,18 @@ def read_project(path: Path):
     for key in ("edits","features","zones","lights","yard","equipment","finishes","locks",
                 "equipment_ids","instance_finishes"):
         rules[key] = tuple(tuple(row) for row in rules.get(key, ()))
-    rules["connectors"] = tuple(
-        (kind, int(tier), tuple((float(x), float(y)) for x, y in points))
-        for kind, tier, points in rules.get("connectors", ()))
+    connectors = []
+    for row in rules.get("connectors", ()):
+        if not isinstance(row, list) or len(row) not in (3, 4):
+            raise ValueError("Invalid connector")
+        kind, tier, points = row[:3]
+        connector = (kind, tier, tuple(tuple(point) for point in points))
+        if len(row) == 4:
+            if not isinstance(row[3], list) or any(not isinstance(pin, list) for pin in row[3]):
+                raise ValueError("Invalid connector pins")
+            connector += (tuple(tuple(pin) for pin in row[3]),)
+        connectors.append(connector)
+    rules["connectors"] = tuple(connectors)
     if rules.get("primary_door") is not None:
         rules["primary_door"] = tuple(rules["primary_door"])
     if rules.get("doors") is not None:
@@ -1109,11 +1125,20 @@ def stage(s: Study, size: int, asset=None, project=None):
     root.mkdir(parents=True, exist_ok=True)
     out = root / f"study_{s.surface.seed}_{uuid4().hex[:10]}"
     out.mkdir()
-    write_study(s, size, out, asset)
+    try:
+        write_study(s, size, out, asset)
+    except Exception:
+        if not any(out.iterdir()):
+            out.rmdir()
+        raise
     return out
 
 
 def write_study(s: Study, size: int, out: Path, asset=None):
+    bay_plan = None
+    if asset in (None, "Building"):
+        from .study_plan import export_plan
+        bay_plan = export_plan(s, out)
     maps = generate_maps(s.surface, size)
     for name, image in maps.items():
         image.save(out / f"{name}.png")
@@ -1128,9 +1153,8 @@ def write_study(s: Study, size: int, out: Path, asset=None):
                     normal="OpenGL +Y", depth="white inward", height="white outward",
                     orm="R occlusion, G roughness, B metallic", srgb=["albedo"],
                     maps=list(maps), columns=[dict(x=x, y=y, floors=h) for (x,y), h in s.heights().items()])
-    if asset in (None,"Building"):
-        from .study_plan import export_plan
+    if bay_plan is not None:
         manifest["rules"].pop("azimuth",None)
-        manifest["building"] = export_plan(s, out)
+        manifest["building"] = bay_plan
     (out/"recipe.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return out

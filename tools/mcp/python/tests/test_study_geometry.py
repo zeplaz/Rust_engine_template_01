@@ -5,7 +5,7 @@ import pytest
 from rust_engine_mcp.study_geometry import (
     DOOR_STYLES, bays, emission_scale, entrance_sides, openings, resolved_features, study_quads,
     connector_kind, snap_port, connector_refusal, connector_problem,
-    assign_tiers, polylines_cross, connector_rows,
+    assign_tiers, polylines_cross, connector_rows, snap_endpoint,
 )
 
 RULES = dict(surface={"seed": 42}, detail_seed=17, density=30, power="Powered",
@@ -198,4 +198,71 @@ def test_connector_export_round_trips_through_engine_parse():
         dict(kind="Conveyor", tier=0, points=[[0.0, 0.0], [99.0, 1.0]]),
     ]
     assert [r["kind"] for r in connector_rows(mixed, width=8, depth=6)] == ["PipeRun"]
+
+
+def test_pinned_connector_round_trip_and_atomic_refusal(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import json
+
+    from rust_engine_mcp.design_study import Study, load_study, write_study
+    from rust_engine_mcp import study_equipment as se
+    from rust_engine_mcp.study_export_extent import canonical_layout, extent_from_layout, extent_from_study
+    from rust_engine_mcp.study_plan import export_plan, place_connector, validate_layout_connector_pins
+
+    pid = "reactor_stirred"
+    _, kits = se.library()
+    piece = kits[pid]
+    feed, out = piece["ports"]
+    typed = {**piece, "ports": [dict(feed, direction="input"), dict(out, direction="output")]}
+    monkeypatch.setattr(se, "library", lambda: ({}, {pid: typed}))
+    study = Study(shape="Custom", width=8, depth=6, edits=((1, 1, 1),), doors=())
+    study = se.place(study, 2, 2, pid, 1)
+    study = se.place(study, 5, 2, pid)
+    endpoints = se.connector_endpoints(study.equipment_ids, {pid: typed})
+    start = snap_endpoint("PipeRun", (3.0, 2.5), endpoints)
+    end = snap_endpoint("PipeRun", (5.0, 2.5), endpoints)
+    assert start[2] == (3.0, 2.5) and end[2] == (5.0, 2.5)
+    points, pins = (start[2], end[2]), (start[0], end[0])
+    legacy = place_connector(study, "Cable", ((4, 1), (4, 3)))
+    pinned = place_connector(legacy, "PipeRun", points, pins)
+    expected = {"kind": "PipeRun", "tier": 1, "points": [list(p) for p in points],
+                "pins": [dict(instance_id=iid, piece_id=piece_id, port_id=port_id)
+                         for iid, piece_id, port_id in pins]}
+    write_study(pinned, 256, tmp_path, "Building")
+    reopened = load_study(tmp_path / "recipe.json")
+    assert reopened.connectors == pinned.connectors
+    package = tmp_path / "building_bays.json"
+    layout = json.loads(package.read_text())
+    assert "pins" not in layout["connectors"][0]
+    assert layout["connectors"][1] == expected
+    assert extent_from_layout(layout, {pid: typed}) == extent_from_study(pinned)
+    extent = extent_from_layout(layout, {pid: typed})
+    canonical, _ = canonical_layout(layout, extent)
+    assert extent.origin != (0, 0)
+    assert canonical["connectors"][1]["pins"] == expected["pins"]
+    ox, oy = extent.origin
+    assert canonical["connectors"][1]["points"] == [[x-ox, y-oy] for x, y in points]
+    validate_layout_connector_pins(canonical)
+    export_plan(reopened, tmp_path)
+    assert json.loads(package.read_text())["connectors"][1] == expected
+
+    with pytest.raises(ValueError, match="directions are incompatible"):
+        place_connector(legacy, "PipeRun", points[::-1], pins[::-1])
+    refused = tmp_path / "refused"
+    refused.mkdir()
+    moved = se.move(pinned, 1, 6, 2)
+    with pytest.raises(ValueError, match="no longer snapped"):
+        write_study(moved, 256, refused, "Building")
+    stale = se.remove(pinned, 1)
+    stale = se.place(stale, 5, 2, pid)
+    with pytest.raises(ValueError, match="stale or ambiguous"):
+        export_plan(stale, refused)
+    with pytest.raises(ValueError, match="stale or ambiguous"):
+        export_plan(replace(pinned, equipment_ids=()), refused)
+    with pytest.raises(ValueError, match="Multiple matching"):
+        snap_endpoint("PipeRun", points[0], [*endpoints, start])
+    typed["ports"].append(typed["ports"][1])
+    with pytest.raises(ValueError, match="stale or ambiguous"):
+        export_plan(pinned, refused)
+    assert not list(refused.iterdir())
 

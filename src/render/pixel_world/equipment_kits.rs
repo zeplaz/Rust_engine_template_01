@@ -203,6 +203,7 @@ fn valid_piece(p: &Piece) -> bool {
     let (w, d) = p.footprint_bays;
     (1..=24).contains(&w) && (1..=24).contains(&d) && p.game_height_m.is_finite() && p.game_height_m > 0.0
         && p.game_height_m <= 120.0 && matches!(p.primitive, Shape::Group(_))
+        && p.spec().ports_problem(Some(p.game_height_m)).is_none()
 }
 
 /// Rotated footprint in bays for `turn` clockwise quarter turns.
