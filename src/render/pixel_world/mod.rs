@@ -33,6 +33,7 @@ mod ground_scar;
 mod yards;
 mod measure;
 mod layers;
+mod military;
 pub(crate) mod studio_package;
 pub(crate) mod equipment_kits;
 mod fire;
@@ -243,7 +244,8 @@ impl Plugin for PixelWorldViewPlugin {
                     (yards::sync_pixel_world_yards, yards::sync_pixel_world_yard_stock, rubble::sync_pixel_world_rubble, ruin::sync_pixel_world_ruins),
                     power::sync_pixel_world_power,
                     roads::publish_pixel_world_road_surface,
-                    roads::sync_pixel_world_trucks.after(roads::publish_pixel_world_road_surface),
+                    (roads::sync_pixel_world_trucks, military::sync_pixel_world_military)
+                        .after(roads::publish_pixel_world_road_surface),
                     selection_halo::sync_pixel_world_selection_halo,
                     rain::sync_pixel_world_precip,
                     fire::sync_pixel_world_fire,

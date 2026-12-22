@@ -28,6 +28,7 @@ pub mod present;
 pub mod symbology;
 pub mod formation;
 pub mod formation_members;
+pub mod formation_parts;
 pub mod fortification;
 pub mod front_stock_pool;
 pub mod tier_handoff;
@@ -72,6 +73,10 @@ pub use pressure::{
 pub use formation::{
     advance_combat_clock_system, advance_formations_system, dig_in_system, formation_supply_system, spawn_formation,
     sync_formation_zones_system, CombatClock, Formation, FormationFireZone, Posture,
+};
+pub use formation_parts::{
+    formation_parts_system, living_members, member_heading, visible_body_count, FormationCondition, FormationLoss,
+    LostParts, MemberDamage, RunningGear, VehiclePart,
 };
 pub use formation_members::{
     assign_member_slots_system, assign_slots_by_cost, bounding_overwatch_pairs,
@@ -280,6 +285,7 @@ impl Plugin for CombatPlugin {
             .init_resource::<CapabilityToeRegistry>()
             .add_message::<CombatEvent>()
             .add_message::<FormationDestroyed>()
+            .add_message::<FormationLoss>()
             .init_resource::<CombatContactFlashBook>()
             .add_systems(
                 Startup,
@@ -322,6 +328,7 @@ impl Plugin for CombatPlugin {
             (
                 combat_resolve_system,
                 present_combat_events_system,
+                formation_parts_system,
                 advance_formations_system,
                 assign_member_slots_system,
                 steer_members_to_slots_system,

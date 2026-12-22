@@ -159,6 +159,9 @@ mod tests {
 
     fn combatant(kind: UnitKind, tile: IVec2) -> Combatant {
         Combatant {
+            fire_share: 1.0,
+            fixed_guns: Vec::new(),
+            gun_share: 0.0,
             key: 1,
             slot: 0,
             kind,
@@ -234,11 +237,17 @@ mod tests {
             .init_resource::<BlastCasualtyQueue>()
             .add_message::<crate::combat::CombatEvent>()
             .add_message::<crate::combat::FormationDestroyed>()
+            .add_message::<crate::combat::FormationLoss>()
             .add_systems(Update, (queue_blast_casualties_system, combat_resolve_system).chain());
         let hit = app.world_mut().spawn(Formation::new(0, UnitKind::Infantry, IVec2::new(20, 20))).id();
         let spared = app.world_mut().spawn(Formation::new(0, UnitKind::Infantry, IVec2::new(60, 60))).id();
         app.update();
         let hit_strength = app.world().get::<Formation>(hit).map_or(0.0, |f| f.strength);
+        let losses: Vec<_> =
+            app.world_mut().resource_mut::<Messages<crate::combat::FormationLoss>>().drain().collect();
+        assert_eq!(losses.len(), 1, "only the formation in the blast reports a loss");
+        assert_eq!(losses[0].formation, hit);
+        assert!((losses[0].loss - (1.0 - hit_strength)).abs() < 1e-6);
         assert!(
             hit_strength > 0.0 && hit_strength < 0.5,
             "formation at the blast centre was hit hard but survives: {hit_strength}"

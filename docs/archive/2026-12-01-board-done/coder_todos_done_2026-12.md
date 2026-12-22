@@ -1690,3 +1690,18 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
+
+## [VPART-HITS] Spend formation losses on vehicle parts — [DONE] 2026-12-22
+
+Every 0.05 of strength lost (`parts.hit_loss`) is one hit on a living member. A seeded roll picks the member, then the hull or a part by weight. `combat_resolve_system` still owns strength and sends `FormationLoss`; `formation_parts_system` (`src/combat/formation_parts.rs`) is the only writer of `MemberDamage`. Strength and morale do not change. A bad or doubled part row is refused at load, and infantry have no parts. Tests: `the_same_losses_break_the_same_parts`, `every_part_can_be_hit_and_the_hull_takes_its_share`, `combat_parts_match_the_vehicle_files`, `a_broken_table_is_refused`. Full Rust `--lib` run: 3469 passed, 3 failed, 17 ignored. All combat, presentation and 3D view tests pass. The 3 failures are truck driving tests in files another session was editing. No live DamFlood run: OPS-WATCH holds captures, and the balance record stays with VPART-EFFECTS.
+
+- **Track:** B | **Wave:** 65 | **Status:** [DONE] | **Depends On:** VPART-AIM
+- **Subsystem Scope:** `src/combat/resolve.rs` | **Edit Scope:** `src/combat`, `assets/configs/combat/front_balance_v1.ron`
+- **Contract / Entry Points:** `src/combat/resolve.rs` → `pub fn resolve_step(`
+- **Hard Constraints (Bevy 0.20):** The resolver is the only writer. Combat never reads the vehicle drawing files. No effect on speed or fire yet. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
+- **Acceptance & Verification Gate:** Each loss lands on a member and part picked by a seeded order. The same seed breaks the same parts. Strength, morale and outcomes stay exactly as before. A test checks every part named in the combat rules against that kind's vehicle file. Infantry have no parts.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```

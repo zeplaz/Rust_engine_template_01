@@ -7,13 +7,13 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 
-use crate::combat::{CombatClock, Formation, FormationMember};
+use crate::combat::{CombatClock, Formation, FormationMember, MemberDamage, VehiclePart};
 use crate::presentation::formation_view::{art_family, lighting_now, FormationMemberPresentation};
 use crate::presentation::vehicle_atlas::{VehicleAtlasCatalog, VehicleTurretAtlas};
 use crate::presentation::visual_asm::VisualActionState;
 
 /// Turret speed in sim time, so pause stops it and faster time speeds it up.
-const TURN_RAD_PER_S: f32 = 40.0 * PI / 180.0;
+pub(crate) const TURN_RAD_PER_S: f32 = 40.0 * PI / 180.0;
 /// The sheets look down at 30 degrees, which halves distances up and down the map.
 const GROUND_SQUASH: f32 = 0.5;
 
@@ -24,14 +24,22 @@ pub struct MemberTurret {
     pub bearing: f32,
 }
 
-fn bearing_of(d: Vec2) -> Option<f32> {
+pub(crate) fn bearing_of(d: Vec2) -> Option<f32> {
     (d.length_squared() > 1e-4).then(|| d.x.atan2(d.y))
 }
 
 /// Turn the short way round, at most `step` radians.
-fn turn_toward(from: f32, to: f32, step: f32) -> f32 {
+pub(crate) fn turn_toward(from: f32, to: f32, step: f32) -> f32 {
     let gap = (to - from + PI).rem_euclid(TAU) - PI;
     (from + gap.clamp(-step, step)).rem_euclid(TAU)
+}
+
+/// Where a turret wants to point: the tile fired at, else ahead. A jammed one points ahead.
+pub(crate) fn wanted_bearing(f: &Formation, m: &FormationMember, damage: Option<&MemberDamage>, hull: f32) -> f32 {
+    f.aim
+        .filter(|_| !damage.is_some_and(|d| d.lost.has(VehiclePart::Turret)))
+        .and_then(|tile| bearing_of((tile - m.tile).as_vec2()))
+        .unwrap_or(hull)
 }
 
 fn aim_cell(bearing: f32, aims: u8) -> usize {
@@ -52,7 +60,7 @@ pub fn turn_member_turrets(
     day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
     clock: Option<Res<CombatClock>>,
     formations: Query<&Formation>,
-    members: Query<&FormationMember>,
+    members: Query<(&FormationMember, Option<&MemberDamage>)>,
     bodies: Query<
         (Entity, &FormationMemberPresentation, &VisualActionState, &Sprite, Option<&Children>),
         Without<MemberTurret>,
@@ -65,7 +73,7 @@ pub fn turn_member_turrets(
     let step = TURN_RAD_PER_S * clock.map_or(0.0, |c| c.dt_s);
     let lighting = lighting_now(day_clock.as_deref());
     for (body, shown, action, hull_sprite, children) in &bodies {
-        let (Ok(formation), Ok(member)) = (formations.get(shown.formation), members.get(shown.member)) else {
+        let (Ok(formation), Ok((member, damage))) = (formations.get(shown.formation), members.get(shown.member)) else {
             continue;
         };
         let Some(turret) = art_family(formation.kind, &atlas)
@@ -78,10 +86,8 @@ pub fn turn_member_turrets(
             continue;
         };
         let hull = f32::from(action.facing) * TAU / 8.0;
-        let want = formation
-            .aim
-            .and_then(|tile| bearing_of((tile - member.tile).as_vec2()))
-            .unwrap_or(hull);
+        let want = wanted_bearing(formation, member, damage, hull);
+        let jammed = damage.is_some_and(|d| d.lost.has(VehiclePart::Turret));
         let edge = hull_sprite.custom_size.map_or(1.0, |s| s.x);
         let sprite = |bearing: f32| Sprite {
             image: sheet.image.clone(),
@@ -95,7 +101,7 @@ pub fn turn_member_turrets(
         };
         let own = children.and_then(|c| c.iter().find(|child| turrets.contains(*child)));
         if let Some((mut state, mut at, mut drawn)) = own.and_then(|child| turrets.get_mut(child).ok()) {
-            state.bearing = turn_toward(state.bearing, want, step);
+            state.bearing = if jammed { hull } else { turn_toward(state.bearing, want, step) };
             at.translation = pivot_offset(turret, hull, edge);
             *drawn = sprite(state.bearing);
         } else {

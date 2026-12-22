@@ -5,18 +5,18 @@
 | **Status** | **ADOPTED** 2026-12-22. The operator chose that [part damage changes play](#adopted-rules). |
 | **Request** | Operator, 2026-12-22: vehicles need moving parts and components (engine, tyres) that can be damaged. A tank needs a turret that turns. |
 | **Builds on** | [3D units](plan_3d_units_v1.md) (vehicle grammar, U-2 to U-6) · DX-7 (parked per-unit damage) |
-| **Board** | Done: VPART-SPLIT, VPART-AIM · Wave 65: VPART-2D, VPART-3D, VPART-EDITOR, VPART-HITS · Wave 66: VPART-EFFECTS, VPART-TRUCKS · Wave 67: VPART-LOOK, VPART-CARD |
+| **Board** | Done: VPART-SPLIT, VPART-AIM, VPART-HITS · In code, live look open: VPART-2D, VPART-3D, VPART-EFFECTS · Wave 65: VPART-EDITOR · Wave 66: VPART-TRUCKS · Wave 67: VPART-LOOK, VPART-CARD |
 
 ## What exists
 
 | Needed | Today | Source |
 |:---|:---|:---|
 | Separate parts | Yes. Hull, turret with pivot, barrel with elevation pivot, wheels or tracks, attach points | `assets/configs/vehicles/grammar/*.ron` |
-| Parts that move | Listed with pivots since VPART-SPLIT. Turrets turn on the 2D map, not in 3D yet | `vehicle_voxel_mesher.rs` `mesh_vehicle_state` |
+| Parts that move | Listed with pivots since VPART-SPLIT. Turrets turn on the 2D map and in 3D | `vehicle_voxel_mesher.rs` `mesh_vehicle_state` |
 | Something to aim at | Yes, since VPART-AIM | `formation.rs` `Formation::aim` |
-| Tanks in 3D | No. 3D draws trucks and trains. Military units are flat symbols there | `render/pixel_world/roads.rs` |
+| Tanks in 3D | Yes, one body per living member. Flat symbol when far out | `render/pixel_world/military.rs` |
 | Tanks on the 2D map | Yes, one hull and one turret sprite per living member | `formation_view.rs` |
-| Engine or tyre damage | No. A formation has one strength number. A truck has none | `formation.rs` `Formation`, `orders/model.rs` `Vehicle` |
+| Engine or tyre damage | Formations yes, trucks not yet | `formation_parts.rs` `MemberDamage`, `orders/model.rs` `Vehicle` |
 
 ## Moving parts (display only)
 
@@ -37,7 +37,7 @@ A damaged part changes what the vehicle can do.
 | Gun | The vehicle cannot fire |
 | Hull | The vehicle is lost, as today |
 
-- **Owners.** Formation members: `combat_resolve_system`, which already owns strength. Trucks: the order simulation, which already owns `Vehicle`. Blasts send a request to each. Display and UI only read.
+- **Owners.** Formation members: `formation_parts_system`, fed by `combat_resolve_system`, which stays the only writer of strength. Trucks: the order simulation, which already owns `Vehicle`. Blasts send a request to each. Display and UI only read.
 - **Rules file.** `front_balance_v1.ron` lists the parts of each unit kind, how tough each is and what it costs to lose. Combat must not read the drawing files, so a test checks that list against the vehicle files. Art edits cannot change balance.
 - **Strength stays the total.** Part damage follows from losses and never takes strength itself. Each loss goes to a member and part in a seeded order.
 - **No double counting.** Firepower uses the strength of members whose gun works. With no lost parts that equals strength, so today's numbers hold.

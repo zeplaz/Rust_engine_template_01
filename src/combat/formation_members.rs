@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use super::balance::{FrontBalance, UnitKind};
 use super::formation::{CombatClock, Formation};
+use super::formation_parts::MemberDamage;
 
 /// Sim seconds between overwatch role flips while a formation is relocating (UM-07).
 pub const OVERWATCH_FLIP_INTERVAL_S: f32 = 2.0;
@@ -263,11 +264,12 @@ pub fn bounding_overwatch_tick_system(
 }
 
 /// Two-level steer: members chase `formation.tile + slot_offset` (never mutate Formation).
+/// A vehicle that cannot move stays where it stopped.
 /// While relocating, [`OverwatchRole::Cover`] holds position so the pair mate can advance (UM-07).
 pub fn steer_members_to_slots_system(
     clock: Res<CombatClock>,
     step: Option<Res<crate::systems::sim_control::SimStepClock>>,
-    mut members: Query<&mut FormationMember>,
+    mut members: Query<(&mut FormationMember, Option<&MemberDamage>)>,
     formations: Query<&Formation>,
 ) {
     // PH-1: one tile per whole sim step (was one per frame); without the step clock, one per
@@ -276,7 +278,10 @@ pub fn steer_members_to_slots_system(
     if steps == 0 {
         return;
     }
-    for mut m in &mut members {
+    for (mut m, damage) in &mut members {
+        if damage.is_some_and(|d| d.stuck_heading.is_some()) {
+            continue;
+        }
         let Ok(f) = formations.get(m.formation) else {
             continue;
         };

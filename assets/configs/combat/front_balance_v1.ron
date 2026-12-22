@@ -90,6 +90,57 @@
         fortify_setback_m: 100.0,
         fortify_max_rows: 8,
     ),
+    // Vehicle parts. Every `hit_loss` of strength lost is one hit on a random living vehicle: the hull
+    // takes `hull_weight`, each part its `weight`. A lost part never costs strength by itself.
+    // Repair needs supply and no contact, one part at a time per vehicle. Infantry has no parts.
+    parts: (
+        hit_loss: 0.05,
+        one_side_speed: 0.5,
+        left_behind_tiles: 3,
+        min_repair_supply: 0.3,
+        kinds: [
+            (kind: Armor, running: Tracks, hull_weight: 6.0, parts: [
+                (part: LeftSide, weight: 1.0, repair_s: 180.0),
+                (part: RightSide, weight: 1.0, repair_s: 180.0),
+                (part: Engine, weight: 1.0, repair_s: 360.0),
+                (part: Turret, weight: 0.7, repair_s: 300.0),
+                (part: Gun, weight: 0.7, repair_s: 300.0),
+            ]),
+            (kind: Mechanized, running: Tracks, hull_weight: 5.0, parts: [
+                (part: LeftSide, weight: 1.0, repair_s: 180.0),
+                (part: RightSide, weight: 1.0, repair_s: 180.0),
+                (part: Engine, weight: 1.0, repair_s: 360.0),
+                (part: Turret, weight: 0.7, repair_s: 300.0),
+                (part: Gun, weight: 0.7, repair_s: 300.0),
+            ]),
+            (kind: Artillery, running: Tracks, hull_weight: 4.0, parts: [
+                (part: LeftSide, weight: 1.0, repair_s: 180.0),
+                (part: RightSide, weight: 1.0, repair_s: 180.0),
+                (part: Engine, weight: 1.0, repair_s: 360.0),
+                (part: Turret, weight: 0.7, repair_s: 300.0),
+                (part: Gun, weight: 0.7, repair_s: 300.0),
+            ]),
+            (kind: AirDefense, running: Tracks, hull_weight: 4.0, parts: [
+                (part: LeftSide, weight: 1.0, repair_s: 180.0),
+                (part: RightSide, weight: 1.0, repair_s: 180.0),
+                (part: Engine, weight: 1.0, repair_s: 360.0),
+                (part: Turret, weight: 0.7, repair_s: 300.0),
+                (part: Gun, weight: 0.7, repair_s: 300.0),
+            ]),
+            (kind: Recon, running: Wheels, hull_weight: 3.0, parts: [
+                (part: LeftSide, weight: 1.0, repair_s: 180.0),
+                (part: RightSide, weight: 1.0, repair_s: 180.0),
+                (part: Engine, weight: 1.0, repair_s: 360.0),
+                (part: Turret, weight: 0.7, repair_s: 300.0),
+                (part: Gun, weight: 0.7, repair_s: 300.0),
+            ]),
+            (kind: Engineer, running: Wheels, hull_weight: 3.0, parts: [
+                (part: LeftSide, weight: 1.0, repair_s: 180.0),
+                (part: RightSide, weight: 1.0, repair_s: 180.0),
+                (part: Engine, weight: 1.0, repair_s: 360.0),
+            ]),
+        ],
+    ),
     units: [
         (kind: Infantry,    firepower: 1.0, range_m: 400.0,  control_radius_m: 300.0, speed_mps: 1.2,  toe_personnel: 600,
          draw_kg_per_s: (ammunition: 0.020, fuel: 0.002, rations: 0.012, engineering: 0.002)),

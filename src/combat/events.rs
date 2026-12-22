@@ -136,6 +136,9 @@ mod tests {
 
     fn unit(key: u64, slot: u8, kind: UnitKind, x: i32) -> Combatant {
         Combatant {
+            fire_share: 1.0,
+            fixed_guns: Vec::new(),
+            gun_share: 0.0,
             key,
             slot,
             kind,

@@ -20,6 +20,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::balance::{FortificationProfile, FrontBalance, UnitKind};
+use super::formation_parts::{FormationCondition, FormationLoss};
 use super::blast_casualties::{apply_blast_strikes, BlastCasualtyQueue};
 use super::drone_missions::{DroneCombatModifiers, DronePackage, DroneRole};
 use super::events::{write_combat_event_stream, CombatEvent, FormationDestroyed};
@@ -54,7 +55,24 @@ pub struct Combatant {
     pub firepower_mul: f32,
     /// FIRE-ENTITY-1: heat × unit susceptibility (0 = none). Applied as env attrition in resolve.
     pub fire_exposure: f32,
+    /// Share of its guns that can fire at any target, from lost vehicle parts (1.0 = all).
+    pub fire_share: f32,
+    /// Headings of guns that only fire straight ahead, each worth `gun_share`.
+    pub fixed_guns: Vec<Vec2>,
+    pub gun_share: f32,
 }
+
+impl Combatant {
+    /// Share of its guns that bear on a target in direction `to`.
+    fn guns_on(&self, to: IVec2) -> f32 {
+        let to = to.as_vec2().normalize_or_zero();
+        let ahead = self.fixed_guns.iter().filter(|g| to == Vec2::ZERO || g.dot(to) >= FIXED_GUN_COS).count();
+        (self.fire_share + ahead as f32 * self.gun_share).min(1.0)
+    }
+}
+
+/// A gun that cannot be turned covers 22.5 degrees to either side.
+const FIXED_GUN_COS: f32 = 0.923_88;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Outcome {
@@ -132,8 +150,12 @@ pub fn resolve_step(
             }
         }
         let Some((j, d)) = best else { continue };
-        out[i].fired_at = Some(j);
         let t = &units[j];
+        let guns = a.guns_on(t.tile - a.tile);
+        if guns <= 0.0 {
+            continue;
+        }
+        out[i].fired_at = Some(j);
         let posture_mult = match a.posture {
             Posture::Attack => c.attack_mult,
             Posture::Retreat => c.retreat_mult,
@@ -143,6 +165,7 @@ pub fn resolve_step(
         let cover = cover_against(t, a.kind, fort_here.as_ref(), b.fortification(super::balance::FortKind::Trench), b);
         let l = c.k_attrition
             * a.strength
+            * guns
             * b.unit(a.kind).firepower
             * a.firepower_mul.clamp(0.5, 2.0)
             * b.effectiveness(a.kind, t.kind)
@@ -233,6 +256,7 @@ pub struct CombatResolveContext<'w> {
 pub struct CombatResolveQueries<'w, 's> {
     packages: Query<'w, 's, &'static DronePackage>,
     fire_exp: Query<'w, 's, &'static crate::systems::fire::FormationFireExposure>,
+    conditions: Query<'w, 's, &'static FormationCondition>,
     formations: Query<'w, 's, (Entity, &'static mut Formation)>,
 }
 
@@ -244,6 +268,7 @@ pub struct CombatResolveWriters<'w> {
     blasts: Option<ResMut<'w, BlastCasualtyQueue>>,
     combat_events: MessageWriter<'w, CombatEvent>,
     destroyed_events: MessageWriter<'w, FormationDestroyed>,
+    losses: MessageWriter<'w, FormationLoss>,
 }
 
 pub fn combat_resolve_system(
@@ -264,6 +289,7 @@ pub fn combat_resolve_system(
     let CombatResolveQueries {
         packages,
         fire_exp,
+        conditions,
         mut formations,
     } = queries;
     let CombatResolveWriters {
@@ -272,6 +298,7 @@ pub fn combat_resolve_system(
         mut blasts,
         mut combat_events,
         mut destroyed_events,
+        mut losses,
     } = writers;
 
     if clock.resolve_acc_s < balance.combat.step_s {
@@ -320,6 +347,7 @@ pub fn combat_resolve_system(
                 .get(e)
                 .map(|x| x.exposure())
                 .unwrap_or(0.0);
+            let condition = conditions.get(e).cloned().unwrap_or_default();
             Combatant {
                 key: e.to_bits(),
                 slot: f.faction_slot,
@@ -333,6 +361,9 @@ pub fn combat_resolve_system(
                 visibility_scale: vis,
                 firepower_mul,
                 fire_exposure,
+                fire_share: condition.fire,
+                fixed_guns: condition.fixed_guns,
+                gun_share: condition.gun_share,
             }
         })
         .collect();
@@ -373,6 +404,9 @@ pub fn combat_resolve_system(
         };
         let prev_strength = f.strength;
         f.strength = u.strength;
+        if prev_strength > u.strength {
+            losses.write(FormationLoss { formation: *e, loss: prev_strength - u.strength });
+        }
         if let Some(ref mut map) = frag {
             let loss = (prev_strength - u.strength).max(0.0);
             if loss > 0.02 {
@@ -413,6 +447,9 @@ mod tests {
             dug_in: 0.0,
             visibility_scale: 1.0,
             firepower_mul: 1.0,
+            fire_share: 1.0,
+            fixed_guns: Vec::new(),
+            gun_share: 0.0,
         }
     }
 
@@ -451,6 +488,24 @@ mod tests {
         let o = resolve_step(&mut units, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
         assert!(o[0].fired_at.is_some() && o[1].destroyed);
         assert_eq!(aim_tile(0, &units, &o), None, "the enemy is gone");
+    }
+
+    #[test]
+    fn lost_guns_scale_fire_once_and_fixed_guns_need_the_enemy_ahead() {
+        let b = FrontBalance::default();
+        let hurt = |share: f32, fixed: Vec<Vec2>| {
+            let mut u = vec![unit(1, 0, UnitKind::Armor, 0), unit(2, 1, UnitKind::Armor, 5)];
+            u[0].fire_share = share;
+            u[0].gun_share = 0.5;
+            u[0].fixed_guns = fixed;
+            let o = resolve_step(&mut u, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
+            (1.0 - u[1].strength, o[0].fired_at.is_some())
+        };
+        let full = hurt(1.0, vec![]).0;
+        assert!((hurt(0.5, vec![]).0 - full * 0.5).abs() < 1e-6);
+        assert!((hurt(0.5, vec![Vec2::X]).0 - full).abs() < 1e-6, "it faces the enemy");
+        assert!((hurt(0.5, vec![Vec2::Y]).0 - full * 0.5).abs() < 1e-6);
+        assert_eq!(hurt(0.0, vec![Vec2::NEG_X]), (0.0, false), "nothing bears, so no shot");
     }
 
     #[test]

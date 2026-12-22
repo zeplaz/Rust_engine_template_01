@@ -121,7 +121,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 60](#wave-60) - STU-KIT-WORKSPACE
 - [Wave 62](#wave-62) - STU-VEH-EDITOR
 - [Wave 63](#wave-63) - STU-OLD-TABS
-- [Wave 65](#wave-65) - [Vehicle parts](plan_vehicle_parts_v1.md) on screen and hits: VPART-2D, VPART-3D, VPART-EDITOR, VPART-HITS
+- [Wave 65](#wave-65) - [Vehicle parts](plan_vehicle_parts_v1.md) on screen and hits: VPART-2D, VPART-3D, VPART-EDITOR
 - [Wave 66](#wave-66) - What lost parts do: VPART-EFFECTS, VPART-TRUCKS
 - [Wave 67](#wave-67) - Seeing lost parts: VPART-LOOK, VPART-CARD
 
@@ -1418,7 +1418,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Design review 2026-12-22:** Agency: compare strength and stance before ordering. Room: bodies stay inside their tile. Readability: posture and losses show on the bodies. Trade-off: plain bodies until military art lands. Play check: DamFlood, zoom in on infantry for four figures, losses remove the same ones, zoom out for the symbol only. A selected formation keeps its symbol over the bodies on purpose, as the selection ring (`src/render/world_map_front_mesh.rs`).
 - **Resume when:** OPS-WATCH clears the DamFlood play check.
 - **Subsystem Scope:** `src/presentation/formation_view.rs` | **Edit Scope:** `src/presentation`
-- **Contract / Entry Points:** `src/presentation/formation_view.rs`, `src/combat/formation_members.rs` → `fn member_facing(f: &Formation, m: &FormationMember) -> u8`
+- **Contract / Entry Points:** `src/presentation/formation_view.rs`, `src/combat/formation_members.rs` → `pub(crate) fn living_member_set(`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Map each `FormationMember` from `src/combat/formation_members.rs` to a family in `src/presentation/formation_view.rs`. Show posture, engagement and seeded losses from strength. Verify 2–4 appropriate bodies per DamFlood formation without fillers and a distant symbol fallback. Covers the MP-6 stand-in alongside U-5.
 
@@ -3444,9 +3444,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [VPART-3D] Draw military vehicles in 3D with moving turrets
-- **Track:** B | **Wave:** 65 | **Status:** [OPEN] | **Depends On:** VPART-SPLIT, VPART-AIM, U-3
-- **Subsystem Scope:** `src/render/pixel_world/roads.rs` | **Edit Scope:** `src/render/pixel_world`
-- **Contract / Entry Points:** `src/render/pixel_world/roads.rs` → `fn stamp_vehicle_voxel(`
+- **Track:** B | **Wave:** 65 | **Status:** [IN CODE] | **Depends On:** VPART-SPLIT, VPART-AIM, U-3
+- **Evidence 2026-12-22:** `src/render/pixel_world/military.rs` draws one body per living member, the same members as the 2D map. Hull, wheels, turret and gun are separate pieces with shared meshes per kind and faction, so a turning turret uploads nothing. Turrets turn at 40° per sim second, artillery raises its gun to fire, guns kick back and wheels roll with the distance driven. Infantry get a box soldier. Beyond 8 px per tile the symbol returns. Full Rust `--lib` run: 3469 passed, 3 failed, 17 ignored. All combat, presentation and 3D view tests pass. The 3 failures are truck driving tests in files another session was editing.
+- **Design review 2026-12-22:** Agency: none taken, display only. Room: a body never grows past 0.9 tile. Readability: guns show who is being fought, and faction colour covers half the paint. Trade-off: recoil repeats every 4 s because combat resolves fire as a rate, not single shots. Play check: in the 3D view two tank formations meet, turrets swing to each other, pause holds them, and lost tanks disappear as on the map.
+- **Resume when:** OPS-WATCH clears a live look in the 3D view and the frame-time run with thousands of vehicles.
+- **Subsystem Scope:** `src/render/pixel_world/military.rs` | **Edit Scope:** `src/render/pixel_world`
+- **Contract / Entry Points:** `src/render/pixel_world/military.rs` → `fn sync_pixel_world_military(`
 - **Hard Constraints (Bevy 0.20):** Reuse the vehicle mesh catalogue and the member order from `formation_view.rs`. No parallel extraction. Display never writes combat. [Plan](plan_vehicle_parts_v1.md).
 - **Acceptance & Verification Gate:** One body per living member with turret aim, gun recoil while firing and turning wheels. Far zoom keeps the symbol. The same members disappear in 2D and 3D. Frame time is measured with the thousands-of-vehicles scene.
 
@@ -3468,22 +3471,14 @@ powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
 
-### [VPART-HITS] Spend formation losses on vehicle parts
-- **Track:** B | **Wave:** 65 | **Status:** [OPEN] | **Depends On:** VPART-AIM
-- **Subsystem Scope:** `src/combat/resolve.rs` | **Edit Scope:** `src/combat`, `assets/configs/combat/front_balance_v1.ron`
-- **Contract / Entry Points:** `src/combat/resolve.rs` → `pub fn resolve_step(`
-- **Hard Constraints (Bevy 0.20):** The resolver is the only writer. Combat never reads the vehicle drawing files. No effect on speed or fire yet. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
-- **Acceptance & Verification Gate:** Each loss lands on a member and part picked by a seeded order. The same seed breaks the same parts. Strength, morale and outcomes stay exactly as before. A test checks every part named in the combat rules against that kind's vehicle file. Infantry have no parts.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
-```
-
 ## Wave 66
 
 ### [VPART-EFFECTS] Make lost parts limit a formation
-- **Track:** B | **Wave:** 66 | **Status:** [OPEN] | **Depends On:** VPART-HITS
+- **Track:** B | **Wave:** 66 | **Status:** [IN CODE] | **Depends On:** None
+- **Evidence 2026-12-22:** `FormationCondition` publishes the speed and guns a formation has left. Movement and the resolver read it. A stopped vehicle keeps its tile, stops counting as a gun beyond 3 tiles and rejoins after repair. A jammed turret fires only when standing, and only within 22.5° ahead if the vehicle cannot turn. Repair needs supply above 0.3 and no contact, one part at a time: 180 s a side, 300 s turret or gun, 360 s engine. Undamaged formations keep today's numbers. Full Rust `--lib` run: 3469 passed, 3 failed, 17 ignored. All combat, presentation and 3D view tests pass. The 3 failures are truck driving tests in files another session was editing.
+- **Trade-off:** an attacker that takes losses now also slows and loses fire, so fights settle sooner than before. Weights and times are first values in `front_balance_v1.ron`.
+- **Play check:** one tank of a formation breaks a track, stays behind, stops firing with it and rejoins after repair (`a_stopped_tank_is_left_behind_then_rejoins_after_repair`).
+- **Resume when:** OPS-WATCH clears a DamFlood run before and after, to record the balance.
 - **Subsystem Scope:** `src/combat/formation.rs` | **Edit Scope:** `src/combat`
 - **Contract / Entry Points:** `src/combat/formation.rs`, `src/combat/resolve.rs` → `pub fn advance_formations_system(`
 - **Hard Constraints (Bevy 0.20):** The resolver writes part state, movement reads it. No damage scales fire twice. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
@@ -3495,7 +3490,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [VPART-TRUCKS] Let trucks lose an engine or tyres
-- **Track:** B | **Wave:** 66 | **Status:** [OPEN] | **Depends On:** VPART-HITS
+- **Track:** B | **Wave:** 66 | **Status:** [OPEN] | **Depends On:** None
 - **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders`
 - **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/model.rs` → `pub fn tick(`
 - **Hard Constraints (Bevy 0.20):** The order simulation is the only writer. Its own small system turns each new detonation in `BlastCraterBook` into a hit request, as combat does. Older saves load undamaged. [Rules](plan_vehicle_parts_v1.md#adopted-rules).

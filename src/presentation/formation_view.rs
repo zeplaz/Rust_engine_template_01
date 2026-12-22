@@ -12,7 +12,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::combat::{
-    member_count_for_kind, Formation, FormationDestroyed, FormationMember, UnitKind,
+    living_members, member_heading, Formation, FormationDestroyed, FormationMember, MemberDamage, UnitKind,
 };
 
 /// Near-zoom gate: below this px/tile the front overlay APP-6 symbols own the read.
@@ -82,19 +82,6 @@ fn px_per_tile(
             1.0
         }
     })
-}
-
-fn member_facing(f: &Formation, m: &FormationMember) -> u8 {
-    if let Some(t) = f.target {
-        let d = (t - m.tile).as_vec2();
-        if d.length_squared() > 1e-4 {
-            return facing_from_dir(d);
-        }
-    }
-    if m.slot_offset != IVec2::ZERO {
-        return facing_from_dir(m.slot_offset.as_vec2());
-    }
-    0
 }
 
 fn phase_for(f: &Formation) -> VisualActionPhase {
@@ -178,7 +165,7 @@ fn sheet_tint(color: Color, lighting: VehicleLightingKey) -> Color {
 }
 
 /// Family each kind's member bodies stand for; `None` is a soldier figure (no vehicle).
-fn body_family(kind: UnitKind) -> Option<&'static str> {
+pub(crate) fn body_family(kind: UnitKind) -> Option<&'static str> {
     match kind {
         UnitKind::Infantry => None,
         UnitKind::Armor => Some("mbt_01"),
@@ -197,7 +184,7 @@ pub(super) fn art_family(kind: UnitKind, atlas: &VehicleAtlasCatalog) -> Option<
 }
 
 /// Body edge in tiles for a length in metres at this zoom.
-fn body_edge_tiles(metres: f32, px: f32) -> f32 {
+pub(crate) fn body_edge_tiles(metres: f32, px: f32) -> f32 {
     (metres / TILE_METRES_GAMEPLAY)
         .max(MIN_BODY_PX / px.max(0.05))
         .min(MAX_BODY_TILES)
@@ -232,33 +219,22 @@ fn read_at_zoom(px: f32) -> FormationRead {
     }
 }
 
-/// How many member bodies to draw for this strength. Full strength keeps the
-/// kind's 2–4 bodies; losses drop bodies, never below one while the formation lives.
-#[must_use]
-pub fn visible_body_count(kind: UnitKind, strength: f32) -> u8 {
-    let full = member_count_for_kind(kind);
-    if !strength.is_finite() || strength <= 0.0 {
-        return 0;
+/// Members with a body to draw, the same ones on the 2D map and in the 3D view.
+pub(crate) fn living_member_set(
+    formations: &Query<&Formation>,
+    members: &Query<(Entity, &FormationMember, Option<&MemberDamage>)>,
+) -> HashSet<u64> {
+    let mut roster: HashMap<Entity, Vec<u64>> = HashMap::new();
+    for (e, member, _) in members {
+        roster.entry(member.formation).or_default().push(e.to_bits());
     }
-    let keep = (f32::from(full) * strength.clamp(0.0, 1.0)).ceil() as u8;
-    keep.clamp(1, full)
-}
-
-/// Fixed casualty order for one member: depends only on the formation seed and the member.
-fn loss_rank(seed: u64, member: u64) -> u64 {
-    let mut x = seed ^ member.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
-}
-
-/// Members still drawn at this strength, out of those that exist. Ranking by member identity
-/// (not slot, which the sim reassigns) keeps the same bodies lost as strength falls.
-fn living_members(kind: UnitKind, strength: f32, seed: u64, members: &[u64]) -> Vec<u64> {
-    let mut ranked = members.to_vec();
-    ranked.sort_unstable_by_key(|m| (loss_rank(seed, *m), *m));
-    ranked.truncate(usize::from(visible_body_count(kind, strength)));
-    ranked
+    let mut live = HashSet::new();
+    for (formation_e, rows) in &roster {
+        if let Ok(f) = formations.get(*formation_e) {
+            live.extend(living_members(f.kind, f.strength, formation_e.to_bits(), rows));
+        }
+    }
+    live
 }
 
 /// Sync member vehicle/squad sprites near zoom; despawn when zoomed out or member gone.
@@ -266,7 +242,7 @@ pub fn sync_formation_presentation(
     mut commands: Commands,
     ctx: FormationPresentCtx,
     formations: Query<&Formation>,
-    members: Query<(Entity, &FormationMember)>,
+    members: Query<(Entity, &FormationMember, Option<&MemberDamage>)>,
     mut index: ResMut<FormationPresentationIndex>,
     mut q: Query<(
         &FormationMemberPresentation,
@@ -279,18 +255,7 @@ pub fn sync_formation_presentation(
     let show_bodies = read_at_zoom(px) == FormationRead::Bodies;
     let lighting = lighting_now(ctx.day_clock.as_deref());
 
-    let mut live: HashSet<u64> = HashSet::new();
-    if show_bodies {
-        let mut roster: HashMap<Entity, Vec<u64>> = HashMap::new();
-        for (e, member) in &members {
-            roster.entry(member.formation).or_default().push(e.to_bits());
-        }
-        for (formation_e, rows) in &roster {
-            if let Ok(f) = formations.get(*formation_e) {
-                live.extend(living_members(f.kind, f.strength, formation_e.to_bits(), rows));
-            }
-        }
-    }
+    let live = if show_bodies { living_member_set(&formations, &members) } else { HashSet::new() };
     let stale: Vec<Entity> = index
         .by_member
         .keys()
@@ -306,7 +271,7 @@ pub fn sync_formation_presentation(
         return;
     }
 
-    for (member_e, member) in &members {
+    for (member_e, member, damage) in &members {
         if !live.contains(&member_e.to_bits()) {
             continue;
         }
@@ -314,7 +279,7 @@ pub fn sync_formation_presentation(
             continue;
         };
         let xz = member.tile.as_vec2() + Vec2::splat(0.5);
-        let facing = member_facing(formation, member);
+        let facing = facing_from_dir(member_heading(formation, member, damage));
         let phase = phase_for(formation);
         let stance = stance_for(formation);
         let load = load_for(formation);
@@ -426,7 +391,7 @@ pub fn tick_formation_wrecks_system(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::{Formation, Posture};
+    use crate::combat::{member_count_for_kind, visible_body_count, Formation, Posture};
     use crate::presentation::vehicle_atlas::VehicleFamilyAtlas;
 
     const KINDS: [UnitKind; 7] = [
@@ -503,6 +468,25 @@ mod tests {
                     assert_eq!(tint.alpha, want.alpha);
                 }
             }
+        }
+    }
+
+    /// Combat keeps its own list of parts. It must name what the vehicle files really have.
+    #[test]
+    fn combat_parts_match_the_vehicle_files() {
+        use crate::combat::{FrontBalance, RunningGear, VehiclePart};
+        let registry = crate::presentation::vehicle_grammar::load_vehicle_grammar_registry();
+        let balance = FrontBalance::default();
+        for kind in KINDS {
+            let rules = balance.parts.kind(kind);
+            assert_eq!(rules.is_some(), body_family(kind).is_some(), "{kind:?}");
+            let (Some(rules), Some(family)) = (rules, body_family(kind)) else { continue };
+            let g = registry.get(family).expect(family);
+            let has = |part| rules.parts.iter().any(|p| p.part == part);
+            assert_eq!(has(VehiclePart::Turret), g.turret.is_some(), "{family}");
+            assert_eq!(has(VehiclePart::Gun), g.barrel.is_some(), "{family}");
+            assert_eq!(rules.running == RunningGear::Tracks, g.tracks.is_some(), "{family}");
+            assert!(has(VehiclePart::LeftSide) && has(VehiclePart::RightSide) && has(VehiclePart::Engine), "{family}");
         }
     }
 

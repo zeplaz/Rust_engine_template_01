@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use super::balance::{FrontBalance, UnitKind};
+use super::formation_parts::FormationCondition;
 use super::formation_members::{spawn_formation_members, FormationOverwatchClock};
 use super::supply::FrontSupplyCoverage;
 use super::theater::TheaterBook;
@@ -87,7 +88,7 @@ pub fn spawn_formation(commands: &mut Commands, formation: Formation, balance: &
     let tile = formation.tile;
     let slot = formation.faction_slot;
     let e = commands
-        .spawn((formation.clone(), zone, FormationOverwatchClock::default()))
+        .spawn((formation.clone(), zone, FormationOverwatchClock::default(), FormationCondition::default()))
         .id();
     if fire {
         commands.spawn(FormationFireZone { owner: e }).insert(Zone {
@@ -214,20 +215,20 @@ pub fn next_formation_step(
 /// Move formations along the tile grid toward their target (dominant axis first), slowed by overlay
 /// mobility cost (weather, logistics) and the RD-2 off-road field (land, slope, water, rubble);
 /// they step round a wall tile and hold when boxed in. Engaged non-retreating formations hold
-/// their ground and fight.
+/// their ground and fight. Broken vehicles set the pace through [`FormationCondition`].
 pub fn advance_formations_system(
     clock: Res<CombatClock>,
     balance: Res<FrontBalance>,
     overlays: Query<&ChunkStrategicOverlay>,
     offroad: Option<Res<crate::systems::navigation::offroad_speed::OffroadSpeedField>>,
-    mut formations: Query<&mut Formation>,
+    mut formations: Query<(&mut Formation, Option<&FormationCondition>)>,
 ) {
     if clock.dt_s <= 0.0 {
         return;
     }
     let idx = OverlayIndex::new(overlays.iter());
     let field = offroad.as_deref().filter(|f| !f.is_empty());
-    for mut f in &mut formations {
+    for (mut f, condition) in &mut formations {
         let Some(target) = f.target else { continue };
         if f.engaged && f.posture != Posture::Retreat {
             continue;
@@ -237,7 +238,8 @@ pub fn advance_formations_system(
             fl.mul_at(f.tile).max(crate::systems::navigation::offroad_speed::MIN_PASSABLE_MUL)
         });
         let tiles_per_s = balance.unit(f.kind).speed_mps / balance.tile_size_m().max(f32::EPSILON);
-        f.move_progress += ground * tiles_per_s * clock.dt_s / (1.0 + balance.combat.mobility_slow_k * mobility);
+        let able = condition.map_or(1.0, |c| c.speed);
+        f.move_progress += able * ground * tiles_per_s * clock.dt_s / (1.0 + balance.combat.mobility_slow_k * mobility);
         while f.move_progress >= 1.0 && f.tile != target {
             let Some(next) = next_formation_step(f.tile, target, field) else {
                 f.move_progress = 0.0;

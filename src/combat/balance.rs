@@ -329,6 +329,9 @@ pub struct FrontBalance {
     #[serde(default)]
     pub supply: FrontSupplyParams,
     pub combat: CombatParams,
+    /// Damageable vehicle parts per unit kind.
+    #[serde(default)]
+    pub parts: super::formation_parts::PartsParams,
     pub units: Vec<UnitProfile>,
     pub effectiveness_default: f32,
     pub effectiveness: Vec<EffectivenessRow>,
@@ -411,6 +414,7 @@ impl FrontBalance {
         if self.schema_version != 1 {
             issues.push(format!("schema_version {} unsupported (want 1)", self.schema_version));
         }
+        self.parts.validate(&mut issues);
         unit01("front.own_min", self.front.own_min, &mut issues);
         unit01("front.contest_band", self.front.contest_band, &mut issues);
         if self.front.derive_every_ticks == 0 {
