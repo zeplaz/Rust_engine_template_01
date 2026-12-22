@@ -14,6 +14,7 @@ mod module_contract;
 mod module_index;
 mod palette_catalog;
 mod scale_chain;
+mod street_furniture;
 mod tile_atlas_index;
 mod tile_variant_resolver;
 mod tile_visual_state;
@@ -90,6 +91,10 @@ pub use palette_catalog::{
 };
 pub use scale_chain::{
     scale_chain_links, SCALE_AUTHORITY_DECISION,
+};
+pub use street_furniture::{
+    derive_street_furniture, EdgeAxis, StreetFurnitureItem, StreetFurnitureKind, StreetFurnitureSite,
+    TileEdge,
 };
 pub use tile_atlas_index::{
     default_tile_atlas_index_ron_path, init_tile_atlas_registry, load_tile_atlas_registry,
