@@ -1431,3 +1431,40 @@ Missing IDs were backfilled earlier and equal a fresh generate. `test_placement_
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib variant_key_switches_on_abandoned
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
+
+## [PK-4] Review kit completeness and offer starter layouts — [DONE] 2026-12-22
+
+*Review & export* now has a **Process kit** section (`study_kit_review.py`, `operations_panel.py`): required units with the missing one named, optional units not used, a 1-bay walk from a door or truck lane to every ground unit, the flare's clear ring and the tank spill wall. Each line says Reads or Not in engine yet. **Add missing units** fills gaps without moving anything. **Use a starter plan** lays out a seeded plant; one undo brings the old plan back. All 13 process recipes in 7 families have starters that pass this review and the export gate. Houses, flats and shops have none, because they are not process plants. An oil well's tank battery has no walled alternative, so that line is a note and not a warning. Warnings do not block export. `test_study_kit_review` 20 passed, `test_study_plan` 40 passed, page checked in a screenshot. No game capture: nothing in the engine changed.
+
+- **Player agency:** a starter is an editable plan, never locked, and nothing is placed until asked. Trade-off: it picks required units only, so the artist still chooses the rest.
+- **Room in the world:** a clear bay stays around every unit, so aisles survive edits to the starter. Trade-off: starters use more ground (48 m square or more) than *Generate a design*.
+- **Simulation readability:** each warning names the unit and opens its bays in the plan.
+- **Play check:** delete the column from a refinery starter, open *Review & export*, read "Distillation is missing", press *Add missing units* and see the line clear.
+
+- **Track:** B | **Wave:** 8 | **Status:** [DONE] | **Depends On:** PK-2
+- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/art_pipeline_suite/design_lab.py`
+- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub(super) fn props(&self) -> impl Iterator<Item = (&Bay, &str)> + '_`
+- **Hard Constraints (Bevy 0.20):** Studio tools only; the engine side is read-only and is checked downstream. No global schedule or FlatBuffers edits. Warnings name the missing unit in plain words.
+- **Acceptance & Verification Gate:** In *Review & export*: required units present, optional units listed, a 1-bay aisle from a door or lane to each unit, flare keep-out clear, tank pens bunded, each listed as Reads / Partly / Not in engine yet. One seeded starter per family. Tests: missing column warns, blocked aisle warns, starter passes review.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_plan.py -q
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
+## [CAT-6] Let the Studio propose new building roles — [DONE] 2026-12-22
+
+New and copied roles now start `library_visibility: dev` (they started `hidden`, so the editor never listed them). Saving needs a menu placement from the taxonomy. The Studio refuses to make a new, `dev` or `hidden` role a player role, by value or by dropping the field, and says who signs it. `test_game_buildings` 8 passed, including a design promoted into a new role. The player picker test `declared_placement_reaches_defense_and_logistics_tabs` was in the full library run (3387 passed, 0 failed); it checks that no player tab lists a non-player row. No game capture.
+
+- **Track:** B | **Wave:** 8 | **Status:** [DONE] | **Depends On:** CAT-2
+- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/game_buildings.py`, `tools/mcp/python/rust_engine_mcp/game_catalog.py`
+- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `tools/mcp/python/rust_engine_mcp/game_catalog.py` → `fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefinition`
+- **Hard Constraints (Bevy 0.20):** Implements CAT-0 rule 6; no new decision. A new role starts `library_visibility: dev`; only construction and economy sign-off flips it to `player`, and no flip happens before CSP-PRICE is adopted (CSP-PRICE dependency dropped 2026-12-17: a `dev` role never reaches players, so it does not need the price formula). Until then a proposed role copies the numbers of the role it starts from. `studio_promote.py` is read-only here (CAT-4 owns it this wave); promote already accepts any existing row.
+- **Acceptance & Verification Gate:** The *Roles* page (today *Game buildings*, renamed by CAT-1) creates a `dev` role row with a subcategory from `library_taxonomy.ron`; the CAT-2 validator accepts it; promote into it succeeds; the player menu does not list it. Tests: new role is `dev`; promote into it succeeds; player picker excludes it.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_studio_promote_tags.py -q
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_build_picker
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```

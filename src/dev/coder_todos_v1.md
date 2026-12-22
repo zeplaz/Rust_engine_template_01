@@ -73,7 +73,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-5, FA-7, DF-WATER, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2, PK-7, PK-CHEM, LIB-0, PILOT-RES, PAR-0
 - [Wave 6](#wave-6) · Operating effects and long-run checks · FB-6, TRK-4, FA-6, DF-LONG, RD-10, TY-3, PK-5, PK-6, LIB-1, LIB-2, LIB-3, CAT-0, PAR-PIN
 - [Wave 7](#wave-7) · Yards, rail blocks and visual checks · FB-7, RL-2, TY-1, TY-4, TY-5, SAVE-8, WATER-LAB, LOD-HALO, SHORE, FB-8, FIRE-DIAL, F7-F8, RND-02, PK-8, CAT-2, PAR-SCHEMA, PAR-CRATE, CSP-NAME
-- [Wave 8](#wave-8) · Clock and bounded subsystem work · PH-1, TY-LOTS, RL-1, DX-3, U-3, APS-V1, FEAT-13, PK-4, CAT-4, CAT-6
+- [Wave 8](#wave-8) · Clock and bounded subsystem work · PH-1, TY-LOTS, RL-1, DX-3, U-3, APS-V1, FEAT-13, CAT-4
 - [Wave 9](#wave-9) · Active fields, vehicles and town display · PH-3, RL-3, DX-4, U-4, U-5, TOWN-9, CAT-3, CSP-SAVE-REV
 - [Wave 10](#wave-10) · Water, junctions and studio tools · FB-9, PH-4, RL-4, ROAD-MESH, APS-S1, FEAT-11, PG-6
 - [Wave 11](#wave-11) · Attention, machinery, queues and presets · FB-10, PH-6, RL-5, APS-S2, RPC-3-001, FEAT-8
@@ -1432,32 +1432,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib effects::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene visual
-```
-
-### [PK-4] Review kit completeness and offer starter layouts
-- **Track:** B | **Wave:** 8 | **Status:** [PROPOSED] | **Depends On:** PK-2
-- **Subsystem Scope:** `src/render/pixel_world/studio_package.rs` | **Edit Scope:** `tools/mcp/python/rust_engine_mcp/study_plan.py`, `tools/mcp/art_pipeline_suite/design_lab.py`
-- **Contract / Entry Points:** `src/render/pixel_world/studio_package.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `pub(super) fn props(&self) -> impl Iterator<Item = (&Bay, &str)> + '_`
-- **Hard Constraints (Bevy 0.20):** Studio tools only; the engine side is read-only and is checked downstream. No global schedule or FlatBuffers edits. Warnings name the missing unit in plain words.
-- **Acceptance & Verification Gate:** In *Review & export*: required units present, optional units listed, a 1-bay aisle from a door or lane to each unit, flare keep-out clear, tank pens bunded, each listed as Reads / Partly / Not in engine yet. One seeded starter per family. Tests: missing column warns, blocked aisle warns, starter passes review.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_study_plan.py -q
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_package
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
-```
-
-### [CAT-6] Let the Studio propose new building roles
-- **Track:** B | **Wave:** 8 | **Status:** [OPEN] | **Depends On:** CAT-2
-- **Subsystem Scope:** `src/construction/building_definitions.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/game_buildings.py`, `tools/mcp/python/rust_engine_mcp/game_catalog.py`
-- **Contract / Entry Points:** `src/construction/building_definitions.rs`, `tools/mcp/python/rust_engine_mcp/game_catalog.py` → `fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefinition`
-- **Hard Constraints (Bevy 0.20):** Implements CAT-0 rule 6; no new decision. A new role starts `library_visibility: dev`; only construction and economy sign-off flips it to `player`, and no flip happens before CSP-PRICE is adopted (CSP-PRICE dependency dropped 2026-12-17: a `dev` role never reaches players, so it does not need the price formula). Until then a proposed role copies the numbers of the role it starts from. `studio_promote.py` is read-only here (CAT-4 owns it this wave); promote already accepts any existing row.
-- **Acceptance & Verification Gate:** The *Roles* page (today *Game buildings*, renamed by CAT-1) creates a `dev` role row with a subcategory from `library_taxonomy.ron`; the CAT-2 validator accepts it; promote into it succeeds; the player menu does not list it. Tests: new role is `dev`; promote into it succeeds; player picker excludes it.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 python -m pytest tools/mcp/python/tests/test_studio_promote_tags.py -q
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_build_picker
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
 ## Wave 9
@@ -2838,12 +2812,24 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [BAY-AXES] Check Studio mask and entrance coordinates
-- **Track:** C | **Wave:** 27 | **Status:** [OPEN] | **Depends On:** None
+- **Track:** C | **Wave:** 27 | **Status:** [PARTIAL] | **Depends On:** None
 - **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
 - **Hard Constraints (Bevy 0.20):** Review only. No production, schedule, asset or schema edits. No capture for this check. Playcheck belongs to the parent after release of holds and a gameplay change.
 - **Acceptance & Verification Gate:** Compare tools/mcp/python/rust_engine_mcp/study_plan.py with src/construction/procedural/footprint_grid.rs. Return a four-rotation table for one asymmetric two-floor entrance, including exported cell index, floor/face row and roof row. Separate missing package, blocked span and missing door asset. Report whether an existing fixture supports the case. This is evidence only before PG-17. Return evidence and a nonzero focused test count to APS-PROMO-MASK.
+- **Evidence (2026-12-22):** Studio and engine axes agree. Case: an L-shaped lot of 8 × 5 bays, two floors, door at bay (1, 4) on the street side, run through the real Studio export. The mask is 25 × 9 pixels. The door cell is column 9. Its ground door is row 1 (`4 × 0 + 1`, blue), the window above is row 5 (`4 × 1 + 1`, red) and the roof lamp row is 8. Rotation changes neither column nor row, only the position from `StudioPackage::local_point`:
 
+| Site turn | Column | Door row | Upper row | Roof row | Tile | Bay centre (m) | Door faces |
+|---|---|---|---|---|---|---|---|
+| 0° | 9 | 1 | 5 | 8 | 0, 1 | 6, 30 | +y |
+| 90° | 9 | 1 | 5 | 8 | 0, 0 | 2, 6 | −x |
+| 180° | 9 | 1 | 5 | 8 | 1, 0 | 26, 2 | −y |
+| 270° | 9 | 1 | 5 | 8 | 1, 1 | 30, 26 | +x |
+
+- **Difference found:** `footprint_grid.rs` puts its street door on `y = 0` and calls that side South. The Studio's South (face 1) is the last row, `+y`. The two are mirrored in y, so grammar faces must not index a Studio mask. They do not today: the facade and the window lights read the package's own cells.
+- **Failure cases are separate:** no package means the engine draws proxy strips. A door too wide for its wall is listed in `entrance_review.blocked` (a span of 4 at this door is blocked, 3 fits). A missing door model gives `entrance_review.available = false` with no blocked bay.
+- **Fixture:** none covers this case. `window_masks_gate_on_supply_and_follow_rotation` turns one bay with one floor, on a square lot. The rotated positions above were computed from the engine's formula, not read from a Rust test.
+- **Resume when:** the focused Rust count is in. Then copy it to APS-PROMO-MASK and close.
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
