@@ -528,6 +528,15 @@ fn advance_projection_graph_snapshot_stamps(
     graph.weather.snapshot_stamp = tick;
 }
 
+/// Once [`overlay_projection_idle`] holds, the fire and smoke sources are empty: drop the rows the
+/// last evaluate left behind so GPU consumers stop reading cleared fire / smoke.
+fn drop_cleared_fire_smoke_rows(graph: &mut RenderProjectionGraph) {
+    graph.fire.instance_buffer.clear();
+    graph.fire.chunk_heat.clear();
+    graph.fire.burst_hints.clear();
+    graph.smoke = SmokeProjectionNode::default();
+}
+
 /// Single-line snapshot for live readiness: confirms **fire → smoke → logistics → ecology** slots
 /// on the resource after `run_render_projection_graph` (same evaluate order as the graph).
 #[must_use]
@@ -679,6 +688,9 @@ pub fn run_render_projection_graph(
     let smoke_ref = smoke.as_deref();
     let atmosphere_ref = atmosphere.as_deref();
     if overlay_projection_idle(policy.as_ref(), &fire, smoke_ref) {
+        drop_cleared_fire_smoke_rows(&mut graph);
+        // Same row counts after an idle gap must re-evaluate, not match the pre-clear fingerprint.
+        *last_fingerprint = None;
         advance_projection_graph_snapshot_stamps(&mut graph, fence.fire);
         coherence.evaluate_skipped = true;
         return;
@@ -1148,6 +1160,57 @@ mod tests {
         assert_eq!(graph.smoke.row_count, 1);
         assert!(graph.smoke.density_sum > 0.0);
         assert!(!graph.smoke.frame_sourced);
+    }
+
+    #[test]
+    fn cleared_smoke_drops_projection_rows_and_returning_smoke_rebuilds_them() {
+        use crate::render::extraction::sim_visual_extract::{ChunkSmokeGpu, SimChunkSmokeVisualExtract};
+        use bevy::prelude::*;
+
+        let stamp = SimStepStamp::new(0, 0);
+        let lod = WorldRepresentationFrame::default();
+        let policy_inputs = build_representation_inputs(
+            &crate::gui::CameraVisualState::default(),
+            &LodZoneRegistry::default(),
+            &VisualBudgetSettings::default(),
+            &VisualCadence::from(&VisualBudgetSettings::default()),
+            stamp,
+        );
+        let mut policy = build_representation_result(&lod, &policy_inputs);
+        policy.overlay_matrix.fire_heat = false;
+        policy.overlay_matrix.logistics = false;
+        policy.overlay_matrix.ecology = false;
+        policy.overlay_matrix.construction_phase = false;
+        let row = ChunkSmokeGpu {
+            chunk_xy: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            density_tox_vis: Vec4::new(0.6, 0.1, 0.0, 0.0),
+        };
+
+        let mut app = App::new();
+        app.insert_resource(policy)
+            .insert_resource(lod)
+            .insert_resource(WorldLodMap::default())
+            .init_resource::<PerViewRepresentationPolicy>()
+            .init_resource::<FireVisualFramesByView>()
+            .init_resource::<SimChunkSmokeVisualExtract>()
+            .init_resource::<LogisticsVisualSnapshot>()
+            .init_resource::<EcologyVisualSnapshot>()
+            .init_resource::<crate::render::CommittedVisualSnapshotFence>()
+            .init_resource::<RenderProjectionGraph>()
+            .init_resource::<ProjectionGraphFrameCoherence>()
+            .add_systems(Update, run_render_projection_graph);
+
+        for active in [true, false, true] {
+            let mut smoke = app.world_mut().resource_mut::<SimChunkSmokeVisualExtract>();
+            smoke.instances.clear();
+            if active {
+                smoke.instances.push(row);
+            }
+            app.update();
+            let graph = app.world().resource::<RenderProjectionGraph>();
+            assert_eq!(graph.smoke.row_count, u32::from(active));
+            assert_eq!(graph.smoke.density_sum > 0.0, active);
+        }
     }
 
     #[test]

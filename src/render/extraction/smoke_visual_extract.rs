@@ -48,11 +48,11 @@ impl SmokeVisualBridgeStats {
 
 /// Aggregates chunk smoke GPU rows published by atmosphere `publish_sim_visual_extract`.
 pub fn build_smoke_visual_extract(
-    coherence: Option<Res<crate::render::FireExtractDiagnostics>>,
     smoke: Res<SimChunkSmokeVisualExtract>,
     mut witness: ResMut<SmokeVisualBridgeStats>,
 ) {
-    if coherence.as_deref().is_some_and(|d| d.snapshot_unchanged) {
+    // Gate on the smoke source itself: smoke can clear while the fire snapshot is unchanged.
+    if !smoke.is_changed() {
         return;
     }
     witness.smoke_density_sum = smoke
@@ -105,5 +105,39 @@ mod tests {
         assert_eq!(root["smoke_extract_wired"], true);
         assert_eq!(root["smoke_stub_removed"], true);
         assert_eq!(root["smoke_bridge"]["projection_wired"], true);
+    }
+
+    #[test]
+    fn smoke_stats_follow_the_source_and_skip_an_unwritten_frame() {
+        use crate::render::extraction::sim_visual_extract::ChunkSmokeGpu;
+
+        let mut app = App::new();
+        app.init_resource::<SimChunkSmokeVisualExtract>()
+            .init_resource::<SmokeVisualBridgeStats>()
+            .add_systems(Update, build_smoke_visual_extract);
+        app.world_mut()
+            .resource_mut::<SimChunkSmokeVisualExtract>()
+            .instances
+            .push(ChunkSmokeGpu {
+                chunk_xy: Vec4::new(2.0, 3.0, 0.0, 0.0),
+                density_tox_vis: Vec4::new(0.55, 0.12, 0.0, 0.0),
+            });
+        app.update();
+        assert_eq!(app.world().resource::<SmokeVisualBridgeStats>().smoke_row_count, 1);
+
+        // Source not rewritten: the sentinel survives, so the frame was not extracted again.
+        app.world_mut().resource_mut::<SmokeVisualBridgeStats>().smoke_row_count = 99;
+        app.update();
+        assert_eq!(app.world().resource::<SmokeVisualBridgeStats>().smoke_row_count, 99);
+
+        app.world_mut()
+            .resource_mut::<SimChunkSmokeVisualExtract>()
+            .instances
+            .clear();
+        app.update();
+        let stats = app.world().resource::<SmokeVisualBridgeStats>();
+        assert_eq!(stats.smoke_row_count, 0);
+        assert_eq!(stats.smoke_density_sum, 0.0);
+        assert!(!stats.smoke_extract_wired);
     }
 }
