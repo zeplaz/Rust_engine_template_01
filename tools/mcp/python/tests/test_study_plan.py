@@ -354,3 +354,33 @@ def test_too_many_connectors_rejected():
     connectors = tuple(("PipeRun", 0, _VALID_CONNECTOR_POINTS) for _ in range(201))
     with pytest.raises(ValueError, match="Too many connectors"):
         lab.Study(shape="Block", width=8, depth=6, connectors=connectors)
+
+
+def test_doors_on_courts_corners_and_resized_lots_keep_their_wall():
+    """ART-DOOR-UX: every refusal names its reason and leaves the draft alone."""
+    from rust_engine_mcp.study_plan import door_edit_preview, resize_lot
+
+    ring = {(x, y): 2 for x in range(9) for y in range(9) if not (2 <= x <= 6 and 2 <= y <= 6)}
+    s = lab.Study(shape="Custom", width=9, depth=9, door="Industrial gate", doors=(),
+                  edits=tuple((x, y, h) for (x, y), h in sorted(ring.items())))
+    assert s.heights() == ring
+    # The south wall of the north wing looks into the court.
+    inside, cells, reason = door_edit_preview(s, 4, 1, face=1)
+    assert reason is None and len(cells) == 4 and {y for _x, y in cells} == {1}
+
+    # Around the corner: the same bay order, another wall, one door.
+    corner, _, reason = door_edit_preview(edit_door(s, 7, 8, face=1), 8, 7, face=0, move_from=(7, 8))
+    assert reason is None
+    sides = entrance_sides(corner.heights(), asdict(corner))
+    assert sides == {(8, 7): 0} and corner.heights() == ring
+
+    for blocked, why in ((replace(s, yard=((4, 2, "Pool"),)), "pool"),
+                         (replace(s, yard=((3, 2, "Pool"), (5, 2, "Pool"))), "bay 5,2"),
+                         (replace(s, equipment=((3, 2, "flare_stack", 0),)), "bay 5,2")):
+        candidate, _, reason = door_edit_preview(blocked, 4, 1, face=1)
+        assert candidate is None and why in reason and blocked.doors == ()
+
+    wider = resize_lot(inside, 12, 11)
+    assert wider.doors == inside.doors and wider.heights() == ring
+    with pytest.raises(ValueError, match="before resizing"):
+        resize_lot(inside, 4, 9)
