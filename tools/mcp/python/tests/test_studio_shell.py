@@ -183,7 +183,7 @@ def test_toolbox_groups_one_open_active_brush_pins_and_last_brush(lab):
     settle(lab)
     heads = [w.cget("text") for w in lab.brush_bar.winfo_children() if isinstance(w, tk.Button)]
     titles = [t.split("   ", 1)[1] for t in heads if t[:1] in "+−"]
-    assert titles == list(TOOL_GROUPS)
+    assert titles == [*TOOL_GROUPS, "Connectors"]
     assert sum(t.startswith("−") for t in heads) == 1
     assert next(t for t in heads if t.startswith("−")).endswith("Shape and height")  # holds Height
     assert lab.active_brush.cget("text") == "Active · Height   [H]"

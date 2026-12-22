@@ -20,7 +20,7 @@ SEVERITY = {"error": "✖ Error", "warning": "▲ Warning", "note": "● Note"}
 # Logical widths (px at 96 dpi) below which the layout gives up space, in this order.
 INSPECTOR_MIN, ONE_DOCK_MIN, SECONDARY_MIN = 1500, 1400, 1000
 # Header items that fold into the overflow menu first; the name and Save design never fold.
-OVERFLOW_ORDER = ("Toolboxes", "Street lamps", "Game buildings", "Save copy")
+OVERFLOW_ORDER = ("Toolboxes", "Street lamps", "Game buildings", "Equipment kits", "Save copy")
 ZOOM_LIMITS = (0.5, 4.0)
 # B1.12 readability: every Studio gap is a step on the 4 px grid.
 SPACE = (0, 4, 8, 12, 16, 24)

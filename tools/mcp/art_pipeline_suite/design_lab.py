@@ -183,7 +183,8 @@ class DesignLab(tk.Frame):
         # Catalogue administration is distinct from linking a draft to a role.
         self.nav_labels = {"Library": "Designs", "Game buildings": "Catalogue admin"}
         self.nav_commands = {}
-        for title, fn in (("Library",self.library),("Create",self.editor),("Street lamps",self.street_lamps),
+        for title, fn in (("Library",self.library),("Create",self.editor),("Equipment kits",self.equipment_kits),
+                          ("Street lamps",self.street_lamps),
                           ("Game buildings",self.game_buildings),("Toolboxes",self.toolboxes)):
             item = button(header,self.nav_labels.get(title,title),fn)
             item.pack(side="left",padx=2)
@@ -2517,6 +2518,9 @@ class DesignLab(tk.Frame):
     def show_section(self,section):
         if self.timer:
             self.flush()
+        kit_page = getattr(self,"kit_page",None)
+        if kit_page is not None and kit_page.winfo_exists():
+            kit_page.flush()
         self.section = section
         for title,item in self.navigation.items():
             item.configure(bg=ACTIVE if title==section else CARD, fg=ACCENT if title==section else INK)
@@ -2746,6 +2750,17 @@ class DesignLab(tk.Frame):
             messagebox.showerror("Art request", str(exc), parent=self)
         self.library()
 
+    def equipment_kits(self):
+        from .kit_workspace import open_kits
+        open_kits(self)
+
+    def commit_kit_swap(self, study):
+        """One undo step on the building plan for the pieces swapped to a new kit version."""
+        if self.kind != "Building":
+            self.select("Building", PLAN)
+        self.plan.picked = None
+        self.commit(study)
+
     def street_lamps(self):
         from PIL import ImageTk
         from rust_engine_mcp.street_lamp_preview import STATES, TIERS, preview_image
@@ -2863,7 +2878,8 @@ class DesignLab(tk.Frame):
             messagebox.showinfo("Export in progress","Wait for the package to finish writing.",parent=self)
             return False
         self.flush()
-        return all(self.confirm_replace(kind) for kind in FLOW)
+        from .kit_workspace import confirm_leave
+        return all(self.confirm_replace(kind) for kind in FLOW) and confirm_leave(self)
 
     def activate(self,kind,study,path,name):
         self.drafts[kind] = self.saved[kind] = study

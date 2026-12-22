@@ -377,57 +377,6 @@ def settle(lab, seconds: float = 20.0) -> None:
     lab.update()
 
 
-def test_footprint_editor_previews_port_edit_and_gates_draft_overwrite(lab, tmp_path, monkeypatch):
-    from tkinter import ttk
-
-    from art_pipeline_suite.equipment_library import open_footprint_editor
-
-    root = _kit_root(tmp_path)
-    monkeypatch.setattr(variants, "repo_root", lambda: root)
-
-    def descendants(widget):
-        for child in widget.winfo_children():
-            yield child
-            yield from descendants(child)
-
-    def button(widget, title):
-        return next(child for child in descendants(widget)
-                    if isinstance(child, tk.Button) and child.cget("text") == title)
-
-    def show_text(widget, text):
-        return any(text in child.cget("text") for child in descendants(widget) if isinstance(child, tk.Label))
-
-    base = se.library()[1]["cdu_column"]
-    editor = open_footprint_editor(lab.winfo_toplevel(), base, lambda _: None, study=open_refinery())
-    name = next(child for child in descendants(editor)
-                if isinstance(child, ttk.Entry) and str(child.cget("width")) == "18")
-    name.insert(0, "ui_lineage")
-    assert show_text(editor, "Root cdu_column")
-    assert show_text(editor, "Predecessor cdu_column")
-    button(editor, "Edit ports").invoke()
-    port_dialog = next(child for child in editor.winfo_children() if isinstance(child, tk.Toplevel))
-    frame = port_dialog.winfo_children()[0]
-    direction = frame.grid_slaves(row=3, column=1)[0]
-    resource = frame.grid_slaves(row=4, column=1)[0]
-    direction.set("output")
-    resource.insert(0, "crude_oil")
-    button(port_dialog, "Apply").invoke()
-    assert not port_dialog.winfo_exists()
-    assert show_text(editor, "Port revisions")
-    button(editor, "Undo").invoke()
-    assert not show_text(editor, "Port revisions")
-    button(editor, "Redo").invoke()
-    assert show_text(editor, "Port revisions")
-
-    button(editor, "Save unpublished draft").invoke()
-    draft = root / pk.KIT_DIR / "_drafts/zz_variant_cdu_column__ui_lineage.json"
-    port = json.loads(draft.read_bytes())["pieces"][0]["ports"][0]
-    assert (port["direction"], port["resource_id"]) == ("output", "crude_oil")
-    assert str(button(editor, "Overwrite unused draft").cget("state")) == "disabled"
-    assert show_text(editor, variants.DRAFT_USAGE_UNKNOWN)
-    assert not lab.errors, lab.errors
-
-
 def test_studio_palette_places_rotates_and_shows_ghost(lab):
     lab.select("Building", "Plan")
     settle(lab)

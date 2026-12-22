@@ -136,13 +136,14 @@ def test_game_row_and_damage_preview_walk(lab) -> None:
 
 def test_plan_page_merges_shape_and_details(lab) -> None:
     """Plan owns geometry and the left toolbox. Roles and Materials own their own fields."""
-    from art_pipeline_suite.design_lab import BRUSH_ROWS, FLOW, PLAN_SECTIONS
+    from art_pipeline_suite.design_lab import BRUSH_ROWS, CONNECT, CONNECTOR_KINDS, FLOW, PLAN_SECTIONS
 
     assert FLOW["Building"] == ("Plan", "Role & Game Link", "Materials", "Lighting", "Review & export")
     lab.select("Building", "Plan")
     settle(lab)
     brushes = [k for row in BRUSH_ROWS for _, kinds in row for k in kinds]
-    assert set(lab.palette_buttons) == set(brushes)
+    connectors = {CONNECT + kind for kind in CONNECTOR_KINDS}
+    assert set(lab.palette_buttons) == set(brushes) | connectors
     assert lab.brush_bar.winfo_manager() == "pack"
     assert "width" in lab.vars and {"facade", "catalog_id"}.isdisjoint(lab.vars)
     assert lab.dock.pack_info()["side"] == "left"

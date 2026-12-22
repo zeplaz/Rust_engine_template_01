@@ -50,3 +50,5 @@ assets/staging/preview_*/
 assets/staging/study_*/
 assets/staging/artist_studio/**/exports/
 .studio_tcl/
+# Scratch folders left by interrupted art-kit tests
+/.art_kit_*/
