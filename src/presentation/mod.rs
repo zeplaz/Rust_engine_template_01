@@ -1,5 +1,6 @@
 //! Presentation contracts (sprite ASM, visual phases) — never write sim truth.
 
+pub mod formation_turrets;
 pub mod formation_view;
 pub mod site_operating;
 pub mod truck_view;
@@ -77,6 +78,7 @@ impl Plugin for PresentationAsmPlugin {
                     sync_truck_presentation,
                     truck_view::park_trucks_in_yard_bays.after(sync_truck_presentation),
                     sync_formation_presentation,
+                    formation_turrets::turn_member_turrets.after(sync_formation_presentation),
                     spawn_formation_wrecks_system,
                     tick_formation_wrecks_system,
                     tick_visual_action_age.run_if(site_presentation_running),

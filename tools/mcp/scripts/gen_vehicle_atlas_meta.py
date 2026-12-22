@@ -44,7 +44,9 @@ FAMILIES = {
 
 # Baked from the vehicle grammar (rust_engine_mcp.vehicle_sheets). One load state each.
 for _fam in ("mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"):
-    _png = {v: f"{V}/{_fam}/tile_map_{_fam}_{v}.png" for v in ("empty_midday", "empty_night")}
+    # A vehicle with a turret has hull sheets here. Its turret sheet is described in the family spec.
+    _body = "hull" if (ROOT / V / _fam / f"tile_map_{_fam}_hull_midday.png").is_file() else "empty"
+    _png = {f"empty_{v}": f"{V}/{_fam}/tile_map_{_fam}_{_body}_{v}.png" for v in ("midday", "night")}
     FAMILIES[_fam] = {"tile_id": _fam, "columns": 3, "rows": 3, "default_png": _png["empty_midday"], "variants": _png}
 
 for fam, f in FAMILIES.items():

@@ -1,8 +1,11 @@
 """Sheets baked from the game's vehicle files: layout, angles, light and repeatability."""
 
+import math
+import re
 import sys
 from pathlib import Path
 
+import jsonschema
 import numpy as np
 import pytest
 
@@ -40,24 +43,58 @@ def test_angles_follow_the_hand_drawn_sheets_and_lamps_stay_bright():
     assert lit > 256 and not night[8].any()
 
 
+@pytest.mark.parametrize("family", vs.MILITARY)
+def test_hull_and_turret_line_up_at_every_heading_and_aim(family):
+    """Laid over each other as the game does it, they match the whole vehicle with its turret turned."""
+    data = vd.VehicleDocument.open(family).value
+    size, pivot = data["proportions"], np.array(data["turret"]["pivot_m"])
+    hulls = [c[1::2, 1::2, 3] > 128 for c in cells(vs.sheet(data, "empty", "hull"))]
+    sheet, ahead = np.asarray(vs.sheet(data, "empty", "turret"))[..., 3] > 128, vs.forward(data) * 256
+    scale = 256 / (max(size["length_m"], size["width_m"]) * vs.PAD) * vs.fit(data)
+    middle = np.array([128, 128 + (data["ground_contact_y"] + size["height_m"]) / 2 * .866 * scale])
+    for hull in range(8):
+        for aim in range(16):
+            layered = hulls[hull].copy()
+            turn = hull * math.tau / 8
+            down, right = round(-math.cos(turn) * ahead * .5), round(math.sin(turn) * ahead)
+            cell = sheet[aim // 4 * 256:aim // 4 * 256 + 256, aim % 4 * 256:aim % 4 * 256 + 256]
+            layered |= np.roll(cell, (down, right), (0, 1))
+            yaw = -(aim / 16 - hull / 8) * math.tau
+            spin = np.array([[math.cos(yaw), 0, math.sin(yaw)], [0, 1, 0], [-math.sin(yaw), 0, math.cos(yaw)]])
+            quads = [((p - pivot) @ spin.T + pivot, np.asarray(n) @ spin.T, c, part) if part in vs.TURRET else (p, n, c, part)
+                     for p, n, c, part in vd.mesh(data, "empty")]
+            whole = vd.render(vd.project(quads, hull), (256, 256), middle, scale)[0][..., 3] > 128
+            assert (layered != whole).sum() < whole.sum() * .03, f"{family}: hull {hull}, aim {aim}"
+
+
 def test_install_pins_accepted_sheets_and_refuses_stale_or_edited_ones(tmp_path, monkeypatch):
     import json
     import shutil
     from rust_engine_mcp.paths import repo_root
     staged = tmp_path / "staged"
-    shutil.copytree(repo_root() / "assets/staging/vehicle_sheets/mbt_01", staged / "mbt_01")
     monkeypatch.setattr(vs, "staging", lambda: staged)
+    vs.bake("mbt_01")
     grammar = tmp_path / "assets/configs/vehicles/grammar/mbt_01.ron"
     grammar.parent.mkdir(parents=True)
     shutil.copyfile(repo_root() / "assets/configs/vehicles/grammar/mbt_01.ron", grammar)
     spec = tmp_path / vs.SPEC
     spec.write_text(json.dumps({"families": [{"family_id": "bus_01"}]}), encoding="utf-8")
+    before = (repo_root() / vs.CATALOG).read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+    (tmp_path / vs.CATALOG).write_text(before, encoding="utf-8", newline="\n")
     entry = vs.install("mbt_01", tmp_path)
     assert vs.install("mbt_01", tmp_path) == entry
     assert json.loads(spec.read_text(encoding="utf-8"))["families"] == [{"family_id": "bus_01"}, entry]
     assert all((tmp_path / row["path"]).is_file() for row in entry["sheets"])
 
-    picture = staged / "mbt_01" / "tile_map_mbt_01_empty_night.png"
+    after = (tmp_path / vs.CATALOG).read_text(encoding="utf-8")
+    assert 'aims: 16, forward: 0.0' in after and after.count("turret: Some(") >= 1
+    cut = lambda text: re.sub(r'\(\n\s+id: "mbt_01".*?\n    \),', "", text, flags=re.S)
+    assert cut(after) == cut(before), "another vehicle changed"
+    assert all((tmp_path / row["path"]).is_file() for row in entry["turret"]["sheets"])
+    schema = json.loads((repo_root() / "tools/mcp/schemas/vehicle_family_spec_v1.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validate(entry, schema["properties"]["families"]["items"])
+
+    picture = staged / "mbt_01" / "tile_map_mbt_01_turret_night.png"
     good = picture.read_bytes()
     picture.write_bytes(good + b"x")
     with pytest.raises(ValueError, match="not the sheet that was reviewed"):

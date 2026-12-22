@@ -1,14 +1,18 @@
 """Bake 2D vehicle sheets from the same shape the game meshes (U-5).
 
+A vehicle with a turret gets a hull sheet and a turret sheet, so the game can turn the turret (VPART-2D).
+
 ``python -m rust_engine_mcp.vehicle_sheets mbt_01 ifv_01`` writes to staging only. After an
-artist accepts the sheets, add ``--install``: it copies them to the game textures and pins them in the family spec.
-Then run ``tools/mcp/scripts/gen_vehicle_atlas_meta.py``. ``vehicle_atlas_catalog.ron`` decides what the game draws.
+artist accepts the sheets, add ``--install``: it copies them to the game textures, pins them in the family spec
+and names them in ``vehicle_atlas_catalog.ron``, which decides what the game draws.
+Then run ``tools/mcp/scripts/gen_vehicle_atlas_meta.py``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -20,11 +24,15 @@ from . import vehicle_document as vd
 from .paths import repo_root
 
 TILE, COLUMNS, ROWS, FACINGS = 512, 3, 3, 8
+# Turrets turn through 16 directions. Their cells cover the same ground as a hull cell at half the pixels.
+AIMS = dict(columns=4, rows=4, tile_px=256, facings=16, cell_order="row_major", unused_cells=[])
+TURRET = ("turret", "barrel")
 PAD = 1.2  # vehicle_atlas.rs sprite_size_for_family: one cell spans this many vehicle lengths.
 NIGHT = .42  # Body brightness after dark. Lamps keep theirs.
 KINDS = dict(mbt_01="armor", ifv_01="mechanized", spg_01="artillery", aa_01="air_defense", recon_01="recon")
 MILITARY = tuple(KINDS)
 SPEC = "assets/configs/vehicles/vehicle_family_spec_v1.json"
+CATALOG = "assets/configs/vehicles/vehicle_atlas_catalog.ron"
 
 
 def staging() -> Path:
@@ -38,23 +46,44 @@ def fit(data: dict) -> float:
     return min(1.0, .49 * max(size["length_m"], size["width_m"]) * PAD / reach)
 
 
-def sheet(data: dict, state: str) -> Image.Image:
+def forward(data: dict) -> float:
+    """How far the turret's pivot sits ahead of the vehicle's middle, as a share of a cell."""
     size = data["proportions"]
-    scale = TILE / (max(size["length_m"], size["width_m"]) * PAD) * fit(data)
+    return data["turret"]["pivot_m"][0] / (max(size["length_m"], size["width_m"]) * PAD) * fit(data)
+
+
+def shaded(data: dict, state: str) -> list[tuple]:
     quads = vd.mesh(data, state)
-    if state.startswith("night"):
-        quads = [(p, n, c if part == "lights" else [v * NIGHT for v in c[:3]], part) for p, n, c, part in quads]
-    middle = [0, (data["ground_contact_y"] + size["height_m"]) / 2 * .866]
-    out = Image.new("RGBA", (COLUMNS * TILE, ROWS * TILE))
-    for facing in range(FACINGS):
+    if not state.startswith("night"):
+        return quads
+    return [(p, n, c if part == "lights" else [v * NIGHT for v in c[:3]], part) for p, n, c, part in quads]
+
+
+def sheet(data: dict, state: str, layer: str = "whole") -> Image.Image:
+    """One picture per direction: the whole vehicle, its ``hull``, or its ``turret`` with the gun.
+
+    A turret cell has the turret's pivot in its middle, so the game can lay any aim over any hull.
+    """
+    size, quads, grid = data["proportions"], shaded(data, state), dict(columns=COLUMNS, rows=ROWS, tile_px=TILE, facings=FACINGS)
+    if layer == "hull":
+        quads = [q for q in quads if q[3] not in TURRET]
+    elif layer == "turret":
+        pivot = data["turret"]["pivot_m"]
+        quads = [(p - np.array([pivot[0], 0, pivot[2]], p.dtype), n, c, part) for p, n, c, part in quads if part in TURRET]
+        grid = AIMS
+    tile, columns = grid["tile_px"], grid["columns"]
+    scale = tile / (max(size["length_m"], size["width_m"]) * PAD) * fit(data)
+    lift = (data["ground_contact_y"] + size["height_m"]) / 2 * .866
+    out = Image.new("RGBA", (columns * tile, grid["rows"] * tile))
+    for facing in range(grid["facings"]):
         # Drawn at twice the size, then halved, for smooth edges.
-        origin = np.array([TILE - middle[0], TILE + middle[1] * scale * 2])
-        pixels, _parts = vd.render(vd.project(quads, facing), (TILE * 2, TILE * 2), origin, scale * 2)
-        cell = Image.fromarray(pixels).convert("RGBa").resize((TILE, TILE), Image.Resampling.BOX).convert("RGBA")
+        origin = np.array([tile, tile + lift * scale * 2])
+        pixels, _parts = vd.render(vd.project(quads, facing * 8 / grid["facings"]), (tile * 2, tile * 2), origin, scale * 2)
+        cell = Image.fromarray(pixels).convert("RGBa").resize((tile, tile), Image.Resampling.BOX).convert("RGBA")
         box = cell.getbbox()
-        if box is None or box[0] == 0 or box[1] == 0 or box[2] == TILE or box[3] == TILE:
+        if box is None or box[0] == 0 or box[1] == 0 or box[2] == tile or box[3] == tile:
             raise ValueError(f"{data['family_id']}: angle {facing + 1} does not fit its cell.")
-        out.paste(cell, (facing % COLUMNS * TILE, facing // COLUMNS * TILE))
+        out.paste(cell, (facing % columns * tile, facing // columns * tile))
     return out
 
 
@@ -64,19 +93,48 @@ def bake(family: str) -> dict:
     data = vd.parse(text.decode("utf-8"))
     folder = staging() / family
     folder.mkdir(parents=True, exist_ok=True)
-    rows = []
-    for state, load, lighting in (("empty", "empty", "midday"), ("night", "empty", "night")):
-        path = folder / f"tile_map_{family}_{load}_{lighting}.png"
-        sheet(data, state).save(path, optimize=True)
-        rows.append(dict(variant=f"{load}_{lighting}", load=load, lighting=lighting, file=path.name,
-                         sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+    split = bool(data.get("turret"))
+
+    def save(name: str, state: str, layer: str) -> dict:
+        path = folder / f"tile_map_{family}_{name}.png"
+        sheet(data, state, layer).save(path, optimize=True)
+        return dict(file=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+    lights = (("empty", "midday"), ("night", "night"))
+    rows = [dict(variant=f"empty_{light}", load="empty", lighting=light,
+                 **save(f"{'hull' if split else 'empty'}_{light}", state, "hull" if split else "whole"))
+            for state, light in lights]
     meta = dict(schema_version=1, family_id=family, status="staged", bake_source="vehicle_grammar_v1",
                 grammar_sha256=hashlib.sha256(text).hexdigest(), seed=data["seed"],
                 size_vs_grammar=round(fit(data), 3), sheets=rows,
                 grid=dict(columns=COLUMNS, rows=ROWS, tile_px=TILE, facings=FACINGS, cell_order="row_major",
                           unused_cells=[8]))
+    if split:
+        meta["turret"] = dict(grid=AIMS, forward=round(forward(data), 5),
+                              sheets=[dict(lighting=light, **save(f"turret_{light}", state, "turret")) for state, light in lights])
     (folder / "atlas_meta.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n")
     return meta
+
+
+def _name_in_catalog(path: Path, entry: dict) -> None:
+    """Point one family of the game's catalog at its installed sheets."""
+    raw = path.read_bytes().decode("utf-8")
+    text = raw.replace("\r\n", "\n")
+    found = re.search(rf'(\(\n\s+id: "{entry["family_id"]}",.*?sheets: )\[.*?\n    \),', text, re.S)
+    if found is None:
+        raise ValueError(f"{entry['family_id']} is missing from {path.name}.")
+    served = {s["lighting"]: s["path"].removeprefix("assets/") for s in entry["sheets"]}
+    lines = [f'        (load: "{load}", lighting: "{light}", path: "{served[light]}"),'
+             for load in ("empty", "full") for light in ("midday", "night")]
+    block = found[1] + "[\n" + "\n".join(lines) + "\n      ],\n"
+    turret = entry.get("turret")
+    if turret:
+        g = turret["grid"]
+        rows = "\n".join(f'        (lighting: "{s["lighting"]}", path: "{s["path"].removeprefix("assets/")}"),' for s in turret["sheets"])
+        block += (f'      turret: Some((columns: {g["columns"]}, rows: {g["rows"]}, tile_px: {g["tile_px"]}, aims: {g["facings"]}, '
+                  f'forward: {turret["forward"]:.5f}, sheets: [\n{rows}\n      ])),\n')
+    text = text[:found.start()] + block + "    )," + text[found.end():]
+    path.write_bytes((text.replace("\n", "\r\n") if "\r\n" in raw else text).encode("utf-8"))
 
 
 def install(family: str, root: Path | None = None) -> dict:
@@ -87,13 +145,15 @@ def install(family: str, root: Path | None = None) -> dict:
     if hashlib.sha256((root / grammar).read_bytes()).hexdigest() != meta["grammar_sha256"]:
         raise ValueError(f"{family} changed after its sheets were baked. Bake and review them again.")
     folder = f"assets/textures/vehicles/{family}"
-    for row in meta["sheets"]:
+    turret = meta.get("turret")
+    for row in meta["sheets"] + (turret["sheets"] if turret else []):
         if hashlib.sha256((staging() / family / row["file"]).read_bytes()).hexdigest() != row["sha256"]:
             raise ValueError(f"{row['file']} is not the sheet that was reviewed.")
     (root / folder).mkdir(parents=True, exist_ok=True)
+    for row in meta["sheets"] + (turret["sheets"] if turret else []):
+        shutil.copyfile(staging() / family / row["file"], root / folder / row["file"])
     sheets = []
     for row in meta["sheets"]:
-        shutil.copyfile(staging() / family / row["file"], root / folder / row["file"])
         sheets.append(dict(variant=row["variant"], load=row["load"], lighting=row["lighting"],
                            path=f"{folder}/{row['file']}", sha256=row["sha256"], status="baked", engine_catalog=True))
     entry = dict(family_id=family, kind=KINDS[family], grid=meta["grid"], atlas_meta=f"{folder}/atlas_meta.json",
@@ -101,12 +161,17 @@ def install(family: str, root: Path | None = None) -> dict:
                            seed=meta["seed"], size_vs_grammar=meta["size_vs_grammar"]),
                  sheets=sheets,
                  engine_reuse=[dict(load="full", lighting=v, reuses_variant=f"empty_{v}") for v in ("midday", "night")])
+    if turret:
+        entry["turret"] = dict(grid=turret["grid"], forward=turret["forward"],
+                               sheets=[dict(lighting=row["lighting"], path=f"{folder}/{row['file']}", sha256=row["sha256"])
+                                       for row in turret["sheets"]])
     path = root / SPEC
     spec = json.loads(path.read_text(encoding="utf-8"))
     rows = spec["families"]
     at = next((i for i, row in enumerate(rows) if row["family_id"] == family), len(rows))
     rows[at:at + 1] = [entry]
     path.write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    _name_in_catalog(root / CATALOG, entry)
     return entry
 
 

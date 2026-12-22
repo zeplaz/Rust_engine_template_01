@@ -3,7 +3,7 @@
   "atlas_id": "mbt_01",
   "batch_id": "vehicle_mbt_01",
   "tile_id": "mbt_01",
-  "atlas_png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png",
+  "atlas_png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png",
   "columns": 3,
   "rows": 3,
   "tile_px": 512,
@@ -28,7 +28,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -44,7 +44,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -60,7 +60,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -76,7 +76,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -92,7 +92,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -108,7 +108,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -124,7 +124,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_midday",
@@ -140,7 +140,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"
     },
     {
       "variant": "empty_night",
@@ -156,7 +156,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     },
     {
       "variant": "empty_night",
@@ -172,7 +172,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     },
     {
       "variant": "empty_night",
@@ -188,7 +188,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     },
     {
       "variant": "empty_night",
@@ -204,7 +204,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     },
     {
       "variant": "empty_night",
@@ -220,7 +220,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     },
     {
       "variant": "empty_night",
@@ -236,7 +236,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     },
     {
       "variant": "empty_night",
@@ -252,7 +252,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     },
     {
       "variant": "empty_night",
@@ -268,7 +268,7 @@
         0.3333333333333333,
         0.3333333333333333
       ],
-      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"
+      "png": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"
     }
   ]
 }

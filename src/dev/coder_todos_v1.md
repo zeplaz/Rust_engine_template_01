@@ -1518,7 +1518,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-22:** `vehicle_sheets.py` bakes `mbt_01`, `ifv_01`, `spg_01`, `aa_01` and `recon_01` from the game's vehicle files: day and night, 8 angles, same bytes on every run. Each `atlas_meta.json` records grammar hash and seed. `test_vehicle_sheets` 6 passed. Civilian art is unchanged.
 - **Found:** the `ifv_01` barrel sits inside its hull, and the `spg_01` turret barely rises above it. `spg_01` is drawn at 0.93 size so its barrel fits the cell.
 - **Installed 2026-12-22:** operator accepted the sheets. The catalog and family spec name them, with grammar hash and seed (`vehicle_sheets --install`). Units on the 2D map draw them instead of plain boxes. The faction colour multiplies a sheet, which left them almost black, so `sheet_tint` lifts it. Tests: `faction_colour_survives_on_the_shipped_sheets`, `catalog_ron_parses_and_lists_families`, `test_vehicle_sheets` 8, `test_vehicle_family_spec` 9.
-- **Limits:** the turret always points forward until VPART-2D. A changed vehicle file fails `test_shipped_military_sheets_match_todays_vehicle_files` until its sheets are baked and reviewed again.
+- **Limits:** the one-piece sheets were replaced by hull and turret sheets (VPART-2D). A changed vehicle file fails `test_shipped_military_sheets_match_todays_vehicle_files` until its sheets are baked and reviewed again.
 - **Resume when:** a live look on the 2D map, day and night (OPS-WATCH).
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `assets/configs/vehicles`
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs`, `assets/configs/vehicles/vehicle_family_spec_v1.json` → `fn load_vehicle_grammar_from_path(path: &Path) -> Result<VehicleGrammar, String>`
@@ -3427,8 +3427,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 65
 
 ### [VPART-2D] Turn turrets on the 2D map
-- **Track:** B | **Wave:** 65 | **Status:** [OPEN] | **Depends On:** VPART-AIM
-- **Subsystem Scope:** `src/presentation/formation_view.rs` | **Edit Scope:** `src/presentation/formation_view.rs`, `src/presentation/vehicle_atlas.rs`, `tools/mcp/python/rust_engine_mcp/vehicle_sheets.py`
+- **Track:** B | **Wave:** 65 | **Status:** [IN CODE] | **Depends On:** None
+- **Evidence 2026-12-22:** `vehicle_sheets.py` bakes a hull sheet (8 headings) and a turret sheet (16 aims) from one vehicle file. All 128 pairs match the whole vehicle with its turret turned. The operator approved the sheets and they are installed. `formation_turrets.rs` turns each turret toward `Formation::aim` at 40° per sim second and back to the front without a target. Rust `--lib` 3448 passed, 0 failed. `test_vehicle_sheets` 13 passed.
+- **Night colour:** hull lamps had hidden that turrets were too dark at night, so night tint is a quarter brighter. All 16 faction colours pass on hull and turret.
+- **Design review 2026-12-22:** Agency: none taken, display only. Room: turrets stay inside the body's picture. Readability: the guns show who is being fought. Trade-off: `ifv_01` and `recon_01` guns are hard to see, and clearer ones mean editing their vehicle files. Play check: two tank formations meet, turrets swing to each other, pause holds them, and they return to the front after the fight.
+- **Resume when:** a live look on the 2D map, day and night (OPS-WATCH).
+- **Subsystem Scope:** `src/presentation/formation_view.rs` | **Edit Scope:** `src/presentation/formation_view.rs`, `src/presentation/formation_turrets.rs`, `src/presentation/vehicle_atlas.rs`, `tools/mcp/python/rust_engine_mcp/vehicle_sheets.py`
 - **Contract / Entry Points:** `src/presentation/formation_view.rs` → `pub fn sync_formation_presentation(`
 - **Hard Constraints (Bevy 0.20):** Display only. Turn rate uses sim time and stops on pause. New sheets need operator review before install. [Plan](plan_vehicle_parts_v1.md).
 - **Acceptance & Verification Gate:** Hull and turret bake apart from the same vehicle file and line up at all 64 heading and aim pairs. The turret follows the published aim and returns to the front without one. Day, night and all 16 faction colours stay readable.

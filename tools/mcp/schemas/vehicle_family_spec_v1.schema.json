@@ -67,6 +67,41 @@
             },
             "additionalProperties": false
           },
+          "turret": {
+            "type": "object",
+            "required": ["grid", "forward", "sheets"],
+            "properties": {
+              "grid": {
+                "type": "object",
+                "required": ["columns", "rows", "tile_px", "facings", "cell_order"],
+                "properties": {
+                  "columns": { "type": "integer", "minimum": 1 },
+                  "rows": { "type": "integer", "minimum": 1 },
+                  "tile_px": { "type": "integer", "minimum": 16 },
+                  "facings": { "enum": [8, 16, 32] },
+                  "cell_order": { "const": "row_major" },
+                  "unused_cells": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+                },
+                "additionalProperties": false
+              },
+              "forward": { "type": "number", "minimum": -0.5, "maximum": 0.5 },
+              "sheets": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "object",
+                  "required": ["lighting", "path", "sha256"],
+                  "properties": {
+                    "lighting": { "enum": ["midday", "night"] },
+                    "path": { "type": "string", "minLength": 1 },
+                    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
           "atlas_meta": { "type": "string", "minLength": 1 },
           "sheets": {
             "type": "array",

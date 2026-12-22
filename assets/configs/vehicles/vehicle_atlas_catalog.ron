@@ -57,11 +57,15 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/mbt_01/tile_map_mbt_01_hull_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/mbt_01/tile_map_mbt_01_hull_night.png"),
       ],
+      turret: Some((columns: 4, rows: 4, tile_px: 256, aims: 16, forward: 0.00877, sheets: [
+        (lighting: "midday", path: "textures/vehicles/mbt_01/tile_map_mbt_01_turret_midday.png"),
+        (lighting: "night", path: "textures/vehicles/mbt_01/tile_map_mbt_01_turret_night.png"),
+      ])),
     ),
     (
       id: "ifv_01",
@@ -71,11 +75,15 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_night.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_night.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/ifv_01/tile_map_ifv_01_hull_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/ifv_01/tile_map_ifv_01_hull_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/ifv_01/tile_map_ifv_01_hull_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/ifv_01/tile_map_ifv_01_hull_night.png"),
       ],
+      turret: Some((columns: 4, rows: 4, tile_px: 256, aims: 16, forward: 0.01190, sheets: [
+        (lighting: "midday", path: "textures/vehicles/ifv_01/tile_map_ifv_01_turret_midday.png"),
+        (lighting: "night", path: "textures/vehicles/ifv_01/tile_map_ifv_01_turret_night.png"),
+      ])),
     ),
     (
       id: "spg_01",
@@ -85,11 +93,15 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_night.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_night.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/spg_01/tile_map_spg_01_hull_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/spg_01/tile_map_spg_01_hull_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/spg_01/tile_map_spg_01_hull_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/spg_01/tile_map_spg_01_hull_night.png"),
       ],
+      turret: Some((columns: 4, rows: 4, tile_px: 256, aims: 16, forward: 0.01031, sheets: [
+        (lighting: "midday", path: "textures/vehicles/spg_01/tile_map_spg_01_turret_midday.png"),
+        (lighting: "night", path: "textures/vehicles/spg_01/tile_map_spg_01_turret_night.png"),
+      ])),
     ),
     (
       id: "aa_01",
@@ -99,11 +111,15 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_night.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_night.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/aa_01/tile_map_aa_01_hull_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/aa_01/tile_map_aa_01_hull_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/aa_01/tile_map_aa_01_hull_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/aa_01/tile_map_aa_01_hull_night.png"),
       ],
+      turret: Some((columns: 4, rows: 4, tile_px: 256, aims: 16, forward: 0.01225, sheets: [
+        (lighting: "midday", path: "textures/vehicles/aa_01/tile_map_aa_01_turret_midday.png"),
+        (lighting: "night", path: "textures/vehicles/aa_01/tile_map_aa_01_turret_night.png"),
+      ])),
     ),
     (
       id: "recon_01",
@@ -113,11 +129,15 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_night.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_night.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/recon_01/tile_map_recon_01_hull_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/recon_01/tile_map_recon_01_hull_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/recon_01/tile_map_recon_01_hull_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/recon_01/tile_map_recon_01_hull_night.png"),
       ],
+      turret: Some((columns: 4, rows: 4, tile_px: 256, aims: 16, forward: 0.00000, sheets: [
+        (lighting: "midday", path: "textures/vehicles/recon_01/tile_map_recon_01_turret_midday.png"),
+        (lighting: "night", path: "textures/vehicles/recon_01/tile_map_recon_01_turret_night.png"),
+      ])),
     ),
   ],
 )

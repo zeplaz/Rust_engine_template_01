@@ -52,6 +52,25 @@ struct CatalogFamily {
     tile_px: u32,
     facings: u32,
     sheets: Vec<CatalogSheet>,
+    #[serde(default)]
+    turret: Option<CatalogTurret>,
+}
+
+/// Turret pictures with their own grid. The family's `sheets` then show the hull alone.
+#[derive(Debug, Clone, Deserialize)]
+struct CatalogTurret {
+    columns: u32,
+    rows: u32,
+    tile_px: u32,
+    aims: u32,
+    forward: f32,
+    sheets: Vec<CatalogTurretSheet>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CatalogTurretSheet {
+    lighting: String,
+    path: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -67,6 +86,15 @@ pub struct VehicleSheetHandles {
     pub layout: Handle<TextureAtlasLayout>,
 }
 
+/// Turret layer of a family. Every cell has the turret's pivot in its middle.
+#[derive(Clone, Debug)]
+pub struct VehicleTurretAtlas {
+    pub aims: u8,
+    /// Pivot ahead of the vehicle's middle, as a share of the body's edge.
+    pub forward: f32,
+    pub sheets: std::collections::HashMap<VehicleLightingKey, VehicleSheetHandles>,
+}
+
 #[derive(Clone, Debug)]
 pub struct VehicleFamilyAtlas {
     pub id: String,
@@ -75,6 +103,7 @@ pub struct VehicleFamilyAtlas {
     /// False when sheet paths belong to another family (e.g. mbt → ural stand-in).
     pub own_art: bool,
     pub sheets: std::collections::HashMap<(VehicleLoadKey, VehicleLightingKey), VehicleSheetHandles>,
+    pub turret: Option<VehicleTurretAtlas>,
 }
 
 /// Loaded vehicle atlases for logistics truck / bus sprites.
@@ -265,6 +294,20 @@ pub fn load_vehicle_atlas_catalog_system(
                 },
             );
         }
+        let turret = fam.turret.map(|t| {
+            let layout = layouts.add(TextureAtlasLayout::from_grid(
+                UVec2::splat(t.tile_px),
+                t.columns,
+                t.rows,
+                None,
+                None,
+            ));
+            let sheets = t.sheets.into_iter().map(|s| {
+                let image = asset_server.load(s.path);
+                (parse_lighting(&s.lighting), VehicleSheetHandles { image, layout: layout.clone() })
+            });
+            VehicleTurretAtlas { aims: t.aims.clamp(1, 64) as u8, forward: t.forward, sheets: sheets.collect() }
+        });
         by_id.insert(
             fam.id.clone(),
             VehicleFamilyAtlas {
@@ -273,6 +316,7 @@ pub fn load_vehicle_atlas_catalog_system(
                 facings: fam.facings.min(8) as u8,
                 own_art,
                 sheets,
+                turret,
             },
         );
     }
@@ -308,6 +352,10 @@ mod tests {
         for id in ["mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"] {
             let fam = file.families.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("{id} missing"));
             assert!(fam.sheets.iter().all(|s| s.path.contains(id)), "{id} must draw its own sheets");
+            let turret = fam.turret.as_ref().unwrap_or_else(|| panic!("{id} has no turret sheets"));
+            for light in ["midday", "night"] {
+                assert!(turret.sheets.iter().any(|s| s.lighting == light && s.path.contains(id)), "{id} {light}");
+            }
         }
     }
 
@@ -358,6 +406,17 @@ mod tests {
                 size.x
             );
             assert!(fam.columns * fam.rows >= fam.facings, "{}: grid too small", fam.id);
+            if let Some(t) = &fam.turret {
+                let pivot = g.turret.as_ref().expect("a turret sheet needs a turret in the vehicle file").pivot_m;
+                assert!(t.columns * t.rows >= t.aims, "{}: turret grid too small", fam.id);
+                // The drawn size may shrink to keep a long gun in its cell, never grow.
+                let most = pivot[0] / longest;
+                assert!((most * 0.8 - 1e-4..=most + 1e-4).contains(&t.forward), "{}: pivot {}", fam.id, t.forward);
+                for sheet in &t.sheets {
+                    let size = image::image_dimensions(format!("assets/{}", sheet.path)).expect("turret sheet");
+                    assert_eq!(size, (t.columns * t.tile_px, t.rows * t.tile_px), "{}", sheet.path);
+                }
+            }
             for sheet in &fam.sheets {
                 let path = format!("assets/{}", sheet.path);
                 let Ok((w, h)) = image::image_dimensions(&path) else {

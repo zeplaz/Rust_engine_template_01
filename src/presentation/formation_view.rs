@@ -121,6 +121,13 @@ fn load_for(f: &Formation) -> VehicleLoadKey {
     }
 }
 
+pub(super) fn lighting_now(day_clock: Option<&crate::systems::sim_control::SimDayClock>) -> VehicleLightingKey {
+    match day_clock {
+        Some(t) if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t) < 0.35 => VehicleLightingKey::Night,
+        _ => VehicleLightingKey::Midday,
+    }
+}
+
 /// What one member is doing, as far as its body shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stance {
@@ -164,7 +171,7 @@ fn stance_tint(slot: u8, stance: Stance) -> Color {
 fn sheet_tint(color: Color, lighting: VehicleLightingKey) -> Color {
     let [r, g, b] = match lighting {
         VehicleLightingKey::Midday => [10.0, 8.0, 15.0],
-        VehicleLightingKey::Night => [18.0, 19.0, 34.0],
+        VehicleLightingKey::Night => [22.5, 24.0, 42.5],
     };
     let c = color.to_linear();
     Color::linear_rgba(c.red * r, c.green * g, c.blue * b, c.alpha)
@@ -184,7 +191,7 @@ fn body_family(kind: UnitKind) -> Option<&'static str> {
 }
 
 /// Sheets to draw a vehicle member with, only when the family has its own.
-fn art_family(kind: UnitKind, atlas: &VehicleAtlasCatalog) -> Option<&str> {
+pub(super) fn art_family(kind: UnitKind, atlas: &VehicleAtlasCatalog) -> Option<&str> {
     body_family(kind)?;
     family_for_unit_kind(kind, atlas)
 }
@@ -270,14 +277,7 @@ pub fn sync_formation_presentation(
 ) {
     let px = px_per_tile(ctx.mode.as_deref(), ctx.trace.as_deref(), ctx.pixel.as_deref());
     let show_bodies = read_at_zoom(px) == FormationRead::Bodies;
-    let lighting = match ctx.day_clock.as_deref() {
-        Some(t)
-            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t) < 0.35 =>
-        {
-            VehicleLightingKey::Night
-        }
-        _ => VehicleLightingKey::Midday,
-    };
+    let lighting = lighting_now(ctx.day_clock.as_deref());
 
     let mut live: HashSet<u64> = HashSet::new();
     if show_bodies {
@@ -371,14 +371,7 @@ pub fn spawn_formation_wrecks_system(
     grammar: Res<VehicleGrammarRegistryRes>,
     day_clock: Option<Res<crate::systems::sim_control::SimDayClock>>,
 ) {
-    let lighting = match day_clock.as_deref() {
-        Some(t)
-            if crate::gui::tactical::sim_map_rtt::sim_map_daylight_factor(t) < 0.35 =>
-        {
-            VehicleLightingKey::Night
-        }
-        _ => VehicleLightingKey::Midday,
-    };
+    let lighting = lighting_now(day_clock.as_deref());
     for ev in destroyed.read() {
         let xz = ev.tile.as_vec2() + Vec2::splat(0.5);
         let family_m = body_family(ev.kind)
@@ -458,6 +451,7 @@ mod tests {
                     facings: 8,
                     own_art,
                     sheets: Default::default(),
+                    turret: None,
                 },
             );
         }
@@ -486,10 +480,12 @@ mod tests {
     fn faction_colour_survives_on_the_shipped_sheets() {
         for id in ["mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"] {
             for (name, lighting, floor) in [
-                ("midday", VehicleLightingKey::Midday, 0.35),
-                ("night", VehicleLightingKey::Night, 0.2),
+                ("hull_midday", VehicleLightingKey::Midday, 0.35),
+                ("turret_midday", VehicleLightingKey::Midday, 0.35),
+                ("hull_night", VehicleLightingKey::Night, 0.2),
+                ("turret_night", VehicleLightingKey::Night, 0.2),
             ] {
-                let path = format!("assets/textures/vehicles/{id}/tile_map_{id}_empty_{name}.png");
+                let path = format!("assets/textures/vehicles/{id}/tile_map_{id}_{name}.png");
                 let sheet = image::open(&path).unwrap_or_else(|e| panic!("{path}: {e}")).to_rgba8();
                 let (mut sum, mut n) = (Vec3::ZERO, 0.0_f32);
                 for p in sheet.pixels().step_by(7).filter(|p| p[3] > 200) {

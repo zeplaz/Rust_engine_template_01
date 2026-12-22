@@ -12,17 +12,17 @@
 | Needed | Today | Source |
 |:---|:---|:---|
 | Separate parts | Yes. Hull, turret with pivot, barrel with elevation pivot, wheels or tracks, attach points | `assets/configs/vehicles/grammar/*.ron` |
-| Parts that move | Listed with pivots since VPART-SPLIT. Nothing draws them turned yet | `vehicle_voxel_mesher.rs` `mesh_vehicle_state` |
+| Parts that move | Listed with pivots since VPART-SPLIT. Turrets turn on the 2D map, not in 3D yet | `vehicle_voxel_mesher.rs` `mesh_vehicle_state` |
 | Something to aim at | Yes, since VPART-AIM | `formation.rs` `Formation::aim` |
 | Tanks in 3D | No. 3D draws trucks and trains. Military units are flat symbols there | `render/pixel_world/roads.rs` |
-| Tanks on the 2D map | Yes, one sprite per living member, turret drawn into the hull | `formation_view.rs` |
+| Tanks on the 2D map | Yes, one hull and one turret sprite per living member | `formation_view.rs` |
 | Engine or tyre damage | No. A formation has one strength number. A truck has none | `formation.rs` `Formation`, `orders/model.rs` `Vehicle` |
 
 ## Moving parts (display only)
 
 1. **Split, do not re-model.** The vehicle mesh stays one shared mesh and lists which vertices belong to the turret, the gun and each wheel or track, with their pivots from the vehicle file. At rest it is today's shape. Wheels and tracks are listed by side, so a broken one can be shown on its own.
 2. **Aim comes from combat.** The resolver publishes the tile each formation fires at. It is the only writer. Display turns turrets toward it at a set rate in sim time, so pause stops them. With no target the turret returns to the front.
-3. **2D uses two layers.** The sheet baker already draws from the vehicle file, so it can bake hull and turret apart. The game puts the turret cell for the aim on top of the hull cell for the heading. The one-piece sheets installed on 2026-12-22 stay until then.
+3. **2D uses two layers.** The sheet baker draws hull and turret apart from the same vehicle file. The game puts the turret cell for the aim (16) on top of the hull cell for the heading (8). In code since 2026-12-22.
 4. **3D bodies.** One body per living member, with the turret, a short gun recoil when firing, and turning wheels.
 
 ## Adopted rules

@@ -11,15 +11,15 @@
       "variant": "empty_midday",
       "load": "empty",
       "lighting": "midday",
-      "file": "tile_map_mbt_01_empty_midday.png",
-      "sha256": "b444365ea638afa28e96da35021dce7bd39f17f4a6cf31bd9c58ca4740ac8640"
+      "file": "tile_map_mbt_01_hull_midday.png",
+      "sha256": "7b29b20a761182194afaa2e3c9bcd8279439aa3258dde05795e9d1a2e76aecb0"
     },
     {
       "variant": "empty_night",
       "load": "empty",
       "lighting": "night",
-      "file": "tile_map_mbt_01_empty_night.png",
-      "sha256": "6b5b5c962e272a730126d8b3f1691f201ca937bca4a8b4e073957b0383b3d402"
+      "file": "tile_map_mbt_01_hull_night.png",
+      "sha256": "58c9d832d9feefeffb99d260fb8d8cf00d26061aeddaa680539c226b913bfa50"
     }
   ],
   "grid": {
@@ -30,6 +30,29 @@
     "cell_order": "row_major",
     "unused_cells": [
       8
+    ]
+  },
+  "turret": {
+    "grid": {
+      "columns": 4,
+      "rows": 4,
+      "tile_px": 256,
+      "facings": 16,
+      "cell_order": "row_major",
+      "unused_cells": []
+    },
+    "forward": 0.00877,
+    "sheets": [
+      {
+        "lighting": "midday",
+        "file": "tile_map_mbt_01_turret_midday.png",
+        "sha256": "cde2baf11848dea1140ad2bc94e712b1e5ac92899964442e42fa4570b2278fcf"
+      },
+      {
+        "lighting": "night",
+        "file": "tile_map_mbt_01_turret_night.png",
+        "sha256": "95a84ad66aa34f3f47582a8d1c07d91d5a3e1a8011ba5cab44d9f8c8db3f2ac8"
+      }
     ]
   }
 }

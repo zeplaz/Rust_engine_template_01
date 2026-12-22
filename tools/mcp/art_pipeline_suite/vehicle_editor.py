@@ -60,7 +60,13 @@ def sheets(family: str) -> list[dict]:
     grids = {s["path"]: f["grid"] for f in spec["families"] for s in f["sheets"]}
     rows = [dict(title=re.sub(r"_", " ", s["variant"]).capitalize(), path=s["path"]) for s in (own or {}).get("sheets", ())]
     rows += [dict(title="Borrowed sheet", path=p) for p in game if p not in {r["path"] for r in rows}]
+    turret = (own or {}).get("turret")
+    for sheet in turret["sheets"] if turret else ():
+        rows.append(dict(title=f"Turret {sheet['lighting']}", path=sheet["path"], grid=turret["grid"],
+                         note="The game turns this toward the enemy, on top of the hull."))
     for row in rows:
+        if "note" in row:
+            continue
         used = game.get(row["path"])
         row["grid"] = grids.get(row["path"]) or dict(columns=3, rows=3, facings=8)
         row["note"] = f"The game uses it for: {', '.join(used)}." if used else "The game does not load this sheet."
