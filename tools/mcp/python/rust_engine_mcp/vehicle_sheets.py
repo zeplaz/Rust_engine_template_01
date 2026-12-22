@@ -1,13 +1,15 @@
 """Bake 2D vehicle sheets from the same shape the game meshes (U-5).
 
-``python -m rust_engine_mcp.vehicle_sheets mbt_01 ifv_01`` writes to staging only. A sheet reaches the game
-when an artist accepts it and ``vehicle_atlas_catalog.ron`` names it.
+``python -m rust_engine_mcp.vehicle_sheets mbt_01 ifv_01`` writes to staging only. After an
+artist accepts the sheets, add ``--install``: it copies them to the game textures and pins them in the family spec.
+Then run ``tools/mcp/scripts/gen_vehicle_atlas_meta.py``. ``vehicle_atlas_catalog.ron`` decides what the game draws.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -20,7 +22,9 @@ from .paths import repo_root
 TILE, COLUMNS, ROWS, FACINGS = 512, 3, 3, 8
 PAD = 1.2  # vehicle_atlas.rs sprite_size_for_family: one cell spans this many vehicle lengths.
 NIGHT = .42  # Body brightness after dark. Lamps keep theirs.
-MILITARY = ("mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01")
+KINDS = dict(mbt_01="armor", ifv_01="mechanized", spg_01="artillery", aa_01="air_defense", recon_01="recon")
+MILITARY = tuple(KINDS)
+SPEC = "assets/configs/vehicles/vehicle_family_spec_v1.json"
 
 
 def staging() -> Path:
@@ -75,6 +79,39 @@ def bake(family: str) -> dict:
     return meta
 
 
+def install(family: str, root: Path | None = None) -> dict:
+    """Copy accepted staged sheets into the game textures and pin them in the family spec."""
+    root = root or repo_root()
+    meta = json.loads((staging() / family / "atlas_meta.json").read_text(encoding="utf-8"))
+    grammar = f"assets/configs/vehicles/grammar/{family}.ron"
+    if hashlib.sha256((root / grammar).read_bytes()).hexdigest() != meta["grammar_sha256"]:
+        raise ValueError(f"{family} changed after its sheets were baked. Bake and review them again.")
+    folder = f"assets/textures/vehicles/{family}"
+    for row in meta["sheets"]:
+        if hashlib.sha256((staging() / family / row["file"]).read_bytes()).hexdigest() != row["sha256"]:
+            raise ValueError(f"{row['file']} is not the sheet that was reviewed.")
+    (root / folder).mkdir(parents=True, exist_ok=True)
+    sheets = []
+    for row in meta["sheets"]:
+        shutil.copyfile(staging() / family / row["file"], root / folder / row["file"])
+        sheets.append(dict(variant=row["variant"], load=row["load"], lighting=row["lighting"],
+                           path=f"{folder}/{row['file']}", sha256=row["sha256"], status="baked", engine_catalog=True))
+    entry = dict(family_id=family, kind=KINDS[family], grid=meta["grid"], atlas_meta=f"{folder}/atlas_meta.json",
+                 bake=dict(source=meta["bake_source"], grammar=grammar, grammar_sha256=meta["grammar_sha256"],
+                           seed=meta["seed"], size_vs_grammar=meta["size_vs_grammar"]),
+                 sheets=sheets,
+                 engine_reuse=[dict(load="full", lighting=v, reuses_variant=f"empty_{v}") for v in ("midday", "night")])
+    path = root / SPEC
+    spec = json.loads(path.read_text(encoding="utf-8"))
+    rows = spec["families"]
+    at = next((i for i, row in enumerate(rows) if row["family_id"] == family), len(rows))
+    rows[at:at + 1] = [entry]
+    path.write_text(json.dumps(spec, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    return entry
+
+
 if __name__ == "__main__":
-    for name in sys.argv[1:] or MILITARY:
-        print(name, [row["sha256"][:12] for row in bake(name)["sheets"]])
+    names = [a for a in sys.argv[1:] if a != "--install"] or MILITARY
+    for name in names:
+        rows = (install if "--install" in sys.argv else bake)(name)["sheets"]
+        print(name, [row["sha256"][:12] for row in rows])

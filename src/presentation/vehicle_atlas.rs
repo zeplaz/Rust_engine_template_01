@@ -305,11 +305,9 @@ mod tests {
             civ.sheets.iter().all(|s| s.path.contains("civ_truck_01")),
             "civ sheets must be own-art paths"
         );
-        if let Some(mbt) = file.families.iter().find(|f| f.id == "mbt_01") {
-            assert!(
-                mbt.sheets.iter().any(|s| !s.path.contains("mbt_01")),
-                "mbt stand-in paths should not claim own art"
-            );
+        for id in ["mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"] {
+            let fam = file.families.iter().find(|f| f.id == id).unwrap_or_else(|| panic!("{id} missing"));
+            assert!(fam.sheets.iter().all(|s| s.path.contains(id)), "{id} must draw its own sheets");
         }
     }
 

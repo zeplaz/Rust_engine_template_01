@@ -78,7 +78,7 @@ def test_clicking_a_part_selects_it(page):
     assert page.part == "cab"
 
 
-def test_all_six_truck_sheets_open_and_borrowed_art_is_named(page):
+def test_all_six_truck_sheets_open_and_reused_sheets_are_named(page):
     page.view.set("Sprite sheets")
     page.show_view()
     assert len(page.rows) == 6
@@ -86,7 +86,7 @@ def test_all_six_truck_sheets_open_and_borrowed_art_is_named(page):
         page.sheet_box.current(i)
         page.draw()
         assert page.photos and "cannot" not in page.note.cget("text")
-    assert "no art of its own" in ve.sheets("mbt_01")[0]["note"]
+    assert "empty midday, loaded midday" in ve.sheets("mbt_01")[0]["note"]
 
 
 def test_a_broken_sheet_list_or_vehicle_file_is_shown(page, garage, monkeypatch, tmp_path):  # noqa: F811

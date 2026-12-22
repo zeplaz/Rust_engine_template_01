@@ -158,6 +158,18 @@ fn stance_tint(slot: u8, stance: Stance) -> Color {
     Color::srgba(mix(0), mix(1), mix(2), alpha)
 }
 
+/// Sheets are drawn dark (olive hulls, darker still at night) and a sprite colour multiplies them,
+/// so the plain faction colour came out almost black. This lifts it back. Olive paint swallows blue
+/// most and green least, so each channel gets its own lift, or blue factions stay dark.
+fn sheet_tint(color: Color, lighting: VehicleLightingKey) -> Color {
+    let [r, g, b] = match lighting {
+        VehicleLightingKey::Midday => [10.0, 8.0, 15.0],
+        VehicleLightingKey::Night => [18.0, 19.0, 34.0],
+    };
+    let c = color.to_linear();
+    Color::linear_rgba(c.red * r, c.green * g, c.blue * b, c.alpha)
+}
+
 /// Family each kind's member bodies stand for; `None` is a soldier figure (no vehicle).
 fn body_family(kind: UnitKind) -> Option<&'static str> {
     match kind {
@@ -317,6 +329,7 @@ pub fn sync_formation_presentation(
         };
         if let Some(f) = art {
             apply_vehicle_sprite(&mut fresh, &ctx.atlas, f, load, lighting, facing, size);
+            fresh.color = sheet_tint(fresh.color, lighting);
         }
 
         if let Some(&e) = index.by_member.get(&member_e) {
@@ -466,6 +479,35 @@ mod tests {
         }
         let own = atlas_with(&[("ural_01", true), ("mbt_01", true)]);
         assert_eq!(art_family(UnitKind::Armor, &own), Some("mbt_01"));
+    }
+
+    /// Every faction must be readable on the shipped sheets, day and night.
+    #[test]
+    fn faction_colour_survives_on_the_shipped_sheets() {
+        for id in ["mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"] {
+            for (name, lighting, floor) in [
+                ("midday", VehicleLightingKey::Midday, 0.35),
+                ("night", VehicleLightingKey::Night, 0.2),
+            ] {
+                let path = format!("assets/textures/vehicles/{id}/tile_map_{id}_empty_{name}.png");
+                let sheet = image::open(&path).unwrap_or_else(|e| panic!("{path}: {e}")).to_rgba8();
+                let (mut sum, mut n) = (Vec3::ZERO, 0.0_f32);
+                for p in sheet.pixels().step_by(7).filter(|p| p[3] > 200) {
+                    let c = Color::srgb_u8(p[0], p[1], p[2]).to_linear();
+                    sum += Vec3::new(c.red, c.green, c.blue);
+                    n += 1.0;
+                }
+                let mean = sum / n;
+                for slot in 0..16 {
+                    let flat = stance_tint(slot, Stance::Moving);
+                    let (tint, want) = (sheet_tint(flat, lighting).to_linear(), flat.to_linear());
+                    let drawn = (mean * Vec3::new(tint.red, tint.green, tint.blue)).max_element();
+                    let plain = want.red.max(want.green).max(want.blue);
+                    assert!(drawn >= plain * floor, "{id} {name} faction {slot}: {drawn:.3} of {plain:.3}");
+                    assert_eq!(tint.alpha, want.alpha);
+                }
+            }
+        }
     }
 
     #[test]

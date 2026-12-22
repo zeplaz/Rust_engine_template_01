@@ -183,12 +183,282 @@
           "reuses_variant": "default"
         }
       ]
+    },
+    {
+      "family_id": "mbt_01",
+      "kind": "armor",
+      "grid": {
+        "columns": 3,
+        "rows": 3,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": [
+          8
+        ]
+      },
+      "atlas_meta": "assets/textures/vehicles/mbt_01/atlas_meta.json",
+      "bake": {
+        "source": "vehicle_grammar_v1",
+        "grammar": "assets/configs/vehicles/grammar/mbt_01.ron",
+        "grammar_sha256": "e2f01cd9f579cc7570b0dce095edce8ed993ba4d751708942e80cb290c9273e7",
+        "seed": 12001,
+        "size_vs_grammar": 1.0
+      },
+      "sheets": [
+        {
+          "variant": "empty_midday",
+          "load": "empty",
+          "lighting": "midday",
+          "path": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png",
+          "sha256": "b444365ea638afa28e96da35021dce7bd39f17f4a6cf31bd9c58ca4740ac8640",
+          "status": "baked",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night",
+          "load": "empty",
+          "lighting": "night",
+          "path": "assets/textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png",
+          "sha256": "6b5b5c962e272a730126d8b3f1691f201ca937bca4a8b4e073957b0383b3d402",
+          "status": "baked",
+          "engine_catalog": true
+        }
+      ],
+      "engine_reuse": [
+        {
+          "load": "full",
+          "lighting": "midday",
+          "reuses_variant": "empty_midday"
+        },
+        {
+          "load": "full",
+          "lighting": "night",
+          "reuses_variant": "empty_night"
+        }
+      ]
+    },
+    {
+      "family_id": "ifv_01",
+      "kind": "mechanized",
+      "grid": {
+        "columns": 3,
+        "rows": 3,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": [
+          8
+        ]
+      },
+      "atlas_meta": "assets/textures/vehicles/ifv_01/atlas_meta.json",
+      "bake": {
+        "source": "vehicle_grammar_v1",
+        "grammar": "assets/configs/vehicles/grammar/ifv_01.ron",
+        "grammar_sha256": "0569ca888da911e5d6ae3587fec6a8ae63eb6174627e908f712fc7dc851c99b0",
+        "seed": 12002,
+        "size_vs_grammar": 1.0
+      },
+      "sheets": [
+        {
+          "variant": "empty_midday",
+          "load": "empty",
+          "lighting": "midday",
+          "path": "assets/textures/vehicles/ifv_01/tile_map_ifv_01_empty_midday.png",
+          "sha256": "d20a55402c67971dc503211f0be31f1960744b4f1ae83b7acb81b1b9f079ff75",
+          "status": "baked",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night",
+          "load": "empty",
+          "lighting": "night",
+          "path": "assets/textures/vehicles/ifv_01/tile_map_ifv_01_empty_night.png",
+          "sha256": "8ed81c759663b1c12006ce83ebe6b1adb0aa68dad28874aa0106210c0fff6803",
+          "status": "baked",
+          "engine_catalog": true
+        }
+      ],
+      "engine_reuse": [
+        {
+          "load": "full",
+          "lighting": "midday",
+          "reuses_variant": "empty_midday"
+        },
+        {
+          "load": "full",
+          "lighting": "night",
+          "reuses_variant": "empty_night"
+        }
+      ]
+    },
+    {
+      "family_id": "spg_01",
+      "kind": "artillery",
+      "grid": {
+        "columns": 3,
+        "rows": 3,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": [
+          8
+        ]
+      },
+      "atlas_meta": "assets/textures/vehicles/spg_01/atlas_meta.json",
+      "bake": {
+        "source": "vehicle_grammar_v1",
+        "grammar": "assets/configs/vehicles/grammar/spg_01.ron",
+        "grammar_sha256": "7042dd486c3015d37d90a85ac6d597c272ee27370368720b92d363d05394c7f9",
+        "seed": 12003,
+        "size_vs_grammar": 0.928
+      },
+      "sheets": [
+        {
+          "variant": "empty_midday",
+          "load": "empty",
+          "lighting": "midday",
+          "path": "assets/textures/vehicles/spg_01/tile_map_spg_01_empty_midday.png",
+          "sha256": "2fb01ec429084a53809086d102db6d8ad192f9f635a3a7432cf68711ece02ea4",
+          "status": "baked",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night",
+          "load": "empty",
+          "lighting": "night",
+          "path": "assets/textures/vehicles/spg_01/tile_map_spg_01_empty_night.png",
+          "sha256": "35e41b37609d38bf376fcc15750c188267386248faf73cac68df0673b22cb365",
+          "status": "baked",
+          "engine_catalog": true
+        }
+      ],
+      "engine_reuse": [
+        {
+          "load": "full",
+          "lighting": "midday",
+          "reuses_variant": "empty_midday"
+        },
+        {
+          "load": "full",
+          "lighting": "night",
+          "reuses_variant": "empty_night"
+        }
+      ]
+    },
+    {
+      "family_id": "aa_01",
+      "kind": "air_defense",
+      "grid": {
+        "columns": 3,
+        "rows": 3,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": [
+          8
+        ]
+      },
+      "atlas_meta": "assets/textures/vehicles/aa_01/atlas_meta.json",
+      "bake": {
+        "source": "vehicle_grammar_v1",
+        "grammar": "assets/configs/vehicles/grammar/aa_01.ron",
+        "grammar_sha256": "5966aad299da12ef7f1ea07597633dbcab94956ec4a1ffbab452453d70a27045",
+        "seed": 12004,
+        "size_vs_grammar": 1.0
+      },
+      "sheets": [
+        {
+          "variant": "empty_midday",
+          "load": "empty",
+          "lighting": "midday",
+          "path": "assets/textures/vehicles/aa_01/tile_map_aa_01_empty_midday.png",
+          "sha256": "cbbabe42502c949e180707629a17879c9e5e6ee0068af34d57402f06ee07300c",
+          "status": "baked",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night",
+          "load": "empty",
+          "lighting": "night",
+          "path": "assets/textures/vehicles/aa_01/tile_map_aa_01_empty_night.png",
+          "sha256": "20150e6d2b56b753156a347c14c161fbbfad88e0f7317ec2f14e7b2a57c00d0f",
+          "status": "baked",
+          "engine_catalog": true
+        }
+      ],
+      "engine_reuse": [
+        {
+          "load": "full",
+          "lighting": "midday",
+          "reuses_variant": "empty_midday"
+        },
+        {
+          "load": "full",
+          "lighting": "night",
+          "reuses_variant": "empty_night"
+        }
+      ]
+    },
+    {
+      "family_id": "recon_01",
+      "kind": "recon",
+      "grid": {
+        "columns": 3,
+        "rows": 3,
+        "tile_px": 512,
+        "facings": 8,
+        "cell_order": "row_major",
+        "unused_cells": [
+          8
+        ]
+      },
+      "atlas_meta": "assets/textures/vehicles/recon_01/atlas_meta.json",
+      "bake": {
+        "source": "vehicle_grammar_v1",
+        "grammar": "assets/configs/vehicles/grammar/recon_01.ron",
+        "grammar_sha256": "85952aca965ef2f0309ed2da0013aeae0c7427b4129ffe0956f36bbd2ac3dd7e",
+        "seed": 12005,
+        "size_vs_grammar": 1.0
+      },
+      "sheets": [
+        {
+          "variant": "empty_midday",
+          "load": "empty",
+          "lighting": "midday",
+          "path": "assets/textures/vehicles/recon_01/tile_map_recon_01_empty_midday.png",
+          "sha256": "4e57c937c37909c85a93a046c1cd1f96daf0ecd46baad50c6cc4486de86373e8",
+          "status": "baked",
+          "engine_catalog": true
+        },
+        {
+          "variant": "empty_night",
+          "load": "empty",
+          "lighting": "night",
+          "path": "assets/textures/vehicles/recon_01/tile_map_recon_01_empty_night.png",
+          "sha256": "b9296a1a354f43fb494842f9ab5fea877614bdca825730915614a24c7d88798e",
+          "status": "baked",
+          "engine_catalog": true
+        }
+      ],
+      "engine_reuse": [
+        {
+          "load": "full",
+          "lighting": "midday",
+          "reuses_variant": "empty_midday"
+        },
+        {
+          "load": "full",
+          "lighting": "night",
+          "reuses_variant": "empty_night"
+        }
+      ]
     }
   ],
   "gaps": [
     "ural_01 full_* sheets not authored; engine reuses empty sheets (load state invisible)",
     "bus_01 has one sheet; engine reuses it for full/night (no load or night read)",
     "no render seed recorded for legacy sheets; identity pinned by sha256 until re-bake",
-    "mbt_01, ifv_01, spg_01, aa_01, recon_01 are engine-catalog stand-ins (MP-6) that borrow ural_01 sheets; they get spec entries when their own art is baked"
+    "mbt_01, ifv_01, spg_01, aa_01, recon_01 have one load state; the turret is drawn into the hull and always points forward"
   ]
 }

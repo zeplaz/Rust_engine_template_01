@@ -52,6 +52,7 @@ VEHICLE_TAG_VOCAB: dict[str, tuple[str, str]] = {
     "glow_engine": ("Engine glow", "Night emission level the engine ships (about 3–4)."),
     "glow_strong": ("Strong glow · off-catalog", "Bright study sheet; kept in the spec, not shipped."),
     "status_authored": ("Authored", "Own sheet drawn for this state."),
+    "status_baked": ("Baked", "Drawn from the vehicle's own shape file."),
     "status_reused": ("Reused", "Copied from another sheet until this state is drawn."),
     "engine_on": ("In engine", "The engine catalog loads this sheet."),
     "engine_off": ("Studio only", "Pinned in the spec; the engine never loads it."),

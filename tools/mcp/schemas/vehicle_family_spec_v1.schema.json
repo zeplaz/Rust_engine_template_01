@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "vehicle_family_spec_v1.schema.json",
   "title": "VehicleFamilySpecV1",
-  "description": "PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1 V1 — authority for reused fleet sheets (civ_truck / ural / bus). Pins each sheet by sha256; records which engine sheets are reuse stand-ins.",
+  "description": "PLAN-ARTIST-STUDIO-VEHICLE-REFINE-v1 V1 — authority for fleet sheets: hand-made (civ_truck / ural / bus) and baked from the vehicle grammar (military, with a bake record). Pins each sheet by sha256; records which engine sheets are reuse stand-ins.",
   "type": "object",
   "required": [
     "schema_version",
@@ -41,7 +41,19 @@
         "required": ["family_id", "kind", "grid", "atlas_meta", "sheets"],
         "properties": {
           "family_id": { "type": "string", "pattern": "^[a-z0-9_]+$" },
-          "kind": { "enum": ["truck", "bus"] },
+          "kind": { "enum": ["truck", "bus", "armor", "mechanized", "artillery", "air_defense", "recon"] },
+          "bake": {
+            "type": "object",
+            "required": ["source", "grammar", "grammar_sha256", "seed", "size_vs_grammar"],
+            "properties": {
+              "source": { "const": "vehicle_grammar_v1" },
+              "grammar": { "type": "string", "minLength": 1 },
+              "grammar_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "seed": { "type": "integer" },
+              "size_vs_grammar": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+            },
+            "additionalProperties": false
+          },
           "grid": {
             "type": "object",
             "required": ["columns", "rows", "tile_px", "facings", "cell_order"],
@@ -69,7 +81,7 @@
                 "emission_level": { "type": "number", "minimum": 0 },
                 "path": { "type": "string", "minLength": 1 },
                 "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-                "status": { "enum": ["authored", "reused"] },
+                "status": { "enum": ["authored", "reused", "baked"] },
                 "engine_catalog": { "type": "boolean" },
                 "reuse_of": { "type": "string" }
               },

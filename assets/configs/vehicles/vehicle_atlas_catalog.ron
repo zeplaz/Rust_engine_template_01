@@ -48,7 +48,7 @@
         (load: "full", lighting: "night", path: "textures/vehicles/bus_01/tilemap_bus_01_alpha.png"),
       ],
     ),
-    // MP-6 placeholders — reuse ural_01 sheets until dedicated MCP military families bake (honest stand-in).
+    // U-5: baked from configs/vehicles/grammar by `rust_engine_mcp.vehicle_sheets`. One load state: full reuses empty.
     (
       id: "mbt_01",
       kind: "armor",
@@ -57,10 +57,10 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/mbt_01/tile_map_mbt_01_empty_night.png"),
       ],
     ),
     (
@@ -71,10 +71,10 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/ifv_01/tile_map_ifv_01_empty_night.png"),
       ],
     ),
     (
@@ -85,10 +85,10 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/spg_01/tile_map_spg_01_empty_night.png"),
       ],
     ),
     (
@@ -99,10 +99,10 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/aa_01/tile_map_aa_01_empty_night.png"),
       ],
     ),
     (
@@ -113,10 +113,10 @@
       tile_px: 512,
       facings: 8,
       sheets: [
-        (load: "empty", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "empty", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
-        (load: "full", lighting: "midday", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"),
-        (load: "full", lighting: "night", path: "textures/vehicles/ural_01/tile_map_ural_01_empty_night_e3.4.png"),
+        (load: "empty", lighting: "midday", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_midday.png"),
+        (load: "empty", lighting: "night", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_night.png"),
+        (load: "full", lighting: "midday", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_midday.png"),
+        (load: "full", lighting: "night", path: "textures/vehicles/recon_01/tile_map_recon_01_empty_night.png"),
       ],
     ),
   ],

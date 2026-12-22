@@ -32,6 +32,24 @@ from art_pipeline_suite.vehicle_workspace_panel import (  # noqa: E402
 )
 
 
+@pytest.fixture
+def borrowed(tmp_path, monkeypatch):
+    """A vehicle the game draws with the Ural's sheets. No shipped vehicle borrows art any more."""
+    from art_pipeline_suite import vehicle_families_panel as panel
+    from rust_engine_mcp.paths import repo_root
+    spec = load_vehicle_family_spec()
+    catalog = (repo_root() / spec["engine_catalog"]).read_text(encoding="utf-8")
+    ural = "textures/vehicles/ural_01/tile_map_ural_01_empty_midday.png"
+    row = f'(id: "loan_01", kind: "truck", columns: 3, rows: 3, tile_px: 512, facings: 8, sheets: [\n'
+    row += "".join(f'(load: "{a}", lighting: "{b}", path: "{ural}"),\n' for a in ("empty", "full") for b in ("midday", "night"))
+    at = catalog.rindex("  ],\n)")
+    (tmp_path / "catalog.ron").write_text(catalog[:at] + "    " + row + "]),\n" + catalog[at:], encoding="utf-8")
+    spec["engine_catalog"] = str(tmp_path / "catalog.ron")
+    (tmp_path / "spec.json").write_text(json.dumps(spec), encoding="utf-8")
+    monkeypatch.setattr(panel, "VEHICLE_SPEC_REL", tmp_path / "spec.json")
+    return "loan_01"
+
+
 def _rows() -> dict[str, dict]:
     return {r["family_id"]: r for r in vehicle_family_rows()}
 
@@ -46,8 +64,8 @@ def test_family_rows_merge_spec_catalog_and_disk():
     assert rows["ural_01"]["stage"] == "promoted_gaps"
     assert rows["ural_01"]["states_authored"] == 2
     assert rows["bus_01"]["stage"] == "promoted_gaps"
-    assert rows["mbt_01"]["stage"] == "stand_in"
-    assert rows["mbt_01"]["stand_in_of"] == "ural_01"
+    assert rows["mbt_01"]["stage"] == "promoted_gaps" and rows["mbt_01"]["stand_in_of"] is None
+    assert rows["mbt_01"]["states_authored"] == 2
     assert list(rows)[:3] == ["civ_truck_01", "ural_01", "bus_01"]  # spec order first
 
 
@@ -62,14 +80,20 @@ def test_parse_vehicle_catalog_prefixes_assets_and_skips_comments():
     assert cat == {"x_01": {"kind": "truck", "sheets": {("empty", "midday"): "assets/textures/vehicles/x_01/a.png"}}}
 
 
+def test_a_borrowing_vehicle_is_a_stand_in(borrowed):
+    row = _rows()[borrowed]
+    assert row["stage"] == "stand_in" and row["stand_in_of"] == "ural_01"
+    assert vehicle_dashboard_row()["stand_ins"] == 1
+
+
 def test_dashboard_row_counts_and_line():
     row = vehicle_dashboard_row()
-    assert row["own_art"] == 3
-    assert row["stand_ins"] == 5
-    assert row["states_total"] == 3 * len(ENGINE_STATES)
-    assert row["states_authored"] == 4 + 2 + 1
-    assert "3 families with own art" in row["line"]
-    assert "5 stand-ins" in row["line"]
+    assert row["own_art"] == 8
+    assert row["stand_ins"] == 0
+    assert row["states_total"] == 8 * len(ENGINE_STATES)
+    assert row["states_authored"] == 4 + 2 + 1 + 5 * 2
+    assert "8 families with own art" in row["line"]
+    assert "0 stand-ins" in row["line"]
 
 
 def test_job_status_legacy_when_no_job(tmp_path: Path):
@@ -156,8 +180,8 @@ def test_generation_history_ural_lineage():
     assert any(ln.startswith("Open gap: ural_01") for ln in lines)
 
 
-def test_generation_history_stand_in_has_no_provenance():
-    lines = vehicle_generation_history("mbt_01")
+def test_generation_history_stand_in_has_no_provenance(borrowed):
+    lines = vehicle_generation_history(borrowed)
     assert lines[-1].startswith("Not in the family spec")
 
 
@@ -178,8 +202,8 @@ def test_promotion_gaps_ural_warns_load_and_night():
     assert any("cargo load" in n for n in notes)
 
 
-def test_promotion_rejected_family_stand_in_is_blocked():
-    promo = vehicle_promotion_checks("mbt_01")
+def test_promotion_rejected_family_stand_in_is_blocked(borrowed):
+    promo = vehicle_promotion_checks(borrowed)
     by_id = {c["id"]: c["status"] for c in promo["checks"]}
     assert promo["verdict"] == "Blocked"
     assert by_id["in_spec"] == "fail" and by_id["own_art"] == "fail"
@@ -191,17 +215,17 @@ def test_promotion_rejected_family_stand_in_is_blocked():
 
 
 @pytest.mark.aps_gui
-def test_workspace_panel_renders_promotion_gate(gui_panel_host):
+def test_workspace_panel_renders_promotion_gate(borrowed, gui_panel_host):
     from art_pipeline_suite.state import SuiteState
     from art_pipeline_suite.vehicle_families_panel import VehicleFamiliesPanel
     from art_pipeline_suite.vehicle_workspace_panel import VehicleWorkspacePanel
 
     state = SuiteState()
     fams = VehicleFamiliesPanel(gui_panel_host, state=state)
-    assert "mbt_01" in fams._tree.get_children()
+    assert borrowed in fams._tree.get_children()
     assert "stand-ins" in fams._dashboard.get()
 
-    state.selected_vehicle_family_id = "mbt_01"
+    state.selected_vehicle_family_id = borrowed
     ws = VehicleWorkspacePanel(gui_panel_host, state=state)
     assert ws.last_promotion["verdict"] == "Blocked"
     assert "Blocked" in ws._title.get()

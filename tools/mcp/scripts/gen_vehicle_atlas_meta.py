@@ -42,6 +42,11 @@ FAMILIES = {
     },
 }
 
+# Baked from the vehicle grammar (rust_engine_mcp.vehicle_sheets). One load state each.
+for _fam in ("mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"):
+    _png = {v: f"{V}/{_fam}/tile_map_{_fam}_{v}.png" for v in ("empty_midday", "empty_night")}
+    FAMILIES[_fam] = {"tile_id": _fam, "columns": 3, "rows": 3, "default_png": _png["empty_midday"], "variants": _png}
+
 for fam, f in FAMILIES.items():
     cols, rows = f["columns"], f["rows"]
     lookups = []
