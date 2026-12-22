@@ -15,6 +15,25 @@ use crate::presentation::vehicle_grammar::{
     VehicleGrammarRegistryRes, VehicleMeshState,
 };
 
+/// What a run of boxes in a vehicle mesh belongs to. Anything not listed is the fixed hull.
+/// `left` is the vehicle's left when it faces +X (the -Z side).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MovingPart {
+    Wheel { axle: u32, left: bool },
+    Track { left: bool },
+    Turret,
+    Gun,
+}
+
+/// One moving part: its vertices in the shared mesh and the point it turns about.
+/// Four vertices and six indices make a quad, so the index run follows from the vertex run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MovingGroup {
+    pub part: MovingPart,
+    pub vertices: std::ops::Range<usize>,
+    pub pivot: Vec3,
+}
+
 /// CPU mesh produced by the grammar mesher (instancing-ready in U-2).
 #[derive(Clone, Debug)]
 pub struct VehicleVoxelMesh {
@@ -27,6 +46,8 @@ pub struct VehicleVoxelMesh {
     pub indices: Vec<u32>,
     /// Sockets active for this state (subset + grammar transforms).
     pub sockets: Vec<(SocketName, [f32; 3])>,
+    /// Parts that move on their own. At rest they make the plain mesh.
+    pub groups: Vec<MovingGroup>,
     pub ground_contact_y: f32,
     /// Stable hash of geometry + seed (same seed ⇒ same hash across runs).
     pub mesh_hash: u64,
@@ -36,6 +57,55 @@ impl VehicleVoxelMesh {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty()
+    }
+
+    #[must_use]
+    pub fn group(&self, part: MovingPart) -> Option<&MovingGroup> {
+        self.groups.iter().find(|g| g.part == part)
+    }
+
+    /// Where a point fixed to `part` goes with the turret turned `yaw` and the gun raised `pitch`
+    /// (radians). Positive yaw turns the nose to the left, positive pitch lifts the muzzle.
+    /// The gun turns with the turret. Hull and running gear stay put.
+    #[must_use]
+    pub fn part_pose(&self, part: MovingPart, yaw: f32, pitch: f32) -> Transform {
+        let about = |pivot: Vec3, turn: Quat| {
+            Transform::from_translation(pivot - turn * pivot).with_rotation(turn)
+        };
+        let turret = self
+            .group(MovingPart::Turret)
+            .map_or(Transform::IDENTITY, |g| about(g.pivot, Quat::from_rotation_y(yaw)));
+        match part {
+            MovingPart::Turret => turret,
+            MovingPart::Gun => self.group(MovingPart::Gun).map_or(turret, |g| {
+                turret * about(g.pivot, Quat::from_rotation_z(pitch))
+            }),
+            MovingPart::Wheel { .. } | MovingPart::Track { .. } => Transform::IDENTITY,
+        }
+    }
+
+    /// Vertex positions and normals with the turret and gun posed.
+    #[must_use]
+    pub fn posed(&self, yaw: f32, pitch: f32) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
+        let (mut positions, mut normals) = (self.positions.clone(), self.normals.clone());
+        for g in &self.groups {
+            let pose = self.part_pose(g.part, yaw, pitch);
+            if pose == Transform::IDENTITY {
+                continue;
+            }
+            for i in g.vertices.clone() {
+                positions[i] = pose.transform_point(Vec3::from_array(positions[i])).to_array();
+                normals[i] = (pose.rotation * Vec3::from_array(normals[i])).to_array();
+            }
+        }
+        (positions, normals)
+    }
+
+    /// The gun's muzzle with the turret and gun posed.
+    #[must_use]
+    pub fn muzzle(&self, yaw: f32, pitch: f32) -> Option<Vec3> {
+        let (_, at) = self.sockets.iter().find(|(n, _)| *n == SocketName::Muzzle)?;
+        Some(self.part_pose(MovingPart::Gun, yaw, pitch).transform_point(Vec3::from_array(*at)))
     }
 
     #[must_use]
@@ -69,9 +139,15 @@ struct MeshAccum {
     normals: Vec<[f32; 3]>,
     colors: Vec<[f32; 4]>,
     indices: Vec<u32>,
+    groups: Vec<MovingGroup>,
 }
 
 impl MeshAccum {
+    /// Record everything added since vertex `from` as one moving part.
+    fn moving(&mut self, part: MovingPart, from: usize, pivot: Vec3) {
+        self.groups.push(MovingGroup { part, vertices: from..self.positions.len(), pivot });
+    }
+
     fn solid_box(&mut self, center: Vec3, size: Vec3, color: [f32; 4], bend: f32) {
         let half = size * 0.5;
         let mut lo = center - half;
@@ -207,7 +283,9 @@ fn emit_wheels(
         for side in [-1.0_f32, 1.0] {
             let center = snap3(Vec3::new(x, y, side * w.track_width_m), res);
             let size = snap3(Vec3::new(radius * 1.4, w.diameter_m, radius * 0.7), res);
+            let from = accum.positions.len();
             accum.solid_box(center, size, color, bend * 0.5);
+            accum.moving(MovingPart::Wheel { axle: i, left: side < 0.0 }, from, center);
         }
     }
 }
@@ -227,6 +305,7 @@ fn emit_tracks(
     for side in [-1.0_f32, 1.0] {
         let center = snap3(Vec3::new(0.0, y, side * t.track_width_m), res);
         let size = snap3(Vec3::new(t.run_length_m, t.height_m, res.max(0.2)), res);
+        let from = accum.positions.len();
         accum.solid_box(center, size, color, bend * 0.4);
         let wheels = t.road_wheels.max(1);
         let span = t.run_length_m * 0.8;
@@ -245,6 +324,7 @@ fn emit_tracks(
             let ws = snap3(Vec3::splat(t.height_m * 0.55), res);
             accum.solid_box(wc, ws, color, 0.0);
         }
+        accum.moving(MovingPart::Track { left: side < 0.0 }, from, center);
     }
 }
 
@@ -356,7 +436,9 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
                     } else {
                         bend
                     };
+                    let from = accum.positions.len();
                     accum.solid_box(center, size, color, wreck_bend);
+                    accum.moving(MovingPart::Turret, from, Vec3::from_array(t.pivot_m));
                 }
             }
             PartId::Barrel => {
@@ -364,7 +446,9 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
                     let center = snap3(Vec3::from_array(b.center_m), res);
                     let size = snap3(Vec3::from_array(b.size_m).max(Vec3::splat(res * 0.5)), res);
                     let color = part_color(grammar, b.color_slot, palette);
+                    let from = accum.positions.len();
                     accum.solid_box(center, size, color, bend * 0.3);
+                    accum.moving(MovingPart::Gun, from, Vec3::from_array(b.elevation_pivot_m));
                 }
             }
             PartId::Wheels => emit_wheels(&mut accum, grammar, res, bend, palette),
@@ -424,6 +508,7 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
         colors: accum.colors,
         indices: accum.indices,
         sockets,
+        groups: accum.groups,
         ground_contact_y: grammar.ground_contact_y,
         mesh_hash,
     }
@@ -596,6 +681,69 @@ mod tests {
                 let tip = own().map(|(p, _)| s * p[0]).fold(0.0_f32, f32::max);
                 assert!(tip > reach(s), "{id}: {tip} is hidden behind {}", reach(s));
             }
+        }
+    }
+
+    #[test]
+    fn moving_parts_follow_the_vehicle_file_and_never_overlap() {
+        let registry = load_vehicle_grammar_registry();
+        for id in REQUIRED_FAMILIES {
+            let g = registry.get(id).expect(id);
+            for state in VehicleMeshState::ALL {
+                let what = format!("{id}/{}", state.as_str());
+                let mesh = mesh_vehicle_state(g, state);
+                let mut owner = vec![false; mesh.positions.len()];
+                for group in &mesh.groups {
+                    assert!(!group.vertices.is_empty() && group.vertices.len() % 24 == 0, "{what}");
+                    for i in group.vertices.clone() {
+                        assert!(!std::mem::replace(&mut owner[i], true), "{what}: vertex {i} moves twice");
+                    }
+                }
+                assert!(owner.contains(&false), "{what} has no hull");
+                assert_eq!(mesh.posed(0.0, 0.0), (mesh.positions.clone(), mesh.normals.clone()), "{what}");
+                let has = |p| mesh.group(p).is_some();
+                let left = mesh.groups.iter().filter(|g| matches!(g.part,
+                    MovingPart::Wheel { left: true, .. } | MovingPart::Track { left: true })).count();
+                let right = mesh.groups.iter().filter(|g| matches!(g.part,
+                    MovingPart::Wheel { left: false, .. } | MovingPart::Track { left: false })).count();
+                assert_eq!(left, right, "{what}");
+                if state == VehicleMeshState::Empty {
+                    assert_eq!(has(MovingPart::Turret), g.turret.is_some(), "{what}");
+                    assert_eq!(has(MovingPart::Gun), g.barrel.is_some(), "{what}");
+                    assert_eq!(has(MovingPart::Track { left: true }), g.tracks.is_some(), "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_turned_turret_carries_its_gun_and_leaves_the_hull() {
+        let registry = load_vehicle_grammar_registry();
+        for id in ["mbt_01", "ifv_01", "spg_01", "aa_01", "recon_01"] {
+            let mesh = mesh_vehicle_state(registry.get(id).expect(id), VehicleMeshState::Empty);
+            let turret = mesh.group(MovingPart::Turret).expect(id);
+            let gun = mesh.group(MovingPart::Gun).expect(id);
+            let rest = mesh.muzzle(0.0, 0.0).expect(id);
+
+            // A quarter turn left points the gun along -Z at the same reach and height.
+            let quarter = std::f32::consts::FRAC_PI_2;
+            let (positions, normals) = mesh.posed(quarter, 0.0);
+            let reach = rest.x - turret.pivot.x;
+            let side = mesh.muzzle(quarter, 0.0).expect(id);
+            assert!(side.distance(Vec3::new(turret.pivot.x, rest.y, turret.pivot.z - reach)) < 1e-3, "{id}: {side}");
+            let tip = gun.vertices.clone().map(|i| positions[i][2]).fold(f32::MAX, f32::min);
+            assert!(tip < turret.pivot.z - reach * 0.8, "{id}: the gun stayed behind at {tip}");
+            for i in 0..positions.len() {
+                if !turret.vertices.contains(&i) && !gun.vertices.contains(&i) {
+                    assert_eq!(positions[i], mesh.positions[i], "{id}: the hull moved");
+                }
+                assert!((Vec3::from_array(normals[i]).length() - 1.0).abs() < 1e-3, "{id}");
+            }
+
+            // Raising the gun lifts the muzzle and leaves the turret alone.
+            let (raised, _) = mesh.posed(0.0, 0.3);
+            assert!(mesh.muzzle(0.0, 0.3).expect(id).y > rest.y + 0.1, "{id}");
+            assert!(turret.vertices.clone().all(|i| raised[i] == mesh.positions[i]), "{id}");
         }
     }
 

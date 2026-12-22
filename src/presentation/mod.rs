@@ -35,7 +35,7 @@ pub use vehicle_atlas::{
 pub use vehicle_grammar::{
     VehicleGrammar, VehicleGrammarRegistry, VehicleGrammarRegistryRes, VehicleMeshState,
 };
-pub use vehicle_voxel_mesher::{VehicleVoxelMesh, VehicleVoxelMeshCatalog};
+pub use vehicle_voxel_mesher::{MovingGroup, MovingPart, VehicleVoxelMesh, VehicleVoxelMeshCatalog};
 pub use site_operating::{
     load_share, operating_role, publish_site_operating_frame, resolve_operating_load,
     resolve_site_phase, resolve_site_visual_phase, OperatingRole, SiteOperatingFrame,

@@ -83,7 +83,7 @@ across the 3D mesh, voxel damage (DX / VD-8) and particle effects (fire plumes, 
 | **U-6** | **Artist Studio / Blender grammar pass**: `module_vehicle` MCP op reads the grammar + seed → stylized low-poly GLB, deterministic materials / weathering, `asset_glb` socket + bounds validation, promotion into the engine registry; drop-in replacement of the U-1 mesh per family (same sockets) | L | U-1 (headless Blender ready 12-01) | a promoted family renders from its GLB with identical sockets / ground contact; voxel fallback still works |
 
 Order: U-1 → U-2 → U-3 → U-4; U-5 any time after U-1 (in-engine capture first); U-6 after U-1. Drone / munition bodies (DR-8) reuse U-1 / U-2 (grammar families for airframes). DX-6 → U-4; DX-7 (per-unit damage
-volumes) stays parked.
+volumes) stays parked. Moving parts and part damage: [vehicle parts](plan_vehicle_parts_v1.md).
 
 ## 5. Operator decisions (2026-12-01)
 

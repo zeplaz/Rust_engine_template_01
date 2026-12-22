@@ -22,6 +22,7 @@ Bevy 0.20, Bevy UI only.
 | **#42** Physics at scale · [`plan_physics_scale_v1.md`](plan_physics_scale_v1.md) | **PARTIAL** | PH-0, PH-2, PH-8a and PH-8 landed. Finish PH-1 before PH-3/4 and WS-1. PH-6 remains. |
 | **#43** World scale · [`plan_world_scale_v2.md`](plan_world_scale_v2.md) | **PROPOSED** 12-01 | 400 / 3,000 / 10,000 km² max (revised 12-02): WS-0 **DONE** → WS-1 chunk-only terrain → WS-2 residency + paging → WS-3 lazy gen → WS-4 overview → WS-5 saves / WS-7 pathfinding → WS-6 paged render → WS-8 atmosphere → WS-9 stretch |
 | **#44** 3D units · [`plan_3d_units_v1.md`](plan_3d_units_v1.md) | **PROPOSED** 12-01 (decisions locked) | `vehicle_grammar_v1` → voxel mesher (U-1) → instancing for thousands (U-2) → member bodies (U-3) → socket states (U-4); targeted 2D bakes (U-5); Blender `module_vehicle` from the same grammar (U-6) |
+| Vehicle parts · [`plan_vehicle_parts_v1.md`](plan_vehicle_parts_v1.md) | **ADOPTED** 12-22 | Damaged parts change play. Moving parts and aim come first, then turrets on screen, part hits, effects and repair. |
 | **#45** Air defence · [`plan_air_defense_v1.md`](plan_air_defense_v1.md) | **CODE READY** | AD-9, AD-11 and AD-6/8 await capture and operator review. |
 | **#46** Drone & munition families · [`plan_drone_families_v1.md`](plan_drone_families_v1.md) | **PARTIAL** | DR-3 and DR-4 await evidence. Remaining planning order is DR-7, DR-5, DR-8, DR-6, DR-9. |
 | **#41** Play UI polish · [`plan_play_ui_polish_v1.md`](plan_play_ui_polish_v1.md) | **PARTIAL** | UI-7 day and night review at three widths. |

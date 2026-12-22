@@ -42,6 +42,9 @@ pub struct Formation {
     pub target: Option<IVec2>,
     /// In contact this combat step (set by the resolver).
     pub engaged: bool,
+    /// Tile of the enemy fired at this combat step (set by the resolver); `None` when not firing.
+    /// `target` is where the formation is going, this is where its guns point.
+    pub aim: Option<IVec2>,
     /// Fractional progress toward the next tile.
     pub move_progress: f32,
     /// Ordered to dig in (Fortify): it entrenches while holding still out of contact.
@@ -63,6 +66,7 @@ impl Formation {
             tile,
             target: None,
             engaged: false,
+            aim: None,
             move_progress: 0.0,
             fortify: false,
             dug_in: 0.0,

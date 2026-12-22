@@ -1553,6 +1553,32 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib si
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
 
+## [BAY-AXES] Check Studio mask and entrance coordinates — [DONE] 2026-12-22
+
+Focused Rust run: 85 passed, 0 failed (`power_lights` 20, `studio_package` 21, `studio_entrance` 13, `footprint_grid` 4, others 27). Result copied to APS-PROMO-MASK.
+
+- **Track:** C | **Wave:** 27 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
+- **Hard Constraints (Bevy 0.20):** Review only. No production, schedule, asset or schema edits. No capture for this check. Playcheck belongs to the parent after release of holds and a gameplay change.
+- **Acceptance & Verification Gate:** Compare tools/mcp/python/rust_engine_mcp/study_plan.py with src/construction/procedural/footprint_grid.rs. Return a four-rotation table for one asymmetric two-floor entrance, including exported cell index, floor/face row and roof row. Separate missing package, blocked span and missing door asset. Report whether an existing fixture supports the case. This is evidence only before PG-17. Return evidence and a nonzero focused test count to APS-PROMO-MASK.
+- **Evidence (2026-12-22):** Studio and engine axes agree. Case: an L-shaped lot of 8 × 5 bays, two floors, door at bay (1, 4) on the street side, run through the real Studio export. The mask is 25 × 9 pixels. The door cell is column 9. Its ground door is row 1 (`4 × 0 + 1`, blue), the window above is row 5 (`4 × 1 + 1`, red) and the roof lamp row is 8. Rotation changes neither column nor row, only the position from `StudioPackage::local_point`:
+
+| Site turn | Column | Door row | Upper row | Roof row | Tile | Bay centre (m) | Door faces |
+|---|---|---|---|---|---|---|---|
+| 0° | 9 | 1 | 5 | 8 | 0, 1 | 6, 30 | +y |
+| 90° | 9 | 1 | 5 | 8 | 0, 0 | 2, 6 | −x |
+| 180° | 9 | 1 | 5 | 8 | 1, 0 | 26, 2 | −y |
+| 270° | 9 | 1 | 5 | 8 | 1, 1 | 30, 26 | +x |
+
+- **Difference found:** `footprint_grid.rs` puts its street door on `y = 0` and calls that side South. The Studio's South (face 1) is the last row, `+y`. The two are mirrored in y, so grammar faces must not index a Studio mask. They do not today: the facade and the window lights read the package's own cells.
+- **Failure cases are separate:** no package means the engine draws proxy strips. A door too wide for its wall is listed in `entrance_review.blocked` (a span of 4 at this door is blocked, 3 fits). A missing door model gives `entrance_review.available = false` with no blocked bay.
+- **Fixture:** none covers this case. `window_masks_gate_on_supply_and_follow_rotation` turns one bay with one floor, on a square lot. The rotated positions above were computed from the engine's formula, not read from a Rust test.
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
 ## [ROADLAB-ACTIVE-VERIFY] Extend active closure regression with reopening and ledger controls — [DONE] 2026-12-22
 
 `road_lab_scale_active_closure_motion` drives 16 trucks through the scheduled planner: total cut, changed geometry held, identical reopen, and exact stock, reservation and inbound conservation. Current full library run: 3400 passed, 0 failed, 17 ignored (`debug_runs/batch3_test.log`). Live and visual layers stay on ROADLAB-SUFFIX-READ; city geography stays on ROADLAB-R3.
@@ -1618,4 +1644,49 @@ Evidence unavailable, as the gate allows. No capture holds one vehicle across a 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib presentation::truck_view::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+## [VPART-RULES] Decide what a damaged part does — [DONE] 2026-12-22
+
+The operator chose that part damage changes play. Contract: [adopted rules](../../../src/dev/plan_vehicle_parts_v1.md#adopted-rules). Work continues in VPART-HITS, VPART-EFFECTS, VPART-TRUCKS, VPART-LOOK and VPART-CARD.
+
+- **Track:** A | **Wave:** 64 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/combat/resolve.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/combat/resolve.rs`, `src/economy/logistics/orders/model.rs` → `pub fn resolve_step(`
+- **Hard Constraints (Bevy 0.20):** One writer per domain. Drawn shapes never decide hits. No worker implementation before adoption. [Plan](plan_vehicle_parts_v1.md).
+- **Acceptance & Verification Gate:** The decision names parts, effects, owners, repair, save default and how strength avoids double counting. It issues separate cards for formations, trucks, repair and the unit card.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [VPART-SPLIT] Give vehicles separate moving parts — [DONE] 2026-12-22
+
+`VehicleVoxelMesh::groups` lists the turret, the gun and each wheel or track by side, with pivots. `posed`, `part_pose` and `muzzle` turn them. At rest every family and state is the same mesh as before. Tests: `moving_parts_follow_the_vehicle_file_and_never_overlap`, `a_turned_turret_carries_its_gun_and_leaves_the_hull`. Nothing draws a turned turret yet (VPART-2D, VPART-3D). Rust `--lib` 3430 passed, 0 failed, 18 ignored.
+
+- **Track:** B | **Wave:** 64 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `src/presentation/vehicle_voxel_mesher.rs`, `src/presentation/vehicle_grammar`
+- **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
+- **Hard Constraints (Bevy 0.20):** Display only. No second vehicle format. Meshes stay shared per family. [Plan](plan_vehicle_parts_v1.md).
+- **Acceptance & Verification Gate:** The mesher returns hull, turret, gun and running gear with pivots from the vehicle file. At rest they join into the shape drawn today for every family and state. Turning the turret keeps the gun attached and moves the muzzle point. A vehicle without a turret returns no empty group.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_voxel_mesher
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## [VPART-AIM] Publish what each formation fires at — [DONE] 2026-12-22
+
+`Formation::aim` holds the tile fired at. `combat_resolve_system` is its only writer. It clears when firing stops or the enemy is destroyed. Test: `guns_point_at_the_enemy_fired_on_until_it_is_gone`. Artillery fire missions keep their own target and do not set it. Rust `--lib` 3430 passed, 0 failed, 18 ignored.
+
+- **Track:** B | **Wave:** 64 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/combat/resolve.rs` | **Edit Scope:** `src/combat/resolve.rs`, `src/combat/formation.rs`
+- **Contract / Entry Points:** `src/combat/resolve.rs` → `pub fn resolve_step(`
+- **Hard Constraints (Bevy 0.20):** The resolver is the only writer. No change to losses, morale or target choice. [Plan](plan_vehicle_parts_v1.md).
+- **Acceptance & Verification Gate:** The tile a formation fires at is readable after each combat step and clears when it stops firing or its target is destroyed. Existing combat results stay the same.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```

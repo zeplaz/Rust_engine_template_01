@@ -633,6 +633,7 @@ mod tests {
             colors: vec![[1.0, 0.0, 0.0, 1.0]; 3],
             indices: vec![0, 1, 2],
             sockets: vec![],
+            groups: vec![],
             ground_contact_y: 1.0,
             mesh_hash: 0,
         };
@@ -656,6 +657,7 @@ mod tests {
             colors: vec![[1.0, 0.0, 0.0, 1.0]; 3],
             indices: vec![0, 1, 2],
             sockets: vec![],
+            groups: vec![],
             ground_contact_y: 0.0,
             mesh_hash: 0,
         };

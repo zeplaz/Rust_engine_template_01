@@ -189,6 +189,12 @@ pub fn resolve_step(
     out
 }
 
+/// Where unit `i` points its guns after a step: at the enemy it fired on, unless that enemy is gone.
+fn aim_tile(i: usize, units: &[Combatant], outcomes: &[Outcome]) -> Option<IVec2> {
+    let j = outcomes[i].fired_at?;
+    (!outcomes[j].destroyed).then(|| units[j].tile)
+}
+
 /// Direction a broken formation falls back: away from the enemy that hit it.
 fn retreat_target(from: IVec2, threat: Option<IVec2>, slot: u8, tiles: f32) -> IVec2 {
     let d = threat.map_or(IVec2::new(if slot.is_multiple_of(2) { -1 } else { 1 }, 0), |t| from - t);
@@ -355,7 +361,7 @@ pub fn combat_resolve_system(
         &units,
         &outcomes,
     );
-    for ((e, u), o) in order.iter().zip(&units).zip(&outcomes) {
+    for (i, ((e, u), o)) in order.iter().zip(&units).zip(&outcomes).enumerate() {
         if o.destroyed {
             if let Ok(mut ec) = commands.get_entity(*e) {
                 ec.despawn();
@@ -375,6 +381,7 @@ pub fn combat_resolve_system(
         }
         f.morale = u.morale;
         f.engaged = o.engaged();
+        f.aim = aim_tile(i, &units, &outcomes);
         if u.posture != f.posture {
             f.posture = u.posture;
             if o.broke {
@@ -425,6 +432,25 @@ mod tests {
             ev.iter().any(|e| matches!(e, crate::combat::CombatEvent::Shot { .. })),
             "expected shot in {ev:?}"
         );
+    }
+
+    #[test]
+    fn guns_point_at_the_enemy_fired_on_until_it_is_gone() {
+        let b = FrontBalance::default();
+        let mut units = vec![
+            unit(1, 0, UnitKind::Armor, 0),
+            unit(2, 1, UnitKind::Infantry, 4),
+            unit(3, 0, UnitKind::Armor, 100_000),
+        ];
+        let o = resolve_step(&mut units, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
+        assert_eq!(aim_tile(0, &units, &o), Some(IVec2::new(4, 0)));
+        assert_eq!(aim_tile(1, &units, &o), Some(IVec2::ZERO));
+        assert_eq!(aim_tile(2, &units, &o), None, "nobody in range");
+
+        units[1].strength = b.combat.destroyed_strength * 0.5;
+        let o = resolve_step(&mut units, &Hostility::pair(0, 1), &b, &no_fort, 1.0);
+        assert!(o[0].fired_at.is_some() && o[1].destroyed);
+        assert_eq!(aim_tile(0, &units, &o), None, "the enemy is gone");
     }
 
     #[test]

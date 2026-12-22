@@ -92,7 +92,7 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 24](#wave-24) · Harness migration review · CS-6
 - [Wave 25](#wave-25) · Rebuild comparison · CS-7
 - [Wave 26](#wave-26) · [Architecture follow-ups](plan_astra_handoffs_v1.md) · CIVIC-FIT
-- [Wave 27](#wave-27) · Grid, clock, vehicle and Studio evidence · BAY-AXES, APS-STUDIO-PREVIEW
+- [Wave 27](#wave-27) · Grid, clock, vehicle and Studio evidence · APS-STUDIO-PREVIEW
 - [Wave 28](#wave-28) · Street lamps, delivery priority and Studio art requests · SL-LAMP, LOG-PRIO
 - [Wave 29](#wave-29) · [Third path](plan_program_sequence_v1.md#third-path--player-features-and-gameplay-needs): parity and early decisions · PAR-REV, GN-JAM
 - [Wave 30](#wave-30) · Command Studio single-player packages · CSP-PRICE, CSP-LIVE, CSP-SAVE, CSP-RIGHTS
@@ -121,6 +121,9 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 60](#wave-60) - STU-KIT-WORKSPACE
 - [Wave 62](#wave-62) - STU-VEH-EDITOR
 - [Wave 63](#wave-63) - STU-OLD-TABS
+- [Wave 65](#wave-65) - [Vehicle parts](plan_vehicle_parts_v1.md) on screen and hits: VPART-2D, VPART-3D, VPART-EDITOR, VPART-HITS
+- [Wave 66](#wave-66) - What lost parts do: VPART-EFFECTS, VPART-TRUCKS
+- [Wave 67](#wave-67) - Seeing lost parts: VPART-LOOK, VPART-CARD
 
 ## Wave 1
 
@@ -219,6 +222,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [APS-PROMO-MASK] Define the studio bay-mask adapter
 - **Track:** A | **Wave:** 1 | **Status:** [PARTIAL] | **Depends On:** None
 - **Decision (2026-12-17, adopted):** B slice BAY-MASK. PG-17 no longer blocks. A render asset loader validates artist_bays_v1 and all three maps once per catalog revision. Index by exported cell column and local row 4 × floor + face, with a separate roof row. Convert local +y toward street to footprint depth and rotate geometry once. power_lights selects the map, build_site samples it. Fall back to proxy strips for absent or invalid packages. Test four rotations, all power states and damage priority. Loader is in `StudioPackageBook`. Formal close waits on the SEI-3/SEI-4 night still.
+- **Axis check (2026-12-22):** BAY-AXES found Studio and engine masks agree at all four turns, rows `4 × floor + face` and the roof row included. `footprint_grid.rs` has its street side on the opposite edge, so grammar faces must not index a Studio mask. Focused Rust tests 85 passed.
 - **Resume when:** The SEI-4 plot still retakes the PG-17 night windows.
 - **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `src/render/pixel_world/power_lights.rs` → `fn build_site(` · `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
@@ -1498,7 +1502,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Evidence 2026-12-22:** Night draws white headlamps and red tail lamps at the grammar's points, outside the hull, on trucks and train engines in 3D. Wagons carry none. The load shows by day and night. The Studio preview matches through the shared fixture. Test: `night_lamps_show_outside_the_hull_of_every_powered_vehicle`.
 - **Fixed with it:** `facing_from_dir` counted anticlockwise from west while every sheet runs clockwise from north, so 2D trucks showed the wrong angle. Test: `facing_picks_the_cell_that_drives_that_way`.
 - **Design review:** Agency: none taken, display only. Room: lamps stay within 0.4 m of the hull. Readability: direction and night traffic read from the lamps. Trade-off: lamps are bright boxes and light nothing around them. Play check: a night convoy shows red going away and white coming on.
-- **Resume when:** an owner publishes damage per vehicle. Trucks have none today, so damaged, burning and wreck looks would be invented. Formation wrecks stay 2D until then.
+- **Resume when:** VPART-LOOK draws damaged, burning and wrecked vehicles from published part damage.
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `src/presentation`
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs`, `src/presentation/truck_view.rs`, `src/presentation/formation_view.rs` → `fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String>`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
@@ -1510,10 +1514,12 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [U-5] Bake selected 2D views
-- **Track:** B | **Wave:** 9 | **Status:** [REVIEW] | **Depends On:** APS-V1
-- **Evidence 2026-12-22:** `vehicle_sheets.py` bakes `mbt_01`, `ifv_01`, `spg_01`, `aa_01` and `recon_01` from the game's vehicle files: day and night, 8 angles, same bytes on every run. Each `atlas_meta.json` records grammar hash and seed. `test_vehicle_sheets` 6 passed. Staged only. Civilian art, the catalog and the family spec are unchanged.
+- **Track:** B | **Wave:** 9 | **Status:** [IN CODE] | **Depends On:** APS-V1
+- **Evidence 2026-12-22:** `vehicle_sheets.py` bakes `mbt_01`, `ifv_01`, `spg_01`, `aa_01` and `recon_01` from the game's vehicle files: day and night, 8 angles, same bytes on every run. Each `atlas_meta.json` records grammar hash and seed. `test_vehicle_sheets` 6 passed. Civilian art is unchanged.
 - **Found:** the `ifv_01` barrel sits inside its hull, and the `spg_01` turret barely rises above it. `spg_01` is drawn at 0.93 size so its barrel fits the cell.
-- **Resume when:** the operator accepts the [contact sheet](../../assets/staging/vehicle_sheets/contact_sheet.png). Then copy the sheets, name them in the catalog and spec, and drop the stand-in check in `catalog_ron_parses_and_lists_families`.
+- **Installed 2026-12-22:** operator accepted the sheets. The catalog and family spec name them, with grammar hash and seed (`vehicle_sheets --install`). Units on the 2D map draw them instead of plain boxes. The faction colour multiplies a sheet, which left them almost black, so `sheet_tint` lifts it. Tests: `faction_colour_survives_on_the_shipped_sheets`, `catalog_ron_parses_and_lists_families`, `test_vehicle_sheets` 8, `test_vehicle_family_spec` 9.
+- **Limits:** the turret always points forward until VPART-2D. A changed vehicle file fails `test_shipped_military_sheets_match_todays_vehicle_files` until its sheets are baked and reviewed again.
+- **Resume when:** a live look on the 2D map, day and night (OPS-WATCH).
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `assets/configs/vehicles`
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs`, `assets/configs/vehicles/vehicle_family_spec_v1.json` → `fn load_vehicle_grammar_from_path(path: &Path) -> Result<VehicleGrammar, String>`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
@@ -2604,6 +2610,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [DX-7] Per-unit damage volumes
 - **Track:** A | **Wave:** 19 | **Status:** [PARKED] | **Depends On:** None
 - **Hold (2026-12-17):** Leave damage on simulation aggregates. Require DX-6 and an adopted per-unit gameplay consequence before allocating volumes. Presentation bodies cannot determine hits.
+- **Reopened as (2026-12-22):** the operator asked for damageable parts. VPART-HITS and VPART-EFFECTS build them. Hits from drawn shapes stay on hold here.
 - **Subsystem Scope:** `src/presentation/formation_view.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/presentation/formation_view.rs` → `fn phase_for(f: &Formation) -> VisualActionPhase`
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. Identify one writer and readers before editing. No worker implementation. Wait for the stated gate. No global schedule or FlatBuffers edits.
@@ -2788,30 +2795,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ## Wave 27
 
 Independent checks for existing behavior. These cards do not authorize parent implementation.
-
-### [BAY-AXES] Check Studio mask and entrance coordinates
-- **Track:** C | **Wave:** 27 | **Status:** [PARTIAL] | **Depends On:** None
-- **Subsystem Scope:** `src/render/pixel_world/power_lights.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/render/pixel_world/power_lights.rs` → `pub fn building_light_from_flow(state: &BuildingPowerState) -> PowerLightState`
-- **Hard Constraints (Bevy 0.20):** Review only. No production, schedule, asset or schema edits. No capture for this check. Playcheck belongs to the parent after release of holds and a gameplay change.
-- **Acceptance & Verification Gate:** Compare tools/mcp/python/rust_engine_mcp/study_plan.py with src/construction/procedural/footprint_grid.rs. Return a four-rotation table for one asymmetric two-floor entrance, including exported cell index, floor/face row and roof row. Separate missing package, blocked span and missing door asset. Report whether an existing fixture supports the case. This is evidence only before PG-17. Return evidence and a nonzero focused test count to APS-PROMO-MASK.
-- **Evidence (2026-12-22):** Studio and engine axes agree. Case: an L-shaped lot of 8 × 5 bays, two floors, door at bay (1, 4) on the street side, run through the real Studio export. The mask is 25 × 9 pixels. The door cell is column 9. Its ground door is row 1 (`4 × 0 + 1`, blue), the window above is row 5 (`4 × 1 + 1`, red) and the roof lamp row is 8. Rotation changes neither column nor row, only the position from `StudioPackage::local_point`:
-
-| Site turn | Column | Door row | Upper row | Roof row | Tile | Bay centre (m) | Door faces |
-|---|---|---|---|---|---|---|---|
-| 0° | 9 | 1 | 5 | 8 | 0, 1 | 6, 30 | +y |
-| 90° | 9 | 1 | 5 | 8 | 0, 0 | 2, 6 | −x |
-| 180° | 9 | 1 | 5 | 8 | 1, 0 | 26, 2 | −y |
-| 270° | 9 | 1 | 5 | 8 | 1, 1 | 30, 26 | +x |
-
-- **Difference found:** `footprint_grid.rs` puts its street door on `y = 0` and calls that side South. The Studio's South (face 1) is the last row, `+y`. The two are mirrored in y, so grammar faces must not index a Studio mask. They do not today: the facade and the window lights read the package's own cells.
-- **Failure cases are separate:** no package means the engine draws proxy strips. A door too wide for its wall is listed in `entrance_review.blocked` (a span of 4 at this door is blocked, 3 fits). A missing door model gives `entrance_review.available = false` with no blocked bay.
-- **Fixture:** none covers this case. `window_masks_gate_on_supply_and_follow_rotation` turns one bay with one floor, on a square lot. The rotated positions above were computed from the engine's formula, not read from a Rust test.
-- **Resume when:** the focused Rust count is in. Then copy it to APS-PROMO-MASK and close.
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib power_lights::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
 
 ### [APS-STUDIO-PREVIEW] Preview damage, operating states and lights in the studio
 - **Track:** C | **Wave:** 27 | **Status:** [CODE READY] | **Depends On:** None
@@ -3439,4 +3422,108 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib equipment_kits
 powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_studio_navigation.py
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio
+```
+
+## Wave 65
+
+### [VPART-2D] Turn turrets on the 2D map
+- **Track:** B | **Wave:** 65 | **Status:** [OPEN] | **Depends On:** VPART-AIM
+- **Subsystem Scope:** `src/presentation/formation_view.rs` | **Edit Scope:** `src/presentation/formation_view.rs`, `src/presentation/vehicle_atlas.rs`, `tools/mcp/python/rust_engine_mcp/vehicle_sheets.py`
+- **Contract / Entry Points:** `src/presentation/formation_view.rs` → `pub fn sync_formation_presentation(`
+- **Hard Constraints (Bevy 0.20):** Display only. Turn rate uses sim time and stops on pause. New sheets need operator review before install. [Plan](plan_vehicle_parts_v1.md).
+- **Acceptance & Verification Gate:** Hull and turret bake apart from the same vehicle file and line up at all 64 heading and aim pairs. The turret follows the published aim and returns to the front without one. Day, night and all 16 faction colours stay readable.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib formation_view
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_sheets.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [VPART-3D] Draw military vehicles in 3D with moving turrets
+- **Track:** B | **Wave:** 65 | **Status:** [OPEN] | **Depends On:** VPART-SPLIT, VPART-AIM, U-3
+- **Subsystem Scope:** `src/render/pixel_world/roads.rs` | **Edit Scope:** `src/render/pixel_world`
+- **Contract / Entry Points:** `src/render/pixel_world/roads.rs` → `fn stamp_vehicle_voxel(`
+- **Hard Constraints (Bevy 0.20):** Reuse the vehicle mesh catalogue and the member order from `formation_view.rs`. No parallel extraction. Display never writes combat. [Plan](plan_vehicle_parts_v1.md).
+- **Acceptance & Verification Gate:** One body per living member with turret aim, gun recoil while firing and turning wheels. Far zoom keeps the symbol. The same members disappear in 2D and 3D. Frame time is measured with the thousands-of-vehicles scene.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [VPART-EDITOR] Pose moving parts in the Vehicles page
+- **Track:** C | **Wave:** 65 | **Status:** [OPEN] | **Depends On:** VPART-SPLIT
+- **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite/vehicle_editor.py`, `tools/mcp/python/rust_engine_mcp/vehicle_document.py`
+- **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs`, `tools/mcp/python/rust_engine_mcp/vehicle_document.py` → `pub fn mesh_vehicle_state(`
+- **Hard Constraints (Bevy 0.20):** The shared fixture holds the preview and the game to one shape. [Plan](plan_vehicle_parts_v1.md).
+- **Acceptance & Verification Gate:** Turn the turret and raise the gun in the preview. Move pivots with undo. The page warns when the gun passes through the hull, which `ifv_01` does today. Posing never changes the saved vehicle.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_voxel_mesher
+powershell -NoProfile -File tools/heavy.ps1 python -m pytest -q tools/mcp/python/tests/test_vehicle_editor.py
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [VPART-HITS] Spend formation losses on vehicle parts
+- **Track:** B | **Wave:** 65 | **Status:** [OPEN] | **Depends On:** VPART-AIM
+- **Subsystem Scope:** `src/combat/resolve.rs` | **Edit Scope:** `src/combat`, `assets/configs/combat/front_balance_v1.ron`
+- **Contract / Entry Points:** `src/combat/resolve.rs` → `pub fn resolve_step(`
+- **Hard Constraints (Bevy 0.20):** The resolver is the only writer. Combat never reads the vehicle drawing files. No effect on speed or fire yet. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
+- **Acceptance & Verification Gate:** Each loss lands on a member and part picked by a seeded order. The same seed breaks the same parts. Strength, morale and outcomes stay exactly as before. A test checks every part named in the combat rules against that kind's vehicle file. Infantry have no parts.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 66
+
+### [VPART-EFFECTS] Make lost parts limit a formation
+- **Track:** B | **Wave:** 66 | **Status:** [OPEN] | **Depends On:** VPART-HITS
+- **Subsystem Scope:** `src/combat/formation.rs` | **Edit Scope:** `src/combat`
+- **Contract / Entry Points:** `src/combat/formation.rs`, `src/combat/resolve.rs` → `pub fn advance_formations_system(`
+- **Hard Constraints (Bevy 0.20):** The resolver writes part state, movement reads it. No damage scales fire twice. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
+- **Acceptance & Verification Gate:** Lost engine, tracks, turret and gun act as in the adopted rules. A stopped vehicle stays where it is and rejoins after repair. With no lost parts all combat numbers match today. Repair needs supply and no contact. Record balance before and after on DamFlood.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [VPART-TRUCKS] Let trucks lose an engine or tyres
+- **Track:** B | **Wave:** 66 | **Status:** [OPEN] | **Depends On:** VPART-HITS
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs`, `src/economy/logistics/orders/model.rs` → `pub fn tick(`
+- **Hard Constraints (Bevy 0.20):** The order simulation is the only writer. Its own small system turns each new detonation in `BlastCraterBook` into a hit request, as combat does. Older saves load undamaged. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
+- **Acceptance & Verification Gate:** A blast can stop or slow a truck. It keeps its load and claims, reports why, and moves to the verge where there is room. A depot repairs it. Save and load keep the damage. Cargo totals do not change.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::orders
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 67
+
+### [VPART-LOOK] Show lost parts on vehicles
+- **Track:** B | **Wave:** 67 | **Status:** [OPEN] | **Depends On:** VPART-EFFECTS, VPART-TRUCKS, VPART-SPLIT, VPART-3D
+- **Subsystem Scope:** `src/presentation/vehicle_voxel_mesher.rs` | **Edit Scope:** `src/presentation`, `src/render/pixel_world`
+- **Contract / Entry Points:** `src/presentation/vehicle_voxel_mesher.rs` → `pub fn mesh_vehicle_state(`
+- **Hard Constraints (Bevy 0.20):** Display only. Reuse the fire and smoke particles and the sockets. Closes the damaged, burning and wreck part of U-4. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
+- **Acceptance & Verification Gate:** Smoke marks the engine, a bare rim or thrown track the running gear, a stuck turret stops turning and a lost gun droops. Far zoom shows one damaged mark. Repair clears them. Simulation counts do not change.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib presentation::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [VPART-CARD] Name lost parts on the unit card
+- **Track:** C | **Wave:** 67 | **Status:** [OPEN] | **Depends On:** VPART-EFFECTS, VPART-TRUCKS
+- **Subsystem Scope:** `src/gui/hud/vehicle_info_card.rs` | **Edit Scope:** `src/gui`
+- **Contract / Entry Points:** `src/gui/hud/vehicle_info_card.rs` → `pub fn vehicle_card_lines(`
+- **Hard Constraints (Bevy 0.20):** UI reads a published snapshot and never writes back. Player words only. [Rules](plan_vehicle_parts_v1.md#adopted-rules).
+- **Acceptance & Verification Gate:** The truck card and the selected formation name each lost part, what it prevents and what repairs it. Text fits at 1280 × 720.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_info_card
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
