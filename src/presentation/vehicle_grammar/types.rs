@@ -25,16 +25,20 @@ pub enum VehicleMeshState {
     Empty,
     Full,
     Night,
+    /// Night rule plus whatever the full rule adds. Derived, so the RON has no key for it.
+    #[serde(skip_deserializing)]
+    NightFull,
     Damaged,
     Burning,
     Wreck,
 }
 
 impl VehicleMeshState {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Empty,
         Self::Full,
         Self::Night,
+        Self::NightFull,
         Self::Damaged,
         Self::Burning,
         Self::Wreck,
@@ -46,6 +50,7 @@ impl VehicleMeshState {
             Self::Empty => "empty",
             Self::Full => "full",
             Self::Night => "night",
+            Self::NightFull => "night_full",
             Self::Damaged => "damaged",
             Self::Burning => "burning",
             Self::Wreck => "wreck",
@@ -237,7 +242,7 @@ impl StateRules {
         match state {
             VehicleMeshState::Empty => &self.empty,
             VehicleMeshState::Full => &self.full,
-            VehicleMeshState::Night => &self.night,
+            VehicleMeshState::Night | VehicleMeshState::NightFull => &self.night,
             VehicleMeshState::Damaged => &self.damaged,
             VehicleMeshState::Burning => &self.burning,
             VehicleMeshState::Wreck => &self.wreck,

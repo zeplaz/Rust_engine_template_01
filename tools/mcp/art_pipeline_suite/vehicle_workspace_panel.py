@@ -398,7 +398,11 @@ class VehicleWorkspacePanel(ttk.Frame):
         if not family_id:
             self._title.set("No family selected — pick one in Families.")
             return
-        row = next((r for r in vehicle_family_rows() if r["family_id"] == family_id), None)
+        try:
+            row = next((r for r in vehicle_family_rows() if r["family_id"] == family_id), None)
+        except ValueError as err:
+            self._title.set(str(err))
+            return
         if row is None:
             self._title.set(f"{family_id} — not found on disk, in the spec or in the engine catalog")
             return

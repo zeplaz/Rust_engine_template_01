@@ -59,10 +59,15 @@ SILHOUETTE_SPREAD_WARN = 3.0
 
 def load_vehicle_family_spec(*, repo: Path | None = None) -> dict[str, Any] | None:
     path = (repo or repo_root()) / VEHICLE_SPEC_REL
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    if not path.is_file():
         return None
+    try:
+        spec = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(spec["families"], list):
+            raise ValueError("families is not a list")
+        return spec
+    except (KeyError, TypeError, ValueError) as err:
+        raise ValueError(f"{path.name} cannot be read: {err}") from err
 
 
 def parse_vehicle_catalog(text: str) -> dict[str, dict[str, Any]]:
@@ -476,8 +481,12 @@ class VehicleFamiliesPanel(ttk.Frame):
         self.refresh()
 
     def refresh(self) -> None:
-        self._families = vehicle_family_rows()
-        self._dashboard.set(vehicle_dashboard_row(self._families)["line"])
+        try:
+            self._families = vehicle_family_rows()
+            self._dashboard.set(vehicle_dashboard_row(self._families)["line"])
+        except ValueError as err:
+            self._families = []
+            self._dashboard.set(str(err))
         for iid in self._tree.get_children():
             self._tree.delete(iid)
         for fam in self._families:

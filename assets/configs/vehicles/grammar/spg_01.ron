@@ -20,8 +20,8 @@
     voxel_resolution_m: 0.25,
     sockets: [
         (name: muzzle, translation_m: (5.100, 1.645, 0.000)),
-        (name: headlights, translation_m: (-3.375, 0.850, 0.000)),
-        (name: taillights, translation_m: (3.375, 0.750, 0.000)),
+        (name: headlights, translation_m: (3.375, 0.850, 0.000)),
+        (name: taillights, translation_m: (-3.375, 0.750, 0.000)),
         (name: fire_plume, translation_m: (0.000, 2.660, 0.000)),
         (name: smoke_exhaust, translation_m: (-1.125, 1.960, 1.280)),
         (name: wreck_pivot, translation_m: (0.000, 0.700, 0.000)),

@@ -190,7 +190,7 @@ class DesignLab(tk.Frame):
         # Catalogue administration is distinct from linking a draft to a role.
         self.nav_labels = {"Library": "Designs", "Game buildings": "Catalogue admin"}
         self.nav_commands = {}
-        for title, fn in (("Library",self.library),("Create",self.editor),("Equipment kits",self.equipment_kits),("Materials",self.materials),
+        for title, fn in (("Library",self.library),("Create",self.editor),("Equipment kits",self.equipment_kits),("Vehicles",self.vehicles),("Materials",self.materials),
                           ("Street lamps",self.street_lamps),
                           ("Game buildings",self.game_buildings),("Toolboxes",self.toolboxes)):
             item = button(header,self.nav_labels.get(title,title),fn)
@@ -2778,6 +2778,10 @@ class DesignLab(tk.Frame):
         from .material_workspace import open_materials
         open_materials(self, pid)
 
+    def vehicles(self, family=None):
+        from .vehicle_editor import open_vehicles
+        open_vehicles(self, family)
+
     def commit_page(self, study):
         """One undo step on the building draft for a change made from another Studio page."""
         if self.kind != "Building":
@@ -2902,9 +2906,9 @@ class DesignLab(tk.Frame):
             messagebox.showinfo("Export in progress","Wait for the package to finish writing.",parent=self)
             return False
         self.flush()
-        from . import kit_workspace, material_workspace
+        from . import kit_workspace, material_workspace, vehicle_editor
         return (all(self.confirm_replace(kind) for kind in FLOW) and kit_workspace.confirm_leave(self)
-                and material_workspace.confirm_leave(self))
+                and material_workspace.confirm_leave(self) and vehicle_editor.confirm_leave(self))
 
     def activate(self,kind,study,path,name):
         self.drafts[kind] = self.saved[kind] = study

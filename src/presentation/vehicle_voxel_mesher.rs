@@ -289,8 +289,15 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
         }
     }
 
+    let loaded: &[PartId] = if matches!(state, VehicleMeshState::NightFull) {
+        &grammar.state_rules.full.parts
+    } else {
+        &[]
+    };
+    let added = loaded.iter().filter(|part| !rule.parts.contains(part));
+
     let mut accum = MeshAccum::default();
-    for part in &rule.parts {
+    for part in rule.parts.iter().chain(added) {
         if drop.contains(part) {
             continue;
         }
@@ -478,6 +485,52 @@ mod tests {
                 assert!(!mesh.is_empty(), "{id}/{} empty", state.as_str());
                 assert!(mesh.mesh_hash != 0 || mesh.positions.len() < 4);
             }
+        }
+    }
+
+    /// Artist Studio previews vehicles with its own copy of this mesher (`vehicle_document.py`).
+    /// `test_vehicle_document.py` holds that copy to the same file.
+    #[test]
+    fn studio_vehicles_mesh_like_the_studio_preview() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tools/mcp/python/tests/fixtures/vehicle_mesh_v1.json");
+        let text = std::fs::read_to_string(path).expect("fixture");
+        let fixture: serde_json::Value = serde_json::from_str(&text).expect("fixture json");
+        let close = |got: [f32; 3], want: &serde_json::Value, what: &str| {
+            for (axis, value) in got.iter().enumerate() {
+                let want = want[axis].as_f64().expect("number") as f32;
+                assert!((value - want).abs() < 2e-3, "{what}[{axis}]: {value} is not {want}");
+            }
+        };
+        for row in fixture["vehicles"].as_array().expect("vehicles") {
+            let g: VehicleGrammar = ron::from_str(row["ron"].as_str().expect("ron")).expect("loads");
+            crate::presentation::vehicle_grammar::validate_vehicle_grammar(&g).expect("valid");
+            for state in VehicleMeshState::ALL {
+                let what = format!("{} {}", g.family_id, state.as_str());
+                let want = &row["states"][state.as_str()];
+                let mesh = mesh_vehicle_state(&g, state);
+                assert_eq!(mesh.positions.len() as u64, want["quads"].as_u64().expect("quads") * 4, "{what}");
+                let n = mesh.positions.len() as f32;
+                let fold = |start: f32, f: fn(f32, f32) -> f32| {
+                    [0, 1, 2].map(|a| mesh.positions.iter().map(|p| p[a]).fold(start, f))
+                };
+                close(fold(f32::MAX, f32::min), &want["low"], &format!("{what} low"));
+                close(fold(f32::MIN, f32::max), &want["high"], &format!("{what} high"));
+                close(fold(0.0, |a, b| a + b).map(|v| v / n), &want["mean"], &format!("{what} mean"));
+                let colour = [0, 1, 2].map(|a| mesh.colors.iter().map(|c| c[a]).sum::<f32>() / n);
+                close(colour, &want["colour"], &format!("{what} colour"));
+            }
+        }
+    }
+
+    #[test]
+    fn night_keeps_the_load_of_a_full_vehicle() {
+        let registry = load_vehicle_grammar_registry();
+        for id in ["civ_truck_01", "ural_01", "bus_01", "train_wagon_01"] {
+            let g = registry.get(id).expect(id);
+            let count = |state| mesh_vehicle_state(g, state).positions.len();
+            assert!(count(VehicleMeshState::NightFull) > count(VehicleMeshState::Night), "{id}");
+            assert_eq!(count(VehicleMeshState::NightFull), count(VehicleMeshState::Full), "{id}");
         }
     }
 

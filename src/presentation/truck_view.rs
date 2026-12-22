@@ -205,12 +205,11 @@ fn load_key(phase: &VehiclePhase) -> VehicleLoadKey {
 }
 
 fn voxel_mesh_state(load: VehicleLoadKey, lighting: VehicleLightingKey) -> super::VehicleMeshState {
-    match lighting {
-        VehicleLightingKey::Night => super::VehicleMeshState::Night,
-        VehicleLightingKey::Midday => match load {
-            VehicleLoadKey::Full => super::VehicleMeshState::Full,
-            VehicleLoadKey::Empty => super::VehicleMeshState::Empty,
-        },
+    match (lighting, load) {
+        (VehicleLightingKey::Night, VehicleLoadKey::Full) => super::VehicleMeshState::NightFull,
+        (VehicleLightingKey::Night, VehicleLoadKey::Empty) => super::VehicleMeshState::Night,
+        (VehicleLightingKey::Midday, VehicleLoadKey::Full) => super::VehicleMeshState::Full,
+        (VehicleLightingKey::Midday, VehicleLoadKey::Empty) => super::VehicleMeshState::Empty,
     }
 }
 

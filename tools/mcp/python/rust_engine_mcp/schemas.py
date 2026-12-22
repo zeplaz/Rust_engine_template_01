@@ -61,6 +61,11 @@ def validate_vehicle_grammar(data: dict[str, Any]) -> None:
     jsonschema.validate(instance=data, schema=_load_schema("vehicle_grammar_v1.schema.json"))
 
 
+def vehicle_grammar_errors(data: dict[str, Any]) -> list:
+    """Every schema error, for editors that show them all."""
+    return list(jsonschema.Draft202012Validator(_load_schema("vehicle_grammar_v1.schema.json")).iter_errors(data))
+
+
 def validate_assembly_snapshot(data: dict[str, Any]) -> None:
     snap = _load_schema("assembly_snapshot_v1.schema.json")
     node = _load_schema("assembly_graph_node_v1.schema.json")

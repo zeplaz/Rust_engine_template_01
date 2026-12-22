@@ -201,6 +201,19 @@ mod tests {
         }
     }
 
+    /// The renderer puts +X along the heading, so a cab or headlight behind the middle drives backwards.
+    #[test]
+    fn ship_grammars_face_forward() {
+        let registry = load_vehicle_grammar_registry();
+        for (id, g) in &registry.by_family {
+            let x = |name| g.socket(name).map_or(0.0, |s| s.translation_m[0]);
+            assert!(x(SocketName::Headlights) > 0.0, "{id} headlights");
+            assert!(x(SocketName::Taillights) < 0.0, "{id} taillights");
+            assert!(g.cab.as_ref().is_none_or(|c| c.center_m[0] > 0.0), "{id} cab");
+            assert!(g.barrel.as_ref().is_none_or(|b| b.center_m[0] > 0.0), "{id} barrel");
+        }
+    }
+
     #[test]
     fn required_sockets_present_on_all_families() {
         let registry = load_vehicle_grammar_registry();

@@ -16,6 +16,7 @@ from uuid import uuid4
 from . import equipment_variants as variants
 from . import process_kits as pk
 from .paths import repo_root
+from .undo_document import UndoDocument
 
 SCHEMA = "artist_kit_v1"
 MAX_HEIGHT_M = 120.0  # equipment_kits.rs valid_piece
@@ -67,20 +68,25 @@ def blank(family: str) -> dict:
         material=None, trim_material=None)
 
 
-class KitDocument:
+class KitDocument(UndoDocument):
     """One kit being edited. ``base`` is the published kit it came from, or None for a new kit."""
 
     def __init__(self, piece: dict, family: str, *, base: dict | None = None, name: str = "",
                  path: Path | None = None, saved: dict | None = None):
-        self.piece = deepcopy(piece)
+        super().__init__(piece)
         self.family = family
         self.base = deepcopy(base)
         self.name = name
         self.path = path
-        self._undo: list[dict] = []
-        self._redo: list[dict] = []
-        self._merge = None
         self._saved = (deepcopy(self.piece if saved is None else saved), name)
+
+    @property
+    def piece(self) -> dict:
+        return self.value
+
+    @piece.setter
+    def piece(self, piece: dict) -> None:
+        self.value = piece
 
     @classmethod
     def from_kit(cls, kits: dict, piece_id: str) -> "KitDocument":
@@ -93,45 +99,6 @@ class KitDocument:
         return cls(blank(family), family)
 
     # ---- edits ---------------------------------------------------------------------------
-
-    def change(self, mutate, *, merge=None) -> bool:
-        """Apply ``mutate(piece)`` as one undo step. Calls sharing ``merge`` extend one step."""
-        trial = deepcopy(self.piece)
-        mutate(trial)
-        if trial == self.piece:
-            return False
-        if merge is None or merge != self._merge:
-            self._undo.append(self.piece)
-        self._merge = merge
-        self._redo.clear()
-        self.piece = trial
-        return True
-
-    def seal(self) -> None:
-        """End a drag or typing run, so the next edit starts a new undo step."""
-        self._merge = None
-
-    def undo(self) -> bool:
-        return self._travel(self._undo, self._redo)
-
-    def redo(self) -> bool:
-        return self._travel(self._redo, self._undo)
-
-    def _travel(self, source, target) -> bool:
-        if not source:
-            return False
-        target.append(self.piece)
-        self.piece = source.pop()
-        self._merge = None
-        return True
-
-    @property
-    def can_undo(self) -> bool:
-        return bool(self._undo)
-
-    @property
-    def can_redo(self) -> bool:
-        return bool(self._redo)
 
     @property
     def dirty(self) -> bool:

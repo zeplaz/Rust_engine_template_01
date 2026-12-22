@@ -18,8 +18,8 @@
     voxel_resolution_m: 0.25,
     sockets: [
         (name: cargo_bed, translation_m: (0.000, 3.200, 0.000)),
-        (name: headlights, translation_m: (-6.720, 1.000, 0.000)),
-        (name: taillights, translation_m: (6.720, 1.000, 0.000)),
+        (name: headlights, translation_m: (6.720, 1.000, 0.000)),
+        (name: taillights, translation_m: (-6.720, 1.000, 0.000)),
         (name: fire_plume, translation_m: (0.000, 3.325, 0.000)),
         (name: smoke_exhaust, translation_m: (2.800, 3.150, 1.050)),
         (name: wreck_pivot, translation_m: (0.000, 0.800, 0.000)),

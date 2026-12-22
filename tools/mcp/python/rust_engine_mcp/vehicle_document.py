@@ -1,0 +1,504 @@
+"""An editable game vehicle: the grammar RON the engine loads, with undo, drafts and a preview mesh.
+
+``assets/configs/vehicles/grammar/<family>.ron`` is the only vehicle document (STU-VEH-CONTRACT). The
+engine reads it at start, so a published change shows after the game restarts. ``mesh`` mirrors
+``vehicle_voxel_mesher.rs mesh_vehicle_state``; both are held to one fixture by a test on each side.
+
+Vehicle frame: +X forward, +Y up, +Z right, metres, wheels on Y 0.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from . import ron_lite, schemas
+from .paths import repo_root
+from .undo_document import UndoDocument
+
+SCHEMA = "artist_vehicle_v1"
+BOXES = ("chassis", "cab", "bed_or_hull", "turret", "barrel")
+PARTS = (*BOXES, "wheels", "tracks")
+RULES = ("empty", "full", "night", "damaged", "burning", "wreck")
+STATES = ("empty", "full", "night", "night_full", "damaged", "burning", "wreck")
+COLOURS = ("body", "trim", "glass", "cargo", "charred")
+SLOTS = ("body", "trim", "glass", "cargo", "charred")
+_ORDER = ("schema_version", "family_id", "kind", "seed", "proportions", *PARTS, "ground_contact_y",
+          "voxel_resolution_m", "sockets", "livery", "state_rules")
+_QUOTED = {"family_id", "length_class", "width_class", "height_class", "camo_pattern_id"}
+_OPTIONAL = {"cab", "bed_or_hull", "turret", "barrel", "wheels", "tracks", "collapse_socket", "palette",
+             "rotation_deg"}
+_SHORT = {"ground_contact_y", "voxel_resolution_m", "faction_tint_mask"}
+_BLOCKS = {"proportions", "livery", "state_rules"}
+_COMMON_SOCKETS = ("headlights", "taillights", "fire_plume", "smoke_exhaust", "wreck_pivot", "antenna", "hatch")
+_KIND_SOCKET = dict(truck="cargo_bed", bus="cargo_bed", train_wagon="cargo_bed", armor="muzzle", ifv="muzzle",
+                    spg="muzzle", aa="muzzle", recon="muzzle")
+
+
+@dataclass(frozen=True)
+class Problem:
+    text: str
+    row: str = ""
+    blocks: bool = True
+
+
+def grammar_dir() -> Path:
+    return repo_root() / "assets/configs/vehicles/grammar"
+
+
+def drafts_root() -> Path:
+    return repo_root() / "assets/staging/artist_studio/VehicleShape"
+
+
+def families() -> list[str]:
+    return sorted(p.stem for p in grammar_dir().glob("*.ron"))
+
+
+# ---- RON -----------------------------------------------------------------------------------
+
+
+def _ron(value, key="") -> str:
+    if isinstance(value, dict):
+        text = "(" + ", ".join(f"{k}: {_ron(v, k)}" for k, v in value.items() if v is not None) + ")"
+    elif isinstance(value, (list, tuple)):
+        numbers = value and all(type(v) in (int, float) for v in value)
+        text = ("(%s)" if numbers else "[%s]") % ", ".join(_ron(v) for v in value)
+    elif isinstance(value, float):
+        text = repr(value) if key in _SHORT else f"{value + 0.0:.3f}"
+        text = "0.000" if text == "-0.000" else text
+    elif isinstance(value, str):
+        text = json.dumps(value) if key in _QUOTED else value
+    else:
+        text = str(value)
+    return f"Some({text})" if key in _OPTIONAL else text
+
+
+def to_ron(data: dict) -> str:
+    """The shipped file layout: one line per part, socket, colour and state."""
+    lines = ["("]
+    for key in _ORDER:
+        value = data.get(key)
+        if value is None:
+            continue
+        if key == "sockets":
+            lines += ["    sockets: [", *(f"        {_ron(row)}," for row in value), "    ],"]
+        elif key in _BLOCKS:
+            lines += [f"    {key}: (", *(f"        {k}: {_ron(v, k)}," for k, v in value.items()), "    ),"]
+        else:
+            lines.append(f"    {key}: {_ron(value, key)},")
+    return "\n".join([*lines, ")"]) + "\n"
+
+
+def parse(text: str) -> dict:
+    data = ron_lite.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("The vehicle file must hold one record.")
+    return data
+
+
+# ---- shape ---------------------------------------------------------------------------------
+
+_F = np.float32
+
+
+def _snap(value, res):
+    """Rust ``(v / res).round() * res`` in f32: halves round away from zero."""
+    q = np.asarray(value, _F) / _F(res)
+    return (np.sign(q) * np.floor(np.abs(q) + _F(.5))).astype(_F) * _F(res)
+
+
+def _colour(data, slot, palette):
+    livery = data["livery"]
+    if palette in ("charred", "scorch"):
+        r, g, b, *a = livery.get("charred") or [0, 0, 0, 0]
+        return [min(1, r * .7 + .15), min(1, g * .5), min(1, b * .4), *a] if palette == "scorch" else [r, g, b, *a]
+    if slot == "cargo":
+        return livery["cargo"] if any(livery.get("cargo") or ()) else livery["trim"]
+    if slot == "charred":
+        return livery["charred"] if any(livery.get("charred") or ()) else [.1, .09, .08, 1.0]
+    return livery["body" if slot == "faction" else slot]
+
+
+def _box(out, centre, size, colour, bend=0.0):
+    half = size * _F(.5)
+    lo, hi = centre - half, centre + half
+    if bend > 0:
+        hi[1] *= _F(1 - bend * .15)
+        lo[0] += _F(bend * .05) * size[0]
+    (x0, y0, z0), (x1, y1, z1) = lo, hi
+    c = np.array([(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1),
+                  (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)], _F)
+    for corners, normal in (((0, 1, 2, 3), (0, 1, 0)), ((7, 6, 5, 4), (0, -1, 0)), ((3, 2, 6, 7), (0, 0, 1)),
+                            ((1, 0, 4, 5), (0, 0, -1)), ((1, 5, 6, 2), (1, 0, 0)), ((0, 3, 7, 4), (-1, 0, 0))):
+        p = c[list(corners)]
+        if np.dot(np.cross(p[1] - p[0], p[2] - p[0]), normal) < 0:
+            p = p[[0, 3, 2, 1]]
+        out.append((p, normal, colour))
+
+
+def _socket(data, name):
+    return next((s["translation_m"] for s in data["sockets"] if s["name"] == name), None)
+
+
+def mesh(data: dict, state: str) -> list[tuple]:
+    """Quads ``(corners, normal, rgba, part)`` in the engine's order for one state."""
+    rules = data["state_rules"]
+    rule = rules["night" if state == "night_full" else state]
+    parts = list(rule["parts"])
+    if state == "night_full":
+        parts += [p for p in rules["full"]["parts"] if p not in parts]
+    drop = {*rule.get("drop_parts", ()), *(("turret", "barrel", "cab") if state == "wreck" else ())}
+    res = max(data["voxel_resolution_m"], .05)
+    bend = min(1.0, max(0.0, rule.get("bend_factor", 0.0)))
+    palette = rule.get("palette")
+    ground = data["ground_contact_y"]
+    out: list[tuple] = []
+    vec = lambda *v: np.array(v, _F)
+    for name in parts:
+        part = data.get(name)
+        if name in drop or (part is None and name != "cargo"):
+            continue
+        first = len(out)
+        if name == "cargo":
+            bed = _socket(data, "cargo_bed")
+            if bed:
+                p = data["proportions"]
+                _box(out, _snap(vec(*bed) + vec(0, .35, 0), res),
+                     _snap(vec(_F(p["length_m"]) * _F(.35), .7, _F(p["width_m"]) * _F(.7)), res),
+                     _colour(data, "cargo", palette))
+            out[first:] = [(*quad, name) for quad in out[first:]]
+            continue
+        colour = _colour(data, part.get("color_slot", "body"), palette)
+        if name in BOXES:
+            least = res * .5 if name == "barrel" else res
+            amount = (.45 if state == "wreck" else bend) if name == "turret" else bend * .3 if name == "barrel" else bend
+            _box(out, _snap(part["center_m"], res), _snap(np.maximum(vec(*part["size_m"]), _F(least)), res),
+                 colour, amount)
+        elif name == "wheels":
+            radius, gap = _F(part["diameter_m"]) * _F(.5), _F(part["axle_spacing_m"])
+            axles = max(1, part["count"] // 2)
+            start = -(gap * _F(axles - 1)) * _F(.5)
+            for i in range(axles):
+                for side in (-1, 1):
+                    _box(out, _snap(vec(start + gap * _F(i), _F(ground) + radius, side * _F(part["track_width_m"])), res),
+                         _snap(vec(radius * _F(1.4), part["diameter_m"], radius * _F(.7)), res), colour, bend * .5)
+        else:
+            run, tall = _F(part["run_length_m"]), _F(part["height_m"])
+            wheels = max(1, part["road_wheels"])
+            span = run * _F(.8)
+            step = span / _F(wheels - 1) if wheels > 1 else _F(0)
+            for side in (-1, 1):
+                z = side * _F(part["track_width_m"])
+                _box(out, _snap(vec(0, _F(ground) + tall * _F(.5), z), res), _snap(vec(run, tall, max(res, .2)), res),
+                     colour, bend * .4)
+                for i in range(wheels):
+                    _box(out, _snap(vec(-span * _F(.5) + step * _F(i), _F(ground) + tall * _F(.35), z), res),
+                         _snap(np.full(3, tall * _F(.55), _F), res), colour)
+        out[first:] = [(*quad, name) for quad in out[first:]]
+    pivot = _socket(data, "wreck_pivot")
+    if state == "wreck" and pivot:
+        for p, *_rest in out:
+            p[:, 1] = _F(ground) + (p[:, 1] - _F(ground)) * _F(.45) + _F((pivot[1] - ground) * .1)
+            p[:, 0] += (_F(pivot[0]) - p[:, 0]) * _F(.08)
+    return out
+
+
+# ---- document ------------------------------------------------------------------------------
+
+
+class VehicleDocument(UndoDocument):
+    def __init__(self, data: dict, *, source: str, draft: bool = False):
+        super().__init__(data)
+        self.family = data["family_id"]
+        self.source = source  # sha256 of the published file this work started from.
+        self.published = parse(self.path.read_text(encoding="utf-8")) if self.path.is_file() else {}
+        self._saved = json.dumps(self.value)
+        self.from_draft = draft
+
+    @property
+    def path(self) -> Path:
+        return grammar_dir() / f"{self.value['family_id']}.ron"
+
+    @property
+    def draft_path(self) -> Path:
+        return drafts_root() / f"{self.family}.json"
+
+    @classmethod
+    def open(cls, family: str) -> "VehicleDocument":
+        """The saved draft when there is one, else the game's file."""
+        path = grammar_dir() / f"{family}.ron"
+        draft = drafts_root() / f"{family}.json"
+        if draft.is_file():
+            raw = json.loads(draft.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict) or raw.get("schema") != SCHEMA or raw["vehicle"].get("family_id") != family:
+                raise ValueError(f"The draft of {family} is damaged: {draft.name}")
+            return cls(raw["vehicle"], source=raw["source"], draft=True)
+        text = path.read_bytes()
+        return cls(parse(text.decode("utf-8")), source=_sha(text))
+
+    @property
+    def dirty(self) -> bool:
+        return json.dumps(self.value) != self._saved
+
+    @property
+    def changed_elsewhere(self) -> bool:
+        """The game's file is no longer the one this work started from."""
+        return not self.path.is_file() or _sha(self.path.read_bytes()) != self.source
+
+    # ---- edits ---------------------------------------------------------------------------
+
+    def set_part(self, name: str, key: str, value, axis: int | None = None) -> bool:
+        def mutate(data):
+            if axis is None:
+                data[name][key] = value
+            else:
+                data[name][key][axis] = float(value)
+        return self.change(mutate)
+
+    def set_socket(self, name: str, axis: int, value: float) -> bool:
+        def mutate(data):
+            next(s for s in data["sockets"] if s["name"] == name)["translation_m"][axis] = float(value)
+        return self.change(mutate)
+
+    def set_value(self, group: str, key: str, value) -> bool:
+        return self.change(lambda data: data[group].__setitem__(key, value) if group else data.__setitem__(key, value))
+
+    def resize(self, key: str, metres: float) -> bool:
+        """Scale the whole vehicle along one axis: parts, running gear and attach points."""
+        if not metres > 0:
+            raise ValueError("Size must be above zero.")
+        axis = dict(length_m=0, height_m=1, width_m=2)[key]
+        scale = metres / self.value["proportions"][key]
+
+        def mutate(data):
+            data["proportions"][key] = float(metres)
+            for name in BOXES:
+                if part := data.get(name):
+                    for field in ("size_m", "center_m", "pivot_m", "elevation_pivot_m"):
+                        if field in part:
+                            part[field][axis] = round(part[field][axis] * scale, 3)
+            for socket in data["sockets"]:
+                socket["translation_m"][axis] = round(socket["translation_m"][axis] * scale, 3)
+            gear = {"length_m": (("wheels", "axle_spacing_m"), ("tracks", "run_length_m")),
+                    "width_m": (("wheels", "track_width_m"), ("tracks", "track_width_m")),
+                    "height_m": (("wheels", "diameter_m"), ("tracks", "height_m"))}[key]
+            for name, field in gear:
+                if data.get(name):
+                    data[name][field] = round(data[name][field] * scale, 3)
+        return self.change(mutate)
+
+    def add_part(self, name: str) -> bool:
+        if self.value.get(name) is not None:
+            raise ValueError("The vehicle already has this part.")
+        p = self.value["proportions"]
+        length, wide, tall = p["length_m"], p["width_m"], p["height_m"]
+        box = lambda size, centre, slot, **more: dict(
+            size_m=[round(v, 3) for v in size], center_m=[round(v, 3) for v in centre], **more, color_slot=slot)
+        new = {
+            "cab": lambda: box((length * .25, tall * .5, wide * .9), (length * .3, tall * .5, 0), "trim"),
+            "bed_or_hull": lambda: box((length * .55, tall * .4, wide * .85), (-length * .12, tall * .4, 0), "body"),
+            "turret": lambda: box((length * .2, tall * .3, wide * .5), (0, tall * .7, 0), "body",
+                                  pivot_m=[0.0, round(tall * .55, 3), 0.0]),
+            "barrel": lambda: box((length * .4, .22, .22), (length * .2, tall * .7, 0), "trim",
+                                  elevation_pivot_m=[0.0, round(tall * .7, 3), 0.0]),
+            "wheels": lambda: dict(count=4, diameter_m=.9, axle_spacing_m=round(length * .5, 3),
+                                   track_width_m=round(wide * .42, 3), color_slot="trim"),
+            "tracks": lambda: dict(run_length_m=round(length * .85, 3), road_wheels=6, height_m=.55,
+                                   track_width_m=round(wide * .48, 3), color_slot="trim"),
+        }[name]()
+
+        def mutate(data):
+            data[name] = new
+            for state, rule in data["state_rules"].items():
+                if name not in rule["parts"] and not (state == "wreck" and name in ("cab", "turret", "barrel")):
+                    rule["parts"].append(name)
+        return self.change(mutate)
+
+    def remove_part(self, name: str) -> bool:
+        if name == "chassis":
+            raise ValueError("Every vehicle keeps its chassis.")
+        return self.change(lambda data: data.__setitem__(name, None))
+
+    # ---- checks --------------------------------------------------------------------------
+
+    def problems(self) -> list[Problem]:
+        """What the engine or the format would refuse, then what would look wrong in the game."""
+        data, out = self.value, []
+        add = lambda text, row="", blocks=True: out.append(Problem(text, row, blocks))
+        clean = {k: v for k, v in data.items() if v is not None}
+        for error in sorted(schemas.vehicle_grammar_errors(clean), key=lambda e: list(map(str, e.absolute_path))):
+            where = [str(p) for p in error.absolute_path]
+            row = where[0] if where else ""
+            if row == "sockets" and len(where) > 1:
+                row = data["sockets"][int(where[1])]["name"]
+            add(f"{' '.join(where).replace('_', ' ')}: {error.message}", row)
+        if out:
+            return out
+        if not (data.get("wheels") or data.get("tracks")):
+            add("Add wheels or tracks, so the vehicle stands on the ground.")
+        have = {s["name"] for s in data["sockets"]}
+        for name in (*_COMMON_SOCKETS, _KIND_SOCKET.get(data["kind"])):
+            if name and name not in have:
+                add(f"The attach point {name.replace('_', ' ')} is missing.")
+        for name in BOXES:
+            if data.get(name) and min(data[name]["size_m"]) <= 0:
+                add(f"{label(name)} needs a size above zero.", name)
+        if out:
+            return out
+        front, back = _socket(data, "headlights")[0], _socket(data, "taillights")[0]
+        if not front > 0 > back:
+            add("Headlights go ahead of the middle and taillights behind it, or the vehicle drives backwards.",
+                "headlights" if front <= 0 else "taillights")
+        if data.get("cab") and data["cab"]["center_m"][0] < 0 and front > 0:
+            add("The cab is behind the middle.", "cab", False)
+        points = np.concatenate([q[0] for q in mesh(data, "empty")])
+        if abs(float(points[:, 1].min()) - data["ground_contact_y"]) > data["voxel_resolution_m"] * 1.5:
+            add("The lowest part does not touch the ground.", "wheels" if data.get("wheels") else "tracks")
+        real = points.max(0) - points.min(0)
+        for axis, key, name in ((0, "length_m", "long"), (2, "width_m", "wide")):
+            want = data["proportions"][key]
+            if abs(real[axis] - want) > max(.6, want * .15):
+                add(f"The parts are {real[axis]:.1f} m {name} and the vehicle's size says {want:g} m.", "", False)
+        return out
+
+    def changes(self) -> list[str]:
+        """What publishing would alter, in reading order."""
+        out = []
+
+        def walk(old, new, path):
+            if isinstance(old, dict) and isinstance(new, dict):
+                for key in dict.fromkeys((*old, *new)):
+                    walk(old.get(key), new.get(key), (*path, key))
+            elif old != new:
+                name = " ".join(label(p) if p in PARTS else p.replace("_m", "").replace("_", " ") for p in path)
+                show = lambda v: "none" if v is None else f"{v:g}" if isinstance(v, float) else (
+                    " × ".join(f"{n:g}" for n in v) if isinstance(v, list) and all(type(n) is float for n in v)
+                    else "yes" if isinstance(v, dict) else ", ".join(map(str, v)) if isinstance(v, list) else str(v))
+                out.append(f"{name}: {show(old)} → {show(new)}")
+
+        keyed = lambda data: {**{k: v for k, v in data.items() if k != "sockets"},
+                              "point": {s["name"]: s["translation_m"] for s in data.get("sockets", ())}}
+        walk(keyed(self.published), keyed(self.value), ())
+        return out
+
+    # ---- files ---------------------------------------------------------------------------
+
+    def save_draft(self) -> Path:
+        _write(self.draft_path, json.dumps(dict(schema=SCHEMA, source=self.source, vehicle=self.value), indent=2) + "\n")
+        self._saved = json.dumps(self.value)
+        self.from_draft = True
+        return self.draft_path
+
+    def discard_draft(self) -> "VehicleDocument":
+        """Forget the draft and return the game's own version."""
+        self.draft_path.unlink(missing_ok=True)
+        return type(self).open(self.family)
+
+    def publish(self, *, replace_newer: bool = False) -> Path:
+        """Write the game's file. The engine loads it at the next start."""
+        if blocked := [p for p in self.problems() if p.blocks]:
+            raise ValueError(blocked[0].text)
+        if self.changed_elsewhere and not replace_newer:
+            raise ValueError("The game's file changed after this work started.")
+        text = to_ron(self.value)
+        if parse(text) != parse(to_ron(parse(text))):
+            raise ValueError("The vehicle file would not read back the same.")
+        _write(self.path, text)
+        self.value = {k: v for k, v in parse(text).items()}
+        self.published, self.source = parse(text), _sha(self.path.read_bytes())
+        self._saved = json.dumps(self.value)
+        self.draft_path.unlink(missing_ok=True)
+        self.from_draft = False
+        return self.path
+
+
+def label(name: str) -> str:
+    return {"bed_or_hull": "Bed or hull"}.get(name, name.replace("_", " ").capitalize())
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent, suffix=".tmp",
+                                     delete=False) as handle:
+        staged = Path(handle.name)
+        handle.write(text)
+    try:
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+# ---- pictures ------------------------------------------------------------------------------
+
+
+def project(quads, facing: int):
+    """Isometric screen faces ``(points, rgb, part)`` in metres: right, down and nearness.
+
+    Facings follow the sheets: the first drives away from the viewer and each next one turns clockwise.
+    """
+    turn = math.pi / 2 - 2 * math.pi * facing / 8
+    cos, sin = math.cos(turn), math.sin(turn)
+    light = np.array([-.35, .85, -.4]) / np.linalg.norm([-.35, .85, -.4])
+    out = []
+    for corners, normal, colour, part in quads:
+        x = corners[:, 0] * cos + corners[:, 2] * sin
+        away = corners[:, 0] * sin - corners[:, 2] * cos
+        n = np.array([normal[0] * cos + normal[2] * sin, normal[1], normal[0] * sin - normal[2] * cos])
+        if n[1] * .5 - n[2] * .866 <= 1e-6:
+            continue  # Faces away from the camera, which looks down at 30 degrees.
+        shade = .62 + .38 * max(0.0, float(n @ light))
+        points = np.stack([x, -(corners[:, 1] * .866 + away * .5), corners[:, 1] * .5 - away * .866], -1)
+        out.append((points.astype(float), tuple(min(255, round(255 * c * shade)) for c in colour[:3]), part))
+    return out
+
+
+def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: float, picked: str | None = None,
+           accent=(110, 227, 196)):
+    """Depth-tested picture: an RGBA array, and the index of the part under each pixel (-1 for none).
+
+    Every face is a parallelogram, because parts are boxes that only ever stretch.
+    """
+    wide, tall = size
+    colour = np.zeros((tall, wide, 4), np.uint8)
+    near = np.full((tall, wide), -np.inf)
+    face_at = np.full((tall, wide), -1)
+    part_at = np.full((tall, wide), -1)
+    names = (*PARTS, "cargo")
+    for index, (points, rgb, part) in enumerate(faces):
+        p = points[:, :2] * scale + origin
+        x0, y0 = np.maximum(np.floor(p.min(0)).astype(int), 0)
+        x1, y1 = np.minimum(np.ceil(p.max(0)).astype(int) + 1, (wide, tall))
+        a, b = p[1] - p[0], p[3] - p[0]
+        det = a[0] * b[1] - a[1] * b[0]
+        if x1 <= x0 or y1 <= y0 or abs(det) < 1e-9:
+            continue
+        gx, gy = np.arange(x0, x1) + .5 - p[0, 0], (np.arange(y0, y1) + .5 - p[0, 1])[:, None]
+        u, v = (gx * b[1] - gy * b[0]) / det, (gy * a[0] - gx * a[1]) / det
+        depth = points[0, 2] + u * (points[1, 2] - points[0, 2]) + v * (points[3, 2] - points[0, 2])
+        box = np.s_[y0:y1, x0:x1]
+        hit = (u >= 0) & (u <= 1) & (v >= 0) & (v <= 1) & (depth > near[box] + 1e-6)
+        near[box][hit], face_at[box][hit], part_at[box][hit] = depth[hit], index, names.index(part)
+        colour[box][hit] = (*rgb, 255)
+    for at, chosen in ((face_at, None), (part_at, names.index(picked) if picked in names else None)):
+        edge = np.zeros_like(at, bool)
+        for axis in (0, 1):
+            step = np.diff(at, axis=axis) != 0
+            edge[(slice(1, None), slice(None)) if axis == 0 else (slice(None), slice(1, None))] |= step
+            edge[(slice(None, -1), slice(None)) if axis == 0 else (slice(None), slice(None, -1))] |= step
+        if at is face_at:
+            line = edge & (at >= 0)
+            colour[line, :3] = colour[line, :3] * .8
+        elif chosen is not None:
+            colour[edge & (at == chosen)] = (*accent, 255)
+    return colour, part_at

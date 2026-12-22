@@ -1,0 +1,336 @@
+{
+ "vehicles": [
+  {
+   "ron": "(\n    schema_version: 1,\n    family_id: \"ural_01\",\n    kind: truck,\n    seed: 11003,\n    proportions: (\n        length_m: 8.300,\n        width_m: 2.500,\n        height_m: 2.900,\n        length_class: \"long\",\n        width_class: \"standard\",\n        height_class: \"tall\",\n    ),\n    chassis: (size_m: (7.470, 0.500, 2.200), center_m: (0.000, 0.550, 0.000), color_slot: body),\n    cab: Some((size_m: (2.075, 1.600, 2.250), center_m: (2.324, 1.400, 0.000), color_slot: glass)),\n    bed_or_hull: Some((size_m: (4.611, 1.200, 2.150), center_m: (-0.830, 1.100, 0.000), color_slot: body)),\n    wheels: Some((count: 6, diameter_m: 1.000, axle_spacing_m: 2.133, track_width_m: 1.050, color_slot: trim)),\n    ground_contact_y: 0.0,\n    voxel_resolution_m: 0.25,\n    sockets: [\n        (name: cargo_bed, translation_m: (-0.830, 1.750, 0.000)),\n        (name: headlights, translation_m: (3.984, 0.900, 0.000)),\n        (name: taillights, translation_m: (-3.984, 0.800, 0.000)),\n        (name: fire_plume, translation_m: (0.000, 2.465, 0.000)),\n        (name: smoke_exhaust, translation_m: (1.826, 2.610, 0.875)),\n        (name: wreck_pivot, translation_m: (0.000, 0.650, 0.000)),\n        (name: antenna, translation_m: (2.158, 2.755, -0.750)),\n        (name: hatch, translation_m: (2.324, 2.200, 0.000)),\n    ],\n    livery: (\n        body: (0.350, 0.420, 0.280, 1.000),\n        trim: (0.220, 0.250, 0.180, 1.000),\n        glass: (0.250, 0.350, 0.400, 0.700),\n        faction_tint_mask: 0.35,\n        camo_pattern_id: \"olive_drab\",\n        cargo: (0.400, 0.350, 0.250, 1.000),\n        charred: (0.100, 0.100, 0.080, 1.000),\n    ),\n    state_rules: (\n        empty: (parts: [chassis, cab, bed_or_hull, wheels]),\n        full: (parts: [chassis, cab, bed_or_hull, wheels, cargo], enable_sockets: [cargo_bed]),\n        night: (parts: [chassis, cab, bed_or_hull, wheels], lit_sockets: [headlights, taillights]),\n        damaged: (parts: [chassis, cab, bed_or_hull, wheels], drop_parts: [cab], bend_factor: 0.180),\n        burning: (parts: [chassis, cab, bed_or_hull, wheels], attach_sockets: [fire_plume], palette: Some(scorch)),\n        wreck: (parts: [chassis, bed_or_hull, wheels], collapse_socket: Some(wreck_pivot), palette: Some(charred)),\n    ),\n)\n",
+   "states": {
+    "empty": {
+     "quads": 54,
+     "low": [
+      -3.75,
+      0.0,
+      -1.125
+     ],
+     "high": [
+      3.75,
+      2.25,
+      1.125
+     ],
+     "mean": [
+      0.1667,
+      0.6667,
+      0.0
+     ],
+     "colour": [
+      0.2522,
+      0.2989,
+      0.2267
+     ]
+    },
+    "full": {
+     "quads": 60,
+     "low": [
+      -3.75,
+      0.0,
+      -1.125
+     ],
+     "high": [
+      3.75,
+      2.375,
+      1.125
+     ],
+     "mean": [
+      0.075,
+      0.8,
+      0.0
+     ],
+     "colour": [
+      0.267,
+      0.304,
+      0.229
+     ]
+    },
+    "night": {
+     "quads": 54,
+     "low": [
+      -3.75,
+      0.0,
+      -1.125
+     ],
+     "high": [
+      3.75,
+      2.25,
+      1.125
+     ],
+     "mean": [
+      0.1667,
+      0.6667,
+      0.0
+     ],
+     "colour": [
+      0.2522,
+      0.2989,
+      0.2267
+     ]
+    },
+    "night_full": {
+     "quads": 60,
+     "low": [
+      -3.75,
+      0.0,
+      -1.125
+     ],
+     "high": [
+      3.75,
+      2.375,
+      1.125
+     ],
+     "mean": [
+      0.075,
+      0.8,
+      0.0
+     ],
+     "colour": [
+      0.267,
+      0.304,
+      0.229
+     ]
+    },
+    "damaged": {
+     "quads": 48,
+     "low": [
+      -3.6825,
+      0.0,
+      -1.125
+     ],
+     "high": [
+      3.75,
+      1.5811,
+      1.125
+     ],
+     "mean": [
+      -0.0857,
+      0.5534,
+      0.0
+     ],
+     "colour": [
+      0.2525,
+      0.2925,
+      0.205
+     ]
+    },
+    "burning": {
+     "quads": 54,
+     "low": [
+      -3.75,
+      0.0,
+      -1.125
+     ],
+     "high": [
+      3.75,
+      2.25,
+      1.125
+     ],
+     "mean": [
+      0.1667,
+      0.6667,
+      0.0
+     ],
+     "colour": [
+      0.22,
+      0.05,
+      0.032
+     ]
+    },
+    "wreck": {
+     "quads": 48,
+     "low": [
+      -3.45,
+      0.065,
+      -1.125
+     ],
+     "high": [
+      3.45,
+      0.7962,
+      1.125
+     ],
+     "mean": [
+      -0.0862,
+      0.3181,
+      0.0
+     ],
+     "colour": [
+      0.1,
+      0.1,
+      0.08
+     ]
+    }
+   }
+  },
+  {
+   "ron": "(\n    schema_version: 1,\n    family_id: \"mbt_01\",\n    kind: armor,\n    seed: 12001,\n    proportions: (\n        length_m: 9.500,\n        width_m: 3.900,\n        height_m: 2.450,\n        length_class: \"long\",\n        width_class: \"wide\",\n        height_class: \"low\",\n    ),\n    chassis: (size_m: (9.025, 1.103, 3.588), center_m: (0.000, 0.936, 0.000), color_slot: body),\n    bed_or_hull: Some((size_m: (6.650, 0.937, 3.432), center_m: (0.000, 1.031, 0.000), color_slot: body)),\n    turret: Some((size_m: (1.980, 0.750, 2.145), center_m: (0.100, 1.650, 0.000), pivot_m: (0.100, 1.350, 0.000), color_slot: body)),\n    barrel: Some((size_m: (4.200, 0.220, 0.238), center_m: (1.990, 1.675, 0.000), elevation_pivot_m: (0.100, 1.675, 0.000), color_slot: trim)),\n    tracks: Some((run_length_m: 8.075, road_wheels: 5, height_m: 0.550, track_width_m: 1.872, color_slot: trim)),\n    ground_contact_y: 0.0,\n    voxel_resolution_m: 0.25,\n    sockets: [\n        (name: muzzle, translation_m: (4.300, 1.675, 0.000)),\n        (name: headlights, translation_m: (4.275, 0.850, 0.000)),\n        (name: taillights, translation_m: (-4.275, 0.750, 0.000)),\n        (name: fire_plume, translation_m: (0.000, 2.328, 0.000)),\n        (name: smoke_exhaust, translation_m: (-1.425, 1.715, 1.560)),\n        (name: wreck_pivot, translation_m: (0.000, 0.700, 0.000)),\n        (name: antenna, translation_m: (0.000, 2.573, -0.780)),\n        (name: hatch, translation_m: (0.100, 2.150, 0.000)),\n    ],\n    livery: (\n        body: (0.280, 0.350, 0.220, 1.000),\n        trim: (0.180, 0.200, 0.150, 1.000),\n        glass: (0.200, 0.250, 0.280, 0.600),\n        faction_tint_mask: 0.35,\n        camo_pattern_id: \"forest_camo\",\n        cargo: (0.300, 0.300, 0.280, 1.000),\n        charred: (0.080, 0.070, 0.060, 1.000),\n    ),\n    state_rules: (\n        empty: (parts: [chassis, bed_or_hull, tracks, turret, barrel]),\n        full: (parts: [chassis, bed_or_hull, tracks, turret, barrel]),\n        night: (parts: [chassis, bed_or_hull, tracks, turret, barrel], lit_sockets: [headlights, taillights]),\n        damaged: (parts: [chassis, bed_or_hull, tracks, turret], drop_parts: [barrel], bend_factor: 0.180),\n        burning: (parts: [chassis, bed_or_hull, tracks, turret], attach_sockets: [fire_plume], palette: Some(scorch)),\n        wreck: (parts: [chassis, bed_or_hull, tracks], collapse_socket: Some(wreck_pivot), palette: Some(charred)),\n    ),\n)\n",
+   "states": {
+    "empty": {
+     "quads": 96,
+     "low": [
+      -4.5,
+      0.0,
+      -1.875
+     ],
+     "high": [
+      4.5,
+      2.125,
+      1.875
+     ],
+     "mean": [
+      0.125,
+      0.5312,
+      0.0
+     ],
+     "colour": [
+      0.1987,
+      0.2281,
+      0.1631
+     ]
+    },
+    "full": {
+     "quads": 96,
+     "low": [
+      -4.5,
+      0.0,
+      -1.875
+     ],
+     "high": [
+      4.5,
+      2.125,
+      1.875
+     ],
+     "mean": [
+      0.125,
+      0.5312,
+      0.0
+     ],
+     "colour": [
+      0.1987,
+      0.2281,
+      0.1631
+     ]
+    },
+    "night": {
+     "quads": 96,
+     "low": [
+      -4.5,
+      0.0,
+      -1.875
+     ],
+     "high": [
+      4.5,
+      2.125,
+      1.875
+     ],
+     "mean": [
+      0.125,
+      0.5312,
+      0.0
+     ],
+     "colour": [
+      0.1987,
+      0.2281,
+      0.1631
+     ]
+    },
+    "night_full": {
+     "quads": 96,
+     "low": [
+      -4.5,
+      0.0,
+      -1.875
+     ],
+     "high": [
+      4.5,
+      2.125,
+      1.875
+     ],
+     "mean": [
+      0.125,
+      0.5312,
+      0.0
+     ],
+     "colour": [
+      0.1987,
+      0.2281,
+      0.1631
+     ]
+    },
+    "damaged": {
+     "quads": 90,
+     "low": [
+      -4.419,
+      0.0,
+      -1.875
+     ],
+     "high": [
+      4.5,
+      2.0676,
+      1.875
+     ],
+     "mean": [
+      0.0072,
+      0.445,
+      0.0
+     ],
+     "colour": [
+      0.2,
+      0.23,
+      0.164
+     ]
+    },
+    "burning": {
+     "quads": 90,
+     "low": [
+      -4.5,
+      0.0,
+      -1.875
+     ],
+     "high": [
+      4.5,
+      2.125,
+      1.875
+     ],
+     "mean": [
+      0.0,
+      0.45,
+      0.0
+     ],
+     "colour": [
+      0.206,
+      0.035,
+      0.024
+     ]
+    },
+    "wreck": {
+     "quads": 84,
+     "low": [
+      -4.14,
+      0.07,
+      -1.875
+     ],
+     "high": [
+      4.14,
+      0.745,
+      1.875
+     ],
+     "mean": [
+      0.0,
+      0.2307,
+      0.0
+     ],
+     "colour": [
+      0.08,
+      0.07,
+      0.06
+     ]
+    }
+   }
+  }
+ ]
+}
