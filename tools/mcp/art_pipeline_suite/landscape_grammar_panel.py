@@ -215,5 +215,5 @@ class LandscapeGrammarPanel(ttk.Frame):
         landing = landscape_landing(ctx, self.state, "rules")
         if not self.state.selected_landscape_preset_id:
             landing.unavailable.append("Rules need a preset · choose one in Build landscapes")
-        landing.apply_reason = "Rules are saved to the grammar file; nothing returns to the draft"
+        landing.apply_reason = "This page checks rules and saves nothing. Edit the preset file to change them"
         return landing

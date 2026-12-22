@@ -82,8 +82,8 @@ def can_assign(entry: EffectBrowseEntry | None) -> bool:
 def _safe_marker_id(marker_id: str) -> str:
     """Single trigger file name. ``force`` must not write outside the triggers folder."""
     mid = str(marker_id or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", mid) or ".." in mid:
-        raise ValueError(f"marker_id must be a single file name: {marker_id!r}")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", mid):  # trigger_registry.rs is_valid_trigger_id
+        raise ValueError(f"marker_id must use letters, digits, _ or - only: {marker_id!r}")
     return mid
 
 

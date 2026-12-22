@@ -1,5 +1,7 @@
 from rust_engine_mcp import art_request
 
+from test_study_equipment import lab  # noqa: F401
+
 
 def test_submit_claim_handoff_any_status(tmp_path, monkeypatch):
     monkeypatch.setattr(art_request, "requests_root", lambda: tmp_path)
@@ -37,3 +39,37 @@ def test_handoff_keeps_status_when_omitted(tmp_path, monkeypatch):
     row = art_request.handoff("art_barn", note="Footprint done; lighting left.")
     assert row["status"] == "claimed"
     assert row["handoff_note"].startswith("Footprint")
+
+
+def test_library_buttons_claim_hand_over_and_close(tmp_path, monkeypatch, lab):  # noqa: F811
+    """The shipped request is listed, and each Library button writes the request it sits beside."""
+    import json
+    import shutil
+    from tkinter import simpledialog
+
+    seed = art_request.requests_root() / "art_street_lamp_styles.json"
+    shutil.copy(seed, tmp_path / seed.name)
+    monkeypatch.setattr(art_request, "requests_root", lambda: tmp_path)
+    monkeypatch.setattr(simpledialog, "askstring", lambda title, prompt, **_k: "arms next" if "pick up" in prompt else "")
+    saved = lambda: json.loads((tmp_path / seed.name).read_text(encoding="utf-8"))
+    title = saved()["title"]
+
+    def widgets(root):
+        yield root
+        for child in root.winfo_children():
+            yield from widgets(child)
+
+    def press(text):
+        lab.library()
+        lab.update()
+        shown = [w for w in widgets(lab.page) if "text" in w.keys()]
+        assert any(title in str(w.cget("text")) for w in shown)
+        next(w for w in shown if w.cget("text") == text and w.winfo_class() == "Button").invoke()
+        assert not lab.errors
+
+    press("Claim")
+    assert saved()["claimed_by"] == "studio"
+    press("Handoff")
+    assert "arms next" in json.dumps(saved())
+    press("Close")
+    assert saved()["status"] == "closed"
