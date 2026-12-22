@@ -1405,6 +1405,52 @@ mod nav10_tests {
         assert!(alternate.contains(&Vec2::new(292.5, 314.5)));
     }
 
+    /// Twin roads over the same nodes: the span names the edge the builder chose, and losing that
+    /// edge is never papered over by the identical one beside it.
+    #[test]
+    fn road_span_over_twin_edges_proves_only_the_recorded_edge() {
+        let mut directory = TransportEdgeDirectory::default();
+        for id in [1, 2] {
+            directory.by_edge.insert(TransportEdgeId(id), road("t10_10", "t20_10"));
+        }
+        let nav = TransportNavExport::default();
+        let route = truck_road_route(
+            &RoadRouteWorld {
+                directory: &directory, nav: &nav, graph: None, cache: None, forecast: None,
+                nav_field: None, flood: None, debris: None, bridges: None, flow: None,
+                depart_tick: 0, offroad_field: None,
+            },
+            Vec2::new(8.5, 10.5),
+            Vec2::new(22.5, 10.5),
+            10.0,
+        )
+        .expect("road route");
+        assert_eq!(route.provenance.len(), route.caps_mps.len());
+        let span = route.provenance[1].clone();
+        let RoadSpan::Edge { id, .. } = &span else { panic!("road stretch: {span:?}") };
+        let id = *id;
+        assert!(id == TransportEdgeId(1) || id == TransportEdgeId(2));
+
+        fn cap(In(span): In<RoadSpan>, roads: TruckRoadNetwork) -> Option<f32> {
+            roads.edge_span_cap(&span)
+        }
+        let mut world = World::new();
+        world.insert_resource(directory);
+        assert!(world.run_system_once_with(cap, span.clone()).unwrap().is_some());
+
+        let chosen = world.resource_mut::<TransportEdgeDirectory>().by_edge.remove(&id).expect("chosen edge");
+        assert_eq!(world.run_system_once_with(cap, span.clone()).unwrap(), None, "twin substituted");
+
+        // Same ID rebuilt with another shape is not the road that was accepted either.
+        let mut reshaped = chosen.clone();
+        reshaped.control_points.push([1.0, 0.0, 1.0]);
+        world.resource_mut::<TransportEdgeDirectory>().by_edge.insert(id, reshaped);
+        assert_eq!(world.run_system_once_with(cap, span.clone()).unwrap(), None, "reshaped edge");
+
+        world.resource_mut::<TransportEdgeDirectory>().by_edge.insert(id, chosen);
+        assert!(world.run_system_once_with(cap, span).unwrap().is_some());
+    }
+
     fn portal(app: &mut World, site_id: u64, tile: BuildSiteTile, key: &str) -> Entity {
         app.spawn((
             FacilityPortal {
