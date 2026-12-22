@@ -268,6 +268,37 @@ fn emit_cargo(accum: &mut MeshAccum, grammar: &VehicleGrammar, res: f32, palette
     accum.solid_box(center, size, color, 0.0);
 }
 
+/// A pair of lamps at each lit headlight or taillight socket (U-4). They start inside the outermost
+/// hull face and reach at least to the socket, so no hull hides them and none floats.
+fn emit_lamps(accum: &mut MeshAccum, grammar: &VehicleGrammar, res: f32, lit: &[SocketName]) {
+    for name in lit {
+        let color = match name {
+            SocketName::Headlights => [1.0, 0.93, 0.7, 1.0],
+            SocketName::Taillights => [0.95, 0.08, 0.05, 1.0],
+            _ => continue,
+        };
+        let Some(socket) = grammar.socket(*name) else {
+            continue;
+        };
+        let [x, y, z] = socket.translation_m;
+        let side = if x < 0.0 { -1.0_f32 } else { 1.0 };
+        let hull = [Some(&grammar.chassis), grammar.cab.as_ref(), grammar.bed_or_hull.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(|p| side * snap(p.center_m[0], res) + snap(p.size_m[0].max(res), res) * 0.5)
+            .fold(0.0_f32, f32::max);
+        let (inner, outer) = (hull - 0.1, (hull + 0.15).max(side * x));
+        for lamp in [-1.0_f32, 1.0] {
+            accum.solid_box(
+                Vec3::new(side * (inner + outer) * 0.5, y, z + lamp * grammar.proportions.width_m * 0.34),
+                Vec3::new(outer - inner, 0.4, 0.5),
+                color,
+                0.0,
+            );
+        }
+    }
+}
+
 /// Mesh one family × state. Pure / deterministic for a fixed grammar + seed.
 #[must_use]
 pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> VehicleVoxelMesh {
@@ -341,6 +372,8 @@ pub fn mesh_vehicle_state(grammar: &VehicleGrammar, state: VehicleMeshState) -> 
             PartId::Cargo => emit_cargo(&mut accum, grammar, res, palette),
         }
     }
+
+    emit_lamps(&mut accum, grammar, res, &rule.lit_sockets);
 
     // Wreck: shift body toward collapse socket.
     if matches!(state, VehicleMeshState::Wreck) {
@@ -529,8 +562,40 @@ mod tests {
         for id in ["civ_truck_01", "ural_01", "bus_01", "train_wagon_01"] {
             let g = registry.get(id).expect(id);
             let count = |state| mesh_vehicle_state(g, state).positions.len();
+            let lamps = count(VehicleMeshState::Night) - count(VehicleMeshState::Empty);
             assert!(count(VehicleMeshState::NightFull) > count(VehicleMeshState::Night), "{id}");
-            assert_eq!(count(VehicleMeshState::NightFull), count(VehicleMeshState::Full), "{id}");
+            assert_eq!(count(VehicleMeshState::NightFull), count(VehicleMeshState::Full) + lamps, "{id}");
+        }
+    }
+
+    /// Night adds white lamps beyond the front hull face and red ones behind the back, by day none.
+    #[test]
+    fn night_lamps_show_outside_the_hull_of_every_powered_vehicle() {
+        let registry = load_vehicle_grammar_registry();
+        for id in REQUIRED_FAMILIES {
+            let g = registry.get(id).expect(id);
+            let day = mesh_vehicle_state(g, VehicleMeshState::Empty);
+            let night = mesh_vehicle_state(g, VehicleMeshState::Night);
+            let lamps = &night.positions[day.positions.len()..];
+            assert_eq!(night.positions[..day.positions.len()], day.positions[..], "{id}");
+            if *id == "train_wagon_01" {
+                assert!(lamps.is_empty(), "a train is lit at its engine");
+                continue;
+            }
+            assert_eq!(lamps.len(), 4 * 24, "{id}");
+            // Barrels reach further than the lamps, so compare with the hull boxes only.
+            let hull = [Some(&g.chassis), g.cab.as_ref(), g.bed_or_hull.as_ref()];
+            let reach = |s: f32| {
+                hull.iter().flatten().map(|p| s * p.center_m[0] + p.size_m[0] * 0.5).fold(0.0_f32, f32::max)
+            };
+            let colors = &night.colors[day.positions.len()..];
+            for (s, red) in [(1.0_f32, false), (-1.0, true)] {
+                let own = || lamps.iter().zip(colors).filter(|(_, c)| (c[1] < 0.5) == red);
+                assert_eq!(own().count(), 48, "{id}");
+                assert!(own().all(|(p, _)| s * p[0] > 0.0), "{id}");
+                let tip = own().map(|(p, _)| s * p[0]).fold(0.0_f32, f32::max);
+                assert!(tip > reach(s), "{id}: {tip} is hidden behind {}", reach(s));
+            }
         }
     }
 

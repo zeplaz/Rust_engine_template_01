@@ -1202,6 +1202,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [FB-8] Preview the same work area in Artist Studio
 - **Track:** B | **Wave:** 7 | **Status:** [PROPOSED] | **Depends On:** FB-5, FB-6
+- **Resume when:** FB-6 agrees where a figure and truck may stand. Its card forbids handing this over earlier.
 - **Subsystem Scope:** `src/presentation/truck_view.rs` | **Edit Scope:** `tools/mcp/art_pipeline_suite`
 - **Contract / Entry Points:** `src/presentation/truck_view.rs`, `tools/mcp/python/rust_engine_mcp/study_plan.py` → `fn point_on_route(route: &[Vec2], along_m: f32) -> Option<(Vec2, Vec2)>`
 - **Hard Constraints (Bevy 0.20):** Reuse the Plan page and entrance_review. Studio previews are illustrative. Keep the engine and shared schemas read-only. No global schedule or FlatBuffers edits.
@@ -1502,7 +1503,11 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [U-4] Show vehicle socket states
-- **Track:** B | **Wave:** 9 | **Status:** [OPEN] | **Depends On:** U-3
+- **Track:** B | **Wave:** 9 | **Status:** [PARTIAL] | **Depends On:** U-3
+- **Evidence 2026-12-22:** Night draws white headlamps and red tail lamps at the grammar's points, outside the hull, on trucks and train engines in 3D. Wagons carry none. The load shows by day and night. The Studio preview matches through the shared fixture. Test: `night_lamps_show_outside_the_hull_of_every_powered_vehicle`.
+- **Fixed with it:** `facing_from_dir` counted anticlockwise from west while every sheet runs clockwise from north, so 2D trucks showed the wrong angle. Test: `facing_picks_the_cell_that_drives_that_way`.
+- **Design review:** Agency: none taken, display only. Room: lamps stay within 0.4 m of the hull. Readability: direction and night traffic read from the lamps. Trade-off: lamps are bright boxes and light nothing around them. Play check: a night convoy shows red going away and white coming on.
+- **Resume when:** an owner publishes damage per vehicle. Trucks have none today, so damaged, burning and wreck looks would be invented. Formation wrecks stay 2D until then.
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `src/presentation`
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs`, `src/presentation/truck_view.rs`, `src/presentation/formation_view.rs` → `fn validate_vehicle_grammar(grammar: &VehicleGrammar) -> Result<(), String>`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.
@@ -1514,7 +1519,10 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 ### [U-5] Bake selected 2D views
-- **Track:** B | **Wave:** 9 | **Status:** [OPEN] | **Depends On:** APS-V1
+- **Track:** B | **Wave:** 9 | **Status:** [REVIEW] | **Depends On:** APS-V1
+- **Evidence 2026-12-22:** `vehicle_sheets.py` bakes `mbt_01`, `ifv_01`, `spg_01`, `aa_01` and `recon_01` from the game's vehicle files: day and night, 8 angles, same bytes on every run. Each `atlas_meta.json` records grammar hash and seed. `test_vehicle_sheets` 6 passed. Staged only. Civilian art, the catalog and the family spec are unchanged.
+- **Found:** the `ifv_01` barrel sits inside its hull, and the `spg_01` turret barely rises above it. `spg_01` is drawn at 0.93 size so its barrel fits the cell.
+- **Resume when:** the operator accepts the [contact sheet](../../assets/staging/vehicle_sheets/contact_sheet.png). Then copy the sheets, name them in the catalog and spec, and drop the stand-in check in `catalog_ron_parses_and_lists_families`.
 - **Subsystem Scope:** `src/presentation/vehicle_grammar/validate.rs` | **Edit Scope:** `assets/configs/vehicles`
 - **Contract / Entry Points:** `src/presentation/vehicle_grammar/validate.rs`, `assets/configs/vehicles/vehicle_family_spec_v1.json` → `fn load_vehicle_grammar_from_path(path: &Path) -> Result<VehicleGrammar, String>`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. No global schedule or FlatBuffers edits.

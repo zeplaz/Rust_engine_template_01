@@ -147,6 +147,27 @@ def _socket(data, name):
     return next((s["translation_m"] for s in data["sockets"] if s["name"] == name), None)
 
 
+LAMPS = dict(headlights=[1.0, .93, .7, 1.0], taillights=[.95, .08, .05, 1.0])
+
+
+def _lamps(out, data, res, lit):
+    """``emit_lamps``: a pair at each lit point, from inside the outermost hull face to beyond it."""
+    for name in lit:
+        at = _socket(data, name)
+        if name not in LAMPS or not at:
+            continue
+        side = -1 if at[0] < 0 else 1
+        hull = max(0, *(side * _snap(p["center_m"][0], res) + _snap(max(p["size_m"][0], res), res) * _F(.5)
+                        for p in map(data.get, ("chassis", "cab", "bed_or_hull")) if p))
+        inner, outer = hull - _F(.1), max(hull + _F(.15), _F(side * at[0]))
+        first = len(out)
+        for lamp in (-1, 1):
+            _box(out, np.array((side * (inner + outer) * _F(.5), at[1],
+                                at[2] + lamp * _F(data["proportions"]["width_m"]) * _F(.34)), _F),
+                 np.array((outer - inner, .4, .5), _F), LAMPS[name])
+        out[first:] = [(*quad, "lights") for quad in out[first:]]
+
+
 def mesh(data: dict, state: str) -> list[tuple]:
     """Quads ``(corners, normal, rgba, part)`` in the engine's order for one state."""
     rules = data["state_rules"]
@@ -202,6 +223,7 @@ def mesh(data: dict, state: str) -> list[tuple]:
                     _box(out, _snap(vec(-span * _F(.5) + step * _F(i), _F(ground) + tall * _F(.35), z), res),
                          _snap(np.full(3, tall * _F(.55), _F), res), colour)
         out[first:] = [(*quad, name) for quad in out[first:]]
+    _lamps(out, data, res, rule.get("lit_sockets", ()))
     pivot = _socket(data, "wreck_pivot")
     if state == "wreck" and pivot:
         for p, *_rest in out:
@@ -474,7 +496,7 @@ def render(faces, size: tuple[int, int], origin: tuple[float, float], scale: flo
     near = np.full((tall, wide), -np.inf)
     face_at = np.full((tall, wide), -1)
     part_at = np.full((tall, wide), -1)
-    names = (*PARTS, "cargo")
+    names = (*PARTS, "cargo", "lights")
     for index, (points, rgb, part) in enumerate(faces):
         p = points[:, :2] * scale + origin
         x0, y0 = np.maximum(np.floor(p.min(0)).astype(int), 0)

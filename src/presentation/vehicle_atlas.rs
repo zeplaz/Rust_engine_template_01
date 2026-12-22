@@ -172,14 +172,14 @@ pub fn family_for_unit_kind(
     }
 }
 
-/// 8-way facing index from a direction vector (iso bake grid).
+/// Sheet cell for a direction (+Y north, up the map). Cell 0 drives up, then clockwise by 45°.
+/// Each cell covers 22.5° either side, so a compass heading never sits between two pictures.
 #[must_use]
 pub fn facing_from_dir(d: Vec2) -> u8 {
     if d.length_squared() < 1e-4 {
         return 0;
     }
-    let ang = d.y.atan2(d.x);
-    let sector = ((ang + std::f32::consts::PI) / (std::f32::consts::TAU / 8.0)).floor() as i32;
+    let sector = (d.x.atan2(d.y) / (std::f32::consts::TAU / 8.0)).round() as i32;
     sector.rem_euclid(8) as u8
 }
 
@@ -310,6 +310,18 @@ mod tests {
                 mbt.sheets.iter().any(|s| !s.path.contains("mbt_01")),
                 "mbt stand-in paths should not claim own art"
             );
+        }
+    }
+
+    /// Every sheet shows up, up-right, right, down-right, down, down-left, left, up-left.
+    #[test]
+    fn facing_picks_the_cell_that_drives_that_way() {
+        let compass = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)];
+        for (cell, (x, y)) in compass.into_iter().enumerate() {
+            let d = IVec2::new(x, y).as_vec2();
+            for nudge in [-0.05_f32, 0.0, 0.05] {
+                assert_eq!(facing_from_dir(d + d.perp() * nudge), cell as u8, "{x},{y} nudged {nudge}");
+            }
         }
     }
 

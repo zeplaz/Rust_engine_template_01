@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "family_id": "recon_01",
+  "status": "staged",
+  "bake_source": "vehicle_grammar_v1",
+  "grammar_sha256": "85952aca965ef2f0309ed2da0013aeae0c7427b4129ffe0956f36bbd2ac3dd7e",
+  "seed": 12005,
+  "size_vs_grammar": 1.0,
+  "sheets": [
+    {
+      "variant": "empty_midday",
+      "load": "empty",
+      "lighting": "midday",
+      "file": "tile_map_recon_01_empty_midday.png",
+      "sha256": "4e57c937c37909c85a93a046c1cd1f96daf0ecd46baad50c6cc4486de86373e8"
+    },
+    {
+      "variant": "empty_night",
+      "load": "empty",
+      "lighting": "night",
+      "file": "tile_map_recon_01_empty_night.png",
+      "sha256": "b9296a1a354f43fb494842f9ab5fea877614bdca825730915614a24c7d88798e"
+    }
+  ],
+  "grid": {
+    "columns": 3,
+    "rows": 3,
+    "tile_px": 512,
+    "facings": 8,
+    "cell_order": "row_major",
+    "unused_cells": [
+      8
+    ]
+  }
+}

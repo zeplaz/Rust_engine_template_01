@@ -18,7 +18,7 @@ The old tools are a second application. `app.py` hides the Studio and swaps in t
 
 Defects found and fixed on the way: every vehicle file had its front at -X, so 3D trucks drove cab last. Loaded trucks lost their load at night. The registry refresh dropped custom profiles. Hand-made pictures could be overwritten. A failed publish blocked its own retry.
 
-Known gaps: only the cargo bed and wreck pivot attach points change the picture until U-4. A new vehicle family needs a game mapping, so the Studio edits the ten that exist. The Create page's **Vehicle** is still a side-view sketch that no game code reads.
+Known gaps: cargo bed, wreck pivot, headlights and taillights change the picture. Fire and smoke points wait for damage per vehicle (U-4). A new vehicle family needs a game mapping, so the Studio edits the ten that exist. The Create page's **Vehicle** is still a side-view sketch that no game code reads.
 
 ## Direction
 

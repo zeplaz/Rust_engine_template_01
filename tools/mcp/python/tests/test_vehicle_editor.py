@@ -36,7 +36,7 @@ def test_every_vehicle_draws_every_state_and_angle(page):
             page.draw()
             assert page.photos, (family, state)
             quads[state] = len(vd.mesh(page.doc.value, state))
-        assert quads["night_full"] == quads["full"], family
+        assert quads["night_full"] - quads["full"] == quads["night"] - quads["empty"], family
 
 
 def test_typing_a_size_edits_the_vehicle_and_undo_returns(page):

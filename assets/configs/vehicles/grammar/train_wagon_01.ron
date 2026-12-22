@@ -38,7 +38,7 @@
     state_rules: (
         empty: (parts: [chassis, bed_or_hull, wheels]),
         full: (parts: [chassis, bed_or_hull, wheels, cargo], enable_sockets: [cargo_bed]),
-        night: (parts: [chassis, bed_or_hull, wheels], lit_sockets: [headlights, taillights]),
+        night: (parts: [chassis, bed_or_hull, wheels], lit_sockets: []),
         damaged: (parts: [chassis, bed_or_hull, wheels], drop_parts: [], bend_factor: 0.180),
         burning: (parts: [chassis, bed_or_hull, wheels], attach_sockets: [fire_plume], palette: Some(scorch)),
         wreck: (parts: [chassis, bed_or_hull, wheels], collapse_socket: Some(wreck_pivot), palette: Some(charred)),

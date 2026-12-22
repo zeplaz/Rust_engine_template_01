@@ -107,3 +107,14 @@ def test_a_damaged_draft_is_named(garage):
     doc.save_draft().write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="aa_01"):
         vd.VehicleDocument.open("aa_01")
+
+
+def test_lamps_show_at_night_and_follow_their_point(garage):
+    doc = vd.VehicleDocument.open("civ_truck_01")
+    lights = lambda state: [q for q in vd.mesh(doc.value, state) if q[3] == "lights"]
+    assert not lights("empty") and not lights("full")
+    assert len(lights("night")) == len(lights("night_full")) == 24
+    before = max(q[0][:, 0].max() for q in lights("night"))
+    doc.set_socket("headlights", 0, 4.0)
+    assert max(q[0][:, 0].max() for q in lights("night")) == pytest.approx(4.0) and before < 4
+    assert not [q for q in vd.mesh(vd.VehicleDocument.open("train_wagon_01").value, "night") if q[3] == "lights"]

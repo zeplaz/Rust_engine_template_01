@@ -28,7 +28,7 @@ GEAR = {"wheels": (("count", "Wheels", int), ("diameter_m", "Diameter (m)", floa
                    ("axle_spacing_m", "Axle spacing (m)", float), ("track_width_m", "From middle (m)", float)),
         "tracks": (("run_length_m", "Length (m)", float), ("height_m", "Height (m)", float),
                    ("road_wheels", "Wheels per side", int), ("track_width_m", "From middle (m)", float))}
-# vehicle_voxel_mesher.rs reads these two. The others wait for U-4.
+# vehicle_voxel_mesher.rs reads these always, and the lamp points a state lights. Fire and smoke wait for U-4.
 LIVE_POINTS = {"cargo_bed", "wreck_pivot"}
 FACINGS = ("Away", "Away, right", "Right", "Toward, right", "Toward", "Toward, left", "Left", "Away, left")
 
@@ -312,8 +312,10 @@ class VehiclePage(FieldPage):
         points = {s["name"]: s["translation_m"] for s in data["sockets"]}
         if self.point not in points:
             self.point = next(iter(points))
-        live = self.point in LIVE_POINTS
-        self._heading("Attach point", "" if live else "Saved for lights, smoke and fire. The game does not draw it yet.")
+        lit = self.point in doc.value["state_rules"]["night"].get("lit_sockets", ())
+        note = "" if self.point in LIVE_POINTS else "Lamps show here at night." if lit and self.point in vd.LAMPS else (
+            "Saved in the file. The game does not draw it on this vehicle yet.")
+        self._heading("Attach point", note)
         self._choice(self.fields, "Point", self.point, [(vd.label(n), n) for n in points], self.select_point)
         for axis, title in enumerate(AXES):
             self._entry(self.fields, title, points[self.point][axis],
