@@ -18,6 +18,55 @@ def stage(stages: list[dict], name: str) -> dict | None:
     return next((s for s in stages if s.get("stage") == name), None)
 
 
+def ordered_stages(d: dict) -> list[dict]:
+    """Stable tick ordering; keep repeated names and legacy samples without ticks."""
+    stages = (d.get("power_stages") or {}).get("stages") or []
+    return sorted(stages, key=lambda s: s.get("tick") if isinstance(s.get("tick"), (int, float)) else float("inf"))
+
+
+def service_evidence(s: dict) -> str:
+    def value(v: object) -> str:
+        if v is None:
+            return "unknown"
+        if isinstance(v, bool):
+            return str(v).lower()
+        return f"{v:g}" if isinstance(v, (int, float)) else str(v)
+
+    dispatch = f"dispatch={value(s.get('served_mw'))}/{value(s.get('demand_mw'))}MW"
+    loads = s.get("loads") or []
+    protection = f" trips_total={value(s.get('trips_total'))} yards_tripped={value(s.get('yards_tripped'))}"
+    if s.get("eligible_demand_mw") is None or s.get("eligible_served_mw") is None:
+        # Legacy rows can identify an observed deficit but cannot establish the
+        # complete eligible denominator or stable site identity at that tick.
+        disconnected = [r for r in loads if "island" in r and r["island"] is None
+                        and (r.get("demand_mw") or 0) > 0]
+        observed = (f" observed_no_island_demand={sum(r['demand_mw'] for r in disconnected):g}MW"
+                    " (reported rows only)" if disconnected else "")
+        return dispatch + " eligible=unavailable (missing denominator) first_unserved=unknown" + observed + protection
+    demand = s["eligible_demand_mw"]
+    served = s["eligible_served_mw"]
+    candidates = [r for r in loads if r.get("eligible") is True
+                  and r.get("demand_mw") is not None and r.get("served_mw") is not None
+                  and r["demand_mw"] > r["served_mw"] + 1e-6]
+    candidates.sort(key=lambda r: (r.get("site_id") is None, r.get("site_id") or 0, r.get("entity") or 0))
+    first = candidates[0] if candidates else None
+    complete = s.get("load_rows_complete") is True and all(
+        r.get("eligible") is not None and (r.get("eligible") is False or
+        (r.get("demand_mw") is not None and r.get("served_mw") is not None)) for r in loads)
+    detail = "first_unserved=none" if complete and served + 1e-6 >= demand else "first_unserved=unknown (rows incomplete or aggregate deficit)"
+    if first:
+        detail = (f"{'first_unserved' if complete else 'first_observed_unserved'}="
+                  f"site:{value(first.get('site_id'))} owner_entity:{value(first.get('owner_entity'))} "
+                  f"status:{value(first.get('service_status'))} nodes:{value(first.get('attach_node_ids'))} "
+                  f"island:{value(first.get('island')) if 'island' not in first or first['island'] is not None else 'none'} "
+                  f"pending:{value(first.get('pending'))} "
+                  f"demand:{value(first.get('demand_mw'))}MW served:{value(first.get('served_mw'))}MW")
+    return (f"{dispatch} eligible={served:g}/{demand:g}MW "
+            f"disconnected={value(s.get('disconnected_demand_mw'))}MW {detail} "
+            f"intentional_idle={value(s.get('intentional_idle_load_count'))} "
+            f"pending_service={value(s.get('pending_service'))}" + protection)
+
+
 def share(s: dict | None) -> float | None:
     if not s:
         return None
@@ -25,6 +74,14 @@ def share(s: dict | None) -> float | None:
         return float(s["served_share"])
     d = float(s.get("demand_mw") or 0.0)
     return float(s.get("served_mw") or 0.0) / d if d > 1e-6 else None
+
+
+def eligible_share(s: dict | None) -> float | None:
+    """Recovery must include no-island loads; legacy dispatch is not proof of recovery."""
+    if not s or s.get("eligible_demand_mw") is None or s.get("eligible_served_mw") is None:
+        return None
+    demand = float(s["eligible_demand_mw"])
+    return float(s["eligible_served_mw"]) / demand if demand > 1e-6 else None
 
 
 def grids(s: dict) -> int:
@@ -48,7 +105,7 @@ def owners_of_plant_islands(s: dict) -> list[tuple[str, int | None, list]]:
 
 
 def rows(d: dict) -> list[tuple[str, str, str, str]]:
-    st = (d.get("power_stages") or {}).get("stages") or []
+    st = ordered_stages(d)
     out: list[tuple[str, str, str, str]] = []
 
     def add(row: str, check: str, ok: bool | None, number: str) -> None:
@@ -115,22 +172,28 @@ def rows(d: dict) -> list[tuple[str, str, str, str]]:
     add("PG-17", "lights dump present (night look = operator)", bool(lights),
         " ".join(f"{k}={v}" for k, v in sorted(lights.items())))
     p4 = stage(st, "P4AiRecover")
-    add("PG-20", "P4 served share > 0.8 after strikes", None if p4 is None else (share(p4) or 0) > 0.8,
-        "no P4AiRecover (run too short)" if p4 is None else f"share={share(p4) or 0:.2f} grids={grids(p4)}")
+    recovered = eligible_share(p4)
+    add("PG-20", "P4 eligible served share > 0.8 after strikes", None if recovered is None else recovered > 0.8,
+        "no P4AiRecover (run too short)" if p4 is None else
+        f"eligible_share={f'{recovered:.2f}' if recovered is not None else 'unavailable'} "
+        f"dispatch_share={share(p4) or 0:.2f} grids={grids(p4)}")
     return out
 
 
 def main() -> int:
     path = Path(sys.argv[1] if len(sys.argv) > 1 else "debug_runs/sim_run_dump.json")
     d = json.loads(path.read_text(encoding="utf-8"))
-    st = (d.get("power_stages") or {}).get("stages") or []
+    st = ordered_stages(d)
     print(f"Batch power-town  dump={path}  stages={[s.get('stage') for s in st]}")
     print("| Row | Check | Result | Number |")
     print("|:---|:---|:---|:---|")
     for r in rows(d):
         print(f"| {r[0]} | {r[1]} | {r[2]} | {r[3]} |")
     for s in st:
-        print(f"  {s.get('stage'):<16} plants(type,island,owners,disp)={owners_of_plant_islands(s)}")
+        print(f"  tick={s.get('tick', 'unknown')} {s.get('stage'):<16} {service_evidence(s)}")
+        print(f"    plants(type,island,owners,disp)={owners_of_plant_islands(s)}")
+    if d.get("power_flow"):
+        print(f"  final {service_evidence(d['power_flow'])}")
     return 0
 
 

@@ -510,17 +510,17 @@ def clock_finding(data, requested):
 
 def _placement_differences(row, declared):
     """Compare a site's local geometry and identity with the requested placement."""
-    try:
-        x, z = row["origin"]
-        actual = [(tx - x, tz - z) for tx, tz in row["occupied_tiles"]]
-        wanted = list(map(tuple, declared["occupied_tiles"]))
-    except (KeyError, TypeError, ValueError):
-        return ["placement geometry unavailable"]
     parts = []
     for field, label in (("origin", "origin"), ("catalog_id", "variant"), ("revision", "revision"),
                          ("quarter_turns", "turns"), ("mirror_x", "mirror")):
         if field in declared and row.get(field) != declared[field]:
             parts.append(f"{label} {declared[field]}, reported {row.get(field)}")
+    try:
+        x, z = row["origin"]
+        actual = [(tx - x, tz - z) for tx, tz in row["occupied_tiles"]]
+        wanted = list(map(tuple, declared["occupied_tiles"]))
+    except (KeyError, TypeError, ValueError):
+        return parts + ["placement geometry unavailable"]
     missing, extra = sorted(set(wanted) - set(actual)), sorted(set(actual) - set(wanted))
     if missing or extra or len(actual) != len(set(actual)):
         first = min(missing + extra) if missing or extra else None
@@ -556,32 +556,48 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
                 status, detail = NOT_IN_DUMP, f"commit outcome unavailable ({state})"
             elif site_id is None:
                 status, detail = NOT_IN_DUMP, "committed outcome has no site ID"
+            elif type(site_id) is not int or not 0 < site_id < 2**64:
+                status, detail = ERROR, f"invalid committed site ID {site_id!r} (expected assigned u64)"
             elif site_id in used_ids or sum(r.get("site_id") == site_id for r in outcomes) != 1:
                 status, detail = ERROR, f"duplicate site ID {site_id}"
             else:
                 used_ids.add(site_id)
-                measured = [r for r in sites if r.get("site_id") == site_id]
+                measured = [r for r in sites if type(r.get("site_id")) is int and r["site_id"] == site_id]
                 if len(measured) != 1:
                     status = ERROR if measured else NOT_IN_DUMP
                     detail = f"site {site_id}: {len(measured)} measured rows"
                 else:
                     site = measured[0]
                     fields = ("origin", "catalog_id", "revision", "quarter_turns", "mirror_x")
-                    missing_fields = [k for k in fields if k not in outcome]
+                    missing_fields = [k for k in (*fields, "package_id") if outcome.get(k) is None]
+                    missing_site_fields = [k for k in (*fields, "package_id", "occupied_tiles") if site.get(k) is None]
+                    if "authored_access" in wanted and site.get("authored_access") is None:
+                        missing_site_fields.append("authored_access")
                     differences = [f"request {k} {wanted[k]}, reported {outcome.get(k)}"
-                                   for k in fields if k in wanted and outcome.get(k) != wanted[k]]
-                    if outcome.get("package_id") != package_id or site.get("package_id") != package_id:
+                                   for k in fields if k in wanted and outcome.get(k) is not None and outcome.get(k) != wanted[k]]
+                    if any(r.get("package_id") is not None and r["package_id"] != package_id for r in (outcome, site)):
                         differences.append(f"package {package_id}, reported "
                                            f"{outcome.get('package_id')}/{site.get('package_id')}")
-                    differences.extend(_placement_differences(site, wanted))
+                    comparable = {k: v for k, v in wanted.items() if k not in missing_site_fields}
+                    site_differences = _placement_differences(site, comparable)
+                    if "placement geometry unavailable" in site_differences:
+                        site_differences.remove("placement geometry unavailable")
+                        if not any(k in missing_site_fields for k in ("origin", "occupied_tiles")):
+                            missing_site_fields.append("valid placement geometry")
+                    differences.extend(site_differences)
+                    missing = []
                     if missing_fields:
-                        status, detail = NOT_IN_DUMP, f"site {site_id}: outcome fields missing {missing_fields}"
-                    elif differences:
+                        missing.append(f"outcome fields missing {missing_fields}")
+                    if missing_site_fields:
+                        missing.append(f"site fields missing {missing_site_fields}")
+                    if differences:
                         status, detail = ERROR, (f"site {site_id}: expected {wanted.get('catalog_id')} "
                                                  f"revision {wanted.get('revision')} turns {wanted.get('quarter_turns')} "
                                                  f"mirror {wanted.get('mirror_x')}, actual {site.get('catalog_id')} "
                                                  f"revision {site.get('revision')} turns {site.get('quarter_turns')} "
-                                                 f"mirror {site.get('mirror_x')}; " + "; ".join(differences))
+                                                 f"mirror {site.get('mirror_x')}; " + "; ".join(differences + missing))
+                    elif missing:
+                        status, detail = NOT_IN_DUMP, f"site {site_id}: " + "; ".join(missing)
                     else:
                         detail = (f"site {site_id} at {site.get('origin')}, {site.get('catalog_id')} "
                                   f"revision {site.get('revision')}, turns {site.get('quarter_turns')}, "
@@ -591,7 +607,15 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
     expected_names = {r["slot"] for r in expected_slots}
     extra_slots = [r.get("slot") for r in outcomes if r.get("slot") not in expected_names]
     extra_sites = [r.get("site_id") for r in sites
-                   if r.get("package_id") == package_id and r.get("site_id") not in used_ids]
+                   if r.get("package_id") == package_id and
+                   (type(r.get("site_id")) is not int or r["site_id"] not in used_ids)]
+    malformed_outcomes = len(plot_rows) - len(outcomes) if isinstance(plot_rows, list) else 0
+    malformed_sites = len(placements) - len(sites)
+    if malformed_outcomes or malformed_sites:
+        valid = False
+        findings.append(dict(status=ERROR, name="Studio placement",
+                             detail=f"Malformed outcome rows {malformed_outcomes}, "
+                                    f"malformed measured rows {malformed_sites}"))
     if extra_slots or extra_sites:
         valid = False
         findings.append(dict(status=ERROR, name="Studio placement",
@@ -599,7 +623,8 @@ def _slot_findings(expected_slots, plot_rows, placements, package_id):
                                     f"unmatched sites {len(extra_sites)} {extra_sites}"))
     if expected_slots and not valid:
         missing = [r["slot"] for r in expected_slots if not any(o.get("slot") == r["slot"] for o in outcomes)]
-        findings.append(dict(status=NOT_IN_DUMP if missing and not extra_slots and not extra_sites else ERROR,
+        findings.append(dict(status=NOT_IN_DUMP if missing and not extra_slots and not extra_sites
+                             and not malformed_outcomes and not malformed_sites else ERROR,
                              name="Studio placement counts",
                              detail=f"Requested {len(expected_slots)}, outcomes {len(outcomes)}, "
                                     f"measured sites {sum(r.get('package_id') == package_id for r in sites)}, "

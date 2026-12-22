@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CAT-2: every building role declares where it appears in the build menu.
 
-Checks each ``assets/configs/buildings/*.json`` row (not ``_*``):
+Checks each ``assets/configs/buildings/*.json`` role (not ``_*`` or Studio package limits):
 - ``library_visibility`` is ``player`` (default), ``dev`` or ``hidden``;
 - a ``player`` row has ``library_subcategory``;
 - any ``library_subcategory`` is listed in ``assets/configs/buildings/library_taxonomy.ron``.
@@ -30,12 +30,16 @@ def main() -> int:
         return 1
     errors: list[str] = []
     rows = sorted(p for p in _DIR.glob("*.json") if not p.name.startswith("_"))
+    role_count = 0
     for path in rows:
         try:
             row = json.loads(path.read_text(encoding="utf-8"))
         except ValueError as e:
             errors.append(f"{path.name}: not JSON ({e})")
             continue
+        if row.get("schema") == "studio_package_limits_v1":
+            continue
+        role_count += 1
         vis = row.get("library_visibility", "player")
         sub = row.get("library_subcategory")
         if vis not in _VIS:
@@ -46,7 +50,7 @@ def main() -> int:
             errors.append(f"{path.stem}: library_subcategory {sub!r} not in library_taxonomy.ron")
     for e in errors:
         print(e)
-    print(f"building_library: {len(rows)} rows, {len(known)} subcategories, {len(errors)} errors")
+    print(f"building_library: {role_count} rows, {len(known)} subcategories, {len(errors)} errors")
     return 1 if errors else 0
 
 

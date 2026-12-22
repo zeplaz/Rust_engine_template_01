@@ -1,0 +1,96 @@
+"""Pure diagnostic compatibility and service-denominator checks."""
+import unittest
+
+from power_town_table import eligible_share, ordered_stages, rows, service_evidence
+
+
+class PowerEvidenceTests(unittest.TestCase):
+    def test_disconnected_terminal_does_not_change_dispatch_denominator(self):
+        snap = dict(served_mw=9, demand_mw=9, eligible_served_mw=9,
+                    eligible_demand_mw=26.5, disconnected_demand_mw=17.5,
+                    load_rows_complete=True, loads=[dict(
+                        eligible=True, site_id=5, owner_entity=42, demand_mw=17.5,
+                        served_mw=0, service_status="disconnected", attach_node_ids=[],
+                        island=None, pending=None)])
+        text = service_evidence(snap)
+        self.assertIn("dispatch=9/9MW eligible=9/26.5MW", text)
+        self.assertIn("site:5 owner_entity:42 status:disconnected nodes:[]", text)
+        self.assertIn("pending:unknown", text)
+
+    def test_legacy_dump_does_not_claim_complete_service(self):
+        self.assertIn("eligible=unavailable", service_evidence(dict(served_mw=9, demand_mw=9)))
+        self.assertTrue(rows({}))
+
+    def test_repeated_stages_are_preserved_in_tick_order(self):
+        stages = [dict(stage="S5", tick=30), dict(stage="S1", tick=10), dict(stage="S5", tick=20)]
+        result = ordered_stages(dict(power_stages=dict(stages=stages)))
+        self.assertEqual([s["tick"] for s in result], [10, 20, 30])
+        self.assertEqual([s["stage"] for s in result], ["S1", "S5", "S5"])
+
+    def test_missing_rows_cannot_claim_no_unserved_site(self):
+        self.assertIn("first_unserved=unknown", service_evidence(dict(eligible_demand_mw=17.5)))
+
+    def test_zero_demand_does_not_claim_intentional_idle(self):
+        text = service_evidence(dict(eligible_demand_mw=0, eligible_served_mw=0,
+                                    load_rows_complete=True, loads=[dict(
+                                        eligible=True, demand_mw=0, served_mw=0,
+                                        service_status="no_demand", intentional_idle=None)]))
+        self.assertIn("first_unserved=none", text)
+        self.assertIn("intentional_idle=unknown", text)
+
+    def test_reported_zero_is_distinct_from_missing_service(self):
+        missing = dict(demand_mw=9, eligible_demand_mw=26.5)
+        self.assertIn("dispatch=unknown/9MW eligible=unavailable", service_evidence(missing))
+        self.assertIn("first_unserved=unknown", service_evidence(missing))
+        partial = dict(missing, eligible_served_mw=9, load_rows_complete=False,
+                       loads=[dict(site_id=5, eligible=True, demand_mw=17.5, served_mw=0)])
+        self.assertIn("first_observed_unserved=site:5", service_evidence(partial))
+        partial["loads"][0]["served_mw"] = None
+        self.assertIn("first_unserved=unknown", service_evidence(partial))
+
+    def test_trip_recovery_sequence_and_pending_are_not_inferred(self):
+        def snapshot(tick, served, status, trips, idle=None):
+            return dict(stage="P4AiRecover", tick=tick, demand_mw=26.5, served_mw=served,
+                        eligible_demand_mw=26.5, eligible_served_mw=served,
+                        disconnected_demand_mw=0, load_rows_complete=True,
+                        trips_total=trips, intentional_idle_load_count=idle,
+                        loads=[dict(eligible=True, site_id=1, owner_entity=41,
+                                    attach_node_ids=[13], island=1, demand_mw=9,
+                                    served_mw=9, service_status="served", pending=None),
+                               dict(eligible=True, site_id=5, owner_entity=42,
+                                    attach_node_ids=[14], island=1, demand_mw=17.5,
+                                    served_mw=served-9, service_status=status, pending=None)])
+        before=snapshot(10,26.5,"served",0)
+        tripped=snapshot(20,9,"unserved",1)
+        recovered=snapshot(30,26.5,"served",1,0)
+        stages=ordered_stages(dict(power_stages=dict(stages=[recovered,before,tripped])))
+        self.assertEqual([s["tick"] for s in stages],[10,20,30])
+        a,b,c=map(service_evidence,stages)
+        self.assertIn("first_unserved=none",a)
+        self.assertIn("site:5 owner_entity:42 status:unserved nodes:[14] island:1 pending:unknown",b)
+        self.assertIn("trips_total=1",b)
+        self.assertIn("first_unserved=none",c)
+        self.assertIn("intentional_idle=0",c)
+        self.assertIn("intentional_idle=unknown",a)
+        self.assertIn("trips_total=1",c)
+
+    def test_legacy_rows_expose_observed_deficit_without_fabricating_denominator(self):
+        text=service_evidence(dict(served_mw=9, demand_mw=9,
+                                   loads=[dict(island=None,demand_mw=17.5,served_mw=0)]))
+        self.assertIn("dispatch=9/9MW eligible=unavailable",text)
+        self.assertIn("observed_no_island_demand=17.5MW (reported rows only)",text)
+
+    def test_recovery_cannot_pass_on_dispatch_only(self):
+        legacy = dict(stage="P4AiRecover", demand_mw=9, served_mw=9)
+        missed = dict(legacy, eligible_demand_mw=26.5, eligible_served_mw=9)
+        restored = dict(missed, eligible_served_mw=26.5)
+        self.assertIsNone(eligible_share(legacy))
+        self.assertLess(eligible_share(missed), 0.8)
+        self.assertAlmostEqual(eligible_share(restored), 1.0)
+        for sample, verdict in [(legacy, "skip"), (missed, "FAIL"), (restored, "pass")]:
+            result = next(row for row in rows(dict(power_stages=dict(stages=[sample]))) if row[0] == "PG-20")
+            self.assertEqual(result[2], verdict)
+
+
+if __name__ == "__main__":
+    unittest.main()

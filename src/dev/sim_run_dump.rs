@@ -171,6 +171,7 @@ impl SimRunDumpState {
                 "frame_ms": hitch.map_or(0.0, |h| h.last_frame_ms),
                 "hitch_threshold_ms": threshold, "hitches": 0, "stalls": 0,
                 "hitches_per_min": 0.0, "worst_hitches": [], "series_avg_ms": [], "series_max_ms": [],
+                "performance_windows_enabled": hitch.map(|_| crate::render::probes::frame_hitch::performance_windows_enabled()),
                 "performance_windows": hitch.and_then(FrameHitchLog::performance_snapshot) });
         }
         let mut s = self.frame_ms.clone();
@@ -229,6 +230,7 @@ impl SimRunDumpState {
             "worst_hitches": worst,
             "series_avg_ms": series_avg,
             "series_max_ms": series_max,
+            "performance_windows_enabled": hitch.map(|_| crate::render::probes::frame_hitch::performance_windows_enabled()),
             "performance_windows": hitch.and_then(FrameHitchLog::performance_snapshot),
         })
     }

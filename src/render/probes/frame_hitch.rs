@@ -137,6 +137,32 @@ impl FrameHitchLog {
     }
 }
 
+/// Independent A/B switch for window aggregation; the existing hitch detector,
+/// sample_frame_time and dump stay enabled in both runs. Read once per process.
+pub(crate) fn performance_windows_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| performance_windows_setting(std::env::var("RUST_ENGINE_PERF_WINDOWS").ok().as_deref()))
+}
+
+fn performance_windows_setting(value: Option<&str>) -> bool {
+    !value.is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+}
+
+#[cfg(test)]
+mod window_switch_tests {
+    use super::*;
+
+    #[test]
+    fn performance_windows_default_on_and_explicit_off() {
+        for setting in [None, Some("1"), Some("true"), Some("unexpected")] {
+            assert!(performance_windows_setting(setting));
+        }
+        for setting in ["0", "false", " OFF "] {
+            assert!(!performance_windows_setting(Some(setting)));
+        }
+    }
+}
+
 /// Runs at the end of `Last`, after the frame-perf summary.
 pub fn detect_frame_hitches(
     mut log: ResMut<FrameHitchLog>,
@@ -152,7 +178,7 @@ pub fn detect_frame_hitches(
     }
     log.frame = log.frame.wrapping_add(1);
     log.this_frame = None;
-    let capture_enabled = crate::dev::sim_run_dump::sim_dump_enabled(None);
+    let capture_enabled = crate::dev::sim_run_dump::sim_dump_enabled(None) && performance_windows_enabled();
     if capture_enabled && log.performance.is_none() {
         log.performance = Some(FramePerformanceCapture::new(now));
     }

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from html import escape
 import json
 import math
 import statistics
@@ -253,13 +254,18 @@ def _frame_spark(avg: list[float], mx: list[float], threshold: float, w: int = 7
 def _perf_section(perf: dict) -> str:
     if not perf:
         return "<h2>frame time</h2><p><em>no perf section</em></p>"
-    keys = ("build", "samples", "measured_frames", "dropped_samples", "avg_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms",
+    def shown(value) -> str:
+        if value is None:
+            return "unavailable"
+        return f"{value:.1f}" if isinstance(value, float) else escape(str(value))
+
+    keys = ("build", "samples", "measured_frames", "dropped_samples", "measured_wall_ms", "avg_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms",
             "hitch_threshold_ms", "hitches", "stalls", "hitches_per_min")
     stats = "".join(
         f"<td>{k}</td>" for k in keys
     )
     vals = "".join(
-        f"<td>{perf.get(k):.1f}</td>" if isinstance(perf.get(k), float) else f"<td>{perf.get(k)}</td>"
+        f"<td>{shown(perf.get(k))}</td>"
         for k in keys
     )
     hitch_rows = "".join(
@@ -273,22 +279,67 @@ def _perf_section(perf: dict) -> str:
     window = capture.get("worst_window") or {}
     stall = capture.get("worst_stall") or {}
     stall_frame = stall.get("stall") or {}
-    sustained = (f"Frames {window['first_frame']}–{window['last_frame']}, "
-                 f"ticks {window.get('first_tick')}–{window.get('last_tick')}, "
-                 f"mean {window['wall_mean_ms']:.1f} ms; p95 {window['wall_p95_ms']:.1f} ms"
+    sustained = (f"Frames {shown(window.get('first_frame'))}-{shown(window.get('last_frame'))}, "
+                 f"simulation ticks {shown(window.get('first_tick'))}-{shown(window.get('last_tick'))}, "
+                 f"{shown(window.get('samples'))} samples; mean {shown(window.get('wall_mean_ms'))} ms; "
+                 f"p95 {shown(window.get('wall_p95_ms'))} ms"
                  if window else "unavailable (no completed window)")
-    history = (f"Frame {stall_frame['frame']}, tick {stall_frame.get('tick')}, "
-               f"{stall_frame['wall_ms']:.1f} ms; {len(stall.get('preceding') or [])} preceding samples"
+    history = (f"Frame {shown(stall_frame.get('frame'))}, simulation tick {shown(stall_frame.get('tick'))}, "
+               f"{shown(stall_frame.get('wall_ms'))} ms; {len(stall.get('preceding') or [])} preceding samples"
                if stall_frame else "unavailable (no measured stall)")
+    current = capture.get("current_window") or {}
+    coverage = (f"{len(capture.get('windows') or [])} retained completed windows; "
+                f"current partial window: {shown(current.get('samples'))} samples" if current else
+                f"{len(capture.get('windows') or [])} retained completed windows; no partial window") if capture else (
+                    "disabled by RUST_ENGINE_PERF_WINDOWS=0" if perf.get("performance_windows_enabled") is False else
+                    "unavailable (no window snapshot yet)" if perf.get("performance_windows_enabled") is True else
+                    "unavailable (legacy or disabled capture)")
+    if capture and "accepted_samples" in capture:
+        coverage += (f"; {shown(capture.get('accepted_samples'))} accepted samples; "
+                     f"{shown(capture.get('rejected_samples'))} invalid wall samples rejected; "
+                     f"{shown(capture.get('completed_windows'))} completed windows, "
+                     f"{shown(capture.get('evicted_windows'))} evicted")
+    window_rows = "".join(
+        "<tr>" + "".join(f"<td>{shown(w.get(k))}</td>" for k in (
+            "first_frame", "last_frame", "first_tick", "last_tick", "samples", "missing_frames", "wall_total_ms",
+            "wall_mean_ms", "wall_p95_ms", "wall_max_ms")) + "</tr>"
+        for w in capture.get("windows") or []
+    )
+    window_table = ("<details><summary>Retained complete windows</summary><table><tr><th>First frame</th>"
+                    "<th>Last frame</th><th>First sim tick</th><th>Last sim tick</th><th>Samples</th><th>Missing frame IDs</th>"
+                    "<th>Wall total (ms)</th><th>Mean (ms)</th><th>P95 (ms)</th><th>Max (ms)</th></tr>"
+                    + window_rows + "</table></details>") if window_rows else ""
+    history_rows = "".join(
+        "<tr>" + "".join(f"<td>{shown(s.get(k))}</td>" for k in (
+            "frame", "tick", "wall_ms", "main_ms", "outside_main_ms", "scope_ms", "scope_labels")) + "</tr>"
+        for s in [*(stall.get("preceding") or []), stall_frame]
+    ) if stall_frame else ""
+    history_table = ("<details><summary>Worst stall: preceding samples and stall (last row)</summary><table>"
+                     "<tr><th>Frame</th><th>Sim tick</th><th>Wall interval (ms)</th><th>Main (ms)</th>"
+                     "<th>Outside main (ms)</th><th>Overlapping scopes (ms)</th><th>Scope labels</th></tr>"
+                     + history_rows + "</table></details>") if history_rows else ""
+    phase_rows = "".join(
+        f"<tr><td>{label}</td><td>{shown((window.get(key) or {}).get('samples'))}</td>"
+        f"<td>{shown((window.get(key) or {}).get('total_ms'))}</td></tr>"
+        for key, label in (("main", "Main"), ("outside_main", "Outside main"),
+                           ("pre_egui", "Pre-UI"), ("egui", "UI"), ("post_egui", "Post-UI"),
+                           ("scopes", "Retained overlapping scopes"))
+    ) if window else ""
+    phase_table = ("<details><summary>Worst window: timing coverage</summary><table>"
+                   "<tr><th>Phase or scope</th><th>Valid samples</th><th>Total (ms)</th></tr>"
+                   + phase_rows + "</table></details>") if phase_rows else ""
     return (
         "<h2>frame time</h2><table><tr>" + stats + "</tr><tr>" + vals + "</tr></table>"
         + _frame_spark(perf.get("series_avg_ms") or [], perf.get("series_max_ms") or [],
                        float(perf.get("hitch_threshold_ms") or 0))
-        + f"<p><b>Worst 300-frame window:</b> {sustained}<br><b>Worst stall history:</b> {history}</p>"
+        + f"<p><b>Worst 300-frame window:</b> {sustained}<br><b>Worst stall history:</b> {history}<br>"
+        + f"<b>Window retention:</b> {coverage}</p>" + window_table + phase_table + history_table
         + "<h3>worst hitches</h3><table><tr><th>frame</th><th>tick</th><th>dt ms</th><th>main ms</th>"
         "<th>outside main ms</th><th>top PerfScopes (ms)</th></tr>" + hitch_rows + "</table>"
         "<p><small>Outside main is a cross-boundary residual, not a direct GPU measurement. "
-        "Scope times may overlap. Percentiles describe retained samples; hitch rate uses measured wall time. "
+        "Wall interval is detector-to-detector elapsed time; simulation ticks are a separate clock. "
+        "Scope times may overlap and only the bounded per-frame scope table is retained. Run percentiles describe retained samples; hitch rate uses all measured wall time. "
+        "Retained window count is not the total number of windows collected. "
         "Grep <code>hitch</code> in the run log for the same frames.</small></p>"
     )
 

@@ -4,6 +4,7 @@
 //! `tools/sim_review/power_network_chart.py`, `power_town_stages_chart.py`.
 
 use bevy::prelude::*;
+use bevy::ecs::system::SystemParam;
 use serde_json::{json, Value};
 
 use crate::construction::{SUBSTATION_CATALOG, TRANSFORMER_CATALOG};
@@ -15,7 +16,30 @@ use crate::infrastructure::{
     UtilityNetworkKind,
 };
 use crate::scenario::ScenarioStageMarked;
-use crate::strategic::SiteFootprint;
+use crate::strategic::{ConstructionSite, SiteFootprint};
+
+pub type PowerDumpPlace = (
+    Entity, &'static Transform, Option<&'static PowerPlant>,
+    Option<&'static BuildingDefinitionRef>, Option<&'static ConstructionSite>,
+);
+
+/// Read-only protection-domain records shared by the two grid reporters.
+#[derive(SystemParam)]
+pub struct PowerProtectionReads<'w> {
+    switches: Option<Res<'w, crate::entities::production::power::PowerSwitchBook>>,
+    events: Option<Res<'w, crate::entities::production::power::PowerEventBook>>,
+    trips: Option<Res<'w, crate::entities::production::power::PowerTripBook>>,
+}
+
+/// Zero demand alone cannot establish an operator's intent. Likewise an attached,
+/// unserved load is not necessarily shed (e.g. a temporary protection trip).
+fn load_service_status(demand: f32, served: f32, shed: bool, island: Option<u32>) -> &'static str {
+    if demand <= f32::EPSILON { "no_demand" }
+    else if island.is_none() { "disconnected" }
+    else if shed { "shed" }
+    else if served + f32::EPSILON < demand { "unserved" }
+    else { "served" }
+}
 
 /// Most buildings / nodes / edges written (keeps a big procedural world's dump small).
 const POWER_DUMP_CAP: usize = 4000;
@@ -162,7 +186,7 @@ pub fn power_flow_value(
     switches: Option<&crate::entities::production::power::PowerSwitchBook>,
     power_events: Option<&crate::entities::production::power::PowerEventBook>,
     trips: Option<&crate::entities::production::power::PowerTripBook>,
-    places: &Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
+    places: &Query<PowerDumpPlace>,
 ) -> Value {
     use crate::entities::production::power::PowerSwitchState;
     let pos: std::collections::HashMap<u64, Vec2> = utility
@@ -248,18 +272,30 @@ pub fn power_flow_value(
     let mut entities: Vec<_> = flow.buildings.iter().collect();
     entities.sort_by_key(|(e, _)| e.to_bits());
     for (entity, state) in entities.into_iter().take(POWER_DUMP_CAP) {
-        let Ok((_, tf, plant, _)) = places.get(*entity) else {
+        let Ok((_, tf, plant, def, site)) = places.get(*entity) else {
             continue;
         };
         let (x, z) = (tf.translation.x, tf.translation.z);
-        match plant {
-            Some(p) => plants.push(json!({
+        match (state.source, plant) {
+            (true, Some(p)) => plants.push(json!({
                 "x": x, "z": z, "type": format!("{:?}", p.plant_type),
                 "available_mw": p.current_output, "dispatched_mw": state.dispatched_mw,
                 "fuel_cover": p.fuel_cover,
                 "island": state.island,
             })),
-            None => loads.push(json!({
+            (true, None) => continue,
+            (false, _) => loads.push(json!({
+                "entity": entity.to_bits(),
+                "site_id": site.map(|s| s.site_id),
+                "owner_entity": site.map(|s| s.owner.to_bits()),
+                "phase": site.map(|s| format!("{:?}", s.phase)),
+                "catalog": def.map(|d| d.catalog_id.as_str()),
+                "eligible": true,
+                "attach_node_ids": attach.attach.get(entity).cloned().unwrap_or_default(),
+                "energized": attach.attach.get(entity).is_some_and(|ns| ns.iter().any(|n| attach.powered.contains(n))),
+                "service_status": load_service_status(state.demand_mw, state.served_mw, state.shed, state.island),
+                "intentional_idle": Value::Null,
+                "pending": Value::Null,
                 "x": x, "z": z, "demand_mw": state.demand_mw, "served_mw": state.served_mw,
                 "shed": state.shed, "island": state.island,
             })),
@@ -273,7 +309,7 @@ pub fn power_flow_value(
         let Some(owner) = bus.owner else {
             continue;
         };
-        let Ok((_, tf, _, def)) = places.get(owner) else {
+        let Ok((_, tf, _, def, _)) = places.get(owner) else {
             continue;
         };
         let catalog = def.map(|d| d.catalog_id.as_str()).unwrap_or("");
@@ -368,6 +404,22 @@ pub fn power_flow_value(
         .count();
     json!({
         "present": true,
+        // Island dispatch is deliberately retained. These totals also include
+        // authoritative load states with no island and are computed before row caps.
+        "eligible_load_count": flow.buildings.values().filter(|s| !s.source).count(),
+        "eligibility_source": "PowerFlowBook.buildings non-source states (ElectricalComponent + power UtilityConnection)",
+        "attached_load_count": flow.buildings.iter().filter(|(e, s)| !s.source && attach.attach.get(*e).is_some_and(|ns| !ns.is_empty())).count(),
+        "energized_load_count": flow.buildings.iter().filter(|(e, s)| !s.source && attach.attach.get(*e).is_some_and(|ns| ns.iter().any(|n| attach.powered.contains(n)))).count(),
+        "disconnected_load_count": flow.buildings.values().filter(|s| !s.source && s.demand_mw > f32::EPSILON && s.island.is_none()).count(),
+        "shed_load_count": flow.buildings.values().filter(|s| !s.source && s.shed).count(),
+        "unserved_load_count": flow.buildings.values().filter(|s| !s.source && s.served_mw + f32::EPSILON < s.demand_mw).count(),
+        "no_demand_load_count": flow.buildings.values().filter(|s| !s.source && s.demand_mw <= f32::EPSILON).count(),
+        "intentional_idle_load_count": Value::Null,
+        "pending_service": Value::Null,
+        "eligible_demand_mw": flow.buildings.values().filter(|s| !s.source).map(|s| s.demand_mw).sum::<f32>(),
+        "eligible_served_mw": flow.buildings.values().filter(|s| !s.source).map(|s| s.served_mw).sum::<f32>(),
+        "disconnected_demand_mw": flow.buildings.values().filter(|s| !s.source && s.island.is_none()).map(|s| s.demand_mw).sum::<f32>(),
+        "load_rows_complete": flow.buildings.values().filter(|s| !s.source).count() == loads.len(),
         "island_count": flow.islands.len(),
         // Serving islands (loads or served MW). Plant-only orphans inflate a separate counter.
         "live_islands": flow
@@ -409,10 +461,8 @@ pub fn dump_power_flow_section(
     utility: Option<Res<UtilityGraph>>,
     flow: Option<Res<PowerFlowBook>>,
     attach: Option<Res<PowerAttachBook>>,
-    switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
-    power_events: Option<Res<crate::entities::production::power::PowerEventBook>>,
-    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
-    places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
+    protection: PowerProtectionReads,
+    places: Query<PowerDumpPlace>,
     mut dump: ResMut<SimRunDump>,
 ) {
     if !arm.due {
@@ -428,9 +478,9 @@ pub fn dump_power_flow_section(
             &utility,
             &flow,
             &attach,
-            switches.as_deref(),
-            power_events.as_deref(),
-            trips.as_deref(),
+            protection.switches.as_deref(),
+            protection.events.as_deref(),
+            protection.trips.as_deref(),
             &places,
         ),
     );
@@ -442,10 +492,8 @@ pub fn snap_power_stages_on_mark_system(
     utility: Option<Res<UtilityGraph>>,
     flow: Option<Res<PowerFlowBook>>,
     attach: Option<Res<PowerAttachBook>>,
-    switches: Option<Res<crate::entities::production::power::PowerSwitchBook>>,
-    power_events: Option<Res<crate::entities::production::power::PowerEventBook>>,
-    trips: Option<Res<crate::entities::production::power::PowerTripBook>>,
-    places: Query<(Entity, &Transform, Option<&PowerPlant>, Option<&BuildingDefinitionRef>)>,
+    protection: PowerProtectionReads,
+    places: Query<PowerDumpPlace>,
     mut book: ResMut<PowerStageSnapBook>,
 ) {
     let (Some(utility), Some(flow), Some(attach)) = (utility, flow, attach) else {
@@ -456,9 +504,9 @@ pub fn snap_power_stages_on_mark_system(
             &utility,
             &flow,
             &attach,
-            switches.as_deref(),
-            power_events.as_deref(),
-            trips.as_deref(),
+            protection.switches.as_deref(),
+            protection.events.as_deref(),
+            protection.trips.as_deref(),
             &places,
         );
         if let Some(obj) = snap.as_object_mut() {
@@ -504,6 +552,55 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn service_status_preserves_missing_demand_and_trip_distinctions() {
+        assert_eq!(load_service_status(17.5, 0.0, false, None), "disconnected");
+        assert_eq!(load_service_status(2.0, 0.0, true, Some(1)), "shed");
+        assert_eq!(load_service_status(2.0, 0.0, false, Some(1)), "unserved");
+        assert_eq!(load_service_status(0.0, 0.0, false, None), "no_demand");
+        assert_eq!(load_service_status(9.0, 9.0, false, Some(1)), "served");
+    }
+
+    #[test]
+    fn flow_dump_counts_disconnected_site_without_changing_dispatch_denominator() {
+        use crate::entities::production::power::flow::{BuildingPowerState, IslandFlow};
+        use crate::strategic::{SiteArchetype, SiteConstructionPhase};
+
+        let mut app = App::new();
+        let owner = app.world_mut().spawn_empty().id();
+        let served = app.world_mut().spawn(Transform::default()).id();
+        let terminal = app.world_mut().spawn((
+            Transform::from_xyz(3384.0, 0.0, 3312.0),
+            ConstructionSite { site_id: 5, owner, archetype: SiteArchetype::Factory,
+                phase: SiteConstructionPhase::Operational, operational_readiness: 1.0 },
+        )).id();
+        let mut flow = PowerFlowBook::default();
+        flow.islands.push(IslandFlow { id: 1, demand_mw: 9.0, served_mw: 9.0, loads: 1, ..Default::default() });
+        flow.buildings.insert(served, BuildingPowerState { island: Some(1), demand_mw: 9.0, served_mw: 9.0, ..Default::default() });
+        flow.buildings.insert(terminal, BuildingPowerState { demand_mw: 17.5, ..Default::default() });
+        let mut attach = PowerAttachBook::default();
+        attach.attach.insert(served, vec![1]);
+        attach.powered.insert(1);
+        app.insert_resource(flow)
+            .insert_resource(attach)
+            .init_resource::<UtilityGraph>()
+            .insert_resource(SimDumpArm { due: true, exiting: false, tick: 1 })
+            .init_resource::<SimRunDump>()
+            .add_systems(Update, dump_power_flow_section);
+        app.update();
+        let dump = &app.world().resource::<SimRunDump>().sections["power_flow"];
+        assert_eq!(dump["demand_mw"].as_f64(), Some(9.0));
+        assert_eq!(dump["served_mw"].as_f64(), Some(9.0));
+        assert_eq!(dump["eligible_demand_mw"].as_f64(), Some(26.5));
+        assert_eq!(dump["eligible_served_mw"].as_f64(), Some(9.0));
+        assert_eq!(dump["disconnected_demand_mw"].as_f64(), Some(17.5));
+        assert_eq!(dump["load_rows_complete"], json!(true));
+        let row = dump["loads"].as_array().unwrap().iter().find(|row| row["site_id"] == json!(5)).unwrap();
+        assert_eq!(row["owner_entity"], json!(owner.to_bits()));
+        assert_eq!(row["service_status"], json!("disconnected"));
+        assert!(row["pending"].is_null());
+    }
     use crate::construction::{default_buildings_dir, load_building_definitions_from_dir};
     use crate::economy::activation::IndustrialFacilityActivated;
     use crate::infrastructure::utility::graph::{

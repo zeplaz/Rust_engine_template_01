@@ -36,7 +36,7 @@ pub struct PhaseTotal {
 
 impl PhaseTotal {
     fn add(&mut self, value: Option<f32>) {
-        if let Some(value) = value {
+        if let Some(value) = value.filter(|v| v.is_finite() && *v >= 0.0) {
             self.samples += 1;
             self.total_ms += f64::from(value);
         }
@@ -50,6 +50,8 @@ pub struct FrameWindow {
     pub first_tick: Option<u64>,
     pub last_tick: Option<u64>,
     pub samples: usize,
+    /// Frame IDs not represented by a valid sample within these boundaries.
+    pub missing_frames: u64,
     pub wall_total_ms: f64,
     pub wall_mean_ms: f64,
     pub wall_p50_ms: f32,
@@ -79,6 +81,7 @@ impl FrameWindow {
             first_tick: first.tick,
             last_tick: last.tick,
             samples: samples.len(),
+            missing_frames: last.frame.saturating_sub(first.frame).saturating_add(1).saturating_sub(samples.len() as u64),
             wall_total_ms,
             wall_mean_ms: wall_total_ms / samples.len() as f64,
             wall_p50_ms: quantile(0.50),
@@ -114,6 +117,10 @@ pub struct StallHistory {
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct FramePerformanceSnapshot {
+    pub accepted_samples: u64,
+    pub rejected_samples: u64,
+    pub completed_windows: u64,
+    pub evicted_windows: u64,
     /// Most recent completed windows, oldest first.
     pub windows: Vec<FrameWindow>,
     /// Highest mean among completed windows.
@@ -131,6 +138,9 @@ pub(super) struct FramePerformanceCapture {
     worst_window: Option<FrameWindow>,
     preceding: VecDeque<FrameObservation>,
     worst_stall: Option<StallHistory>,
+    accepted_samples: u64,
+    rejected_samples: u64,
+    completed_windows: u64,
 }
 
 impl FramePerformanceCapture {
@@ -142,6 +152,9 @@ impl FramePerformanceCapture {
             worst_window: None,
             preceding: VecDeque::with_capacity(PRECEDING),
             worst_stall: None,
+            accepted_samples: 0,
+            rejected_samples: 0,
+            completed_windows: 0,
         }
     }
 
@@ -151,8 +164,10 @@ impl FramePerformanceCapture {
 
     pub(super) fn push(&mut self, sample: FrameObservation) {
         if !sample.wall_ms.is_finite() || sample.wall_ms <= 0.0 {
+            self.rejected_samples += 1;
             return;
         }
+        self.accepted_samples += 1;
         if sample.wall_ms >= super::frame_hitch::STALL_MS
             && self
                 .worst_stall
@@ -170,6 +185,7 @@ impl FramePerformanceCapture {
         self.preceding.push_back(sample);
         self.current.push(sample);
         if self.current.len() == WINDOW {
+            self.completed_windows += 1;
             let window = FrameWindow::from_samples(&self.current).unwrap();
             if self
                 .worst_window
@@ -188,6 +204,10 @@ impl FramePerformanceCapture {
 
     pub(super) fn snapshot(&self) -> FramePerformanceSnapshot {
         FramePerformanceSnapshot {
+            accepted_samples: self.accepted_samples,
+            rejected_samples: self.rejected_samples,
+            completed_windows: self.completed_windows,
+            evicted_windows: self.completed_windows.saturating_sub(self.windows.len() as u64),
             windows: self.windows.iter().cloned().collect(),
             worst_window: self.worst_window.clone(),
             current_window: FrameWindow::from_samples(&self.current),
@@ -226,6 +246,7 @@ mod tests {
         capture.push(sample(1, 0.0));
         capture.push(sample(2, f32::NAN));
         let empty = capture.snapshot();
+        assert_eq!(empty.rejected_samples, 2);
         assert!(empty.current_window.is_none());
         assert!(empty.worst_stall.is_none());
     }
@@ -242,6 +263,8 @@ mod tests {
         }
         let snapshot = capture.snapshot();
         assert_eq!(snapshot.windows.len(), RETAINED_WINDOWS);
+        assert_eq!(snapshot.completed_windows, (RETAINED_WINDOWS + 2) as u64);
+        assert_eq!(snapshot.evicted_windows, 2);
         assert_eq!(snapshot.worst_window.unwrap().first_frame, 1);
         let partial = snapshot.current_window.unwrap();
         assert_eq!(partial.samples, 1);
@@ -252,6 +275,21 @@ mod tests {
             .snapshot()
             .windows
             .is_empty());
+    }
+
+    #[test]
+    fn invalid_samples_and_missing_frame_ids_are_explicit() {
+        let mut capture = FramePerformanceCapture::new(Instant::now());
+        capture.push(sample(10, 10.0));
+        capture.push(sample(11, f32::NAN));
+        let mut valid = sample(14, 20.0);
+        valid.main_ms = Some(f32::NAN);
+        capture.push(valid);
+        let snapshot = capture.snapshot();
+        assert_eq!((snapshot.accepted_samples, snapshot.rejected_samples), (2, 1));
+        let window = snapshot.current_window.unwrap();
+        assert_eq!((window.samples, window.missing_frames, window.main.samples), (2, 3, 1));
+        assert_eq!(window.wall_total_ms, 30.0);
     }
 
     #[test]

@@ -111,3 +111,50 @@ test('test-harness prefixes are accepted and panic prose is not a protocol recor
     assert.equal(report.status,'pass');
     assert.equal(report.accepted_records,4);
 });
+
+test('order-only report prioritizes workload, exact backlog and sampled drain without empty map',()=>{
+    const report=parseLog(log(records()));
+    report.identity.mode='orders';
+    report.manifest.data.actual.orders=16384;
+    report.windows[0].data={backlog:14748,active_orders:16479,fleet_busy:2048};
+    report.windows[1].data={backlog:0,active_orders:0};
+    report.complete.data={peak_concurrent_orders:16479,peak_backlog:14748,drained_at:40,mass_balanced:true,remaining_inbound:0};
+    const html=renderHtml(report);
+    assert.match(html,/Peak concurrent orders[\s\S]*16,479/);
+    assert.match(html,/First sampled drain[\s\S]*40/);
+    assert.match(html,/Stock conservation[\s\S]*Confirmed/);
+    assert.match(html,/Tick 20: 14748 orders/);
+    assert.match(html,/Tick 40: 0 orders/);
+    assert.match(html,/Remaining inbound<\/td><td>0/);
+    assert.match(html,/Remaining reserved out<\/td><td>Not measured/);
+    assert.doesNotMatch(html,/href="#map"|id="map"|<td>nodes<\/td>/);
+});
+
+test('historical motion failure leads with recorded divergence, not cargo diagnostics or invented path',()=>{
+    const report=parseLog(log([manifest({expected_windows:1,window_ticks:[600]}),row('failure',54,{vehicle:1,phase:'hauling',before_m:[320.888916015625,200],after_m:[72,200],movement_m:248.888916015625,reason:'blocked route'})]));
+    report.identity.mode='motion_fixture';
+    const html=renderHtml(report);
+    assert.match(html,/0\/1 windows/);
+    assert.match(html,/Displacement \(m\)<\/td><td>248\.8889/);
+    assert.match(html,/Before pose \(m\)<\/td><td>\[320\.888916015625,200\]/);
+    assert.match(html,/<details><summary>Raw first failure/);
+    assert.ok(html.indexOf('First recorded divergence')<html.indexOf('Validation findings'));
+    assert.doesNotMatch(html,/<polyline|href="#map"/);
+});
+
+test('city motion aligns event and observation ticks, retains missing values and separates planner geometry',()=>{
+    const report=parseLog(log(records()));
+    report.identity.mode='motion_fixture';
+    report.manifest.data.actual.dense_obstacles=true;
+    report.events=[row('event',10,{event:'both crossings closed',position_m:[320,296]})];
+    report.windows=[row('window',20,{phase:'total cut',held:16,east_delivered:0}),row('window',30,{phase:'changed geometry',east_delivered:0,route_points:[[2,3],[5,8]]}),row('window',40,{phase:'original restored',east_delivered:160,trucks_observed_on_restored_bridge:16,source_reserved:0,sink_inbound:0})];
+    const html=renderHtml(report);
+    assert.match(html,/observation-1"><td>10<\/td><td>event<\/td>/);
+    assert.match(html,/total cut<\/td><td>16<\/td><td>0<\/td>/);
+    assert.match(html,/changed geometry<\/td><td>Not measured<\/td><td>0/);
+    assert.match(html,/original restored<\/td><td>Not measured<\/td><td>160/);
+    assert.match(html,/Planner path, not a truck trajectory/);
+    assert.match(html,/No exact reopening or individual crossing tick/);
+    assert.match(html,/dense obstacles<\/td><td>true/);
+    assert.doesNotMatch(html,/href="#map"/);
+});

@@ -142,6 +142,16 @@ def test_valid_sibling_does_not_hide_stale_revision_or_mask(tmp_path):
     assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.NOT_IN_DUMP
 
 
+@pytest.mark.parametrize("key", ["studio_plot_placements", "studio_placements"])
+def test_malformed_extra_row_cannot_report_complete_parity(tmp_path, key):
+    data, expected = _slot_case()
+    data[key].append(None)
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert [r["status"] for r in rows] == [gt.READS, gt.READS, gt.ERROR]
+    assert "Malformed" in rows[-1]["detail"]
+    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.NOT_IN_DUMP
+
+
 def test_swapped_slot_ids_fail_even_with_identical_geometry(tmp_path):
     data, expected = _slot_case()
     data["studio_plot_placements"][0]["site_id"] = 2
@@ -164,6 +174,40 @@ def test_missing_outcome_site_and_rejected_commit_are_distinct(tmp_path):
     data["studio_plot_placements"][1] = dict(slot="served", outcome="committed", site_id=99)
     rows, _ = _slot_rows(data, expected, tmp_path)
     assert rows[1]["status"] == gt.NOT_IN_DUMP and "0 measured rows" in rows[1]["detail"]
+
+
+@pytest.mark.parametrize("invalid_id", [0, -1, True, "2", [2], 2**64])
+def test_unassigned_or_invalid_site_id_never_matches(tmp_path, invalid_id):
+    data, expected = _slot_case()
+    data["studio_plot_placements"][1]["site_id"] = invalid_id
+    data["studio_placements"][1]["site_id"] = invalid_id
+    rows, findings = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.ERROR
+    assert "invalid committed site ID" in rows[1]["detail"]
+    assert next(f for f in findings if f["name"] == "Bay detail")["status"] == gt.NOT_IN_DUMP
+
+
+def test_partial_outcome_does_not_hide_known_stale_revision(tmp_path):
+    data, expected = _slot_case()
+    data["studio_plot_placements"][1]["mirror_x"] = None
+    data["studio_placements"][1]["revision"] = 7
+    data["studio_placements"][1].pop("occupied_tiles")
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[0]["status"] == gt.READS
+    assert rows[1]["status"] == gt.ERROR
+    assert "revision 1, reported 7" in rows[1]["detail"]
+    assert "outcome fields missing ['mirror_x']" in rows[1]["detail"]
+    assert "site fields missing ['occupied_tiles']" in rows[1]["detail"]
+
+
+def test_missing_geometry_and_duplicate_measured_site_are_distinct(tmp_path):
+    data, expected = _slot_case()
+    data["studio_plot_placements"][1]["mirror_x"] = None
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.NOT_IN_DUMP
+    data["studio_placements"].append(dict(data["studio_placements"][1]))
+    rows, _ = _slot_rows(data, expected, tmp_path)
+    assert rows[1]["status"] == gt.ERROR and "2 measured rows" in rows[1]["detail"]
 
 
 def test_plot_slot_layout_uses_rotated_footprint_and_clearance():
