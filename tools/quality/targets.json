@@ -1,0 +1,8 @@
+{
+  "src/construction/supply_chain_role.rs": {"probe": "roles"},
+  "crates/studio_package/src/bays.rs": {
+    "package": "studio_package",
+    "filter": "quality_fuzz_bay_labels",
+    "harness": "crates/studio_package/tests/quality_fuzz.rs"
+  }
+}
