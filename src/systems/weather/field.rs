@@ -1046,6 +1046,26 @@ mod tests {
         assert_eq!(sys.vortex_mps, 0.0);
     }
 
+    /// Ordinary weather opens with rain a fire can live through; a storm front brings rain that puts it out.
+    #[test]
+    fn ordinary_rain_is_light_and_a_storm_front_is_heavy() {
+        use crate::systems::fire::RAIN_BLOCKS_SPREAD_MM_H;
+        let tuning = WeatherTuning::default();
+        let peaks = |preset: Option<WeatherPresetId>| -> Vec<f32> {
+            (0..40u64)
+                .map(|seed| {
+                    let f = WeatherField::new(seed, Vec2::splat(5_120.0), &tuning, preset, WeatherTerrain::default(), 0);
+                    f.next.rain_mm_h.iter().copied().fold(0.0f32, f32::max)
+                })
+                .collect()
+        };
+        let heavy = |p: &[f32]| p.iter().filter(|r| **r >= RAIN_BLOCKS_SPREAD_MM_H).count();
+        let ordinary = peaks(None);
+        let storm = peaks(Some(WeatherPresetId::StormFront));
+        assert!(heavy(&ordinary) * 3 <= ordinary.len(), "ordinary openings are mostly light: {ordinary:?}");
+        assert!(heavy(&storm) >= 30, "storm fronts are mostly heavy: {storm:?}");
+    }
+
     #[test]
     fn hurricane_preset_spawns_vortex() {
         let tuning = WeatherTuning::default();

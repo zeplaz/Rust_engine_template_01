@@ -69,13 +69,7 @@ pub fn write_transport_overlay_to_bundle(
     bundle_dir: &Path,
     snapshot: &TransportNetworkSnapshot,
 ) -> std::io::Result<OverlaySnapshotRef> {
-    let path = bundle_dir.join(TRANSPORT_OVERLAY_REL_PATH);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(snapshot, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)?;
+    crate::io::save::write_ron_file(bundle_dir.join(TRANSPORT_OVERLAY_REL_PATH), snapshot)?;
     Ok(default_transport_overlay_ref())
 }
 
@@ -187,16 +181,12 @@ pub fn write_transport_snapshot_ron(
     };
     migrate_transport_snapshot_to_v2(&mut snap);
     assert_eq!(snap.schema_version, TRANSPORT_NETWORK_SCHEMA_V2);
-    let body = ron::ser::to_string_pretty(&snap, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+    crate::io::save::write_ron_file(path, &snap)
 }
 
 /// Load transport overlay artifact (v1 migrates to v2 on read).
 pub fn read_transport_snapshot_ron(path: impl AsRef<Path>) -> std::io::Result<TransportNetworkSnapshot> {
-    let body = std::fs::read_to_string(path)?;
-    let mut snap: TransportNetworkSnapshot = ron::from_str(&body)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let mut snap: TransportNetworkSnapshot = crate::io::save::read_ron_file(path)?;
     migrate_transport_snapshot_to_v2(&mut snap);
     Ok(snap)
 }

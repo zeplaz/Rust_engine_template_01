@@ -14,6 +14,7 @@
 
 use bevy::prelude::*;
 
+use super::cell_spread::fire_strength_in_rain;
 use super::chunk_fuel_profile::ChunkFuelProfile;
 use super::combustion::{
     crown_boost_for_old_growth, ecology_fire_risk_spark_factor, fuel_ignition_gate,
@@ -116,7 +117,7 @@ pub fn chunk_surface_fire_tick(
 
         let dryness = SurfaceWaterFireGate::atmospheric_dryness(mean_m);
         let warmth = (mean_t - 0.08).max(0.0);
-        let rain_suppress: f32 = 1.0 - wx.rain_intensity * 0.78;
+        let rain_suppress = fire_strength_in_rain(wx.rain_mm_h);
         let wind_boost = 1.0 + wx.wind_speed * 0.6;
         let eco_boost = ecology_fire_risk_spark_factor(eco_opt.map(|e| e.fire_risk).unwrap_or(0.0));
         let old_growth = prof_opt
@@ -132,7 +133,7 @@ pub fn chunk_surface_fire_tick(
             0.0
         } else {
             (dryness * warmth * 4.0).min(0.14)
-                * rain_suppress.max(0.0)
+                * rain_suppress
                 * wind_boost
                 * eco_boost
                 * profile_mult
@@ -146,7 +147,7 @@ pub fn chunk_surface_fire_tick(
             - wet_line
             - fire.heat * wx.snow_depth * 0.06 * dt_e)
             .clamp(0.0, 1.0);
-        if fire.fuel > 0.35 && dryness > 0.08 && fire.heat < 0.12 {
+        if rain_suppress > 0.0 && fire.fuel > 0.35 && dryness > 0.08 && fire.heat < 0.12 {
             fire.heat = fire.heat.max(0.08);
         }
         if fire.heat < SURFACE_FIRE_EXTINCTION_HEAT {

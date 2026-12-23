@@ -1,7 +1,8 @@
 // Game start per faction slot (src/ai/faction/start.rs).
 // Units: cargo in its own unit (t for bulk goods, m3 for liquids); capacity in t (m3 tanker, seats
 // troop); speed in m/s; tiles are 16 m.
-// HQs sit on fixed tiles in each faction's rear. Formations start on a shared contact line around
+// HQs go to the nearest dry, gentle, connected ground to a tile in each faction's rear, and formations
+// settle onto the same landmass (generated maps may have a lake there). Formations start on a shared contact line around
 // tile (64, 64): the front pairs are ~11 tiles apart (inside infantry range, overlapping control
 // radius) so control is contested and a front forms; reserves stand back for the AI to deploy.
 // Front supply points draw `ammo` / `Diesel` / `rations` / `engineering` from the HQ depot.
@@ -13,7 +14,7 @@
             slot: 0,
             name: "Player HQ",
             ai: None,
-            hq: Tile(x: 24, z: 24),
+            hq: NearestGoodGround(x: 24, z: 24),
             stockpile: [
                 (cargo: "Concrete", amount: 1000),
                 (cargo: "Steel", amount: 400),
@@ -51,7 +52,7 @@
                 development_focus: 0.5,
                 commitment: 0.1,
             )),
-            hq: Tile(x: 104, z: 104),
+            hq: NearestGoodGround(x: 104, z: 104),
             stockpile: [
                 (cargo: "Concrete", amount: 1000),
                 (cargo: "Steel", amount: 400),

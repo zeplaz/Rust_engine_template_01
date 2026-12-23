@@ -24,6 +24,7 @@ use bevy::prelude::*;
 
 use super::corridor_network::{CorridorKind, CorridorNetwork};
 use crate::infrastructure::bridge_types::{bridge_type_preference, choose_bridge_type, BridgeCarries, BridgeType};
+use crate::systems::fire::rain_mm_h_blocks_neighbor_spread;
 use crate::systems::water::WaterTileProbe;
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::terrain::generation::WorldGenDenseTerrainCache;
@@ -837,8 +838,6 @@ pub fn bridge_blast_damage_system(
 
 /// Integrity a fully burning all-timber section loses per second (≈ 4 min to drop).
 const BURN_PER_S: f32 = 0.004;
-/// Rain this heavy (mm/h) damps a burn (same threshold that stops fire spread).
-const RAIN_STOPS_BURN_MM_H: f32 = 8.5;
 /// Fire heat below this does not char a structure.
 const BURN_HEAT_MIN: f32 = 0.15;
 /// Seconds between fire samples.
@@ -854,7 +853,7 @@ pub fn fire_integrity_after(burns: f32, integrity: f32, heat: f32, rain_mm_h: f3
     if burns <= 0.0 || heat < BURN_HEAT_MIN {
         return integrity;
     }
-    let wet = if rain_mm_h >= RAIN_STOPS_BURN_MM_H { 0.25 } else { 1.0 };
+    let wet = if rain_mm_h_blocks_neighbor_spread(rain_mm_h) { 0.25 } else { 1.0 };
     (integrity - BURN_PER_S * burns * heat * wet * dt_s).max(0.0)
 }
 
@@ -939,7 +938,7 @@ pub fn bridge_fire_damage_system(
         for (k, s) in b.sections.iter_mut().enumerate().filter(|(_, s)| !s.fallen) {
             let mid = a + d * ((s.t0 + s.t1) * 0.5);
             let (grid_heat, rain) = fire_heat_near(&index, IVec2::new(mid.x.floor() as i32, mid.y.floor() as i32));
-            let wet = rain >= RAIN_STOPS_BURN_MM_H;
+            let wet = rain_mm_h_blocks_neighbor_spread(rain);
             let own = if s.integrity > 0.05 { prev_heat[k] * if wet { 0.6 } else { DECK_BURN_KEEP } } else { 0.0 };
             let side = [k.checked_sub(1), (k < last_k).then_some(k + 1)]
                 .into_iter()

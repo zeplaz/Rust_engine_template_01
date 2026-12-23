@@ -1679,8 +1679,11 @@ impl LogisticsOrderSim {
                 // A loaded train already cleared the first block above, or it is a truck.
                 let v = self.vehicles.get_mut(&vid).expect("listed");
                 v.signal_hold = false;
+                // A way being checked again is waited for, unless the last check found none: roads
+                // change all the time, and waiting each of them out held the truck for good.
                 if !mode.is_rail() && a.source != a.sink
-                    && matches!(travel.road_plan(a.source, a.sink), RoadPlan::Pending { .. }) {
+                    && matches!(travel.road_plan(a.source, a.sink), RoadPlan::Pending { .. })
+                    && travel.travel_ticks(a.source, a.sink, v.speed_mps).is_some() {
                     v.phase = VehiclePhase::Loading(Leg::new(1));
                     return;
                 }

@@ -17,6 +17,7 @@ use crate::systems::weather::ChunkWeather;
 use crate::terrain::generation::{Chunk, ChunkCellMatrix};
 use crate::terrain::ChunkCellKey;
 
+use super::cell_spread::fire_strength_in_rain;
 use super::chunk_surface_fire::ChunkSurfaceFire;
 use super::ecology_metrics::FireEcologyStats;
 use super::ember_physics::spot_landing_offset_tiles;
@@ -129,7 +130,7 @@ pub fn emit_ember_spot_ignition_events(
             continue;
         }
         let ember = fuel_opt.map(|f| f.ember_spread_factor).unwrap_or(0.25);
-        let rain = (1.0_f32 - wx.rain_intensity * 0.85).max(0.0);
+        let rain = fire_strength_in_rain(wx.rain_mm_h);
         // Prefer continuous wind m/s so spotting tracks WeatherField, not only the 0..1 proxy.
         let wind = 1.0 + wx.wind_mps.length() * 0.08 + wx.wind_speed * 0.35;
 

@@ -161,6 +161,12 @@ pub enum ScenarioStep {
         from: ScenarioWorldTile,
         to: ScenarioWorldTile,
     },
+    /// Drag the Clear area tool over a box (corner tiles, inclusive): the same order as a player's.
+    /// Run by `run_clear_area_step_system`.
+    ClearArea {
+        from: ScenarioWorldTile,
+        to: ScenarioWorldTile,
+    },
     /// RD-7 — scripted freight between nearest sites (yards preferred when `require_rail`).
     /// Writes ordinary [`LogisticsOrderRequest`]s so the train/trucks move on the real order sim.
     StandingHaul {

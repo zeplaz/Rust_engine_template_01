@@ -51,8 +51,9 @@ pub const MOISTURE_DRY_REF: f32 = 0.12;
 #[cfg(test)] // only tests use it today
 pub const RAIN_BLOCKS_SPREAD: f32 = 0.85;
 
-/// Rain rate (mm/h) at or above which surface deposits stop.
-pub const RAIN_BLOCKS_SPREAD_MM_H: f32 = 8.5;
+/// Rain rate (mm/h) that puts a fire out: at or above it nothing spreads and lit cells cool below the
+/// spread threshold. Lighter rain weakens the fire in proportion ([`fire_strength_in_rain`]).
+pub const RAIN_BLOCKS_SPREAD_MM_H: f32 = 5.0;
 
 /// Downwind boost scale: `1 + K_WIND * max(0, d̂·ŵ) * |w| / 10`.
 /// Tuned so head:back is strong enough for teardrop fronts (~3:1 L:B near 8 m/s with deposits).
@@ -367,6 +368,13 @@ pub fn rain_blocks_neighbor_spread(rain_intensity: f32) -> bool {
 #[must_use]
 pub fn rain_mm_h_blocks_neighbor_spread(rain_mm_h: f32) -> bool {
     rain_mm_h >= RAIN_BLOCKS_SPREAD_MM_H
+}
+
+/// Share of its dry strength a fire keeps in this rain: 1 when dry, falling evenly to 0 at
+/// [`RAIN_BLOCKS_SPREAD_MM_H`].
+#[must_use]
+pub fn fire_strength_in_rain(rain_mm_h: f32) -> f32 {
+    (1.0 - rain_mm_h / RAIN_BLOCKS_SPREAD_MM_H).clamp(0.0, 1.0)
 }
 
 /// Deterministic ignition / perimeter jitter in `[0, 1)` from cell identity and a time bucket.
@@ -1010,5 +1018,9 @@ mod tests {
         assert!(!rain_mm_h_blocks_neighbor_spread(0.0));
         assert!(!rain_mm_h_blocks_neighbor_spread(4.0));
         assert!(rain_mm_h_blocks_neighbor_spread(RAIN_BLOCKS_SPREAD_MM_H));
+        assert_eq!(fire_strength_in_rain(0.0), 1.0);
+        assert!(fire_strength_in_rain(1.0) > fire_strength_in_rain(3.0));
+        assert_eq!(fire_strength_in_rain(RAIN_BLOCKS_SPREAD_MM_H), 0.0);
+        assert_eq!(fire_strength_in_rain(40.0), 0.0);
     }
 }

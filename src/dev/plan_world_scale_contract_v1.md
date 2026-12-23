@@ -48,7 +48,7 @@ The engine already has a **symbolic** metres-per-tile contract (`WorldMapScale`,
 | Primary building footprint (large) | `BUILDING_LARGE_FOOTPRINT_TILES` | **(6, 5)** | `logistics_rail_warehouse_l_6x5` | Construction | Largest pilot primary shape |
 | Site envelope (typical) | `SITE_TYPICAL_ENVELOPE_TILES` | **(10, 8)** | `logistics_rail_warehouse` site stub | Construction overlay | Yard + rail void inside site box |
 | Default world extent (editor) | `WORLD_DEFAULT_TILES_AXIS` | **512** | 512 (`WorldGenParams::default`) | WorldGen | ~51 km @ 100 m/tile |
-| Harness / visual world | `WORLD_HARNESS_TILES_AXIS` | **320** | 320 (`MediumSmall`, `debug_maneuver`, map backends) | Test / visual | ~32 km — `stage5_full_app` path |
+| Harness / visual world | `WORLD_HARNESS_TILES_AXIS` | **512** | 512 (`HARNESS_EXTENT_PRESET`); Studio plot, effect scenes and saved fixture 320, labs 256 | Test / visual | ~51 km — `stage5_full_app` path |
 | Operational play zoom (normalized) | `OPERATIONAL_ZOOM_ALPHA` | **0.42** | 0.42 (design); **not** sim-entry default | Camera / VFX | `design_zoom_fire_read_v1.md` |
 | Operational px-per-tile (sparse sparks) | `OPERATIONAL_PX_PER_TILE` | **2.5** | 2.5 (`FIRE_SPARK_OPERATIONAL_PLAY_PX_PER_TILE`) | VFX | FIRE-VIS-001 axis |
 | Full scatter px-per-tile | `TACTICAL_PX_PER_TILE` | **4.0** | 4.0 (`FIRE_SPARK_FULL_SCATTER_PX_PER_TILE`) | VFX | Scatter ramp ceiling |

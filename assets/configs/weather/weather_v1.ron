@@ -52,7 +52,8 @@
     humidity_base: 0.6,
     humidity_relax: 0.05,
     water_evaporation: 0.008,
-    low_humidity_load: 0.02,
+    // Moisture the lows feed in: sets how wet ordinary weather is (0.02 rained half the time, mostly hard).
+    low_humidity_load: 0.012,
     high_drying: 0.006,
     rain_sink_per_mm_h: 0.004,
     // Cloud: humidity above `cloud_humidity_min` + lift from the lows' depth (hPa) + orographic lift.

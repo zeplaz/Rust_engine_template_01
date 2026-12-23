@@ -31,6 +31,8 @@ pub enum SiteRole {
     Yard,
     /// A ruin being cleared (RUIN-1): its rubble is hauled off to a depot.
     Ruin,
+    /// Land being cleared: its felled wood is hauled to a depot.
+    Clearing,
 }
 
 impl SiteRole {
@@ -44,6 +46,7 @@ impl SiteRole {
             Self::Unit => "unit",
             Self::Yard => "yard",
             Self::Ruin => "ruin",
+            Self::Clearing => "clearing",
         }
     }
 }

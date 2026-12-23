@@ -23,6 +23,7 @@ pub fn dump_corridor_works_section(arm: Res<SimDumpArm>, works: Option<Res<Corri
             "lines": works.works.len(),
             "supplied": works.works.values().filter(|w| w.supplied()).count(),
             "ordered_total": works.ordered_total,
+            "open_yards": works.works.values().filter(|w| !w.closed).filter_map(|w| w.site).collect::<std::collections::HashSet<_>>().len(),
             "rows": works.works.values().take(16).map(|w| json!({
                 "segment": w.segment_id,
                 "length_m": w.length_m,

@@ -422,23 +422,12 @@ pub fn try_hydrate_fire_overlay_on_bundle_dir(world: &mut World) {
         .hydrated_from_manifest = true;
 }
 
-pub fn write_chunk_fire_state_ron(
-    path: impl AsRef<Path>,
-    snapshot: &ChunkFireStateSnapshot,
-) -> std::io::Result<()> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(snapshot, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+pub fn write_chunk_fire_state_ron(path: impl AsRef<Path>, snapshot: &ChunkFireStateSnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snapshot)
 }
 
 pub fn read_chunk_fire_state_ron(path: impl AsRef<Path>) -> std::io::Result<ChunkFireStateSnapshot> {
-    let body = std::fs::read_to_string(path)?;
-    ron::from_str(&body)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
+    crate::io::save::read_ron_file(path)
 }
 
 

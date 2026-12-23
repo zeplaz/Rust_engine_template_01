@@ -1,17 +1,19 @@
 //! Corridor works (PLAN-ROADS-v1, RD-6 cost item): a road, railway or bridge the player places
 //! has a **material bill** — the line's surface per metre by tier (`road_tiers.ron`
 //! `materials_per_m`, rail `rail_materials_per_m`) plus each bridge's `materials_per_m` × length.
-//! Trucks haul the bill: each unsupplied line has a **works site** in the logistics order sim (a
-//! cleared drop-off yard beside the line, near its middle or before its bridge, clear of junctions;
-//! gone when the line is supplied); one-off runs bring each cargo from the owner's nearest stocked site,
-//! and what has unloaded at the works site is what is delivered. The line's construction progress
+//! Trucks haul the bill to a **works site** in the logistics order sim: a cleared drop-off yard
+//! beside the line, near its middle or before its bridge, clear of junctions. Lines of one owner
+//! within [`SHARED_YARD_TILES`] of an open yard use that yard instead of clearing another; it is
+//! gone when every line it serves is supplied. One-off runs bring each cargo from the owner's
+//! nearest stocked site; what has unloaded at the yard is credited to its lines oldest first, and
+//! that is what is delivered. The line's construction progress
 //! never runs ahead of the share delivered (a starved line stops, like a starved building site).
 //! No money: materials + local Labour (Labour is billed but auto-delivered — not trucked).
 //!
 //! - [`register_corridor_works_system`]: sole writer of [`CorridorWorksBook`] rows (new charged
 //!   lines → bill; removed lines → dropped).
-//! - [`sync_corridor_works_sites_system`]: one [`CorridorWorksSite`] endpoint per open line
-//!   (spawned with a [`LogisticsOrderSite`], despawned when the line is supplied or removed).
+//! - [`sync_corridor_works_sites_system`]: one [`CorridorWorksSite`] endpoint per yard in use
+//!   (spawned with a [`LogisticsOrderSite`], despawned when no open line uses it).
 //! - [`supply_corridor_works_system`]: reads the published orders snapshot, books what has unloaded
 //!   at each works site (sole writer of `delivered` / `site` / `closed`) and sends one-off runs for
 //!   what is neither delivered nor already on the way ([`plan_works_runs`]).
@@ -43,6 +45,10 @@ use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 /// emptied by one order while other lines wait).
 const MAX_RUN_UNITS: u32 = 400;
 
+/// A new line this close (tiles, its own unload point to the yard's) to one of its owner's open
+/// drop-off yards is supplied from there: 768 m at 16 m a tile.
+pub const SHARED_YARD_TILES: f32 = 48.0;
+
 /// Crew time billed on the line but never hauled (same rule as facility `Labour` inputs).
 #[must_use]
 pub fn is_local_works_cargo(cargo: &str) -> bool {
@@ -62,9 +68,13 @@ pub struct WorksMaterial {
 pub struct CorridorWorks {
     pub segment_id: u32,
     pub owner: OwnerId,
-    /// Where the line's material is unloaded (tile units): the middle of the line, or one bank of
-    /// a line that carries a bridge.
+    /// What is being built ("Gravel road", "Railway"), for the yard's card.
+    pub what: String,
+    /// The line's own unload point (tile units): the middle of the line, or one bank of a line
+    /// that carries a bridge.
     pub mid: Vec2,
+    /// Unload point of the drop-off yard that serves this line: `mid`, or a nearby open line's.
+    pub yard: Vec2,
     /// The other bank of a line that carries a bridge: tried when no truck can reach `mid`, since
     /// the way across is the very thing being built.
     pub other_bank: Option<Vec2>,
@@ -79,6 +89,12 @@ pub struct CorridorWorks {
 }
 
 impl CorridorWorks {
+    /// Whether this line is unfinished and supplied from `site`'s yard.
+    #[must_use]
+    pub fn uses(&self, site: CorridorWorksSite) -> bool {
+        !self.closed && self.owner == site.owner && self.yard == site.anchor
+    }
+
     /// Scarcest delivered share (1 = fully supplied, or nothing to supply).
     #[must_use]
     pub fn delivered_ratio(&self) -> f32 {
@@ -113,6 +129,77 @@ pub struct CorridorWorksBook {
     pub revision: u64,
     /// Units ordered onto trucks so far (dump).
     pub ordered_total: f32,
+    /// Material that went into finished lines, per yard still open for others (the order sim
+    /// keeps it on the yard's books until the yard goes).
+    pub used: BTreeMap<SiteId, BTreeMap<String, f32>>,
+}
+
+impl CorridorWorksBook {
+    /// Unfinished lines supplied from `site`'s yard, oldest first.
+    pub fn open_at(&self, site: CorridorWorksSite) -> impl Iterator<Item = &CorridorWorks> {
+        self.works.values().filter(move |w| w.uses(site))
+    }
+
+    /// Hauled material waiting at `site`'s yard for its unfinished lines (cargo, units).
+    #[must_use]
+    pub fn waiting_at(&self, site: CorridorWorksSite) -> Vec<(String, u32)> {
+        merged_bill(None, self.open_at(site))
+            .into_iter()
+            .filter(|m| !is_local_works_cargo(&m.cargo))
+            .map(|m| (m.cargo, m.delivered as u32))
+            .collect()
+    }
+
+    /// Where a new line of `owner` unloads: the nearest open yard within reach, else its own `mid`.
+    fn yard_for(&self, owner: OwnerId, mid: Vec2) -> Vec2 {
+        self.works
+            .values()
+            .filter(|w| !w.closed && w.owner == owner && w.yard.distance(mid) <= SHARED_YARD_TILES)
+            .map(|w| w.yard)
+            .min_by(|a, b| a.distance(mid).total_cmp(&b.distance(mid)))
+            .unwrap_or(mid)
+    }
+}
+
+/// One bill for a yard: what its finished lines `used`, plus its open lines' needs and deliveries.
+#[must_use]
+pub fn merged_bill<'a>(
+    used: Option<&BTreeMap<String, f32>>,
+    open: impl Iterator<Item = &'a CorridorWorks>,
+) -> Vec<WorksMaterial> {
+    let mut sum: BTreeMap<String, (f32, f32)> =
+        used.into_iter().flatten().map(|(cargo, n)| (cargo.clone(), (*n, *n))).collect();
+    for m in open.flat_map(|w| &w.bill) {
+        let row = sum.entry(m.cargo.clone()).or_default();
+        row.0 += m.needed;
+        row.1 += m.delivered;
+    }
+    sum.into_iter().map(|(cargo, (needed, delivered))| WorksMaterial { cargo, needed, delivered }).collect()
+}
+
+/// Share a yard's deliveries (`total`, finished lines' material included) out to its open lines,
+/// oldest first. A line never loses what it was already credited. A line that is now supplied
+/// closes and its material moves to `used`.
+fn credit_lines(
+    total: &[WorksMaterial],
+    used: &mut BTreeMap<String, f32>,
+    open: &mut [&mut CorridorWorks],
+) {
+    for t in total {
+        let held: f32 = open.iter().flat_map(|w| &w.bill).filter(|m| m.cargo == t.cargo).map(|m| m.delivered).sum();
+        let mut free = (t.delivered - used.get(&t.cargo).copied().unwrap_or(0.0) - held).max(0.0);
+        for m in open.iter_mut().flat_map(|w| &mut w.bill).filter(|m| m.cargo == t.cargo) {
+            let give = free.min(m.needed - m.delivered).max(0.0);
+            m.delivered += give;
+            free -= give;
+        }
+    }
+    for w in open.iter_mut().filter(|w| w.supplied()) {
+        w.closed = true;
+        for m in &w.bill {
+            *used.entry(m.cargo.clone()).or_default() += m.needed;
+        }
+    }
 }
 
 /// Progress cap per transport edge of an unfinished line (missing ⇒ no cap).
@@ -223,12 +310,16 @@ pub fn register_corridor_works_system(
             add_to_bill(&mut bill, &b.bridge_type.spec().materials_per_m, b.length_m());
         }
         let (mid, other_bank) = unload_points(&pts, &decks, &|p| junctions.iter().any(|j| j.distance(p) < 0.5));
+        let owner = OwnerId(seg.owner_slot);
+        let yard = book.yard_for(owner, mid);
         book.works.insert(
             seg.id,
             CorridorWorks {
                 segment_id: seg.id,
-                owner: OwnerId(seg.owner_slot),
+                owner,
+                what: seg.kind.road_tier().map_or("Railway", |tier| tier.label()).to_owned(),
                 mid,
+                yard,
                 other_bank,
                 length_m,
                 bill: bill
@@ -247,11 +338,11 @@ pub fn register_corridor_works_system(
     }
 }
 
-/// The order-sim endpoint of one line's works (where its material is unloaded).
+/// The order-sim endpoint of one drop-off yard (where its lines' material is unloaded).
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct CorridorWorksSite {
-    pub segment_id: u32,
-    /// Point on the line the drop-off serves ([`CorridorWorks::mid`] when it was laid out).
+    pub owner: OwnerId,
+    /// Point on a line the yard was laid out beside ([`CorridorWorks::yard`] of its lines).
     pub anchor: Vec2,
 }
 
@@ -266,8 +357,8 @@ fn drop_off_yard(anchor: Vec2, taken: &dyn Fn(IVec2) -> bool) -> Option<SiteStag
     })
 }
 
-/// One works site per open line: spawned with its drop-off yard beside the line, despawned when the line
-/// is supplied (its material went into the line), removed, or unloads on its other bank now.
+/// One works site per yard in use: spawned with its drop-off yard beside the line, despawned when no
+/// open line uses it (all supplied or removed, or unloading on another bank now).
 pub fn sync_corridor_works_sites_system(
     mut commands: Commands,
     book: Res<CorridorWorksBook>,
@@ -282,29 +373,37 @@ pub fn sync_corridor_works_sites_system(
     }
     let mut have = Vec::new();
     for (entity, site) in &sites {
-        match book.works.get(&site.segment_id) {
-            Some(w) if !w.closed && site.anchor == w.mid => have.push(site.segment_id),
-            _ => commands.entity(entity).despawn(),
+        if book.open_at(*site).next().is_some() {
+            have.push(*site);
+        } else {
+            commands.entity(entity).despawn();
         }
     }
-    let fresh: Vec<_> = book.works.values().filter(|w| !w.closed && !have.contains(&w.segment_id)).collect();
+    let mut fresh: Vec<(CorridorWorksSite, u32)> = Vec::new();
+    for w in book.works.values().filter(|w| !w.closed) {
+        let site = CorridorWorksSite { owner: w.owner, anchor: w.yard };
+        if !have.contains(&site) {
+            have.push(site);
+            fresh.push((site, w.segment_id));
+        }
+    }
     if fresh.is_empty() {
         return;
     }
     let mut used = road_and_verge_tiles(Some(&*network));
     used.extend(buildings.iter().flat_map(|b| b.tiles.iter().copied()));
     used.extend(yards.iter().flat_map(|y| y.tiles.iter().copied()));
-    for w in fresh {
-        let yard = drop_off_yard(w.mid, &|t| {
+    for (works_site, first_line) in fresh {
+        let yard = drop_off_yard(works_site.anchor, &|t| {
             t.cmplt(IVec2::ZERO).any() || used.contains(&t) || (water.ready() && water.is_water(t.x, t.y))
         });
-        let at_m = yard.as_ref().map_or(w.mid, |y| y.centre) * TILE_METRES_GAMEPLAY;
+        let at_m = yard.as_ref().map_or(works_site.anchor, |y| y.centre) * TILE_METRES_GAMEPLAY;
         let mut site = commands.spawn((
-            Name::new(format!("Corridor works {}", w.segment_id)),
-            CorridorWorksSite { segment_id: w.segment_id, anchor: w.mid },
+            Name::new(format!("Corridor works {first_line}")),
+            works_site,
             LogisticsOrderSite {
-                name: format!("Works {}", w.segment_id),
-                owner: w.owner,
+                name: format!("Works {first_line}"),
+                owner: works_site.owner,
                 role: SiteRole::Construction,
                 position_m: Some([at_m.x, at_m.y]),
             },
@@ -371,6 +470,8 @@ pub fn plan_works_runs_for(
             .sites
             .iter()
             .filter(|s| s.owner == owner && !works_sites.contains(&s.id))
+            // Felled wood is already ordered to the depot; works draw it from there.
+            .filter(|s| s.role != SiteRole::Clearing)
             .filter_map(|s| {
                 let row = s.stock.iter().find(|r| r.cargo == m.cargo)?;
                 let a = asked.get(&(s.id, m.cargo.clone())).copied().unwrap_or(0);
@@ -474,13 +575,32 @@ pub fn supply_works_bill(row: WorksBillRow<'_>, site: SiteId, pass: &mut WorksSu
     (changed, ordered)
 }
 
-/// Every open run to this bridge line's works site is waiting for a way there, and nothing has been
-/// unloaded or is on the road.
-#[must_use]
-fn no_way_to_bank(w: &CorridorWorks, site: SiteId, snap: &LogisticsOrdersSnapshot) -> bool {
-    if w.other_bank.is_none() {
+/// Where a cut-off yard moves to: every open run to it is waiting for a way there, nothing has been
+/// unloaded or is on the road, and one of its lines carries a bridge. That line's own bank first,
+/// then its other one (swapped on the line). The whole yard moves, so its lines stay together.
+fn move_to_other_bank(open: &mut [&mut CorridorWorks], site: SiteId, snap: &LogisticsOrdersSnapshot) -> bool {
+    let stocked = snap.site(site).is_some_and(|s| s.stock.iter().any(|r| r.on_hand > 0));
+    if stocked || !no_way_to_yard(site, snap) {
         return false;
     }
+    let Some(bridge) = open.iter_mut().find(|w| w.other_bank.is_some()) else {
+        return false;
+    };
+    if bridge.yard == bridge.mid {
+        let own = bridge.mid;
+        bridge.mid = bridge.other_bank.replace(own).unwrap_or(own);
+    }
+    let to = bridge.mid;
+    for w in open.iter_mut() {
+        w.yard = to;
+        w.site = None;
+    }
+    true
+}
+
+/// Every open run to `site` is waiting for a way there; none has delivered or is on the road.
+#[must_use]
+fn no_way_to_yard(site: SiteId, snap: &LogisticsOrdersSnapshot) -> bool {
     let mut open = snap.orders.iter().filter(|o| o.sink == site && !o.status.is_terminal()).peekable();
     open.peek().is_some()
         && open.all(|o| {
@@ -488,8 +608,8 @@ fn no_way_to_bank(w: &CorridorWorks, site: SiteId, snap: &LogisticsOrdersSnapsho
         })
 }
 
-/// Books what has unloaded at each works site and sends one-off runs for the rest. A supplied line
-/// cancels its leftover runs and closes (its works site is then released).
+/// Books what has unloaded at each yard, sends one-off runs for the rest and shares deliveries out
+/// to the yard's lines. A supplied line closes; the last one cancels leftover runs and the yard goes.
 pub fn supply_corridor_works_system(
     clock: Option<Res<SimStepClock>>,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
@@ -508,29 +628,48 @@ pub fn supply_corridor_works_system(
     if clock.due == 0 || book.works.values().all(|w| w.closed) {
         return;
     }
-    let site_of: BTreeMap<u32, SiteId> = sites.iter().map(|(w, id)| (w.segment_id, id.0)).collect();
-    let works_sites: Vec<SiteId> = site_of.values().copied().collect();
+    let yards: BTreeMap<SiteId, CorridorWorksSite> = sites.iter().map(|(w, id)| (id.0, *w)).collect();
+    let works_sites: Vec<SiteId> = yards.keys().copied().collect();
     let mut pass = WorksSupplyPass { snap: &snapshot.0, works_sites: &works_sites, asked: &mut asked, requests: &mut requests };
     let mut ordered = 0.0;
     let mut changed = false;
-    for w in book.works.values_mut().filter(|w| !w.closed) {
-        let Some(&site) = site_of.get(&w.segment_id) else {
+    // Only a real change may mark the book (it re-lays yards and the caps).
+    let CorridorWorksBook { works, used, .. } = book.bypass_change_detection();
+    used.retain(|site, _| yards.contains_key(site));
+    for (&site, &yard) in &yards {
+        let mut open: Vec<&mut CorridorWorks> = works.values_mut().filter(|w| w.uses(yard)).collect();
+        if open.is_empty() {
             continue;
-        };
-        if w.site != Some(site) {
+        }
+        for w in open.iter_mut().filter(|w| w.site != Some(site)) {
             w.site = Some(site);
             changed = true;
         }
-        if no_way_to_bank(w, site, &snapshot.0) {
-            // Nothing got here yet: unload on the other bank (a new works site).
-            let other = w.other_bank.replace(w.mid);
-            w.mid = other.unwrap_or(w.mid);
-            w.site = None;
+        if move_to_other_bank(&mut open, site, &snapshot.0) {
             changed = true;
             continue;
         }
-        let row = WorksBillRow { owner: w.owner, mid: w.mid, bill: &mut w.bill, last_source: &mut w.last_source, closed: &mut w.closed };
+        // One bill per yard: a run on its way there is counted once, whichever line it ends up in.
+        let mut bill = merged_bill(used.get(&site), open.iter().map(|w| &**w));
+        let (mut source, mut supplied) = (None, false);
+        let row = WorksBillRow {
+            owner: yard.owner,
+            mid: yard.anchor,
+            bill: &mut bill,
+            last_source: &mut source,
+            closed: &mut supplied,
+        };
         let (c, o) = supply_works_bill(row, site, &mut pass);
+        if source.is_some() {
+            open.iter_mut().for_each(|w| w.last_source = source);
+        }
+        if supplied {
+            // The yard's rounding allowance must not leave its last line a unit short for good.
+            bill.iter_mut().for_each(|m| m.delivered = m.needed);
+        }
+        if c {
+            credit_lines(&bill, used.entry(site).or_default(), &mut open);
+        }
         changed |= c;
         ordered += o;
     }
@@ -631,7 +770,9 @@ mod tests {
         let w = CorridorWorks {
             segment_id: 1,
             owner: OwnerId::PLAYER,
+            what: "Gravel road".into(),
             mid: Vec2::ZERO,
+            yard: Vec2::ZERO,
             other_bank: None,
             length_m: 100.0,
             bill: vec![
@@ -666,7 +807,9 @@ mod tests {
         CorridorWorks {
             segment_id: 7,
             owner: OwnerId::PLAYER,
+            what: "Gravel road".into(),
             mid: Vec2::new(10.0, 0.0),
+            yard: Vec2::new(10.0, 0.0),
             other_bank: None,
             length_m: 100.0,
             bill: vec![WorksMaterial { cargo: "Gravel".into(), needed, delivered: 0.0 }],
@@ -687,6 +830,14 @@ mod tests {
         assert_eq!(runs, vec![WorksRun { source: SiteId(2), cargo: "Gravel".into(), quantity: 50 }]);
     }
 
+    #[test]
+    fn works_leave_a_clearings_pile_to_the_depot_it_is_ordered_to() {
+        let pile = SiteRow { role: SiteRole::Clearing, ..site(3, 11.0, 40) };
+        let snap = LogisticsOrdersSnapshot { sites: vec![site(1, 1000.0, 1000), pile], ..Default::default() };
+        let runs = plan_works_runs(&gravel_works(30.0), SiteId(50), &snap, &[], &HashMap::new());
+        assert_eq!(runs, vec![WorksRun { source: SiteId(1), cargo: "Gravel".into(), quantity: 30 }]);
+    }
+
     /// Road lab, 2026-12-22: both lake bridges had their works site on the far bank, so the steel
     /// for the crossing had to cross it first and neither was ever finished.
     #[test]
@@ -701,14 +852,60 @@ mod tests {
         };
         let cut = OrderStatus::Waiting(WaitReason::Unreachable);
         let snap = |orders: Vec<OrderRow>| LogisticsOrdersSnapshot { orders, ..Default::default() };
+        let (near, far) = (Vec2::new(10.0, 0.0), Vec2::new(10.0, 8.0));
+        let mut road = gravel_works(120.0);
+        assert!(!move_to_other_bank(&mut [&mut road], site, &snap(vec![order(cut, 0, 0)])), "a plain road has no other bank");
         let mut w = gravel_works(120.0);
-        assert!(!no_way_to_bank(&w, site, &snap(vec![order(cut, 0, 0)])), "a plain road has no other bank");
-        w.other_bank = Some(Vec2::new(10.0, 8.0));
-        assert!(no_way_to_bank(&w, site, &snap(vec![order(cut, 0, 0)])));
-        assert!(!no_way_to_bank(&w, site, &snap(vec![])), "nothing asked for yet");
-        assert!(!no_way_to_bank(&w, site, &snap(vec![order(cut, 4, 0)])), "some of it got here");
-        assert!(!no_way_to_bank(&w, site, &snap(vec![order(cut, 0, 4)])), "a truck is on its way");
-        assert!(!no_way_to_bank(&w, site, &snap(vec![order(OrderStatus::Waiting(WaitReason::NoVehicles), 0, 0)])));
+        w.other_bank = Some(far);
+        for orders in [
+            vec![],                                                          // nothing asked for yet
+            vec![order(cut, 4, 0)],                                          // some of it got here
+            vec![order(cut, 0, 4)],                                          // a truck is on its way
+            vec![order(OrderStatus::Waiting(WaitReason::NoVehicles), 0, 0)], // only short of trucks
+        ] {
+            assert!(!move_to_other_bank(&mut [&mut road, &mut w], site, &snap(orders)));
+        }
+        // The road sharing the yard goes along; cut off again, both come back.
+        assert!(move_to_other_bank(&mut [&mut road, &mut w], site, &snap(vec![order(cut, 0, 0)])));
+        assert_eq!((road.yard, w.yard, w.mid, w.other_bank), (far, far, far, Some(near)));
+        assert!(move_to_other_bank(&mut [&mut road, &mut w], site, &snap(vec![order(cut, 0, 0)])));
+        assert_eq!((road.yard, w.yard), (near, near));
+        // A bridge line in someone else's cut-off yard tries its own bank before crossing.
+        w.yard = Vec2::new(40.0, 0.0);
+        assert!(move_to_other_bank(&mut [&mut w], site, &snap(vec![order(cut, 0, 0)])));
+        assert_eq!((w.yard, w.mid), (near, near));
+    }
+
+    /// Dam scene, 2026-12-23: every stretch cleared its own yard, 13 at once, some 7 tiles apart.
+    #[test]
+    fn nearby_lines_of_one_owner_share_an_open_yard() {
+        let mut book = CorridorWorksBook::default();
+        let at = Vec2::new(10.0, 0.0);
+        book.works.insert(7, gravel_works(120.0));
+        assert_eq!(book.yard_for(OwnerId::PLAYER, at + Vec2::X * SHARED_YARD_TILES), at);
+        let beyond = at + Vec2::X * (SHARED_YARD_TILES + 1.0);
+        assert_eq!(book.yard_for(OwnerId::PLAYER, beyond), beyond, "too far to share");
+        let mid = Vec2::new(12.0, 0.0);
+        assert_eq!(book.yard_for(OwnerId(1), mid), mid, "never another faction's yard");
+        book.works.get_mut(&7).unwrap().closed = true;
+        assert_eq!(book.yard_for(OwnerId::PLAYER, mid), mid, "a finished yard is gone");
+    }
+
+    #[test]
+    fn a_shared_yards_deliveries_are_never_counted_twice() {
+        let (mut a, mut b) = (gravel_works(100.0), gravel_works(50.0));
+        let mut used = BTreeMap::new();
+        let total = |n: f32| vec![WorksMaterial { cargo: "Gravel".into(), needed: 150.0, delivered: n }];
+        credit_lines(&total(120.0), &mut used, &mut [&mut a, &mut b]);
+        assert!(a.closed && !b.closed, "the older line is filled first");
+        assert_eq!((b.bill[0].delivered, used["Gravel"]), (20.0, 100.0));
+        // The first line's 100 still lie on the yard's books: only 30 more arrive for the second.
+        let bill = merged_bill(Some(&used), [&b].into_iter());
+        assert_eq!((bill[0].needed, bill[0].delivered), (150.0, 120.0));
+        credit_lines(&total(120.0), &mut used, &mut [&mut b]);
+        assert_eq!(b.bill[0].delivered, 20.0, "nothing new, nothing credited");
+        credit_lines(&total(150.0), &mut used, &mut [&mut b]);
+        assert!(b.closed && used["Gravel"] == 150.0);
     }
 
     #[test]

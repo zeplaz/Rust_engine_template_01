@@ -11,6 +11,7 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{drape, layer, mix64, pixel_world_on, road_height_at, LayerAssets};
 use super::road_mesh::FlatTris;
+use crate::construction::corridor_works::{CorridorWorksBook, CorridorWorksSite};
 use crate::construction::lots::LotPaintGhost;
 use crate::construction::site_staging::{DepotYard, LotPlan, SiteStagingArea, YARD_BAY_L, YARD_BAY_W};
 use crate::strategic::SiteFootprint;
@@ -124,7 +125,7 @@ pub(crate) struct YardLayerReads<'w, 's> {
         'w,
         's,
         (&'static SiteStagingArea, Option<&'static crate::strategic::ConstructionSite>),
-        (Or<(With<SiteFootprint>, With<crate::construction::corridor_works::CorridorWorksSite>)>, Without<DepotYard>),
+        (Or<(With<SiteFootprint>, With<CorridorWorksSite>)>, Without<DepotYard>),
     >,
     ghost: Option<Res<'w, LotPaintGhost>>,
     focus: Option<Res<'w, crate::gui::HudLogisticsFocus>>,
@@ -371,14 +372,24 @@ pub(crate) struct YardStockLayerState {
 #[derive(Component)]
 pub struct PixelWorldYardStockLayer;
 
-/// Stock piles on each depot yard's storage strip, from the order sim snapshot (read only).
+/// What stands on the yards (truck-yard presentation reads only): depots' stock, and the material
+/// waiting at road works yards.
+#[derive(SystemParam)]
+pub(crate) struct YardStockReads<'w, 's> {
+    yards: Query<'w, 's, (&'static DepotYard, &'static crate::economy::logistics::orders::LogisticsOrderSiteId)>,
+    snapshot: Option<Res<'w, crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
+    works_yards: Query<'w, 's, (&'static SiteStagingArea, &'static CorridorWorksSite)>,
+    works: Option<Res<'w, CorridorWorksBook>>,
+}
+
+/// Stock piles on each depot yard's storage strip, from the order sim snapshot, and on each road
+/// works yard's back row, from the works book (read only).
 pub(crate) fn sync_pixel_world_yard_stock(
     mut commands: Commands,
     mode: Option<Res<WorldPresentationMode>>,
     cam: Res<PixelWorldCameraFrame>,
     field: Res<PixelWorldTerrainField>,
-    yards: Query<(&DepotYard, &crate::economy::logistics::orders::LogisticsOrderSiteId)>,
-    snapshot: Option<Res<crate::economy::logistics::orders::LogisticsOrdersSnapshotRes>>,
+    reads: YardStockReads,
     mut assets: LayerAssets,
     mut state: Local<YardStockLayerState>,
 ) {
@@ -389,6 +400,7 @@ pub(crate) fn sync_pixel_world_yard_stock(
         state.key = None;
         return;
     }
+    let YardStockReads { yards, snapshot, works_yards, works } = reads;
     let Some(snapshot) = snapshot else { return };
     let mut piles: Vec<Pile> = Vec::new();
     for (lot, id) in &yards {
@@ -398,6 +410,13 @@ pub(crate) fn sync_pixel_world_yard_stock(
             .map(|s| s.stock.iter().map(|r| (r.cargo.clone(), r.on_hand)).collect())
             .unwrap_or_default();
         piles.extend(stock_piles(lot, &stock));
+    }
+    if let Some(works) = works {
+        for (pad, site) in &works_yards {
+            if let Some(lot) = DepotYard::over(&pad.tiles) {
+                piles.extend(stock_piles(&lot, &works.waiting_at(*site)));
+            }
+        }
     }
     piles.sort_by(|a, b| a.centre.x.total_cmp(&b.centre.x).then(a.centre.y.total_cmp(&b.centre.y)));
     let q = |v: f32| (v * 64.0).round() as i64 as u64;

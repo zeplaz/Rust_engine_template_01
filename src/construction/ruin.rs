@@ -307,24 +307,24 @@ pub fn apply_ruin_clear_requests_system(
     }
 }
 
-/// Nearest depot of `owner` to `from_xz` (metres): where the rubble goes.
+/// Nearest depot of `owner` to `from_xz` (metres): where rubble and felled wood go.
 #[must_use]
-pub fn pick_rubble_sink(snap: &LogisticsOrdersSnapshot, owner: OwnerId, from_xz: Vec2) -> Option<SiteId> {
+pub fn nearest_depot(snap: &LogisticsOrdersSnapshot, owner: OwnerId, from_xz: Vec2) -> Option<SiteId> {
     snap.sites_of(owner, SiteRole::Depot)
         .map(|s| (Vec2::from(s.world_xz).distance_squared(from_xz), s.id))
         .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.0.cmp(&b.1.0)))
         .map(|(_, id)| id)
 }
 
-/// Rubble picture of one ruin site from the snapshot: (on hand at the ruin, still carried by
+/// Pile of `cargo` at a site being emptied, from the snapshot: (on hand there, still carried by
 /// live haul orders from it, any live order from it).
 #[must_use]
-pub fn ruin_rubble_state(snap: &LogisticsOrdersSnapshot, site: SiteId) -> Option<(u32, u32, bool)> {
+pub fn site_pile_state(snap: &LogisticsOrdersSnapshot, site: SiteId, cargo: &str) -> Option<(u32, u32, bool)> {
     let row = snap.site(site)?;
-    let on_hand = row.stock.iter().find(|s| s.cargo == RUBBLE_CARGO).map_or(0, |s| s.on_hand);
+    let on_hand = row.stock.iter().find(|s| s.cargo == cargo).map_or(0, |s| s.on_hand);
     let mut in_flight = 0u32;
     let mut live = false;
-    for o in snap.orders.iter().filter(|o| o.source == site && o.cargo == RUBBLE_CARGO) {
+    for o in snap.orders.iter().filter(|o| o.source == site && o.cargo == cargo) {
         if !o.status.is_terminal() {
             live = true;
             in_flight = in_flight.saturating_add(o.in_flight);
@@ -375,7 +375,7 @@ pub fn drive_ruin_clearing_system(
     let Some(snapshot) = snapshot else { return };
     let snap = &snapshot.0;
     for (e, mut ruin, mut clearing, site) in &mut ruins {
-        let state = ruin_rubble_state(snap, site.0);
+        let state = site_pile_state(snap, site.0, RUBBLE_CARGO);
         if let Some((on_hand, in_flight, _)) = state {
             if on_hand > 0 {
                 clearing.seen_rubble = true;
@@ -389,7 +389,7 @@ pub fn drive_ruin_clearing_system(
         if clearing.reissue_wait > 0 && snapshot.is_changed() {
             clearing.reissue_wait -= 1;
         }
-        let sink = pick_rubble_sink(snap, clearing.owner, ruin.centre_m());
+        let sink = nearest_depot(snap, clearing.owner, ruin.centre_m());
         match clear_step(state, &clearing, sink) {
             ClearStep::Wait => {}
             ClearStep::Haul { sink, quantity } => {
@@ -558,8 +558,8 @@ mod tests {
             site_row(3, OwnerId(1), SiteRole::Depot, [10.0, 0.0], None),
             site_row(4, OwnerId::PLAYER, SiteRole::Plant, [5.0, 0.0], None),
         ];
-        assert_eq!(pick_rubble_sink(&snap, OwnerId::PLAYER, Vec2::ZERO), Some(SiteId(2)));
-        assert_eq!(pick_rubble_sink(&snap, OwnerId(7), Vec2::ZERO), None);
+        assert_eq!(nearest_depot(&snap, OwnerId::PLAYER, Vec2::ZERO), Some(SiteId(2)));
+        assert_eq!(nearest_depot(&snap, OwnerId(7), Vec2::ZERO), None);
     }
 
     #[test]
@@ -627,8 +627,8 @@ mod tests {
             order(9, OrderStatus::Completed, 99),
             order(3, OrderStatus::Active, 50),
         ];
-        assert_eq!(ruin_rubble_state(&snap, SiteId(9)), Some((40, 20, true)));
-        assert_eq!(ruin_rubble_state(&snap, SiteId(5)), None);
+        assert_eq!(site_pile_state(&snap, SiteId(9), RUBBLE_CARGO), Some((40, 20, true)));
+        assert_eq!(site_pile_state(&snap, SiteId(5), RUBBLE_CARGO), None);
     }
 
     /// Through the real order sim: clear a ruin, trucks haul its rubble to the depot, the depot

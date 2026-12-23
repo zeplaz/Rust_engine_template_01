@@ -25,6 +25,9 @@ pub struct SavedCellStandRow {
     #[serde(default, skip_serializing)]
     pub burnt_count: u32,
     pub seeded: bool,
+    /// Cells cleared for good (works, craters, felled areas). `None` in saves from before it was kept.
+    #[serde(default)]
+    pub cleared: Option<Vec<u32>>,
     /// Legacy v1 stand-row fire. New saves write per-cell fire on
     /// `chunk_fire_state` schema v2. Still applied when a pre-move file has it.
     #[serde(default, skip_serializing)]
@@ -76,6 +79,7 @@ where
                 burnt_at: stand.burnt_at.clone(),
                 burnt_count: 0,
                 seeded: stand.seeded,
+                cleared: Some((0..stand.kind.len()).filter(|&i| stand.is_cleared(i)).map(|i| i as u32).collect()),
                 heat: Vec::new(),
                 fuel: Vec::new(),
                 burn_hold: Vec::new(),
@@ -116,6 +120,12 @@ fn apply_stand_row_to_components(
     stand.burnt_at = row.burnt_at.clone();
     stand.burnt_count = crate::io::save::burnt_count_from_burnt_at(&row.burnt_at);
     stand.seeded = row.seeded;
+    if let Some(cleared) = &row.cleared {
+        stand.cleared = vec![false; n];
+        for &i in cleared {
+            stand.clear_cell(i as usize);
+        }
+    }
     if let Some(ovl) = ovl {
         if row.heat.len() == n {
             ovl.heat = row.heat.clone();
@@ -167,23 +177,12 @@ pub fn apply_chunk_cell_stand(snapshot: &ChunkCellStandSnapshot, world: &mut Wor
     }
 }
 
-pub fn write_chunk_cell_stand_ron(
-    path: impl AsRef<Path>,
-    snapshot: &ChunkCellStandSnapshot,
-) -> std::io::Result<()> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(snapshot, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+pub fn write_chunk_cell_stand_ron(path: impl AsRef<Path>, snapshot: &ChunkCellStandSnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snapshot)
 }
 
 pub fn read_chunk_cell_stand_ron(path: impl AsRef<Path>) -> std::io::Result<ChunkCellStandSnapshot> {
-    let body = std::fs::read_to_string(path)?;
-    ron::from_str(&body)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
+    crate::io::save::read_ron_file(path)
 }
 
 /// Write stand + per-cell fire overlay when a save flush is armed.
@@ -348,6 +347,7 @@ mod tests {
                     burnt_at: stand.burnt_at.clone(),
                     burnt_count: stand.burnt_count,
                     seeded: stand.seeded,
+                    cleared: None,
                     heat: ovl.heat.clone(),
                     fuel: ovl.fuel.clone(),
                     burn_hold: ovl.burn_hold.clone(),
@@ -363,5 +363,24 @@ mod tests {
         assert!((stand.burnt_at[0] - 12.0).abs() < 1e-5);
         assert_eq!(ovl.burn_hold[0], 2);
         assert!(stand.seeded);
+    }
+
+    #[test]
+    fn felled_ground_stays_felled_after_a_load() {
+        let mut stand = ChunkCellStand::new(4);
+        stand.kind = vec![StandKind::Timber; 4];
+        stand.clear_cell(2);
+        let chunk = Chunk { coord: IVec2::ZERO };
+        let rows = collect_stand_rows([(&chunk, &stand, None)].into_iter());
+        let text = ron::to_string(&rows[0]).unwrap();
+        let back: SavedCellStandRow = ron::from_str(&text).unwrap();
+        // The world loaded into had another cell cleared since the save.
+        let mut now = ChunkCellStand::new(4);
+        now.clear_cell(0);
+        apply_stand_row_to_components(&back, &mut now, None);
+        assert!(now.is_cleared(2) && !now.is_cleared(0));
+        // A save from before clearings were kept leaves the ground as it finds it.
+        apply_stand_row_to_components(&SavedCellStandRow { cleared: None, ..back }, &mut now, None);
+        assert!(now.is_cleared(2));
     }
 }

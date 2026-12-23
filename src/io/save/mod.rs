@@ -10,6 +10,7 @@ mod manifest;
 mod post_load_rebuild;
 mod pipeline;
 mod registry_snapshot;
+mod ron_file;
 mod snapshot_builder;
 mod settlement_overlay;
 mod fire_overlay;
@@ -65,6 +66,7 @@ pub use pipeline::{
     PendingSaveApplyQueue, SaveFlushRequested, SavePipelineJob, WorldSaveBundleSettings,
     WorldSaveSeed, WorldSaveSpinePlugin,
 };
+pub use ron_file::{read_ron_file, write_ron_file};
 pub use registry_snapshot::{
     build_default_registry_snapshot_refs, write_registry_snapshot_artifacts,
 };
@@ -159,7 +161,7 @@ pub use destruction_overlay::{
     hydrate_blast_craters_from_destruction_overlay,
     hydrate_destruction_mask_from_destruction_overlay,
     hydrate_ground_delta_from_destruction_overlay,
-    hydrate_ruins_from_destruction_overlay, hydrate_site_destruction_from_destruction_overlay,
+    hydrate_clearings_from_destruction_overlay, hydrate_ruins_from_destruction_overlay, hydrate_site_destruction_from_destruction_overlay,
     load_destruction_overlay_on_bundle_dir,
     read_destruction_overlay_ron, write_destruction_overlay_on_save_flush,
     write_destruction_overlay_ron, DestructionOverlayHydrateState, DestructionOverlaySnapshot,

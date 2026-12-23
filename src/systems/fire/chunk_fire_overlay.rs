@@ -19,7 +19,7 @@ use bevy::prelude::*;
 
 use super::cell_spread::{
     admit_spark, apply_snow_to_hold, burn_fuel_step, directional_heat_gain, fire_cell_hash01,
-    fire_front_deposit_jitter, lightning_spark, neighbor_step_dist,
+    fire_front_deposit_jitter, fire_strength_in_rain, lightning_spark, neighbor_step_dist,
     rain_mm_h_blocks_neighbor_spread, scaled_neighbor_heat_gain, should_arm_burn_hold, slope_rise,
     moisture_spread_mul, spread_allowed, step_burn_hold, take_neighbor_deposit, FireCell,
     BURNED_HOLD_TICKS, NEIGHBOR8,
@@ -541,7 +541,7 @@ pub fn chunk_fire_overlay_tick(
             witness.chunks_fuel_gated = witness.chunks_fuel_gated.saturating_add(1);
         }
 
-        let rain_suppress = (1.0 - wx.rain_intensity * 0.78).max(0.0);
+        let rain_suppress = fire_strength_in_rain(wx.rain_mm_h);
         scratch.clear();
         scratch.resize(n, 0.0);
         water.clear();
@@ -1438,47 +1438,65 @@ mod link_tests {
         assert_eq!(jobs.len(), 1);
     }
 
+    /// One lit cell burnt through `pattern` (sim steps due per frame) in steady rain.
+    fn burn_in_rain(pattern: &[u32], rain_mm_h: f32) -> ChunkFireOverlay {
+        use crate::systems::sim_control::SimStepClock;
+        let (matrix, mut overlay) = grid();
+        overlay.heat[4] = 0.7;
+        overlay.fuel[4] = 0.9;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)))
+            .insert_resource(SimControlState { paused: false, steps_remaining: 0, speed: 1.0, ..Default::default() })
+            .init_resource::<SimStepClock>()
+            .init_resource::<ChunkEnvironmentPersistHooks>()
+            .init_resource::<FireEcologyStats>()
+            .add_systems(Update, (chunk_fire_overlay_tick, chunk_fire_edge_spread).chain());
+        let mut wx = ChunkWeather::default();
+        wx.wind_mps = Vec2::new(-8.0, 0.0);
+        wx.wind_speed = 0.65;
+        wx.rain_mm_h = rain_mm_h;
+        wx.rain_intensity = (rain_mm_h / crate::systems::weather::CHUNK_RAIN_FULL_SCALE_MM_H).clamp(0.0, 1.0);
+        app.world_mut().spawn((
+            Chunk::default(),
+            matrix,
+            wx,
+            overlay,
+            ChunkSurfaceFire::default(),
+            ChunkEnvironmentDirty::default(),
+        ));
+        for &due in pattern {
+            {
+                let mut c = app.world_mut().resource_mut::<SimStepClock>();
+                c.due = due;
+                c.steps += u64::from(due);
+            }
+            app.update();
+        }
+        let mut q = app.world_mut().query::<&ChunkFireOverlay>();
+        q.iter(app.world()).next().expect("overlay").clone()
+    }
+
+    #[test]
+    fn light_rain_weakens_a_fire_and_heavy_rain_puts_it_out() {
+        let hottest = |rain: f32| {
+            // Long enough for heavy rain to work, too short for a dry fire to run out of fuel.
+            let o = burn_in_rain(&[1; 12], rain);
+            assert!(o.fuel[4] > 0.3, "the cell still has fuel, so only rain can put it out");
+            o.heat.iter().copied().fold(0.0f32, f32::max)
+        };
+        let (dry, light, heavy) = (hottest(0.0), hottest(1.5), hottest(super::super::cell_spread::RAIN_BLOCKS_SPREAD_MM_H));
+        assert!(light < dry * 0.9, "light rain weakens it: {light} vs {dry}");
+        assert!(light >= SPREAD_HEAT_MIN, "light rain does not put it out: {light}");
+        assert!(heavy < SPREAD_HEAT_MIN, "heavy rain puts it out: {heavy}");
+    }
+
     /// PH-1: fire advances on whole sim steps. The same eight steps spread over more frames (a
     /// faster frame rate: frames with no step due in between) burn exactly the same.
     #[test]
     fn fire_at_a_sim_time_is_the_same_at_any_frame_rate() {
-        use crate::systems::sim_control::SimStepClock;
-        let burn = |pattern: &[u32]| -> ChunkFireOverlay {
-            let (matrix, mut overlay) = grid();
-            overlay.heat[4] = 0.7;
-            overlay.fuel[4] = 0.9;
-            let mut app = App::new();
-            app.add_plugins(MinimalPlugins)
-                .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)))
-                .insert_resource(SimControlState { paused: false, steps_remaining: 0, speed: 1.0, ..Default::default() })
-                .init_resource::<SimStepClock>()
-                .init_resource::<ChunkEnvironmentPersistHooks>()
-                .init_resource::<FireEcologyStats>()
-                .add_systems(Update, (chunk_fire_overlay_tick, chunk_fire_edge_spread).chain());
-            let mut wx = ChunkWeather::default();
-            wx.wind_mps = Vec2::new(-8.0, 0.0);
-            wx.wind_speed = 0.65;
-            app.world_mut().spawn((
-                Chunk::default(),
-                matrix,
-                wx,
-                overlay,
-                ChunkSurfaceFire::default(),
-                ChunkEnvironmentDirty::default(),
-            ));
-            for &due in pattern {
-                {
-                    let mut c = app.world_mut().resource_mut::<SimStepClock>();
-                    c.due = due;
-                    c.steps += u64::from(due);
-                }
-                app.update();
-            }
-            let mut q = app.world_mut().query::<&ChunkFireOverlay>();
-            q.iter(app.world()).next().expect("overlay").clone()
-        };
-        let one_per_frame = burn(&[1; 8]);
-        let faster_frames = burn(&[1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0]);
+        let one_per_frame = burn_in_rain(&[1; 8], 0.0);
+        let faster_frames = burn_in_rain(&[1, 0, 0, 1, 0, 1, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0], 0.0);
         let (_, start) = grid();
         assert_ne!(one_per_frame.heat, start.heat, "the fire evolved");
         assert_eq!(one_per_frame.heat, faster_frames.heat);

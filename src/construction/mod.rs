@@ -61,6 +61,7 @@ pub use network_junction::{
 pub mod corridor_tool;
 pub mod corridor_link;
 pub mod lots;
+pub mod land_clearing;
 pub mod driveway;
 pub mod bridges;
 pub mod corridor_works;
@@ -617,6 +618,8 @@ impl Plugin for BuildPlanningPlugin {
                     zone_paint_input_system,
                     lots::lot_paint_input_system,
                     lots::check_lot_ghost_system,
+                    land_clearing::clear_area_input_system,
+                    land_clearing::estimate_clear_area_system,
                     visual_authority::clear_construction_visual_requests,
                     visual_authority::sync_road_visual_requests,
                     visual_authority::sync_zone_visual_requests,
@@ -639,6 +642,9 @@ impl Plugin for BuildPlanningPlugin {
                 (
                     voxel_massing::sync_voxel_massing_visual_requests
                         .after(visual_authority::sync_footprint_visual_requests),
+                    // After massing: marked tiles never grow building ghosts.
+                    land_clearing::sync_land_clearing_visual_requests
+                        .after(place_feedback::sync_place_feedback_visual_requests),
                     world_map_frame::sync_world_map_footprints
                         .after(voxel_massing::sync_voxel_massing_visual_requests),
                 )
@@ -839,6 +845,19 @@ impl Plugin for BuildPlanningPlugin {
             .init_resource::<SiteRepairQueue>()
             .init_resource::<ClearRubbleQueue>()
             .init_resource::<ruin::RuinBook>()
+            .init_resource::<land_clearing::ClearAreaGhost>()
+            .add_message::<land_clearing::LandClearingRequest>()
+            .add_systems(
+                Update,
+                (
+                    (land_clearing::apply_land_clearing_requests_system, land_clearing::fell_land_clearing_system)
+                        .chain()
+                        .before(crate::economy::logistics::orders::LogisticsOrdersSet::TagSites),
+                    land_clearing::haul_land_clearing_system
+                        .after(crate::economy::logistics::orders::LogisticsOrdersSet::Snapshot),
+                )
+                    .run_if(in_simulation_or_editor),
+            )
             .add_message::<ruin::RuinClearRequest>()
             .add_message::<crate::economy::logistics::orders::LogisticsOrderRequest>()
             .add_message::<SiteDestroyed>()

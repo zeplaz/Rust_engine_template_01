@@ -22,7 +22,7 @@ use crate::strategic::SiteFootprint;
 use crate::terrain::generation::cell_matrix::ChunkCellMatrix;
 use crate::terrain::generation::chunk::Chunk;
 
-use super::cell_stand::ChunkCellStand;
+use super::cell_stand::{ChunkCellStand, StandKind};
 
 /// Tiles cleared round a site's footprint (working room; laydown is the staging area).
 pub const SITE_APRON_TILES: i32 = 1;
@@ -32,12 +32,43 @@ pub const SITE_APRON_TILES: i32 = 1;
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct StandClearingRevision(pub u64);
 
-/// Exact tiles of a scenario-owned pad that must be clear without becoming a construction yard.
-/// Construction never reads or writes this marker; the ecology owner consumes it.
+/// Exact tiles that must be clear without becoming a construction yard: a scenario's pad, or what
+/// crews have felled of a marked area (`construction::land_clearing`). Ecology only reads it.
 #[derive(Component, Debug, Clone, PartialEq, Eq)]
 pub struct StandClearArea {
     pub tiles: Vec<IVec2>,
 }
+
+/// Wood (t) on one 16 m tile of the densest timber: about 250 m3 per hectare at 1 t per m3 green.
+pub const TIMBER_T_PER_TILE: f32 = 6.0;
+
+/// What clearing one standing cell means for a crew.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StandingCell {
+    /// Trees (slow to fell) rather than grass or brush.
+    pub trees: bool,
+    /// Usable wood (t); none in brush or a burnt stand.
+    pub timber_t: f32,
+}
+
+/// The vegetation standing on cell `i`, `None` on bare or already cleared ground.
+#[must_use]
+pub fn standing_cell(stand: &ChunkCellStand, i: usize) -> Option<StandingCell> {
+    let kind = *stand.kind.get(i)?;
+    if kind == StandKind::Bare || stand.is_cleared(i) {
+        return None;
+    }
+    let trees = kind == StandKind::Timber;
+    let timber_t = if trees && !stand.is_burnt(i) {
+        TIMBER_T_PER_TILE * (stand.full_cap[i] / FULL_STAND_CAP).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    Some(StandingCell { trees, timber_t })
+}
+
+/// `full_cap` of the densest stand (the ceiling `cell_stand` rates capacities to).
+const FULL_STAND_CAP: f32 = 0.95;
 
 /// Tiles cleared either side of a road / rail line's centre tiles.
 pub const LINE_SHOULDER_TILES: i32 = 1;

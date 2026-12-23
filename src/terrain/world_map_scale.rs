@@ -67,11 +67,11 @@ impl WorldMapScale {
 pub enum TileExtentPreset {
     /// 192×192 — frame / maneuver tests (~19 km @ 100 m/tile).
     TacticalSmall,
-    /// 320×320 — visual harness / **medium-small** play (~32 km).
+    /// 320×320 — **medium-small** play and hand-placed test scenes (~32 km).
     MediumSmall,
     /// 640×640 — DamFlood valley (2× MediumSmall) for readable corridor perspective (~64 km).
     Medium,
-    /// 512×512 — editor default (~51 km).
+    /// 512×512 — editor default and general test scenes (~51 km).
     Standard,
     /// 1024×1024 — large strategic patch (~102 km); chunk-authoritative path required at full gen.
     LargeStrategic,

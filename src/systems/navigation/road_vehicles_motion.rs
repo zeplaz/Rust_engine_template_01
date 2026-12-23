@@ -740,6 +740,26 @@ pub(crate) fn vehicle_trip_pair(v: &crate::economy::logistics::orders::Vehicle) 
     }
 }
 
+/// Cut pairs that open orders still need, as the haul itself or as an idle truck's way to the
+/// pickup. No truck is sent on a cut pair, so without this nothing would ever ask for it again.
+fn cut_pairs_orders_need(
+    sim: &crate::economy::logistics::orders::LogisticsOrderSim,
+    book: &SiteLegRouteBook,
+) -> Vec<(SiteId, SiteId)> {
+    let cut: Vec<_> = book.legs.iter().filter(|(_, l)| !l.is_reachable()).map(|(pair, _)| *pair).collect();
+    if cut.is_empty() {
+        return cut;
+    }
+    let hauls: std::collections::BTreeSet<_> =
+        sim.orders.values().filter(|o| o.status.accepts_trips()).map(|o| (o.source, o.sink)).collect();
+    let pickups: std::collections::BTreeSet<_> = hauls.iter().map(|(source, _)| *source).collect();
+    let idle_at: std::collections::BTreeSet<_> =
+        sim.vehicles.values().filter(|v| v.is_free() && !v.mode.is_rail()).map(|v| v.at).collect();
+    cut.into_iter()
+        .filter(|p| hauls.contains(p) || (idle_at.contains(&p.0) && pickups.contains(&p.1)))
+        .collect()
+}
+
 /// RD-1/RD-3 truck route planner. Sole writer of [`SiteLegRouteBook`]: plans every site pair a
 /// vehicle drives (re-plans all when a road is built, flooded, buried or cleared). The order sim
 /// times trips from it, presentation draws trucks along it.
@@ -806,8 +826,9 @@ pub fn plan_site_leg_routes_system(
     let wall_revision = planner.offroad.as_deref().map_or(0, |f| f.wall_revision);
     let mut wall_cache: std::collections::HashMap<u64, BlockChange> = std::collections::HashMap::new();
     // A vehicle already at its next stop has no leg to drive (the order sim times it as 0).
-    let wanted: std::collections::BTreeSet<_> =
+    let mut wanted: std::collections::BTreeSet<_> =
         sim.sim.vehicles.values().filter_map(vehicle_leg_pair).filter(|(a, b)| a != b).collect();
+    wanted.extend(cut_pairs_orders_need(&sim.sim, &book));
     let book = &mut *book;
     // Check cached legs as well as wanted legs. The order step can dispatch a truck onto an
     // inactive cached pair and advance it before the planner runs again.

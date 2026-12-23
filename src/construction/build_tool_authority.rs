@@ -139,6 +139,8 @@ pub enum BuildTool {
     Firebreak,
     /// Truck lot: drag a box, laid as a yard extension or a standalone lot (TY-2).
     Lot,
+    /// Drag a box: crews fell what grows there and trucks take the wood to a depot.
+    ClearLand,
     Demolish,
 }
 
@@ -155,6 +157,7 @@ impl BuildTool {
             Self::PowerLine(_) => "power_line",
             Self::Firebreak => "firebreak",
             Self::Lot => "lot",
+            Self::ClearLand => "clear_land",
             Self::Demolish => "demolish",
         }
     }
@@ -184,7 +187,7 @@ impl BuildTool {
             Self::Road(_) | Self::Lot => ToolContext::Roads,
             Self::Rail(_) => ToolContext::Rail,
             Self::PowerLine(_) => ToolContext::Utilities,
-            Self::Firebreak => ToolContext::Ecology,
+            Self::Firebreak | Self::ClearLand => ToolContext::Ecology,
         }
     }
 

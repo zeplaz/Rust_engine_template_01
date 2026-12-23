@@ -1,10 +1,12 @@
 //! Yard section of the site card. A freight yard (RD-7): its trains (busy / idle / held at a
 //! signal), its stock of train materials and a "Build train" button (one order request; the order
 //! sim debits the materials or rejects). A depot's truck yard (TY-1): bays in use of its capacity,
-//! trucks waiting over capacity, size. Presentation only.
+//! trucks waiting over capacity, size. A road works drop-off yard: the lines it serves and what they
+//! still need. Presentation only.
 
 use bevy::prelude::*;
 
+use crate::construction::corridor_works::{merged_bill, CorridorWorksBook, CorridorWorksSite};
 use crate::economy::logistics::orders::model::{CargoKind, SiteId};
 use crate::economy::logistics::orders::plugin::{LogisticsOrderRequest, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
 use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
@@ -23,10 +25,11 @@ pub struct YardCardText;
 pub struct YardBuildTrainButton;
 
 /// Which yard the focused site has: a rail freight yard, or a depot's truck yard (its capacity).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum YardKind {
     Freight,
     Trucks { capacity: usize },
+    Works(CorridorWorksSite),
 }
 
 /// Focused site's ids, the depot truck yard it may have, and the truck lots that park for yards
@@ -36,17 +39,25 @@ pub struct YardIds<'w, 's> {
     ids: Query<
         'w,
         's,
-        (&'static LogisticsOrderSiteId, Option<&'static crate::construction::site_staging::DepotYard>),
+        (
+            &'static LogisticsOrderSiteId,
+            Option<&'static crate::construction::site_staging::DepotYard>,
+            Option<&'static CorridorWorksSite>,
+        ),
         Without<crate::construction::site_staging::TruckLot>,
     >,
     lots: Query<'w, 's, &'static crate::construction::site_staging::DepotYard, With<crate::construction::site_staging::TruckLot>>,
+    works: Option<Res<'w, CorridorWorksBook>>,
 }
 
 /// The focused site's order-sim id and yard kind, when it is a freight yard or has a truck yard
 /// (capacity: its bays plus those of lots touching it).
 fn focused_yard(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrdersSnapshot) -> Option<(SiteId, YardKind)> {
-    let (id, lot) = ids.ids.get(focus.tracked_entity?).ok()?;
+    let (id, lot, works) = ids.ids.get(focus.tracked_entity?).ok()?;
     let site = snap.site(id.0)?;
+    if let Some(works) = works {
+        return Some((site.id, YardKind::Works(*works)));
+    }
     match (site.role, lot) {
         (SiteRole::Yard, _) => Some((site.id, YardKind::Freight)),
         (SiteRole::Depot, Some(lot)) => Some((
@@ -81,6 +92,28 @@ pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, capacity:
         parked.saturating_sub(capacity),
         out,
         stored
+    )
+}
+
+/// Road works yard readout: each line it serves with its delivered share, what is still short, and
+/// the trucks heading there.
+#[must_use]
+pub fn works_yard_lines(book: &CorridorWorksBook, yard: CorridorWorksSite, snap: &LogisticsOrdersSnapshot, id: SiteId) -> String {
+    let lines: Vec<String> = book
+        .open_at(yard)
+        .map(|w| format!("  {:<14} {:>5.0} m  {:>3.0}% supplied", w.what, w.length_m, (w.delivered_ratio() * 100.0).floor()))
+        .collect();
+    let short: Vec<String> = merged_bill(None, book.open_at(yard))
+        .iter()
+        .filter(|m| m.delivered < m.needed)
+        .map(|m| format!("  {:<12} {:>5.0} of {:.0}", m.cargo, m.delivered, m.needed))
+        .collect();
+    let coming = snap.vehicles.iter().filter(|v| v.to == id && v.at != id).count();
+    format!(
+        "Building ({}):\n{}\nStill short, delivered so far:\n{}\nTrucks on the way: {coming}\nCleared away when these lines are supplied",
+        lines.len(),
+        lines.join("\n"),
+        if short.is_empty() { "  nothing".to_owned() } else { short.join("\n") },
     )
 }
 
@@ -131,6 +164,9 @@ pub fn sync_yard_card_section_system(
     let body = match kind {
         YardKind::Freight => yard_lines(&snapshot.0, yard),
         YardKind::Trucks { capacity } => truck_yard_lines(&snapshot.0, yard, capacity),
+        YardKind::Works(site) => {
+            ids.works.as_deref().map(|book| works_yard_lines(book, site, &snapshot.0, yard)).unwrap_or_default()
+        }
     };
     if sections.iter().any(|(_, s)| s.0 == yard) {
         for mut t in &mut texts {
@@ -156,7 +192,11 @@ pub fn sync_yard_card_section_system(
             },
         ))
         .with_children(|sec| {
-            let header = if kind == YardKind::Freight { "FREIGHT YARD" } else { "TRUCK YARD" };
+            let header = match kind {
+                YardKind::Freight => "FREIGHT YARD",
+                YardKind::Trucks { .. } => "TRUCK YARD",
+                YardKind::Works(_) => "ROAD WORKS YARD",
+            };
             spawn_section_header(sec, &kit, header);
             sec.spawn((YardCardText, Text::new(body), kit.text_font(FONT_SMALL), TextColor(palette.bevy_primary_text())));
             if kind == YardKind::Freight {

@@ -320,16 +320,8 @@ pub fn build_construction_sites_overlay_refs() -> Vec<OverlaySnapshotRef> {
     }]
 }
 
-pub fn write_construction_sites_ron(
-    path: impl AsRef<Path>,
-    snap: &ConstructionSitesOverlaySnapshot,
-) -> std::io::Result<()> {
-    if let Some(parent) = path.as_ref().parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let text = ron::ser::to_string_pretty(snap, ron::ser::PrettyConfig::new())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, text)
+pub fn write_construction_sites_ron(path: impl AsRef<Path>, snap: &ConstructionSitesOverlaySnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snap)
 }
 
 pub fn write_construction_sites_overlay_on_save_flush(

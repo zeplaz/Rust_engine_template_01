@@ -13,6 +13,8 @@ use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 use crate::terrain::generation::WorldGenDenseTerrainCache;
 use crate::construction::corridor_link::{CorridorLinkRequest, LinkKind};
 use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
+use crate::construction::land_clearing::{box_tiles, clear_box, LandClearingRequest};
+use crate::economy::logistics::orders::OwnerId;
 use crate::infrastructure::RoadTier;
 use crate::systems::water::WaterTileProbe;
 
@@ -167,6 +169,27 @@ pub fn run_link_corridor_step_system(
     host.execution_log.push(format!(
         "LinkCorridor {name}: intent ({fx},{fz}) → ({tx},{tz})"
     ));
+}
+
+/// Front `ClearArea` → the order the Clear area tool gives. Waits until the trees have grown in:
+/// before that nothing stands there and the order would be empty.
+pub fn run_clear_area_step_system(
+    mut host: ResMut<EngineScriptHost>,
+    stands: Query<&crate::systems::ecology::ChunkCellStand>,
+    mut requests: MessageWriter<LandClearingRequest>,
+) {
+    let Some(ScenarioStep::ClearArea { from, to }) = host.pending_steps.front() else {
+        return;
+    };
+    if stands.is_empty() || stands.iter().any(|s| !s.is_seeded()) {
+        return;
+    }
+    let tile = |t: &super::scenario_steps::ScenarioWorldTile| IVec2::new(t.tile_x as i32, t.tile_z as i32);
+    let area = clear_box(tile(from), tile(to));
+    host.pending_steps.pop_front();
+    host.current_step_index = host.current_step_index.saturating_add(1);
+    requests.write(LandClearingRequest::Start { tiles: box_tiles(area).collect(), owner: OwnerId::PLAYER });
+    host.execution_log.push(format!("ClearArea: {} to {}", area.0, area.1));
 }
 
 #[cfg(test)]

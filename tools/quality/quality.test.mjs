@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {functionsOf,introduced} from './clones.mjs';
+import {introducedNear,similarity,checkExceptions} from './near.mjs';
 import {validateSeeds} from './agent.mjs';
 import {uncovered} from './coverage.mjs';
 import {scoreOutput} from './mutation.mjs';
@@ -136,6 +137,27 @@ test('renamed local variables, comments and whitespace do not hide duplicates',(
   assert.equal(introduced(a,[...a,...b]).length,1);
   assert.equal(introduced([...a,...b],[...a,...b]).length,0);
   assert.equal(introduced([...a,...b],[...a,...b,...b]).length,1);
+});
+const long=(name,edit=s=>s)=>'fn '+name+'(xs:&[f32],cap:f32)->f32{let mut total=0.0;'+edit(['alpha','beta','gamma','delta','kappa'].map(f=>`for x in xs { if x.${f}() > cap.max_${f}() { total += x.${f}() * ${f}_gain(2.0); } else { total -= cap.${f}(); } }`).join(' '))+' total }';
+const at=(file,s)=>functionsOf(s,file);
+test('small edits to a copied function are still caught',()=>{
+  const old=at('src/a.rs',long('first'));
+  const near=edit=>introducedNear(old,[...old,...at('src/b.rs',long('second',edit))]).map(m=>m.block);
+  assert.deepEqual(near(s=>s.replace('2.0','3.0')),[true]);
+  assert.deepEqual(near(s=>'let extra=1; '+s),[true]);
+  assert.deepEqual(near(s=>s.replace('x.beta()','x.other()').replace('x.delta()','x.last()')),[false]);
+  assert.deepEqual(near(s=>s.replaceAll('for x in xs','while go').replaceAll('+=','=').replaceAll('cap.','cap.y.')),[]);
+  assert.ok(similarity(old[0],old[0])===1);
+});
+test('existing pairs, moves, tests and approved pairs do not block',()=>{
+  const a=at('src/a.rs',long('first')), b=at('src/b.rs',long('second',s=>s.replace('2.0','3.0')));
+  const edited=at('src/b.rs',long('second',s=>s.replace('2.0','4.0'))), moved=at('src/c.rs',long('second',s=>s.replace('2.0','3.0')));
+  assert.deepEqual(introducedNear([...a,...b],[...a,...edited]),[]);
+  assert.deepEqual(introducedNear([...a,...b],[...a,...moved]),[]);
+  assert.deepEqual(introducedNear(a,[...a,...at('src/b.rs','#[cfg(test)]\n'+long('second',s=>s.replace('2.0','3.0')))]),[]);
+  const reason=[{a:'src/b.rs::second',b:'src/a.rs::first',reason:'separate physics'}];
+  assert.deepEqual(introducedNear(a,[...a,...b],checkExceptions(reason)).map(m=>m.block),[false]);
+  assert.throws(()=>checkExceptions([{a:'src/b.rs::second',b:'src/a.rs::first',reason:' '}]));
 });
 test('different operators, short helpers and string braces',()=>{
   assert.equal(introduced([],rows(code('a')+code('b').replaceAll('>','<'))).length,0);

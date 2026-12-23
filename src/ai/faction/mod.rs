@@ -28,6 +28,7 @@ pub mod research;
 pub mod engineering;
 pub mod rng;
 pub mod start;
+pub mod start_ground;
 
 #[cfg(test)]
 mod scenario;

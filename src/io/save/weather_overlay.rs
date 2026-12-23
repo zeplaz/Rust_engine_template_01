@@ -30,19 +30,11 @@ pub fn build_weather_overlay_refs() -> Vec<OverlaySnapshotRef> {
 }
 
 pub fn write_weather_field_ron(path: impl AsRef<Path>, save: &WeatherFieldSave) -> std::io::Result<()> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(save, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+    crate::io::save::write_ron_file(path, save)
 }
 
 pub fn read_weather_field_ron(path: impl AsRef<Path>) -> std::io::Result<WeatherFieldSave> {
-    let body = std::fs::read_to_string(path)?;
-    let save: WeatherFieldSave = ron::from_str(&body)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let save: WeatherFieldSave = crate::io::save::read_ron_file(path)?;
     migrate_weather_field_save(save)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }

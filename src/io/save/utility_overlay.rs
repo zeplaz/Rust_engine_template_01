@@ -33,23 +33,12 @@ pub fn build_utility_overlay_refs() -> Vec<OverlaySnapshotRef> {
     vec![default_utility_overlay_ref()]
 }
 
-pub fn write_utility_network_ron(
-    path: impl AsRef<Path>,
-    snapshot: &UtilityNetworkSnapshot,
-) -> std::io::Result<()> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(snapshot, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+pub fn write_utility_network_ron(path: impl AsRef<Path>, snapshot: &UtilityNetworkSnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snapshot)
 }
 
 pub fn read_utility_network_ron(path: impl AsRef<Path>) -> std::io::Result<UtilityNetworkSnapshot> {
-    let body = std::fs::read_to_string(path)?;
-    let snap: UtilityNetworkSnapshot = ron::from_str(&body)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let snap: UtilityNetworkSnapshot = crate::io::save::read_ron_file(path)?;
     if snap.schema_version != UTILITY_NETWORK_SCHEMA_V1 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,

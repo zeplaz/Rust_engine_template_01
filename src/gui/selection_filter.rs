@@ -231,8 +231,8 @@ pub fn click_pick_vehicle_system(
     }
 }
 
-/// Click near a freight yard that is not a building (scenario yards), or on a depot's truck yard:
-/// focus that site (buildings allowed). Runs after the footprint pick, which clears the focus on a
+/// Click near a freight yard that is not a building (scenario yards), on a depot's truck yard or on
+/// a road works drop-off yard: focus that site (buildings allowed). Runs after the footprint pick, which clears the focus on a
 /// miss.
 pub fn click_pick_yard_system(
     buttons: Res<ButtonInput<MouseButton>>,
@@ -243,8 +243,9 @@ pub fn click_pick_yard_system(
         (
             Entity,
             &crate::economy::logistics::orders::LogisticsOrderSite,
-            &Transform,
+            Option<&Transform>,
             Option<&crate::construction::site_staging::DepotYard>,
+            Option<&crate::construction::site_staging::SiteStagingArea>,
         ),
         Without<ConstructionSite>,
     >,
@@ -259,13 +260,19 @@ pub fn click_pick_yard_system(
     let Some(at) = cursor.xy else {
         return;
     };
-    // A depot's truck yard: a click on the lot (its kerb included) selects the depot.
-    let lot = yards.iter().find(|(_, _, _, lot)| lot.is_some_and(|l| l.contains(at, 0.1))).map(|(e, ..)| e);
+    // A depot's truck yard (its kerb included) or a works yard: a click on the lot selects its site.
+    let tile = at.floor().as_ivec2();
+    let lot = yards
+        .iter()
+        .find(|(_, _, _, lot, pad)| {
+            lot.is_some_and(|l| l.contains(at, 0.1)) || pad.is_some_and(|p| p.tiles.contains(&tile))
+        })
+        .map(|(e, ..)| e);
     let hit = lot.or_else(|| {
         yards
             .iter()
             .filter(|(_, s, ..)| s.role == crate::economy::logistics::orders::snapshot::SiteRole::Yard)
-            .map(|(e, _, tf, _)| (e, Vec2::new(tf.translation.x, tf.translation.z) / TILE_METRES_GAMEPLAY))
+            .filter_map(|(e, _, tf, ..)| Some((e, Vec2::new(tf?.translation.x, tf?.translation.z) / TILE_METRES_GAMEPLAY)))
             .filter(|(_, p)| p.distance(at) <= 2.5)
             .min_by(|a, b| a.1.distance(at).total_cmp(&b.1.distance(at)))
             .map(|(e, _)| e)
@@ -406,6 +413,43 @@ mod tests {
         init_ok(selection_filter_strip_system);
         init_ok(crate::gui::hud::vehicle_info_card::sync_vehicle_info_card_system);
         init_ok(crate::gui::hud::site_map_pick::map_pick_site_focus_system);
+    }
+
+    #[test]
+    fn a_click_on_a_works_yard_selects_it() {
+        use crate::construction::site_staging::SiteStagingArea;
+        use crate::economy::logistics::orders::{model::OwnerId, snapshot::SiteRole, LogisticsOrderSite};
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FrontMapCursor>()
+            .init_resource::<SelectionFilter>()
+            .init_resource::<HudLogisticsFocus>()
+            .insert_resource(SimulationMapPointerGate { cursor_known: true, chrome_blocks: false, egui_blocks: false, ..Default::default() })
+            .add_systems(Update, click_pick_yard_system);
+        // Works yards have no Transform: only their pad says where they are.
+        let yard = app
+            .world_mut()
+            .spawn((
+                LogisticsOrderSite {
+                    name: "Works 3".into(),
+                    owner: OwnerId::PLAYER,
+                    role: SiteRole::Construction,
+                    position_m: None,
+                },
+                SiteStagingArea { tiles: vec![IVec2::new(4, 5), IVec2::new(5, 5)], centre: Vec2::new(5.0, 5.5) },
+            ))
+            .id();
+        for (at, hit) in [(Vec2::new(5.4, 5.6), Some(yard)), (Vec2::new(6.2, 5.6), None)] {
+            app.world_mut().resource_mut::<HudLogisticsFocus>().tracked_entity = None;
+            let mut cursor = app.world_mut().resource_mut::<FrontMapCursor>();
+            cursor.free = true;
+            cursor.xy = Some(at);
+            let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            buttons.press(MouseButton::Left);
+            buttons.release(MouseButton::Left);
+            app.update();
+            assert_eq!(app.world().resource::<HudLogisticsFocus>().tracked_entity, hit, "click at {at}");
+        }
     }
 
     #[test]

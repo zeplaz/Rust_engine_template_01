@@ -323,7 +323,7 @@ pub fn drain_script_steps(
     // Corridor placements / link intents run in `place_corridor`.
     if matches!(
         host.pending_steps.front(),
-        Some(ScenarioStep::PlaceCorridor { .. } | ScenarioStep::LinkCorridor { .. })
+        Some(ScenarioStep::PlaceCorridor { .. } | ScenarioStep::LinkCorridor { .. } | ScenarioStep::ClearArea { .. })
     ) {
         return;
     }
@@ -379,6 +379,7 @@ pub fn drain_script_steps(
         | ScenarioStep::WaitUntilReservoirFull { .. }
         | ScenarioStep::PlaceCorridor { .. }
         | ScenarioStep::LinkCorridor { .. }
+        | ScenarioStep::ClearArea { .. }
         | ScenarioStep::StrikeOrder { .. }
         | ScenarioStep::StandingHaul { .. }
         | ScenarioStep::UnlockResearch { .. }

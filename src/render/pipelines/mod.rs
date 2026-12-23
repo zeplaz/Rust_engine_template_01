@@ -47,6 +47,7 @@ pub mod overlay_field_buffers;
 pub mod domain_overlay_gpu;
 pub mod atmosphere_partial_gpu;
 pub mod gpu_particles;
+pub mod particle_raster;
 pub mod gpu_water_particles;
 pub mod tactical_vector_overlay;
 pub mod infrastructure_overlay;

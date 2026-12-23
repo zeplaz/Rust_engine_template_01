@@ -30,6 +30,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::construction::rubble::DamColumnsRestored;
+use crate::construction::land_clearing::LandClearing;
 use crate::construction::ruin::{
     archetype_from_save_key, archetype_save_key, spawn_ruin, Ruin, RuinClearing,
 };
@@ -139,6 +140,47 @@ pub struct SavedRuin {
     pub clearing_owner: Option<u8>,
 }
 
+/// One area being cleared: what is left to fell and the wood not yet stacked at its site (the
+/// stack itself is saved with the order sim).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SavedClearing {
+    pub owner: u8,
+    /// Felling order; the first `felled` are done.
+    pub tiles: Vec<(i32, i32)>,
+    pub felled: usize,
+    pub timber_cut: u32,
+    pub unstacked_t: f32,
+}
+
+/// Clearing jobs sorted by their loading tile.
+#[must_use]
+pub fn capture_clearings<'a>(jobs: impl Iterator<Item = &'a LandClearing>) -> Vec<SavedClearing> {
+    let mut out: Vec<SavedClearing> = jobs
+        .map(|j| SavedClearing {
+            owner: j.owner.0,
+            tiles: j.tiles.iter().map(|t| (t.x, t.y)).collect(),
+            felled: j.felled,
+            timber_cut: j.timber_cut,
+            unstacked_t: j.unstacked_t,
+        })
+        .collect();
+    out.sort_by_key(|j| j.tiles.first().copied());
+    out
+}
+
+#[must_use]
+pub fn clearing_from_saved(saved: &SavedClearing) -> LandClearing {
+    let tiles: Vec<IVec2> = saved.tiles.iter().map(|&(x, y)| IVec2::new(x, y)).collect();
+    LandClearing {
+        felled: saved.felled.min(tiles.len()),
+        timber_cut: saved.timber_cut,
+        unstacked_t: saved.unstacked_t,
+        // The order sim takes its saved stock back first.
+        settle: 30,
+        ..LandClearing::new(OwnerId(saved.owner), tiles)
+    }
+}
+
 /// Ruins sorted by origin (stable file across saves).
 #[must_use]
 pub fn capture_ruins<'a>(ruins: impl Iterator<Item = (&'a Ruin, Option<&'a RuinClearing>)>) -> Vec<SavedRuin> {
@@ -187,6 +229,8 @@ pub struct DestructionOverlaySnapshot {
     pub sites: Vec<SavedSiteDestruction>,
     #[serde(default)]
     pub ruins: Vec<SavedRuin>,
+    #[serde(default)]
+    pub clearings: Vec<SavedClearing>,
 }
 
 #[must_use]
@@ -344,24 +388,14 @@ pub fn build_destruction_overlay_refs() -> Vec<OverlaySnapshotRef> {
     vec![default_destruction_overlay_ref()]
 }
 
-pub fn write_destruction_overlay_ron(
-    path: impl AsRef<Path>,
-    snap: &DestructionOverlaySnapshot,
-) -> std::io::Result<()> {
-    if let Some(parent) = path.as_ref().parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let text = ron::ser::to_string_pretty(snap, ron::ser::PrettyConfig::new())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, text)
+pub fn write_destruction_overlay_ron(path: impl AsRef<Path>, snap: &DestructionOverlaySnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snap)
 }
 
 pub fn read_destruction_overlay_ron(
     path: impl AsRef<Path>,
 ) -> std::io::Result<DestructionOverlaySnapshot> {
-    let text = std::fs::read_to_string(path)?;
-    ron::from_str(&text)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))
+    crate::io::save::read_ron_file(path)
 }
 
 // ── Write (save flush) ──────────────────────────────────────────────────────────────────────
@@ -381,6 +415,7 @@ pub fn write_destruction_overlay_on_save_flush(
         Option<&DamBody>,
     )>,
     ruins: Query<(&Ruin, Option<&RuinClearing>)>,
+    clearings: Query<&LandClearing>,
 ) {
     if !flush.0 {
         return;
@@ -392,6 +427,7 @@ pub fn write_destruction_overlay_on_save_flush(
         mask: mask.map(|b| capture_destruction_mask(&b)).unwrap_or_default(),
         sites: capture_site_destruction(&sites),
         ruins: capture_ruins(ruins.iter()),
+        clearings: capture_clearings(clearings.iter()),
     };
     let path = settings.bundle_dir.join(DESTRUCTION_OVERLAY_REL_PATH);
     if let Err(e) = write_destruction_overlay_ron(&path, &snap) {
@@ -413,6 +449,7 @@ pub struct DestructionOverlayHydrateState {
     mask: Option<SavedDestructionMask>,
     sites: Option<Vec<SavedSiteDestruction>>,
     ruins: Option<Vec<SavedRuin>>,
+    clearings: Option<Vec<SavedClearing>>,
     site_wait_ticks: u32,
     sites_resolved_tick: Option<u64>,
 }
@@ -427,6 +464,7 @@ impl DestructionOverlayHydrateState {
             && self.mask.is_none()
             && self.sites.is_none()
             && self.ruins.is_none()
+            && self.clearings.is_none()
     }
 }
 
@@ -475,6 +513,7 @@ pub fn load_destruction_overlay_on_bundle_dir(
     state.mask = Some(snap.mask);
     state.sites = Some(snap.sites);
     state.ruins = Some(snap.ruins);
+    state.clearings = Some(snap.clearings);
 }
 
 /// Construction slice (RUIN-1): the saved ruins replace whatever ruins the world has, each still
@@ -492,6 +531,23 @@ pub fn hydrate_ruins_from_destruction_overlay(
     }
     for row in &saved {
         spawn_ruin(&mut commands, ruin_from_saved(row), row.clearing_owner.map(OwnerId));
+    }
+}
+
+/// Construction slice: the saved clearing jobs replace whatever jobs the world has.
+pub fn hydrate_clearings_from_destruction_overlay(
+    mut commands: Commands,
+    mut state: ResMut<DestructionOverlayHydrateState>,
+    existing: Query<Entity, With<LandClearing>>,
+) {
+    let Some(saved) = state.clearings.take() else {
+        return;
+    };
+    for e in &existing {
+        commands.entity(e).despawn();
+    }
+    for row in saved.iter().filter(|r| !r.tiles.is_empty()) {
+        commands.spawn(clearing_from_saved(row).bundle());
     }
 }
 
@@ -714,6 +770,17 @@ mod tests {
     }
 
     #[test]
+    fn a_half_felled_area_carries_on_after_a_load() {
+        let mut job = LandClearing::new(OwnerId::PLAYER, vec![IVec2::new(3, 4), IVec2::new(4, 4)]);
+        (job.felled, job.timber_cut, job.unstacked_t) = (1, 5, 0.4);
+        let saved = capture_clearings([&job].into_iter());
+        let back: SavedClearing = ron::from_str(&ron::to_string(&saved[0]).unwrap()).unwrap();
+        let loaded = clearing_from_saved(&back);
+        assert_eq!(loaded.remaining(), &[IVec2::new(4, 4)]);
+        assert_eq!((loaded.owner, loaded.timber_cut, loaded.unstacked_t), (job.owner, 5, 0.4));
+    }
+
+    #[test]
     fn ruins_round_trip_through_the_overlay() {
         let ruin = Ruin {
             tiles: vec![IVec2::new(3, 4), IVec2::new(4, 4)],
@@ -837,6 +904,7 @@ mod tests {
                 dam: None,
             }],
             ruins: Vec::new(),
+            clearings: Vec::new(),
         };
         let path = dir.join(DESTRUCTION_OVERLAY_REL_PATH);
         write_destruction_overlay_ron(&path, &snap).expect("write");
@@ -978,6 +1046,7 @@ mod tests {
                     .before(GroundDeformSet::Drain),
                 hydrate_site_destruction_from_destruction_overlay,
                 hydrate_ruins_from_destruction_overlay,
+                hydrate_clearings_from_destruction_overlay,
                 hydrate_destruction_mask_from_destruction_overlay,
             )
                 .chain(),
@@ -1067,6 +1136,7 @@ mod tests {
             mask: SavedDestructionMask::default(),
             sites: Vec::new(),
             ruins: Vec::new(),
+            clearings: Vec::new(),
         };
         write_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH), &snap).unwrap();
         // Same-session reload: reset the latch, hydrate again onto the already-deformed ground.
@@ -1112,6 +1182,7 @@ mod tests {
             mask: SavedDestructionMask::default(),
             sites: Vec::new(),
             ruins: Vec::new(),
+            clearings: Vec::new(),
         };
         write_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH), &snap).unwrap();
     }
@@ -1219,6 +1290,7 @@ mod tests {
             mask: SavedDestructionMask::default(),
             sites: Vec::new(),
             ruins: Vec::new(),
+            clearings: Vec::new(),
         };
         write_destruction_overlay_ron(dir.join(DESTRUCTION_OVERLAY_REL_PATH), &snap).unwrap();
 

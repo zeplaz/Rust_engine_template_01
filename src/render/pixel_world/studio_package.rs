@@ -9,11 +9,10 @@ use bevy::{
 use image::{imageops, RgbImage, RgbaImage};
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 pub(super) use studio_pkg::{ConnectorKind, ConnectorRow};
+use studio_pkg::{revision_dirs, revision_records, verify_revision, RevisionRecord};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -717,111 +716,6 @@ impl StudioPackageBook {
     }
 }
 
-#[derive(Deserialize)]
-struct RevisionRecord {
-    revision: u32,
-    sha256: Option<String>,
-    status: String,
-    reason: Option<String>,
-    fix_revision: Option<u32>,
-}
-
-#[derive(Deserialize)]
-struct RevisionManifest {
-    package_id: String,
-    revision: u32,
-    sha256: String,
-}
-
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
-    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn revision_files(dir: &Path, relative: &str, files: &mut BTreeMap<String, PathBuf>) -> Result<(), String> {
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name();
-        let name = name.to_str().ok_or("invalid revision filename")?;
-        let file_type = entry.file_type().map_err(|e| e.to_string())?;
-        let key = format!("{relative}{name}");
-        if file_type.is_dir() {
-            revision_files(&entry.path(), &format!("{key}/"), files)?;
-        } else if file_type.is_file() {
-            if key != "manifest.json" {
-                files.insert(key, entry.path());
-            }
-        } else {
-            return Err(format!("unsupported revision entry {key}"));
-        }
-    }
-    Ok(())
-}
-
-fn revision_hash(dir: &Path) -> Result<String, String> {
-    let mut files = BTreeMap::new();
-    revision_files(dir, "", &mut files)?;
-    let mut digest = Sha256::new();
-    for (rel, path) in files {
-        digest.update(rel);
-        digest.update([0]);
-        digest.update(fs::read(path).map_err(|e| e.to_string())?);
-    }
-    Ok(format!("{:x}", digest.finalize()))
-}
-
-fn revision_dirs(dir: &Path) -> Result<BTreeMap<u32, PathBuf>, String> {
-    let mut revisions = BTreeMap::new();
-    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let name = entry.file_name();
-        if let Some(n) = name.to_str().and_then(|name| name.strip_prefix("rev_"))
-            .and_then(|n| n.parse::<u32>().ok()).filter(|&n| n > 0)
-        {
-            if name.to_str() != Some(format!("rev_{n}").as_str())
-                || !entry.file_type().map_err(|e| e.to_string())?.is_dir()
-            {
-                return Err(format!("invalid revision directory {}", name.to_string_lossy()));
-            }
-            revisions.insert(n, entry.path());
-        }
-    }
-    Ok(revisions)
-}
-
-fn revision_records(dir: &Path) -> Result<BTreeMap<u32, RevisionRecord>, String> {
-    let path = dir.join("revisions.json");
-    if !path.exists() {
-        return Ok(BTreeMap::new());
-    }
-    let rows: Value = read_json(&path)?;
-    let records: Vec<RevisionRecord> = serde_json::from_value(if rows.is_array() {
-        rows
-    } else {
-        rows.get("revisions").cloned().ok_or("missing revision records")?
-    }).map_err(|e| e.to_string())?;
-    let mut by_revision = BTreeMap::new();
-    for row in records {
-        if row.revision == 0 || by_revision.insert(row.revision, row).is_some() {
-            return Err("invalid or duplicate revision record".into());
-        }
-    }
-    Ok(by_revision)
-}
-
-fn verify_revision(dir: &Path, id: &str, n: u32, row: Option<&RevisionRecord>) -> Result<String, String> {
-    let manifest: RevisionManifest = read_json(&dir.join("manifest.json"))?;
-    if manifest.package_id != id || manifest.revision != n {
-        return Err("revision manifest identity mismatch".into());
-    }
-    if row.and_then(|r| r.sha256.as_deref()).is_some_and(|hash| hash != manifest.sha256)
-        || revision_hash(dir)? != manifest.sha256
-    {
-        return Err("revision SHA-256 mismatch".into());
-    }
-    Ok(manifest.sha256)
-}
-
 /// Discover one id's revision layout: the `rev_<n>/` folders, the variant-level `revisions.json`
 /// rows, and whether the folder is a legacy flat package (`building_bays.json` with no `rev_*`).
 fn revision_plan(dir: &Path) -> Result<(BTreeMap<u32, PathBuf>, BTreeMap<u32, RevisionRecord>, bool), String> {
@@ -1150,6 +1044,9 @@ pub(super) fn refresh_packages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    use studio_pkg::revision_hash;
 
     #[test]
     fn wall_sections_reject_duplicate_buried_and_invalid_keys() {

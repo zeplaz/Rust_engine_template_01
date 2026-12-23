@@ -450,17 +450,8 @@ pub fn read_voxel_occupation_snapshot_ron(
     Ok(snap)
 }
 
-pub fn write_voxel_occupation_snapshot_ron(
-    path: impl AsRef<std::path::Path>,
-    snapshot: &VoxelOccupationSnapshot,
-) -> std::io::Result<()> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(snapshot, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+pub fn write_voxel_occupation_snapshot_ron(path: impl AsRef<std::path::Path>, snapshot: &VoxelOccupationSnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snapshot)
 }
 
 #[cfg(test)]

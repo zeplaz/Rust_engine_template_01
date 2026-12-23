@@ -112,24 +112,12 @@ pub fn apply_settlement_books(
     blocks.tile_to_block = snapshot.tile_to_block.clone();
 }
 
-pub fn write_settlement_books_ron(
-    path: impl AsRef<Path>,
-    snapshot: &SettlementBooksSnapshot,
-) -> std::io::Result<()> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(snapshot, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+pub fn write_settlement_books_ron(path: impl AsRef<Path>, snapshot: &SettlementBooksSnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snapshot)
 }
 
 pub fn read_settlement_books_ron(path: impl AsRef<Path>) -> std::io::Result<SettlementBooksSnapshot> {
-    let body = std::fs::read_to_string(path)?;
-    let snap: SettlementBooksSnapshot = ron::from_str(&body)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    Ok(snap)
+    crate::io::save::read_ron_file(path)
 }
 
 /// Write settlement books into the active save bundle when a flush is armed.

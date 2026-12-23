@@ -2268,6 +2268,40 @@ fn provenance_sim(app: &bevy::app::App) -> &LogisticsOrderSim {
     &app.world().resource::<super::plugin::LogisticsOrderSimRes>().sim
 }
 
+/// Trees between depot and site, roads changing elsewhere all the while: the truck is not kept
+/// waiting on a job it cannot reach, and the job goes ahead once somebody opens a way.
+#[test]
+fn a_cut_off_job_frees_its_truck_and_starts_once_a_way_is_opened() {
+    use crate::systems::navigation::offroad_speed::{OffroadSpeedField, WallDelta};
+    let (mut app, vehicle, order) = provenance_app();
+    {
+        let mut field = app.world_mut().resource_mut::<OffroadSpeedField>();
+        for z in 0..20 {
+            field.mul[z * 40 + 12] = 0.0;
+        }
+    }
+    for _ in 0..600 {
+        provenance_frame(&mut app);
+        // What a road built anywhere does to a cut pair.
+        app.world_mut().resource_mut::<SiteLegRouteBook>().pending.insert((DEPOT, SITE));
+    }
+    let sim = provenance_sim(&app);
+    assert!(sim.vehicles[&vehicle].is_free(), "{:?}", sim.vehicles[&vehicle].phase);
+    assert_eq!(sim.orders[&order].status, OrderStatus::Waiting(WaitReason::Unreachable));
+    assert_eq!(sim.stock.get(DEPOT, &cement()).available(), 10, "nothing left the depot");
+    {
+        let mut field = app.world_mut().resource_mut::<OffroadSpeedField>();
+        field.mul[10 * 40 + 12] = 1.0;
+        field.wall_revision += 1;
+        let revision = field.wall_revision;
+        field.wall_deltas.push_back(WallDelta { revision, closed: vec![], opened: 1 });
+    }
+    for _ in 0..1500 {
+        provenance_frame(&mut app);
+    }
+    assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()).on_hand, 10);
+}
+
 /// Drop one serialized field of the saved road trip, as a save written before it existed would.
 fn strip_road_trip_field(ron: &str, name: &str) -> String {
     let trip = ron.find("road_trip: Some(").expect("saved road trip");

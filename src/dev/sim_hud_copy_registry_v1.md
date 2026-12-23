@@ -45,8 +45,10 @@ Single source — context strip, picker, tray, toast — no drift
 | `picker.title.shops_logistics` | `Shops and logistics` |
 | `rail.text.shops_logistics` | `⌂ Shops and logistics` |
 | `rail.tooltip.shops_logistics` | `Shops and logistics: retail, warehouses, terminals and yards` |
-| `picker.ecology.note` | `Land tools land here: tree planting and earthworks come later.` |
+| `picker.ecology.note` | `Clear trees for building room and timber. Tree planting and earthworks come later.` |
 | `picker.ecology.section.land` | `Land` |
+| `picker.ecology.row.clear_area` | `Clear area` |
+| `picker.ecology.row.caption.clear_area` | `drag a box; trucks bring the timber to a depot` |
 | `picker.ecology.row.firebreak` | `Firebreak` |
 | `picker.ecology.row.caption.firebreak` | `Cleared fuel strip` |
 | `picker.industry.lead` | `Place each step separately — power adds on the grid.` |

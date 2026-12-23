@@ -27,7 +27,7 @@ use crate::gui::hud::sim_hud_copy::{
     PICKER_ROW_DRAGON_TEETH, PICKER_ROW_MINEFIELD, PICKER_ROW_TRENCH_LINE,
     PICKER_SECTION_DEPLOYABLES, PICKER_SECTION_FORTIFICATION, PICKER_SECTION_TRENCHES,
     PICKER_SECTION_WALLS, PICKER_LAND_TOOLS_NOTE, PICKER_ROW_CAPTION_FIREBREAK,
-    PICKER_ROW_FIREBREAK, PICKER_SECTION_LAND,
+    PICKER_ROW_CAPTION_CLEAR_AREA, PICKER_ROW_CLEAR_AREA, PICKER_ROW_FIREBREAK, PICKER_SECTION_LAND,
 };
 use crate::gui::hud::build_rail::build_rail_slot_anchor_xy;
 use crate::gui::hud::power_hud_icon_atlas::{PowerHudDrawnIcon, PowerHudIconId};
@@ -72,6 +72,7 @@ enum PickerAction {
     Road(RoadTier),
     Rail,
     Lot,
+    ClearLand,
     Firebreak,
     Defense(DefenseKind),
     Demolish,
@@ -92,6 +93,10 @@ impl PickerAction {
             Self::Lot => {
                 tool.clear_building_intent();
                 tool.tool = BuildTool::Lot;
+            }
+            Self::ClearLand => {
+                tool.clear_building_intent();
+                tool.tool = BuildTool::ClearLand;
             }
             Self::Firebreak => {
                 tool.clear_building_intent();
@@ -115,6 +120,7 @@ impl PickerAction {
             Self::Road(rt) => tool.tool == BuildTool::Road(*rt),
             Self::Rail => matches!(tool.tool, BuildTool::Rail(_)),
             Self::Lot => tool.tool == BuildTool::Lot,
+            Self::ClearLand => tool.tool == BuildTool::ClearLand,
             Self::Firebreak => tool.tool == BuildTool::Firebreak,
             Self::Defense(kind) => tool.tool == BuildTool::Defense(*kind),
             Self::Demolish => tool.tool == BuildTool::Demolish,
@@ -264,6 +270,7 @@ fn category_rows(
         BuildPickerCategory::Shapes => vec![
             PickerRow::Note(PICKER_LAND_TOOLS_NOTE.into()),
             PickerRow::Section(PICKER_SECTION_LAND.into()),
+            item(PICKER_ROW_CLEAR_AREA, PICKER_ROW_CAPTION_CLEAR_AREA, PickerAction::ClearLand),
             item(PICKER_ROW_FIREBREAK, PICKER_ROW_CAPTION_FIREBREAK, PickerAction::Firebreak),
         ],
         BuildPickerCategory::Defense => {

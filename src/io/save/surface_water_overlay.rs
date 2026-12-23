@@ -115,23 +115,12 @@ pub fn default_surface_water_overlay_ref() -> OverlaySnapshotRef {
     }
 }
 
-pub fn write_surface_water_ron(
-    path: impl AsRef<Path>,
-    snap: &SurfaceWaterOverlaySnapshot,
-) -> std::io::Result<()> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let body = ron::ser::to_string_pretty(snap, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-    std::fs::write(path, body)
+pub fn write_surface_water_ron(path: impl AsRef<Path>, snap: &SurfaceWaterOverlaySnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snap)
 }
 
 pub fn read_surface_water_ron(path: impl AsRef<Path>) -> std::io::Result<SurfaceWaterOverlaySnapshot> {
-    let body = std::fs::read_to_string(path)?;
-    let snap: SurfaceWaterOverlaySnapshot = ron::from_str(&body)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    let snap: SurfaceWaterOverlaySnapshot = crate::io::save::read_ron_file(path)?;
     if snap.schema_version != SURFACE_WATER_SCHEMA_V1 {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,

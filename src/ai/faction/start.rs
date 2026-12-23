@@ -1,8 +1,8 @@
 //! Game start for every faction (player and AI), defined in data.
 //!
-//! `assets/configs/scenario/faction_start_v1.ron` lists, per faction slot: an HQ depot (placed on the
-//! faction's best-supplied held cell, or on a fallback tile when the faction holds no territory yet),
-//! its starter stockpile, its truck fleet and its starting formations (spawned through
+//! `assets/configs/scenario/faction_start_v1.ron` lists, per faction slot: an HQ depot (on good ground
+//! near a wished tile on generated worlds ([`StartGround`]), on an exact tile on authored maps, or on
+//! the faction's best-supplied held cell), its starter stockpile, its truck fleet and its starting formations (spawned through
 //! [`spawn_formation`], so their `Zone{Control}` is what gives the faction territory and fronts). Units are metric: cargo in the cargo's own unit
 //! (tonnes for bulk goods, m3 for liquids), capacity in tonnes (m3 for tankers), speed in m/s, and
 //! positions in tiles (16 m).
@@ -12,20 +12,28 @@
 //! there is one code path for stock and vehicles. AI slots in the config become the
 //! [`FactionAiRoster`], and the AI reuses its slot's HQ instead of founding an empty depot.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::economy::logistics::orders::{
-    CargoClassMask, DepotStartingFleet, DepotStartingStock, FactionSlot, LogisticsOrderSite, OwnerId, SiteRole,
+    CargoClassMask, DepotStartingFleet, DepotStartingStock, FactionSlot, LogisticsOrderSite, LogisticsSiteRegistry,
+    OwnerId, SiteRole,
 };
 use crate::combat::balance::{FrontBalance, UnitKind};
 use crate::combat::formation::{spawn_formation, Formation};
+use crate::economy::logistics::orders::LogisticsOrdersSet;
+use crate::engine::states::BaseState;
 use crate::strategic::ChunkStrategicOverlay;
+use crate::systems::water::WorldStaticWaterDepth;
+use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
+use crate::terrain::generation::WorldGenDenseTerrainCache;
 
 use super::decide::FactionDoctrine;
 use super::perception::perceive_faction;
+use super::start_ground::StartGround;
 use super::{seed_faction_ai_controllers_system, FactionAiRoster};
 
 /// Repo-relative path of the shipped start config.
@@ -81,7 +89,11 @@ pub struct FormationLine {
 pub enum HqPlacement {
     /// The faction's best-supplied held cell; `fallback_tile` when it holds none yet.
     Territory { fallback_tile: (i32, i32) },
+    /// Exactly this tile: authored maps, whose roads and yards are laid to it.
     Tile { x: i32, z: i32 },
+    /// The nearest dry, gentle, connected ground to this tile: generated worlds, where any fixed
+    /// tile may be a lake or a cliff. The faction's formations settle onto the same landmass.
+    NearestGoodGround { x: i32, z: i32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -124,7 +136,7 @@ fn default_wagons() -> u8 {
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FactionStartConfig {
     pub schema_version: u32,
-    /// Frames to wait for overlays to appear before falling back to the fallback tile.
+    /// Frames to wait for overlays (or the world's ground) before using the configured tile as is.
     #[serde(default = "default_territory_wait")]
     pub territory_wait_frames: u32,
     pub factions: Vec<FactionStart>,
@@ -211,12 +223,143 @@ pub struct FactionHq {
     pub slot: u8,
 }
 
+/// Where this world lets the [`HqPlacement::NearestGoodGround`] factions start.
+/// Sole writer: [`survey_start_ground_system`]; cleared when the world is replaced.
+#[derive(Resource, Debug, Default)]
+pub struct FactionStartGround {
+    ground: Option<StartGround>,
+    /// Base tile per faction slot; empty until the world has been surveyed.
+    bases: BTreeMap<u8, IVec2>,
+    waited: u32,
+}
+
+/// Survey each new world once it is being played, and pick the base tiles on it.
+pub fn survey_start_ground_system(
+    config: Option<Res<FactionStartConfig>>,
+    state: Option<Res<State<BaseState>>>,
+    dense: Option<Res<WorldGenDenseTerrainCache>>,
+    water: Option<Res<WorldStaticWaterDepth>>,
+    params: Option<Res<WorldGenParams>>,
+    mut start: ResMut<FactionStartGround>,
+) {
+    if dense.is_none() && start.ground.is_some() {
+        *start = FactionStartGround::default();
+    }
+    if start.ground.is_some() || state.is_some_and(|s| *s.get() != BaseState::Simulation) {
+        return;
+    }
+    let Some(config) = config else { return };
+    let (slots, wishes): (Vec<u8>, Vec<IVec2>) = config
+        .factions
+        .iter()
+        .filter_map(|f| match f.hq {
+            HqPlacement::NearestGoodGround { x, z } => Some((f.slot, IVec2::new(x, z))),
+            _ => None,
+        })
+        .unzip();
+    if slots.is_empty() {
+        return;
+    }
+    let ground = match (dense, water, params) {
+        (Some(d), Some(w), Some(p)) => StartGround::survey(&d, &w, p.elevation_range_m),
+        _ => None,
+    };
+    let bases = ground.as_ref().map(|g| g.place_bases(&wishes)).unwrap_or_default();
+    if bases.is_empty() {
+        // No world data yet, or a world with no land: do not hold the game up for ever.
+        if start.waited < config.territory_wait_frames {
+            start.waited += 1;
+        } else if start.bases.is_empty() {
+            warn!(target: "faction::start", "no ground to start on; bases use their configured tiles {wishes:?}");
+            start.bases = slots.into_iter().zip(wishes).collect();
+        }
+        return;
+    }
+    for ((slot, wish), base) in slots.iter().zip(&wishes).zip(&bases) {
+        let reach = ground.as_ref().map_or(0, |g| g.reach_tiles(*base));
+        info!(target: "faction::start", "faction {slot} base at {base} (configured {wish}), landmass of {reach} tiles");
+    }
+    start.ground = ground;
+    start.bases = slots.into_iter().zip(bases).collect();
+}
+
+fn tile_centre_m(tile: IVec2) -> Vec2 {
+    (tile.as_vec2() + Vec2::splat(0.5)) * METRES_PER_TILE
+}
+
+/// Where a save being loaded has this HQ, while the save still waits to be matched to it. The save
+/// is matched by position, so the HQ must stand exactly there to get its stock and fleet back.
+fn saved_hq_m(registry: Option<&LogisticsSiteRegistry>, slot: u8, name: &str) -> Option<Vec2> {
+    registry?
+        .pending_rebind
+        .iter()
+        .find(|s| s.owner == OwnerId(slot) && s.role == SiteRole::Depot && s.name == name)
+        .map(|s| Vec2::from(s.world_xz))
+}
+
+/// Move HQs that already stand: to where a loaded save has them, and off ground that a new world
+/// turned into water, cliff or a cut-off island.
+pub fn resettle_standing_hqs_system(
+    start: Res<FactionStartGround>,
+    registry: Option<Res<LogisticsSiteRegistry>>,
+    mut hqs: Query<(&FactionHq, &mut LogisticsOrderSite, &mut Transform)>,
+) {
+    for (hq, mut site, mut transform) in &mut hqs {
+        let Some(at) = site.position_m.map(Vec2::from) else { continue };
+        let to = saved_hq_m(registry.as_deref(), hq.slot, &site.name).or_else(|| {
+            let ground = start.ground.as_ref().filter(|_| start.is_changed())?;
+            let base = *start.bases.get(&hq.slot)?;
+            (!ground.holds_base((at / METRES_PER_TILE).floor().as_ivec2())).then(|| tile_centre_m(base))
+        });
+        if let Some(to) = to.filter(|to| *to != at) {
+            site.position_m = Some(to.into());
+            transform.translation = Vec3::new(to.x, 0.0, to.y);
+        }
+    }
+}
+
+/// Radius (tiles, 96 m) of the ground a base on a generated world starts with free of trees: room
+/// for its yard and first buildings. Clearing more, or a way out, is up to whoever runs it.
+const BASE_CLEARING_TILES: i32 = 6;
+
+/// Tiles within [`BASE_CLEARING_TILES`] of `base`.
+fn base_clearing(base: IVec2) -> Vec<IVec2> {
+    let r = BASE_CLEARING_TILES;
+    (-r..=r)
+        .flat_map(|dy| (-r..=r).map(move |dx| IVec2::new(dx, dy)))
+        .filter(|d| d.length_squared() <= r * r)
+        .map(|d| base + d)
+        .collect()
+}
+
+/// Every base on generated ground stands in a small clearing, which goes along when it is moved.
+pub fn clear_ground_round_bases_system(
+    mut commands: Commands,
+    config: Option<Res<FactionStartConfig>>,
+    hqs: Query<(Entity, &FactionHq, &LogisticsOrderSite), Changed<LogisticsOrderSite>>,
+) {
+    let Some(config) = config else { return };
+    for (e, hq, site) in &hqs {
+        let generated = config
+            .factions
+            .iter()
+            .any(|f| f.slot == hq.slot && matches!(f.hq, HqPlacement::NearestGoodGround { .. }));
+        if let Some(at) = site.position_m.map(Vec2::from).filter(|_| generated) {
+            commands.entity(e).try_insert(crate::systems::ecology::stand_works::StandClearArea {
+                tiles: base_clearing((at / METRES_PER_TILE).floor().as_ivec2()),
+            });
+        }
+    }
+}
+
 /// Spawn the HQ depot of every configured faction that has none (idempotent per slot).
 pub fn apply_faction_start_system(
     mut commands: Commands,
     config: Option<Res<FactionStartConfig>>,
     hqs: Query<&FactionHq>,
     overlays: Query<&ChunkStrategicOverlay>,
+    start: Res<FactionStartGround>,
+    registry: Option<Res<LogisticsSiteRegistry>>,
     mut frames: Local<u32>,
 ) {
     let Some(config) = config else { return };
@@ -227,6 +370,15 @@ pub fn apply_faction_start_system(
         }
         let tile = match &f.hq {
             HqPlacement::Tile { x, z } => IVec2::new(*x, *z),
+            HqPlacement::NearestGoodGround { .. } => {
+                let saved = saved_hq_m(registry.as_deref(), f.slot, &f.name)
+                    .map(|m| (m / METRES_PER_TILE).floor().as_ivec2());
+                match saved.or_else(|| start.bases.get(&f.slot).copied()) {
+                    Some(t) => t,
+                    // The world is not ready yet.
+                    None => continue,
+                }
+            }
             HqPlacement::Territory { fallback_tile } => {
                 match perceive_faction(f.slot, overlays.iter()).rear_anchor {
                     Some(t) => t,
@@ -236,7 +388,7 @@ pub fn apply_faction_start_system(
                 }
             }
         };
-        let centre = (tile.as_vec2() + Vec2::splat(0.5)) * METRES_PER_TILE;
+        let centre = tile_centre_m(tile);
         commands.spawn((
             Name::new(f.name.clone()),
             FactionHq { slot: f.slot },
@@ -258,7 +410,7 @@ pub fn apply_faction_start_system(
             ),
         ));
         for y in &f.yards {
-            let c = (Vec2::new(y.tile.0 as f32, y.tile.1 as f32) + Vec2::splat(0.5)) * METRES_PER_TILE;
+            let c = tile_centre_m(y.tile.into());
             commands.spawn((
                 Name::new(y.name.clone()),
                 FactionSlot(f.slot),
@@ -285,6 +437,7 @@ pub fn apply_faction_start_formations_system(
     balance: Option<Res<FrontBalance>>,
     formations: Query<&Formation>,
     overlays: Query<(), With<ChunkStrategicOverlay>>,
+    start: Res<FactionStartGround>,
     mut seeded: Local<std::collections::BTreeSet<u8>>,
 ) {
     let (Some(config), Some(balance)) = (config, balance) else { return };
@@ -295,12 +448,21 @@ pub fn apply_faction_start_formations_system(
         if seeded.contains(&f.slot) {
             continue;
         }
+        let base = start.bases.get(&f.slot).copied();
+        if base.is_none() && matches!(f.hq, HqPlacement::NearestGoodGround { .. }) {
+            continue;
+        }
         seeded.insert(f.slot);
         if formations.iter().any(|x| x.faction_slot == f.slot) {
             continue;
         }
+        let mut taken = Vec::new();
         for line in &f.formations {
-            let tile = IVec2::new(line.tile.0, line.tile.1);
+            let mut tile = IVec2::from(line.tile);
+            if let (Some(ground), Some(base)) = (start.ground.as_ref(), base) {
+                tile = ground.unit_near(tile, base, &taken);
+            }
+            taken.push(tile);
             spawn_formation(&mut commands, Formation::new(f.slot, line.kind, tile), &balance);
         }
     }
@@ -334,10 +496,23 @@ impl Plugin for FactionStartPlugin {
         // Default config at Startup, only if a scene didn't insert its own in PreStartup
         // (plugin order independent).
         app.add_systems(Startup, insert_default_faction_start_if_absent);
+        // After a loaded save is read and before sites register, so an HQ is matched to its save.
+        app.init_resource::<FactionStartGround>().add_systems(
+            Update,
+            (
+                survey_start_ground_system,
+                resettle_standing_hqs_system,
+                apply_faction_start_system,
+                clear_ground_round_bases_system,
+            )
+                .chain()
+                .after(LogisticsOrdersSet::TagSites)
+                .before(LogisticsOrdersSet::Step)
+                .before(apply_faction_start_formations_system),
+        );
         app.init_resource::<FactionAiRoster>().add_systems(
             Update,
             (
-                apply_faction_start_system,
                 apply_start_auto_supply_policy_system,
                 apply_faction_start_formations_system,
                 seed_ai_roster_from_start_config_system,
@@ -359,5 +534,130 @@ mod tests {
         let player = dam.factions.iter().find(|f| f.slot == 0).expect("player");
         assert_eq!(player.yards.len(), 2, "RD-7: north and south yard");
         assert_eq!(player.yards.iter().map(|y| y.trains).sum::<u32>(), 1, "one train");
+    }
+
+    const SIDE: u32 = 192;
+
+    /// A flat world with a round lake of `radius` tiles over `centre`.
+    fn insert_world(app: &mut App, centre: IVec2, radius: i32) {
+        let n = (SIDE * SIDE) as usize;
+        let depth_m = (0..n as i32)
+            .map(|i| IVec2::new(i % SIDE as i32, i / SIDE as i32))
+            .map(|t| if t.distance_squared(centre) < radius * radius { 2.5 } else { 0.0 })
+            .collect();
+        app.insert_resource(WorldStaticWaterDepth { width: SIDE, height: SIDE, depth_m, stamp: 1 });
+        app.insert_resource(WorldGenDenseTerrainCache {
+            width: SIDE,
+            height: SIDE,
+            elevation: vec![0.5; n],
+            moisture: vec![0.3; n],
+            temperature: vec![0.3; n],
+            family: vec![crate::terrain::family::DEFAULT_TERRAIN_FAMILY_ID; n],
+            region_index: vec![0; n],
+        });
+    }
+
+    /// The shipped start, as a normal game runs it.
+    fn normal_start() -> App {
+        let mut app = App::new();
+        app.insert_resource(FactionStartConfig::load_default().expect("shipped start"))
+            .init_resource::<WorldGenParams>()
+            .insert_resource(FrontBalance::default())
+            .add_plugins(FactionStartPlugin);
+        app.world_mut().spawn(ChunkStrategicOverlay::new(IVec2::ZERO, UVec2::splat(4)));
+        app
+    }
+
+    fn base_tile(app: &mut App, slot: u8) -> Option<IVec2> {
+        let mut q = app.world_mut().query::<(&FactionHq, &LogisticsOrderSite)>();
+        q.iter(app.world())
+            .find(|(hq, _)| hq.slot == slot)
+            .map(|(_, site)| (Vec2::from(site.position_m.unwrap()) / METRES_PER_TILE).floor().as_ivec2())
+    }
+
+    /// The base's own clearing is a disc round the tile it stands on now.
+    fn assert_stands_in_its_clearing(app: &mut App, slot: u8) {
+        let base = base_tile(app, slot).expect("base placed");
+        let mut q = app.world_mut().query::<(&FactionHq, &crate::systems::ecology::stand_works::StandClearArea)>();
+        let (_, area) = q.iter(app.world()).find(|(hq, _)| hq.slot == slot).expect("cleared ground");
+        for d in [IVec2::ZERO, IVec2::new(6, 0), IVec2::new(0, -6), IVec2::new(4, 4)] {
+            assert!(area.tiles.contains(&(base + d)), "{base} + {d}");
+        }
+        assert!(!area.tiles.contains(&(base + IVec2::new(7, 0))), "the forest beyond is left standing");
+    }
+
+    fn wet(app: &App, t: IVec2) -> bool {
+        app.world().resource::<WorldStaticWaterDepth>().is_wet_world(t.x, t.y) == Some(true)
+    }
+
+    #[test]
+    fn a_normal_game_waits_for_its_world_and_starts_everyone_on_dry_ground() {
+        let mut app = normal_start();
+        app.update();
+        assert_eq!(base_tile(&mut app, 0), None, "no base before there is ground to put it on");
+        // One lake over the player's configured base, the front line and the rear reserves.
+        insert_world(&mut app, IVec2::new(45, 45), 34);
+        app.update();
+        app.update();
+        for slot in [0, 1] {
+            let base = base_tile(&mut app, slot).expect("base placed");
+            assert!(!wet(&app, base), "faction {slot} base at {base} is in water");
+            assert_stands_in_its_clearing(&mut app, slot);
+        }
+        assert_eq!(base_tile(&mut app, 1), Some(IVec2::new(104, 104)), "good ground is kept");
+        let mut formations = app.world_mut().query::<&Formation>();
+        let tiles: Vec<IVec2> = formations.iter(app.world()).map(|f| f.tile).collect();
+        assert_eq!(tiles.len(), 7);
+        assert!(tiles.iter().all(|t| !wet(&app, *t)), "{tiles:?}");
+    }
+
+    #[test]
+    fn a_world_that_never_comes_still_gets_its_bases() {
+        let mut app = normal_start();
+        app.world_mut().resource_mut::<FactionStartConfig>().territory_wait_frames = 3;
+        for _ in 0..6 {
+            app.update();
+        }
+        assert_eq!(base_tile(&mut app, 0), Some(IVec2::new(24, 24)));
+    }
+
+    #[test]
+    fn a_loaded_base_returns_to_its_saved_tile_and_a_new_world_moves_it_only_off_bad_ground() {
+        use crate::economy::logistics::orders::{SavedSite, SiteId};
+        let mut app = normal_start();
+        let saved = SavedSite {
+            id: SiteId(7),
+            name: "Player HQ".into(),
+            owner: OwnerId(0),
+            role: SiteRole::Depot,
+            world_xz: tile_centre_m(IVec2::new(90, 30)).into(),
+        };
+        let registry = || {
+            let mut registry = LogisticsSiteRegistry::default();
+            registry.pending_rebind.push(saved.clone());
+            registry
+        };
+        // Fresh process: the save is there before the world is.
+        app.insert_resource(registry());
+        app.update();
+        assert_eq!(base_tile(&mut app, 0), Some(IVec2::new(90, 30)));
+        app.world_mut().resource_mut::<LogisticsSiteRegistry>().pending_rebind.clear();
+        insert_world(&mut app, IVec2::new(24, 24), 10);
+        app.update();
+        assert_eq!(base_tile(&mut app, 0), Some(IVec2::new(90, 30)), "a dry saved base stays");
+
+        // A new game in the same session whose lake covers that tile.
+        app.world_mut().remove_resource::<WorldGenDenseTerrainCache>();
+        app.update();
+        insert_world(&mut app, IVec2::new(90, 30), 10);
+        app.update();
+        let moved = base_tile(&mut app, 0).unwrap();
+        assert!(!wet(&app, moved), "{moved}");
+        assert_stands_in_its_clearing(&mut app, 0);
+
+        // Loading the save again puts the standing base back where its stock is.
+        app.insert_resource(registry());
+        app.update();
+        assert_eq!(base_tile(&mut app, 0), Some(IVec2::new(90, 30)));
     }
 }

@@ -52,8 +52,8 @@ pub const SITE_TYPICAL_ENVELOPE_TILES: (u32, u32) = (10, 8);
 /// Editor default world extent per axis.
 pub const WORLD_DEFAULT_TILES_AXIS: u32 = 512;
 
-/// Visual harness / medium-small play world per axis.
-pub const WORLD_HARNESS_TILES_AXIS: u32 = 320;
+/// General test scene world per axis.
+pub const WORLD_HARNESS_TILES_AXIS: u32 = 512;
 
 /// Designer operational play anchor (`design_zoom_fire_read_v1.md`).
 pub const OPERATIONAL_ZOOM_ALPHA: f32 = 0.42;

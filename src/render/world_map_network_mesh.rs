@@ -1022,6 +1022,7 @@ fn orders_site_color(role: crate::economy::logistics::orders::SiteRole) -> Color
         SiteRole::Unit => Color::srgba(0.95, 0.95, 0.95, 0.95),
         SiteRole::Yard => Color::srgba(0.75, 0.55, 0.95, 0.95),
         SiteRole::Ruin => Color::srgba(0.55, 0.5, 0.45, 0.95),
+        SiteRole::Clearing => Color::srgba(0.93, 0.63, 0.19, 0.95),
     }
 }
 

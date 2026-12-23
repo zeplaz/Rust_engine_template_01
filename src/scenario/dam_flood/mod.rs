@@ -265,7 +265,11 @@ impl Plugin for DamFloodPlugin {
             .add_systems(
                 Update,
                 (
-                    author_dam_flood_valley_system,
+                    // The valley replaces the generated ground before any water fills it: the start
+                    // depot already stands there, and a frame of the old lake sweeps its fleet away.
+                    author_dam_flood_valley_system
+                        .after(crate::terrain::generation::hydrate_chunk_matrices_from_dense_terrain)
+                        .before(crate::systems::water::seed_surface_water_system),
                     author_dam_flood_valley_catalog_look_system
                         .after(author_dam_flood_valley_system),
                     author_dam_flood_valley_rearm_water_system

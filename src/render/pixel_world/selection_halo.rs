@@ -1,6 +1,6 @@
 //! Selection halo in the voxel view: a soft glowing ring on the ground around the truck the player
-//! is tracking ([`HudVehicleFocus`]) and a soft outline around the focused site's footprint
-//! ([`HudLogisticsFocus`]), so it is clear which one the info card follows.
+//! is tracking ([`HudVehicleFocus`]) and a soft outline around the focused site's footprint or road
+//! works yard ([`HudLogisticsFocus`]), so it is clear which one the info card follows.
 //!
 //! Presentation only: reads the focus resources, the truck presentation entities and site
 //! footprints; never writes either. The mesh is rebuilt when the halo moves (quantised); the gentle
@@ -14,6 +14,8 @@ use super::camera::PixelWorldCameraFrame;
 use super::field::PixelWorldTerrainField;
 use super::layers::{layer, mix64, p3, pixel_world_on};
 use super::terrain::MeshBuf;
+use crate::construction::corridor_works::CorridorWorksSite;
+use crate::construction::site_staging::SiteStagingArea;
 use crate::gui::HudLogisticsFocus;
 use crate::gui::selection_filter::HudVehicleFocus;
 use crate::gui::WorldPresentationMode;
@@ -53,6 +55,7 @@ pub(crate) struct HaloFocus<'w, 's> {
     trucks: Option<Res<'w, TruckPresentationIndex>>,
     transforms: Query<'w, 's, &'static Transform>,
     footprints: Query<'w, 's, &'static SiteFootprint>,
+    works_yards: Query<'w, 's, &'static SiteStagingArea, With<CorridorWorksSite>>,
 }
 
 #[derive(Default)]
@@ -140,8 +143,10 @@ pub(crate) fn sync_pixel_world_selection_halo(
         .site
         .as_deref()
         .and_then(|s| s.tracked_entity)
-        .and_then(|e| focus.footprints.get(e).ok())
-        .map(|f| f.tiles.as_slice())
+        .and_then(|e| {
+            let footprint = focus.footprints.get(e).map(|f| f.tiles.as_slice());
+            footprint.or_else(|_| focus.works_yards.get(e).map(|y| y.tiles.as_slice())).ok()
+        })
         .filter(|t| !t.is_empty());
     if truck_at.is_none() && site_tiles.is_none() {
         hide(&mut state, &mut commands);

@@ -336,7 +336,8 @@ impl Plugin for TestHarnessPlugin {
                 preserve_test_scene_fire_after_sim_tick
                     .after(ChunkEnvironmentSet::Fire)
                     .before(crate::render::extraction::FireVisualFrameSet::BuildProfiles)
-                    .run_if(in_state(BaseState::Simulation)),
+                    .run_if(in_state(BaseState::Simulation))
+                    .run_if(rain_lets_fires_burn),
             );
     }
 }
@@ -490,6 +491,9 @@ fn debug_quick_world_bootstrap(
     }
 }
 
+/// Map size of the general test scenes. Big enough that rivers can meet before they reach the sea.
+const HARNESS_EXTENT_PRESET: TileExtentPreset = TileExtentPreset::Standard;
+
 fn world_gen_params_for_maneuver(
     launch: &EngineLaunchArgs,
     maneuver: DebugManeuver,
@@ -507,12 +511,12 @@ fn world_gen_params_for_maneuver(
             p.recompute_symbolic_land_features();
         }
         DebugManeuver::FullCapture | DebugManeuver::DemoOpen | DebugManeuver::None => {
-            p.apply_tile_extent_preset(TileExtentPreset::MediumSmall);
+            p.apply_tile_extent_preset(HARNESS_EXTENT_PRESET);
             p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
         }
     }
     // PLAYTEST-QUADRANT-WORLD-001 P2: quadrant world on Standard (512²), chunk matrix authoritative.
-    // FrameScreen keeps its TacticalSmall world; buildread / other scenes keep MediumSmall.
+    // FrameScreen keeps its TacticalSmall world.
     if launch.test_scene.is_playquad() && maneuver != DebugManeuver::FrameScreen {
         p.apply_tile_extent_preset(PLAYTEST_EXTENT_PRESET);
         p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
@@ -533,7 +537,7 @@ fn world_gen_params_for_maneuver(
         ]);
         p.recompute_symbolic_land_features();
     }
-    // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1: Medium 640² valley (2× prior MediumSmall for perspective).
+    // PLAN-DAM-FLOOD-BENCHMARK-v1 DF-1: Medium 640² valley (2× MediumSmall for perspective).
     if crate::scenario::dam_flood_session_active(Some(launch))
         && maneuver != DebugManeuver::FrameScreen
     {
@@ -555,8 +559,12 @@ fn world_gen_params_for_maneuver(
             p.recompute_symbolic_land_features();
         }
     }
-    // Studio test plot and road lab: no water features; the scene stamps its own ground.
+    // Studio test plot and road lab: no water features; the scene stamps its own ground
+    // at fixed tiles. The lab sets its size above.
     if matches!(launch.test_scene, TestScene::StudioPlot | TestScene::RoadLab) && maneuver != DebugManeuver::FrameScreen {
+        if launch.test_scene == TestScene::StudioPlot {
+            p.apply_tile_extent_preset(TileExtentPreset::MediumSmall);
+        }
         p.river_count = 0;
         p.lake_count = 0;
         p.island_mode = false;
@@ -564,12 +572,17 @@ fn world_gen_params_for_maneuver(
         p.seed = 42;
         p.recompute_symbolic_land_features();
     }
-    // Isolation play entries keep this harness extent (MediumSmall). Each gets its own fixed seed.
+    // Isolation play entries. Each gets its own fixed seed.
     if matches!(
         launch.test_scene,
         TestScene::City | TestScene::Vfx | TestScene::SubFx
     ) {
-        p.apply_tile_extent_preset(TileExtentPreset::MediumSmall);
+        // Effects are judged close up, so those two scenes stay small and quick to load.
+        p.apply_tile_extent_preset(if launch.test_scene == TestScene::City {
+            HARNESS_EXTENT_PRESET
+        } else {
+            TileExtentPreset::MediumSmall
+        });
         p.field_storage = TerrainFieldStorage::ChunkCellMatrixAuthoritative;
         if let Some(seed) = launch.test_scene.isolation_world_seed() {
             p.seed = seed;
@@ -2039,11 +2052,10 @@ fn apply_test_scene_defaults(
         TestScene::Weather => {
             seed_weather_scene(&mut weather_preset, &mut gpu);
         }
-        TestScene::Fire => {
+        TestScene::Fire | TestScene::Vfx => {
             tile_debug.use_batched_mesh_overlay = true;
-        }
-        TestScene::Vfx => {
-            tile_debug.use_batched_mesh_overlay = true;
+            // Dry weather: these scenes show fire, and the seeded climate can open with rain that puts it out.
+            request_weather_preset(&mut weather_preset, WeatherPresetId::Calm);
         }
         TestScene::Atmosphere => {
             seed_atmosphere_wind(&mut weather_preset);
@@ -2202,6 +2214,12 @@ fn apply_test_scene_defaults(
 
 
 
+
+/// False while rain heavy enough to put fires out covers the whole map: a fire it put out stays out.
+fn rain_lets_fires_burn(weather: Query<&crate::systems::weather::ChunkWeather>) -> bool {
+    weather.is_empty()
+        || weather.iter().any(|w| !crate::systems::fire::rain_mm_h_blocks_neighbor_spread(w.rain_mm_h))
+}
 
 /// Re-arm harness fire after rain/fuel sim so extract always sees [`FireLightEmission`].
 /// Only rewrites when burning chunk count drops — and at most every [`FIRE_REARM_COOLDOWN_FRAMES`].
@@ -2503,18 +2521,22 @@ mod tests {
         assert_eq!(p.width, TileExtentPreset::TacticalSmall.tiles_per_axis());
     }
 
-    /// PQ-S3: every other scene keeps its prior extent (320 harness / 192 frame).
+    /// General scenes share the harness extent; hand-placed scenes and the frame test keep theirs.
     #[test]
-    fn other_scenes_keep_their_extents() {
-        let medium = TileExtentPreset::MediumSmall.tiles_per_axis();
-        assert_eq!(medium, 320);
-        for name in ["city", "vfx", "subfx", "buildread", "visual", "demo", "sandbox", "unittest"] {
+    fn scenes_use_their_extents() {
+        let harness = HARNESS_EXTENT_PRESET.tiles_per_axis();
+        assert_eq!(harness, crate::terrain::world_scale_contract::WORLD_HARNESS_TILES_AXIS);
+        for (name, side) in [("studio", 320), ("vfx", 320), ("subfx", 320), ("roads", 256), ("waterlab", 256)] {
+            let (l, m) = launch_for(name);
+            assert_eq!(world_gen_params_for_maneuver(&l, m).width, side, "--test {name}");
+        }
+        for name in ["city", "buildread", "visual", "demo", "sandbox", "unittest"] {
             let (l, m) = launch_for(name);
             if m == DebugManeuver::UnittestWorld {
                 continue; // fixture-defined extent, untouched
             }
             let p = world_gen_params_for_maneuver(&l, m);
-            assert_eq!((p.width, p.height), (medium, medium), "--test {name}");
+            assert_eq!((p.width, p.height), (harness, harness), "--test {name}");
         }
         let (l, m) = launch_for("frame");
         assert_eq!(m, DebugManeuver::FrameScreen);

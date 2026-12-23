@@ -151,21 +151,12 @@ pub fn hydrate_atmosphere_clipmap_snapshot(
     Ok(())
 }
 
-pub fn write_atmosphere_clipmap_snapshot(
-    path: &Path,
-    snapshot: &AtmosphereClipmapSnapshot,
-) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let ron = ron::ser::to_string_pretty(snapshot, ron::ser::PrettyConfig::default())
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(path, ron)
+pub fn write_atmosphere_clipmap_snapshot(path: &Path, snapshot: &AtmosphereClipmapSnapshot) -> std::io::Result<()> {
+    crate::io::save::write_ron_file(path, snapshot)
 }
 
 pub fn read_atmosphere_clipmap_snapshot(path: &Path) -> std::io::Result<AtmosphereClipmapSnapshot> {
-    let raw = std::fs::read_to_string(path)?;
-    ron::de::from_str(&raw).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    crate::io::save::read_ron_file(path)
 }
 
 /// Write clipmap stack into a save bundle (main-thread ECS capture).

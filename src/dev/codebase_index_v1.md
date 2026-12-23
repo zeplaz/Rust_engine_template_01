@@ -29,6 +29,8 @@ Paths below start at the repository root. Each row points to a definition. Read 
 | Substrate state | src/substrate/registry.rs | WorldSubstrateRegistry resource, SubstratePersistSnapshot |
 | Streaming | src/io/streaming/mod.rs | StreamingSpinePlugin |
 | World saves | src/io/save/pipeline.rs | WorldSaveSpinePlugin |
+| Save file RON I/O | src/io/save/ron_file.rs | `write_ron_file`, `read_ron_file`. Every overlay writes and reads its RON through these. Overlays keep capture, schema checks and migration. |
+| Particle raster kernel | src/render/pipelines/particle_raster.rs | `ParticleRasterSpec`, `ParticleRasterLayouts`, `ParticleRasterBindings`. Shared by the fire and water particle passes, which keep their own globals, shader, queue site and draw call. |
 | Transport persistence | src/systems/transport/persistence.rs | TransportNetworkPersistencePlugin |
 
 ## Construction, networks and economy
@@ -71,7 +73,9 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Off-road reluctance | src/economy/logistics/routes.rs | OFFROAD_RELUCTANCE weighs off-road effort against road effort in `truck_road_route` (user decision: take the road even at 10x the length) |
 | Off-road runs and mud track | src/economy/logistics/track_wear.rs | OffroadRun, `offroad_runs`, TrackWearBook. A run between two roads (`gap`) wears into a track |
 | Flood and fallen-bridge damage to trucks | src/economy/logistics/orders/vehicle_flood.rs | FloodEffect, `flood_effect`, `apply_order_sim_vehicle_flood_system` (inside LogisticsOrdersPlugin), `report_vehicle_flood_losses_system`. Wear and losses are written only through `LogisticsOrderSim::apply_vehicle_flood` |
-| Road works drop-off yard | src/construction/corridor_works.rs | `drop_off_yard` lays a SiteStagingArea beside the road for each CorridorWorksSite; drawn by src/render/pixel_world/yards.rs; gone with the works |
+| Clear an area, felled timber | src/construction/land_clearing.rs | `LandClearingRequest` starts or stops a `LandClearing` job (sole writer); it lists felled tiles in `StandClearArea` for ecology (`stand_works::standing_cell` rates the wood) and hauls `Timber` through ordinary orders. Tool preview `ClearAreaGhost`; card in gui/hud/ruin_card.rs; saved in the destruction overlay |
+| Rain on fire | src/systems/fire/cell_spread.rs | `fire_strength_in_rain` weakens every fire evenly up to `RAIN_BLOCKS_SPREAD_MM_H` (5 mm/h), which puts it out; read by the cell, chunk, ember, site and bridge fires. Rain levels: assets/configs/weather/weather_v1.ron `low_humidity_load` |
+| Road works drop-off yard | src/construction/corridor_works.rs | `drop_off_yard` lays a SiteStagingArea beside the road for each CorridorWorksSite; lines of one owner within `SHARED_YARD_TILES` share one yard and one merged bill (`CorridorWorksBook::open_at`); drawn by src/render/pixel_world/yards.rs; gone with the works |
 | Trucks drawn between bay and road | src/presentation/truck_view.rs | YardDrive component, sole writer `park_trucks_in_yard_bays`: trucks idle, handling or queued to pull out stand in depot bays and drive to and from them |
 | Road Lab test-only scale harness | src/economy/logistics/orders/road_lab.rs, road_lab/ | emit_scale; separate graph, order-clock and motion evidence; tools/sim_review/road_lab_scale.mjs validates one case/process |
 | Rail reservations and signal snapshot | src/economy/logistics/rail_dispatch.rs | RailSignalFrame |
@@ -94,6 +98,7 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Trips | src/entities/production/power/trips.rs | PowerTripBook |
 | Power persistence | src/systems/production/serialization.rs | PowerSerializationPlugin |
 | Faction decisions | src/ai/faction/mod.rs | FactionAiPlugin, FactionAiSet |
+| Faction start: bases, fleets, first formations | src/ai/faction/start.rs, start_ground.rs | FactionStartConfig, HqPlacement, FactionStartGround (one writer: survey_start_ground_system), StartGround, FactionHq. `NearestGoodGround` for generated worlds, `Tile` for authored maps |
 | Research | src/research/mod.rs | ResearchCapabilityPlugin, ResearchCommandQueue, ResearchSystemSet |
 | Combat registration | src/combat/mod.rs | CombatPlugin |
 
