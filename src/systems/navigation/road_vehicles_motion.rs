@@ -393,6 +393,17 @@ fn route_crosses(points: &[Vec2], tiles: &std::collections::HashSet<IVec2>) -> b
     })
 }
 
+/// Tiles blocked and whether any opened since a leg was checked (`None`: too long ago to say).
+type BlockChange = Option<(std::collections::HashSet<IVec2>, bool)>;
+
+/// Whether a change of walls, water or rubble can alter this leg: a reachable one when a block
+/// lands on its route, an unreachable one when something opened.
+fn change_matters(l: &PlannedLeg, change: &BlockChange) -> bool {
+    change.as_ref().is_none_or(|(closed, opened)| {
+        if l.is_reachable() { route_crosses(&l.route.points, closed) } else { *opened }
+    })
+}
+
 /// Grid cell of a tile-space position (cell = floor).
 fn xz_to_grid(xz: Vec2) -> (i32, i32) {
     (xz.x.floor() as i32, xz.y.floor() as i32)
@@ -402,7 +413,10 @@ fn xz_to_grid(xz: Vec2) -> (i32, i32) {
 #[must_use]
 pub fn truck_leg_key(v: &crate::economy::logistics::orders::Vehicle) -> u64 {
     let Some(a) = v.assignment.as_ref() else {
-        return 0;
+        return match v.phase {
+            VehiclePhase::Returning(_) => (u64::from(v.at.0) << 32) | (u64::from(v.home.0) << 8) | 5,
+            _ => 0,
+        };
     };
     let phase = match v.phase {
         VehiclePhase::Idle => 0u64,
@@ -410,6 +424,7 @@ pub fn truck_leg_key(v: &crate::economy::logistics::orders::Vehicle) -> u64 {
         VehiclePhase::Loading(_) => 2,
         VehiclePhase::Hauling(_) => 3,
         VehiclePhase::Unloading(_) => 4,
+        VehiclePhase::Returning(_) => 5,
     };
     (u64::from(a.order.0) << 16) | (u64::from(a.sink.0) << 8) | phase
 }
@@ -508,14 +523,40 @@ pub fn plan_truck_tile_waypoints(
             continue;
         };
         let smooth = smooth_vehicle_tile_path(&raw.path, width, height, &mut tile);
-        return smooth
+        let corners: Vec<Vec2> = smooth
             .into_iter()
             .map(|(lx, ly)| Vec2::new((lx + min_x) as f32 + 0.5, (ly + min_y) as f32 + 0.5))
             .collect();
+        return match field { Some(f) => straighten(&corners, f), None => corners };
     }
     // Unreachable without crossing a wall (deep water / dense stand): stay put rather than drive
     // through it. The road route wins when one exists; otherwise the order waits on a path.
     vec![from_xz]
+}
+
+/// Drop the corners a truck can drive straight past: the grid search only steps along the axes, so
+/// open ground came out as right-angled legs. A shortcut must stay clear of walls and take no
+/// longer than the way round (slow ground is still skirted).
+fn straighten(points: &[Vec2], field: &super::offroad_speed::OffroadSpeedField) -> Vec<Vec2> {
+    let time = |a: Vec2, b: Vec2| a.distance(b) / field.line_mul(a, b).max(1e-6);
+    let mut out: Vec<Vec2> = points.first().copied().into_iter().collect();
+    let mut at = 0;
+    while at + 1 < points.len() {
+        let mut round = 0.0;
+        let mut next = at + 1;
+        for j in at + 1..points.len() {
+            round += time(points[j - 1], points[j]);
+            if j > at + 1
+                && time(points[at], points[j]) <= round * 1.001
+                && suffix::cells_open(points[at], points[j], |p| field.mul_at(p) > 0.0)
+            {
+                next = j;
+            }
+        }
+        out.push(points[next]);
+        at = next;
+    }
+    out
 }
 
 /// Position and heading `fraction` (0..1) of the way along `points` by arc length.
@@ -611,16 +652,13 @@ pub(crate) fn unreachable_retry_steps(failed_plans: u32, roads_changed: bool) ->
 const SPEED_REFRESH_STEPS: u64 = 600;
 /// Truck speed (m/s) the planner compares road and off-road routes at.
 const PLAN_REF_TRUCK_MPS: f32 = 12.0;
-/// A cross-country path must be this much quicker than the road route to be driven instead:
-/// drivers keep to the road unless leaving it clearly pays (a few seconds saved by cutting
-/// through the trees beside the road looked like trucks wandering off it).
-const ROAD_PREFERENCE: f32 = 1.3;
 /// Most site pairs kept; past this the least recently driven pairs are dropped. (Pruning by age
 /// emptied the book under time skip, so idle pairs lost their measured trip time — R-1.)
 const LEG_BOOK_CAP: usize = 512;
 
 /// The route a truck drives between two sites (tile units): the built-road route unless the
-/// cross-country path is [`ROAD_PREFERENCE`] times quicker than the road when clear (by time at
+/// cross-country path takes less effort than the road when clear (off-road time weighs
+/// [`OFFROAD_RELUCTANCE`](crate::economy::logistics::routes::OFFROAD_RELUCTANCE) times, at
 /// [`PLAN_REF_TRUCK_MPS`]; traffic never sends trucks off the road).
 ///
 /// `None` = unreachable (no road and no land path). Callers must **not** invent a crawl stub —
@@ -653,20 +691,13 @@ fn plan_leg_route(
     // Traffic picks between road routes, never road vs trees: compare the road when clear.
     let road_clear_s = planner
         .roads
-        .free_flow_time_s(forecast, depart_tick, from_t, to_t, PLAN_REF_TRUCK_MPS, field)
-        .unwrap_or_else(|| road.time_s(PLAN_REF_TRUCK_MPS));
-    if road_wins(road_clear_s, cc.time_s(PLAN_REF_TRUCK_MPS)) {
+        .free_flow_effort_s(forecast, depart_tick, from_t, to_t, PLAN_REF_TRUCK_MPS, field)
+        .unwrap_or_else(|| road.effort_s(PLAN_REF_TRUCK_MPS));
+    if road_clear_s <= cc.effort_s(PLAN_REF_TRUCK_MPS) {
         Some(road.clone())
     } else {
         cross_country
     }
-}
-
-/// Whether the road route (`road_s`) is driven over a cross-country path (`cross_s`), both in
-/// seconds: the road wins unless cross-country is [`ROAD_PREFERENCE`] times quicker.
-#[must_use]
-pub(crate) fn road_wins(road_s: f32, cross_s: f32) -> bool {
-    road_s <= cross_s * ROAD_PREFERENCE
 }
 
 /// An off-road polyline timed over the speed field: each stretch capped at the off-road speed ×
@@ -702,12 +733,10 @@ pub(crate) fn vehicle_trip_pair(v: &crate::economy::logistics::orders::Vehicle) 
     if let Some(trip) = &v.road_trip {
         return Some(trip.pair());
     }
-    let a = v.assignment.as_ref()?;
-    match v.phase {
-        VehiclePhase::ToPickup(_) => Some((v.at, a.source)),
+    match (v.phase, &v.assignment) {
         // Plan the haul while loading so the trip time is ready when it departs.
-        VehiclePhase::Loading(_) | VehiclePhase::Hauling(_) => Some((a.source, a.sink)),
-        _ => None,
+        (VehiclePhase::Loading(_), Some(a)) => Some((a.source, a.sink)),
+        _ => v.driving().map(|(pair, _)| pair),
     }
 }
 
@@ -748,8 +777,8 @@ pub fn plan_site_leg_routes_system(
     // edges move some walls on most field rebuilds, so a leg re-plans only when a new wall lands
     // on its route (unreachable legs: when a wall opened anywhere). Speed-only changes re-time
     // reachable legs at a slower cadence.
-    // Flood blocks are checked per route below (like walls), not through the stamp.
-    let stamp = planner.roads.stamp_without_flood();
+    // Flood and rubble blocks are checked per route below (like walls), not through the stamp.
+    let stamp = planner.roads.stamp_without_blocks();
     let topology_key = planner.roads.suffix_topology_key();
     let topology_identity_changed = book.suffix_hard_key.is_some_and(|(prior, _, _)|
         prior.1 != topology_key.1 || prior.2 != topology_key.2);
@@ -759,8 +788,9 @@ pub fn plan_site_leg_routes_system(
         book.pending.clear();
     }
     let flood_revision = planner.roads.flood_revision();
-    let mut flood_cache: std::collections::HashMap<u64, Option<(std::collections::HashSet<IVec2>, bool)>> =
-        std::collections::HashMap::new();
+    let mut flood_cache: std::collections::HashMap<u64, BlockChange> = std::collections::HashMap::new();
+    let debris_revision = planner.roads.debris_revision();
+    let mut debris_cache: std::collections::HashMap<u64, BlockChange> = std::collections::HashMap::new();
     let parts = planner.roads.stamp_parts();
     if parts != book.stamp_parts_seen {
         for (n, (a, b)) in parts.iter().zip(book.stamp_parts_seen).enumerate() {
@@ -774,8 +804,7 @@ pub fn plan_site_leg_routes_system(
     let speed_revision = planner.offroad.as_deref().map_or(0, |f| f.revision)
         ^ planner.roads.soft_stamp().wrapping_mul(0x94D0_49BB_1331_11EB);
     let wall_revision = planner.offroad.as_deref().map_or(0, |f| f.wall_revision);
-    let mut wall_cache: std::collections::HashMap<u64, Option<(std::collections::HashSet<IVec2>, bool)>> =
-        std::collections::HashMap::new();
+    let mut wall_cache: std::collections::HashMap<u64, BlockChange> = std::collections::HashMap::new();
     // A vehicle already at its next stop has no leg to drive (the order sim times it as 0).
     let wanted: std::collections::BTreeSet<_> =
         sim.sim.vehicles.values().filter_map(vehicle_leg_pair).filter(|(a, b)| a != b).collect();
@@ -816,13 +845,7 @@ pub fn plan_site_leg_routes_system(
             let walls = wall_cache.entry(l.wall_revision).or_insert_with(|| {
                 planner.offroad.as_deref().and_then(|f| f.walls_since(l.wall_revision)).map(|(c, o)| (c.into_iter().collect(), o))
             });
-            let stale = match walls {
-                None => true,
-                Some((closed, opened)) => {
-                    if l.is_reachable() { route_crosses(&l.route.points, closed) } else { *opened }
-                }
-            };
-            if stale {
+            if change_matters(l, walls) {
                 book.pending.insert(pair);
             } else {
                 // Walls moved elsewhere: this leg is still good as planned.
@@ -833,24 +856,32 @@ pub fn plan_site_leg_routes_system(
             let flips = flood_cache.entry(l.flood_revision).or_insert_with(|| {
                 planner.roads.flood_flips_since(l.flood_revision).map(|(c, o)| (c.into_iter().collect(), o))
             });
-            let stale = match flips {
-                None => true,
-                Some((closed, opened)) => {
-                    if l.is_reachable() { route_crosses(&l.route.points, closed) } else { *opened }
-                }
-            };
-            if stale {
+            if change_matters(l, flips) {
                 book.pending.insert(pair);
             } else {
                 // Flooding moved elsewhere: this leg is still good as planned.
                 l.flood_revision = flood_revision;
             }
         }
+        // A cleared road is as good as a new one to a leg that had no way through.
+        let mut rubble_cleared = false;
+        if l.debris_revision != debris_revision {
+            let flips = debris_cache.entry(l.debris_revision).or_insert_with(|| {
+                planner.roads.debris_flips_since(l.debris_revision).map(|(c, o)| (c.into_iter().collect(), o))
+            });
+            let matters = change_matters(l, flips);
+            rubble_cleared = matters && !l.is_reachable();
+            if matters {
+                book.pending.insert(pair);
+            } else {
+                l.debris_revision = debris_revision;
+            }
+        }
         if !is_wanted {
             continue;
         }
         if book.pending.contains(&pair) {
-            if access_stale || l.is_reachable() || since >= unreachable_retry_steps(l.failed_plans, roads_changed) {
+            if access_stale || l.is_reachable() || since >= unreachable_retry_steps(l.failed_plans, roads_changed || rubble_cleared) {
                 todo.push((0, pair));
                 if roads_changed {
                     n_roads += 1;
@@ -862,10 +893,17 @@ pub fn plan_site_leg_routes_system(
             todo.push((1, pair));
         }
     }
-    // The stuck-truck watchdog's pairs go first, past the back-off (a truck is standing on them).
+    // The stuck-truck watchdog's pairs go first (a truck is standing on them). A pair just found
+    // cut keeps its back-off: the truck looks for its own way on from where it stands.
     todo.sort_unstable();
     if let Some(req) = planner.replan.as_mut() {
         for pair in req.0.drain(..) {
+            if book.legs.get(&pair).is_some_and(|l| {
+                !l.is_reachable()
+                    && tick.saturating_sub(l.planned_tick) < unreachable_retry_steps(l.failed_plans, l.network_stamp != stamp)
+            }) {
+                continue;
+            }
             todo.retain(|(_, p)| *p != pair);
             if pair.0 != pair.1 {
                 todo.insert(0, (0, pair));
@@ -949,6 +987,7 @@ pub fn plan_site_leg_routes_system(
                 speed_revision,
                 wall_revision,
                 flood_revision,
+                debris_revision,
                 failed_plans: 0,
                 from_tile: from_t,
                 to_tile: to_t,
@@ -963,6 +1002,7 @@ pub fn plan_site_leg_routes_system(
                 PlannedLeg {
                     wall_revision,
                     flood_revision,
+                    debris_revision,
                     failed_plans: failed_before.saturating_add(1),
                     from_tile: from_t,
                     to_tile: to_t,
@@ -1057,7 +1097,7 @@ pub fn sync_truck_motion_waypoints_system(
             continue;
         }
         let pair = match v.phase {
-            VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) => vehicle_trip_pair(v),
+            VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_) => vehicle_trip_pair(v),
             _ => None,
         };
         let Some(pair) = pair else {
@@ -1077,7 +1117,7 @@ pub fn sync_truck_motion_waypoints_system(
             continue;
         }
         let order_f = match &v.phase {
-            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => l.fraction(),
+            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) | VehiclePhase::Returning(l) => l.fraction(),
             _ => 0.0,
         };
         let old_pos = point_along_polyline(&wp.points, leg.draw_fraction.max(order_f))
@@ -1184,7 +1224,7 @@ pub fn advance_truck_draw_fraction_system(
             continue;
         }
         let order_f = match &v.phase {
-            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => l.fraction(),
+            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) | VehiclePhase::Returning(l) => l.fraction(),
             _ => continue,
         };
         let len_m = polyline_length(&wp.points);
@@ -1237,12 +1277,23 @@ mod glide_tests {
         assert!(last.distance(Vec2::Y) < 1e-4);
     }
 
+    /// Road lab, 2026-12-22: off-road trips ran as right-angled L shapes over open ground.
     #[test]
-    fn road_wins_unless_cross_country_is_clearly_quicker() {
-        use super::road_wins;
-        assert!(road_wins(100.0, 120.0));
-        assert!(road_wins(120.0, 100.0), "a few seconds saved is not worth leaving the road");
-        assert!(!road_wins(200.0, 100.0), "a long detour on the road loses");
+    fn a_cross_country_path_over_open_ground_is_one_straight_line() {
+        use crate::systems::navigation::offroad_speed::OffroadSpeedField;
+        let mut field = OffroadSpeedField { width: 40, height: 40, mul: vec![1.0; 1600], ..Default::default() };
+        let mut scratch = super::LogisticsNodeArray::default();
+        let (a, b) = (Vec2::new(4.5, 4.5), Vec2::new(30.5, 21.5));
+        let mut plan = |field: &OffroadSpeedField| plan_truck_tile_waypoints(
+            &mut scratch, a, b, LogisticsPathConcern::DEFAULT, None, 0, Some(field));
+        assert_eq!(plan(&field), vec![a, b]);
+        // A wall across the line: still no corner cut through it.
+        for y in 6..30 { field.mul[y * 40 + 15] = 0.0; }
+        let round = plan(&field);
+        assert!(round.len() > 2);
+        for w in round.windows(2) {
+            assert!(super::suffix::cells_open(w[0], w[1], |p| field.mul_at(p) > 0.0), "through the wall: {w:?}");
+        }
     }
 
     use super::*;

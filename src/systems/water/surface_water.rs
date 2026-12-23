@@ -4,6 +4,7 @@
 //!
 //! No GPU readback. Render/UI read snapshots only (DF-3).
 
+use rayon::prelude::*;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -261,6 +262,33 @@ pub struct PoolWindow {
 pub const FAR_FIELD_2D_DT_CAP_S: f32 = 4.0;
 /// A time-skip step shorter than this is solved in 2D end to end.
 pub const FAR_FIELD_MIN_DT_S: f32 = 30.0;
+
+/// A real-time [`SurfaceWaterField::advance`] under way: its sub-steps can be spread over frames.
+#[derive(Clone, Copy, Debug)]
+pub struct WaterAdvance {
+    dt_s: f32,
+    sub_dt_s: f32,
+    left: u32,
+    mass_before_m3: f64,
+    net_m3: f64,
+    ms: f32,
+    /// Water clock of the field it belongs to (another value = the field was replaced).
+    flow_elapsed_s: f64,
+}
+
+impl WaterAdvance {
+    /// Sub-steps still to run.
+    #[must_use]
+    pub fn left(&self) -> u32 {
+        self.left
+    }
+
+    /// Wall time spent on it so far (ms).
+    #[must_use]
+    pub fn ms(&self) -> f32 {
+        self.ms
+    }
+}
 
 /// Map-sized surface-water field â€” sole sim water depth/flux authority (DF-2, WM-1).
 #[derive(Resource, Clone, Debug, Reflect)]
@@ -757,11 +785,10 @@ impl SurfaceWaterField {
 
     pub fn recompute_mass(&mut self) {
         let cell_a = (self.dx_m as f64) * (self.dx_m as f64);
-        self.mass_m3 = self
-            .depth_m
-            .iter()
-            .map(|h| f64::from(*h) * cell_a)
-            .sum();
+        // Part sums added in order: the same total whatever the threads.
+        let parts: Vec<f64> =
+            self.depth_m.par_chunks(1 << 16).map(|c| c.iter().map(|h| f64::from(*h)).sum::<f64>()).collect();
+        self.mass_m3 = parts.iter().sum::<f64>() * cell_a;
     }
 
     /// Copy world static water depth into the field (one fluid, CLOSE-W3). Returns wet cells seeded.
@@ -1387,6 +1414,17 @@ impl SurfaceWaterField {
         if !self.wired || dt_s <= 0.0 {
             return;
         }
+        let far = self.mode == SurfaceWaterMode::LevelPool
+            && dt_s >= FAR_FIELD_MIN_DT_S
+            && self.far_field_eligible();
+        if !far {
+            let mut step = self.begin_advance(dt_s);
+            while step.left > 0 {
+                self.run_advance(&mut step);
+            }
+            self.finish_advance(step);
+            return;
+        }
         let t0 = std::time::Instant::now();
         let mass_before = self.mass_m3;
         self.elapsed_s += f64::from(dt_s);
@@ -1396,58 +1434,117 @@ impl SurfaceWaterField {
         self.refresh_dam_faces();
         self.begin_dam_tally();
 
-        let far = self.mode == SurfaceWaterMode::LevelPool
-            && dt_s >= FAR_FIELD_MIN_DT_S
-            && self.far_field_eligible();
-        let expected_net;
-        self.flow_elapsed_s += f64::from(if far { dt_s.min(FAR_FIELD_2D_DT_CAP_S) } else { dt_s });
-        if far {
-            let dt_2d = dt_s.min(FAR_FIELD_2D_DT_CAP_S);
-            self.sync_pool_from_depth();
-            let ops = self.dams.first().map_or_else(DamOps::default, |d| d.ops);
-            // The 2D boundary delivers `dt_2d` worth of the river inflow itself; the pool takes the
-            // rest of the skipped span.
-            let q_in = f64::from(self.inflow_m3s) * f64::from((dt_s - dt_2d) / dt_s);
-            let (d_storage, release) = self.integrate_level_pool(dt_s, &ops, q_in);
-            self.far_release = Some(release);
-            let applied = self.run_2d(dt_2d);
-            self.far_release = None;
-            if let Some(d) = self.dams.first_mut() {
-                d.acc = DamFlows {
-                    outlet_m3s: release.outlet * dt_2d,
-                    mid_outlet_m3s: release.mid * dt_2d,
-                    spillway_m3s: release.spill * dt_2d,
-                    overtop_m3s: release.over * dt_2d,
-                    turbine_m3s: release.turbine * dt_2d,
-                    ..DamFlows::default()
-                };
-            }
-            self.publish_dam_flows(dt_2d);
-            expected_net = d_storage + applied + rained;
-        } else {
-            // CLOSE-W2: conservation vs what the boundaries really applied.
-            expected_net = self.run_2d(dt_s) + rained;
-            self.sync_pool_from_depth();
-            self.publish_dam_flows(dt_s);
+        let dt_2d = dt_s.min(FAR_FIELD_2D_DT_CAP_S);
+        self.flow_elapsed_s += f64::from(dt_2d);
+        self.sync_pool_from_depth();
+        let ops = self.dams.first().map_or_else(DamOps::default, |d| d.ops);
+        // The 2D boundary delivers `dt_2d` worth of the river inflow itself; the pool takes the
+        // rest of the skipped span.
+        let q_in = f64::from(self.inflow_m3s) * f64::from((dt_s - dt_2d) / dt_s);
+        let (d_storage, release) = self.integrate_level_pool(dt_s, &ops, q_in);
+        self.far_release = Some(release);
+        let applied = self.run_2d(dt_2d);
+        self.far_release = None;
+        if let Some(d) = self.dams.first_mut() {
+            d.acc = DamFlows {
+                outlet_m3s: release.outlet * dt_2d,
+                mid_outlet_m3s: release.mid * dt_2d,
+                spillway_m3s: release.spill * dt_2d,
+                overtop_m3s: release.over * dt_2d,
+                turbine_m3s: release.turbine * dt_2d,
+                ..DamFlows::default()
+            };
         }
-        self.recompute_mass();
+        self.publish_dam_flows(dt_2d);
+        self.check_mass(mass_before, d_storage + applied + rained);
+        self.solver_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    }
 
+    /// Start a real-time advance of `dt_s`: sources, dam faces, active tiles. Run its sub-steps with
+    /// [`Self::run_advance`], then [`Self::finish_advance`]; [`Self::advance`] does all three.
+    pub fn begin_advance(&mut self, dt_s: f32) -> WaterAdvance {
+        #[cfg(feature = "perf_spans")]
+        let _part = tracing::info_span!("system", name = "water_step::begin").entered();
+        let t0 = std::time::Instant::now();
+        let mass_before_m3 = self.mass_m3;
+        self.elapsed_s += f64::from(dt_s);
+        // Rain falls, the ground drinks, puddles dry (before the pool sync: rain over the reservoir
+        // window joins the pool).
+        let net_m3 = self.apply_surface_sources(dt_s);
+        self.refresh_dam_faces();
+        self.begin_dam_tally();
+        self.flow_elapsed_s += f64::from(dt_s);
+        let left = self.begin_2d(dt_s);
+        WaterAdvance {
+            dt_s,
+            sub_dt_s: dt_s / left as f32,
+            left,
+            mass_before_m3,
+            net_m3,
+            ms: t0.elapsed().as_secs_f32() * 1000.0,
+            flow_elapsed_s: self.flow_elapsed_s,
+        }
+    }
+
+    /// Is `step` a step of this field (not of one that was since replaced)?
+    #[must_use]
+    pub fn owns_advance(&self, step: &WaterAdvance) -> bool {
+        self.wired && self.flow_elapsed_s == step.flow_elapsed_s
+    }
+
+    /// Run one sub-step of `step`.
+    pub fn run_advance(&mut self, step: &mut WaterAdvance) {
+        #[cfg(feature = "perf_spans")]
+        let _part = tracing::info_span!("system", name = "water_step::sub_step").entered();
+        let t0 = std::time::Instant::now();
+        if step.left > 0 {
+            step.left -= 1;
+            step.net_m3 += self.step_active_substep(step.sub_dt_s);
+        }
+        step.ms += t0.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    /// Close `step`: tiles settle, pool, dam flows and mass are published.
+    pub fn finish_advance(&mut self, step: WaterAdvance) {
+        #[cfg(feature = "perf_spans")]
+        let _part = tracing::info_span!("system", name = "water_step::finish").entered();
+        let t0 = std::time::Instant::now();
+        self.settle_active_tiles();
+        self.sync_pool_from_depth();
+        self.publish_dam_flows(step.dt_s);
+        if self.mass_m3 == step.mass_before_m3 {
+            // CLOSE-W2: conservation vs what the boundaries really applied.
+            self.check_mass(step.mass_before_m3, step.net_m3);
+        } else {
+            // Something else put water in or took it out between the sub-steps: no books to check.
+            self.recompute_mass();
+        }
+        self.solver_ms = step.ms + t0.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    /// Recount the mass and compare its change with what was put in (`expected_net`, m3).
+    fn check_mass(&mut self, mass_before: f64, expected_net: f64) {
+        self.recompute_mass();
         let actual_net = self.mass_m3 - mass_before;
         // Relative to the water in play: the field's mass, or the volume this step moved when it
         // started (nearly) empty and f32 depth rounding would otherwise dominate.
         let denom = mass_before.abs().max(actual_net.abs()).max(1.0);
         self.mass_error_frac = ((actual_net - expected_net).abs() / denom).min(10.0);
-        self.solver_ms = t0.elapsed().as_secs_f32() * 1000.0;
+    }
+
+    /// Pick the active tiles and the number of sub-steps `dt_s` needs.
+    fn begin_2d(&mut self, dt_s: f32) -> u32 {
+        // Step only where water can move; CFL from the deepest active cell, not the map.
+        self.refresh_active_tiles();
+        let h_max = self.active_depth_max().max(0.1);
+        // Sub-steps hold the momentum kernel under its wave Courant number (`step_kernel`).
+        wave_substeps(self.dx_m, h_max, dt_s)
     }
 
     /// Solve the active tiles in 2D for `dt_s`, sub-stepped by the gravity-wave CFL. Returns the
     /// volume the boundaries (and any far-field source) added to the field (m3).
     fn run_2d(&mut self, dt_s: f32) -> f64 {
-        // Step only where water can move; CFL from the deepest active cell, not the map.
-        self.refresh_active_tiles();
-        let h_max = self.active_depth_max().max(0.1);
-        // Sub-steps hold the momentum kernel under its wave Courant number (`step_kernel`).
-        let sub = wave_substeps(self.dx_m, h_max, dt_s);
+        let sub = self.begin_2d(dt_s);
         let sub_dt = dt_s / sub as f32;
         let mut applied = 0.0;
         for _ in 0..sub {

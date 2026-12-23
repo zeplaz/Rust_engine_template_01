@@ -40,6 +40,8 @@ munitions to outsiders"). Members can deviate; the bloc is a template, not a sec
 **Third-party rules** fall out of red lines, not special cases: B can hold a red line "anyone supplying munitions to my enemy C
 beyond X t/week" with response "seize their convoys in my zone"; A then decides whether to keep shipping.
 
+**Alliance levels, payment, gifts and loans:** proposed 2026-12-22 in [trade and deals](plan_trade_deals_v1.md). Levels fill in the channels above.
+
 ## 2. Red lines and escalation
 
 ```

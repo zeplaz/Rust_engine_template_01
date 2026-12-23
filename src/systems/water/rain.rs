@@ -14,6 +14,7 @@
 //! on a sleeping tile, on a slow cadence ([`SLOW_PASS_S`]), and only mark it dirty for the render.
 
 use bevy::prelude::*;
+use rayon::prelude::*;
 
 use crate::systems::weather::WeatherField;
 
@@ -120,6 +121,19 @@ pub struct RainSoil {
     /// Per tile: change since the render / the solver last heard of it (m).
     tile_drift_m: Vec<f32>,
     acc_s: f32,
+    /// Tiles the rain changed in the step under way; queued as dirty when the step settles, so what
+    /// follows the water sees one finished step.
+    unreported: Vec<usize>,
+}
+
+/// What one band of tiles took in.
+#[derive(Default)]
+struct RainBand {
+    applied: f64,
+    runoff_m3: f64,
+    rained: bool,
+    wake: Vec<usize>,
+    report: Vec<usize>,
 }
 
 impl RainSoil {
@@ -218,6 +232,8 @@ impl SurfaceWaterField {
     /// Raining tiles run every call; tiles that only hold loose water run on the slow cadence with
     /// the accumulated time. Barrier crests and structures shed no rain onto themselves.
     pub(super) fn apply_surface_sources(&mut self, dt_s: f32) -> f64 {
+        #[cfg(feature = "perf_spans")]
+        let _part = tracing::info_span!("system", name = "water_step::begin::rain").entered();
         let n = self.cell_count();
         if !self.wired || dt_s <= 0.0 || self.rain.soil_mm.len() != n {
             return 0.0;
@@ -241,95 +257,139 @@ impl SurfaceWaterField {
         let w = self.width as usize;
         let cell_a = self.dx_m * self.dx_m;
         let (ox, oz) = (self.origin_x as f32, self.origin_z as f32);
-        let mut applied = 0.0_f64;
-        let mut runoff_m3 = 0.0_f64;
-        let mut rained = false;
-        for t in 0..nt {
-            let (x0, z0, x1, z1) = self.tiles.tile_rect(t);
-            let tile_rain = if raining {
-                self.rain.rect_max(ox + x0 as f32, oz + z0 as f32, ox + (x1 - 1) as f32, oz + (z1 - 1) as f32)
-            } else {
-                0.0
-            };
-            let tile_raining = tile_rain >= RAIN_MIN_MM_H;
-            let dt = if tile_raining {
-                dt_s
-            } else if slow_due && self.rain.tile_loose[t] {
-                slow_dt
-            } else {
-                continue;
-            };
-            rained |= tile_raining;
-            let (mut gain_max, mut abs_max, mut loose) = (0.0_f32, 0.0_f32, false);
-            let mut vol = 0.0_f64;
-            for z in z0..z1 {
-                for x in x0..x1 {
-                    let i = z * w + x;
-                    if self.hydraulics.barrier_crest_m[i] > 0.0 || self.obstacle_top_m[i] > 0.0 {
-                        continue;
-                    }
-                    let rain_mm_h = if tile_raining {
-                        let r = self.rain.coarse_at(ox + x as f32, oz + z as f32);
-                        if r >= RAIN_MIN_MM_H {
-                            r
-                        } else {
-                            0.0
-                        }
+        // Bands (rows of tiles) on all cores: a band writes only its own cells, and the band sums are
+        // added in order, so the result does not depend on the threads.
+        let nx = self.tiles.nx.max(1) as usize;
+        let band = self.tiles.edge.max(1) as usize * w;
+        let mut soil = std::mem::take(&mut self.rain.soil_mm);
+        let mut loose_all = std::mem::take(&mut self.rain.tile_loose);
+        let mut drift_all = std::mem::take(&mut self.rain.tile_drift_m);
+        let (rain, tiles, ref_depth) = (&self.rain, &self.tiles, &self.ref_depth_m);
+        let (crest_m, obstacle_m) = (&self.hydraulics.barrier_crest_m, &self.obstacle_top_m);
+        let bands: Vec<RainBand> = (
+            self.depth_m.par_chunks_mut(band),
+            soil.par_chunks_mut(band),
+            loose_all.par_chunks_mut(nx),
+            drift_all.par_chunks_mut(nx),
+        )
+            .into_par_iter()
+            .enumerate()
+            .map(|(tz, (depth, soil_mm, loose_tiles, drift_m))| {
+                let mut sum = RainBand::default();
+                let b0 = tz * band;
+                for k in 0..loose_tiles.len() {
+                    let t = tz * nx + k;
+                    let (x0, z0, x1, z1) = tiles.tile_rect(t);
+                    let tile_rain = if raining {
+                        rain.rect_max(ox + x0 as f32, oz + z0 as f32, ox + (x1 - 1) as f32, oz + (z1 - 1) as f32)
                     } else {
                         0.0
                     };
-                    let d0 = self.depth_m[i];
-                    let base = self.ref_depth_m.get(i).copied().unwrap_or(0.0);
-                    let rain_m = rain_mm_h * MM_H_TO_M_S * dt;
-                    let mut surf = d0 + rain_m;
-                    let mut infil_m = 0.0_f32;
-                    if base <= BASELINE_WATER_MIN_M {
-                        let class = self.rain.soil[i];
-                        let cap = class.capacity_mm();
-                        let mut store = self.rain.soil_mm[i];
-                        let sat = (store / cap).clamp(0.0, 1.0);
-                        let infil_mm = (class.ksat_mm_h() * (1.0 - sat) * dt / 3600.0)
-                            .min(cap - store)
-                            .min(surf * 1000.0)
-                            .max(0.0);
-                        store += infil_mm;
-                        infil_m = infil_mm / 1000.0;
-                        surf -= infil_m;
-                        let rest = self.rain.rest_mm[i];
-                        if store > rest {
-                            store -= (SOIL_DRAIN_MM_H * dt / 3600.0).min(store - rest);
+                    let tile_raining = tile_rain >= RAIN_MIN_MM_H;
+                    let dt = if tile_raining {
+                        dt_s
+                    } else if slow_due && loose_tiles[k] {
+                        slow_dt
+                    } else {
+                        continue;
+                    };
+                    sum.rained |= tile_raining;
+                    let (mut gain_max, mut abs_max, mut loose) = (0.0_f32, 0.0_f32, false);
+                    let mut vol = 0.0_f64;
+                    for z in z0..z1 {
+                        for x in x0..x1 {
+                            let i = z * w + x;
+                            if crest_m[i] > 0.0 || obstacle_m[i] > 0.0 {
+                                continue;
+                            }
+                            let rain_mm_h = if tile_raining {
+                                let r = rain.coarse_at(ox + x as f32, oz + z as f32);
+                                if r >= RAIN_MIN_MM_H {
+                                    r
+                                } else {
+                                    0.0
+                                }
+                            } else {
+                                0.0
+                            };
+                            let d0 = depth[i - b0];
+                            let base = ref_depth.get(i).copied().unwrap_or(0.0);
+                            let rain_m = rain_mm_h * MM_H_TO_M_S * dt;
+                            let mut surf = d0 + rain_m;
+                            let mut infil_m = 0.0_f32;
+                            if base <= BASELINE_WATER_MIN_M {
+                                let class = rain.soil[i];
+                                let cap = class.capacity_mm();
+                                let mut store = soil_mm[i - b0];
+                                let sat = (store / cap).clamp(0.0, 1.0);
+                                let infil_mm = (class.ksat_mm_h() * (1.0 - sat) * dt / 3600.0)
+                                    .min(cap - store)
+                                    .min(surf * 1000.0)
+                                    .max(0.0);
+                                store += infil_mm;
+                                infil_m = infil_mm / 1000.0;
+                                surf -= infil_m;
+                                let rest = rain.rest_mm[i];
+                                if store > rest {
+                                    store -= (SOIL_DRAIN_MM_H * dt / 3600.0).min(store - rest);
+                                }
+                                soil_mm[i - b0] = store;
+                                loose |= store > rest + SOIL_SETTLED_MM;
+                            }
+                            let excess = (surf - base).max(0.0);
+                            surf -= (EVAP_MM_H * MM_H_TO_M_S * dt).min(excess);
+                            loose |= surf - base > SURFACE_SETTLED_M;
+                            let surf = surf.max(0.0);
+                            let delta = surf - d0;
+                            if delta != 0.0 {
+                                depth[i - b0] = surf;
+                                vol += f64::from(delta);
+                                gain_max = gain_max.max(delta);
+                                abs_max = abs_max.max(delta.abs());
+                            }
+                            sum.runoff_m3 += f64::from((rain_m - infil_m) * cell_a);
                         }
-                        self.rain.soil_mm[i] = store;
-                        loose |= store > rest + SOIL_SETTLED_MM;
                     }
-                    let excess = (surf - base).max(0.0);
-                    surf -= (EVAP_MM_H * MM_H_TO_M_S * dt).min(excess);
-                    loose |= surf - base > SURFACE_SETTLED_M;
-                    let surf = surf.max(0.0);
-                    let delta = surf - d0;
-                    if delta != 0.0 {
-                        self.depth_m[i] = surf;
-                        vol += f64::from(delta);
-                        gain_max = gain_max.max(delta);
-                        abs_max = abs_max.max(delta.abs());
+                    sum.applied += vol * f64::from(cell_a);
+                    loose_tiles[k] = loose;
+                    let drift = &mut drift_m[k];
+                    *drift += abs_max;
+                    if gain_max / dt >= RAIN_WAKE_MM_H * MM_H_TO_M_S || (gain_max > 0.0 && *drift >= DRIFT_REPORT_M) {
+                        *drift = 0.0;
+                        sum.wake.push(t);
+                    } else if *drift >= DRIFT_REPORT_M {
+                        *drift = 0.0;
+                        sum.report.push(t);
                     }
-                    runoff_m3 += f64::from((rain_m - infil_m) * cell_a);
                 }
+                sum
+            })
+            .collect();
+        self.rain.soil_mm = soil;
+        self.rain.tile_loose = loose_all;
+        self.rain.tile_drift_m = drift_all;
+        let mut applied = 0.0_f64;
+        let mut runoff_m3 = 0.0_f64;
+        let mut rained = false;
+        for b in bands {
+            applied += b.applied;
+            runoff_m3 += b.runoff_m3;
+            rained |= b.rained;
+            for t in b.wake {
+                self.tiles.wake_tile(t);
+                self.rain.unreported.push(t);
             }
-            applied += vol * f64::from(cell_a);
-            self.rain.tile_loose[t] = loose;
-            let drift = &mut self.rain.tile_drift_m[t];
-            *drift += abs_max;
-            if gain_max / dt >= RAIN_WAKE_MM_H * MM_H_TO_M_S || (gain_max > 0.0 && *drift >= DRIFT_REPORT_M) {
-                *drift = 0.0;
-                self.tiles.touch_tile(t);
-            } else if *drift >= DRIFT_REPORT_M {
-                *drift = 0.0;
-                self.tiles.mark_tile_dirty(t);
-            }
+            self.rain.unreported.extend(b.report);
         }
         self.rain_runoff_m3s = if rained { (runoff_m3 / f64::from(dt_s)) as f32 } else { 0.0 };
         applied
+    }
+
+    /// Queue the tiles the rain changed for dirty-chunk marking.
+    pub(super) fn report_rained_tiles(&mut self) {
+        for t in std::mem::take(&mut self.rain.unreported) {
+            self.tiles.mark_tile_dirty(t);
+        }
     }
 }
 

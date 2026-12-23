@@ -22,6 +22,7 @@ use std::collections::HashSet;
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use rayon::prelude::*;
 
 use super::logistics_floodfill::LogisticsTile;
 use crate::economy::logistics::debris_block::{
@@ -480,34 +481,35 @@ fn chunk_inputs(
     (matrix.tags.get(li).copied(), code, wet)
 }
 
+/// Every tile's multiplier, solved on all cores (each row reads only the inputs).
 fn solve_whole_map(solver: &TileSolver, terrain: &OffroadTerrainReads) -> Vec<f32> {
     let (w, h) = (solver.w, solver.h);
-    let n = (w * h) as usize;
-    // Per tile: land rule result (tags), stand cover, and wetness, from the chunk cells.
-    let mut tags: Vec<Option<TagSet>> = vec![None; n];
-    let mut stand: Vec<u8> = vec![0; n];
-    let mut wet: Vec<(f32, f32)> = vec![(0.45, 0.0); n];
-    for (matrix, chunk, weather, cell_stand) in &terrain.chunks {
-        let origin = chunk.coord * CHUNK_TILES_SIM as i32;
-        for ly in 0..matrix.size.y as i32 {
-            for lx in 0..matrix.size.x as i32 {
-                let t = origin + IVec2::new(lx, ly);
-                if t.x < 0 || t.y < 0 || t.x >= w || t.y >= h {
-                    continue;
-                }
-                let li = (ly * matrix.size.x as i32 + lx) as usize;
-                let i = (t.y * w + t.x) as usize;
-                (tags[i], stand[i], wet[i]) = chunk_inputs(&matrix, weather, cell_stand, li);
+    let side = CHUNK_TILES_SIM as i32;
+    let across = (w + side - 1) / side;
+    let mut grid: Vec<Option<_>> = Vec::new();
+    grid.resize_with((across * ((h + side - 1) / side)) as usize, || None);
+    for (matrix, chunk, weather, stand) in &terrain.chunks {
+        let c = chunk.coord;
+        if c.x >= 0 && c.y >= 0 && c.x < across {
+            if let Some(slot) = grid.get_mut((c.y * across + c.x) as usize) {
+                *slot = Some((matrix, weather, stand));
             }
         }
     }
-    let mut mul = Vec::with_capacity(n);
-    for y in 0..h {
-        for x in 0..w {
-            let i = (y * w + x) as usize;
-            mul.push(solver.mul(IVec2::new(x, y), tags[i].as_ref(), stand[i], wet[i]));
+    let mut mul = vec![0.0; (w * h) as usize];
+    mul.par_chunks_mut(w as usize).enumerate().for_each(|(y, row)| {
+        let y = y as i32;
+        for (x, out) in row.iter_mut().enumerate() {
+            let x = x as i32;
+            let (lx, ly) = (x % side, y % side);
+            let inputs = grid[(y / side * across + x / side) as usize].as_ref().and_then(|(m, weather, stand)| {
+                (lx < m.size.x as i32 && ly < m.size.y as i32)
+                    .then(|| chunk_inputs(m, *weather, *stand, (ly * m.size.x as i32 + lx) as usize))
+            });
+            let (tags, stand, wet) = inputs.unwrap_or((None, 0, (0.45, 0.0)));
+            *out = solver.mul(IVec2::new(x, y), tags.as_ref(), stand, wet);
         }
-    }
+    });
     mul
 }
 

@@ -17,7 +17,7 @@ use super::dam_faces::DamOps;
 use super::gauge::GaugeBook;
 use super::rain::{sample_weather_rain_system, SoilClass};
 use super::sources::BASELINE_WATER_MIN_M;
-use super::surface_water::{SurfaceWaterField, SurfaceWaterMode, FAR_FIELD_MIN_DT_S};
+use super::surface_water::{SurfaceWaterField, SurfaceWaterMode, WaterAdvance, FAR_FIELD_MIN_DT_S};
 use super::{BarrierControlBook, BarrierControlIntent, SlowDomainTimeSkip, WorldStaticWaterDepth};
 
 /// Most 0.2 s water ticks one frame runs; the rest wait in the backlog for the next frames.
@@ -51,6 +51,10 @@ pub const WATER_COST_MEASURE_MIN_S: f32 = 1.0;
 /// small steps (which are not measured) lets go and measures again.
 pub const WATER_COST_DECAY: f32 = 0.9;
 
+/// Water work one frame takes on (ms) while a 0.2 s step that costs more than this is spread over the
+/// frames until the next one is due. With more than one step waiting nothing is spread.
+pub const WATER_SPREAD_MS: f32 = 10.0;
+
 /// Sim-time accumulator of the real-time water clock.
 #[derive(Default)]
 pub struct WaterClock {
@@ -58,6 +62,37 @@ pub struct WaterClock {
     acc_micros: u64,
     /// Measured wall cost (ms) of one sim second of water, smoothed; 0 = not measured yet.
     ms_per_sim_s: f32,
+    /// A step whose sub-steps are spread over frames.
+    under_way: Option<WaterAdvance>,
+    /// Wall cost (ms) of the last single 0.2 s step.
+    step_ms: f32,
+}
+
+/// Run the sub-steps of `step` that fit in [`WATER_SPREAD_MS`] (at least one) with `spent` ms already
+/// used this frame, or all of them when `all`. Closes the step once they are done and there is time
+/// left; true when it did.
+fn run_spread(
+    field: &mut SurfaceWaterField,
+    clock: &mut WaterClock,
+    mut step: WaterAdvance,
+    mut spent: f32,
+    all: bool,
+) -> bool {
+    while step.left() > 0 {
+        let before = step.ms();
+        field.run_advance(&mut step);
+        let cost = step.ms() - before;
+        spent += cost;
+        if !all && spent + cost > WATER_SPREAD_MS {
+            clock.under_way = Some(step);
+            return false;
+        }
+    }
+    field.finish_advance(step);
+    clock.step_ms = field.solver_ms;
+    clock.ms_per_sim_s =
+        next_water_cost(clock.ms_per_sim_s, clock.step_ms, WATER_TICK_MICROS as f32 / 1_000_000.0);
+    true
 }
 
 /// Most water backlog (sim µs) carried past a frame. Beyond it the water clock drops time: water
@@ -335,10 +370,26 @@ pub fn step_surface_water_system(
     water_clock.last_micros = Some(now);
     if !field.wired {
         water_clock.acc_micros = 0;
+        water_clock.under_way = None;
         return;
     }
     water_clock.acc_micros = water_clock.acc_micros.saturating_add(elapsed);
     let ticks = water_clock.acc_micros / WATER_TICK_MICROS;
+    // A step under way goes on first (sim time running); it is done before the next one begins.
+    if elapsed > 0 {
+        if let Some(step) = water_clock.under_way.take_if(|s| field.owns_advance(s)) {
+            let _perf = crate::render::PerfScope::new("upd_water_solver");
+            // The field counts as changed once the step is done, not at every part of it.
+            let all = ticks > 0 || clock.due > 0 && skip.enabled;
+            if run_spread(field.bypass_change_detection(), &mut water_clock, step, 0.0, all) {
+                field.set_changed();
+            }
+            if ticks == 0 {
+                return;
+            }
+        }
+        water_clock.under_way = None;
+    }
     if ticks == 0 && clock.due == 0 {
         return;
     }
@@ -349,7 +400,7 @@ pub fn step_surface_water_system(
     // Every dam runs on its own control: the owner's entry in the book, else the global intent
     // (scenario rows without a dam site).
     let fallback = DamOps::from(&*control);
-    field.set_dam_ops(|owner| owner.and_then(|e| book.get(e)).unwrap_or(fallback));
+    field.bypass_change_detection().set_dam_ops(|owner| owner.and_then(|e| book.get(e)).unwrap_or(fallback));
 
     // Time skip rides the sim clock like `SlowDomainElapsedSecs` (ecology): each due sim step
     // advances the reservoir by `dt_slow_secs` (OP-12). Only then may a shut-in dam's reservoir
@@ -357,7 +408,7 @@ pub fn step_surface_water_system(
     let skip_dt = skip.dt_slow_secs.max(1) as f32 * clock.due as f32;
     let far_field =
         clock.due > 0 && skip.enabled && skip_dt >= FAR_FIELD_MIN_DT_S && field.far_field_eligible();
-    field.mode = if far_field { SurfaceWaterMode::LevelPool } else { SurfaceWaterMode::VirtualPipes };
+    field.bypass_change_detection().mode = if far_field { SurfaceWaterMode::LevelPool } else { SurfaceWaterMode::VirtualPipes };
     let step_cap = hitch_water_step_cap(hitch.as_deref());
     if far_field {
         water_clock.acc_micros = 0;
@@ -375,10 +426,21 @@ pub fn step_surface_water_system(
         let stepped_s;
         if ticks <= WATER_BACKLOG_FOLD_TICKS {
             let run = ticks.min(u64::from(step_cap));
+            if ticks == 1 && run == 1 && water_clock.step_ms > WATER_SPREAD_MS {
+                water_clock.acc_micros -= WATER_TICK_MICROS;
+                let raw = field.bypass_change_detection();
+                let step = raw.begin_advance(tick_s);
+                let spent = step.ms();
+                if run_spread(raw, &mut water_clock, step, spent, false) {
+                    field.set_changed();
+                }
+                return;
+            }
             water_clock.acc_micros -= run * WATER_TICK_MICROS;
             for _ in 0..run {
                 field.advance(tick_s);
             }
+            water_clock.step_ms = field.solver_ms;
             stepped_s = run as f32 * tick_s;
         } else {
             // Calls of at most `WATER_MAX_ADVANCE_S` each, up to `step_cap` of them.

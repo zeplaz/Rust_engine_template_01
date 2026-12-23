@@ -148,9 +148,17 @@ impl DenseRelax {
                     let ci = ((y - oy) * cw + (x - ox)) as usize;
                     cells[(y - y0) as usize * w + (x - x0) as usize] = Some(RelaxCell {
                         control: ov.faction_control[ci],
-                        presence: presence.get(&(x, y)).copied().unwrap_or([0.0; SLOTS]),
+                        presence: [0.0; SLOTS],
                         supply: ov.logistics_strength[ci],
                     });
+                }
+            }
+        }
+        // Presence sits on few tiles: walk those, column by column, not every cell.
+        for x in x0..x1 {
+            for (&(_, y), p) in presence.range((x, y0)..(x, y1)) {
+                if let Some(cell) = &mut cells[(y - y0) as usize * w + (x - x0) as usize] {
+                    cell.presence = *p;
                 }
             }
         }
@@ -160,23 +168,22 @@ impl DenseRelax {
     /// Hash of every input the step reads (control, presence, supply bits of each cell, and
     /// which cells exist). Equal signatures mean an identical pass.
     fn signature(&self) -> u64 {
-        let mut h: u64 = 0xCBF2_9CE4_8422_2325 ^ (self.w as u64) << 32 ^ self.h as u64;
-        let mut mix = |v: u32| {
-            h = (h ^ u64::from(v)).wrapping_mul(0x0000_0100_0000_01B3);
-        };
-        for c in &self.cells {
-            match c {
-                None => mix(0xFFFF_FFFF),
-                Some(c) => {
-                    for s in 0..SLOTS {
-                        mix(c.control[s].to_bits());
-                        mix(c.presence[s].to_bits());
-                        mix(c.supply[s].to_bits());
-                    }
-                }
+        // Three independent chains, two slots at a time: most of a settled map's cost was this hash.
+        let mix = |h: u64, v: u64| (h.rotate_left(5) ^ v).wrapping_mul(0x517C_C1B7_2722_0A95);
+        let pair = |v: &[f32]| u64::from(v[0].to_bits()) << 32 | v.get(1).map_or(0, |b| u64::from(b.to_bits()));
+        let (mut a, mut b, mut c) = ((self.w as u64) << 32 ^ self.h as u64, 1_u64, 2_u64);
+        for cell in &self.cells {
+            let Some(cell) = cell else {
+                a = mix(a, u64::MAX);
+                continue;
+            };
+            for ((x, y), z) in cell.control.chunks(2).zip(cell.presence.chunks(2)).zip(cell.supply.chunks(2)) {
+                a = mix(a, pair(x));
+                b = mix(b, pair(y));
+                c = mix(c, pair(z));
             }
         }
-        h
+        mix(mix(a, b), c)
     }
 
     fn get(&self, x: i32, y: i32) -> Option<RelaxCell> {

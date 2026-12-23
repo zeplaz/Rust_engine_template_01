@@ -12,10 +12,11 @@
 //!    already driven — the truck is put back on that route (presentation re-projects it onto the
 //!    nearest point of the new road route) and moves on.
 //! 3. **Recall**: no drivable route — the trip is released back to its order (the allocator
-//!    re-issues it) and the truck is sent home to its depot.
+//!    re-issues it) and the truck stands where it is until it gets a job it can reach. A truck on
+//!    a planned road turns back instead: empty it drives home, loaded it returns its load.
 //!
 //! Sole writer of [`TruckStuckBook`]; writes the order sim's fleet through its own methods only
-//! ([`LogisticsOrderSim::retime_trip`], [`LogisticsOrderSim::recall_vehicle_home`]).
+//! ([`LogisticsOrderSim::retime_trip`], [`LogisticsOrderSim::release_stuck_trip`]).
 
 use std::collections::BTreeMap;
 
@@ -155,12 +156,7 @@ pub fn trip_of(v: &Vehicle) -> Option<((SiteId, SiteId), f32)> {
     if let Some(trip) = &v.road_trip {
         return Some((trip.pair(), trip.fraction()));
     }
-    let a = v.assignment.as_ref()?;
-    match &v.phase {
-        VehiclePhase::ToPickup(l) => Some(((v.at, a.source), l.fraction())),
-        VehiclePhase::Hauling(l) => Some(((a.source, a.sink), l.fraction())),
-        _ => None,
-    }
+    v.driving().map(|(pair, leg)| (pair, leg.fraction()))
 }
 
 /// The order sim's position of a truck on its trip (m): along the planned route when the pair has
@@ -233,9 +229,12 @@ pub fn truck_stuck_watchdog_system(
         on_trip.push(*vid);
         let track = book.tracks.entry(*vid).or_default();
         if let Some(rung) = track.step(truck_leg_key(v), pos, now_s, &tuning) {
-            // A managed hold is released only by its road owner. Replanning may help,
-            // but reseating/recalling would teleport the vehicle and release its cargo.
-            let rung = if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
+            // A managed trip (held, queued or crawling) is moved only by its road owner:
+            // replanning may help, reseating does not apply. With no way on after a fresh plan
+            // it turns back.
+            let rung = if v.can_turn_back() && rung != StuckRung::Replan {
+                StuckRung::Recall
+            } else if v.road_trip.is_some() {
                 track.rungs = 1;
                 StuckRung::Replan
             } else {
@@ -260,8 +259,12 @@ pub fn truck_stuck_watchdog_system(
         match rung {
             StuckRung::Replan => replan.0.push(pair),
             StuckRung::Recall => {
-                sim.sim.recall_vehicle_home(vid);
+                // Only a trip really given up is counted.
+                let released = sim.sim.turn_back(vid) || sim.sim.release_stuck_trip(vid);
                 book.tracks.remove(&vid);
+                if !released {
+                    continue;
+                }
             }
             StuckRung::Reseat => {}
         }
@@ -310,6 +313,42 @@ mod tests {
         assert!((t.speed_mps - 10.0).abs() < 1e-4);
         t.step(1, Vec2::new(30.0, 40.0), 6.0, &T);
         assert_eq!(t.speed_mps, 0.0, "standing still reads 0");
+    }
+
+    /// A truck whose road trip stands (queued at a gate, behind others) is only ever asked a new
+    /// route: it is never counted, or treated, as given up.
+    #[test]
+    fn a_standing_managed_trip_is_never_counted_as_given_up() {
+        let mut sim = LogisticsOrderSimRes::default();
+        let vid = VehicleId(1);
+        let pair = (SiteId(1), SiteId(2));
+        let trip = super::super::model::RoadTrip {
+            points_m: vec![[0.0, 0.0], [100.0, 0.0]], accepted_revision: 0, pair, pose_m: [0.0, 0.0],
+            segment: 0, segment_offset_m: 0.0, driven_m: 0.0, length_m: 100.0, delay_ticks: 1_000,
+            held: false, generation: 0, provenance: Vec::new(), caps_mps: Vec::new(),
+            is_suffix: false, prior_driven_m: 0.0, hold_reason: None,
+        };
+        sim.sim.vehicles.insert(vid, Vehicle {
+            id: vid, owner: super::super::model::OwnerId::PLAYER,
+            class_mask: super::super::model::CargoClassMask::FREIGHT, capacity_units: 10, speed_mps: 10.0,
+            home: pair.0, at: pair.0, phase: VehiclePhase::Idle, assignment: None,
+            mode: Default::default(), signal_hold: false, no_route_retries: 0,
+            road_trip: Some(trip), stands_m: None, unknown_legacy_held: false,
+        });
+        let mut app = App::new();
+        app.insert_resource(sim)
+            .insert_resource(LogisticsSiteRegistry::default())
+            .insert_resource(T)
+            .init_resource::<TruckStuckBook>()
+            .init_resource::<LegReplanRequests>()
+            .add_systems(Update, truck_stuck_watchdog_system);
+        for tick in 1..=400 {
+            app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.tick = tick;
+            app.update();
+        }
+        let book = app.world().resource::<TruckStuckBook>();
+        assert!(book.replans >= 4, "still asks: {}", book.replans);
+        assert_eq!((book.reseats, book.recalls, book.reseat_failed), (0, 0, 0));
     }
 
     #[test]

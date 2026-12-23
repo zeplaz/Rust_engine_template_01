@@ -5,7 +5,8 @@
     schema_version: 1,
     // Cross-country truck speed on open dry ground; the RD-2 off-road field scales it per tile
     // (land + slope from the `wheeled_logistics` mobility profile, then the tuning below).
-    offroad_speed_kmh: 18.0,
+    // Freight trucks are no cross-country vehicles: they crawl, and take any road there is first.
+    offroad_speed_kmh: 8.0,
     offroad: (
         ford_max_m: 0.5,        // deeper water is a wall off-road
         wet_m: 0.05,            // shallower is just wet ground
@@ -18,9 +19,10 @@
     // RD-5 worn tracks: passes a tile needs, fade half-life (sim s), shortest run that becomes a
     // Track road, and the wear a moving formation leaves per second by class.
     worn_tracks: (
-        passes_to_form: 30.0,
+        passes_to_form: 10.0,
         half_life_s: 3600.0,
         min_run_tiles: 6,
+        gap_run_tiles: 2,       // between two roads: a mud road closes even a short gap
         infantry_per_s: 0.05,
         light_per_s: 0.2,
         wheeled_per_s: 0.5,
@@ -72,7 +74,7 @@
     // Railway bill per metre: ballast, rails, sleepers + local Labour (not trucked).
     rail_materials_per_m: [("Gravel", 1.0), ("Steel", 0.25), ("Timber", 0.3), ("Labour", 0.15)],
     tiers: [
-        (tier: Track,    speed_kmh: 25.0,  lanes_default: 1, capacity_veh_h_lane: 60.0,  wet_speed_mul: 0.4,  flood_close_m: 0.3,
+        (tier: Track,    speed_kmh: 15.0,  lanes_default: 1, capacity_veh_h_lane: 60.0,  wet_speed_mul: 0.4,  flood_close_m: 0.3,
          materials_per_m: [("Labour", 0.05)]),
         (tier: Dirt,     speed_kmh: 35.0,  lanes_default: 1, capacity_veh_h_lane: 90.0,  wet_speed_mul: 0.5,  flood_close_m: 0.3,
          materials_per_m: [("Diesel", 0.02), ("Labour", 0.08)]),

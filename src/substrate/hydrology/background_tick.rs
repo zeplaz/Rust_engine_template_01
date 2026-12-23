@@ -18,6 +18,7 @@ pub fn hydrology_background_tick_system(
     base: Res<State<BaseState>>,
     mut registry: ResMut<WorldSubstrateRegistry>,
     mut tick: ResMut<HydrologyTickState>,
+    mut round: Local<crate::systems::map_round::MapRound<ChunkKey>>,
 ) {
     if !matches!(base.get(), BaseState::Simulation) {
         return;
@@ -31,7 +32,10 @@ pub fn hydrology_background_tick_system(
         .copied()
         .collect();
 
-    for key in keys {
+    // Some of the chunks each frame, for the frames since their last turn.
+    let cells = keys.first().and_then(|k| registry.chunks.get(*k)).map_or(1, |c| c.hydrology.saturation.len());
+    for key in keys[round.turn(1.0, keys.len(), cells)].iter().copied() {
+        let frames = round.elapsed(key, 1.0);
         let Some(chunk) = registry.chunks.get_mut(key) else {
             continue;
         };
@@ -45,7 +49,7 @@ pub fn hydrology_background_tick_system(
         let n = chunk.hydrology.saturation.len();
         for i in 0..n {
             let before = chunk.hydrology.saturation[i];
-            let after = (before + moisture_driver * 0.03).min(1.0);
+            let after = (before + moisture_driver * 0.03 * frames).min(1.0);
             chunk.hydrology.saturation[i] = after;
             tick.saturation_delta_max = tick.saturation_delta_max.max(after - before);
 

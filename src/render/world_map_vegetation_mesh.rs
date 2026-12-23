@@ -573,10 +573,12 @@ pub(crate) const THIN_PX_FULL: f32 = 12.0;
 /// Fewest sites kept (the old Wash band's 8-tile grid).
 pub(crate) const THIN_KEEP_MIN: f32 = 1.0 / 64.0;
 /// Share of the kept rank range over which a plant grows in from nothing (no pop at the cut).
-const THIN_FADE_BAND: f32 = 0.3;
+pub(crate) const THIN_FADE_BAND: f32 = 0.3;
 
 /// Size factor of a site with thinning rank `rank` at keep fraction `keep`: 0 (dropped) at or past
-/// the cut, easing to 1 over the last [`THIN_FADE_BAND`] of the kept ranks.
+/// the cut, easing to 1 over the last [`THIN_FADE_BAND`] of the kept ranks. The tree shader does this
+/// per vertex (`tree_grow.wesl`); this is the same rule for tests.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn thin_fade(rank: f32, keep: f32) -> Option<f32> {
     if rank >= keep {
@@ -587,10 +589,10 @@ pub(crate) fn thin_fade(rank: f32, keep: f32) -> Option<f32> {
 }
 
 /// Nested, zoom-continuous sampling: every zoom draws from the SAME 1-tile candidate sites (same
-/// position, species, rand), keeping those whose fixed thinning rank is under
-/// [`thin_keep_fraction`]. Zooming out drops plants one by one (each shrinking to nothing first)
+/// position, species, rand), keeping those whose fixed thinning rank is under `keep`
+/// ([`thin_keep_fraction`]). Zooming out drops plants one by one (each shrinking to nothing first)
 /// instead of swapping the whole stand for another grid's plants at a band edge. Output pairs each
-/// instance with its fade (size factor in `(0, 1]`).
+/// instance with its rank.
 pub(crate) fn sample_row_instances_thinned(
     row: &VegExtractRow,
     chunk: UVec2,
@@ -598,11 +600,12 @@ pub(crate) fn sample_row_instances_thinned(
     out: &mut Vec<(VegInstance, f32)>,
 ) {
     let coord = row.coord;
-    sample_sites(row, chunk, 1, |ix, iy| thin_fade(site_rand(coord, ix, iy, 7), keep), |inst, fade| out.push((inst, fade)));
+    let rank = |ix, iy| Some(site_rand(coord, ix, iy, 7)).filter(|r| *r < keep);
+    sample_sites(row, chunk, 1, rank, |inst, rank| out.push((inst, rank)));
 }
 
 /// The site loop shared by both samplers. `admit(ix, iy)` runs first per candidate (cheap
-/// thinning) and returns the site's fade, or `None` to skip it.
+/// thinning) and returns a number kept with the site, or `None` to skip it.
 fn sample_sites(
     row: &VegExtractRow,
     chunk: UVec2,

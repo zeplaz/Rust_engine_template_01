@@ -436,6 +436,9 @@ pub fn dump_logistics_section(
             "fire_delayed_trips": fire_delayed,
             "vehicles_lost_to_fire": vehicles_lost,
             "cargo_lost_to_fire": cargo_lost,
+            "vehicles_lost_to_flood": logistics_sim.as_ref().map_or(0, |s| s.sim.vehicles_lost_to_flood),
+            "cargo_lost_to_flood": logistics_sim.as_ref().map_or(0, |s| s.sim.cargo_lost_to_flood),
+            "vehicle_flood_wear": logistics_sim.as_ref().map(|s| s.sim.vehicle_flood_wear.iter().map(|(id, w)| (id.0, *w)).collect::<Vec<_>>()),
         }),
     );
 }
@@ -1014,7 +1017,7 @@ pub fn dump_series_sections(
 /// Assemble final JSON from sections only (CQ-68).
 pub fn flush_sim_run_dump(
     arm: Res<SimDumpArm>,
-    sections: Res<SimRunDump>,
+    mut dump: ResMut<SimRunDump>,
     mut state: ResMut<SimRunDumpState>,
     hitch: Option<Res<FrameHitchLog>>,
     launch: Option<Res<EngineLaunchArgs>>,
@@ -1025,22 +1028,21 @@ pub fn flush_sim_run_dump(
     if !super::sim_run_dump::sim_dump_enabled(launch.as_deref()) {
         return;
     }
-    let mut body = sections
-        .get("envelope")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+    // Handed over, not copied: the next dump starts from empty sections anyway.
+    let mut sections = std::mem::take(&mut dump.sections);
+    let mut body = sections.remove("envelope").unwrap_or_else(|| json!({}));
     let obj = body.as_object_mut().expect("envelope object");
     // Every section the per-domain dump systems wrote (a fixed key list here silently dropped new
     // sections). A null dam_flood section (no dam in the scene) is left out.
-    for (key, v) in &sections.sections {
-        if *key == "envelope" || (*key == "dam_flood" && v.is_null()) {
+    for (key, v) in sections {
+        if key == "dam_flood" && v.is_null() {
             continue;
         }
-        obj.insert((*key).into(), v.clone());
+        obj.insert(key.into(), v);
     }
     obj.insert("perf".into(), state.perf_json(hitch.as_deref()));
     obj.insert("history".into(), Value::Array(state.history.clone()));
-    if super::sim_run_dump::write_dump_files_pub(&body) {
+    if super::sim_run_dump::write_dump_in_background(body, arm.exiting) {
         state.last_tick = arm.tick;
     }
 }
@@ -1231,9 +1233,19 @@ pub fn dump_system_span_section(arm: Res<SimDumpArm>, mut dump: ResMut<SimRunDum
                 })
             })
             .collect();
+        let recent = crate::dev::system_span_timing::recent_span_snapshot(60).map(|(slow, fast, rows)| {
+            json!({
+                "slower_half_wall_ms": slow,
+                "faster_half_wall_ms": fast,
+                "systems": rows.into_iter().map(|(n, s, f)| json!([n, s, f])).collect::<Vec<_>>(),
+            })
+        });
         dump.put_value(
             "system_span_ms",
             json!({
+                "recent": recent,
+                "slowest_recent": crate::dev::system_span_timing::slowest_recent_snapshot(),
+                "last_frames": crate::dev::system_span_timing::last_frames_snapshot(60, 14),
                 "frames": frames,
                 "slow_frames": slow,
                 "slow_frame_ms": crate::dev::system_span_timing::SLOW_FRAME_MS,

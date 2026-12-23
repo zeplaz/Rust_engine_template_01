@@ -191,7 +191,7 @@ pub fn compare_dynamic_overlay_drift_system(
         return;
     };
     let mut max_drift = shim.drift_max;
-    for (cell_key, expected) in &overlay.mud {
+    for (cell_key, expected) in overlay.mud.iter() {
         let slab_key = ChunkKey::from(cell_key.chunk);
         let Some(state) = registry.chunks.get(slab_key) else {
             max_drift = max_drift.max(f32::MAX);
@@ -201,11 +201,11 @@ pub fn compare_dynamic_overlay_drift_system(
         max_drift = max_drift.max(overlay_map_drift(
             &state.dynamic,
             i,
-            *expected,
+            expected,
             |d, idx| d.mud[idx],
         ));
     }
-    for (cell_key, expected) in &overlay.snow {
+    for (cell_key, expected) in overlay.snow.iter() {
         let slab_key = ChunkKey::from(cell_key.chunk);
         let Some(state) = registry.chunks.get(slab_key) else {
             max_drift = max_drift.max(f32::MAX);
@@ -215,11 +215,11 @@ pub fn compare_dynamic_overlay_drift_system(
         max_drift = max_drift.max(overlay_map_drift(
             &state.dynamic,
             i,
-            *expected,
+            expected,
             |d, idx| d.snow_accum[idx],
         ));
     }
-    for (cell_key, expected) in &overlay.danger {
+    for (cell_key, expected) in overlay.danger.iter() {
         let slab_key = ChunkKey::from(cell_key.chunk);
         let Some(state) = registry.chunks.get(slab_key) else {
             max_drift = max_drift.max(f32::MAX);
@@ -229,11 +229,11 @@ pub fn compare_dynamic_overlay_drift_system(
         max_drift = max_drift.max(overlay_map_drift(
             &state.dynamic,
             i,
-            *expected,
+            expected,
             |d, idx| d.danger[idx],
         ));
     }
-    for (cell_key, expected) in &overlay.congestion {
+    for (cell_key, expected) in overlay.congestion.iter() {
         let slab_key = ChunkKey::from(cell_key.chunk);
         let Some(state) = registry.chunks.get(slab_key) else {
             max_drift = max_drift.max(f32::MAX);
@@ -243,7 +243,7 @@ pub fn compare_dynamic_overlay_drift_system(
         max_drift = max_drift.max(overlay_map_drift(
             &state.dynamic,
             i,
-            *expected,
+            expected,
             |d, idx| d.congestion[idx],
         ));
     }

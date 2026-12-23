@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use bevy::prelude::*;
 
-use super::types::LogisticsRouteDirtyTiles;
+use super::types::{BlockFlipLog, LogisticsRouteDirtyTiles};
 use crate::terrain::ground_deform::{GroundDeltaBook, GroundDeltaJournal};
 
 /// Rubble / heap height (m) at which a road or rail tile is blocked.
@@ -27,6 +27,8 @@ pub struct DebrisRouteBlockBook {
     /// Ruin footprints ([`publish_ruin_route_blocks_system`]).
     pub ruins: HashSet<String>,
     pub revision: u64,
+    /// What each recent revision blocked or reopened. Cleared on a full rebuild.
+    flips: BlockFlipLog,
 }
 
 impl DebrisRouteBlockBook {
@@ -38,6 +40,12 @@ impl DebrisRouteBlockBook {
     #[must_use]
     pub fn blocks_tile(&self, x: i32, z: i32) -> bool {
         self.blocks_key(&format!("t{x}_{z}"))
+    }
+
+    /// Tiles newly blocked since `since`, and whether any reopened; `None`: start over.
+    #[must_use]
+    pub fn flips_since(&self, since: u64) -> Option<(Vec<IVec2>, bool)> {
+        self.flips.since(self.revision, since)
     }
 
     /// Every blocked tile key, ground debris and ruins alike.
@@ -73,6 +81,7 @@ pub fn publish_debris_route_blocks_system(
         return;
     }
     let mut changed: Vec<String> = Vec::new();
+    let (mut closed, mut opened) = (Vec::new(), false);
     let incremental = epoch == journal.epoch && journal.since(seq).is_some();
     if incremental {
         let tiles: HashSet<IVec2> = journal.since(seq).into_iter().flatten().map(|c| c.tile).collect();
@@ -83,6 +92,7 @@ pub fn publish_debris_route_blocks_system(
             let want = tile_debris_impassable(book.debris_at(t.x, t.y));
             if want != blocks.blocked.contains(&key) {
                 changed.push(key);
+                if want { closed.push(t); } else { opened = true; }
             }
         }
         for key in &changed {
@@ -110,6 +120,12 @@ pub fn publish_debris_route_blocks_system(
         return;
     }
     blocks.revision = blocks.revision.wrapping_add(1);
+    if incremental {
+        let revision = blocks.revision;
+        blocks.flips.push(revision, closed, opened);
+    } else {
+        blocks.flips.clear();
+    }
     if let Some(dirty) = dirty.as_mut() {
         dirty.keys.extend(changed);
     }
@@ -134,8 +150,13 @@ pub fn publish_ruin_route_blocks_system(
         return;
     }
     let changed: Vec<String> = blocks.ruins.symmetric_difference(&next).cloned().collect();
+    let closed: Vec<IVec2> =
+        ruins.tiles.keys().filter(|t| !blocks.ruins.contains(&tile_key(t.x, t.y))).copied().collect();
+    let opened = blocks.ruins.iter().any(|k| !next.contains(k));
     blocks.ruins = next;
     blocks.revision = blocks.revision.wrapping_add(1);
+    let revision = blocks.revision;
+    blocks.flips.push(revision, closed, opened);
     if let Some(dirty) = dirty.as_mut() {
         dirty.keys.extend(changed);
     }
@@ -234,6 +255,7 @@ mod tests {
         let blocks = app.world().resource::<DebrisRouteBlockBook>();
         assert!(blocks.blocks_tile(4, 5));
         assert!(!blocks.blocks_tile(5, 5));
+        assert_eq!(blocks.flips_since(blocks.revision - 1), Some((vec![IVec2::new(4, 5)], false)));
         assert_eq!(blocks.blocked_keys().count(), 1);
         assert!(app.world().resource::<LogisticsRouteDirtyTiles>().keys.contains("t4_5"));
         let rev = blocks.revision;
@@ -246,6 +268,7 @@ mod tests {
         let blocks = app.world().resource::<DebrisRouteBlockBook>();
         assert!(!blocks.blocks_tile(4, 5), "cleared ruin reopens the tile");
         assert!(blocks.revision > rev);
+        assert_eq!(blocks.flips_since(rev), Some((vec![], true)), "readers learn it reopened");
     }
 
     #[test]

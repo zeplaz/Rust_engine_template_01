@@ -65,16 +65,11 @@ pub fn logistics_orders_save_to_ron(save: &LogisticsOrdersSave) -> Result<String
 /// Validate saved cursors and normalize compatibility state before installing an overlay.
 /// With no managed planner, missing geometry alone is not evidence of a managed road trip.
 pub(super) fn normalize_legacy_road_positions(sim: &mut LogisticsOrderSim, managed_roads: bool) -> Result<(), String> {
-    use super::model::VehiclePhase;
     let distance = |a: [f32; 2], b: [f32; 2]| (f64::from(b[0]) - f64::from(a[0])).hypot(f64::from(b[1]) - f64::from(a[1]));
     for vehicle in sim.vehicles.values_mut() {
         let id = vehicle.id.0;
         let err = || format!("invalid managed road cursor for vehicle {id}");
-        let active = vehicle.assignment.as_ref().and_then(|a| match vehicle.phase {
-            VehiclePhase::ToPickup(l) => Some(((vehicle.at, a.source), l)),
-            VehiclePhase::Hauling(l) => Some(((a.source, a.sink), l)),
-            _ => None,
-        }).filter(|(pair, _)| (pair.0 != pair.1 || vehicle.road_trip.is_some()) && !vehicle.mode.is_rail());
+        let active = vehicle.driving().filter(|(pair, _)| (pair.0 != pair.1 || vehicle.road_trip.is_some()) && !vehicle.mode.is_rail());
         if vehicle.unknown_legacy_held {
             if active.is_none() || vehicle.road_trip.is_some() { return Err(err()); }
             continue;

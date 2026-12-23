@@ -87,7 +87,7 @@ pub fn sync_ground_scar_field(
     ring: Option<ResMut<PresentationUploadRing>>,
     mut gpu: ResMut<GroundScarGpu>,
     mut images: ResMut<Assets<Image>>,
-    mut cursor: Local<(u64, u64)>,
+    mut cursor: Local<(u64, u64, u32, u32)>,
 ) {
     let w = field
         .as_ref()
@@ -107,7 +107,7 @@ pub fn sync_ground_scar_field(
         gpu.width = w;
         gpu.height = h;
         gpu.uploaded_revision = 0;
-        *cursor = (0, 0);
+        *cursor = (0, 0, 0, 0);
     }
     let Some(book) = book else {
         return;
@@ -118,8 +118,9 @@ pub fn sync_ground_scar_field(
     let journal_changed = journal
         .as_ref()
         .is_some_and(|j| j.seq != cursor.0 || j.epoch != cursor.1);
-    let size_mismatch = book.width != gpu.width || book.height != gpu.height;
-    if !journal_changed && !size_mismatch && gpu.uploaded_revision > 0 {
+    // The book can be smaller than the map (a preview): redraw when its size changes, not every frame.
+    let resized = (book.width, book.height) != (cursor.2, cursor.3);
+    if !journal_changed && !resized && gpu.uploaded_revision > 0 {
         return;
     }
     // VD-7 Tier 2: defer scar refreshes when the frame budget is already spent (first fill always runs).
@@ -150,9 +151,8 @@ pub fn sync_ground_scar_field(
             written = written.saturating_add(1);
         }
     }
-    if let Some(j) = journal.as_ref() {
-        *cursor = (j.seq, j.epoch);
-    }
+    let (seq, epoch) = journal.as_ref().map_or((0, 0), |j| (j.seq, j.epoch));
+    *cursor = (seq, epoch, book.width, book.height);
     gpu.uploaded_revision = gpu.uploaded_revision.wrapping_add(1);
     if let Some(mut ring) = ring {
         ring.charge(written);

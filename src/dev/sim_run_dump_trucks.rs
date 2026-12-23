@@ -56,15 +56,12 @@ fn sample_truck_track(
             continue;
         };
         let (order_f, total) = match &v.phase {
-            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) => (l.fraction(), l.total),
+            VehiclePhase::ToPickup(l) | VehiclePhase::Hauling(l) | VehiclePhase::Returning(l) => (l.fraction(), l.total),
             VehiclePhase::Loading(l) | VehiclePhase::Unloading(l) => (l.fraction(), l.total),
             VehiclePhase::Idle => (0.0, 0),
         };
         let q = s.by_vehicle.entry(p.vehicle_id.0).or_default();
-        if q.len() >= SAMPLES_KEPT {
-            q.pop_front();
-        }
-        q.push_back(json!([
+        let row = json!([
             tick,
             tf.translation.x / tm,
             tf.translation.y / tm,
@@ -74,7 +71,15 @@ fn sample_truck_track(
             polyline_length(&wp.points),
             leg.route_version,
             v.phase.label(),
-        ]));
+        ]);
+        // A parked truck keeps the first and the latest sample of its stay.
+        let parked = |r: &Value| r[8] == "idle" && (1..=2usize).all(|c| r[c] == row[c]);
+        if row[8] == "idle" && q.len() >= 2 && q.range(q.len() - 2..).all(parked) {
+            q.pop_back();
+        } else if q.len() >= SAMPLES_KEPT {
+            q.pop_front();
+        }
+        q.push_back(row);
     }
 }
 
@@ -88,7 +93,7 @@ pub fn dump_truck_track_section(arm: Res<SimDumpArm>, s: Res<TruckTrackDumpSerie
         json!({
             "columns": ["tick", "x_tiles", "z_tiles", "draw_f", "order_f", "leg_total_ticks", "route_m", "route_version", "phase"],
             "sample_every_steps": SAMPLE_EVERY_STEPS,
-            "trucks": s.by_vehicle.iter().map(|(id, q)| (id.to_string(), json!(q))).collect::<serde_json::Map<_, _>>(),
+            "trucks": s.by_vehicle.iter().map(|(id, q)| (id.to_string(), Value::Array(q.iter().cloned().collect()))).collect::<serde_json::Map<_, _>>(),
         }),
     );
 }

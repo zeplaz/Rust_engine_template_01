@@ -8,6 +8,8 @@
 
 use bevy::prelude::IVec2;
 
+use super::rain::DRIFT_REPORT_M;
+
 /// Tile edge in cells.
 pub const WATER_TILE_CELLS: u32 = 16;
 /// Calm steps before a tile sleeps.
@@ -17,8 +19,6 @@ pub const CALM_DEPTH_RATE_M_S: f32 = 2.0e-5;
 /// ... and no face carries more than this (m3/s). A flowing river is never calm: its tiles carry
 /// the flow, so skipping them would stop the river.
 pub const CALM_FLUX_M3S: f32 = 0.02;
-/// Below this per-substep depth rate (m/s) a tile counts as unchanged (no dirty mark).
-pub const CHANGED_DEPTH_RATE_M_S: f32 = 1.0e-6;
 /// Cell depth under which an edge cell cannot pass water to its neighbour tile.
 pub const EDGE_DRY_M: f32 = 1.0e-4;
 
@@ -38,6 +38,10 @@ pub struct WaterTileGrid {
     /// Tiles stepped this step (refreshed by the field before each step).
     pub active: Vec<u32>,
     base: Vec<u32>,
+    /// Where each row of tiles starts in `active` (sorted), and its end.
+    row_start: Vec<usize>,
+    /// Depth change since the tile was last reported (m, upper bound).
+    pub(super) moved_m: Vec<f32>,
     /// Per-tile stats of the current step.
     pub max_rate: Vec<f32>,
     pub max_flux: Vec<f32>,
@@ -77,6 +81,8 @@ impl WaterTileGrid {
             is_active: vec![false; nt],
             active: Vec::new(),
             base: Vec::new(),
+            row_start: Vec::new(),
+            moved_m: vec![0.0; nt],
             max_rate: vec![0.0; nt],
             max_flux: vec![0.0; nt],
             inflow_tiles: Vec::new(),
@@ -135,10 +141,15 @@ impl WaterTileGrid {
 
     /// Wake tile `t` (full sleep countdown) and queue it for dirty-chunk marking.
     pub fn touch_tile(&mut self, t: usize) {
+        self.wake_tile(t);
+        self.mark_tile_dirty(t);
+    }
+
+    /// Wake tile `t` without queueing it.
+    pub(super) fn wake_tile(&mut self, t: usize) {
         if let Some(a) = self.awake.get_mut(t) {
             *a = WATER_SLEEP_STEPS;
         }
-        self.mark_tile_dirty(t);
     }
 
     /// Queue tile `t` for dirty-chunk marking without waking it (its water changed while asleep).
@@ -239,27 +250,44 @@ impl WaterTileGrid {
     pub(super) fn seal_active(&mut self) {
         let mut all = std::mem::take(&mut self.base);
         all.extend_from_slice(&self.active);
+        all.sort_unstable();
         self.active = all;
+        self.row_start.clear();
+        for tz in 0..=self.nz {
+            self.row_start.push(self.active.partition_point(|t| *t < tz * self.nx));
+        }
         for t in &self.active {
             self.max_rate[*t as usize] = 0.0;
             self.max_flux[*t as usize] = 0.0;
         }
     }
 
-    /// Fold this step's stats: calm tiles count down to sleep, busy ones stay awake; tiles whose
-    /// depth moved are queued for dirty-chunk marking.
+    /// Active tiles of tile row `tz`, west to east.
+    pub(super) fn active_row(&self, tz: usize) -> &[u32] {
+        match (self.row_start.get(tz), self.row_start.get(tz + 1)) {
+            (Some(a), Some(b)) => &self.active[*a..*b],
+            _ => &[],
+        }
+    }
+
+    /// Fold this step's stats: calm tiles count down to sleep, busy ones stay awake. A tile is queued
+    /// for dirty-chunk marking once its depth has moved [`DRIFT_REPORT_M`] in all, or with what is
+    /// left when it falls asleep: what follows the water (textures, flood damage, wet map) redoes the
+    /// tile then, not for every ripple on the sea.
     pub(super) fn settle(&mut self) {
         for k in 0..self.active.len() {
             let t = self.active[k] as usize;
             let calm = self.max_rate[t] < CALM_DEPTH_RATE_M_S && self.max_flux[t] < CALM_FLUX_M3S;
+            let mut fell_asleep = false;
             if calm {
+                fell_asleep = self.awake[t] == 1;
                 self.awake[t] = self.awake[t].saturating_sub(1);
             } else {
                 self.awake[t] = WATER_SLEEP_STEPS;
             }
-            if self.max_rate[t] > CHANGED_DEPTH_RATE_M_S && !self.dirty_tile[t] {
-                self.dirty_tile[t] = true;
-                self.dirty_list.push(t as u32);
+            if self.moved_m[t] > DRIFT_REPORT_M || (fell_asleep && self.moved_m[t] > 0.0) {
+                self.moved_m[t] = 0.0;
+                self.mark_tile_dirty(t);
             }
         }
     }

@@ -26,6 +26,7 @@ pub fn stand_flood_from_water_system(
     )>,
     mut scratch: Local<(Vec<f32>, Vec<usize>)>,
     mut last_scan_s: Local<Option<f32>>,
+    mut round: Local<crate::systems::map_round::MapRound<IVec2>>,
 ) {
     let _perf = crate::render::PerfScope::new("upd_eco_stand_flood_from_water_system");
     // No live field yet (world still loading): nothing is submerged.
@@ -36,12 +37,17 @@ pub fn stand_flood_from_water_system(
     let now = ((sim_time.0 as f64 / 1_000_000.0)
         + slow_elapsed.map(|s| s.0).unwrap_or(0.0)) as f32;
     // Drown clocks run in days and a flood front takes tens of seconds to cross a forest: one
-    // look per sim second is enough. Every frame scanned all ~400k cells (1.8 ms in DamFlood).
-    if last_scan_s.is_some_and(|l| now >= l && now - l < FLOOD_SCAN_PERIOD_S) {
-        return;
+    // look per sim second is enough, and a big map's look is spread over frames.
+    if round.at_start() {
+        if last_scan_s.is_some_and(|l| now >= l && now - l < FLOOD_SCAN_PERIOD_S) {
+            return;
+        }
+        *last_scan_s = Some(now);
     }
-    *last_scan_s = Some(now);
-    for (chunk, matrix, mut stand, fuel_m) in &mut q {
+    let cells = q.iter().next().map_or(1, |(_, _, stand, _)| stand.kind.len());
+    let turn = round.turn(0.0, q.iter().len(), cells);
+    for (chunk, matrix, mut stand, fuel_m) in q.iter_mut().skip(turn.start).take(turn.len()) {
+        round.elapsed(chunk.coord, 0.0);
         let sx = matrix.size.x as i32;
         let sy = matrix.size.y as i32;
         if sx <= 0 || sy <= 0 {

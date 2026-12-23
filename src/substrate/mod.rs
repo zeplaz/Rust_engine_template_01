@@ -37,7 +37,7 @@ pub use hydrology::{
     HydrologyEventQueue, HydrologyRuntimeStats, HydrologyTickState, WSS_HYDRO_RUNTIME_GATE,
 };
 pub use persist::{
-    mirror_overlay_cell_to_slab, sync_dynamic_overlay_migrate_system,
+    mirror_overlay_chunk_to_slab, sync_dynamic_overlay_migrate_system,
     sync_substrate_persist_witness_system, SubstratePersistStats,
 };
 pub use post_spine::{

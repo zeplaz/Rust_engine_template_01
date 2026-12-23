@@ -57,10 +57,12 @@ pub(super) fn terrain() -> OffroadSpeedField {
 
 pub(super) fn flood_bypass() -> FloodRouteBlockBook {
     let tile = IVec2::new(29, 40);
+    let mut flips = crate::economy::logistics::types::BlockFlipLog::default();
+    flips.push(1, vec![tile], false);
     FloodRouteBlockBook {
         blocked: [format!("t{}_{}", tile.x, tile.y)].into_iter().collect(),
         revision: 1,
-        flips: [(1, vec![tile], false)].into_iter().collect(),
+        flips,
     }
 }
 

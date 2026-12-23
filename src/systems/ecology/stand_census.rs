@@ -27,34 +27,49 @@ pub struct StandCensus {
 /// Real seconds between census counts.
 const CENSUS_PERIOD_S: f32 = 0.25;
 
+/// The count so far of a round over the map.
+#[derive(Clone, Copy, Default)]
+pub struct CensusCount {
+    live: u32,
+    drowned: u32,
+    dead: u32,
+    moist_sum: f32,
+    moist_n: u32,
+    live_burn: f32,
+    dead_burn: f32,
+    live_n: u32,
+    dead_n: u32,
+}
+
 pub fn publish_stand_census_system(
-    stands: Query<(&ChunkCellMatrix, &ChunkCellStand, Option<&ChunkCellFuelMoisture>)>,
+    stands: Query<(Entity, &ChunkCellMatrix, &ChunkCellStand, Option<&ChunkCellFuelMoisture>)>,
     burn_cfg: Res<StandBurnConfig>,
     sim_time: Res<SimTimeMicros>,
     slow_elapsed: Option<Res<SlowDomainElapsedSecs>>,
     mut census: ResMut<StandCensus>,
     real: Res<Time<Real>>,
     mut last_count_s: Local<Option<f32>>,
+    mut count: Local<(crate::systems::map_round::MapRound<Entity>, CensusCount)>,
 ) {
     // Whole-map count (all ~400k cells): a summary for stage latches and the dump, so a few
-    // times a second is enough. It ran every frame.
-    let t = real.elapsed_secs();
-    if last_count_s.is_some_and(|l| t - l < CENSUS_PERIOD_S) {
-        return;
+    // times a second is enough, and a big map's count is spread over frames.
+    let (round, count) = &mut *count;
+    if round.at_start() {
+        let t = real.elapsed_secs();
+        if last_count_s.is_some_and(|l| t - l < CENSUS_PERIOD_S) {
+            return;
+        }
+        *last_count_s = Some(t);
+        *count = CensusCount::default();
     }
-    *last_count_s = Some(t);
+    let chunks = stands.iter().len();
+    let cells = stands.iter().next().map_or(1, |(_, _, stand, _)| stand.kind.len());
+    let turn = round.turn(0.0, chunks, cells);
     let now = ((sim_time.0 as f64 / 1_000_000.0)
         + slow_elapsed.map(|s| s.0).unwrap_or(0.0)) as f32;
-    let mut live = 0u32;
-    let mut drowned = 0u32;
-    let mut dead = 0u32;
-    let mut moist_sum = 0.0f32;
-    let mut moist_n = 0u32;
-    let mut live_burn = 0.0f32;
-    let mut dead_burn = 0.0f32;
-    let mut live_n = 0u32;
-    let mut dead_n = 0u32;
-    for (matrix, stand, fuel_m) in &stands {
+    let CensusCount { live, drowned, dead, moist_sum, moist_n, live_burn, dead_burn, live_n, dead_n } = count;
+    for (chunk, matrix, stand, fuel_m) in stands.iter().skip(turn.start).take(turn.len()) {
+        round.elapsed(chunk, 0.0);
         let n = stand.kind.len().min((matrix.size.x * matrix.size.y) as usize);
         for i in 0..n {
             if stand.kind[i] == StandKind::Bare {
@@ -63,9 +78,9 @@ pub fn publish_stand_census_system(
             let m = matrix.moisture.get(i).copied().unwrap_or(0.4);
             let phase = stand.phase(i, now, &burn_cfg, 0, 1, m);
             match phase {
-                StandPhase::Drowned => drowned += 1,
-                StandPhase::Dead => dead += 1,
-                StandPhase::Live => live += 1,
+                StandPhase::Drowned => *drowned += 1,
+                StandPhase::Dead => *dead += 1,
+                StandPhase::Live => *live += 1,
                 _ => {}
             }
             let fine = fuel_m.and_then(|f| f.fine_01.get(i).copied());
@@ -75,27 +90,31 @@ pub fn publish_stand_census_system(
                 stand.submerged_since.get(i).copied().unwrap_or(-1.0) >= 0.0,
                 fine,
             );
-            moist_sum += eff;
-            moist_n += 1;
+            *moist_sum += eff;
+            *moist_n += 1;
             let rate = burn_cfg.rate(stand.kind[i]) * (1.0 - eff).max(0.05);
             let submerged = stand.submerged_since.get(i).copied().unwrap_or(-1.0) >= 0.0;
             match phase {
                 StandPhase::Live => {
-                    live_burn += rate;
-                    live_n += 1;
+                    *live_burn += rate;
+                    *live_n += 1;
                 }
                 StandPhase::Dead if !submerged => {
-                    dead_burn += rate;
-                    dead_n += 1;
+                    *dead_burn += rate;
+                    *dead_n += 1;
                 }
                 _ if stand.flood_dead.get(i).copied().unwrap_or(false) && !submerged => {
-                    dead_burn += rate;
-                    dead_n += 1;
+                    *dead_burn += rate;
+                    *dead_n += 1;
                 }
                 _ => {}
             }
         }
     }
+    if turn.end < chunks {
+        return;
+    }
+    let CensusCount { live, drowned, dead, moist_sum, moist_n, live_burn, dead_burn, live_n, dead_n } = *count;
     census.live = live;
     census.drowned = drowned;
     census.dead = dead;

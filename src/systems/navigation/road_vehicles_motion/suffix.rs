@@ -2,7 +2,7 @@
 use super::*;
 use crate::economy::logistics::orders::{RoadTrip, Vehicle};
 use crate::economy::logistics::orders::suffix::{
-    SuffixAccessKey, SuffixClearance, SuffixFailure, SuffixKey, SuffixResult,
+    NoWay, SuffixAccessKey, SuffixClearance, SuffixFailure, SuffixKey, SuffixResult,
 };
 use crate::economy::logistics::routes::{RoadSpan, RoadSpanState};
 use std::collections::BTreeMap;
@@ -32,7 +32,7 @@ fn span_ends(span: &RoadSpan) -> (Vec2, Vec2) {
 
 /// Conservative grid supercover including corner ties and both sides of an exact grid boundary.
 /// False also means geometry is non-finite or the bounded walk cannot establish coverage.
-fn cells_open(a: Vec2, b: Vec2, mut open: impl FnMut(IVec2) -> bool) -> bool {
+pub(super) fn cells_open(a: Vec2, b: Vec2, mut open: impl FnMut(IVec2) -> bool) -> bool {
     if !(a.is_finite() && b.is_finite()) { return false; }
     let (ax, ay, bx, by) = (a.x as f64, a.y as f64, b.x as f64, b.y as f64);
     let dx = bx - ax;
@@ -154,6 +154,10 @@ const ESCAPE_MUL: f32 = 0.2;
 /// part already driven cannot hold it. Ground that closed under the truck may be left (slowly) but
 /// not entered again. Flood water and rubble still hold it.
 fn forward_offroad_cap(planner: &TruckLegPlanner, origin: Vec2, b: Vec2) -> Option<f32> {
+    // Backing off a broken bridge: the deck carries it to the bank, whatever is below.
+    if planner.roads.bridge_way_off(origin) == Some(b) {
+        return Some(crate::infrastructure::road_tier_table().offroad_speed_mps() * ESCAPE_MUL);
+    }
     let field = planner.offroad.as_deref().filter(|f| !f.is_empty())?;
     let start = origin.floor().as_ivec2();
     let on_wall = field.mul_at(start) <= 0.0;
@@ -246,7 +250,7 @@ fn valid_accepted(planner: &TruckLegPlanner, trip: &RoadTrip, key: &SuffixKey, e
 
 fn build_candidate(
     planner: &mut TruckLegPlanner, trip: &RoadTrip, key: &SuffixKey, ep: Endpoints<'_>,
-    concern: LogisticsPathConcern, tick: u64,
+    concern: LogisticsPathConcern, tick: u64, no_way: &mut Option<NoWay>,
 ) -> Result<TruckRoute, SuffixFailure> {
     if !ep.valid() { return Err(SuffixFailure::MissingAccess); }
     let (a, b, origin) = cursor_tiles(trip, key).ok_or(SuffixFailure::UnknownProvenance)?;
@@ -271,11 +275,19 @@ fn build_candidate(
     // Off-road the truck is judged on what lies ahead; when that closed, or the ground under it
     // did, it drives to the nearest open ground and plans from there. The same goes for a road
     // that is gone (removed, or redrawn by a new junction) where dry ground is left under the
-    // truck. A closed road, a lost bridge or a yard connector still holds it.
+    // truck. A closed road or a yard connector still holds it. A lost bridge does too, unless the
+    // deck still leads back to a bank.
     let under = planner.offroad.as_deref().is_none_or(|f| f.mul_at(origin.floor().as_ivec2()) <= 0.0);
     let road_gone = matches!(occupied, RoadSpan::Edge { .. }) && !under
         && planner.roads.edge_span_state(occupied) == RoadSpanState::Gone;
-    let (b, cap, first) = if road_gone || matches!(occupied, RoadSpan::Offroad { .. }) {
+    let bank = matches!(occupied, RoadSpan::Edge { .. })
+        .then(|| planner.roads.edge_span_state(occupied))
+        .filter(|state| *state == RoadSpanState::Blocked)
+        .and_then(|_| planner.roads.bridge_way_off(origin))
+        .and_then(|bank| Some((bank, forward_offroad_cap(planner, origin, bank)?)));
+    let (b, cap, first) = if let Some((bank, cap)) = bank {
+        (bank, cap, RoadSpan::Offroad { from: origin.to_array(), to: bank.to_array() })
+    } else if road_gone || matches!(occupied, RoadSpan::Offroad { .. }) {
         match forward_offroad_cap(planner, origin, b).filter(|_| !under) {
             Some(cap) if road_gone => (b, cap, RoadSpan::Offroad { from: origin.to_array(), to: b.to_array() }),
             Some(cap) => (b, cap, occupied.clone()),
@@ -307,7 +319,25 @@ fn build_candidate(
     if !on_arrival {
         let goal = ep.access[1].map_or(ep.unload[1], |p| p[0]);
         if from != goal {
-            let tail = plan_leg_route(planner, from, goal, concern, tick).ok_or(SuffixFailure::NoRoute)?;
+            // A search that fails looks at the whole map. Only this part is put off: backing off a
+            // broken bridge or flooded ground is decided above on every change.
+            let (_, generation, closed) = planner.roads.suffix_topology_key();
+            let search = NoWay {
+                roads: (planner.roads.stamp_without_blocks(), generation, closed),
+                from: from.to_array().map(f32::to_bits),
+                goal: goal.to_array().map(f32::to_bits),
+                tick,
+                put_off: false,
+            };
+            if let Some(last) = no_way.as_mut().filter(|last| last.stands_for(&search)) {
+                last.put_off = true;
+                return Err(SuffixFailure::NoRoute);
+            }
+            *no_way = None;
+            let Some(tail) = plan_leg_route(planner, from, goal, concern, tick) else {
+                *no_way = Some(search);
+                return Err(SuffixFailure::NoRoute);
+            };
             if tail.points.first() != Some(&from) || tail.points.last() != Some(&goal) {
                 return Err(SuffixFailure::NoRoute);
             }
@@ -360,6 +390,9 @@ pub(super) fn plan_suffixes<'a>(
             v.road_trip.as_ref().map(|t| t.accepted_revision)
         }).max().unwrap_or(0));
     }
+    if book.suffix_restore_epoch != restore_epoch {
+        book.suffix_no_way.clear();
+    }
     if book.suffix_restore_epoch != restore_epoch || book.suffix_hard_key != Some(hard_key) {
         book.suffix_results.clear();
         book.suffix_clearance.clear();
@@ -371,6 +404,7 @@ pub(super) fn plan_suffixes<'a>(
     let mut resolved = BTreeMap::new();
     book.suffix_results.retain(|id, _| vehicles.get(id).is_some_and(|v| SuffixKey::of(v).is_some()));
     book.suffix_clearance.retain(|id, _| vehicles.get(id).is_some_and(|v| SuffixKey::of(v).is_some()));
+    book.suffix_no_way.retain(|id, _| vehicles.get(id).is_some_and(|v| SuffixKey::of(v).is_some()));
     book.suffix_access.retain(|id, _| vehicles.get(id).is_some_and(|v| SuffixKey::of(v).is_some()));
     for (&id, v) in vehicles {
         let Some(key) = SuffixKey::of(v) else { continue; };
@@ -405,7 +439,8 @@ pub(super) fn plan_suffixes<'a>(
             book.suffix_results.remove(&id);
             continue;
         }
-        if book.suffix_results.get(&id).is_some_and(|r| r.key == key) {
+        if book.suffix_results.get(&id).is_some_and(|r| r.key == key)
+            && !book.suffix_no_way.get(&id).is_some_and(|n| n.due(tick)) {
             continue;
         }
         book.suffix_results.remove(&id);
@@ -423,7 +458,16 @@ pub(super) fn plan_suffixes<'a>(
             book.suffix_clearance.insert(id, SuffixClearance { generation: key.generation, revision: key.revision });
             continue;
         }
-        let result = build_candidate(planner, trip, &key, ep, concern(key.pair.1), tick);
+        let mut no_way = book.suffix_no_way.remove(&id).map(|n| NoWay { put_off: false, ..n });
+        let result = build_candidate(planner, trip, &key, ep, concern(key.pair.1), tick, &mut no_way);
+        if no_way.is_some_and(|n| n.put_off) {
+            book.suffix_searches_skipped += 1;
+        } else {
+            book.suffix_searches += 1;
+        }
+        if let Some(n) = no_way {
+            book.suffix_no_way.insert(id, n);
+        }
         book.revision = book.revision.wrapping_add(1);
         let revision = book.revision;
         let (route, failure) = match result {

@@ -49,6 +49,7 @@ mod instance_cull;
 mod roads;
 mod selection_halo;
 mod terrain;
+mod tree_growth;
 mod water_gpu;
 pub(crate) use water_gpu::{
     probe_water_sheet, PixelWorldGpuWater, PixelWorldWaterBed, PixelWorldWaterSheet,
@@ -160,6 +161,7 @@ impl Plugin for PixelWorldViewPlugin {
         app.add_plugins((
             water_gpu::PixelWorldWaterGpuPlugin,
             ground_material::PixelWorldGroundMaterialPlugin,
+            tree_growth::TreeGrowthPlugin,
         ))
             .init_resource::<PixelWorldTerrainField>()
             .init_resource::<PixelWorldCameraRig>()

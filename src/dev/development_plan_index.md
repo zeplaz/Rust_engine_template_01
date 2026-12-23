@@ -61,6 +61,8 @@ Bevy 0.20, Bevy UI only.
 | **Third path** · [Command Studio](plan_command_studio_v1.md) | **PROPOSED** 12-17 | #48–#51 (waves 29–34): CSP-NAME and GN-JAM decisions; CSP-PRICE/LIVE/SAVE/RIGHTS after PAR-READY; CSP-MENU, CSP-TRADE (after FEAT-16), CSP-REQ; CSP-NET parked on PH-1 and CS-4. Brief: [`command_stduio_dplomfeed.md`](../../prompts/designer_questions/command_stduio_dplomfeed.md) |
 | Town growth · [`plan_town_growth_v1.md`](plan_town_growth_v1.md) | **CLOSED** 11-24 | stance-writer question answered by faction relations R0 (#33) |
 | AI town growth · [`plan_ai_town_growth_v1.md`](plan_ai_town_growth_v1.md) | **PARTIAL** 12-22 | Steps 1-2 (free land, pace, block lots) in code; steps 3-9 proposed |
+| Trade and deals · [`plan_trade_deals_v1.md`](plan_trade_deals_v1.md) | **PROPOSED** 12-22 | Alliance levels, gifts, barter, credit and loans |
+| AI settlement · [`plan_ai_settlement_v1.md`](plan_ai_settlement_v1.md) | **PROPOSED** 12-22 | Build order by need: road, depot, materials, power (own, bought or built), industry, growth |
 
 Trust a plan's own status line over this table.
 

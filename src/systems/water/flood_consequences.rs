@@ -1,10 +1,11 @@
 //! DF-9 — flood → logistics block book + site readiness requests (water publishes only).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use bevy::prelude::*;
+use rayon::prelude::*;
 
-use crate::economy::logistics::types::LogisticsRouteDirtyTiles;
+use crate::economy::logistics::types::{BlockFlipLog, LogisticsRouteDirtyTiles};
 use crate::systems::transport::TransportEdgeDirectory;
 
 use super::surface_water::SurfaceWaterField;
@@ -19,42 +20,22 @@ pub const FLOOD_ROUTE_SPEED_MPS: f32 = 2.0;
 pub struct FloodRouteBlockBook {
     pub blocked: HashSet<String>,
     pub revision: u64,
-    /// Recent flips, oldest first: `(revision, newly blocked tiles, any tile reopened)`. Lets a
-    /// route planner re-plan only routes a new block lands on (the reservoir and river edges
-    /// flip tiles on most solver steps). Cleared on a full reset, so callers re-plan everything.
-    pub flips: std::collections::VecDeque<(u64, Vec<IVec2>, bool)>,
+    /// Recent flips (the reservoir and river edges flip tiles on most solver steps). Cleared on a
+    /// full reset, so callers re-plan everything.
+    pub flips: BlockFlipLog,
 }
-
-/// Flip records kept in [`FloodRouteBlockBook::flips`].
-pub const FLOOD_FLIPS_KEPT: usize = 32;
 
 impl FloodRouteBlockBook {
     /// Tiles newly blocked since `since`, and whether any reopened; `None` when `since` is older
     /// than the kept flips (re-plan everything).
     #[must_use]
     pub fn flips_since(&self, since: u64) -> Option<(Vec<IVec2>, bool)> {
-        if since == self.revision {
-            return Some((Vec::new(), false));
-        }
-        let first = self.flips.front()?.0;
-        if since.wrapping_add(1) < first || since > self.revision {
-            return None;
-        }
-        let mut closed = Vec::new();
-        let mut opened = false;
-        for (_, c, o) in self.flips.iter().filter(|f| f.0 > since) {
-            closed.extend_from_slice(c);
-            opened |= *o;
-        }
-        Some((closed, opened))
+        self.flips.since(self.revision, since)
     }
 
     fn record_flip(&mut self, closed: Vec<IVec2>, opened: bool) {
         self.revision = self.revision.wrapping_add(1);
-        if self.flips.len() >= FLOOD_FLIPS_KEPT {
-            self.flips.pop_front();
-        }
-        self.flips.push_back((self.revision, closed, opened));
+        self.flips.push(self.revision, closed, opened);
     }
 
     fn reset_flips(&mut self) {
@@ -76,16 +57,54 @@ impl FloodRouteBlockBook {
 /// Water-domain publish: max flood depth under world tiles (site owner applies readiness).
 #[derive(Resource, Clone, Debug, Default)]
 pub struct FloodSiteReadinessBook {
-    pub depth_by_tile: HashMap<(i32, i32), f32>,
+    /// Published depth per tile of the water field (m, 0 = dry), row by row.
+    depth: Vec<f32>,
+    origin: IVec2,
+    width: u32,
+    /// Tiles with any depth.
+    wet: u32,
     pub revision: u64,
 }
 
 impl FloodSiteReadinessBook {
+    /// No tile is under water.
+    #[must_use]
+    pub fn is_dry(&self) -> bool {
+        self.wet == 0
+    }
+
+    /// Flood depth on tile `(x, z)` (m, 0 = dry or off the map).
+    #[must_use]
+    pub fn depth_at(&self, x: i32, z: i32) -> f32 {
+        let (lx, lz) = (x - self.origin.x, z - self.origin.y);
+        if lx < 0 || lz < 0 || lx >= self.width as i32 {
+            return 0.0;
+        }
+        self.depth.get(lz as usize * self.width as usize + lx as usize).copied().unwrap_or(0.0)
+    }
+
+    /// An all-dry book over `width` x `height` tiles from `origin`.
+    #[must_use]
+    pub fn dry(origin: IVec2, width: u32, height: u32) -> Self {
+        Self { depth: vec![0.0; width as usize * height as usize], origin, width, ..Default::default() }
+    }
+
+    /// Set the depth of the tile at index `i` (row by row).
+    pub fn set(&mut self, i: usize, depth_m: f32) {
+        let Some(d) = self.depth.get_mut(i) else { return };
+        match (*d > 0.0, depth_m > 0.0) {
+            (false, true) => self.wet += 1,
+            (true, false) => self.wet -= 1,
+            _ => {}
+        }
+        *d = depth_m;
+    }
+
     #[must_use]
     pub fn max_depth_on_tiles(&self, tiles: &[(i32, i32)]) -> f32 {
         tiles
             .iter()
-            .filter_map(|t| self.depth_by_tile.get(t).copied())
+            .map(|t| self.depth_at(t.0, t.1))
             .fold(0.0_f32, f32::max)
     }
 }
@@ -167,6 +186,21 @@ impl FloodPublishTrack {
     }
 }
 
+/// One cell whose published state moves.
+struct FloodCellChange {
+    tile: u32,
+    cell: usize,
+    depth: Option<f32>,
+    blocked: Option<bool>,
+}
+
+/// Published depth follows the water in steps of this (m), and at once when a cell floods or dries.
+const PUBLISHED_DEPTH_STEP_M: f32 = 0.01;
+
+fn depth_worth_publishing(published: f32, now: f32) -> bool {
+    (now - published).abs() >= PUBLISHED_DEPTH_STEP_M || (now > 0.0) != (published > 0.0)
+}
+
 fn tile_key(wx: i32, wz: i32) -> String {
     format!("t{wx}_{wz}")
 }
@@ -183,8 +217,12 @@ pub fn publish_flood_consequences_system(
     directory: Option<Res<TransportEdgeDirectory>>,
     mut track: Local<FloodPublishTrack>,
 ) {
+    // No water moved since the last run: the books stand.
+    if field.as_ref().is_some_and(|f| f.wired && !f.is_changed() && track.matches(f)) {
+        return;
+    }
     let Some(field) = field.filter(|f| f.wired) else {
-        if !blocks.blocked.is_empty() || !readiness.depth_by_tile.is_empty() {
+        if !blocks.blocked.is_empty() || !readiness.is_dry() {
             if let Some(ref mut dirty) = dirty {
                 for key in blocks.blocked.drain() {
                     dirty.keys.insert(key);
@@ -192,9 +230,8 @@ pub fn publish_flood_consequences_system(
             } else {
                 blocks.blocked.clear();
             }
-            readiness.depth_by_tile.clear();
+            *readiness = FloodSiteReadinessBook { revision: readiness.revision.wrapping_add(1), ..Default::default() };
             blocks.reset_flips();
-            readiness.revision = readiness.revision.wrapping_add(1);
         }
         *track = FloodPublishTrack::default();
         return;
@@ -203,15 +240,17 @@ pub fn publish_flood_consequences_system(
     // Candidate tiles: everything on the first run / a new field shape, else the tiles the solver
     // stepped last plus the tiles still holding published cells.
     if !track.matches(&field) {
-        if !blocks.blocked.is_empty() || !readiness.depth_by_tile.is_empty() {
+        if !blocks.blocked.is_empty() || !readiness.is_dry() {
             if let Some(ref mut dirty) = dirty {
                 dirty.keys.extend(blocks.blocked.iter().cloned());
             }
             blocks.blocked.clear();
-            readiness.depth_by_tile.clear();
             blocks.reset_flips();
-            readiness.revision = readiness.revision.wrapping_add(1);
         }
+        *readiness = FloodSiteReadinessBook {
+            revision: readiness.revision.wrapping_add(1),
+            ..FloodSiteReadinessBook::dry(IVec2::new(field.origin_x, field.origin_z), field.width, field.height)
+        };
         track.reset_for(&field);
         for t in 0..field.water_tile_count() as u32 {
             track.queue(t);
@@ -229,15 +268,18 @@ pub fn publish_flood_consequences_system(
     let dx = field.dx_m.max(1.0);
     let w = field.width as usize;
     let mut flipped: Vec<(i32, i32, bool)> = Vec::new();
-    let mut depth_changed = false;
     let candidates = std::mem::take(&mut track.candidates);
     for &t in &candidates {
-        let t = t as usize;
-        track.queued[t] = false;
-        let (x0, z0, x1, z1) = field.water_tile_rect(t);
-        for lz in z0..z1 {
-            for lx in x0..x1 {
-                let i = lz * w + lx;
+        track.queued[t as usize] = false;
+    }
+    // The scan reads on all cores and lists what changed, in tile order; the books are written after.
+    let (seen, field) = (&*track, &*field);
+    let changes: Vec<FloodCellChange> = candidates
+        .par_iter()
+        .with_min_len(32)
+        .flat_map_iter(|&t| {
+            let (x0, z0, x1, z1) = field.water_tile_rect(t as usize);
+            (z0..z1).flat_map(move |lz| (x0..x1).map(move |lx| lz * w + lx)).filter_map(move |i| {
                 let d = field.depth_m.get(i).copied().unwrap_or(0.0);
                 let (mut want_depth, mut want_block) = (0.0_f32, false);
                 if d >= FLOOD_ROUTE_DEPTH_M * 0.25 {
@@ -246,33 +288,34 @@ pub fn publish_flood_consequences_system(
                     }
                     let qx = field.qx_m3s.get(i).copied().unwrap_or(0.0);
                     let qy = field.qy_m3s.get(i).copied().unwrap_or(0.0);
-                    want_block = tile_flood_blocked_next(track.blocked[i], d, cell_speed_mps(qx, qy, d, dx));
+                    want_block = tile_flood_blocked_next(seen.blocked[i], d, cell_speed_mps(qx, qy, d, dx));
                 }
-                let (wx, wz) = (field.origin_x + lx as i32, field.origin_z + lz as i32);
-                if want_depth != track.depth[i] {
-                    let had = track.depth[i] > 0.0;
-                    track.depth[i] = want_depth;
-                    if want_depth > 0.0 {
-                        readiness.depth_by_tile.insert((wx, wz), want_depth);
-                        if !had {
-                            track.live_cells[t] += 1;
-                        }
-                    } else {
-                        readiness.depth_by_tile.remove(&(wx, wz));
-                        track.live_cells[t] -= 1;
-                    }
-                    depth_changed = true;
-                }
-                if want_block != track.blocked[i] {
-                    track.blocked[i] = want_block;
-                    if want_block {
-                        blocks.blocked.insert(tile_key(wx, wz));
-                    } else {
-                        blocks.blocked.remove(&tile_key(wx, wz));
-                    }
-                    flipped.push((wx, wz, want_block));
-                }
+                let depth = depth_worth_publishing(seen.depth[i], want_depth).then_some(want_depth);
+                let blocked = (want_block != seen.blocked[i]).then_some(want_block);
+                (depth.is_some() || blocked.is_some()).then_some(FloodCellChange { tile: t, cell: i, depth, blocked })
+            })
+        })
+        .collect();
+    let depth_changed = changes.iter().any(|c| c.depth.is_some());
+    for c in changes {
+        if let Some(depth) = c.depth {
+            match (track.depth[c.cell] > 0.0, depth > 0.0) {
+                (false, true) => track.live_cells[c.tile as usize] += 1,
+                (true, false) => track.live_cells[c.tile as usize] -= 1,
+                _ => {}
             }
+            track.depth[c.cell] = depth;
+            readiness.set(c.cell, depth);
+        }
+        if let Some(blocked) = c.blocked {
+            let (wx, wz) = (field.origin_x + (c.cell % w) as i32, field.origin_z + (c.cell / w) as i32);
+            track.blocked[c.cell] = blocked;
+            if blocked {
+                blocks.blocked.insert(tile_key(wx, wz));
+            } else {
+                blocks.blocked.remove(&tile_key(wx, wz));
+            }
+            flipped.push((wx, wz, blocked));
         }
     }
     track.candidates = candidates;
@@ -387,7 +430,7 @@ mod tests {
         app.update();
         assert!(!road_blocked(&app));
         assert!(app.world().resource::<FloodRouteBlockBook>().blocked.is_empty());
-        assert!(app.world().resource::<FloodSiteReadinessBook>().depth_by_tile.is_empty());
+        assert!(app.world().resource::<FloodSiteReadinessBook>().is_dry());
     }
 
     /// Depth under the block threshold is readiness data only; fast shallow water still blocks.
@@ -400,7 +443,16 @@ mod tests {
         let mut app = flood_app(field);
         app.update();
         assert!(app.world().resource::<FloodRouteBlockBook>().blocked.is_empty());
-        assert_eq!(app.world().resource::<FloodSiteReadinessBook>().depth_by_tile.get(&(3, 3)), Some(&0.2));
+        let book = app.world().resource::<FloodSiteReadinessBook>();
+        assert_eq!((book.depth_at(3, 3), book.depth_at(4, 3), book.depth_at(-1, 3)), (0.2, 0.0, 0.0));
+        assert!(!book.is_dry());
+    }
+
+    #[test]
+    fn published_depth_ignores_ripples_but_not_flooding_or_drying() {
+        assert!(!depth_worth_publishing(1.0, 1.005) && depth_worth_publishing(1.0, 1.02));
+        assert!(depth_worth_publishing(0.0, 0.001) && depth_worth_publishing(0.001, 0.0));
+        assert!(!depth_worth_publishing(0.0, 0.0));
     }
 
     #[test]
@@ -423,7 +475,7 @@ mod tests {
         assert_eq!(b.flips_since(r), Some((vec![], false)));
         assert_eq!(b.flips_since(r - 1), Some((vec![IVec2::new(2, 2)], true)));
         assert_eq!(b.flips_since(r - 2), Some((vec![IVec2::new(1, 1), IVec2::new(2, 2)], true)));
-        for _ in 0..FLOOD_FLIPS_KEPT {
+        for _ in 0..BlockFlipLog::KEPT {
             b.record_flip(vec![], false);
         }
         assert_eq!(b.flips_since(r - 2), None, "older than the kept flips");

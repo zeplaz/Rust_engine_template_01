@@ -12,6 +12,7 @@ pub mod fire;
 pub mod navigation;
 pub mod production;
 pub mod heavy_periodic;
+pub mod map_round;
 pub mod sim_attention;
 pub mod sim_frame_delta;
 pub mod sim_control;

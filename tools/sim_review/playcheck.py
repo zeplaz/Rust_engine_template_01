@@ -76,12 +76,12 @@ def say(msg: str) -> None:
     print(f"[playcheck {time.strftime('%H:%M:%S')}] {msg}", flush=True)
 
 
-def build(release: bool) -> None:
+def build(release: bool, spans: bool = False) -> None:
     say(f"cargo build ({'release, sim_dump' if release else 'debug'}) ... first build can take several minutes")
     cmd = ["cargo", "build", "--bin", "proc_A_dine01", "--message-format=short"]
     if release:
         # Shipped release builds have no dump; the non-default `sim_dump` feature adds it back.
-        cmd += ["--release", "--features", "sim_dump"]
+        cmd += ["--release", "--features", "sim_dump,perf_spans" if spans else "sim_dump"]
     else:
         # Bevy as a DLL: a rebuild relinks only this crate. The run adds target/debug/deps to PATH.
         # perf_spans: per-system frame cost in the dump (`system_span_ms`).
@@ -461,6 +461,7 @@ def main() -> None:
         help="VFX_CAPTURE_VIEW override (voxel → PixelWorld3D for weather/massing stills)",
     )
     ap.add_argument("--release", action="store_true", help="build/run release with the sim_dump feature")
+    ap.add_argument("--spans", action="store_true", help="with --release: per-system frame cost in the dump (small overhead)")
     ap.add_argument("--charts", default="", metavar="DOMAINS",
                     help="also render review charts for this run: all, or perf,dam_flood,logistics,ecology_flood,power,overview,network,economy,chain,rail,air_defense,construction,water_layers "
                          "(off by default: pick the charts the question needs)")
@@ -495,7 +496,7 @@ def main() -> None:
 
     exe = Path(a.exe) if a.exe else _exe_path(a.release)
     if not a.no_build and not a.exe:
-        build(a.release)
+        build(a.release, a.spans)
     if not exe.is_file():
         print(f"missing exe: {exe} (CARGO_TARGET_DIR={os.environ.get('CARGO_TARGET_DIR')!r})")
         sys.exit(1)

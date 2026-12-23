@@ -3,7 +3,7 @@
 //! Presentation-only. One AABB / point test against [`PixelWorldCameraFrame`] so vehicle
 //! instances and (later) GPU tree instances do not each invent a cull path.
 
-use bevy::prelude::Vec2;
+use bevy::prelude::{Vec2, Vec3};
 
 use super::camera::PixelWorldCameraFrame;
 
@@ -22,6 +22,26 @@ impl GroundCullRect {
             min: cam.ground_min - m,
             max: cam.ground_max + m,
         }
+    }
+
+    /// Every spot between ground heights `lo_h` and `hi_h` that the screen can show. The plain camera
+    /// footprint is right only for ground level with the focus: hills and valleys reach past it.
+    #[must_use]
+    pub fn from_camera_relief(cam: &PixelWorldCameraFrame, lo_h: f32, hi_h: f32, margin_tiles: f32) -> Self {
+        let mut r = Self::from_camera(cam, 0.0);
+        let reach = cam.eye.distance(Vec3::new(cam.focus.x, cam.focus_height, -cam.focus.y)) * 8.0;
+        let (a, b) = (cam.screen_min, cam.screen_max);
+        for corner in [a, Vec2::new(b.x, a.y), b, Vec2::new(a.x, b.y)] {
+            let Some((o, d)) = cam.ray(corner) else { continue };
+            for h in [lo_h, hi_h] {
+                let t = if d.y < -1e-3 { ((o.y - h) / -d.y).clamp(0.0, reach) } else { reach };
+                let p = o + d * t;
+                r.min = r.min.min(Vec2::new(p.x, -p.z));
+                r.max = r.max.max(Vec2::new(p.x, -p.z));
+            }
+        }
+        let m = Vec2::splat(margin_tiles.max(0.0));
+        Self { min: r.min - m, max: r.max + m }
     }
 
     #[must_use]

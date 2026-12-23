@@ -118,12 +118,13 @@ pub(crate) fn pad_tris(pad: &SiteStagingArea, flat: &mut FlatTris) {
 #[derive(SystemParam)]
 pub(crate) struct YardLayerReads<'w, 's> {
     yards: Query<'w, 's, (Entity, &'static DepotYard)>,
-    /// Works sites' laydown pads, drawn only while the site is still being built.
+    /// Works sites' laydown pads, drawn only while the site is still being built, and the drop-off
+    /// yards of roads and railways under construction.
     pads: Query<
         'w,
         's,
         (&'static SiteStagingArea, Option<&'static crate::strategic::ConstructionSite>),
-        (With<SiteFootprint>, Without<DepotYard>),
+        (Or<(With<SiteFootprint>, With<crate::construction::corridor_works::CorridorWorksSite>)>, Without<DepotYard>),
     >,
     ghost: Option<Res<'w, LotPaintGhost>>,
     focus: Option<Res<'w, crate::gui::HudLogisticsFocus>>,

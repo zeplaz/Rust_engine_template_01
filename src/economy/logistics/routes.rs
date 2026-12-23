@@ -111,6 +111,30 @@ impl<'a> PreparedRouteGraph<'a> {
         Self { ends, at_node }
     }
 
+    /// Every node joined to one of `starts` by open edges (themselves included, if they have any).
+    fn joined_to(&self, starts: &[IVec2], mut edge_cost: impl FnMut(TransportEdgeId) -> f32) -> Vec<IVec2> {
+        let keys: Vec<String> = starts.iter().map(|n| format!("t{}_{}", n.x, n.y)).collect();
+        let mut stack: Vec<&str> = keys.iter().filter_map(|k| self.at_node.get_key_value(k.as_str()).map(|(k, _)| *k)).collect();
+        let mut seen: HashSet<&str> = stack.iter().copied().collect();
+        let mut tried: HashSet<TransportEdgeId> = HashSet::new();
+        while let Some(node) = stack.pop() {
+            for id in self.at_node.get(node).into_iter().flatten() {
+                if !tried.insert(*id) || !edge_cost(*id).is_finite() {
+                    continue;
+                }
+                let Some((head, tail)) = self.ends.get(id) else { continue };
+                for end in [head.as_str(), tail.as_str()] {
+                    if seen.insert(end) {
+                        stack.push(end);
+                    }
+                }
+            }
+        }
+        let mut nodes: Vec<IVec2> = seen.into_iter().filter_map(parse_tile_xy).collect();
+        nodes.sort_by_key(|n| (n.x, n.y));
+        nodes
+    }
+
     fn path_between_tiles(
         &self,
         from: BuildSiteTile,
@@ -614,6 +638,12 @@ impl TruckRoadNetwork<'_> {
         state
     }
 
+    /// The bank a truck on a broken bridge at `p` (tile units) can still back off to.
+    #[must_use]
+    pub fn bridge_way_off(&self, p: Vec2) -> Option<Vec2> {
+        self.blocks.bridges.as_deref()?.way_off(p)
+    }
+
     /// Speed on an open edge; `None` while it is closed.
     fn open_edge_cap(&self, id: TransportEdgeId, profile: &str) -> Option<f32> {
         if self.graph.as_deref().is_some_and(|g| g.edges.iter().any(|e| e.transport_edge == Some(id) && e.disruption >= 1.0)) {
@@ -622,9 +652,8 @@ impl TruckRoadNetwork<'_> {
         if !route_edge_cost_with_nav(self.cost_cache.as_deref(), None, self.nav_field.as_deref(), self.directory.as_deref(),
             self.blocks.flood.as_deref(), self.blocks.debris.as_deref(), self.blocks.bridges.as_deref(),
             self.blocks.flow.as_deref(), 0, id).is_finite() { return None; }
-        let cap = crate::infrastructure::road_profile_speed_mps(profile)
-            .unwrap_or_else(|| crate::infrastructure::road_tier_table().offroad_speed_mps())
-            / self.blocks.flow.as_deref().map_or(1.0, |f| f.time_mul(id));
+        let cap = crate::infrastructure::road_tier::road_speed_mps(profile)
+            / self.blocks.flow.as_deref().map_or(1.0, |f| f.drive_mul(id));
         (cap.is_finite() && cap > 0.0).then_some(cap)
     }
 
@@ -663,13 +692,14 @@ impl TruckRoadNetwork<'_> {
             .wrapping_add(construction.rotate_left(47))
     }
 
-    /// [`Self::stamp`] without the flood blocks: the truck planner checks flood flips per route
-    /// ([`Self::flood_flips_since`]) instead of re-planning every leg on any flip.
+    /// [`Self::stamp`] of the roads alone, without flood and rubble blocks: the truck planner checks
+    /// those per route ([`Self::flood_flips_since`], [`Self::debris_flips_since`]) instead of
+    /// re-planning every leg when a tile floods or caves in anywhere on the map.
     #[must_use]
-    pub fn stamp_without_flood(&self) -> u64 {
-        let [_, debris, bridges, edges, closed, construction] = self.stamp_parts();
-        let debris = debris ^ bridges.rotate_left(29);
-        debris
+    pub fn stamp_without_blocks(&self) -> u64 {
+        let [_, _, bridges, edges, closed, construction] = self.stamp_parts();
+        bridges
+            .rotate_left(29)
             .wrapping_mul(0xBF58_476D_1CE4_E5B9)
             .wrapping_add(edges.rotate_left(17))
             .wrapping_add(closed.rotate_left(31))
@@ -685,6 +715,17 @@ impl TruckRoadNetwork<'_> {
     #[must_use]
     pub fn flood_flips_since(&self, since: u64) -> Option<(Vec<IVec2>, bool)> {
         self.blocks.flood.as_deref().map_or(Some((Vec::new(), false)), |b| b.flips_since(since))
+    }
+
+    #[must_use]
+    pub fn debris_revision(&self) -> u64 {
+        self.blocks.debris.as_deref().map_or(0, |b| b.revision)
+    }
+
+    /// Rubble and craters, like [`Self::flood_flips_since`].
+    #[must_use]
+    pub fn debris_flips_since(&self, since: u64) -> Option<(Vec<IVec2>, bool)> {
+        self.blocks.debris.as_deref().map_or(Some((Vec::new(), false)), |b| b.flips_since(since))
     }
 
     /// The inputs of [`Self::stamp`], in [`STAMP_PART_NAMES`] order (dump: which one churns).
@@ -735,11 +776,11 @@ impl TruckRoadNetwork<'_> {
         )
     }
 
-    /// [`Self::route`] with no traffic (RD-4 flow left out): what the road takes when clear.
+    /// [`TruckRoute::effort_s`] of [`Self::route`] with no traffic (RD-4 flow left out).
     /// Road vs cross-country is decided on this — drivers sit in a queue on the road rather than
     /// cut through the trees round it; traffic only chooses between road routes.
     #[must_use]
-    pub fn free_flow_time_s(
+    pub fn free_flow_effort_s(
         &self,
         forecast: Option<&LogisticsCostForecastBook>,
         depart_tick: u64,
@@ -768,7 +809,7 @@ impl TruckRoadNetwork<'_> {
             to,
             ref_speed_mps,
         )
-        .map(|r| r.time_s(ref_speed_mps))
+        .map(|r| r.effort_s(ref_speed_mps))
     }
 
     /// Fastest built-road route for a truck leg (tile units, see [`truck_road_route`]).
@@ -825,6 +866,15 @@ pub struct RoadRouteWorld<'a> {
 /// Road nodes within this many tiles of a leg end are tried as on/off ramps (nodes sit every
 /// ≤ 8 tiles along every road, so a road running near the leg is reachable along its length).
 const ROAD_JOIN_TILES: f32 = 48.0;
+/// A second off the road weighs this many on it when a way is chosen, on top of the crawl itself.
+/// A freight truck takes the road even where it is ten times as long and the worst mud track there
+/// is; it leaves the road only where there is no road, by the shortest way.
+pub const OFFROAD_RELUCTANCE: f32 = 15.0;
+/// A route with no more than this off the road (tiles; a node spacing at each end) needs no other
+/// way across.
+const ROAD_GAP_WORTH_TILES: f32 = 16.0;
+/// Narrowest gaps tried between two road networks that do not join.
+const ROAD_GAP_CANDIDATES: usize = 4;
 /// Candidate road nodes tried at each end of a leg (nearest first).
 const ROAD_JOIN_CANDIDATES: usize = 5;
 /// Off-road ramp length over the straight line (terrain is not a ruler).
@@ -895,6 +945,33 @@ impl TruckRoute {
             .sum()
     }
 
+    /// [`Self::time_s`] with off-road stretches weighed [`OFFROAD_RELUCTANCE`] times: what ways are
+    /// compared by (never a trip time).
+    #[must_use]
+    pub fn effort_s(&self, speed_mps: f32) -> f32 {
+        let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
+        self.points
+            .windows(2)
+            .zip(&self.caps_mps)
+            .enumerate()
+            .map(|(i, (w, cap))| {
+                let v = speed_mps.min((*cap).max(1e-6)).max(1e-6);
+                let weight = if matches!(self.provenance.get(i), Some(RoadSpan::Offroad { .. })) { OFFROAD_RELUCTANCE } else { 1.0 };
+                w[0].distance(w[1]) * tm / v * weight
+            })
+            .sum()
+    }
+
+    /// Length driven off the road (tiles).
+    fn offroad_tiles(&self) -> f32 {
+        self.points
+            .windows(2)
+            .zip(&self.provenance)
+            .filter(|(_, p)| matches!(p, RoadSpan::Offroad { .. }))
+            .map(|(w, _)| w[0].distance(w[1]))
+            .sum()
+    }
+
     /// Metres on built roads vs off-road (cap at or below the off-road speed counts off-road).
     #[must_use]
     pub fn road_offroad_m(&self, offroad_mps: f32) -> (f32, f32) {
@@ -920,12 +997,11 @@ fn chain_edge_nodes(
     start: bevy::math::IVec2,
     goal: bevy::math::IVec2,
     edges: &[TransportEdgeId],
-    offroad_mps: f32,
     flow: Option<&super::road_flow::RoadFlowBook>,
 ) -> Option<(Vec<Vec2>, Vec<f32>)> {
     chain_edge_nodes_with(directory, start, goal, edges, &|id, meta| {
-        let free = crate::infrastructure::road_profile_speed_mps(&meta.profile).unwrap_or(offroad_mps);
-        free / flow.map_or(1.0, |f| f.time_mul(id))
+        let free = crate::infrastructure::road_tier::road_speed_mps(&meta.profile);
+        free / flow.map_or(1.0, |f| f.drive_mul(id))
     })
 }
 
@@ -1038,8 +1114,10 @@ pub fn rail_yard_route(
 /// `ref_speed_mps`: off-road ramp to a road node near `from`, the transport graph's route (flooded
 /// and rubble edges are walls), off-road ramp from a node near `to`. Ramps are straight × winding
 /// at the off-road speed × the RD-2 field's mean multiplier along them (a ramp through a wall —
-/// river, cliff — is not taken). `None` when no road joins both ends within [`ROAD_JOIN_TILES`].
-/// The caller compares this with the all off-road route by time.
+/// river, cliff — is not taken). When the roads near the two ends do not join (a job site beside a
+/// new road that is not connected yet), the way follows the road network of one end as far as it
+/// gets towards the other and leaves it there. `None` when no road helps.
+/// The caller compares this with the all off-road route by [`TruckRoute::effort_s`].
 #[must_use]
 pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_mps: f32) -> Option<TruckRoute> {
     let offroad = crate::infrastructure::road_tier_table().offroad_speed_mps();
@@ -1053,11 +1131,11 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
         .collect();
     nodes.sort_by_key(|n| (n.x, n.y));
     nodes.dedup();
-    let nearest = |p: Vec2| -> Vec<bevy::math::IVec2> {
+    let nearest_of = |p: Vec2, nodes: &[IVec2], reach: f32| -> Vec<bevy::math::IVec2> {
         let mut near: Vec<(f32, bevy::math::IVec2)> = nodes
             .iter()
             .map(|n| (tile_centre(*n).distance(p), *n))
-            .filter(|(d, _)| *d <= ROAD_JOIN_TILES)
+            .filter(|(d, _)| *d <= reach)
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.into_iter().take(ROAD_JOIN_CANDIDATES).map(|(_, n)| n).collect()
@@ -1065,8 +1143,26 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
     let as_tile = |n: bevy::math::IVec2| BuildSiteTile { x: n.x.max(0) as u32, z: n.y.max(0) as u32 };
     let ends = route_endpoints(&directory, TransportMode::Truck);
     let prepared = PreparedRouteGraph::new(&ends);
-    let to_nodes = nearest(to);
-    let from_nodes = nearest(from);
+    // No road close by: head for the nearest one there is.
+    let join = |p: Vec2| {
+        let near = nearest_of(p, &nodes, ROAD_JOIN_TILES);
+        if near.is_empty() { nearest_of(p, &nodes, f32::INFINITY) } else { near }
+    };
+    let (to_nodes, from_nodes) = (join(to), join(from));
+    let edge_cost = |id: TransportEdgeId| {
+        route_edge_cost_with_nav(
+            world.cache,
+            world.forecast,
+            world.nav_field,
+            Some(&directory),
+            world.flood,
+            world.debris,
+            world.bridges,
+            world.flow,
+            world.depart_tick,
+            id,
+        )
+    };
     // A node within half the road sampling interval is a local entrance. Prefer it
     // over cutting across the inside of a bend to a distant ramp. Rank only complete,
     // passable routes so an isolated entrance never strands a truck.
@@ -1076,8 +1172,9 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
     let entry = local(from, &from_nodes);
     let exit = local(to, &to_nodes);
     let mut best: Option<(u8, f32, TruckRoute)> = None;
-    for a in from_nodes {
-        for &b in &to_nodes {
+    let mut consider = |from_nodes: &[IVec2], to_nodes: &[IVec2]| {
+    for &a in from_nodes {
+        for &b in to_nodes {
             if a == b {
                 continue;
             }
@@ -1086,23 +1183,10 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
             if best.as_ref().is_some_and(|(count, ..)| skipped > *count) {
                 continue;
             }
-            let Some(edges) = prepared.path_between_tiles(as_tile(a), as_tile(b), |id| {
-                route_edge_cost_with_nav(
-                    world.cache,
-                    world.forecast,
-                    world.nav_field,
-                    Some(&directory),
-                    world.flood,
-                    world.debris,
-                    world.bridges,
-                    world.flow,
-                    world.depart_tick,
-                    id,
-                )
-            }) else {
+            let Some(edges) = prepared.path_between_tiles(as_tile(a), as_tile(b), edge_cost) else {
                 continue;
             };
-            let Some((road, road_caps)) = chain_edge_nodes(&directory, a, b, &edges, offroad, world.flow) else {
+            let Some((road, road_caps)) = chain_edge_nodes(&directory, a, b, &edges, world.flow) else {
                 continue;
             };
             // Ramps: winding off-road over the speed field, a slower cap on the straight stretch.
@@ -1125,21 +1209,88 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
             let mut provenance = Vec::with_capacity(caps.len());
             provenance.push(RoadSpan::Offroad { from: from.to_array(), to: on.to_array() });
             for (id, span) in edges.iter().zip(points[1..points.len()-1].windows(2)) {
-                provenance.push(RoadSpan::Edge {
-                    id: *id, from: span[0].to_array(), to: span[1].to_array(),
-                    profile: directory.by_edge[id].profile.clone(),
-                    control_points: directory.by_edge[id].control_points.clone(),
-                });
+                provenance.push(road_span(&directory, *id, span));
             }
             provenance.push(RoadSpan::Offroad { from: off.to_array(), to: to.to_array() });
             let route = TruckRoute { points, caps_mps: caps, provenance };
-            let t = route.time_s(ref_speed_mps);
+            let t = route.effort_s(ref_speed_mps);
             if best.as_ref().is_none_or(|(count, bt, _)| skipped < *count || (skipped == *count && t < *bt)) {
                 best = Some((skipped, t, route));
             }
         }
     }
+    best.is_some()
+    };
+    if !consider(&from_nodes, &to_nodes) {
+        // The roads at the two ends do not join: follow each end's network towards the other.
+        let onward = nearest_of(to, &prepared.joined_to(&from_nodes, edge_cost), f32::INFINITY);
+        consider(&from_nodes, &onward);
+        let back = nearest_of(from, &prepared.joined_to(&to_nodes, edge_cost), f32::INFINITY);
+        consider(&back, &to_nodes);
+    }
+    // Each end's own road, where the two do not join: drive both and cross from one to the other
+    // where they come closest.
+    let long_way_off = best.as_ref().is_none_or(|(.., r)| r.offroad_tiles() > ROAD_GAP_WORTH_TILES);
+    let near = if long_way_off { prepared.joined_to(&from_nodes[..from_nodes.len().min(1)], edge_cost) } else { Vec::new() };
+    if !near.is_empty() && !to_nodes.first().is_some_and(|n| near.contains(n)) {
+        let far = prepared.joined_to(&to_nodes[..to_nodes.len().min(1)], edge_cost);
+        let open = |a: Vec2, b: Vec2| world.offroad_field.map_or(1.0, |f| f.line_mul(a, b));
+        let by_road = |starts: &[IVec2], end: IVec2, back: bool| {
+            starts.iter().find_map(|&s| {
+                let (a, b) = if back { (end, s) } else { (s, end) };
+                let edges = prepared.path_between_tiles(as_tile(a), as_tile(b), edge_cost)?;
+                let (points, caps_mps) = chain_edge_nodes(&directory, a, b, &edges, world.flow)?;
+                let provenance = edges.iter().zip(points.windows(2)).map(|(id, w)| road_span(&directory, *id, w)).collect();
+                Some(TruckRoute { points, caps_mps, provenance })
+            })
+        };
+        for (a, b) in narrowest_gaps(&near, &far, |a, b| open(tile_centre(a), tile_centre(b)) > 0.0) {
+            let (Some(mut route), Some(tail)) = (by_road(&from_nodes, a, false), by_road(&to_nodes, b, true)) else { continue };
+            let mut ends = vec![(from, route.points[0]), (tile_centre(a), tile_centre(b))];
+            ends.push((*tail.points.last().expect("has its end"), to));
+            let caps: Vec<f32> = ends.iter().map(|(p, q)| open(*p, *q) * offroad / OFFROAD_WINDING).collect();
+            if caps.iter().any(|c| *c <= 0.0) {
+                continue;
+            }
+            let off = |k: usize| RoadSpan::Offroad { from: ends[k].0.to_array(), to: ends[k].1.to_array() };
+            route.points.insert(0, from);
+            route.caps_mps.insert(0, caps[0]);
+            route.provenance.insert(0, off(0));
+            route.caps_mps.push(caps[1]);
+            route.provenance.push(off(1));
+            route.points.extend(tail.points);
+            route.caps_mps.extend(tail.caps_mps);
+            route.provenance.extend(tail.provenance);
+            route.points.push(to);
+            route.caps_mps.push(caps[2]);
+            route.provenance.push(off(2));
+            let t = route.effort_s(ref_speed_mps);
+            if best.as_ref().is_none_or(|(_, bt, _)| t < *bt) {
+                best = Some((0, t, route));
+            }
+        }
+    }
     best.map(|(_, _, r)| r)
+}
+
+/// Provenance of road `id` driven over the points `w`.
+fn road_span(directory: &TransportEdgeDirectory, id: TransportEdgeId, w: &[Vec2]) -> RoadSpan {
+    let meta = &directory.by_edge[&id];
+    RoadSpan::Edge {
+        id, from: w[0].to_array(), to: w[1].to_array(),
+        profile: meta.profile.clone(), control_points: meta.control_points.clone(),
+    }
+}
+
+/// Closest pairs of nodes, one on each of two road networks, that a truck can drive between.
+fn narrowest_gaps(near: &[IVec2], far: &[IVec2], passable: impl Fn(IVec2, IVec2) -> bool) -> Vec<(IVec2, IVec2)> {
+    // Closest partner of each node first, so four pairs are four places, not one node four times.
+    let mut pairs: Vec<(i32, IVec2, IVec2)> = near
+        .iter()
+        .filter_map(|a| far.iter().filter(|b| *b != a).map(|b| (a.distance_squared(*b), *a, *b)).min_by_key(|p| (p.0, p.2.x, p.2.y)))
+        .collect();
+    pairs.sort_by_key(|p| (p.0, p.1.x, p.1.y));
+    pairs.into_iter().map(|p| (p.1, p.2)).filter(|(a, b)| passable(*a, *b)).take(ROAD_GAP_CANDIDATES).collect()
 }
 
 
@@ -1428,6 +1579,85 @@ mod nav10_tests {
         let alternate = drive(&directory, yard, depot).points;
         assert!(!alternate.contains(&outbound[1]));
         assert!(alternate.contains(&Vec2::new(292.5, 314.5)));
+    }
+
+    /// Road lab, 2026-12-22: supply trucks for a road still being built cut across country the whole
+    /// way (up to 1.9 km), because every road point near the job site was on the new piece, which
+    /// did not join the depot's roads yet. They follow the finished road and leave it at its end.
+    #[test]
+    fn a_truck_follows_the_road_to_its_end_when_the_job_is_on_a_piece_not_joined_yet() {
+        let mut directory = TransportEdgeDirectory::default();
+        for (id, head, tail) in [
+            (1, "t0_10", "t20_10"), (2, "t20_10", "t40_10"), (3, "t40_10", "t60_10"),
+            // Being built from the far end: 20 tiles short of the finished road.
+            (11, "t80_10", "t82_10"), (12, "t82_10", "t84_10"), (13, "t84_10", "t86_10"),
+            (14, "t86_10", "t88_10"), (15, "t88_10", "t90_10"),
+        ] {
+            directory.by_edge.insert(TransportEdgeId(id), road(head, tail));
+        }
+        let nav = TransportNavExport::default();
+        let world = RoadRouteWorld {
+            directory: &directory, nav: &nav, graph: None, cache: None, forecast: None,
+            nav_field: None, flood: None, debris: None, bridges: None, flow: None,
+            depart_tick: 0, offroad_field: None,
+        };
+        let (depot, job) = (Vec2::new(0.5, 10.5), Vec2::new(85.5, 10.5));
+        for (from, to) in [(depot, job), (job, depot)] {
+            let route = truck_road_route(&world, from, to, 12.0).expect("the finished road helps");
+            let end = Vec2::new(60.5, 10.5);
+            assert!(route.points.contains(&end), "leaves at the end of the road: {:?}", route.points);
+            let on_road: f32 = route.points.windows(2).zip(&route.provenance)
+                .filter(|(_, p)| matches!(p, RoadSpan::Edge { .. })).map(|(w, _)| w[0].distance(w[1])).sum();
+            assert!(on_road >= 60.0 - 1e-3, "all of the finished road is used: {on_road}");
+        }
+    }
+
+    /// User, 2026-12-22: a truck takes the road even when it is ten times as long, and where two
+    /// roads do not join it crosses only the gap between them.
+    #[test]
+    fn a_truck_takes_a_tenfold_road_and_crosses_only_the_gap_between_two() {
+        let nav = TransportNavExport::default();
+        let drive = |directory: &TransportEdgeDirectory, from, to| {
+            let world = RoadRouteWorld {
+                directory, nav: &nav, graph: None, cache: None, forecast: None,
+                nav_field: None, flood: None, debris: None, bridges: None, flow: None,
+                depart_tick: 0, offroad_field: None,
+            };
+            truck_road_route(&world, from, to, 12.0).expect("road route")
+        };
+        // The slowest road there is, 10 times the straight 20 tiles.
+        let mut directory = TransportEdgeDirectory::default();
+        let mut track = road("t0_0", "t0_90");
+        track.profile = "road_track".into();
+        for (id, head, tail) in [(1, "t0_0", "t0_90"), (2, "t0_90", "t20_90"), (3, "t20_90", "t20_0")] {
+            let mut meta = track.clone();
+            (meta.head_key, meta.tail_key) = (head.into(), tail.into());
+            directory.by_edge.insert(TransportEdgeId(id), meta);
+        }
+        let (from, to) = (Vec2::new(0.5, 0.5), Vec2::new(20.5, 0.5));
+        let across = TruckRoute {
+            points: vec![from, to],
+            caps_mps: vec![crate::infrastructure::road_tier_table().offroad_speed_mps()],
+            provenance: vec![RoadSpan::Offroad { from: from.to_array(), to: to.to_array() }],
+        };
+        assert!(drive(&directory, from, to).effort_s(12.0) < across.effort_s(12.0));
+
+        // Two roads with 6 tiles between them.
+        let mut directory = TransportEdgeDirectory::default();
+        for (id, head, tail) in [(1, "t0_10", "t40_10"), (2, "t46_10", "t90_10")] {
+            directory.by_edge.insert(TransportEdgeId(id), road(head, tail));
+        }
+        let (from, to) = (Vec2::new(0.5, 10.5), Vec2::new(90.5, 10.5));
+        for (from, to) in [(from, to), (to, from)] {
+            let route = drive(&directory, from, to);
+            assert_eq!(route.provenance.len(), route.caps_mps.len());
+            assert_eq!(route.points.len(), route.caps_mps.len() + 1);
+            let off: f32 = route.points.windows(2).zip(&route.provenance)
+                .filter(|(_, p)| matches!(p, RoadSpan::Offroad { .. })).map(|(w, _)| w[0].distance(w[1])).sum();
+            assert!((off - 6.0).abs() < 1e-3, "only the gap is off the road: {off} in {:?}", route.points);
+            let runs = crate::economy::logistics::track_wear::offroad_runs(&route, 1.0);
+            assert_eq!(runs.iter().filter(|r| r.gap).count(), 1, "a mud road can form there");
+        }
     }
 
     /// Building any road can renumber the others: the span is the road with the same ends and

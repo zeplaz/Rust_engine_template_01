@@ -44,6 +44,10 @@ const FOAM: vec3<f32> = vec3<f32>(0.88, 0.93, 0.96);
 const WATER_ALPHA_BASE: f32 = 0.55;
 const WATER_ALPHA_DEPTH: f32 = 0.42;
 const WATER_ALPHA_MAX: f32 = 0.97;
+// Encoded depth over which the bottom goes out of sight (1 m to 4 m). Past it the pale sand of an old
+// river channel no longer shows as a stripe through a flood that also covers dark forest ground.
+const BED_FADES_FROM: f32 = 0.10;
+const BED_GONE_AT: f32 = 0.204;
 // Share of the lit colour pulled back to the water hue (voxel view; the flat view is unlit).
 const WATER_HUE_KEEP: f32 = 0.85;
 
@@ -305,6 +309,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> @locatio
     let hue_kept = look.rgb * (dot(color.rgb, luma) / max(dot(look.rgb, luma), 1.0e-4));
     color = vec4<f32>(mix(color.rgb, hue_kept, WATER_HUE_KEEP), color.a);
     var alpha = look.a * clamp(material.zoom_alpha * 0.15 + 0.85, 0.85, 1.0);
-    color = vec4<f32>(color.rgb, clamp(alpha, 0.0, WATER_ALPHA_MAX));
+    alpha = mix(clamp(alpha, 0.0, WATER_ALPHA_MAX), 1.0, smoothstep(BED_FADES_FROM, BED_GONE_AT, depth01));
+    color = vec4<f32>(color.rgb, alpha);
     return main_pass_post_lighting_processing(pbr_input, color);
 }

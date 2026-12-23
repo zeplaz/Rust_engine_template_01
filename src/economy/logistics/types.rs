@@ -73,6 +73,48 @@ pub struct RouteCache {
     pub next_id: u32,
 }
 
+/// Recent changes of a tile block book, oldest first: `(revision, newly blocked tiles, any tile
+/// reopened)`. Lets a route planner re-plan only the routes a new block lands on.
+#[derive(Clone, Debug, Default)]
+pub struct BlockFlipLog(std::collections::VecDeque<(u64, Vec<IVec2>, bool)>);
+
+impl BlockFlipLog {
+    /// Changes kept.
+    pub const KEPT: usize = 32;
+
+    pub fn push(&mut self, revision: u64, closed: Vec<IVec2>, opened: bool) {
+        if self.0.len() >= Self::KEPT {
+            self.0.pop_front();
+        }
+        self.0.push_back((revision, closed, opened));
+    }
+
+    /// Forget the changes: every reader starts over.
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Tiles newly blocked since `since`, and whether any reopened; `None` when `since` is older
+    /// than the kept changes (re-plan everything). `revision` is the book's current one.
+    #[must_use]
+    pub fn since(&self, revision: u64, since: u64) -> Option<(Vec<IVec2>, bool)> {
+        if since == revision {
+            return Some((Vec::new(), false));
+        }
+        let first = self.0.front()?.0;
+        if since.wrapping_add(1) < first || since > revision {
+            return None;
+        }
+        let mut closed = Vec::new();
+        let mut opened = false;
+        for (_, c, o) in self.0.iter().filter(|f| f.0 > since) {
+            closed.extend_from_slice(c);
+            opened |= *o;
+        }
+        Some((closed, opened))
+    }
+}
+
 /// Per-tick tile keys (`t{x}_{z}`) where a corridor closed or the directory lost an edge (NAV-10).
 /// Written before [`super::routes::refresh_resource_flow_routes_system`], cleared after consume.
 #[derive(Resource, Default, Clone, Debug)]

@@ -112,7 +112,9 @@ fn tile_box_distance_m(p: Vec2, tile: IVec2) -> f32 {
 
 /// Grade a line through `nodes` (tile centres) to its full formation with side slopes.
 ///
-/// Between two nodes the bed runs straight from one node's ground height to the next. A tile
+/// Between two nodes the bed runs straight from one node's ground height to the next; a node in
+/// water or under a deck takes the height where its stretch comes ashore, so the approach is never
+/// cut down towards the lake or river bed (and flooded). A tile
 /// the formation overlaps is cut / filled to the bed at its nearest centreline point. Past the
 /// formation edge, `s` m out, the cut face rises `s / CUT_SLOPE_RUN` above the bed and the
 /// embankment falls `s / FILL_SLOPE_RUN` below it: ground above the cut face is cut down to it,
@@ -132,10 +134,18 @@ pub fn grade_corridor(
     let reach_tiles = (reach_m / TILE_M).ceil() as i32 + 1;
     for w in nodes.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let (Some(ha), Some(hb)) = (ground(a.floor().as_ivec2()), ground(b.floor().as_ivec2())) else {
+        let n = (a.distance(b) / SAMPLE_TILES).ceil().max(1.0) as usize;
+        // Height a stretch is graded from at its `from` end: there, or where it comes ashore.
+        let anchor = |from: Vec2, to: Vec2| {
+            (0..=n)
+                .map(|k| (from + (to - from) * (k as f32 / n as f32)).floor().as_ivec2())
+                .find(|t| !skip(*t))
+                .and_then(ground)
+                .or_else(|| ground(from.floor().as_ivec2()))
+        };
+        let (Some(ha), Some(hb)) = (anchor(a, b), anchor(b, a)) else {
             continue;
         };
-        let n = (a.distance(b) / SAMPLE_TILES).ceil().max(1.0) as usize;
         for k in 0..=n {
             let t = k as f32 / n as f32;
             let p = a + (b - a) * t;
@@ -281,6 +291,18 @@ mod tests {
 
     fn at(cells: &[GradedCell], x: i32, z: i32) -> Option<GradedCell> {
         cells.iter().copied().find(|c| c.tile == IVec2::new(x, z))
+    }
+
+    /// A node out in a lake must not drag the bed down to the lake floor: the bank it leaves was
+    /// cut below the water and flooded, road and trucks with it.
+    #[test]
+    fn the_approach_to_a_crossing_is_not_cut_towards_the_lake_bed() {
+        let ground = |t: IVec2| Some(if t.x <= 10 { 97.0 } else { 100.0 });
+        let skip = |t: IVec2| t.x <= 10;
+        for nodes in [line(), [line()[1], line()[0]]] {
+            let cells = grade_corridor(&nodes, PAVED, &ground, &skip);
+            assert!(cells.is_empty(), "flat bank stays as it is: {cells:?}");
+        }
     }
 
     #[test]

@@ -282,6 +282,36 @@ fn managed_road_suffix_exact_key_and_local_distance_preserve_ledger() {
     assert_eq!(loaded.stock.get(SITE, &cement()).inbound, 0);
 }
 
+/// A flood ruins a loaded truck with its cargo, and the order replaces the load; a truck that only
+/// got wet keeps its damage across a save and is repaired where it parks.
+#[test]
+fn a_flood_takes_a_truck_with_its_load_and_wears_the_others() {
+    use super::persistence::{LOGISTICS_ORDERS_SAVE_SCHEMA, logistics_orders_save_from_ron, logistics_orders_save_to_ron};
+    use super::vehicle_flood::{FloodEffect, REPAIR_S};
+    let (mut sim, distance) = world();
+    let (lost, wet) = (truck(&mut sim, OwnerId::PLAYER, 10), truck(&mut sim, OwnerId::PLAYER, 10));
+    stock(&mut sim, DEPOT, cement(), 30);
+    let order = run(&mut sim, cement(), SITE, 20);
+    step(&mut sim, &distance, 6);
+    assert!(sim.vehicles[&lost].phase.is_loaded() && sim.vehicles[&wet].phase.is_loaded());
+    sim.apply_vehicle_flood(&[(lost, FloodEffect::Swept), (wet, FloodEffect::Wear(0.05))], 10.0);
+    assert!(!sim.vehicles.contains_key(&lost));
+    assert_eq!((sim.vehicles_lost_to_flood, sim.cargo_lost_to_flood), (1, 10));
+    assert_eq!(sim.stock.get(SITE, &cement()).inbound, 10, "only the load still on its way");
+
+    let save = LogisticsOrdersSave { schema_version: LOGISTICS_ORDERS_SAVE_SCHEMA, sim, sites: vec![] };
+    let mut sim = logistics_orders_save_from_ron(&logistics_orders_save_to_ron(&save).unwrap()).unwrap().sim;
+    assert!((sim.vehicle_flood_wear[&wet] - 0.5).abs() < 1e-6, "damage is saved");
+    sim.apply_vehicle_flood(&[], 1.0);
+    assert!((sim.vehicle_flood_wear[&wet] - 0.5).abs() < 1e-6, "no repair out on the road");
+
+    run_until_done(&mut sim, &distance, order, 400);
+    assert_eq!(sim.stock.get(SITE, &cement()).on_hand, 20, "the lost load is sent again");
+    assert!(sim.vehicles[&wet].is_free());
+    sim.apply_vehicle_flood(&[], REPAIR_S);
+    assert!(sim.vehicle_flood_wear.is_empty(), "repaired while parked");
+}
+
 #[test]
 fn managed_road_legacy_unknown_hold_is_atomic_and_conserves_claims() {
     use super::persistence::{LOGISTICS_ORDERS_SAVE_SCHEMA, logistics_orders_save_from_ron, logistics_orders_save_to_ron};
@@ -314,7 +344,7 @@ fn managed_road_legacy_unknown_hold_is_atomic_and_conserves_claims() {
     registry.travel.positions.insert(SITE, [100.0, 0.0]);
     assert!(super::stuck_watchdog::vehicle_trip_position_m(&before, None, &registry).is_none());
     assert!(super::vehicle_fire::travel_xz(&before, &registry).is_none());
-    assert!(!res.sim.recall_vehicle_home(vehicle));
+    assert!(!res.sim.release_stuck_trip(vehicle));
     assert!(!res.sim.retime_trip(vehicle, 5));
     assert!(matches!(res.sim.apply(LogisticsOrderCommand::Cancel { order }), CommandOutcome::Rejected(_)));
     res.sim.apply_vehicle_fire_hits(&[(vehicle, 1.0)], 1.0);
@@ -1357,7 +1387,8 @@ mod app {
         let row = snap.one_off_runs().next().expect("run row");
         assert_eq!(row.vehicles, 4, "all four freight trucks dispatched");
         assert_eq!(row.trips_planned, 12);
-        advance_secs(&mut app, 600);
+        // No road between them: 240 m each way at the off-road crawl.
+        advance_secs(&mut app, 1200);
         let snap = &app.world().resource::<LogisticsOrdersSnapshotRes>().0;
         let row = snap.one_off_runs().next().expect("run row kept for review");
         assert_eq!(row.status, OrderStatus::Completed);
@@ -1562,7 +1593,8 @@ mod app {
         for c in advice.commands {
             send(&mut app, c);
         }
-        advance_secs(&mut app, 900);
+        // No road to the site: 400 m each way at the off-road crawl.
+        advance_secs(&mut app, 2000);
         let m = app.world().get::<SiteResourceManifest>(site).unwrap();
         assert_eq!(
             (m.delivered_concrete, m.delivered_steel, m.delivered_fuel, m.delivered_machinery),
@@ -1952,7 +1984,8 @@ fn rd7_a_yard_builds_a_train_from_its_stock() {
 }
 
 /// Stuck-truck ladder, top rungs: a retimed trip keeps its driven share; a recalled truck drops
-/// its haul back at the source, goes home idle, and the order re-issues the trip and completes.
+/// its haul back at the source, stands where it is (no jump home), and the order re-issues the
+/// trip and completes.
 #[test]
 fn stuck_truck_retime_keeps_progress_and_recall_releases_the_trip() {
     let (mut sim, d) = world();
@@ -1978,12 +2011,14 @@ fn stuck_truck_retime_keeps_progress_and_recall_releases_the_trip() {
     assert!((l2.fraction() - f).abs() < 0.02, "share kept: {f} -> {}", l2.fraction());
     assert_eq!(sim.stock.get(DEPOT, &cement()).on_hand, 30, "20 on board");
 
-    assert!(sim.recall_vehicle_home(vid));
+    // Depot elsewhere: giving the trip up must not move the truck there.
+    sim.vehicles.get_mut(&vid).unwrap().home = FRONT;
+    assert!(sim.release_stuck_trip(vid));
     let v = &sim.vehicles[&vid];
-    assert!(v.is_free() && v.at == v.home, "home and idle: {:?} at {:?}", v.phase, v.at);
+    assert!(v.is_free() && v.at == DEPOT, "idle where it stood: {:?} at {:?}", v.phase, v.at);
     assert_eq!(sim.stock.get(DEPOT, &cement()).on_hand, 50, "cargo back at the source");
     assert_eq!(sim.stock.get(FRONT, &cement()).inbound, 0);
-    assert!(!sim.recall_vehicle_home(vid), "nothing left to release");
+    assert!(!sim.release_stuck_trip(vid), "nothing left to release");
     // The order is not lost: it re-issues the trip and delivers.
     run_until_done(&mut sim, &d, id, 200);
     assert_eq!(sim.stock.get(FRONT, &cement()).on_hand, 20);
@@ -2984,4 +3019,266 @@ fn managed_road_two_reroutes_and_a_reload_keep_exact_pose_distance_and_ledger() 
     assert_eq!(sim.stock.get(SITE, &cement()).on_hand, 10);
     assert_eq!(sim.stock.get(SITE, &cement()).inbound, 0);
     assert_eq!(sim.stock.get(DEPOT, &cement()).reserved_out, 0);
+}
+
+/// One delivery to SITE, then nothing more to do: the truck stands idle there.
+fn truck_out_of_work(sim: &mut LogisticsOrderSim, d: &Distances) -> VehicleId {
+    let vid = truck(sim, OwnerId(0), 10);
+    ok(sim.apply(LogisticsOrderCommand::SetStock { site: DEPOT, cargo: CargoKind::new("cement"), on_hand: 10 }));
+    ok(sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+        owner: OwnerId(0),
+        source: DEPOT,
+        sink: SITE,
+        cargo: CargoKind::new("cement"),
+        quantity: 10,
+        priority: Priority::Normal,
+        vehicle_cap: None,
+    }));
+    for _ in 0..40 {
+        sim.tick(d);
+        if sim.vehicles[&vid].at == SITE && sim.vehicles[&vid].phase == VehiclePhase::Idle {
+            return vid;
+        }
+    }
+    panic!("not delivered: {:?}", sim.vehicles[&vid]);
+}
+
+#[test]
+fn a_truck_without_work_drives_home_and_never_piles_up_where_it_unloaded() {
+    let (mut sim, d) = world();
+    let vid = truck_out_of_work(&mut sim, &d);
+    let wait = sim.config.idle_return_ticks;
+    for _ in 0..wait - 2 {
+        sim.tick(&d);
+        assert_eq!(sim.vehicles[&vid].phase, VehiclePhase::Idle, "it waits a while for the next job");
+    }
+    for _ in 0..3 {
+        sim.tick(&d);
+    }
+    assert!(matches!(sim.vehicles[&vid].phase, VehiclePhase::Returning(_)));
+    assert!(sim.vehicles[&vid].is_free(), "still there for a new job");
+    for _ in 0..12 {
+        sim.tick(&d);
+    }
+    assert_eq!((sim.vehicles[&vid].at, sim.vehicles[&vid].phase), (DEPOT, VehiclePhase::Idle));
+    for _ in 0..wait * 3 {
+        sim.tick(&d);
+        assert_eq!(sim.vehicles[&vid].phase, VehiclePhase::Idle, "home is home");
+    }
+}
+
+#[test]
+fn a_truck_on_its_way_home_takes_a_new_job() {
+    let (mut sim, d) = world();
+    let vid = truck_out_of_work(&mut sim, &d);
+    while !matches!(sim.vehicles[&vid].phase, VehiclePhase::Returning(_)) {
+        sim.tick(&d);
+    }
+    ok(sim.apply(LogisticsOrderCommand::SetStock { site: FRONT, cargo: CargoKind::new("cement"), on_hand: 10 }));
+    ok(sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+        owner: OwnerId(0),
+        source: FRONT,
+        sink: SITE,
+        cargo: CargoKind::new("cement"),
+        quantity: 10,
+        priority: Priority::Normal,
+        vehicle_cap: None,
+    }));
+    sim.tick(&d);
+    assert!(matches!(sim.vehicles[&vid].phase, VehiclePhase::ToPickup(_)));
+    for _ in 0..60 {
+        sim.tick(&d);
+    }
+    assert_eq!(sim.stock.get(SITE, &CargoKind::new("cement")).on_hand, 20);
+}
+
+#[test]
+fn a_truck_cut_off_from_home_waits_and_leaves_once_the_road_is_open() {
+    let (mut sim, d) = world();
+    let vid = truck_out_of_work(&mut sim, &d);
+    let cut = Distances::default();
+    for _ in 0..sim.config.idle_return_ticks * 3 {
+        sim.tick(&cut);
+        assert_eq!((sim.vehicles[&vid].at, sim.vehicles[&vid].phase), (SITE, VehiclePhase::Idle));
+    }
+    for _ in 0..sim.config.idle_return_ticks + 15 {
+        sim.tick(&d);
+    }
+    assert_eq!(sim.vehicles[&vid].at, DEPOT);
+}
+
+/// On a planned road the truck drives every metre home, and a job on the way starts where it is.
+#[test]
+fn a_returning_truck_follows_the_road_and_turns_off_without_a_jump() {
+    use crate::economy::logistics::routes::{RoadSpan, TruckRoute};
+    use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY as TM;
+    use bevy::math::Vec2;
+    let (mut sim, d) = world();
+    let vid = truck_out_of_work(&mut sim, &d);
+    let at = |x: f32, y: f32| Vec2::new(x, y);
+    let place = |id: SiteId| match id {
+        DEPOT => at(0.0, 0.0),
+        SITE => at(40.0, 0.0),
+        _ => at(40.0, 40.0),
+    };
+    let mut base = SiteDistanceTravel::default();
+    let mut book = SiteLegRouteBook::default();
+    for a in [DEPOT, SITE, FRONT] {
+        base.positions.insert(a, (place(a) * TM).to_array());
+        for b in [DEPOT, SITE, FRONT].into_iter().filter(|b| *b != a) {
+            let points = vec![place(a), place(b)];
+            let provenance = vec![RoadSpan::Offroad { from: points[0].to_array(), to: points[1].to_array() }];
+            let route = TruckRoute { points, caps_mps: vec![10.0], provenance };
+            book.legs.insert((a, b), PlannedLeg { route, version: 1, ..PlannedLeg::unreachable(1, 0, 0) });
+        }
+    }
+    let rail = SiteRailLegBook::default();
+    let travel = RoutedTravel { base: &base, legs: Some(&book), offroad_mps: 5.0, rail: &rail };
+    let mut last: Option<[f32; 2]> = None;
+    let mut driven = 0;
+    for _ in 0..sim.config.idle_return_ticks + 30 {
+        sim.tick(&travel);
+        if let Some(trip) = &sim.vehicles[&vid].road_trip {
+            let p = trip.confirmed_pose_m();
+            if let Some(l) = last {
+                assert!((p[0] - l[0]).hypot(p[1] - l[1]) <= 10.0 + 1e-2, "jumped {l:?} -> {p:?}");
+            }
+            last = Some(p);
+            driven += 1;
+        }
+    }
+    assert!(driven > 20 && matches!(sim.vehicles[&vid].phase, VehiclePhase::Returning(_)));
+    ok(sim.apply(LogisticsOrderCommand::SetStock { site: FRONT, cargo: CargoKind::new("cement"), on_hand: 10 }));
+    ok(sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+        owner: OwnerId(0),
+        source: FRONT,
+        sink: DEPOT,
+        cargo: CargoKind::new("cement"),
+        quantity: 10,
+        priority: Priority::Normal,
+        vehicle_cap: None,
+    }));
+    sim.tick(&travel);
+    let v = &sim.vehicles[&vid];
+    assert!(matches!(v.phase, VehiclePhase::ToPickup(_)));
+    let (p, l) = (v.road_trip.as_ref().expect("on the road").confirmed_pose_m(), last.unwrap());
+    assert!((p[0] - l[0]).hypot(p[1] - l[1]) <= 10.0 + 1e-2, "jumped {l:?} -> {p:?}");
+}
+
+/// The road ahead is lost for good: a loaded truck brings its load back, an empty one drives home.
+/// Neither jumps, and nothing counts as delivered.
+#[test]
+fn a_truck_with_no_way_on_turns_back() {
+    use super::stuck_watchdog::{truck_stuck_watchdog_system, TruckStuckBook, TruckStuckTuning};
+    use super::travel::LegReplanRequests;
+    use bevy::math::IVec2;
+    use bevy::prelude::{IntoScheduleConfigs, Update};
+
+    for loaded in [true, false] {
+        let (mut app, vehicle, order) = provenance_app();
+        app.init_resource::<TruckStuckBook>()
+            .init_resource::<TruckStuckTuning>()
+            .init_resource::<LegReplanRequests>()
+            .add_systems(Update, truck_stuck_watchdog_system.after(super::plugin::step_logistics_orders_system));
+        app.insert_resource(road_directory(&ORIGINAL_ROADS));
+        if !loaded {
+            // The job starts at the far end: the truck sets off empty.
+            let mut res = app.world_mut().resource_mut::<super::plugin::LogisticsOrderSimRes>();
+            ok(res.sim.apply(LogisticsOrderCommand::Cancel { order }));
+            ok(res.sim.apply(LogisticsOrderCommand::SetStock { site: SITE, cargo: cement(), on_hand: 10 }));
+            ok(res.sim.apply(LogisticsOrderCommand::CreateOneOffRun {
+                owner: OwnerId::PLAYER, source: SITE, sink: DEPOT, cargo: cement(), quantity: 10,
+                priority: Priority::Normal, vehicle_cap: None,
+            }));
+        }
+        drive_to_edge_two(&mut app, vehicle);
+        app.insert_resource(road_directory(&ORIGINAL_ROADS[..2]));
+        for y in 0..20 { set_provenance_wall(&mut app, IVec2::new(19, y), true); }
+        let mut last: Option<[f32; 2]> = None;
+        for _ in 0..600 {
+            provenance_frame(&mut app);
+            if let Some(trip) = &provenance_sim(&app).vehicles[&vehicle].road_trip {
+                let p = trip.confirmed_pose_m();
+                if let Some(l) = last {
+                    assert!((p[0] - l[0]).hypot(p[1] - l[1]) <= 60.0, "jumped {l:?} -> {p:?}");
+                }
+                last = Some(p);
+            }
+        }
+        let sim = provenance_sim(&app);
+        let v = &sim.vehicles[&vehicle];
+        assert_eq!((v.at, v.phase, v.assignment.is_none()), (DEPOT, VehiclePhase::Idle, true), "loaded {loaded}");
+        let (depot, site) = (sim.stock.get(DEPOT, &cement()), sim.stock.get(SITE, &cement()));
+        assert_eq!((depot.on_hand, depot.inbound, depot.reserved_out), (10, 0, 0), "loaded {loaded}");
+        assert_eq!((site.on_hand, site.inbound, site.reserved_out), (if loaded { 0 } else { 10 }, 0, 0));
+        for o in sim.orders.values().filter(|o| !o.status.is_terminal()) {
+            assert_eq!((o.stats.delivered, o.stats.in_flight, o.stats.trips_in_flight), (0, 0, 0));
+            assert_eq!(o.status, OrderStatus::Waiting(WaitReason::Unreachable));
+        }
+        assert!(app.world().resource::<TruckStuckBook>().recalls >= 1);
+    }
+}
+
+/// Water edges move walls on most steps. A truck with no way on must not search the whole map
+/// each time, and still leaves soon after a way opens.
+#[test]
+fn a_cut_off_truck_does_not_search_the_map_on_every_wave() {
+    use super::suffix::{NoWay, SuffixFailure};
+    use bevy::math::IVec2;
+
+    let (mut app, vehicle, order) = provenance_app();
+    app.insert_resource(road_directory(&ORIGINAL_ROADS));
+    drive_to_edge_two(&mut app, vehicle);
+    app.insert_resource(road_directory(&ORIGINAL_ROADS[..2]));
+    for y in 0..20 { set_provenance_wall(&mut app, IVec2::new(19, y), true); }
+    for _ in 0..5 { provenance_frame(&mut app); }
+    let before = app.world().resource::<SiteLegRouteBook>().suffix_searches;
+    for k in 0..NoWay::RETRY_STEPS * 3 {
+        set_provenance_wall(&mut app, IVec2::new(38, 2), k % 2 == 0);
+        provenance_frame(&mut app);
+        let trip = provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().unwrap();
+        assert_eq!(trip.hold_reason, Some(SuffixFailure::NoRoute));
+    }
+    let searches = app.world().resource::<SiteLegRouteBook>().suffix_searches - before;
+    assert!((1..=4).contains(&searches), "{searches} searches in {} steps", NoWay::RETRY_STEPS * 3);
+
+    // One wave opens the way, then the water is still: the put-off search must still happen.
+    for y in 0..20 { set_provenance_wall(&mut app, IVec2::new(19, y), false); }
+    let mut waited = 0;
+    while provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(|t| t.is_held()) {
+        provenance_frame(&mut app);
+        waited += 1;
+        assert!(waited <= NoWay::RETRY_STEPS + 5, "still standing after the way opened");
+    }
+    for _ in 0..300 { provenance_frame(&mut app); }
+    assert_eq!(provenance_sim(&app).orders[&order].stats.delivered, 10);
+}
+
+/// Every cave-in or cleared ruin on the map re-planned every truck route.
+#[test]
+fn rubble_re_plans_only_the_routes_it_lands_on() {
+    use crate::construction::ruin::RuinBook;
+    use crate::economy::logistics::debris_block::{publish_ruin_route_blocks_system, DebrisRouteBlockBook};
+    use bevy::math::IVec2;
+    use bevy::prelude::*;
+
+    let (mut app, vehicle, _) = provenance_app();
+    app.insert_resource(road_directory(&ORIGINAL_ROADS))
+        .init_resource::<RuinBook>()
+        .init_resource::<DebrisRouteBlockBook>()
+        .add_systems(PreUpdate, publish_ruin_route_blocks_system);
+    drive_to_edge_two(&mut app, vehicle);
+    let version = |app: &App| app.world().resource::<SiteLegRouteBook>().legs[&(DEPOT, SITE)].version;
+    let ruin = |app: &mut App, tile: IVec2| {
+        let mut book = app.world_mut().resource_mut::<RuinBook>();
+        book.tiles.insert(tile, Entity::PLACEHOLDER);
+        book.revision += 1;
+        provenance_frame(app);
+    };
+    let planned = version(&app);
+    for x in 0..10 { ruin(&mut app, IVec2::new(x, 18)); }
+    assert_eq!(version(&app), planned, "rubble elsewhere");
+    ruin(&mut app, IVec2::new(22, 10));
+    provenance_frame(&mut app);
+    assert_ne!(version(&app), planned, "rubble on the road");
 }

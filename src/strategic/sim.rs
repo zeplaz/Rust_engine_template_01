@@ -320,8 +320,21 @@ fn refresh_settlement_socio_signals(
     }
 }
 
-/// Frames between runs of [`strategic_fields_coupling_tick`].
-const COUPLING_EVERY_N_FRAMES: u32 = 3;
+/// Where [`strategic_fields_coupling_tick`] is on its way round the map, and the sums so far.
+#[derive(Default)]
+struct CouplingPass {
+    round: crate::systems::map_round::MapRound<IVec2>,
+    global_refresh: bool,
+    sums: CouplingSums,
+}
+
+#[derive(Default)]
+struct CouplingSums {
+    congestion: f32,
+    cells: f32,
+    threat: [f32; MAX_STRATEGIC_FACTION_SLOTS],
+    logistics: [f32; MAX_STRATEGIC_FACTION_SLOTS],
+}
 
 /// **strategic_overlay** + **logistics_ai** + **operational** — overlay coupling and theater aggregates.
 /// [`strategic_city_planning_hints_tick`] fills [`CityPlanningHints`] from read-only overlay passes (avoids conflicting `Query`s).
@@ -342,53 +355,39 @@ fn strategic_fields_coupling_tick(
     caps: Query<&ResourceStorageCapacity>,
     producers: Query<&ResourceProducer>,
     production_manifest: Option<Res<crate::systems::production::ProductionManifest>>,
-    mut frames_since_run: Local<Option<u32>>,
+    mut pass: Local<CouplingPass>,
 ) {
-    // The pass is O(all overlay cells) and its outputs (derived mobility/stability, sensor decay, theater
-    // means) move on a timescale of seconds, so it runs every `COUPLING_EVERY_N_FRAMES` frames (first call
-    // immediately). The per-frame sensor-confidence decay is compounded over the skipped frames so the
-    // per-second decay rate is unchanged.
-    let elapsed = match *frames_since_run {
-        None => 1,
-        Some(n) if n + 1 >= COUPLING_EVERY_N_FRAMES => n + 1,
-        Some(n) => {
-            *frames_since_run = Some(n + 1);
-            return;
-        }
-    };
-    *frames_since_run = Some(0);
-    let decay_steps = elapsed as i32;
-    scratch.frame_counter = scratch.frame_counter.wrapping_add(1);
-    let global_refresh = scratch.dormant_global_refresh();
-    let dirty_snapshot: std::collections::HashSet<IVec2> = scratch.dirty_chunks.clone();
+    // The outputs (derived mobility/stability, sensor decay, theater means) move on a timescale of
+    // seconds, so each frame works through some of the chunks (the first call through all of them) and
+    // the means are published when the way round is complete. The per-frame sensor-confidence decay is
+    // compounded over the frames since a chunk's last visit, so the per-second decay rate is unchanged.
+    let pass = &mut *pass;
+    let chunk_count = overlays.iter().len();
+    let cells_per_chunk = overlays.iter().next().map_or(1, |(.., o)| o.len_cells());
+    let turn = pass.round.turn(1.0, chunk_count, cells_per_chunk);
+    if turn.start == 0 {
+        scratch.frame_counter = scratch.frame_counter.wrapping_add(1);
+        pass.global_refresh = scratch.dormant_global_refresh();
+        pass.sums = CouplingSums::default();
+    }
 
-    let mut cong_acc = 0.0f32;
-    let mut cong_n = 0.0f32;
-    let mut ncells = 0.0f32;
-
-    let mut threat_acc = [0.0f32; MAX_STRATEGIC_FACTION_SLOTS];
-    let mut logi_acc = [0.0f32; MAX_STRATEGIC_FACTION_SLOTS];
-
-    for (chunk, lod_opt, weather, mut o) in overlays.iter_mut() {
+    for (chunk, lod_opt, weather, mut o) in overlays.iter_mut().skip(turn.start).take(turn.len()) {
+        let decay_steps = pass.round.elapsed(chunk.coord, 1.0) as i32;
+        let dirty = scratch.dirty_chunks.remove(&chunk.coord);
         let lod = lod_opt.copied().unwrap_or(ChunkSimLod::Normal);
-        let skip_cell_writes = matches!(lod, ChunkSimLod::Dormant)
-            && !dirty_snapshot.contains(&chunk.coord)
-            && !global_refresh;
+        let skip_cell_writes = matches!(lod, ChunkSimLod::Dormant) && !dirty && !pass.global_refresh;
         let sensor_weather =
             chunk_sensor_weather_factor(weather, sense_field.as_deref(), chunk.coord);
+        // W4: mud/snow from chunk weather raises off-road cost (same coupling writer).
+        let mud = weather.map_or(0.0, |w| w.soil_moisture.clamp(0.0, 1.0));
+        let snow = weather.map_or(0.0, |w| w.snow_depth.clamp(0.0, 1.0));
+        let o = &mut *o;
 
         for i in 0..o.len_cells() {
             let t = o.logistics_throughput.get(i).copied().unwrap_or(0.0);
             let rc = o.routing_congestion.get(i).copied().unwrap_or(0.0);
             let ew = o.ew_denial.get(i).copied().unwrap_or(0.0);
             if !skip_cell_writes {
-                // W4: mud/snow from chunk weather raises off-road cost (same coupling writer).
-                let mud = weather
-                    .map(|w| w.soil_moisture.clamp(0.0, 1.0))
-                    .unwrap_or(0.0);
-                let snow = weather
-                    .map(|w| w.snow_depth.clamp(0.0, 1.0))
-                    .unwrap_or(0.0);
                 o.mobility_cost[i] =
                     (1.0 - t.clamp(0.0, 1.0) + 0.28 * rc + 0.35 * mud + 0.20 * snow).clamp(0.0, 1.0);
                 if i < o.civilian_stability.len() {
@@ -396,27 +395,30 @@ fn strategic_fields_coupling_tick(
                     o.civilian_stability[i] =
                         (0.65 * (1.0 - th0) + 0.35 * (1.0 - ew)).clamp(0.0, 1.0);
                 }
-                if i < o.recon_confidence.len() {
-                    for slot in 0..MAX_STRATEGIC_FACTION_SLOTS {
-                        let base = o.recon_confidence[i][slot];
-                        let step = (1.0 - ew * 0.65) * sensor_weather;
-                        o.recon_confidence[i][slot] = (base * step.powi(decay_steps)).clamp(0.0, 1.0);
+                if let Some(recon) = o.recon_confidence.get_mut(i) {
+                    let kept = ((1.0 - ew * 0.65) * sensor_weather).powi(decay_steps);
+                    for r in recon {
+                        *r = (*r * kept).clamp(0.0, 1.0);
                     }
                 }
             }
-            cong_acc += 1.0 - t.min(1.0);
-            cong_n += 1.0;
-            ncells += 1.0;
-            for s in 0..MAX_STRATEGIC_FACTION_SLOTS {
-                threat_acc[s] += o.threat[i][s];
-                logi_acc[s] += o.logistics_strength[i][s];
+            pass.sums.congestion += 1.0 - t.min(1.0);
+            pass.sums.cells += 1.0;
+            for (sum, v) in pass.sums.threat.iter_mut().zip(&o.threat[i]) {
+                *sum += v;
+            }
+            for (sum, v) in pass.sums.logistics.iter_mut().zip(&o.logistics_strength[i]) {
+                *sum += v;
             }
         }
     }
+    if turn.end < chunk_count {
+        return;
+    }
+    let CouplingSums { congestion: cong_acc, cells: ncells, threat: threat_acc, logistics: logi_acc } =
+        std::mem::take(&mut pass.sums);
 
-    scratch.dirty_chunks.clear();
-
-    logistics_ai.congestion_proxy = if cong_n > 0.0 { cong_acc / cong_n } else { 0.0 };
+    logistics_ai.congestion_proxy = if ncells > 0.0 { cong_acc / ncells } else { 0.0 };
     logistics_ai.mean_edge_damage = transport_mean_damage(&transport_fields);
 
     let mut sum_amt = 0.0f32;

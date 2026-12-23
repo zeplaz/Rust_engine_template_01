@@ -17,6 +17,7 @@ pub mod persistence;
 pub mod personnel_source;
 pub mod plant_demand;
 pub mod plugin;
+pub mod road_queue;
 pub mod sim;
 pub mod stuck_watchdog;
 pub mod suffix;
@@ -26,6 +27,7 @@ pub mod travel;
 pub mod haul_amplify;
 pub mod vehicle_blast;
 pub mod vehicle_fire;
+pub mod vehicle_flood;
 pub mod weather_haul;
 
 #[cfg(test)]

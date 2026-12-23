@@ -13,6 +13,13 @@ import statistics
 import sys
 from pathlib import Path
 
+# Windows consoles (cp1252) cannot print "→": replace, never crash a run.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 _REPO = Path(__file__).resolve().parents[2]
 _DEFAULT_DUMP = _REPO / "debug_runs" / "sim_run_dump.json"
 _DEFAULT_MATRIX = Path(__file__).resolve().parent / "expected" / "matrix_v1.json"

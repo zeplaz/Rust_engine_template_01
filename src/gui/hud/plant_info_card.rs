@@ -404,11 +404,10 @@ fn hazard_lines(
         let mut count = 0;
         let mut peak = 0.0_f32;
         for tile in tiles {
-            if let Some(&depth) = book.depth_by_tile.get(&(tile.x, tile.y)) {
-                if depth > FLOOD_ROUTE_DEPTH_M {
-                    count += 1;
-                    peak = peak.max(depth);
-                }
+            let depth = book.depth_at(tile.x, tile.y);
+            if depth > FLOOD_ROUTE_DEPTH_M {
+                count += 1;
+                peak = peak.max(depth);
             }
         }
         if count > 0 {
@@ -484,14 +483,14 @@ mod tests {
 
     #[test]
     fn hazards_are_independent_and_scoped_to_the_site() {
-        let mut book = FloodSiteReadinessBook::default();
-        book.depth_by_tile.insert((9, 9), 8.0);
-        book.depth_by_tile.insert((0, 0), FLOOD_ROUTE_DEPTH_M);
+        let mut book = FloodSiteReadinessBook::dry(IVec2::ZERO, 10, 10);
+        book.set(99, 8.0);
+        book.set(0, FLOOD_ROUTE_DEPTH_M);
         let mut fire = SiteFireState::default();
         let tiles = [IVec2::ZERO, IVec2::X];
         assert!(hazard_lines(Some(&fire), Some(&book), &tiles).is_empty());
         fire.integrity = 0.75;
-        book.depth_by_tile.insert((1, 0), 1.25);
+        book.set(1, 1.25);
         let lines = hazard_lines(Some(&fire), Some(&book), &tiles);
         assert!(lines[0].contains("75%"));
         assert!(lines[1].contains("1/2") && lines[1].contains("1.25 m"));

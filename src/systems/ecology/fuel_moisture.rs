@@ -123,7 +123,9 @@ pub(crate) fn cell_fuel_moisture_tick(
         &ChunkCellStand,
         Option<&ChunkWeather>,
         &mut ChunkCellFuelMoisture,
+        Entity,
     )>,
+    mut round: Local<crate::systems::map_round::MapRound<Entity>>,
 ) {
     let _perf = crate::render::PerfScope::new("upd_eco_cell_fuel_moisture_tick");
     if !ctrl.should_tick() {
@@ -137,11 +139,15 @@ pub(crate) fn cell_fuel_moisture_tick(
     if dt <= 0.0 {
         return;
     }
-    let a_fine = timelag_alpha(dt, TIMELAG_FINE_H);
-    let a_ten = timelag_alpha(dt, TIMELAG_TEN_H);
-    let a_hundred = timelag_alpha(dt, TIMELAG_HUNDRED_H);
-    let a_thousand = timelag_alpha(dt, TIMELAG_THOUSAND_H);
-    for (matrix, stand, wx, mut fuel_m) in &mut q {
+    // Wood dries over hours: each frame takes some of the chunks, for the time since their last turn.
+    let cells = q.iter().next().map_or(1, |(_, stand, ..)| stand.kind.len());
+    let turn = round.turn(dt, q.iter().len(), cells);
+    for (matrix, stand, wx, mut fuel_m, chunk) in q.iter_mut().skip(turn.start).take(turn.len()) {
+        let dt = round.elapsed(chunk, dt);
+        let a_fine = timelag_alpha(dt, TIMELAG_FINE_H);
+        let a_ten = timelag_alpha(dt, TIMELAG_TEN_H);
+        let a_hundred = timelag_alpha(dt, TIMELAG_HUNDRED_H);
+        let a_thousand = timelag_alpha(dt, TIMELAG_THOUSAND_H);
         let n = stand.kind.len();
         if n == 0 {
             continue;

@@ -166,6 +166,8 @@ pub fn dump_logistics_legs_section(
             "reachable": book.legs.values().filter(|l| l.is_reachable()).count(),
             "unreachable": book.legs.values().filter(|l| !l.is_reachable()).count(),
             "plans_unreachable": book.plans_unreachable,
+            "suffix_searches": book.suffix_searches,
+            "suffix_searches_skipped": book.suffix_searches_skipped,
             "plans_hard": book.plans_hard,
             "plans_soft": book.plans_soft,
             "failed_plans_hist": failed_hist.into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect::<serde_json::Map<_, _>>(),

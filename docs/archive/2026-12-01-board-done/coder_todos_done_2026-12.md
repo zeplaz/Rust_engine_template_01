@@ -1705,3 +1705,18 @@ Every 0.05 of strength lost (`parts.hit_loss`) is one hit on a living member. A 
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib combat::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
+
+### [TEST-VOXEL-ENV] Isolate voxel configuration tests from parallel process environment changes
+- **Track:** C | **Wave:** 54 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/strategic/site/voxel_occupation.rs` | **Edit Scope:** `src/strategic/site/voxel_occupation.rs`
+- **Contract / Entry Points:** `src/strategic/site/voxel_occupation.rs` → `fn voxel_occupation_from_env_force_off(`
+- **Hard Constraints (Bevy 0.20):** Test-scoped fix, prefer pure parsing with injected values over process-global set/remove. Preserve production env behavior. No waits or new sim schedule.
+- **Acceptance & Verification Gate:** Default and force-off cases deterministically pass in full parallel suite; report no unrelated global env writes.
+- **Evidence 2026-12-22:** Full suffix run 3356 passed, 1 failed at voxel_occupation.rs:476 (derived_mirror_enabled unexpectedly true); paired tests mutate same env keys; serial pair passed 2/2.
+- **Done 2026-12-22:** Tests read injected values (`VoxelOccupationConfig::from_lookup`) and no longer touch the process environment. Default, force-off and per-key cases passed in all 18 stored full parallel library runs of that day (`debug_runs/live_1222/full_lib_*.log`). Play behaviour is unchanged, so the dam scene was not run for this card.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib voxel_occupation_from_env
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```

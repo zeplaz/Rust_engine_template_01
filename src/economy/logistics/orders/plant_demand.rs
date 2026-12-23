@@ -56,14 +56,24 @@ pub fn sync_plant_input_demands_system(
     mut book: ResMut<PlantDemandBook>,
     construction: Res<ConstructionDemandBook>,
     sim: Option<Res<LogisticsOrderSimRes>>,
-    plants: Query<(&LogisticsOrderSiteId, &LogisticsOrderSite, &ResourceFlowNode)>,
+    plants: Query<(&LogisticsOrderSiteId, &LogisticsOrderSite, &ResourceFlowNode, Option<&crate::construction::DamBody>)>,
     mut requests: MessageWriter<LogisticsOrderRequest>,
 ) {
     let ticks_per_minute = sim.as_ref().map_or(60, |s| s.sim.config.ticks_per_minute.max(1));
     let mut live: Vec<SiteId> = Vec::new();
-    for (sid, site, node) in &plants {
+    for (sid, site, node, dam) in &plants {
         // Still being built: the construction demands own this site's demand slots.
         if site.role != SiteRole::Plant || construction.published.contains_key(&sid.0) {
+            continue;
+        }
+        // A collapsed dam runs nothing: it takes back what it asked for.
+        if dam.is_some_and(|d| d.damage_stage.is_terminal()) {
+            for (tag, _) in book.published.remove(&sid.0).unwrap_or_default() {
+                requests.write(LogisticsOrderRequest(LogisticsOrderCommand::RetractDemand {
+                    site: sid.0,
+                    cargo: CargoKind::new(tag),
+                }));
+            }
             continue;
         }
         live.push(sid.0);
@@ -185,5 +195,52 @@ mod depot_market_tests {
         }
         assert_eq!(depot_draw_rate_per_min(Some(&reg), "Diesel"), 0);
         assert_eq!(depot_draw_rate_per_min(None, "Gasoline"), 0);
+    }
+}
+
+#[cfg(test)]
+mod collapsed_dam_tests {
+    use super::*;
+    use crate::construction::{DamBody, DestructibleDamageStage};
+    use crate::economy::resource_flow::ResourceRate;
+
+    /// A wrecked dam went on ordering water, and trucks went on bringing it.
+    #[test]
+    fn a_collapsed_dam_takes_back_its_orders() {
+        let mut app = App::new();
+        app.init_resource::<PlantDemandBook>()
+            .init_resource::<ConstructionDemandBook>()
+            .add_message::<LogisticsOrderRequest>()
+            .add_systems(Update, sync_plant_input_demands_system);
+        let dam = app
+            .world_mut()
+            .spawn((
+                LogisticsOrderSiteId(SiteId(7)),
+                LogisticsOrderSite {
+                    name: "dam".into(),
+                    owner: super::super::model::OwnerId(0),
+                    role: SiteRole::Plant,
+                    position_m: None,
+                },
+                ResourceFlowNode {
+                    catalog_id: "dam".into(),
+                    inventory: Default::default(),
+                    buffer_by_tag: Default::default(),
+                    throughput_limit: 1.0,
+                    production: Vec::new(),
+                    consumption: vec![ResourceRate { tag: "Water".into(), resource: None, rate_per_tick: 1.0 }],
+                    output_buffer_cap: crate::economy::resource_flow::OUTPUT_BUFFER_CAP,
+                },
+                DamBody::default(),
+            ))
+            .id();
+        let mut sent = |app: &mut App| -> Vec<LogisticsOrderCommand> {
+            app.update();
+            app.world_mut().resource_mut::<Messages<LogisticsOrderRequest>>().drain().map(|r| r.0).collect()
+        };
+        assert!(matches!(sent(&mut app)[..], [LogisticsOrderCommand::PublishDemand { site: SiteId(7), .. }]));
+        app.world_mut().get_mut::<DamBody>(dam).unwrap().damage_stage = DestructibleDamageStage::Collapsed;
+        assert!(matches!(sent(&mut app)[..], [LogisticsOrderCommand::RetractDemand { site: SiteId(7), .. }]));
+        assert!(sent(&mut app).is_empty(), "said once");
     }
 }

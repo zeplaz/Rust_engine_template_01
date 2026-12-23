@@ -19,6 +19,7 @@
 use super::dam_faces::{Pipe, NO_DONOR};
 use super::surface_water::{SurfaceWaterField, G_MPS2};
 use super::tiles::{WaterTileGrid, EDGE_DRY_M};
+use rayon::prelude::*;
 
 /// Reused per-sub-step buffers.
 #[derive(Clone, Debug, Default)]
@@ -66,6 +67,9 @@ pub fn wave_substeps(dx_m: f32, h_max_m: f32, dt_s: f32) -> u32 {
     let wave = WAVE_CFL * dx_m / (G_MPS2 * h_max_m.max(0.1)).sqrt();
     (dt_s / wave.max(1e-3)).ceil().clamp(1.0, 256.0) as u32
 }
+
+/// Active tiles below which a sub-step stays on the calling thread.
+const PARALLEL_MIN_TILES: usize = 48;
 
 /// Baseline surface fall (m per cell) below which an edge counts as standing water.
 const OUTFALL_MIN_DROP_M: f32 = 1.0e-4;
@@ -250,6 +254,12 @@ impl SurfaceWaterField {
         }
         let mut tg = std::mem::take(&mut self.tiles);
         let (nx, nz) = (tg.nx as usize, tg.nz as usize);
+        // The passes run per band (one row of tiles) on all cores: a band writes only its own rows and
+        // reads its neighbours' from the pass before, so the result does not depend on the threads.
+        // Few tiles are not worth handing out.
+        let edge = tg.edge as usize;
+        let band = edge * w;
+        let min_bands = if tg.active.len() < PARALLEL_MIN_TILES { usize::MAX } else { 1 };
 
         if self.qx_m3s.len() != n {
             self.qx_m3s = vec![0.0; n];
@@ -285,28 +295,40 @@ impl SurfaceWaterField {
                 }
             };
             // Pass 0: each face's state once per sub-step, over the active tiles plus a one-cell
-            // border (the upwind momentum term reads the faces just outside a tile).
-            for k in 0..tg.active.len() {
-                let t = tg.active[k] as usize;
-                let (x0, z0, x1, z1) = tg.tile_rect(t);
-                for z in z0.saturating_sub(1)..(z1 + 1).min(h) {
-                    for x in x0.saturating_sub(1)..(x1 + 1).min(w) {
-                        let i = z * w + x;
-                        if x + 1 < w {
-                            let (hf, de) = state(i, i + 1).unwrap_or((-1.0, 0.0));
-                            sc.hf_x[i] = hf;
-                            sc.de_x[i] = de;
-                            sc.n_x[i] = roughness(i, i + 1);
-                        }
-                        if z + 1 < h {
-                            let (hf, de) = state(i, i + w).unwrap_or((-1.0, 0.0));
-                            sc.hf_y[i] = hf;
-                            sc.de_y[i] = de;
-                            sc.n_y[i] = roughness(i, i + w);
+            // border (the upwind momentum term reads the faces just outside a tile). A band writes
+            // its own rows only, so it also does the border rows of the bands above and below.
+            let tg = &tg;
+            (sc.hf_x.par_chunks_mut(band), sc.de_x.par_chunks_mut(band), sc.n_x.par_chunks_mut(band))
+                .into_par_iter()
+                .zip((sc.hf_y.par_chunks_mut(band), sc.de_y.par_chunks_mut(band), sc.n_y.par_chunks_mut(band)))
+                .enumerate()
+                .with_min_len(min_bands)
+                .for_each(|(tz, ((hf_x, de_x, n_x), (hf_y, de_y, n_y)))| {
+                    let (b0, b1) = (tz * edge, ((tz + 1) * edge).min(h));
+                    for r in tz.saturating_sub(1)..(tz + 2).min(nz) {
+                        for &t in tg.active_row(r) {
+                            let (x0, z0, x1, z1) = tg.tile_rect(t as usize);
+                            for z in z0.saturating_sub(1).max(b0)..(z1 + 1).min(b1) {
+                                for x in x0.saturating_sub(1)..(x1 + 1).min(w) {
+                                    let i = z * w + x;
+                                    let o = i - b0 * w;
+                                    if x + 1 < w {
+                                        let (hf, de) = state(i, i + 1).unwrap_or((-1.0, 0.0));
+                                        hf_x[o] = hf;
+                                        de_x[o] = de;
+                                        n_x[o] = roughness(i, i + 1);
+                                    }
+                                    if z + 1 < h {
+                                        let (hf, de) = state(i, i + w).unwrap_or((-1.0, 0.0));
+                                        hf_y[o] = hf;
+                                        de_y[o] = de;
+                                        n_y[o] = roughness(i, i + w);
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-            }
+                });
             // Streamwise momentum flux q^2/h (per-width units) through face `a` (its state `hfa`).
             let momentum_flux = |hfa: &[f32], a: usize, q_total: f32| -> f32 {
                 let hk = hfa[a];
@@ -353,41 +375,58 @@ impl SurfaceWaterField {
                 let cap = FACE_SPEED_CAP * (G_MPS2 * depth[i].max(depth[j])).sqrt() * hf;
                 ((qw - dt * drive) / friction).clamp(-cap, cap) * dx
             };
-            for k in 0..tg.active.len() {
-                let t = tg.active[k] as usize;
-                let (x0, z0, x1, z1) = tg.tile_rect(t);
-                let (tx, tz) = (t % nx, t / nx);
-                let east_ok = tx + 1 < nx && tg.is_active(t + 1);
-                let north_ok = tz + 1 < nz && tg.is_active(t + nx);
-                let west_on = tx > 0 && tg.is_active(t - 1);
-                let south_on = tz > 0 && tg.is_active(t - nx);
-                for z in z0..z1 {
-                    for x in x0..x1 {
-                        let i = z * w + x;
-                        if x + 1 < w {
-                            sc.flux_x[i] = if x + 1 < x1 || east_ok {
-                                new_q(i, 1, &self.qx_m3s, &sc.hf_x, &sc.de_x, &sc.n_x, x > 0, x + 2 < w)
-                            } else {
-                                0.0
-                            };
-                        }
-                        if z + 1 < h {
-                            sc.flux_y[i] = if z + 1 < z1 || north_ok {
-                                new_q(i, w, &self.qy_m3s, &sc.hf_y, &sc.de_y, &sc.n_y, z > 0, z + 2 < h)
-                            } else {
-                                0.0
-                            };
-                        }
-                        // Faces owned by a sleeping neighbour tile carry nothing.
-                        if x == x0 && x > 0 && !west_on {
-                            sc.flux_x[i - 1] = 0.0;
-                        }
-                        if z == z0 && z > 0 && !south_on {
-                            sc.flux_y[i - w] = 0.0;
+            let (hf_x, de_x, n_x) = (&sc.hf_x, &sc.de_x, &sc.n_x);
+            let (hf_y, de_y, n_y) = (&sc.hf_y, &sc.de_y, &sc.n_y);
+            sc.flux_x
+                .par_chunks_mut(band)
+                .zip(sc.flux_y.par_chunks_mut(band))
+                .enumerate()
+                .with_min_len(min_bands)
+                .for_each(|(tz, (flux_x, flux_y))| {
+                    let b0 = tz * band;
+                    for &t in tg.active_row(tz) {
+                        let t = t as usize;
+                        let (x0, z0, x1, z1) = tg.tile_rect(t);
+                        let tx = t % nx;
+                        let east_ok = tx + 1 < nx && tg.is_active(t + 1);
+                        let north_ok = tz + 1 < nz && tg.is_active(t + nx);
+                        let west_on = tx > 0 && tg.is_active(t - 1);
+                        for z in z0..z1 {
+                            for x in x0..x1 {
+                                let i = z * w + x;
+                                if x + 1 < w {
+                                    flux_x[i - b0] = if x + 1 < x1 || east_ok {
+                                        new_q(i, 1, &self.qx_m3s, hf_x, de_x, n_x, x > 0, x + 2 < w)
+                                    } else {
+                                        0.0
+                                    };
+                                }
+                                if z + 1 < h {
+                                    flux_y[i - b0] = if z + 1 < z1 || north_ok {
+                                        new_q(i, w, &self.qy_m3s, hf_y, de_y, n_y, z > 0, z + 2 < h)
+                                    } else {
+                                        0.0
+                                    };
+                                }
+                                // Faces owned by a sleeping neighbour tile carry nothing.
+                                if x == x0 && x > 0 && !west_on {
+                                    flux_x[i - 1 - b0] = 0.0;
+                                }
+                            }
                         }
                     }
-                }
-            }
+                    // Same for a sleeping tile of this band below an active one of the next.
+                    if tz + 1 < nz {
+                        for &t in tg.active_row(tz + 1) {
+                            let t = t as usize;
+                            if !tg.is_active(t - nx) {
+                                let (x0, z0, x1, _) = tg.tile_rect(t);
+                                let row = (z0 - 1) * w - b0;
+                                flux_y[row + x0..row + x1].fill(0.0);
+                            }
+                        }
+                    }
+                });
         }
 
         // Dam faces: outlets, spillways and turbines pass water from the cell above the dam to the
@@ -401,55 +440,65 @@ impl SurfaceWaterField {
         }
 
         // Pass 2: outflow limiter — each cell can't give more than it holds.
-        for k in 0..tg.active.len() {
-            let (x0, z0, x1, z1) = tg.tile_rect(tg.active[k] as usize);
-            for z in z0..z1 {
-                for x in x0..x1 {
-                    let i = z * w + x;
-                    let mut out = sc.flux_x[i].max(0.0) + sc.flux_y[i].max(0.0) + sc.pipe_out[i];
-                    if x > 0 {
-                        out += (-sc.flux_x[i - 1]).max(0.0);
+        {
+            let (tg, flux_x, flux_y, pipe_out, depth) = (&tg, &sc.flux_x, &sc.flux_y, &sc.pipe_out, &self.depth_m);
+            sc.scale.par_chunks_mut(band).enumerate().with_min_len(min_bands).for_each(|(tz, scale)| {
+                for &t in tg.active_row(tz) {
+                    let (x0, z0, x1, z1) = tg.tile_rect(t as usize);
+                    for z in z0..z1 {
+                        for x in x0..x1 {
+                            let i = z * w + x;
+                            let mut out = flux_x[i].max(0.0) + flux_y[i].max(0.0) + pipe_out[i];
+                            if x > 0 {
+                                out += (-flux_x[i - 1]).max(0.0);
+                            }
+                            if z > 0 {
+                                out += (-flux_y[i - w]).max(0.0);
+                            }
+                            let vol = depth[i] * cell_a;
+                            let want = out * dt_s;
+                            scale[i - tz * band] = if want > vol && want > 0.0 { vol / want } else { 1.0 };
+                        }
                     }
-                    if z > 0 {
-                        out += (-sc.flux_y[i - w]).max(0.0);
-                    }
-                    let vol = self.depth_m[i] * cell_a;
-                    let want = out * dt_s;
-                    sc.scale[i] = if want > vol && want > 0.0 { vol / want } else { 1.0 };
                 }
-            }
+            });
         }
 
         // Pass 3: apply the limiter to the faces (donor's scale), track per-tile peak flux.
-        for k in 0..tg.active.len() {
-            let t = tg.active[k] as usize;
-            let (x0, z0, x1, z1) = tg.tile_rect(t);
-            let mut peak = 0.0_f32;
-            for z in z0..z1 {
-                for x in x0..x1 {
-                    let i = z * w + x;
-                    if x + 1 < w {
-                        let f = sc.flux_x[i];
-                        if f != 0.0 {
-                            let donor = if f >= 0.0 { i } else { i + 1 };
-                            let f = f * sc.scale[donor];
-                            sc.flux_x[i] = f;
-                            peak = peak.max(f.abs());
+        let peak_flux;
+        {
+            let mut max_flux = std::mem::take(&mut tg.max_flux);
+            let (tg, scale) = (&tg, &sc.scale);
+            (sc.flux_x.par_chunks_mut(band), sc.flux_y.par_chunks_mut(band), max_flux.par_chunks_mut(nx))
+                .into_par_iter()
+                .enumerate()
+                .with_min_len(min_bands)
+                .for_each(|(tz, (flux_x, flux_y, max_flux))| {
+                    for &t in tg.active_row(tz) {
+                        let t = t as usize;
+                        let (x0, z0, x1, z1) = tg.tile_rect(t);
+                        let mut peak = 0.0_f32;
+                        for z in z0..z1 {
+                            for x in x0..x1 {
+                                let i = z * w + x;
+                                for (on, stride, flux) in
+                                    [(x + 1 < w, 1, &mut *flux_x), (z + 1 < h, w, &mut *flux_y)]
+                                {
+                                    let f = flux[i - tz * band];
+                                    if on && f != 0.0 {
+                                        let f = f * scale[if f >= 0.0 { i } else { i + stride }];
+                                        flux[i - tz * band] = f;
+                                        peak = peak.max(f.abs());
+                                    }
+                                }
+                            }
                         }
+                        max_flux[t - tz * nx] = max_flux[t - tz * nx].max(peak);
                     }
-                    if z + 1 < h {
-                        let f = sc.flux_y[i];
-                        if f != 0.0 {
-                            let donor = if f >= 0.0 { i } else { i + w };
-                            let f = f * sc.scale[donor];
-                            sc.flux_y[i] = f;
-                            peak = peak.max(f.abs());
-                        }
-                    }
-                }
-            }
-            tg.max_flux[t] = tg.max_flux[t].max(peak);
+                });
+            peak_flux = max_flux;
         }
+        tg.max_flux = peak_flux;
 
         // The pipes take the donor's limiter too; flow over each crest is read off the final fluxes.
         for p in &mut sc.pipes {
@@ -462,67 +511,96 @@ impl SurfaceWaterField {
 
         // Pass 4: divergence + boundaries, depth updated in place (a cell reads only its own old
         // depth and the already-final face fluxes).
-        let mut applied = 0.0_f64;
-        for k in 0..tg.active.len() {
-            let t = tg.active[k] as usize;
-            let (x0, z0, x1, z1) = tg.tile_rect(t);
-            let mut peak_rate = 0.0_f32;
-            for z in z0..z1 {
-                for x in x0..x1 {
-                    let i = z * w + x;
-                    let mut div = sc.flux_x[i] + sc.flux_y[i];
-                    if x > 0 {
-                        div -= sc.flux_x[i - 1];
-                    }
-                    if z > 0 {
-                        div -= sc.flux_y[i - w];
-                    }
-                    let mut dvol = -div * dt_s;
-                    // River source: the headwater cell's baseflow (WM-2, `sources.rs`).
-                    let q_src = self.river.rate_at(i);
-                    if q_src > 0.0 {
-                        dvol += q_src * dt_s;
-                        applied += f64::from(q_src * dt_s);
-                    }
-                    // Open map edge. Where the baseline water surface falls out of the map (a
-                    // river mouth) the river runs on past the edge: the outflow is the uniform
-                    // flow of the cell's *current* depth on that fall (normal-depth boundary,
-                    // capped at critical flow), so it hands over without a step at baseflow and
-                    // drains the reach dry when the supply stops. Elsewhere (sea, lake, dry
-                    // ground) a radiating boundary into a ghost cell that holds the baseline
-                    // depth: the excess leaves at the gravity-wave speed, so standing water stays
-                    // at the world's level and a flood wave leaves without reflecting.
-                    if q_src <= 0.0 && (x == 0 || z == 0 || x == w - 1 || z == h - 1) {
-                        let h0 = self.depth_m[i];
-                        let drop = self.edge_outfall_drop_m(x, z);
-                        let q_out = if drop > 0.0 {
-                            channel_baseflow_m3s(dx, h0, drop).min(dx * (G_MPS2 * h0).sqrt() * h0)
-                        } else {
-                            let h_ghost = self.ref_depth_m.get(i).copied().unwrap_or(0.0);
-                            if h0 > h_ghost { dx * (G_MPS2 * h0).sqrt() * (h0 - h_ghost) } else { 0.0 }
-                        };
-                        if q_out > 0.0 {
-                            let avail = (h0 * cell_a + dvol).max(0.0);
-                            let sink = (q_out * dt_s).clamp(0.0, avail);
-                            dvol -= sink;
-                            applied -= f64::from(sink);
+        let mut depth = std::mem::take(&mut self.depth_m);
+        let mut qx = std::mem::take(&mut self.qx_m3s);
+        let mut qy = std::mem::take(&mut self.qy_m3s);
+        let mut wet_since = std::mem::take(&mut self.wet_since_s);
+        let mut max_rate = std::mem::take(&mut tg.max_rate);
+        let mut moved = std::mem::take(&mut tg.moved_m);
+        let band_applied: Vec<f64> = {
+            let (field, tg, flux_x, flux_y) = (&*self, &tg, &sc.flux_x, &sc.flux_y);
+            (depth.par_chunks_mut(band), qx.par_chunks_mut(band), qy.par_chunks_mut(band))
+                .into_par_iter()
+                .zip((wet_since.par_chunks_mut(band), max_rate.par_chunks_mut(nx), moved.par_chunks_mut(nx)))
+                .enumerate()
+                .with_min_len(min_bands)
+                .map(|(tz, ((depth, qx, qy), (wet_since, max_rate, moved)))| {
+                    let b0 = tz * band;
+                    let mut applied = 0.0_f64;
+                    for &t in tg.active_row(tz) {
+                        let t = t as usize;
+                        let (x0, z0, x1, z1) = tg.tile_rect(t);
+                        let mut peak_rate = 0.0_f32;
+                        for z in z0..z1 {
+                            for x in x0..x1 {
+                                let i = z * w + x;
+                                let mut div = flux_x[i] + flux_y[i];
+                                if x > 0 {
+                                    div -= flux_x[i - 1];
+                                }
+                                if z > 0 {
+                                    div -= flux_y[i - w];
+                                }
+                                let mut dvol = -div * dt_s;
+                                // River source: the headwater cell's baseflow (WM-2, `sources.rs`).
+                                let q_src = field.river.rate_at(i);
+                                if q_src > 0.0 {
+                                    dvol += q_src * dt_s;
+                                    applied += f64::from(q_src * dt_s);
+                                }
+                                // Open map edge. Where the baseline water surface falls out of the map (a
+                                // river mouth) the river runs on past the edge: the outflow is the uniform
+                                // flow of the cell's *current* depth on that fall (normal-depth boundary,
+                                // capped at critical flow), so it hands over without a step at baseflow and
+                                // drains the reach dry when the supply stops. Elsewhere (sea, lake, dry
+                                // ground) a radiating boundary into a ghost cell that holds the baseline
+                                // depth: the excess leaves at the gravity-wave speed, so standing water stays
+                                // at the world's level and a flood wave leaves without reflecting.
+                                if q_src <= 0.0 && (x == 0 || z == 0 || x == w - 1 || z == h - 1) {
+                                    let h0 = depth[i - b0];
+                                    let drop = field.edge_outfall_drop_m(x, z);
+                                    let q_out = if drop > 0.0 {
+                                        channel_baseflow_m3s(dx, h0, drop).min(dx * (G_MPS2 * h0).sqrt() * h0)
+                                    } else {
+                                        let h_ghost = field.ref_depth_m.get(i).copied().unwrap_or(0.0);
+                                        if h0 > h_ghost { dx * (G_MPS2 * h0).sqrt() * (h0 - h_ghost) } else { 0.0 }
+                                    };
+                                    if q_out > 0.0 {
+                                        let avail = (h0 * cell_a + dvol).max(0.0);
+                                        let sink = (q_out * dt_s).clamp(0.0, avail);
+                                        dvol -= sink;
+                                        applied -= f64::from(sink);
+                                    }
+                                }
+                                let dd = dvol / cell_a;
+                                peak_rate = peak_rate.max(dd.abs() / dt_s);
+                                let d = (depth[i - b0] + dd).max(0.0);
+                                depth[i - b0] = d;
+                                qx[i - b0] = flux_x[i];
+                                qy[i - b0] = flux_y[i];
+                                if d > 0.05 {
+                                    wet_since[i - b0] += dt_s;
+                                } else {
+                                    wet_since[i - b0] = 0.0;
+                                }
+                            }
                         }
+                        let k = t - tz * nx;
+                        max_rate[k] = max_rate[k].max(peak_rate);
+                        moved[k] += peak_rate * dt_s;
                     }
-                    let dd = dvol / cell_a;
-                    peak_rate = peak_rate.max(dd.abs() / dt_s);
-                    let d = (self.depth_m[i] + dd).max(0.0);
-                    self.depth_m[i] = d;
-                    self.qx_m3s[i] = sc.flux_x[i];
-                    self.qy_m3s[i] = sc.flux_y[i];
-                    if d > 0.05 {
-                        self.wet_since_s[i] += dt_s;
-                    } else {
-                        self.wet_since_s[i] = 0.0;
-                    }
-                }
-            }
-            tg.max_rate[t] = tg.max_rate[t].max(peak_rate);
-        }
+                    applied
+                })
+                .collect()
+        };
+        self.depth_m = depth;
+        self.qx_m3s = qx;
+        self.qy_m3s = qy;
+        self.wet_since_s = wet_since;
+        tg.max_rate = max_rate;
+        tg.moved_m = moved;
+        // Summed in band order, so the total does not depend on the threads.
+        let mut applied: f64 = band_applied.iter().sum();
 
         // Apply the dam pipes (volume leaves the donor, arrives below the dam). A far-field source
         // has no donor: its volume is new to the field, so it counts as applied.
@@ -541,6 +619,7 @@ impl SurfaceWaterField {
                 }
                 let t = tg.tile_of((c % w) as u32, (c / w) as u32);
                 tg.max_rate[t] = tg.max_rate[t].max(p.q / cell_a);
+                tg.moved_m[t] += p.q / cell_a * dt_s;
                 tg.max_flux[t] = tg.max_flux[t].max(p.q);
             }
             self.tally_pipe(&p, dt_s);
@@ -566,6 +645,7 @@ impl SurfaceWaterField {
 
     /// Fold the step's tile stats (calm tiles sleep) and queue the changed chunks as dirty.
     pub fn settle_active_tiles(&mut self) {
+        self.report_rained_tiles();
         self.tiles.settle();
         let mut tg = std::mem::take(&mut self.tiles);
         tg.flush_dirty_into(&mut self.dirty_chunks);
@@ -674,6 +754,34 @@ mod tests {
             .fold(0.0_f32, f32::max);
         assert!(worst < 1e-4, "active stepping drifted from the full solve by {worst} m");
         assert!(full.depth_m.iter().any(|d| *d > 0.5 && *d < 2.9), "the block really spread");
+    }
+
+    #[test]
+    fn the_result_does_not_depend_on_the_number_of_threads() {
+        // A sloping, bumpy map with a wall and a big block of water, all of it moving.
+        let run = |threads: usize| {
+            let (w, h) = (250_u32, 230_u32);
+            let bed = (0..w * h).map(|i| ((i % w) as f32) * 0.02 + ((i * 7919) % 13) as f32 * 0.05).collect();
+            let mut f = SurfaceWaterField::default();
+            f.allocate(0, 0, w, h, bed, 0.0);
+            for z in 20..200 {
+                for x in 100..230 {
+                    let i = f.idx(x, z);
+                    f.depth_m[i] = 4.0 + (x % 5) as f32 * 0.3;
+                }
+            }
+            f.recompute_mass();
+            f.tiles.touch_wet(&f.depth_m);
+            f.refresh_active_tiles();
+            assert!(f.tile_stats().1 >= PARALLEL_MIN_TILES, "enough tiles to share out");
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            pool.install(|| (0..20).for_each(|_| f.advance(0.2)));
+            f
+        };
+        let (one, many) = (run(1), run(6));
+        assert!(one.depth_m == many.depth_m && one.qx_m3s == many.qx_m3s && one.qy_m3s == many.qy_m3s);
+        assert_eq!(one.mass_m3, many.mass_m3);
+        assert!(one.mass_error_frac < 1e-4, "volume kept: {}", one.mass_error_frac);
     }
 
     #[test]

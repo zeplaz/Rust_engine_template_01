@@ -157,6 +157,48 @@ impl BridgeRecord {
         mid.distance(p + d * t) < 0.75 && along
     }
 
+    /// Any real length of the deck lies on the straight stretch `p → q` (tile units). A long
+    /// bridge spans several road pieces; only one of them runs over its middle.
+    #[must_use]
+    pub fn overlaps(&self, p: Vec2, q: Vec2) -> bool {
+        const MIN_OVERLAP_TILES: f32 = 0.25;
+        let (deck, d) = (self.b - self.a, q - p);
+        let len = deck.length();
+        if len < 1e-3 || d.length_squared() < 1e-6 {
+            return false;
+        }
+        let axis = deck / len;
+        if axis.dot(d.normalize()).abs() <= 0.9 {
+            return false;
+        }
+        let (s, e) = ((p - self.a).dot(axis), (q - self.a).dot(axis));
+        let (from, to) = (s.min(e).max(0.0), s.max(e).min(len));
+        if to - from < MIN_OVERLAP_TILES {
+            return false;
+        }
+        let mid = self.a + axis * ((from + to) * 0.5);
+        let t = ((mid - p).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+        mid.distance(p + d * t) < 0.75
+    }
+
+    /// Share of the way along the deck (0..1) at `p` (tile units), when `p` is on it.
+    fn deck_share(&self, p: Vec2) -> Option<f32> {
+        let d = self.b - self.a;
+        let t = (p - self.a).dot(d) / d.length_squared().max(1e-6);
+        ((0.0..=1.0).contains(&t) && p.distance(self.point(t)) < 0.75).then_some(t)
+    }
+
+    /// Bank (tile units, one tile past the deck) a truck at `p` can still drive to: no fallen
+    /// section on the way and no water over the deck. Nearest first.
+    #[must_use]
+    pub fn way_off(&self, p: Vec2) -> Option<Vec2> {
+        let t = self.deck_share(p).filter(|_| !self.overtopped)?;
+        let clear = |lo: f32, hi: f32| !self.sections.iter().any(|s| s.fallen && s.t0 < hi && s.t1 > lo);
+        let out = (self.b - self.a).normalize_or_zero();
+        let banks = [(t, clear(0.0, t), self.a - out), (1.0 - t, clear(t, 1.0), self.b + out)];
+        banks.into_iter().filter(|b| b.1).min_by(|x, y| x.0.total_cmp(&y.0)).map(|b| b.2)
+    }
+
     fn point(&self, t: f32) -> Vec2 {
         self.a + (self.b - self.a) * t
     }
@@ -171,6 +213,15 @@ pub enum BridgeEdgeState {
     Closed,
 }
 
+/// The bridge deck a truck is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DeckUnder {
+    /// The section it is on is down.
+    pub fallen: bool,
+    /// Deck top (world m) that water must rise over; `None` where water cannot (overpass, floating).
+    pub top_m: Option<f32>,
+}
+
 /// All bridges. Sole writer: this module's systems.
 #[derive(Resource, Debug, Default, Clone)]
 pub struct BridgeBook {
@@ -180,17 +231,35 @@ pub struct BridgeBook {
 }
 
 impl BridgeBook {
-    /// State of the edge `p → q` (tile centres) if it runs over a bridge.
+    /// State of the edge `p → q` (tile centres) if any of it runs over a bridge.
     #[must_use]
     pub fn edge_state(&self, p: Vec2, q: Vec2) -> Option<BridgeEdgeState> {
         let mut out = None;
-        for b in self.bridges.iter().filter(|b| b.carries(p, q)) {
+        for b in self.bridges.iter().filter(|b| b.overlaps(p, q)) {
             if b.closed() {
                 return Some(BridgeEdgeState::Closed);
             }
             out = Some(BridgeEdgeState::Open);
         }
         out
+    }
+
+    /// The deck under a truck at `p` driving the stretch `from → to` (tile units).
+    #[must_use]
+    pub fn deck_under(&self, p: Vec2, from: Vec2, to: Vec2) -> Option<DeckUnder> {
+        self.bridges.iter().filter(|b| b.overlaps(from, to)).find_map(|b| {
+            let t = b.deck_share(p)?;
+            Some(DeckUnder {
+                fallen: b.sections.iter().any(|s| s.fallen && (s.t0..=s.t1).contains(&t)),
+                top_m: (!b.is_overpass && !b.bridge_type.spec().floating).then_some(b.deck_m),
+            })
+        })
+    }
+
+    /// The bank a truck standing on a deck at `p` can still drive to ([`BridgeRecord::way_off`]).
+    #[must_use]
+    pub fn way_off(&self, p: Vec2) -> Option<Vec2> {
+        self.bridges.iter().find_map(|b| b.way_off(p))
     }
 
     /// The bridge (if any) a drawn stretch `p → q` belongs to.
@@ -1035,6 +1104,47 @@ mod tests {
         assert_eq!(book.edge_state(Vec2::new(8.5, 30.5), Vec2::new(22.5, 30.5)), None);
         book.bridges[0].sections[0].fallen = true;
         assert_eq!(book.edge_state(p, q), Some(BridgeEdgeState::Closed));
+    }
+
+    /// Road lab, 2026-12-22: a 120 m lake bridge on three road pieces. The outer two end on a water
+    /// tile and counted as flooded road, so nobody could ever cross.
+    #[test]
+    fn every_road_piece_under_a_deck_is_on_the_bridge() {
+        let mut book = BridgeBook::default();
+        let mut b = bridge(BridgeType::Bailey, 7.5);
+        (b.a, b.b) = (Vec2::new(120.5, 203.5), Vec2::new(120.5, 211.0));
+        book.bridges.push(b);
+        let at = |z0: f32, z1: f32| book.edge_state(Vec2::new(120.5, z0), Vec2::new(120.5, z1));
+        for (z0, z1) in [(198.5, 204.5), (204.5, 210.5), (210.5, 216.5), (216.5, 210.5)] {
+            assert_eq!(at(z0, z1), Some(BridgeEdgeState::Open), "{z0}..{z1}");
+        }
+        assert_eq!(at(192.5, 198.5), None, "road before the bridge");
+        assert_eq!(at(198.5, 203.5), None, "ends where the deck starts");
+        assert_eq!(book.edge_state(Vec2::new(116.5, 207.5), Vec2::new(124.5, 207.5)), None, "crossing under it");
+        assert_eq!(book.edge_state(Vec2::new(123.5, 204.5), Vec2::new(123.5, 210.5)), None, "beside it");
+    }
+
+    #[test]
+    fn a_truck_on_a_broken_bridge_backs_off_only_over_standing_sections() {
+        let mut b = bridge(BridgeType::PrestressedConcrete, 10.0);
+        assert_eq!(b.sections.len(), 5);
+        let at = |x: f32| Vec2::new(x, 5.5);
+        assert_eq!(b.way_off(at(13.0)), Some(at(9.0)), "whole bridge: the nearer bank");
+        b.sections[0].fallen = true;
+        assert_eq!(b.way_off(at(13.0)), Some(at(21.0)), "the near side is down");
+        b.sections[4].fallen = true;
+        assert_eq!(b.way_off(at(13.0)), None, "cut off on both sides");
+        assert_eq!(b.way_off(Vec2::new(13.0, 9.0)), None, "not on the deck");
+        let mut book = BridgeBook::default();
+        book.bridges.push(b.clone());
+        let deck = |x: f32| book.deck_under(at(x), at(8.0), at(22.0));
+        assert_eq!(deck(10.5).map(|d| d.fallen), Some(true));
+        assert_eq!(deck(15.0), Some(DeckUnder { fallen: false, top_m: Some(b.deck_m) }));
+        assert_eq!(deck(8.5), None, "still on the bank");
+        assert_eq!(book.deck_under(at(15.0), Vec2::new(15.0, 0.0), Vec2::new(15.0, 11.0)), None, "driving under it");
+        b.sections.iter_mut().for_each(|s| s.fallen = false);
+        b.overtopped = true;
+        assert_eq!(b.way_off(at(13.0)), None, "water over the deck");
     }
 
     #[test]

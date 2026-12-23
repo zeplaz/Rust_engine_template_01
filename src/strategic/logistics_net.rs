@@ -4,7 +4,7 @@
 //! Faction-specific routing can later use other slots; slot **0** is reserved for aggregate infrastructure
 //! pressure from nets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 
@@ -196,6 +196,13 @@ pub fn haul_flow_while_plant_feeds(flow: f32, plant_feeds: bool) -> f32 {
     }
 }
 
+/// Chunks the last frame's haul flow was written to, and the round that checks the rest.
+#[derive(Default)]
+pub struct DrawnFlow {
+    chunks: HashSet<IVec2>,
+    round: crate::systems::map_round::MapRound<IVec2>,
+}
+
 pub fn logistics_net_inject_into_overlays(
     graph: Res<LogisticsGraph>,
     solver: Option<Res<crate::economy::logistics::ThroughputSolverState>>,
@@ -207,9 +214,12 @@ pub fn logistics_net_inject_into_overlays(
     traffic: Option<Res<HaulTrafficClass>>,
     towns: Option<Res<crate::strategic::settlement::TownBook>>,
     districts: Option<Res<crate::strategic::settlement::DistrictBook>>,
+    mut drawn: Local<DrawnFlow>,
 ) {
+    // Only heat where a haul begins or ends matters.
+    let anchored: HashSet<IVec2> = graph.nodes.iter().filter_map(|n| n.anchor).map(|a| a.chunk).collect();
     let mut heat_at: HashMap<(IVec2, u32), f32> = HashMap::new();
-    for (chunk, overlay) in &fire {
+    for (chunk, overlay) in fire.iter().filter(|(c, _)| anchored.contains(&c.coord)) {
         for (index, heat) in overlay.heat.iter().enumerate() {
             if *heat > 0.0 {
                 heat_at.insert((chunk.coord, index as u32), *heat);
@@ -274,8 +284,19 @@ pub fn logistics_net_inject_into_overlays(
     // Throughput is this frame's edge flow only (0 elsewhere); slot-0 strength mirrors it. Compare
     // first and write a chunk only when a value moves: zero-filling and rewriting every cell of
     // every chunk each frame marked the whole map's overlays changed for a handful of edge cells.
-    for (chunk, mut overlay) in q.iter_mut() {
+    // Looked at: chunks with flow now or last time, and some of the others each frame.
+    let DrawnFlow { chunks: had_flow, round } = &mut *drawn;
+    let cells_per_chunk = q.iter().next().map_or(1, |(_, o)| o.len_cells());
+    let turn = round.turn(1.0, q.iter().len(), cells_per_chunk);
+    for (k, (chunk, mut overlay)) in q.iter_mut().enumerate() {
         let cells = by_chunk.get(&chunk.coord);
+        let on_turn = turn.contains(&k);
+        if on_turn {
+            round.elapsed(chunk.coord, 1.0);
+        }
+        if cells.is_none() && !on_turn && !had_flow.contains(&chunk.coord) {
+            continue;
+        }
         let target = |i: usize| cells.and_then(|c| c.get(&i)).copied().unwrap_or(0.0);
         let n = overlay.len_cells().min(overlay.logistics_throughput.len());
         let ov = &*overlay;
@@ -293,6 +314,7 @@ pub fn logistics_net_inject_into_overlays(
             ov.logistics_strength[i][0] = t.clamp(0.0, 1.0);
         }
     }
+    *had_flow = by_chunk.into_keys().collect();
 }
 
 /// Position of a haul along an edge, 0 at the origin and 1 at the destination.

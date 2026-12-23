@@ -1,8 +1,9 @@
 //! Corridor works (PLAN-ROADS-v1, RD-6 cost item): a road, railway or bridge the player places
 //! has a **material bill** — the line's surface per metre by tier (`road_tiers.ron`
 //! `materials_per_m`, rail `rail_materials_per_m`) plus each bridge's `materials_per_m` × length.
-//! Trucks haul the bill: each unsupplied line has a **works site** in the logistics order sim (at
-//! the middle of the line); one-off runs bring each cargo from the owner's nearest stocked site,
+//! Trucks haul the bill: each unsupplied line has a **works site** in the logistics order sim (a
+//! cleared drop-off yard beside the line, near its middle or before its bridge, clear of junctions;
+//! gone when the line is supplied); one-off runs bring each cargo from the owner's nearest stocked site,
 //! and what has unloaded at the works site is what is delivered. The line's construction progress
 //! never runs ahead of the share delivered (a starved line stops, like a starved building site).
 //! No money: materials + local Labour (Labour is billed but auto-delivered — not trucked).
@@ -25,13 +26,16 @@ use bevy::prelude::*;
 
 use super::bridges::BridgeBook;
 use super::corridor_network::{CorridorKind, CorridorNetwork};
+use super::site_staging::{choose_depot_yard, choose_staging_area, road_and_verge_tiles, SiteAccessTrack, SiteStagingArea};
 use crate::economy::logistics::orders::model::{CargoKind, OrderStatus, OwnerId, Priority, SiteId, WaitReason};
 use crate::economy::logistics::orders::plugin::{
     LogisticsOrderRequest, LogisticsOrderSite, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
 };
 use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
+use crate::strategic::SiteFootprint;
 use crate::systems::sim_control::SimStepClock;
+use crate::systems::water::WaterTileProbe;
 use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId};
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -145,6 +149,52 @@ fn centre(t: crate::strategic::BuildSiteTile) -> Vec2 {
     Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5)
 }
 
+/// Where a line's material is unloaded (tile units), and the same on the far bank of a bridged line.
+/// Never a point where lines meet (the line's own ends, or `busy`) while the line has another one:
+/// trucks standing there would block the crossing. A bridged line unloads between its end and the
+/// deck, so the works never need the bridge they build.
+fn unload_points(pts: &[Vec2], decks: &[(Vec2, Vec2)], busy: &dyn Fn(Vec2) -> bool) -> (Vec2, Option<Vec2>) {
+    /// Clear of the deck and the water's edge.
+    const DECK_CLEAR_TILES: f32 = 1.0;
+    let (Some(&first), Some(&last)) = (pts.first(), pts.last()) else {
+        return (Vec2::ZERO, None);
+    };
+    let inner = 1..pts.len() - 1;
+    let pick = |wanted: usize, ok: &dyn Fn(usize) -> bool| {
+        inner.clone().filter(|i| ok(*i) && !busy(pts[*i])).min_by_key(|i| (i.abs_diff(wanted), *i)).map(|i| pts[i])
+    };
+    if decks.is_empty() || pts.len() < 2 {
+        let middle = pts.len() / 2;
+        return (pick(middle, &|_| true).unwrap_or(pts[middle]), None);
+    }
+    let mut along = vec![0.0_f32];
+    for w in pts.windows(2) {
+        along.push(along[along.len() - 1] + w[0].distance(w[1]));
+    }
+    // Distance along the line of the place nearest `p`.
+    let place = |p: Vec2| {
+        pts.windows(2)
+            .zip(&along)
+            .map(|(w, s)| {
+                let d = w[1] - w[0];
+                let t = ((p - w[0]).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                (p.distance(w[0] + d * t), s + d.length() * t)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(0.0, |x| x.1)
+    };
+    let ends = decks.iter().flat_map(|(a, b)| [place(*a), place(*b)]);
+    let (lo, hi) = ends.fold((f32::INFINITY, 0.0_f32), |(lo, hi), s| (lo.min(s), hi.max(s)));
+    let near = |i: usize| along[i] < lo - DECK_CLEAR_TILES;
+    let far = |i: usize| along[i] > hi + DECK_CLEAR_TILES;
+    let near_last = (0..pts.len()).rev().find(|i| near(*i)).unwrap_or(0);
+    let far_first = (0..pts.len()).find(|i| far(*i)).unwrap_or(pts.len() - 1);
+    (
+        pick(near_last.div_ceil(2), &near).unwrap_or(first),
+        Some(pick((far_first + pts.len() - 1) / 2, &far).unwrap_or(last)),
+    )
+}
+
 /// New charged lines get their bill (line surface + their bridges); removed lines drop theirs.
 /// Runs after bridge registration so a line's bridges are known.
 pub fn register_corridor_works_system(
@@ -160,20 +210,19 @@ pub fn register_corridor_works_system(
     let mut changed = book.works.len() != before;
     let fresh: Vec<&super::corridor_network::CorridorSegment> =
         network.segments.iter().filter(|s| s.charged && !book.works.contains_key(&s.id)).collect();
+    let junctions: Vec<Vec2> =
+        if fresh.is_empty() { Vec::new() } else { network.road_junction_tiles().into_iter().map(centre).collect() };
     for seg in fresh {
         let pts: Vec<Vec2> = seg.nodes.iter().copied().map(centre).collect();
         let length_m: f32 = pts.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() * TILE_METRES_GAMEPLAY;
         let mut bill = Vec::new();
-        let mut bridged = false;
+        let mut decks = Vec::new();
         add_to_bill(&mut bill, &line_materials_per_m(&seg.kind), length_m);
         for b in bridges.bridges.iter().filter(|b| b.segment_id == seg.id) {
-            bridged = true;
+            decks.push((b.a, b.b));
             add_to_bill(&mut bill, &b.bridge_type.spec().materials_per_m, b.length_m());
         }
-        let (mid, other_bank) = match pts.as_slice() {
-            [first, .., last] if bridged => (*first, Some(*last)),
-            _ => (pts.get(pts.len() / 2).copied().unwrap_or_default(), None),
-        };
+        let (mid, other_bank) = unload_points(&pts, &decks, &|p| junctions.iter().any(|j| j.distance(p) < 0.5));
         book.works.insert(
             seg.id,
             CorridorWorks {
@@ -199,40 +248,71 @@ pub fn register_corridor_works_system(
 }
 
 /// The order-sim endpoint of one line's works (where its material is unloaded).
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct CorridorWorksSite {
     pub segment_id: u32,
+    /// Point on the line the drop-off serves ([`CorridorWorks::mid`] when it was laid out).
+    pub anchor: Vec2,
 }
 
-/// One works site per open line: spawned where its material is unloaded, despawned when the line
+/// The drop-off for works at `anchor` (a point on the line): a cleared laydown yard beside the
+/// road, clear of every road and its verge, of water, buildings and other yards. Where nothing is
+/// quite clear, the best ground beside it. Never the road itself while there is any ground.
+fn drop_off_yard(anchor: Vec2, taken: &dyn Fn(IVec2) -> bool) -> Option<SiteStagingArea> {
+    let at = anchor.floor().as_ivec2();
+    choose_depot_yard(at, taken).or_else(|| {
+        let ring: Vec<IVec2> = (-2..=2).flat_map(|z| (-2..=2).map(move |x| at + IVec2::new(x, z))).collect();
+        choose_staging_area(&ring, Some(anchor), taken)
+    })
+}
+
+/// One works site per open line: spawned with its drop-off yard beside the line, despawned when the line
 /// is supplied (its material went into the line), removed, or unloads on its other bank now.
 pub fn sync_corridor_works_sites_system(
     mut commands: Commands,
     book: Res<CorridorWorksBook>,
-    sites: Query<(Entity, &CorridorWorksSite, &LogisticsOrderSite)>,
+    sites: Query<(Entity, &CorridorWorksSite)>,
+    network: Res<CorridorNetwork>,
+    water: WaterTileProbe,
+    buildings: Query<&SiteFootprint>,
+    yards: Query<&SiteStagingArea>,
 ) {
     if !book.is_changed() {
         return;
     }
     let mut have = Vec::new();
-    for (entity, site, order_site) in &sites {
+    for (entity, site) in &sites {
         match book.works.get(&site.segment_id) {
-            Some(w) if !w.closed && order_site.position_m == Some((w.mid * TILE_METRES_GAMEPLAY).to_array()) => have.push(site.segment_id),
+            Some(w) if !w.closed && site.anchor == w.mid => have.push(site.segment_id),
             _ => commands.entity(entity).despawn(),
         }
     }
-    for w in book.works.values().filter(|w| !w.closed && !have.contains(&w.segment_id)) {
-        let mid_m = w.mid * TILE_METRES_GAMEPLAY;
-        commands.spawn((
+    let fresh: Vec<_> = book.works.values().filter(|w| !w.closed && !have.contains(&w.segment_id)).collect();
+    if fresh.is_empty() {
+        return;
+    }
+    let mut used = road_and_verge_tiles(Some(&*network));
+    used.extend(buildings.iter().flat_map(|b| b.tiles.iter().copied()));
+    used.extend(yards.iter().flat_map(|y| y.tiles.iter().copied()));
+    for w in fresh {
+        let yard = drop_off_yard(w.mid, &|t| {
+            t.cmplt(IVec2::ZERO).any() || used.contains(&t) || (water.ready() && water.is_water(t.x, t.y))
+        });
+        let at_m = yard.as_ref().map_or(w.mid, |y| y.centre) * TILE_METRES_GAMEPLAY;
+        let mut site = commands.spawn((
             Name::new(format!("Corridor works {}", w.segment_id)),
-            CorridorWorksSite { segment_id: w.segment_id },
+            CorridorWorksSite { segment_id: w.segment_id, anchor: w.mid },
             LogisticsOrderSite {
                 name: format!("Works {}", w.segment_id),
                 owner: w.owner,
                 role: SiteRole::Construction,
-                position_m: Some([mid_m.x, mid_m.y]),
+                position_m: Some([at_m.x, at_m.y]),
             },
         ));
+        if let Some(yard) = yard {
+            used.extend(yard.tiles.iter().copied());
+            site.insert((yard, SiteAccessTrack::default()));
+        }
     }
 }
 
@@ -510,6 +590,42 @@ mod tests {
         assert!(gravel.iter().any(|(c, _)| c == "Labour"), "{gravel:?}");
     }
 
+    /// Dam scene, 2026-12-22: the bridged main road (296 → 344) unloaded at its first point, the
+    /// junction with the gravel road, and trucks piled up in the crossing.
+    #[test]
+    fn works_never_unload_in_a_junction_or_beyond_the_bridge() {
+        let line: Vec<Vec2> = (0..7).map(|i| Vec2::new(296.5 + 8.0 * i as f32, 236.5)).collect();
+        let deck = [(Vec2::new(316.0, 236.5), Vec2::new(328.0, 236.5))];
+        let (near, far) = unload_points(&line, &deck, &|_| false);
+        assert_eq!((near, far), (line[1], Some(line[5])), "between the line's ends and the deck");
+        let (near, _) = unload_points(&line, &deck, &|p| p == line[1]);
+        assert_eq!(near, line[2], "a side road joins at the first choice");
+        // No bridge: the middle, or beside it when lines meet there.
+        assert_eq!(unload_points(&line, &[], &|_| false), (line[3], None));
+        assert_eq!(unload_points(&line, &[], &|p| p == line[3]), (line[2], None));
+        // Nothing but ends: they are all there is.
+        let short = [line[0], line[1]];
+        assert_eq!(unload_points(&short, &[], &|_| false), (line[1], None));
+        assert_eq!(unload_points(&short, &[(Vec2::new(299.0, 236.5), Vec2::new(302.0, 236.5))], &|_| false), (line[0], Some(line[1])));
+    }
+
+    #[test]
+    fn a_drop_off_is_beside_the_road_never_on_it() {
+        use crate::strategic::BuildSiteTile;
+        let mut net = CorridorNetwork::default();
+        let road = CorridorKind::Road { tier: RoadTier::Gravel, lanes: 2 };
+        net.add_segment(road, BuildSiteTile { x: 20, z: 40 }, BuildSiteTile { x: 60, z: 40 }).expect("road");
+        let roads = road_and_verge_tiles(Some(&net));
+        // Open ground, then a lake along the whole north side.
+        for lake in [false, true] {
+            let yard = drop_off_yard(Vec2::new(40.5, 40.5), &|t| roads.contains(&t) || (lake && t.y < 38)).expect("room");
+            assert!(yard.tiles.iter().all(|t| !roads.contains(t)), "{:?}", yard.tiles);
+            assert!((yard.centre.y - 40.5).abs() >= 3.0 && (yard.centre.y - 40.5).abs() <= 8.0, "{}", yard.centre);
+            assert!(!lake || yard.centre.y > 40.5);
+        }
+        assert!(drop_off_yard(Vec2::new(40.5, 40.5), &|_| true).is_none(), "no ground at all");
+    }
+
     #[test]
     fn a_line_is_capped_at_its_scarcest_delivered_share() {
         let w = CorridorWorks {
@@ -662,6 +778,13 @@ mod tests {
         }
         frame(&mut app);
         frame(&mut app);
+        {
+            let roads = road_and_verge_tiles(Some(app.world().resource::<CorridorNetwork>()));
+            let mut sites = app.world_mut().query::<(&CorridorWorksSite, &LogisticsOrderSite)>();
+            let (_, site) = sites.single(app.world()).expect("one works site");
+            let at = (Vec2::from(site.position_m.expect("placed")) / TILE_METRES_GAMEPLAY).floor().as_ivec2();
+            assert!(!roads.contains(&at), "trucks unload on the road at {at}");
+        }
         let (needed_haul, early_haul, labour_early) = {
             let book = app.world().resource::<CorridorWorksBook>();
             let w = book.works.values().next().expect("bill registered");

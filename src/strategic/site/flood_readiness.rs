@@ -24,7 +24,7 @@ pub fn apply_flood_site_readiness_system(
     let Some(book) = book else {
         return;
     };
-    if book.depth_by_tile.is_empty() {
+    if book.is_dry() {
         return;
     }
     for (footprint, mut site) in &mut sites {

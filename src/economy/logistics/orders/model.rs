@@ -276,6 +276,8 @@ pub enum VehiclePhase {
     Loading(Leg),
     Hauling(Leg),
     Unloading(Leg),
+    /// No work: driving back to the home depot. Still free: a new job takes it from where it is.
+    Returning(Leg),
 }
 
 impl VehiclePhase {
@@ -287,6 +289,7 @@ impl VehiclePhase {
             Self::Loading(_) => "loading",
             Self::Hauling(_) => "hauling",
             Self::Unloading(_) => "unloading",
+            Self::Returning(_) => "driving home",
         }
     }
 
@@ -384,6 +387,12 @@ impl RoadTrip {
     #[must_use]
     pub fn cumulative_driven_m(&self) -> f64 { self.prior_driven_m + self.driven_m }
 
+    /// Not left yet: queued at the gate (or waiting for a way) where the trip begins.
+    #[must_use]
+    pub fn waiting_to_pull_out(&self) -> bool {
+        (self.delay_ticks > 0 || self.held) && self.cumulative_driven_m() <= 0.0
+    }
+
     #[must_use]
     pub fn is_held(&self) -> bool {
         self.held
@@ -438,7 +447,27 @@ pub(super) fn stands_away(stands_m: Option<[f32; 2]>, site_m: [f32; 2]) -> Optio
 impl Vehicle {
     #[must_use]
     pub fn is_free(&self) -> bool {
-        !self.unknown_legacy_held && matches!(self.phase, VehiclePhase::Idle) && self.assignment.is_none()
+        !self.unknown_legacy_held && matches!(self.phase, VehiclePhase::Idle | VehiclePhase::Returning(_)) && self.assignment.is_none()
+    }
+
+    /// Held on a job with no way on, and not already bringing its load back.
+    #[must_use]
+    pub fn can_turn_back(&self) -> bool {
+        !self.unknown_legacy_held
+            && matches!(self.phase, VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_))
+            && self.assignment.as_ref().is_some_and(|a| a.source != a.sink)
+            && self.road_trip.as_ref().is_some_and(|t| t.held && t.hold_reason == Some(super::suffix::SuffixFailure::NoRoute))
+    }
+
+    /// The site pair this vehicle is driving between now, and how far along it is.
+    #[must_use]
+    pub fn driving(&self) -> Option<((SiteId, SiteId), Leg)> {
+        match (self.phase, &self.assignment) {
+            (VehiclePhase::ToPickup(l), Some(a)) => Some(((self.at, a.source), l)),
+            (VehiclePhase::Hauling(l), Some(a)) => Some(((a.source, a.sink), l)),
+            (VehiclePhase::Returning(l), None) => Some(((self.at, self.home), l)),
+            _ => None,
+        }
     }
 
     /// End the managed trip where the truck is.

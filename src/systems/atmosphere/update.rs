@@ -134,14 +134,28 @@ pub(crate) fn mean_f32_slice(values: &[f32]) -> f32 {
 pub fn atmosphere_field_blend_fire_overlay_sources(
     ctrl: Res<SimControlState>,
     mut stack: ResMut<AtmosphereClipmapStack>,
-    q: Query<(&Chunk, &ChunkCellMatrix, Option<&ChunkFireOverlay>)>,
+    q: Query<(&Chunk, &ChunkCellMatrix, Option<Ref<ChunkFireOverlay>>)>,
+    mut sources: Local<(usize, std::collections::BTreeMap<(i32, i32), [f32; 5]>)>,
 ) {
     if !ctrl.should_tick() {
         return;
     }
 
-    let mut mutated = false;
+    // Chunks giving off smoke or heat (smoke, toxicity, ash, ember, heat), kept from frame to frame;
+    // the cells are read again only where the fire has changed them.
+    let (chunk_count, sources) = &mut *sources;
+    let count = q.iter().len();
+    let all = *chunk_count != count;
+    if all {
+        *chunk_count = count;
+        sources.clear();
+    }
     for (chunk, matrix, ovl_opt) in &q {
+        if !all && !ovl_opt.as_ref().is_some_and(|o| o.is_changed()) {
+            continue;
+        }
+        let at = (chunk.coord.x, chunk.coord.y);
+        sources.remove(&at);
         let n = (matrix.size.x * matrix.size.y) as usize;
         if n == 0 {
             continue;
@@ -169,9 +183,13 @@ pub fn atmosphere_field_blend_fire_overlay_sources(
         if smoke <= 0.0 && toxicity <= 0.0 && ash <= 0.0 && ember <= 0.0 && heat <= 0.0 {
             continue;
         }
+        sources.insert(at, [smoke, toxicity, ash, ember, heat]);
+    }
+    let mut mutated = false;
+    for (&(x, y), &[smoke, toxicity, ash, ember, heat]) in sources.iter() {
         mutated |= blend_l0_channels_for_chunk(
             &mut stack,
-            chunk.coord,
+            IVec2::new(x, y),
             smoke,
             toxicity,
             ash,

@@ -37,6 +37,7 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
         VehiclePhase::Loading(_) => "loading".to_string(),
         VehiclePhase::Hauling(l) => format!("hauling ({:.0} %)", l.fraction() * 100.0),
         VehiclePhase::Unloading(_) => "unloading".to_string(),
+        VehiclePhase::Returning(l) => format!("no work: driving home ({:.0} %), free for a new job", l.fraction() * 100.0),
     } };
     let kind = match v.mode {
         crate::economy::logistics::orders::model::VehicleMode::Rail { wagons } => format!("TRAIN #{} ({wagons} wagons)", v.id.0),
@@ -125,7 +126,11 @@ pub fn sync_vehicle_info_card_system(
         .as_ref()
         .and_then(|b| b.tracks.get(&v.id))
         .map(|t| TripMotion { speed_mps: t.speed_mps, stuck: t.rung() });
-    let body = vehicle_card_lines(&v, &site_name, selected.0.len(), motion).join("\n");
+    let mut lines = vehicle_card_lines(&v, &site_name, selected.0.len(), motion);
+    if let Some(wear) = sim.as_ref().and_then(|s| s.sim.vehicle_flood_wear.get(&v.id)) {
+        lines.push(format!("Flood damage: {:.0} % · slower; repaired while parked at a stop", wear * 100.0));
+    }
+    let body = lines.join("\n");
     if let Some(mut text) = texts.iter_mut().next() {
         if text.0 != body {
             text.0 = body;

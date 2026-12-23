@@ -9,8 +9,9 @@ use bevy::prelude::*;
 #[derive(Resource, Debug)]
 pub struct StrategicOverlayCouplingScratch {
     pub dirty_chunks: HashSet<IVec2>,
-    /// Every **N** frames, run full detail coupling on **Dormant** chunks too (cheap consistency pass).
+    /// Every **N** passes over the map, run full detail coupling on **Dormant** chunks too (cheap consistency pass).
     pub dormant_refresh_interval: u32,
+    /// Passes over the map begun so far.
     pub frame_counter: u32,
 }
 
@@ -18,7 +19,7 @@ impl Default for StrategicOverlayCouplingScratch {
     fn default() -> Self {
         Self {
             dirty_chunks: HashSet::new(),
-            dormant_refresh_interval: 24,
+            dormant_refresh_interval: 3,
             frame_counter: 0,
         }
     }

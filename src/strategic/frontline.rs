@@ -58,17 +58,26 @@ pub fn control_grid_from_overlays<'a>(overlays: impl Iterator<Item = &'a ChunkSt
 /// on the balance cadence also derives cell-level fronts for every hostile pair.
 pub fn derive_frontline_from_control_system(
     overlays: Query<&ChunkStrategicOverlay>,
+    changes: Query<Ref<ChunkStrategicOverlay>>,
     mut front: ResMut<FrontlineState>,
     balance: Option<Res<FrontBalance>>,
     relations: Option<Res<FactionRelationBook>>,
     tick: Option<Res<SimTick>>,
     mut last_derive: Local<Option<u64>>,
+    mut found: Local<(usize, std::collections::BTreeSet<(i32, i32)>)>,
 ) {
-    let mut contested = Vec::new();
+    // Contested chunks (z, x) are kept from frame to frame; only chunks written since are looked at.
+    let (chunk_count, contested) = &mut *found;
+    let count = changes.iter().len();
+    let all = *chunk_count != count;
+    if all {
+        *chunk_count = count;
+        contested.clear();
+    }
     const TIE_LOW: f32 = 0.25;
     const TIE_BAND: f32 = 0.3;
 
-    for ov in overlays.iter() {
+    for ov in changes.iter().filter(|o| all || o.is_changed()) {
         let mut chunk_contested = false;
         let n = ov.len_cells();
         for ci in 0..n {
@@ -79,15 +88,16 @@ pub fn derive_frontline_from_control_system(
                 break;
             }
         }
+        let at = (ov.chunk_coord.y, ov.chunk_coord.x);
         if chunk_contested {
-            contested.push(ov.chunk_coord);
+            contested.insert(at);
+        } else {
+            contested.remove(&at);
         }
     }
 
-    contested.sort_by_key(|c| (c.y, c.x));
-    contested.dedup();
     let k = contested.len() as f32;
-    front.contested_chunks = contested;
+    front.contested_chunks = contested.iter().map(|(y, x)| IVec2::new(*x, *y)).collect();
     front.flux = (k * 0.04).min(1.0);
     front.stability = (1.0 - k * 0.02).max(0.0);
 

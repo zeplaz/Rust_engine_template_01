@@ -74,6 +74,8 @@ pub struct PlannedLeg {
     pub wall_revision: u64,
     /// Flood block revision the route was last checked against.
     pub flood_revision: u64,
+    /// Rubble block revision the route was last checked against.
+    pub debris_revision: u64,
     /// Plans in a row that came out unreachable (0 once reachable): the planner backs off
     /// exponentially on it, so a leg nothing can reach is not re-searched every few seconds.
     pub failed_plans: u32,
@@ -99,6 +101,7 @@ impl PlannedLeg {
             speed_revision: 0,
             wall_revision: 0,
             flood_revision: 0,
+            debris_revision: 0,
             failed_plans: 0,
             from_tile: bevy::math::Vec2::ZERO,
             to_tile: bevy::math::Vec2::ZERO,
@@ -116,6 +119,8 @@ pub struct SiteLegRouteBook {
     pub suffix_results: BTreeMap<super::model::VehicleId, super::suffix::SuffixResult>,
     pub suffix_clearance: BTreeMap<super::model::VehicleId, super::suffix::SuffixClearance>,
     pub suffix_access: BTreeMap<super::model::VehicleId, super::suffix::SuffixAccessKey>,
+    /// Last search that found held trucks no way on, so it is not repeated on every wave.
+    pub suffix_no_way: BTreeMap<super::model::VehicleId, super::suffix::NoWay>,
     pub suffix_cursor: Option<super::model::VehicleId>,
     pub suffix_hard_key: Option<((u64, u32, u64), u64, u64)>,
     pub suffix_restore_epoch: u64,
@@ -127,6 +132,10 @@ pub struct SiteLegRouteBook {
     pub plans_walls: u64,
     /// Plans made to re-time a leg on new speeds / traffic.
     pub plans_soft: u64,
+    /// Route searches for trucks already on the road, and those skipped because the last one
+    /// found nothing and the roads have not changed.
+    pub suffix_searches: u64,
+    pub suffix_searches_skipped: u64,
     /// Plans that came out unreachable.
     pub plans_unreachable: u64,
     /// Road-stamp inputs as last seen, and how often each changed (dump: which one churns).

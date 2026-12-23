@@ -195,26 +195,23 @@ pub fn score_pressure_points_system(
     book.source_theater_revision = theaters.source_revision;
     let needed: HashSet<(i32, i32)> =
         theaters.theaters.iter().flat_map(|t| t.cells.iter().map(|c| (c.tile.x, c.tile.y))).collect();
-    let mut fields = FieldGrid::with_capacity(needed.len());
-    for ov in overlays.iter() {
-        let w = ov.size.x.max(1) as usize;
-        let ox = ov.chunk_coord.x.saturating_mul(ov.size.x as i32);
-        let oy = ov.chunk_coord.y.saturating_mul(ov.size.y as i32);
-        for ci in 0..ov.len_cells() {
-            let t = (ox + (ci % w) as i32, oy + (ci / w) as i32);
-            if needed.contains(&t) {
-                fields.insert(
-                    t,
-                    CellFields {
-                        threat: ov.threat[ci],
-                        artillery: ov.artillery_danger[ci],
-                        logistics: ov.logistics_strength[ci],
-                        mobility_cost: ov.mobility_cost[ci],
-                    },
-                );
-            }
-        }
-    }
+    // Only the cells on a front are looked up, however large the map (all chunks have one size).
+    let chunks: HashMap<IVec2, &ChunkStrategicOverlay> = overlays.iter().map(|ov| (ov.chunk_coord, ov)).collect();
+    let size = overlays.iter().next().map_or(IVec2::ONE, |ov| ov.size.as_ivec2().max(IVec2::ONE));
+    let fields: FieldGrid = needed
+        .into_iter()
+        .filter_map(|(x, y)| {
+            let ov = chunks.get(&IVec2::new(x.div_euclid(size.x), y.div_euclid(size.y)))?;
+            let ci = (y.rem_euclid(size.y) * size.x + x.rem_euclid(size.x)) as usize;
+            let cell = CellFields {
+                threat: *ov.threat.get(ci)?,
+                artillery: *ov.artillery_danger.get(ci)?,
+                logistics: *ov.logistics_strength.get(ci)?,
+                mobility_cost: *ov.mobility_cost.get(ci)?,
+            };
+            Some(((x, y), cell))
+        })
+        .collect();
     let cover = |tile: IVec2, owner: u8| forts.as_ref().map_or(0.0, |f| f.cover_at(tile, owner, &balance));
     let mut points = Vec::new();
     for t in &theaters.theaters {

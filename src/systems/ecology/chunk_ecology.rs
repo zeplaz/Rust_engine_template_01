@@ -130,7 +130,8 @@ pub(crate) fn integrate_chunk_ecology_step(
         + suit.crop_yield_factor * 0.15)
         .clamp(0.0, 1.0);
 
-    let k = (0.14 * dt_e).clamp(0.0, 0.35);
+    // Exact over any step, so a chunk visited less often grows as fast.
+    let k = 1.0 - (-0.14 * dt_e).exp();
     eco.biomass = eco.biomass * (1.0 - k) + target_biomass * k;
 
     eco.biomass = (eco.biomass - heat * 0.022 * dt_e).clamp(0.0, 1.0);
@@ -149,7 +150,7 @@ pub(crate) fn integrate_chunk_ecology_step(
         * (lod_s * 0.35 + 0.65))
     .clamp(0.0, 1.0);
 
-    let mk = (0.11 * dt_e).clamp(0.0, 0.28);
+    let mk = 1.0 - (-0.11 * dt_e).exp();
     let need_target = (1.0 - suit.flora_density * 0.65 - moisture_signal * 0.35).clamp(0.0, 1.0);
     eco.moisture_need = eco.moisture_need * (1.0 - mk) + need_target * mk;
 
@@ -173,7 +174,9 @@ pub fn chunk_ecology_tick(
         &ChunkSimLod,
         Option<&ChunkSurfaceFire>,
         &mut ChunkEcology,
+        Entity,
     )>,
+    mut round: Local<crate::systems::map_round::MapRound<Entity>>,
 ) {
     if !ctrl.should_tick() {
         return;
@@ -183,9 +186,11 @@ pub fn chunk_ecology_tick(
         return;
     }
 
-    for (matrix_opt, wx, lod, fire_opt, mut eco) in &mut q {
+    let cells = q.iter().next().and_then(|(m, ..)| m).map_or(1, |m| m.moisture.len());
+    let turn = round.turn(dt, q.iter().len(), cells);
+    for (matrix_opt, wx, lod, fire_opt, mut eco, chunk) in q.iter_mut().skip(turn.start).take(turn.len()) {
         let lod_s = lod.dt_scale();
-        let dt_e = dt * lod_s;
+        let dt_e = round.elapsed(chunk, dt) * lod_s;
         let heat = fire_opt.map(|f| f.heat).unwrap_or(0.0);
         integrate_chunk_ecology_step(dt_e, matrix_opt, wx, lod_s, heat, &mut eco);
     }

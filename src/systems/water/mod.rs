@@ -70,7 +70,7 @@ pub use step_kernel::MANNING_CHANNEL;
 pub use dam_faces::{DamFlows, DamGeometry, DamOps, DamSite, FaceFlows, CHANNEL_BAND_M};
 pub use surface_water::{
     hydro_power_mw, measure_dam_break_front_distance, ritter_front_speed_mps, BarrierHydraulics,
-    PoolWindow, ReservoirLevelPool, SurfaceWaterField, SurfaceWaterMode, FAR_FIELD_2D_DT_CAP_S,
+    PoolWindow, ReservoirLevelPool, SurfaceWaterField, SurfaceWaterMode, WaterAdvance, FAR_FIELD_2D_DT_CAP_S,
     FAR_FIELD_MIN_DT_S, G_MPS2, SURFACE_WATER_SCHEMA_V1,
 };
 pub use field_feed::{publish_water_dirty_feed_system, WaterFieldDirtyFeed};

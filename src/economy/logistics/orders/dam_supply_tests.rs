@@ -129,7 +129,8 @@ fn dam_finishes_without_over_delivery() {
         equipment_state: None,
     });
     let mut done = false;
-    for _ in 0..20_000 {
+    // No road to the dam: supply trucks crawl across open ground.
+    for _ in 0..45_000 {
         frame(&mut app);
         let w = app.world_mut();
         let mut q = w.query::<&ConstructionSite>();

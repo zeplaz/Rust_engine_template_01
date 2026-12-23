@@ -59,7 +59,15 @@ pub struct SimDumpArm {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SimDumpSet;
 
+/// Ticks between dumps early in a run, and at most.
 const DUMP_STRIDE_TICKS: u64 = 30;
+const DUMP_STRIDE_MAX_TICKS: u64 = 300;
+
+/// Ticks to the next dump. The recorded tracks grow with the run, so a dump costs more the longer
+/// it has run; spacing them out keeps the measured frames about the game, not about the dump.
+fn dump_stride_ticks(tick: u64) -> u64 {
+    (tick / 20).clamp(DUMP_STRIDE_TICKS, DUMP_STRIDE_MAX_TICKS)
+}
 /// Frames skipped before frame-time sampling starts (world gen / shader warm-up) ...
 const PERF_WARMUP_FRAMES: u64 = 120;
 /// ... and at least this much wall time, so a fast release build is not sampled while still loading.
@@ -264,24 +272,43 @@ pub(crate) fn push_history(state: &mut SimRunDumpState, entry: Value) {
     }
 }
 
-pub(crate) fn write_dump_files_pub(body: &Value) -> bool {
-    write_dump_files(body)
+/// The write in progress, if any.
+static DUMP_WRITER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
+/// Write the dump on its own thread, so the game does not stand still for it. `wait`: the game is
+/// closing, so the file must be complete before this returns. While a write is still going the new
+/// dump is skipped (`false`), unless waiting.
+pub(crate) fn write_dump_in_background(body: Value, wait: bool) -> bool {
+    let mut writer = DUMP_WRITER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(busy) = writer.take() {
+        if !wait && !busy.is_finished() {
+            *writer = Some(busy);
+            return false;
+        }
+        let _ = busy.join();
+    }
+    if wait {
+        return write_dump_files(body);
+    }
+    *writer = Some(std::thread::spawn(move || {
+        write_dump_files(body);
+    }));
+    true
 }
 
-fn write_dump_files(body: &Value) -> bool {
+fn write_dump_files(mut stamped: Value) -> bool {
     let epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let seed = body.get("seed").and_then(|v| v.as_u64()).unwrap_or(0);
-    let tick = body.get("tick").and_then(|v| v.as_u64()).unwrap_or(0);
+    let seed = stamped.get("seed").and_then(|v| v.as_u64()).unwrap_or(0);
+    let tick = stamped.get("tick").and_then(|v| v.as_u64()).unwrap_or(0);
     let run_id = format!("{epoch}-s{seed}-t{tick}");
-    let mut stamped = body.clone();
     if let Some(obj) = stamped.as_object_mut() {
         obj.insert("run_id".into(), json!(run_id));
         obj.insert("written_at_epoch_secs".into(), json!(epoch));
     }
-    let Ok(text) = serde_json::to_string_pretty(&stamped) else {
+    let Ok(text) = serde_json::to_string(&stamped) else {
         return false;
     };
     let root = std::env::var_os("CARGO_MANIFEST_DIR")
@@ -360,7 +387,7 @@ fn arm_sim_dump(
     let due = exiting
         || (tick.0 >= 8
             && (state.last_tick == u64::MAX
-                || tick.0.saturating_sub(state.last_tick) >= DUMP_STRIDE_TICKS));
+                || tick.0.saturating_sub(state.last_tick) >= dump_stride_ticks(tick.0)));
     if !due {
         return;
     }

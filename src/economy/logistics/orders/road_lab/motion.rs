@@ -154,14 +154,20 @@ fn stable_motion(fleet: usize) {
     while ticks < window {
         frame(&mut app);
         ticks += 1;
-        // Loaded together, driving the same road: never inside each other once under way.
+        // Loaded together, driving the same road: never inside each other once under way. Positions
+        // are on the centre line, so a truck passing one that drives home the other way is no overlap.
         let sim = &app.world().resource::<LogisticsOrderSimRes>().sim;
-        let driving: Vec<Vec2> = sim.vehicles.values()
-            .filter_map(|v| v.road_trip.as_ref().filter(|t| t.fraction() > 0.0))
-            .map(|t| Vec2::from_array(t.confirmed_pose_m()))
+        let driving: Vec<_> = sim.vehicles.values()
+            .filter_map(|v| {
+                let t = v.road_trip.as_ref().filter(|t| t.fraction() > 0.0)?;
+                Some((v.driving()?.0, Vec2::from_array(t.confirmed_pose_m())))
+            })
             .collect();
-        for (i, a) in driving.iter().enumerate() {
-            assert!(driving[i + 1..].iter().all(|b| a.distance(*b) > 9.0), "tick {ticks}: trucks share a spot at {a:?}");
+        for (i, (way, a)) in driving.iter().enumerate() {
+            assert!(
+                driving[i + 1..].iter().all(|(w, b)| w != way || a.distance(*b) > 9.0),
+                "tick {ticks}: trucks share a spot at {a:?}"
+            );
         }
         if delivery_tick == 0 && awaiting_delivery(&app) == fleet as u32 * 10 {
             delivery_tick = ticks;

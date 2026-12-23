@@ -92,39 +92,57 @@ pub fn migrate_dynamic_overlay_to_slab(
     overlay: &DynamicTerrainOverlay,
 ) -> u32 {
     let mut migrated = 0_u32;
-    for (key, value) in &overlay.mud {
-        if apply_overlay_cell(registry, key, *value, 0.0, 0.0, 0.0) {
+    for (key, value) in overlay.mud.iter() {
+        if apply_overlay_cell(registry, &key, value, 0.0, 0.0, 0.0) {
             migrated += 1;
         }
     }
-    for (key, value) in &overlay.snow {
-        if apply_overlay_cell(registry, key, 0.0, *value, 0.0, 0.0) {
+    for (key, value) in overlay.snow.iter() {
+        if apply_overlay_cell(registry, &key, 0.0, value, 0.0, 0.0) {
             migrated += 1;
         }
     }
-    for (key, value) in &overlay.danger {
-        if apply_overlay_cell(registry, key, 0.0, 0.0, *value, 0.0) {
+    for (key, value) in overlay.danger.iter() {
+        if apply_overlay_cell(registry, &key, 0.0, 0.0, value, 0.0) {
             migrated += 1;
         }
     }
-    for (key, value) in &overlay.congestion {
-        if apply_overlay_cell(registry, key, 0.0, 0.0, 0.0, *value) {
+    for (key, value) in overlay.congestion.iter() {
+        if apply_overlay_cell(registry, &key, 0.0, 0.0, 0.0, value) {
             migrated += 1;
         }
     }
     migrated
 }
 
-/// PR4-2: mirror one sparse overlay cell into resident slab (`WorldSubstrateRegistry` sole persist writer).
-pub fn mirror_overlay_cell_to_slab(
+/// PR4-2: mirror a chunk's present overlay cells into its resident slab (`WorldSubstrateRegistry` sole
+/// persist writer).
+pub fn mirror_overlay_chunk_to_slab(
     registry: &mut WorldSubstrateRegistry,
-    cell: &ChunkCellKey,
-    mud: f32,
-    snow: f32,
-    danger: f32,
-    congestion: f32,
+    chunk: bevy::math::IVec2,
+    overlay: &DynamicTerrainOverlay,
 ) {
-    let _ = apply_overlay_cell(registry, cell, mud, snow, danger, congestion);
+    let key = ChunkKey::from(chunk);
+    if registry.chunks.get(key).is_none_or(|s| s.dynamic.mud.is_empty()) {
+        registry.chunks.insert(key, WorldChunkState::new_empty(key, 4));
+        registry.chunks.set_resident(key, true);
+    }
+    let Some(state) = registry.chunks.get_mut(key) else {
+        return;
+    };
+    let d = &mut state.dynamic;
+    for (field, slab) in [
+        (&overlay.mud, &mut d.mud),
+        (&overlay.snow, &mut d.snow_accum),
+        (&overlay.danger, &mut d.danger),
+        (&overlay.congestion, &mut d.congestion),
+    ] {
+        for (to, from) in slab.iter_mut().zip(field.cells(chunk)) {
+            if *from > 0.0 {
+                *to = *from;
+            }
+        }
+    }
 }
 
 fn apply_overlay_cell(
@@ -170,7 +188,7 @@ pub fn dynamic_overlay_matches_slab(
         sparse: &crate::terrain::dynamic_overlay::OverlayCellMap,
         read: impl Fn(&DynamicOverlaySlice, usize) -> f32,
     ) -> bool {
-        for (cell_key, expected) in sparse {
+        for (cell_key, expected) in sparse.iter() {
             let slab_key = ChunkKey::from(cell_key.chunk);
             let Some(state) = registry.chunks.get(slab_key) else {
                 return false;
@@ -179,7 +197,7 @@ pub fn dynamic_overlay_matches_slab(
             if i >= state.dynamic.mud.len() {
                 return false;
             }
-            if (read(&state.dynamic, i) - *expected).abs() > 1e-5 {
+            if (read(&state.dynamic, i) - expected).abs() > 1e-5 {
                 return false;
             }
         }
@@ -254,6 +272,7 @@ pub fn sync_dynamic_overlay_migrate_system(
     time: Res<Time>,
     mut last_generation: Local<Option<u64>>,
     mut since_migrate_secs: Local<f32>,
+    mut pass: Local<OverlayReconcile>,
 ) {
     if !matches!(base.get(), crate::engine::states::BaseState::Simulation) {
         return;
@@ -261,21 +280,59 @@ pub fn sync_dynamic_overlay_migrate_system(
     let Some(overlay) = overlay else {
         return;
     };
-    // Full-map migrate + compare is O(all overlay cells). The writers already mirror every cell
-    // they touch into the slab, so this is a reconcile pass: run it rarely and only after a
-    // writer pass changed something. The pass is a ~10 ms whole-map walk, so it runs at most every 30 s.
+    // The writers already mirror every cell they touch into the slab, so this is a reconcile pass:
+    // rarely, only after a writer pass changed something, and a few chunks a frame.
     *since_migrate_secs += time.delta_secs();
-    if last_generation.is_some() && *since_migrate_secs < 30.0 {
-        return;
+    if pass.todo.is_empty() {
+        if last_generation.is_some() && *since_migrate_secs < 30.0 || *last_generation == Some(overlay.generation) {
+            return;
+        }
+        *since_migrate_secs = 0.0;
+        *last_generation = Some(overlay.generation);
+        let chunks: std::collections::HashSet<_> =
+            [&overlay.mud, &overlay.snow, &overlay.danger, &overlay.congestion].into_iter().flat_map(|m| m.chunks()).collect();
+        *pass = OverlayReconcile { todo: chunks.into_iter().collect(), matches: true };
     }
-    if *last_generation == Some(overlay.generation) {
-        return;
+    let from = pass.todo.len().saturating_sub(OVERLAY_RECONCILE_CHUNKS);
+    for chunk in pass.todo.split_off(from) {
+        mirror_overlay_chunk_to_slab(&mut registry, chunk, &overlay);
+        pass.matches &= overlay_chunk_matches_slab(&registry, chunk, &overlay);
     }
-    *since_migrate_secs = 0.0;
-    *last_generation = Some(overlay.generation);
-    let _ = migrate_dynamic_overlay_to_slab(&mut registry, overlay.as_ref());
-    pr4.dynamic_overlay_migrated = crate::substrate::shim::dual_write_shim_green(&dual)
-        && dynamic_overlay_matches_slab(registry.as_ref(), overlay.as_ref());
+    if pass.todo.is_empty() {
+        pr4.dynamic_overlay_migrated = crate::substrate::shim::dual_write_shim_green(&dual) && pass.matches;
+    }
+}
+
+/// Chunks the overlay reconcile pass checks per frame.
+const OVERLAY_RECONCILE_CHUNKS: usize = 8;
+
+/// A reconcile pass under way: chunks still to check, and whether all checked so far agree.
+#[derive(Default)]
+pub struct OverlayReconcile {
+    todo: Vec<bevy::math::IVec2>,
+    matches: bool,
+}
+
+/// Every present overlay cell of `chunk` has its value in the slab.
+fn overlay_chunk_matches_slab(
+    registry: &WorldSubstrateRegistry,
+    chunk: bevy::math::IVec2,
+    overlay: &DynamicTerrainOverlay,
+) -> bool {
+    let Some(state) = registry.chunks.get(ChunkKey::from(chunk)) else {
+        return false;
+    };
+    let d = &state.dynamic;
+    [
+        (&overlay.mud, &d.mud),
+        (&overlay.snow, &d.snow_accum),
+        (&overlay.danger, &d.danger),
+        (&overlay.congestion, &d.congestion),
+    ]
+    .into_iter()
+    .all(|(field, slab)| {
+        field.cells(chunk).iter().enumerate().all(|(i, v)| *v == 0.0 || slab.get(i).is_some_and(|s| (s - v).abs() <= 1e-5))
+    })
 }
 
 #[cfg(test)]

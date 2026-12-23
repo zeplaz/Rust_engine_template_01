@@ -463,6 +463,10 @@ impl Plugin for LogisticsOrdersPlugin {
                         .after(super::weather_haul::sync_haul_weather_mul_system),
                     super::vehicle_blast::apply_order_sim_vehicle_blast_system
                         .after(super::weather_haul::sync_haul_weather_mul_system),
+                    super::vehicle_flood::apply_order_sim_vehicle_flood_system
+                        .after(super::weather_haul::sync_haul_weather_mul_system),
+                    super::vehicle_flood::report_vehicle_flood_losses_system
+                        .after(super::vehicle_flood::apply_order_sim_vehicle_flood_system),
                     (
                         sync_logistics_order_sites_system,
                         apply_logistics_order_requests_system,
@@ -473,7 +477,8 @@ impl Plugin for LogisticsOrdersPlugin {
                         .after(super::weather_haul::sync_haul_weather_mul_system)
                         .after(super::haul_amplify::sync_haul_amplify_mul_system)
                         .after(super::vehicle_fire::apply_order_sim_vehicle_fire_system)
-                        .after(super::vehicle_blast::apply_order_sim_vehicle_blast_system),
+                        .after(super::vehicle_blast::apply_order_sim_vehicle_blast_system)
+                        .after(super::vehicle_flood::apply_order_sim_vehicle_flood_system),
                 )
                     .in_set(LogisticsOrdersSet::Step),
             )

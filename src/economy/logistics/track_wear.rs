@@ -8,7 +8,8 @@
 //!   the off-road tiles of the legs they drive (vehicles on the leg ÷ trip time, per second);
 //!   moving formations add wear at their tile by unit class. Everything decays by a half-life.
 //! - [`form_worn_tracks_system`]: walks each planned leg's off-road tiles in order; a connected run
-//!   of at least `min_run_tiles` tiles at `passes_to_form` becomes Track road segments (enqueued on
+//!   of at least `min_run_tiles` tiles (`gap_run_tiles` where it joins two roads: the mud road over
+//!   a gap in the network) at `passes_to_form` becomes Track road segments (enqueued on
 //!   [`ConstructionPlanQueue`]); those tiles are marked formed (sole writer of `formed`).
 //!
 //! Tuning: `road_tiers.ron` `worn_tracks`.
@@ -17,10 +18,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bevy::prelude::*;
 
-use super::orders::model::{SiteId, VehiclePhase};
+use super::orders::model::SiteId;
 use super::orders::plugin::LogisticsOrderSimRes;
 use super::orders::SiteLegRouteBook;
-use super::routes::TruckRoute;
+use super::routes::{RoadSpan, TruckRoute};
 use crate::combat::balance::UnitKind;
 use crate::combat::formation::Formation;
 use crate::construction::{ConstructionIntent, ConstructionPlanQueue, ConstructionType};
@@ -46,17 +47,29 @@ pub struct TrackWearBook {
     pub revision: u64,
 }
 
-/// Off-road tiles a route drives, in driving order (stretches at or below the off-road speed;
-/// consecutive off-road stretches join into one run).
+/// A connected off-road part of a route.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OffroadRun {
+    /// Tiles in driving order.
+    pub tiles: Vec<IVec2>,
+    /// The route comes off one road and drives on along another: a gap in the road network.
+    pub gap: bool,
+}
+
+/// Off-road parts of a route in driving order: stretches that are not a road, or, for a route
+/// without provenance, those at or below the off-road speed.
 #[must_use]
-pub fn offroad_tile_runs(route: &TruckRoute, offroad_mps: f32) -> Vec<Vec<IVec2>> {
-    let mut runs: Vec<Vec<IVec2>> = Vec::new();
+pub fn offroad_runs(route: &TruckRoute, offroad_mps: f32) -> Vec<OffroadRun> {
+    let mut runs: Vec<OffroadRun> = Vec::new();
     let mut cur: Vec<IVec2> = Vec::new();
-    for (w, cap) in route.points.windows(2).zip(&route.caps_mps) {
-        if *cap > offroad_mps + 1e-3 {
+    let mut off_a_road = false;
+    for (i, (w, cap)) in route.points.windows(2).zip(&route.caps_mps).enumerate() {
+        let on_road = route.provenance.get(i).map_or(*cap > offroad_mps + 1e-3, |p| matches!(p, RoadSpan::Edge { .. }));
+        if on_road {
             if !cur.is_empty() {
-                runs.push(std::mem::take(&mut cur));
+                runs.push(OffroadRun { tiles: std::mem::take(&mut cur), gap: off_a_road });
             }
+            off_a_road = true;
             continue;
         }
         let n = (w[0].distance(w[1]).ceil() as usize).max(1) * 2;
@@ -68,7 +81,7 @@ pub fn offroad_tile_runs(route: &TruckRoute, offroad_mps: f32) -> Vec<Vec<IVec2>
         }
     }
     if !cur.is_empty() {
-        runs.push(cur);
+        runs.push(OffroadRun { tiles: cur, gap: false });
     }
     runs
 }
@@ -115,7 +128,7 @@ pub fn accumulate_track_wear_system(
     if let (Some(sim), Some(legs)) = (sim.as_deref(), legs.as_deref()) {
         let mut on_leg: BTreeMap<(SiteId, SiteId), u32> = BTreeMap::new();
         for v in sim.sim.vehicles.values() {
-            if !matches!(v.phase, VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_)) {
+            if v.driving().is_none() {
                 continue;
             }
             if let Some(pair) = crate::systems::navigation::vehicle_leg_pair(v) {
@@ -128,8 +141,8 @@ pub fn accumulate_track_wear_system(
             };
             let trip_s = leg.route.time_s(WEAR_REF_TRUCK_MPS).max(1.0);
             let passes = n as f32 * dt / trip_s;
-            for run in offroad_tile_runs(&leg.route, offroad) {
-                for tile in run {
+            for run in offroad_runs(&leg.route, offroad) {
+                for tile in run.tiles {
                     *book.wear.entry(tile).or_insert(0.0) += passes;
                 }
             }
@@ -227,25 +240,25 @@ pub fn chain_to_pieces(chain: &[IVec2]) -> Vec<(IVec2, IVec2)> {
     pieces
 }
 
-/// Sub-runs of `run` where every tile has `passes_to_form` and is not yet track, at least
-/// `min_run_tiles` long.
+/// Sub-runs of `run` where every tile has `passes` and is not yet track, at least `shortest` tiles
+/// long.
 #[must_use]
-pub fn worn_sub_runs(run: &[IVec2], book: &TrackWearBook, t: &WornTrackTuning) -> Vec<Vec<IVec2>> {
+pub fn worn_sub_runs(run: &[IVec2], book: &TrackWearBook, passes: f32, shortest: usize) -> Vec<Vec<IVec2>> {
     let mut out = Vec::new();
     let mut cur = Vec::new();
     for tile in run {
-        let worn = book.wear.get(tile).copied().unwrap_or(0.0) >= t.passes_to_form && !book.formed.contains(tile);
+        let worn = book.wear.get(tile).copied().unwrap_or(0.0) >= passes && !book.formed.contains(tile);
         if worn {
             cur.push(*tile);
         } else if !cur.is_empty() {
-            if cur.len() >= t.min_run_tiles {
+            if cur.len() >= shortest {
                 out.push(std::mem::take(&mut cur));
             } else {
                 cur.clear();
             }
         }
     }
-    if cur.len() >= t.min_run_tiles {
+    if cur.len() >= shortest {
         out.push(cur);
     }
     out
@@ -277,10 +290,12 @@ pub fn form_worn_tracks_system(
     let offroad = table.offroad_speed_mps();
     let mut formed = 0;
     for leg in legs.legs.values() {
-        for run in offroad_tile_runs(&leg.route, offroad) {
-            for sub in worn_sub_runs(&run, &book, &table.worn_tracks) {
+        for run in offroad_runs(&leg.route, offroad) {
+            let shortest = if run.gap { table.worn_tracks.gap_run_tiles } else { table.worn_tracks.min_run_tiles };
+            for sub in worn_sub_runs(&run.tiles, &book, table.worn_tracks.passes_to_form, shortest) {
                 let along = sub.iter().filter(|t| beside.1.contains(t)).count();
-                if along * 2 > sub.len() {
+                // A gap has a road at both ends; it is needed however short it is.
+                if !run.gap && along * 2 > sub.len() {
                     // Trucks driving beside a road (being built): mark it so it is not re-tried.
                     for tile in &sub {
                         book.formed.insert(*tile);
@@ -329,11 +344,16 @@ mod tests {
             caps_mps: vec![5.0, 10.0, 5.0],
             provenance: Vec::new(),
         };
-        let runs = offroad_tile_runs(&route, 5.0);
+        let runs = offroad_runs(&route, 5.0);
         assert_eq!(runs.len(), 2);
-        assert_eq!(runs[0].first(), Some(&IVec2::new(0, 0)));
-        assert_eq!(runs[0].last(), Some(&IVec2::new(4, 0)));
-        assert!(runs[1].iter().all(|t| t.x == 10), "{:?}", runs[1]);
+        assert_eq!(runs[0].tiles.first(), Some(&IVec2::new(0, 0)));
+        assert_eq!(runs[0].tiles.last(), Some(&IVec2::new(4, 0)));
+        assert!(runs[1].tiles.iter().all(|t| t.x == 10), "{:?}", runs[1]);
+        assert!(runs.iter().all(|r| !r.gap), "the way to and from the road is not a gap in it");
+        // Road → off-road → road: the gap a mud road closes.
+        let gap = TruckRoute { caps_mps: vec![10.0, 5.0, 10.0], ..route };
+        let runs = offroad_runs(&gap, 5.0);
+        assert_eq!((runs.len(), runs[0].gap), (1, true));
     }
 
     #[test]
@@ -344,14 +364,16 @@ mod tests {
         for tile in &run[..4] {
             book.wear.insert(*tile, t.passes_to_form + 1.0);
         }
-        assert!(worn_sub_runs(&run, &book, &t).is_empty(), "4 tiles is too short");
+        let worn = |book: &TrackWearBook, shortest| worn_sub_runs(&run, book, t.passes_to_form, shortest);
+        assert!(worn(&book, t.min_run_tiles).is_empty(), "4 tiles is too short");
+        assert_eq!(worn(&book, t.gap_run_tiles), vec![run[..4].to_vec()], "but not between two roads");
         for tile in &run {
             book.wear.insert(*tile, t.passes_to_form + 1.0);
         }
-        let subs = worn_sub_runs(&run, &book, &t);
+        let subs = worn(&book, t.min_run_tiles);
         assert_eq!(subs, vec![run.clone()]);
         book.formed.extend(run.iter().copied());
-        assert!(worn_sub_runs(&run, &book, &t).is_empty(), "formed tiles are not formed again");
+        assert!(worn(&book, t.min_run_tiles).is_empty(), "formed tiles are not formed again");
     }
 
     #[test]

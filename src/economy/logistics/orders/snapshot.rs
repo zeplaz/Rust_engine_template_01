@@ -311,7 +311,7 @@ fn vehicle_eta(sim: &LogisticsOrderSim, v: &Vehicle, travel: &dyn TravelModel) -
     let (load, unload) = (sim.config.load_ticks, sim.config.unload_ticks);
     let haul = || travel.travel_ticks(a.source, a.sink, v.speed_mps).unwrap_or(0);
     Some(match v.phase {
-        VehiclePhase::Idle => return None,
+        VehiclePhase::Idle | VehiclePhase::Returning(_) => return None,
         VehiclePhase::ToPickup(l) => l.remaining + load + haul() + unload,
         VehiclePhase::Loading(l) => l.remaining + haul() + unload,
         VehiclePhase::Hauling(l) => l.remaining + unload,
@@ -405,6 +405,7 @@ pub fn build_snapshot_with_forecast(
             (VehiclePhase::Loading(_), Some(a)) => (a.source, a.source, 0.0),
             (VehiclePhase::Hauling(l), Some(a)) => (a.source, a.sink, l.fraction()),
             (VehiclePhase::Unloading(_), Some(a)) => (a.sink, a.sink, 0.0),
+            (VehiclePhase::Returning(l), None) => (v.at, v.home, l.fraction()),
             _ => (v.at, v.at, 0.0),
         };
         snap.vehicles.push(VehicleRow {
@@ -415,7 +416,13 @@ pub fn build_snapshot_with_forecast(
             phase: if v.unknown_legacy_held {
                 if v.phase.is_loaded() { "Position unknown · legacy save (loaded)" } else { "Position unknown · legacy save (pickup)" }
             } else if v.road_trip.as_ref().is_some_and(|t| t.is_held()) {
-                if v.phase.is_loaded() { "hauling (road held)" } else { "to pickup (road held)" }
+                match v.phase {
+                    VehiclePhase::Returning(_) => "driving home (road held)",
+                    p if p.is_loaded() => "hauling (road held)",
+                    _ => "to pickup (road held)",
+                }
+            } else if matches!((v.phase, &v.assignment), (VehiclePhase::Hauling(_), Some(a)) if a.source == a.sink) {
+                "bringing its load back"
             } else { v.phase.label() },
             order: v.assignment.as_ref().map(|a| a.order),
             cargo: v.assignment.as_ref().map(|a| a.cargo.0.clone()),

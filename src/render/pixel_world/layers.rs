@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use bevy::camera::visibility::RenderLayers;
+use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
 use super::camera::PixelWorldCameraFrame;
@@ -25,6 +26,7 @@ use super::instance_cull::GroundCullRect;
 use super::measure::PixelWorldMeasure;
 use super::power_lights::{BuildingPowerLights, PowerLightState};
 use super::terrain::MeshBuf;
+use super::tree_growth::{crown_scale, tree_material, GrowBand, ShownGrowth, TreeMaterial, TreeMesh};
 use super::studio_package::{StudioPackageBook, StudioPackage};
 #[path = "studio_facade.rs"]
 mod studio_facade;
@@ -39,7 +41,7 @@ use crate::render::extraction::{ProceduralModuleSceneCatalog, VegExtractRow, Veg
 use crate::render::world_map_front_mesh::FrontOverlaySources;
 use crate::render::vegetation_species::{Maturity, VegSpeciesTable};
 use crate::render::world_map_vegetation_mesh::{
-    sample_row_instances_thinned, thin_keep_fraction, Cover, DeadTreeLook, Variation, VegInstance,
+    sample_row_instances_thinned, Cover, DeadTreeLook, Variation, VegInstance,
 };
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
 use crate::terrain::generation::ChunkCellMatrix;
@@ -86,35 +88,28 @@ pub(crate) struct TreeChunkSlot {
     entity: Entity,
     key: u64,
     mesh: Option<Handle<Mesh>>,
+    /// Zoom range the mesh was built for, and the zoom last handed to the shader.
+    band: GrowBand,
+    tag: Option<u32>,
 }
 
 #[derive(Default)]
 pub(crate) struct TreeLayerState {
-    material: Option<Handle<StandardMaterial>>,
+    material: Option<Handle<TreeMaterial>>,
+    growth: ShownGrowth,
     chunks: HashMap<IVec2, TreeChunkSlot>,
-    /// Reused site buffer for chunk rebuilds (instance, fade).
+    /// Reused site buffer for chunk rebuilds (instance, thinning rank).
     scratch: Vec<(VegInstance, f32)>,
 }
 
 /// Chunk meshes rebuilt per frame (nearest first); far view is culled — no full-map thrash.
 const TREE_CHUNKS_PER_FRAME: usize = 48;
-/// Density steps per octave of keep fraction: a chunk remeshes when the zoom moves the keep
-/// fraction ~9 % (fading plants grow / shrink over ~3 such steps, so zoom reads as continuous).
-const KEEP_STEPS_PER_OCTAVE: f32 = 8.0;
-
-/// Quantised keep fraction (the remesh key and the density actually drawn).
-fn keep_step(px_per_tile: f32) -> (i32, f32) {
-    let keep = thin_keep_fraction(px_per_tile);
-    let step = (keep.log2() * KEEP_STEPS_PER_OCTAVE).round() as i32;
-    (step, (step as f32 / KEEP_STEPS_PER_OCTAVE).exp2())
-}
-
-/// Crown / trunk scale for a kept share of sites: fewer plants, bigger ones, so a far forest keeps
-/// its cover (1 at full density, ~1.7 at 1/4, ~3 at 1/16, ~5.3 at 1/64 — the old band sizes,
-/// now continuous).
-fn crown_scale(keep: f32) -> f32 {
-    keep.clamp(1e-3, 1.0).powf(-0.4)
-}
+/// Tiles past the drawn ground before a chunk is built, and before it is dropped again (crowns and
+/// shadows reach in from outside, and a small pan back and forth rebuilds nothing).
+const TREE_VIEW_MARGIN_TILES: f32 = 4.0;
+const TREE_DROP_MARGIN_TILES: f32 = 12.0;
+/// Height of the tallest crown above its ground at the widest zoom.
+const TREE_TOP_UNITS: f32 = 10.0;
 
 const TRUNK_COL: [f32; 3] = [0.30, 0.21, 0.13];
 const CHAR_COL: [f32; 3] = [0.11, 0.09, 0.08];
@@ -248,14 +243,13 @@ pub(crate) fn build_tree_chunk(
     field: &PixelWorldTerrainField,
     table: &VegSpeciesTable,
     scratch: &mut Vec<(VegInstance, f32)>,
-    px_per_tile: f32,
-) -> MeshBuf {
-    let mut buf = MeshBuf::default();
-    let (_, keep) = keep_step(px_per_tile);
-    let k = crown_scale(keep);
+    band: GrowBand,
+) -> TreeMesh {
+    let mut out = TreeMesh::default();
+    let k = crown_scale(band.lo());
     scratch.clear();
-    sample_row_instances_thinned(row, chunk, keep, scratch);
-    for (inst, fade) in scratch.iter() {
+    sample_row_instances_thinned(row, chunk, band.hi(), scratch);
+    for (inst, rank) in scratch.iter() {
         let Some(i) = field.index(inst.pos.x.floor() as i32, inst.pos.y.floor() as i32) else {
             continue;
         };
@@ -263,12 +257,13 @@ pub(crate) fn build_tree_chunk(
         // what is under the surface (crowns of tall timber stay above a shallow flood). Ecology
         // decides its fate: swept stands turn Bare, drowned ones turn Dead (both via the cell
         // codes). Rivers and lakes carry no stands (`footprint_wet` on the static class).
-        push_tree(&mut buf, table, inst, field.ground[i], k * fade);
+        push_tree(&mut out.buf, table, inst, field.ground[i], k);
+        out.end_plant(inst.pos, field.ground[i], *rank);
     }
-    buf
+    out
 }
 
-fn tree_chunk_key(row: &VegExtractRow, keep_step: i32, field_rev: u64) -> u64 {
+fn tree_chunk_key(row: &VegExtractRow, band: i32, field_rev: u64) -> u64 {
     let burn = if row.burn_active { u64::from(row.frame_index / 3) + 1 } else { 0 };
     mix64(
         u64::from(row.cells_rev)
@@ -276,7 +271,7 @@ fn tree_chunk_key(row: &VegExtractRow, keep_step: i32, field_rev: u64) -> u64 {
             ^ burn << 40
             ^ field_rev.wrapping_mul(0x9E37_79B9)
             ^ ((row.modifiers.mean_density.clamp(0.0, 1.0) * 16.0) as u64) << 56
-            ^ (keep_step as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F),
+            ^ (band as i64 as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F),
     )
 }
 
@@ -286,6 +281,7 @@ fn tree_chunk_key(row: &VegExtractRow, keep_step: i32, field_rev: u64) -> u64 {
 pub(crate) struct VoxelCamView<'w> {
     frame: Res<'w, PixelWorldCameraFrame>,
     culling: Res<'w, super::PixelWorldCulling>,
+    real: Option<Res<'w, Time<Real>>>,
 }
 
 /// CPU tree mesh publication assets and the corresponding chunk state.
@@ -293,7 +289,7 @@ pub(crate) struct VoxelCamView<'w> {
 pub(crate) struct TreeMeshOutput<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
-    materials: ResMut<'w, Assets<StandardMaterial>>,
+    materials: ResMut<'w, Assets<TreeMaterial>>,
     state: Local<'s, TreeLayerState>,
 }
 
@@ -328,22 +324,17 @@ pub(crate) fn sync_pixel_world_trees(
         .map(|m| m.size)
         .filter(|s| s.x > 0 && s.y > 0)
         .unwrap_or(UVec2::splat(CHUNK_TILES_SIM));
-    let (keep_step, _) = keep_step(cam.px_per_tile);
+    let dt = view.real.as_deref().map_or(0.0, Time::delta_secs);
+    let (shown, band) = state.growth.follow(cam.px_per_tile, dt);
     let material = state
         .material
-        .get_or_insert_with(|| {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                perceptual_roughness: 0.9,
-                reflectance: 0.05,
-                ..default()
-            })
-        })
+        .get_or_insert_with(|| materials.add(tree_material()))
         .clone();
 
     let csize = Vec2::new(chunk.x as f32, chunk.y as f32);
-    // Chunks overlapping the ground the screen sees (plus a two-tile margin for crowns on the edge).
-    let footprint = GroundCullRect::from_camera(cam, 2.0);
+    // Chunks overlapping the ground the screen sees, at any height the map has.
+    let seen = |margin| GroundCullRect::from_camera_relief(cam, field.min_h, field.max_h + TREE_TOP_UNITS, margin);
+    let (footprint, drop_rect) = (seen(TREE_VIEW_MARGIN_TILES), seen(TREE_DROP_MARGIN_TILES));
     let mut wanted: Vec<(f32, &VegExtractRow)> = veg
         .rows
         .iter()
@@ -351,7 +342,8 @@ pub(crate) fn sync_pixel_world_trees(
             let c0 = r.coord.as_vec2() * csize;
             let c1 = c0 + csize;
             // DX-2: cull against ground footprint unless `PIXEL_WORLD_CULL=0`.
-            let overlaps = !view.culling.trees || footprint.overlaps_aabb(c0, c1);
+            let rect = if state.chunks.contains_key(&r.coord) { &drop_rect } else { &footprint };
+            let overlaps = !view.culling.trees || rect.overlaps_aabb(c0, c1);
             let d = (c0 + csize * 0.5).distance(cam.focus);
             overlaps.then_some((d, r))
         })
@@ -367,13 +359,13 @@ pub(crate) fn sync_pixel_world_trees(
         k
     });
 
-    // Density steps are small (~9 %), so a chunk a step behind still matches its neighbours: the
+    // Zoom bands overlap, so a chunk still on the last band looks the same as its neighbours: the
     // per-frame budget (nearest first) is enough; no burst remesh of the whole view.
     let mut budget = TREE_CHUNKS_PER_FRAME;
     for (_, row) in wanted {
         // Trees stand on `field.ground` only: key on the ground revision. `revision` bumps on
         // every water rebuild, which re-meshed every tree chunk per water tick (flicker).
-        let key = tree_chunk_key(row, keep_step, field.ground_revision);
+        let key = tree_chunk_key(row, band.0, field.ground_revision);
         if state.chunks.get(&row.coord).is_some_and(|s| s.key == key) {
             continue;
         }
@@ -388,13 +380,20 @@ pub(crate) fn sync_pixel_world_trees(
             field.as_ref(),
             &table,
             &mut state.scratch,
-            cam.px_per_tile,
+            band,
         );
         measure.tree_rebuild_ms_frame += started.elapsed().as_secs_f32() * 1_000.0;
         measure.tree_rebuild_chunks_frame += 1;
         let prev = state.chunks.remove(&row.coord);
-        let slot = publish_tree_chunk(&mut commands, &mut meshes, &material, prev, buf, key);
+        let slot = publish_tree_chunk(&mut commands, &mut meshes, &material, prev, buf, (key, band));
         state.chunks.insert(row.coord, slot);
+    }
+    for slot in state.chunks.values_mut() {
+        let tag = slot.band.tag(shown);
+        if slot.tag != Some(tag) {
+            slot.tag = Some(tag);
+            commands.entity(slot.entity).try_insert(MeshTag::new(tag));
+        }
     }
 }
 
@@ -403,10 +402,10 @@ pub(crate) fn sync_pixel_world_trees(
 fn publish_tree_chunk(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    material: &Handle<StandardMaterial>,
+    material: &Handle<TreeMaterial>,
     prev: Option<TreeChunkSlot>,
-    buf: MeshBuf,
-    key: u64,
+    buf: TreeMesh,
+    (key, band): (u64, GrowBand),
 ) -> TreeChunkSlot {
     let empty = buf.is_empty();
     match prev {
@@ -434,12 +433,15 @@ fn publish_tree_chunk(
                 }
             }
             slot.key = key;
+            slot.band = band;
             slot
         }
         None if empty => TreeChunkSlot {
             entity: commands.spawn((PixelWorldTreeChunk, Transform::IDENTITY, Visibility::Hidden)).id(),
             key,
             mesh: None,
+            band,
+            tag: None,
         },
         None => {
             let h = meshes.add(buf.into_mesh());
@@ -454,7 +456,7 @@ fn publish_tree_chunk(
                     Pickable::IGNORE,
                 ))
                 .id();
-            TreeChunkSlot { entity, key, mesh: Some(h) }
+            TreeChunkSlot { entity, key, mesh: Some(h), band, tag: None }
         }
     }
 }
@@ -2920,38 +2922,50 @@ mod tests {
     use super::*;
     use crate::render::extraction::VegExtractModifiers;
     use crate::render::pixel_world::field::NO_WATER;
-    use crate::render::world_map_vegetation_mesh::{build_vegetation_geometry, VegLod};
+    use crate::render::world_map_vegetation_mesh::{build_vegetation_geometry, thin_keep_fraction, VegLod};
     use crate::systems::ecology::{SuccessionTopologyStage, CELL_OLD};
 
     /// Zoom changes thin a NESTED set: every plant drawn at a farther zoom is one of the plants
     /// drawn closer in, at the same spot, and the count falls gradually (no band swap).
     #[test]
-    fn zooming_out_drops_plants_one_by_one_from_the_same_set() {
+    fn zooming_out_never_adds_a_plant() {
         let r = row(|_| 0);
-        let sites = |px: f32| -> Vec<(Vec2, f32)> {
+        let sites = |keep: f32| {
             let mut out = Vec::new();
-            let (_, keep) = keep_step(px);
             sample_row_instances_thinned(&r, UVec2::splat(CHUNK), keep, &mut out);
-            out.into_iter().map(|(i, f)| (i.pos, f)).collect()
+            out.into_iter().map(|(i, _)| i.pos).collect::<Vec<_>>()
         };
-        let mut prev = sites(16.0);
-        let mut px = 16.0_f32;
-        while px > 1.0 {
-            // One density step: keep ~ px^2, so px moves by half a step's octave.
-            px *= (-0.5 / KEEP_STEPS_PER_OCTAVE).exp2();
-            let cur = sites(px);
-            for (p, _) in &cur {
-                assert!(prev.iter().any(|(q, _)| q == p), "a plant appeared on zoom-out at {p:?} (px {px})");
-            }
-            // No step drops more than ~a fifth of the plants at once.
-            assert!(cur.len() * 5 >= prev.len() * 4 || prev.len() < 10, "{} -> {} at px {px}", prev.len(), cur.len());
+        let mut prev = sites(1.0);
+        for band in (-12..0).rev() {
+            let cur = sites(GrowBand(band).hi().min(1.0));
+            assert!(cur.iter().all(|p| prev.contains(p)), "band {band}");
             prev = cur;
         }
-        // Plants close to the cut are drawn small, not at full size.
-        let (_, keep) = keep_step(6.0);
-        let mut out = Vec::new();
-        sample_row_instances_thinned(&r, UVec2::splat(CHUNK), keep, &mut out);
-        assert!(out.iter().any(|(_, f)| *f < 0.5) && out.iter().any(|(_, f)| *f > 0.99));
+        assert!(!prev.is_empty());
+    }
+
+    /// Trees on a hill or in a valley stay while any of them is on screen.
+    #[test]
+    fn trees_above_and_below_the_focus_ground_stay_in_view() {
+        let eye = Vec3::new(0.0, 60.0, 60.0);
+        let cam = PixelWorldCameraFrame {
+            active: true,
+            eye,
+            rotation: Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y).rotation,
+            tan_half_fov: 0.3,
+            aspect: 1.6,
+            screen_max: Vec2::new(1600.0, 1000.0),
+            ..default()
+        };
+        let rect = GroundCullRect::from_camera_relief(&cam, -20.0, 20.0, 0.0);
+        for h in [-20.0, 0.0, 20.0] {
+            for corner in [Vec2::ZERO, Vec2::new(1600.0, 0.0), Vec2::new(0.0, 1000.0), Vec2::new(1600.0, 1000.0)] {
+                let (o, d) = cam.ray(corner).unwrap();
+                let p = o + d * ((h - o.y) / d.y);
+                let inside = Vec2::new(p.x, -p.z) * 0.999;
+                assert!(rect.overlaps_aabb(inside - 0.1, inside + 0.1), "height {h}, corner {corner}");
+            }
+        }
     }
 
     const CHUNK: u32 = 32;
@@ -2983,7 +2997,7 @@ mod tests {
         f
     }
 
-    fn build(row: &VegExtractRow, lod: VegLod) -> (MeshBuf, usize) {
+    fn build(row: &VegExtractRow, lod: VegLod) -> (TreeMesh, usize) {
         let mut scratch = Vec::new();
         let px = match lod {
             VegLod::Fine => 14.0,
@@ -2997,7 +3011,7 @@ mod tests {
             &flat_field(),
             &VegSpeciesTable::default(),
             &mut scratch,
-            px,
+            GrowBand::of(thin_keep_fraction(px)),
         );
         (buf, scratch.len())
     }
@@ -3018,7 +3032,7 @@ mod tests {
     fn tree_rebuild_measure_is_cleared_each_frame() {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<TreeMaterial>>()
             .init_resource::<VegSpeciesTable>()
             .init_resource::<PixelWorldMeasure>()
             .insert_resource(super::super::PixelWorldCulling { trees: true, fire: true })
@@ -3074,18 +3088,18 @@ mod tests {
     fn chunk_rebuild_keeps_entity_and_mesh_handle() {
         let mut world = World::new();
         world.insert_resource(Assets::<Mesh>::default());
-        let material = Handle::<StandardMaterial>::default();
+        let material = Handle::<TreeMaterial>::default();
         let table = VegSpeciesTable::default();
         let r = row(|_| 0);
         let mut scratch = Vec::new();
         let field = flat_field();
         let mut publish = |world: &mut World, prev: Option<TreeChunkSlot>, key: u64| {
-            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), &field, &table, &mut scratch, 14.0);
+            let buf = build_tree_chunk(&r, UVec2::splat(CHUNK), &field, &table, &mut scratch, GrowBand(1));
             let mut meshes = world.remove_resource::<Assets<Mesh>>().unwrap();
             let mut queue = bevy::ecs::world::CommandQueue::default();
             let slot = {
                 let mut commands = Commands::new(&mut queue, world);
-                publish_tree_chunk(&mut commands, &mut meshes, &material, prev, buf, key)
+                publish_tree_chunk(&mut commands, &mut meshes, &material, prev, buf, (key, GrowBand(1)))
             };
             queue.apply(world);
             world.insert_resource(meshes);

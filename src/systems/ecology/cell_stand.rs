@@ -578,6 +578,12 @@ fn unburnt_equivalent(veg: &VegetationField, drivers: &CanopyDrivers) -> Vegetat
     }
 }
 
+/// Last tick at or before `tick` that belongs to a chunk with this `stagger`. Counting the refresh
+/// period from there keeps chunks refreshed together (a new map) from falling due together again.
+fn refresh_slot(tick: u64, stagger: u64) -> u64 {
+    tick.wrapping_sub(tick.wrapping_add(stagger) % CAPACITY_REFRESH_TICKS)
+}
+
 #[allow(clippy::type_complexity)]
 pub(crate) fn cell_stand_tick(
     ctrl: Res<SimControlState>,
@@ -614,7 +620,7 @@ pub(crate) fn cell_stand_tick(
         let reseed = !stand.seeded || matrix.is_changed();
         // Spread idle-chunk refreshes over time instead of all on the same tick.
         let stagger = u64::from(entity.index_u32()) % CAPACITY_REFRESH_TICKS;
-        let periodic = tick.0.wrapping_add(stagger).wrapping_sub(stand.last_refresh) >= CAPACITY_REFRESH_TICKS;
+        let periodic = tick.0.wrapping_sub(stand.last_refresh) >= CAPACITY_REFRESH_TICKS;
         let active = reseed
             || stand.burnt_count > 0
             || fire.heat > 0.0005
@@ -639,7 +645,7 @@ pub(crate) fn cell_stand_tick(
                 prev_cap = Some(stand.fuel_cap.clone());
             }
             refresh_capacity(&mut stand, &matrix, veg, suit, &drivers);
-            stand.last_refresh = tick.0.wrapping_add(stagger);
+            stand.last_refresh = refresh_slot(tick.0, stagger);
         }
 
         // Burn-out: surface (or full) fuel exhausted while the cell burns.
@@ -911,6 +917,19 @@ mod tests {
             litter_secs: [2.0, 4.0, 8.0],
             ..d
         }
+    }
+
+    #[test]
+    fn chunks_seeded_on_one_tick_refresh_on_different_ones() {
+        let due = |stagger: u64| {
+            let last = refresh_slot(1000, stagger);
+            (1001..).find(|t| t - last >= CAPACITY_REFRESH_TICKS).unwrap()
+        };
+        let mut ticks: Vec<u64> = (0..CAPACITY_REFRESH_TICKS).map(due).collect();
+        ticks.sort_unstable();
+        ticks.dedup();
+        assert_eq!(ticks.len() as u64, CAPACITY_REFRESH_TICKS, "one chunk a tick, not all at once");
+        assert!(ticks.iter().all(|t| *t <= 1000 + CAPACITY_REFRESH_TICKS));
     }
 
     #[test]

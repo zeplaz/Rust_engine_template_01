@@ -287,6 +287,8 @@ pub struct WornTrackTuning {
     pub half_life_s: f32,
     /// Shortest connected worn run (tiles) that becomes a track.
     pub min_run_tiles: usize,
+    /// The same where the run joins two roads: the mud road trucks need to get from one to the other.
+    pub gap_run_tiles: usize,
     /// Wear a moving formation leaves on its tile per second, by class.
     pub infantry_per_s: f32,
     pub light_per_s: f32,
@@ -297,9 +299,10 @@ pub struct WornTrackTuning {
 impl Default for WornTrackTuning {
     fn default() -> Self {
         Self {
-            passes_to_form: 30.0,
+            passes_to_form: 10.0,
             half_life_s: 3600.0,
             min_run_tiles: 6,
+            gap_run_tiles: 2,
             infantry_per_s: 0.05,
             light_per_s: 0.2,
             wheeled_per_s: 0.5,
@@ -358,7 +361,7 @@ fn default_table() -> &'static RoadTierTable {
     static DEFAULT: OnceLock<RoadTierTable> = OnceLock::new();
     DEFAULT.get_or_init(|| RoadTierTable {
         schema_version: 1,
-        offroad_speed_kmh: 18.0,
+        offroad_speed_kmh: 8.0,
         offroad: OffroadTuning::default(),
         worn_tracks: WornTrackTuning::default(),
         rail: RailTuning::default(),
@@ -366,7 +369,7 @@ fn default_table() -> &'static RoadTierTable {
         condition: ConditionTuning::default(),
         rail_materials_per_m: default_rail_materials(),
         tiers: vec![
-            row(RoadTier::Track, 25.0, 1, 60.0, 0.4, 0.3),
+            row(RoadTier::Track, 15.0, 1, 60.0, 0.4, 0.3),
             row(RoadTier::Dirt, 35.0, 1, 90.0, 0.5, 0.3),
             row(RoadTier::Gravel, 55.0, 2, 120.0, 0.85, 0.5),
             row(RoadTier::Paved, 80.0, 2, 300.0, 1.0, 0.5),
@@ -398,6 +401,13 @@ pub fn road_tier_table() -> &'static RoadTierTable {
 #[must_use]
 pub fn road_profile_speed_mps(profile: &str) -> Option<f32> {
     RoadTier::from_profile_id(profile).map(|t| t.spec().speed_mps())
+}
+
+/// Speed (m/s) on a road of any profile: one that names no tier is a plain dirt road, never as
+/// slow as open ground.
+#[must_use]
+pub fn road_speed_mps(profile: &str) -> f32 {
+    road_profile_speed_mps(profile).unwrap_or_else(|| RoadTier::Dirt.spec().speed_mps())
 }
 
 #[cfg(test)]

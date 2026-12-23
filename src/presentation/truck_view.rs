@@ -17,6 +17,7 @@ use crate::presentation::visual_asm::{VisualActionPhase, VisualActionState};
 use crate::systems::navigation::{
     eased_heading, point_along_polyline, truck_leg_key, RoadVehicleKinematics, TruckMotionLeg,
 };
+use crate::systems::sim_control::SimTimeMicros;
 
 /// Sideways distance (metres) of a moving truck from its route centre line: right-hand lane.
 const TRUCK_LANE_OFFSET_M: f32 = 2.8;
@@ -27,6 +28,10 @@ const PARK_SLOT_ACROSS_M: f32 = 6.0;
 const PARK_SLOT_BACK_M: f32 = 11.0;
 /// Trucks per parking row.
 const PARK_ROW: usize = 4;
+/// How far (m) a truck unloading at the end of its drive pulls over from the road's centre line.
+const PULL_OVER_M: f32 = 10.0;
+/// Trucks abreast on the roadside.
+const ROADSIDE_ROW: usize = 4;
 
 /// Where one truck is drawn this frame, before spacing (presentation only).
 #[derive(Clone, Debug)]
@@ -107,6 +112,13 @@ fn space_out(placed: &mut [Placed]) {
         }
         idx.sort_by_key(|i| placed[*i].id.0);
         for (k, i) in idx.into_iter().enumerate() {
+            // Pulled over beside a road: line up along it, never across it.
+            let dir = placed[i].heading;
+            if dir != Vec2::ZERO {
+                let (col, row) = ((k % ROADSIDE_ROW) as f32, (k / ROADSIDE_ROW) as f32);
+                placed[i].at += right_of(dir) * (col * PARK_SLOT_ACROSS_M) - dir * (row * PARK_SLOT_BACK_M);
+                continue;
+            }
             let (col, row) = ((k % PARK_ROW) as f32, (k / PARK_ROW) as f32);
             let across = (col - (PARK_ROW as f32 - 1.0) / 2.0) * PARK_SLOT_ACROSS_M;
             placed[i].at += Vec2::new(across, -row * PARK_SLOT_BACK_M);
@@ -160,11 +172,27 @@ fn parked_xz(site_xz: Vec2, route_m: &[Vec2]) -> Vec2 {
         .unwrap_or(site_xz)
 }
 
+/// Right-hand side of a heading.
+fn right_of(dir: Vec2) -> Vec2 {
+    Vec2::new(dir.y, -dir.x)
+}
+
+/// Where a standing truck is drawn and which way it faces: pulled over beside the road it drove in
+/// on, clear of the lane, or on the site's own point (no heading) when it did not drive in.
+#[must_use]
+fn parked_pose(site_xz: Vec2, route_m: &[Vec2]) -> (Vec2, Vec2) {
+    let at = parked_xz(site_xz, route_m);
+    match point_on_route(route_m, crate::systems::navigation::polyline_length(route_m)) {
+        Some((end, dir)) if end.distance(at) < 0.1 => (at + right_of(dir) * PULL_OVER_M, dir),
+        _ => (at, Vec2::ZERO),
+    }
+}
+
 fn phase_to_visual(phase: &VehiclePhase) -> VisualActionPhase {
     match phase {
         VehiclePhase::Idle => VisualActionPhase::Idle,
         VehiclePhase::Loading(_) | VehiclePhase::Unloading(_) => VisualActionPhase::Work,
-        VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) => VisualActionPhase::Move,
+        VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_) => VisualActionPhase::Move,
     }
 }
 
@@ -200,6 +228,7 @@ fn truck_world_xz(
             let dest = site_xz(registry, a.sink)?;
             Some(at.lerp(dest, leg.fraction()))
         }
+        VehiclePhase::Returning(leg) => Some(at.lerp(site_xz(registry, v.home)?, leg.fraction())),
     }
 }
 
@@ -296,7 +325,7 @@ pub fn sync_truck_presentation(
         };
         let nav_driven = matches!(
             v.phase,
-            VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_)
+            VehiclePhase::ToPickup(_) | VehiclePhase::Hauling(_) | VehiclePhase::Returning(_)
         );
         let is_rail = v.mode.is_rail();
         // Family pick: bus when capacity is large (passenger/freight bus sheet); else default truck
@@ -336,14 +365,15 @@ pub fn sync_truck_presentation(
                     let route: Vec<Vec2> = trip.points_m.iter().map(|p| Vec2::new(p[0], p[1])).collect();
                     // Drawn between sim steps on the same line; the bare confirmed place until the
                     // proxy has taken up this trip's route.
-                    match driven.filter(|_| wp.points == route) {
+                    let (at, dir) = match driven.filter(|_| wp.points == route) {
                         Some((at, _)) => (at, eased_heading(&route, leg.shown_fraction)),
                         None => (xz, eased_heading(&route, trip.fraction())),
-                    }
+                    };
+                    // Queued to pull out: beside the road, not all on the gate's one point.
+                    if trip.waiting_to_pull_out() { (at + right_of(dir) * PULL_OVER_M, dir) } else { (at, dir) }
                 }).or(driven).unwrap_or_else(|| {
                     let at = standing_xz(v, &registry).unwrap_or(xz);
-                    let parked = if nav_driven { at } else { parked_xz(at, &wp.points) };
-                    (parked, Vec2::ZERO)
+                    if nav_driven { (at, Vec2::ZERO) } else { parked_pose(at, &wp.points) }
                 });
                 // Written after the spacing pass below (trucks must not be drawn on each other).
                 placed.push(Placed {
@@ -352,8 +382,8 @@ pub fn sync_truck_presentation(
                     at: pos,
                     heading,
                     is_rail,
-                    confirmed: confirmed.is_some(),
-                    along: driven.is_some().then(|| {
+                    confirmed: confirmed.is_some_and(|t| !t.waiting_to_pull_out()),
+                    along: driven.filter(|_| !confirmed.is_some_and(|t| t.waiting_to_pull_out())).is_some().then(|| {
                         let len = crate::systems::navigation::polyline_length(&wp.points);
                         (leg.leg_key, on_leg.unwrap_or(0.0) * len)
                     }),
@@ -451,7 +481,7 @@ pub fn sync_truck_presentation(
         let lane = if p.is_rail || (p.along.is_none() && !p.confirmed) {
             Vec2::ZERO
         } else {
-            Vec2::new(p.heading.y, -p.heading.x) * TRUCK_LANE_OFFSET_M
+            right_of(p.heading) * TRUCK_LANE_OFFSET_M
         };
         let pos = p.at + lane;
         tf.translation.x = pos.x;
@@ -459,8 +489,8 @@ pub fn sync_truck_presentation(
     }
 }
 
-/// Heading (tile units) of a truck standing in a yard bay: nose along the bay. Set by
-/// [`park_trucks_in_yard_bays`]; the voxel truck layer draws parked trucks this way round.
+/// Heading (tile units) of a truck in a yard: nose along its bay, or the way it is driving between
+/// bay and road. Set by [`park_trucks_in_yard_bays`]; the voxel truck layer draws it this way round.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct ParkedHeading(pub Vec2);
 
@@ -486,15 +516,73 @@ pub struct YardBays<'w, 's> {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct InDepotShed;
 
-/// Trucks standing at a depot (idle, loading, unloading) are drawn in its yard's bays, in
-/// vehicle-id order, instead of piled on the depot point. Presentation only: reads the order sim,
-/// the site registry and the yard layout ([`DepotYard`]); writes truck transforms.
+/// Fastest a truck is drawn moving between a yard bay and the road (m per sim second): a little
+/// above any truck, so it catches up with one that has already left.
+const YARD_DRIVE_MPS: f32 = 24.0;
+/// Farther than any yard reaches (m): a move this long is a loaded save, not a drive.
+const YARD_DRIVE_MAX_M: f32 = 500.0;
+
+/// Where a truck was last drawn, so it drives between bay and road instead of hopping.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct YardDrive {
+    at: Vec2,
+    bay: Option<Vec2>,
+    driving: bool,
+}
+
+impl YardDrive {
+    fn start(at: Vec2, bay: Option<Vec2>) -> Self {
+        Self { at, bay, driving: false }
+    }
+
+    /// Where to draw a truck that belongs at `target` (its `bay`, or on the road), allowed `reach`
+    /// metres this frame, and the way it is driving while it has not got there.
+    fn follow(&mut self, target: Vec2, bay: Option<Vec2>, reach: f32) -> (Vec2, Option<Vec2>) {
+        // Only leaving, entering or changing a bay is driven; the road itself is the sim's.
+        self.driving |= bay != self.bay;
+        self.bay = bay;
+        let gap = target - self.at;
+        let left = gap.length();
+        if !self.driving || left <= reach || left > YARD_DRIVE_MAX_M {
+            self.driving = false;
+            self.at = target;
+            return (target, None);
+        }
+        let dir = gap / left;
+        self.at += dir * reach;
+        (self.at, Some(dir))
+    }
+}
+
+/// Bay per standing truck (`ids` in order): it keeps the bay it has, others take the first free
+/// ones, so parked trucks do not shuffle along when one leaves. `None` when the bays are full.
+fn assign_bays(ids: &[VehicleId], bays: &[Vec2], held: &HashMap<VehicleId, Vec2>) -> Vec<(VehicleId, Option<Vec2>)> {
+    let mut taken = vec![false; bays.len()];
+    let kept: Vec<Option<usize>> = ids
+        .iter()
+        .map(|id| {
+            let at = held.get(id)?;
+            let k = bays.iter().position(|b| b.distance_squared(*at) < 1e-4).filter(|k| !taken[*k])?;
+            taken[k] = true;
+            Some(k)
+        })
+        .collect();
+    let mut free = (0..bays.len()).filter(|k| !taken[*k]);
+    ids.iter().zip(kept).map(|(id, k)| (*id, k.or_else(|| free.next()).map(|k| bays[k]))).collect()
+}
+
+/// Trucks standing at a depot (idle, loading, unloading, or queued to pull out) are drawn in its
+/// yard's bays, in vehicle-id order, instead of piled on the depot point, and drive between bay
+/// and road. Presentation only: reads the order sim, sim time, the site registry and the yard
+/// layout ([`DepotYard`]); writes truck transforms.
 pub fn park_trucks_in_yard_bays(
     mut commands: Commands,
     sim: Option<Res<LogisticsOrderSimRes>>,
     registry: Option<Res<LogisticsSiteRegistry>>,
     yards: YardBays,
-    mut trucks: Query<(Entity, &TruckPresentation, &mut Transform, Option<&ParkedHeading>, Has<InDepotShed>)>,
+    time: Option<Res<SimTimeMicros>>,
+    mut last_micros: Local<u64>,
+    mut trucks: Query<(Entity, &TruckPresentation, &mut Transform, Option<&ParkedHeading>, Has<InDepotShed>, Option<&mut YardDrive>)>,
 ) {
     let (Some(sim), Some(registry)) = (sim, registry) else {
         return;
@@ -502,7 +590,8 @@ pub fn park_trucks_in_yard_bays(
     let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
     let mut standing: HashMap<SiteId, Vec<VehicleId>> = HashMap::new();
     for (id, v) in &sim.sim.vehicles {
-        let parked = matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_));
+        let parked = matches!(v.phase, VehiclePhase::Idle | VehiclePhase::Loading(_) | VehiclePhase::Unloading(_))
+            || v.road_trip.as_ref().is_some_and(|t| t.waiting_to_pull_out());
         let away = site_xz(&registry, v.at).is_some_and(|m| v.stands_away_from(m.to_array()).is_some());
         if parked && !away && !v.mode.is_rail() {
             standing.entry(v.at).or_default().push(*id);
@@ -511,6 +600,11 @@ pub fn park_trucks_in_yard_bays(
     // Bay per standing truck while bays last; idle trucks past that (or at a depot whose yard is
     // not laid out yet, e.g. the first frames) wait in the shed instead of a queue into the trees.
     let mut bay_of: HashMap<VehicleId, Option<Vec2>> = HashMap::new();
+    // The bay each truck is in now (tile units).
+    let held: HashMap<VehicleId, Vec2> = trucks
+        .iter()
+        .filter_map(|(_, tp, .., drive)| Some((tp.vehicle_id, drive?.bay? / tm)))
+        .collect();
     for (site, mut ids) in standing {
         let entity = registry.entity_of.get(&site);
         // The depot's own bays, then those of truck lots touching its yard (TY-4).
@@ -518,8 +612,8 @@ pub fn park_trucks_in_yard_bays(
             crate::construction::site_staging::site_bays(y, yards.lots.iter())
         });
         ids.sort_unstable_by_key(|v| v.0);
-        for (k, id) in ids.into_iter().enumerate() {
-            match lot.as_ref().and_then(|l| l.get(k).copied()) {
+        for (id, bay) in assign_bays(&ids, lot.as_deref().unwrap_or_default(), &held) {
+            match bay {
                 Some(b) => {
                     bay_of.insert(id, Some(b));
                 }
@@ -530,14 +624,34 @@ pub fn park_trucks_in_yard_bays(
             }
         }
     }
-    for (e, tp, mut tf, heading, in_shed) in &mut trucks {
-        match bay_of.get(&tp.vehicle_id) {
-            Some(Some(b)) => {
-                tf.translation.x = b.x * tm;
-                tf.translation.y = b.y * tm;
-                if heading.is_none() {
-                    commands.entity(e).try_insert(ParkedHeading(Vec2::Y));
-                }
+    let now = time.map_or(0, |t| t.0);
+    let sim_secs = now.saturating_sub(*last_micros) as f32 / 1e6;
+    *last_micros = now;
+    let reach = sim_secs * registry.travel.seconds_per_tick * YARD_DRIVE_MPS;
+    for (e, tp, mut tf, heading, in_shed, drive) in &mut trucks {
+        let slot = bay_of.get(&tp.vehicle_id);
+        // Where the truck belongs this frame: its bay, else where the road places it.
+        let bay = slot.copied().flatten().map(|b| b * tm);
+        let target = bay.unwrap_or_else(|| tf.translation.truncate());
+        let (at, way) = if let Some(mut drive) = drive {
+            drive.follow(target, bay, reach)
+        } else {
+            commands.entity(e).try_insert(YardDrive::start(target, bay));
+            (target, None)
+        };
+        tf.translation.x = at.x;
+        tf.translation.y = at.y;
+        match way.or(bay.map(|_| Vec2::Y)) {
+            Some(h) if heading.is_none_or(|old| old.0 != h) => {
+                commands.entity(e).try_insert(ParkedHeading(h));
+            }
+            None if heading.is_some() => {
+                commands.entity(e).remove::<ParkedHeading>();
+            }
+            _ => {}
+        }
+        match slot {
+            Some(Some(_)) => {
                 if in_shed {
                     commands.entity(e).remove::<InDepotShed>().try_insert(Visibility::Inherited);
                 }
@@ -548,9 +662,6 @@ pub fn park_trucks_in_yard_bays(
                 }
             }
             None => {
-                if heading.is_some() {
-                    commands.entity(e).remove::<ParkedHeading>();
-                }
                 if in_shed {
                     commands.entity(e).remove::<InDepotShed>().try_insert(Visibility::Inherited);
                 }
@@ -580,6 +691,7 @@ fn facing_from_motion(
             .assignment
             .as_ref()
             .and_then(|a| site_xz(registry, a.sink)),
+        VehiclePhase::Returning(_) => site_xz(registry, v.home),
         _ => None,
     };
     let Some(dest) = dest else {
@@ -591,6 +703,44 @@ fn facing_from_motion(
 #[cfg(test)]
 mod parked_tests {
     use super::*;
+
+    #[test]
+    fn a_parked_truck_keeps_its_bay_when_another_leaves() {
+        let bays = [Vec2::X, Vec2::X * 2.0, Vec2::X * 3.0];
+        let [a, b, c, d] = [1, 2, 3, 4].map(VehicleId);
+        let first = assign_bays(&[a, b, c, d], &bays, &HashMap::new());
+        assert_eq!(first, vec![(a, Some(bays[0])), (b, Some(bays[1])), (c, Some(bays[2])), (d, None)]);
+        // `a` has gone: `b` and `c` stay put and `d` takes the empty bay.
+        let held = first.into_iter().filter_map(|(id, bay)| Some((id, bay?))).collect();
+        let next = assign_bays(&[b, c, d], &bays, &held);
+        assert_eq!(next, vec![(b, Some(bays[1])), (c, Some(bays[2])), (d, Some(bays[0]))]);
+    }
+
+    #[test]
+    fn a_truck_drives_from_its_bay_to_the_road_and_back() {
+        let (bay, road) = (Vec2::new(0.0, -80.0), Vec2::ZERO);
+        let mut drive = YardDrive::start(bay, Some(bay));
+        // Leaving: the sim already has it on the road, 80 m off; it is drawn driving there.
+        let (mut at, mut steps) = (bay, 0);
+        loop {
+            let (next, way) = drive.follow(road, None, 24.0);
+            assert!(next.distance(at) <= 24.0 + 1e-3, "hop {at} -> {next}");
+            at = next;
+            steps += 1;
+            if way.is_none() {
+                break;
+            }
+            assert_eq!(way, Some(Vec2::Y), "nose to the road");
+        }
+        assert_eq!((at, steps), (road, 4));
+        // On the road the sim's place is drawn as it is; only yard moves are driven.
+        assert_eq!(drive.follow(Vec2::new(100.0, 0.0), None, 24.0), (Vec2::new(100.0, 0.0), None));
+        let (first, way) = drive.follow(bay, Some(bay), 24.0);
+        assert!(way.is_some() && first.distance(bay) > 0.0, "parking is driven too");
+        // A loaded save is not a drive.
+        let far = Vec2::splat(4000.0);
+        assert_eq!(drive.follow(far, None, 24.0), (far, None));
+    }
 
     /// Truck #1 in DamFlood: it unloaded at the paved bridge line's works (registered mid-river
     /// at tile 320.5,236.5) after driving in to the west bank; idle, it was drawn on the bridge.
@@ -654,6 +804,22 @@ mod spacing_tests {
         let lead = p.iter().find(|q| q.id.0 == 1).unwrap();
         assert!(lead.at.x.abs() < 1e-3);
         assert!(p.iter().all(|q| q.at.y.abs() < 1e-3 && q.at.x <= 1e-3));
+    }
+
+    #[test]
+    fn unloading_trucks_leave_the_lane_free() {
+        // Twelve trucks unload at the end of an eastbound road.
+        let route = [Vec2::new(0.0, 0.0), Vec2::new(200.0, 0.0)];
+        let (at, heading) = parked_pose(route[1], &route);
+        let mut p: Vec<Placed> = (1..=12).map(|i| Placed { heading, ..standing(i, at) }).collect();
+        space_out(&mut p);
+        for i in 0..p.len() {
+            assert!(p[i].at.y.abs() >= PULL_OVER_M - 1e-3, "in the lane: {:?}", p[i].at);
+            for j in (i + 1)..p.len() {
+                assert!(p[i].at.distance(p[j].at) >= PARK_SLOT_ACROSS_M - 1e-3);
+            }
+        }
+        assert_eq!(parked_pose(Vec2::new(5000.0, 0.0), &route), (Vec2::new(5000.0, 0.0), Vec2::ZERO), "did not drive in");
     }
 
     #[test]

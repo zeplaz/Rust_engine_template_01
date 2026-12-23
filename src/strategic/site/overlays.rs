@@ -55,7 +55,7 @@ pub fn sync_zone_emitter_from_archetype_system(
 
 /// Additive stamp of [`ZoneEmitter`] onto cells covered by [`SiteFootprint`] (operational sites only).
 pub fn apply_site_zone_emitters_to_overlays_system(
-    sites: Query<(&ConstructionSite, &SiteFootprint, &ZoneEmitter), With<SiteFootprint>>,
+    sites: Query<(&ConstructionSite, &SiteFootprint, &ZoneEmitter, Option<&crate::construction::DamBody>)>,
     mut overlays: Query<&mut ChunkStrategicOverlay>,
     cfg: Res<StrategicRasterConfig>,
 ) {
@@ -63,8 +63,9 @@ pub fn apply_site_zone_emitters_to_overlays_system(
     let ch = cfg.cells_per_chunk.y.max(1) as i32;
     let slot = 0usize.min(MAX_STRATEGIC_FACTION_SLOTS.saturating_sub(1));
 
-    for (site, footprint, emitter) in &sites {
-        if site.phase != SiteConstructionPhase::Operational {
+    for (site, footprint, emitter, dam) in &sites {
+        // A collapsed dam keeps its site (it can be rebuilt) but holds no ground: its claim fades.
+        if site.phase != SiteConstructionPhase::Operational || dam.is_some_and(|d| d.damage_stage.is_terminal()) {
             continue;
         }
         for tile in &footprint.tiles {
@@ -176,5 +177,35 @@ mod tests {
                 "emitter should add logistics_strength at footprint cell"
             );
         }
+    }
+
+    /// The river ran over a collapsed dam's site and its claim still tinted the water.
+    #[test]
+    fn a_collapsed_dam_claims_no_ground() {
+        use crate::construction::{DamBody, DestructibleDamageStage};
+        let claim = |damage_stage| {
+            let mut app = App::new();
+            app.init_resource::<StrategicRasterConfig>().add_systems(Update, apply_site_zone_emitters_to_overlays_system);
+            let owner = app.world_mut().spawn_empty().id();
+            app.world_mut().spawn(ChunkStrategicOverlay::new(IVec2::ZERO, UVec2::new(4, 4)));
+            app.world_mut().spawn((
+                ConstructionSite {
+                    site_id: 1,
+                    owner,
+                    archetype: SiteArchetype::Dam,
+                    phase: SiteConstructionPhase::Operational,
+                    operational_readiness: 1.0,
+                },
+                SiteFootprint { tiles: vec![IVec2::ZERO], layer: LayerType::Surface },
+                zone_emitter_for_archetype(SiteArchetype::Dam),
+                DamBody { damage_stage, ..Default::default() },
+            ));
+            app.update();
+            let world = app.world_mut();
+            let mut q = world.query::<&ChunkStrategicOverlay>();
+            q.iter(world).next().expect("overlay").faction_control[0][0]
+        };
+        assert!(claim(DestructibleDamageStage::Intact) > 0.0);
+        assert_eq!(claim(DestructibleDamageStage::Collapsed), 0.0);
     }
 }

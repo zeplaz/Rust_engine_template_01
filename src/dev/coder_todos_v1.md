@@ -116,8 +116,8 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 51](#wave-51) - ROADLAB-SUFFIX-PLAN
 - [Wave 52](#wave-52) - ROADLAB-SUFFIX-ADOPT
 - [Wave 53](#wave-53) - ROADLAB-SUFFIX-READ
-- [Wave 54](#wave-54) - TEST-VOXEL-ENV, ROAD-GAME-LAB
-- [Wave 57](#wave-57) - ART-SPATIAL-SERVICE
+- [Wave 54](#wave-54) - ROAD-GAME-LAB
+- [Wave 57](#wave-57) - ART-SPATIAL-SERVICE, BRIDGE-REWORK
 - [Wave 60](#wave-60) - STU-KIT-WORKSPACE
 - [Wave 62](#wave-62) - STU-VEH-EDITOR
 - [Wave 63](#wave-63) - STU-OLD-TABS
@@ -275,6 +275,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Pickup priority:** 0
 - **Decision (2026-12-17):** Keep publish_power_attach_book_system as sole attachment writer. Count a shed drop as unavailable only after PowerSwitchBook confirms the AI-owned isolated cut. Preserve shared feeders, player opens and reservations on temporary trips. Route the 17.5 MW terminal to MV, since the 80% yard limit is 8 MW. Issue one pending hookup through construction. Retire it only on fresh service and load evidence.
 - **Review 2026-12-21:** Verified site 5, owner 1, operational materials import terminal, demand 17.5 MW, zero served/no island in all five samples of 1797718509-s77-t11138. Nearest node isolated hydro 2479.05 m; nearest coal-grid node HV 2747.09 m; no 1 m pass-by. 9/9 MW excludes disconnected loads. AI owned and eligible; no AI links in dump, pending requests unknown. No P4 sample. Keep adopted MV contract; PG-20-EVIDENCE before claiming restoration.
+- **New evidence 2026-12-22 (`dam77_perf`):** The AI town is dark because it never gets a plant. The AI asked for `utilities_coal_plant` at tile (215,205) 401 times and every request was refused with `network_access`. The nearest road node is about 40 tiles from that tile (240,236), beyond the road reach in `src/strategic/site/validation.rs`. `place_site_beside` (`src/construction/power_lines/hookup.rs`) does not look at roads, and `ai_power_grid_system` does not learn from a refusal. The road rule has applied to new AI sites only since `16ee7266` (2026-12-22), which fits the AI having had plants in the December 16 runs. The AI depot yard at tiles (206-211, 203-206) also has no road in (`yards.every_yard_has_a_way_in` fails): same missing road. This comes before the MV contract below: without a plant there is nothing to hook up.
+- **Direction 2026-12-22 (operator):** Towns get roads where possible. Lines may run very far. A town short of power buys from a willing ally over its own line, or builds a road to its plant site. Plan and cards: [AI settlement](plan_ai_settlement_v1.md). SETTLE-SPOT and SETTLE-ROAD come before the MV work here.
 - **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/ai/faction/power.rs`, `src/infrastructure/utility/building_attach.rs`, `src/construction/power_lines/hookup.rs` → `pub fn plan_power_step(view: &HookupView, plants_any_phase: usize, plant_tiles: UVec2, t: &HookupTuning, short_on_supply: bool) -> Option<PowerStep>`
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. Identify one writer and readers before editing. No worker implementation. No global schedule or FlatBuffers edits.
@@ -546,11 +548,16 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Review:** Debug voxel `1797478232-s77-t2858` averaged 32.62 ms with 68.54 ms p95 (2,580 samples). DF-10 `1796091787-s77-t3608` averaged 102.82 ms with 175.22 ms p95 (3,393 samples). Same seed, unmatched view and window. Both hitches were predominantly unscoped main-thread time (518.34 and 444.91 ms). Vegetation tick and extraction led named scopes on those frames. No run-wide attribution or speedup claim.
 - **Resume when:** Matching view and sample windows are documented or new phase aggregates, baseline hitch scopes or GPU timings become available.
 - **Review 2026-12-21:** 25-minute run mean 135.1 ms, p95 240.6 ms; frames 1496/1497 main 1039.29/1122.76 ms, scoped 11.01/59.94 ms. Last-to-Last wall spans a frame boundary; First-to-Last main spans current frame. Outside residual is not GPU timing; overlapping scopes and discarded labels are not additive. Warm-up excludes first 120 frames or 10 s; 50k retained sample cap formerly diverged from hitch counts. PERF-WINDOWS adds bounded timing evidence; matched live comparison still held.
+- **Batch 2026-12-22 (large maps):** Whole-map costs no longer land on one frame. Slow fields go round the map in parts (`systems/map_round.rs`); water sub-steps, rain and the off-road map run on all cores; a costly 0.2 s water step is spread over frames and its followers wait for its end; pressure points, flood depths, frontline and overlay passes touch only what they need. Release, seed 77: `--scene bigmap` (1248x1248) 244 -> 21 ms mean, p95 262 -> about 33 ms (`perf_release_bigmap`, `perf_release_bigmap6_plain`); dam 25.1 -> 12.5 ms settled mean (`perf_release_before`, `perf_release_after`). First bigmap run had the span tool on, the last did not (span tool on: 27 ms). One run each. `cargo test --lib`: 3,501 pass. Tried and dropped: letting slow deep water sleep (sleeping tiles reflect waves). Open: matching long debug dam run (`dam77_perf`), large-map generation takes about 8 minutes, `hugemap` not run.
+- **Long debug dam run 2026-12-22 (`dam77_perf` against `dam77_flood` and `dam77_roads`, seed 77, voxel, 30 minutes each):** mean 64 ms against 158 and 150, p50 58 against 154 and 140, p95 114 against 280 and 264, p99 149 against 936 and 928. Hitches over 500 ms: 58 against 222 and 234. Frames measured: 27,672 against 11,267 and 11,859, so the new run also got further into the game. Mean over the last tenth: 64 ms against 217 and 212. What is left of the 550-650 ms pauses comes every 300 frames from the debug dump itself (`dump_system_span_section` about 320 ms, `dump_truck_track_section` about 115 ms), not from play. One run per side. Truck behaviour also changed between the runs.
+- **Repeat 2026-12-22 (`dam77_home`):** mean 66 ms, p50 57, p95 124, p99 156, 58 hitches over 500 ms, against 64, 58, 114, 149 and 58 in `dam77_perf`. Built before the route planning, recorder and tree changes.
+- **After fixes 2026-12-22 (`dam77_turn`):** mean 44 ms, p50 41, p95 82, p99 108, 2 hitches over 500 ms, against 66, 57, 124, 156 and 58 in `dam77_home`. The pauses every 300 frames are gone. Debug build, one run each.
 - **Subsystem Scope:** `src/render/probes/frame_perf.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/render/probes/frame_perf.rs`, `tools/sim_review/score_dump.py` → `pub fn stamped_wall_ms(&self) -> f32`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Compare `perf.debug.*` in equivalent runs scored by `tools/sim_review/score_dump.py`. List the dominant phases and missing counters. Keep release r28’s ~41 ms mean separate from the 30 fps target (33.3 ms) and from p95.
 
+- **Recorder pauses 2026-12-22 (in code, tests not run yet):** `system_span_timing.rs` keeps timings by system number instead of by name, and parked trucks keep only the first and latest sample of a stay. Confirm in the next run that the 550-650 ms pause every 300 frames is gone.
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
@@ -797,6 +804,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [FA-3] Breach remains and pale bar
 - **Track:** C | **Wave:** 5 | **Status:** [IN CODE] | **Depends On:** None
+- **Cause and fix 2026-12-22, not seen live yet:** The pale stripe along the flooded river is the river bed. Bed ground is drawn as dry sand, flooded land beside it as dark green, and deep water let up to 18% of the ground through (`water_field_3d.wesl`, alpha times zoom). Water now hides the bottom from 1 m to 4 m depth. Check the stripe in the next dam picture.
+- **Picture 2026-12-23 (`dam77_stripe`, frame 17500):** No pale stripe in the river after the break. Taken near night with the reservoir already drained, so the wide flood in daylight, where the stripe was seen, is still to be checked.
 - **Subsystem Scope:** `src/render/pixel_world/dam_look.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/render/pixel_world/dam_look.rs`, `src/construction/rubble.rs`, `src/render/pixel_world/layers.rs` → `fn breach_fall(up_water: f32, down_water: f32, ground: f32, upm: f32) -> Option<(f32, f32)>`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
@@ -1007,6 +1016,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [FA-6] Colour seam
 - **Track:** C | **Wave:** 6 | **Status:** [IN CODE] | **Depends On:** FA-5
+- **Related 2026-12-22:** Water in the voxel view now hides the bottom from 1 m to 4 m depth, which removes one source of colour seams (see FA-3).
 - **Subsystem Scope:** `src/render/pixel_world/measure.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/render/pixel_world/measure.rs`, `assets/shaders/water/water_field_3d.wesl` → `fn publish_pixel_world_measure_system(mode: Option<Res<WorldPresentationMode>>, ground: Query<(), With<PixelWorldTerrainChunk>>, trees: Query<(), With<PixelWorldTreeChunk>>, sites: Query<(), With<PixelWorldSiteLayer>>, mut book: ResMut<PixelWorldMeasure>)`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
@@ -2056,6 +2066,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Baseline (12-17):** REL-DIRECTION done. `relations::book::tests::directed_edge_change_*` (2 tests): one `set_relation` changes only that directed edge; reverse and third-party edges keep their values. Gap: no embargo or access channel exists to test.
 - **Resume when:** The order owner maps all acceptance paths and confirms legacy R0 save behavior. Keep R5 under operator review.
 - **Track:** A | **Wave:** 16 | **Status:** [OPEN] | **Depends On:** None
+- **Split 2026-12-22:** R1 permissions and alliance levels go to TRADE-LEVELS, and payment terms to TRADE-DEALS ([trade and deals](plan_trade_deals_v1.md)). R2 to R5 stay here.
 - **Subsystem Scope:** `src/strategic/relations/book.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/strategic/relations/book.rs`, `src/io/save/faction_relations_overlay.rs` → `pub fn relation(&self, from: u8, to: u8) -> DirectedRelation`
 - **Hard Constraints (Bevy 0.20):** Astra owns the contract. Identify one writer and readers before editing. No worker implementation. No global schedule or FlatBuffers edits.
@@ -2186,7 +2197,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [REV-WSS] Reassess legacy water plans
 - **Track:** C | **Wave:** 17 | **Status:** [REVIEW] | **Depends On:** None
 - **Subsystem Scope:** `src/substrate/hydrology/background_tick.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/substrate/hydrology/background_tick.rs`, `src/systems/water/solver_tick.rs` → `pub fn hydrology_background_tick_system(base: Res<State<BaseState>>, mut registry: ResMut<WorldSubstrateRegistry>, mut tick: ResMut<HydrologyTickState>)`
+- **Contract / Entry Points:** `src/substrate/hydrology/background_tick.rs`, `src/systems/water/solver_tick.rs` → `pub fn hydrology_background_tick_system(base: Res<State<BaseState>>, mut registry: ResMut<WorldSubstrateRegistry>, mut tick: ResMut<HydrologyTickState>, mut round: Local<crate::systems::map_round::MapRound<ChunkKey>>)`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Likely obsolete. Compare plan_wss_hydro_runtime_exec_001_v1.md and plan_wss_active_chunk_001_v1.md with current owners before retiring either.
 
@@ -2201,6 +2212,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Contract / Entry Points:** `src/render/probes/frame_perf.rs`, `src/lib.rs` → `pub fn stamp_frame_wall_pre_egui(mut wall: ResMut<FrameWallClock>)`
 - **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** One 60 s release visual run without RASTER_* overrides. Verify measured frame p95 < 33 ms. A timeout or absent measurement is inconclusive. Review plan_visual_perf_production_exec_001_v1.md. Keep the release gate separate from the S7 budget.
+- **Related 2026-12-22:** Release bigmap p95 about 28-35 ms and dam p95 about 18-22 ms (see PERF-DAM). The `visual` scene this gate names was not run.
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf
@@ -2613,7 +2625,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [DR-DEST-MESHSHADER] Mesh shaders
 - **Track:** B | **Wave:** 19 | **Status:** [PARKED] | **Depends On:** DX-3
 - **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world/layers.rs`
-- **Contract / Entry Points:** `src/render/pixel_world/layers.rs` → `fn tree_chunk_key(row: &VegExtractRow, keep_step: i32, field_rev: u64) -> u64`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs` → `fn tree_chunk_key(row: &VegExtractRow, band: i32, field_rev: u64) -> u64`
 - **Hard Constraints (Bevy 0.20):** Use the existing owner and interface. Escalate cross-domain writes to A. Wait for the stated gate. No global schedule or FlatBuffers edits.
 - **Acceptance & Verification Gate:** Require Bevy pipeline cache and material support plus measured vertex saturation after DX-3. Keep the fallback in `src/render/pixel_world/layers.rs`. Compare GPU time and fallback stills before adoption.
 
@@ -2962,6 +2974,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [CSP-TRADE] Make blueprints a transfer class between factions
 - **Track:** A | **Wave:** 31 | **Status:** [PROPOSED] | **Depends On:** CSP-RIGHTS, FEAT-16
 - **Worker prep:** Read relations R1 in `plan_faction_relations_v1.md` and `FactionRelationBook`; return where a blueprint transfer class and `Licensed { price_mul }` tariff would live and the smallest test, within 120 words.
+- **Note 2026-12-22:** Blueprints become one kind of good in a deal ([trade and deals](plan_trade_deals_v1.md)). Decide only the rights they carry here.
 - **Subsystem Scope:** `src/strategic/relations/book.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/strategic/relations/book.rs` → `pub fn set_relation(`
 - **Hard Constraints (Bevy 0.20):** Design gate. Relations own transfer permissions; logistics enforces them. AI factions receive catalog items, never author packages.
@@ -2992,6 +3005,7 @@ Third path: requests and network (later)
 ### [CSP-REQ] Define in-match requests from a player to a faction
 - **Track:** A | **Wave:** 32 | **Status:** [PROPOSED] | **Depends On:** CSP-TRADE
 - **Worker prep:** Trace how faction AI turns goals into `AiOrder`s (`plan_orders`) and return where an incoming request would enter and be answered, within 120 words.
+- **Note 2026-12-22:** A request and its answer use the offer record of TRADE-DEALS.
 - **Subsystem Scope:** `src/ai/faction/orders.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/ai/faction/orders.rs` → `pub fn plan_orders(`
 - **Hard Constraints (Bevy 0.20):** Design gate. Sim never reads UI; requests enter as a queue drained by the faction owner. No per-AI Studio instance.
@@ -3114,6 +3128,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ### [ROADLAB-ROUTE-PERF] Profile the route-search scaling slope against live route requests
 - **Track:** C | **Wave:** 42 | **Status:** [PARTIAL] | **Depends On:** None
 - **Pickup priority:** 4
+- **Live 2026-12-22 (`dam77_turn`):** hard replans 1,222 against 5,679 in `dam77_home`, failed plans 7 against 2,117. Of 1,864 searches for held trucks, 1,518 were put off.
 - **Subsystem Scope:** `src/economy/logistics/routes.rs` | **Edit Scope:** `Read only`
 - **Contract / Entry Points:** `src/economy/logistics/routes.rs` → `pub(super) fn dijkstra_path_between_nodes(`
 - **Hard Constraints (Bevy 0.20):** Read-only evidence; no cache lifecycle or shared route authority change without an adopted contract. Host route latency is not frame time; report route request frequency and existing revision/cache ownership separately.
@@ -3121,6 +3136,8 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Review 2026-12-21:** Source trace routes.rs:90-99,337-346 rebuilds sorted adjacency and mode-filtered ends for each query; 25 truck candidate pairs (50 when free-flow comparison also needed), planner budget 4 legs/frame. Existing dump 1797718509-s77-t11138: 62 transport/truck edges, 66 cached legs (63 reachable), 858 hard + 178 soft plans, 12 unreachable; not 16k+ graph. No per-frame solve timings/request count, cannot attribute DamFlood hitch. Request-local reuse ROADLAB-ROUTE-REUSE, live profiling held by OPS-WATCH.
 - **Offline review 2026-12-21:** Existing graph reports confirm 4.2298/38.476/252.2369/700.7501 ms p95 at 2k/16k/100k/250k nodes (165.67x latency for 125x nodes; unequal sample counts). PreparedRouteGraph now builds incidence once per request (routes.rs:99), edge cost memoization is per Dijkstra search (routes.rs:152); truck/rail reuse already implemented and parity verified. Prior 1,104-edge benchmark 67.24 -> 50.27 ms for 64 queries + 0.205 ms prep. DamFlood 62 edges, 66 cached legs, 858 hard/178 soft plans are cumulative; no per-frame request/solve evidence. No additional cache change; resume matched probe/request timing after OPS-WATCH clearance.
 
+- **Live evidence 2026-12-22 (`dam77_perf`, debug):** `plan_site_leg_routes_system` cost 6.24 ms per frame over 27,917 frames on 51 road edges, 43 cached legs. The graph is not the cost. Three triggers were: (1) any rubble or ruin change anywhere (3,177) re-planned every leg; (2) two trucks cut off by lost bridges lost their "no route" answer on every flood change (7,418), and a failed search covers the whole map; (3) the stuck-truck watchdog asked again every 60 steps for legs known to be cut (610 tries each). The share of each is not measured.
+- **Fix 2026-12-22 (in code, tests not run yet):** Rubble is checked per route like floods (`BlockFlipLog`, `stamp_without_blocks`). A failed search from a held truck stands for 60 steps unless the roads change (`suffix::NoWay`); backing off a broken bridge is still decided at once. A cut leg keeps its back-off. Trade-off: a truck cut off by water or rubble may wait up to 60 steps after the way opens, and a truck on a detour may take up to 600 steps to return to a cleared road. Play check: clear rubble from a blocked road and watch the held truck leave within a minute. The dump now counts `suffix_searches` and `suffix_searches_skipped`.
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib road_lab_scale_city_graph -- --ignored --nocapture
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
@@ -3221,6 +3238,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Verification 2026-12-21:** `performance_windows_default_on_and_explicit_off` passed all 3 full parallel library runs; Python dashboard disabled/enabled-without-snapshot/legacy smoke 3/3. Full library had unrelated CAT-2 failure, not a probe failure.
 - **Verification 2026-12-22:** Explicit accepted/rejected samples, missing frame IDs, completed/evicted windows and valid phase coverage; old/new score smoke passed. Wrapped cargo test --lib frame_performance: 4 passed (perf_windows_coverage_20261222.log); CIM inaccessible, Node free-memory preflight used. Matched A/B and complete stage attribution still held; no improvement claim.
 
+- **Fix 2026-12-22:** `score_dump.py --help` and `--multi` no longer crash on a cp1252 console; both ran under `PYTHONIOENCODING=cp1252`, 14 script tests pass.
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_hitch::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
@@ -3237,6 +3255,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Hard Constraints (Bevy 0.20):** Read-only domain snapshot; no change to attachment or flow authority. Join stable site identity to loads, include owner and demand even if no island; distinguish disconnected, shed, intentional idle and unknown. Pending age/rejection only if planner publishes it; no invented evidence.
 - **Acceptance & Verification Gate:** Existing 9/9 MW dispatch can coexist with 17.5 MW disconnected operational AI terminal. Show both denominators, node/island/pending where known, and first unserved eligible site. Verify temporary trip and intentional idle; retain each stage in tick order. P4 recovery remains PG-20 gate.
 
+- **Live evidence 2026-12-22 (`dam77_perf`):** Both denominators, the disconnected load and the first unserved site show in tick order through five stages: 9/9 MW dispatched against 9/26.5 MW eligible, 17.5 MW disconnected (site 1, no nodes, no island), unchanged from tick 929 to the end. The AI terminal was never connected. Pending age stays unknown. The run did not reach P4, so recovery is still open.
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib sim_run_dump_power::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
@@ -3362,11 +3381,21 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ### [ROAD-GAME-LAB] Drive hard road shapes in the real game and fix what breaks
 - **Track:** B | **Wave:** 54 | **Status:** [PARTIAL] | **Depends On:** None
+- **Live 2026-12-22 (`dam77_home`, 30 min debug):** Idle trucks drive home. All 32 tracked trucks end at the depot yard (276-280, 280-284); in `dam77_perf` they ended at the lost dam (300-304, 320). Deliveries equal (855), trucks lost to flood 6 against 8. **Open:** five oil trucks stand on the road with *No validated continuation* and replan for the rest of the run (two in `dam77_perf`). The bridge on the oil run is lost and the order still reads *active* with 6 trucks. Next: an empty truck on a cut leg gives up the job and drives home, a loaded one turns back if it can, and the order reads *no route* and takes no more trucks.
+- **Fixed 2026-12-22 (`dam77_turn`, 30 min debug, same breach and 15 washed-out bridge sections):** A truck whose road is cut turns back after a failed new plan: empty it drives home, loaded it returns its load (not counted as delivered). End of run: 0 trucks held (5 before), 5 turned back, the oil order reads *no route* with no trucks. Test `a_truck_with_no_way_on_turns_back`; full library 3,534 pass. Trucks lost to flood 10 against 6. **Watch:** trucks 22 and 67 asked for a new route over 80 times each before the end.
+- **Repeat 2026-12-23 (`dam77_stripe`, to tick 18,618):** 0 trucks held, 8 turned back, 6 lost to flood.
 - **Subsystem Scope:** `src/scenario/road_lab_scene/mod.rs` | **Edit Scope:** `src/scenario/road_lab_scene`, `assets/scenarios/tests/road_lab.scenario.ron`, `tools/sim_review/road_lab_game.py`, `src/systems/navigation/road_vehicles_motion.rs`, `src/systems/navigation/road_vehicles_motion/suffix.rs`, `src/economy/logistics/orders/sim.rs`, `src/presentation/truck_view.rs`
 - **Contract / Entry Points:** `src/scenario/road_lab_scene/mod.rs` → `pub fn road_lab_rise_m(`
 - **Request (2026-12-22):** The user saw a truck stuck in the dam scene. The headless road tests use simple grids and miss this, so the complex test must run in the game.
 - **Hard Constraints (Bevy 0.20):** Roads through the player's corridor tool, freight through ordinary orders. The scene never moves a truck. Drawing reads the confirmed position and never runs ahead of it.
 - **Found before the first run:** (1) Ground closing behind or under a truck froze it for good. (2) Drawn trucks hopped once per sim step. (3) They drove on the centre line, through oncoming traffic. (4) Trucks loaded together drove inside each other. Fixes in code.
+- **Junction pile-up (user, 2026-12-22, dam tile 296,236):** 12 of 32 tracked trucks within 40 m at step 608. Bridged road works unloaded at the line's first point, the junction, and trucks stopped in the lane.
+- **User decisions (2026-12-22):** A drop-off is always off the road. Slowdown is dynamic, not a fixed road limit. In code, untested: each road works gets a cleared, drawn yard beside the road, gone when the road is supplied (`drop_off_yard`). A truck slows only for the truck ahead (`orders/road_queue.rs`), mud, damage and level crossings (`RoadFlowBook::drive_mul`). Hourly road capacity now only guides route choice, AI upgrades and HUD warnings. Trade-off: a yard takes about 80 × 48 m of open ground during works, and trucks do not yet give way to crossing traffic. Play check: place a road through a junction and watch trucks turn off into its yard while others pass.
+- **User decisions (2026-12-22, later):** (1) Floods and falling bridges damage or destroy trucks. In code, untested: `orders/vehicle_flood.rs`. Water from 0.4 m wears a truck and slows it by up to 60 %, repaired in 240 s while parked at any stop. At 2 m, or depth × current of 1.5 m²/s (half that on a washed-out road), it is lost with its load. A fallen bridge section takes its trucks. A truck on a standing section backs off to the bank when it has another route. The alert strip says how many were lost. (2) Trucks take a road even when it is 10 times as long. In code, untested: off-road 8 km/h and weighed 15 times, two unjoined roads are crossed at their narrowest gap, and about 10 passes turn the gap into a mud track (15 km/h dry, 6 km/h wet). Trade-off: unjoined sites are supplied far more slowly until a road reaches them. Play check: leave a 100 m gap between two roads and watch a mud track form in it.
+- **Results (2026-12-22, evening).** Library tests 3495 passed, 0 failed (`debug_runs/live_1222/full_lib_roads9.log`). Full dam run `dam77_flood` against `dam77_roads`: 860 deliveries and 13,407 units against 907 and 13,263, 13 trucks and 216 units lost to the flood, one mud track formed (none before). Its `truck_track` follows only the 32 lowest truck numbers and keeps the last 5,000 samples each, so distance totals from it are not fleet totals. Short dam run to frame 3000 (`dam77_losses`, before the dam is built): no truck lost. Road run4 to run5: jumps 16 to 0, largest pile 18 to 3 trucks, trips given up 5 to 0. Run5 also showed trucks waiting 248 steps at the depot gate (queue spaced for the slowest ground anywhere on the route) and about-turns from parked trucks shuffling between bays. Both fixed in code with tests. Road run6: jumps 0, about-turns 8 (59 in run5), pile 3 trucks, 8 waits over 120 steps at the depot (longest 294, unexplained: held for a route or still queued).
+- **Lake approach flooding (found in run6).** 22 trucks and 986 units were swept away at tiles (120,212) and (152,212), south of the lake bridges, in still water 2.2 m deep (run5: 20 trucks). Deliveries at the same sim time fell from 327 in run4 (before flood losses) to 216. Cause: `corridor_grading.rs` ran a stretch's bed from a node standing in the lake, cutting the bank below water level. Fixed with a test, not yet seen in a game run. Whether this also explains the dam scene losses is not proven. Library tests after the fix: 3499 passed, 1 failed in `systems::water::sources` (water work in progress, not this ticket).
+- **Gaps left.** Where and when the 13 trucks were lost is not proven (losses are now logged in `game.log`). The "Flood took N trucks" row has not been seen on screen. A truck stood 8,204 steps on a closed north bridge deck until a way back opened. Trucks heading to a cut-off source hold their order while they wait. A pull-out from a yard can join the road at its end node instead of the nearest point (one about-turn at 168,88). The dam comparison after these last fixes is not run.
+- **Idle pile at the ruined dam (user screenshot, 2026-12-22).** In `dam77_perf`, 50 of the 56 player trucks stood idle at the collapsed dam for over 15,000 steps: a truck out of work stayed where it last unloaded. In code, tests not run yet: after 60 ticks without work it drives home by road (`VehiclePhase::Returning`, `send_idle_trucks_home`) and can take a new job on the way. A collapsed dam now retracts its supply orders and stops claiming ground. That claim was the blue band seen across the river (player territory tint on the dam's old footprint). Trade-off: more empty trucks on the road, and a job near the last drop can start from further away. Play check: let the works run dry and watch trucks leave for the depot; after the dam falls the blue band fades.
 - **Agency / Room / Readability:** A road the player draws keeps working when they build beside it. Trucks keep to their lane and leave space. Queues and held trucks can be told apart. Trade-off: a large convoy takes longer to leave a depot. Play check: order 1,200 t from the depot and watch trucks leave one behind another.
 - **Acceptance & Verification Gate:** In `--test roads` every order finishes, no truck stands on a trip for 120 steps without a stated reason, none jumps or drives over water away from a bridge. Compare the dam scene before and after. `python tools/sim_review/road_lab_game.py` lists the faults of a run.
 
@@ -3375,21 +3404,24 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ro
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view topdown --ticks 9000
 ```
 
-### [TEST-VOXEL-ENV] Isolate voxel configuration tests from parallel process environment changes
-- **Track:** C | **Wave:** 54 | **Status:** [PLANNING] | **Depends On:** None
-- **Subsystem Scope:** `src/strategic/site/voxel_occupation.rs` | **Edit Scope:** `src/strategic/site/voxel_occupation.rs`
-- **Contract / Entry Points:** `src/strategic/site/voxel_occupation.rs` → `fn voxel_occupation_from_env_force_off(`
-- **Hard Constraints (Bevy 0.20):** Test-scoped fix, prefer pure parsing with injected values over process-global set/remove. Preserve production env behavior. No waits or new sim schedule.
-- **Acceptance & Verification Gate:** Default and force-off cases deterministically pass in full parallel suite; report no unrelated global env writes.
-- **Evidence 2026-12-22:** Full suffix run 3356 passed, 1 failed at voxel_occupation.rs:476 (derived_mirror_enabled unexpectedly true); paired tests mutate same env keys; serial pair passed 2/2.
+## Wave 57
+
+### [BRIDGE-REWORK] Rework how bridges look, join the road and carry traffic
+- **Track:** B | **Wave:** 57 | **Status:** [PLANNING] | **Depends On:** ROAD-GAME-LAB
+- **Subsystem Scope:** `src/construction/bridges.rs` | **Edit Scope:** `src/construction/bridges.rs`
+- **Contract / Entry Points:** `src/construction/bridges.rs` → `pub fn edge_state(`
+- **Request (2026-12-22):** The user finds bridges janky: they do not always look good and probably have other faults.
+- **Known from the road lab (2026-12-22):** (1) A deck on several road pieces counted only the middle piece, the ends read as flooded road and nobody could cross. Fix in code, not yet run. (2) Works unloaded on the far bank, so the crossing needed itself to be built. Fixed, both sites reachable in run 3. (3) Drawing (`carries`) and routing (`overlaps`) still use different tests for "this road is on a bridge". A long deck may be drawn on its middle piece only.
+- **Seen by the user (2026-12-22, dam scene, day 1 11:56):** Both bridge decks over the river sag and hump in waves, on the paved crossing and the one north of it. A deck should be level or one smooth arch.
+- **To inspect first:** Bank ramps, deck height against the road, piers, railings, long and curved spans, skewed overpasses, a bridge under construction, a fallen section, and 2D against 3D. Take pictures before choosing changes. Split drawing work in `src/render/pixel_world/layers.rs` into its own card.
+- **Hard Constraints (Bevy 0.20):** `BridgeBook` keeps one writer. Drawing and routing read the same answer. No scenario-specific fixes.
+- **Agency / Room / Readability:** The player sees where a bridge lands before paying and why a type or span is refused. Banks keep room for the approach and for boats or roads below. A closed or unfinished bridge looks closed. Trade-off: longer approaches take more bank. Play check: build a 120 m lake bridge and follow one truck across.
+- **Acceptance & Verification Gate:** Before and after pictures of each case above. In `--test roads` both lake bridges finish and trucks reach the south yard over the deck, with no step at either bank.
 
 ```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib voxel_occupation_from_env
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib bridges
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene roads --view voxel --ticks 9000
 ```
-
-## Wave 57
 
 ### [ART-SPATIAL-SERVICE] Separate planned attachment from active service and exact placement parity
 - **Track:** B | **Wave:** 57 | **Status:** [PARTIAL] | **Depends On:** ART-SPATIAL-ROADS
@@ -3555,5 +3587,178 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vehicle_info_card
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 68
+
+AI settlement, trade and trees. Roads first, then power by the best way available.
+
+### [VEG-SMOOTH] Trees stay in view and change size smoothly with zoom
+- **Track:** B | **Wave:** 68 | **Status:** [PARTIAL] | **Depends On:** None
+- **In code 2026-12-22:** Trees were culled against flat ground at the focus height, so hills and valleys lost theirs on screen. The cull now covers the height range of the map with a wider margin before dropping. Zoom rebuilt every tree in steps of about 9%; the vertex shader now sizes each plant for the exact zoom, in the main and shadow pass.
+- **Live 2026-12-22 (`dam77_turn`):** Tests pass, no shader errors, trees fill the picture to its edges. Smoothness while zooming and panning still needs a look in play.
+- **Subsystem Scope:** `src/render/pixel_world/layers.rs` | **Edit Scope:** `src/render/pixel_world`
+- **Contract / Entry Points:** `src/render/pixel_world/layers.rs`, `src/render/pixel_world/tree_growth.rs` → `pub(crate) fn sync_pixel_world_trees(`, `pub fn follow(&mut self, px_per_tile: f32, dt: f32) -> (f32, GrowBand)`
+- **Hard Constraints (Bevy 0.20):** Presentation only. The zoom goes in `MeshTag`, because depth passes bind no material. Cost follows the view, never the map size.
+- **Acceptance & Verification Gate:** Zoom in and out and pan over hills on the dam map: no tree appears or vanishes in one step, no tree is missing at the screen edges, and shadows match crowns. Game log has no shader error. Compare tree rebuild time and frame time with `dam77_perf`. Trees that die, burn or are cut still change at once.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib pixel_world::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [SETTLE-SPOT] Ask only for power plant spots that can be built
+- **Track:** B | **Wave:** 68 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `src/ai/faction/power.rs`, `src/construction/power_lines/hookup.rs`
+- **Contract / Entry Points:** `src/ai/faction/power.rs`, `src/construction/power_lines/hookup.rs` → `pub fn plan_power_step(`, `pub fn place_site_beside(`
+- **Hard Constraints (Bevy 0.20):** Read the placement verdict; do not copy its rules. Keep 8 parameters or fewer. The commit funnel stays the only writer.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). A town with no road in reach proposes no plant and names the missing road. A town with a road gets its plant. A refused spot is not sent again until roads change. The dam run had 401 refusals of one tile and must have none.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [SETTLE-ROAD] Get a road to the AI town, or name what stops it
+- **Track:** B | **Wave:** 68 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/construction/corridor_link.rs` | **Edit Scope:** `src/construction/corridor_link.rs`, `src/construction/corridor_tool.rs`
+- **Contract / Entry Points:** `src/construction/corridor_link.rs`, `src/construction/corridor_tool.rs` → `pub fn attempt_link_commit_guarded(`, `pub fn assist_route(`
+- **Hard Constraints (Bevy 0.20):** Construction stays in its funnel. Search cost per attempt stays bounded and does not grow with map size.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Measure first: on dam seed 77, which limit stops the way from (213.5, 208.5) to (240.5, 236.5): slope, cut and fill, water or the search limit. Then try several points on the network and report the obstacle met. The town gets a road, or the report names an obstacle for every way tried.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [TRADE-GATE] A haul on a foreign site needs permission
+- **Track:** B | **Wave:** 68 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/logistics/orders/sim.rs` | **Edit Scope:** `src/economy/logistics/orders`
+- **Contract / Entry Points:** `src/economy/logistics/orders/sim.rs` → `fn create_order(`
+- **Hard Constraints (Bevy 0.20):** Check at order acceptance, for player and AI alike (REL-DIRECTION). Relations are read, never written. Keep hauls that scenarios and allied help rely on.
+- **Acceptance & Verification Gate:** From [trade and deals plan](plan_trade_deals_v1.md). Found 2026-12-22: `create_order` checks that both sites exist, not who owns them. List every path that accepts an order first and note which can reach a foreign site. An order on a hostile depot is refused with a reason the player can read. Own hauls and help for a friendly town are unchanged.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib logistics::orders
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 69
+
+### [SETTLE-PROJECT] One list of AI projects with their needs in order
+- **Track:** A | **Wave:** 69 | **Status:** [OPEN] | **Depends On:** SETTLE-SPOT
+- **Subsystem Scope:** `src/ai/faction/mod.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/ai/faction/mod.rs`, `src/ai/faction/infrastructure.rs`, `src/ai/faction/power.rs` → `pub fn faction_ai_tick_system(`, `pub fn ai_infrastructure_system(`, `pub fn ai_power_grid_system(`
+- **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. One writer for the list. Planners read it and send requests to existing funnels.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Contract names the project, its ways, needs, commitment, refusal memory and save data. Proof: the plant waits for the road and is then built, and the same seed gives the same order.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [TRADE-LEVELS] Alliance levels and permissions to trade
+- **Track:** A | **Wave:** 69 | **Status:** [OPEN] | **Depends On:** None
+- **Subsystem Scope:** `src/strategic/relations/book.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/strategic/relations/book.rs` → `pub fn set_relation(`
+- **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. Levels fill in channels and are never a second truth. Absent permissions keep R0 behaviour. Old saves load.
+- **Acceptance & Verification Gate:** From [trade and deals plan](plan_trade_deals_v1.md). Carries out relations R1 from FEAT-16. Contract covers transfer classes, passage, the levels, signing, notice, trust needed and save data. Proof: signing a trade treaty opens fuel both ways, and a channel changed by hand stays changed.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib relations::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 70
+
+### [SETTLE-SOURCE] Choose the best power source for a town
+- **Track:** B | **Wave:** 70 | **Status:** [OPEN] | **Depends On:** SETTLE-PROJECT
+- **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `src/ai/faction/power.rs`
+- **Contract / Entry Points:** `src/ai/faction/power.rs` → `pub fn plan_power_step(`
+- **Hard Constraints (Bevy 0.20):** Compare from catalog and power flow data. Distance adds cost and never forbids a line.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Without fuel access wind or solar wins. With a coal producer on the road coal wins. Spare power on an own distant grid beats a new plant when the line costs less.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [TRADE-DEALS] One record for gifts, barter, credit and loans
+- **Track:** A | **Wave:** 70 | **Status:** [OPEN] | **Depends On:** TRADE-GATE, TRADE-LEVELS
+- **Subsystem Scope:** `src/strategic/relations/book.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/strategic/relations/book.rs` → `pub fn relation(&self, from: u8, to: u8) -> DirectedRelation`
+- **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. A deal never moves stock or power. It permits hauls and counts deliveries. One writer. Saved.
+- **Acceptance & Verification Gate:** From [trade and deals plan](plan_trade_deals_v1.md). Contract covers what each side gives, schedule, carrier, credit limit, late and unpaid steps, pauses and the reference value table. Proof: a loan of 500 t is repaid with 550 t across a save and load, and a flooded road pauses it without a breach.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib relations::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 71
+
+### [SETTLE-SELL] Electricity as a good in a deal
+- **Track:** A | **Wave:** 71 | **Status:** [OPEN] | **Depends On:** TRADE-DEALS
+- **Resume when:** TRADE-DEALS is adopted. Terms are the seller's choice each time: gift, barter, credit or loan (operator 2026-12-22).
+- **Subsystem Scope:** `src/strategic/relations/book.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/strategic/relations/book.rs` → `pub fn relation(&self, from: u8, to: u8) -> DirectedRelation`
+- **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. Relations is the only writer of permissions and agreements. The power solver is the only writer of flows. Agreements are saved.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). Contract covers spare power and reserve, the MW limit, metering in MWh, war and who is shed first. Terms come from the [deal](plan_trade_deals_v1.md). Proof: an ally with spare power sells, a hostile faction never does, and war opens the switch.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 72
+
+### [SETTLE-BUY] AI town buys power and builds the line
+- **Track:** B | **Wave:** 72 | **Status:** [OPEN] | **Depends On:** SETTLE-PROJECT, SETTLE-SELL
+- **Subsystem Scope:** `src/ai/faction/power.rs` | **Edit Scope:** `src/ai/faction/power.rs`
+- **Contract / Entry Points:** `src/ai/faction/power.rs` → `pub fn ai_power_grid_system(`
+- **Hard Constraints (Bevy 0.20):** The line goes through the power line request funnel and is billed to the buyer.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). A dark town with a willing ally is lit over its own line with no plant. When the ally ends the sale the town looks for another way.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [SETTLE-VIEW] Show AI projects and power offers to the player
+- **Track:** B | **Wave:** 72 | **Status:** [OPEN] | **Depends On:** SETTLE-PROJECT, SETTLE-SELL
+- **Subsystem Scope:** `src/gui/ai_explainability_ui.rs` | **Edit Scope:** `src/gui`
+- **Contract / Entry Points:** `src/gui/ai_explainability_ui.rs` → `fn explainability_body(`
+- **Hard Constraints (Bevy 0.20):** Play UI only. UI sends requests and never writes agreements.
+- **Acceptance & Verification Gate:** From [AI settlement plan](plan_ai_settlement_v1.md). A player can say what the AI is building towards and what it is missing. An offer shows MW, price and route, and can be accepted, limited or refused.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+### [TRADE-AI] AI factions offer, answer and explain deals
+- **Track:** B | **Wave:** 72 | **Status:** [OPEN] | **Depends On:** TRADE-DEALS
+- **Subsystem Scope:** `src/ai/faction/orders.rs` | **Edit Scope:** `src/ai/faction/orders.rs`
+- **Contract / Entry Points:** `src/ai/faction/orders.rs` → `pub fn plan_orders(`
+- **Hard Constraints (Bevy 0.20):** Same seed and situation give the same answer. Never below the own reserve. Sends offers and answers only.
+- **Acceptance & Verification Gate:** From [trade and deals plan](plan_trade_deals_v1.md). One request gets a gift from a trusted ally in a flood, a price from a neutral faction and a refusal from an enemy, each with its reason.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib ai::faction::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 73
+
+### [TRADE-VIEW] Offer card, deals list and standing rules
+- **Track:** B | **Wave:** 73 | **Status:** [OPEN] | **Depends On:** TRADE-AI, SETTLE-VIEW
+- **Subsystem Scope:** `src/gui/logistics_orders_panel.rs` | **Edit Scope:** `src/gui`
+- **Contract / Entry Points:** `src/gui/logistics_orders_panel.rs` → `pub fn consumer_for_role(`
+- **Hard Constraints (Bevy 0.20):** Play UI only. UI sends offers and answers and never writes deals.
+- **Acceptance & Verification Gate:** From [trade and deals plan](plan_trade_deals_v1.md). A player can give, name a price, lend or refuse, and can tell what is owed, to whom and by when. Text fits at 1280 × 720. Needs operator review.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gui::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```

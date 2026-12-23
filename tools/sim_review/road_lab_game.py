@@ -19,7 +19,7 @@ STEP_S = 1.0          # one order-sim step
 FASTEST_MPS = 20.0    # no truck in the game is quicker
 STILL_STEPS = 120     # standing this long on a trip is a fault
 LAKE_ROWS = (204, 211)
-MOVING = ("hauling", "to pickup")
+MOVING = ("hauling", "to pickup", "driving home")
 
 
 def on_trip(phase: str) -> bool:
@@ -30,8 +30,19 @@ def same_trip(a: list, b: list) -> bool:
     return on_trip(a[8]) and a[8] == b[8] and b[4] >= a[4] and 0.03 < a[4] and b[3] < 0.95
 
 
-def faults(tracks: dict) -> list[dict]:
-    """Jumps, freezes and about-turns in the drawn tracks."""
+def hairpins(edges: list) -> list:
+    """Road junctions where one stretch leaves less than 40 degrees from another: turning there
+    reverses the heading because the road does."""
+    ways = collections.defaultdict(list)
+    for a, b, _ in edges:
+        ways[tuple(a)].append(math.atan2(b[1] - a[1], b[0] - a[0]))
+        ways[tuple(b)].append(math.atan2(a[1] - b[1], a[0] - b[0]))
+    sharp = lambda p, q: abs((p - q + math.pi) % (2 * math.pi) - math.pi) < math.radians(40)
+    return [node for node, hs in ways.items() if any(sharp(p, q) for i, p in enumerate(hs) for q in hs[i + 1:])]
+
+
+def faults(tracks: dict, corners: list = ()) -> list[dict]:
+    """Jumps, freezes and about-turns in the drawn tracks. `corners`: see `hairpins`."""
     out = []
     for vid, rows in tracks.items():
         still_from, heading = None, None
@@ -55,7 +66,7 @@ def faults(tracks: dict) -> list[dict]:
                 now = math.atan2(dz, dx)
                 if heading is not None:
                     turn = abs((now - heading + math.pi) % (2 * math.pi) - math.pi)
-                    if turn > math.radians(150):
+                    if turn > math.radians(150) and all(math.hypot(a[1] - x, a[2] - z) > 2.0 for x, z in corners):
                         out.append(dict(kind="about-turn", truck=vid, tick=b[0], x=b[1], z=b[2], deg=round(math.degrees(turn))))
                 heading = now
         if rows and still_from is not None and rows[-1][0] - still_from >= STILL_STEPS:
@@ -108,7 +119,7 @@ def report(dump: dict) -> tuple[str, list[dict]]:
     stuck, roads = dump.get("truck_stuck") or {}, dump.get("roads") or {}
     bridges = (dump.get("road_graph") or {}).get("bridges", [])
     lab = (dump.get("world") or {}).get("width") == 256 or "RoadLab" in json.dumps(dump.get("launch") or {})
-    found = faults(tracks) + piles(tracks) + (water_drives(tracks, bridges) if lab else [])
+    found = faults(tracks, hairpins(edges_of(dump))) + piles(tracks) + (water_drives(tracks, bridges) if lab else [])
     count = collections.Counter(f["kind"] for f in found)
     held = stuck.get("held", [])
     orders = (dump.get("logistics") or {}).get(
@@ -121,7 +132,7 @@ def report(dump: dict) -> tuple[str, list[dict]]:
              "- Faults: " + (", ".join(f"{k} {n}" for k, n in count.most_common()) or "none seen"),
              f"- Trucks held now: {len(held)} " + str(dict(collections.Counter(h['reason'] for h in held))),
              f"- Stuck watch: {stuck.get('replans', 0)} new routes asked, {stuck.get('reseats', 0)} put back on route, "
-             f"{stuck.get('recalls', 0)} sent home",
+             f"{stuck.get('recalls', 0)} trips given up (truck stays put)",
              f"- Road works not finished: {len(open_works)}; stretches refused by the tool: {len(refused)}",
              "- Orders: " + str(dict(collections.Counter(o[5] for o in orders))),
              f"- Trips with no way through: {[(r['from'], r['to'], r['fail_hint']) for r in legs]}", ""]

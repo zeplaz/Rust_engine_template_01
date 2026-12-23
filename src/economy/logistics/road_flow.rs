@@ -2,8 +2,11 @@
 //! (vehicles per hour: one pass each way per round trip) to each road edge of the leg's route;
 //! an edge's capacity is its tier's `capacity_veh_h_lane` × lanes. Travel time over the edge is
 //! the free time × the BPR curve `1 + 0.15 (volume / capacity)^4` (the standard traffic-planning
-//! form), capped so a jammed road still crawls. Route choice (`routes::route_edge_cost_with_nav`)
-//! and trip time (leg route caps) both use it, so traffic spreads onto parallel roads.
+//! form), capped so a jammed road still crawls. This is expected traffic: route choice
+//! (`routes::route_edge_cost_with_nav`) uses it to spread trucks onto parallel roads, and the AI and
+//! HUD to find overloaded ones. It never slows a truck. A driving truck slows for mud, damage and
+//! level crossings ([`RoadFlowBook::drive_mul`]) and for the truck really ahead of it
+//! (`orders::road_queue`).
 //!
 //! Sole writer of [`RoadFlowBook`]: [`publish_road_flow_system`].
 
@@ -74,13 +77,21 @@ pub struct RoadFlowBook {
 }
 
 impl RoadFlowBook {
-    /// Travel-time multiplier on `id` (1 = free flow).
+    /// Travel-time multiplier on `id` (1 = free flow). Traffic and mud slow the whole stretch;
+    /// waiting at a junction or level crossing is a fixed time on top, not made longer by them.
     #[must_use]
     pub fn time_mul(&self, id: TransportEdgeId) -> f32 {
+        let wait = |by_edge: &HashMap<TransportEdgeId, f32>| by_edge.get(&id).map_or(0.0, |m| m - 1.0);
         self.by_edge.get(&id).map_or(1.0, |f| bpr_time_mul(f.vc()))
-            * self.crossing_mul.get(&id).copied().unwrap_or(1.0)
-            * self.junction_mul.get(&id).copied().unwrap_or(1.0)
             * self.condition_mul.get(&id).copied().unwrap_or(1.0)
+            + wait(&self.crossing_mul)
+            + wait(&self.junction_mul)
+    }
+
+    /// Travel-time multiplier a truck on `id` really drives with, before it meets other trucks.
+    #[must_use]
+    pub fn drive_mul(&self, id: TransportEdgeId) -> f32 {
+        self.condition_mul.get(&id).copied().unwrap_or(1.0) + self.crossing_mul.get(&id).map_or(0.0, |m| m - 1.0)
     }
 
     /// Highest volume / capacity on any edge (dump).
@@ -272,6 +283,19 @@ mod tests {
         assert!((bpr_time_mul(1.0) - 1.15).abs() < 1e-4, "at capacity: +15%");
         assert!(bpr_time_mul(2.0) > 3.0, "twice over: a crawl");
         assert!(bpr_time_mul(10.0) <= 1.0 / MIN_SPEED_SHARE + 1e-4, "jammed still moves");
+    }
+
+    #[test]
+    fn a_junction_wait_is_not_multiplied_by_traffic() {
+        let id = TransportEdgeId(4);
+        let mut book = RoadFlowBook::default();
+        book.junction_mul.insert(id, 1.5);
+        assert!((book.time_mul(id) - 1.5).abs() < 1e-5);
+        book.by_edge.insert(id, EdgeFlow { veh_h: 2400.0, cap_veh_h: 240.0 });
+        assert!((book.time_mul(id) - (1.0 / MIN_SPEED_SHARE + 0.5)).abs() < 1e-3, "{}", book.time_mul(id));
+        assert_eq!(book.drive_mul(id), 1.0, "expected traffic does not slow a truck");
+        book.condition_mul.insert(id, 1.4);
+        assert!((book.drive_mul(id) - 1.4).abs() < 1e-5, "mud does");
     }
 
     #[test]

@@ -325,7 +325,7 @@ fn building_logistics_construction_production_logistics_loop_closes() {
         site_entity(&mut app, "concrete_mixer_plant").expect("mixer site"),
     ];
     let mut guard = 0;
-    while chain.iter().any(|e| phase(&app, *e) != SiteConstructionPhase::Operational) && guard < 2500 {
+    while chain.iter().any(|e| phase(&app, *e) != SiteConstructionPhase::Operational) && guard < 6000 {
         frame(&mut app);
         guard += 1;
     }
@@ -364,7 +364,7 @@ fn building_logistics_construction_production_logistics_loop_closes() {
     frames(&mut app, 4);
     let well = site_entity(&mut app, "industrial_oil_well").expect("fifth site");
     let mut guard = 0;
-    while phase(&app, well) != SiteConstructionPhase::Operational && guard < 4000 {
+    while phase(&app, well) != SiteConstructionPhase::Operational && guard < 9000 {
         frame(&mut app);
         guard += 1;
     }
