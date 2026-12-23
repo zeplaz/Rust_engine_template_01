@@ -691,6 +691,7 @@ impl Plugin for ResourceFlowPlugin {
                 (
                     register_resource_flow_nodes_system,
                     link_supply_chain_edges_system,
+                    crate::economy::backup_power::fit_backup_power_system,
                 )
                     .chain()
                     .after(crate::economy::activation::activate_industrial_facilities_system),
@@ -698,8 +699,10 @@ impl Plugin for ResourceFlowPlugin {
             .add_systems(
                 Update,
                 (
-                    crate::economy::facility_inputs::update_facility_inputs_system
+                    crate::economy::backup_power::update_backup_power_system
+                        .after(crate::construction::studio_equipment_state::StudioEquipmentSet::Apply)
                         .after(crate::entities::production::power::compute_power_flow_system),
+                    crate::economy::facility_inputs::update_facility_inputs_system,
                     propagate_resource_flow_system,
                     apply_starvation_to_smelter_system,
                     transformer_thermal_stress_system,

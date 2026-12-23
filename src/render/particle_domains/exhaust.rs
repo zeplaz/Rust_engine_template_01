@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use super::ParticleDomainId;
 use crate::construction::dam_powerhouse_tiles;
 use crate::gui::MapCameraDesiredRes;
-use crate::presentation::{SiteOperatingFrame, SiteOperatingRow, VisualActionPhase};
+use crate::presentation::{BackupRun, SiteOperatingFrame, SiteOperatingRow, VisualActionPhase};
 use crate::render::fire_vfx::pack::encode_smoke_tint;
 use crate::render::fire_vfx::{GpuParticleInstance, ParticleClass, WorldFireParticleFrame};
 use crate::render::ClimateVisualAggregate;
@@ -17,12 +17,17 @@ use crate::render::pixel_world::studio_package::{OutletAnchor, StudioPackageBook
 use crate::systems::fire::ember_physics::{FIRE_TILE_METERS, HEIGHT_TO_SCREEN};
 use crate::systems::sim_control::SimControlState;
 
-/// Steam / vapour tint. Grey stack smoke stays tint 0. Material dust keeps ids 1–4.
+/// Steam / vapour tint. Material dust keeps ids 1–4.
 pub const EXHAUST_STEAM_TINT: u8 = 5;
+/// Near-black soot of stacks and diesel exhausts.
+pub const EXHAUST_SOOT_TINT: u8 = 6;
 /// Far zoom keeps one static operating puff instead of a moving plume.
 pub const EXHAUST_FAR_ZOOM_PX: f32 = 6.0;
-const MAX_LIVE_PER_OUTLET: usize = 6;
-const MAX_LIVE_TOTAL: usize = 192;
+/// Class id of a flare flame: glows like an ember, drawn as one large soft lick of fire.
+pub const FLARE_FLAME_CLASS: f32 = 0.3;
+const MAX_LIVE_TOTAL: usize = 2400;
+/// Half the widest view in screen px: plants farther out keep no puffs, so those on show get them all.
+const VIEW_REACH_PX: f32 = 1600.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmitterKind {
@@ -37,10 +42,10 @@ impl EmitterKind {
     #[must_use]
     pub fn life_s(self) -> f32 {
         match self {
-            Self::StackSmoke => 7.0,
-            Self::PipeSteam | Self::VentHeat => 1.8,
-            Self::CoolingVapour => 10.0,
-            Self::Flare => 2.4,
+            Self::StackSmoke => 16.0,
+            Self::PipeSteam | Self::VentHeat => 4.0,
+            Self::CoolingVapour => 9.0,
+            Self::Flare => 0.9,
         }
     }
 
@@ -50,7 +55,7 @@ impl EmitterKind {
             Self::StackSmoke => 2.4,
             Self::PipeSteam | Self::VentHeat => 1.6,
             Self::CoolingVapour => 1.1,
-            Self::Flare => 3.2,
+            Self::Flare => 13.0,
         }
     }
 
@@ -65,6 +70,27 @@ impl EmitterKind {
         }
     }
 
+    /// Puffs one outlet keeps in the air at full load.
+    #[must_use]
+    pub fn live_cap(self) -> usize {
+        match self {
+            Self::StackSmoke => 48,
+            Self::CoolingVapour => 18,
+            Self::PipeSteam | Self::VentHeat => 12,
+            Self::Flare => 14,
+        }
+    }
+
+    /// Births per second that keep the plume unbroken: the authored rate, but never so fast that
+    /// the outlet hits its cap and pauses until old puffs die.
+    #[must_use]
+    pub fn steady_rate(self, authored_per_s: f32) -> f32 {
+        if self == Self::Flare {
+            return self.live_cap() as f32 / self.life_s();
+        }
+        authored_per_s.min(self.live_cap() as f32 / self.life_s())
+    }
+
     #[must_use]
     pub fn steam_tint(self) -> bool {
         matches!(self, Self::PipeSteam | Self::CoolingVapour | Self::VentHeat)
@@ -73,10 +99,31 @@ impl EmitterKind {
     #[must_use]
     pub fn size_scale(self) -> f32 {
         match self {
-            Self::CoolingVapour => 1.8,
-            Self::StackSmoke => 1.15,
-            _ => 0.85,
+            Self::CoolingVapour => 1.5,
+            Self::StackSmoke => 2.0,
+            _ => 1.0,
         }
+    }
+
+    /// Puffs overlap, so each is thin: a plume must never hide the plant behind it.
+    #[must_use]
+    pub fn opacity(self) -> f32 {
+        match self {
+            Self::CoolingVapour => 0.3,
+            Self::PipeSteam | Self::VentHeat => 0.5,
+            Self::StackSmoke => 0.7,
+            Self::Flare => 1.0,
+        }
+    }
+
+    /// Height gained by `age_s`. A plume leaves fast, cools and levels off, and the wind carries it on.
+    #[must_use]
+    pub fn climb_m(self, age_s: f32) -> f32 {
+        if self == Self::Flare {
+            return self.rise_mps() * age_s;
+        }
+        let levelling_s = self.life_s() * 0.3;
+        self.rise_mps() * levelling_s * (1.0 - (-age_s / levelling_s).exp())
     }
 }
 
@@ -88,6 +135,53 @@ pub struct ExhaustOutlet {
     pub xy: Vec2,
     pub height_m: f32,
     pub rate_per_s: f32,
+    /// Blown by a fan the voxel view turns (kit outlet ids `fan_*`).
+    pub fan: bool,
+    pub drive: OutletDrive,
+    /// Load share of whatever drives it now.
+    pub load: f32,
+}
+
+/// What must run for an outlet to blow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OutletDrive {
+    #[default]
+    Plant,
+    DieselBackup,
+    GasBackup,
+}
+
+impl OutletDrive {
+    fn load(self, row: &SiteOperatingRow) -> f32 {
+        match self {
+            Self::Plant => working_load(row),
+            _ if !row.built || row.incident => 0.0,
+            Self::DieselBackup => row.backup.diesel,
+            Self::GasBackup => row.backup.gas,
+        }
+    }
+}
+
+/// A fan or flare of a standing plant, for the voxel view's moving parts and firelight.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlantOutlet {
+    pub site: Entity,
+    /// Index among the site's outlets.
+    pub slot: u16,
+    pub kind: EmitterKind,
+    pub fan: bool,
+    pub xy: Vec2,
+    pub height_m: f32,
+    pub site_min: IVec2,
+    pub site_max: IVec2,
+    /// Load share while the plant works, 0 when it stands still.
+    pub work: f32,
+}
+
+/// Sole writer: [`publish_plant_outlets`].
+#[derive(Resource, Default, Debug)]
+pub struct PlantOutlets {
+    pub rows: Vec<PlantOutlet>,
 }
 
 impl ExhaustOutlet {
@@ -98,12 +192,26 @@ impl ExhaustOutlet {
             xy,
             height_m,
             rate_per_s: kind.rate_per_s(),
+            fan: false,
+            drive: OutletDrive::Plant,
+            load: 0.0,
         }
+    }
+}
+
+fn drive_from_table(kind: &str) -> OutletDrive {
+    match kind {
+        "diesel_exhaust" => OutletDrive::DieselBackup,
+        "gas_exhaust" => OutletDrive::GasBackup,
+        _ => OutletDrive::Plant,
     }
 }
 
 fn kind_from_table(kind: &str) -> Option<EmitterKind> {
     match kind {
+        // Diesel smokes; a gas unit leaves only pale hot exhaust.
+        "diesel_exhaust" => Some(EmitterKind::StackSmoke),
+        "gas_exhaust" => Some(EmitterKind::VentHeat),
         "stack_smoke" => Some(EmitterKind::StackSmoke),
         "pipe_steam" => Some(EmitterKind::PipeSteam),
         "cooling_vapour" => Some(EmitterKind::CoolingVapour),
@@ -132,6 +240,9 @@ fn exported_outlets_for_row(
             xy: studio_outlet_xy(origin, local),
             height_m: rec.local_m[1],
             rate_per_s: rec.particles_per_s,
+            fan: rec.id.contains("_fan_"),
+            drive: drive_from_table(&rec.kind),
+            load: 0.0,
         });
     }
     out
@@ -145,12 +256,17 @@ struct LivePuff {
     origin: Vec2,
     height0_m: f32,
     age_s: f32,
+    /// 0..1, different for each puff, so a plume billows instead of repeating.
+    seed: f32,
 }
 
 #[derive(Resource, Default)]
 pub struct ExhaustParticleBook {
     live: Vec<LivePuff>,
     birth: Vec<(Entity, String, f32)>,
+    /// Sites on show last tick. One the camera has just reached gets its whole plume at once.
+    on_show: Vec<Entity>,
+    born: u32,
     frozen_rows: Vec<GpuParticleInstance>,
 }
 
@@ -215,12 +331,70 @@ pub fn outlets_for_row(
     row: &SiteOperatingRow,
     packages: Option<&StudioPackageBook>,
 ) -> Vec<ExhaustOutlet> {
+    if working_load(row) <= 0.0 && row.backup == BackupRun::default() {
+        return Vec::new();
+    }
+    let mut outlets = standing_outlets(row, packages);
+    for outlet in &mut outlets {
+        outlet.load = outlet.drive.load(row);
+    }
+    outlets.retain(|o| o.load > 0.0);
+    outlets
+}
+
+/// Load share of a plant at work; 0 while it is idle, burning or unfinished.
+fn working_load(row: &SiteOperatingRow) -> f32 {
     if !row.built || row.incident || row.phase != VisualActionPhase::Work {
+        return 0.0;
+    }
+    row.load.unwrap_or(0.0).max(0.0)
+}
+
+/// Every outlet still standing, working or not. A broken tile takes its equipment with it.
+fn standing_outlets(row: &SiteOperatingRow, packages: Option<&StudioPackageBook>) -> Vec<ExhaustOutlet> {
+    if !row.built {
         return Vec::new();
     }
-    if row.load.is_none_or(|l| l <= 0.0) {
-        return Vec::new();
+    let mut outlets = placed_outlets(row, packages);
+    outlets.retain(|o| !row.broken.contains(&o.xy.floor().as_ivec2()));
+    outlets
+}
+
+/// Publish fans and flares when a site or a Studio package changes.
+pub fn publish_plant_outlets(
+    frame: Res<SiteOperatingFrame>,
+    packages: Option<Res<StudioPackageBook>>,
+    mut out: ResMut<PlantOutlets>,
+    mut seen: Local<Option<u64>>,
+) {
+    if *seen == Some(frame.revision) && !packages.as_ref().is_some_and(|p| p.is_changed()) {
+        return;
     }
+    *seen = Some(frame.revision);
+    out.rows.clear();
+    for row in &frame.rows {
+        let site_min = row.tiles.iter().copied().reduce(IVec2::min).unwrap_or_default();
+        let site_max = row.tiles.iter().copied().reduce(IVec2::max).unwrap_or_default();
+        for (slot, o) in standing_outlets(row, packages.as_deref()).into_iter().enumerate() {
+            if !o.fan && o.kind != EmitterKind::Flare {
+                continue;
+            }
+            out.rows.push(PlantOutlet {
+                site: row.entity,
+                slot: slot as u16,
+                kind: o.kind,
+                fan: o.fan,
+                xy: o.xy,
+                height_m: o.height_m,
+                site_min,
+                site_max,
+                work: working_load(row),
+            });
+        }
+    }
+}
+
+fn placed_outlets(row: &SiteOperatingRow, packages: Option<&StudioPackageBook>) -> Vec<ExhaustOutlet> {
     let posed_package = packages.zip(row.catalog_id.as_deref()).and_then(|(book, id)| {
         let min = row.origin.as_ivec2();
         let max = row.tiles.iter().copied().reduce(IVec2::max)?;
@@ -269,7 +443,7 @@ fn catalog_outlets(row: &SiteOperatingRow) -> Vec<ExhaustOutlet> {
             row.roof_m + 4.9 * FIRE_TILE_METERS,
         )],
         CatalogLook::Hydro if row.powerhouse => {
-            let tiles = dam_powerhouse_tiles(&row.tiles);
+            let tiles = dam_powerhouse_tiles(&row.tiles, row.downstream);
             if tiles.is_empty() {
                 return Vec::new();
             }
@@ -298,7 +472,7 @@ fn pack_puff(puff: &LivePuff, wind: Vec2, static_mark: bool) -> Option<GpuPartic
     if f >= 1.0 {
         return None;
     }
-    let env = (f / 0.12).clamp(0.0, 1.0) * (1.0 - f).powf(if puff.kind.steam_tint() { 1.2 } else { 1.6 });
+    let env = (f / 0.04).clamp(0.0, 1.0) * (1.0 - f).powf(if puff.kind.steam_tint() { 1.2 } else { 1.6 });
     if env < 0.02 {
         return None;
     }
@@ -306,32 +480,78 @@ fn pack_puff(puff: &LivePuff, wind: Vec2, static_mark: bool) -> Option<GpuPartic
     let rise = if static_mark {
         0.4
     } else {
-        puff.kind.rise_mps() * age
+        puff.kind.climb_m(age)
     };
     let drift = if static_mark {
         Vec2::ZERO
     } else {
-        wind * age * 0.55
+        wind * age
     };
     let height_m = puff.height0_m + rise;
+    if puff.kind == EmitterKind::Flare {
+        return Some(flare_flame(puff, f, height_m, drift));
+    }
+    // Widens and wanders as it climbs.
+    let angle = puff.seed * std::f32::consts::TAU;
+    let drift = drift + Vec2::from_angle(angle) * (0.9 * f * puff.kind.size_scale());
     let lift = height_m * HEIGHT_TO_SCREEN / FIRE_TILE_METERS;
     let xy = puff.origin + drift / FIRE_TILE_METERS + Vec2::new(0.0, lift);
-    let radius_m = (0.55 + 1.6 * f) * puff.kind.size_scale();
+    let radius_m = (0.8 + 2.8 * f) * puff.kind.size_scale() * (0.85 + 0.3 * puff.seed);
     let tone = if puff.kind.steam_tint() { 0.85 } else { 0.55 };
     let heat = if puff.kind.steam_tint() {
         encode_smoke_tint(tone, EXHAUST_STEAM_TINT)
     } else {
-        tone
+        encode_smoke_tint(tone, EXHAUST_SOOT_TINT)
     };
     Some(GpuParticleInstance {
         world_xyz_heat: Vec4::new(xy.x, xy.y, 1.04, heat),
         ember_class_radius_smoke: Vec4::new(
-            (0.45 + 0.4 * env).clamp(0.0, 1.0),
+            env.sqrt().min(1.0) * puff.kind.opacity(),
             ParticleClass::Smoke.as_f32(),
             radius_m / FIRE_TILE_METERS,
             lift,
         ),
     })
+}
+
+/// One lick of the burning gas at a flare tip: wide and yellow-white at the tip, thinning to red.
+fn flare_flame(puff: &LivePuff, f: f32, height_m: f32, drift_m: Vec2) -> GpuParticleInstance {
+    let lift = height_m * HEIGHT_TO_SCREEN / FIRE_TILE_METERS;
+    let sway = Vec2::from_angle(puff.seed * std::f32::consts::TAU) * 0.5 * f;
+    let xy = puff.origin + (drift_m + sway) / FIRE_TILE_METERS + Vec2::new(0.0, lift);
+    let radius_m = (3.2 - 2.2 * f) * (0.8 + 0.4 * puff.seed);
+    GpuParticleInstance {
+        world_xyz_heat: Vec4::new(xy.x, xy.y, 1.05, 0.95 - 0.8 * f),
+        ember_class_radius_smoke: Vec4::new(
+            0.9 * (1.0 - f).powf(0.7),
+            FLARE_FLAME_CLASS,
+            radius_m / FIRE_TILE_METERS,
+            lift,
+        ),
+    }
+}
+
+/// Plume share for a load share: a plant on low fire still smokes plainly, and more load still shows.
+fn plume_strength(load: f32) -> f32 {
+    load.clamp(0.0, 1.0).sqrt()
+}
+
+/// The puffs a steadily running outlet already has in the air, oldest last.
+fn fill_plume(book: &mut ExhaustParticleBook, entity: Entity, outlet: &ExhaustOutlet, strength: f32, live_cap: usize) {
+    let rate = outlet.kind.steady_rate(outlet.rate_per_s) * strength;
+    let in_air = ((rate * outlet.kind.life_s()) as usize).min(live_cap);
+    for i in 0..in_air.min(MAX_LIVE_TOTAL.saturating_sub(book.live.len())) {
+        book.born = book.born.wrapping_add(1);
+        book.live.push(LivePuff {
+            seed: (book.born as f32 * 0.618_034).fract(),
+            entity,
+            outlet_id: outlet.id.clone(),
+            kind: outlet.kind,
+            origin: outlet.xy,
+            height0_m: outlet.height_m,
+            age_s: (i as f32 + 0.5) / rate,
+        });
+    }
 }
 
 fn birth_slot(book: &mut ExhaustParticleBook, entity: Entity, outlet_id: &str) -> usize {
@@ -342,7 +562,8 @@ fn birth_slot(book: &mut ExhaustParticleBook, entity: Entity, outlet_id: &str) -
     {
         return i;
     }
-    book.birth.push((entity, outlet_id.to_owned(), 0.0));
+    // The first puff leaves as the plant starts.
+    book.birth.push((entity, outlet_id.to_owned(), 1.0));
     book.birth.len() - 1
 }
 
@@ -375,6 +596,7 @@ pub fn tick_exhaust_particles(
 
     if far {
         book.live.clear();
+        book.on_show.clear();
         book.frozen_rows.clear();
         for row in &frame.rows {
             for outlet in outlets_for_row(row, packages.as_deref()) {
@@ -385,6 +607,7 @@ pub fn tick_exhaust_particles(
                     origin: outlet.xy,
                     height0_m: outlet.height_m,
                     age_s: 0.35,
+                    seed: 0.5,
                 };
                 if let Some(gpu) = pack_puff(&puff, Vec2::ZERO, true) {
                     book.frozen_rows.push(gpu);
@@ -395,17 +618,30 @@ pub fn tick_exhaust_particles(
     }
     book.frozen_rows.clear();
 
+    let shown_before = std::mem::take(&mut book.on_show);
     for row in &frame.rows {
-        let load = row.load.unwrap_or(0.0);
-        // The live cap follows load too, or every busy plant would look the same.
-        let live_cap = (MAX_LIVE_PER_OUTLET as f32 * load.clamp(0.0, 1.0)).ceil() as usize;
+        let out_of_view = camera.as_deref().is_some_and(|c| {
+            row.look_origin.distance(c.translation.truncate()) > VIEW_REACH_PX / c.scale.x.max(1.0)
+        });
+        if out_of_view {
+            continue;
+        }
+        book.on_show.push(row.entity);
+        let just_reached = camera.is_some() && !shown_before.contains(&row.entity);
         let outlets = outlets_for_row(row, packages.as_deref());
         if outlets.is_empty() {
             continue;
         }
         for outlet in outlets {
+            let strength = plume_strength(outlet.load);
+            // The live cap follows load too, or every busy plant would look the same.
+            let live_cap = (outlet.kind.live_cap() as f32 * strength).ceil() as usize;
+            if just_reached {
+                book.live.retain(|p| p.entity != row.entity || p.outlet_id != outlet.id);
+                fill_plume(&mut book, row.entity, &outlet, strength, live_cap);
+            }
             let slot = birth_slot(&mut book, row.entity, &outlet.id);
-            book.birth[slot].2 += outlet.rate_per_s * load * dt;
+            book.birth[slot].2 += outlet.kind.steady_rate(outlet.rate_per_s) * strength * dt;
             loop {
                 let live_here = book
                     .live
@@ -419,7 +655,10 @@ pub fn tick_exhaust_particles(
                     break;
                 }
                 book.birth[slot].2 -= 1.0;
+                book.born = book.born.wrapping_add(1);
+                let seed = (book.born as f32 * 0.618_034).fract();
                 book.live.push(LivePuff {
+                    seed,
                     entity: row.entity,
                     outlet_id: outlet.id.clone(),
                     kind: outlet.kind,
@@ -497,7 +736,27 @@ mod tests {
             tiles: vec![IVec2::new(4, 6), IVec2::new(5, 6)],
             roof_m: 9.0,
             powerhouse: false,
+            downstream: IVec2::NEG_Y,
+            broken: Vec::new(),
+            backup: BackupRun::default(),
         }
+    }
+
+    #[test]
+    fn backup_exhaust_blows_only_while_its_unit_carries_load() {
+        let anchor = |kind: &str| OutletAnchor {
+            id: kind.into(), kind: kind.into(), local_m: [2.0, 6.0, 2.0], particles_per_s: 4.0,
+        };
+        let anchors = [anchor("diesel_exhaust"), anchor("gas_exhaust"), anchor("stack_smoke")];
+        let outlets = exported_outlets_for_row(Vec2::ZERO, &anchors, |x, y| Some(Vec2::new(x, y)));
+        let loads = |r: &SiteOperatingRow| outlets.iter().map(|o| o.drive.load(r)).collect::<Vec<_>>();
+        let mut plant = row(Some(0.8), false, 0);
+        assert_eq!(loads(&plant), [0.0, 0.0, 0.8], "standby units are silent");
+        plant.backup.diesel = 0.5;
+        assert_eq!(loads(&plant), [0.5, 0.0, 0.8]);
+        assert_eq!((outlets[0].kind, outlets[1].kind), (EmitterKind::StackSmoke, EmitterKind::VentHeat));
+        plant.incident = true;
+        assert_eq!(loads(&plant), [0.0; 3]);
     }
 
     #[test]
@@ -526,7 +785,7 @@ mod tests {
     }
 
     #[test]
-    fn steam_packs_white_tint_and_smoke_stays_grey() {
+    fn steam_packs_white_and_smoke_packs_soot() {
         let steam = LivePuff {
             entity: Entity::from_bits(1),
             outlet_id: "vent".into(),
@@ -534,16 +793,82 @@ mod tests {
             origin: Vec2::new(2.0, 3.0),
             height0_m: 8.0,
             age_s: 0.4,
+            seed: 0.0,
         };
         let smoke = LivePuff {
             kind: EmitterKind::StackSmoke,
             ..steam.clone()
         };
-        let _flare = EmitterKind::Flare;
         let steam_row = pack_puff(&steam, Vec2::new(4.0, 0.0), false).unwrap();
         let smoke_row = pack_puff(&smoke, Vec2::ZERO, false).unwrap();
         assert_eq!(decode_smoke_tint(steam_row.world_xyz_heat.w).1, EXHAUST_STEAM_TINT);
-        assert_eq!(decode_smoke_tint(smoke_row.world_xyz_heat.w).1, 0);
+        assert_eq!(decode_smoke_tint(smoke_row.world_xyz_heat.w).1, EXHAUST_SOOT_TINT);
+    }
+
+    #[test]
+    fn a_working_flare_burns_and_its_flame_cools_as_it_rises() {
+        let at = |age_s| LivePuff {
+            entity: Entity::from_bits(1),
+            outlet_id: "flare".into(),
+            kind: EmitterKind::Flare,
+            origin: Vec2::new(2.0, 3.0),
+            height0_m: 45.0,
+            age_s,
+            seed: 0.0,
+        };
+        let young = pack_puff(&at(0.1), Vec2::ZERO, false).unwrap();
+        let old = pack_puff(&at(0.6), Vec2::ZERO, false).unwrap();
+        let class = |r: &GpuParticleInstance| ParticleClass::from_class_id(r.ember_class_radius_smoke.y);
+        assert_eq!(class(&young), ParticleClass::Ember, "flame, not smoke");
+        assert!(young.world_xyz_heat.w > old.world_xyz_heat.w);
+        assert!(old.ember_class_radius_smoke.w > young.ember_class_radius_smoke.w);
+    }
+
+    #[test]
+    fn a_plant_on_low_load_smokes_from_the_start() {
+        let mut app = exhaust_app(0.2);
+        step(&mut app, 0.1);
+        assert_eq!(book(&app).live.len(), 2, "stack and tower each let go a puff at once");
+        births(&mut app, 200);
+        assert!(book(&app).live.len() >= 10, "{}", book(&app).live.len());
+    }
+
+    #[test]
+    fn a_plant_far_outside_the_view_makes_no_puffs() {
+        let mut app = exhaust_app(1.0);
+        set_zoom(&mut app, 64.0);
+        app.world_mut().resource_mut::<MapCameraDesiredRes>().translation = Vec3::new(500.0, 500.0, 0.0);
+        step(&mut app, 1.0);
+        assert!(book(&app).live.is_empty());
+    }
+
+    #[test]
+    fn a_plume_never_breaks_while_the_plant_runs() {
+        let mut app = exhaust_app(1.0);
+        births(&mut app, 100);
+        for second in 0..30 {
+            assert!(births(&mut app, 10) > 0, "no new puff in second {second}");
+        }
+    }
+
+    #[test]
+    fn a_blown_up_stack_stops_smoking() {
+        let mut hit = row(Some(1.0), false, 0);
+        assert!(outlets_for_row(&hit, None).iter().any(|o| o.kind == EmitterKind::StackSmoke));
+        hit.broken = vec![IVec2::new(4, 6)];
+        assert!(!outlets_for_row(&hit, None).iter().any(|o| o.kind == EmitterKind::StackSmoke));
+    }
+
+    #[test]
+    fn a_fan_outlet_is_known_by_its_kit_name() {
+        let anchor = |id: &str| OutletAnchor {
+            id: id.into(), kind: "cooling_vapour".into(), local_m: [2.0, 12.0, 2.0], particles_per_s: 6.0,
+        };
+        let placed = exported_outlets_for_row(
+            Vec2::ZERO, &[anchor("cooling_cells_10_01_fan_2"), anchor("cooling_tower_hyperbolic_01_01_plume")],
+            |x, y| Some(Vec2::new(x, y)),
+        );
+        assert_eq!(placed.iter().map(|o| o.fan).collect::<Vec<_>>(), [true, false]);
     }
 
     #[test]
@@ -555,10 +880,15 @@ mod tests {
             origin: Vec2::new(1.0, 1.0),
             height0_m: 12.0,
             age_s: 2.0,
+            seed: 0.0,
         };
         let still = pack_puff(&puff, Vec2::ZERO, false).unwrap();
         let bent = pack_puff(&puff, Vec2::new(8.0, 0.0), false).unwrap();
         assert!(bent.world_xyz_heat.x > still.world_xyz_heat.x);
+        let old = pack_puff(&LivePuff { age_s: 12.0, ..puff }, Vec2::new(4.0, 0.0), false).unwrap();
+        let away_m = (old.world_xyz_heat.x - 1.0) * FIRE_TILE_METERS;
+        let climbed_m = old.ember_class_radius_smoke.w * FIRE_TILE_METERS / HEIGHT_TO_SCREEN - 12.0;
+        assert!(away_m > 3.0 * climbed_m, "an old plume trails downwind: {away_m} m away, {climbed_m} m up");
     }
 
     #[test]
@@ -639,9 +969,28 @@ mod tests {
         let mut half = exhaust_app(0.5);
         step(&mut full, 1.0);
         step(&mut half, 1.0);
-        // Stack 5/s and tower 3.5/s, whole puffs only.
-        assert_eq!(book(&full).live.len(), 8);
-        assert_eq!(book(&half).live.len(), 3);
+        // One puff each at the start, then stack 3/s and tower 2/s, whole puffs only.
+        assert_eq!(book(&full).live.len(), 7);
+        assert_eq!(book(&half).live.len(), 5);
+    }
+
+    #[test]
+    fn a_plant_the_camera_reaches_already_has_its_plume() {
+        let mut camera = MapCameraDesiredRes::default();
+        camera.scale = Vec3::splat(64.0);
+        camera.translation = Vec3::new(4.5, 6.5, 0.0);
+        let mut running = exhaust_app(1.0);
+        running.insert_resource(camera.clone());
+        step(&mut running, 0.01);
+        assert!(book(&running).live.iter().any(|p| p.age_s > 6.0), "old smoke is already high up");
+        // One that starts while watched builds its plume from the first puff.
+        let mut idle = exhaust_app(0.0);
+        idle.insert_resource(camera);
+        step(&mut idle, 0.01);
+        set_load(&mut idle, 1.0);
+        step(&mut idle, 0.5);
+        assert!(!book(&idle).live.is_empty());
+        assert!(book(&idle).live.iter().all(|p| p.age_s < 1.0));
     }
 
     #[test]
@@ -679,7 +1028,7 @@ mod tests {
         let late: Vec<f32> = book(&app).frozen_rows.iter().map(|r| r.ember_class_radius_smoke.x).collect();
         assert_eq!(late.len(), live);
         assert!(early.iter().zip(&late).all(|(a, b)| b < a), "early={early:?} late={late:?}");
-        step(&mut app, 7.0);
+        step(&mut app, 13.0);
         assert!(book(&app).frozen_rows.is_empty(), "every puff is past its life");
         step(&mut app, 1.0);
         assert!(book(&app).live.is_empty());

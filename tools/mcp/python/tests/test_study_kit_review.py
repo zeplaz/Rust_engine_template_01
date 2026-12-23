@@ -52,7 +52,7 @@ def test_a_unit_walled_off_from_the_door_is_not_reachable():
 def test_flare_ring_optional_units_and_tank_walls_are_listed():
     rows = kr.kit_review(kr.starter(REFINERY, 1))
     flare = next(r for r in rows if r["check"] == "flare")
-    assert flare["ok"] and "3 clear bays" in flare["text"]
+    assert flare["ok"] and "1 clear bays" in flare["text"]
     assert "hydrocracking" in next(r for r in rows if r["check"] == "optional")["text"]
     pieces = eq.library()[1]
     assert kr.walled(pieces["product_tank_pen"]) and kr.walled(pieces["crude_tank_floating"])

@@ -9,9 +9,11 @@
 //! **Read only.** Rows come from [`WorldFireParticleFrame`] (sole writer: the fire VFX pack).
 //! Each animated row carries its ground position and height lift
 //! ([`particle_ground_and_height_m`]); this layer stands it on the voxel surface and billboards
-//! it toward the camera. Flames / embers / sparks draw additive, smoke draws blended.
+//! it toward the camera. Flames / embers / sparks draw additive; smoke draws as soft puffs lit by
+//! the sun, so it darkens at night.
 
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use super::camera::PixelWorldCameraFrame;
@@ -21,6 +23,7 @@ use super::{tile_to_world3, PIXEL_WORLD_RENDER_LAYER};
 use crate::gui::WorldPresentationMode;
 use crate::render::fire_vfx::particle_anim::particle_ground_and_height_m;
 use crate::render::fire_vfx::{GpuParticleInstance, WorldFireParticleFrame};
+use crate::render::weather_vfx::cloud_sheets::soft_puff_image;
 
 #[derive(Component)]
 pub struct PixelWorldFireLayer;
@@ -32,10 +35,33 @@ struct FirePass {
     entity: Option<Entity>,
 }
 
-#[derive(Default)]
 pub(crate) struct FireLayerState {
     glow: FirePass,
     smoke: FirePass,
+}
+
+impl FromWorld for FireLayerState {
+    fn from_world(world: &mut World) -> Self {
+        let puff = world.get_resource_mut::<Assets<Image>>().map(|mut images| images.add(soft_puff_image()));
+        let mut pass = |alpha_mode, unlit| FirePass {
+            material: world.get_resource_mut::<Assets<StandardMaterial>>().map(|mut materials| {
+                materials.add(StandardMaterial {
+                    base_color: Color::WHITE,
+                    unlit,
+                    base_color_texture: puff.clone(),
+                    alpha_mode,
+                    perceptual_roughness: 1.0,
+                    reflectance: 0.0,
+                    double_sided: true,
+                    cull_mode: None,
+                    fog_enabled: false,
+                    ..default()
+                })
+            }),
+            ..default()
+        };
+        Self { glow: pass(AlphaMode::Add, true), smoke: pass(AlphaMode::Blend, false) }
+    }
 }
 
 /// Smoke rows (class 0.75) and atmosphere garnish (class 1.0) blend; the rest glow.
@@ -81,6 +107,8 @@ pub(crate) fn build_fire_mesh(
             // Collapse dust takes its colour from the destroyed structure's material.
             let [r, g, b] = if tint_id == crate::render::particle_domains::EXHAUST_STEAM_TINT {
                 [0.92, 0.93, 0.95]
+            } else if tint_id == crate::render::particle_domains::EXHAUST_SOOT_TINT {
+                [0.05, 0.047, 0.045]
             } else {
                 crate::construction::SiteMaterial::from_tint_id(tint_id)
                     .map_or([0.30, 0.29, 0.28], |m| m.dust_rgb())
@@ -90,7 +118,10 @@ pub(crate) fn build_fire_mesh(
             // Deep red → orange → yellow-white with heat; additive, so alpha scales the glow.
             [1.0, 0.25 + 0.6 * heat, 0.04 + 0.35 * heat * heat, alpha]
         };
-        buf.quad([p - r - u, p + r - u, p + r + u, p - r + u], to_eye.normalize_or_zero(), [Vec2::ZERO; 4], tint);
+        // Sparks stay crisp (the solid middle of the puff); smoke and flare flames get its soft edge.
+        let soft = smoke || row.ember_class_radius_smoke.y == crate::render::particle_domains::FLARE_FLAME_CLASS;
+        let uv = if soft { [Vec2::Y, Vec2::ONE, Vec2::X, Vec2::ZERO] } else { [Vec2::splat(0.5); 4] };
+        buf.quad([p - r - u, p + r - u, p + r + u, p - r + u], to_eye.normalize_or_zero(), uv, tint);
     }
     buf
 }
@@ -99,29 +130,13 @@ fn sync_pass(
     commands: &mut Commands,
     pass: &mut FirePass,
     buf: MeshBuf,
-    alpha_mode: AlphaMode,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
 ) {
     let drawable = !buf.is_empty() && crate::render::upload_layer_mesh(meshes, &mut pass.mesh, buf.into_mesh());
     let vis = if drawable { Visibility::Inherited } else { Visibility::Hidden };
-    let Some(mesh) = pass.mesh.clone() else {
+    let (Some(mesh), Some(material)) = (pass.mesh.clone(), pass.material.clone()) else {
         return;
     };
-    let material = pass
-        .material
-        .get_or_insert_with(|| {
-            materials.add(StandardMaterial {
-                base_color: Color::WHITE,
-                alpha_mode,
-                unlit: true,
-                double_sided: true,
-                cull_mode: None,
-                fog_enabled: false,
-                ..default()
-            })
-        })
-        .clone();
     match pass.entity {
         Some(e) => {
             commands.entity(e).try_insert((Mesh3d(mesh), vis));
@@ -137,6 +152,7 @@ fn sync_pass(
                         vis,
                         // Billboards rebuilt around the camera every frame; stored bounds go stale.
                         NoFrustumCulling,
+                        NotShadowCaster,
                         RenderLayers::layer(PIXEL_WORLD_RENDER_LAYER),
                         Pickable::IGNORE,
                     ))
@@ -160,7 +176,6 @@ pub(crate) fn sync_pixel_world_fire(
     field: Res<PixelWorldTerrainField>,
     frame: Option<Res<WorldFireParticleFrame>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut state: Local<FireLayerState>,
 ) {
     let on = mode.as_deref().is_some_and(|m| m.is_pixel_world()) && cam.active && field.is_ready();
@@ -172,8 +187,8 @@ pub(crate) fn sync_pixel_world_fire(
     let glow = build_fire_mesh(&frame.instances, false, &cam, &field);
     let smoke = build_fire_mesh(&frame.instances, true, &cam, &field);
     let FireLayerState { glow: g, smoke: s } = &mut *state;
-    sync_pass(&mut commands, g, glow, AlphaMode::Add, &mut meshes, &mut materials);
-    sync_pass(&mut commands, s, smoke, AlphaMode::Blend, &mut meshes, &mut materials);
+    sync_pass(&mut commands, g, glow, &mut meshes);
+    sync_pass(&mut commands, s, smoke, &mut meshes);
 }
 
 #[cfg(test)]

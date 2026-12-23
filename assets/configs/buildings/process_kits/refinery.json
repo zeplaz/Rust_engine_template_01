@@ -88,7 +88,18 @@
           "facing": "South"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            6.5,
+            4.0,
+            12.5
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
       "lights": [
         {
           "kind": "Warning",
@@ -394,7 +405,18 @@
           "facing": "North"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            9.0,
+            13.0,
+            7.2
+          ],
+          "particles_per_s": 4.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -747,7 +769,18 @@
           "facing": "East"
         }
       ],
-      "outlets": [],
+      "outlets": [
+        {
+          "outlet_id": "steam_vent",
+          "kind": "pipe_steam",
+          "local_m": [
+            6.5,
+            7.0,
+            3.2
+          ],
+          "particles_per_s": 3.0
+        }
+      ],
       "lights": [],
       "damage": "PressureVessel",
       "mount": "Ground",
@@ -1434,7 +1467,7 @@
       "keep_out": [
         {
           "piece_id": "flare_stack",
-          "radius_bays": 3
+          "radius_bays": 1
         },
         {
           "piece_id": "crude_tank_floating",

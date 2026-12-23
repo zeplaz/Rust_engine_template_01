@@ -58,9 +58,9 @@ What can be given: cargo, electricity, blueprints, vehicles for a time, building
 
 Every deal has: both sides, what each gives (once or per day), start, end, notice, who carries the goods, a credit limit if something is owed, and which side wants what if it is broken.
 
-### No money
+### No money for now
 
-The game has no currency, and this plan does not add one. To compare steel with electricity, each good gets a **reference value** in a data table. It is only a measuring stick: nobody owns or saves it. A faction then weighs a good by its own situation:
+Trade is barter, goods only (operator, 2026-12-23). Each country gets its own currency later: [currencies](plan_currencies_v1.md). So a deal keeps *what is given* as an open list of kinds, and currency can join it. To compare steel with electricity, each good gets a **reference value** in a data table. It is only a measuring stick: nobody owns or saves it. A faction then weighs a good by its own situation:
 
 ```text
 what it is worth to me = reference value
@@ -142,10 +142,10 @@ A deal can never move stock by itself. It allows a haul or a line, and counts wh
 | **Player agency** | Give, charge, lend or refuse each time, and set standing rules. Cutting off a debtor, or forgiving one, is a real choice |
 | **Room in the world** | Deals travel on roads, rails and lines that can be guarded or cut. Passage makes a neighbour's land matter |
 | **Simulation readability** | Each deal shows what was agreed, what arrived, what is owed and why it is waiting |
-| **Trade-off** | No money keeps trade physical, but comparing goods is harder. The words *generous*, *fair* and *poor* carry that load |
+| **Trade-off** | Having no money for now keeps trade physical, but comparing goods is harder. The words *generous*, *fair* and *poor* carry that load |
 
 ## Decisions for the operator
 
-1. **Money.** Recommended: none, goods only, with the hidden measuring stick. Money would make prices simpler but needs taxes, banks and balance for every faction.
+1. **Money. Decided 2026-12-23:** goods only for now, with the hidden measuring stick. A currency for each country comes later ([plan](plan_currencies_v1.md)).
 2. **Number of levels.** Recommended: the seven above. *Partner* and *Close ally* could be dropped for a simpler ladder of five.
 3. **Can an ally's town be lent building work and vehicles in the first version?** Recommended: goods and electricity first, vehicles and building work after TRADE-DEALS has proved itself.

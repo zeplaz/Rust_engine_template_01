@@ -86,6 +86,10 @@ def installed_profile(catalog_id, equipment, invalid=()):
     live = [r for r in equipment if tuple(r[:3]) not in invalid]
     workers = sum(int(_kit_number(pieces, r[2], "workers_required")) for r in live)
     power = round(sum(float(_kit_number(pieces, r[2], "power_draw")) for r in live), 3)
+    backup = {}
+    for r in live:
+        if unit := _kit_number(pieces, r[2], "backup", None):
+            backup[unit["fuel"]] = round(backup.get(unit["fuel"], 0) + unit["mw"], 3)
     cost = sum(int(_kit_number(pieces, r[2], "install_cost")) for r in live)
     labour = sum(int(_kit_number(pieces, r[2], "install_labour")) for r in live)
     rates, unknown = [], False
@@ -103,7 +107,8 @@ def installed_profile(catalog_id, equipment, invalid=()):
             rates.append(sum(values))
     capacity = 0.0 if 0.0 in rates else None if unknown or not rates else min(rates)
     return dict(installed_capacity_per_tick=capacity, equipment_workers=workers,
-                equipment_power=power, equipment_cost=cost, equipment_labour=labour)
+                equipment_power=power, equipment_cost=cost, equipment_labour=labour,
+                equipment_backup=backup)
 
 
 def bottlenecks(study) -> list[dict]:
@@ -160,6 +165,12 @@ def projection(study, *, today: _dt.date | None = None) -> dict:
         value = (profile or {}).get(key)
         costs.append(dict(key=key, label=title, unit=unit, value=value,
                           text=f"{value:g} {unit}" if value is not None else "not available"))
+    if backup := installed["equipment_backup"]:
+        total = sum(backup.values())
+        mix = ", ".join(f"{fuel.lower()} {mw:g}" + (" by day" if fuel == "Solar" else "")
+                        for fuel, mw in sorted(backup.items()))
+        costs.append(dict(key="backup_mw", label="Backup power", unit="MW", value=total,
+                          text=f"{total:g} MW without the grid ({mix})"))
     return dict(label=f"Projection · {today.isoformat()} · role + installed equipment, not a measured tick",
                 date=today.isoformat(), kind="projection", headline=headline, stages=rows,
                 bottlenecks=found, primary=primary, costs=costs, installed=installed,

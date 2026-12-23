@@ -1,6 +1,7 @@
 //! Economy integration — construction → industrial activation, resource flow (Phase 4).
 
 pub mod activation;
+pub mod backup_power;
 pub mod concrete_batch;
 pub mod facility_inputs;
 pub mod facility_report;

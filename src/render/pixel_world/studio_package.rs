@@ -368,7 +368,9 @@ pub(super) fn connector_report(bays: &Value, size: UVec2) -> Value {
         None => serde_json::json!("absent"),
     }
 }
-const OUTLET_KINDS: [&str; 5] = [
+const OUTLET_KINDS: [&str; 7] = [
+    "diesel_exhaust",
+    "gas_exhaust",
     "stack_smoke",
     "pipe_steam",
     "cooling_vapour",

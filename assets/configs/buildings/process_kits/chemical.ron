@@ -155,7 +155,7 @@
             ],
             connectors_allowed: [PipeRun, PipeRack, Cable, RailSpur],
             keep_out: [
-                (piece_id: "flare_stack", radius_bays: 3),
+                (piece_id: "flare_stack", radius_bays: 1),
                 (piece_id: "pressure_sphere", radius_bays: 1),
             ],
         ),

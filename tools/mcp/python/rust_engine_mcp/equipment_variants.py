@@ -18,7 +18,7 @@ MAX_CLEARANCE_BAYS = pk.MAX_VARIANT_CLEARANCE_BAYS
 CLEARANCE_OVERRIDE = "studio_variant_clearance_bays"
 _TUPLES = {"footprint_bays", "reference_size_m", "local_m", "offset_m"}
 _OPTIONS = {"module_id", "material", "trim_material", "studio_capacity",
-            "rated_capacity_per_tick", "resource_id", "capacity_per_tick", "clearance_m"}
+            "rated_capacity_per_tick", "backup", "resource_id", "capacity_per_tick", "clearance_m"}
 REPLACEMENT_REASON = "Existing kit IDs can be referenced by installed pieces, saves and recipes. Publish a new variant to replace a selected instance."
 DRAFT_USAGE_UNKNOWN = "Draft overwrite requires a complete check of installed instances and saved designs."
 _SLUG = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -135,7 +135,7 @@ def _ron(value, field=""):
     if isinstance(value, (tuple, list)):
         contents = ", ".join(_ron(v) for v in value)
         return f"({contents})" if field in _TUPLES else f"[{contents}]"
-    if field in {"damage", "mount", "facing", "axis", "direction"} or (
+    if field in {"damage", "mount", "facing", "axis", "direction", "fuel"} or (
             field == "kind" and value in pk.PORT_KINDS | pk.LIGHT_KINDS):
         return value
     return json.dumps(value, ensure_ascii=False, allow_nan=False)

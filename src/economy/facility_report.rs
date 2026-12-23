@@ -4,6 +4,7 @@
 //! plants report production rate, workforce and power (with the town / grid they come from), input
 //! and output buffers, and every reason output is below capacity.
 
+use crate::economy::backup_power::BackupFuel;
 use crate::economy::facility_inputs::{is_supply_input_tag, FacilityInputs, PowerState};
 use crate::economy::resource_flow::{
     resource_type_from_tag, FacilityFlowState, ResourceFlowNode, INPUT_BUFFER_TARGET,
@@ -41,6 +42,17 @@ fn pct(v: f32) -> u32 {
     (v.clamp(0.0, 1.0) * 100.0).round() as u32
 }
 
+/// The running backup units and their megawatts, e.g. `solar 3 MW, diesel 10 MW`.
+fn backup_mix(i: &FacilityInputs) -> String {
+    let running: Vec<String> = BackupFuel::ORDER
+        .iter()
+        .zip(i.backup_mw)
+        .filter(|(_, mw)| *mw > 0.05)
+        .map(|(fuel, mw)| format!("{} {mw:.0} MW", fuel.label()))
+        .collect();
+    running.join(", ")
+}
+
 /// Everything wrong with a plant's output, most blocking first.
 #[must_use]
 pub fn stall_reasons(
@@ -56,7 +68,13 @@ pub fn stall_reasons(
         match i.power_state {
             PowerState::Disconnected => out.push("no power: not connected to a power plant".to_string()),
             PowerState::Overloaded => out.push(format!("grid overloaded: power at {}%", pct(i.power))),
+            PowerState::Backup if i.power < 1.0 => {
+                out.push(format!("backup units too small: power at {}%", pct(i.power)));
+            }
             _ => {}
+        }
+        if i.backup_dry {
+            out.push("backup generator out of diesel".to_string());
         }
         if i.workforce <= 0.0 {
             out.push(match &i.town {
@@ -117,6 +135,7 @@ pub fn facility_report_lines(
                     PowerState::Disconnected => "Power: 0% (not connected to a power plant)".to_string(),
                     PowerState::Connected => "Power: 100% (grid connected)".to_string(),
                     PowerState::Overloaded => format!("Power: {}% (grid overloaded)", pct(i.power)),
+                    PowerState::Backup => format!("Power: {}% (on backup: {})", pct(i.power), backup_mix(i)),
                 });
             }
             let ins: Vec<String> = node

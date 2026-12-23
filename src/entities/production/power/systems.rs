@@ -348,6 +348,7 @@ mod tests {
             construction_materials: None,
             construction_time_ticks: 1,
             power_consumption: 1.0,
+            backup_power: None,
             power_generation: 0.0,
             workers_required: 0,
             installed_capacity_per_tick: None,

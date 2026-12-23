@@ -55,6 +55,7 @@ use crate::infrastructure::utility::utility_node_cell;
 use crate::entities::production::power::flow::{BuildingPowerState, PowerFlowBook};
 use crate::infrastructure::{PowerAttachBook, UtilityConnection, UtilityGraph, UtilityNetworkKind};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteArchetype, SiteConstructionPhase, SiteFootprint, SitePackagePin};
+use crate::render::weather_vfx::cloud_sheets::soft_puff_image;
 use crate::systems::sim_control::SimVisualTime;
 use crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY;
 
@@ -120,7 +121,7 @@ pub fn building_light_state(connected: bool, supply: Option<(PowerState, f32)>) 
     }
     match supply {
         Some((PowerState::Disconnected, _)) => PowerLightState::Unpowered,
-        Some((PowerState::Overloaded, ratio)) if ratio < SHORT_SUPPLY_RATIO => PowerLightState::Short,
+        Some((PowerState::Overloaded | PowerState::Backup, ratio)) if ratio < SHORT_SUPPLY_RATIO => PowerLightState::Short,
         _ => PowerLightState::Powered,
     }
 }
@@ -341,7 +342,7 @@ pub struct StreetPowerLights {
 
 // Follow the facade's carve-first, damage-stage fallback. A razed site has
 // no consumer fixture, even when an authored lamp is set to Always or Warning.
-fn broken_roof_tiles(
+pub(crate) fn broken_roof_tiles(
     tiles: &[IVec2],
     columns: Option<&crate::construction::SiteColumnIntegrity>,
     damage: Option<&crate::construction::DestructibleDamage>,
@@ -399,12 +400,16 @@ pub(crate) fn publish_building_power_lights(
             acc += t.as_vec2() + Vec2::splat(0.5);
         }
         // Prefer flow served/shed (PG-17); fall back to UtilityConnection + FacilityInputs.
+        // A plant on its own backup units is lit whatever the grid says.
+        let supply = inputs.map(|i| (i.power_state, i.power));
+        let on_backup = supply.is_some_and(|(state, _)| state == PowerState::Backup);
         let state = flow
             .as_ref()
+            .filter(|_| !on_backup)
             .and_then(|f| f.buildings.get(&entity))
             .map(building_light_from_flow)
             .unwrap_or_else(|| {
-                building_light_state(conn.connected, inputs.map(|i| (i.power_state, i.power)))
+                building_light_state(conn.connected || on_backup, supply)
             });
         let built = stage.map_or(0, |s| (s.progress.clamp(0.0, 1.0) * 20.0) as u64);
         lights.push(BuildingPowerLight {
@@ -609,7 +614,21 @@ pub struct LampAnchor {
     pub pos: Vec3,
     pub building: bool,
     pub warning: bool,
+    /// Share of full output (a brownout window is dim, so it throws less light too).
+    pub level: f32,
+    /// Way out of the wall for a window or wall lamp: it lights that side only, never the room.
+    facing: Option<Vec3>,
     authored: Option<AuthoredLight>,
+}
+
+/// Bays are a quarter tile, so a wall stands this far (tiles) from its bay centre.
+const HALF_BAY: f32 = 0.125;
+/// How far a wall fixture or window light stands proud of the wall (tiles).
+const WALL_GAP: f32 = 0.02;
+
+/// Light direction off a wall whose outward side is `out` (tile XY): forward and a little down.
+fn off_wall(out: Vec2) -> Vec3 {
+    (p3(out.x, out.y, 0.0) - Vec3::Y * 0.5).normalize_or_zero()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -656,8 +675,11 @@ struct LightAim {
 
 #[derive(serde::Deserialize)]
 pub(super) struct AuthoredLightRow {
+    /// Bay centre; [`wall_mount`] hangs wall fixtures on their wall.
     local_m: [f32; 2],
     height_m: f32,
+    #[serde(default)]
+    kind: String,
     colour: String,
     active_when: LightWhen,
     behaviour: LightBehaviour,
@@ -736,7 +758,13 @@ impl LightAim {
 }
 
 #[derive(Component)]
-struct AuthoredLightGlow(AuthoredLight);
+struct AuthoredLightGlow {
+    light: AuthoredLight,
+    at: Vec3,
+}
+
+/// How far a glow stands toward the camera from its bulb, so the roof or wall behind never cuts it.
+const GLOW_LIFT: f32 = 0.25;
 
 /// Lit lamp anchors (sole writer: [`sync_pixel_world_power_lights`]).
 #[derive(Resource, Debug, Default, Clone)]
@@ -755,10 +783,12 @@ pub struct PowerLampMaterials {
 
 impl FromWorld for PowerLampMaterials {
     fn from_world(world: &mut World) -> Self {
+        let puff = world.get_resource_mut::<Assets<Image>>().map(|mut images| images.add(soft_puff_image()));
         let mut mats = world.resource_mut::<Assets<StandardMaterial>>();
         let additive = |m: &mut Assets<StandardMaterial>| {
             m.add(StandardMaterial {
                 base_color: Color::WHITE,
+                base_color_texture: puff.clone(),
                 alpha_mode: AlphaMode::Add,
                 unlit: true,
                 double_sided: true,
@@ -810,25 +840,11 @@ pub(crate) struct PowerLightLayerState {
     authored_glow: Vec<Entity>,
 }
 
-/// Soft disc (bright centre, clear rim) in the plane of `a` x `b`: one glow slice.
+/// Soft round glow in the plane of `a` x `b`, drawn with the glow materials' puff texture.
 fn push_glow_disc(buf: &mut MeshBuf, centre: Vec3, a: Vec3, b: Vec3, radius: f32, col: [f32; 4]) {
-    const N: usize = 8;
-    let rim = [col[0], col[1], col[2], 0.0];
+    let (a, b) = (a * radius, b * radius);
     let n = a.cross(b).normalize_or_zero();
-    let at = |i: usize| {
-        let t = i as f32 / N as f32 * std::f32::consts::TAU;
-        centre + (a * t.cos() + b * t.sin()) * radius
-    };
-    for i in 0..N {
-        buf.quad_colors([centre, at(i), at(i + 1), centre], n, [col, rim, rim, col]);
-    }
-}
-
-/// Halo round a bulb: three crossed discs so it reads from any camera angle.
-fn push_halo(buf: &mut MeshBuf, c: Vec3, radius: f32, col: [f32; 4]) {
-    push_glow_disc(buf, c, Vec3::X, Vec3::Z, radius, col);
-    push_glow_disc(buf, c, Vec3::X, Vec3::Y, radius, col);
-    push_glow_disc(buf, c, Vec3::Z, Vec3::Y, radius, col);
+    buf.quad([centre - a - b, centre + a - b, centre + a + b, centre - a + b], n, [Vec2::Y, Vec2::ONE, Vec2::X, Vec2::ZERO], col);
 }
 
 /// Light pool the lamp throws on the surface under it.
@@ -871,10 +887,22 @@ fn push_lamp(
     };
     let centre = p3(at.x, at.y, top + half);
     let out = if look.blink { &mut bufs.warning } else { &mut bufs.glow };
-    push_halo(out, centre, half * 5.0, [g[0], g[1], g[2], 0.55]);
+    // Level with the bulb: a standing disc would show as a bright line edge-on.
+    push_glow_disc(out, centre, Vec3::X, Vec3::Z, half * 6.0, [g[0], g[1], g[2], 0.8]);
     let pool_r = if building { 0.55 } else { 1.0 };
     push_pool(out, at, base, pool_r, [g[0], g[1], g[2], 0.30]);
-    anchors.push(LampAnchor { pos: centre, building, warning: look.blink, authored: None });
+    anchors.push(LampAnchor { pos: centre, building, warning: look.blink, level: 1.0, facing: None, authored: None });
+}
+
+/// The body of a Studio-placed lamp: a small bulb, on a short stalk unless it hangs on a wall.
+fn push_fixture(bufs: &mut LampBufs, lamp: &LampAnchor, bulb: [f32; 4], units_per_metre: f32) {
+    let half = Vec3::new(0.022, 0.2 * units_per_metre, 0.022);
+    bufs.bulbs.open_box(lamp.pos - half, lamp.pos + half, bulb, bulb);
+    if lamp.facing.is_none() {
+        let foot = lamp.pos - Vec3::Y * 0.55 * units_per_metre;
+        let (lo, hi) = (foot - Vec3::new(0.008, 0.0, 0.008), lamp.pos + Vec3::new(0.008, -half.y, 0.008));
+        bufs.posts.open_box(lo, hi, [0.30, 0.30, 0.32, 1.0], [0.30, 0.30, 0.32, 1.0]);
+    }
 }
 
 /// The two lamp books (one domain: power-light presentation).
@@ -883,6 +911,20 @@ pub(crate) struct PowerLampBooks<'w> {
     buildings: Res<'w, BuildingPowerLights>,
     street: Res<'w, StreetPowerLights>,
     packages: Option<Res<'w, StudioPackageBook>>,
+}
+
+/// Wall side (local bays) and height (m) of a wall lamp or sign. Same rule as the Studio
+/// (`study_preview.wall_light_face`): the street side, or the east side when a building stands
+/// there; a lamp hangs on the ground floor and a sign on the top one.
+fn wall_mount(package: &StudioPackage, row: &AuthoredLightRow) -> Option<(Vec2, f32)> {
+    if row.kind != "Wall lamp" && row.kind != "Sign" {
+        return None;
+    }
+    let bay = (Vec2::from_array(row.local_m) / 4.0).floor().as_uvec2();
+    let floors = |x, y| package.cells.iter().find(|b| (b.x, b.y) == (x, y)).map_or(0, |b| b.floors);
+    let east = floors(bay.x, bay.y + 1) > 0 && floors(bay.x + 1, bay.y) == 0;
+    let storeys_below = if row.kind == "Sign" { floors(bay.x, bay.y).saturating_sub(1) } else { 0 };
+    Some((if east { Vec2::X } else { Vec2::Y }, row.height_m + 3.0 * storeys_below as f32))
 }
 
 fn package_lamps(
@@ -902,6 +944,9 @@ fn package_lamps(
             if building.broken_roof.contains(&tile.floor().as_ivec2()) {
                 return None;
             }
+            let step = |d: Vec2| package.local_point(d.x, d.y, turns, mirror) - package.local_point(0.0, 0.0, turns, mirror);
+            let wall = wall_mount(package, &row).map(|(side, height_m)| (step(side).normalize_or_zero(), height_m));
+            let (at, height_m) = wall.map_or((tile, row.height_m), |(out, height_m)| (tile + out * (HALF_BAY + WALL_GAP), height_m));
             let aim = row.aim_deg.map(|degrees| {
                 let (sin, cos) = degrees.to_radians().sin_cos();
                 let direction = package.local_point(-sin, cos, turns, mirror)
@@ -915,9 +960,11 @@ fn package_lamps(
             });
             let colour = Color::from(Srgba::hex(&row.colour).ok()?);
             Some(LampAnchor {
-                pos: p3(tile.x, tile.y, ground + row.height_m * units_per_metre),
+                pos: p3(at.x, at.y, ground + height_m * units_per_metre),
                 building: true,
                 warning: row.active_when == LightWhen::Warning,
+                level: authored_lamp_on(building.state, row.active_when, LightBehaviour::Steady, 0.0),
+                facing: wall.map(|(out, _)| off_wall(out)),
                 authored: Some(AuthoredLight {
                     colour,
                     state: building.state,
@@ -958,6 +1005,7 @@ fn package_window_lights(
     }];
     let storey = 3.0 * units_per_metre;
     let point = |x: f32, y: f32| origin + package.local_point(x, y, turns, mirror);
+    let floors_at: HashMap<IVec2, u32> = package.cells.iter().map(|b| (IVec2::new(b.x as i32, b.y as i32), b.floors)).collect();
     let mut out = Vec::new();
     for b in &package.cells {
         if b.column >= mask.width() {
@@ -989,10 +1037,18 @@ fn package_window_lights(
                 let a = corners[(fi + 1) % 4];
                 let z = corners[(fi + 2) % 4];
                 let outward = ((a + z) * 0.5 - centre).normalize_or_zero();
+                // A wall another bay stands against has no window to shine from.
+                let beside = [IVec2::X, IVec2::Y, IVec2::NEG_X, IVec2::NEG_Y][fi] + IVec2::new(b.x as i32, b.y as i32);
+                if floors_at.get(&beside).is_some_and(|f| *f > floor) {
+                    continue;
+                }
+                let at = centre + outward * (HALF_BAY + WALL_GAP);
                 out.push(LampAnchor {
-                    pos: p3(centre.x + outward.x * 0.06, centre.y + outward.y * 0.06, h),
+                    pos: p3(at.x, at.y, h),
+                    facing: Some(off_wall(outward)),
                     building: true,
                     warning: false,
+                    level: state.window_output(),
                     authored: None,
                 });
             }
@@ -1083,10 +1139,12 @@ pub(crate) fn sync_pixel_world_power_lights(
             for fixture in fixtures {
                 let Some(authored) = fixture.authored else { continue };
                 let rgb = authored.colour.to_linear();
+                let lit_now = authored_lamp_on(authored.state, authored.active_when, LightBehaviour::Steady, 0.0) > 0.0;
+                push_fixture(&mut bufs, &fixture, if lit_now { [rgb.red, rgb.green, rgb.blue, 1.0] } else { LAMP_OFF }, field.units_per_metre);
                 let mut glow = MeshBuf::default();
-                push_halo(&mut glow, Vec3::ZERO, 0.19, [rgb.red, rgb.green, rgb.blue, 0.75]);
+                push_glow_disc(&mut glow, Vec3::ZERO, Vec3::X, Vec3::Y, 0.24, [rgb.red, rgb.green, rgb.blue, 0.9]);
                 state.authored_glow.push(commands.spawn((
-                    AuthoredLightGlow(authored),
+                    AuthoredLightGlow { light: authored, at: fixture.pos },
                     Mesh3d(meshes.add(glow.into_mesh())),
                     MeshMaterial3d(materials.glow.clone()),
                     Transform::from_translation(fixture.pos),
@@ -1095,7 +1153,7 @@ pub(crate) fn sync_pixel_world_power_lights(
                     layer(),
                     Pickable::IGNORE,
                 )).id());
-                if authored_lamp_on(authored.state, authored.active_when, LightBehaviour::Steady, 0.0) > 0.0 {
+                if lit_now {
                     lit.push(fixture);
                 }
             }
@@ -1219,17 +1277,19 @@ pub(crate) fn animate_power_lamp_materials(
 
 fn animate_authored_light_glow(
     time: Option<Res<SimVisualTime>>,
+    cam: Res<PixelWorldCameraFrame>,
     mut fixtures: Query<(&AuthoredLightGlow, &mut Transform, &mut Visibility)>,
 ) {
     let seconds = time.as_deref().map_or(0.0, |time| time.secs);
     for (fixture, mut transform, mut visible) in &mut fixtures {
-        let level = fixture.0.level(seconds);
+        let level = fixture.light.level(seconds);
         let visibility = if level > 0.01 { Visibility::Inherited } else { Visibility::Hidden };
         visible.set_if_neq(visibility);
-        let scale = Vec3::splat(level.sqrt());
-        if transform.scale != scale {
-            transform.scale = scale;
-        }
+        transform.set_if_neq(Transform {
+            translation: fixture.at + (cam.eye - fixture.at).normalize_or_zero() * GLOW_LIFT,
+            rotation: cam.rotation,
+            scale: Vec3::splat(level.sqrt()),
+        });
     }
 }
 
@@ -1299,28 +1359,36 @@ pub(crate) fn sync_power_lamp_point_lights(
             (false, false) => (Color::srgb(1.0, 0.82, 0.55), 3_000.0, 2.2),
         };
         let (colour, lumens, range) = a.authored.map_or((colour, lumens, range), |light| {
-            (light.colour, 3_500.0 * light.level(seconds), 2.6)
+            let (lumens, range) = if light.aim.is_some() { (3_500.0, 2.6) } else { (1_800.0, 1.6) };
+            (light.colour, lumens * light.level(seconds), range)
         });
+        // Many windows light one yard together, so each throws little.
+        let lumens = if a.facing.is_some() && a.authored.is_none() { lumens * 0.35 } else { lumens };
+        let lumens = if a.authored.is_some() { lumens } else { lumens * a.level };
         let pos = a.pos - Vec3::Y * 0.02;
         if tf.translation != pos {
             tf.translation = pos;
         }
         let intensity = lumens * night_k;
         let shadows = usize::from(slot.0) < LAMP_SHADOWED_LIGHTS;
-        if let Some(aim) = a.authored.and_then(|light| light.aim) {
-            let rotation = Transform::IDENTITY.looking_to(aim.direction(seconds), Vec3::Y).rotation;
+        let beam = a.authored.and_then(|light| light.aim).map(|aim| aim.direction(seconds));
+        if let Some(direction) = beam.or(a.facing) {
+            let (inner_angle, outer_angle) = if beam.is_some() { (0.0, std::f32::consts::FRAC_PI_4) } else { (0.5, 1.3) };
+            let rotation = Transform::IDENTITY.looking_to(direction, Vec3::Y).rotation;
             if tf.rotation != rotation {
                 tf.rotation = rotation;
             }
             if let Some(mut light) = spot {
-                if light.intensity != intensity || light.color != colour || light.range != range {
+                if light.intensity != intensity || light.color != colour || light.range != range || light.outer_angle != outer_angle {
+                    light.inner_angle = inner_angle;
+                    light.outer_angle = outer_angle;
                     light.intensity = intensity;
                     light.color = colour;
                     light.range = range;
                 }
             } else {
                 commands.entity(entity).remove::<PointLight>().insert(SpotLight {
-                    intensity, color: colour, range, shadow_maps_enabled: shadows, ..default()
+                    intensity, color: colour, range, inner_angle, outer_angle, shadow_maps_enabled: shadows, ..default()
                 });
             }
         } else if let Some(mut light) = point {
@@ -1340,12 +1408,13 @@ pub(crate) fn sync_power_lamp_point_lights(
     }
 }
 
-/// The `n` lit lamps nearest `focus`, nearest first (slot 0.. get shadows).
+/// The `n` lit lamps nearest `focus`, nearest first (slot 0.. get shadows). A dim lamp counts as
+/// farther away, so a brownout never takes a light from a bright building at the same distance.
 #[must_use]
 pub fn nearest_lit_lamps(lit: &[LampAnchor], focus: Vec3, n: usize) -> Vec<LampAnchor> {
     let aimed = |a: &LampAnchor| a.authored.is_some_and(|light| light.aim.is_some());
     let (mut spots, mut points): (Vec<_>, Vec<_>) = lit.iter().copied().partition(aimed);
-    let distance = |a: &LampAnchor| a.pos.distance_squared(focus);
+    let distance = |a: &LampAnchor| a.pos.distance_squared(focus) / a.level.max(0.01);
     let nearest = |rows: &mut Vec<LampAnchor>, limit: usize| {
         if rows.len() > limit {
             rows.select_nth_unstable_by(limit, |a, b| distance(a).total_cmp(&distance(b)));
@@ -1467,6 +1536,56 @@ mod tests {
     }
 
     #[test]
+    fn wall_fixtures_hang_outside_their_wall() {
+        use super::super::studio_package::Bay;
+        let bay = |x: u32, y: u32, floors: u32| -> Bay {
+            serde_json::from_value(serde_json::json!({
+                "x": x, "y": y, "column": 0, "floors": floors, "bay_in_tile": [x, y],
+                "entrance_face": null, "door_hint": null
+            })).unwrap()
+        };
+        let lamp = |kind: &str, height_m: f32| serde_json::json!({
+            "local_m": [6.0, 6.0], "height_m": height_m, "kind": kind, "colour": "#ffc878",
+            "active_when": "Powered", "behaviour": "Steady", "pulse_hz": 1.0, "irregularity": 0.0
+        });
+        let mut package = StudioPackage {
+            bays: serde_json::json!({"lights": [lamp("Wall lamp", 2.2), lamp("Sign", 2.2), lamp("Roof lamp", 6.55)]}),
+            cells: vec![bay(1, 1, 2)],
+            yard: Vec::new(),
+            yard_seed: 0,
+            doors: crate::construction::studio_entrance::DoorLayout::new(UVec2::new(4, 4), vec![]),
+            size: UVec2::new(4, 4),
+            masks: std::array::from_fn(|_| image::RgbImage::new(1, 9)),
+            uv: [Vec2::ZERO; 4],
+            outlets: None,
+            equipment_rows: Vec::new(),
+            equipment: Vec::new(),
+            wall_sections: Default::default(),
+        };
+        let building = BuildingPowerLight {
+            broken_roof: vec![],
+            entity: Entity::PLACEHOLDER, centre: Vec2::ZERO, lo: Vec2::ZERO, hi: Vec2::ONE,
+            state: PowerLightState::Powered, shell_key: 0, package_revision: None,
+        };
+        let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-4, "{a} vs {b}");
+        let lamps = package_lamps(&package, &building, Vec2::ZERO, 0, false, 0.0, 1.0);
+        near(lamps[0].pos, p3(0.375, 0.375 + 0.145, 2.2));
+        near(lamps[1].pos, p3(0.375, 0.375 + 0.145, 5.2));
+        near(lamps[2].pos, p3(0.375, 0.375, 6.55));
+        assert!(lamps[0].facing.is_some() && lamps[2].facing.is_none());
+        // A building on the street side moves the lamp round to the east wall.
+        package.cells.push(bay(1, 2, 1));
+        let lamps = package_lamps(&package, &building, Vec2::ZERO, 0, false, 0.0, 1.0);
+        near(lamps[0].pos, p3(0.375 + 0.145, 0.375, 2.2));
+        // And the shared wall between two bays lights nothing.
+        for y in 0..4 {
+            package.masks[0].put_pixel(0, y, image::Rgb([255, 0, 0]));
+        }
+        package.cells = vec![bay(1, 1, 1), bay(1, 2, 1)];
+        assert_eq!(package_window_lights(&package, &building, Vec2::ZERO, 0, false, 0.0, 1.0).len(), 6);
+    }
+
+    #[test]
     fn window_masks_gate_on_supply_and_follow_rotation() {
         use super::super::studio_package::Bay;
         // One bay, one floor: the emission mask is one column wide and 4 + 1 rows tall.
@@ -1527,13 +1646,17 @@ mod tests {
             assert_eq!(anchors.len(), 1, "one lit window per state at turn {turns}");
             let a = anchors[0];
             assert!(a.building && !a.warning && a.authored.is_none());
-            let expected = p3(centre.x + outward.x * 0.06, centre.y + outward.y * 0.06, h);
+            let expected = p3(centre.x + outward.x * 0.145, centre.y + outward.y * 0.145, h);
+            let facing = a.facing.unwrap();
+            assert!(facing.dot(p3(outward.x, outward.y, 0.0)) > 0.8 && facing.y < 0.0, "shines out of the wall, not into the room");
             assert!((a.pos - expected).length() < 1e-4, "{a:?} vs {expected}");
         }
         // Brownout keeps windows lit (dimmer mask); unpowered and dark read black.
         let mut b = building.clone();
         b.state = PowerLightState::Short;
-        assert_eq!(package_window_lights(&package, &b, Vec2::new(10.0, 20.0), 0, false, ground, upm).len(), 1);
+        let short = package_window_lights(&package, &b, Vec2::new(10.0, 20.0), 0, false, ground, upm);
+        assert_eq!(short.len(), 1);
+        assert_eq!(short[0].level, PowerLightState::Short.window_output(), "a dim window throws dim light");
         for state in [PowerLightState::Unpowered, PowerLightState::Dark] {
             b.state = state;
             assert!(package_window_lights(&package, &b, Vec2::new(10.0, 20.0), 0, false, ground, upm).is_empty());
@@ -1580,7 +1703,7 @@ mod tests {
         let a = anchors[0];
         // West face: outward -X from the bay centre (10.125, 20.125) at window height.
         let h = 3.0 + 0.55 * 3.0 * 0.25;
-        let expected = p3(10.125 - 0.06, 20.125, h);
+        let expected = p3(10.125 - 0.145, 20.125, h);
         assert!((a.pos - expected).length() < 1e-4, "{a:?} vs {expected}");
     }
 
@@ -1646,6 +1769,9 @@ mod tests {
         // Islanded and short of supply reads red; a marginal overload stays yellow.
         assert_eq!(building_light_state(true, Some((PowerState::Overloaded, 0.6))), Short);
         assert_eq!(building_light_state(true, Some((PowerState::Overloaded, 0.97))), Powered);
+        // Backup units light the plant, and one too small for it shows red.
+        assert_eq!(building_light_state(true, Some((PowerState::Backup, 1.0))), Powered);
+        assert_eq!(building_light_state(true, Some((PowerState::Backup, 0.4))), Short);
         // A cut connection wins over any supply ratio.
         assert_eq!(building_light_state(false, Some((PowerState::Connected, 1.0))), Unpowered);
         assert_eq!(Short.colour(), Unpowered.colour(), "short and unpowered both read red");
@@ -1816,7 +1942,7 @@ mod tests {
 
     #[test]
     fn point_lights_go_to_nearest_lamps_nearest_first() {
-        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, authored: None };
+        let a = |x: f32| LampAnchor { pos: Vec3::new(x, 0.0, 0.0), building: false, warning: false, level: 1.0, facing: None, authored: None };
         let lit: Vec<_> = [9.0, 1.0, 5.0, 3.0, 7.0].map(a).to_vec();
         let got = nearest_lit_lamps(&lit, Vec3::ZERO, 3);
         let xs: Vec<f32> = got.iter().map(|l| l.pos.x).collect();
@@ -1827,5 +1953,7 @@ mod tests {
         let picked = nearest_lit_lamps(&overflow, Vec3::ZERO, LAMP_LIGHT_POOL);
         assert_eq!(picked.len(), LAMP_LIGHT_POOL);
         assert_eq!(picked.last(), overflow.get(LAMP_LIGHT_POOL - 1));
+        let dim = LampAnchor { level: 0.35, ..a(1.0) };
+        assert_eq!(nearest_lit_lamps(&[dim, a(1.2)], Vec3::ZERO, 1), vec![a(1.2)], "the brighter lamp keeps the light");
     }
 }

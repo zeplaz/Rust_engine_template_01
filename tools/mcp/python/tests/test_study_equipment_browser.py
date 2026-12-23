@@ -73,7 +73,7 @@ def test_card_units_and_unknowns_are_named_not_zero():
     c = eb.card(draft(), "flare_stack")
     assert c["dims_m"][0] == c["footprint_bays"][0] * 4
     assert c["capacity"] is None and "capacity" in c["capacity_note"].lower()
-    assert c["clearance_m"] == 12
+    assert c["clearance_m"] == 4
     assert c["scale"].startswith("1 bay = 4 m")
     assert c["mount"] and c["geometry"]
 

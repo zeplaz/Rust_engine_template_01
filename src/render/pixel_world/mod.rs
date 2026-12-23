@@ -37,6 +37,7 @@ mod military;
 pub(crate) mod studio_package;
 pub(crate) mod equipment_kits;
 mod fire;
+mod plant_motion;
 mod power;
 pub mod power_lights;
 pub mod street_lamps;
@@ -250,7 +251,7 @@ impl Plugin for PixelWorldViewPlugin {
                         .after(roads::publish_pixel_world_road_surface),
                     selection_halo::sync_pixel_world_selection_halo,
                     rain::sync_pixel_world_precip,
-                    fire::sync_pixel_world_fire,
+                    (fire::sync_pixel_world_fire, plant_motion::sync_plant_fans, plant_motion::sync_flare_lights),
                     clouds::sync_pixel_world_clouds,
                     (measure::publish_pixel_world_measure_system, measure::measure_water_view_system),
                 )

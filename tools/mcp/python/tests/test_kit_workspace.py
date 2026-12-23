@@ -158,7 +158,7 @@ def test_updating_a_kit_swaps_only_the_chosen_piece(studio):
     page.update()
     assert page.swaps[first].get() and not page.swaps[second].get()
     type_in(page, "Workers", "2")
-    type_in(page, "Clearance (bays)", "1")
+    type_in(page, "Clearance (bays)", "0")
     page.slug.set("crewed")
     assert str(page.publish_button.cget("state")) == "disabled", "smaller clearance needs consent"
     page.accept_clearance.set(True)

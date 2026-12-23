@@ -1720,3 +1720,48 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib vo
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```
+
+### [OPS-WATCH] Check machine stability before capture
+- **Track:** C | **Wave:** 1 | **Status:** [DONE] | **Depends On:** None
+- **Subsystem Scope:** `src/render/probes/frame_perf.rs` | **Edit Scope:** `Read only`
+- **Contract / Entry Points:** `src/render/probes/frame_perf.rs` → `pub fn stamped_wall_ms(&self) -> f32`
+- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** Review `tools/heavy.ps1` and existing memory and job logs after the December 10 Windows 0x133 freeze. Record swap-chain timeouts and available memory without inferring cause. Leave live runs on hold pending clearance. Commands below apply only after release of the hold.
+- **Review 2026-12-21:** Run 1797718509-s77-t11138 memory log (735 samples) free 14.98–16.16 GB, mean 15.16 GB; final working set 1.64 GB/private 2.89 GB. No timeout or 0x133 entries in that memory segment, but renderer/OS logs are required to count them. CIM denied; free=0 in heavy job log is not physical evidence. Hold remains.
+- **Review 2026-12-21:** Get-WinEvent System filter (41/1001/4101/6008/1000/1002 since Dec 10) returned no matching events; Application latest 60 matching IDs contained Dec 11 10:27 WER 1001 RADAR_PRE_LEAK_64 for proc_A_dine01.exe. It is a memory diagnostic, not proof of freeze cause. Existing playcheck log contains no matched swap-chain/DXGI/device-lost/watchdog/timeout lines. Node free 18.53/31.06 GiB before review, CIM denied; wrapper logs free=0 are invalid. Require renderer and OS evidence plus explicit stability clearance; live hold unchanged.
+- **Follow-up 2026-12-21:** Windows System and Application logs are enabled and retained back to 2026-02-19 / 2025-07-11 respectively. No new freeze-cause evidence; Node preflight 19.88 GiB free before wrapped offline build. Operator asked for explicit clearance before any bounded live capture. Do not treat adequate free RAM or event-log silence as stability proof.
+- **Done 2026-12-23:** The operator released the hold. Over 100 live checks are in `debug_runs/heavy_jobs.log` since the freeze. No crash or graphics event (41, 1001, 4101) in the System log since 12-22. Event 129 (disk reset) appears three times within a minute of each wake from sleep since 12-17 and never during a run. The cause of the December 10 freeze is still not known; stop live runs again if it returns.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
+```
+
+### [SEI-CLOCK] Prove the requested hour in each Studio run
+- **Track:** C | **Wave:** 3 | **Status:** [DONE] | **Depends On:** SEI-NIGHT
+- **Evidence 2026-12-22:** The dump has `day_clock`, *Test in game* has a Clock row, and feed startup re-applies the hour. 148 focused Rust tests passed 2026-12-22 (`day_cycle`, `day_clock`, `studio_plot`, `power_lights`, `blast::`, vehicle, kit and package filters). `test_game_test` 27 passed. Open: day, dusk and night runs.
+- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`, `src/dev/sim_run_dump.rs`, `tools/mcp/python/rust_engine_mcp/game_test.py`, `tools/mcp/art_pipeline_suite/game_test_panel.py`
+- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `fn start_studio_plot_feeds_system(`
+- **Hard Constraints (Bevy 0.20):** One `dump_day_clock` system reads `SimDayClock` only. The clock request stays with `TimeOfDayRequest`. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** The 12-17 runs had no clock in the dump. Add a `day_clock` section and a Clock row in *Test in game*; feed startup re-applies the requested hour on every exit path. Tests: clock pass, off and missing in `test_game_test.py`. Play check: day, dusk and night reports read 12:00, 17:00 and 22:00 within 30 minutes.
+- **Done 2026-12-23:** Runs of 2026-12-22 and 12-23 (`debug_runs/live_1222/studio_*`, `debug_runs/live_1223/studio_*`): requested 12:00, 17:00 and 22:00; `day_clock` recorded 12:04, 17:04 and 22:04. Read from the run dump, which feeds the *Test in game* Clock row.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
+```
+
+### [SEI-TWILIGHT] Continuous dusk and dawn light
+- **Track:** B | **Wave:** 3 | **Status:** [DONE] | **Depends On:** None
+- **Verification 2026-12-22:** Already in code since 2312bdac (12-17); no change made. `day_cycle_tests` pass, including the full-day continuity sweep and 18:00 warmth and brightness checks. Full library run 3382 passed, 0 failed, 17 ignored (`debug_runs/parallel_batch_test.log`). Studio dusk view not seen.
+- **Evidence 2026-12-22:** Dusk and dawn blend with no jump at any minute, and 18:00 is warm and over 1.5x brighter than 22:00. 148 focused Rust tests passed 2026-12-22 (`day_cycle`, `day_clock`, `studio_plot`, `power_lights`, `blast::`, vehicle, kit and package filters). Open: the Studio dusk shot.
+- **Subsystem Scope:** `src/render/pixel_world/camera.rs` | **Edit Scope:** `src/render/pixel_world/camera.rs`
+- **Contract / Entry Points:** `src/render/pixel_world/camera.rs` → `pub fn voxel_day_pose(time_of_day: f64) -> VoxelDayPose`
+- **Hard Constraints (Bevy 0.20):** Render reads `SimDayClock` only. No change to `daylight_at` or the HUD clock. No global schedule or FlatBuffers edits.
+- **Acceptance & Verification Gate:** 12-17 comparison run: 18:00 sat on the sunset jump (600 to 260 lx, warm to blue). Tests: no jump across 06:00 or 18:00; 18:00 at least 1.5x brighter and warmer than 22:00. Play check: the Studio dusk shot reads warm and distinct from night.
+- **Done 2026-12-23:** Studio dusk run at 17:04 (`debug_runs/live_1222/studio_dusk/game_capture.png`) reads warm and clearly brighter than the 22:04 run. `day_cycle_tests` pass.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib day_cycle_tests
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
+```

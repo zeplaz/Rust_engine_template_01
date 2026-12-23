@@ -39,6 +39,7 @@ use crate::construction::corridor_tool::{
 };
 use crate::construction::driveway::road_reservation_conflict;
 use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
+use crate::economy::resource_flow::{resource_type_from_tag, ResourceFlowNode};
 use crate::engine::test_harness::ActiveTestScene;
 use crate::entities::production::power::PowerPlant;
 use crate::infrastructure::{RoadTier, VoltageClass};
@@ -72,7 +73,7 @@ pub const STRIKE_CLEARANCE_FACTOR: f32 = 1.35;
 pub enum PlotSlot {
     /// The Studio design's own massing (reference massing).
     Design,
-    /// Linked catalog row, standing and operational.
+    /// Linked catalog row, standing with no grid: it runs only on its own backup units.
     Built,
     /// Linked catalog row, a fresh build.
     UnderConstruction,
@@ -125,6 +126,9 @@ struct PlotFile {
     /// Opt-in extra approach clearance between slots, in tiles (sparse plan).
     #[serde(default)]
     approach_clearance: Option<u32>,
+    /// Goods kept in every built copy's store, so a plant that needs material keeps running (tag -> amount).
+    #[serde(default)]
+    stock: std::collections::BTreeMap<String, f32>,
 }
 
 /// Optional strike on one built copy (`strike` key of `studio_plot.json`).
@@ -179,6 +183,8 @@ pub struct StudioPlotScene {
     pub roads: Option<StudioPlotRoads>,
     /// Extra approach clearance between slots in tiles (sparse plan); 0 = dense default.
     pub approach_clearance: u32,
+    /// Goods kept in every built copy's store (tag -> amount).
+    stock: std::collections::BTreeMap<String, f32>,
     /// How the request was ingested (fallback vs success).
     pub ingest: StudioPlotIngest,
     /// Requested copies and the result observed after the construction owner processes them.
@@ -458,6 +464,7 @@ pub struct IngestedStudioPlot {
     pub package: Option<serde_json::Value>,
     pub roads: Option<StudioPlotRoads>,
     pub approach_clearance: u32,
+    pub stock: std::collections::BTreeMap<String, f32>,
 }
 
 /// Parse a `studio_plot.json` request and load its sibling `building_bays.json`. `None` means the
@@ -486,6 +493,7 @@ pub fn ingest_studio_plot(
             .roads
             .filter(|r| r.adjacent_legal || r.disconnected || r.blocked_crossing),
         approach_clearance: file.approach_clearance.unwrap_or_default().min(PLOT_SIDE),
+        stock: file.stock,
     })
 }
 
@@ -526,6 +534,7 @@ pub fn load_studio_plot_request(mut plot: ResMut<StudioPlotScene>) {
     plot.strike = ingested.strike;
     plot.roads = ingested.roads;
     plot.approach_clearance = ingested.approach_clearance;
+    plot.stock = ingested.stock;
     plot.ingest = if plot.design_bays.is_some() {
         StudioPlotIngest::PackageLoaded
     } else {
@@ -832,6 +841,39 @@ pub fn seed_studio_plot_sites_system(
             "slot {}: commit catalog_id={catalog_id} footprint={w}x{d} origin=({}, {})",
             slot.label(), origin.x, origin.z
         );
+    }
+}
+
+/// Stand in for the trucks this plot has none of: deliver the requested goods and cart the
+/// products off, so a copy keeps running instead of stopping on a full store.
+fn stock_studio_plot_copies_system(
+    plot: Res<StudioPlotScene>,
+    mut nodes: Query<(&mut ResourceFlowNode, Option<&crate::economy::backup_power::BackupPower>)>,
+) {
+    if plot.stock.is_empty() {
+        return;
+    }
+    for (mut node, backup) in &mut nodes {
+        if plot.catalog_id.as_deref() == Some(node.catalog_id.as_str()) {
+            supply_plot_copy(&mut node, &plot.stock);
+            if backup.is_some_and(|b| b.has(crate::economy::backup_power::BackupFuel::Diesel)) {
+                node.inventory.insert(
+                    crate::entities::types::p_enumz::ResourceType::Diesel,
+                    crate::economy::resource_flow::INPUT_BUFFER_TARGET,
+                );
+            }
+        }
+    }
+}
+
+fn supply_plot_copy(node: &mut ResourceFlowNode, stock: &std::collections::BTreeMap<String, f32>) {
+    node.inventory.clear();
+    node.buffer_by_tag.clear();
+    for (tag, amount) in stock.iter().filter(|(_, amount)| amount.is_finite() && **amount > 0.0) {
+        match resource_type_from_tag(tag) {
+            Some(kind) => node.inventory.insert(kind, *amount),
+            None => node.buffer_by_tag.insert(tag.clone(), *amount),
+        };
     }
 }
 
@@ -1395,6 +1437,7 @@ impl Plugin for StudioPlotPlugin {
                     .after(seed_studio_plot_sites_system)
                     .run_if(studio_plot_active),
             )
+            .add_systems(Update, stock_studio_plot_copies_system.run_if(studio_plot_active))
             .add_systems(
                 Update,
                 start_studio_plot_feeds_system
@@ -1422,6 +1465,24 @@ mod tests {
     use crate::construction::studio_entrance::DoorApproachBook;
     use crate::construction::{ConstructionPlanQueue, CorridorNetwork};
     use crate::infrastructure::RoadTier;
+
+    #[test]
+    fn a_supplied_copy_never_fills_up_or_runs_dry() {
+        use crate::entities::types::p_enumz::ResourceType;
+        let mut node = ResourceFlowNode {
+            catalog_id: "industrial_fuel_refinery".into(),
+            inventory: [(ResourceType::Diesel, 400.0)].into(),
+            buffer_by_tag: [("Residue".to_string(), 400.0)].into(),
+            throughput_limit: 20.0,
+            production: Vec::new(),
+            consumption: Vec::new(),
+            output_buffer_cap: 400.0,
+        };
+        supply_plot_copy(&mut node, &[("Oil".to_string(), 5000.0)].into());
+        assert!(!node.inventory.contains_key(&ResourceType::Diesel) && node.buffer_by_tag.is_empty());
+        let oil = resource_type_from_tag("Oil").map_or(0.0, |kind| node.inventory[&kind]);
+        assert_eq!(oil, 5000.0);
+    }
 
     #[test]
     fn studio_light_shortcuts_cycle_and_clamp() {

@@ -668,7 +668,7 @@ pub fn append_effect_consumable_registry_particles(
         pushed += push_consumable_def_instances(def, &consumable.resolved_spawn, frame, cam, capacity);
     }
 
-    // Heat-/precip-coupled registry defs without live entities still emit from field samples.
+    // Defs without live entities emit only when nothing in the simulation drives them.
     for def in registry.entries.values() {
         if frame.instances.len() >= capacity {
             break;
@@ -681,8 +681,8 @@ pub fn append_effect_consumable_registry_particles(
             // Heat-coupled defs emit only through an explicit active `EffectConsumable` (first
             // loop). A definition alone has a fixed spawn tile, not a burning cell — emitting
             // there whenever *any* chunk is hot spawned sparks over cells with no fire.
-            (SimCoupling::HeatField, _) => false,
-            (SimCoupling::PrecipField, EffectResolvedSpawn::FieldSample { emits, .. }) => *emits,
+            // The same for rain: its spawn is one point of the map, and the rain layers draw rain.
+            (SimCoupling::HeatField | SimCoupling::PrecipField, _) => false,
             (SimCoupling::None, EffectResolvedSpawn::WorldPosition(_)) => true,
             _ => matches!(
                 resolved,
@@ -693,11 +693,7 @@ pub fn append_effect_consumable_registry_particles(
         if !should_emit {
             continue;
         }
-        if def.sim_coupling == SimCoupling::HeatField && !frame.instances.is_empty() && pushed == 0 {
-            pushed += push_consumable_def_instances(def, &resolved, frame, cam, capacity);
-        } else if def.sim_coupling != SimCoupling::HeatField || frame.instances.is_empty() {
-            pushed += push_consumable_def_instances(def, &resolved, frame, cam, capacity);
-        }
+        pushed += push_consumable_def_instances(def, &resolved, frame, cam, capacity);
     }
 
     if pushed > 0 {
@@ -1354,6 +1350,19 @@ mod tests {
 
 
 
+
+    #[test]
+    fn rain_leaves_no_haze_at_the_centre_of_the_map() {
+        let reg = EffectConsumableRegistry::load_from_disk(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/effects/registry"),
+        );
+        assert!(reg.get("rain_streaks").is_some());
+        let climate = ClimateVisualAggregate { mean_rain: 1.0, ..Default::default() };
+        let mut frame = WorldFireParticleFrame { gpu_capacity: 256, ..Default::default() };
+        let cam = ExtractedCameraMetrics::default();
+        append_effect_consumable_registry_particles(&reg, None, Some(&climate), &[], &mut frame, cam);
+        assert!(frame.instances.is_empty());
+    }
 
     #[test]
     fn registry_spark_shower_emits_into_fire_vfx_spine() {

@@ -52,6 +52,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Package in saves | Proposed | brief C10 | `src/io/save/manifest.rs` | CSP-SAVE |
 | Blueprint, blueprint provenance, rights (use / source / trade) | Shipped (local) / Proposed | brief §4 | `construction/blueprint_preset.rs` | CSP-RIGHTS |
 | Equipment kits, process units (refinery columns, crackers, tank farms, pipe racks, conveyors, house parts) | Adopted (PK-0) | [process kits](plan_studio_process_kits_v1.md#kits-by-family) · [decision](plan_studio_process_kits_v1.md#pk-0-decision-adopted-by-operator-2026-12-17) | `studio_package.rs` `PropKind`, `equipment_kits.rs` `EquipmentKitBook`, `study_equipment.py` | PK-0…PK-9, PK-CHEM |
+| Backup generator, diesel, gas, solar array, no power, unpowered plant stops, off-grid | In code, live look open | [backup generators](plan_studio_process_kits_v1.md#backup-generators) | `economy/backup_power.rs`, `economy/facility_inputs.rs`, `process_kits/common.ron` | PK-BACKUP |
 | Kit review, starter plan, missing unit, aisle to equipment, flare ring, tank spill wall | In code | [kit review](plan_studio_process_kits_v1.md#studio-tools) | `study_kit_review.py`, `operations_panel.py` | PK-4 |
 | Propose a building role, dev role, player visibility sign-off | In code | [CAT-0 rule 6](plan_building_catalog_v1.md#cat-0-decision-adopted-by-operator-2026-12-17) | `game_catalog.py` `proposal_errors`, `game_buildings.py` | CAT-6 |
 | Equipment footprint modifier, kit variant publishing, replacement, UI signifiers and clearance controls | Open | [equipment modifier](plan_studio_process_kits_v1.md#equipment-footprint-modifier-and-kit-publishing) | `equipment_library.py`, `equipment_variants.py`, `study_equipment_browser.py` | ART-KIT-EDITOR, PK-2, PK-9 |
@@ -97,6 +98,7 @@ Status words: **Shipped** · **In code** (waits for a play check) · **Proposed*
 | Faction relations, diplomacy, posture | R0 shipped | [relations §1](plan_faction_relations_v1.md) | `strategic/relations/book.rs` | FEAT-16 |
 | Transfer permission, tariff (`Licensed price_mul`), embargo, market | Proposed | relations §1 · brief C11 | not in code (book holds posture only) | FEAT-16, CSP-TRADE |
 | Alliance level, treaty, deal, gift, barter, credit, loan, debt, reference value | Proposed | [trade and deals](plan_trade_deals_v1.md) | `strategic/relations/`, `economy/logistics/orders/sim.rs` | TRADE-GATE, TRADE-LEVELS, TRADE-DEALS, TRADE-AI, TRADE-VIEW, SETTLE-SELL |
+| Currency, money, exchange rate, interest rate, money loan, inflation, gold | Later; barter only for now | [currencies](plan_currencies_v1.md) | `strategic/relations/` | TRADE-CURRENCY |
 | Enemy of my enemy, outsourced orders | Proposed | brief §7 | `src/ai/faction/` | CSP-TRADE, CSP-REQ |
 | AI faction orders (headless) | Shipped | brief C12 | `src/ai/faction/decide.rs`, `orders.rs` | — |
 | Multiplayer, dedicated server, netcode | Missing | brief C7 · [plan](plan_command_studio_v1.md#slices) | none | CSP-NET |

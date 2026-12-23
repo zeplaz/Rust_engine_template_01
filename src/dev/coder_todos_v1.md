@@ -4,9 +4,34 @@
 
 **2026-12-16 · master · Rust + Bevy 0.20** · [Rules](../../AGENTS.md) · [Index](codebase_index_v1.md) · [Programs](development_plan_index.md) · [Testing](../../docs/TESTING.md) · [Done log](../../docs/archive/2026-12-01-board-done/coder_todos_done_2026-12.md)
 
-**Top priority (operator 2026-12-17): [Studio ingest](plan_studio_engine_ingest_v1.md#priority-todo).** Every Studio feature missing in game sits at the top of waves 1–4: SEI cards plus APS-PROMO-MASK, FB-3 (wave 1), APS-PROMO-DOOR, APS-TAG-SIM, FB-4, FB-5 (wave 2) and SEI-8 (wave 3). Start SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT and SEI-1 now (SEI-0 decided 12-17). APS-PROMO-MASK and FB-3 decisions are adopted; SEI-CLEAR still needs a decision. APS-PROMO-DOOR is in code: painted spans reserve, a blocked primary retries the other door, and a neighbour cannot cover the approach. FB-4, FB-5 and APS-PROMO-DOOR share the next Studio comparison round. Alongside that, the grid owner reviews **PG-20**. Wave 1 now needs outside evidence or review. Continue independent work in later waves while those gates remain open. The December 10 power note put playchecks on hold after a freeze. The [flood handoff](handoff/flood_aftermath.md) records a December 12 run. OPS-WATCH reconciles the hold before the next power capture.
+**Priority order (operator 2026-12-23).** This replaces the Studio-first order of 12-17. Work down the list; independent rows may run side by side.
 
-**Third path (operator 2026-12-17):** [engine ↔ Studio parity](plan_engine_studio_parity_v1.md) (**adopted** 12-17) then [Command Studio](plan_command_studio_v1.md), waves 29–34. Parity also builds the first leaf crate (PAR-PKG) for the crate split. Except the operator-elevated P0 ART-TILE-LIMIT/PAR-PKG extent repair, it never overtakes Studio ingest. Find subjects in the [keyword index](keyword_index_v1.md) before opening plans.
+| # | Work | Tickets |
+|:--|:--|:--|
+| 1 | Lift the live-run hold | OPS-WATCH, done 12-23 |
+| 2 | Studio plot by day, dusk and night with one strike | SEI-PLOT-POWER, SEI-NIGHT, SEI-PLOT-STRIKE, SEI-TWILIGHT, SEI-CLOCK, SEI-8, SEI-4, APS-PROMO-DOOR, APS-BUB-DMG, FB-4, FB-5 |
+| 3 | Dam seed 77, long run, wide flood in daylight | FA-1, FA-3, FA-4, FA-5, FA-6, FA-7 |
+| 4 | Dam voxel, ordinary play; PlayQuad for ruins | AD-11, AD-6-8, FEAT-11, LOG-PRIO, APS-PROMO-SCALE, RPC-3-001, CAT-2, RAIL-SHOPS, FEAT-13, RUIN-1 |
+| 5 | Trees under zoom and pan (operator's eye) | VEG-SMOOTH |
+| 6 | Bridges | BRIDGE-REWORK |
+| 7 | Last truck faults | ROAD-GAME-LAB |
+| 8 | Trains carry nothing | RL-10, RL-2 |
+| 9 | Hauls from a foreign depot | TRADE-GATE |
+| 10 | Road and power for the AI town | SETTLE-ROAD, SETTLE-SPOT |
+| 11 | Power recovery after an outage | PG-20, PG-19 |
+| 12 | Saves: menu load and tree burn ages | SAVE-8, SAVE-BURN-AGE |
+| 13 | Frame rate spikes | PERF-DAM |
+| 14 | Towns off rivers and lakes | WG-2 |
+| 15 | Same result at every game speed (schedule patch still needs the operator's approval) | PH-1 |
+| 16 | Large map storage | WS-1 |
+| 17 | Building library window | LIB-2 |
+| 18 | Alliance levels | TRADE-LEVELS |
+| 19 | AI projects in order | SETTLE-PROJECT |
+| 20 | Trucks lose engines or tyres | VPART-TRUCKS |
+
+**The live-run hold is lifted.** Where an older card says *OPS-WATCH clears*, that condition is met.
+
+**After the list (operator 2026-12-17):** [engine ↔ Studio parity](plan_engine_studio_parity_v1.md) (**adopted** 12-17) then [Command Studio](plan_command_studio_v1.md), waves 29–34. Parity also builds the first leaf crate (PAR-PKG) for the crate split. Except the operator-elevated P0 ART-TILE-LIMIT/PAR-PKG extent repair, it never overtakes the list above. Find subjects in the [keyword index](keyword_index_v1.md) before opening plans.
 
 Print one complete ticket with `node tools/validators/ticket_board.mjs PG-20`. Check the whole board with `node tools/validators/ticket_board.mjs`. IDs preserve program numbers. SAVE-8, TOWN-9, MAP-7 and WARN-24 refer to the old residual list. FEAT-* refers to the separate missing-feature list. AD-6-8 combines AD-6/8. DX-7 also covers DR-DEST-UNITSHELL.
 
@@ -66,9 +91,9 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 
 - [Studio authoring pass](plan_studio_authoring_pass_v1.md#ordered-work) · Start STU-REVIEW and STU-PERF in Wave 1. Follow with STU-GEN, STU-WORKFLOW and STU-FAST. Pick up LOG-HUD-TOGGLE before LOG-HUD-LAYOUT.
 
-- [Wave 1](#wave-1) · Power ownership and independent checks · SEI-0, SEI-CLEAR, SEI-PLOT-POWER, SEI-NIGHT, SEI-ROT, APS-PROMO-MASK, FB-3, OPS-WATCH, PG-20, PG-11, UI-7, FA-PAUSE, RL-10
+- [Wave 1](#wave-1) · Power ownership and independent checks · SEI-0, SEI-CLEAR, SEI-PLOT-POWER, PK-BACKUP, SEI-NIGHT, SEI-ROT, APS-PROMO-MASK, FB-3, PG-20, PG-11, UI-7, FA-PAUSE, RL-10
 - [Wave 2](#wave-2) · Grid baseline, feedback and truck contracts · SEI-1, SEI-PLOT-STRIKE, APS-PROMO-DOOR, APS-TAG-SIM, FB-4, FB-5, PG-13, PG-14, TRK-1, ROOM-1, AD-9, AD-11, DR-3, PERF-DAM, DAM-LOOK, AIR-STILLS
-- [Wave 3](#wave-3) · Fuel evidence and truck queues · SEI-YARD, SEI-TWILIGHT, SEI-CLOCK, SEI-2, SEI-3, SEI-8, PG-16, TRK-2
+- [Wave 3](#wave-3) · Fuel evidence and truck queues · SEI-YARD, SEI-2, SEI-3, SEI-8, PG-16, TRK-2
 - [Wave 4](#wave-4) · Overload, lights, recovery and road contact · SEI-4, SEI-6P, PG-17, PG-18, PG-19, TRK-3, PK-0, PAR-REVDIR
 - [Wave 5](#wave-5) · Factory cues, flood, supply and road evidence · FB-2, FA-1, FA-2, FA-3, FA-4, FA-5, FA-7, DF-WATER, DF-CHANNEL, CHAIN, RD-FLOW, RD-8, RD-9, DR-4, AD-6-8, TY-2, PK-7, PK-CHEM, LIB-0, PILOT-RES, PAR-0
 - [Wave 6](#wave-6) · Operating effects and long-run checks · FB-6, TRK-4, FA-6, DF-LONG, RD-10, TY-3, PK-5, PK-6, LIB-1, LIB-2, LIB-3, CAT-0, PAR-PIN
@@ -124,6 +149,13 @@ The [voxel plan](plan_voxel_damage_v2.md) and [occupation plan](plan_voxel_occup
 - [Wave 65](#wave-65) - [Vehicle parts](plan_vehicle_parts_v1.md) on screen and hits: VPART-2D, VPART-3D, VPART-EDITOR
 - [Wave 66](#wave-66) - What lost parts do: VPART-EFFECTS, VPART-TRUCKS
 - [Wave 67](#wave-67) - Seeing lost parts: VPART-LOOK, VPART-CARD
+- [Wave 68](#wave-68) - Trees, first AI town steps, trade permission: VEG-SMOOTH, SETTLE-SPOT, SETTLE-ROAD, TRADE-GATE
+- [Wave 69](#wave-69) - SETTLE-PROJECT, TRADE-LEVELS
+- [Wave 70](#wave-70) - SETTLE-SOURCE, TRADE-DEALS
+- [Wave 71](#wave-71) - SETTLE-SELL
+- [Wave 72](#wave-72) - SETTLE-BUY, SETTLE-VIEW, TRADE-AI
+- [Wave 73](#wave-73) - TRADE-VIEW
+- [Wave 74](#wave-74) - Later, after barter works: TRADE-CURRENCY
 
 ## Wave 1
 
@@ -191,6 +223,20 @@ powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib st
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
 ```
 
+### [PK-BACKUP] No power stops a plant; diesel, gas and solar backup units
+- **Track:** B | **Wave:** 1 | **Status:** [IN CODE] | **Depends On:** None
+- **Subsystem Scope:** `src/economy/backup_power.rs` | **Edit Scope:** `src/economy/backup_power.rs`, `src/economy/facility_inputs.rs`, `src/economy/facility_report.rs`, `src/presentation/site_operating.rs`, `src/render/particle_domains/exhaust.rs`, `assets/configs/buildings/process_kits/common.ron`
+- **Contract / Entry Points:** `src/economy/backup_power.rs` → `pub fn update_backup_power_system(`
+- **Hard Constraints (Bevy 0.20):** One writer of `BackupPower`, between the power flow and `update_facility_inputs_system`. The flow book is read only. Exhaust and lamps read the result and never decide it.
+- **Decision (operator, 2026-12-23):** A plant with no power does not run and reports it, the same as a brownout. The exception is built-in backup generation, placed as equipment. See [backup generators](plan_studio_process_kits_v1.md#backup-generators).
+- **Verification 2026-12-23:** Full lib run 3655 passed, 1 failed (`generated_rivers_keep_flowing_in_the_water_solver`, uncommitted river work), 18 ignored. All 1,073 Studio tests that ran passed, 3 skipped. In game (`debug_runs/live_1223/`): plants with no grid and no unit are dark and silent and report Disconnected; three plants with units run at full power day and night. Remaining: see diesel smoke at night, when solar gives nothing, and a dry tank.
+- **Acceptance & Verification Gate:** Agency: pay in ground, money or deliveries for safety, or rely on the grid. Room: solar takes eight times the ground of a diesel set for half its output. Readability: smoke, lamps and the plant card show who carries the plant. Play check: a plant with no grid and no unit is dark, silent and reports no power; the same plant with units runs, a diesel stack smokes only under load, and a dry tank is reported.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib backup
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 200 --min-secs 20
+```
+
 ### [SEI-PLOT-POWER] Power the Studio plot: served, brownout and idle copies
 - **Track:** B | **Wave:** 1 | **Status:** [IN CODE] | **Depends On:** None
 - **Verification 12-18 UTC:** Wrapped cargo test -p proc_A_dine01 --lib -- building_definitions:: studio_plot:: day_cycle_tests construction_sites_overlay passed 34/34. Studio refinery at 22:00, playcheck --scene studio --view voxel --frame 300 --ticks 200 --min-secs 20 --secs 300 --no-build, round 20261217_204943_debug, 60 pass / 0 fail / 49 skip. Rotated copies and isolated line requests passed. Log shows served powered, brownout short and idle unpowered. Check play-zoom readability and courtyard captures.
@@ -247,26 +293,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib presentation::
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
-```
-
-### [OPS-WATCH] Check machine stability before capture
-- **Track:** C | **Wave:** 1 | **Status:** [WATCH] | **Depends On:** None
-- **Capture batches 2026-12-22:** Once cleared, these sessions share a scene, so one run can serve several cards.
-  1. Studio plot by day, dusk and night with one strike: SEI-PLOT-POWER, SEI-NIGHT, SEI-PLOT-STRIKE, SEI-TWILIGHT, SEI-CLOCK, SEI-8, SEI-4, APS-PROMO-DOOR, APS-BUB-DMG, FB-4, FB-5.
-  2. Dam seed 77, long run: FA-1, FA-3, FA-4, FA-5, FA-6, FA-7.
-  3. Dam voxel, ordinary play: AD-11, AD-6-8, FEAT-11, LOG-PRIO, APS-PROMO-SCALE, RPC-3-001, CAT-2, RAIL-SHOPS, FEAT-13.
-  4. Separate: APS-PROMO-LIGHT (overload night), RUIN-1 (PlayQuad), AD-9 (paired fixtures), U-3 (DamFlood infantry), PG-19 after PG-20.
-- **Subsystem Scope:** `src/render/probes/frame_perf.rs` | **Edit Scope:** `Read only`
-- **Contract / Entry Points:** `src/render/probes/frame_perf.rs` → `pub fn stamped_wall_ms(&self) -> f32`
-- **Hard Constraints (Bevy 0.20):** Review only. Preserve simulation state and report missing evidence. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** Review `tools/heavy.ps1` and existing memory and job logs after the December 10 Windows 0x133 freeze. Record swap-chain timeouts and available memory without inferring cause. Leave live runs on hold pending clearance. Commands below apply only after release of the hold.
-- **Review 2026-12-21:** Run 1797718509-s77-t11138 memory log (735 samples) free 14.98–16.16 GB, mean 15.16 GB; final working set 1.64 GB/private 2.89 GB. No timeout or 0x133 entries in that memory segment, but renderer/OS logs are required to count them. CIM denied; free=0 in heavy job log is not physical evidence. Hold remains.
-- **Review 2026-12-21:** Get-WinEvent System filter (41/1001/4101/6008/1000/1002 since Dec 10) returned no matching events; Application latest 60 matching IDs contained Dec 11 10:27 WER 1001 RADAR_PRE_LEAK_64 for proc_A_dine01.exe. It is a memory diagnostic, not proof of freeze cause. Existing playcheck log contains no matched swap-chain/DXGI/device-lost/watchdog/timeout lines. Node free 18.53/31.06 GiB before review, CIM denied; wrapper logs free=0 are invalid. Require renderer and OS evidence plus explicit stability clearance; live hold unchanged.
-- **Follow-up 2026-12-21:** Windows System and Application logs are enabled and retained back to 2026-02-19 / 2025-07-11 respectively. No new freeze-cause evidence; Node preflight 19.88 GiB free before wrapped offline build. Operator asked for explicit clearance before any bounded live capture. Do not treat adequate free RAM or event-log silence as stability proof.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib frame_perf::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam --view voxel
 ```
 
@@ -415,6 +441,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Track:** B | **Wave:** 2 | **Status:** [IN CODE] | **Depends On:** FB-3
 - **Review 2026-12-22:** Reduced motion has no implementation or setting anywhere in `src`. It needs its own option card or removal from this gate.
 - **Fix 2026-12-22:** Smoke now follows load. The fixed cap made a half-loaded plant smoke like a full one, and held-back puffs could pour out after a shutdown. Tests `fb4_*` cover rate, shutdown, pause and far zoom, 6 passed. Full library run: 3426 passed, 17 ignored, 1 failed (`debug_runs/batch4_test.log`). The failure is `faction_colour_survives_on_the_shipped_sheets`, in uncommitted vehicle art work outside this change. Left: the play check, the damage-smoke swap and reduced motion.
+- **Fix 2026-12-23:** Stack smoke is near-black, steam is thin, and plumes level off and trail downwind. A running plant the camera reaches already has its whole plume. Seen in game by day and night (`debug_runs/live_1223/wisp_day`, `wisp_night`). Open: reduced motion only.
 - **Subsystem Scope:** `src/render/particle_domains/mod.rs` | **Edit Scope:** `src/render/particle_domains`
 - **Contract / Entry Points:** `src/render/particle_domains/mod.rs`, `src/render/extraction/smoke_visual_extract.rs` → `pub const fn as_u8(self) -> u8`
 - **Hard Constraints (Bevy 0.20):** Use the FB-3 contract and the shared instanced-quad backend. No parallel extraction. Pause freezes emission. No global schedule or FlatBuffers edits.
@@ -610,34 +637,6 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 ```
 
 Fuel evidence and truck queues
-
-### [SEI-TWILIGHT] Continuous dusk and dawn light
-- **Track:** B | **Wave:** 3 | **Status:** [IN CODE] | **Depends On:** None
-- **Verification 2026-12-22:** Already in code since 2312bdac (12-17); no change made. `day_cycle_tests` pass, including the full-day continuity sweep and 18:00 warmth and brightness checks. Full library run 3382 passed, 0 failed, 17 ignored (`debug_runs/parallel_batch_test.log`). Studio dusk view not seen.
-- **Resume when:** OPS-WATCH clears the Studio dusk play check.
-- **Evidence 2026-12-22:** Dusk and dawn blend with no jump at any minute, and 18:00 is warm and over 1.5x brighter than 22:00. 148 focused Rust tests passed 2026-12-22 (`day_cycle`, `day_clock`, `studio_plot`, `power_lights`, `blast::`, vehicle, kit and package filters). Open: the Studio dusk shot.
-- **Subsystem Scope:** `src/render/pixel_world/camera.rs` | **Edit Scope:** `src/render/pixel_world/camera.rs`
-- **Contract / Entry Points:** `src/render/pixel_world/camera.rs` → `pub fn voxel_day_pose(time_of_day: f64) -> VoxelDayPose`
-- **Hard Constraints (Bevy 0.20):** Render reads `SimDayClock` only. No change to `daylight_at` or the HUD clock. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** 12-17 comparison run: 18:00 sat on the sunset jump (600 to 260 lx, warm to blue). Tests: no jump across 06:00 or 18:00; 18:00 at least 1.5x brighter and warmer than 22:00. Play check: the Studio dusk shot reads warm and distinct from night.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib day_cycle_tests
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
-```
-
-### [SEI-CLOCK] Prove the requested hour in each Studio run
-- **Track:** C | **Wave:** 3 | **Status:** [IN CODE] | **Depends On:** SEI-NIGHT
-- **Evidence 2026-12-22:** The dump has `day_clock`, *Test in game* has a Clock row, and feed startup re-applies the hour. 148 focused Rust tests passed 2026-12-22 (`day_cycle`, `day_clock`, `studio_plot`, `power_lights`, `blast::`, vehicle, kit and package filters). `test_game_test` 27 passed. Open: day, dusk and night runs.
-- **Subsystem Scope:** `src/scenario/studio_plot.rs` | **Edit Scope:** `src/scenario/studio_plot.rs`, `src/dev/sim_run_dump.rs`, `tools/mcp/python/rust_engine_mcp/game_test.py`, `tools/mcp/art_pipeline_suite/game_test_panel.py`
-- **Contract / Entry Points:** `src/scenario/studio_plot.rs` → `fn start_studio_plot_feeds_system(`
-- **Hard Constraints (Bevy 0.20):** One `dump_day_clock` system reads `SimDayClock` only. The clock request stays with `TimeOfDayRequest`. No global schedule or FlatBuffers edits.
-- **Acceptance & Verification Gate:** The 12-17 runs had no clock in the dump. Add a `day_clock` section and a Clock row in *Test in game*; feed startup re-applies the requested hour on every exit path. Tests: clock pass, off and missing in `test_game_test.py`. Play check: day, dusk and night reports read 12:00, 17:00 and 22:00 within 30 minutes.
-
-```powershell
-powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib studio_
-powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene studio --ticks 1000 --min-secs 20
-```
 
 ### [SEI-8] Let Reinforced rows resist the carve
 - **Track:** B | **Wave:** 3 | **Status:** [IN CODE] | **Depends On:** APS-TAG-SIM
@@ -3724,7 +3723,7 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 - **Track:** A | **Wave:** 70 | **Status:** [OPEN] | **Depends On:** TRADE-GATE, TRADE-LEVELS
 - **Subsystem Scope:** `src/strategic/relations/book.rs` | **Edit Scope:** `Architecture review`
 - **Contract / Entry Points:** `src/strategic/relations/book.rs` → `pub fn relation(&self, from: u8, to: u8) -> DirectedRelation`
-- **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. A deal never moves stock or power. It permits hauls and counts deliveries. One writer. Saved.
+- **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. A deal never moves stock or power. It permits hauls and counts deliveries. One writer. Saved. What is given is an open list of kinds, so currency can join later.
 - **Acceptance & Verification Gate:** From [trade and deals plan](plan_trade_deals_v1.md). Contract covers what each side gives, schedule, carrier, credit limit, late and unpaid steps, pauses and the reference value table. Proof: a loan of 500 t is repaid with 550 t across a save and load, and a flooded road pauses it without a breach.
 
 ```powershell
@@ -3796,5 +3795,21 @@ powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py
 
 ```powershell
 powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib gui::
+powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
+```
+
+## Wave 74
+
+### [TRADE-CURRENCY] A currency for each country
+- **Track:** A | **Wave:** 74 | **Status:** [PLANNING] | **Depends On:** TRADE-DEALS, TRADE-AI
+- **Subsystem Scope:** `src/strategic/relations/book.rs` | **Edit Scope:** `Architecture review`
+- **Contract / Entry Points:** `src/strategic/relations/book.rs` → `pub fn relation(&self, from: u8, to: u8) -> DirectedRelation`
+- **Request (operator, 2026-12-23):** Each country has its own currency. Until then barter, goods only. Money is for trade between countries only. The simulation sets exchange rates. Each country sets its interest rate and may lend to countries and factions. Gold is a mined good. No currency, and not gold either, is safe from inflation or the market.
+- **Resume when:** Barter deals work in play. The operator's choices are recorded in the [currencies plan](plan_currencies_v1.md).
+- **Hard Constraints (Bevy 0.20):** Astra owns the contract. No worker implementation before it is adopted. Currency is one more kind of thing in a deal, never a second trade system. Paying moves no cargo. One writer. Saved.
+- **Acceptance & Verification Gate:** Country A sells steel for B's currency, saves and loads, then buys power from B with it. A barter deal behaves as before.
+
+```powershell
+powershell -NoProfile -File tools/heavy.ps1 cargo test -p proc_A_dine01 --lib relations::
 powershell -NoProfile -File tools/heavy.ps1 python tools/sim_review/playcheck.py --scene dam
 ```

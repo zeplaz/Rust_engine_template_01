@@ -33,7 +33,8 @@ DAMAGE = {"OpenFrame", "PressureVessel", "Tank", "Building"}
 MOUNTS = {"Ground", "Roof", "Either"}
 CONNECTORS = {"PipeRun", "PipeRack", "Conveyor", "RailSpur", "Cable"}
 # FB-3 / FB-5 outlet kinds (studio_package.rs outlet table).
-OUTLET_KINDS = {"stack_smoke", "pipe_steam", "cooling_vapour", "vent_heat", "flare"}
+BACKUP_FUELS = {"Diesel", "Gas", "Solar"}
+OUTLET_KINDS = {"diesel_exhaust", "gas_exhaust", "stack_smoke", "pipe_steam", "cooling_vapour", "vent_heat", "flare"}
 LIGHT_KINDS = {"Warning", "Flood", "Window", "Beacon"}
 
 _TOKEN = re.compile(
@@ -332,6 +333,10 @@ def validate(kits: dict[str, dict[str, Any]], catalog_ids: set[str] | None = Non
                     or not 0 <= variant_clearance <= MAX_VARIANT_CLEARANCE_BAYS):
                 errors.append(f"{pid}: variant clearance needs a base piece and a radius from 0 to "
                               f"{MAX_VARIANT_CLEARANCE_BAYS} bays")
+            backup = p.get("backup")
+            if backup is not None and (not isinstance(backup, dict) or backup.get("fuel") not in BACKUP_FUELS
+                    or type(backup.get("mw")) not in (int, float) or not 0 < backup["mw"] < float("inf")):
+                errors.append(f"{pid}: backup needs a fuel (Diesel, Gas or Solar) and a positive rating in MW")
             capacity = p.get("studio_capacity")
             if capacity is not None and (not isinstance(capacity, dict)
                     or not isinstance(capacity.get("value"), (float, int))

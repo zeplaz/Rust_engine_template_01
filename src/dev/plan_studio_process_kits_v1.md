@@ -191,6 +191,22 @@ Recorded by the integrator after the operator directed implementation of the [re
 
 **Verification (joint session).** Two identical hydrocrackers keep separate health; offline one, Diesel and JetFuel shares change and the sibling keeps running; sour feed without hydrotreating stops output with a reason; Python and Rust cascades agree on the shared fixture; an old save with `Fuel` loads as `Diesel`.
 
+## Backup generators
+
+Operator decision 2026-12-23: a plant with no power does not run and reports it, whether its feeder was cut or no line ever reached it. The exception is a plant with its own backup units. They are ordinary kit equipment (field `backup: Some((fuel, mw))`, `common.ron`), so they are placed, paid for, damaged, isolated and repaired like any other unit.
+
+| Unit | Output | Ground | Fuel | Effect |
+|---|---|---|---|---|
+| Diesel set | 10 MW | 1×2 bays | Diesel from the plant's store, 0.2 t/MWh, tank full when fitted, refilled by logistics | dark smoke from its stack |
+| Gas turbine set | 25 MW | 2×3 bays | piped gas; no gas network is simulated yet, so it never runs short | pale hot exhaust |
+| Solar array | 5 MW at noon | 4×4 bays | none; nothing from 18:00 to 06:00 | none |
+
+- Units carry only what the grid does not: solar first, then gas, then diesel. Several units add up. One too small for the plant runs it at that share.
+- Exhaust shows only while the unit carries load. Lamps stay lit on backup and turn red when it covers too little.
+- The materials import terminal has a 70 MW diesel set built in (`backup_power` in its catalog row). It supplies what power plants are built from, so without it a map with no grid could never start.
+- **Agency:** pay in ground, money or deliveries for safety, or rely on the grid. **Room:** solar takes eight times the ground of a diesel set for half the power. **Readability:** smoke, lamps and the plant card (`Power: 60% (on backup: gas 25 MW, diesel 10 MW)`) show who carries the plant.
+- **Play check:** cut the feeder of a plant with a diesel set: it keeps running, its stack smokes, and the card names the unit. Do the same without a set: it stops, goes dark and reports no power.
+
 ## Slices
 
 | ID | Track | What | Depends on |

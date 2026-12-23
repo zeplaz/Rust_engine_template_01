@@ -253,7 +253,7 @@ fn fresh_map_lays_no_grid() {
     assert!(sites_with(&mut app, |p| p.catalog_id.as_deref() == Some(super::grid_builders::SUBSTATION_CATALOG)).is_empty());
     for l in sites_with(&mut app, is_load) {
         if let Some(i) = app.world().get::<FacilityInputs>(l) {
-            assert_eq!((i.power, i.power_state, i.grid_fed), (1.0, PowerState::Unmodelled, false), "off-grid, not limited");
+            assert_eq!((i.power, i.power_state, i.grid_fed), (0.0, PowerState::Disconnected, false), "no line, no power");
         }
     }
 }

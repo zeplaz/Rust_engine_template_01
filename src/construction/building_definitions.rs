@@ -74,6 +74,9 @@ struct BuildingDefinitionFile {
     power_generation: f32,
     #[serde(default)]
     power_consumption: f32,
+    /// Backup generator built into the catalog building.
+    #[serde(default)]
+    backup_power: Option<crate::economy::backup_power::BackupRating>,
     #[serde(default)]
     produces_resources: Vec<String>,
     #[serde(default)]
@@ -193,6 +196,8 @@ pub struct BuildingDefinition {
     pub installed_capacity_per_tick: Option<f32>,
     pub construction_time_ticks: u32,
     pub power_consumption: f32,
+    /// Backup generator built into the catalog building (placed kit units come on top).
+    pub backup_power: Option<crate::economy::backup_power::BackupRating>,
     pub power_generation: f32,
     pub workers_required: u32,
     pub site_archetype: SiteArchetype,
@@ -308,6 +313,19 @@ impl BuildingDefinitionRegistry {
 
     pub fn equipment_instances(&self, id: &str) -> &[super::studio_equipment_state::StudioEquipmentInstance] {
         self.equipment_by_design.get(studio_package_id(id)).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// Backup generators of a design: the one built into its catalog row, then its placed units.
+    #[must_use]
+    pub fn backup_units(&self, specs: &super::studio_entrance::EquipmentSpecBook, id: &str) -> Vec<crate::economy::backup_power::BackupUnit> {
+        use crate::economy::backup_power::BackupUnit;
+        let built_in = self.get(id).and_then(|def| def.backup_power)
+            .map(|rating| BackupUnit { instance_id: None, rating });
+        let placed = self.equipment_instances(id).iter().filter_map(|row| {
+            let rating = specs.backup(&row.piece_id)?;
+            Some(BackupUnit { instance_id: Some(row.instance_id.clone()), rating })
+        });
+        built_in.into_iter().chain(placed).collect()
     }
 
     pub fn get(&self, id: &str) -> Option<&BuildingDefinition> {
@@ -622,6 +640,7 @@ fn file_to_definition(id: String, raw: BuildingDefinitionFile) -> BuildingDefini
         construction_time_ticks: (raw.construction_cost / 10).max(30)
             + raw.building_height.saturating_mul(2),
         power_consumption: studio_power_consumption(raw.power_consumption, tags.utility),
+        backup_power: raw.backup_power,
         power_generation: raw.power_generation,
         workers_required: studio_workers_required(raw.is_productive, tags.workshop),
         site_archetype,
@@ -714,6 +733,7 @@ fn register_mock_shapes_from_ron(registry: &mut BuildingDefinitionRegistry) {
             installed_capacity_per_tick: None,
             construction_time_ticks: 1,
             power_consumption: 0.0,
+            backup_power: None,
             power_generation: 0.0,
             workers_required: 0,
             site_archetype: SiteArchetype::Factory,
@@ -768,6 +788,7 @@ fn register_pilot_catalog_from_ron(registry: &mut BuildingDefinitionRegistry) {
             installed_capacity_per_tick: None,
             construction_time_ticks: time,
             power_consumption: power,
+            backup_power: None,
             power_generation: 0.0,
             workers_required: workers,
             site_archetype,
@@ -829,6 +850,7 @@ fn register_builtin_apartments(registry: &mut BuildingDefinitionRegistry) {
             installed_capacity_per_tick: None,
             construction_time_ticks: preview.construction_time_ticks,
             power_consumption: preview.power_consumption,
+            backup_power: None,
             power_generation: 0.0,
             workers_required: preview.workers_required,
             site_archetype: SiteArchetype::CivilHousing,
@@ -1909,6 +1931,7 @@ mod tests {
             construction_cost_per_tile_floor: None,
             power_generation: 0.0,
             power_consumption: 50.0,
+            backup_power: None,
             produces_resources: vec!["Concrete".into()],
             consumes_resources: vec!["Electricity".into()],
             supply_chain: None,

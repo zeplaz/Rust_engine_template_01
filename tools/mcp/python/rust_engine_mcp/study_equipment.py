@@ -28,6 +28,8 @@ OUTLET_COLOURS = {
     "cooling_vapour": [0.9, 0.92, 0.95, 1.0],
     "vent_heat": [0.82, 0.68, 0.42, 1.0],
     "flare": [1.0, 0.55, 0.2, 1.0],
+    "diesel_exhaust": [0.24, 0.24, 0.25, 1.0],
+    "gas_exhaust": [0.82, 0.68, 0.42, 1.0],
 }
 # The five SEI-6P features keep their own brushes; the game draws them from prop_hint today.
 STARTER_PIECES = {"prop_vent": "Vent", "stack_chimney_1u": "Smokestack", "prop_tank": "Tank",

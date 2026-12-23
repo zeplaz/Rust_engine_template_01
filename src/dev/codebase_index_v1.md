@@ -84,6 +84,8 @@ Preview submits intent. BuildPlanningPlugin in src/construction/mod.rs schedules
 | Yard placement and capacity | src/construction/site_staging.rs | SiteStagingArea, DepotYard, TruckLot, LotPlanQueue |
 | Truck road entry and exit | src/economy/logistics/routes.rs | truck_road_route ranks passable road connections for RoadRouteWorld. The planner in src/systems/navigation/road_vehicles_motion.rs still compares the result with cross-country travel. |
 | Industrial activation | src/economy/activation/bridge.rs | IndustrialActivationPlugin |
+| Backup power | src/economy/backup_power.rs | BackupPower (sole writer update_backup_power_system), BackupUnit, BackupRating, BackupFuel. Solar, gas and diesel units carry what the grid does not; facility_inputs adds the share. |
+| Plant fans and flares | src/render/particle_domains/exhaust.rs, src/render/pixel_world/plant_motion.rs | PlantOutlets (sole writer publish_plant_outlets) read by the turning fans and flare lights. |
 | Refinery operation | src/economy/refinery_operation.rs | RefineryOperation, RefineryOperationSet. Refinery shares from equipment and feed grade. |
 | Measured refinery limits | src/economy/resource_flow.rs, production_metrics.rs, src/gui/hud/refinery_ops_card.rs | Resource flow publishes RefineryTickMeasurement and RefineryLimit through FlowProductionMeasurements at completed step; UI reads measured output and tied limits, never writes flow. Source pass pending joint verification. |
 | Refinery forecast | src/economy/refinery_forecast.rs | Grade records and the shared forecast cascade. Python mirror in tools/mcp/python/rust_engine_mcp/refinery_model.py. |

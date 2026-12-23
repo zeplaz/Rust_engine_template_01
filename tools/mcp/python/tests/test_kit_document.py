@@ -117,9 +117,9 @@ def test_blank_kit_publishes_as_an_original_and_stale_sources_are_refused(root):
 def test_clearance_below_a_recipe_rule_is_reported(kits):
     doc = kd.KitDocument.from_kit(kits, "flare_stack")
     assert doc.clearance_conflicts(kits) == []
+    doc.set_field(variants.CLEARANCE_OVERRIDE, 0)
+    assert any("keeps 1 bays clear, this kit sets 0" in line for line in doc.clearance_conflicts(kits))
     doc.set_field(variants.CLEARANCE_OVERRIDE, 1)
-    assert any("keeps 3 bays clear, this kit sets 1" in line for line in doc.clearance_conflicts(kits))
-    doc.set_field(variants.CLEARANCE_OVERRIDE, 3)
     assert doc.clearance_conflicts(kits) == []
 
 

@@ -39,7 +39,7 @@ pub use vehicle_grammar::{
 pub use vehicle_voxel_mesher::{MovingGroup, MovingPart, VehicleVoxelMesh, VehicleVoxelMeshCatalog};
 pub use site_operating::{
     load_share, operating_role, publish_site_operating_frame, resolve_operating_load,
-    resolve_site_phase, resolve_site_visual_phase, OperatingRole, SiteOperatingFrame,
+    resolve_site_phase, resolve_site_visual_phase, BackupRun, OperatingRole, SiteOperatingFrame,
     SiteOperatingRow, MFG_WORK_THRESHOLD,
 };
 pub use visual_asm::{VisualActionPhase, VisualActionState};

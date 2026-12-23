@@ -12,6 +12,7 @@
     "construction_cost_per_tile_floor": 100,
     "power_generation": 0,
     "power_consumption": 70,
+    "backup_power": {"fuel": "Diesel", "mw": 70},
     "produces_resources": ["Steel", "Machinery", "Diesel", "Coal", "Water", "Chemicals"],
     "consumes_resources": ["Labour", "Electricity"],
     "version": "1.0.0"

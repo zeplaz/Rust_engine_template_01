@@ -126,6 +126,7 @@ fn attach_paths_from_procedural_module_id_field() {
             construction_materials: None,
             construction_time_ticks: 1,
             power_consumption: 0.0,
+            backup_power: None,
             power_generation: 0.0,
             workers_required: 0,
             installed_capacity_per_tick: None,

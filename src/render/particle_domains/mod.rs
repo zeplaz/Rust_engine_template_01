@@ -6,7 +6,8 @@
 mod exhaust;
 
 pub use exhaust::{
-    append_exhaust_particles, tick_exhaust_particles, ExhaustParticleBook, EXHAUST_STEAM_TINT,
+    append_exhaust_particles, publish_plant_outlets, tick_exhaust_particles, EmitterKind, PlantOutlet, PlantOutlets,
+    ExhaustParticleBook, EXHAUST_SOOT_TINT, EXHAUST_STEAM_TINT, FLARE_FLAME_CLASS,
 };
 
 use bevy::prelude::*;
@@ -128,6 +129,7 @@ impl Plugin for ParticleDomainRegistryPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ParticleDomainRegistry>()
             .init_resource::<ExhaustParticleBook>()
-            .add_systems(Update, tick_exhaust_particles);
+            .init_resource::<PlantOutlets>()
+            .add_systems(Update, (tick_exhaust_particles, publish_plant_outlets));
     }
 }

@@ -127,7 +127,7 @@
             connectors_allowed: [PipeRun, Cable],
             keep_out: [
                 (piece_id: "test_flare", radius_bays: 2),
-                (piece_id: "flare_stack", radius_bays: 3),
+                (piece_id: "flare_stack", radius_bays: 1),
             ],
         ),
     ],

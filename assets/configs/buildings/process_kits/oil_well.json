@@ -384,7 +384,7 @@
         },
         {
           "piece_id": "flare_stack",
-          "radius_bays": 3
+          "radius_bays": 1
         }
       ]
     }

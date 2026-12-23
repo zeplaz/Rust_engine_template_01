@@ -6,7 +6,11 @@
 use bevy::prelude::*;
 
 use super::visual_asm::{VisualActionPhase, VisualActionState};
-use crate::construction::DamBody;
+use crate::economy::backup_power::{BackupFuel, BackupPower};
+use crate::construction::{DamBody, DestructibleDamage, SiteColumnIntegrity};
+use crate::render::pixel_world::power_lights::broken_roof_tiles;
+use crate::economy::production_metrics::FlowProductionMeasurements;
+use crate::economy::resource_flow::ResourceFlowNode;
 use crate::entities::production::core::{ManufacturingBlueprintRegistry, ManufacturingNode};
 use crate::entities::production::power::{PowerFlowBook, PowerPlant};
 use crate::strategic::{ConstructionSite, PlannedSite, SiteFootprint, SitePackagePin};
@@ -36,6 +40,24 @@ pub struct SiteOperatingRow {
     pub tiles: Vec<IVec2>,
     pub roof_m: f32,
     pub powerhouse: bool,
+    /// Side of a dam its powerhouse stands on (see `DamBody::downstream`).
+    pub downstream: IVec2,
+    /// Tiles whose structure and equipment are gone.
+    pub broken: Vec<IVec2>,
+    pub backup: BackupRun,
+}
+
+/// Load share of a site's fuelled backup units; 0 on standby. Solar units have nothing to show.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BackupRun {
+    pub diesel: f32,
+    pub gas: f32,
+}
+
+impl From<&BackupPower> for BackupRun {
+    fn from(b: &BackupPower) -> Self {
+        Self { diesel: b.running(BackupFuel::Diesel), gas: b.running(BackupFuel::Gas) }
+    }
 }
 
 /// Presentation snapshot consumed by the exhaust domain. Sole writer: [`publish_site_operating_frame`].
@@ -162,9 +184,11 @@ pub fn resolve_site_visual_phase(
     flow: Option<Res<PowerFlowBook>>,
     water: Option<Res<SurfaceWaterField>>,
     blueprints: Option<Res<ManufacturingBlueprintRegistry>>,
+    made: Option<Res<FlowProductionMeasurements>>,
     mut q: Query<(
         Entity,
         &mut VisualActionState,
+        Option<&ResourceFlowNode>,
         Option<&ManufacturingNode>,
         Option<&PowerPlant>,
         Option<&SiteFireState>,
@@ -174,9 +198,10 @@ pub fn resolve_site_visual_phase(
     if paused(ctrl.as_deref()) {
         return;
     }
-    for (entity, mut vis, mfg, plant, fire, dam) in &mut q {
+    for (entity, mut vis, node, mfg, plant, fire, dam) in &mut q {
         let load = site_load(
             entity,
+            node.map_or(Some(0.0), |n| stock_plant_load(entity, n, made.as_deref())),
             mfg,
             plant,
             dam,
@@ -188,8 +213,27 @@ pub fn resolve_site_visual_phase(
     }
 }
 
+/// Load of a plant that turns stock into stock (refinery, mill, kiln): product made in the last
+/// measured window against its rating. `None` until it has been measured.
+fn stock_plant_load(
+    entity: Entity,
+    node: &ResourceFlowNode,
+    made: Option<&FlowProductionMeasurements>,
+) -> Option<f32> {
+    let row = made?.by_entity.get(&entity)?;
+    let product: f32 = row.produced_by_tag.values().sum();
+    let rated = if made?.refinery_by_entity.contains_key(&entity) {
+        node.throughput_limit
+    } else {
+        node.production.iter().map(|r| r.rate_per_tick).sum::<f32>().min(node.throughput_limit)
+    };
+    load_share(product, rated * row.ticks as f32)
+}
+
+/// `stock` is the [`stock_plant_load`] of a site with no turbine, generator or factory line.
 fn site_load(
     entity: Entity,
+    stock: Option<f32>,
     mfg: Option<&ManufacturingNode>,
     plant: Option<&PowerPlant>,
     dam: Option<&DamBody>,
@@ -202,6 +246,9 @@ fn site_load(
         plant.is_some(),
         mfg.is_some(),
     );
+    if role == OperatingRole::None {
+        return stock;
+    }
     let turbine = water.and_then(|w| w.dam_flows_of(entity)).map(|f| f.turbine_m3s);
     let rating = water.map(|w| w.hydraulics.turbine_design_m3s);
     let dispatched = flow.and_then(|b| b.building(entity)).map(|b| b.dispatched_mw);
@@ -229,6 +276,7 @@ pub fn publish_site_operating_frame(
     flow: Option<Res<PowerFlowBook>>,
     water: Option<Res<SurfaceWaterField>>,
     blueprints: Option<Res<ManufacturingBlueprintRegistry>>,
+    made: Option<Res<FlowProductionMeasurements>>,
     mut frame: ResMut<SiteOperatingFrame>,
     q: Query<(
         Entity,
@@ -236,20 +284,25 @@ pub fn publish_site_operating_frame(
         &ConstructionSite,
         &SiteFootprint,
         Option<&VisualActionState>,
+        Option<&ResourceFlowNode>,
         Option<&ManufacturingNode>,
         Option<&PowerPlant>,
         Option<&SiteFireState>,
         Option<&DamBody>,
         Option<&SitePackagePin>,
+        Option<&SiteColumnIntegrity>,
+        Option<&DestructibleDamage>,
+        Option<&BackupPower>,
     )>,
 ) {
     if paused(ctrl.as_deref()) {
         return;
     }
     let mut rows = Vec::new();
-    for (entity, planned, site, fp, vis, mfg, plant, fire, dam, pin) in &q {
+    for (entity, planned, site, fp, vis, node, mfg, plant, fire, dam, pin, columns, damage, backup) in &q {
         let load = site_load(
             entity,
+            node.map_or(Some(0.0), |n| stock_plant_load(entity, n, made.as_deref())),
             mfg,
             plant,
             dam,
@@ -278,8 +331,11 @@ pub fn publish_site_operating_frame(
             origin: footprint_origin(&tiles),
             look_origin: look_origin(&tiles),
             roof_m: 9.0,
+            broken: broken_roof_tiles(&tiles, columns, damage, None).unwrap_or_else(|| tiles.clone()),
+            backup: backup.map(BackupRun::from).unwrap_or_default(),
             tiles,
             powerhouse: dam.is_some_and(|d| d.powerhouse),
+            downstream: dam.map_or(IVec2::NEG_Y, |d| d.downstream),
         });
     }
     rows.sort_by_key(|r| r.entity);
@@ -289,6 +345,9 @@ pub fn publish_site_operating_frame(
                 || a.phase != b.phase
                 || a.load != b.load
                 || a.incident != b.incident
+                || a.built != b.built
+                || a.broken != b.broken
+                || a.backup != b.backup
                 || a.quarter_turns != b.quarter_turns
                 || a.catalog_id != b.catalog_id
                 || a.package_revision != b.package_revision
@@ -344,6 +403,26 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_refinery_works_at_the_share_it_makes() {
+        use crate::economy::production_metrics::ProductionMeasurement;
+        let site = Entity::PLACEHOLDER;
+        let node = ResourceFlowNode {
+            catalog_id: "mill".into(), inventory: Default::default(), buffer_by_tag: Default::default(),
+            throughput_limit: 2.0, consumption: vec![], output_buffer_cap: 100.0,
+            production: vec![crate::economy::resource_flow::ResourceRate { tag: "Steel".into(), resource: None, rate_per_tick: 1.0 }],
+        };
+        let mut made = FlowProductionMeasurements::default();
+        assert_eq!(stock_plant_load(site, &node, Some(&made)), None, "not measured yet");
+        let row = |amount: f32| ProductionMeasurement {
+            ticks: 4, produced_by_tag: [("Steel".to_string(), amount)].into(), ..Default::default()
+        };
+        made.by_entity.insert(site, row(2.0));
+        assert_eq!(stock_plant_load(site, &node, Some(&made)), Some(0.5));
+        made.by_entity.insert(site, row(0.0));
+        assert_eq!(stock_plant_load(site, &node, Some(&made)), Some(0.0), "starved or full: stopped");
     }
 
     #[test]

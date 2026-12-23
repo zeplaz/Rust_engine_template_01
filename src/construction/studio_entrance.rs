@@ -1207,6 +1207,8 @@ struct KitPlacement {
     install_cost: u32,
     #[serde(default)]
     install_labour: u32,
+    #[serde(default)]
+    backup: Option<crate::economy::backup_power::BackupRating>,
 }
 
 /// Per-unit equipment numbers from the kit (game design values; Studio reads the same file).
@@ -1219,6 +1221,8 @@ pub struct EquipmentNumbers {
     pub rated_capacity_per_tick: Option<f32>,
     pub install_cost: u32,
     pub install_labour: u32,
+    /// A generator that carries the plant when the grid does not.
+    pub backup: Option<crate::economy::backup_power::BackupRating>,
 }
 
 fn explicit_radius<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
@@ -1298,6 +1302,12 @@ impl EquipmentSpecBook {
         self.kit_stages.get(catalog_id)
     }
 
+    /// Backup generator rating of a piece, if it is one.
+    #[must_use]
+    pub fn backup(&self, piece_id: &str) -> Option<crate::economy::backup_power::BackupRating> {
+        self.numbers.get(piece_id)?.backup
+    }
+
     /// Install cost and labour summed over placed piece ids (unknown ids add nothing).
     #[must_use]
     pub fn install_totals<'a>(&self, piece_ids: impl IntoIterator<Item = &'a str>) -> (u32, u32) {
@@ -1355,6 +1365,7 @@ impl EquipmentSpecBook {
                                 rated_capacity_per_tick: piece.rated_capacity_per_tick,
                                 install_cost: piece.install_cost,
                                 install_labour: piece.install_labour,
+                                backup: piece.backup,
                             });
                             book.clearances.insert(id.clone(), Clearance {
                                 source: if piece.studio_variant_of.is_empty() { id.clone() } else { piece.studio_variant_of },
@@ -1366,6 +1377,18 @@ impl EquipmentSpecBook {
                     }
                 }
                 Err(e) => book.errors.push(format!("{}: {e}", path.display())),
+            }
+        }
+        // A custom copy of a piece does the same job as the piece it was made from (Studio
+        // `study_equipment._library` applies the same rule).
+        let mut copies: Vec<_> = book.clearances.iter()
+            .filter(|(id, c)| **id != c.source)
+            .map(|(id, c)| (id.clone(), c.source.clone()))
+            .collect();
+        copies.sort();
+        for stages in book.kit_stages.values_mut() {
+            for (_, pieces) in stages.required.iter_mut().chain(&mut stages.optional) {
+                pieces.extend(copies.iter().filter(|(_, source)| pieces.contains(source)).map(|(id, _)| id.clone()).collect::<Vec<_>>());
             }
         }
         book
@@ -2064,6 +2087,15 @@ mod tests {
         // Without a mask (draft package) the same row passes.
         let draft = EquipmentPlot { tile_mask: None, ..plot };
         assert_eq!(equipment_row_problems(&draft, &[row("tank", 2, 3, 1)], &specs), vec![None]);
+    }
+
+    #[test]
+    fn a_custom_flare_still_counts_as_the_refinery_flare() {
+        let book = EquipmentSpecBook::load_default();
+        let stages = book.kit_stages("industrial_fuel_refinery").expect("refinery recipe");
+        assert_eq!(stages.stage_of("flare_stack__flare_stack"), stages.stage_of("flare_stack"));
+        assert!(stages.stage_of("flare_stack").is_some());
+        assert_eq!(stages.stage_of("flare_stack__deleted"), None, "a deleted copy stays missing");
     }
 
     #[test]
