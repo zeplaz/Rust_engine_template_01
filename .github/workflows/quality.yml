@@ -1,0 +1,50 @@
+name: Production quality
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Commit to compare for extended Rust mutation testing
+        required: true
+        default: HEAD^
+permissions:
+  contents: read
+jobs:
+  round:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Select comparison commit
+        env:
+          BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ ]]; then BASE=HEAD^; fi
+          echo "QUALITY_BASE=$(git rev-parse --verify --end-of-options "$BASE^{commit}")" >> "$GITHUB_ENV"
+      - run: node --test tools/quality/quality.test.mjs
+      - run: python tools/quality/test_production.py
+      - run: python tools/quality/production.py
+      - run: node tools/quality/clones.mjs all
+      - run: python tools/quality/python_clones.py --all
+      - name: Extended changed-line mutation test
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libudev-dev libasound2-dev
+          cargo install cargo-mutants --locked
+          node tools/quality/changed.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-quality
+          path: debug_runs/quality/**/*.json
