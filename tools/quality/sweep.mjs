@@ -50,7 +50,9 @@ function fuzz(target,dir) {
 }
 async function prepare({file,dir,state,target}){
   state.prepared=await draft(file,state,dir,harnessFor(target));
-  if(state.prepared==='draft') noteDraft(state);
+  if(state.prepared!=='prompt') noteDraft(state);
+  if(state.prepared==='cases') state.cases=JSON.parse(read(dir+'/cases.json'));
+  else delete state.cases;
 }
 const harnessFor=t=>t?.probe?read('tools/quality/roles.rs'):t?read(t.harness):'';
 const queue=inventory.filter(({file,state:s})=>file.startsWith(prefix)&&({
@@ -59,7 +61,7 @@ const queue=inventory.filter(({file,state:s})=>file.startsWith(prefix)&&({
     (s.fuzz!=='pass'||s.mutation==='failed'||s.coverage?.uncovered.length)&&s.mutation!=='outside-scope',
   fuzz:s.fuzz==='pending',mutate:s.mutation==='pending',
   retry:['failed','error','empty'].includes(s.mutation)||['failed','error'].includes(s.fuzz)
-})[action]).sort((a,b)=>(b.state.coverage?.uncovered.length??0)-(a.state.coverage?.uncovered.length??0))
+})[action]).sort((a,b)=>!!a.state.prepared-!!b.state.prepared||(b.state.coverage?.uncovered.length??0)-(a.state.coverage?.uncovered.length??0))
   .slice(0,action==='round'?Infinity:+count);
 for(const row of queue){
   const {file,dir,state:s,target}=row;
@@ -122,6 +124,7 @@ for(const field of ['fuzz','mutation']) {
 }
 summary.prepared=rows.filter(r=>r.prepared).length;
 summary.attention=rows.filter(r=>r.fuzz==='error'||['failed','empty','error'].includes(r.mutation)).map(r=>r.file);
+summary.caseReviews=rows.filter(r=>r.cases?.review).map(r=>r.file);
 summary.probes=rows.filter(r=>r.probeScore!=null).map(r=>({file:r.file,score:r.probeScore}));
-console.log('Prepared requests',summary.prepared,'files needing review',summary.attention.length,'probes',summary.probes);
+console.log('Prepared requests',summary.prepared,'files needing review',summary.attention.length,'case mismatches',summary.caseReviews.length,'probes',summary.probes);
 fs.writeFileSync(out+'/summary.json',JSON.stringify(summary,null,2));

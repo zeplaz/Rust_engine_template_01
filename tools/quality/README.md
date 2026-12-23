@@ -31,7 +31,13 @@ Rust production modules in src, crates and experiments are eligible for mutation
 
 For the RX 7800 XT run `powershell -NoProfile -File tools/heavy.ps1 powershell -NoProfile -File tools/quality/setup-model.ps1`. This installs Ollama if missing, pulls qwen3.5:9b, checks GPU allocation and writes a Studio review draft. The script restores the previous environment. For automatic routing also run `ollama pull qwen3-coder:30b` (18 GB). Set QUALITY_MODEL explicitly for subsequent rounds. Requests use 16,384 context tokens and unload after generation to free VRAM for Bevy.
 
-Set `QUALITY_MODEL=auto` to route by difficulty. Each file starts on qwen3.5:9b and moves to qwen3-coder:30b after two failed repairs of the same check. A failed repair means the check failed again after the source or harness changed following a model draft. A pass resets the count. Set `QUALITY_MODEL=qwen3-coder:30b` to start on the larger model, for example for cross-module contracts. It leaves under 2 GB of system memory free, so run it only through `tools/heavy.ps1`. Auto stays on 9B when less than 20 GB is free. Review persistent failures by hand. The rules are in [routing.mjs](routing.mjs).
+Set `QUALITY_MODEL=auto` to route by task.
+
+- **Test cases, qwen3.5:9b.** For public functions that take and return plain values (text, integers, bool, unit enums) the model returns inputs and expected results as JSON. [cases.mjs](cases.mjs) validates each value and writes it into a fixed template. The cases then run against the real functions, using the whole file if it builds without its crate and otherwise each function copied verbatim with the file's scalar constants and unit enums. Code that mentions files, processes, the network, the environment or unsafe is never run. Cases that disagree or panic are listed for review in draft.md and left out of its test. Cases for functions that cannot be run go in a separate unchecked block. The model reads the same source it is testing, so agreement guards against later changes and does not prove the behavior is right.
+- **Whole new harnesses, qwen3-coder:30b.** Used when a file has no such functions. With less than 20 GB of memory free only prompt.txt is written, and a later prepare tries again.
+- **Repairs.** They start on 9B and move to 30B after two failed repairs of the same check. A failed repair means the check failed again after the source or harness changed following a model draft. A pass resets the count.
+
+Set `QUALITY_MODEL=qwen3-coder:30b` to force the larger model, for example for cross-module contracts. It leaves under 2 GB of system memory free, so run every model-backed command through `tools/heavy.ps1`. Review persistent failures by hand. The rules are in [routing.mjs](routing.mjs).
 
 Set `QUALITY_COVERAGE` to an LLVM coverage export JSON from the current checkout to prioritize uncovered region entries. For example, with cargo-llvm-cov installed, run the following.
 
@@ -41,7 +47,7 @@ $env:QUALITY_COVERAGE = 'debug_runs/quality/coverage.json'
 node tools/quality/sweep.mjs prepare 3 crates/studio_package/src/
 ```
 
-Without a model, each request writes prompt.txt for the coding agent. Set `QUALITY_MODEL` to an installed local Ollama model to generate draft.md via loopback. Source excerpts, existing harnesses and diagnostics are sent only to that local endpoint. Review the draft, integrate it as a test, register it, then rerun. Failures generate repair prompts with actual diagnostics. Generated Rust is never executed automatically. The role probe accepts bounded model-generated input strings as byte arrays and records them in round.json. To replay, copy that report and set `QUALITY_REPLAY` to the copy before rerunning. Clear the variables after use. Coverage entries describe the supplied run only.
+Without a model, each request writes prompt.txt for the coding agent. Set `QUALITY_MODEL` to an installed local Ollama model to generate draft.md via loopback. Source excerpts, existing harnesses and diagnostics are sent only to that local endpoint. Review the draft, integrate it as a test, register it, then rerun. Failures generate repair prompts with actual diagnostics. Model-written Rust is never executed automatically. Only template-rendered case values are. The role probe accepts bounded model-generated input strings as byte arrays and records them in round.json. To replay, copy that report and set `QUALITY_REPLAY` to the copy before rerunning. Clear the variables after use. Coverage entries describe the supplied run only.
 
 ## Extended mutation
 

@@ -4,7 +4,8 @@ import {functionsOf,introduced} from './clones.mjs';
 import {validateSeeds} from './agent.mjs';
 import {uncovered} from './coverage.mjs';
 import {scoreOutput} from './mutation.mjs';
-import {pickModel,timeoutFor,noteDraft,noteResult,ROUTINE,COMPLEX} from './routing.mjs';
+import {simpleFunctions,cleanCases,checkCases,casesReport} from './cases.mjs';
+import {pickModel,planDraft,timeoutFor,noteDraft,noteResult,ROUTINE,COMPLEX} from './routing.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,6 +61,70 @@ test('model choice respects explicit settings and free memory',()=>{
   assert.equal(pickModel({},COMPLEX,1),COMPLEX);
   assert.equal(pickModel(s,'auto',8),ROUTINE);
   assert.ok(timeoutFor(COMPLEX)>130000&&timeoutFor(COMPLEX)<300000);
+});
+
+const subject=`#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    /// Doc, with a comma.
+    Pump,
+    Tank,
+}
+impl Kind {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s { "pump" => Some(Self::Pump), "tank" => Some(Self::Tank), _ => None }
+    }
+    pub fn label(self) -> &'static str { "x" }
+}
+pub fn divide(a: i32, b: i32) -> i32 { a / b }
+pub fn ratio(a: f32) -> f32 { a }
+#[cfg(test)]
+mod tests { pub fn hidden(a: u8) -> u8 { a } }
+`;
+test('only public functions with plain arguments and results are offered',()=>{
+  assert.deepEqual(simpleFunctions(subject).map(f=>f.name),['divide','Kind::parse']);
+});
+test('model cases become checked literals, never code',()=>{
+  const clean=cases=>cleanCases({cases},simpleFunctions(subject)).map(r=>r.call+' => '+r.expected);
+  const parse=(input,expected)=>({fn:'Kind::parse',args:[input],expected});
+  assert.deepEqual(clean([parse('pump','Kind::Pump'),parse('pump','Tank'),parse('"); evil(); ("',null)]),
+    ['Kind::parse("pump") => Some(Kind::Pump)','Kind::parse("\\"); evil(); (\\"") => None']);
+  assert.deepEqual(clean([parse('"pump"','Pump'),parse('"tank"','Some(Kind::Tank)')]),
+    ['Kind::parse("pump") => Some(Kind::Pump)','Kind::parse("tank") => Some(Kind::Tank)'],'extra quotes on every input');
+  assert.deepEqual(clean([parse('a','panic!()'),parse('\ud800',null),{fn:'evil',args:[],expected:1},{fn:'divide',args:[1],expected:1},
+    {fn:'divide',args:[2**31,1],expected:1},{fn:'divide',args:['1',1],expected:1},{fn:'divide',args:[1.5,1],expected:1},null]),[]);
+  assert.deepEqual(cleanCases(null,[]),[]);
+});
+test('cases run against the real function and disagreements are reported, not kept',()=>{
+  const rows=cleanCases({cases:[{fn:'Kind::parse',args:['pump'],expected:'Pump'},{fn:'Kind::parse',args:['油'],expected:'Tank'},
+    {fn:'divide',args:[6,-2],expected:-3},{fn:'divide',args:[1,0],expected:0}]},simpleFunctions(subject));
+  const checked=checkCases(subject,rows);
+  assert.deepEqual(checked.map(r=>r.status),['ok','mismatch','ok','panic']);
+  const {text,summary}=casesReport('src/kind.rs',checked);
+  assert.deepEqual(summary,{total:4,agree:2,review:2,unchecked:0});
+  const code=text.split('```rust')[1];
+  assert.ok(code.includes('divide(6, -2), -3')&&!code.includes('divide(1, 0)'));
+});
+test('files that need their crate are checked one function at a time, and outside effects are never run',()=>{
+  const source='use crate::missing::Thing;\nconst LIMIT: u32 = 9;\n'+subject+'pub fn over(n: u32) -> bool { n > LIMIT }\n'.replace('{ n > LIMIT }','{\n    n > LIMIT\n}')
+    +'pub fn gone(p: &str) -> bool {\n    std::fs::remove_file(p).is_ok()\n}\npub fn far(n: u32) -> bool {\n    crate::missing::far(n)\n}\n';
+  const top=source.replace(/#\[cfg\(test\)\]\nmod tests[^\n]*\n/,'');
+  const rows=cleanCases({cases:[{fn:'over',args:[10],expected:true},{fn:'over',args:[9],expected:true},{fn:'Kind::parse',args:['tank'],expected:'Tank'},
+    {fn:'gone',args:['x'],expected:false},{fn:'far',args:[1],expected:true}]},simpleFunctions(top));
+  const checked=checkCases(top,rows);
+  assert.deepEqual(checked.map(r=>r.status),['ok','mismatch','ok','unchecked','unchecked']);
+  const [safe,open]=casesReport('a.rs',checked).text.split('## Unchecked');
+  assert.ok(safe.includes('over(10)')&&!safe.includes('gone(')&&open.includes('gone(')&&open.includes('far('));
+});
+test('draft plan gives 9B cases, 30B whole harnesses, and waits when memory is short',()=>{
+  const mode=(state,o,setting,free)=>{const p=planDraft(state,o,setting,free); return p.mode+' '+(p.model??'');};
+  const stuck={repair:{mutation:{failed:2}}};
+  assert.equal(mode({},{harness:'',simple:true},undefined,64),'prompt ');
+  assert.equal(mode({},{harness:'',simple:true},'auto',8),'cases '+ROUTINE);
+  assert.equal(mode({},{harness:'',simple:false},'auto',64),'draft '+COMPLEX);
+  assert.equal(mode({},{harness:'',simple:false},'auto',8),'prompt ');
+  assert.equal(mode({},{harness:'x',simple:true},'auto',64),'draft '+ROUTINE);
+  assert.equal(mode(stuck,{harness:'',simple:true},'auto',64),'draft '+COMPLEX);
+  assert.equal(mode({},{harness:'',simple:true},COMPLEX,8),'draft '+COMPLEX);
 });
 
 const code=name=>'fn '+name+'(x:u32){'+('if x > 42 { record(x); }'.repeat(12))+'}';
