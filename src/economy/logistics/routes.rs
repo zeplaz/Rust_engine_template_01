@@ -1195,22 +1195,25 @@ pub fn truck_road_route(world: &RoadRouteWorld, from: Vec2, to: Vec2, ref_speed_
             };
             let ramp = |a: Vec2, b: Vec2| world.offroad_field.map_or(1.0, |f| f.line_mul(a, b)) * offroad / OFFROAD_WINDING;
             let (cap_in, cap_out) = (ramp(from, on), ramp(off, to));
-            if cap_in <= 0.0 || cap_out <= 0.0 {
+            // Turning round on a bridge: the truck stands on the road already, and the river under
+            // the deck is no ramp to judge.
+            let on_deck = from == on && cap_in <= 0.0;
+            if (cap_in <= 0.0 && !on_deck) || cap_out <= 0.0 {
                 continue;
             }
             let mut points = Vec::with_capacity(road.len() + 2);
             let mut caps = Vec::with_capacity(road.len() + 1);
-            points.push(from);
-            caps.push(cap_in);
+            let mut provenance = Vec::with_capacity(road.len() + 1);
+            if !on_deck {
+                points.push(from);
+                caps.push(cap_in);
+                provenance.push(RoadSpan::Offroad { from: from.to_array(), to: on.to_array() });
+            }
+            provenance.extend(edges.iter().zip(road.windows(2)).map(|(id, span)| road_span(&directory, *id, span)));
             points.extend(road);
             caps.extend(road_caps);
             points.push(to);
             caps.push(cap_out);
-            let mut provenance = Vec::with_capacity(caps.len());
-            provenance.push(RoadSpan::Offroad { from: from.to_array(), to: on.to_array() });
-            for (id, span) in edges.iter().zip(points[1..points.len()-1].windows(2)) {
-                provenance.push(road_span(&directory, *id, span));
-            }
             provenance.push(RoadSpan::Offroad { from: off.to_array(), to: to.to_array() });
             let route = TruckRoute { points, caps_mps: caps, provenance };
             let t = route.effort_s(ref_speed_mps);
@@ -1579,6 +1582,31 @@ mod nav10_tests {
         let alternate = drive(&directory, yard, depot).points;
         assert!(!alternate.contains(&outbound[1]));
         assert!(alternate.contains(&Vec2::new(292.5, 314.5)));
+    }
+
+    /// Dam run, 2026-12-24: a truck that turned round on the river bridge stood there for good.
+    #[test]
+    fn a_truck_on_a_bridge_node_over_water_finds_its_way_along_the_road() {
+        let mut directory = TransportEdgeDirectory::default();
+        for (id, head, tail) in [(1, "t10_5", "t18_5"), (2, "t18_5", "t26_5")] {
+            directory.by_edge.insert(TransportEdgeId(id), road(head, tail));
+        }
+        let river = |x: usize| if (14..23).contains(&x) { 0.0 } else { 1.0 };
+        let field = crate::systems::navigation::offroad_speed::OffroadSpeedField {
+            width: 40, height: 12, mul: (0..40 * 12).map(|i| river(i % 40)).collect(), ..Default::default()
+        };
+        let nav = TransportNavExport::default();
+        let world = RoadRouteWorld {
+            directory: &directory, nav: &nav, graph: None, cache: None, forecast: None,
+            nav_field: None, flood: None, debris: None, bridges: None, flow: None,
+            depart_tick: 0, offroad_field: Some(&field),
+        };
+        let (deck, home) = (Vec2::new(18.5, 5.5), Vec2::new(4.5, 5.5));
+        let route = truck_road_route(&world, deck, home, 10.0).expect("back over the deck");
+        assert_eq!(route.points, [deck, Vec2::new(10.5, 5.5), home]);
+        assert!(matches!(route.provenance[..], [RoadSpan::Edge { id: TransportEdgeId(1), .. }, RoadSpan::Offroad { .. }]));
+        assert!(route.caps_mps.len() == 2 && route.caps_mps.iter().all(|c| *c > 0.0));
+        assert!(truck_road_route(&world, Vec2::new(16.5, 7.5), home, 10.0).is_none(), "in the river, not on the deck");
     }
 
     /// Road lab, 2026-12-22: supply trucks for a road still being built cut across country the whole

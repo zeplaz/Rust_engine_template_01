@@ -2851,6 +2851,44 @@ fn managed_road_authored_access_change_invalidates_cached_suffix_results() {
     assert_eq!(provenance_sim(&app).stock.get(SITE, &cement()).inbound, 0);
 }
 
+/// Dam run, 2026-12-24: a truck pulling out of a finished works yard was held for good when the
+/// yard was removed, with the dam's last load booked on it.
+#[test]
+fn a_truck_leaving_a_yard_that_is_removed_drives_on() {
+    use crate::construction::site_staging::SiteAccessTrack;
+    use crate::economy::logistics::routes::RoadSpan;
+    use bevy::math::Vec2;
+
+    let (mut app, vehicle, _) = provenance_app();
+    let waypoints = [10.5, 14.5, 18.5, 22.5].map(|x| Vec2::new(x, 10.5)).to_vec();
+    let yard = app.world_mut()
+        .spawn((authored_provenance_doors(), SiteAccessTrack { waypoints, ..Default::default() }))
+        .id();
+    app.world_mut().resource_mut::<LogisticsSiteRegistry>().entity_of.insert(SITE, yard);
+    let leaving = |t: &RoadTrip| t.segment_offset_m > 0.0
+        && matches!(t.provenance.get(t.segment), Some(RoadSpan::Access { site, entering: false, .. }) if *site == SITE.0);
+    for _ in 0..600 {
+        provenance_frame(&mut app);
+        if provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(leaving) { break; }
+    }
+    assert!(provenance_sim(&app).vehicles[&vehicle].road_trip.as_ref().is_some_and(leaving), "on its way out");
+
+    app.world_mut().despawn(yard);
+    app.world_mut().resource_mut::<LogisticsSiteRegistry>().entity_of.remove(&SITE);
+    {
+        let mut res = app.world_mut().resource_mut::<super::plugin::LogisticsOrderSimRes>();
+        let v = res.sim.vehicles.get_mut(&vehicle).expect("truck");
+        // Its last site is gone: the trip runs from home to home.
+        v.at = DEPOT;
+        v.road_trip.as_mut().expect("trip").pair = (DEPOT, DEPOT);
+    }
+    for _ in 0..600 {
+        provenance_frame(&mut app);
+        if provenance_sim(&app).vehicles[&vehicle].phase == VehiclePhase::Idle { break; }
+    }
+    assert_eq!(provenance_sim(&app).vehicles[&vehicle].phase, VehiclePhase::Idle, "home again");
+}
+
 #[test]
 fn managed_road_adopted_suffix_is_the_position_every_reader_sees() {
     use crate::economy::logistics::routes::RoadSpan;

@@ -263,8 +263,10 @@ fn build_candidate(
     }
     // Prove where an authored connector is before judging whether it is open: a changed or
     // repeated path must not be reported to the player as a closed road.
+    // A yard that is gone (a finished works yard while a truck pulls out) has no path to prove.
+    let yard_gone = matches!(occupied, RoadSpan::Access { site, .. } if ![ep.pair.0.0, ep.pair.1.0].contains(site));
     let connector = match occupied {
-        RoadSpan::Access { site, entering, .. } => {
+        RoadSpan::Access { site, entering, .. } if !yard_gone => {
             let path = ep.path(*site, *entering).ok_or(SuffixFailure::MissingAccess)?;
             let (start, end) = span_ends(occupied);
             let index = unique_access_index(&path, start, end)?;
@@ -275,7 +277,7 @@ fn build_candidate(
     // Off-road the truck is judged on what lies ahead; when that closed, or the ground under it
     // did, it drives to the nearest open ground and plans from there. The same goes for a road
     // that is gone (removed, or redrawn by a new junction) where dry ground is left under the
-    // truck. A closed road or a yard connector still holds it. A lost bridge does too, unless the
+    // truck, and for a yard that is gone. A closed road or a standing yard's connector still holds it. A lost bridge does too, unless the
     // deck still leads back to a bank. So does a sound bridge whose road was redrawn over water.
     let under = planner.offroad.as_deref().is_none_or(|f| f.mul_at(origin.floor().as_ivec2()) <= 0.0);
     let road_gone = matches!(occupied, RoadSpan::Edge { .. }) && !under
@@ -287,9 +289,9 @@ fn build_candidate(
         .and_then(|bank| Some((bank, forward_offroad_cap(planner, origin, bank)?)));
     let (b, cap, first) = if let Some((bank, cap)) = bank {
         (bank, cap, RoadSpan::Offroad { from: origin.to_array(), to: bank.to_array() })
-    } else if road_gone || matches!(occupied, RoadSpan::Offroad { .. }) {
+    } else if road_gone || yard_gone || matches!(occupied, RoadSpan::Offroad { .. }) {
         match forward_offroad_cap(planner, origin, b).filter(|_| !under) {
-            Some(cap) if road_gone => (b, cap, RoadSpan::Offroad { from: origin.to_array(), to: b.to_array() }),
+            Some(cap) if road_gone || yard_gone => (b, cap, RoadSpan::Offroad { from: origin.to_array(), to: b.to_array() }),
             Some(cap) => (b, cap, occupied.clone()),
             None => {
                 let (exit, cap) = nearest_way_off(planner, origin).ok_or(SuffixFailure::BlockedOccupied)?;
