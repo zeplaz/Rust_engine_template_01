@@ -260,6 +260,8 @@ struct AiRoadRow {
     owner: u8,
     what: String,
     ends: [Vec2; 2],
+    /// Billed lines only: two lines can share a middle node.
+    length_m: f32,
     row: serde_json::Value,
 }
 
@@ -309,10 +311,11 @@ fn ai_link_rows(
         .collect()
 }
 
-/// Keeps `row`; true when a kept row has the same owner and kind within a tile of both ends.
+/// Keeps `row`; true when a kept row has the same owner, kind and length within a tile of both ends.
 fn push_ai_row(rows: &mut std::collections::VecDeque<AiRoadRow>, mut row: AiRoadRow) -> bool {
     let repeat = rows.iter().any(|r| {
-        r.owner == row.owner && r.what == row.what && r.ends.iter().zip(row.ends).all(|(a, b)| a.distance(b) < 1.0)
+        r.owner == row.owner && r.what == row.what && (r.length_m - row.length_m).abs() < 1.0
+            && r.ends.iter().zip(row.ends).all(|(a, b)| a.distance(b) < 1.0)
     });
     row.row["repeat"] = json!(repeat);
     if rows.len() >= AI_ROAD_ROWS_KEPT {
@@ -326,7 +329,7 @@ impl AiRoadLog {
     fn ask(&mut self, tick: u64, owner: u8, kind: &str, from: Vec2, to: Vec2) {
         let row = json!({ "tick": tick, "owner": owner, "kind": kind, "from": [from.x, from.y], "to": [to.x, to.y] });
         self.asks_total += 1;
-        if push_ai_row(&mut self.asks, AiRoadRow { owner, what: kind.to_string(), ends: [from, to], row }) {
+        if push_ai_row(&mut self.asks, AiRoadRow { owner, what: kind.to_string(), ends: [from, to], length_m: 0.0, row }) {
             self.ask_repeats += 1;
         }
     }
@@ -343,7 +346,7 @@ impl AiRoadLog {
             "bill": w.bill.iter().map(|m| json!({ "cargo": m.cargo, "needed": m.needed })).collect::<Vec<_>>(),
         });
         self.works_total += 1;
-        if push_ai_row(&mut self.works, AiRoadRow { owner, what: w.what.clone(), ends: [w.mid, w.mid], row }) {
+        if push_ai_row(&mut self.works, AiRoadRow { owner, what: w.what.clone(), ends: [w.mid, w.mid], length_m: w.length_m, row }) {
             self.works_repeats += 1;
         }
     }

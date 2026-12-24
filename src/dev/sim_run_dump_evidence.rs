@@ -10,7 +10,7 @@ use crate::dev::sim_run_dump::{sim_dump_enabled, SimDumpArm, SimRunDump};
 use crate::economy::logistics::orders::{SiteId, SiteLegRouteBook};
 use crate::economy::logistics::road_condition::{parse_tile, RoadConditionBook};
 use crate::economy::logistics::road_flow::RoadFlowBook;
-use crate::economy::logistics::routes::RoadSpan;
+use crate::economy::logistics::routes::{RoadSpan, RoadSpanState, TruckRoadNetwork, TruckRoute};
 use crate::infrastructure::RoadTier;
 use crate::systems::transport::{TransportEdgeDirectory, TransportEdgeId};
 use crate::systems::water::{FloodRouteBlockBook, SurfaceWaterField};
@@ -111,6 +111,26 @@ struct RouteChange {
     row: Value,
 }
 
+/// A planned way timed on the speeds its roads have now; `Err` says why it cannot be driven.
+/// Off-road and site access stretches keep their planned speed.
+fn time_now_s(route: &TruckRoute, state: &dyn Fn(&RoadSpan) -> RoadSpanState) -> Result<f32, &'static str> {
+    if route.points.len() < 2 {
+        return Err("no_route");
+    }
+    let mut now = route.clone();
+    for (cap, span) in now.caps_mps.iter_mut().zip(&route.provenance) {
+        if !matches!(span, RoadSpan::Edge { .. }) {
+            continue;
+        }
+        match state(span) {
+            RoadSpanState::Open(speed) => *cap = speed,
+            RoadSpanState::Blocked => return Err("blocked"),
+            RoadSpanState::Gone => return Err("gone"),
+        }
+    }
+    Ok(now.time_s(TRUCK_MPS))
+}
+
 #[derive(Default)]
 pub struct RouteTimeLog {
     routes: BTreeMap<(SiteId, SiteId), Vec<RouteChange>>,
@@ -204,12 +224,26 @@ impl RouteTimeLog {
         }
     }
 
-    fn json(&self) -> Value {
+    /// `changes` are the plans seen; `now` is the latest planned way on today's roads, so damage
+    /// shows on a route nothing has planned again.
+    fn json(&self, tick: u64, legs: &SiteLegRouteBook, state: &dyn Fn(&RoadSpan) -> RoadSpanState) -> Value {
+        let now = |key: &(SiteId, SiteId)| {
+            legs.legs.get(key).map(|leg| {
+                let time = time_now_s(&leg.route, state);
+                json!({
+                    "tick": tick, "time_s": time.ok(), "state": time.err().unwrap_or("open"),
+                    "planned_tick": leg.planned_tick,
+                    "planned_time_s": leg.is_reachable().then(|| leg.route.time_s(TRUCK_MPS)),
+                    "awaiting_plan": legs.pending.contains(key),
+                })
+            })
+        };
         json!({
             "speed_mps": TRUCK_MPS,
-            "routes": self.routes.iter().map(|((from, to), c)| json!({
-                "from": from.0, "to": to.0,
+            "routes": self.routes.iter().map(|(key, c)| json!({
+                "from": key.0.0, "to": key.1.0,
                 "changes": c.iter().map(|r| &r.row).collect::<Vec<_>>(),
+                "now": now(key),
             })).collect::<Vec<_>>(),
         })
     }
@@ -221,6 +255,7 @@ pub fn dump_road_route_times_section(
     legs: Option<Res<SiteLegRouteBook>>,
     flow: Option<Res<RoadFlowBook>>,
     condition: Option<Res<RoadConditionBook>>,
+    roads: TruckRoadNetwork,
     mut log: Local<RouteTimeLog>,
     mut dump: ResMut<SimRunDump>,
 ) {
@@ -235,7 +270,7 @@ pub fn dump_road_route_times_section(
         log.sample(arm.tick, &legs, flow.as_deref(), condition.as_deref());
     }
     if arm.due {
-        dump.put_value("road_route_times", log.json());
+        dump.put_value("road_route_times", log.json(arm.tick, &legs, &|span| roads.edge_span_state(span)));
     }
 }
 
@@ -366,7 +401,36 @@ mod tests {
             log.sample(i * 60 + 60, &legs, None, None);
         }
         assert_eq!(log.routes[&key].len(), ROUTE_CHANGES_KEPT);
-        assert_eq!(log.json()["routes"][0]["changes"][0]["tick"], 0, "the baseline stays");
+        let json = log.json(2400, &legs, &|_| RoadSpanState::Open(10.0));
+        assert_eq!(json["routes"][0]["changes"][0]["tick"], 0, "the baseline stays");
+    }
+
+    #[test]
+    fn a_route_not_planned_again_is_timed_on_the_roads_as_they_are_now() {
+        let key = (SiteId(1), SiteId(2));
+        let span = RoadSpan::Edge {
+            id: TransportEdgeId(5),
+            from: [0.0, 0.0],
+            to: [100.0, 0.0],
+            profile: RoadTier::Dirt.profile_id().into(),
+            control_points: Vec::new(),
+        };
+        let route = TruckRoute { points: vec![Vec2::ZERO, Vec2::new(100.0, 0.0)], caps_mps: vec![10.0], provenance: vec![span] };
+        let mut legs = SiteLegRouteBook::default();
+        legs.legs.insert(key, PlannedLeg { route, ..Default::default() });
+        let mut log = RouteTimeLog::default();
+        log.sample(0, &legs, None, None);
+
+        let worn = log.json(900, &legs, &|_| RoadSpanState::Open(2.0));
+        let now = &worn["routes"][0]["now"];
+        let (planned, current) = (now["planned_time_s"].as_f64().unwrap(), now["time_s"].as_f64().unwrap());
+        assert!((current - planned * 5.0).abs() < 0.1, "{planned} -> {current}");
+        assert_eq!(now["state"], "open");
+
+        let cut = log.json(960, &legs, &|_| RoadSpanState::Blocked);
+        assert_eq!(cut["routes"][0]["now"]["state"], "blocked");
+        assert!(cut["routes"][0]["now"]["time_s"].is_null());
+        assert_eq!(cut["routes"][0]["changes"].as_array().unwrap().len(), 1, "looking adds no change");
     }
 
     #[test]
