@@ -6,21 +6,29 @@
 //! factions whose logistics are automated ([`AutoSupplyPolicy::enabled`]); a player who runs
 //! logistics by hand adds vehicles from the orders panel.
 //!
+//! One truck per bay: a depot builds a truck only when a bay of its yard is free for it, counting
+//! the trucks based there (also those on the road) and those still waiting. One exception: a full
+//! yard still builds a truck for a cargo that none of the owner's trucks can carry.
+//!
 //! **P4:** class of waiting orders resolves through [`CargoKindRegistry`] when present (Steel /
 //! Machinery / munitions / personnel), so growth tracks registry classes — not a second vehicle ECS.
 //! Logistics **formations** that amplify haul capacity remain DEFER (see plan charter).
 
 use std::collections::BTreeMap;
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::auto_supply::AutoSupplyPolicy;
 use super::cargo_registry::CargoKindRegistry;
 use super::model::{CargoClassMask, CargoKind, DemandHealth, OrderStatus, OwnerId, Priority, WaitReason};
-use super::plugin::{LogisticsOrderRequest, LogisticsOrdersSnapshotRes};
+use super::plugin::{
+    LogisticsOrderRequest, LogisticsOrderSimRes, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
+};
 use super::sim::LogisticsOrderCommand;
 use super::snapshot::{LogisticsOrdersSnapshot, SiteRole};
 use super::model::SiteId;
+use crate::construction::site_staging::{site_bays, DepotYard, TruckLot};
 
 /// One buildable vehicle: what it carries and what it costs (tonnes from the depot's stock).
 #[derive(Clone, Debug, PartialEq)]
@@ -137,9 +145,7 @@ pub fn demand_vehicle_deficit(
     out
 }
 
-/// The recipe to build for `owner`, among classes whose fleet is at least `busy_fraction` busy:
-/// one with orders waiting for a vehicle (at least `min_waiting_orders`) or short demands that
-/// lack trucks ([`demand_vehicle_deficit`]). Front (`High`+) shortage first, then most wanted.
+/// The recipe [`saturated_recipes`] puts first.
 #[must_use]
 pub fn saturated_recipe<'a>(
     policy: &'a FleetGrowthPolicy,
@@ -147,6 +153,19 @@ pub fn saturated_recipe<'a>(
     owner: OwnerId,
     registry: Option<&CargoKindRegistry>,
 ) -> Option<&'a VehicleRecipe> {
+    saturated_recipes(policy, snap, owner, registry).first().copied()
+}
+
+/// The recipes worth building for `owner`, most wanted first, among classes whose fleet is at least `busy_fraction` busy:
+/// one with orders waiting for a vehicle (at least `min_waiting_orders`) or short demands that
+/// lack trucks ([`demand_vehicle_deficit`]). Front (`High`+) shortage first, then most wanted.
+#[must_use]
+pub fn saturated_recipes<'a>(
+    policy: &'a FleetGrowthPolicy,
+    snap: &LogisticsOrdersSnapshot,
+    owner: OwnerId,
+    registry: Option<&CargoKindRegistry>,
+) -> Vec<&'a VehicleRecipe> {
     let mut waiting: BTreeMap<u8, u32> = BTreeMap::new();
     for o in snap.orders.iter().filter(|o| o.owner == owner) {
         if o.status == OrderStatus::Waiting(WaitReason::NoVehicles) {
@@ -159,7 +178,7 @@ pub fn saturated_recipe<'a>(
     let sum = |m: &BTreeMap<u8, u32>, mask: CargoClassMask| -> u32 {
         m.iter().filter(|(bit, _)| mask.0 & **bit != 0).map(|(_, n)| *n).sum()
     };
-    policy
+    let mut wanted: Vec<_> = policy
         .recipes
         .iter()
         .filter_map(|r| {
@@ -179,8 +198,10 @@ pub fn saturated_recipe<'a>(
             let saturated = total == 0 || busy as f32 >= policy.busy_fraction * total as f32;
             saturated.then_some(((short_high, wait + short), r))
         })
-        .max_by_key(|(key, _)| *key)
-        .map(|(_, r)| r)
+        .collect();
+    // Stable, then reversed: of two equally wanted the later recipe comes first.
+    wanted.sort_by_key(|(key, _)| *key);
+    wanted.into_iter().rev().map(|(_, r)| r).collect()
 }
 
 /// Units of `tag` the owner's demands still want: buffer target minus on hand and inbound.
@@ -193,13 +214,46 @@ pub fn open_need(snap: &LogisticsOrdersSnapshot, owner: OwnerId, tag: &str) -> u
         .sum()
 }
 
+/// Whether a depot may build a truck: the `bays` of its yard (`None`: it has no yard yet), the road
+/// trucks `based` there and those still `waiting` for it. `missing_kind`: the owner has no truck for
+/// some cargo this one carries.
+#[must_use]
+pub fn depot_may_build(bays: Option<usize>, based: usize, waiting: u32, missing_kind: bool) -> bool {
+    match bays {
+        Some(bays) if based >= bays => missing_kind,
+        // Waiting trucks that have, or will get, a bay come before a new one.
+        _ => waiting == 0,
+    }
+}
+
+/// The depots' truck yards and the trucks that claim their bays.
+#[derive(SystemParam)]
+pub struct YardRoom<'w, 's> {
+    sim: Res<'w, LogisticsOrderSimRes>,
+    yards: Query<'w, 's, (&'static LogisticsOrderSiteId, &'static DepotYard), Without<TruckLot>>,
+    lots: Query<'w, 's, &'static DepotYard, With<TruckLot>>,
+}
+
+impl YardRoom<'_, '_> {
+    fn may_build(&self, depot: SiteId, missing_kind: bool) -> bool {
+        let bays = self
+            .yards
+            .iter()
+            .find(|(id, _)| id.0 == depot)
+            .map(|(_, yard)| site_bays(yard, self.lots.iter()).len());
+        let sim = &self.sim.sim;
+        depot_may_build(bays, sim.trucks_based_at(depot), sim.trucks_waiting_at(depot), missing_kind)
+    }
+}
+
 /// Build one vehicle per saturated faction per `interval_ticks`, at its depot that holds the
-/// materials (lowest id first; a depot short of materials builds nothing).
+/// materials and has a bay for it (lowest id first; a depot short of materials builds nothing).
 pub fn grow_depot_fleets_system(
     policy: Res<FleetGrowthPolicy>,
     auto: Res<AutoSupplyPolicy>,
     registry: Res<CargoKindRegistry>,
     snapshot: Res<LogisticsOrdersSnapshotRes>,
+    room: YardRoom,
     mut requests: MessageWriter<LogisticsOrderRequest>,
     mut last_build: Local<BTreeMap<OwnerId, u64>>,
 ) {
@@ -219,12 +273,20 @@ pub fn grow_depot_fleets_system(
         {
             continue;
         }
-        let fleet = snap.fleet(owner);
-        // Trucks on their way in are not a shortage: nothing is bought before they are here.
-        if fleet.arriving > 0 || fleet.total >= policy.max_fleet {
+        if snap.fleet(owner).total >= policy.max_fleet {
             continue;
         }
-        let Some(recipe) = saturated_recipe(&policy, snap, owner, Some(&registry)) else {
+        let carried = snap
+            .vehicles
+            .iter()
+            .filter(|v| v.owner == owner && !v.rail)
+            .fold(0u8, |mask, v| mask | v.class_mask.0);
+        let missing = |r: &VehicleRecipe| r.class_mask.0 & !carried != 0;
+        // The most wanted truck that some depot has room for.
+        let Some(recipe) = saturated_recipes(&policy, snap, owner, Some(&registry))
+            .into_iter()
+            .find(|r| snap.sites_of(owner, SiteRole::Depot).any(|d| room.may_build(d.id, missing(r))))
+        else {
             continue;
         };
         // Refuse builds whose materials are not registry cargo (P4).
@@ -234,11 +296,12 @@ pub fn grow_depot_fleets_system(
         // Trucks are built from stock the owner's open demands do not still need (a truck must
         // not eat the steel of the dam it is meant to supply).
         let depot = snap.sites_of(owner, SiteRole::Depot).find(|d| {
-            recipe.cost.iter().all(|(tag, n)| {
-                d.stock.iter().find(|r| r.cargo == *tag).is_some_and(|r| {
-                    r.on_hand.saturating_sub(r.reserved_out) >= n + open_need(snap, owner, tag)
+            room.may_build(d.id, missing(recipe))
+                && recipe.cost.iter().all(|(tag, n)| {
+                    d.stock.iter().find(|r| r.cargo == *tag).is_some_and(|r| {
+                        r.on_hand.saturating_sub(r.reserved_out) >= n + open_need(snap, owner, tag)
+                    })
                 })
-            })
         });
         let Some(depot) = depot else { continue };
         requests.write(LogisticsOrderRequest(LogisticsOrderCommand::BuildVehicle {
@@ -316,7 +379,10 @@ pub fn grow_yard_trains_system(
 mod tests {
     use super::*;
     use crate::economy::logistics::orders::cargo_registry::load_cargo_kind_registry;
-    use crate::economy::logistics::orders::model::CargoClass;
+    use crate::economy::logistics::orders::model::{CargoClass, ConsumerKind, OrderId};
+    use crate::economy::logistics::orders::snapshot::{build_snapshot, DemandRow, SiteRow, StockRow};
+    use crate::economy::logistics::orders::sim::TravelModel;
+    use bevy::ecs::message::Messages;
 
     #[test]
     fn default_recipes_cover_freight_tanker_troop_and_registry_steel_machinery() {
@@ -337,5 +403,111 @@ mod tests {
             .any(|r| r.class_mask == CargoClassMask::TROOP));
         assert_eq!(reg.get("Steel").unwrap().class, CargoClass::Bulk);
         assert_eq!(reg.get("Machinery").unwrap().class, CargoClass::Bulk);
+    }
+
+    const OWNER: OwnerId = OwnerId(1);
+    const HOME: SiteId = SiteId(1);
+
+    struct Near;
+
+    impl TravelModel for Near {
+        fn travel_ticks(&self, _: SiteId, _: SiteId, _: f32) -> Option<u32> {
+            Some(10)
+        }
+    }
+
+    fn short_demand(cargo: &str, priority: Priority) -> DemandRow {
+        DemandRow {
+            site: SiteId(9),
+            site_name: "Site".into(),
+            owner: OWNER,
+            cargo: cargo.into(),
+            unit: "t",
+            consumer: ConsumerKind::Construction,
+            on_hand: 0,
+            inbound: 0,
+            buffer_target: 10,
+            reorder_point: 5,
+            draw_rate_per_min: 10,
+            priority,
+            health: DemandHealth::Starving,
+            served_by: 1,
+            starved_ticks: 0,
+            unmet_ticks: 0,
+            shortfall_total: 0,
+            time_to_empty_ticks: None,
+            round_trip_ticks: None,
+            trucks_needed: Some(5),
+        }
+    }
+
+    /// A depot with `bays` bays, one busy box truck based there, `waiting` box trucks expected at
+    /// `waiting_at`, and the materials for any truck. Returns the class of the truck it builds.
+    fn built(bays: usize, waiting: u32, waiting_at: SiteId, demands: Vec<DemandRow>) -> Option<CargoClassMask> {
+        let mut sim = LogisticsOrderSimRes::default();
+        for site in [HOME, SiteId(2)] {
+            let _ = sim.sim.apply(LogisticsOrderCommand::RegisterSite { site, name: "Depot".into() });
+        }
+        let _ = sim.sim.apply(LogisticsOrderCommand::AddVehicle {
+            owner: OWNER,
+            home: HOME,
+            class_mask: CargoClassMask::FREIGHT,
+            capacity_units: 10,
+            speed_mps: 12.0,
+        });
+        sim.sim.expect_fleet(OWNER, waiting_at, &[(CargoClassMask::FREIGHT, 10, 12.0, waiting)]);
+        let mut snap = build_snapshot(&sim.sim, &BTreeMap::new(), &Near);
+        snap.vehicles[0].order = Some(OrderId(1));
+        let stock = ["Steel", "Machinery"]
+            .map(|cargo| StockRow { cargo: cargo.into(), unit: "t", on_hand: 1000, reserved_out: 0, inbound: 0 })
+            .to_vec();
+        snap.sites = vec![SiteRow {
+            id: HOME,
+            name: "HQ".into(),
+            owner: OWNER,
+            role: SiteRole::Depot,
+            world_xz: [0.0; 2],
+            tile: [0; 2],
+            stock,
+            priority: 8,
+        }];
+        snap.demands = demands;
+
+        let mut app = App::new();
+        app.init_resource::<FleetGrowthPolicy>()
+            .init_resource::<AutoSupplyPolicy>()
+            .init_resource::<CargoKindRegistry>()
+            .insert_resource(LogisticsOrdersSnapshotRes(snap))
+            .insert_resource(sim)
+            .add_message::<LogisticsOrderRequest>()
+            .add_systems(Update, grow_depot_fleets_system);
+        let mut yard = DepotYard::over(&[IVec2::new(10, 10), IVec2::new(14, 12)]).expect("yard");
+        assert!(yard.bays.len() >= bays);
+        yard.bays.truncate(bays);
+        app.world_mut().spawn((LogisticsOrderSiteId(HOME), yard));
+        app.update();
+        let mut requests = app.world_mut().resource_mut::<Messages<LogisticsOrderRequest>>();
+        let class = requests.drain().find_map(|r| match r.0 {
+            LogisticsOrderCommand::BuildVehicle { class_mask, .. } => Some(class_mask),
+            _ => None,
+        });
+        class
+    }
+
+    #[test]
+    fn a_full_yard_builds_no_truck() {
+        assert_eq!(built(1, 0, HOME, vec![short_demand("Gravel", Priority::Normal)]), None);
+        assert!(built(2, 0, HOME, vec![short_demand("Gravel", Priority::Normal)]).is_some(), "a bay is free");
+    }
+
+    #[test]
+    fn a_full_yard_still_builds_the_kind_the_owner_has_none_of() {
+        let demands = vec![short_demand("Gravel", Priority::High), short_demand("Diesel", Priority::Normal)];
+        assert_eq!(built(1, 3, HOME, demands), Some(CargoClassMask::TANKER));
+    }
+
+    #[test]
+    fn trucks_waiting_elsewhere_do_not_stop_growth() {
+        assert!(built(4, 2, SiteId(2), vec![short_demand("Gravel", Priority::Normal)]).is_some());
     }
 }

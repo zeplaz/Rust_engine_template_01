@@ -1,4 +1,5 @@
-//! An AI faction whose trucks wait for a bay extends its truck yard: the free sides the player's
+//! An AI faction whose trucks wait for a bay, or whose full yard keeps it from building the trucks
+//! its haulage wants, extends its truck yard: the free sides the player's
 //! yard card offers, queued through [`LotPlanQueue`]. The yard owner checks, bills and lays it.
 
 use bevy::prelude::*;
@@ -7,8 +8,10 @@ use super::FactionAiController;
 use crate::construction::lots::{free_yard_extensions, YardExtension};
 use crate::construction::site_staging::{site_bays, DepotYard, LotGround, LotPlanQueue, TruckLot, YardTier};
 use crate::economy::logistics::orders::{
-    LogisticsOrderSimRes, LogisticsOrderSiteId, LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OwnerId, SiteRole,
+    demand_vehicle_deficit, LogisticsOrderSimRes, LogisticsOrderSiteId, LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes,
+    OrderStatus, OwnerId, SiteId, SiteRole, WaitReason,
 };
+use crate::economy::logistics::orders::snapshot::OrderRow;
 use crate::systems::sim_control::SimStepClock;
 
 /// Sim steps (1 s) between two looks at the waiting trucks.
@@ -33,8 +36,17 @@ fn cost_per_bay(side: &YardExtension) -> u64 {
     units * 1000 / (side.extra_bays.max(1) as u64)
 }
 
-/// One extension per faction at a time: while trucks wait at a full depot yard and no lot of the
-/// faction is queued or being supplied, ask for the free side with the cheapest bays it can pay.
+/// Whether every road truck of `owner` has a job and there is work for more.
+fn wants_more_trucks(snap: &LogisticsOrdersSnapshot, owner: OwnerId) -> bool {
+    let all_busy = snap.vehicles.iter().filter(|v| v.owner == owner && !v.rail).all(|v| v.order.is_some());
+    let waits = |o: &OrderRow| {
+        o.owner == owner && o.status == OrderStatus::Waiting(WaitReason::NoVehicles)
+    };
+    all_busy && (snap.orders.iter().any(waits) || !demand_vehicle_deficit(snap, owner, None).is_empty())
+}
+
+/// One extension per faction at a time: while trucks wait at a full depot yard, or the faction wants
+/// trucks its full yard has no bay for, and no lot of it is queued or being supplied, ask for the free side with the cheapest bays it can pay.
 pub fn ai_extend_yard_for_waiting_trucks_system(
     sim: Option<Res<LogisticsOrderSimRes>>,
     snapshot: Option<Res<LogisticsOrdersSnapshotRes>>,
@@ -48,7 +60,7 @@ pub fn ai_extend_yard_for_waiting_trucks_system(
     let (Some(sim), Some(snapshot), Some(mut queue)) = (sim, snapshot, queue) else {
         return;
     };
-    if clock.steps < *next_check || sim.sim.waiting_fleets.is_empty() {
+    if clock.steps < *next_check {
         return;
     }
     *next_check = clock.steps + YARD_CHECK_STEPS;
@@ -59,17 +71,19 @@ pub fn ai_extend_yard_for_waiting_trucks_system(
             continue;
         }
         let owner = OwnerId(c.slot);
-        let side = sim
-            .sim
-            .waiting_fleets
-            .iter()
-            .filter(|(_, rows)| rows.iter().any(|w| w.owner == owner))
-            .find_map(|(home, _)| {
+        let awaited = |home: SiteId| sim.sim.waiting_fleets.get(&home).is_some_and(|rows| rows.iter().any(|w| w.owner == owner));
+        let wants_more = wants_more_trucks(&snapshot.0, owner);
+        let side = snapshot
+            .0
+            .sites_of(owner, SiteRole::Depot)
+            .map(|site| site.id)
+            .filter(|home| wants_more || awaited(*home))
+            .find_map(|home| {
                 let (_, yard, tier, _) =
-                    yards.iter().find(|(id, _, _, lot)| !lot && id.is_some_and(|id| id.0 == *home))?;
+                    yards.iter().find(|(id, _, _, lot)| !lot && id.is_some_and(|id| id.0 == home))?;
                 let lots = yards.iter().filter(|(.., lot)| *lot).map(|(_, y, ..)| y);
-                // A free bay means the trucks are on their way in.
-                if site_bays(yard, lots).len() > sim.sim.trucks_based_at(*home) {
+                // A free bay takes the next truck.
+                if site_bays(yard, lots).len() > sim.sim.trucks_based_at(home) {
                     return None;
                 }
                 free_yard_extensions(yard, c.slot, tier.copied().unwrap_or_default(), &ground, &queue)
@@ -87,7 +101,9 @@ pub fn ai_extend_yard_for_waiting_trucks_system(
 mod tests {
     use super::*;
     use crate::ai::faction::FactionDoctrine;
-    use crate::economy::logistics::orders::{CargoClassMask, SiteId};
+    use crate::economy::logistics::orders::model::{ConsumerKind, DemandHealth, Priority};
+    use crate::economy::logistics::orders::snapshot::DemandRow;
+    use crate::economy::logistics::orders::CargoClassMask;
 
     const HOME: SiteId = SiteId(1);
 
@@ -143,6 +159,41 @@ mod tests {
         app.world_mut().resource_mut::<SimStepClock>().steps += YARD_CHECK_STEPS;
         app.update();
         assert_eq!(pending(&app), [1], "one at a time");
+    }
+
+    #[test]
+    fn a_full_yard_with_work_for_more_trucks_is_extended() {
+        let (mut app, _) = app(10_000);
+        app.world_mut().resource_mut::<LogisticsOrderSimRes>().sim.waiting_fleets.clear();
+        app.update();
+        assert!(pending(&app).is_empty(), "nothing to carry");
+
+        let (site, cargo) = (SiteId(9), "Gravel".to_string());
+        app.world_mut().resource_mut::<LogisticsOrdersSnapshotRes>().0.demands.push(DemandRow {
+            site,
+            site_name: "Works".into(),
+            owner: OwnerId(1),
+            cargo,
+            unit: "t",
+            consumer: ConsumerKind::Construction,
+            on_hand: 0,
+            inbound: 0,
+            buffer_target: 10,
+            reorder_point: 5,
+            draw_rate_per_min: 10,
+            priority: Priority::Normal,
+            health: DemandHealth::Starving,
+            served_by: 1,
+            starved_ticks: 0,
+            unmet_ticks: 0,
+            shortfall_total: 0,
+            time_to_empty_ticks: None,
+            round_trip_ticks: None,
+            trucks_needed: Some(5),
+        });
+        app.world_mut().resource_mut::<SimStepClock>().steps += YARD_CHECK_STEPS;
+        app.update();
+        assert_eq!(pending(&app), [1]);
     }
 
     #[test]

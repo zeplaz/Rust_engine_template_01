@@ -1,7 +1,7 @@
 //! Yard section of the site card. A freight yard (RD-7): its trains (busy / idle / held at a
 //! signal), its stock of train materials and a "Build train" button (one order request; the order
 //! sim debits the materials or rejects). A depot's truck yard (TY-1): bays in use of its capacity,
-//! trucks waiting over capacity, its surface with a button to pave it, and a button per free side to
+//! trucks still waiting to arrive, a word when no bay is free for another, its surface with a button to pave it, and a button per free side to
 //! extend it (pointing at one shows the ground it takes). A road works drop-off yard: the lines it serves and what they
 //! still need. Presentation only.
 
@@ -14,7 +14,9 @@ use crate::construction::site_staging::{
     bill_text, boxes_touch, pave_bill, yard_box, DepotYard, LotPlan, LotPlanQueue, TruckLot, YardTier,
 };
 use crate::economy::logistics::orders::model::{CargoKind, OwnerId, SiteId};
-use crate::economy::logistics::orders::plugin::{LogisticsOrderRequest, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes};
+use crate::economy::logistics::orders::plugin::{
+    LogisticsOrderRequest, LogisticsOrderSimRes, LogisticsOrderSiteId, LogisticsOrdersSnapshotRes,
+};
 use crate::economy::logistics::orders::sim::LogisticsOrderCommand;
 use crate::economy::logistics::orders::snapshot::{LogisticsOrdersSnapshot, SiteRole};
 use crate::economy::shortage_hint::shortage_lines;
@@ -103,6 +105,7 @@ pub struct YardIds<'w, 's> {
     catalog: Option<Res<'w, BuildingDefinitionRegistry>>,
     plans: Option<Res<'w, LotPlanQueue>>,
     extensions: Option<Res<'w, YardExtensions>>,
+    orders: Option<Res<'w, LogisticsOrderSimRes>>,
 }
 
 /// What the player may order for the focused yard: nothing for another side's.
@@ -252,9 +255,26 @@ fn focused_yard(focus: &HudLogisticsFocus, ids: &YardIds, snap: &LogisticsOrders
     }
 }
 
-/// Truck yard readout: bays in use of capacity, trucks waiting over it, trucks out on the road.
+/// The yard's trucks against its bays: `based` trucks belong here (parked or on the road) and
+/// `waiting` have not arrived. The depot builds no truck once they fill the bays.
 #[must_use]
-pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, capacity: usize) -> String {
+pub fn yard_fleet_lines(based: usize, waiting: u32, capacity: usize) -> String {
+    let claimed = based + waiting as usize;
+    let mut text = format!("Trucks of this yard: {based}, bays: {capacity}");
+    if waiting > 0 {
+        text += &format!("\nWaiting outside for a bay: {waiting}");
+    }
+    if claimed >= capacity {
+        text += "\nNo bay is free, so no more trucks are built here.\nExtend the yard or lay a truck lot against it for room.";
+    } else {
+        text += &format!("\nBays free for more trucks: {}", capacity - claimed);
+    }
+    text
+}
+
+/// Truck yard readout: the fleet against the bays, trucks parked and out on the road, storage.
+#[must_use]
+pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, fleet: &str) -> String {
     let road = || snap.vehicles.iter().filter(|v| !v.rail);
     let parked = road().filter(|v| v.at == depot && matches!(v.phase, "idle" | "loading" | "unloading")).count();
     let out = road().filter(|v| (v.from == depot || v.to == depot) && !matches!(v.phase, "idle" | "loading" | "unloading")).count();
@@ -268,12 +288,8 @@ pub fn truck_yard_lines(snap: &LogisticsOrdersSnapshot, depot: SiteId, capacity:
         format!("Storage ({} kinds):\n{}", stock.len(), rows.join("\n"))
     };
     format!(
-        "Yard of: {}\nBays: {} / {} in use ({} free)\nWaiting for a bay: {}\nTrucks out on the road: {}\n{}",
+        "Yard of: {}\n{fleet}\nStanding in the yard now: {parked}\nOut on the road: {}\n{}",
         site.map_or("?", |s| s.name.as_str()),
-        parked.min(capacity),
-        capacity,
-        capacity.saturating_sub(parked),
-        parked.saturating_sub(capacity),
         out,
         stored
     )
@@ -362,9 +378,13 @@ pub fn sync_yard_card_section_system(
         YardKind::Freight => yard_lines(&snapshot.0, yard),
         YardKind::Trucks { capacity } => {
             let tier = focus.tracked_entity.and_then(|e| ids.ids.get(e).ok()?.3.copied()).unwrap_or_default();
+            let (based, waiting) = ids
+                .orders
+                .as_deref()
+                .map_or((0, 0), |o| (o.sim.trucks_based_at(yard), o.sim.trucks_waiting_at(yard)));
             format!(
                 "{}\n{}{extend_line}",
-                truck_yard_lines(&snapshot.0, yard, capacity),
+                truck_yard_lines(&snapshot.0, yard, &yard_fleet_lines(based, waiting, capacity)),
                 surface_lines(tier, &offer, ids.works.as_deref())
             )
         }
@@ -508,6 +528,17 @@ mod tests {
         let text = works_yard_lines(&book, yard, &snap, SiteId(1), Some(&catalog));
         assert!(text.contains("any Gravel left: 60 t missing"), "{text}");
         assert!(text.contains("Aggregate quarry / mine"), "{text}");
+    }
+
+    #[test]
+    fn the_card_says_when_a_full_yard_stops_new_trucks() {
+        let full = yard_fleet_lines(63, 0, 26);
+        assert!(full.contains("Trucks of this yard: 63, bays: 26"), "{full}");
+        assert!(full.contains("no more trucks are built here") && full.contains("Extend the yard"), "{full}");
+        let waiting = yard_fleet_lines(20, 6, 26);
+        assert!(waiting.contains("Waiting outside for a bay: 6") && waiting.contains("No bay is free"), "{waiting}");
+        let room = yard_fleet_lines(20, 0, 26);
+        assert!(room.contains("Bays free for more trucks: 6") && !room.contains("No bay"), "{room}");
     }
 
     #[test]
