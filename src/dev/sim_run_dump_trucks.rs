@@ -3,18 +3,20 @@
 //! that stands still while it "has a speed" can be charted (`tools/sim_review/chart_trucks.py`).
 //! Presentation domain only: reads truck proxies and the order sim, writes its own series.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use bevy::prelude::*;
 use serde_json::{json, Value};
 
+use crate::ai::faction::truck_yard::ai_extend_yard_for_waiting_trucks_system;
 use crate::construction::site_staging::{
     ai_extend_full_yards_system, lay_lot_plans_system, site_bays, DepotYard, LotPlan, LotPlanQueue, TruckLot,
 };
 use crate::dev::sim_run_dump::{SimDumpArm, SimRunDump};
 use crate::economy::logistics::orders::plugin::LogisticsOrderSimRes;
-use crate::economy::logistics::orders::model::VehiclePhase;
-use crate::economy::logistics::orders::{FactionSlot, LogisticsSiteRegistry};
+use crate::economy::logistics::orders::model::{Vehicle, VehiclePhase};
+use crate::economy::logistics::orders::suffix::SuffixFailure;
+use crate::economy::logistics::orders::{FactionSlot, LogisticsOrderSim, LogisticsSiteRegistry};
 use crate::entities::components::Waypoints;
 use crate::presentation::{InDepotShed, TruckPresentation};
 use crate::systems::navigation::{polyline_length, TruckMotionLeg};
@@ -235,6 +237,8 @@ struct YardOccupancy {
     bays: usize,
     parked: u32,
     hidden: u32,
+    /// Trucks still waiting for a bay here.
+    waiting: u32,
     parked_max: u32,
     hidden_max: u32,
 }
@@ -270,11 +274,11 @@ fn sample_yard_occupancy(
     }
     book.last_tick = Some(clock.steps);
     for y in book.by_yard.values_mut() {
-        (y.parked, y.hidden) = (0, 0);
+        (y.parked, y.hidden, y.waiting) = (0, 0, 0);
     }
     let tm = TILE_METRES_GAMEPLAY.max(1e-3);
     let mut bays: BTreeMap<u64, Vec<Vec2>> = BTreeMap::new();
-    for entity in registry.entity_of.values() {
+    for (site, entity) in &registry.entity_of {
         let Ok((yard, slot)) = yards.get(*entity) else {
             continue;
         };
@@ -283,6 +287,7 @@ fn sample_yard_occupancy(
         y.row = [yard.lo.x, yard.lo.y, yard.hi.x, yard.hi.y];
         y.owner = slot.map_or(0, |s| s.0);
         y.bays = all.len();
+        y.waiting = sim.sim.trucks_waiting_at(*site);
         bays.insert(entity.to_bits(), all);
     }
     for (p, tf, in_shed) in &trucks {
@@ -322,9 +327,92 @@ pub fn dump_yard_occupancy_section(arm: Res<SimDumpArm>, book: Res<YardOccupancy
             .values()
             .map(|y| json!({
                 "lo": [y.row[0], y.row[1]], "hi": [y.row[2], y.row[3]], "owner": y.owner, "bays": y.bays,
-                "parked": y.parked, "hidden": y.hidden, "parked_max": y.parked_max, "hidden_max": y.hidden_max,
+                "parked": y.parked, "hidden": y.hidden, "waiting": y.waiting, "parked_max": y.parked_max, "hidden_max": y.hidden_max,
             }))
             .collect::<Vec<_>>()),
+    );
+}
+
+/// Why a road truck stands, in the order sim's own words; `None` while it is not standing. An
+/// order's reason is published per order, so an idle truck gets one only when every open order it
+/// could carry reads the same.
+fn standing_reason(sim: &LogisticsOrderSim, v: &Vehicle) -> Option<String> {
+    if let Some(damage) = sim.truck_damage.get(&v.id).filter(|d| d.stopped()) {
+        return Some(damage.label().into());
+    }
+    if let Some(trip) = v.road_trip.as_ref().filter(|t| t.is_held()) {
+        return Some(format!("held: {}", trip.hold_reason.map_or("waiting for a route", |r| r.label())));
+    }
+    if v.unknown_legacy_held {
+        return Some(format!("held: {}", SuffixFailure::UnknownProvenance.label()));
+    }
+    if !matches!(v.phase, VehiclePhase::Idle) {
+        return None;
+    }
+    let mut open = sim.orders.values().filter(|o| o.owner == v.owner && o.status.accepts_trips()).peekable();
+    if open.peek().is_none() {
+        return Some("no open order".into());
+    }
+    let labels: BTreeSet<String> =
+        open.filter(|o| v.class_mask.accepts(o.cargo.class())).map(|o| o.status.label()).collect();
+    Some(match labels.len() {
+        0 => "cargo class does not fit".into(),
+        1 => labels.into_iter().collect(),
+        _ => "open orders disagree".into(),
+    })
+}
+
+/// One faction's road trucks now.
+#[derive(Debug, Default)]
+struct FactionStanding {
+    trucks: u32,
+    waiting_for_bay: u32,
+    standing: BTreeMap<String, u32>,
+    open_orders: BTreeMap<String, u32>,
+}
+
+fn faction_standing(sim: &LogisticsOrderSim) -> BTreeMap<u8, FactionStanding> {
+    let mut out: BTreeMap<u8, FactionStanding> = BTreeMap::new();
+    for v in sim.vehicles.values().filter(|v| !v.mode.is_rail()) {
+        let f = out.entry(v.owner.0).or_default();
+        f.trucks += 1;
+        if let Some(reason) = standing_reason(sim, v) {
+            *f.standing.entry(reason).or_default() += 1;
+        }
+    }
+    for w in sim.waiting_fleets.values().flatten() {
+        out.entry(w.owner.0).or_default().waiting_for_bay += w.count;
+    }
+    for o in sim.orders.values().filter(|o| o.status.accepts_trips()) {
+        if let Some(f) = out.get_mut(&o.owner.0) {
+            *f.open_orders.entry(o.status.label()).or_default() += 1;
+        }
+    }
+    out
+}
+
+/// Writes the `truck_standing` section (TY-4): per faction, why its trucks stand now.
+pub fn dump_truck_standing_section(arm: Res<SimDumpArm>, sim: Option<Res<LogisticsOrderSimRes>>, mut dump: ResMut<SimRunDump>) {
+    if !arm.due {
+        return;
+    }
+    let Some(sim) = sim else {
+        return;
+    };
+    dump.put_value(
+        "truck_standing",
+        Value::Object(
+            faction_standing(&sim.sim)
+                .into_iter()
+                .map(|(slot, f)| {
+                    let row = json!({
+                        "trucks": f.trucks, "waiting_for_bay": f.waiting_for_bay,
+                        "standing": f.standing, "open_orders": f.open_orders,
+                    });
+                    (slot.to_string(), row)
+                })
+                .collect(),
+        ),
     );
 }
 
@@ -451,7 +539,10 @@ impl Plugin for TruckTrackDumpPlugin {
             .add_systems(Last, (sample_truck_track, sample_truck_activity, sample_yard_occupancy, sample_truck_flicker))
             .add_systems(
                 Update,
-                sample_ai_lot_requests.after(ai_extend_full_yards_system).before(lay_lot_plans_system),
+                sample_ai_lot_requests
+                    .after(ai_extend_full_yards_system)
+                    .after(ai_extend_yard_for_waiting_trucks_system)
+                    .before(lay_lot_plans_system),
             );
     }
 }
@@ -479,6 +570,44 @@ mod tests {
         let bays = [Vec2::new(3.0, 4.5)];
         assert!(in_bay(Vec2::new(3.0, 4.5), &bays));
         assert!(!in_bay(Vec2::new(3.4, 4.5), &bays));
+    }
+
+    #[test]
+    fn standing_trucks_are_counted_by_the_order_sims_own_reason() {
+        use crate::economy::logistics::orders::{
+            CargoClassMask, CargoKind, LogisticsOrderCommand, OrderStatus, OwnerId, Priority, SiteId, TruckDamage,
+            WaitReason,
+        };
+        let (home, sink, owner) = (SiteId(1), SiteId(2), OwnerId(1));
+        let mut sim = LogisticsOrderSim::default();
+        sim.sites.insert(home, "HQ".into());
+        sim.sites.insert(sink, "Site".into());
+        sim.expect_fleet(owner, home, &[(CargoClassMask::BULK, 10, 12.0, 2), (CargoClassMask::TANKER, 10, 12.0, 2)]);
+        for _ in 0..3 {
+            assert!(sim.admit_waiting_truck(home));
+        }
+        let broken = *sim.vehicles.keys().next().expect("truck");
+        sim.truck_damage.insert(broken, TruckDamage { engine: true, ..Default::default() });
+        let count = |sim: &LogisticsOrderSim, reason: &str| faction_standing(sim)[&1].standing.get(reason).copied();
+
+        assert_eq!(count(&sim, "no open order"), Some(2));
+        assert_eq!(count(&sim, "stopped: engine destroyed"), Some(1));
+        assert_eq!(faction_standing(&sim)[&1].waiting_for_bay, 1);
+
+        sim.apply(LogisticsOrderCommand::CreateStandingLine {
+            owner,
+            source: home,
+            sink,
+            cargo: CargoKind::new("Gravel"),
+            priority: Priority::Normal,
+            vehicle_cap: None,
+        });
+        for o in sim.orders.values_mut() {
+            o.status = OrderStatus::Waiting(WaitReason::SourceEmpty);
+        }
+        assert_eq!(count(&sim, "waiting: source empty"), Some(1));
+        assert_eq!(count(&sim, "cargo class does not fit"), Some(1));
+        assert_eq!(faction_standing(&sim)[&1].open_orders.get("waiting: source empty"), Some(&1));
     }
 
     #[test]

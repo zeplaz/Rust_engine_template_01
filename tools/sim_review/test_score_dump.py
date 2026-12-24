@@ -92,6 +92,20 @@ class DashboardHtmlTests(unittest.TestCase):
         self.assertNotIn("0.0", hitch)
         self.assertIn("<td>unavailable</td>", hitch)
 
+    def test_trucks_and_yards_are_listed_and_old_dumps_still_render(self):
+        page = self.page(
+            yard_occupancy=[{"owner": 1, "bays": 26, "parked": 15, "hidden": 0, "waiting": 7}],
+            truck_standing={"1": {"trucks": 9, "waiting_for_bay": 7,
+                                  "standing": {"waiting: source empty": 4}, "open_orders": {}}},
+            ai_lot_requests={"total": 1, "rows": [{"tick": 450, "owner": 1, "lo": [2, 3], "hi": [4, 5]}]},
+        )
+        for text in ("<td>26</td><td>15</td><td>0</td><td>7</td>", "waiting: source empty: 4",
+                     "<td>450</td><td>1</td><td>[2, 3] to [4, 5]</td>"):
+            self.assertIn(text, page)
+        old = self.page()
+        for text in ("Yards unavailable", "Standing trucks unavailable", "AI yard requests unavailable"):
+            self.assertIn(text, old)
+
     def test_older_window_snapshot_without_counters_still_renders(self):
         frame = {"frame": 7, "wall_ms": 1200.0}
         html = _perf_section({"samples": 5, "performance_windows": {

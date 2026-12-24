@@ -507,6 +507,7 @@ impl Plugin for SimRunDumpPlugin {
                         super::sim_run_dump_roads::dump_ai_road_actions_section,
                         super::sim_run_dump_trucks::dump_truck_activity_section,
                         super::sim_run_dump_trucks::dump_yard_occupancy_section,
+                        super::sim_run_dump_trucks::dump_truck_standing_section,
                         super::sim_run_dump_trucks::dump_ai_lot_requests_section,
                         super::sim_run_dump_trucks::dump_truck_flicker_section,
                     )

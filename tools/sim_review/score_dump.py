@@ -545,6 +545,46 @@ def _kv(title: str, d: dict | None, key: str = "") -> str:
     return f"<div class='sec'><h3>{title}</h3><table class='kv'>{rows}</table></div>"
 
 
+def _trucks_section(dump: dict) -> str:
+    """Yard bays in use, why trucks stand, and AI yard requests. Counts only."""
+    yards, standing, asked = (dump.get(k) for k in ("yard_occupancy", "truck_standing", "ai_lot_requests"))
+    out = ["<h2 id='trucks'>trucks and yards</h2>"]
+    if yards is None:
+        out.append("<p><em>Yards unavailable: not in this dump.</em></p>")
+    else:
+        cols = ("owner", "bays", "parked", "hidden", "waiting", "parked_max", "hidden_max")
+        rows = "".join(
+            "<tr>" + "".join(f"<td>{_shown(y.get(c))}</td>" for c in cols) + "</tr>" for y in yards
+        ) or f"<tr><td colspan='{len(cols)}'><em>no yard recorded</em></td></tr>"
+        out.append(_scroll("<table>" + _head("slot", "bays", "parked", "hidden in shed", "waiting for a bay",
+                                             "most parked", "most hidden") + rows + "</table>", "Truck yards"))
+    if standing is None:
+        out.append("<p><em>Standing trucks unavailable: not in this dump.</em></p>")
+    else:
+        def counts(d: dict | None) -> str:
+            return "; ".join(f"{escape(str(k))}: {_shown(v)}" for k, v in (d or {}).items()) or "none"
+        rows = "".join(
+            f"<tr><th scope='row'>slot {escape(str(slot))}</th><td>{_shown(f.get('trucks'))}</td>"
+            f"<td>{_shown(f.get('waiting_for_bay'))}</td><td>{counts(f.get('standing'))}</td>"
+            f"<td>{counts(f.get('open_orders'))}</td></tr>"
+            for slot, f in standing.items()
+        ) or "<tr><td colspan='5'><em>no truck recorded</em></td></tr>"
+        out.append(_scroll("<table>" + _head("slot", "road trucks", "waiting for a bay", "standing, by reason",
+                                             "open orders, by status") + rows + "</table>", "Standing trucks"))
+    if asked is None:
+        out.append("<p><em>AI yard requests unavailable: not in this dump.</em></p>")
+    else:
+        rows = "".join(
+            f"<tr><td>{_shown(r.get('tick'))}</td><td>{_shown(r.get('owner'))}</td>"
+            f"<td>{escape(str(r.get('lo')))} to {escape(str(r.get('hi')))}</td></tr>"
+            for r in asked.get("rows") or []
+        ) or "<tr><td colspan='3'><em>no request recorded</em></td></tr>"
+        out.append(f"<p>AI yard requests in total: {_shown(asked.get('total'))}</p>"
+                   + _scroll("<table>" + _head("simulation step", "slot", "tiles") + rows + "</table>",
+                             "AI yard requests"))
+    return "".join(out)
+
+
 def _sections(dump: dict | None) -> str:
     if not dump:
         return ""
@@ -580,6 +620,7 @@ def _sections(dump: dict | None) -> str:
             + ai_rows + "</table>", "AI factions") + "</div>"
     )
     out.append("</div>")
+    out.append(_trucks_section(dump))
     out.append(_quadrants_story(dump))
     out.append(_perf_section(dump.get("perf") or {}))
     hist = dump.get("history") or []
