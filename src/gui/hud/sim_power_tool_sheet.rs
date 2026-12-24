@@ -23,11 +23,21 @@ pub const POWER_TOOL_SHEET_BLOCK_H_PX: f32 = 260.0;
 #[derive(Resource, Debug, Clone, Default)]
 pub struct SimPowerToolSheetState {
     pub open: bool,
+    /// The build library is open over this sheet.
+    covered: bool,
 }
 
 impl SimPowerToolSheetState {
     pub fn sync_from_tool(&mut self, tool: &ActiveBuildTool) {
-        self.open = matches!(tool.tool, BuildTool::PowerLine(_));
+        self.open = !self.covered && matches!(tool.tool, BuildTool::PowerLine(_));
+    }
+
+    /// Set by the library window so only one of the two is on screen.
+    pub fn cover(&mut self, covered: bool) {
+        self.covered = covered;
+        if covered {
+            self.open = false;
+        }
     }
 
     pub fn close(&mut self) {
@@ -64,4 +74,21 @@ pub fn sim_power_tool_sheet_icons_wired() -> bool {
         && crate::gui::hud::power_hud_icon_atlas::power_hud_bevy_draw_path_wired()
         && PowerHudIconId::for_voltage(VoltageClass::Medium) == PowerHudIconId::VoltageMedium
         && PowerHudIconId::for_routing_mode(PowerLineRoutingMode::Curved) == PowerHudIconId::RouteCurved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covered_power_sheet_stays_closed_until_the_library_leaves() {
+        let tool = ActiveBuildTool { tool: BuildTool::PowerLine(VoltageClass::Medium), ..Default::default() };
+        let mut sheet = SimPowerToolSheetState::default();
+        sheet.cover(true);
+        sheet.sync_from_tool(&tool);
+        assert!(!sheet.open);
+        sheet.cover(false);
+        sheet.sync_from_tool(&tool);
+        assert!(sheet.open);
+    }
 }

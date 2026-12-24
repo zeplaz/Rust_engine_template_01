@@ -10,10 +10,12 @@
 use bevy::prelude::*;
 
 use crate::construction::CorridorNetwork;
+use crate::gui::construction_growth_inspector::{GrowthLensState, GrowthUsage};
 use crate::gui::hud::minimap_bevy_interaction::minimap_sample_uv;
 use crate::gui::minimap_viewport_frame::world_tile_to_minimap_screen;
 use crate::gui::{MapViewInstances, MinimapShellState};
 use crate::render::minimap_compositor::{MinimapCompositorState, MinimapRenderTargetRegistry};
+use crate::strategic::settlement::{ring_bounds, DevelopmentPressureBook, DistrictBook};
 use crate::terrain::generation::world_generator_enhanced::WorldGenParams;
 
 /// Parent node of the marker pool (full image rect).
@@ -41,6 +43,8 @@ pub enum MinimapMarkerKind {
     AirRadar { ew: bool },
     /// AD-11 air layer — live track point.
     AirTrack,
+    /// District growth pressure band; `level` 0..=255 sets the strength.
+    Pressure { usage: GrowthUsage, level: u8 },
 }
 
 /// One marker in world tiles: a line `a → b` (roads, rail) or a box from `a` of size `b - a`
@@ -60,17 +64,24 @@ pub struct MinimapMarkers(pub Vec<MinimapMarker>);
 #[derive(Resource, Debug, Default, Clone, PartialEq)]
 pub struct MinimapAirMarkers(pub Vec<MinimapMarker>);
 
+/// Growth pressure bands, drawn under roads and sites.
+#[derive(Resource, Debug, Default, Clone, PartialEq)]
+pub struct MinimapPressureMarkers(pub Vec<MinimapMarker>);
+
 pub struct MinimapMarkersPlugin;
 
 impl Plugin for MinimapMarkersPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MinimapMarkers>()
             .init_resource::<MinimapAirMarkers>()
+            .init_resource::<MinimapPressureMarkers>()
+            .init_resource::<GrowthLensState>()
             .add_systems(
                 Update,
                 (
                     collect_minimap_markers_system,
                     collect_minimap_air_markers_system,
+                    collect_minimap_pressure_markers_system,
                 )
                     .run_if(in_state(crate::engine::states::BaseState::Simulation)),
             );
@@ -136,13 +147,10 @@ pub fn collect_minimap_air_markers_system(
     mut out: ResMut<MinimapAirMarkers>,
 ) {
     let air_on = lenses.as_deref().is_some_and(|l| l.minimap_air || l.coverage);
-    if !air_on {
+    let Some(pic) = air.as_deref().filter(|_| air_on) else {
         if !out.0.is_empty() {
             out.0.clear();
         }
-        return;
-    }
-    let Some(pic) = air.as_deref() else {
         return;
     };
     let tm = crate::terrain::world_scale_contract::TILE_METRES_GAMEPLAY.max(1e-3);
@@ -167,6 +175,59 @@ pub fn collect_minimap_air_markers_system(
     }
 }
 
+/// One band per switched-on pressure and district. Each district is split into three columns so
+/// combined layers sit side by side instead of mixing colours.
+pub fn collect_minimap_pressure_markers_system(
+    lens: Res<GrowthLensState>,
+    districts: Option<Res<DistrictBook>>,
+    pressure: Option<Res<DevelopmentPressureBook>>,
+    mut out: ResMut<MinimapPressureMarkers>,
+) {
+    let mut m = Vec::new();
+    if let (Some(districts), Some(pressure)) = (districts, pressure) {
+        let mut ids: Vec<_> = districts.districts.keys().collect();
+        ids.sort_by(|a, b| a.0.cmp(&b.0));
+        for id in ids {
+            let (Some(district), Some(p)) = (districts.districts.get(id), pressure.by_district.get(id)) else {
+                continue;
+            };
+            let rect = Some(&district.ring)
+                .filter(|ring| ring.len() >= 3)
+                .and_then(|ring| ring_bounds(ring))
+                .unwrap_or(district.tile_rect);
+            let (min, max) = (rect.min.as_vec2(), rect.max.as_vec2());
+            let third = (max.x - min.x) / 3.0;
+            for (column, usage) in GrowthUsage::ALL.into_iter().enumerate() {
+                if !lens.shows(usage) {
+                    continue;
+                }
+                let value = match usage {
+                    GrowthUsage::Homes => p.residential,
+                    GrowthUsage::Shops => p.commercial,
+                    GrowthUsage::Industry => p.industrial,
+                };
+                let a = Vec2::new(min.x + third * column as f32, min.y);
+                let level = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+                m.push(MinimapMarker {
+                    kind: MinimapMarkerKind::Pressure { usage, level },
+                    a,
+                    b: Vec2::new(a.x + third, max.y),
+                });
+            }
+        }
+    }
+    if out.0 != m {
+        out.0 = m;
+    }
+}
+
+/// Trim an area marker to the shown world rect, so a district that runs past the view still draws.
+fn clip_area_marker(mk: &MinimapMarker, shown: Rect) -> Option<MinimapMarker> {
+    let a = mk.a.max(shown.min);
+    let b = mk.b.min(shown.max);
+    (a.x < b.x && a.y < b.y).then_some(MinimapMarker { kind: mk.kind, a, b })
+}
+
 /// Pixel box (left, top, width, height, rotation) of one marker in image-local px, or `None` when
 /// it is off the shown part of the map.
 fn marker_box(mk: &MinimapMarker, to_px: &impl Fn(Vec2) -> Option<Vec2>, px_per_tile: f32) -> Option<(Vec2, Vec2, f32)> {
@@ -182,7 +243,7 @@ fn marker_box(mk: &MinimapMarker, to_px: &impl Fn(Vec2) -> Option<Vec2>, px_per_
             let mid = (a + b) * 0.5;
             Some((mid - Vec2::new(len * 0.5, thick * 0.5), Vec2::new(len, thick), d.y.atan2(d.x)))
         }
-        MinimapMarkerKind::Site { .. } => {
+        MinimapMarkerKind::Site { .. } | MinimapMarkerKind::Pressure { .. } => {
             let (a, b) = (to_px(mk.a)?, to_px(mk.b)?);
             let lo = a.min(b);
             let size = (a.max(b) - lo).max(Vec2::splat(3.0));
@@ -219,6 +280,15 @@ fn marker_colour(kind: MinimapMarkerKind) -> Color {
         MinimapMarkerKind::AirRadar { ew: true } => Color::srgba(0.20, 0.75, 0.95, 0.22),
         MinimapMarkerKind::AirRadar { ew: false } => Color::srgba(0.35, 0.95, 0.45, 0.28),
         MinimapMarkerKind::AirTrack => Color::srgb(1.0, 0.35, 0.20),
+        MinimapMarkerKind::Pressure { usage, level } => {
+            // Translucent even at full pressure so the painted streets show through.
+            let alpha = 0.12 + 0.43 * f32::from(level) / 255.0;
+            match usage {
+                GrowthUsage::Homes => Color::srgba(0.30, 0.85, 0.35, alpha),
+                GrowthUsage::Shops => Color::srgba(0.30, 0.55, 1.0, alpha),
+                GrowthUsage::Industry => Color::srgba(1.0, 0.65, 0.10, alpha),
+            }
+        }
     }
 }
 
@@ -228,7 +298,7 @@ fn marker_colour(kind: MinimapMarkerKind) -> Color {
 pub fn sync_minimap_marker_nodes_system(
     mut commands: Commands,
     markers: Res<MinimapMarkers>,
-    air_markers: Res<MinimapAirMarkers>,
+    overlays: (Res<MinimapAirMarkers>, Res<MinimapPressureMarkers>),
     shell: Res<MinimapShellState>,
     map_views: Res<MapViewInstances>,
     view: (Res<MinimapRenderTargetRegistry>, Res<MinimapCompositorState>, Res<WorldGenParams>),
@@ -236,6 +306,7 @@ pub fn sync_minimap_marker_nodes_system(
     mut nodes: Query<(&mut Node, &mut BackgroundColor, &mut Visibility, &mut UiTransform), With<MinimapMarkerNode>>,
 ) {
     let (registry, compositor, params) = view;
+    let (air_markers, pressure_markers) = overlays;
     let Ok((layer_e, children)) = layer.single() else {
         return;
     };
@@ -256,9 +327,12 @@ pub fn sync_minimap_marker_nodes_system(
         inside.then(|| world_tile_to_minimap_screen(w, ww, wh, image_rect, uv) - image_rect.min)
     };
     let px_per_tile = image_rect.width() / (uv.width().max(1e-6) * ww);
-    let boxes: Vec<_> = markers
-        .0
+    // Inset a hair so a clipped corner still passes the inclusive `uv.contains` after rounding.
+    let shown = Rect::from_corners(uv.min * Vec2::new(ww, wh), uv.max * Vec2::new(ww, wh)).inflate(-0.01);
+    let bands: Vec<_> = pressure_markers.0.iter().filter_map(|mk| clip_area_marker(mk, shown)).collect();
+    let boxes: Vec<_> = bands
         .iter()
+        .chain(markers.0.iter())
         .chain(air_markers.0.iter())
         .filter_map(|mk| marker_box(mk, &to_px, px_per_tile).map(|b| (b, marker_colour(mk.kind))))
         .take(MARKER_POOL_CAP)
@@ -316,6 +390,87 @@ mod tests {
         assert!((size.x - (800.0_f32).sqrt()).abs() < 1e-3, "{size:?}");
         assert!((rot - std::f32::consts::FRAC_PI_4).abs() < 1e-4, "{rot}");
         assert!(((lo + size * 0.5) - Vec2::new(10.0, 10.0)).length() < 1e-3, "centred on the midpoint");
+    }
+
+    #[test]
+    fn an_empty_world_has_no_markers() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<MinimapMarkers>()
+            .init_resource::<MinimapAirMarkers>()
+            .insert_resource(super::super::air_defense_hud::AirLensState { minimap_air: true, ..Default::default() })
+            .add_systems(Update, (collect_minimap_markers_system, collect_minimap_air_markers_system));
+        app.update();
+        assert!(app.world().resource::<MinimapMarkers>().0.is_empty());
+        assert!(app.world().resource::<MinimapAirMarkers>().0.is_empty());
+    }
+
+    #[test]
+    fn air_markers_go_when_the_air_picture_does() {
+        let mut app = App::new();
+        app.insert_resource(super::super::air_defense_hud::AirLensState { minimap_air: true, ..Default::default() })
+            .insert_resource(MinimapAirMarkers(vec![MinimapMarker {
+                kind: MinimapMarkerKind::AirTrack,
+                a: Vec2::ONE,
+                b: Vec2::ONE,
+            }]))
+            .add_systems(Update, collect_minimap_air_markers_system);
+        app.update();
+        assert!(app.world().resource::<MinimapAirMarkers>().0.is_empty());
+    }
+
+    #[test]
+    fn pressure_bands_follow_the_switches_and_reset() {
+        use crate::strategic::settlement::{DevelopmentPressure, DistrictId, DistrictRecord, TownId, ZoningClass};
+        let id = DistrictId("d".into());
+        let mut districts = DistrictBook::default();
+        districts.districts.insert(
+            id.clone(),
+            DistrictRecord {
+                id: id.clone(),
+                town_id: TownId("t".into()),
+                name: "d".into(),
+                tile_rect: IRect::from_corners(IVec2::ZERO, IVec2::new(30, 30)),
+                zoning_default: ZoningClass::Residential,
+                ring: Vec::new(),
+                style_rules: Default::default(),
+                site_ids: Vec::new(),
+            },
+        );
+        let mut pressure = DevelopmentPressureBook::default();
+        pressure.by_district.insert(id, DevelopmentPressure { residential: 1.0, commercial: 0.5, industrial: 0.0 });
+        let mut app = App::new();
+        app.insert_resource(districts)
+            .insert_resource(pressure)
+            .init_resource::<GrowthLensState>()
+            .init_resource::<MinimapPressureMarkers>()
+            .add_systems(Update, collect_minimap_pressure_markers_system);
+        app.update();
+        assert!(app.world().resource::<MinimapPressureMarkers>().0.is_empty());
+
+        app.world_mut().resource_mut::<GrowthLensState>().industry = true;
+        app.update();
+        let alone = app.world().resource::<MinimapPressureMarkers>().0.clone();
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].a, Vec2::new(20.0, 0.0));
+
+        app.world_mut().resource_mut::<GrowthLensState>().homes = true;
+        app.update();
+        assert_eq!(app.world().resource::<MinimapPressureMarkers>().0.len(), 2);
+
+        *app.world_mut().resource_mut::<GrowthLensState>() = GrowthLensState::default();
+        app.update();
+        assert!(app.world().resource::<MinimapPressureMarkers>().0.is_empty());
+    }
+
+    #[test]
+    fn district_past_the_view_edge_is_trimmed_not_dropped() {
+        let kind = MinimapMarkerKind::Pressure { usage: GrowthUsage::Homes, level: 255 };
+        let mk = MinimapMarker { kind, a: Vec2::splat(-10.0), b: Vec2::splat(10.0) };
+        let shown = Rect::from_corners(Vec2::ZERO, Vec2::splat(100.0));
+        let cut = clip_area_marker(&mk, shown).expect("overlaps");
+        assert_eq!((cut.a, cut.b), (Vec2::ZERO, Vec2::splat(10.0)));
+        assert!(clip_area_marker(&mk, Rect::from_corners(Vec2::splat(20.0), Vec2::splat(30.0))).is_none());
     }
 
     #[test]

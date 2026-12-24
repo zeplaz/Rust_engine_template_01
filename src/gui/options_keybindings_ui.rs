@@ -104,6 +104,7 @@ impl Plugin for KeybindingsOptionsPlugin {
             .init_resource::<KeybindingsUiState>()
             .add_plugins(super::options_street_lights_ui::StreetLightOptionsPlugin)
             .add_plugins(super::options_day_length_ui::DayLengthOptionsPlugin)
+            .add_plugins(super::options_reduced_motion_ui::ReducedMotionOptionsPlugin)
             .add_systems(
                 Update,
                 (

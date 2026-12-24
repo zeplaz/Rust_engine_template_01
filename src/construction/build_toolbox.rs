@@ -21,9 +21,13 @@ use super::build_tool_authority::{
     ActiveBuildTool, BuildTool, DefenseKind, RailType, RoadTier,
 };
 use super::building_definitions::menu_rows::{
-    affordability, intent_detail_lines, player_depot_stock, MenuItem, MenuRow,
+    affordability, intent_detail_lines, player_depot_stock, MenuItem, MenuPick, MenuRow,
 };
 use super::building_definitions::BuildingDefinitionRegistry;
+use super::library_taxonomy::{
+    publish_building_library, BuildingLibrary, LibraryEntry, LibraryTaxonomy, LibraryVisibility,
+    LIBRARY_TAXONOMY_RON,
+};
 use super::commercial_menu::draw_commercial_submenu;
 use super::industrial_menu::draw_industrial_submenu;
 use super::mock_shapes_menu::draw_mock_shapes_submenu;
@@ -94,6 +98,8 @@ impl BuildToolboxAction {
 #[derive(Resource, Default)]
 struct ToolboxMenuCache {
     items: Vec<MenuItem>,
+    /// Parallel to `items`: the role is locked (missing research).
+    locked: Vec<bool>,
     built_for: Option<BuildToolboxAction>,
 }
 
@@ -121,24 +127,71 @@ fn open_category(tool: &ActiveBuildTool) -> Option<BuildToolboxAction> {
 fn category_rows(
     category: BuildToolboxAction,
     registry: &BuildingDefinitionRegistry,
+    library: &BuildingLibrary,
 ) -> Vec<MenuRow> {
-    match category {
-        BuildToolboxAction::ZoneResidential => draw_residential_submenu(registry),
-        BuildToolboxAction::Commercial => draw_commercial_submenu(registry),
-        BuildToolboxAction::Industrial => {
-            // The editor has no Logistics or Defense tab yet (CAT-3 moves both menus onto
-            // `BuildingLibrary`); list those declared roles under Industrial meanwhile.
-            use super::build_tool_authority::BuildingArchetypeId;
-            use super::building_definitions::menu_rows::category_section;
-            let mut rows = draw_industrial_submenu(registry);
-            rows.extend(category_section(registry, "logistics", "Logistics", BuildingArchetypeId::Depot));
-            rows.extend(category_section(registry, "defense", "Air defense", BuildingArchetypeId::Factory));
-            rows
+    use BuildToolboxAction as A;
+    let mut rows = match category {
+        A::ZoneResidential => tool_rows(draw_residential_submenu(registry), library),
+        A::Commercial => tool_rows(draw_commercial_submenu(registry), library),
+        A::Industrial => tool_rows(draw_industrial_submenu(registry), library),
+        A::Utilities => tool_rows(draw_utilities_submenu(registry), library),
+        A::MockShapes => draw_mock_shapes_submenu(registry),
+        _ => return Vec::new(),
+    };
+    if category != A::MockShapes {
+        for shelf in library.categories.iter().filter(|c| toolbox_category(&c.id) == Some(category)) {
+            for section in shelf.subcategories.iter().filter(|s| !s.entries.is_empty()) {
+                rows.push(MenuRow::Section(section.label.clone()));
+                rows.extend(section.entries.iter().map(|e| MenuRow::Item(e.menu_item())));
+            }
         }
-        BuildToolboxAction::Utilities => draw_utilities_submenu(registry),
-        BuildToolboxAction::MockShapes => draw_mock_shapes_submenu(registry),
-        _ => Vec::new(),
     }
+    for row in &mut rows {
+        let MenuRow::Item(item) = row else { continue };
+        if library_entry(item, library).is_some_and(|e| e.visibility == LibraryVisibility::Dev) {
+            item.label = format!("[dev] {}", item.label);
+        }
+    }
+    rows
+}
+
+/// Toolbox button that lists a library category. Test shapes and unlisted dev rows stay under
+/// *Mock shapes*.
+fn toolbox_category(id: &str) -> Option<BuildToolboxAction> {
+    use BuildToolboxAction as A;
+    match id {
+        "residential" => Some(A::ZoneResidential),
+        "shops" | "civic" => Some(A::Commercial),
+        "utilities" => Some(A::Utilities),
+        "shapes" | "dev" => None,
+        _ => Some(A::Industrial),
+    }
+}
+
+fn library_entry<'a>(item: &MenuItem, library: &'a BuildingLibrary) -> Option<&'a LibraryEntry> {
+    let MenuPick::Building(_, preview) = &item.pick else { return None };
+    library.get(preview.catalog_id.as_deref()?)
+}
+
+/// Submenu rows that are not plain catalog listings (zones, lines, generic picks); the catalog
+/// rows come from the library. Headers left without content are dropped.
+fn tool_rows(rows: Vec<MenuRow>, library: &BuildingLibrary) -> Vec<MenuRow> {
+    let mut out: Vec<MenuRow> = Vec::new();
+    for row in rows {
+        match &row {
+            MenuRow::Item(item)
+                if library_entry(item, library).is_some_and(|e| e.label == item.label) => continue,
+            MenuRow::Section(_) if matches!(out.last(), Some(MenuRow::Section(_))) => {
+                out.pop();
+            }
+            _ => {}
+        }
+        out.push(row);
+    }
+    if matches!(out.last(), Some(MenuRow::Section(_))) {
+        out.pop();
+    }
+    out
 }
 
 fn tool_summary(tool: &ActiveBuildTool) -> String {
@@ -347,6 +400,7 @@ fn rebuild_toolbox_menu_list(
     mut commands: Commands,
     tool: Res<ActiveBuildTool>,
     registry: Res<BuildingDefinitionRegistry>,
+    library: Res<BuildingLibrary>,
     palette: Res<UiPalette>,
     mono: Res<CmdUiMonoFont>,
     mut cache: ResMut<ToolboxMenuCache>,
@@ -358,16 +412,18 @@ fn rebuild_toolbox_menu_list(
         return;
     };
     let want = open_category(&tool);
-    if cache.built_for == want && !registry.is_changed() && !cache.is_added() {
+    if cache.built_for == want && !library.is_changed() && !cache.is_added() {
         return;
     }
     cache.built_for = want;
     cache.items.clear();
+    cache.locked.clear();
     commands.entity(list).despawn_related::<Children>();
     let Some(category) = want else { return };
-    let rows = category_rows(category, &registry);
+    let rows = category_rows(category, &registry, &library);
     let kit = UiKit::new(&palette, mono.0.clone());
     let mut items: Vec<MenuItem> = Vec::new();
+    let mut locked: Vec<bool> = Vec::new();
     commands.entity(list).with_children(|col| {
         for row in rows {
             match row {
@@ -375,7 +431,12 @@ fn rebuild_toolbox_menu_list(
                 MenuRow::Note(text) => spawn_note(col, &kit, &text, true, ()),
                 MenuRow::Item(item) => {
                     let idx = items.len();
-                    let detail = item.detail.clone();
+                    let reason = library_entry(&item, &library).and_then(|e| e.locked_reason.clone());
+                    locked.push(reason.is_some());
+                    let detail = match &reason {
+                        Some(why) => format!("Locked. {why}"),
+                        None => item.detail.clone(),
+                    };
                     let mut ec = spawn_list_button(
                         col,
                         &kit,
@@ -418,6 +479,7 @@ fn rebuild_toolbox_menu_list(
         }
     });
     cache.items = items;
+    cache.locked = locked;
 }
 
 /// Selection, active-tool text, intent detail and collapse state — all in place.
@@ -445,7 +507,8 @@ fn sync_toolbox_state(
     for (item, mut btn) in &mut items {
         let Some(entry) = cache.items.get(item.0) else { continue };
         let sel = entry.is_selected(&tool);
-        let disabled = !affordability(&entry.bill, stock.as_ref()).affordable;
+        let disabled = cache.locked.get(item.0) == Some(&true)
+            || !affordability(&entry.bill, stock.as_ref()).affordable;
         if btn.selected != sel || btn.disabled != disabled {
             btn.selected = sel;
             btn.disabled = disabled;
@@ -596,8 +659,18 @@ fn despawn_build_toolbox_bevy_when_inactive(
 
 /// Systems for [`crate::construction::BuildPlanningPlugin`].
 pub fn register_build_toolbox_bevy_systems(app: &mut App) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(LIBRARY_TAXONOMY_RON);
+    let path = if path.is_file() { path } else { LIBRARY_TAXONOMY_RON.into() };
+    let taxonomy = LibraryTaxonomy::load(&path).unwrap_or_else(|| {
+        error!("library taxonomy unreadable: {}; menus show category ids", path.display());
+        LibraryTaxonomy::default()
+    });
     app.init_resource::<ToolboxMenuCache>()
         .init_resource::<ToolboxUiState>()
+        .init_resource::<BuildingLibrary>()
+        .insert_resource(taxonomy)
+        // Menus in every shell read the library, so its writer is not gated on the editor.
+        .add_systems(Update, publish_building_library)
         .add_systems(
             Update,
             (
@@ -607,6 +680,7 @@ pub fn register_build_toolbox_bevy_systems(app: &mut App) {
                 sync_toolbox_state,
             )
                 .chain()
+                .after(publish_building_library)
                 .run_if(product_shell_active),
         )
         .add_systems(
@@ -629,16 +703,52 @@ mod tests {
     }
 
 
+    fn library_of(reg: &BuildingDefinitionRegistry) -> BuildingLibrary {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(LIBRARY_TAXONOMY_RON);
+        let taxonomy = LibraryTaxonomy::load(path).expect("taxonomy");
+        crate::construction::library_taxonomy::build_library(reg, &taxonomy, None, None)
+    }
+
+    /// Same `player` set as the picker (see its library test); `dev` rows carry a badge.
+    #[test]
+    fn toolbox_lists_every_library_player_row_and_badges_dev_rows() {
+        let reg = crate::construction::building_definitions::load_building_definitions_from_dir(
+            crate::construction::building_definitions::default_buildings_dir(),
+        );
+        let library = library_of(&reg);
+        let mut listed = std::collections::BTreeSet::new();
+        for cat in [
+            BuildToolboxAction::ZoneResidential,
+            BuildToolboxAction::Commercial,
+            BuildToolboxAction::Industrial,
+            BuildToolboxAction::Utilities,
+            BuildToolboxAction::MockShapes,
+        ] {
+            for row in category_rows(cat, &reg, &library) {
+                let MenuRow::Item(item) = row else { continue };
+                let Some(entry) = library_entry(&item, &library) else { continue };
+                if entry.visibility == LibraryVisibility::Dev {
+                    assert!(item.label.starts_with("[dev] "), "{}", item.label);
+                }
+                listed.insert(entry.id.clone());
+            }
+        }
+        for entry in library.entries() {
+            assert!(listed.contains(&entry.id), "{} missing from the toolbox", entry.id);
+        }
+    }
+
     #[test]
     fn menu_rows_have_selectable_items_for_every_category() {
         let reg = BuildingDefinitionRegistry::default();
+        let library = library_of(&reg);
         for cat in [
             BuildToolboxAction::ZoneResidential,
             BuildToolboxAction::Commercial,
             BuildToolboxAction::Industrial,
             BuildToolboxAction::Utilities,
         ] {
-            let rows = category_rows(cat, &reg);
+            let rows = category_rows(cat, &reg, &library);
             assert!(
                 rows.iter().any(|r| matches!(r, MenuRow::Item(_))),
                 "{cat:?} must offer at least one entry"
@@ -664,7 +774,7 @@ mod tests {
     #[test]
     fn picking_an_item_arms_the_tool_and_marks_it_selected() {
         let reg = BuildingDefinitionRegistry::default();
-        let rows = category_rows(BuildToolboxAction::Industrial, &reg);
+        let rows = category_rows(BuildToolboxAction::Industrial, &reg, &library_of(&reg));
         let item = rows
             .into_iter()
             .find_map(|r| match r {

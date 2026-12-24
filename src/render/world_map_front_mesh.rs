@@ -31,13 +31,15 @@
 //! Selection, orders, hotkeys, feedback and the readout panel live in `gui::front_controls`; this file
 //! only draws their state (selection rings, the drag box, order markers and refusal flashes).
 
+use std::collections::BTreeSet;
+
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use crate::combat::air_defense::terrain_los_clear_raw;
 use crate::combat::{
     BallisticPresentFrame, CellOwnership, CombatContactFlashBook, DeploymentKind, DroneAo,
-    Formation, FrontBalance, MissionBook, Posture, PressureKind, PressurePointBook, TheaterBook,
+    Formation, FormationMember, FrontBalance, MemberDamage, MissionBook, Posture, PressureKind, PressurePointBook, TheaterBook,
     UnitKind, UnitSymbol,
 };
 use crate::construction::terrain_conform::sample_height_norm;
@@ -786,6 +788,16 @@ pub fn symbol_size_tiles(px_per_tile: f32) -> f32 {
     px_to_tiles(SYMBOL_PX, px_per_tile).clamp(SYMBOL_MIN_TILES, SYMBOL_MAX_TILES)
 }
 
+/// Amber corner mark on a symbol: some vehicle of this formation is missing a part.
+fn build_damage_mark(geo: &mut Geo, tile: IVec2, px_per_tile: f32) {
+    let s = symbol_size_tiles(px_per_tile);
+    let c = tile.as_vec2() + Vec2::splat(0.5) + Vec2::new(s * 0.5, s * 0.375);
+    let r = s * 0.2;
+    let pts = [c + Vec2::new(0.0, -r), c + Vec2::new(r, 0.0), c + Vec2::new(0.0, r), c + Vec2::new(-r, 0.0)];
+    geo.quad(pts[0], pts[1], pts[2], pts[3], SYMBOL_Z + 0.003, [1.0, 0.72, 0.05, 1.0]);
+    geo.polyline(&pts, true, px_to_tiles(1.2, px_per_tile).min(r * 0.4), SYMBOL_Z + 0.004, [0.05, 0.05, 0.08, 1.0]);
+}
+
 /// One APP-6-style symbol from the shared [`UnitSymbol`] contract (MP-4).
 pub(crate) fn build_formation_symbol(
     geo: &mut Geo,
@@ -995,6 +1007,7 @@ pub(crate) struct FrontOverlaySources<'w, 's> {
     heights: Option<Res<'w, WorldGenDenseTerrainCache>>,
     water: Option<Res<'w, WorldWaterGrid>>,
     formations: Query<'w, 's, (Entity, &'static Formation)>,
+    damage: Query<'w, 's, (&'static FormationMember, &'static MemberDamage)>,
 }
 
 impl FrontOverlaySources<'_, '_> {
@@ -1018,6 +1031,11 @@ impl FrontOverlaySources<'_, '_> {
         let mut fs: Vec<(Entity, &Formation)> = self.formations.iter().collect();
         fs.sort_by_key(|(e, _)| e.to_bits());
         fs
+    }
+
+    /// Formations with at least one vehicle missing a part.
+    fn damaged_formations(&self) -> BTreeSet<Entity> {
+        self.damage.iter().filter(|(_, d)| d.lost.any()).map(|(m, _)| m.formation).collect()
     }
 
     /// Content key: books, formations, selection, drag box, markers, zoom band, and front pulse.
@@ -1068,6 +1086,9 @@ impl FrontOverlaySources<'_, '_> {
                     ^ u64::from(f.engaged) << 60
                     ^ f.target.map_or(0, |t| (t.x as u32 as u64) ^ (t.y as u32 as u64) << 16),
             );
+        }
+        for e in self.damaged_formations() {
+            key = mix64(key ^ e.to_bits().rotate_left(29));
         }
         if let Some(c) = self.contacts.as_deref() {
             key = mix64(key ^ c.flashes.len() as u64);
@@ -1217,6 +1238,7 @@ impl FrontOverlaySources<'_, '_> {
         // (selected units keep a symbol so the selection ring still reads).
         if settings.formations {
             let near = px >= crate::presentation::FORMATION_VEHICLE_PX_MIN;
+            let damaged = self.damaged_formations();
             for (e, f) in &self.sorted_formations() {
                 let is_sel = selected.contains(e);
                 if near && !is_sel {
@@ -1230,6 +1252,9 @@ impl FrontOverlaySources<'_, '_> {
                     px,
                     pulse_t,
                 );
+                if !near && damaged.contains(e) {
+                    build_damage_mark(&mut geo, f.tile, px);
+                }
             }
         }
         if let Some((lo, hi)) = self.drag_rect() {
@@ -1412,6 +1437,43 @@ mod tests {
         assert!(firm.colors.len() > hot.colors.len() / 2, "firm draws two-tone + arrows");
         let width = |g: &Geo| (g.positions[1][0] - g.positions[0][0]).abs().max((g.positions[1][1] - g.positions[0][1]).abs());
         assert!(width(&hot) >= width(&firm) * 0.9, "contested glow at least as wide");
+    }
+
+    #[test]
+    fn a_damaged_formation_gets_one_mark_far_out_until_repaired() {
+        use crate::combat::{LostParts, OverwatchRole, VehiclePart};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let formation = world.spawn(Formation::new(0, UnitKind::Armor, IVec2::new(5, 5))).id();
+        let member = world
+            .spawn(FormationMember {
+                formation,
+                slot_id: 0,
+                slot_offset: IVec2::ZERO,
+                tile: IVec2::new(5, 5),
+                overwatch: OverwatchRole::Cover,
+            })
+            .id();
+        let drawn = |world: &mut World, px: f32| {
+            world
+                .run_system_once(move |src: FrontOverlaySources| {
+                    (src.build_geometry(px, 0.0).positions.len(), src.content_key(px, 0.0))
+                })
+                .unwrap()
+        };
+        let mut mark = Geo::default();
+        build_damage_mark(&mut mark, IVec2::new(5, 5), 4.0);
+        let whole = drawn(&mut world, 4.0);
+        let mut lost = LostParts::default();
+        lost.lose(VehiclePart::Engine);
+        lost.lose(VehiclePart::Gun);
+        world.entity_mut(member).insert(MemberDamage { lost, ..default() });
+        let broken = drawn(&mut world, 4.0);
+        assert_eq!(broken.0, whole.0 + mark.positions.len(), "one mark for two lost parts");
+        assert_ne!(broken.1, whole.1, "the layer rebuilds");
+        world.entity_mut(member).remove::<MemberDamage>();
+        assert_eq!(drawn(&mut world, 4.0), whole, "repaired");
     }
 
     #[test]

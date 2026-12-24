@@ -7,6 +7,8 @@ use bevy::ui::FocusPolicy;
 
 use crate::economy::logistics::orders::model::{Vehicle, VehiclePhase};
 use crate::economy::logistics::orders::plugin::LogisticsOrderSimRes;
+use crate::economy::logistics::orders::snapshot::held_claim_line;
+use crate::economy::logistics::orders::TruckDamage;
 use crate::gui::hud::panel_drag::HudCardPlacements;
 use crate::gui::selection_filter::{HudVehicleFocus, SelectedVehicles};
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
@@ -56,7 +58,7 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
     }
     if v.unknown_legacy_held {
         if let Some(a) = &v.assignment {
-            lines.push(format!("Order #{} · inbound claim {} · source reservation {}", a.order.0, a.load, if v.phase.is_loaded() { 0 } else { a.load }));
+            lines.push(format!("Order #{} · {}", a.order.0, held_claim_line(a.load, v.phase.is_loaded())));
         }
         lines.push("Keep held, or load a verified earlier save from the existing Load menu.".into());
         return lines;
@@ -80,6 +82,41 @@ pub fn vehicle_card_lines(v: &Vehicle, site_name: &dyn Fn(u32) -> String, select
     lines.push(format!("Home:      {}", site_name(v.home.0)));
     if selected > 1 {
         lines.push(format!("Selected:  {selected} vehicles (box) — showing the first"));
+    }
+    lines
+}
+
+/// One lost part in player words: what it is, what it prevents and what repairs it. Shared by the
+/// truck card and the selected-formation panel.
+#[must_use]
+pub fn lost_part_line(part: &str, prevents: &str, repair: &str) -> String {
+    format!("Lost {part}: {prevents}. Repair: {repair}.")
+}
+
+/// Card lines for a truck's lost parts; none for a sound truck.
+#[must_use]
+pub fn truck_damage_lines(damage: Option<&TruckDamage>, owner_has_depot: bool) -> Vec<String> {
+    let Some(d) = damage else {
+        return Vec::new();
+    };
+    let repair = match (owner_has_depot, d.stopped()) {
+        (false, _) => "needs a depot you hold",
+        (true, true) => "your depot's crew",
+        (true, false) => "park at your depot",
+    };
+    let tyres = if d.left_tyres && d.right_tyres { "with both sides gone it cannot move" } else { "slower driving" };
+    let mut lines: Vec<String> = [(d.engine, "engine", "cannot move"), (d.left_tyres, "left tyres", tyres), (d.right_tyres, "right tyres", tyres)]
+        .into_iter()
+        .filter(|(lost, ..)| *lost)
+        .map(|(_, part, prevents)| lost_part_line(part, prevents, repair))
+        .collect();
+    if owner_has_depot && !lines.is_empty() {
+        let left_min = d.work_ticks().saturating_sub(d.repaired_ticks).div_ceil(60);
+        lines.push(if d.stopped() {
+            format!("Repair work left: {left_min} min, longer away from the depot")
+        } else {
+            format!("Repair work left: {left_min} min")
+        });
     }
     lines
 }
@@ -130,6 +167,10 @@ pub fn sync_vehicle_info_card_system(
     if let Some(wear) = sim.as_ref().and_then(|s| s.sim.vehicle_flood_wear.get(&v.id)) {
         lines.push(format!("Flood damage: {:.0} % · slower; repaired while parked at a stop", wear * 100.0));
     }
+    if let Some(s) = sim.as_ref().map(|s| &s.sim) {
+        let has_depot = s.site_access.depots.iter().any(|d| s.site_access.holders.get(d) == Some(&v.owner));
+        lines.extend(truck_damage_lines(s.truck_damage.get(&v.id), has_depot));
+    }
     let body = lines.join("\n");
     if let Some(mut text) = texts.iter_mut().next() {
         if text.0 != body {
@@ -179,6 +220,20 @@ pub fn sync_vehicle_info_card_system(
 mod tests {
     use super::*;
     use crate::economy::logistics::orders::model::{Assignment, CargoClassMask, CargoKind, Leg, OrderId, OwnerId, SiteId, VehicleId};
+
+    #[test]
+    fn a_damaged_truck_names_each_lost_part_and_its_repair() {
+        assert!(truck_damage_lines(None, true).is_empty());
+        assert!(truck_damage_lines(Some(&TruckDamage::default()), true).is_empty());
+        let d = TruckDamage { engine: true, left_tyres: true, ..Default::default() };
+        let text = truck_damage_lines(Some(&d), true).join("\n");
+        assert!(text.contains("Lost engine: cannot move. Repair: your depot's crew."), "{text}");
+        assert!(text.contains("Lost left tyres") && !text.contains("right tyres"), "{text}");
+        assert!(text.contains("Repair work left: 14 min"), "{text}");
+        let flat = TruckDamage { right_tyres: true, ..Default::default() };
+        assert!(truck_damage_lines(Some(&flat), true)[0].contains("slower driving. Repair: park at your depot."));
+        assert_eq!(truck_damage_lines(Some(&flat), false), vec![lost_part_line("right tyres", "slower driving", "needs a depot you hold")]);
+    }
 
     #[test]
     fn the_card_says_what_the_truck_carries_and_where() {

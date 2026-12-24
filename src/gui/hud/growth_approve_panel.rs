@@ -1,10 +1,12 @@
 //! Play growth approve panel (PROC-OG-3): Approve / Reject waiting proposals and cycle
-//! per-district AutoBuildPolicy from the Build tray surface.
+//! per-district AutoBuildPolicy from the Build tray surface. Also holds the minimap growth
+//! pressure switches (homes / shops / industry / clear).
 
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
 
 use crate::construction::PendingConstructionQueue;
+use crate::gui::construction_growth_inspector::{GrowthLensState, GrowthUsage};
 use crate::gui::style::widgets::{spawn_button, UiButton, UiButtonVariant, UiKit, FONT_SMALL, GAP};
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::ui_gates::in_simulation_or_editor;
@@ -22,9 +24,11 @@ pub struct GrowthApprovePanelPlugin;
 
 impl Plugin for GrowthApprovePanelPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<GrowthLensState>().add_systems(
             Update,
             (
+                growth_lens_button_click_system,
+                sync_growth_lens_buttons_system,
                 sync_growth_approve_panel_system,
                 growth_approve_button_click_system,
                 growth_reject_button_click_system,
@@ -50,6 +54,10 @@ pub struct GrowthRejectButton;
 #[derive(Component)]
 pub struct GrowthPolicyCycleButton;
 
+/// One pressure switch; `None` is the reset.
+#[derive(Component, Clone, Copy)]
+pub struct GrowthLensButton(pub Option<GrowthUsage>);
+
 fn panel_should_show(
     tray: &ContextTrayState,
     queue: &GrowthProposalQueue,
@@ -61,7 +69,10 @@ fn panel_should_show(
     if matches!(tray.panel_state, HudPanelState::Collapsed) {
         return false;
     }
-    if !queue.proposals.is_empty() {
+    // Expanded tray always offers the pressure switches; a peek stays out of the way.
+    if !queue.proposals.is_empty()
+        || matches!(tray.panel_state, HudPanelState::Expanded | HudPanelState::Pinned)
+    {
         return true;
     }
     policy
@@ -207,6 +218,34 @@ fn sync_growth_approve_panel_system(
                     GrowthPolicyCycleButton,
                 );
             });
+            root.spawn((
+                Text::new("Pressure on minimap, bands left to right:\nhomes green, shops blue, industry amber"),
+                kit.text_font(FONT_SMALL),
+                TextColor(palette.bevy_primary_text()),
+            ));
+            root.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                flex_wrap: FlexWrap::Wrap,
+                column_gap: Val::Px(GAP),
+                row_gap: Val::Px(GAP),
+                ..default()
+            })
+            .with_children(|row| {
+                for (label, usage) in [
+                    ("Homes", Some(GrowthUsage::Homes)),
+                    ("Shops", Some(GrowthUsage::Shops)),
+                    ("Industry", Some(GrowthUsage::Industry)),
+                    ("Clear", None),
+                ] {
+                    spawn_button(
+                        row,
+                        &kit,
+                        label,
+                        UiButton::new(UiButtonVariant::Normal),
+                        GrowthLensButton(usage),
+                    );
+                }
+            });
         });
 }
 
@@ -259,6 +298,34 @@ fn growth_policy_button_click_system(
         return;
     };
     let _ = cycle_district_auto_build_policy(policy, &district);
+}
+
+fn growth_lens_button_click_system(
+    q: Query<(&DeprecatedInteraction, &GrowthLensButton), Changed<DeprecatedInteraction>>,
+    mut lens: ResMut<GrowthLensState>,
+) {
+    for (interaction, button) in &q {
+        if *interaction != DeprecatedInteraction::Pressed {
+            continue;
+        }
+        match button.0 {
+            Some(usage) => lens.toggle(usage),
+            None => *lens = GrowthLensState::default(),
+        }
+    }
+}
+
+/// Lights the switches that are on, including on a freshly respawned panel.
+fn sync_growth_lens_buttons_system(
+    lens: Res<GrowthLensState>,
+    mut q: Query<(&GrowthLensButton, &mut UiButton)>,
+) {
+    for (button, mut state) in &mut q {
+        let on = button.0.is_some_and(|usage| lens.shows(usage));
+        if state.selected != on {
+            state.selected = on;
+        }
+    }
 }
 
 #[cfg(test)]

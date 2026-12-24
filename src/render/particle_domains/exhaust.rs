@@ -8,7 +8,7 @@ use bevy::prelude::*;
 
 use super::ParticleDomainId;
 use crate::construction::dam_powerhouse_tiles;
-use crate::gui::MapCameraDesiredRes;
+use crate::gui::{MapCameraDesiredRes, ReducedMotionSettings};
 use crate::presentation::{BackupRun, SiteOperatingFrame, SiteOperatingRow, VisualActionPhase};
 use crate::render::fire_vfx::pack::encode_smoke_tint;
 use crate::render::fire_vfx::{GpuParticleInstance, ParticleClass, WorldFireParticleFrame};
@@ -568,6 +568,7 @@ fn birth_slot(book: &mut ExhaustParticleBook, entity: Entity, outlet_id: &str) -
 }
 
 /// Advance live exhaust and spawn from the operating snapshot. Pause freezes the clock.
+/// Reduced motion shows the far-zoom static mark at every zoom.
 pub fn tick_exhaust_particles(
     time: Res<Time>,
     ctrl: Option<Res<SimControlState>>,
@@ -575,9 +576,12 @@ pub fn tick_exhaust_particles(
     frame: Res<SiteOperatingFrame>,
     packages: Option<Res<StudioPackageBook>>,
     camera: Option<Res<MapCameraDesiredRes>>,
+    motion: Option<Res<ReducedMotionSettings>>,
     mut book: ResMut<ExhaustParticleBook>,
 ) {
-    if paused(ctrl.as_deref()) {
+    let still = motion.is_some_and(|m| m.enabled);
+    // The still mark never moves, so it may follow the option and the plants while paused.
+    if paused(ctrl.as_deref()) && !still {
         return;
     }
     let dt = time.delta_secs() * ctrl.as_deref().map_or(1.0, |c| c.speed.max(0.0));
@@ -594,7 +598,7 @@ pub fn tick_exhaust_particles(
     book.birth
         .retain(|(e, _, _)| live_sites.contains(e));
 
-    if far {
+    if far || still {
         book.live.clear();
         book.on_show.clear();
         book.frozen_rows.clear();
@@ -1049,6 +1053,25 @@ mod tests {
         app.world_mut().resource_mut::<SimControlState>().paused = false;
         step(&mut app, 0.5);
         assert_eq!(book(&app).live[0].age_s, ages[0] + 0.5);
+    }
+
+    #[test]
+    fn reduced_motion_keeps_the_static_mark_at_every_zoom() {
+        let mut app = exhaust_app(1.0);
+        app.insert_resource(ReducedMotionSettings { enabled: true });
+        for zoom in [EXHAUST_FAR_ZOOM_PX * 0.5, EXHAUST_FAR_ZOOM_PX * 2.0, 64.0] {
+            set_zoom(&mut app, zoom);
+            step(&mut app, 1.0);
+            assert!(book(&app).live.is_empty(), "no moving puffs at {zoom} px");
+            let mark = book(&app).frozen_rows.clone();
+            assert_eq!(mark.len(), 2, "one mark per outlet at {zoom} px");
+            step(&mut app, 3.0);
+            assert_eq!(book(&app).frozen_rows, mark, "the mark does not move");
+        }
+        set_load(&mut app, 0.0);
+        app.world_mut().resource_mut::<SimControlState>().paused = true;
+        step(&mut app, 1.0);
+        assert!(book(&app).frozen_rows.is_empty(), "a stopped site shows no mark");
     }
 
     #[test]

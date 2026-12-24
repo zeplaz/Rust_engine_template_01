@@ -22,13 +22,16 @@ use bevy::window::PrimaryWindow;
 
 use crate::combat::{
     DeploymentKind, DeploymentOrder, DeploymentOrderId, DeploymentOrderQueue, DeploymentOutcomes, DeploymentReject,
-    Formation, Posture, PressureKind, PressurePointBook, TheaterBook, TheaterId,
+    Formation, FormationCondition, FormationMember, FrontBalance, LostParts, MemberDamage, Posture, PressureKind,
+    PressurePointBook, RunningGear, TheaterBook, TheaterId, UnitKind, VehiclePart,
 };
+use crate::combat::formation_parts::{KindParts, PartsParams};
 use crate::construction::{cursor_world_on_map, ActiveBuildTool, BuildTool};
 use crate::engine::states::BaseState;
 use crate::gui::hud::simulation_pointer_gate::{
     simulation_tool_pointer, PointerGateSet, SimulationMapPointerGate, SimulationToolPointer,
 };
+use crate::gui::hud::vehicle_info_card::lost_part_line;
 use crate::gui::input_bindings::InputBindings;
 use crate::gui::options_keybindings_ui::KeybindingsUiState;
 use crate::gui::style::widgets::{
@@ -682,6 +685,7 @@ enum Field {
     Posture,
     DugIn,
     Order,
+    Parts,
     Notice,
 }
 
@@ -697,6 +701,130 @@ pub enum ReadoutButton {
 
 fn pct(v: f32) -> String {
     format!("{:.0}%", v.clamp(0.0, 1.0) * 100.0)
+}
+
+/// Player word for a part; the sides are tracks or tyres by running gear.
+fn part_name(part: VehiclePart, tracks: bool) -> &'static str {
+    match part {
+        VehiclePart::LeftSide if tracks => "left track",
+        VehiclePart::RightSide if tracks => "right track",
+        VehiclePart::LeftSide => "left tyres",
+        VehiclePart::RightSide => "right tyres",
+        VehiclePart::Engine => "engine",
+        VehiclePart::Turret => "turret",
+        VehiclePart::Gun => "gun",
+    }
+}
+
+/// Most part totals listed for a multi-selection, so the panel stays on a 1280 × 720 screen.
+const SELECTION_PART_LINES: usize = 4;
+
+/// Totals for several selected formations: how many of their vehicles lost each part, the most
+/// widespread first; none when all are sound. Each vehicle is (runs on tracks, lost parts).
+fn selection_damage_lines(vehicles: &[(bool, LostParts)]) -> Vec<String> {
+    let mut totals: Vec<(usize, &str)> = Vec::new();
+    for part in VehiclePart::ALL {
+        for tracks in [true, false] {
+            let name = part_name(part, tracks);
+            if !tracks && name == part_name(part, true) {
+                continue;
+            }
+            let n = vehicles.iter().filter(|(t, l)| l.has(part) && part_name(part, *t) == name).count();
+            if n > 0 {
+                totals.push((n, name));
+            }
+        }
+    }
+    if totals.is_empty() {
+        return Vec::new();
+    }
+    totals.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+    let mut lines = vec!["Lost parts, all selected vehicles:".to_string()];
+    lines.extend(totals.iter().take(SELECTION_PART_LINES).map(|(n, name)| format!("{n} of {}: {name}", vehicles.len())));
+    let more = totals.len().saturating_sub(SELECTION_PART_LINES);
+    if more > 0 {
+        lines.push(format!("and {more} more; select one formation for detail"));
+    }
+    lines
+}
+
+/// Panel lines for a formation's lost parts, counted over its vehicles; none when all are sound.
+fn formation_damage_lines(
+    rules: &KindParts,
+    p: &PartsParams,
+    condition: &FormationCondition,
+    lost: &[LostParts],
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for part in VehiclePart::ALL {
+        let n = lost.iter().filter(|l| l.has(part)).count();
+        if n == 0 {
+            continue;
+        }
+        let tracks = rules.running == RunningGear::Tracks;
+        let name = part_name(part, tracks);
+        let prevents = match part {
+            VehiclePart::LeftSide | VehiclePart::RightSide if tracks => "cannot move".to_string(),
+            VehiclePart::LeftSide | VehiclePart::RightSide => {
+                format!("{} speed; stopped if both sides go", pct(p.one_side_speed))
+            }
+            VehiclePart::Engine => "cannot move".to_string(),
+            VehiclePart::Turret => "gun cannot swing; a stopped vehicle only fires ahead".to_string(),
+            VehiclePart::Gun => "cannot fire".to_string(),
+        };
+        let minutes = rules.parts.iter().find(|r| r.part == part).map_or(0.0, |r| (r.repair_s / 60.0).ceil());
+        let repair = format!("crews, out of contact with supply {}+ ({minutes:.0} min)", pct(p.min_repair_supply));
+        lines.push(lost_part_line(&format!("{name} ×{n}"), &prevents, &repair));
+    }
+    if !lines.is_empty() {
+        lines.insert(0, format!("Formation speed {} · guns able to fire {}", pct(condition.speed), pct(condition.fire)));
+    }
+    lines
+}
+
+/// The combat surfaces the readout reads (one domain: formations and their vehicles).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct FormationReadoutSources<'w, 's> {
+    formations: Query<'w, 's, (Entity, &'static Formation)>,
+    conditions: Query<'w, 's, &'static FormationCondition>,
+    members: Query<'w, 's, (&'static FormationMember, Option<&'static MemberDamage>)>,
+    balance: Option<Res<'w, FrontBalance>>,
+}
+
+impl FormationReadoutSources<'_, '_> {
+    fn damage_text(&self, formation: Entity, kind: UnitKind) -> String {
+        let (Some(balance), Ok(condition)) = (self.balance.as_deref(), self.conditions.get(formation)) else {
+            return String::new();
+        };
+        let Some(rules) = balance.parts.kind(kind) else {
+            return String::new();
+        };
+        let lost: Vec<LostParts> = self.lost_parts(formation).collect();
+        formation_damage_lines(rules, &balance.parts, condition, &lost).join("\n")
+    }
+
+    /// One entry per vehicle of the formation, sound ones included.
+    fn lost_parts(&self, formation: Entity) -> impl Iterator<Item = LostParts> + '_ {
+        self.members
+            .iter()
+            .filter(move |(m, _)| m.formation == formation)
+            .map(|(_, d)| d.map_or_else(LostParts::default, |d| d.lost))
+    }
+
+    /// Totals over every selected formation whose kind has damageable parts.
+    fn selection_text(&self, selected: &[Entity]) -> String {
+        let Some(balance) = self.balance.as_deref() else {
+            return String::new();
+        };
+        let mut vehicles = Vec::new();
+        for (e, f) in selected.iter().filter_map(|e| self.formations.get(*e).ok()) {
+            if let Some(rules) = balance.parts.kind(f.kind) {
+                let tracks = rules.running == RunningGear::Tracks;
+                vehicles.extend(self.lost_parts(e).map(|lost| (tracks, lost)));
+            }
+        }
+        selection_damage_lines(&vehicles).join("\n")
+    }
 }
 
 /// Texts of every readout field for the selection (`None` when there is nothing to show).
@@ -726,25 +854,28 @@ pub fn sync_front_selection_panel(
     base: Option<Res<State<BaseState>>>,
     selected: Res<SelectedFormation>,
     fb: Res<FrontOrderFeedback>,
-    formations: Query<(Entity, &Formation)>,
-    palette: Option<Res<UiPalette>>,
-    mono: Option<Res<CmdUiMonoFont>>,
+    sources: FormationReadoutSources,
+    style: (Option<Res<UiPalette>>, Option<Res<CmdUiMonoFont>>),
     roots: Query<Entity, With<FrontSelectionPanelRoot>>,
     mut values: Query<(&ReadoutValue, &mut Text)>,
 ) {
     // Both presentations: PixelWorld3D drapes the same front layer and picks through the gate.
     let in_sim = base.as_deref().is_none_or(|b| matches!(b.get(), BaseState::Simulation));
     let texts = in_sim
-        .then(|| readout_texts(&selected, &formations, fb.notice.as_ref().map(|(t, _)| t.as_str())))
+        .then(|| readout_texts(&selected, &sources.formations, fb.notice.as_ref().map(|(t, _)| t.as_str())))
         .flatten();
-    let Some(texts) = texts else {
+    let Some(mut texts) = texts else {
         for e in &roots {
             commands.entity(e).despawn();
         }
         return;
     };
+    if let Some((e, f)) = selected.primary().and_then(|e| sources.formations.get(e).ok()) {
+        let parts = if selected.0.len() > 1 { sources.selection_text(&selected.0) } else { sources.damage_text(e, f.kind) };
+        texts.insert(Field::Parts, parts);
+    }
     if roots.is_empty() {
-        let (Some(palette), Some(mono)) = (palette, mono) else { return };
+        let (Some(palette), Some(mono)) = style else { return };
         let kit = UiKit::new(&palette, mono.0.clone());
         let mut node = Node {
             position_type: PositionType::Absolute,
@@ -775,6 +906,7 @@ pub fn sync_front_selection_panel(
             ] {
                 spawn_label_row(root, &kit, label, "-", ReadoutValue(field));
             }
+            spawn_note(root, &kit, "", false, ReadoutValue(Field::Parts));
             spawn_note(root, &kit, "", true, ReadoutValue(Field::Notice));
             root.spawn(Node { flex_direction: FlexDirection::Row, column_gap: Val::Px(4.0), ..default() }).with_children(|row| {
                 for (label, tip, which) in [
@@ -1092,6 +1224,40 @@ mod tests {
         let mut s = FrontOverlaySettings::default();
         s.toggle_all();
         assert!(!s.any());
+    }
+
+    #[test]
+    fn formation_damage_names_each_lost_part_and_says_nothing_when_sound() {
+        let rules = KindParts {
+            kind: UnitKind::Armor,
+            running: RunningGear::Tracks,
+            hull_weight: 0.0,
+            parts: vec![crate::combat::formation_parts::PartRule { part: VehiclePart::Engine, weight: 1.0, repair_s: 120.0 }],
+        };
+        let p = PartsParams::default();
+        let condition = FormationCondition::default();
+        assert!(formation_damage_lines(&rules, &p, &condition, &[LostParts::default()]).is_empty());
+        let mut lost = LostParts::default();
+        lost.lose(VehiclePart::Engine);
+        let lines = formation_damage_lines(&rules, &p, &condition, &[lost, lost]);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[1], "Lost engine ×2: cannot move. Repair: crews, out of contact with supply 30%+ (2 min).");
+    }
+
+    #[test]
+    fn several_formations_total_each_lost_part_and_cap_the_list() {
+        let sound = LostParts::default();
+        assert!(selection_damage_lines(&[(true, sound), (false, sound)]).is_empty());
+        let mut engine = sound;
+        engine.lose(VehiclePart::Engine);
+        let lines = selection_damage_lines(&[(true, engine), (false, engine), (true, sound)]);
+        assert_eq!(lines[1..], ["2 of 3: engine".to_string()]);
+        let mut all = sound;
+        VehiclePart::ALL.into_iter().for_each(|p| all.lose(p));
+        let lines = selection_damage_lines(&[(true, all), (false, all), (false, engine)]);
+        assert_eq!(lines.len(), SELECTION_PART_LINES + 2, "{lines:?}");
+        assert_eq!(lines[1], "3 of 3: engine");
+        assert_eq!(lines[SELECTION_PART_LINES + 1], "and 3 more; select one formation for detail");
     }
 
     #[test]

@@ -38,6 +38,20 @@ pub enum ConfigStoreKind {
     PerGame,
 }
 
+/// A small per-user options file, or the default when it is missing or invalid.
+pub(crate) fn load_user_ron<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read_to_string(path).ok().and_then(|s| ron::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Store a small per-user options file, making its folder on first use.
+pub(crate) fn save_user_ron<T: serde::Serialize>(value: &T, path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let s = ron::ser::to_string(value).map_err(|e| e.to_string())?;
+    std::fs::write(path, s).map_err(|e| e.to_string())
+}
+
 /// Per-user options root (`%APPDATA%/proc_A_dine01` · `~/.local/share/proc_A_dine01` · `user_settings/`).
 #[must_use]
 pub fn user_options_root() -> PathBuf {

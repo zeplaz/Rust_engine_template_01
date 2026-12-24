@@ -261,6 +261,7 @@ type PointerBlockingPanelRoots = Or<(
     With<crate::gui::hud::sim_build_picker_panel::SimBuildPickerPanelRoot>,
     With<crate::gui::hud::sim_road_power_sheets_bevy::SimRoadSheetRoot>,
     With<crate::gui::hud::sim_road_power_sheets_bevy::SimPowerSheetRoot>,
+    With<crate::gui::hud::growth_approve_panel::GrowthApprovePanelRoot>,
     // Any movable panel or card (site card, …) keeps clicks and drags off the map under it.
     With<crate::gui::hud::panel_drag::HudPanelDrag>,
 )>;

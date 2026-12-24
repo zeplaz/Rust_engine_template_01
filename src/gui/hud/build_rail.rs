@@ -138,9 +138,9 @@ fn build_rail_tool_click_system(
                 road_sheet.open = true;
                 power_sheet.close();
             } else if slot.0 == ToolContext::Utilities {
-                power_sheet.sync_from_tool(&tool);
+                // The library stays open; it covers the power sheet until a card is picked.
+                power_sheet.close();
                 road_sheet.close();
-                picker.close();
             } else {
                 road_sheet.close();
                 power_sheet.close();

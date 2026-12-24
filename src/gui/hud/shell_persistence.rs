@@ -1,5 +1,7 @@
 //! Wave **S** product-shell persistence DTOs (presentation only).
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
 
 use super::layout_store::HudLayoutCollectionR8;
@@ -53,6 +55,26 @@ impl OverlayPresetCollectionR8 {
             schema_version: Self::CURRENT_SCHEMA,
             presets: Vec::new(),
         }
+    }
+}
+
+/// Recent and pinned library cards. A per-player choice, so it lives in its own user options
+/// file rather than in a save's bundle; missing fields and files read as empty.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LibraryPicksR8 {
+    pub recent: Vec<String>,
+    pub pinned: Vec<String>,
+}
+
+impl LibraryPicksR8 {
+    #[must_use]
+    pub fn load(path: &Path) -> Self {
+        crate::gui::input_bindings::load_user_ron(path)
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        crate::gui::input_bindings::save_user_ron(self, path)
     }
 }
 

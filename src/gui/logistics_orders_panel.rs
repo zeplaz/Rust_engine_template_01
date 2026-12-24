@@ -8,19 +8,20 @@
 use std::hash::{Hash, Hasher};
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
-use bevy::ecs::system::ParamSet;
+use bevy::ecs::system::{ParamSet, SystemParam};
 use crate::gui::DeprecatedInteraction;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevy::ui_widgets::{Activate, Button};
 use bevy::input_focus::{FocusCause, InputFocus};
-use bevy::ui::{FocusPolicy, RelativeCursorPosition};
+use bevy::ui::{FocusPolicy, InteractionDisabled, RelativeCursorPosition, UiGlobalTransform};
 
 use crate::economy::logistics::orders::{
     best_source_for, suggest_lines_for_unserved, AdvisorGap, CargoKind,
     ConsumerKind, DemandHealth, DemandRow, LogisticsOrderCommand, LogisticsOrderRequest,
-    LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OrderId, OrderRow, OrderStatus, OwnerId,
+    LogisticsOrdersSnapshot, LogisticsOrdersSnapshotRes, OrderEnd, OrderId, OrderRefusal, OrderRow, OrderStatus, OwnerId,
     Priority, SiteId, SiteRole, SiteRow, site_priority_share, SITE_PRIORITY_DEFAULT,
     SITE_PRIORITY_MAX, SITE_PRIORITY_MIN,
 };
@@ -32,6 +33,10 @@ use crate::entities::production::core::LogisticsSiteRoot;
 use crate::gui::style::widgets::{button_colors, UiButton, UiButtonLabel, UiButtonVariant};
 use crate::gui::style::{CmdUiMonoFont, UiPalette};
 use crate::gui::ui_gates::in_simulation_or_editor;
+
+#[path = "logistics_orders_advice.rs"]
+mod advice;
+pub use advice::{blocked_advice, focus_slot, focus_successor, line_advice_for_demand, FocusSlot};
 
 /// Cargo offered in the picker besides whatever the source currently stocks.
 pub const COMMON_CARGO: &[&str] = &["ammo", "diesel", "personnel", "Cement", "Steel", "food"];
@@ -162,15 +167,22 @@ pub fn consumer_for_role(role: SiteRole) -> ConsumerKind {
 pub fn draft_commands(
     draft: &OrderDraft,
     snap: &LogisticsOrdersSnapshot,
-) -> Result<Vec<LogisticsOrderCommand>, &'static str> {
+) -> Result<Vec<LogisticsOrderCommand>, String> {
     let source = draft.source.ok_or("pick a source")?;
     let sink = draft.sink.ok_or("pick a destination")?;
     if source == sink {
-        return Err("source and destination must differ");
+        return Err("source and destination must differ".into());
+    }
+    // Refused here, so no demand gets published on a site the order cannot serve.
+    for (end, id) in [(OrderEnd::Source, source), (OrderEnd::Destination, sink)] {
+        if let Some(site) = snap.site(id).filter(|s| snap.hostile.contains(&(draft.owner, s.owner))) {
+            let refusal = OrderRefusal::HostileSite { end, site: id, name: site.name.clone(), holder: site.owner };
+            return Err(refusal.to_string());
+        }
     }
     let cargo = draft.cargo.trim();
     if cargo.is_empty() {
-        return Err("pick a cargo");
+        return Err("pick a cargo".into());
     }
     let cargo = CargoKind::new(cargo);
     let vehicle_cap = draft.cap_vehicles.then_some(draft.vehicle_cap.max(1));
@@ -178,7 +190,7 @@ pub fn draft_commands(
     match draft.kind {
         DraftKind::Run => {
             if draft.quantity == 0 {
-                return Err("quantity must be above zero");
+                return Err("quantity must be above zero".into());
             }
             out.push(LogisticsOrderCommand::CreateOneOffRun {
                 owner: draft.owner,
@@ -197,7 +209,7 @@ pub fn draft_commands(
                 .any(|d| d.site == sink && d.cargo == cargo.0);
             if !has_demand {
                 if draft.buffer_target == 0 {
-                    return Err("set a buffer target for the destination");
+                    return Err("set a buffer target for the destination".into());
                 }
                 let role = snap.site(sink).map_or(SiteRole::Depot, |s| s.role);
                 out.push(LogisticsOrderCommand::PublishDemand {
@@ -653,6 +665,10 @@ struct OrdersPanelStamp {
 /// Frames between rebuilds for data-only changes.
 const ORDERS_PANEL_DATA_REFRESH_FRAMES: u32 = 30;
 
+/// The panel control that had keyboard focus before this frame's rebuild.
+#[derive(Resource, Default)]
+struct OrdersPanelFocusMemo(Option<(Entity, FocusSlot)>);
+
 pub struct LogisticsOrdersPanelPlugin;
 
 impl Plugin for LogisticsOrdersPanelPlugin {
@@ -664,7 +680,17 @@ impl Plugin for LogisticsOrdersPanelPlugin {
             .player_default = false;
         app.init_resource::<LogisticsOrdersPanelState>()
             .init_resource::<HudLogisticsFocus>()
+            .init_resource::<OrdersPanelFocusMemo>()
             .add_observer(activate_logistics_order_action)
+            .add_systems(
+                // Before `Update`, so the map camera never sees a key the window has taken.
+                PreUpdate,
+                (release_orders_panel_focus, orders_panel_keyboard)
+                    .chain()
+                    .after(InputSystems)
+                    .after(crate::gui::hud::sim_build_picker_panel::sim_library_keyboard)
+                    .run_if(in_simulation_or_editor),
+            )
             .add_systems(
                 Update,
                 // Clicks before the rebuild: a rebuild respawns the buttons, which would eat a
@@ -672,11 +698,14 @@ impl Plugin for LogisticsOrdersPanelPlugin {
                 (
                     toggle_logistics_orders_panel,
                     sync_auto_supply_mirror,
+                    remember_orders_panel_focus,
                     sync_logistics_orders_bevy_panel,
                     logistics_orders_panel_scroll,
                     position_orders_panel,
                     sync_orders_haul_notice,
                     sync_orders_site_picker,
+                    restore_orders_panel_focus,
+                    paint_orders_panel_focus,
                 )
                     .chain()
                     .run_if(in_simulation_or_editor),
@@ -819,6 +848,8 @@ fn button(
             },
             BackgroundColor(bg),
             BorderColor::all(border),
+            // Inset keyboard focus ring: an outer one would be clipped by the scroll body.
+            Outline::new(Val::Px(2.0), Val::Px(-2.0), Color::NONE),
         ))
         .with_children(|b| {
             b.spawn((UiButtonLabel, Text::new(text), look.tf.clone(), TextColor(fg)));
@@ -1106,6 +1137,9 @@ fn build_new_order(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &Log
 
 fn build_order_row(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &LogisticsOrdersSnapshot, row: &OrderRow) {
     card(root, look, |c| {
+        if let Some(advice) = blocked_advice(row) {
+            label(c, look, advice, look.status_color(row.status));
+        }
         label(c, look, order_title(row), look.text_color());
         progress_bar(c, look, row.progress(), look.status_color(row.status));
         label(
@@ -1215,7 +1249,20 @@ fn build_demands_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, state: &L
     }
     needs.sort_by_key(|d| (std::cmp::Reverse(d.health.severity()), d.served_by != 0));
     for d in needs {
+        // Held-up supply leads with what to do about it.
+        let lead = if d.served_by > 0 {
+            line_advice_for_demand(snap, d.site, &d.cargo)
+        } else if d.health == DemandHealth::Satisfied {
+            None
+        } else if advice.gaps.iter().any(|AdvisorGap::NoSourceWithStock { site, cargo }| *site == d.site && *cargo == d.cargo) {
+            Some(format!("Do: Stock {} at a depot · Why: no depot holds it", d.cargo))
+        } else {
+            Some(format!("Do: Press + Create line · Why: nothing supplies {}", d.site_name))
+        };
         card(root, look, |c| {
+            if let Some(lead) = &lead {
+                label(c, look, lead.clone(), look.health_color(d.health));
+            }
             label(
                 c,
                 look,
@@ -1279,7 +1326,9 @@ fn build_fleet_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
     if fleet.total == 0 {
         label(root, look, "No vehicles are assigned to logistics.", look.muted());
     }
-    let vehicles: Vec<_> = snap.vehicles.iter().filter(|v| v.owner == owner).collect();
+    let mut vehicles: Vec<_> = snap.vehicles.iter().filter(|v| v.owner == owner).collect();
+    // Held trucks have no map marker, so this list must never cut them off.
+    vehicles.sort_by_key(|v| !v.unknown_legacy_held);
     for v in vehicles.iter().take(LIST_CAP) {
         let at = snap.site(v.at).map_or("?", |s| s.name.as_str());
         let job = match (v.order, &v.cargo) {
@@ -1287,7 +1336,8 @@ fn build_fleet_tab(root: &mut ChildSpawnerCommands<'_>, look: &Look, snap: &Logi
             _ => String::new(),
         };
         if v.unknown_legacy_held {
-            label(root, look, format!("veh {} · {} · {job} · inbound claim {}", v.id.0, v.phase, v.load), look.muted());
+            let claims = crate::economy::logistics::orders::snapshot::held_claim_line(v.load, v.phase.ends_with("(loaded)"));
+            label(root, look, format!("veh {} · {} · {job} · {claims}", v.id.0, v.phase), look.muted());
             label(root, look, "Keep held or load a verified earlier save. No position or ETA is available.", look.muted());
         } else {
             label(root, look, format!("veh {} cap {} · {} · near {at} {job}", v.id.0, v.capacity_units, v.phase), look.muted());
@@ -1435,7 +1485,13 @@ fn spawn_orders_panel(commands: &mut Commands, look: &Look) -> Entity {
                 button(actions, look, "Close", PanelAction::Close, BtnStyle::Act);
             });
         });
-        root.spawn((OrdersPanelHaulNotice, Text::new(""), look.tf.clone(), TextColor(look.warn())));
+        root.spawn((
+            OrdersPanelHaulNotice,
+            Node { flex_shrink: 0.0, ..default() },
+            Text::new(""),
+            look.tf.clone(),
+            TextColor(look.warn()),
+        ));
     });
     root
 }
@@ -1575,12 +1631,18 @@ fn sync_orders_site_picker(
     *previous = Some(key);
 }
 
+/// The two resources that style the panel.
+#[derive(SystemParam)]
+struct PanelStyle<'w> {
+    palette: Res<'w, UiPalette>,
+    mono: Res<'w, CmdUiMonoFont>,
+}
+
 fn sync_logistics_orders_bevy_panel(
     mut commands: Commands,
     state: Res<LogisticsOrdersPanelState>,
     snap: Option<Res<LogisticsOrdersSnapshotRes>>,
-    palette: Res<UiPalette>,
-    mono: Res<CmdUiMonoFont>,
+    style: PanelStyle,
     mut window: ParamSet<(
         Query<Entity, With<LogisticsOrdersBevyRoot>>,
         Query<Entity, With<OrdersPanelContent>>,
@@ -1590,6 +1652,7 @@ fn sync_logistics_orders_bevy_panel(
     )>,
     mut stamp: Local<OrdersPanelStamp>,
     mut focus: Option<ResMut<InputFocus>>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
 ) {
     let root = window.p0().single().ok();
     if !state.visible {
@@ -1613,8 +1676,10 @@ fn sync_logistics_orders_bevy_panel(
     let snapshot = snap.as_deref().map_or(&empty, |snap| &snap.0);
     let next = panel_stamp(snapshot, state.as_ref());
     stamp.frames = stamp.frames.saturating_add(1);
+    // A data rebuild between press and release would swallow the click.
+    let held = mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left));
     if root.is_some() && (stamp.key == next
-        || (!state.is_changed() && stamp.frames < ORDERS_PANEL_DATA_REFRESH_FRAMES))
+        || (!state.is_changed() && (held || stamp.frames < ORDERS_PANEL_DATA_REFRESH_FRAMES)))
     {
         return;
     }
@@ -1627,37 +1692,216 @@ fn sync_logistics_orders_bevy_panel(
         stamp.tab = Some(state.tab);
     }
     let content = window.p1().single().ok();
-    let old_focus = focus.as_deref().and_then(InputFocus::get).and_then(|entity| {
-        let actions = window.p3();
-        let action = actions.get(entity).ok()?.0.clone();
-        (action != PanelAction::Close).then_some((entity, action))
-    });
     let look = Look {
-        tf: TextFont::from_font_size(12.0).with_font(mono.0.clone()),
-        p: &palette,
+        tf: TextFont::from_font_size(12.0).with_font(style.mono.0.clone()),
+        p: &style.palette,
     };
     let root = root.unwrap_or_else(|| spawn_orders_panel(&mut commands, &look));
     refresh_orders_panel(&mut commands, root, content, &look, state.as_ref(), snapshot, stamp.scroll);
-    if let Some((entity, action)) = old_focus {
-        commands.queue(move |world: &mut World| {
-            if world.get_resource::<InputFocus>().and_then(InputFocus::get) != Some(entity) {
-                return;
-            }
-            let mut controls = world.query::<(Entity, &LogisticsOrdersAction)>();
-            let successor = controls.iter(world).find(|(_, control)| control.0 == action)
-                .or_else(|| controls.iter(world).find(|(_, control)| control.0 == PanelAction::Close))
-                .map(|(entity, _)| entity);
-            if let Some(successor) = successor {
-                world.resource_mut::<InputFocus>().set(successor, FocusCause::Navigated);
-            }
-        });
-    }
     stamp.key = next;
+}
+
+/// Panel buttons in on-screen order.
+fn panel_controls(
+    root: Entity,
+    children: &Query<&Children>,
+    actions: &Query<&LogisticsOrdersAction>,
+) -> (Vec<Entity>, Vec<PanelAction>) {
+    children
+        .iter_descendants_depth_first::<Children>(root)
+        .filter_map(|e| actions.get(e).ok().map(|a| (e, a.0.clone())))
+        .unzip()
+}
+
+fn remember_orders_panel_focus(
+    focus: Option<Res<InputFocus>>,
+    roots: Query<Entity, With<LogisticsOrdersBevyRoot>>,
+    children: Query<&Children>,
+    actions: Query<&LogisticsOrdersAction>,
+    mut memo: ResMut<OrdersPanelFocusMemo>,
+) {
+    memo.0 = None;
+    let (Some(focused), Ok(root)) = (focus.and_then(|f| f.get()), roots.single()) else { return };
+    let (entities, controls) = panel_controls(root, &children, &actions);
+    let index = entities.iter().position(|e| *e == focused);
+    memo.0 = index.and_then(|i| focus_slot(&controls, i)).map(|slot| (focused, slot));
+}
+
+/// Hand focus to the rebuilt copy of the focused button (content or hub picker rebuilds).
+fn restore_orders_panel_focus(
+    focus: Option<ResMut<InputFocus>>,
+    roots: Query<Entity, With<LogisticsOrdersBevyRoot>>,
+    children: Query<&Children>,
+    actions: Query<&LogisticsOrdersAction>,
+    mut memo: ResMut<OrdersPanelFocusMemo>,
+) {
+    let (Some(mut focus), Ok(root)) = (focus, roots.single()) else { return };
+    let Some((old, slot)) = memo.0.take() else { return };
+    if focus.get() != Some(old) || actions.contains(old) {
+        return;
+    }
+    let (entities, controls) = panel_controls(root, &children, &actions);
+    if let Some(i) = focus_successor(&controls, &slot) {
+        focus.set(entities[i], FocusCause::Navigated);
+    }
+}
+
+/// The window's controls as keyboard navigation reads them.
+#[derive(SystemParam)]
+struct OrdersPanelTree<'w, 's> {
+    roots: Query<'w, 's, Entity, With<LogisticsOrdersBevyRoot>>,
+    children: Query<'w, 's, &'static Children>,
+    buttons: Query<
+        'w,
+        's,
+        (&'static UiButton, Has<InteractionDisabled>, &'static ComputedNode, &'static UiGlobalTransform),
+        With<LogisticsOrdersAction>,
+    >,
+    bodies: Query<
+        'w,
+        's,
+        (Entity, &'static ComputedNode, &'static UiGlobalTransform, &'static mut ScrollPosition),
+        With<OrdersPanelScroll>,
+    >,
+    tabs: Query<'w, 's, &'static ContextTrayTabButton>,
+}
+
+/// Next enabled control in on-screen order, wrapping; enters at either end.
+fn next_control(enabled: &[bool], current: Option<usize>, back: bool) -> Option<usize> {
+    let len = enabled.len();
+    let start = current.unwrap_or(if back { 0 } else { len.saturating_sub(1) });
+    (1..=len)
+        .map(|step| (start + if back { len - step } else { step }) % len)
+        .find(|&i| enabled[i])
+}
+
+/// How far to scroll (logical px) so a span shows inside the view; zero when it already does.
+fn reveal_delta(view_top: f32, view_height: f32, top: f32, height: f32) -> f32 {
+    let below = (top + height - (view_top + view_height)).max(0.0);
+    below.min(top - view_top)
+}
+
+/// A click outside the window hands the keys back to the map.
+fn release_orders_panel_focus(
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    focus: Option<ResMut<InputFocus>>,
+    roots: Query<(Entity, &RelativeCursorPosition), With<LogisticsOrdersBevyRoot>>,
+    children: Query<&Children>,
+) {
+    let (Some(mouse), Some(mut focus), Ok((root, cursor))) = (mouse, focus, roots.single()) else { return };
+    let clicked = [MouseButton::Left, MouseButton::Right, MouseButton::Middle]
+        .into_iter()
+        .any(|button| mouse.just_pressed(button));
+    if clicked
+        && !cursor.cursor_over()
+        && focus
+            .get()
+            .is_some_and(|f| children.iter_descendants::<Children>(root).any(|e| e == f))
+    {
+        focus.clear();
+    }
+}
+
+/// Tab / Shift+Tab and arrows move between the window's buttons. Enter is pressed by the focused
+/// widget itself; this only keeps it, and the camera keys, away from the map.
+fn orders_panel_keyboard(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    bindings: Res<InputBindings>,
+    state: Res<LogisticsOrdersPanelState>,
+    focus: Option<ResMut<InputFocus>>,
+    mut tree: OrdersPanelTree,
+) {
+    let (true, Some(mut focus), Ok(root)) = (state.visible, focus, tree.roots.single()) else { return };
+    let (entities, enabled): (Vec<Entity>, Vec<bool>) = tree
+        .children
+        .iter_descendants_depth_first::<Children>(root)
+        .filter_map(|e| tree.buttons.get(e).ok().map(|(b, off, ..)| (e, !b.disabled && !off)))
+        .unzip();
+    let focused = focus.get();
+    let current = entities.iter().position(|e| Some(*e) == focused);
+    // Focus on some other widget keeps its keys; the tray launcher leads into the window.
+    let launcher = focused
+        .is_some_and(|f| tree.tabs.get(f).is_ok_and(|tab| tab.0 == ContextTrayTab::Logistics));
+    if current.is_none() && focused.is_some() && !launcher {
+        return;
+    }
+    let tab = keys.just_pressed(KeyCode::Tab);
+    let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let back = (tab && shift) || keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::ArrowLeft]);
+    let forward = tab || keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::ArrowRight]);
+    // Until Tab enters the window, arrows still pan the map.
+    let target = if (current.is_some() && (back || forward)) || tab {
+        next_control(&enabled, current, back)
+    } else {
+        None
+    };
+    if current.is_some() {
+        for code in [
+            KeyCode::ArrowUp,
+            KeyCode::ArrowDown,
+            KeyCode::ArrowLeft,
+            KeyCode::ArrowRight,
+            KeyCode::Enter,
+            KeyCode::NumpadEnter,
+            KeyCode::Space,
+            bindings.map_pan_north,
+            bindings.map_pan_south,
+            bindings.map_pan_west,
+            bindings.map_pan_east,
+            bindings.map_mouse_grip,
+            bindings.map_zoom_in,
+            bindings.map_zoom_out,
+            bindings.map_rotate_ccw,
+            bindings.map_rotate_cw,
+            bindings.map_recenter_world,
+            bindings.map_reset_zoom,
+            bindings.map_frame_world,
+            bindings.map_cycle_camera_mode,
+        ] {
+            keys.reset(code);
+        }
+    }
+    if tab {
+        keys.reset(KeyCode::Tab);
+    }
+    let Some(target) = target.map(|i| entities[i]) else { return };
+    focus.set(target, FocusCause::Navigated);
+
+    let Ok((_, _, node, at)) = tree.buttons.get(target) else { return };
+    for (body, view, view_at, mut scroll) in &mut tree.bodies {
+        if !tree.children.iter_descendants::<Children>(body).any(|e| e == target) {
+            continue;
+        }
+        let logical = view.inverse_scale_factor;
+        let delta = reveal_delta(
+            (view_at.translation.y - view.size.y * 0.5) * logical,
+            view.size.y * logical,
+            (at.translation.y - node.size.y * 0.5) * logical,
+            node.size.y * logical,
+        );
+        if delta != 0.0 {
+            scroll.0.y = (scroll.0.y.min(advice::max_scroll_y(view)) + delta).max(0.0);
+        }
+    }
+}
+
+fn paint_orders_panel_focus(
+    focus: Option<Res<InputFocus>>,
+    palette: Res<UiPalette>,
+    mut buttons: Query<(Entity, &mut Outline), With<LogisticsOrdersAction>>,
+) {
+    let focused = focus.and_then(|f| f.get());
+    for (entity, mut outline) in &mut buttons {
+        let color = if focused == Some(entity) { palette.bevy_accent_hot() } else { Color::NONE };
+        if outline.color != color {
+            outline.color = color;
+        }
+    }
 }
 
 fn logistics_orders_panel_scroll(
     mut wheel: MessageReader<MouseWheel>,
-    mut roots: Query<(&RelativeCursorPosition, &mut ScrollPosition), With<OrdersPanelScroll>>,
+    mut roots: Query<(&RelativeCursorPosition, &ComputedNode, &mut ScrollPosition), With<OrdersPanelScroll>>,
 ) {
     let mut dy = 0.0;
     for ev in wheel.read() {
@@ -1669,9 +1913,9 @@ fn logistics_orders_panel_scroll(
     if dy == 0.0 {
         return;
     }
-    for (cursor, mut pos) in &mut roots {
+    for (cursor, node, mut pos) in &mut roots {
         if cursor.cursor_over() {
-            pos.0.y = (pos.0.y - dy).max(0.0);
+            pos.0.y = advice::scrolled(pos.0.y, dy, advice::max_scroll_y(node));
         }
     }
 }
@@ -1785,6 +2029,93 @@ mod tests {
     use super::*;
     use crate::economy::logistics::orders::{SiteRow, StockRow};
 
+    #[test]
+    fn tab_skips_disabled_buttons_and_the_focused_window_keeps_camera_keys() {
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrdersPanelState>()
+            .init_resource::<InputBindings>()
+            .init_resource::<InputFocus>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, orders_panel_keyboard);
+        let world = app.world_mut();
+        let root = world.spawn(LogisticsOrdersBevyRoot).id();
+        let [first, _off, last] = [false, true, false].map(|off| {
+            world
+                .spawn((
+                    LogisticsOrdersAction(PanelAction::Close),
+                    UiButton::new(UiButtonVariant::Normal).disabled(off),
+                    ComputedNode::default(),
+                    UiGlobalTransform::default(),
+                    ChildOf(root),
+                ))
+                .id()
+        });
+        let press = |app: &mut App, code: KeyCode| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(code);
+            app.update();
+        };
+        let focused = |app: &App| app.world().resource::<InputFocus>().get();
+        let held = |app: &App, code: KeyCode| app.world().resource::<ButtonInput<KeyCode>>().pressed(code);
+
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(focused(&app), None, "closed window ignores keys");
+
+        app.world_mut().resource_mut::<LogisticsOrdersPanelState>().toggle(None);
+        press(&mut app, KeyCode::ArrowRight);
+        assert!(held(&app, KeyCode::ArrowRight), "map keeps arrows until Tab enters");
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(focused(&app), Some(first));
+        press(&mut app, KeyCode::Tab);
+        assert_eq!(focused(&app), Some(last));
+        press(&mut app, KeyCode::ArrowRight);
+        assert_eq!(focused(&app), Some(first));
+        assert!(!held(&app, KeyCode::ArrowRight));
+        press(&mut app, KeyCode::KeyW);
+        assert!(!held(&app, KeyCode::KeyW));
+    }
+
+    #[test]
+    fn a_focused_button_outside_the_view_is_scrolled_to() {
+        assert_eq!(reveal_delta(100.0, 200.0, 150.0, 20.0), 0.0);
+        assert_eq!(reveal_delta(100.0, 200.0, 310.0, 20.0), 30.0);
+        assert_eq!(reveal_delta(100.0, 200.0, 70.0, 20.0), -30.0);
+    }
+
+    #[test]
+    fn a_refresh_keeps_scroll_and_the_focused_button() {
+        let mut app = App::new();
+        app.init_resource::<LogisticsOrdersPanelState>()
+            .init_resource::<OrdersPanelFocusMemo>()
+            .init_resource::<UiPalette>()
+            .init_resource::<InputFocus>()
+            .insert_resource(CmdUiMonoFont(Handle::default()))
+            .add_systems(
+                Update,
+                (remember_orders_panel_focus, sync_logistics_orders_bevy_panel, restore_orders_panel_focus).chain(),
+            );
+        app.world_mut().resource_mut::<LogisticsOrdersPanelState>().toggle(None);
+        app.update();
+
+        let world = app.world_mut();
+        let mut controls = world.query::<(Entity, &LogisticsOrdersAction)>();
+        let fleet = PanelAction::Tab(OrdersTab::Fleet);
+        let old = controls.iter(world).find(|(_, c)| c.0 == fleet).unwrap().0;
+        world.resource_mut::<InputFocus>().set(old, FocusCause::Navigated);
+        let mut bodies = world.query_filtered::<&mut ScrollPosition, With<OrdersPanelScroll>>();
+        bodies.single_mut(world).unwrap().0.y = 40.0;
+        world.resource_mut::<LogisticsOrdersPanelState>().last_status = Some("sent".into());
+        app.update();
+
+        let world = app.world_mut();
+        let new = world.resource::<InputFocus>().get().unwrap();
+        assert_ne!(new, old);
+        assert_eq!(world.get::<LogisticsOrdersAction>(new).map(|c| &c.0), Some(&fleet));
+        let mut bodies = world.query_filtered::<&ScrollPosition, With<OrdersPanelScroll>>();
+        assert_eq!(bodies.single(world).unwrap().0.y, 40.0);
+    }
+
     fn site(id: u32, role: SiteRole) -> SiteRow {
         SiteRow {
             priority: 8,
@@ -1850,5 +2181,17 @@ mod tests {
             apply_panel_action(&mut st, &snap, PanelAction::Pause(OrderId(7))),
             vec![LogisticsOrderCommand::Pause { order: OrderId(7) }]
         );
+    }
+
+    #[test]
+    fn a_hostile_destination_is_refused_before_any_demand_is_published() {
+        let mut snap = snap_with_sites();
+        snap.sites[1].owner = OwnerId(1);
+        snap.hostile.insert((OwnerId::PLAYER, OwnerId(1)));
+        let mut st = LogisticsOrdersPanelState::default();
+        apply_panel_action(&mut st, &snap, PanelAction::Source(SiteId(1)));
+        apply_panel_action(&mut st, &snap, PanelAction::Sink(SiteId(2)));
+        assert!(apply_panel_action(&mut st, &snap, PanelAction::Submit).is_empty());
+        assert_eq!(st.last_error.as_deref(), Some("order refused: destination S2 is held by hostile faction 1"));
     }
 }

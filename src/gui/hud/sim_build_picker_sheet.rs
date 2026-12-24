@@ -9,11 +9,11 @@ use super::sim_hud_copy::{
     PICKER_TITLE_SHAPES, PICKER_TITLE_SHOPS_LOGISTICS, PICKER_TITLE_UTILITIES, PICKER_TITLE_ZONE,
 };
 
-pub const BUILD_PICKER_SHEET_W_PX: f32 = 320.0;
+pub const BUILD_PICKER_SHEET_W_PX: f32 = 840.0;
 /// Gap between build rail and picker sheet — authority: [`super::build_rail::BUILD_PICKER_SHEET_GAP_PX`].
 pub const BUILD_PICKER_RAIL_GAP_PX: f32 =
     super::build_rail::BUILD_PICKER_SHEET_GAP_PX;
-pub const BUILD_PICKER_MAX_H_PX: f32 = 480.0;
+pub const BUILD_PICKER_MAX_H_PX: f32 = 520.0;
 pub const AD_HOC_SUBMENU_WINDOWS: u32 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -40,6 +40,21 @@ impl BuildPickerCategory {
             Self::ShopsLogistics => PICKER_TITLE_SHOPS_LOGISTICS,
             Self::Shapes => PICKER_TITLE_SHAPES,
             Self::Defense => PICKER_TITLE_DEFENSE,
+        }
+    }
+
+    /// Library tab (taxonomy category id) the window opens at for this rail category. `land` is
+    /// the tab of the land tools, which are not catalog buildings.
+    #[must_use]
+    pub const fn tab_id(self) -> &'static str {
+        match self {
+            Self::Zone => "residential",
+            Self::Roads => "transport",
+            Self::Industry => "industry",
+            Self::Utilities => "utilities",
+            Self::ShopsLogistics => "shops",
+            Self::Shapes => "land",
+            Self::Defense => "defense",
         }
     }
 
@@ -76,6 +91,8 @@ pub struct SimBuildPickerState {
     pub open: bool,
     pub category: BuildPickerCategory,
     pub anchor_slot: ToolContext,
+    /// Selected library tab (category id); the window shows its first tab when this has no rows.
+    pub tab: String,
 }
 
 impl SimBuildPickerState {
@@ -85,6 +102,7 @@ impl SimBuildPickerState {
         self.open = true;
         self.anchor_slot = slot;
         self.category = tool_context_to_picker_category(slot);
+        self.tab = self.category.tab_id().to_string();
     }
 
     /// Header word matches the rail button that opened this sheet.
@@ -162,6 +180,21 @@ mod tests {
         picker.open_for_slot(ToolContext::Ecology);
         assert_eq!(picker.category, BuildPickerCategory::Shapes);
         assert_eq!(picker.sheet_title(), "Ecology");
+    }
+
+    #[test]
+    fn rail_slot_opens_its_library_tab() {
+        let mut picker = SimBuildPickerState::default();
+        for (slot, tab) in [
+            (ToolContext::Industry, "industry"),
+            (ToolContext::Military, "defense"),
+            (ToolContext::ShopsLogistics, "shops"),
+            (ToolContext::Ecology, "land"),
+            (ToolContext::Civil, "residential"),
+        ] {
+            picker.open_for_slot(slot);
+            assert_eq!(picker.tab, tab, "{slot:?}");
+        }
     }
 
     #[test]
